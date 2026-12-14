@@ -4,6 +4,7 @@ use crate::action::Action;
 use crate::empty;
 use crate::labels;
 use crate::model::{Mode, Session, Tab, ViewModel};
+use crate::panels::top_bar;
 use crate::theme;
 use crate::widgets::font;
 use egui::{Align, Color32, Layout, Pos2, Rect, Stroke, Ui, UiBuilder, vec2};
@@ -22,15 +23,30 @@ pub struct ViewState {
     /// First press of the MONITOR mode, waiting for the second.
     pub monitor_first: Option<usize>,
     pub open_menu: bool,
+    /// The full fault list that "+n MORE" opens.
+    pub fault_list_open: bool,
 }
 
-/// What a panel gets to draw and to answer with.
+/// What a panel gets to draw and to answer with. Panels take the `Cx` and the rect of their region.
 pub struct Cx<'a> {
     pub vm: &'a ViewModel,
     pub view: &'a mut ViewState,
     pub actions: &'a mut Vec<Action>,
     pub key_open_file: String,
     pub key_open_camera: String,
+}
+
+impl<'a> Cx<'a> {
+    pub fn new(vm: &'a ViewModel, view: &'a mut ViewState, actions: &'a mut Vec<Action>) -> Self {
+        let modifier = labels::modifier();
+        Self {
+            vm,
+            view,
+            actions,
+            key_open_file: labels::shortcut(&[modifier, labels::KEY_O]),
+            key_open_camera: labels::shortcut(&[modifier, labels::KEY_SHIFT, labels::KEY_O]),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -131,20 +147,15 @@ impl Shell {
         let regions = Regions::of(window);
         let mut actions = Vec::new();
         let empty_state = vm.session == Session::Empty;
-        let modifier = labels::modifier();
-        let mut cx = Cx {
-            vm,
-            view: &mut self.view,
-            actions: &mut actions,
-            key_open_file: labels::shortcut(&[modifier, labels::KEY_O]),
-            key_open_camera: labels::shortcut(&[modifier, labels::KEY_SHIFT, labels::KEY_O]),
-        };
+        let mut cx = Cx::new(vm, &mut self.view, &mut actions);
 
         ui.painter().rect_filled(window, 0.0, theme::WINDOW);
 
         // The top bar keeps its own enabled states, because SETTINGS works in the Empty state.
         fill(ui, regions.top_bar, theme::PANEL);
         // PANEL: top_bar
+        let mut top = child_ui(ui, regions.top_bar, true);
+        top_bar::show(&mut top, &mut cx, regions.top_bar);
         divider(
             ui,
             regions.top_bar.left_bottom(),

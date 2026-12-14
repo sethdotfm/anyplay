@@ -164,14 +164,7 @@ impl<'a> Button<'a> {
         painter.galley(pos, galley, look.text);
 
         if self.enabled && response.has_focus() {
-            // Outside the button, so a 2 px offset needs a 2 px stroke centered 3 px out.
-            let ring = rect.expand(3.0);
-            ui.painter().with_clip_rect(ring.expand(2.0)).rect_stroke(
-                ring,
-                CornerRadius::same((theme::RADIUS_MD + 3.0) as u8),
-                Stroke::new(2.0, theme::SELECT_CYAN),
-                StrokeKind::Middle,
-            );
+            super::focus_ring(ui, rect);
         }
         if hovered {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);

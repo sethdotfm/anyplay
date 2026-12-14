@@ -240,6 +240,8 @@ fn internal_use(line: &str) -> bool {
     [
         "Id::new(",
         "id_salt(",
+        ".with(",
+        "scope_id",
         "TextStyle::Name(",
         "expect(",
         "panic!(",
