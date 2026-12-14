@@ -52,6 +52,22 @@ pub struct Loudness {
     pub true_peak_dbtp: f32,
 }
 
+/// What `ebur128` reports for momentary and short-term loudness while its window has no energy
+/// (-120.691), and what it reports for integrated loudness before any block passes the gate
+/// (-70). These are not readings.
+pub const WINDOW_FLOOR_LUFS: f32 = -120.0;
+pub const GATED_FLOOR_LUFS: f32 = -70.0;
+
+/// A momentary or short-term value, or `None` for the empty-window floor.
+pub fn window_reading(v: f32) -> Option<f32> {
+    (v.is_finite() && v > WINDOW_FLOOR_LUFS).then_some(v)
+}
+
+/// An integrated value, or `None` while no block has passed the gate.
+pub fn integrated_reading(v: f32) -> Option<f32> {
+    (v.is_finite() && v > GATED_FLOOR_LUFS).then_some(v)
+}
+
 impl Loudness {
     const EMPTY: Loudness = Loudness {
         momentary_lufs: f32::NEG_INFINITY,
@@ -530,5 +546,20 @@ mod tests {
             "frame:0 pts:0 pts_time:0\nlavfi.astats.1.Peak_level=-4",
         );
         assert_eq!(frames[0].channels()[0].peak_db, -4.0);
+    }
+
+    #[test]
+    fn floors_are_not_readings() {
+        // Momentary needs 400 ms and short-term 3 s: until then ebur128 prints the floor.
+        assert_eq!(window_reading(-120.691), None);
+        assert_eq!(window_reading(f32::NEG_INFINITY), None);
+        assert_eq!(window_reading(f32::NAN), None);
+        assert_eq!(window_reading(-70.0), Some(-70.0));
+        assert_eq!(window_reading(-23.4), Some(-23.4));
+        // Integrated counts gated blocks only, and prints -70 with none.
+        assert_eq!(integrated_reading(-70.0), None);
+        assert_eq!(integrated_reading(f32::NEG_INFINITY), None);
+        assert_eq!(integrated_reading(-69.9), Some(-69.9));
+        assert_eq!(integrated_reading(-120.691), None);
     }
 }

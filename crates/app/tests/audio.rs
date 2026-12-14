@@ -391,3 +391,46 @@ fn app_meters_show_levels() {
     s.close();
     s.wait_released(Duration::from_secs(2));
 }
+
+#[test]
+fn loudness_floors_show_no_value() {
+    let mut snap = snapshot(2);
+    let reading = |m: f32, s: f32, i: f32| Loudness {
+        momentary_lufs: m,
+        short_term_lufs: s,
+        integrated_lufs: i,
+        range_lu: 0.0,
+        true_peak_dbtp: -13.5,
+    };
+    let mut st = AudioState::default();
+    // 1.5 s in: momentary is valid, short-term still prints its floor, and so does integrated
+    // until a block passes the gate.
+    snap.loudness = Some(reading(-9.5, -120.691, -70.0));
+    let l = st.view(&snap, -1.0, 1.5).loudness;
+    assert_eq!(
+        (l.momentary_lufs, l.short_term_lufs, l.integrated_lufs),
+        (Some(-9.5), None, None)
+    );
+    assert_eq!(l.true_peak_dbtp, Some(-13.5));
+    // Before 400 ms nothing is valid.
+    snap.loudness = Some(reading(-120.691, -120.691, -70.0));
+    let l = st.view(&snap, -1.0, 0.2).loudness;
+    assert_eq!(
+        (l.momentary_lufs, l.short_term_lufs, l.integrated_lufs),
+        (None, None, None)
+    );
+    // All valid after 3 s.
+    snap.loudness = Some(reading(-9.5, -9.6, -9.6));
+    let l = st.view(&snap, -1.0, 3.2).loudness;
+    assert_eq!(
+        (l.momentary_lufs, l.short_term_lufs, l.integrated_lufs),
+        (Some(-9.5), Some(-9.6), Some(-9.6))
+    );
+    // After a seek or RESET the filter starts again and prints floors again.
+    snap.loudness = Some(reading(-120.691, -120.691, -70.0));
+    let l = st.view(&snap, -1.0, 3.4).loudness;
+    assert_eq!(
+        (l.momentary_lufs, l.short_term_lufs, l.integrated_lufs),
+        (None, None, None)
+    );
+}

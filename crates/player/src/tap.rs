@@ -126,6 +126,8 @@ struct LoudnessLane {
 impl LoudnessLane {
     fn clear_queue(&mut self, target: f64) {
         self.queue.clear();
+        // The graph restarts on a seek, so the old reading is not the new position's.
+        self.shown = None;
         self.filter.seek(target);
     }
 }

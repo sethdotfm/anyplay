@@ -4,7 +4,9 @@
 
 use anyplay_meters::graph::Monitor;
 use anyplay_meters::model::ChannelMeter;
-use anyplay_meters::parse::{Loudness as TapLoudness, LoudnessSource};
+use anyplay_meters::parse::{
+    Loudness as TapLoudness, LoudnessSource, integrated_reading, window_reading,
+};
 use anyplay_ui::labels;
 use anyplay_ui::model::{Audio, Channel, Fault, FaultKind, Loudness, Side, Track as UiTrack};
 
@@ -186,9 +188,9 @@ impl AudioState {
         let value = |v: f32| (v.is_finite()).then_some(v);
         let loudness = Loudness {
             source: source_caption(snap, &monitor),
-            momentary_lufs: l.and_then(|l| value(l.momentary_lufs)),
-            short_term_lufs: l.and_then(|l| value(l.short_term_lufs)),
-            integrated_lufs: l.and_then(|l| value(l.integrated_lufs)),
+            momentary_lufs: l.and_then(|l| window_reading(l.momentary_lufs)),
+            short_term_lufs: l.and_then(|l| window_reading(l.short_term_lufs)),
+            integrated_lufs: l.and_then(|l| integrated_reading(l.integrated_lufs)),
             true_peak_dbtp: l.and_then(|l| value(l.true_peak_dbtp)),
         };
         if l.is_some_and(|l| l.true_peak_dbtp > 0.0) && self.true_peak_at.is_none() {

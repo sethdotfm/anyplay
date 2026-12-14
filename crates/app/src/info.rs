@@ -345,7 +345,7 @@ fn audio_tab(f: &Facts) -> AudioTab {
             .iter()
             .map(|s| SourceLoudness {
                 source: source_name(s.source, f.media, f.pair),
-                integrated_lufs: finite(s.integrated_lufs),
+                integrated_lufs: anyplay_meters::parse::integrated_reading(s.integrated_lufs),
                 loudness_range_lu: finite(s.range_lu),
                 true_peak_dbtp: finite(s.true_peak_dbtp),
             })

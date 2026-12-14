@@ -4,7 +4,7 @@
 mod common;
 
 use anyplay_meters::graph::Monitor;
-use anyplay_meters::parse::LoudnessSource;
+use anyplay_meters::parse::{LoudnessSource, integrated_reading, window_reading};
 use anyplay_player::{Core, Event, Options, TapSession, audio_position};
 use common::*;
 use std::collections::BTreeSet;
@@ -398,7 +398,13 @@ fn tap_seek_resyncs() {
     // Forward seek: the queued frames of the old position must not apply.
     r.seek(8.0);
     assert_eq!(r.tap().model().queued(), 0);
+    // The old reading goes with the seek, and the new graph prints floors until windows fill.
+    assert!(r.tap().loudness().is_none());
     r.run_for(Duration::from_millis(1500));
+    if let Some(l) = r.tap().loudness() {
+        assert!(window_reading(l.short_term_lufs).is_none(), "{l:?}");
+        assert!(integrated_reading(l.integrated_lufs).is_some() || l.integrated_lufs <= -70.0);
+    }
     let min = r
         .tap()
         .stats()
