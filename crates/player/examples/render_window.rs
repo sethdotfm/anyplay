@@ -35,6 +35,7 @@ struct App {
     gpu: Arc<Mutex<Gpu>>,
     check: Option<u32>,
     ready: bool,
+    seeked: bool,
     started: Instant,
     exit: Arc<Mutex<Option<i32>>>,
 }
@@ -122,6 +123,7 @@ impl App {
             })),
             check,
             ready: false,
+            seeked: false,
             started: Instant::now(),
             exit,
         })
@@ -134,8 +136,11 @@ impl eframe::App for App {
         let core = self.core.as_ref().unwrap();
         while let Some(ev) = core.next_event(Duration::ZERO) {
             match ev {
-                Event::FileLoaded => match self.check {
-                    Some(n) if n > 0 => {
+                // Seek after the first restart, as the app does: a seek sent at FileLoaded was lost
+                // on a slow CI runner and the first frame stayed on screen.
+                Event::PlaybackRestart => match self.check {
+                    Some(n) if n > 0 && !self.seeked => {
+                        self.seeked = true;
                         let fps = core.property_f64("container-fps").unwrap_or(25.0);
                         // mpv shows the first frame at or after the target, so aim a quarter frame early.
                         let t = (f64::from(n) - 0.25) / fps;
@@ -143,7 +148,6 @@ impl eframe::App for App {
                     }
                     _ => self.ready = true,
                 },
-                Event::PlaybackRestart => self.ready = true,
                 Event::LoadFailed { reason, .. } => {
                     eprintln!("load failed: {reason}");
                     *self.exit.lock().unwrap() = Some(1);
