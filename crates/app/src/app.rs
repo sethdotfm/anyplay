@@ -59,6 +59,18 @@ pub struct AnyPlay {
     exit: Arc<Mutex<Option<i32>>>,
 }
 
+/// The picture, then its badges on the same painter: shapes of one layer keep the order they
+/// were added in, so the tags sit on the picture and not under it.
+pub fn paint_picture(
+    painter: &egui::Painter,
+    picture: egui::PaintCallback,
+    badges: &[anyplay_ui::model::Badge],
+    video: egui::Rect,
+) {
+    painter.add(picture);
+    anyplay_ui::panels::video_badges::paint(painter, badges, video);
+}
+
 /// The view model for the session as it is now. Public so that the long tests can read it.
 pub fn view_model(session: &mut Session, settings_open: bool) -> ViewModel {
     let mut vm = ViewModel {
@@ -394,9 +406,12 @@ impl eframe::App for AnyPlay {
         let out = self.shell.show(ui, &vm);
         // Above the shell's fills and below its overlays, which are in the Foreground order.
         let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::NULL.with("video"));
-        ctx.layer_painter(layer)
-            .with_clip_rect(out.picture_rect)
-            .add(self.surface.paint_callback(out.video_rect));
+        paint_picture(
+            &ctx.layer_painter(layer).with_clip_rect(out.picture_rect),
+            self.surface.paint_callback(out.video_rect),
+            &vm.picture.badges,
+            out.video_rect,
+        );
 
         for action in out.actions {
             self.act(action);
