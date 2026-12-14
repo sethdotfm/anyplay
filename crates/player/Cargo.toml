@@ -11,6 +11,8 @@ unsafe_code = "allow"
 
 [dev-dependencies]
 serde_json = "1"
+# The window example. Same feature set as the spike: glow only.
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"

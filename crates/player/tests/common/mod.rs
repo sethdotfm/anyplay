@@ -117,3 +117,112 @@ pub fn settled(mut f: impl FnMut() -> Option<usize>) -> Option<usize> {
     }
     Some(last)
 }
+
+/// Headless video: a core with a software render context. The test media burns the frame number
+/// into 16 cells at the top left of the picture (manifest `burn_in`), so a rendered frame says
+/// which frame it is.
+pub mod sw {
+    use super::media;
+    use anyplay_player::{Core, Event, Options, RenderContext, SwFormat};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    pub struct Harness {
+        // Field order is the release order: the render context goes before the core.
+        pub rc: RenderContext,
+        pub core: Core,
+        pub wakes: Arc<AtomicUsize>,
+        pub w: usize,
+        pub h: usize,
+        buf: Vec<u8>,
+    }
+
+    impl Harness {
+        pub fn open(name: &str) -> Harness {
+            Self::open_with(name, Options::headless())
+        }
+
+        pub fn open_with(name: &str, options: Options) -> Harness {
+            let core = Core::create(&options).unwrap();
+            let wakes = Arc::new(AtomicUsize::new(0));
+            let w2 = wakes.clone();
+            let rc = RenderContext::new_sw(
+                &core,
+                Arc::new(move || {
+                    w2.fetch_add(1, Ordering::SeqCst);
+                }),
+            )
+            .unwrap();
+            core.load(&media(name)).unwrap();
+            core.wait_for(Duration::from_secs(10), |e| match e {
+                Event::FileLoaded => Some(()),
+                Event::LoadFailed { reason, .. } => panic!("load failed: {reason}"),
+                _ => None,
+            })
+            .expect("file loaded");
+            let w = core.property_i64("width").unwrap() as usize;
+            let h = core.property_i64("height").unwrap() as usize;
+            Harness {
+                rc,
+                core,
+                wakes,
+                w,
+                h,
+                buf: vec![0; w * h * 4],
+            }
+        }
+
+        /// Renders the current frame and reads its burned-in number.
+        pub fn frame_number(&mut self) -> u32 {
+            self.rc.update();
+            self.rc
+                .render_sw(&mut self.buf, self.w, self.h, self.w * 4, SwFormat::Rgb0)
+                .unwrap();
+            read_burn_in(&self.buf, self.w * 4)
+        }
+
+        /// Renders until the burned-in number is `want`, or `timeout` passes. Returns the last
+        /// number read.
+        pub fn wait_frame(&mut self, want: u32, timeout: Duration) -> u32 {
+            let end = Instant::now() + timeout;
+            loop {
+                // Events must be drained, or mpv queues them up.
+                while self.core.next_event(Duration::ZERO).is_some() {}
+                let n = self.frame_number();
+                if n == want || Instant::now() >= end {
+                    return n;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        }
+
+        /// The number of the frame now shown, once it has been stable for 120 ms.
+        pub fn settled_frame(&mut self) -> u32 {
+            let mut last = self.frame_number();
+            let mut since = Instant::now();
+            let end = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < end {
+                while self.core.next_event(Duration::ZERO).is_some() {}
+                std::thread::sleep(Duration::from_millis(15));
+                let n = self.frame_number();
+                if n != last {
+                    last = n;
+                    since = Instant::now();
+                } else if since.elapsed() > Duration::from_millis(120) {
+                    break;
+                }
+            }
+            last
+        }
+    }
+
+    /// 16 cells of 16 px, most significant bit first. A cell is white for 1 and black for 0.
+    pub fn read_burn_in(rgb0: &[u8], stride: usize) -> u32 {
+        (0..16).fold(0u32, |acc, i| {
+            let (x, y) = (i * 16 + 8, 8);
+            let g = rgb0[y * stride + x * 4 + 1];
+            (acc << 1) | u32::from(g > 128)
+        })
+    }
+}
