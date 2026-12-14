@@ -13,3 +13,4 @@ Shared instructions for agents that implement tickets. The orchestrator gives ea
 - Comments say why, not what. Short. No ticket numbers in code.
 - If a ticket is wrong or conflicts with the spike or spec, do the sensible thing and say so in your report. Don't silently diverge.
 - Report at the end: commits made (hash and subject), tests added, anything another ticket's owner must change, and open risks. Keep it short. No em dashes.
+- Disk: a test once wrote a 44 GB file and filled the disk. Every ffmpeg or mpv command you run, in tests or by hand, must bound its output (`-t`, `-frames`, `--length`, or a finite input). Never use an unbounded lavfi source without `-t`. Check `df -h` before any big build. Do not create extra cargo target dirs.
