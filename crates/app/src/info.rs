@@ -27,6 +27,8 @@ pub struct Facts<'a> {
     /// The monitor pair, for the caption of a pair source.
     pub pair: (u32, u32),
     pub display_correction: bool,
+    /// Extension of the file, for a container whose brand says nothing.
+    pub extension: Option<&'a str>,
 }
 
 fn header(v: Option<String>) -> Field {
@@ -93,16 +95,14 @@ fn aspect_text(r: Rational) -> String {
     format!("{}:{}", r.num / g, r.den / g)
 }
 
-pub fn container_text(c: &Container) -> Option<String> {
-    c.format_long_name
-        .clone()
-        .or_else(|| c.format_name.as_ref().map(|n| n.to_uppercase()))
+pub fn container_text(c: &Container, extension: Option<&str>) -> Option<String> {
+    c.display_name(extension)
 }
 
 /// Container, duration and size for the top bar.
-pub fn summary(media: &MediaInfo) -> Option<String> {
+pub fn summary(media: &MediaInfo, extension: Option<&str>) -> Option<String> {
     let parts: Vec<String> = [
-        container_text(&media.container),
+        container_text(&media.container, extension),
         media
             .container
             .duration_secs
@@ -123,7 +123,7 @@ fn start_tc_field(media: &MediaInfo) -> Field {
     }
 }
 
-fn file_rows(media: Option<&MediaInfo>, failed: bool) -> Vec<Row> {
+fn file_rows(media: Option<&MediaInfo>, failed: bool, extension: Option<&str>) -> Vec<Row> {
     let names = [
         labels::CONTAINER,
         labels::FILE_SIZE,
@@ -156,7 +156,7 @@ fn file_rows(media: Option<&MediaInfo>, failed: bool) -> Vec<Row> {
         f => f,
     };
     vec![
-        Row::new(labels::CONTAINER, header(container_text(c))),
+        Row::new(labels::CONTAINER, header(container_text(c, extension))),
         Row::new(labels::FILE_SIZE, header(c.size_bytes.map(bytes_text))),
         Row::new(labels::DURATION, header(c.duration_secs.map(duration_text))),
         Row::new(
@@ -505,7 +505,7 @@ fn metadata_tab(media: &MediaInfo) -> MetadataTab {
 pub fn tabs(f: &Facts) -> Tabs {
     let mut tabs = Tabs {
         file: FileTab {
-            rows: file_rows(f.media, f.probe_failed),
+            rows: file_rows(f.media, f.probe_failed, f.extension),
             measured: f.scan.map(|s| measured(f.media, s)),
         },
         audio: audio_tab(f),

@@ -207,3 +207,56 @@ impl MediaInfo {
             .sum()
     }
 }
+
+impl Container {
+    /// The name for the FILE tab and the top bar. ffprobe gives one format name for the whole
+    /// ISO family (`mov,mp4,m4a,3gp,3g2,mj2`), so the major brand decides, then the extension.
+    pub fn display_name(&self, extension: Option<&str>) -> Option<String> {
+        let names = self.format_name.as_deref().unwrap_or("");
+        if names.split(',').any(|n| n == "mov") {
+            let brand = self
+                .tags
+                .get("major_brand")
+                .map(|b| b.trim().to_ascii_lowercase());
+            let by_brand = brand.as_deref().and_then(iso_brand_name);
+            let ext = extension.map(str::to_ascii_lowercase);
+            let by_ext = ext.as_deref().and_then(iso_extension_name);
+            // A brand that is not in the table is no evidence, so the extension speaks.
+            return Some(match by_brand.or(by_ext) {
+                Some(name) => name.to_owned(),
+                None => self
+                    .format_long_name
+                    .clone()
+                    .unwrap_or_else(|| "MP4".to_owned()),
+            });
+        }
+        self.format_long_name
+            .clone()
+            .or_else(|| self.format_name.as_ref().map(|n| n.to_uppercase()))
+    }
+}
+
+fn iso_brand_name(brand: &str) -> Option<&'static str> {
+    Some(match brand {
+        "qt" => "QuickTime / MOV",
+        "m4a" | "m4b" | "m4p" => "M4A",
+        b if b.starts_with("3gp") => "3GP",
+        b if b.starts_with("3g2") => "3GPP2",
+        "mj2s" | "mjp2" => "MJ2",
+        "isom" | "mp41" | "mp42" | "avc1" | "iso2" | "iso3" | "iso4" | "iso5" | "iso6" | "iso7"
+        | "iso8" | "iso9" | "isoa" | "dash" | "mmp4" | "f4v" | "m4v" | "msnv" | "ndas" => "MP4",
+        _ => return None,
+    })
+}
+
+fn iso_extension_name(ext: &str) -> Option<&'static str> {
+    Some(match ext {
+        "mov" | "qt" => "QuickTime / MOV",
+        "mp4" | "m4v" | "f4v" => "MP4",
+        "m4a" | "m4b" => "M4A",
+        "3gp" => "3GP",
+        "3g2" => "3GPP2",
+        "mj2" => "MJ2",
+        _ => return None,
+    })
+}

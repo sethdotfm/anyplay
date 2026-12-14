@@ -490,6 +490,10 @@ impl Session {
         } else {
             self.dropped_first_time = None;
         }
+        let ext = self
+            .path()
+            .and_then(|p| p.extension())
+            .map(|e| e.to_string_lossy().into_owned());
         let m = self.measure.as_ref().map(Measure::view);
         let packets = m.as_ref().and_then(|m| m.packets.clone());
         let loudness = m.as_ref().and_then(|m| m.loudness.clone());
@@ -502,6 +506,7 @@ impl Session {
             loudness: loudness.as_deref(),
             pair: self.audio.monitor().map_or((1, 2), |m| m.pair),
             display_correction,
+            extension: ext.as_deref(),
         };
         let color_assumed = self
             .media
@@ -526,7 +531,10 @@ impl Session {
             Some(_) => Job::Done,
         };
         FileView {
-            summary: self.media.as_ref().and_then(info::summary),
+            summary: self
+                .media
+                .as_ref()
+                .and_then(|m| info::summary(m, ext.as_deref())),
             tabs: info::tabs(&facts),
             badges: info::badges(self.media.as_ref(), self.report.as_ref()),
             marks: faults::marks(&faults, loudness.as_deref()),
