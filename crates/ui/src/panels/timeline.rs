@@ -5,12 +5,16 @@ use crate::model::{Level, Session};
 use crate::panels::live_bar;
 use crate::shell::{Cx, Scrub};
 use crate::theme;
+use crate::widgets::font;
 use egui::{CornerRadius, Pos2, Rect, Sense, Ui, Vec2};
 
 const PLAYHEAD_WIDTH: f32 = 3.0;
 const PLAYHEAD_OVERHANG: f32 = 4.0;
 const MARK_WIDTH: f32 = 3.0;
 const MARK_HEIGHT: f32 = 8.0;
+/// Labels under the track: both ends and five more, as the mock has.
+pub const TICK_COUNT: usize = 7;
+const TICK_BOTTOM_PAD: f32 = 3.0;
 
 /// The 40 px track inside the 56 px band.
 pub fn track_rect(band: Rect) -> Rect {
@@ -21,6 +25,56 @@ pub fn track_rect(band: Rect) -> Rect {
             band.top() + theme::S2 + theme::TIMELINE_HEIGHT,
         ),
     )
+}
+
+/// The tick labels for a duration in seconds: `TICK_COUNT` evenly spaced times from 0 to the
+/// duration, as `MM:SS`, or `H:MM:SS` for a file of an hour or more. Empty with no duration.
+pub fn tick_labels(duration: f64) -> Vec<String> {
+    if duration.is_nan() || duration <= 0.0 || duration.is_infinite() {
+        return Vec::new();
+    }
+    let hours = duration >= 3600.0;
+    (0..TICK_COUNT)
+        .map(|i| {
+            let t = (duration * i as f64 / (TICK_COUNT - 1) as f64).round() as u64;
+            let (h, m, s) = (t / 3600, t / 60 % 60, t % 60);
+            if hours {
+                format!("{h}:{m:02}:{s:02}")
+            } else {
+                format!("{:02}:{s:02}", t / 60)
+            }
+        })
+        .collect()
+}
+
+/// Labels spread over the track like the mock: first at the left edge, last at the right edge,
+/// equal gaps between them, inside the track's side padding.
+fn paint_ticks(ui: &Ui, track: Rect, duration: f64) {
+    let labels = tick_labels(duration);
+    if labels.is_empty() {
+        return;
+    }
+    let galleys: Vec<_> = labels
+        .into_iter()
+        .map(|l| {
+            ui.painter()
+                .layout_no_wrap(l, font(&theme::METER_SCALE), theme::TEXT_SECONDARY)
+        })
+        .collect();
+    let inner = track.shrink2(Vec2::new(theme::S2, 0.0));
+    let total: f32 = galleys.iter().map(|g| g.size().x).sum();
+    let gap = (inner.width() - total) / (galleys.len() - 1) as f32;
+    if gap < theme::S1 {
+        return;
+    }
+    let mut x = inner.left();
+    for g in galleys {
+        let y = track.bottom() - TICK_BOTTOM_PAD - g.size().y;
+        let w = g.size().x;
+        ui.painter()
+            .galley(Pos2::new(x, y), g, theme::TEXT_SECONDARY);
+        x += w + gap;
+    }
 }
 
 pub fn x_at(track: Rect, seconds: f64, duration: f64) -> f32 {
@@ -65,6 +119,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             theme::CONTROL_HOVER,
         );
     }
+
+    paint_ticks(ui, track, duration);
 
     for mark in &cx.vm.marks {
         let x = x_at(track, mark.seconds, duration);

@@ -439,3 +439,48 @@ fn timeline_draws_nothing_to_press_in_live() {
     assert!(seeks.is_empty(), "{seeks:?}");
     assert!(h.state().view.scrub.is_none());
 }
+
+#[test]
+fn tick_labels_follow_the_duration() {
+    assert_eq!(
+        timeline::tick_labels(720.0),
+        [
+            "00:00", "02:00", "04:00", "06:00", "08:00", "10:00", "12:00"
+        ]
+    );
+    assert_eq!(
+        timeline::tick_labels(7200.0),
+        [
+            "0:00:00", "0:20:00", "0:40:00", "1:00:00", "1:20:00", "1:40:00", "2:00:00"
+        ]
+    );
+    // Just under an hour keeps MM:SS, and an odd length rounds to whole seconds.
+    assert_eq!(timeline::tick_labels(3599.0)[6], "59:59");
+    assert_eq!(timeline::tick_labels(10.0)[1], "00:02");
+    assert!(timeline::tick_labels(0.0).is_empty());
+    assert!(timeline::tick_labels(f64::NAN).is_empty());
+    assert!(timeline::tick_labels(-4.0).is_empty());
+}
+
+#[test]
+fn timeline_draws_the_tick_labels_in_text_secondary() {
+    let mut vm = testing::normal_file();
+    vm.transport.duration = 720.0;
+    let h = line(vm, W1440);
+    let shown = texts(&h);
+    for l in ["00:00", "06:00", "12:00"] {
+        assert!(shown.iter().any(|t| t == l), "{l} in {shown:?}");
+        assert_eq!(text_color(&h, l), Some(theme::TEXT_SECONDARY), "{l}");
+    }
+    // They sit inside the 40 px track, left to right in order.
+    let r = region(W1440).timeline;
+    let track = timeline::track_rect(r);
+    let rects = text_rects(&h);
+    let at = |l: &str| rects.iter().find(|(t, _)| t == l).map(|(_, r)| *r).unwrap();
+    assert!(track.contains_rect(at("00:00")) && track.contains_rect(at("12:00")));
+    assert!(at("00:00").right() < at("02:00").left());
+    assert!(at("10:00").right() < at("12:00").left());
+    // No duration, no labels (the Empty state).
+    let h = line(testing::empty(), W1440);
+    assert!(!texts(&h).iter().any(|t| t.contains(':')));
+}
