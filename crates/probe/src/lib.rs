@@ -2,6 +2,8 @@
 
 mod model;
 mod parse;
+mod timecode;
 
 pub use model::*;
 pub use parse::{ParseError, parse_ffprobe};
+pub use timecode::*;
