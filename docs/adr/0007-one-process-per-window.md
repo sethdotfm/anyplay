@@ -13,6 +13,7 @@ A window is a process. "OPEN IN NEW WINDOW" starts the same executable again wit
 ## Consequences
 
 - Closing a window ends its process, and the OS reclaims anything that the release steps missed.
-- Each window pays the fixed RAM cost again (the Empty budget, 80 MB).
+- Each window pays the fixed RAM cost again (the Empty budget in SPEC 11).
+- The new window does not go through `anyplay-jobs`, because the job guard kills its child when the parent closes.
 - On macOS a second process of the same bundle shows a second Dock icon.
 - Two windows that write the settings file can overwrite each other. The last writer wins, and settings are written only when the settings sheet closes.

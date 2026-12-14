@@ -51,7 +51,7 @@ cargo xtask package           # .app on macOS, zip on Windows
 ## Hard rules for the product
 
 - On open, run the header probe only. Work that reads the whole file is a job that the operator starts.
-- Every child process goes through `anyplay-jobs`, so close kills it.
+- Every child process goes through `anyplay-jobs`, so close kills it. The one exception is the new window (`crates/app/src/spawn.rs`): it is a peer process that must outlive this one (ADR 0007).
 - Close frees everything: the mpv core, child processes, file handles, the tap pipe. `release_loop` in ticket 049 enforces this.
 - A new dependency needs a reason in the commit message and a check of its effect on the package size.
 

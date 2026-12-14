@@ -1,3 +1,5 @@
+DISCLOSURE: This was written by an LLM.
+
 # AnyPlay
 
 AnyPlay is a small desktop player for checking recorded media. Open a file or a camera. AnyPlay shows the picture, the audio meters, the bit rate, the color tags and the metadata. You decide if the values are correct.
@@ -12,7 +14,7 @@ It is an internal MeyerPro tool for macOS (Apple Silicon) and Windows x64. The b
 - **Meters.** Up to 32 channels from all audio tracks: sample peak with peak hold, RMS, and the highest peak since RESET. Loudness to EBU R 128: momentary, short-term and integrated LUFS, and true peak in dBTP.
 - **Monitor.** SOLO, MUTE and MONITOR select which channels you hear. They do not change the meters.
 - **Tabs.** FILE, VIDEO, AUDIO, COLOR and METADATA show the values from the file header.
-- **MEASURE FILE.** This reads the whole file and gives the bit rate graph, the real frame rate, and the loudness of each track. It runs only when you press it.
+- **MEASURE FILE.** This reads the whole file and gives the bit rate graph, the real frame rate, and the whole-file loudness. The loudness source is the same as for the meters: the whole track for a stereo or surround track, otherwise the monitor pair. It runs only when you press it.
 - **Fault strip.** The top bar is grey when there is no fault. A caution is amber and a warning is red. Each one has a text label. Press it to go to the evidence.
 
 ![A file with no color tags: the COLOR ASSUMED caution and the amber badges](docs/images/color-assumed.png)
@@ -46,7 +48,7 @@ macOS: unzip `AnyPlay-macos-arm64.zip`. The app is not notarized, so clear the q
 xattr -dr com.apple.quarantine AnyPlay.app
 ```
 
-Windows: unzip `AnyPlay-windows-x64.zip` and start `anyplay.exe`. No installer.
+Windows: unzip `AnyPlay-windows-x64.zip` and start `anyplay.exe`. No installer. AnyPlay needs an OpenGL 2 graphics driver. On a PC without one (some virtual machines and remote sessions), it shows a message and does not open.
 
 ## Build
 
