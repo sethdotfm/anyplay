@@ -411,16 +411,50 @@ fn app_reactive_when_empty() {
         Duration::from_secs(30),
     );
     assert_eq!(code, Some(0), "{err}");
-    let settled: u64 = err
-        .split("settled-frames=")
-        .nth(1)
-        .and_then(|s| s.split_whitespace().next())
-        .and_then(|s| s.parse().ok())
-        .unwrap_or_else(|| panic!("no frame count in: {err}"));
+    assert!(err.contains("settled-frames="), "no frame count in: {err}");
+    let settled = frames_without_input(&err, 2000);
     assert!(
         settled < 5,
-        "{settled} frames after start-up in the 5 s after start-up of Empty:\n{err}"
+        "{settled} frames with no input in the 5 s after start-up of Empty:\n{err}"
     );
+}
+
+/// Frames after `from_ms` that no input event explains. An event (on a CI VM the window focus
+/// flips while other tests run) and egui's follow-up passes within 250 ms of it are input, not
+/// a repaint the app asked for on its own.
+fn frames_without_input(trace: &str, from_ms: u64) -> usize {
+    let mut last_event: Option<u64> = None;
+    let mut count = 0;
+    for line in trace
+        .lines()
+        .filter(|l| l.starts_with("anyplay-trace frame="))
+    {
+        let Some(at) = line
+            .split("at-ms=")
+            .nth(1)
+            .and_then(|s| s.split_whitespace().next())
+            .and_then(|s| s.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        if !line.contains("events=[]") {
+            last_event = Some(at);
+        } else if at > from_ms && !last_event.is_some_and(|e| at - e <= 250) {
+            count += 1;
+        }
+    }
+    count
+}
+
+#[test]
+fn frames_without_input_ignores_input_and_its_follow_ups() {
+    let trace = "anyplay-trace frame=1 at-ms=14 causes=[] events=[] focused=false
+anyplay-trace frame=6 at-ms=2100 causes=[] events=[\"WindowFocused\"] focused=true
+anyplay-trace frame=7 at-ms=2180 causes=[] events=[] focused=true
+anyplay-trace frame=8 at-ms=2290 causes=[] events=[] focused=true
+anyplay-trace frame=9 at-ms=3000 causes=[] events=[] focused=true
+anyplay-trace frames=9 settled-frames=4";
+    assert_eq!(frames_without_input(trace, 2000), 1);
 }
 
 #[test]
@@ -552,6 +586,18 @@ fn window_keeps_drawing_after_first_frame_with_16_channels() {
             .filter_map(|l| at("at-ms=", l))
             .filter(|t| (first..=first + 2000).contains(t))
             .collect();
+        if let Some(r) = err
+            .split("gl-renderer=\"")
+            .nth(1)
+            .and_then(|r| r.split('"').next())
+            && software_gl(r)
+        {
+            skip(
+                "window_keeps_drawing_after_first_frame_with_16_channels",
+                &format!("software GL ({r}) cannot draw at the display rate"),
+            );
+            return;
+        }
         assert!(frames.len() > 20, "run {run}: only {} frames", frames.len());
         worst.push(frames.windows(2).map(|w| w[1] - w[0]).max().unwrap());
     }
