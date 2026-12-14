@@ -1,0 +1,295 @@
+//! Live mode (SPEC 5, 7.11): which camera opens, the memory of choices, the open watcher and the
+//! mapping of a live error to the fault strip. The mpv side is in `mpv_player`, the session in
+//! `session`.
+
+use anyplay_capture::pairing::{Remembered, default_audio_input};
+use anyplay_capture::url::{Platform, UrlError};
+use anyplay_capture::{AudioInput, Camera, Devices, ListError, Mode, Permission};
+use anyplay_player::live::{
+    LiveError, LiveRequest, Permissions, Wanted, classify_open_failure, classify_timeout,
+};
+use anyplay_player::{EndReason, Event, LogLine};
+use anyplay_ui::model::FaultKind;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+/// After a failed open, mpv's log lines that explain it still arrive. Matches the player crate.
+const LOG_GRACE: Duration = Duration::from_millis(150);
+
+/// The device lists. A trait so that tests need no camera.
+pub trait Capture {
+    fn devices(&self) -> Result<Devices, ListError>;
+}
+
+pub struct SystemCapture;
+
+impl Capture for SystemCapture {
+    fn devices(&self) -> Result<Devices, ListError> {
+        anyplay_capture::list_devices()
+    }
+}
+
+/// A list that could not be read is the same to the operator as no devices.
+pub fn empty_devices() -> Devices {
+    Devices {
+        cameras: Vec::new(),
+        audio_inputs: Vec::new(),
+        camera_permission: Permission::NotDetermined,
+        audio_permission: Permission::NotDetermined,
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct Prefs {
+    mode: Option<Mode>,
+    audio: Option<Remembered>,
+}
+
+/// What the operator chose before. Keyed by `unique_id`, which survives a plug cycle. The
+/// settings file (SPEC 7.12) saves and loads it through `last_camera`, `prefs` and `restore`.
+#[derive(Clone, Debug, Default)]
+pub struct Memory {
+    last: Option<String>,
+    prefs: HashMap<String, Prefs>,
+}
+
+impl Memory {
+    pub fn last_camera(&self) -> Option<&str> {
+        self.last.as_deref()
+    }
+
+    /// The camera that OPEN CAMERA opens next time.
+    pub fn remember_camera(&mut self, camera: &Camera) {
+        self.last = Some(camera.unique_id.clone());
+    }
+
+    /// An explicit choice of the live input bar. NO AUDIO is a choice too, so a pairing by name
+    /// does not come back against it.
+    pub fn remember_choice(
+        &mut self,
+        camera: &Camera,
+        mode: Option<Mode>,
+        audio: Option<&AudioInput>,
+    ) {
+        self.remember_camera(camera);
+        self.prefs.insert(
+            camera.unique_id.clone(),
+            Prefs {
+                mode,
+                audio: Some(match audio {
+                    Some(a) => Remembered::Input(a.name.clone()),
+                    None => Remembered::NoAudio,
+                }),
+            },
+        );
+    }
+}
+
+/// Indexes into the device lists that were read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Selection {
+    pub camera: usize,
+    /// Into the camera's modes. Zero when the camera lists none.
+    pub mode: usize,
+    pub audio: Option<usize>,
+}
+
+fn same_mode(a: &Mode, b: &Mode) -> bool {
+    a.width == b.width && a.height == b.height && (a.fps - b.fps).abs() < 0.005
+}
+
+/// OPEN CAMERA: the remembered camera if it is still there, else the first one. `None` when
+/// there is no camera.
+pub fn choose(devices: &Devices, memory: &Memory) -> Option<Selection> {
+    if devices.cameras.is_empty() {
+        return None;
+    }
+    let camera = memory
+        .last
+        .as_deref()
+        .and_then(|id| devices.cameras.iter().position(|c| c.unique_id == id))
+        .unwrap_or(0);
+    Some(for_camera(devices, memory, camera))
+}
+
+/// The remembered mode and pairing of a camera, else its first mode and the pairing by name.
+pub fn for_camera(devices: &Devices, memory: &Memory, camera: usize) -> Selection {
+    let cam = &devices.cameras[camera];
+    let prefs = memory.prefs.get(&cam.unique_id);
+    let mode = prefs
+        .and_then(|p| p.mode)
+        .and_then(|m| cam.modes.iter().position(|x| same_mode(x, &m)))
+        .unwrap_or(0);
+    let audio = default_audio_input(
+        &cam.name,
+        &devices.audio_inputs,
+        prefs.and_then(|p| p.audio.as_ref()),
+    );
+    Selection {
+        camera,
+        mode,
+        audio,
+    }
+}
+
+/// The indexes of `OpenCameraWith`, checked against the lists. A new camera takes its own mode
+/// and pairing: the indexes that the bar sends then belong to the old camera. `None` for a camera
+/// that is not in the list.
+pub fn resolve(
+    devices: &Devices,
+    memory: &Memory,
+    current: Option<usize>,
+    camera: usize,
+    mode: usize,
+    audio: Option<usize>,
+) -> Option<Selection> {
+    let cam = devices.cameras.get(camera)?;
+    if current != Some(camera) {
+        return Some(for_camera(devices, memory, camera));
+    }
+    Some(Selection {
+        camera,
+        mode: mode.min(cam.modes.len().saturating_sub(1)),
+        audio: audio.filter(|i| *i < devices.audio_inputs.len()),
+    })
+}
+
+pub fn request(devices: &Devices, s: Selection) -> Result<LiveRequest, UrlError> {
+    let camera = &devices.cameras[s.camera];
+    let audio = s
+        .audio
+        .and_then(|i| devices.audio_inputs.get(i).map(|a| (a, i)));
+    LiveRequest::new(
+        Platform::current(),
+        Some((camera, s.camera)),
+        audio,
+        camera.modes.get(s.mode),
+        None,
+    )
+}
+
+pub fn permissions(d: &Devices) -> Permissions {
+    Permissions {
+        camera: d.camera_permission,
+        audio: d.audio_permission,
+    }
+}
+
+/// A denied permission fails at once, with no core made.
+pub fn denied(wanted: Wanted, perms: Permissions) -> Option<LiveError> {
+    if wanted.video && perms.camera == Permission::Denied {
+        Some(LiveError::NoCameraPermission)
+    } else if wanted.audio && perms.audio == Permission::Denied {
+        Some(LiveError::NoAudioInputPermission)
+    } else {
+        None
+    }
+}
+
+/// "1920x1080 30 fps", with the exact rate of a fractional mode.
+pub fn mode_text(m: &Mode) -> String {
+    let fps = if (m.fps - m.fps.round()).abs() < 0.005 {
+        format!("{}", m.fps.round() as i64)
+    } else {
+        let t = format!("{:.2}", m.fps);
+        t.trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
+    format!("{}x{} {} fps", m.width, m.height, fps)
+}
+
+/// The fault for the strip and the picture area, and the line of reason that goes with it.
+pub fn fault(e: &LiveError) -> (FaultKind, String) {
+    match e {
+        LiveError::CameraDisconnected => (FaultKind::CameraDisconnected, String::new()),
+        LiveError::NoCameraPermission => (FaultKind::NoCameraPermission, String::new()),
+        LiveError::NoAudioInputPermission => (FaultKind::NoAudioInputPermission, String::new()),
+        LiveError::Other(reason) => (FaultKind::CannotPlayThisFile, reason.clone()),
+    }
+}
+
+#[derive(Debug)]
+enum Phase {
+    Opening,
+    /// The open failed and the log lines are still coming in.
+    Failing {
+        at: Instant,
+        reason: String,
+    },
+    Open,
+    Done,
+}
+
+/// Reads the core events of one live open and says when it failed, and why. The same rules as
+/// the player crate's `LiveSession`, which owns its core and so cannot hold the render context.
+#[derive(Debug)]
+pub struct Watch {
+    wanted: Wanted,
+    perms: Permissions,
+    deadline: Instant,
+    phase: Phase,
+}
+
+impl Watch {
+    pub fn new(wanted: Wanted, perms: Permissions, now: Instant, timeout: Duration) -> Self {
+        Self {
+            wanted,
+            perms,
+            deadline: now + timeout,
+            phase: Phase::Opening,
+        }
+    }
+
+    /// A core event. `log` gives mpv's recent lines, read only when a failure needs them.
+    pub fn event(
+        &mut self,
+        ev: &Event,
+        now: Instant,
+        log: &dyn Fn() -> Vec<LogLine>,
+    ) -> Option<LiveError> {
+        match (&self.phase, ev) {
+            (Phase::Opening, Event::FileLoaded) => self.phase = Phase::Open,
+            (Phase::Opening, Event::LoadFailed { reason, .. }) => {
+                self.phase = Phase::Failing {
+                    at: now,
+                    reason: reason.clone(),
+                }
+            }
+            (Phase::Open, Event::PlaybackFailed { reason, .. }) => {
+                self.phase = Phase::Done;
+                let e = classify_open_failure(reason, &log(), self.wanted, self.perms);
+                // A stream that was running and stops is a lost device, whatever the text.
+                return Some(match e {
+                    LiveError::Other(_) => LiveError::CameraDisconnected,
+                    e => e,
+                });
+            }
+            (Phase::Open, Event::EndFile(EndReason::Eof | EndReason::Stop)) => {
+                self.phase = Phase::Done;
+                return Some(LiveError::CameraDisconnected);
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// The clock: the grace after a failed open, and the open deadline.
+    pub fn poll(&mut self, now: Instant, log: &dyn Fn() -> Vec<LogLine>) -> Option<LiveError> {
+        match &self.phase {
+            Phase::Failing { at, reason } if now.duration_since(*at) >= LOG_GRACE => {
+                let e = classify_open_failure(reason, &log(), self.wanted, self.perms);
+                self.phase = Phase::Done;
+                Some(e)
+            }
+            Phase::Opening if now >= self.deadline => {
+                self.phase = Phase::Done;
+                Some(classify_timeout(self.wanted, self.perms))
+            }
+            _ => None,
+        }
+    }
+
+    /// True while the open can still fail on a timer, so the window must wake for it.
+    pub fn pending(&self) -> bool {
+        matches!(self.phase, Phase::Opening | Phase::Failing { .. })
+    }
+}

@@ -4,9 +4,11 @@
 
 use crate::audio::{AudioCmd, AudioSnapshot, MeterSink, TrackInfo, step_meters};
 use crate::faults::{PlayerFault, PlayerFaultKind};
+use crate::live::Watch;
 use crate::session::{PictureInfo, Player, PlayerEvent};
 use crate::transport::{Cmd, TransportState};
 use crate::video::Surface;
+use anyplay_player::live::{LiveRequest, OPEN_TIMEOUT, Permissions};
 use anyplay_player::video_info::{
     DropCounter, Fault as LogFault, FaultTracker, VideoReport, read_video_info,
 };
@@ -27,6 +29,12 @@ struct Window {
     attach_id: u64,
 }
 
+/// A camera session: no timeline, no transport, and the sound is always on.
+struct Live {
+    watch: Watch,
+    first_frame_at: Option<Instant>,
+}
+
 pub struct MpvPlayer {
     core: Arc<Core>,
     window: Option<Window>,
@@ -44,6 +52,7 @@ pub struct MpvPlayer {
     /// Capped: a file that fails on every frame must not grow this without bound.
     faults: Vec<PlayerFault>,
     t0: Instant,
+    live: Option<Live>,
 }
 
 const MAX_FAULTS: usize = 200;
@@ -68,6 +77,36 @@ impl MpvPlayer {
             attach_id,
         });
         Ok(p)
+    }
+
+    /// A camera in the window. The request's options carry the low-latency profile.
+    pub fn windowed_live(
+        request: &LiveRequest,
+        perms: Permissions,
+        surface: &Surface,
+        ctx: &egui::Context,
+    ) -> Result<Self, String> {
+        let mut p = Self::windowed(&request.options(), surface, ctx)?;
+        p.set_live(request, perms);
+        Ok(p)
+    }
+
+    /// A live source with no window, with the caller's options (`VideoOut::Null`).
+    pub fn headless_live(
+        options: &Options,
+        request: &LiveRequest,
+        perms: Permissions,
+    ) -> Result<Self, String> {
+        let mut p = Self::create(options, None)?;
+        p.set_live(request, perms);
+        Ok(p)
+    }
+
+    fn set_live(&mut self, request: &LiveRequest, perms: Permissions) {
+        self.live = Some(Live {
+            watch: Watch::new(request.wanted, perms, Instant::now(), OPEN_TIMEOUT),
+            first_frame_at: None,
+        });
     }
 
     /// No window: use options with `VideoOut::Null`. The caller polls on its own clock.
@@ -98,6 +137,7 @@ impl MpvPlayer {
             tracker: FaultTracker::default(),
             faults: Vec::new(),
             t0: Instant::now(),
+            live: None,
         })
     }
 
@@ -140,7 +180,7 @@ impl MpvPlayer {
 
     /// Audio is on only for forward play up to 2x, and the meters follow.
     fn sync_audio(&mut self) {
-        let on = self.transport.audio_on();
+        let on = self.live.is_some() || self.transport.audio_on();
         let pts = audio_position(&self.core).unwrap_or(0.0);
         if let Some(t) = self.tap.as_mut() {
             t.set_audio_on(on, pts);
@@ -167,7 +207,15 @@ impl Player for MpvPlayer {
         }
         let now = self.t0.elapsed().as_secs_f64();
         while let Some(ev) = self.core.next_event(Duration::ZERO) {
-            let _ = self.transport.on_event(&*self.core, &ev, now);
+            if self.live.is_none() {
+                let _ = self.transport.on_event(&*self.core, &ev, now);
+            }
+            if let Some(l) = self.live.as_mut() {
+                let core = &self.core;
+                if let Some(e) = l.watch.event(&ev, Instant::now(), &|| core.log_tail()) {
+                    out.push(PlayerEvent::LiveFailed(e));
+                }
+            }
             if let Some(f) = self.tracker.observe(&ev)
                 && self.faults.len() < MAX_FAULTS
             {
@@ -198,14 +246,26 @@ impl Player for MpvPlayer {
                         self.first_frame_sent = true;
                         // The load itself drops frames while mpv starts up; only later drops count.
                         self.drops.reset(&*self.core);
+                        if let Some(l) = self.live.as_mut() {
+                            l.first_frame_at = Some(Instant::now());
+                        }
                         out.push(PlayerEvent::FirstFrame);
                     }
                 }
-                Event::LoadFailed { reason, .. } => out.push(PlayerEvent::LoadFailed(reason)),
-                Event::PlaybackFailed { reason, .. } => {
+                // A camera classifies its failures itself.
+                Event::LoadFailed { reason, .. } if self.live.is_none() => {
+                    out.push(PlayerEvent::LoadFailed(reason))
+                }
+                Event::PlaybackFailed { reason, .. } if self.live.is_none() => {
                     out.push(PlayerEvent::PlaybackFailed(reason))
                 }
                 _ => {}
+            }
+        }
+        if let Some(l) = self.live.as_mut() {
+            let core = &self.core;
+            if let Some(e) = l.watch.poll(Instant::now(), &|| core.log_tail()) {
+                out.push(PlayerEvent::LiveFailed(e));
             }
         }
         out
@@ -226,6 +286,10 @@ impl Player for MpvPlayer {
     }
 
     fn command(&mut self, cmd: Cmd, now: f64) {
+        // A camera has no timeline: the transport keys do nothing.
+        if self.live.is_some() {
+            return;
+        }
         let (t, core) = (&mut self.transport, &*self.core);
         let _ = match cmd {
             Cmd::Toggle => t.toggle(core, now),
@@ -246,9 +310,13 @@ impl Player for MpvPlayer {
     }
 
     fn tick(&mut self, now: f64) -> bool {
-        let _ = self.transport.tick(&*self.core, now);
-        self.sync_audio();
-        let playing = self.transport.shuttle().is_playing();
+        let playing = if self.live.is_some() {
+            true
+        } else {
+            let _ = self.transport.tick(&*self.core, now);
+            self.sync_audio();
+            self.transport.shuttle().is_playing()
+        };
         let pts = audio_position(&self.core);
         match self.tap.as_mut() {
             Some(tap) => step_meters(tap, playing, now, pts),
@@ -257,6 +325,13 @@ impl Player for MpvPlayer {
     }
 
     fn transport(&self) -> TransportState {
+        if let Some(l) = &self.live {
+            // The readout counts the time since the first frame.
+            return TransportState {
+                position: l.first_frame_at.map_or(0.0, |t| t.elapsed().as_secs_f64()),
+                ..TransportState::default()
+            };
+        }
         let sh = self.transport.shuttle();
         TransportState {
             playing: sh.is_playing(),

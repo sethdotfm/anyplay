@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-pub const USAGE: &str = "usage: anyplay [PATH] [--exit-after-first-frame] [--exit-after-ms N] [--screenshot FILE.ppm] [--check-play]";
+pub const USAGE: &str = "usage: anyplay [PATH | --camera] [--exit-after-first-frame] [--exit-after-ms N] [--screenshot FILE.ppm] [--check-play]";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cli {
@@ -16,6 +16,8 @@ pub struct Cli {
     pub screenshot: Option<PathBuf>,
     /// Presses Space, waits, presses Space, and exits 0 if the playhead moved and playback stopped.
     pub check_play: bool,
+    /// Opens the camera at start, as OPEN CAMERA does. A path wins over it.
+    pub camera: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +61,7 @@ impl Cli {
                 "--" => only_paths = true,
                 "--exit-after-first-frame" => cli.exit_after_first_frame = true,
                 "--check-play" => cli.check_play = true,
+                "--camera" => cli.camera = true,
                 "--screenshot" => {
                     let v = args
                         .next()

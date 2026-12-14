@@ -5,14 +5,16 @@ use crate::cli::Cli;
 use crate::keys::{self, Binding};
 use crate::measure::RealTools;
 use crate::mpv_player::MpvPlayer;
-use crate::session::{FailKind, Player, Session, State};
+use crate::session::{FailKind, LiveState, Player, Session, State};
 use crate::transport::{Cmd, readout};
 use crate::video::Surface;
 use anyplay_player::Options;
 use anyplay_ui::action::Action;
 use anyplay_ui::fonts;
+use anyplay_ui::labels;
 use anyplay_ui::model::{
-    Fault, FaultKind, Picture, Session as UiSession, TopBar, Transport as UiTransport, ViewModel,
+    Fault, FaultKind, Field, Picture, Row, Session as UiSession, TopBar, Transport as UiTransport,
+    ViewModel,
 };
 use anyplay_ui::shell::Shell;
 use anyplay_ui::theme;
@@ -89,6 +91,10 @@ pub fn view_model(session: &mut Session, settings_open: bool) -> ViewModel {
             vm.faults = session.transient_faults(std::time::Instant::now());
             return vm;
         }
+        State::Live(phase) => {
+            let phase = phase.clone();
+            return live_view_model(session, vm, &phase);
+        }
         State::Opening { path } | State::Ready { path } => (path.clone(), None),
         State::Failed { path, failure } => (path.clone(), Some(failure.clone())),
     };
@@ -120,12 +126,18 @@ pub fn view_model(session: &mut Session, settings_open: bool) -> ViewModel {
     }
     picture.badges = file.badges;
     vm.picture = picture;
+    vm.faults.extend(file.faults);
+    vm.marks = file.marks;
+    fill_playback(session, &mut vm);
+    vm
+}
+
+/// The meters and the timecode readout, which a file and a camera show the same way.
+fn fill_playback(session: &mut Session, vm: &mut ViewModel) {
     let av = session.audio_view(vm.audio.true_peak_limit_dbtp);
     vm.audio = av.audio;
     vm.loudness = av.loudness;
     vm.faults.extend(av.faults);
-    vm.faults.extend(file.faults);
-    vm.marks = file.marks;
     let st = session.transport();
     let r = readout(&session.time, st.position);
     vm.transport = UiTransport {
@@ -139,6 +151,50 @@ pub fn view_model(session: &mut Session, settings_open: bool) -> ViewModel {
         frame_approximate: r.frame_approximate,
         frame_rate: r.frame_rate,
     };
+}
+
+/// The view of a camera session: the live bar, the device rows, no file jobs.
+fn live_view_model(session: &mut Session, mut vm: ViewModel, phase: &LiveState) -> ViewModel {
+    vm.session = UiSession::Live;
+    let (video, mode, audio) = session.live_selectors();
+    vm.video_in = video;
+    vm.mode = mode;
+    vm.audio_in = audio;
+    let names = session.live_names();
+    if let Some((camera, mode, _)) = &names {
+        vm.top_bar = TopBar {
+            name: camera.clone(),
+            path: String::new(),
+            summary: mode.clone(),
+        };
+    }
+    let file = session.file_view(false);
+    vm.tabs = file.tabs;
+    if let Some((camera, mode, audio)) = names {
+        let text = |v: Option<String>| v.map_or(Field::NotSet, Field::Header);
+        vm.tabs.file.rows = vec![
+            Row::new(labels::VIDEO_IN, Field::Header(camera)),
+            Row::new(labels::MODE, text(mode)),
+            Row::new(
+                labels::AUDIO_IN,
+                Field::Header(audio.unwrap_or_else(|| labels::NO_AUDIO.to_owned())),
+            ),
+        ];
+    }
+    let mut picture = Picture::default();
+    if let Some(info) = session.picture() {
+        picture.aspect = info.aspect;
+    }
+    if let LiveState::Failed(e) = phase {
+        let (kind, reason) = crate::live::fault(e);
+        picture.error = Some((Fault::new(kind.clone()), reason));
+        vm.faults.push(Fault::new(kind));
+    }
+    picture.badges = file.badges;
+    vm.picture = picture;
+    vm.faults.extend(file.faults);
+    vm.marks = file.marks;
+    fill_playback(session, &mut vm);
     vm
 }
 
@@ -153,6 +209,7 @@ impl AnyPlay {
         );
         let (s, ctx) = (surface.clone(), cc.egui_ctx.clone());
         let wake_ctx = cc.egui_ctx.clone();
+        let (ls, lctx) = (surface.clone(), cc.egui_ctx.clone());
         let session = Session::with_tools(
             Box::new(move || {
                 MpvPlayer::windowed(&Options::default(), &s, &ctx)
@@ -161,6 +218,13 @@ impl AnyPlay {
             Arc::new(RealTools::locate(None)),
             // Runs on a job thread: it only asks egui to repaint.
             Some(Arc::new(move || wake_ctx.request_repaint())),
+        )
+        .with_live(
+            Arc::new(crate::live::SystemCapture),
+            Box::new(move |request, perms| {
+                MpvPlayer::windowed_live(request, perms, &ls, &lctx)
+                    .map(|p| Box::new(p) as Box<dyn Player>)
+            }),
         );
         let mut app = Self {
             session,
@@ -183,6 +247,8 @@ impl AnyPlay {
         };
         if let Some(path) = app.cli.open.clone() {
             app.session.open(&path);
+        } else if app.cli.camera {
+            app.session.open_camera();
         }
         app
     }
@@ -235,6 +301,13 @@ impl AnyPlay {
                 }
             }
             Action::Fault(kind) => self.session.note_fault(kind, std::time::Instant::now()),
+            Action::OpenCamera => self.session.open_camera(),
+            Action::OpenCameraWith {
+                camera,
+                mode,
+                audio,
+            } => self.session.open_camera_with(camera, mode, audio),
+            Action::RefreshDevices => self.session.refresh_devices(),
             Action::ShowSettings => self.settings_open = true,
             Action::HideSettings => self.settings_open = false,
             // Other actions belong to the tickets that wire them.
@@ -304,6 +377,10 @@ impl AnyPlay {
         if self.session.has_transient() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
+        // The open deadline of a camera is a timer: nothing else wakes the window if it hangs.
+        if matches!(self.session.state(), State::Live(LiveState::Opening)) {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
         if backward || seeking || self.meters_moving {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
@@ -327,7 +404,9 @@ impl AnyPlay {
             return;
         }
         match self.session.state() {
-            State::Ready { .. } | State::Failed { .. } => {
+            State::Ready { .. }
+            | State::Failed { .. }
+            | State::Live(LiveState::Ready | LiveState::Failed(_) | LiveState::NoCamera) => {
                 let since = *self.ready_since.get_or_insert_with(Instant::now);
                 if since.elapsed() > Duration::from_millis(600) {
                     if !self.shot_asked {

@@ -4,11 +4,14 @@
 use crate::audio::{AudioCmd, AudioSnapshot, AudioState, AudioView};
 use crate::faults::{self, FaultInputs, PlayerFault};
 use crate::info::{self, Facts};
+use crate::live::{self, Capture, Memory, Selection};
 use crate::measure::{HeaderProbe, Measure, NoTools, Tools, Wake};
 use crate::transport::{Cmd, TimeBase, TransportState, snap_rate};
+use anyplay_capture::{Camera, Devices, Mode};
+use anyplay_player::live::{LiveError, LiveRequest, Permissions};
 use anyplay_player::video_info::VideoReport;
 use anyplay_probe::{MediaInfo, start_timecode};
-use anyplay_ui::model::{Badge, Fault, FaultKind, Job, Mark, Tabs};
+use anyplay_ui::model::{Badge, Fault, FaultKind, Job, Mark, Selector, Tabs};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -59,6 +62,18 @@ pub enum State {
         path: PathBuf,
         failure: Failure,
     },
+    /// A camera or an audio input (SPEC 5). There is no path and no file.
+    Live(LiveState),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiveState {
+    /// The lists have no camera. No player.
+    NoCamera,
+    Opening,
+    Ready,
+    /// The reason stays until the next open or close.
+    Failed(LiveError),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +81,8 @@ pub enum PlayerEvent {
     FirstFrame,
     LoadFailed(String),
     PlaybackFailed(String),
+    /// A camera session ended or never opened, with the reason that the player worked out.
+    LiveFailed(LiveError),
 }
 
 /// The picture of the open file, once mpv knows it.
@@ -119,6 +136,26 @@ pub trait Player {
 
 pub type Factory = Box<dyn FnMut() -> Result<Box<dyn Player>, String>>;
 
+/// Makes the player of a camera session. The permissions were checked before.
+pub type LiveFactory = Box<dyn FnMut(&LiveRequest, Permissions) -> Result<Box<dyn Player>, String>>;
+
+/// The device that the session opened last.
+#[derive(Clone, Debug)]
+struct Current {
+    camera: Camera,
+    mode: Option<Mode>,
+    audio: Option<anyplay_capture::AudioInput>,
+}
+
+struct LiveCtx {
+    capture: Arc<dyn Capture>,
+    factory: Option<LiveFactory>,
+    /// As read when OPEN CAMERA ran or a selector opened: the bar's indexes point into it.
+    devices: Devices,
+    current: Option<Current>,
+    memory: Memory,
+}
+
 pub struct Session {
     state: State,
     player: Option<Box<dyn Player>>,
@@ -141,6 +178,7 @@ pub struct Session {
     dropped_first_time: Option<f64>,
     /// Faults that clear on their own: a kind and when it was noted.
     transient: Vec<(FaultKind, Instant)>,
+    live: LiveCtx,
 }
 
 /// How long ONE FILE ONLY stays in the strip (SPEC 9).
@@ -198,7 +236,21 @@ impl Session {
             report: None,
             dropped_first_time: None,
             transient: Vec::new(),
+            live: LiveCtx {
+                capture: Arc::new(live::SystemCapture),
+                factory: None,
+                devices: live::empty_devices(),
+                current: None,
+                memory: Memory::default(),
+            },
         }
+    }
+
+    /// The camera side of the session: where the device lists come from and how a player is made.
+    pub fn with_live(mut self, capture: Arc<dyn Capture>, factory: LiveFactory) -> Self {
+        self.live.capture = capture;
+        self.live.factory = Some(factory);
+        self
     }
 
     pub fn state(&self) -> &State {
@@ -207,7 +259,7 @@ impl Session {
 
     pub fn path(&self) -> Option<&Path> {
         match &self.state {
-            State::Empty => None,
+            State::Empty | State::Live(_) => None,
             State::Opening { path } | State::Ready { path } | State::Failed { path, .. } => {
                 Some(path)
             }
@@ -230,8 +282,10 @@ impl Session {
 
     /// True when the meters moved, so the window should repaint soon.
     pub fn tick(&mut self, now: f64) -> bool {
-        if matches!(self.state, State::Ready { .. })
-            && let Some(p) = self.player.as_mut()
+        if matches!(
+            self.state,
+            State::Ready { .. } | State::Live(LiveState::Ready)
+        ) && let Some(p) = self.player.as_mut()
         {
             return p.tick(now);
         }
@@ -300,6 +354,7 @@ impl Session {
     /// Runs the release steps. The state is Empty when this returns.
     pub fn close(&mut self) {
         self.release();
+        self.live.current = None;
         self.state = State::Empty;
     }
 
@@ -333,6 +388,7 @@ impl Session {
         self.audio.clear();
         self.forget_file();
         self.transient.clear();
+        self.live.current = None;
         let path = path.to_path_buf();
         // Nothing runs for a path that cannot open: no core, so no handle to free.
         if let Some(failure) = classify(&path) {
@@ -381,6 +437,22 @@ impl Session {
         };
         let events = player.poll();
         for ev in events {
+            if let State::Live(phase) = &self.state {
+                match (ev, phase) {
+                    (PlayerEvent::FirstFrame, LiveState::Opening) => {
+                        self.first_frame = self.opened_at.map(|t| t.elapsed());
+                        self.state = State::Live(LiveState::Ready);
+                        changed = true;
+                    }
+                    (PlayerEvent::LiveFailed(e), LiveState::Opening | LiveState::Ready) => {
+                        self.fail_live(e);
+                        changed = true;
+                        break;
+                    }
+                    _ => {}
+                }
+                continue;
+            }
             let Some(path) = self.path().map(Path::to_path_buf) else {
                 break;
             };
@@ -594,5 +666,183 @@ impl Session {
         for h in done {
             let _ = h.join();
         }
+    }
+}
+
+/// Live mode: OPEN CAMERA and the live input bar.
+impl Session {
+    pub fn memory(&self) -> &Memory {
+        &self.live.memory
+    }
+
+    /// The settings file loads and saves the choices through this.
+    pub fn memory_mut(&mut self) -> &mut Memory {
+        &mut self.live.memory
+    }
+
+    pub fn is_live(&self) -> bool {
+        matches!(self.state, State::Live(_))
+    }
+
+    /// The lists are read when OPEN CAMERA runs and when a selector opens (SPEC 7.11). A list
+    /// that cannot be read is an empty one. An open session is not touched.
+    pub fn refresh_devices(&mut self) {
+        self.live.devices = self
+            .live
+            .capture
+            .devices()
+            .unwrap_or_else(|_| live::empty_devices());
+    }
+
+    /// OPEN CAMERA: the camera used last, or the first one, with its remembered mode and pairing.
+    pub fn open_camera(&mut self) {
+        self.refresh_devices();
+        match live::choose(&self.live.devices, &self.live.memory) {
+            Some(sel) => {
+                let cam = self.live.devices.cameras[sel.camera].clone();
+                self.live.memory.remember_camera(&cam);
+                self.start_live(sel);
+            }
+            None => {
+                self.reset_for_open();
+                self.live.current = None;
+                self.state = State::Live(LiveState::NoCamera);
+            }
+        }
+    }
+
+    /// A choice in the live input bar: closes the session and opens it again.
+    pub fn open_camera_with(&mut self, camera: usize, mode: usize, audio: Option<usize>) {
+        let devices = &self.live.devices;
+        let current = self.live.current.as_ref().and_then(|c| {
+            devices
+                .cameras
+                .iter()
+                .position(|x| x.unique_id == c.camera.unique_id)
+        });
+        let Some(sel) = live::resolve(devices, &self.live.memory, current, camera, mode, audio)
+        else {
+            return;
+        };
+        let cam = devices.cameras[sel.camera].clone();
+        let mode = cam.modes.get(sel.mode).copied();
+        let audio_input = sel.audio.and_then(|i| devices.audio_inputs.get(i)).cloned();
+        self.live
+            .memory
+            .remember_choice(&cam, mode, audio_input.as_ref());
+        self.start_live(sel);
+    }
+
+    fn reset_for_open(&mut self) {
+        self.release();
+        self.first_frame = None;
+        self.time = TimeBase::default();
+        self.audio.clear();
+        self.forget_file();
+        self.transient.clear();
+    }
+
+    fn start_live(&mut self, sel: Selection) {
+        self.reset_for_open();
+        let devices = &self.live.devices;
+        let camera = devices.cameras[sel.camera].clone();
+        let mode = camera.modes.get(sel.mode).copied();
+        let audio = sel.audio.and_then(|i| devices.audio_inputs.get(i)).cloned();
+        let request = live::request(devices, sel);
+        let perms = live::permissions(devices);
+        self.live.current = Some(Current {
+            camera,
+            mode,
+            audio,
+        });
+        let request = match request {
+            Ok(r) => r,
+            Err(e) => {
+                return self.state =
+                    State::Live(LiveState::Failed(LiveError::Other(e.to_string())));
+            }
+        };
+        if let Some(e) = live::denied(request.wanted, perms) {
+            self.state = State::Live(LiveState::Failed(e));
+            return;
+        }
+        let made = match self.live.factory.as_mut() {
+            Some(make) => make(&request, perms),
+            None => Err("no capture".to_owned()),
+        };
+        match made {
+            Ok(mut player) => match player.load(Path::new(&request.url)) {
+                Ok(()) => {
+                    self.player = Some(player);
+                    self.time.rate = mode.and_then(|m| snap_rate(m.fps));
+                    self.opened_at = Some(Instant::now());
+                    self.state = State::Live(LiveState::Opening);
+                }
+                Err(e) => {
+                    self.player = Some(player);
+                    self.fail_live(LiveError::Other(e));
+                }
+            },
+            Err(e) => self.state = State::Live(LiveState::Failed(LiveError::Other(e))),
+        }
+    }
+
+    /// A camera session ends: the same release steps as any other end (SPEC 10.2).
+    fn fail_live(&mut self, e: LiveError) {
+        self.release();
+        self.state = State::Live(LiveState::Failed(e));
+    }
+
+    /// The three selectors of the live input bar, from the lists and the device in use.
+    pub fn live_selectors(&self) -> (Selector, Selector, Selector) {
+        let devices = &self.live.devices;
+        let current = self.live.current.as_ref();
+        let cameras = devices.cameras.iter().map(|c| c.name.clone()).collect();
+        let video = Selector {
+            options: cameras,
+            selected: current.and_then(|c| {
+                devices
+                    .cameras
+                    .iter()
+                    .position(|x| x.unique_id == c.camera.unique_id)
+            }),
+        };
+        let modes: &[Mode] = current.map_or(&[], |c| {
+            devices
+                .cameras
+                .iter()
+                .find(|x| x.unique_id == c.camera.unique_id)
+                .map_or(&c.camera.modes, |x| &x.modes)
+        });
+        let mode = Selector {
+            options: modes.iter().map(live::mode_text).collect(),
+            selected: current
+                .and_then(|c| c.mode)
+                .and_then(|m| modes.iter().position(|x| x == &m)),
+        };
+        let audio = Selector {
+            options: devices
+                .audio_inputs
+                .iter()
+                .map(|a| a.name.clone())
+                .collect(),
+            selected: current.and_then(|c| c.audio.as_ref()).and_then(|a| {
+                devices
+                    .audio_inputs
+                    .iter()
+                    .position(|x| x.unique_id == a.unique_id)
+            }),
+        };
+        (video, mode, audio)
+    }
+
+    /// The name of the camera in use, and its mode, for the top bar and the FILE tab.
+    pub fn live_names(&self) -> Option<(String, Option<String>, Option<String>)> {
+        let c = self.live.current.as_ref()?;
+        Some((
+            c.camera.name.clone(),
+            c.mode.as_ref().map(live::mode_text),
+            c.audio.as_ref().map(|a| a.name.clone()),
+        ))
     }
 }
