@@ -5,6 +5,7 @@ pub mod events;
 pub mod options;
 pub mod render;
 pub(crate) mod sys;
+pub mod tap;
 pub mod transport;
 pub mod video_info;
 
@@ -12,6 +13,7 @@ pub use core::{Core, Error, ObserveFormat, Track, TrackKind};
 pub use events::{EndReason, Event, LogLevel, LogLine, PropValue};
 pub use options::{AudioOut, Options, VideoOut};
 pub use render::{GlLoader, RenderContext, SwFormat, Waker};
+pub use tap::{StreamFilter, TapError, TapSession, TapStats, audio_position, audio_tracks};
 pub use transport::{Backend, SeekCoalescer, Shuttle, Transport};
 pub use video_info::{
     DisplaySettings, DropCounter, DroppedFrames, Fault, FaultTracker, VideoReport, read_video_info,

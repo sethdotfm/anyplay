@@ -1,0 +1,502 @@
+//! The audio tap in real mpv. Levels come from the generated media (`cargo xtask gen-media`) and
+//! are compared with its manifest.
+
+mod common;
+
+use anyplay_meters::graph::Monitor;
+use anyplay_meters::parse::LoudnessSource;
+use anyplay_player::{Core, Event, Options, TapSession, audio_position};
+use common::*;
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
+struct Rig {
+    core: Core,
+    tap: Option<TapSession>,
+    clock: Instant,
+}
+
+impl Rig {
+    fn open_with(name: &str, options: Options) -> Rig {
+        let core = Core::create(&options).unwrap();
+        core.load(&media(name)).unwrap();
+        core.wait_for(Duration::from_secs(10), |e| match e {
+            Event::FileLoaded => Some(()),
+            Event::LoadFailed { reason, .. } => panic!("load failed: {reason}"),
+            _ => None,
+        })
+        .expect("loaded");
+        let tap = TapSession::start_for_core(&core).unwrap();
+        Rig {
+            core,
+            tap,
+            clock: Instant::now(),
+        }
+    }
+
+    fn open(name: &str) -> Rig {
+        Self::open_with(name, Options::null())
+    }
+
+    fn tap(&mut self) -> &mut TapSession {
+        self.tap.as_mut().expect("the file has audio")
+    }
+
+    fn now(&self) -> f64 {
+        self.clock.elapsed().as_secs_f64()
+    }
+
+    fn play(&self) {
+        self.core.set_property("pause", "no").unwrap();
+    }
+
+    /// One UI update.
+    fn step(&mut self) {
+        while self.core.next_event(Duration::ZERO).is_some() {}
+        let (now, pts) = (self.now(), audio_position(&self.core));
+        if let Some(t) = self.tap.as_mut() {
+            t.update(now, pts);
+        }
+    }
+
+    fn run_for(&mut self, d: Duration) {
+        let end = Instant::now() + d;
+        while Instant::now() < end {
+            self.step();
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    }
+
+    /// Plays until the end of the file, then lets the last frames through.
+    fn play_to_end(&mut self) {
+        self.core
+            .observe("eof-reached", anyplay_player::ObserveFormat::Flag)
+            .unwrap();
+        self.play();
+        let end = Instant::now() + Duration::from_secs(25);
+        let mut eof = false;
+        while !eof && Instant::now() < end {
+            let (now, pts) = (self.now(), audio_position(&self.core));
+            if let Some(t) = self.tap.as_mut() {
+                t.update(now, pts);
+            }
+            if let Some(ev) = self.core.next_event(Duration::from_millis(8)) {
+                eof = matches!(&ev, Event::Property { name, value } if name == "eof-reached" && value.as_bool() == Some(true));
+            }
+        }
+        assert!(eof, "did not reach the end");
+        self.run_for(Duration::from_millis(500));
+    }
+
+    fn seek(&mut self, t: f64) {
+        self.core
+            .command(&["seek", &t.to_string(), "absolute+exact"])
+            .unwrap();
+        self.tap().seek(t);
+    }
+}
+
+struct Expect {
+    silent: bool,
+    peak: f64,
+    rms: f64,
+}
+
+fn expected(name: &str) -> Vec<Expect> {
+    let m = manifest();
+    m["files"][name]["expected"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| Expect {
+            silent: e["silent"].as_bool().unwrap(),
+            peak: e["peak_dbfs"].as_f64().unwrap_or(f64::NEG_INFINITY),
+            rms: e["rms_dbfs"].as_f64().unwrap_or(f64::NEG_INFINITY),
+        })
+        .collect()
+}
+
+/// Plays a few seconds and compares each channel with the manifest.
+fn check_levels(name: &str, seconds: u64) {
+    let want = expected(name);
+    let mut r = Rig::open(name);
+    assert_eq!(r.tap().channels() as usize, want.len(), "{name}: channels");
+    assert_eq!(r.tap().model().channel_count(), want.len());
+    r.play();
+    r.run_for(Duration::from_secs(seconds));
+    let model = r.tap().model();
+    for (i, w) in want.iter().enumerate() {
+        let c = model.channel(i).unwrap();
+        if w.silent {
+            assert!(
+                c.highest_db < -90.0,
+                "{name} ch{}: expected no signal, peak {}",
+                i + 1,
+                c.highest_db
+            );
+            assert!(!c.clip());
+            continue;
+        }
+        assert!(
+            (f64::from(c.highest_db) - w.peak).abs() < 0.1,
+            "{name} ch{}: peak {} want {}",
+            i + 1,
+            c.highest_db,
+            w.peak
+        );
+        assert!(
+            (f64::from(c.rms_db) - w.rms).abs() < 0.1,
+            "{name} ch{}: rms {} want {}",
+            i + 1,
+            c.rms_db,
+            w.rms
+        );
+    }
+    let s = r.tap().stats();
+    assert_eq!(s.levels.frames_lost, 0, "datagrams lost");
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_16_mono_levels() {
+    let _g = serial();
+    check_levels("mono16_one_silent.mxf", 3);
+    // Channel 7 is the silent one.
+    let want = expected("mono16_one_silent.mxf");
+    assert!(want[6].silent && want.iter().filter(|w| w.silent).count() == 1);
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_multichannel_16_levels() {
+    let _g = serial();
+    check_levels("multichannel_16.mov", 3);
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_32_channels() {
+    let _g = serial();
+    check_levels("ch32.mov", 3);
+    let r = Rig::open("ch32.mov");
+    assert_eq!(r.tap.as_ref().unwrap().channels(), 32);
+    assert_eq!(r.tap.as_ref().unwrap().channels_not_shown(), 0);
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_loudness_matches_reference() {
+    let _g = serial();
+    let m = manifest();
+    let want = &m["files"]["surround_51.mov"]["reference"][0];
+    let (lufs, tp) = (
+        want["integrated_lufs"].as_f64().unwrap(),
+        want["true_peak_dbtp"].as_f64().unwrap(),
+    );
+    let mut r = Rig::open("surround_51.mov");
+    assert_eq!(r.tap().source(), LoudnessSource::Track(0));
+    r.play_to_end();
+    let l = r.tap().loudness().expect("loudness");
+    assert!(
+        (f64::from(l.integrated_lufs) - lufs).abs() < 0.1,
+        "integrated {} want {lufs}",
+        l.integrated_lufs
+    );
+    assert!(
+        (f64::from(l.true_peak_dbtp) - tp).abs() < 0.1,
+        "true peak {} want {tp}",
+        l.true_peak_dbtp
+    );
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_clip_detected() {
+    let _g = serial();
+    let mut r = Rig::open("clipped.mov");
+    assert_eq!(r.tap().channels(), 1);
+    r.play();
+    r.run_for(Duration::from_secs(2));
+    let c = r.tap().model().channel(0).unwrap();
+    assert!(c.clip(), "clip not set, highest {}", c.highest_db);
+    // A clean file does not clip.
+    let mut r2 = Rig::open("sine_m20_stereo.mov");
+    r2.play();
+    r2.run_for(Duration::from_secs(2));
+    let model = r2.tap().model();
+    assert!(!model.channel(0).unwrap().clip() && !model.channel(1).unwrap().clip());
+    // RESET clears it.
+    r.tap().reset();
+    assert!(!r.tap().model().channel(0).unwrap().clip());
+}
+
+fn set(v: &[u32]) -> BTreeSet<u32> {
+    v.iter().copied().collect()
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_monitor_change_keeps_track_loudness() {
+    let _g = serial();
+    let mut r = Rig::open("surround_51.mov");
+    r.play();
+    r.run_for(Duration::from_secs(4));
+    let before = r.tap().track_loudness(0).expect("loudness").integrated_lufs;
+    assert!(before.is_finite() && before > -30.0, "{before}");
+
+    let mut worst = f32::INFINITY;
+    for solo in [&[3u32][..], &[1, 2], &[], &[5]] {
+        let monitor = Monitor {
+            pair: (1, 2),
+            solo: set(solo),
+            mute: BTreeSet::new(),
+        };
+        r.tap
+            .as_mut()
+            .unwrap()
+            .set_monitor(&r.core, monitor)
+            .unwrap();
+        for _ in 0..40 {
+            r.step();
+            std::thread::sleep(Duration::from_millis(10));
+            if let Some(l) = r.tap().track_loudness(0) {
+                worst = worst.min(l.integrated_lufs);
+            }
+        }
+    }
+    // The integrated value never restarted: no drop to the empty value, and it is still near.
+    assert!(
+        worst > before - 2.0,
+        "integrated fell to {worst} from {before}"
+    );
+    let after = r.tap().track_loudness(0).unwrap().integrated_lufs;
+    assert!((after - before).abs() < 2.0, "{before} -> {after}");
+    // Audio goes on and the monitor is as set.
+    assert_eq!(r.core.property_bool("pause"), Some(false));
+    assert_eq!(r.tap().monitor().solo, set(&[5]));
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_pair_loudness_for_unnamed_layout() {
+    let _g = serial();
+    let mut r = Rig::open("multichannel_16.mov");
+    // 16 unnamed channels: the pair has its own loudness stage.
+    assert_eq!(r.tap().source(), LoudnessSource::Pair);
+    r.play();
+    r.run_for(Duration::from_secs(3));
+    let l = r.tap().loudness().expect("pair loudness");
+    assert!(l.integrated_lufs.is_finite(), "{l:?}");
+    // Changing the pair restarts only the pair: the levels keep coming.
+    let monitor = Monitor {
+        pair: (3, 4),
+        solo: BTreeSet::new(),
+        mute: BTreeSet::new(),
+    };
+    r.tap
+        .as_mut()
+        .unwrap()
+        .set_monitor(&r.core, monitor)
+        .unwrap();
+    let before = r.tap().stats().pushed;
+    r.run_for(Duration::from_secs(1));
+    assert!(r.tap().stats().pushed > before + 20);
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_seek_resyncs() {
+    let _g = serial();
+    let mut r = Rig::open("multichannel_16.mov");
+    r.play();
+    r.run_for(Duration::from_millis(2500));
+    // Forward seek: the queued frames of the old position must not apply.
+    r.seek(8.0);
+    assert_eq!(r.tap().model().queued(), 0);
+    r.run_for(Duration::from_millis(1500));
+    let min = r
+        .tap()
+        .stats()
+        .min_pts_since_seek
+        .expect("frames after seek");
+    assert!(
+        min >= 7.5,
+        "a frame from before the seek reached the model: {min}"
+    );
+    // Backward seek.
+    r.seek(1.0);
+    r.run_for(Duration::from_millis(1500));
+    let min = r
+        .tap()
+        .stats()
+        .min_pts_since_seek
+        .expect("frames after seek");
+    assert!((0.5..2.5).contains(&min), "after a backward seek: {min}");
+    assert!(r.tap().stats().discarded > 0, "stale frames were dropped");
+    // The picture of the meters is of the new position.
+    let pts = r.tap().displayed_pts().unwrap();
+    assert!((0.9..3.5).contains(&pts), "{pts}");
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_audio_off_shows_no_level() {
+    let _g = serial();
+    let mut r = Rig::open("multichannel_16.mov");
+    r.play();
+    r.run_for(Duration::from_secs(1));
+    let pts = audio_position(&r.core).unwrap_or(0.0);
+    r.tap().set_audio_on(false, pts);
+    let pushed = r.tap().stats().pushed;
+    r.run_for(Duration::from_millis(800));
+    assert_eq!(
+        r.tap().stats().pushed,
+        pushed,
+        "frames reached the model with audio off"
+    );
+    let pts = audio_position(&r.core).unwrap_or(0.0);
+    r.tap().set_audio_on(true, pts);
+    r.run_for(Duration::from_millis(800));
+    assert!(r.tap().stats().pushed > pushed);
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_no_audio_file() {
+    let _g = serial();
+    // h264_709.mp4 has picture only.
+    let core = Core::create(&Options::null()).unwrap();
+    core.load(&media("h264_709.mp4")).unwrap();
+    core.wait_for(Duration::from_secs(10), |e| {
+        matches!(e, Event::FileLoaded).then_some(())
+    })
+    .unwrap();
+    let threads = settled(thread_count);
+    let handles = settled(handle_count);
+    let tap = TapSession::start_for_core(&core).unwrap();
+    assert!(tap.is_none(), "no audio means no tap");
+    assert_eq!(settled(thread_count), threads, "a reader thread started");
+    assert_eq!(settled(handle_count), handles, "a socket was opened");
+    // Nothing was set in mpv.
+    assert_eq!(core.property_string("lavfi-complex").as_deref(), Some(""));
+    core.destroy().unwrap();
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_no_audio_mp4_from_the_set() {
+    let _g = serial();
+    // no_audio.mp4 is MPEG-4 part 2, which the bundled FFmpeg does not decode: mpv has nothing to
+    // play and reports a failed load. Either way no tap starts and nothing is left behind.
+    let core = Core::create(&Options::null()).unwrap();
+    core.load(&media("no_audio.mp4")).unwrap();
+    let r = core.wait_for(Duration::from_secs(10), |e| match e {
+        Event::FileLoaded | Event::LoadFailed { .. } => Some(e.clone()),
+        _ => None,
+    });
+    if matches!(r, Some(Event::FileLoaded)) {
+        assert!(TapSession::start_for_core(&core).unwrap().is_none());
+    } else {
+        eprintln!("no_audio.mp4 did not load: {r:?}");
+    }
+    core.destroy().unwrap();
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_close_frees_threads_and_sockets() {
+    let _g = serial();
+    let cycle = || {
+        let mut r = Rig::open("mono16_one_silent.mxf");
+        r.play();
+        r.run_for(Duration::from_millis(300));
+        let Rig { core, tap, .. } = r;
+        drop(tap);
+        core.destroy().unwrap();
+    };
+    cycle();
+    let threads = settled(thread_count);
+    let handles = settled(handle_count);
+    for _ in 0..10 {
+        cycle();
+    }
+    assert_eq!(
+        settled(thread_count),
+        threads,
+        "threads after 10 open and close cycles"
+    );
+    assert_eq!(
+        settled(handle_count),
+        handles,
+        "handles after 10 open and close cycles"
+    );
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_queue_holds_the_lead() {
+    let _g = serial();
+    let mut r = Rig::open("mono16_one_silent.mxf");
+    r.play();
+    let mut max_queued = 0;
+    let mut max_lead = 0.0f64;
+    let end = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < end {
+        // A UI that updates every 100 ms, the slowest that the app does while playing.
+        r.step();
+        max_queued = max_queued.max(r.tap().queued());
+        if let (Some(a), Some(t)) = (audio_position(&r.core), r.tap().displayed_pts()) {
+            max_lead = max_lead.max(a - t);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let s = r.tap().stats();
+    // The graph runs ahead by about 0.6 s with a null output: about 30 frames, far below the
+    // model's cap of 2048 and the reader's 1024.
+    assert!(max_queued < 200, "queued {max_queued}");
+    assert_eq!(s.levels.dropped, 0);
+    assert!(max_lead < 0.3, "{max_lead}");
+}
+
+/// With a real audio device. It is muted, so the room stays quiet, and the device still runs.
+#[test]
+#[ignore = "long"]
+#[cfg(target_os = "macos")]
+fn tap_alignment_under_50ms() {
+    let _g = serial();
+    let mut r = Rig::open_with("multichannel_16.mov", Options::default());
+    r.core.set_property("mute", "yes").unwrap();
+    r.play();
+    r.run_for(Duration::from_millis(1000));
+    if audio_position(&r.core).is_none()
+        || r.core
+            .property_string("current-ao")
+            .is_none_or(|a| a == "null")
+    {
+        eprintln!("SKIP: no audio device");
+        return;
+    }
+    let mut worst = 0.0f64;
+    let mut samples = 0;
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        // A UI that repaints at 60 Hz.
+        r.step();
+        if let (Some(a), Some(d)) = (audio_position(&r.core), r.tap().displayed_pts()) {
+            let err = a - d;
+            assert!(err > -0.001, "a frame ahead of the sound: {err}");
+            worst = worst.max(err);
+            samples += 1;
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    assert!(samples > 100, "{samples}");
+    eprintln!(
+        "alignment: worst {:.1} ms over {samples} samples",
+        worst * 1e3
+    );
+    assert!(
+        worst < 0.05,
+        "displayed frame trails the sound by {worst} s"
+    );
+}
