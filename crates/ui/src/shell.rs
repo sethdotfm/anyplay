@@ -6,6 +6,7 @@ use crate::labels;
 use crate::model::{Mode, Session, Tab, ViewModel};
 use crate::panels::{
     drop_overlay, error_text, loudness, meters, settings, tabs, timeline, top_bar, transport,
+    video_badges,
 };
 use crate::theme;
 use egui::{Align, Color32, Layout, Pos2, Rect, Stroke, Ui, UiBuilder, vec2};
@@ -218,6 +219,11 @@ impl Shell {
             empty::show(&mut picture, &mut cx, regions.picture);
         } else {
             error_text::show(&mut picture, &mut cx, regions.picture);
+            video_badges::show(
+                &mut picture,
+                &mut cx,
+                fit(regions.picture, vm.picture.aspect),
+            );
         }
 
         // The other regions are disabled in the Empty state and keep their place.

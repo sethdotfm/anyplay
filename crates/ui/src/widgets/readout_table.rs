@@ -11,6 +11,8 @@ use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui, vec2};
 pub const ROW_HEIGHT: f32 = 28.0;
 /// Share of the width that the field names take (the mock uses 44%).
 pub const NAME_FRACTION: f32 = 0.44;
+/// A line with several value columns gives the names less room.
+pub const NAME_FRACTION_MULTI: f32 = 0.26;
 /// Space between a value and the tag after it.
 const TAG_GAP: f32 = theme::S2;
 
@@ -113,7 +115,12 @@ fn one_line(
 
 fn paint_line(ui: &Ui, rect: Rect, line: &Line) {
     let painter = ui.painter();
-    let name_width = rect.width() * NAME_FRACTION;
+    let fraction = if line.cells.len() > 1 {
+        NAME_FRACTION_MULTI
+    } else {
+        NAME_FRACTION
+    };
+    let name_width = rect.width() * fraction;
     let name = one_line(
         ui,
         &line.name,

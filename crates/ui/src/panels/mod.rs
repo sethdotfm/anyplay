@@ -1,6 +1,7 @@
 //! One file per region. `shell.rs` calls each at its marked place with the region's rect.
 
 pub mod audio_tab;
+pub mod color_tab;
 pub mod drop_overlay;
 pub mod error_text;
 pub mod fault_strip;
@@ -13,4 +14,5 @@ pub mod tabs;
 pub mod timeline;
 pub mod top_bar;
 pub mod transport;
+pub mod video_badges;
 pub mod video_tab;
