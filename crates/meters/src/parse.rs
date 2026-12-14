@@ -89,6 +89,16 @@ impl TapFrame {
         }
     }
 
+    /// Builds a frame from levels, for tests and for callers that do not parse text. Levels past
+    /// `MAX_CHANNELS` are dropped.
+    pub fn from_levels(frame: u64, pts_time: f64, levels: &[ChannelLevel]) -> Self {
+        let mut f = TapFrame::new(frame, pts_time, None);
+        let n = levels.len().min(MAX_CHANNELS);
+        f.channels[..n].copy_from_slice(&levels[..n]);
+        f.channel_count = n as u8;
+        f
+    }
+
     /// Channel levels in channel order, from channel 1.
     pub fn channels(&self) -> &[ChannelLevel] {
         &self.channels[..self.channel_count as usize]
