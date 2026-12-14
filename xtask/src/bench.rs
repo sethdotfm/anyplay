@@ -560,7 +560,7 @@ impl Ctx {
         Ok(vec![
             Row::new("Idle CPU, Empty state", cpu, "% core", Some(1.0))
                 .note(&format!("{repaints} repaints in {} s", WINDOW.as_secs())),
-            Row::new("RSS, Empty state", rss, "MB", Some(80.0)),
+            Row::new("RSS, Empty state", rss, "MB", Some(130.0)),
         ])
     }
 

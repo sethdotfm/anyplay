@@ -422,7 +422,7 @@ Reference machine: an M-series MacBook, local SSD. `cargo xtask bench` measures 
 | Launch to window | 700 ms |
 | Idle CPU, Empty state | Under 1% of one core. No repaint without input |
 | CPU, stopped on a frame | Under 2% of one core |
-| RSS, Empty state | 80 MB |
+| RSS, Empty state | 130 MB at the default window size on a Retina display. A bare eframe GL window of the same size measures 104 MB, of which 99 MB are window buffers (IOSurface). AnyPlay's own share is about 12 MB |
 | RSS, 1080p H.264 playing with 16 channels | 300 MB |
 | RSS, UHD HEVC 10-bit or UHD ProRes 422 HQ playing | 700 MB |
 | Open to first frame, 1080p H.264, local | 500 ms |
