@@ -6,6 +6,7 @@ use std::time::Duration;
 mod macos;
 pub mod pairing;
 pub mod url;
+mod windows;
 
 /// System permission for one kind of input. `Denied` includes parental or MDM restriction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,8 +107,12 @@ fn platform_list() -> Result<Devices, ListError> {
     Ok(macos::list())
 }
 
-// The Windows backend replaces this.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn platform_list() -> Result<Devices, ListError> {
+    Ok(windows::list())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn platform_list() -> Result<Devices, ListError> {
     Err(ListError::Unsupported)
 }

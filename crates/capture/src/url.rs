@@ -24,7 +24,8 @@ impl Platform {
     }
 }
 
-/// A device as the platform list reports it. macOS uses `index`, Windows uses `name`.
+/// A device as the platform list reports it. macOS uses `index`. Windows uses `name`, and the
+/// caller passes `unique_id` there because the friendly name may hold a colon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Device<'a> {
     pub name: &'a str,
