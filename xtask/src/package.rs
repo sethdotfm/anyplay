@@ -212,6 +212,28 @@ pub fn sources_text(
     Ok(out)
 }
 
+/// Records a skipped test for the job summary of `cargo xtask test-long`, which names the file
+/// in `ANYPLAY_SKIP_FILE`. A skip with no runner to read it still prints.
+#[cfg(all(test, target_os = "macos"))]
+pub fn report_skip(test: &str, reason: &str) {
+    use std::io::Write;
+    eprintln!("skipped {test}: {reason}");
+    if let Some(path) = std::env::var_os("ANYPLAY_SKIP_FILE")
+        && let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+    {
+        let _ = writeln!(f, "{test}: {reason}");
+    }
+}
+
+/// The app prints this and exits 1 when the machine gives it no GL context (a CI runner).
+#[cfg(all(test, target_os = "macos"))]
+pub fn no_window(stderr: &str) -> bool {
+    stderr.contains("cannot open the window")
+}
+
 /// Runs `cmd` and kills it after `limit`, so a hung window can never stall a test run.
 #[cfg(test)]
 pub fn run_bounded(

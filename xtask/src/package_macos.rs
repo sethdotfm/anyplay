@@ -224,19 +224,25 @@ fn link_allowed(dep: &str) -> bool {
     .any(|p| dep.starts_with(p))
 }
 
+/// Runs a tool whose chatter is noise (one warning per signature it invalidates); a failure
+/// still carries its stderr.
+fn quiet(cmd: &mut Command) -> Result<(), String> {
+    run_output(cmd).map(|_| ())
+}
+
 /// Makes the file's rpaths exactly `keep`. Absolute rpaths from the build (the checkout's
 /// `target/deps`, Homebrew) would let a dev machine run the bundle from outside it.
 fn set_rpaths(file: &Path, keep: &[&str]) -> Result<(), String> {
     let have = parse_rpaths(&run_output(Command::new("otool").arg("-l").arg(file))?);
     for r in have.iter().filter(|r| !keep.contains(&r.as_str())) {
-        run_checked(
+        quiet(
             Command::new("install_name_tool")
                 .args(["-delete_rpath", r])
                 .arg(file),
         )?;
     }
     for r in keep.iter().filter(|r| !have.iter().any(|h| h == **r)) {
-        run_checked(
+        quiet(
             Command::new("install_name_tool")
                 .args(["-add_rpath", r])
                 .arg(file),
@@ -247,7 +253,7 @@ fn set_rpaths(file: &Path, keep: &[&str]) -> Result<(), String> {
 
 /// install_name_tool and the linker leave a stale signature, and arm64 refuses to run one.
 fn sign(path: &Path) -> Result<(), String> {
-    run_checked(
+    quiet(
         Command::new("codesign")
             .args(["--force", "--sign", "-"])
             .arg(path),
@@ -409,7 +415,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     mod bundle {
         use super::*;
-        use crate::package::run_bounded;
+        use crate::package::{no_window, report_skip, run_bounded};
         use std::sync::OnceLock;
         use std::time::Duration;
 
@@ -579,11 +585,29 @@ mod tests {
                 Duration::from_secs(60),
             )
             .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if !out.status.success() && no_window(&stderr) {
+                report_skip(
+                    "bundle_runs_from_other_path",
+                    "no GL context for the window",
+                );
+            } else {
+                assert!(out.status.success(), "open: {stderr}");
+            }
+            // The open without a window: the bundled ffprobe reads the file through its dylibs.
+            let out = run_bounded(
+                Command::new(app.join("Contents/MacOS/ffprobe"))
+                    .args(["-v", "error", "-show_format", "-i"])
+                    .arg(media()),
+                Duration::from_secs(30),
+            )
+            .unwrap();
             assert!(
                 out.status.success(),
-                "open: {}",
+                "{}",
                 String::from_utf8_lossy(&out.stderr)
             );
+            assert!(String::from_utf8_lossy(&out.stdout).contains("format_name"));
             std::fs::remove_dir_all(app.parent().unwrap()).unwrap();
         }
 
@@ -600,12 +624,17 @@ mod tests {
                 Duration::from_secs(60),
             )
             .unwrap();
-            assert!(
-                out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
-            );
             let log = String::from_utf8_lossy(&out.stderr).into_owned();
+            // Without a GL context the window step fails after the libraries have loaded, and
+            // the load list below is still the one to check.
+            if !out.status.success() && no_window(&log) {
+                report_skip(
+                    "bundle_loads_only_bundled_libs",
+                    "no GL context for the window",
+                );
+            } else {
+                assert!(out.status.success(), "{log}");
+            }
             let loaded: Vec<&str> = log
                 .lines()
                 .filter_map(|l| l.split("dyld[").nth(1))

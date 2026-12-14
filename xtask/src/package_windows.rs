@@ -640,8 +640,14 @@ mod tests {
             // A path with a space, away from the checkout and its target/deps.
             let moved = dir.parent().unwrap().join("Any Play");
             std::fs::rename(&dir, &moved).unwrap();
+            // System directories only, so DLLs that CI put on PATH cannot hide one that the
+            // zip lacks.
+            let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+            let path = format!("{root}\\System32;{root}");
             let out = run_bounded(
-                Command::new(moved.join("anyplay.exe")).arg("--version"),
+                Command::new(moved.join("anyplay.exe"))
+                    .env("PATH", &path)
+                    .arg("--version"),
                 Duration::from_secs(30),
             )
             .unwrap();
@@ -661,6 +667,7 @@ mod tests {
             assert!(media.is_file(), "run `cargo xtask gen-media`");
             let out = run_bounded(
                 Command::new(moved.join("ffprobe.exe"))
+                    .env("PATH", &path)
                     .args(["-v", "error", "-show_format", "-i"])
                     .arg(&media),
                 Duration::from_secs(30),

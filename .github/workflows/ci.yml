@@ -1,8 +1,11 @@
 name: ci
 
+# The fast group runs on every push and pull request. The long group and the packages run on
+# push to main and on pull requests that carry the `long` label (a label event starts a new run).
 on:
   push:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
 
 permissions:
   contents: read
@@ -54,3 +57,250 @@ jobs:
 
       - name: Fast tests
         run: cargo test --workspace
+
+  # One place for the "long or not" rule, so the jobs below only test an output.
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      long: ${{ steps.rule.outputs.long }}
+    steps:
+      - id: rule
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          long=false
+          if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then long=true; fi
+          case ",$LABELS," in *,long,*) long=true ;; esac
+          echo "long=$long" >> "$GITHUB_OUTPUT"
+
+  # Native deps. Each platform builds once per change to deps/ and caches the result; the long
+  # and package jobs restore it. deps/versions.toml has no pinned sha256 for the prebuilt
+  # archives yet, so macOS builds from source here (`cargo xtask deps` decides) and Windows is
+  # cross-built on Linux as in deps.yml.
+  deps-macos:
+    name: native deps (macOS arm64)
+    needs: plan
+    if: needs.plan.outputs.long == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: target/deps/macos-arm64
+          key: native-macos-arm64-${{ hashFiles('deps/**') }}
+      - name: Build tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: brew install meson ninja
+      - name: Install the pinned toolchain
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: rustup toolchain install
+      - name: Fetch or build the deps
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo xtask deps
+
+  deps-windows:
+    name: native deps (Windows x64, cross-built)
+    needs: plan
+    if: needs.plan.outputs.long == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: target/deps/anyplay-deps-windows-x64.zip
+          key: native-windows-x64-${{ hashFiles('deps/**') }}
+      - name: Build tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mingw-w64 meson ninja-build nasm \
+            pkg-config make git curl python3 xz-utils
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: bash deps/build-windows.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deps-windows-x64
+          path: target/deps/anyplay-deps-windows-x64.zip
+          if-no-files-found: error
+
+  long-macos:
+    name: long (macos-latest)
+    needs: [plan, deps-macos]
+    if: needs.plan.outputs.long == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Cache cargo registry and build output
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug
+          key: long-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            long-${{ runner.os }}-
+      - name: Restore the native deps
+        uses: actions/cache/restore@v4
+        with:
+          path: target/deps/macos-arm64
+          key: native-macos-arm64-${{ hashFiles('deps/**') }}
+          fail-on-cache-miss: true
+      - name: Full FFmpeg for the test media and the reference values
+        run: brew install ffmpeg
+      - name: Generate the test media
+        run: cargo xtask gen-media
+      # Runs every #[ignore = "long"] test, xtask's own included, with ANYPLAY_REQUIRE_MPV=1,
+      # and writes the skip list and the release loop numbers to the job summary. The bundle
+      # tests build the package they check. Window tests report a skip without a GL context.
+      - name: Long tests
+        run: cargo xtask test-long
+
+  long-windows:
+    name: long (windows-latest)
+    needs: [plan, deps-windows]
+    if: needs.plan.outputs.long == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Cache cargo registry and build output
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug
+            target/x86_64-pc-windows-msvc
+          key: long-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            long-${{ runner.os }}-
+      - uses: actions/download-artifact@v4
+        with:
+          name: deps-windows-x64
+          path: dl
+      - name: Unpack the native deps
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force target/deps/windows-x64 | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -xf dl/anyplay-deps-windows-x64.zip -C target/deps/windows-x64
+      - name: Full FFmpeg for the test media and the reference values
+        shell: pwsh
+        run: |
+          choco install ffmpeg -y --no-progress
+          # The reference tools must stay the full build, so name them before the trimmed ones
+          # join PATH for the DLL lookup.
+          $ff = (Get-Command ffmpeg).Source
+          $fp = (Get-Command ffprobe).Source
+          "ANYPLAY_REF_FFMPEG=$ff" >> $env:GITHUB_ENV
+          "ANYPLAY_REF_FFPROBE=$fp" >> $env:GITHUB_ENV
+      - name: Generate the test media
+        run: cargo xtask gen-media
+      - name: DLL search path for the test binaries
+        shell: pwsh
+        run: '"$PWD\target\deps\windows-x64\bin" >> $env:GITHUB_PATH'
+      # No display tests here: the runner has no GL context. The zip tests build the package
+      # they check and run the unzipped exe from another path.
+      - name: Long tests
+        run: cargo xtask test-long
+
+  package-macos:
+    name: package (macos-latest)
+    needs: [plan, deps-macos]
+    if: needs.plan.outputs.long == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Cache cargo registry and release build output
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/release
+          key: package-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            package-${{ runner.os }}-
+      - name: Restore the native deps
+        uses: actions/cache/restore@v4
+        with:
+          path: target/deps/macos-arm64
+          key: native-macos-arm64-${{ hashFiles('deps/**') }}
+          fail-on-cache-miss: true
+      # Fails above 80 MB and prints the size. The zip stays on disk for the upload.
+      - name: Package
+        run: cargo xtask package
+      - name: Upload the package
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnyPlay-macos-arm64
+          path: target/package/macos/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  package-windows:
+    name: package (windows-latest)
+    needs: [plan, deps-windows]
+    if: needs.plan.outputs.long == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Cache cargo registry and release build output
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/x86_64-pc-windows-msvc
+          key: package-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            package-${{ runner.os }}-
+      - uses: actions/download-artifact@v4
+        with:
+          name: deps-windows-x64
+          path: dl
+      - name: Unpack the native deps
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force target/deps/windows-x64 | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -xf dl/anyplay-deps-windows-x64.zip -C target/deps/windows-x64
+      # Fails above 80 MB and prints the size. The zip stays on disk for the upload.
+      - name: Package
+        run: cargo xtask package
+      - name: Upload the package
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnyPlay-windows-x64
+          path: target/package/windows/*.zip
+          if-no-files-found: error
+          retention-days: 14
