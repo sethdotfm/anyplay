@@ -3,6 +3,7 @@
 
 use crate::cli::Cli;
 use crate::keys::{self, Binding};
+use crate::measure::RealTools;
 use crate::mpv_player::MpvPlayer;
 use crate::session::{FailKind, Player, Session, State};
 use crate::transport::{Cmd, readout};
@@ -59,6 +60,11 @@ pub struct AnyPlay {
     exit: Arc<Mutex<Option<i32>>>,
 }
 
+/// COPY AS JSON and the like: the text goes to the system clipboard.
+pub fn copy_text(ctx: &egui::Context, text: &str) {
+    ctx.copy_text(text.to_owned());
+}
+
 /// The picture, then its badges on the same painter: shapes of one layer keep the order they
 /// were added in, so the tags sit on the picture and not under it.
 pub fn paint_picture(
@@ -79,8 +85,8 @@ pub fn view_model(session: &mut Session, settings_open: bool) -> ViewModel {
     };
     let (path, failure) = match session.state() {
         State::Empty => return vm,
-        State::Opening { path } | State::Ready { path } => (path, None),
-        State::Failed { path, failure } => (path, Some(failure)),
+        State::Opening { path } | State::Ready { path } => (path.clone(), None),
+        State::Failed { path, failure } => (path.clone(), Some(failure.clone())),
     };
     vm.session = UiSession::File;
     vm.top_bar = TopBar {
@@ -91,24 +97,31 @@ pub fn view_model(session: &mut Session, settings_open: bool) -> ViewModel {
         path: path.display().to_string(),
         summary: None,
     };
+    let file = session.file_view(false);
+    vm.top_bar.summary = file.summary;
+    vm.tabs = file.tabs;
+    vm.job = file.job;
     let mut picture = Picture::default();
     if let Some(info) = session.picture() {
         picture.aspect = info.aspect;
     }
-    if let Some(f) = failure {
+    if let Some(f) = &failure {
         let kind = match f.kind {
             FailKind::NotFound => FaultKind::FileNotFound,
             FailKind::CannotRead => FaultKind::CannotReadFile,
             FailKind::CannotPlay => FaultKind::CannotPlayThisFile,
         };
-        picture.error = Some((Fault::new(kind), f.reason.clone()));
+        picture.error = Some((Fault::new(kind.clone()), f.reason.clone()));
+        vm.faults.push(Fault::new(kind));
     }
+    picture.badges = file.badges;
     vm.picture = picture;
     let av = session.audio_view(vm.audio.true_peak_limit_dbtp);
     vm.audio = av.audio;
     vm.loudness = av.loudness;
-    vm.faults = av.faults;
-    vm.faults.extend(session.extra_faults.iter().cloned());
+    vm.faults.extend(av.faults);
+    vm.faults.extend(file.faults);
+    vm.marks = file.marks;
     let st = session.transport();
     let r = readout(&session.time, st.position);
     vm.transport = UiTransport {
@@ -135,10 +148,16 @@ impl AnyPlay {
             loader.unwrap_or_else(|| Arc::new(|_| std::ptr::null())),
         );
         let (s, ctx) = (surface.clone(), cc.egui_ctx.clone());
-        let session = Session::new(Box::new(move || {
-            MpvPlayer::windowed(&Options::default(), &s, &ctx)
-                .map(|p| Box::new(p) as Box<dyn Player>)
-        }));
+        let wake_ctx = cc.egui_ctx.clone();
+        let session = Session::with_tools(
+            Box::new(move || {
+                MpvPlayer::windowed(&Options::default(), &s, &ctx)
+                    .map(|p| Box::new(p) as Box<dyn Player>)
+            }),
+            Arc::new(RealTools::locate(None)),
+            // Runs on a job thread: it only asks egui to repaint.
+            Some(Arc::new(move || wake_ctx.request_repaint())),
+        );
         let mut app = Self {
             session,
             shell: Shell::default(),
@@ -180,7 +199,7 @@ impl AnyPlay {
         self.session.command(cmd, now);
     }
 
-    fn act(&mut self, action: Action) {
+    fn act(&mut self, ctx: &egui::Context, action: Action) {
         match action {
             Action::OpenFileDialog => {
                 if let Some(path) = rfd::FileDialog::new().pick_file() {
@@ -203,6 +222,9 @@ impl AnyPlay {
             Action::ToggleMute(n) => self.session.toggle_mute(n),
             Action::SetMonitorPair(l, r) => self.session.set_monitor_pair(l, r),
             Action::ResetMeters => self.session.reset_meters(),
+            Action::MeasureFile => self.session.measure_file(),
+            Action::CancelJob => self.session.cancel_measure(),
+            Action::CopyText(text) => copy_text(ctx, &text),
             Action::ShowSettings => self.settings_open = true,
             Action::HideSettings => self.settings_open = false,
             // Other actions belong to the tickets that wire them.
@@ -395,7 +417,7 @@ impl eframe::App for AnyPlay {
         self.run_play_check(&ctx);
         for b in keys::poll(&ctx) {
             match b {
-                Binding::Action(a) => self.act(a),
+                Binding::Action(a) => self.act(&ctx, a),
                 Binding::Transport(c) => self.send(c),
                 Binding::Channel(_) => {}
             }
@@ -414,7 +436,7 @@ impl eframe::App for AnyPlay {
         );
 
         for action in out.actions {
-            self.act(action);
+            self.act(&ctx, action);
         }
         self.check_exit(&ctx);
         self.screenshot(&ctx);

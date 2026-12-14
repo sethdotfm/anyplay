@@ -261,8 +261,18 @@ fn reset_clears_audio_faults() {
         }) as Box<dyn Player>)
     }));
     s.open(&temp_file("reset"));
-    s.poll();
-    s.extra_faults.push(Fault::new(FaultKind::ColorAssumed));
+    // A session without tools has a failed header probe: a fault of another source.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !s
+        .file_view(false)
+        .faults
+        .iter()
+        .any(|f| f.kind == FaultKind::StatsNotAvailable)
+    {
+        assert!(std::time::Instant::now() < end, "no probe result");
+        s.poll();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
     let v = s.audio_view(-1.0);
     assert_eq!(v.faults, vec![Fault::at(FaultKind::ChClip(1), 2.0)]);
 
@@ -270,10 +280,12 @@ fn reset_clears_audio_faults() {
     assert_eq!(commands.borrow().last(), Some(&AudioCmd::Reset));
     let v = s.audio_view(-1.0);
     assert!(v.faults.is_empty(), "clip fault cleared");
-    assert_eq!(
-        s.extra_faults,
-        vec![Fault::new(FaultKind::ColorAssumed)],
-        "color fault stays"
+    assert!(
+        s.file_view(false)
+            .faults
+            .iter()
+            .any(|f| f.kind == FaultKind::StatsNotAvailable),
+        "faults of other sources stay"
     );
 
     // Solo through the session reaches the player as a monitor change.
@@ -305,9 +317,11 @@ fn app_meters_show_levels() {
         .clone();
 
     // No window and no sound device: vo=null and ao=null.
-    let mut s = Session::new(Box::new(|| {
-        MpvPlayer::headless(&Options::null()).map(|p| Box::new(p) as Box<dyn Player>)
-    }));
+    let mut s = Session::with_tools(
+        Box::new(|| MpvPlayer::headless(&Options::null()).map(|p| Box::new(p) as Box<dyn Player>)),
+        std::sync::Arc::new(anyplay_app::measure::RealTools::locate(None)),
+        None,
+    );
     s.open(&file);
     let t0 = Instant::now();
     while !matches!(s.state(), State::Ready { .. }) {

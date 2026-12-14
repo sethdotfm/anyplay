@@ -2,10 +2,16 @@
 //! Open, close, a failed load and a playback error all run the same release steps (SPEC 10.2).
 
 use crate::audio::{AudioCmd, AudioSnapshot, AudioState, AudioView};
+use crate::faults::{self, FaultInputs, PlayerFault};
+use crate::info::{self, Facts};
+use crate::measure::{HeaderProbe, Measure, NoTools, Tools, Wake};
 use crate::transport::{Cmd, TimeBase, TransportState, snap_rate};
-use anyplay_ui::model::Fault;
+use anyplay_player::video_info::VideoReport;
+use anyplay_probe::{MediaInfo, start_timecode};
+use anyplay_ui::model::{Badge, Fault, Job, Mark, Tabs};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -92,6 +98,18 @@ pub trait Player {
         None
     }
     fn audio_command(&mut self, _cmd: AudioCmd) {}
+    /// What mpv decided for the first frame. `None` until there is one.
+    fn video_report(&mut self) -> Option<VideoReport> {
+        None
+    }
+    /// Frames dropped since the last RESET.
+    fn dropped_frames(&self) -> u64 {
+        0
+    }
+    /// Faults that mpv logged during playback.
+    fn faults(&self) -> Vec<PlayerFault> {
+        Vec::new()
+    }
     /// Frames per second of the loaded file, as mpv reports it.
     fn frame_rate(&self) -> Option<f64> {
         None
@@ -112,8 +130,27 @@ pub struct Session {
     pub time: TimeBase,
     /// The mode row's state.
     pub audio: AudioState,
-    /// Faults that other sources set: color, probe, dropped frames. RESET leaves them alone.
-    pub extra_faults: Vec<Fault>,
+    tools: Arc<dyn Tools>,
+    wake: Option<Wake>,
+    header: Option<HeaderProbe>,
+    media: Option<MediaInfo>,
+    probe_failed: bool,
+    measure: Option<Measure>,
+    scan_applied: bool,
+    report: Option<VideoReport>,
+    dropped_first_time: Option<f64>,
+}
+
+/// What the file part of the view model needs from the session.
+#[derive(Clone, Debug, Default)]
+pub struct FileView {
+    pub summary: Option<String>,
+    pub tabs: Tabs,
+    pub badges: Vec<Badge>,
+    /// Faults that are not the meters' own: probe, color, dropped frames, decode, read, jobs.
+    pub faults: Vec<Fault>,
+    pub marks: Vec<Mark>,
+    pub job: Job,
 }
 
 fn classify(path: &Path) -> Option<Failure> {
@@ -131,7 +168,12 @@ fn classify(path: &Path) -> Option<Failure> {
 }
 
 impl Session {
+    /// A session with no tools: the header probe fails, which tests rely on not starting a child.
     pub fn new(make: Factory) -> Self {
+        Self::with_tools(make, Arc::new(NoTools), None)
+    }
+
+    pub fn with_tools(make: Factory, tools: Arc<dyn Tools>, wake: Option<Wake>) -> Self {
         Self {
             state: State::Empty,
             player: None,
@@ -141,7 +183,15 @@ impl Session {
             releasing: Vec::new(),
             time: TimeBase::default(),
             audio: AudioState::default(),
-            extra_faults: Vec::new(),
+            tools,
+            wake,
+            header: None,
+            media: None,
+            probe_failed: false,
+            measure: None,
+            scan_applied: false,
+            report: None,
+            dropped_first_time: None,
         }
     }
 
@@ -213,6 +263,7 @@ impl Session {
     /// RESET: peaks, clips, audio fault times and the latched true peak. Faults from other sources stay.
     pub fn reset_meters(&mut self) {
         self.audio.reset();
+        self.dropped_first_time = None;
         if let Some(p) = self.player.as_mut() {
             p.audio_command(AudioCmd::Reset);
         }
@@ -246,8 +297,21 @@ impl Session {
         self.state = State::Empty;
     }
 
+    /// The probe, the jobs and what they gave belong to one file.
+    fn forget_file(&mut self) {
+        self.header = None;
+        self.measure = None;
+        self.media = None;
+        self.probe_failed = false;
+        self.scan_applied = false;
+        self.report = None;
+        self.dropped_first_time = None;
+    }
+
     fn release(&mut self) {
         self.opened_at = None;
+        // Kills the children first, so nothing runs while the core goes away.
+        self.forget_file();
         if let Some(p) = self.player.take()
             && let Some(h) = p.release()
         {
@@ -261,7 +325,7 @@ impl Session {
         self.first_frame = None;
         self.time = TimeBase::default();
         self.audio.clear();
-        self.extra_faults.clear();
+        self.forget_file();
         let path = path.to_path_buf();
         // Nothing runs for a path that cannot open: no core, so no handle to free.
         if let Some(failure) = classify(&path) {
@@ -281,6 +345,12 @@ impl Session {
         match player.load(&path) {
             Ok(()) => {
                 self.player = Some(player);
+                // The only child that an open starts (SPEC 4.1). The picture does not wait for it.
+                self.header = Some(HeaderProbe::start(
+                    self.tools.clone(),
+                    path.clone(),
+                    self.wake.clone(),
+                ));
                 self.opened_at = Some(Instant::now());
                 self.state = State::Opening { path };
             }
@@ -298,11 +368,11 @@ impl Session {
 
     /// Reads the player's events and moves the state. Returns true when the state changed.
     pub fn poll(&mut self) -> bool {
+        let mut changed = self.poll_info();
         let Some(player) = self.player.as_mut() else {
-            return false;
+            return changed;
         };
         let events = player.poll();
-        let mut changed = false;
         for ev in events {
             let Some(path) = self.path().map(Path::to_path_buf) else {
                 break;
@@ -327,6 +397,142 @@ impl Session {
             }
         }
         changed
+    }
+
+    /// The header probe's answer and the job results move the timebase and the tabs.
+    fn poll_info(&mut self) -> bool {
+        let mut changed = false;
+        if let Some(h) = self.header.as_mut()
+            && let Some(result) = h.poll()
+        {
+            self.header = None;
+            changed = true;
+            match result {
+                Ok(media) => {
+                    self.time.start = start_timecode(&media);
+                    self.time.vfr = info::vfr(Some(&media), None);
+                    self.media = Some(media);
+                }
+                Err(_) => self.probe_failed = true,
+            }
+        }
+        if !self.scan_applied
+            && let Some(scan) = self.measure.as_ref().and_then(|m| m.view().packets)
+        {
+            self.scan_applied = true;
+            changed = true;
+            self.time.vfr = info::vfr(self.media.as_ref(), Some(&scan));
+            // mpv's times start at 0, ffprobe's at the container's start time.
+            let base = self
+                .media
+                .as_ref()
+                .and_then(|m| m.container.start_time_secs)
+                .unwrap_or(0.0);
+            if let Some(v) = scan.video_tracks().next().and_then(|t| t.video.as_ref())
+                && !v.frame_times.is_empty()
+            {
+                self.time.scan_times =
+                    Some(Arc::new(v.frame_times.iter().map(|t| t - base).collect()));
+            }
+        }
+        changed
+    }
+
+    /// MEASURE FILE. Runs the jobs again if there are results. Needs the header probe's answer:
+    /// its duration and audio tracks.
+    pub fn measure_file(&mut self) {
+        let (Some(media), Some(path)) = (self.media.as_ref(), self.path().map(Path::to_path_buf))
+        else {
+            return;
+        };
+        if !matches!(self.state, State::Ready { .. }) {
+            return;
+        }
+        let pair = self.audio.monitor().map(|m| m.pair);
+        self.measure = None;
+        self.scan_applied = false;
+        self.measure = Some(Measure::start(
+            self.tools.clone(),
+            &path,
+            media,
+            pair,
+            self.wake.clone(),
+        ));
+    }
+
+    /// CANCEL: both children die and the results of this run are dropped.
+    pub fn cancel_measure(&mut self) {
+        self.measure = None;
+        self.scan_applied = false;
+    }
+
+    /// The jobs of the last MEASURE FILE: how many started.
+    pub fn measure_job_count(&self) -> usize {
+        self.measure.as_ref().map_or(0, Measure::job_count)
+    }
+
+    pub fn media(&self) -> Option<&MediaInfo> {
+        self.media.as_ref()
+    }
+
+    /// The file's part of the view model, and the faults that do not come from the meters.
+    pub fn file_view(&mut self, display_correction: bool) -> FileView {
+        let position = self.transport().position;
+        let (report, dropped, player_faults) = match self.player.as_mut() {
+            Some(p) => (p.video_report(), p.dropped_frames(), p.faults()),
+            None => (None, 0, Vec::new()),
+        };
+        if report.is_some() {
+            self.report = report;
+        }
+        if dropped > 0 {
+            self.dropped_first_time.get_or_insert(position);
+        } else {
+            self.dropped_first_time = None;
+        }
+        let m = self.measure.as_ref().map(Measure::view);
+        let packets = m.as_ref().and_then(|m| m.packets.clone());
+        let loudness = m.as_ref().and_then(|m| m.loudness.clone());
+        let facts = Facts {
+            media: self.media.as_ref(),
+            probe_failed: self.probe_failed,
+            report: self.report.as_ref(),
+            dropped_frames: dropped,
+            scan: packets.as_deref(),
+            loudness: loudness.as_deref(),
+            pair: self.audio.monitor().map_or((1, 2), |m| m.pair),
+            display_correction,
+        };
+        let color_assumed = self
+            .media
+            .as_ref()
+            .and_then(|media| info::color(media, self.report.as_ref()))
+            .is_some_and(|c| c.any_assumed());
+        let failed = m.as_ref().is_some_and(|m| !m.errors.is_empty());
+        let faults = faults::build(&FaultInputs {
+            probe_failed: self.probe_failed,
+            color_assumed,
+            dropped_frames: dropped,
+            dropped_first_time: self.dropped_first_time,
+            player_faults: &player_faults,
+            measurement_failed: failed,
+        });
+        let job = match &m {
+            None => Job::Idle,
+            Some(m) if m.running => Job::Running { percent: m.percent },
+            Some(m) if failed => Job::Failed {
+                reason: m.errors.join(" "),
+            },
+            Some(_) => Job::Done,
+        };
+        FileView {
+            summary: self.media.as_ref().and_then(info::summary),
+            tabs: info::tabs(&facts),
+            badges: info::badges(self.media.as_ref(), self.report.as_ref()),
+            marks: faults::marks(&faults, loudness.as_deref()),
+            faults,
+            job,
+        }
     }
 
     /// Waits for release threads, up to `limit` in all (SPEC 10.2: 2 s at window close).

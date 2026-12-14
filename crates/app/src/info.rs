@@ -1,0 +1,580 @@
+//! What the tabs, the top bar summary and the badges show, built from the header probe, the
+//! values mpv reports after the first frame, and the two job results (SPEC 7.8, 7.9).
+
+use anyplay_meters::parse::LoudnessSource;
+use anyplay_meters::scan::LoudnessScan;
+use anyplay_player::video_info::VideoReport;
+use anyplay_probe::{
+    ColorReport, Container, FrameRateType, MediaInfo, PacketScan, Rational, Track, TrackKind,
+    color_report, start_timecode,
+};
+use anyplay_ui::labels;
+use anyplay_ui::model::{
+    AudioTab, Badge, ColorTab, Field, FileTab, Measured, MetaGroup, MetadataTab, Row,
+    SourceLoudness, Tabs, VideoTrack,
+};
+
+/// Everything the builders read. A part that is not known yet is `None`.
+#[derive(Default)]
+pub struct Facts<'a> {
+    pub media: Option<&'a MediaInfo>,
+    /// The header probe failed or timed out: its values are NOT IN HEADER, not empty.
+    pub probe_failed: bool,
+    pub report: Option<&'a VideoReport>,
+    pub dropped_frames: u64,
+    pub scan: Option<&'a PacketScan>,
+    pub loudness: Option<&'a LoudnessScan>,
+    /// The monitor pair, for the caption of a pair source.
+    pub pair: (u32, u32),
+    pub display_correction: bool,
+}
+
+fn header(v: Option<String>) -> Field {
+    v.map_or(Field::NotInHeader, Field::Header)
+}
+
+/// A tag that the file may or may not carry: absent is NOT SET.
+fn tag(tags: &anyplay_probe::Tags, keys: &[&str]) -> Field {
+    keys.iter()
+        .find_map(|k| tags.get(k))
+        .map_or(Field::NotSet, |v| Field::Header(v.to_owned()))
+}
+
+pub fn bytes_text(n: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut v = n as f64;
+    let mut i = 0;
+    while v >= 1000.0 && i < UNITS.len() - 1 {
+        v /= 1000.0;
+        i += 1;
+    }
+    if i == 0 {
+        format!("{n} B")
+    } else {
+        format!("{v:.1} {}", UNITS[i])
+    }
+}
+
+pub fn bit_rate_text(bps: f64) -> String {
+    if bps >= 1e6 {
+        format!("{:.1} Mb/s", bps / 1e6)
+    } else {
+        format!("{:.0} kb/s", bps / 1e3)
+    }
+}
+
+pub fn duration_text(secs: f64) -> String {
+    let t = secs.max(0.0);
+    let whole = t as u64;
+    format!(
+        "{:02}:{:02}:{:02}.{}",
+        whole / 3600,
+        whole / 60 % 60,
+        whole % 60,
+        ((t - whole as f64) * 10.0) as u64
+    )
+}
+
+fn rate_text(r: Rational) -> String {
+    let v = r.as_f64();
+    if (v - v.round()).abs() < 0.005 {
+        format!("{} fps", v.round())
+    } else {
+        format!("{v:.2} fps")
+    }
+}
+
+fn aspect_text(r: Rational) -> String {
+    let (mut a, mut b) = (r.num, r.den);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    let g = a.max(1);
+    format!("{}:{}", r.num / g, r.den / g)
+}
+
+pub fn container_text(c: &Container) -> Option<String> {
+    c.format_long_name
+        .clone()
+        .or_else(|| c.format_name.as_ref().map(|n| n.to_uppercase()))
+}
+
+/// Container, duration and size for the top bar.
+pub fn summary(media: &MediaInfo) -> Option<String> {
+    let parts: Vec<String> = [
+        container_text(&media.container),
+        media
+            .container
+            .duration_secs
+            .map(|d| duration_text(d).split('.').next().unwrap_or("").to_owned()),
+        media.container.size_bytes.map(bytes_text),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// The start timecode text for the FILE tab.
+fn start_tc_field(media: &MediaInfo) -> Field {
+    match start_timecode(media) {
+        Some(tc) => Field::Header(tc.to_string()),
+        None => Field::NotSet,
+    }
+}
+
+fn file_rows(media: Option<&MediaInfo>, failed: bool) -> Vec<Row> {
+    let names = [
+        labels::CONTAINER,
+        labels::FILE_SIZE,
+        labels::DURATION,
+        labels::BIT_RATE,
+        labels::START_TIMECODE,
+        labels::REEL_NAME,
+        labels::CREATION_TIME,
+        labels::ENCODER,
+    ];
+    let Some(m) = media else {
+        return if failed {
+            names
+                .iter()
+                .map(|n| Row::new(n, Field::NotInHeader))
+                .collect()
+        } else {
+            Vec::new()
+        };
+    };
+    let c = &m.container;
+    let reel = |t: &anyplay_probe::Tags| tag(t, &["reel_name", "reel", "com.apple.proapps.reel"]);
+    let reel_field = match reel(&c.tags) {
+        Field::NotSet => m
+            .tracks
+            .iter()
+            .map(|t| reel(&t.tags))
+            .find(|f| *f != Field::NotSet)
+            .unwrap_or(Field::NotSet),
+        f => f,
+    };
+    vec![
+        Row::new(labels::CONTAINER, header(container_text(c))),
+        Row::new(labels::FILE_SIZE, header(c.size_bytes.map(bytes_text))),
+        Row::new(labels::DURATION, header(c.duration_secs.map(duration_text))),
+        Row::new(
+            labels::BIT_RATE,
+            header(c.bit_rate.map(|b| bit_rate_text(b as f64))),
+        ),
+        Row::new(labels::START_TIMECODE, start_tc_field(m)),
+        Row::new(labels::REEL_NAME, reel_field),
+        Row::new(labels::CREATION_TIME, tag(&c.tags, &["creation_time"])),
+        Row::new(labels::ENCODER, tag(&c.tags, &["encoder"])),
+    ]
+}
+
+/// MIN, MEAN, MAX, keyframe interval and frame count of the first video track, and the graph.
+fn measured(media: Option<&MediaInfo>, scan: &PacketScan) -> Measured {
+    let mut graph = Vec::new();
+    let mut rows = Vec::new();
+    // The graph has one line for each track, in file order. The numbers are for the first picture.
+    let order: Vec<u32> = match media {
+        Some(m) => m.tracks.iter().map(|t| t.index).collect(),
+        None => scan.tracks.iter().map(|t| t.stream_index).collect(),
+    };
+    for index in order {
+        if let Some(t) = scan.track(index)
+            && !t.bits_per_second.is_empty()
+        {
+            graph.push(
+                t.bits_per_second
+                    .iter()
+                    .map(|b| *b as f32 / 1e6)
+                    .collect::<Vec<f32>>(),
+            );
+        }
+    }
+    let main = scan
+        .video_tracks()
+        .next()
+        .or_else(|| scan.tracks.iter().find(|t| t.bitrate.is_some()));
+    if let Some(t) = main {
+        if let Some(b) = t.bitrate {
+            rows.push(Row::new(
+                labels::MIN,
+                Field::Measured(bit_rate_text(b.min_bps)),
+            ));
+            rows.push(Row::new(
+                labels::MEAN,
+                Field::Measured(bit_rate_text(b.mean_bps)),
+            ));
+            rows.push(Row::new(
+                labels::MAX,
+                Field::Measured(bit_rate_text(b.max_bps)),
+            ));
+        }
+        if let Some(v) = &t.video {
+            if let Some(k) = v.keyframe_interval {
+                rows.push(Row::new(
+                    labels::KEYFRAME_INTERVAL,
+                    Field::Measured(format!("{} / {} / {} frames", k.min, k.usual, k.max)),
+                ));
+            }
+            rows.push(Row::new(
+                labels::FRAME_COUNT,
+                Field::Measured(v.frame_count.to_string()),
+            ));
+        }
+    }
+    Measured {
+        bit_rate_graph: graph,
+        rows,
+    }
+}
+
+fn video_track(t: &Track, scan: Option<&PacketScan>) -> Option<VideoTrack> {
+    let v = t.video()?;
+    let size = match (v.width, v.height) {
+        (Some(w), Some(h)) => Field::Header(format!("{w} \u{d7} {h}")),
+        _ => Field::NotInHeader,
+    };
+    let scan_text = match v.field_order.as_deref() {
+        None | Some("progressive") => Field::Header(labels::PROGRESSIVE.to_owned()),
+        Some("unknown") => Field::NotInHeader,
+        Some(order) => Field::Header(format!("{} {}", labels::INTERLACED, order.to_uppercase())),
+    };
+    let rows = vec![
+        Row::new(
+            labels::CODEC,
+            header(t.codec_long_name.clone().or(t.codec_name.clone())),
+        ),
+        Row::new(labels::PROFILE, header(t.profile.clone())),
+        Row::new(
+            labels::LEVEL,
+            header(t.level.filter(|l| *l > 0).map(|l| l.to_string())),
+        ),
+        Row::new(labels::FRAME_SIZE, size),
+        Row::new(
+            labels::DISPLAY_ASPECT,
+            header(v.display_aspect_ratio.map(aspect_text)),
+        ),
+        Row::new(
+            labels::FRAME_RATE,
+            header(v.avg_frame_rate.or(v.r_frame_rate).map(rate_text)),
+        ),
+        Row::new(labels::SCAN, scan_text),
+        Row::new(
+            labels::BIT_RATE,
+            header(t.bit_rate.map(|b| bit_rate_text(b as f64))),
+        ),
+        Row::new(labels::PIXEL_FORMAT, header(v.pix_fmt.clone())),
+    ];
+    let measured_type = scan
+        .and_then(|s| s.track(t.index))
+        .and_then(|s| s.video.as_ref())
+        .and_then(|v| v.frame_rate_type);
+    let frame_rate_type = match measured_type {
+        Some(FrameRateType::Constant) => Field::Measured(labels::CFR.to_owned()),
+        Some(FrameRateType::Variable) => Field::Measured(labels::VFR.to_owned()),
+        None if v.vfr_likely => Field::Header(labels::VFR_LIKELY.to_owned()),
+        None => Field::Header(labels::CFR.to_owned()),
+    };
+    Some(VideoTrack {
+        rows,
+        frame_rate_type,
+    })
+}
+
+fn audio_rows(t: &Track) -> Vec<Row> {
+    let a = t.audio();
+    vec![
+        Row::new(
+            labels::CODEC,
+            header(t.codec_long_name.clone().or(t.codec_name.clone())),
+        ),
+        Row::new(
+            labels::SAMPLE_RATE,
+            header(a.and_then(|a| a.sample_rate).map(|r| format!("{r} Hz"))),
+        ),
+        Row::new(
+            labels::BIT_DEPTH,
+            header(t.bit_depth.filter(|b| *b > 0).map(|b| format!("{b} bit"))),
+        ),
+        Row::new(labels::CHANNELS, header(a.map(|a| a.channels.to_string()))),
+        Row::new(
+            labels::LAYOUT,
+            header(a.and_then(|a| a.channel_layout.clone())),
+        ),
+        Row::new(
+            labels::BIT_RATE,
+            header(t.bit_rate.map(|b| bit_rate_text(b as f64))),
+        ),
+    ]
+}
+
+/// A source of the loudness scan, named like the live loudness cells.
+fn source_name(source: LoudnessSource, media: Option<&MediaInfo>, pair: (u32, u32)) -> String {
+    match source {
+        LoudnessSource::Track(i) => {
+            let layout = media
+                .and_then(|m| m.audio_tracks().nth(i as usize))
+                .and_then(Track::audio)
+                .and_then(|a| a.channel_layout.clone())
+                .unwrap_or_default();
+            labels::track(i as usize + 1, &layout.to_uppercase())
+        }
+        LoudnessSource::Pair => format!("CH {}+{}", pair.0, pair.1),
+    }
+}
+
+fn finite(v: f32) -> Option<f32> {
+    v.is_finite().then_some(v)
+}
+
+fn audio_tab(f: &Facts) -> AudioTab {
+    let mut tab = AudioTab::default();
+    if let Some(m) = f.media {
+        tab.tracks = m.audio_tracks().map(audio_rows).collect();
+    }
+    if let Some(l) = f.loudness {
+        tab.channel_peaks = l
+            .channels
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (i + 1, c.peak_db, c.has_signal))
+            .collect();
+        tab.sources = l
+            .sources
+            .iter()
+            .map(|s| SourceLoudness {
+                source: source_name(s.source, f.media, f.pair),
+                integrated_lufs: finite(s.integrated_lufs),
+                loudness_range_lu: finite(s.range_lu),
+                true_peak_dbtp: finite(s.true_peak_dbtp),
+            })
+            .collect();
+    }
+    tab
+}
+
+fn nits(v: f64) -> String {
+    if v >= 10.0 {
+        format!("{v:.0}")
+    } else {
+        format!("{v:.4}")
+    }
+}
+
+fn mastering_text(m: &anyplay_probe::MasteringDisplay) -> String {
+    format!(
+        "R {:.3} {:.3} \u{b7} G {:.3} {:.3} \u{b7} B {:.3} {:.3} \u{b7} WP {:.4} {:.4} \u{b7} {}\u{2013}{} nits",
+        m.red.0,
+        m.red.1,
+        m.green.0,
+        m.green.1,
+        m.blue.0,
+        m.blue.1,
+        m.white_point.0,
+        m.white_point.1,
+        nits(m.min_luminance_nits),
+        nits(m.max_luminance_nits)
+    )
+}
+
+/// The color report: the file's tags against what mpv used. `None` without a video track.
+pub fn color(media: &MediaInfo, report: Option<&VideoReport>) -> Option<ColorReport> {
+    let video = media.video_tracks().find_map(Track::video)?;
+    let player = report.map(|r| r.color.clone()).unwrap_or_default();
+    let mut c = color_report(video, &player);
+    // The first decoded frame carries side data that the header may lack.
+    if c.mastering_display.is_none() {
+        c.mastering_display = report.and_then(|r| r.mastering_display);
+    }
+    if c.content_light_level.is_none() {
+        c.content_light_level = report.and_then(|r| r.content_light_level);
+    }
+    if let Some(r) = report {
+        c.tone_mapped |= r.tone_mapped;
+    }
+    Some(c)
+}
+
+fn color_tab(f: &Facts) -> ColorTab {
+    let mut tab = ColorTab {
+        display_correction: f.display_correction,
+        ..ColorTab::default()
+    };
+    let Some(media) = f.media else {
+        if f.probe_failed {
+            tab.rows = [
+                labels::PRIMARIES,
+                labels::TRANSFER,
+                labels::MATRIX,
+                labels::RANGE,
+            ]
+            .iter()
+            .map(|n| Row::new(n, Field::NotInHeader))
+            .collect();
+        }
+        return tab;
+    };
+    let Some(c) = color(media, f.report) else {
+        return tab;
+    };
+    let tags = [
+        (labels::PRIMARIES, &c.primaries),
+        (labels::TRANSFER, &c.transfer),
+        (labels::MATRIX, &c.matrix),
+        (labels::RANGE, &c.range),
+    ];
+    for (name, row) in tags {
+        let value = match &row.file {
+            anyplay_probe::TagValue::Set { name, .. } => Field::Header(name.clone()),
+            anyplay_probe::TagValue::NotSet => Field::NotSet,
+        };
+        tab.rows.push(Row {
+            name,
+            value,
+            assumed: row.assumed.then(|| row.player.clone()).flatten(),
+        });
+    }
+    let pix = c.pix_fmt.clone();
+    tab.rows.push(Row::new(labels::PIXEL_FORMAT, header(pix)));
+    tab.rows.push(Row::new(
+        labels::BIT_DEPTH,
+        header(c.bit_depth.map(|b| format!("{b} bit"))),
+    ));
+    tab.rows.push(Row::new(
+        labels::CHROMA_SUBSAMPLING,
+        header(c.subsampling.map(|s| s.label().to_owned())),
+    ));
+    tab.rows.push(Row::new(
+        labels::MASTERING_DISPLAY,
+        c.mastering_display
+            .as_ref()
+            .map_or(Field::None, |m| Field::Header(mastering_text(m))),
+    ));
+    let cll = c.content_light_level;
+    tab.rows.push(Row::new(
+        labels::MAX_CLL,
+        cll.map_or(Field::None, |l| {
+            Field::Header(format!("{} nits", l.max_cll_nits))
+        }),
+    ));
+    tab.rows.push(Row::new(
+        labels::MAX_FALL,
+        cll.map_or(Field::None, |l| {
+            Field::Header(format!("{} nits", l.max_fall_nits))
+        }),
+    ));
+    tab.tone_mapped = c.tone_mapped;
+    tab
+}
+
+fn tag_list(tags: &anyplay_probe::Tags) -> Vec<(String, String)> {
+    tags.iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect()
+}
+
+fn metadata_tab(media: &MediaInfo) -> MetadataTab {
+    let mut groups = Vec::new();
+    let mut add = |name: String, tags: &anyplay_probe::Tags| {
+        if !tags.is_empty() {
+            groups.push(MetaGroup {
+                name,
+                tags: tag_list(tags),
+            });
+        }
+    };
+    add(labels::CONTAINER.to_owned(), &media.container.tags);
+    for (i, t) in media.tracks.iter().enumerate() {
+        let kind = match t.kind {
+            TrackKind::Video => labels::TAB_VIDEO,
+            TrackKind::Audio => labels::TAB_AUDIO,
+            _ => "",
+        };
+        add(labels::track(i + 1, kind), &t.tags);
+    }
+    for (i, c) in media.chapters.iter().enumerate() {
+        add(format!("CHAPTER {}", i + 1), &c.tags);
+    }
+    MetadataTab {
+        groups,
+        raw_json: media.raw_json.clone(),
+    }
+}
+
+pub fn tabs(f: &Facts) -> Tabs {
+    let mut tabs = Tabs {
+        file: FileTab {
+            rows: file_rows(f.media, f.probe_failed),
+            measured: f.scan.map(|s| measured(f.media, s)),
+        },
+        audio: audio_tab(f),
+        color: color_tab(f),
+        ..Tabs::default()
+    };
+    if let Some(m) = f.media {
+        tabs.video.tracks = m
+            .video_tracks()
+            .filter_map(|t| video_track(t, f.scan))
+            .collect();
+        tabs.metadata = metadata_tab(m);
+    }
+    tabs.video.dropped_frames = f.dropped_frames;
+    if let Some(r) = f.report
+        && r.decoder.hardware
+    {
+        tabs.video.hardware_decoder = Some(r.decoder.name.clone());
+    }
+    tabs
+}
+
+/// The tags on the picture (SPEC 7.9): primaries, range, then SDR or HDR. A value that the player
+/// assumed has the caution style, and an HDR file shows HDR · TONE-MAPPED.
+pub fn badges(media: Option<&MediaInfo>, report: Option<&VideoReport>) -> Vec<Badge> {
+    let (Some(media), Some(_)) = (media, report) else {
+        return Vec::new();
+    };
+    let Some(c) = color(media, report) else {
+        return Vec::new();
+    };
+    let tag = |row: &anyplay_probe::ColorRow| match (&row.file, &row.player) {
+        (anyplay_probe::TagValue::Set { name, .. }, _) => Some(Badge {
+            text: name.clone(),
+            caution: false,
+        }),
+        (_, Some(p)) => Some(Badge {
+            text: p.clone(),
+            caution: row.assumed,
+        }),
+        _ => None,
+    };
+    let mut out: Vec<Badge> = [&c.primaries, &c.range]
+        .into_iter()
+        .filter_map(tag)
+        .collect();
+    out.push(if c.tone_mapped {
+        Badge {
+            text: labels::HDR_TONE_MAPPED.to_owned(),
+            caution: true,
+        }
+    } else {
+        Badge {
+            text: labels::SDR.to_owned(),
+            caution: false,
+        }
+    });
+    out
+}
+
+/// The VFR fact for the timecode readout: the header's guess, then the measured fact.
+pub fn vfr(media: Option<&MediaInfo>, scan: Option<&PacketScan>) -> bool {
+    if let Some(s) = scan
+        && let Some(v) = s.video_tracks().next().and_then(|t| t.video.as_ref())
+        && let Some(t) = v.frame_rate_type
+    {
+        return t == FrameRateType::Variable;
+    }
+    media
+        .and_then(|m| m.video_tracks().find_map(Track::video))
+        .is_some_and(|v| v.vfr_likely)
+}

@@ -3,9 +3,13 @@
 //! tests and the release loop use.
 
 use crate::audio::{AudioCmd, AudioSnapshot, MeterSink, TrackInfo, step_meters};
+use crate::faults::{PlayerFault, PlayerFaultKind};
 use crate::session::{PictureInfo, Player, PlayerEvent};
 use crate::transport::{Cmd, TransportState};
 use crate::video::Surface;
+use anyplay_player::video_info::{
+    DropCounter, Fault as LogFault, FaultTracker, VideoReport, read_video_info,
+};
 use anyplay_player::{
     Core, Event, Options, Shuttle, TapSession, TrackKind, Transport, audio_position,
 };
@@ -34,7 +38,19 @@ pub struct MpvPlayer {
     tap: Option<TapSession>,
     /// `None` until mpv has the track list. Empty for a file with no audio.
     tracks: Option<Vec<TrackInfo>>,
+    report: Option<VideoReport>,
+    drops: DropCounter,
+    tracker: FaultTracker,
+    /// Capped: a file that fails on every frame must not grow this without bound.
+    faults: Vec<PlayerFault>,
     t0: Instant,
+}
+
+const MAX_FAULTS: usize = 200;
+
+fn complete(r: &VideoReport) -> bool {
+    let c = &r.color;
+    c.primaries.is_some() && c.transfer.is_some() && c.matrix.is_some() && c.range.is_some()
 }
 
 impl MpvPlayer {
@@ -77,6 +93,10 @@ impl MpvPlayer {
             transport: Transport::new(),
             tap: None,
             tracks: None,
+            report: None,
+            drops: DropCounter::default(),
+            tracker: FaultTracker::default(),
+            faults: Vec::new(),
             t0: Instant::now(),
         })
     }
@@ -148,6 +168,23 @@ impl Player for MpvPlayer {
         let now = self.t0.elapsed().as_secs_f64();
         while let Some(ev) = self.core.next_event(Duration::ZERO) {
             let _ = self.transport.on_event(&*self.core, &ev, now);
+            if let Some(f) = self.tracker.observe(&ev)
+                && self.faults.len() < MAX_FAULTS
+            {
+                let time = self.core.property_f64("time-pos").unwrap_or(0.0).max(0.0);
+                self.faults.push(match f {
+                    LogFault::Read(text) => PlayerFault {
+                        kind: PlayerFaultKind::Read,
+                        time,
+                        text,
+                    },
+                    LogFault::Decode(text) => PlayerFault {
+                        kind: PlayerFaultKind::Decode,
+                        time,
+                        text,
+                    },
+                });
+            }
             match ev {
                 Event::FileLoaded => self.start_tap(),
                 Event::PlaybackRestart => {
@@ -159,6 +196,8 @@ impl Player for MpvPlayer {
                     // mpv sends it after the first frame of a load that starts paused.
                     if !self.first_frame_sent {
                         self.first_frame_sent = true;
+                        // The load itself drops frames while mpv starts up; only later drops count.
+                        self.drops.reset(&*self.core);
                         out.push(PlayerEvent::FirstFrame);
                     }
                 }
@@ -259,7 +298,26 @@ impl Player for MpvPlayer {
         })
     }
 
+    fn video_report(&mut self) -> Option<VideoReport> {
+        if self.first_frame_sent && !self.report.as_ref().is_some_and(complete) {
+            // mpv can still say `auto` for a moment after the first frame, so read again until it decided.
+            self.report = read_video_info(&*self.core).or(self.report.take());
+        }
+        self.report.clone()
+    }
+
+    fn dropped_frames(&self) -> u64 {
+        u64::from(self.drops.read(&*self.core).total())
+    }
+
+    fn faults(&self) -> Vec<PlayerFault> {
+        self.faults.clone()
+    }
+
     fn audio_command(&mut self, cmd: AudioCmd) {
+        if cmd == AudioCmd::Reset {
+            self.drops.reset(&*self.core);
+        }
         let Some(tap) = self.tap.as_mut() else { return };
         match cmd {
             AudioCmd::SetMonitor(m) => {

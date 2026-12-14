@@ -1,0 +1,745 @@
+//! The header probe, the jobs and the fault list at the session level, with fake tools.
+
+use anyplay_app::audio::{AudioCmd, AudioSnapshot, TrackInfo};
+use anyplay_app::faults::{self, FaultInputs, PlayerFault, PlayerFaultKind};
+use anyplay_app::info;
+use anyplay_app::measure::{LoudnessJob, Tools};
+use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session, State};
+use anyplay_jobs::CancelToken;
+use anyplay_meters::parse::LoudnessSource;
+use anyplay_meters::scan::{ChannelScan, LoudnessScan, ScanError, ScanOutcome, SourceScan};
+use anyplay_player::video_info::{Decoder, VideoReport};
+use anyplay_probe::{
+    BitrateStats, FrameRateType, KeyframeInterval, MediaInfo, PacketScan, PlayerColor, ProbeError,
+    ScanKind, TrackScan, VideoScan, parse_ffprobe,
+};
+use anyplay_ui::model::{Fault, FaultKind, Field, Job, Level};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+const VIDEO: &str = r#"{"index":0,"codec_type":"video","codec_name":"h264","profile":"High","level":40,
+ "width":1920,"height":1080,"pix_fmt":"yuv420p","r_frame_rate":"25/1","avg_frame_rate":"25/1",
+ "display_aspect_ratio":"16:9","bit_rate":"5000000"}"#;
+const AUDIO: &str = r#"{"index":1,"codec_type":"audio","codec_name":"pcm_s24le","sample_rate":"48000",
+ "channels":2,"channel_layout":"stereo","bits_per_raw_sample":"24","bit_rate":"2304000"}"#;
+
+fn media(with_audio: bool, color_tags: bool) -> MediaInfo {
+    let video = if color_tags {
+        VIDEO.replace(
+            "\"pix_fmt\"",
+            "\"color_range\":\"tv\",\"color_space\":\"bt709\",\"color_transfer\":\"bt709\",\"color_primaries\":\"bt709\",\"pix_fmt\"",
+        )
+    } else {
+        VIDEO.to_owned()
+    };
+    let streams = if with_audio {
+        format!("{video},{AUDIO}")
+    } else {
+        video
+    };
+    parse_ffprobe(&format!(
+        r#"{{"streams":[{streams}],"format":{{"format_name":"mov","format_long_name":"QuickTime / MOV",
+        "duration":"10.0","size":"6250000","bit_rate":"5000000","tags":{{"encoder":"test"}}}}}}"#
+    ))
+    .unwrap()
+}
+
+#[derive(Clone)]
+enum Header {
+    Ok(MediaInfo),
+    Timeout,
+    /// Waits until `Fake::release_header` is called.
+    Blocked(MediaInfo),
+}
+
+struct Fake {
+    header: Header,
+    gate: (Mutex<bool>, Condvar),
+    header_calls: AtomicUsize,
+    packet_calls: AtomicUsize,
+    loudness_calls: AtomicUsize,
+    loudness_fails: bool,
+}
+
+impl Fake {
+    fn new(header: Header) -> Arc<Self> {
+        Arc::new(Self {
+            header,
+            gate: (Mutex::new(false), Condvar::new()),
+            header_calls: AtomicUsize::new(0),
+            packet_calls: AtomicUsize::new(0),
+            loudness_calls: AtomicUsize::new(0),
+            loudness_fails: false,
+        })
+    }
+
+    fn failing_loudness(header: Header) -> Arc<Self> {
+        let mut f = Arc::try_unwrap(Self::new(header)).ok().unwrap();
+        f.loudness_fails = true;
+        Arc::new(f)
+    }
+
+    fn release_header(&self) {
+        *self.gate.0.lock().unwrap() = true;
+        self.gate.1.notify_all();
+    }
+}
+
+fn scan() -> PacketScan {
+    PacketScan {
+        tracks: vec![TrackScan {
+            stream_index: 0,
+            kind: ScanKind::Video,
+            packets: 250,
+            corrupt_packets: 0,
+            bytes: 625_000,
+            bits_per_second: vec![500_000; 10],
+            bitrate: Some(BitrateStats {
+                min_bps: 4.0e6,
+                mean_bps: 5.0e6,
+                max_bps: 6.0e6,
+            }),
+            video: Some(VideoScan {
+                frame_count: 250,
+                frame_times: (0..250).map(|i| f64::from(i) / 25.0).collect(),
+                keyframes: 10,
+                keyframe_interval: Some(KeyframeInterval {
+                    min: 25,
+                    usual: 25,
+                    max: 25,
+                }),
+                frame_rate_type: Some(FrameRateType::Constant),
+                untimed_frames: 0,
+            }),
+        }],
+        bad_lines: 0,
+    }
+}
+
+fn loudness_scan() -> LoudnessScan {
+    LoudnessScan {
+        channels: vec![
+            ChannelScan {
+                peak_db: -3.0,
+                has_signal: true,
+            },
+            ChannelScan {
+                peak_db: -90.0,
+                has_signal: false,
+            },
+        ],
+        sources: vec![SourceScan {
+            source: LoudnessSource::Track(0),
+            integrated_lufs: -23.0,
+            range_lu: 5.0,
+            true_peak_dbtp: -1.5,
+        }],
+        clips: Vec::new(),
+        clips_truncated: false,
+        channels_not_shown: 0,
+    }
+}
+
+impl Tools for Fake {
+    fn header(&self, _: &Path, _: &CancelToken) -> Result<MediaInfo, ProbeError> {
+        self.header_calls.fetch_add(1, Ordering::SeqCst);
+        match &self.header {
+            Header::Ok(m) => Ok(m.clone()),
+            Header::Timeout => Err(ProbeError::Timeout(Duration::from_secs(5))),
+            Header::Blocked(m) => {
+                let mut open = self.gate.0.lock().unwrap();
+                while !*open {
+                    open = self.gate.1.wait(open).unwrap();
+                }
+                Ok(m.clone())
+            }
+        }
+    }
+
+    fn packets(
+        &self,
+        _: &Path,
+        _: Option<f64>,
+        _: &CancelToken,
+        progress: &mut dyn FnMut(u8),
+    ) -> Result<PacketScan, ProbeError> {
+        self.packet_calls.fetch_add(1, Ordering::SeqCst);
+        progress(50);
+        Ok(scan())
+    }
+
+    fn loudness(
+        &self,
+        _: &LoudnessJob,
+        _: &CancelToken,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<ScanOutcome, ScanError> {
+        self.loudness_calls.fetch_add(1, Ordering::SeqCst);
+        progress(0.5);
+        if self.loudness_fails {
+            return Err(ScanError::Failed {
+                last_error: Some("Invalid data found when processing input".into()),
+            });
+        }
+        Ok(ScanOutcome::Done(loudness_scan()))
+    }
+}
+
+struct FakePlayer {
+    report: Option<VideoReport>,
+    commands: Arc<Mutex<Vec<String>>>,
+}
+
+impl Player for FakePlayer {
+    fn load(&mut self, _: &Path) -> Result<(), String> {
+        Ok(())
+    }
+    fn poll(&mut self) -> Vec<PlayerEvent> {
+        vec![PlayerEvent::FirstFrame]
+    }
+    fn picture(&self) -> Option<PictureInfo> {
+        None
+    }
+    fn command(&mut self, cmd: anyplay_app::transport::Cmd, _: f64) {
+        self.commands.lock().unwrap().push(format!("{cmd:?}"));
+    }
+    fn audio(&self) -> Option<AudioSnapshot> {
+        Some(AudioSnapshot {
+            tracks: vec![TrackInfo {
+                channels: 2,
+                layout: "stereo".into(),
+            }],
+            channels: Vec::new(),
+            channels_not_shown: 0,
+            loudness: None,
+            source: LoudnessSource::Pair,
+        })
+    }
+    fn audio_command(&mut self, _: AudioCmd) {}
+    fn video_report(&mut self) -> Option<VideoReport> {
+        self.report.clone()
+    }
+    fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
+        None
+    }
+}
+
+fn player_report(color: bool) -> Option<VideoReport> {
+    let c = |v: &str| color.then(|| v.to_owned());
+    Some(VideoReport {
+        color: PlayerColor {
+            primaries: c("bt.709"),
+            transfer: c("bt.1886"),
+            matrix: c("bt.709"),
+            range: c("limited"),
+        },
+        mastering_display: None,
+        content_light_level: None,
+        tone_mapped: false,
+        decoder: Decoder {
+            name: "h264".into(),
+            hardware: false,
+        },
+        pixel_format: Some("yuv420p".into()),
+        width: 1920,
+        height: 1080,
+    })
+}
+
+fn temp_file(name: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("anyplay-info-{}-{name}", std::process::id()));
+    std::fs::write(&p, b"x").unwrap();
+    p
+}
+
+fn session(tools: Arc<Fake>, report: Option<VideoReport>) -> (Session, Arc<Mutex<Vec<String>>>) {
+    let commands: Arc<Mutex<Vec<String>>> = Arc::default();
+    let c = commands.clone();
+    let s = Session::with_tools(
+        Box::new(move || {
+            Ok(Box::new(FakePlayer {
+                report: report.clone(),
+                commands: c.clone(),
+            }) as Box<dyn Player>)
+        }),
+        tools,
+        None,
+    );
+    (s, commands)
+}
+
+fn wait(s: &mut Session, what: &str, mut done: impl FnMut(&mut Session) -> bool) {
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        s.poll();
+        if done(s) {
+            return;
+        }
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn opened(tools: Arc<Fake>, report: Option<VideoReport>) -> Session {
+    let (mut s, _) = session(tools, report);
+    s.open(&temp_file("opened"));
+    wait(&mut s, "the probe", |s| s.media().is_some());
+    s
+}
+
+#[test]
+fn open_does_not_start_jobs() {
+    let tools = Fake::new(Header::Ok(media(true, true)));
+    let s = opened(tools.clone(), None);
+    assert!(matches!(s.state(), State::Ready { .. }));
+    assert_eq!(tools.header_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(tools.packet_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(tools.loudness_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(s.measure_job_count(), 0);
+}
+
+#[test]
+fn picture_does_not_wait_for_probe() {
+    let tools = Fake::new(Header::Blocked(media(true, true)));
+    let (mut s, _) = session(tools.clone(), None);
+    s.open(&temp_file("blocked"));
+    s.poll();
+    // The first frame came while the probe still runs.
+    assert!(matches!(s.state(), State::Ready { .. }));
+    let v = s.file_view(false);
+    assert!(v.tabs.file.rows.is_empty() && v.tabs.video.tracks.is_empty());
+    assert!(v.summary.is_none());
+    // No fault for a probe that has not answered.
+    assert!(
+        !v.faults
+            .iter()
+            .any(|f| f.kind == FaultKind::StatsNotAvailable)
+    );
+    tools.release_header();
+    wait(&mut s, "the probe", |s| s.media().is_some());
+    let v = s.file_view(false);
+    assert_eq!(v.tabs.file.rows.len(), 8);
+    assert_eq!(v.tabs.video.tracks.len(), 1);
+    assert_eq!(
+        v.summary.as_deref(),
+        Some("QuickTime / MOV · 00:00:10 · 6.2 MB")
+    );
+}
+
+#[test]
+fn probe_failure_gives_fault() {
+    let tools = Fake::new(Header::Timeout);
+    let (mut s, commands) = session(tools, None);
+    s.open(&temp_file("timeout"));
+    wait(&mut s, "the failure", |s| {
+        s.file_view(false)
+            .faults
+            .iter()
+            .any(|f| f.kind == FaultKind::StatsNotAvailable)
+    });
+    let v = s.file_view(false);
+    let fault = v
+        .faults
+        .iter()
+        .find(|f| f.kind == FaultKind::StatsNotAvailable)
+        .unwrap();
+    assert_eq!(fault.level(), Level::Caution);
+    // The tabs show NOT IN HEADER, and playback goes on.
+    assert!(
+        v.tabs
+            .file
+            .rows
+            .iter()
+            .all(|r| r.value == Field::NotInHeader)
+    );
+    assert!(matches!(s.state(), State::Ready { .. }));
+    s.command(anyplay_app::transport::Cmd::Toggle, 0.0);
+    assert_eq!(commands.lock().unwrap().len(), 1);
+}
+
+fn finished(s: &mut Session) -> bool {
+    !matches!(s.file_view(false).job, Job::Running { .. })
+}
+
+#[test]
+fn measure_starts_two_jobs() {
+    let tools = Fake::new(Header::Ok(media(true, true)));
+    let mut s = opened(tools.clone(), None);
+    s.measure_file();
+    assert_eq!(s.measure_job_count(), 2);
+    wait(&mut s, "the jobs", finished);
+    assert_eq!(tools.packet_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(tools.loudness_calls.load(Ordering::SeqCst), 1);
+    let v = s.file_view(false);
+    assert_eq!(v.job, Job::Done);
+    let m = v.tabs.file.measured.expect("packet results");
+    assert_eq!(m.bit_rate_graph[0].len(), 10);
+    assert!(
+        m.rows
+            .iter()
+            .any(|r| r.value == Field::Measured("250".into()))
+    );
+    assert_eq!(v.tabs.audio.channel_peaks.len(), 2);
+    assert_eq!(v.tabs.audio.sources[0].source, "TRACK 1 · STEREO");
+    // The scan gave the exact frame times, and the frame type is a fact.
+    assert!(s.time.scan_times.is_some());
+    assert_eq!(
+        v.tabs.video.tracks[0].frame_rate_type,
+        Field::Measured("CFR".into())
+    );
+
+    // Measuring again replaces the results.
+    s.measure_file();
+    wait(&mut s, "the second run", finished);
+    assert_eq!(tools.packet_calls.load(Ordering::SeqCst), 2);
+
+    // With no audio, one job.
+    let tools = Fake::new(Header::Ok(media(false, true)));
+    let mut s = opened(tools.clone(), None);
+    s.measure_file();
+    assert_eq!(s.measure_job_count(), 1);
+    wait(&mut s, "the job", finished);
+    assert_eq!(tools.loudness_calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn measure_one_fails_other_continues() {
+    let tools = Fake::failing_loudness(Header::Ok(media(true, true)));
+    let mut s = opened(tools, None);
+    s.measure_file();
+    wait(&mut s, "the jobs", finished);
+    let v = s.file_view(false);
+    let Job::Failed { reason } = &v.job else {
+        panic!("{:?}", v.job)
+    };
+    assert_eq!(reason, "Invalid data found when processing input");
+    assert!(
+        v.faults
+            .iter()
+            .any(|f| f.kind == FaultKind::MeasurementFailed)
+    );
+    // The packet results arrived.
+    assert!(v.tabs.file.measured.is_some());
+    assert!(v.tabs.audio.channel_peaks.is_empty());
+    // The next MEASURE FILE clears the failure when it runs again.
+    s.cancel_measure();
+    let v = s.file_view(false);
+    assert_eq!(v.job, Job::Idle);
+    assert!(
+        !v.faults
+            .iter()
+            .any(|f| f.kind == FaultKind::MeasurementFailed)
+    );
+}
+
+#[test]
+fn close_drops_what_the_probe_gave() {
+    let tools = Fake::new(Header::Ok(media(true, false)));
+    let mut s = opened(tools, player_report(true));
+    s.measure_file();
+    s.close();
+    assert!(s.media().is_none());
+    assert_eq!(s.measure_job_count(), 0);
+    assert!(s.file_view(false).tabs.file.rows.is_empty());
+}
+
+#[test]
+fn color_assumed_comes_from_untagged_file_only_with_a_player_value() {
+    let mut s = opened(
+        Fake::new(Header::Ok(media(true, false))),
+        player_report(true),
+    );
+    let v = s.file_view(false);
+    assert!(v.faults.iter().any(|f| f.kind == FaultKind::ColorAssumed));
+    let primaries = v
+        .tabs
+        .color
+        .rows
+        .iter()
+        .find(|r| r.name == anyplay_ui::labels::PRIMARIES)
+        .unwrap();
+    assert_eq!(primaries.value, Field::NotSet);
+    assert_eq!(primaries.assumed.as_deref(), Some("BT.709"));
+    assert_eq!(v.picture_badges_caution(), vec![true, true, false]);
+
+    // Tagged: no fault, and the badges are plain.
+    let mut s = opened(
+        Fake::new(Header::Ok(media(true, true))),
+        player_report(true),
+    );
+    let v = s.file_view(false);
+    assert!(!v.faults.iter().any(|f| f.kind == FaultKind::ColorAssumed));
+    assert_eq!(v.picture_badges_caution(), vec![false, false, false]);
+
+    // Before the player has decided anything, an untagged file is not yet assumed.
+    let mut s = opened(
+        Fake::new(Header::Ok(media(true, false))),
+        player_report(false),
+    );
+    assert!(
+        !s.file_view(false)
+            .faults
+            .iter()
+            .any(|f| f.kind == FaultKind::ColorAssumed)
+    );
+}
+
+trait Caution {
+    fn picture_badges_caution(&self) -> Vec<bool>;
+}
+
+impl Caution for anyplay_app::session::FileView {
+    fn picture_badges_caution(&self) -> Vec<bool> {
+        self.badges.iter().map(|b| b.caution).collect()
+    }
+}
+
+#[test]
+fn hdr_is_a_badge_not_a_fault() {
+    let m = media(false, true);
+    let mut r = player_report(true).unwrap();
+    r.color.transfer = Some("pq".into());
+    r.tone_mapped = true;
+    let badges = info::badges(Some(&m), Some(&r));
+    let hdr = badges.last().unwrap();
+    assert_eq!(hdr.text, anyplay_ui::labels::HDR_TONE_MAPPED);
+    assert!(hdr.caution);
+    let list = faults::build(&FaultInputs::default());
+    assert!(list.is_empty());
+}
+
+fn kinds(list: &[Fault]) -> Vec<FaultKind> {
+    list.iter().map(|f| f.kind.clone()).collect()
+}
+
+#[test]
+fn fault_list_complete() {
+    // One state for each row of SPEC 9 that has an annunciator and comes from outside the
+    // meters, with its level. Rows for the meters are in audio.rs tests, the live rows in the
+    // live and settings tests.
+    let player = [
+        PlayerFault {
+            kind: PlayerFaultKind::Decode,
+            time: 7.0,
+            text: "error while decoding".into(),
+        },
+        PlayerFault {
+            kind: PlayerFaultKind::Decode,
+            time: 3.0,
+            text: "again".into(),
+        },
+        PlayerFault {
+            kind: PlayerFaultKind::Read,
+            time: 8.0,
+            text: "truncated".into(),
+        },
+    ];
+    let list = faults::build(&FaultInputs {
+        probe_failed: true,
+        color_assumed: true,
+        dropped_frames: 4,
+        dropped_first_time: Some(2.0),
+        player_faults: &player,
+        measurement_failed: true,
+    });
+    let expected = [
+        (Fault::new(FaultKind::StatsNotAvailable), Level::Caution),
+        (Fault::new(FaultKind::ColorAssumed), Level::Caution),
+        (Fault::at(FaultKind::DroppedFrames, 2.0), Level::Caution),
+        // The first decode error time.
+        (Fault::at(FaultKind::DecodeError, 3.0), Level::Warning),
+        (Fault::new(FaultKind::CannotReadFile), Level::Warning),
+        (Fault::new(FaultKind::MeasurementFailed), Level::Warning),
+    ];
+    for (fault, level) in &expected {
+        assert!(list.contains(fault), "{fault:?} missing from {list:?}");
+        assert_eq!(fault.level(), *level);
+    }
+    assert_eq!(list.len(), expected.len());
+
+    // Nothing wrong, nothing listed. VFR, HDR and the level above the limit are not here.
+    assert!(faults::build(&FaultInputs::default()).is_empty());
+
+    // Faults with a time are marks, and a scan's clip runs are marks too.
+    let mut scan = loudness_scan();
+    scan.clips.push(anyplay_meters::scan::ClipRun {
+        channel: 1,
+        start_s: 1.5,
+        end_s: 1.7,
+    });
+    let marks = faults::marks(&list, Some(&scan));
+    let at: Vec<f64> = marks.iter().map(|m| m.seconds).collect();
+    assert_eq!(at, vec![1.5, 2.0, 3.0]);
+    assert_eq!(marks[0].level, Level::Warning);
+    assert_eq!(marks[1].level, Level::Caution);
+    assert_eq!(
+        kinds(&[Fault::new(FaultKind::StatsNotAvailable)]),
+        vec![FaultKind::StatsNotAvailable]
+    );
+}
+
+#[test]
+fn failed_open_puts_the_fault_in_the_strip() {
+    use anyplay_app::app::view_model;
+    let (mut s, _) = session(Fake::new(Header::Timeout), None);
+    s.open(Path::new("/definitely/not/here.mov"));
+    let vm = view_model(&mut s, false);
+    assert!(vm.faults.iter().any(|f| f.kind == FaultKind::FileNotFound));
+    assert_eq!(
+        vm.faults
+            .iter()
+            .find(|f| f.kind == FaultKind::FileNotFound)
+            .unwrap()
+            .level(),
+        Level::Warning
+    );
+}
+
+#[test]
+fn copy_json_to_clipboard() {
+    use eframe::egui;
+    let ctx = egui::Context::default();
+    let json = media(true, true).raw_json;
+    let mut out = ctx.run_ui(egui::RawInput::default(), |_| {
+        anyplay_app::app::copy_text(&ctx, &json);
+    });
+    out.textures_delta.clear();
+    let copied = out
+        .platform_output
+        .commands
+        .iter()
+        .any(|c| matches!(c, egui::OutputCommand::CopyText(t) if *t == json));
+    assert!(copied, "{:?}", out.platform_output.commands);
+}
+
+// ---- Long: real tools, real mpv without a window ----
+
+fn media_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-media")
+}
+
+fn real_session() -> Session {
+    use anyplay_app::measure::RealTools;
+    use anyplay_app::mpv_player::MpvPlayer;
+    Session::with_tools(
+        Box::new(|| {
+            MpvPlayer::headless(&anyplay_player::Options::null())
+                .map(|p| Box::new(p) as Box<dyn Player>)
+        }),
+        Arc::new(RealTools::locate(None)),
+        None,
+    )
+}
+
+/// Plays for `secs`, then returns the faults of the view model.
+fn faults_after(file: &Path, secs: f64) -> Vec<Fault> {
+    use anyplay_app::app::view_model;
+    let mut s = real_session();
+    s.open(file);
+    let t0 = Instant::now();
+    while !matches!(s.state(), State::Ready { .. }) || s.media().is_none() {
+        assert!(
+            t0.elapsed() < Duration::from_secs(15),
+            "not ready: {:?}",
+            s.state()
+        );
+        s.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    s.command(
+        anyplay_app::transport::Cmd::Toggle,
+        t0.elapsed().as_secs_f64(),
+    );
+    let end = Instant::now() + Duration::from_secs_f64(secs);
+    while Instant::now() < end {
+        s.poll();
+        s.tick(t0.elapsed().as_secs_f64());
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    let faults = view_model(&mut s, false).faults;
+    s.close();
+    s.wait_released(Duration::from_secs(2));
+    faults
+}
+
+#[test]
+#[ignore = "long"]
+fn color_assumed_fault() {
+    let untagged = media_dir().join("h264_untagged.mp4");
+    let tagged = media_dir().join("h264_709.mp4");
+    assert!(
+        untagged.exists() && tagged.exists(),
+        "run `cargo xtask gen-media` first"
+    );
+    let f = faults_after(&untagged, 1.0);
+    assert!(f.iter().any(|f| f.kind == FaultKind::ColorAssumed), "{f:?}");
+    let f = faults_after(&tagged, 1.0);
+    assert!(
+        !f.iter().any(|f| f.kind == FaultKind::ColorAssumed),
+        "{f:?}"
+    );
+}
+
+/// A short file with tagged color and a quiet tone, made with a bounded ffmpeg run.
+fn make_normal_file() -> PathBuf {
+    use anyplay_jobs::{CancelToken, JobSpec, run_job};
+    let out = std::env::temp_dir().join(format!("anyplay-normal-{}.mp4", std::process::id()));
+    // The reference ffmpeg that gen-media uses: the bundled one has no test sources.
+    let ffmpeg = std::env::var_os("ANYPLAY_REF_FFMPEG")
+        .map_or_else(|| PathBuf::from("ffmpeg"), PathBuf::from);
+    let args: Vec<std::ffi::OsString> = [
+        "-nostdin",
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=320x180:rate=25",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=1000:sample_rate=48000",
+        "-af",
+        "volume=-20dB",
+        "-t",
+        "5",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:v",
+        "libx264",
+        "-x264-params",
+        "colorprim=bt709:transfer=bt709:colormatrix=bt709:fullrange=off",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-color_range",
+        "tv",
+        "-c:a",
+        "aac",
+        "-ac",
+        "2",
+    ]
+    .iter()
+    .map(Into::into)
+    .chain([out.clone().into_os_string()])
+    .collect();
+    let r = run_job(&JobSpec::new(ffmpeg, args), &CancelToken::new(), |_| {}).unwrap();
+    assert!(r.success(), "ffmpeg: {:?}", r.last_stderr);
+    out
+}
+
+#[test]
+#[ignore = "long"]
+fn normal_file_has_no_faults() {
+    let file = make_normal_file();
+    let f = faults_after(&file, 3.0);
+    let _ = std::fs::remove_file(&file);
+    assert!(f.is_empty(), "{f:?}");
+}

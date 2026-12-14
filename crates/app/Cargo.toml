@@ -19,6 +19,7 @@ name = "anyplay"
 path = "src/main.rs"
 
 [dependencies]
+anyplay-jobs = { path = "../jobs" }
 anyplay-meters = { path = "../meters" }
 anyplay-probe = { path = "../probe" }
 anyplay-player = { path = "../player" }
