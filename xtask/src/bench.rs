@@ -1,3 +1,1083 @@
-pub fn run(_args: &[String]) -> Result<(), String> {
-    Err("not implemented yet".into())
+//! `cargo xtask bench`: the budgets of SPEC 11, measured on the release binary with the test
+//! flags and `ANYPLAY_TRACE`. Every child (the app, ffmpeg, ps) is bounded in time and output.
+//!
+//! Numbers are from the whole process (CPU time and RSS from the OS), over wall clock windows.
+//! A budget miss fails the run on the reference Mac. With `CI` set the numbers are recorded in
+//! `target/bench/results.json` and the run passes (SPEC 11: runner numbers are not gated).
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+// Same measuring code as the release tests; only `rss_kb` and `children` are used here.
+#[path = "proc_stats.rs"]
+#[allow(dead_code)]
+mod proc_stats;
+
+const IDLE_SETTLE: Duration = Duration::from_secs(3);
+const WINDOW: Duration = Duration::from_secs(10);
+/// Playback is measured from 2 s after the first frame to 10 s after it.
+const PLAY_WARM: Duration = Duration::from_secs(2);
+const PLAY_WINDOW: Duration = Duration::from_secs(8);
+const RUNS: usize = 5;
+const LAUNCH_TIMEOUT: Duration = Duration::from_secs(20);
+const FFMPEG_TIMEOUT: Duration = Duration::from_secs(180);
+/// A playing clip must outlast first frame + warm-up + window with some margin.
+const CLIP_SECS: u32 = 14;
+
+pub fn run(args: &[String]) -> Result<(), String> {
+    let mut keep = false;
+    let mut build = false;
+    let mut gate = std::env::var_os("CI").is_none();
+    for a in args {
+        match a.as_str() {
+            "--keep" => keep = true,
+            "--build" => build = true,
+            "--no-gate" => gate = false,
+            other => {
+                return Err(format!(
+                    "unknown argument {other}\nusage: cargo xtask bench [--build] [--keep] [--no-gate]"
+                ));
+            }
+        }
+    }
+    if let Some(w) = load_warning() {
+        println!("{w}");
+    }
+    let mut ctx = Ctx::new(build)?;
+    let result = ctx.measure_all();
+    if !keep {
+        let _ = std::fs::remove_dir_all(&ctx.tmp);
+    }
+    result?;
+    print!("{}", table(&ctx.rows));
+    write_results(&ctx.rows)?;
+    let missed: Vec<&str> = ctx
+        .rows
+        .iter()
+        .filter(|r| r.verdict() == Verdict::Fail)
+        .map(|r| r.item.as_str())
+        .collect();
+    if missed.is_empty() {
+        Ok(())
+    } else if gate {
+        Err(format!("budget missed: {}", missed.join("; ")))
+    } else {
+        println!("budget missed, not gated here: {}", missed.join("; "));
+        Ok(())
+    }
+}
+
+// ---- rows and verdicts ----
+
+#[derive(Clone, Debug, PartialEq)]
+struct Row {
+    item: String,
+    value: f64,
+    unit: &'static str,
+    /// SPEC 11 budget. `None` for a figure that the spec gives no number for.
+    limit: Option<f64>,
+    note: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verdict {
+    Pass,
+    Fail,
+    Info,
+}
+
+impl Row {
+    fn new(item: &str, value: f64, unit: &'static str, limit: Option<f64>) -> Row {
+        Row {
+            item: item.into(),
+            value,
+            unit,
+            limit,
+            note: String::new(),
+        }
+    }
+
+    fn note(mut self, n: &str) -> Row {
+        self.note = n.into();
+        self
+    }
+
+    fn verdict(&self) -> Verdict {
+        match self.limit {
+            None => Verdict::Info,
+            Some(l) if self.value > l => Verdict::Fail,
+            Some(_) => Verdict::Pass,
+        }
+    }
+}
+
+fn table(rows: &[Row]) -> String {
+    let w = rows.iter().map(|r| r.item.len()).max().unwrap_or(4).max(4);
+    let mut out = format!(
+        "{:<w$}  {:>12}  {:>12}  {:<5}  note\n",
+        "item", "measured", "budget", "verdict"
+    );
+    for r in rows {
+        let budget = r
+            .limit
+            .map_or("-".to_owned(), |l| format!("{} {}", fmt_num(l), r.unit));
+        let verdict = match r.verdict() {
+            Verdict::Pass => "PASS",
+            Verdict::Fail => "FAIL",
+            Verdict::Info => "info",
+        };
+        out.push_str(&format!(
+            "{:<w$}  {:>12}  {:>12}  {:<5}  {}\n",
+            r.item,
+            format!("{} {}", fmt_num(r.value), r.unit),
+            budget,
+            verdict,
+            r.note
+        ));
+    }
+    out
+}
+
+fn fmt_num(v: f64) -> String {
+    if v >= 100.0 {
+        format!("{v:.0}")
+    } else {
+        format!("{v:.1}")
+    }
+}
+
+fn write_results(rows: &[Row]) -> Result<(), String> {
+    let list: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            serde_json::json!({
+                "item": r.item,
+                "value": r.value,
+                "unit": r.unit,
+                "limit": r.limit,
+                "verdict": format!("{:?}", r.verdict()),
+                "note": r.note,
+            })
+        })
+        .collect();
+    let dir = target_dir().join("bench");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("results.json"), text).map_err(|e| e.to_string())
+}
+
+// ---- pure helpers ----
+
+fn median(values: &[f64]) -> f64 {
+    let mut v = values.to_vec();
+    v.sort_by(f64::total_cmp);
+    match v.len() {
+        0 => 0.0,
+        n if n % 2 == 1 => v[n / 2],
+        n => (v[n / 2 - 1] + v[n / 2]) / 2.0,
+    }
+}
+
+/// `ps` CPU time: `[[dd-]hh:]mm:ss.xx`, or whole seconds from PowerShell.
+fn parse_cpu_time(text: &str) -> Option<f64> {
+    let t = text.trim();
+    let (days, rest) = match t.split_once('-') {
+        Some((d, r)) => (d.parse::<f64>().ok()?, r),
+        None => (0.0, t),
+    };
+    let mut secs = 0.0;
+    for part in rest.split(':') {
+        secs = secs * 60.0 + part.parse::<f64>().ok()?;
+    }
+    Some(days * 86400.0 + secs)
+}
+
+fn trace_first_frame_ms(line: &str) -> Option<f64> {
+    line.strip_prefix("anyplay-trace first-frame-ms=")?
+        .trim()
+        .parse()
+        .ok()
+}
+
+fn is_frame_line(line: &str) -> bool {
+    line.starts_with("anyplay-trace frame=")
+}
+
+/// Close time of the release-cycle loop. The app closes on the 5th frame it shows as Ready, and
+/// the frame that prints the first-frame line is the 1st of them. It prints "cycle-closed 1"
+/// when the release is done, so the difference is close to the close time (frames come about
+/// every 20 ms, so the figure has that much slack).
+fn close_ms(lines: &[(Instant, String)]) -> Option<f64> {
+    let first = lines
+        .iter()
+        .position(|(_, l)| trace_first_frame_ms(l).is_some())?;
+    let frames_before = lines[..first].iter().rposition(|(_, l)| is_frame_line(l))?;
+    let fifth = lines[frames_before..]
+        .iter()
+        .filter(|(_, l)| is_frame_line(l))
+        .nth(4)?
+        .0;
+    let closed = lines.iter().find(|(_, l)| l.trim() == "cycle-closed 1")?.0;
+    Some(closed.checked_duration_since(fifth)?.as_secs_f64() * 1000.0)
+}
+
+fn frames_in(lines: &[(Instant, String)], from: Instant, to: Instant) -> usize {
+    lines
+        .iter()
+        .filter(|(t, l)| *t >= from && *t <= to && is_frame_line(l))
+        .count()
+}
+
+// ---- process and paths ----
+
+/// Other work on the machine (a build, another agent) moves every number here, so say so.
+#[cfg(unix)]
+fn load_warning() -> Option<String> {
+    let text = text_of(&mut Command::new("uptime"))?;
+    let load: f64 = text
+        .rsplit("averages:")
+        .next()?
+        .split([' ', ','])
+        .find_map(|t| t.parse().ok())?;
+    let cores = std::thread::available_parallelism().ok()?.get() as f64;
+    (load > cores / 2.0).then(|| {
+        format!("warning: 1 min load average is {load:.1} on {cores} cores, so the numbers below are unreliable")
+    })
+}
+
+#[cfg(windows)]
+fn load_warning() -> Option<String> {
+    None
+}
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+}
+
+fn target_dir() -> PathBuf {
+    std::env::var_os("CARGO_TARGET_DIR")
+        .map_or_else(|| workspace_root().join("target"), PathBuf::from)
+}
+
+fn text_of(cmd: &mut Command) -> Option<String> {
+    let out = cmd
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+#[cfg(unix)]
+fn cpu_secs(pid: u32) -> Option<f64> {
+    parse_cpu_time(&text_of(Command::new("ps").args([
+        "-o",
+        "time=",
+        "-p",
+        &pid.to_string(),
+    ]))?)
+}
+
+#[cfg(windows)]
+fn cpu_secs(pid: u32) -> Option<f64> {
+    let script = format!("(Get-Process -Id {pid}).TotalProcessorTime.TotalSeconds");
+    parse_cpu_time(&text_of(Command::new("powershell").args([
+        "-NoProfile",
+        "-Command",
+        &script,
+    ]))?)
+}
+
+/// A started app with its output lines, each stamped on arrival.
+struct Proc {
+    child: Child,
+    rx: Receiver<(Instant, String)>,
+    seen: Vec<(Instant, String)>,
+    spawned: Instant,
+}
+
+impl Proc {
+    fn start(bin: &Path, args: &[&str], config: &Path) -> Result<Proc, String> {
+        let spawned = Instant::now();
+        let mut child = Command::new(bin)
+            .args(args)
+            .env("ANYPLAY_TRACE", "1")
+            .env("ANYPLAY_CONFIG_DIR", config)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("cannot start {}: {e}", bin.display()))?;
+        let (tx, rx) = mpsc::channel();
+        if let Some(out) = child.stdout.take() {
+            pump(out, tx.clone());
+        }
+        if let Some(err) = child.stderr.take() {
+            pump(err, tx);
+        }
+        Ok(Proc {
+            child,
+            rx,
+            seen: Vec::new(),
+            spawned,
+        })
+    }
+
+    fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Waits for the first line that `want` accepts, and returns its arrival time.
+    fn wait_for(&mut self, want: impl Fn(&str) -> bool, timeout: Duration) -> Option<Instant> {
+        let end = Instant::now() + timeout;
+        // Lines that arrived before the call count too.
+        if let Some((t, _)) = self.seen.iter().find(|(_, l)| want(l)) {
+            return Some(*t);
+        }
+        loop {
+            let left = end.checked_duration_since(Instant::now())?;
+            match self.rx.recv_timeout(left) {
+                Ok((t, l)) => {
+                    let hit = want(&l);
+                    self.seen.push((t, l));
+                    if hit {
+                        return Some(t);
+                    }
+                }
+                Err(_) => return None,
+            }
+        }
+    }
+
+    /// Lets the app run for `dur` and keeps its lines.
+    fn hold(&mut self, dur: Duration) {
+        let end = Instant::now() + dur;
+        loop {
+            let Some(left) = end.checked_duration_since(Instant::now()) else {
+                return;
+            };
+            match self.rx.recv_timeout(left) {
+                Ok(item) => self.seen.push(item),
+                Err(RecvTimeoutError::Timeout) => return,
+                Err(RecvTimeoutError::Disconnected) => {
+                    std::thread::sleep(left);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// CPU of the whole process over `dur`, in percent of one core, and the repaints in it.
+    fn cpu_over(&mut self, dur: Duration) -> Result<(f64, usize), String> {
+        let (c0, t0) = (cpu_secs(self.pid()), Instant::now());
+        self.hold(dur);
+        let (c1, t1) = (cpu_secs(self.pid()), Instant::now());
+        match (c0, c1) {
+            (Some(a), Some(b)) => {
+                let pct = (b - a) / (t1 - t0).as_secs_f64() * 100.0;
+                Ok((pct, frames_in(&self.seen, t0, t1)))
+            }
+            _ => Err("cannot read CPU time (did the app exit?)".into()),
+        }
+    }
+
+    fn rss_mb(&self) -> f64 {
+        proc_stats::rss_kb(self.pid()) as f64 / 1024.0
+    }
+
+    fn kill(mut self) {
+        for c in proc_stats::children(self.pid()) {
+            #[cfg(unix)]
+            let _ = Command::new("kill")
+                .args(["-KILL", &c.to_string()])
+                .output();
+            #[cfg(windows)]
+            let _ = Command::new("taskkill")
+                .args(["/F", "/PID", &c.to_string()])
+                .output();
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn pump(src: impl std::io::Read + Send + 'static, tx: mpsc::Sender<(Instant, String)>) {
+    std::thread::spawn(move || {
+        for line in BufReader::new(src).lines().map_while(Result::ok) {
+            if tx.send((Instant::now(), line)).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+// ---- measurements ----
+
+struct Ctx {
+    bin: PathBuf,
+    media: PathBuf,
+    tmp: PathBuf,
+    /// Empty config: play on open is off.
+    cfg_default: PathBuf,
+    cfg_play: PathBuf,
+    rows: Vec<Row>,
+}
+
+struct Clips {
+    h264_1080: PathBuf,
+    h264_1080_no_audio: PathBuf,
+    hevc_uhd: PathBuf,
+    prores_uhd: PathBuf,
+}
+
+impl Ctx {
+    fn new(build: bool) -> Result<Ctx, String> {
+        if build {
+            build_release()?;
+        }
+        let bin = target_dir().join(format!("release/anyplay{}", std::env::consts::EXE_SUFFIX));
+        if !bin.is_file() {
+            return Err(format!(
+                "{} is missing: run `cargo build --release -p anyplay`, or pass --build",
+                bin.display()
+            ));
+        }
+        let media = target_dir().join("test-media");
+        if !media.join("h264_709.mp4").is_file() || !media.join("prores_uhd.mov").is_file() {
+            return Err("test media is missing: run `cargo xtask gen-media`".into());
+        }
+        let tmp = std::env::temp_dir().join(format!("anyplay-bench-{}", std::process::id()));
+        let cfg_default = tmp.join("cfg-default");
+        let cfg_play = tmp.join("cfg-play");
+        for d in [&cfg_default, &cfg_play] {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(
+            cfg_play.join("settings.json"),
+            r#"{"settings_version":1,"play_on_open":true}"#,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(Ctx {
+            bin,
+            media,
+            tmp,
+            cfg_default,
+            cfg_play,
+            rows: Vec::new(),
+        })
+    }
+
+    fn measure_all(&mut self) -> Result<(), String> {
+        let clips = make_clips(&self.tmp)?;
+        let h709 = self.media.join("h264_709.mp4");
+        let prores_short = self.media.join("prores_uhd.mov");
+
+        let r = self.launch_to_window()?;
+        self.rows.push(r);
+        self.rows.extend(self.empty()?);
+        self.rows.extend(self.stopped(&clips.h264_1080)?);
+
+        let ff = [
+            ("h264_709.mp4", &h709, 500.0),
+            ("1080p H.264", &clips.h264_1080, 500.0),
+            ("prores_uhd.mov", &prores_short, 1000.0),
+            ("UHD ProRes 422 HQ", &clips.prores_uhd, 1000.0),
+            ("UHD HEVC 10-bit", &clips.hevc_uhd, 1000.0),
+        ];
+        for (name, file, limit) in ff {
+            let r = self.first_frame(name, file, limit)?;
+            self.rows.push(r);
+        }
+
+        let play = [
+            ("1080p H.264 + 16 ch", &clips.h264_1080, Some(300.0)),
+            ("1080p H.264, no audio", &clips.h264_1080_no_audio, None),
+            ("UHD ProRes 422 HQ", &clips.prores_uhd, Some(700.0)),
+            ("UHD HEVC 10-bit", &clips.hevc_uhd, Some(700.0)),
+        ];
+        let mut cpu = std::collections::HashMap::new();
+        for (name, file, rss_limit) in play {
+            let (c, rss, repaints) = self.playing(file)?;
+            cpu.insert(name, c);
+            self.rows.push(
+                Row::new(&format!("CPU playing, {name}"), c, "% core", None).note(&format!(
+                    "{repaints} repaints in {} s",
+                    PLAY_WINDOW.as_secs()
+                )),
+            );
+            self.rows.push(Row::new(
+                &format!("RSS playing, {name}"),
+                rss,
+                "MB",
+                rss_limit,
+            ));
+        }
+        let with = cpu["1080p H.264 + 16 ch"];
+        let without = cpu["1080p H.264, no audio"];
+        self.rows.push(
+            Row::new("Meter cost, 16 ch tap on", with - without, "% core", None).note(
+                "the baseline is the same video with no audio, so audio decode is in it (no app switch turns the tap off)",
+            ),
+        );
+
+        let r = self.close(&clips.h264_1080)?;
+        self.rows.push(r);
+        self.rows.extend(sizes(&self.bin)?);
+        Ok(())
+    }
+
+    fn launch_to_window(&self) -> Result<Row, String> {
+        let mut times = Vec::new();
+        for _ in 0..RUNS {
+            let mut p = Proc::start(&self.bin, &[], &self.cfg_default)?;
+            let at = p.wait_for(is_frame_line, LAUNCH_TIMEOUT);
+            let spawned = p.spawned;
+            p.kill();
+            let at = at.ok_or("no window frame within 20 s of launch")?;
+            times.push((at - spawned).as_secs_f64() * 1000.0);
+        }
+        Ok(
+            Row::new("Launch to window", median(&times), "ms", Some(700.0)).note(&format!(
+                "median of {RUNS}, process start to first painted frame"
+            )),
+        )
+    }
+
+    fn empty(&self) -> Result<Vec<Row>, String> {
+        let mut p = Proc::start(&self.bin, &[], &self.cfg_default)?;
+        p.wait_for(is_frame_line, LAUNCH_TIMEOUT)
+            .ok_or("no window frame in the Empty state")?;
+        p.hold(IDLE_SETTLE);
+        let rss = p.rss_mb();
+        let measured = p.cpu_over(WINDOW);
+        p.kill();
+        let (cpu, repaints) = measured?;
+        Ok(vec![
+            Row::new("Idle CPU, Empty state", cpu, "% core", Some(1.0))
+                .note(&format!("{repaints} repaints in {} s", WINDOW.as_secs())),
+            Row::new("RSS, Empty state", rss, "MB", Some(80.0)),
+        ])
+    }
+
+    fn stopped(&self, file: &Path) -> Result<Vec<Row>, String> {
+        let mut p = Proc::start(&self.bin, &[&file.to_string_lossy()], &self.cfg_default)?;
+        p.wait_for(|l| trace_first_frame_ms(l).is_some(), LAUNCH_TIMEOUT)
+            .ok_or("1080p file did not show a first frame")?;
+        p.hold(IDLE_SETTLE);
+        let measured = p.cpu_over(WINDOW);
+        p.kill();
+        let (cpu, repaints) = measured?;
+        Ok(vec![
+            Row::new("CPU, stopped on a frame (1080p)", cpu, "% core", Some(2.0))
+                .note(&format!("{repaints} repaints in {} s", WINDOW.as_secs())),
+        ])
+    }
+
+    fn first_frame(&self, name: &str, file: &Path, limit: f64) -> Result<Row, String> {
+        let mut ms = Vec::new();
+        for _ in 0..RUNS {
+            let mut p = Proc::start(&self.bin, &[&file.to_string_lossy()], &self.cfg_default)?;
+            let hit = p.wait_for(|l| trace_first_frame_ms(l).is_some(), LAUNCH_TIMEOUT);
+            let value = hit.and_then(|_| p.seen.iter().find_map(|(_, l)| trace_first_frame_ms(l)));
+            p.kill();
+            ms.push(value.ok_or_else(|| format!("{name}: no first-frame trace line"))?);
+        }
+        Ok(Row::new(
+            &format!("Open to first frame, {name}"),
+            median(&ms),
+            "ms",
+            Some(limit),
+        )
+        .note(&format!("median of {RUNS}, trace line")))
+    }
+
+    /// CPU over the playback window, and RSS 10 s after the first frame.
+    fn playing(&self, file: &Path) -> Result<(f64, f64, usize), String> {
+        let mut p = Proc::start(&self.bin, &[&file.to_string_lossy()], &self.cfg_play)?;
+        let first = p.wait_for(|l| trace_first_frame_ms(l).is_some(), LAUNCH_TIMEOUT);
+        if first.is_none() {
+            p.kill();
+            return Err(format!("{} did not show a first frame", file.display()));
+        }
+        p.hold(PLAY_WARM);
+        let measured = p.cpu_over(PLAY_WINDOW);
+        let rss = p.rss_mb();
+        p.kill();
+        let (cpu, repaints) = measured?;
+        if repaints < 20 {
+            return Err(format!(
+                "{} did not play: {repaints} repaints in {} s",
+                file.display(),
+                PLAY_WINDOW.as_secs()
+            ));
+        }
+        Ok((cpu, rss, repaints))
+    }
+
+    fn close(&self, file: &Path) -> Result<Row, String> {
+        let mut p = Proc::start(
+            &self.bin,
+            &[&file.to_string_lossy(), "--release-cycles", "1"],
+            &self.cfg_default,
+        )?;
+        let hit = p.wait_for(|l| l.trim() == "cycle-closed 1", LAUNCH_TIMEOUT);
+        // The line after it may still be in the pipe.
+        p.hold(Duration::from_millis(100));
+        let ms = close_ms(&p.seen);
+        p.kill();
+        hit.ok_or("the release cycle did not close")?;
+        let ms = ms.ok_or("the close trace lines are missing")?;
+        Ok(Row::new("Close (release of mpv core)", ms, "ms", None)
+            .note("SPEC 11 has no number. SPEC 10.3 allows the process 2 s at window close"))
+    }
+}
+
+fn sizes(bin: &Path) -> Result<Vec<Row>, String> {
+    let bytes = std::fs::metadata(bin).map_err(|e| e.to_string())?.len();
+    let mut rows =
+        vec![Row::new("Binary size", bytes as f64 / 1e6, "MB", None).note("anyplay, release")];
+    let app = target_dir().join("package/macos/AnyPlay.app");
+    let dir = if app.is_dir() {
+        Some(app)
+    } else {
+        let zip_dir = target_dir().join("package/windows");
+        zip_dir.is_dir().then_some(zip_dir)
+    };
+    match dir {
+        Some(d) => {
+            let mb = dir_bytes(&d)? as f64 / 1e6;
+            let note = if mb > 60.0 {
+                "over the 60 MB target, under the 80 MB limit"
+            } else {
+                "under the 60 MB target"
+            };
+            // SPEC 11: 60 MB is the target and CI fails above 80 MB, so the gate is 80.
+            rows.push(Row::new("Package size, unzipped", mb, "MB", Some(80.0)).note(note));
+        }
+        None => rows.push(
+            Row::new("Package size, unzipped", 0.0, "MB", None)
+                .note("not measured: run `cargo xtask package`"),
+        ),
+    }
+    Ok(rows)
+}
+
+fn dir_bytes(dir: &Path) -> Result<u64, String> {
+    let mut total = 0;
+    for e in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let e = e.map_err(|e| e.to_string())?;
+        let meta = e.path().symlink_metadata().map_err(|e| e.to_string())?;
+        if meta.is_dir() {
+            total += dir_bytes(&e.path())?;
+        } else {
+            total += meta.len();
+        }
+    }
+    Ok(total)
+}
+
+fn build_release() -> Result<(), String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut cmd = Command::new(cargo);
+    cmd.args(["build", "--release", "-p", "anyplay"])
+        .current_dir(workspace_root());
+    // The pinned libmpv, as the package build uses it.
+    let platform = if cfg!(windows) {
+        "windows-x64"
+    } else {
+        "macos-arm64"
+    };
+    let lib = target_dir().join("deps").join(platform);
+    if lib.join("lib").is_dir() {
+        cmd.env("MPV_LIB_DIR", lib.join("lib"))
+            .env("ANYPLAY_REQUIRE_MPV", "1");
+    }
+    match cmd.status() {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("release build failed: {s}")),
+        Err(e) => Err(format!("cannot run cargo: {e}")),
+    }
+}
+
+// ---- generated clips ----
+
+fn ffmpeg_program() -> PathBuf {
+    std::env::var_os("ANYPLAY_REF_FFMPEG").map_or_else(|| "ffmpeg".into(), PathBuf::from)
+}
+
+/// Runs ffmpeg and kills it after `limit`. Every call here also bounds its output with `-t`.
+fn run_ffmpeg(args: &[String], limit: Duration) -> Result<(), String> {
+    let mut child = Command::new(ffmpeg_program())
+        .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"])
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("cannot start ffmpeg: {e}"))?;
+    let end = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) if s.success() => return Ok(()),
+            Ok(Some(s)) => return Err(format!("ffmpeg failed: {s}")),
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(100)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("ffmpeg ran past its time limit".into());
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
+/// 16 channels from one quiet sine (about -60 dBFS), so that playback does not blast the room.
+fn sixteen_channels() -> String {
+    let map: Vec<String> = (0..16).map(|i| format!("c{i}=c0")).collect();
+    format!("volume=0.001,pan=16c|{}", map.join("|"))
+}
+
+fn ffmpeg_args(kind: &str, out: &Path) -> Vec<String> {
+    let secs = CLIP_SECS.to_string();
+    let video = |size: &str, rate: &str| {
+        vec![
+            "-f".to_owned(),
+            "lavfi".into(),
+            "-i".into(),
+            format!("testsrc2=size={size}:rate={rate}:duration={secs}"),
+        ]
+    };
+    let mut a: Vec<String> = Vec::new();
+    match kind {
+        "h264_1080" | "h264_1080_no_audio" => {
+            a.extend(video("1920x1080", "25"));
+            if kind == "h264_1080" {
+                a.extend([
+                    "-f".into(),
+                    "lavfi".into(),
+                    "-i".into(),
+                    format!("sine=frequency=440:sample_rate=48000:duration={secs}"),
+                    "-af".into(),
+                    sixteen_channels(),
+                    "-c:a".into(),
+                    "pcm_s24le".into(),
+                ]);
+            } else {
+                a.push("-an".into());
+            }
+            a.extend(
+                [
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-pix_fmt",
+                    "yuv420p",
+                ]
+                .map(String::from),
+            );
+        }
+        "hevc_uhd" => {
+            a.extend(video("3840x2160", "24"));
+            a.extend(
+                [
+                    "-an",
+                    "-c:v",
+                    "libx265",
+                    "-preset",
+                    "ultrafast",
+                    "-pix_fmt",
+                    "yuv420p10le",
+                    "-x265-params",
+                    "log-level=error",
+                ]
+                .map(String::from),
+            );
+        }
+        _ => {
+            a.extend(video("3840x2160", "24"));
+            a.extend(
+                [
+                    "-an",
+                    "-c:v",
+                    "prores_ks",
+                    "-profile:v",
+                    "3",
+                    "-pix_fmt",
+                    "yuv422p10le",
+                ]
+                .map(String::from),
+            );
+        }
+    }
+    a.extend(["-t".to_owned(), secs, out.to_string_lossy().into_owned()]);
+    a
+}
+
+fn make_clips(dir: &Path) -> Result<Clips, String> {
+    let clips = Clips {
+        h264_1080: dir.join("h264_1080_16ch.mov"),
+        h264_1080_no_audio: dir.join("h264_1080_no_audio.mov"),
+        hevc_uhd: dir.join("hevc10_uhd.mov"),
+        prores_uhd: dir.join("prores_uhd_long.mov"),
+    };
+    for (kind, out) in [
+        ("h264_1080", &clips.h264_1080),
+        ("h264_1080_no_audio", &clips.h264_1080_no_audio),
+        ("hevc_uhd", &clips.hevc_uhd),
+        ("prores_uhd", &clips.prores_uhd),
+    ] {
+        run_ffmpeg(&ffmpeg_args(kind, out), FFMPEG_TIMEOUT)
+            .map_err(|e| format!("cannot make {}: {e}", out.display()))?;
+    }
+    Ok(clips)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(base: Instant, ms: u64, text: &str) -> (Instant, String) {
+        (base + Duration::from_millis(ms), text.to_owned())
+    }
+
+    #[test]
+    fn cpu_time_formats() {
+        assert_eq!(parse_cpu_time("0:01.23\n"), Some(1.23));
+        assert_eq!(parse_cpu_time("12:30.50"), Some(750.5));
+        assert_eq!(parse_cpu_time("1:02:03.00"), Some(3723.0));
+        assert_eq!(parse_cpu_time("1-00:00:01.00"), Some(86401.0));
+        assert_eq!(parse_cpu_time("2.5"), Some(2.5));
+        assert_eq!(parse_cpu_time(""), None);
+        assert_eq!(parse_cpu_time("abc"), None);
+    }
+
+    #[test]
+    fn median_odd_even_empty() {
+        assert_eq!(median(&[3.0, 1.0, 2.0]), 2.0);
+        assert_eq!(median(&[4.0, 1.0, 3.0, 2.0]), 2.5);
+        assert_eq!(median(&[]), 0.0);
+        assert_eq!(median(&[9.0]), 9.0);
+    }
+
+    #[test]
+    fn verdict_is_pass_at_the_limit_and_fail_above() {
+        assert_eq!(
+            Row::new("a", 700.0, "ms", Some(700.0)).verdict(),
+            Verdict::Pass
+        );
+        assert_eq!(
+            Row::new("a", 700.1, "ms", Some(700.0)).verdict(),
+            Verdict::Fail
+        );
+        assert_eq!(Row::new("a", 1e9, "ms", None).verdict(), Verdict::Info);
+    }
+
+    #[test]
+    fn table_marks_a_miss_and_an_info_row() {
+        let t = table(&[
+            Row::new("Launch", 800.0, "ms", Some(700.0)),
+            Row::new("Close", 30.0, "ms", None).note("x"),
+        ]);
+        assert!(t.lines().nth(1).unwrap().contains("FAIL"));
+        assert!(t.lines().nth(2).unwrap().contains("info"));
+        assert!(t.contains("700 ms"));
+    }
+
+    #[test]
+    fn trace_lines_parse() {
+        assert_eq!(
+            trace_first_frame_ms("anyplay-trace first-frame-ms=312"),
+            Some(312.0)
+        );
+        assert_eq!(trace_first_frame_ms("anyplay-trace frame=1 at-ms=9"), None);
+        assert_eq!(trace_first_frame_ms("anyplay-trace first-frame-ms=x"), None);
+        assert!(is_frame_line("anyplay-trace frame=1 at-ms=9"));
+        assert!(!is_frame_line("anyplay-trace frames=3 settled-frames=0"));
+    }
+
+    #[test]
+    fn close_time_runs_from_the_fifth_shown_frame() {
+        let b = Instant::now();
+        let mut lines = vec![at(b, 0, "anyplay-trace frame=1 at-ms=0")];
+        // Frame 2 is the first Ready frame and prints the first-frame line after its own.
+        lines.push(at(b, 100, "anyplay-trace frame=2 at-ms=100"));
+        lines.push(at(b, 100, "anyplay-trace first-frame-ms=90"));
+        for (i, t) in [120, 140, 160, 180].into_iter().enumerate() {
+            lines.push(at(
+                b,
+                t,
+                &format!("anyplay-trace frame={} at-ms={t}", i + 3),
+            ));
+        }
+        lines.push(at(b, 230, "cycle-closed 1"));
+        assert_eq!(close_ms(&lines), Some(50.0));
+        lines.pop();
+        assert_eq!(close_ms(&lines), None);
+    }
+
+    #[test]
+    fn close_time_needs_five_frames() {
+        let b = Instant::now();
+        let lines = vec![
+            at(b, 0, "anyplay-trace frame=1 at-ms=0"),
+            at(b, 0, "anyplay-trace first-frame-ms=5"),
+            at(b, 50, "cycle-closed 1"),
+        ];
+        assert_eq!(close_ms(&lines), None);
+    }
+
+    #[test]
+    fn repaints_are_counted_inside_the_window_only() {
+        let b = Instant::now();
+        let lines = vec![
+            at(b, 0, "anyplay-trace frame=1 at-ms=0"),
+            at(b, 50, "anyplay-trace frame=2 at-ms=50"),
+            at(b, 60, "anyplay-trace first-frame-ms=5"),
+            at(b, 200, "anyplay-trace frame=3 at-ms=200"),
+        ];
+        assert_eq!(
+            frames_in(
+                &lines,
+                b + Duration::from_millis(40),
+                b + Duration::from_millis(100)
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn sixteen_channel_filter_has_sixteen_outputs() {
+        let f = sixteen_channels();
+        assert!(f.starts_with("volume=0.001,pan=16c|c0=c0|"));
+        assert!(f.ends_with("c15=c0"));
+        assert_eq!(f.matches("=c0").count(), 16);
+    }
+
+    #[test]
+    fn every_ffmpeg_call_is_bounded_in_time() {
+        for kind in ["h264_1080", "h264_1080_no_audio", "hevc_uhd", "prores_uhd"] {
+            let a = ffmpeg_args(kind, Path::new("/tmp/x.mov"));
+            let t = a.iter().position(|x| x == "-t").expect(kind);
+            assert_eq!(a[t + 1], CLIP_SECS.to_string());
+            assert_eq!(a.last().map(String::as_str), Some("/tmp/x.mov"));
+            // The lavfi input has its own duration as well.
+            assert!(a.iter().any(|x| x.contains("duration=")), "{kind}");
+        }
+        assert!(CLIP_SECS as u64 > (PLAY_WARM + PLAY_WINDOW).as_secs() + 2);
+    }
+
+    #[test]
+    fn dir_bytes_sums_nested_files() {
+        let d = std::env::temp_dir().join(format!("anyplay-bench-test-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("a/b")).unwrap();
+        std::fs::write(d.join("x"), [0u8; 10]).unwrap();
+        std::fs::write(d.join("a/b/y"), [0u8; 5]).unwrap();
+        assert_eq!(dir_bytes(&d).unwrap(), 15);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // The tests below measure on the reference Mac. With `CI` set they record and do not assert.
+
+    fn enforce() -> bool {
+        std::env::var_os("CI").is_none()
+    }
+
+    fn check(row: &Row) {
+        println!("{}", table(std::slice::from_ref(row)));
+        if enforce() {
+            assert_ne!(
+                row.verdict(),
+                Verdict::Fail,
+                "{}: {} {}",
+                row.item,
+                row.value,
+                row.unit
+            );
+        }
+    }
+
+    fn ctx() -> Ctx {
+        Ctx::new(false).expect("release binary and test media")
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn bench_launch_to_window() {
+        check(&ctx().launch_to_window().unwrap());
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn bench_idle_cpu_empty() {
+        let rows = ctx().empty().unwrap();
+        check(&rows[0]);
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn bench_rss_empty() {
+        let rows = ctx().empty().unwrap();
+        check(&rows[1]);
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn bench_cpu_stopped() {
+        let c = ctx();
+        let clips = make_clips(&c.tmp).unwrap();
+        let rows = c.stopped(&clips.h264_1080).unwrap();
+        let _ = std::fs::remove_dir_all(&c.tmp);
+        check(&rows[0]);
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn bench_rss_playing() {
+        let c = ctx();
+        let clips = make_clips(&c.tmp).unwrap();
+        for (file, limit) in [(&clips.h264_1080, 300.0), (&clips.prores_uhd, 700.0)] {
+            let (_, rss, _) = c.playing(file).unwrap();
+            check(&Row::new("RSS playing", rss, "MB", Some(limit)));
+        }
+        let _ = std::fs::remove_dir_all(&c.tmp);
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn bench_first_frame() {
+        let c = ctx();
+        let clips = make_clips(&c.tmp).unwrap();
+        check(
+            &c.first_frame("h264_709.mp4", &c.media.join("h264_709.mp4"), 500.0)
+                .unwrap(),
+        );
+        check(
+            &c.first_frame("prores_uhd.mov", &c.media.join("prores_uhd.mov"), 1000.0)
+                .unwrap(),
+        );
+        check(
+            &c.first_frame("UHD HEVC 10-bit", &clips.hevc_uhd, 1000.0)
+                .unwrap(),
+        );
+        let _ = std::fs::remove_dir_all(&c.tmp);
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn bench_meter_cost() {
+        let c = ctx();
+        let clips = make_clips(&c.tmp).unwrap();
+        let (with, _, _) = c.playing(&clips.h264_1080).unwrap();
+        let (without, _, _) = c.playing(&clips.h264_1080_no_audio).unwrap();
+        let _ = std::fs::remove_dir_all(&c.tmp);
+        // Recorded only: the spec has no number for it.
+        println!("meter cost: {with:.1} % with the tap, {without:.1} % without");
+        assert!(with.is_finite() && without.is_finite());
+    }
 }
