@@ -8,3 +8,9 @@ publish.workspace = true
 
 [lints.rust]
 unsafe_code = "allow"
+
+[dev-dependencies]
+serde_json = "1"
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

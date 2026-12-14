@@ -1,12 +1,16 @@
 use std::path::PathBuf;
 
-// Link search path only. The player has no FFI yet, so no `rustc-link-lib` is emitted;
-// the FFI ticket adds `-lmpv` and an rpath. With no deps build and no Homebrew libmpv,
-// nothing is emitted and the workspace still builds (Windows CI, fresh checkout).
+// Finds libmpv and links it. With none found, the crate still builds without the
+// `anyplay_mpv` cfg, and `Core::create` returns `Error::Unavailable`: that keeps the fast
+// group compiling on a fresh checkout and on Windows CI before the deps are built.
+// `ANYPLAY_REQUIRE_MPV=1` turns "not found" into a build error, for the long group, so a
+// missing library can never look like a pass.
 fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_TARGET_DIR");
     println!("cargo:rerun-if-env-changed=MPV_LIB_DIR");
+    println!("cargo:rerun-if-env-changed=ANYPLAY_REQUIRE_MPV");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rustc-check-cfg=cfg(anyplay_mpv)");
 
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let target_dir = std::env::var_os("CARGO_TARGET_DIR")
@@ -19,13 +23,22 @@ fn main() {
     if let Some(dir) = std::env::var_os("MPV_LIB_DIR") {
         candidates.push(dir.into());
     }
-    if os == "macos" {
-        let platform = if arch == "aarch64" {
-            "macos-arm64"
-        } else {
-            "macos-x86_64"
-        };
+    let (platform, files): (&str, &[&str]) = match os.as_str() {
+        "macos" => (
+            if arch == "aarch64" {
+                "macos-arm64"
+            } else {
+                "macos-x86_64"
+            },
+            &["libmpv.dylib"],
+        ),
+        "windows" => ("windows-x64", &["mpv.lib"]),
+        _ => ("", &["libmpv.so"]),
+    };
+    if !platform.is_empty() {
         candidates.push(target_dir.join("deps").join(platform).join("lib"));
+    }
+    if os == "macos" {
         // Dev fallback until `cargo xtask deps` has run.
         candidates.push("/opt/homebrew/opt/mpv/lib".into());
     }
@@ -33,7 +46,32 @@ fn main() {
         // Watch the directory so the first deps build switches the path.
         println!("cargo:rerun-if-changed={}", dir.display());
     }
-    if let Some(dir) = candidates.iter().find(|d| d.is_dir()) {
-        println!("cargo:rustc-link-search=native={}", dir.display());
+
+    // Forces the stub build, to check the no-libmpv path on a machine that has libmpv.
+    println!("cargo:rerun-if-env-changed=ANYPLAY_NO_MPV");
+    let found = if std::env::var_os("ANYPLAY_NO_MPV").is_some() {
+        None
+    } else {
+        candidates
+            .iter()
+            .find(|d| files.iter().any(|f| d.join(f).exists()))
+    };
+    match found {
+        Some(dir) => {
+            let dir = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+            println!("cargo:rustc-link-search=native={}", dir.display());
+            println!("cargo:rustc-link-lib=dylib=mpv");
+            println!("cargo:rustc-cfg=anyplay_mpv");
+            if os == "macos" || os == "linux" {
+                // The dylib install name is @rpath/libmpv.2.dylib. rpath applies to this
+                // package's tests, examples and binaries only; a binary that links the crate adds its own.
+                println!("cargo:rustc-link-arg=-Wl,-rpath,{}", dir.display());
+            }
+        }
+        None => {
+            if std::env::var("ANYPLAY_REQUIRE_MPV").is_ok_and(|v| !v.is_empty() && v != "0") {
+                panic!("libmpv not found (set MPV_LIB_DIR or run `cargo xtask deps`)");
+            }
+        }
     }
 }
