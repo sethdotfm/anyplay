@@ -1,0 +1,226 @@
+#!/usr/bin/env bash
+# Cross-build the shared FFmpeg, libmpv, ffprobe.exe and ffmpeg.exe for Windows x64 with
+# mingw-w64, on macOS (brew install mingw-w64 meson ninja) or Linux (apt install
+# mingw-w64 meson ninja-build). Output: target/deps/windows-x64/{bin,lib}.
+# bin has the .exe files and every DLL (Windows loads DLLs from the exe's directory);
+# lib has mpv.lib, the import library that the MSVC Rust target links.
+# Versions and flags come from deps/versions.toml. Each component leaves a stamp, so a rerun resumes.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/.." && pwd)"
+TARGET="${CARGO_TARGET_DIR:-$ROOT/target}"
+VERSIONS="$HERE/versions.toml"
+SRC_CACHE="$TARGET/deps-src"
+WORK="$TARGET/deps-build/windows-x64"
+PREFIX="$WORK/prefix"
+OUT="$TARGET/deps/windows-x64"
+TRIPLE=x86_64-w64-mingw32
+# shellcheck source=common.sh
+source "$HERE/common.sh"
+
+case "$(uname -s)" in
+  Darwin) JOBS="$(sysctl -n hw.ncpu)"; export PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" ;;
+  Linux) JOBS="$(nproc)" ;;
+  *) echo "build-windows.sh cross-builds from macOS or Linux. On Windows run: cargo xtask deps"; exit 1 ;;
+esac
+
+for tool in "$TRIPLE-gcc" "$TRIPLE-g++" "$TRIPLE-ar" "$TRIPLE-strip" "$TRIPLE-windres" \
+  "$TRIPLE-dlltool" "$TRIPLE-objdump" meson ninja pkg-config python3 curl make git; do
+  command -v "$tool" >/dev/null || { echo "missing build tool: $tool"; exit 1; }
+done
+
+mkdir -p "$SRC_CACHE" "$WORK/src" "$PREFIX/lib/pkgconfig"
+
+# Homebrew or distro pkg-config files must not leak in.
+export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
+export PKG_CONFIG_PATH=""
+export CC="$TRIPLE-gcc" CXX="$TRIPLE-g++" AR="$TRIPLE-ar" RANLIB="$TRIPLE-ranlib" \
+  STRIP="$TRIPLE-strip" WINDRES="$TRIPLE-windres" DLLTOOL="$TRIPLE-dlltool"
+# -static keeps libgcc, libstdc++ and winpthread inside the DLLs. The imports are
+# checked by the xtask tests: only Windows system DLLs and our own may appear.
+export CFLAGS="-O2" CXXFLAGS="-O2" LDFLAGS="-static"
+
+# libplacebo's meson looks for a plain `dlltool` when it targets mingw. dlltool must also
+# assemble with the mingw `as`: a bare `as` on macOS is Apple's and rejects the PE directives.
+mkdir -p "$WORK/tools"
+rm -f "$WORK/tools/dlltool"
+cat >"$WORK/tools/dlltool" <<EOF
+#!/bin/sh
+exec "$(command -v "$TRIPLE-dlltool")" --as "$(command -v "$TRIPLE-as")" "\$@"
+EOF
+chmod +x "$WORK/tools/dlltool"
+export PATH="$WORK/tools:$PATH"
+
+# Static libraries need their Requires.private chain on the link line.
+cat >"$WORK/pkg-config-static" <<EOF
+#!/bin/sh
+exec "$(command -v pkg-config)" --static "\$@"
+EOF
+chmod +x "$WORK/pkg-config-static"
+
+cat >"$WORK/cross.ini" <<EOF
+[binaries]
+c = '$TRIPLE-gcc'
+cpp = '$TRIPLE-g++'
+ar = '$TRIPLE-ar'
+strip = '$TRIPLE-strip'
+windres = '$TRIPLE-windres'
+pkg-config = '$WORK/pkg-config-static'
+[built-in options]
+c_link_args = ['-static']
+cpp_link_args = ['-static']
+[host_machine]
+system = 'windows'
+cpu_family = 'x86_64'
+cpu = 'x86_64'
+endian = 'little'
+EOF
+
+meson_static() { # name extra-args...
+  local name="$1"; shift
+  local src="$WORK/src/$name" bld="$WORK/build/$name"
+  rm -rf "$bld"
+  meson setup "$bld" "$src" --cross-file "$WORK/cross.ini" --prefix "$PREFIX" --libdir lib \
+    --buildtype=release --default-library=static -Db_ndebug=true "$@"
+  ninja -C "$bld" -j "$JOBS"
+  ninja -C "$bld" install
+}
+
+build_zlib() {
+  fetch zlib
+  local src="$WORK/src/zlib"
+  (cd "$src" && CHOST="$TRIPLE" ./configure --static --prefix="$PREFIX" && make -j "$JOBS" && make install)
+}
+build_freetype() {
+  fetch freetype
+  meson_static freetype -Dzlib=disabled -Dbzip2=disabled -Dpng=disabled -Dbrotli=disabled -Dharfbuzz=disabled
+}
+build_harfbuzz() {
+  fetch harfbuzz
+  meson_static harfbuzz -Dfreetype=disabled -Dglib=disabled -Dgobject=disabled -Dcairo=disabled \
+    -Dicu=disabled -Dgdi=disabled -Ddirectwrite=disabled -Dtests=disabled -Ddocs=disabled \
+    -Dbenchmark=disabled -Dutilities=disabled
+}
+build_fribidi() {
+  fetch fribidi
+  meson_static fribidi -Ddocs=false -Dbin=false -Dtests=false
+}
+build_lcms2() {
+  fetch lcms2
+  meson_static lcms2 -Djpeg=disabled -Dtiff=disabled -Dutils=false -Dtests=disabled
+}
+build_libass() {
+  fetch libass
+  local src="$WORK/src/libass" bld="$WORK/build/libass"
+  rm -rf "$bld"; mkdir -p "$bld"
+  (cd "$bld" && "$src/configure" --prefix="$PREFIX" --host="$TRIPLE" \
+    $(toml libass.configure | tr '\n' ' ') $(toml_opt libass.configure_windows | tr '\n' ' ') \
+    && make -j "$JOBS" && make install)
+}
+build_libplacebo() {
+  local src="$WORK/src/libplacebo" want
+  want="$(toml libplacebo.commit)"
+  if [ ! -d "$src/.git" ] || [ "$(git -C "$src" rev-parse HEAD)" != "$want" ]; then
+    rm -rf "$src"
+    git clone --quiet --branch "$(toml libplacebo.tag)" --depth 1 --recurse-submodules \
+      --shallow-submodules "$(toml libplacebo.git)" "$src"
+  fi
+  [ "$(git -C "$src" rev-parse HEAD)" = "$want" ] || { echo "libplacebo commit mismatch"; exit 1; }
+  # shellcheck disable=SC2046
+  meson_static libplacebo $(toml libplacebo.meson | tr '\n' ' ')
+}
+
+build_ffmpeg() {
+  fetch ffmpeg
+  local src="$WORK/src/ffmpeg" bld="$WORK/build/ffmpeg"
+  rm -rf "$bld"; mkdir -p "$bld"
+  local -a flags
+  while IFS= read -r f; do flags+=("$f"); done < <(toml ffmpeg.configure; toml_opt ffmpeg.configure_windows)
+  (cd "$bld" && "$src/configure" --prefix="$PREFIX" --arch=x86_64 --target-os=mingw32 \
+    --enable-cross-compile --cross-prefix="$TRIPLE-" --pkg-config=pkg-config --pkg-config-flags=--static \
+    --extra-cflags="-I$PREFIX/include" --extra-ldflags="-L$PREFIX/lib -static-libgcc" "${flags[@]}" \
+    && make -j "$JOBS" && make install)
+}
+
+# libplacebo's C++ number conversion needs libstdc++, but its .pc file does not list it and
+# mpv links with the C driver. The static archives keep libstdc-6.dll and libwinpthread-1.dll
+# out of libmpv; a bare -lstdc++ would pick the import library. Runs on every start, so a rebuilt libplacebo is fixed too.
+fix_libplacebo_pc() {
+  python3 -I - "$PREFIX/lib/pkgconfig/libplacebo.pc" <<'PY'
+import sys
+p = sys.argv[1]
+lines = open(p).read().split("\n")
+extra = " -l:libstdc++.a -l:libwinpthread.a"
+lines = [l.replace(" -lstdc++", "") + extra if l.startswith("Libs:") and extra not in l else l for l in lines]
+open(p, "w").write("\n".join(lines))
+PY
+}
+
+build_mpv() {
+  fetch mpv
+  fix_libplacebo_pc
+  local src="$WORK/src/mpv" bld="$WORK/build/mpv"
+  rm -rf "$bld"
+  local -a flags
+  while IFS= read -r f; do flags+=("$f"); done < <(toml mpv.meson; toml_opt mpv.meson_windows)
+  meson setup "$bld" "$src" --cross-file "$WORK/cross.ini" --prefix "$PREFIX" --libdir lib \
+    --buildtype=release -Db_ndebug=true -Ddefault_library=shared "${flags[@]}"
+  ninja -C "$bld" -j "$JOBS"
+  ninja -C "$bld" install
+}
+
+# Writes lib/mpv.lib from the DLL's export table. The MSVC linker reads this import library
+# (dlltool writes the standard COFF import format).
+make_import_lib() {
+  local dll="$1" lib_dir="$2" name
+  name="$(basename "$dll")"
+  python3 -I - "$TRIPLE-objdump" "$dll" "$lib_dir/mpv.def" <<'PY'
+import re, subprocess, sys
+objdump, dll, out = sys.argv[1:]
+text = subprocess.run([objdump, "-p", dll], capture_output=True, text=True, check=True).stdout
+section = text.split("[Ordinal/Name Pointer] Table", 1)[1]
+names = re.findall(r"^\s*\[\s*\d+\]\s+\+base\[\s*\d+\]\s+[0-9a-f]+\s+(\S+)\s*$", section, re.M)
+assert "mpv_client_api_version" in names, "no mpv exports found"
+with open(out, "w") as f:
+    f.write("LIBRARY %s\nEXPORTS\n" % dll.rsplit("/", 1)[-1])
+    f.write("\n".join(names) + "\n")
+PY
+  # Relative paths keep the build directory out of the member names inside mpv.lib.
+  (cd "$lib_dir" && "$WORK/tools/dlltool" -m i386:x86-64 -d mpv.def -D "$name" -l mpv.lib)
+}
+
+install_output() {
+  log "install to $OUT"
+  rm -rf "$OUT"; mkdir -p "$OUT/bin" "$OUT/lib"
+  cp "$PREFIX"/bin/av*.dll "$PREFIX"/bin/sw*.dll "$PREFIX/bin/ffmpeg.exe" "$PREFIX/bin/ffprobe.exe" "$OUT/bin/"
+  local mpv_dll
+  mpv_dll="$(find "$PREFIX" -name 'libmpv-*.dll' | head -1)"
+  [ -n "$mpv_dll" ] || { echo "libmpv DLL not found under $PREFIX"; exit 1; }
+  cp "$mpv_dll" "$OUT/bin/"
+  for f in "$OUT"/bin/*; do "$TRIPLE-strip" --strip-unneeded "$f"; done
+  make_import_lib "$OUT/bin/$(basename "$mpv_dll")" "$OUT/lib"
+  python3 -I - "$OUT" "$TARGET/deps/anyplay-deps-windows-x64.zip" <<'PY'
+import os, sys, zipfile
+root, archive = sys.argv[1:]
+with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+    for d, _, files in sorted(os.walk(root)):
+        for f in sorted(files):
+            p = os.path.join(d, f)
+            z.write(p, os.path.relpath(p, root).replace(os.sep, "/"))
+PY
+}
+
+stamped zlib build_zlib
+stamped freetype build_freetype
+stamped harfbuzz build_harfbuzz
+stamped fribidi build_fribidi
+stamped libass build_libass
+stamped lcms2 build_lcms2
+stamped libplacebo build_libplacebo
+stamped ffmpeg build_ffmpeg
+stamped mpv build_mpv
+install_output
+log "done"
+du -sk "$OUT" | awk '{printf "output size: %.1f MB\n", $1/1000}'
+python3 -I -c 'import hashlib,sys;print("sha256", hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest(), sys.argv[1])' "$TARGET/deps/anyplay-deps-windows-x64.zip"

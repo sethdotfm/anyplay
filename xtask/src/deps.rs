@@ -1,5 +1,7 @@
-//! `cargo xtask deps`: build the pinned FFmpeg and libmpv into `target/deps/<platform>`.
-//! The version pins live in `deps/versions.toml`; the build itself is `deps/build-macos.sh`.
+//! `cargo xtask deps`: put the pinned FFmpeg and libmpv into `target/deps/<platform>`.
+//! Pins live in `deps/versions.toml`. The default downloads the prebuilt archive that the
+//! deps workflow published; `--build` (and macOS before an archive is pinned) runs
+//! `deps/build-macos.sh`. Windows is cross-built by `deps/build-windows.sh` on macOS or Linux.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,38 +19,48 @@ fn target_dir() -> PathBuf {
         .unwrap_or_else(|| workspace_root().join("target"))
 }
 
-/// Platform directory name under `target/deps`, or None where no build script exists yet.
+/// Platform directory name under `target/deps`.
 fn platform_for(arch: &str, os: &str) -> Option<String> {
     match (os, arch) {
         ("macos", "aarch64" | "arm64") => Some("macos-arm64".into()),
         ("macos", "x86_64") => Some("macos-x86_64".into()),
+        ("windows", "x86_64") => Some("windows-x64".into()),
         _ => None,
     }
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
+    let build = args.iter().any(|a| a == "--build");
     let arch = args
-        .first()
+        .iter()
+        .find(|a| !a.starts_with("--"))
         .map(String::as_str)
         .unwrap_or(std::env::consts::ARCH);
-    let platform = platform_for(arch, std::env::consts::OS).ok_or_else(|| {
-        format!(
-            "no deps build for {}-{} yet (Windows is a separate script)",
-            std::env::consts::OS,
-            arch
-        )
-    })?;
-    let script_arch = platform.trim_start_matches("macos-");
-    let script = workspace_root().join("deps/build-macos.sh");
-    let status = Command::new("bash")
-        .arg(&script)
-        .arg(script_arch)
-        .status()
-        .map_err(|e| format!("cannot start {}: {e}", script.display()))?;
-    if !status.success() {
-        return Err(format!("{} failed ({status})", script.display()));
-    }
+    let platform = platform_for(arch, std::env::consts::OS)
+        .ok_or_else(|| format!("no deps for {}-{arch}", std::env::consts::OS))?;
+    let versions = read_versions()?;
     let out = target_dir().join("deps").join(&platform);
+    let pinned = prebuilt(&versions, &platform)?;
+
+    match (build, pinned) {
+        (false, Some(archive)) => {
+            fetch_archive(&archive.url, &archive.sha256, &out)?;
+        }
+        (_, _) if platform.starts_with("macos-") => {
+            run_script("build-macos.sh", platform.trim_start_matches("macos-"))?
+        }
+        (true, _) => {
+            return Err("Windows deps are cross-built on macOS or Linux with \
+                deps/build-windows.sh; the deps workflow publishes the archive"
+                .into());
+        }
+        (false, None) => {
+            return Err(format!(
+                "no prebuilt archive is pinned for {platform} in deps/versions.toml. \
+                 Run the deps workflow, then paste its sha256 into [prebuilt.{platform}]"
+            ));
+        }
+    }
     let bytes = dir_size(&out)?;
     let max = max_output_bytes()?;
     println!(
@@ -66,29 +78,378 @@ pub fn run(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn run_script(name: &str, arg: &str) -> Result<(), String> {
+    let script = workspace_root().join("deps").join(name);
+    let status = Command::new("bash")
+        .arg(&script)
+        .arg(arg)
+        .status()
+        .map_err(|e| format!("cannot start {}: {e}", script.display()))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{} failed ({status})", script.display()))
+    }
+}
+
 fn mb(bytes: u64) -> f64 {
     bytes as f64 / 1_000_000.0
 }
 
+fn read_versions() -> Result<String, String> {
+    std::fs::read_to_string(workspace_root().join("deps/versions.toml"))
+        .map_err(|e| format!("cannot read deps/versions.toml: {e}"))
+}
+
 /// Reads `max_mb` from the `[output]` table of `deps/versions.toml`.
 fn max_output_bytes() -> Result<u64, String> {
-    let text = std::fs::read_to_string(workspace_root().join("deps/versions.toml"))
-        .map_err(|e| format!("cannot read deps/versions.toml: {e}"))?;
-    parse_max_mb(&text).map(|m| m * 1_000_000)
+    parse_max_mb(&read_versions()?).map(|m| m * 1_000_000)
 }
 
 fn parse_max_mb(toml: &str) -> Result<u64, String> {
-    let mut in_output = false;
+    let v = toml_string(toml, "output", "max_mb").ok_or("no max_mb in the [output] table")?;
+    v.parse().map_err(|_| format!("bad max_mb value: {v}"))
+}
+
+/// Value of `key` in `[table]` for the flat `key = "value"` / `key = 12` lines of versions.toml.
+/// Dotted table names such as `prebuilt.windows-x64` work. Arrays are not read.
+fn toml_string(toml: &str, table: &str, key: &str) -> Option<String> {
+    let mut in_table = false;
     for line in toml.lines() {
         let line = line.trim();
         if line.starts_with('[') {
-            in_output = line == "[output]";
-        } else if in_output && let Some(v) = line.strip_prefix("max_mb") {
-            let v = v.trim_start().trim_start_matches('=').trim();
-            return v.parse().map_err(|_| format!("bad max_mb value: {v}"));
+            in_table = line.trim_matches(|c| c == '[' || c == ']') == table;
+        } else if in_table
+            && let Some((k, v)) = line.split_once('=')
+            && k.trim() == key
+        {
+            return Some(v.trim().trim_matches('"').to_string());
         }
     }
-    Err("no max_mb in the [output] table".into())
+    None
+}
+
+struct Archive {
+    url: String,
+    sha256: String,
+}
+
+/// The pinned prebuilt archive for a platform, or None while its sha256 is empty.
+fn prebuilt(toml: &str, platform: &str) -> Result<Option<Archive>, String> {
+    let table = format!("prebuilt.{platform}");
+    let sha256 = toml_string(toml, &table, "sha256").unwrap_or_default();
+    if sha256.is_empty() {
+        return Ok(None);
+    }
+    let get = |t: &str, k: &str| {
+        toml_string(toml, t, k).ok_or_else(|| format!("no {k} in [{t}] of deps/versions.toml"))
+    };
+    let (base, tag, file) = (
+        get("prebuilt", "base_url")?,
+        get("prebuilt", "tag")?,
+        get(&table, "file")?,
+    );
+    Ok(Some(Archive {
+        url: format!("{base}/{tag}/{file}"),
+        sha256,
+    }))
+}
+
+/// Downloads `url`, checks its sha256, and unpacks it into `dest` (replacing what was there).
+/// The archive has `bin/` and `lib/` at its top level.
+fn fetch_archive(url: &str, sha256: &str, dest: &Path) -> Result<(), String> {
+    let cache = target_dir().join("deps-src");
+    std::fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
+    let name = url.rsplit('/').next().unwrap_or("deps-archive");
+    let file = cache.join(name);
+    let part = cache.join(format!("{name}.part"));
+    let curl = Command::new("curl")
+        .args(["-fsSL", "-o"])
+        .arg(&part)
+        .arg(url)
+        .status()
+        .map_err(|e| format!("cannot start curl: {e}"))?;
+    if !curl.success() {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("download failed: {url}"));
+    }
+    let got = sha256::hex_of_file(&part)?;
+    if !got.eq_ignore_ascii_case(sha256) {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!(
+            "sha256 mismatch for {url}: expected {sha256}, got {got}"
+        ));
+    }
+    std::fs::rename(&part, &file).map_err(|e| e.to_string())?;
+    if dest.exists() {
+        std::fs::remove_dir_all(dest).map_err(|e| e.to_string())?;
+    }
+    std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    // Windows needs its own bsdtar for .zip; GNU tar in Git Bash cannot read it.
+    let tar = if cfg!(windows) {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        PathBuf::from(root).join("System32").join("tar.exe")
+    } else {
+        PathBuf::from("tar")
+    };
+    let status = Command::new(tar)
+        .arg("-xf")
+        .arg(&file)
+        .arg("-C")
+        .arg(dest)
+        .status()
+        .map_err(|e| format!("cannot start tar: {e}"))?;
+    if !status.success() {
+        return Err(format!("cannot unpack {}", file.display()));
+    }
+    Ok(())
+}
+
+mod sha256 {
+    use std::path::Path;
+
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+
+    /// SHA-256 of `data` as lowercase hex. Hand-written so xtask needs no hashing crate or
+    /// platform tool (macOS has shasum, Windows has certutil).
+    pub fn hex(data: &[u8]) -> String {
+        let mut h: [u32; 8] = [
+            0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+            0x5be0cd19,
+        ];
+        let mut msg = data.to_vec();
+        msg.push(0x80);
+        while msg.len() % 64 != 56 {
+            msg.push(0);
+        }
+        msg.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
+        for block in msg.chunks(64) {
+            let mut w = [0u32; 64];
+            for (i, c) in block.chunks(4).enumerate() {
+                w[i] = u32::from_be_bytes([c[0], c[1], c[2], c[3]]);
+            }
+            for i in 16..64 {
+                let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+                let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+                w[i] = w[i - 16]
+                    .wrapping_add(s0)
+                    .wrapping_add(w[i - 7])
+                    .wrapping_add(s1);
+            }
+            let mut v = h;
+            for i in 0..64 {
+                let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
+                let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
+                let t1 = v[7]
+                    .wrapping_add(s1)
+                    .wrapping_add(ch)
+                    .wrapping_add(K[i])
+                    .wrapping_add(w[i]);
+                let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
+                let maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
+                let t2 = s0.wrapping_add(maj);
+                v = [
+                    t1.wrapping_add(t2),
+                    v[0],
+                    v[1],
+                    v[2],
+                    v[3].wrapping_add(t1),
+                    v[4],
+                    v[5],
+                    v[6],
+                ];
+            }
+            for (a, b) in h.iter_mut().zip(v) {
+                *a = a.wrapping_add(b);
+            }
+        }
+        h.iter().map(|x| format!("{x:08x}")).collect()
+    }
+
+    pub fn hex_of_file(path: &Path) -> Result<String, String> {
+        std::fs::read(path)
+            .map(|d| hex(&d))
+            .map_err(|e| format!("{}: {e}", path.display()))
+    }
+}
+
+/// Reads the import and export tables of a PE file (DLL or EXE), so the Windows output can be
+/// checked on any host without dumpbin.
+#[cfg(test)]
+mod pe {
+    fn u16_at(d: &[u8], o: usize) -> Option<usize> {
+        Some(u16::from_le_bytes(d.get(o..o + 2)?.try_into().ok()?) as usize)
+    }
+    fn u32_at(d: &[u8], o: usize) -> Option<usize> {
+        Some(u32::from_le_bytes(d.get(o..o + 4)?.try_into().ok()?) as usize)
+    }
+    fn cstr(d: &[u8], o: usize) -> Option<String> {
+        let rest = d.get(o..)?;
+        let end = rest.iter().position(|&b| b == 0)?;
+        Some(String::from_utf8_lossy(&rest[..end]).into_owned())
+    }
+
+    struct Layout<'a> {
+        data: &'a [u8],
+        /// (virtual address, virtual size, raw pointer, raw size)
+        sections: Vec<(usize, usize, usize, usize)>,
+        /// Data directory entries: (rva, size).
+        dirs: Vec<(usize, usize)>,
+    }
+
+    impl Layout<'_> {
+        fn offset(&self, rva: usize) -> Option<usize> {
+            self.sections
+                .iter()
+                .find(|(va, vs, _, rs)| rva >= *va && rva < va + (*vs).max(*rs))
+                .map(|(va, _, raw, _)| raw + (rva - va))
+        }
+    }
+
+    fn parse(data: &[u8]) -> Option<Layout<'_>> {
+        if data.get(0..2)? != b"MZ" {
+            return None;
+        }
+        let pe = u32_at(data, 0x3c)?;
+        if data.get(pe..pe + 4)? != b"PE\0\0" {
+            return None;
+        }
+        let nsections = u16_at(data, pe + 6)?;
+        let opt_size = u16_at(data, pe + 20)?;
+        let opt = pe + 24;
+        let dir_start = match u16_at(data, opt)? {
+            0x20b => opt + 112,
+            0x10b => opt + 96,
+            _ => return None,
+        };
+        let ndirs = u32_at(data, dir_start - 4)?.min(16);
+        let dirs = (0..ndirs)
+            .map(|i| {
+                Some((
+                    u32_at(data, dir_start + i * 8)?,
+                    u32_at(data, dir_start + i * 8 + 4)?,
+                ))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let table = opt + opt_size;
+        let sections = (0..nsections)
+            .map(|i| {
+                let s = table + i * 40;
+                Some((
+                    u32_at(data, s + 12)?,
+                    u32_at(data, s + 8)?,
+                    u32_at(data, s + 20)?,
+                    u32_at(data, s + 16)?,
+                ))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Layout {
+            data,
+            sections,
+            dirs,
+        })
+    }
+
+    /// DLL names in the import table, as written in the file.
+    pub fn imports(data: &[u8]) -> Option<Vec<String>> {
+        let l = parse(data)?;
+        let (rva, _) = *l.dirs.get(1)?;
+        if rva == 0 {
+            return Some(Vec::new());
+        }
+        let mut at = l.offset(rva)?;
+        let mut names = Vec::new();
+        loop {
+            let name_rva = u32_at(l.data, at + 12)?;
+            if name_rva == 0 {
+                return Some(names);
+            }
+            names.push(cstr(l.data, l.offset(name_rva)?)?);
+            at += 20;
+        }
+    }
+
+    /// Exported function names.
+    pub fn exports(data: &[u8]) -> Option<Vec<String>> {
+        let l = parse(data)?;
+        let (rva, _) = *l.dirs.first()?;
+        if rva == 0 {
+            return Some(Vec::new());
+        }
+        let dir = l.offset(rva)?;
+        let count = u32_at(l.data, dir + 24)?;
+        if count == 0 {
+            return Some(Vec::new());
+        }
+        let names = l.offset(u32_at(l.data, dir + 32)?)?;
+        (0..count)
+            .map(|i| cstr(l.data, l.offset(u32_at(l.data, names + i * 4)?)?))
+            .collect()
+    }
+
+    /// Builds a minimal PE32+ image for tests: one `.idata` section with the given import
+    /// names and one export name list in the same section.
+    #[cfg(test)]
+    pub fn build_test_image(imports: &[&str], exports: &[&str]) -> Vec<u8> {
+        let va = 0x1000usize;
+        let raw = 0x400usize;
+        // Section layout: import descriptors, then export directory, then strings.
+        let imp_size = (imports.len() + 1) * 20;
+        let exp_off = imp_size;
+        let exp_dir = 40usize;
+        let names_arr = exp_off + exp_dir;
+        let strings = names_arr + exports.len() * 4;
+        let mut sec = vec![0u8; strings];
+        let mut tail = Vec::new();
+        let str_rva = |s: &str, tail: &mut Vec<u8>| -> u32 {
+            let rva = (va + strings + tail.len()) as u32;
+            tail.extend_from_slice(s.as_bytes());
+            tail.push(0);
+            rva
+        };
+        for (i, name) in imports.iter().enumerate() {
+            let rva = str_rva(name, &mut tail);
+            sec[i * 20 + 12..i * 20 + 16].copy_from_slice(&rva.to_le_bytes());
+        }
+        sec[exp_off + 24..exp_off + 28].copy_from_slice(&(exports.len() as u32).to_le_bytes());
+        sec[exp_off + 32..exp_off + 36].copy_from_slice(&((va + names_arr) as u32).to_le_bytes());
+        for (i, name) in exports.iter().enumerate() {
+            let rva = str_rva(name, &mut tail);
+            sec[names_arr + i * 4..names_arr + i * 4 + 4].copy_from_slice(&rva.to_le_bytes());
+        }
+        sec.extend_from_slice(&tail);
+        let mut d = vec![0u8; raw];
+        d[0..2].copy_from_slice(b"MZ");
+        let pe = 0x80usize;
+        d[0x3c..0x40].copy_from_slice(&(pe as u32).to_le_bytes());
+        d[pe..pe + 4].copy_from_slice(b"PE\0\0");
+        d[pe + 6..pe + 8].copy_from_slice(&1u16.to_le_bytes());
+        d[pe + 20..pe + 22].copy_from_slice(&240u16.to_le_bytes());
+        let opt = pe + 24;
+        d[opt..opt + 2].copy_from_slice(&0x20bu16.to_le_bytes());
+        d[opt + 108..opt + 112].copy_from_slice(&16u32.to_le_bytes());
+        let dirs = opt + 112;
+        d[dirs..dirs + 4].copy_from_slice(&((va + exp_off) as u32).to_le_bytes());
+        d[dirs + 8..dirs + 12].copy_from_slice(&(va as u32).to_le_bytes());
+        let s = opt + 240;
+        d[s + 8..s + 12].copy_from_slice(&(sec.len() as u32).to_le_bytes());
+        d[s + 12..s + 16].copy_from_slice(&(va as u32).to_le_bytes());
+        d[s + 16..s + 20].copy_from_slice(&(sec.len() as u32).to_le_bytes());
+        d[s + 20..s + 24].copy_from_slice(&(raw as u32).to_le_bytes());
+        d.extend_from_slice(&sec);
+        d
+    }
 }
 
 /// Sum of regular file sizes. Version symlinks are skipped so they count once.
@@ -107,7 +468,6 @@ fn dir_size(dir: &Path) -> Result<u64, String> {
     Ok(total)
 }
 
-/// Library paths listed by `otool -L`, without the header line and the version suffixes.
 #[cfg(test)]
 fn parse_otool_deps(otool: &str) -> Vec<String> {
     otool
@@ -173,7 +533,11 @@ mod tests {
             platform_for("x86_64", "macos").as_deref(),
             Some("macos-x86_64")
         );
-        assert_eq!(platform_for("x86_64", "windows"), None);
+        assert_eq!(
+            platform_for("x86_64", "windows").as_deref(),
+            Some("windows-x64")
+        );
+        assert_eq!(platform_for("aarch64", "linux"), None);
     }
 
     #[test]
@@ -479,5 +843,516 @@ mod tests {
                 assert_eq!(minos, Some("minos 13.0"), "{}", file.display());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod fetch_tests {
+    use super::*;
+
+    const SAMPLE: &str = "[prebuilt]\nbase_url = \"https://example.test/dl\"\ntag = \"deps-7\"\n\n[prebuilt.windows-x64]\nfile = \"w.zip\"\nsha256 = \"\"\n\n[prebuilt.macos-arm64]\nfile = \"m.tar.gz\"\nsha256 = \"abc123\"\n";
+
+    #[test]
+    fn sha256_matches_the_standard_vectors() {
+        assert_eq!(
+            sha256::hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256::hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        // Two blocks, so the padding path that spills into a second block runs.
+        assert_eq!(
+            sha256::hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+    }
+
+    #[test]
+    fn prebuilt_is_none_until_a_hash_is_pinned() {
+        assert!(prebuilt(SAMPLE, "windows-x64").unwrap().is_none());
+        assert!(prebuilt(SAMPLE, "macos-x86_64").unwrap().is_none());
+        let a = prebuilt(SAMPLE, "macos-arm64").unwrap().unwrap();
+        assert_eq!(a.url, "https://example.test/dl/deps-7/m.tar.gz");
+        assert_eq!(a.sha256, "abc123");
+    }
+
+    #[test]
+    fn versions_toml_pins_every_platform_file() {
+        let toml = read_versions().unwrap();
+        for p in ["macos-arm64", "macos-x86_64", "windows-x64"] {
+            let file = toml_string(&toml, &format!("prebuilt.{p}"), "file");
+            assert!(file.is_some(), "no [prebuilt.{p}] file");
+        }
+    }
+
+    #[cfg(unix)]
+    fn make_archive(dir: &Path, name: &str) -> PathBuf {
+        std::fs::create_dir_all(dir.join("src/bin")).unwrap();
+        std::fs::create_dir_all(dir.join("src/lib")).unwrap();
+        std::fs::write(dir.join("src/bin/tool"), b"tool").unwrap();
+        std::fs::write(dir.join("src/lib/lib.dylib"), b"lib").unwrap();
+        let archive = dir.join(name);
+        let st = Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(dir.join("src"))
+            .args(["bin", "lib"])
+            .status()
+            .unwrap();
+        assert!(st.success());
+        archive
+    }
+
+    #[cfg(unix)]
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("anyplay-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deps_fetch_unpacks_an_archive_whose_hash_matches() {
+        let dir = scratch("fetch-ok");
+        let archive = make_archive(&dir, "anyplay-test-ok.tar.gz");
+        let sha = sha256::hex_of_file(&archive).unwrap();
+        let dest = dir.join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("stale"), b"old").unwrap();
+        fetch_archive(&format!("file://{}", archive.display()), &sha, &dest).unwrap();
+        assert_eq!(std::fs::read(dest.join("bin/tool")).unwrap(), b"tool");
+        assert!(dest.join("lib/lib.dylib").is_file());
+        assert!(!dest.join("stale").exists(), "old output must be replaced");
+        let _ = std::fs::remove_file(target_dir().join("deps-src/anyplay-test-ok.tar.gz"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deps_fetch_rejects_a_wrong_hash_and_leaves_the_output_alone() {
+        let dir = scratch("fetch-bad");
+        let archive = make_archive(&dir, "anyplay-test-bad.tar.gz");
+        let dest = dir.join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("keep"), b"x").unwrap();
+        let err = fetch_archive(
+            &format!("file://{}", archive.display()),
+            &"0".repeat(64),
+            &dest,
+        )
+        .unwrap_err();
+        assert!(err.contains("sha256 mismatch"), "{err}");
+        assert!(dest.join("keep").is_file());
+        assert!(
+            !target_dir()
+                .join("deps-src/anyplay-test-bad.tar.gz")
+                .exists()
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deps_fetch_reports_a_missing_download() {
+        let dir = scratch("fetch-404");
+        let err = fetch_archive(
+            "file:///nonexistent/anyplay-none.tar.gz",
+            &"0".repeat(64),
+            &dir,
+        )
+        .unwrap_err();
+        assert!(err.contains("download failed"), "{err}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod pe_tests {
+    use super::pe;
+
+    #[test]
+    fn reads_import_and_export_names() {
+        let img = pe::build_test_image(&["KERNEL32.dll", "avcodec-63.dll"], &["mpv_create", "b"]);
+        assert_eq!(
+            pe::imports(&img).unwrap(),
+            vec!["KERNEL32.dll", "avcodec-63.dll"]
+        );
+        assert_eq!(pe::exports(&img).unwrap(), vec!["mpv_create", "b"]);
+    }
+
+    #[test]
+    fn empty_tables_give_empty_lists() {
+        let img = pe::build_test_image(&[], &[]);
+        assert!(pe::imports(&img).unwrap().is_empty());
+        assert!(pe::exports(&img).unwrap().is_empty());
+    }
+
+    #[test]
+    fn rejects_data_that_is_not_a_pe_file() {
+        assert!(pe::imports(b"hello").is_none());
+        assert!(pe::exports(&[0u8; 512]).is_none());
+        let mut img = pe::build_test_image(&["a.dll"], &[]);
+        img.truncate(200);
+        assert!(
+            pe::imports(&img).is_none(),
+            "truncated image must not panic"
+        );
+    }
+}
+
+/// Checks of the Windows output. They parse the PE files directly, so they also run on the
+/// macOS host that cross-built it. Run: `cargo test -p xtask -- --ignored deps_windows`.
+#[cfg(test)]
+mod windows_output {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    const FFMPEG_DLLS: [&str; 6] = [
+        "avcodec",
+        "avformat",
+        "avutil",
+        "avfilter",
+        "swscale",
+        "swresample",
+    ];
+
+    /// DLLs that ship with Windows 10 and 11. Anything else must be one of our own files.
+    const SYSTEM_DLLS: &[&str] = &[
+        "kernel32.dll",
+        "user32.dll",
+        "gdi32.dll",
+        "advapi32.dll",
+        "shell32.dll",
+        "ole32.dll",
+        "oleaut32.dll",
+        "ws2_32.dll",
+        "bcrypt.dll",
+        "msvcrt.dll",
+        "shlwapi.dll",
+        "winmm.dll",
+        "avrt.dll",
+        "dwmapi.dll",
+        "opengl32.dll",
+        "d3d9.dll",
+        "dxgi.dll",
+        "d3d11.dll",
+        "dwrite.dll",
+        "secur32.dll",
+        "crypt32.dll",
+        "setupapi.dll",
+        "version.dll",
+        "imm32.dll",
+        "comdlg32.dll",
+        "shcore.dll",
+        "uxtheme.dll",
+        "rpcrt4.dll",
+        "iphlpapi.dll",
+        "ntdll.dll",
+        "dxva2.dll",
+    ];
+
+    fn out_dir() -> PathBuf {
+        let p = target_dir().join("deps/windows-x64");
+        assert!(p.is_dir(), "build it first: {} is missing", p.display());
+        p
+    }
+
+    fn bin_files(dir: &Path) -> Vec<PathBuf> {
+        let mut v: Vec<_> = std::fs::read_dir(dir.join("bin"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn name(p: &Path) -> String {
+        p.file_name().unwrap().to_string_lossy().to_lowercase()
+    }
+
+    fn find(dir: &Path, prefix: &str, ext: &str) -> PathBuf {
+        let found: Vec<_> = bin_files(dir)
+            .into_iter()
+            .filter(|p| name(p).starts_with(prefix) && name(p).ends_with(ext))
+            .collect();
+        assert_eq!(found.len(), 1, "expected one {prefix}*{ext}, got {found:?}");
+        found.into_iter().next().unwrap()
+    }
+
+    fn imports_of(p: &Path) -> Vec<String> {
+        pe::imports(&std::fs::read(p).unwrap())
+            .unwrap_or_else(|| panic!("{} is not a PE file", p.display()))
+            .into_iter()
+            .map(|s| s.to_lowercase())
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn deps_windows_layout() {
+        let dir = out_dir();
+        let own: BTreeSet<String> = bin_files(&dir).iter().map(|p| name(p)).collect();
+        let ffmpeg_dlls: Vec<String> = FFMPEG_DLLS
+            .iter()
+            .map(|l| name(&find(&dir, &format!("{l}-"), ".dll")))
+            .collect();
+        let consumers = [
+            find(&dir, "libmpv-", ".dll"),
+            find(&dir, "ffprobe", ".exe"),
+            find(&dir, "ffmpeg", ".exe"),
+        ];
+        let mut seen: Vec<BTreeSet<String>> = Vec::new();
+        for c in &consumers {
+            let imports: BTreeSet<String> = imports_of(c).into_iter().collect();
+            for dll in &ffmpeg_dlls {
+                assert!(imports.contains(dll), "{} does not import {dll}", name(c));
+            }
+            seen.push(
+                imports
+                    .into_iter()
+                    .filter(|i| ffmpeg_dlls.contains(i))
+                    .collect(),
+            );
+        }
+        assert_eq!(
+            seen[1], seen[2],
+            "ffprobe and ffmpeg import different FFmpeg DLLs"
+        );
+        for file in bin_files(&dir) {
+            for imp in imports_of(&file) {
+                let ok = own.contains(&imp)
+                    || SYSTEM_DLLS.contains(&imp.as_str())
+                    || imp.starts_with("api-ms-win-");
+                assert!(
+                    ok,
+                    "{} imports {imp}, which is neither ours nor a system DLL",
+                    name(&file)
+                );
+            }
+        }
+        for lib in ["lib/mpv.lib", "lib/mpv.def"] {
+            assert!(dir.join(lib).is_file(), "{lib} is missing");
+        }
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn deps_windows_import_library_names_the_dll_and_its_exports() {
+        let dir = out_dir();
+        let dll = find(&dir, "libmpv-", ".dll");
+        let lib = std::fs::read(dir.join("lib/mpv.lib")).unwrap();
+        assert!(
+            lib.starts_with(b"!<arch>\n"),
+            "mpv.lib is not a COFF archive"
+        );
+        let contains =
+            |hay: &[u8], needle: &str| hay.windows(needle.len()).any(|w| w == needle.as_bytes());
+        assert!(
+            contains(&lib, &name(&dll)),
+            "mpv.lib does not name {}",
+            name(&dll)
+        );
+        let exports = pe::exports(&std::fs::read(&dll).unwrap()).unwrap();
+        for sym in [
+            "mpv_client_api_version",
+            "mpv_create",
+            "mpv_render_context_create",
+        ] {
+            assert!(exports.iter().any(|e| e == sym), "{sym} not exported");
+            assert!(contains(&lib, sym), "{sym} not in mpv.lib");
+        }
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn deps_windows_no_second_ffmpeg() {
+        let dir = out_dir();
+        let exporters: Vec<_> = bin_files(&dir)
+            .into_iter()
+            .filter(|p| {
+                pe::exports(&std::fs::read(p).unwrap())
+                    .is_some_and(|e| e.iter().any(|n| n == "avcodec_version"))
+            })
+            .collect();
+        assert_eq!(
+            exporters.len(),
+            1,
+            "files exporting avcodec_version: {exporters:?}"
+        );
+        assert!(name(&exporters[0]).starts_with("avcodec-"));
+    }
+
+    /// The `./configure` arguments that FFmpeg stores in avcodec: `--enable-x=a,b` as a set.
+    fn configured(dir: &Path, flag: &str) -> BTreeSet<String> {
+        let dll = std::fs::read(find(dir, "avcodec-", ".dll")).unwrap();
+        let start = dll
+            .windows(20)
+            .position(|w| w == b"--disable-everything")
+            .expect("configure string not found in avcodec");
+        let begin = dll[..start]
+            .iter()
+            .rposition(|&b| b == 0)
+            .map_or(0, |i| i + 1);
+        let end = start + dll[start..].iter().position(|&b| b == 0).unwrap();
+        let config = String::from_utf8_lossy(&dll[begin..end]).into_owned();
+        let prefix = format!("--enable-{flag}=");
+        config
+            .split_whitespace()
+            .filter_map(|t| t.strip_prefix(prefix.as_str()))
+            .flat_map(|v| {
+                v.trim_matches('\'')
+                    .split(',')
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    fn missing(set: &BTreeSet<String>, want: &[&str]) -> Vec<String> {
+        want.iter()
+            .filter(|n| !set.contains(**n))
+            .map(|n| n.to_string())
+            .collect()
+    }
+
+    const FILTERS: [&str; 11] = [
+        "amerge",
+        "astats",
+        "ebur128",
+        "ametadata",
+        "pan",
+        "aresample",
+        "aformat",
+        "asplit",
+        "asetnsamples",
+        "anullsink",
+        "channelmap",
+    ];
+    const DECODERS: [&str; 22] = [
+        "h264",
+        "hevc",
+        "prores",
+        "mjpeg",
+        "rawvideo",
+        "aac",
+        "ac3",
+        "eac3",
+        "mp2float",
+        "mp3float",
+        "alac",
+        "flac",
+        "opus",
+        "pcm_s16le",
+        "pcm_s16be",
+        "pcm_s24le",
+        "pcm_s24be",
+        "pcm_s32le",
+        "pcm_s32be",
+        "pcm_f32le",
+        "pcm_f32be",
+        "pcm_f64le",
+    ];
+
+    #[test]
+    #[ignore = "long"]
+    fn deps_windows_formats() {
+        let dir = out_dir();
+        let mut missing_all = Vec::new();
+        if cfg!(windows) {
+            // Same check as deps_macos_formats, on the real tool.
+            let ffprobe = find(&dir, "ffprobe", ".exe");
+            let list = |opt: &str| {
+                let out = Command::new(&ffprobe)
+                    .args(["-hide_banner", opt])
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "ffprobe {opt} failed");
+                let text = String::from_utf8_lossy(&out.stdout).into_owned();
+                text.split(|c: char| c.is_whitespace() || ",()".contains(c))
+                    .filter(|w| !w.is_empty())
+                    .map(str::to_string)
+                    .collect::<BTreeSet<_>>()
+            };
+            missing_all.extend(missing(
+                &list("-formats"),
+                &["mov", "mp4", "matroska", "mxf", "avi"],
+            ));
+            missing_all.extend(missing(&list("-decoders"), &DECODERS));
+            missing_all.extend(missing(&list("-filters"), &FILTERS));
+            missing_all.extend(missing(&list("-devices"), &["dshow"]));
+            let protocols = list("-protocols");
+            for p in ["file", "pipe", "udp"] {
+                assert!(protocols.contains(p), "protocol {p} missing");
+            }
+            assert!(!protocols.contains("http") && !protocols.contains("tcp"));
+        } else {
+            // No Windows runtime here: check the configure string stored in avcodec.
+            missing_all.extend(missing(
+                &configured(&dir, "demuxer"),
+                &["mov", "matroska", "mxf", "avi"],
+            ));
+            missing_all.extend(missing(&configured(&dir, "decoder"), &DECODERS));
+            missing_all.extend(missing(&configured(&dir, "filter"), &FILTERS));
+            missing_all.extend(missing(&configured(&dir, "indev"), &["dshow"]));
+            let protocols = configured(&dir, "protocol");
+            let want: BTreeSet<String> = ["file", "pipe", "udp"].map(String::from).into();
+            assert_eq!(protocols, want);
+        }
+        assert!(missing_all.is_empty(), "missing: {missing_all:?}");
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn deps_windows_size() {
+        let bytes = dir_size(&out_dir()).unwrap();
+        let max = max_output_bytes().unwrap();
+        println!("windows-x64 output: {:.1} MB", mb(bytes));
+        assert!(bytes < max, "{:.1} MB is over {:.0} MB", mb(bytes), mb(max));
+    }
+
+    /// Needs the MSVC linker, so it runs on the Windows CI job only.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "long"]
+    fn deps_windows_links_from_msvc() {
+        let dir = out_dir();
+        let tmp = std::env::temp_dir().join(format!("anyplay-msvc-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let src = tmp.join("main.rs");
+        std::fs::write(
+            &src,
+            "extern \"C\" { fn mpv_client_api_version() -> std::os::raw::c_ulong; }\n\
+             fn main() { println!(\"{}\", unsafe { mpv_client_api_version() } >> 16); }\n",
+        )
+        .unwrap();
+        let exe = tmp.join("probe.exe");
+        let build = Command::new("rustc")
+            .args(["--edition", "2021", "--target", "x86_64-pc-windows-msvc"])
+            .arg(&src)
+            .arg("-o")
+            .arg(&exe)
+            .arg("-L")
+            .arg(format!("native={}", dir.join("lib").display()))
+            .args(["-l", "mpv"])
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let path = format!(
+            "{};{}",
+            dir.join("bin").display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let run = Command::new(&exe).env("PATH", path).output().unwrap();
+        assert!(run.status.success(), "probe.exe failed: {:?}", run.status);
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "2");
+        std::fs::remove_dir_all(tmp).unwrap();
     }
 }

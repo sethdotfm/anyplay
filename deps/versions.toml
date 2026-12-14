@@ -1,8 +1,8 @@
-# Pinned native dependencies. deps/build-macos.sh reads this file (python3 tomllib);
-# xtask/src/deps.rs reads [output] for the size gate. Update a version and its
+# Pinned native dependencies. deps/build-macos.sh and deps/build-windows.sh read this file
+# (python3 tomllib); xtask/src/deps.rs reads [prebuilt] and [output]. Update a version and its
 # sha256 together. Every source comes from the project's own upstream.
 #
-# Measured macOS arm64 output size (target/deps/macos-arm64): see [output].
+# Measured output sizes: see [output].
 
 [target]
 macos_deployment_target = "13.0"
@@ -28,18 +28,30 @@ configure = [
   "--disable-static",
   "--enable-network",
   "--enable-zlib",
-  "--enable-videotoolbox",
-  "--enable-avfoundation",
   "--enable-protocol=file,pipe,udp",
   "--enable-demuxer=mov,matroska,mxf,avi,wav,mp3,flac,aac,ac3,eac3,ogg",
   "--enable-parser=h264,hevc,aac,aac_latm,ac3,mpegaudio,flac,opus,mjpeg",
   "--enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata,null",
   "--enable-decoder=h264,hevc,prores,mjpeg,rawvideo,aac,ac3,eac3,mp2float,mp3float,alac,flac,opus,pcm_alaw,pcm_mulaw,pcm_s8,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,ass,ssa,subrip,srt,webvtt,mov_text",
-  "--enable-hwaccel=h264_videotoolbox,hevc_videotoolbox,prores_videotoolbox",
-  "--enable-indev=avfoundation",
   "--enable-encoder=pcm_s16le,pcm_f32le,rawvideo,wrapped_avframe",
   "--enable-muxer=null,pcm_f32le,pcm_s16le",
   "--enable-filter=abuffer,abuffersink,buffer,buffersink,aformat,format,anull,null,anullsink,nullsink,aresample,scale,amerge,astats,ebur128,ametadata,pan,asplit,asetnsamples,volume,atempo,channelmap,channelsplit,setpts,asetpts,trim,atrim,fps,bwdif,hflip,vflip,transpose,crop,fsync",
+]
+configure_macos = [
+  "--enable-videotoolbox",
+  "--enable-avfoundation",
+  "--enable-hwaccel=h264_videotoolbox,hevc_videotoolbox,prores_videotoolbox",
+  "--enable-indev=avfoundation",
+]
+# Windows is cross-built with mingw-w64 (deps/build-windows.sh adds --cross-prefix,
+# --target-os and --arch). w32threads keeps winpthread out of the DLLs.
+configure_windows = [
+  "--disable-pthreads",
+  "--enable-w32threads",
+  "--enable-dxva2",
+  "--enable-d3d11va",
+  "--enable-hwaccel=h264_dxva2,h264_d3d11va,h264_d3d11va2,hevc_dxva2,hevc_d3d11va,hevc_d3d11va2",
+  "--enable-indev=dshow",
 ]
 
 [mpv]
@@ -58,19 +70,29 @@ meson = [
   "-Dgpl=true",
   "-Dbuild-date=false",
   "-Dtests=false",
+  "-Dgl=enabled",
+  "-Dlcms2=enabled",
+  "-Dlibavdevice=enabled",
+  "-Dzlib=enabled",
+]
+meson_macos = [
   "-Dcocoa=enabled",
   "-Dswift-build=enabled",
   "-Dmacos-cocoa-cb=disabled",
   "-Dmacos-media-player=disabled",
   "-Dmacos-touchbar=disabled",
-  "-Dgl=enabled",
   "-Dgl-cocoa=enabled",
   "-Dplain-gl=enabled",
   "-Dvideotoolbox-gl=enabled",
   "-Dcoreaudio=enabled",
-  "-Dlcms2=enabled",
-  "-Dlibavdevice=enabled",
-  "-Dzlib=enabled",
+]
+# WGL for the OpenGL render API. mpv's d3d-hwaccel code needs the D3D11 renderer (shaderc and
+# spirv-cross) to compile, so zero-copy D3D hwdec is left out. Hardware decode still works
+# through the -copy modes (d3d11va-copy, dxva2-copy, nvdec-copy), which libavcodec provides.
+meson_windows = [
+  "-Dgl-win32=enabled",
+  "-Dwasapi=enabled",
+  "-Dwin32-threads=enabled",
 ]
 
 [libplacebo]
@@ -99,7 +121,15 @@ meson = [
 version = "0.17.5"
 url = "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz"
 sha256 = "2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc"
-configure = ["--disable-shared", "--enable-static", "--disable-fontconfig", "--enable-coretext", "--disable-libunibreak"]
+configure = ["--disable-shared", "--enable-static", "--disable-fontconfig", "--disable-libunibreak"]
+configure_macos = ["--enable-coretext"]
+configure_windows = ["--enable-directwrite"]
+
+[zlib]
+# Windows only. macOS uses the system zlib.
+version = "1.4"
+url = "https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.xz"
+sha256 = "4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c"
 
 [lcms2]
 version = "2.20"
@@ -121,9 +151,30 @@ version = "1.0.18"
 url = "https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz"
 sha256 = "1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f"
 
+# Prebuilt archives that `cargo xtask deps` downloads. The deps workflow builds and
+# uploads them to the release `tag`; paste the printed sha256 here to pin one.
+# An empty sha256 means no archive is pinned yet, so macOS builds from source and
+# Windows stops with an instruction.
+[prebuilt]
+base_url = "https://github.com/meyerproinc/anyplay/releases/download"
+tag = "deps-1"
+
+[prebuilt.macos-arm64]
+file = "anyplay-deps-macos-arm64.tar.gz"
+sha256 = ""
+
+[prebuilt.macos-x86_64]
+file = "anyplay-deps-macos-x86_64.tar.gz"
+sha256 = ""
+
+[prebuilt.windows-x64]
+file = "anyplay-deps-windows-x64.zip"
+sha256 = ""
+
 [output]
 # Size gate for target/deps/<platform>, in MB (1 MB = 1000 * 1000 bytes).
 max_mb = 45
 # Measured (du of regular files, stripped, ad-hoc signed):
 #   macos-arm64   13.6 MB (libmpv 6.7, libavcodec 3.2, libswscale 1.3, ffmpeg 0.46, ffprobe 0.24)
 #   macos-x86_64  15.5 MB (cross-built on arm64, ran under Rosetta, not a release gate)
+#   windows-x64   16.3 MB (cross-built with mingw-w64 on macOS: libmpv 6.2, avcodec 4.8, swscale 2.2; no MinGW runtime DLLs)
