@@ -63,6 +63,7 @@ fn append_line(var: &str, line: &str) {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn skip(test: &str, reason: &str) {
     eprintln!("skipped {test}: {reason}");
     append_line("ANYPLAY_SKIP_FILE", &format!("{test}: {reason}"));
