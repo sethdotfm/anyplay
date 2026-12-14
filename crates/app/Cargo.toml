@@ -6,5 +6,21 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[lints]
-workspace = true
+[lints.rust]
+# libmpv's render API and the GL readback are unsafe by nature; each use has a comment.
+unsafe_code = "allow"
+
+[lib]
+name = "anyplay_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "anyplay"
+path = "src/main.rs"
+
+[dependencies]
+anyplay-player = { path = "../player" }
+anyplay-ui = { path = "../ui" }
+eframe = { version = "0.38", default-features = false, features = ["glow"] }
+# Native open dialog. Both target OSes use the system dialog; no extra backend is pulled in.
+rfd = { version = "0.15", default-features = false }

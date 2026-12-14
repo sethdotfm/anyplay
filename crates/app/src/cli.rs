@@ -1,0 +1,77 @@
+//! Command line: `anyplay [PATH]`, plus two flags that the long tests use.
+
+use std::path::PathBuf;
+
+pub const USAGE: &str =
+    "usage: anyplay [PATH] [--exit-after-first-frame] [--exit-after-ms N] [--screenshot FILE.ppm]";
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cli {
+    /// The file to open at start. `None` starts in the Empty state.
+    pub open: Option<PathBuf>,
+    /// Exit 0 once the picture shows frame 0 of the test media, 1 if it does not in time.
+    pub exit_after_first_frame: bool,
+    /// Exit 0 after this many milliseconds. Tests use it to count frames of a state.
+    pub exit_after_ms: Option<u64>,
+    /// Save the window to this PPM file after the first frame and exit 0 (a dev aid, also for the check against the mock).
+    pub screenshot: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CliError {
+    UnknownFlag(String),
+    MissingValue(String),
+    BadValue(String),
+    ExtraPath(String),
+}
+
+impl std::fmt::Display for CliError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CliError::UnknownFlag(a) => write!(f, "unknown flag {a}"),
+            CliError::MissingValue(a) => write!(f, "{a} needs a value"),
+            CliError::BadValue(a) => write!(f, "bad value for {a}"),
+            CliError::ExtraPath(a) => write!(f, "only one file can open: {a}"),
+        }
+    }
+}
+
+impl Cli {
+    pub fn parse<I, S>(args: I) -> Result<Cli, CliError>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let mut cli = Cli::default();
+        let mut args = args.into_iter().map(Into::into);
+        while let Some(a) = args.next() {
+            match a.as_str() {
+                "--exit-after-first-frame" => cli.exit_after_first_frame = true,
+                "--screenshot" => {
+                    let v = args
+                        .next()
+                        .ok_or_else(|| CliError::MissingValue(a.clone()))?;
+                    cli.screenshot = Some(PathBuf::from(v));
+                }
+                "--exit-after-ms" => {
+                    let v = args
+                        .next()
+                        .ok_or_else(|| CliError::MissingValue(a.clone()))?;
+                    cli.exit_after_ms = Some(v.parse().map_err(|_| CliError::BadValue(a))?);
+                }
+                // macOS passes a process serial number to apps launched from Finder.
+                s if s.starts_with("-psn_") => {}
+                s if s.starts_with('-') && s.len() > 1 => {
+                    return Err(CliError::UnknownFlag(a));
+                }
+                _ => {
+                    if cli.open.is_some() {
+                        return Err(CliError::ExtraPath(a));
+                    }
+                    cli.open = Some(PathBuf::from(a));
+                }
+            }
+        }
+        Ok(cli)
+    }
+}
