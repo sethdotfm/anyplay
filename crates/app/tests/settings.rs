@@ -1,0 +1,376 @@
+use anyplay_app::live::{Memory, choose};
+use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session};
+use anyplay_app::settings::{
+    AudioDevice, FILE_NAME, Persist, Settings, Store, factory, parse_audio_devices,
+};
+use anyplay_capture::{AudioInput, Camera, Devices, Mode, Permission};
+use anyplay_player::Options;
+use anyplay_ui::action::Setting;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+
+fn dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("anyplay-settings-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+fn dev(name: &str) -> AudioDevice {
+    AudioDevice {
+        name: name.into(),
+        description: format!("{name} (description)"),
+    }
+}
+
+fn devices() -> Devices {
+    Devices {
+        cameras: vec![Camera {
+            name: "Alpha".into(),
+            unique_id: "id-alpha".into(),
+            modes: vec![
+                Mode {
+                    width: 1920,
+                    height: 1080,
+                    fps: 30.0,
+                },
+                Mode {
+                    width: 1280,
+                    height: 720,
+                    fps: 59.94,
+                },
+            ],
+        }],
+        audio_inputs: vec![AudioInput {
+            name: "Mic".into(),
+            unique_id: "id-mic".into(),
+        }],
+        camera_permission: Permission::Granted,
+        audio_permission: Permission::Granted,
+    }
+}
+
+#[test]
+fn settings_defaults() {
+    let d = dir("defaults");
+    let store = Store::new(d.join(FILE_NAME));
+    let (s, m) = store.load();
+    // SPEC 7.12: everything off, the system device.
+    assert_eq!(s, Settings::default());
+    assert!(!s.play_on_open && !s.hardware_decode && !s.display_color_correction);
+    assert_eq!(s.audio_output, None);
+    assert_eq!(m.last_camera(), None);
+    // Loading does not create the file.
+    assert!(!store.path().exists());
+}
+
+#[test]
+fn settings_damaged_file() {
+    let d = dir("damaged");
+    std::fs::create_dir_all(&d).unwrap();
+    let path = d.join(FILE_NAME);
+    let store = Store::new(path.clone());
+    for text in [
+        "",
+        "{",
+        "not json at all",
+        "[1,2,3]",
+        "null",
+        "\u{0}\u{1}\u{2}",
+    ] {
+        std::fs::write(&path, text).unwrap();
+        let (s, m) = store.load();
+        assert_eq!(s, Settings::default(), "{text:?}");
+        assert_eq!(m.last_camera(), None);
+    }
+    std::fs::write(&path, [0xff, 0xfe, 0x00, 0x80]).unwrap();
+    assert_eq!(store.load().0, Settings::default());
+
+    // A field of the wrong type keeps its default, the others stay.
+    std::fs::write(
+        &path,
+        r#"{"play_on_open": "yes", "hardware_decode": true, "audio_output": 7,
+            "live": {"last_camera": 3, "cameras": {"a": {"mode": [1, "x"], "audio": 5}}}}"#,
+    )
+    .unwrap();
+    let (s, m) = store.load();
+    assert!(!s.play_on_open && s.hardware_decode);
+    assert_eq!(s.audio_output, None);
+    assert_eq!(m.last_camera(), None);
+
+    // The next save replaces the damaged file.
+    std::fs::write(&path, "{ broken").unwrap();
+    let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
+    p.set(Setting::PlayOnOpen(true), &[]);
+    p.sheet_closed(&memory);
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&path).unwrap()).is_ok()
+    );
+    assert!(Store::new(path).load().0.play_on_open);
+}
+
+#[test]
+fn settings_round_trip() {
+    let d = dir("round");
+    let store = Store::new(d.join("deep/er").join(FILE_NAME));
+    let s = Settings {
+        play_on_open: true,
+        hardware_decode: true,
+        display_color_correction: true,
+        audio_output: Some("coreaudio/Built-in \"Out\"\n\u{e9}".into()),
+    };
+    let dv = devices();
+    let mut m = Memory::default();
+    m.remember_choice(
+        &dv.cameras[0],
+        Some(dv.cameras[0].modes[1]),
+        Some(&dv.audio_inputs[0]),
+    );
+    store.save(&s, &m).unwrap();
+    let (s2, m2) = store.load();
+    assert_eq!(s2, s);
+    assert_eq!(m2.last_camera(), Some("id-alpha"));
+    // The pairing and the mode, read back through the choice that they drive.
+    let sel = choose(&dv, &m2).unwrap();
+    assert_eq!((sel.camera, sel.mode, sel.audio), (0, 1, Some(0)));
+    assert_eq!(m2.to_json(), m.to_json());
+    // NO AUDIO survives too.
+    let mut m3 = Memory::default();
+    m3.remember_choice(&dv.cameras[0], None, None);
+    store.save(&s, &m3).unwrap();
+    assert_eq!(choose(&dv, &store.load().1).unwrap().audio, None);
+}
+
+#[test]
+fn settings_written_only_on_sheet_close() {
+    let d = dir("writes");
+    let path = d.join(FILE_NAME);
+    let (mut p, mut memory) = Persist::new(Some(Store::new(path.clone())));
+    let list = [dev("a"), dev("b")];
+
+    // Changes in the sheet are in memory only.
+    p.set(Setting::HardwareDecode(true), &list);
+    p.set(Setting::AudioOutput(2), &list);
+    assert!(!path.exists());
+    assert!(p.settings.hardware_decode);
+    assert_eq!(p.settings.audio_output.as_deref(), Some("b"));
+
+    // The sheet closes: one write with everything.
+    p.sheet_closed(&memory);
+    let (s, _) = Store::new(path.clone()).load();
+    assert!(s.hardware_decode);
+    assert_eq!(s.audio_output.as_deref(), Some("b"));
+
+    // Closing again with no change writes nothing.
+    std::fs::remove_file(&path).unwrap();
+    p.sheet_closed(&memory);
+    assert!(!path.exists());
+    // A value set to what it was is no change.
+    p.set(Setting::HardwareDecode(true), &list);
+    p.sheet_closed(&memory);
+    assert!(!path.exists());
+
+    // A pairing change writes at once, and carries the settings with it.
+    let dv = devices();
+    memory.remember_choice(&dv.cameras[0], None, Some(&dv.audio_inputs[0]));
+    p.pairing_changed(&memory);
+    let (s, m) = Store::new(path.clone()).load();
+    assert!(s.hardware_decode);
+    assert_eq!(m.last_camera(), Some("id-alpha"));
+
+    // With no file store, nothing is written anywhere.
+    let (mut none, memory) = Persist::new(None);
+    none.set(Setting::PlayOnOpen(true), &[]);
+    none.sheet_closed(&memory);
+    none.pairing_changed(&memory);
+    assert!(none.settings.play_on_open);
+}
+
+#[test]
+fn settings_atomic_write() {
+    let d = dir("atomic");
+    let path = d.join(FILE_NAME);
+    let store = Store::new(path.clone());
+    store
+        .save(&Settings::default(), &Memory::default())
+        .unwrap();
+    // No temporary file stays behind.
+    let names: Vec<_> = std::fs::read_dir(&d)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, [FILE_NAME]);
+
+    // A write that cannot finish leaves the target as it was and cleans up. The target is a
+    // directory here, so the rename fails after the temporary file was written.
+    let blocked = d.join("blocked");
+    std::fs::create_dir_all(blocked.join("sub")).unwrap();
+    let bad = Store::new(blocked.clone());
+    assert!(bad.save(&Settings::default(), &Memory::default()).is_err());
+    assert!(blocked.join("sub").is_dir());
+    assert!(!d.join("blocked.json.tmp").exists());
+
+    // A reader that runs while saves go on sees a whole file every time.
+    let reader_path = path.clone();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = stop.clone();
+    let reader = std::thread::spawn(move || {
+        let mut reads = 0;
+        while !flag.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Ok(t) = std::fs::read_to_string(&reader_path) {
+                assert!(
+                    serde_json::from_str::<serde_json::Value>(&t).is_ok(),
+                    "partial file: {t:?}"
+                );
+                reads += 1;
+            }
+        }
+        reads
+    });
+    for i in 0..300 {
+        let s = Settings {
+            audio_output: Some("x".repeat(i * 20)),
+            ..Settings::default()
+        };
+        store.save(&s, &Memory::default()).unwrap();
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(reader.join().unwrap() > 0);
+}
+
+struct Quiet(Rc<RefCell<Vec<&'static str>>>);
+
+impl Player for Quiet {
+    fn load(&mut self, _: &Path) -> Result<(), String> {
+        Ok(())
+    }
+    fn poll(&mut self) -> Vec<PlayerEvent> {
+        Vec::new()
+    }
+    fn picture(&self) -> Option<PictureInfo> {
+        None
+    }
+    fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
+        self.0.borrow_mut().push("release");
+        None
+    }
+}
+
+#[test]
+fn hwdec_applies_next_open() {
+    let file = std::env::temp_dir().join(format!("anyplay-hwdec-{}.bin", std::process::id()));
+    std::fs::write(&file, b"x").unwrap();
+    let options = Arc::new(Mutex::new(Settings::default().options(&[])));
+    let seen: Rc<RefCell<Vec<bool>>> = Rc::default();
+    let events: Rc<RefCell<Vec<&'static str>>> = Rc::default();
+    let (s, e) = (seen.clone(), events.clone());
+    let mut session = Session::new(factory(options.clone(), move |o: &Options| {
+        s.borrow_mut().push(o.hwdec);
+        Ok(Box::new(Quiet(e.clone())) as Box<dyn Player>)
+    }));
+    session.open(&file);
+    assert_eq!(*seen.borrow(), [false]);
+
+    // The sheet turns it on while the file plays: nothing runs again.
+    let mut p = Persist::new(None).0;
+    p.set(Setting::HardwareDecode(true), &[]);
+    *options.lock().unwrap() = p.settings.options(&[]);
+    assert_eq!(*seen.borrow(), [false]);
+    assert!(
+        events.borrow().is_empty(),
+        "the running core was not touched"
+    );
+    assert!(session.player_ref().is_some());
+
+    // The next open uses it, and turning it off again reaches the open after that.
+    session.open(&file);
+    assert_eq!(*seen.borrow(), [false, true]);
+    p.set(Setting::HardwareDecode(false), &[]);
+    *options.lock().unwrap() = p.settings.options(&[]);
+    session.open(&file);
+    assert_eq!(*seen.borrow(), [false, true, false]);
+    let _ = std::fs::remove_file(file);
+}
+
+#[test]
+fn options_follow_the_settings() {
+    let list = [dev("coreaudio/a"), dev("coreaudio/b")];
+    let on = Settings {
+        hardware_decode: true,
+        display_color_correction: true,
+        audio_output: Some("coreaudio/b".into()),
+        ..Settings::default()
+    };
+    let o = on.options(&list);
+    assert!(o.hwdec && o.icc_profile);
+    assert!(
+        o.extra
+            .contains(&("audio-device".into(), "coreaudio/b".into()))
+    );
+    // A device that is gone, or a name that was never one, is the system default.
+    let gone = Settings {
+        audio_output: Some("coreaudio/unplugged".into()),
+        ..Settings::default()
+    };
+    assert!(gone.options(&list).extra.is_empty());
+    assert!(Settings::default().options(&list).extra.is_empty());
+}
+
+#[test]
+fn audio_output_index_zero_is_the_system_device() {
+    let list = [dev("a"), dev("b")];
+    let mut s = Settings::default();
+    s.apply(Setting::AudioOutput(2), &list);
+    assert_eq!(s.audio_output.as_deref(), Some("b"));
+    let v = s.view(&list);
+    assert_eq!(v.audio_output.options.len(), 3);
+    assert_eq!(v.audio_output.selected, Some(2));
+    s.apply(Setting::AudioOutput(0), &list);
+    assert_eq!(s.audio_output, None);
+    assert_eq!(s.view(&list).audio_output.selected, Some(0));
+    // An index outside the list is the system device too.
+    s.apply(Setting::AudioOutput(9), &list);
+    assert_eq!(s.audio_output, None);
+    // A saved device that is not listed shows as the system device.
+    s.audio_output = Some("zzz".into());
+    assert_eq!(s.view(&list).audio_output.selected, Some(0));
+}
+
+#[test]
+fn audio_device_list_parses() {
+    let json = r#"[
+        {"name": "auto", "description": "Autoselect device"},
+        {"name": "coreaudio/BuiltIn", "description": "MacBook Speakers"},
+        {"name": "coreaudio/NoText", "description": ""},
+        {"name": "", "description": "empty"},
+        {"description": "no name"},
+        7
+    ]"#;
+    let got = parse_audio_devices(json);
+    assert_eq!(
+        got,
+        [
+            AudioDevice {
+                name: "coreaudio/BuiltIn".into(),
+                description: "MacBook Speakers".into()
+            },
+            AudioDevice {
+                name: "coreaudio/NoText".into(),
+                description: "coreaudio/NoText".into()
+            },
+        ]
+    );
+    assert!(parse_audio_devices("").is_empty());
+    assert!(parse_audio_devices("{\"a\":1}").is_empty());
+}
+
+#[test]
+#[ignore = "long"]
+fn audio_devices_come_from_mpv() {
+    // A machine may have no output at all, so only the shape is checked.
+    for d in anyplay_app::settings::audio_devices() {
+        assert!(!d.name.is_empty() && d.name != "auto" && !d.description.is_empty());
+    }
+}

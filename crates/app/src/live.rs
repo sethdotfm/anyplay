@@ -85,6 +85,67 @@ impl Memory {
     }
 }
 
+impl Memory {
+    /// For the settings file. Cameras and inputs are named by what the lists give.
+    pub fn to_json(&self) -> serde_json::Value {
+        use serde_json::{Value, json};
+        let cameras: serde_json::Map<String, Value> = self
+            .prefs
+            .iter()
+            .map(|(id, p)| {
+                let mut o = serde_json::Map::new();
+                if let Some(m) = p.mode {
+                    o.insert("mode".into(), json!([m.width, m.height, m.fps]));
+                }
+                match &p.audio {
+                    Some(Remembered::NoAudio) => {
+                        o.insert("no_audio".into(), json!(true));
+                    }
+                    Some(Remembered::Input(n)) => {
+                        o.insert("audio".into(), json!(n));
+                    }
+                    None => {}
+                }
+                (id.clone(), Value::Object(o))
+            })
+            .collect();
+        json!({ "last_camera": self.last, "cameras": cameras })
+    }
+
+    /// A part that is not what it should be is left out: a damaged file loses its memory, never
+    /// the session.
+    pub fn from_json(v: &serde_json::Value) -> Memory {
+        let mut m = Memory {
+            last: v
+                .get("last_camera")
+                .and_then(|x| x.as_str())
+                .map(str::to_owned),
+            prefs: HashMap::new(),
+        };
+        let Some(cameras) = v.get("cameras").and_then(|x| x.as_object()) else {
+            return m;
+        };
+        for (id, o) in cameras {
+            let mode = o.get("mode").and_then(|x| x.as_array()).and_then(|a| {
+                Some(Mode {
+                    width: u32::try_from(a.first()?.as_u64()?).ok()?,
+                    height: u32::try_from(a.get(1)?.as_u64()?).ok()?,
+                    fps: a.get(2)?.as_f64()?,
+                })
+            });
+            let audio = if o.get("no_audio").and_then(|x| x.as_bool()) == Some(true) {
+                Some(Remembered::NoAudio)
+            } else {
+                o.get("audio")
+                    .and_then(|x| x.as_str())
+                    .map(|n| Remembered::Input(n.to_owned()))
+            };
+            m.prefs.insert(id.clone(), Prefs { mode, audio });
+        }
+        m
+    }
+}
+
 /// Indexes into the device lists that were read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Selection {

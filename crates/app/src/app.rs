@@ -6,6 +6,7 @@ use crate::keys::{self, Binding};
 use crate::measure::RealTools;
 use crate::mpv_player::MpvPlayer;
 use crate::session::{FailKind, LiveState, Player, Session, State};
+use crate::settings::{self, AudioDevice, Persist, Settings, Store};
 use crate::transport::{Cmd, readout};
 use crate::video::Surface;
 use anyplay_player::Options;
@@ -51,6 +52,10 @@ pub struct AnyPlay {
     trace: bool,
     trace_printed: bool,
     settings_open: bool,
+    persist: Persist,
+    /// What the next player is made with. Read when a player is made, never by a running one.
+    options: Arc<Mutex<Options>>,
+    audio_devices: Vec<AudioDevice>,
     /// The last seek request: a rate limited seek may still wait for a later frame to go out.
     seek_at: Option<Instant>,
     play_check: PlayCheck,
@@ -82,10 +87,22 @@ pub fn paint_picture(
 
 /// The view model for the session as it is now. Public so that the long tests can read it.
 pub fn view_model(session: &mut Session, settings_open: bool) -> ViewModel {
+    view_model_for(session, settings_open, &Settings::default(), &[])
+}
+
+/// As `view_model`, with the settings that the sheet shows and the color tab reads.
+pub fn view_model_for(
+    session: &mut Session,
+    settings_open: bool,
+    settings: &Settings,
+    devices: &[AudioDevice],
+) -> ViewModel {
     let mut vm = ViewModel {
         settings_open,
+        settings: settings.view(devices),
         ..ViewModel::default()
     };
+    let correction = settings.display_color_correction;
     let (path, failure) = match session.state() {
         State::Empty => {
             vm.faults = session.transient_faults(std::time::Instant::now());
@@ -93,7 +110,7 @@ pub fn view_model(session: &mut Session, settings_open: bool) -> ViewModel {
         }
         State::Live(phase) => {
             let phase = phase.clone();
-            return live_view_model(session, vm, &phase);
+            return live_view_model(session, vm, &phase, correction);
         }
         State::Opening { path } | State::Ready { path } => (path.clone(), None),
         State::Failed { path, failure } => (path.clone(), Some(failure.clone())),
@@ -107,7 +124,7 @@ pub fn view_model(session: &mut Session, settings_open: bool) -> ViewModel {
         path: path.display().to_string(),
         summary: None,
     };
-    let file = session.file_view(false);
+    let file = session.file_view(correction);
     vm.top_bar.summary = file.summary;
     vm.tabs = file.tabs;
     vm.job = file.job;
@@ -154,7 +171,12 @@ fn fill_playback(session: &mut Session, vm: &mut ViewModel) {
 }
 
 /// The view of a camera session: the live bar, the device rows, no file jobs.
-fn live_view_model(session: &mut Session, mut vm: ViewModel, phase: &LiveState) -> ViewModel {
+fn live_view_model(
+    session: &mut Session,
+    mut vm: ViewModel,
+    phase: &LiveState,
+    correction: bool,
+) -> ViewModel {
     vm.session = UiSession::Live;
     let (video, mode, audio) = session.live_selectors();
     vm.video_in = video;
@@ -168,7 +190,7 @@ fn live_view_model(session: &mut Session, mut vm: ViewModel, phase: &LiveState) 
             summary: mode.clone(),
         };
     }
-    let file = session.file_view(false);
+    let file = session.file_view(correction);
     vm.tabs = file.tabs;
     if let Some((camera, mode, audio)) = names {
         let text = |v: Option<String>| v.map_or(Field::NotSet, Field::Header);
@@ -210,10 +232,26 @@ impl AnyPlay {
         let (s, ctx) = (surface.clone(), cc.egui_ctx.clone());
         let wake_ctx = cc.egui_ctx.clone();
         let (ls, lctx) = (surface.clone(), cc.egui_ctx.clone());
-        let session = Session::with_tools(
-            Box::new(move || {
-                MpvPlayer::windowed(&Options::default(), &s, &ctx)
-                    .map(|p| Box::new(p) as Box<dyn Player>)
+        // The test flags run on the defaults and leave the user's file alone.
+        let testing = cli.exit_after_first_frame
+            || cli.exit_after_ms.is_some()
+            || cli.screenshot.is_some()
+            || cli.check_play;
+        let store = if testing {
+            None
+        } else {
+            Store::default_path().map(Store::new)
+        };
+        let (persist, memory) = Persist::new(store);
+        let audio_devices = if persist.settings.audio_output.is_some() {
+            settings::audio_devices()
+        } else {
+            Vec::new()
+        };
+        let options = Arc::new(Mutex::new(persist.settings.options(&audio_devices)));
+        let mut session = Session::with_tools(
+            settings::factory(options.clone(), move |o| {
+                MpvPlayer::windowed(o, &s, &ctx).map(|p| Box::new(p) as Box<dyn Player>)
             }),
             Arc::new(RealTools::locate(None)),
             // Runs on a job thread: it only asks egui to repaint.
@@ -226,6 +264,7 @@ impl AnyPlay {
                     .map(|p| Box::new(p) as Box<dyn Player>)
             }),
         );
+        *session.memory_mut() = memory;
         let mut app = Self {
             session,
             shell: Shell::default(),
@@ -237,6 +276,9 @@ impl AnyPlay {
             trace: std::env::var_os("ANYPLAY_TRACE").is_some_and(|v| !v.is_empty() && v != "0"),
             trace_printed: false,
             settings_open: false,
+            persist,
+            options,
+            audio_devices,
             seek_at: None,
             play_check: PlayCheck::default(),
             meters_moving: false,
@@ -306,10 +348,24 @@ impl AnyPlay {
                 camera,
                 mode,
                 audio,
-            } => self.session.open_camera_with(camera, mode, audio),
+            } => {
+                self.session.open_camera_with(camera, mode, audio);
+                self.persist.pairing_changed(self.session.memory());
+            }
             Action::RefreshDevices => self.session.refresh_devices(),
-            Action::ShowSettings => self.settings_open = true,
-            Action::HideSettings => self.settings_open = false,
+            Action::ShowSettings => {
+                self.audio_devices = settings::audio_devices();
+                self.settings_open = true;
+            }
+            Action::HideSettings => {
+                self.settings_open = false;
+                self.persist.sheet_closed(self.session.memory());
+            }
+            Action::SetSetting(s) => {
+                self.persist.set(s, &self.audio_devices);
+                *self.options.lock().unwrap_or_else(|e| e.into_inner()) =
+                    self.persist.settings.options(&self.audio_devices);
+            }
             // Other actions belong to the tickets that wire them.
             _ => {}
         }
@@ -498,6 +554,12 @@ impl eframe::App for AnyPlay {
         self.session.poll();
         self.session.reap();
         if was_opening
+            && matches!(self.session.state(), State::Ready { .. })
+            && self.persist.settings.play_on_open
+        {
+            self.send(Cmd::Play);
+        }
+        if was_opening
             && !self.trace_printed
             && let Some(t) = self.session.first_frame_time()
         {
@@ -517,7 +579,12 @@ impl eframe::App for AnyPlay {
         }
         self.meters_moving = self.session.tick(self.started.elapsed().as_secs_f64());
 
-        let mut vm = view_model(&mut self.session, self.settings_open);
+        let mut vm = view_model_for(
+            &mut self.session,
+            self.settings_open,
+            &self.persist.settings,
+            &self.audio_devices,
+        );
         vm.drop = crate::drop::hover(&ctx, || crate::drop::native_pointer(&ctx));
         let out = self.shell.show(ui, &vm);
         // Above the shell's fills and below its overlays, which are in the Foreground order.

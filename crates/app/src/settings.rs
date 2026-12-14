@@ -1,0 +1,265 @@
+//! The settings of SPEC 7.12 and the camera memory, in one small JSON file in the OS config
+//! directory. A missing or damaged file gives the defaults.
+
+use crate::live::Memory;
+use crate::session::{Factory, Player};
+use anyplay_player::{Core, Options};
+use anyplay_ui::action::Setting;
+use anyplay_ui::labels;
+use anyplay_ui::model::{Selector, Settings as UiSettings};
+use serde_json::{Value, json};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Settings {
+    pub play_on_open: bool,
+    /// Applies at the next open.
+    pub hardware_decode: bool,
+    pub display_color_correction: bool,
+    /// An mpv device name. `None` is the system default.
+    pub audio_output: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioDevice {
+    pub name: String,
+    pub description: String,
+}
+
+impl Settings {
+    /// Each value that has the wrong type keeps its default.
+    fn from_json(v: &Value) -> Settings {
+        let flag = |k: &str| v.get(k).and_then(Value::as_bool).unwrap_or(false);
+        Settings {
+            play_on_open: flag("play_on_open"),
+            hardware_decode: flag("hardware_decode"),
+            display_color_correction: flag("display_color_correction"),
+            audio_output: v
+                .get("audio_output")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        }
+    }
+
+    /// The sheet's index 0 is the system device, then the listed devices.
+    pub fn apply(&mut self, s: Setting, devices: &[AudioDevice]) {
+        match s {
+            Setting::PlayOnOpen(on) => self.play_on_open = on,
+            Setting::HardwareDecode(on) => self.hardware_decode = on,
+            Setting::DisplayColorCorrection(on) => self.display_color_correction = on,
+            Setting::AudioOutput(i) => {
+                self.audio_output = i
+                    .checked_sub(1)
+                    .and_then(|i| devices.get(i))
+                    .map(|d| d.name.clone());
+            }
+        }
+    }
+
+    /// The core options for the next open. A device that the system no longer lists is the
+    /// system default, and a name from the file never reaches mpv unchecked.
+    pub fn options(&self, devices: &[AudioDevice]) -> Options {
+        let mut o = Options {
+            hwdec: self.hardware_decode,
+            icc_profile: self.display_color_correction,
+            ..Options::default()
+        };
+        if let Some(name) = self
+            .audio_output
+            .as_ref()
+            .filter(|n| devices.iter().any(|d| &d.name == *n))
+        {
+            o.extra.push(("audio-device".into(), name.clone()));
+        }
+        o
+    }
+
+    pub fn view(&self, devices: &[AudioDevice]) -> UiSettings {
+        let mut options = vec![labels::SYSTEM_DEVICE.to_owned()];
+        options.extend(devices.iter().map(|d| d.description.clone()));
+        let selected = self
+            .audio_output
+            .as_ref()
+            .and_then(|n| devices.iter().position(|d| &d.name == n))
+            .map_or(0, |i| i + 1);
+        UiSettings {
+            play_on_open: self.play_on_open,
+            hardware_decode: self.hardware_decode,
+            display_color_correction: self.display_color_correction,
+            audio_output: Selector {
+                options,
+                selected: Some(selected),
+            },
+        }
+    }
+}
+
+/// mpv's `audio-device-list`, without the automatic entry that the sheet shows as the system
+/// device. Anything that is not a list of named devices gives an empty list.
+pub fn parse_audio_devices(json: &str) -> Vec<AudioDevice> {
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(json) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|d| {
+            let name = d.get("name")?.as_str()?;
+            if name == "auto" || name.is_empty() {
+                return None;
+            }
+            let description = d
+                .get("description")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(name);
+            Some(AudioDevice {
+                name: name.to_owned(),
+                description: description.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Asks mpv, through a core that plays nothing and is destroyed here. Read when the sheet opens.
+pub fn audio_devices() -> Vec<AudioDevice> {
+    let Ok(core) = Core::create(&Options::null()) else {
+        return Vec::new();
+    };
+    let list = core
+        .property_string("audio-device-list")
+        .map(|s| parse_audio_devices(&s))
+        .unwrap_or_default();
+    let _ = core.destroy();
+    list
+}
+
+/// The factory of a session: it reads the options when a player is made, so a change reaches the
+/// next open and never the core that is running.
+pub fn factory(
+    options: Arc<Mutex<Options>>,
+    make: impl Fn(&Options) -> Result<Box<dyn Player>, String> + 'static,
+) -> Factory {
+    Box::new(move || {
+        let o = options.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        make(&o)
+    })
+}
+
+pub const FILE_NAME: &str = "settings.json";
+
+/// The file, and the rule for when it is written.
+pub struct Store {
+    path: PathBuf,
+}
+
+impl Store {
+    pub fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+
+    /// `ANYPLAY_CONFIG_DIR` first, for tests.
+    pub fn default_path() -> Option<PathBuf> {
+        let dir = if let Some(d) = std::env::var_os("ANYPLAY_CONFIG_DIR") {
+            PathBuf::from(d)
+        } else if cfg!(target_os = "macos") {
+            PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/AnyPlay")
+        } else if cfg!(windows) {
+            PathBuf::from(std::env::var_os("APPDATA")?).join("AnyPlay")
+        } else if let Some(x) = std::env::var_os("XDG_CONFIG_HOME") {
+            PathBuf::from(x).join("anyplay")
+        } else {
+            PathBuf::from(std::env::var_os("HOME")?).join(".config/anyplay")
+        };
+        Some(dir.join(FILE_NAME))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn load(&self) -> (Settings, Memory) {
+        let parsed = std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .filter(Value::is_object);
+        match parsed {
+            Some(v) => (
+                Settings::from_json(&v),
+                v.get("live").map(Memory::from_json).unwrap_or_default(),
+            ),
+            None => (Settings::default(), Memory::default()),
+        }
+    }
+
+    /// Writes a temporary file beside the target and renames it, so a reader or a crash never
+    /// sees half a file.
+    pub fn save(&self, settings: &Settings, memory: &Memory) -> io::Result<()> {
+        let text = serde_json::to_string_pretty(&json!({
+            "settings_version": 1,
+            "play_on_open": settings.play_on_open,
+            "hardware_decode": settings.hardware_decode,
+            "display_color_correction": settings.display_color_correction,
+            "audio_output": settings.audio_output,
+            "live": memory.to_json(),
+        }))
+        .map_err(io::Error::other)?;
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = self.path.with_extension("json.tmp");
+        let result = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &self.path));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        result
+    }
+}
+
+/// The settings in use, and the one rule for the file: it is written when the sheet closes after
+/// a change, and when a camera pairing changes. Nothing else writes it.
+pub struct Persist {
+    store: Option<Store>,
+    pub settings: Settings,
+    dirty: bool,
+}
+
+impl Persist {
+    /// `store: None` keeps everything in memory (test runs of the binary).
+    pub fn new(store: Option<Store>) -> (Self, Memory) {
+        let (settings, memory) = store.as_ref().map(Store::load).unwrap_or_default();
+        (
+            Self {
+                store,
+                settings,
+                dirty: false,
+            },
+            memory,
+        )
+    }
+
+    pub fn set(&mut self, s: Setting, devices: &[AudioDevice]) {
+        let before = self.settings.clone();
+        self.settings.apply(s, devices);
+        self.dirty |= self.settings != before;
+    }
+
+    pub fn sheet_closed(&mut self, memory: &Memory) {
+        if self.dirty {
+            self.save(memory);
+        }
+    }
+
+    pub fn pairing_changed(&mut self, memory: &Memory) {
+        self.save(memory);
+    }
+
+    fn save(&mut self, memory: &Memory) {
+        let Some(store) = &self.store else { return };
+        match store.save(&self.settings, memory) {
+            Ok(()) => self.dirty = false,
+            Err(e) => eprintln!("settings: cannot save {}: {e}", store.path().display()),
+        }
+    }
+}

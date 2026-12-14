@@ -12,6 +12,7 @@ pub mod measure;
 pub mod mpv_player;
 pub mod pointer;
 pub mod session;
+pub mod settings;
 pub mod spawn;
 pub mod transport;
 pub mod video;
