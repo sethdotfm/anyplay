@@ -259,6 +259,8 @@ pub struct Channel {
     pub peak_dbfs: f32,
     pub rms_dbfs: f32,
     pub hold_dbfs: f32,
+    /// The highest sample peak since the last reset. Unlike the hold mark it does not fall.
+    pub highest_dbfs: f32,
     pub true_peak_dbtp: f32,
     pub silent: bool,
     pub clipped: bool,
@@ -274,6 +276,7 @@ impl Channel {
             peak_dbfs: f32::NEG_INFINITY,
             rms_dbfs: f32::NEG_INFINITY,
             hold_dbfs: f32::NEG_INFINITY,
+            highest_dbfs: f32::NEG_INFINITY,
             true_peak_dbtp: f32::NEG_INFINITY,
             silent: false,
             clipped: false,

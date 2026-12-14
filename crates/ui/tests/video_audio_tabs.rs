@@ -292,3 +292,36 @@ fn audio_tab_true_peak_over_limit() {
     let h = show(vm, Tab::Audio, TALL);
     assert_eq!(text_color(&h, "+0.4 dBTP"), Some(theme::WARNING_RED));
 }
+
+#[test]
+fn audio_tab_shows_the_highest_peak_since_reset() {
+    let mut vm = audio_vm(2);
+    vm.audio.channels[0].highest_dbfs = -6.5;
+    vm.audio.channels[1].highest_dbfs = -0.05;
+    let h = show(vm.clone(), Tab::Audio, TALL);
+    let rects = text_rects(&h);
+    let caption = rect_of(&h, labels::HIGHEST_PEAK);
+    for value in ["\u{2212}6.5 dBFS", "\u{2212}0.1 dBFS"] {
+        let r = rects
+            .iter()
+            .find(|(t, _)| t == value)
+            .unwrap_or_else(|| panic!("{value} in {:?}", texts(&h)))
+            .1;
+        assert!(r.top() > caption.bottom(), "{value} under its caption");
+    }
+    // A peak at the clip level uses the warning color.
+    assert_eq!(text_color(&h, "\u{2212}0.1 dBFS"), Some(theme::WARNING_RED));
+    assert_eq!(
+        text_color(&h, "\u{2212}6.5 dBFS").map(|c| c != theme::WARNING_RED),
+        Some(true)
+    );
+    // After RESET the number is empty again: no value, not minus infinity.
+    vm.audio.channels[0].highest_dbfs = f32::NEG_INFINITY;
+    let h = show(vm, Tab::Audio, TALL);
+    assert!(!texts(&h).iter().any(|t| t.contains("inf")));
+    // No channels, no section.
+    let mut none = audio_vm(0);
+    none.audio.channels.clear();
+    let h = show(none, Tab::Audio, TALL);
+    assert!(!texts(&h).iter().any(|t| t == labels::HIGHEST_PEAK));
+}

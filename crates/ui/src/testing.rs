@@ -28,6 +28,7 @@ pub fn mono_audio(count: usize) -> Audio {
             peak_dbfs: -3.0,
             rms_dbfs: -18.0,
             hold_dbfs: -3.0,
+            highest_dbfs: -3.0,
             true_peak_dbtp: -4.0,
             ..Channel::new(n)
         })

@@ -1,12 +1,15 @@
 //! The AUDIO tab: rows for each audio track, then the loudness scan results.
 
 use crate::labels;
-use crate::model::Field;
+use crate::model::{Channel, Field};
 use crate::panels::loudness::value_text;
 use crate::panels::tabs::scrolled;
 use crate::shell::Cx;
 use crate::widgets::readout_table::{self, Cell, Line, Tone};
 use egui::{Rect, Ui};
+
+/// SPEC 9: a sample peak at or above this is a clip.
+const CLIP_DBFS: f32 = -0.1;
 
 fn with_unit(value: Option<f32>, signed: bool, unit: &str) -> String {
     match value {
@@ -26,6 +29,32 @@ fn layout(rows: &[crate::model::Row]) -> String {
         .unwrap_or_else(|| labels::NO_VALUE.to_owned())
 }
 
+/// SPEC 6.2: the highest sample peak of each channel since RESET. A level at the clip level is a warning.
+fn highest_peaks(ui: &mut Ui, channels: &[Channel]) {
+    if channels.is_empty() {
+        return;
+    }
+    readout_table::caption(ui, labels::HIGHEST_PEAK);
+    let lines: Vec<Line> = channels
+        .iter()
+        .map(|c| {
+            let tone = if c.highest_dbfs >= CLIP_DBFS {
+                Tone::Warning
+            } else {
+                Tone::Normal
+            };
+            Line::new(
+                labels::ch(c.number),
+                vec![Cell::new(
+                    with_unit(Some(c.highest_dbfs), false, labels::DBFS),
+                    tone,
+                )],
+            )
+        })
+        .collect();
+    readout_table::show(ui, &lines);
+}
+
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let tab = &cx.vm.tabs.audio;
     let limit = cx.vm.audio.true_peak_limit_dbtp;
@@ -34,6 +63,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             readout_table::caption(ui, &labels::track(i + 1, &layout(rows).to_uppercase()));
             readout_table::show_rows(ui, rows);
         }
+        highest_peaks(ui, &cx.vm.audio.channels);
         if tab.channel_peaks.is_empty() && tab.sources.is_empty() {
             return;
         }
