@@ -315,6 +315,11 @@ fn cli_parses_path() {
     let c = Cli::parse(["a.mp4", "--exit-after-first-frame", "--exit-after-ms", "50"]).unwrap();
     assert!(c.exit_after_first_frame);
     assert_eq!(c.exit_after_ms, Some(50));
+    let c = Cli::parse(["--play", "--screenshot", "o.ppm", "a.mp4"]).unwrap();
+    assert!(c.play);
+    assert_eq!(c.screenshot, Some(PathBuf::from("o.ppm")));
+    assert_eq!(c.open, Some(PathBuf::from("a.mp4")));
+    assert!(!Cli::parse(["a.mp4"]).unwrap().play);
     assert_eq!(
         Cli::parse(["--nope"]),
         Err(CliError::UnknownFlag("--nope".into()))
@@ -558,4 +563,42 @@ fn window_keeps_drawing_after_first_frame_with_16_channels() {
         "longest gaps per run: {worst:?} ms"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn play_flag_turns_the_sound_device_off() {
+    use anyplay_app::settings::Settings;
+    use anyplay_player::AudioOut;
+    let s = Settings::default();
+    assert_eq!(
+        anyplay_app::app::core_options(&s, &[], true).audio_out,
+        AudioOut::Null
+    );
+    assert_eq!(
+        anyplay_app::app::core_options(&s, &[], false).audio_out,
+        AudioOut::Default
+    );
+}
+
+/// `--play --screenshot` is the README capture: it must save a picture of a playing window.
+#[test]
+#[ignore = "long"]
+fn play_flag_saves_a_screenshot_of_playback() {
+    let f = media("multichannel_16.mov");
+    let out = std::env::temp_dir().join(format!("anyplay-play-{}.ppm", std::process::id()));
+    let (code, _, err) = run_app(
+        &[
+            "--play".as_ref(),
+            "--screenshot".as_ref(),
+            out.as_os_str(),
+            f.as_os_str(),
+        ],
+        false,
+        Duration::from_secs(30),
+    );
+    assert_eq!(code, Some(0), "{err}");
+    let bytes = std::fs::read(&out).unwrap();
+    let _ = std::fs::remove_file(&out);
+    assert!(bytes.starts_with(b"P6"), "not a PPM");
+    assert!(bytes.len() > 1_000_000, "{} bytes", bytes.len());
 }

@@ -241,6 +241,19 @@ fn live_view_model(
     vm
 }
 
+/// `--play` runs with no sound device: the tap still meters, and a screenshot run stays quiet.
+pub fn core_options(
+    settings: &settings::Settings,
+    devices: &[settings::AudioDevice],
+    play: bool,
+) -> anyplay_player::Options {
+    let mut o = settings.options(devices);
+    if play {
+        o.audio_out = anyplay_player::AudioOut::Null;
+    }
+    o
+}
+
 impl AnyPlay {
     pub fn new(cc: &eframe::CreationContext<'_>, cli: Cli, exit: Arc<Mutex<Option<i32>>>) -> Self {
         fonts::install(&cc.egui_ctx);
@@ -267,6 +280,7 @@ impl AnyPlay {
             || cli.exit_after_ms.is_some()
             || cli.screenshot.is_some()
             || cli.check_play
+            || cli.play
             || cli.release_cycles.is_some();
         let store = if testing {
             None
@@ -279,7 +293,11 @@ impl AnyPlay {
         } else {
             Vec::new()
         };
-        let options = Arc::new(Mutex::new(persist.settings.options(&audio_devices)));
+        let options = Arc::new(Mutex::new(core_options(
+            &persist.settings,
+            &audio_devices,
+            cli.play,
+        )));
         let mut session = Session::with_tools(
             settings::factory(options.clone(), move |o| {
                 MpvPlayer::windowed(o, &s, &ctx).map(|p| Box::new(p) as Box<dyn Player>)
@@ -419,7 +437,7 @@ impl AnyPlay {
             Action::SetSetting(s) => {
                 self.persist.set(s, &self.audio_devices);
                 *self.options.lock().unwrap_or_else(|e| e.into_inner()) =
-                    self.persist.settings.options(&self.audio_devices);
+                    core_options(&self.persist.settings, &self.audio_devices, self.cli.play);
             }
             // Other actions belong to the tickets that wire them.
             _ => {}
@@ -567,7 +585,9 @@ impl AnyPlay {
             | State::Failed { .. }
             | State::Live(LiveState::Ready | LiveState::Failed(_) | LiveState::NoCamera) => {
                 let since = *self.ready_since.get_or_insert_with(Instant::now);
-                if since.elapsed() > Duration::from_millis(600) {
+                // The meters need time to move once playback starts.
+                let wait = if self.cli.play { 1500 } else { 600 };
+                if since.elapsed() > Duration::from_millis(wait) {
                     if !self.shot_asked {
                         self.shot_asked = true;
                         let (slot, c) = (self.shot.clone(), ctx.clone());
@@ -674,7 +694,7 @@ impl eframe::App for AnyPlay {
         self.session.reap();
         if was_opening
             && matches!(self.session.state(), State::Ready { .. })
-            && self.persist.settings.play_on_open
+            && (self.persist.settings.play_on_open || self.cli.play)
         {
             self.send(Cmd::Play);
         }
