@@ -10,5 +10,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+anyplay-jobs = { path = "../jobs" }
 # preserve_order keeps tags in file order for the METADATA tree.
 serde_json = { version = "1", features = ["preserve_order"] }

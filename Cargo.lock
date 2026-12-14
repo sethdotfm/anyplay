@@ -75,6 +75,7 @@ version = "0.1.0"
 name = "anyplay-probe"
 version = "0.1.0"
 dependencies = [
+ "anyplay-jobs",
  "serde_json",
 ]
 
