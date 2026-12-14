@@ -2,7 +2,7 @@
 
 use crate::action::Action;
 use crate::model::Tab;
-use crate::panels::{audio_tab, color_tab, file_tab, video_tab};
+use crate::panels::{audio_tab, color_tab, file_tab, metadata_tab, video_tab};
 use crate::shell::{Cx, ViewState};
 use crate::theme;
 use crate::widgets::at;
@@ -95,6 +95,6 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         Tab::Video => video_tab::show(ui, cx, inner),
         Tab::Audio => audio_tab::show(ui, cx, inner),
         Tab::Color => color_tab::show(ui, cx, inner),
-        Tab::Metadata => {}
+        Tab::Metadata => metadata_tab::show(ui, cx, inner),
     }
 }

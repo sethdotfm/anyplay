@@ -80,6 +80,7 @@ labels! {
         ASSUMED = "ASSUMED";
         MEASURED = "MEASURED";
         NONE = "NONE";
+        NO_TAG_FOUND = "NO TAG FOUND";
         TONE_MAPPED_TO_SDR = "TONE-MAPPED TO SDR";
         DISPLAY_CORRECTION_ON = "DISPLAY CORRECTION ON";
         SOFTWARE = "SOFTWARE";

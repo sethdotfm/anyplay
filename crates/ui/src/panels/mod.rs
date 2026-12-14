@@ -8,6 +8,7 @@ pub mod fault_strip;
 pub mod file_tab;
 pub mod live_bar;
 pub mod loudness;
+pub mod metadata_tab;
 pub mod meters;
 pub mod settings;
 pub mod tabs;

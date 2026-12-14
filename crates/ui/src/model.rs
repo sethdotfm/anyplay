@@ -414,6 +414,8 @@ pub struct MetaGroup {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MetadataTab {
     pub groups: Vec<MetaGroup>,
+    /// The full ffprobe JSON that COPY AS JSON puts on the clipboard.
+    pub raw_json: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
