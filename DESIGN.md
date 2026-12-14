@@ -1,0 +1,228 @@
+---
+name: AnyPlay
+description: Media verification player. Quiet when normal, loud when not.
+colors:
+  window: "#121212"
+  panel: "#1a1a1a"
+  control: "#262626"
+  control-hover: "#303030"
+  divider: "#2e2e2e"
+  text-primary: "#d6d6d6"
+  text-secondary: "#9a9a9a"
+  text-disabled: "#6b6b6b"
+  video-surround: "#000000"
+  select-cyan: "#4cc2d9"
+  caution-amber: "#e8a33a"
+  warning-red: "#ef5350"
+  on-caution: "#1a1205"
+  on-warning: "#1c0505"
+  on-select: "#06181c"
+  meter-track: "#1f1f1f"
+  meter-peak: "#6e6e6e"
+  meter-rms: "#a8a8a8"
+  meter-hold: "#d6d6d6"
+typography:
+  timecode:
+    fontFamily: "Atkinson Hyperlegible Mono"
+    fontSize: "28px"
+    fontWeight: 600
+    letterSpacing: "0.02em"
+  readout:
+    fontFamily: "Atkinson Hyperlegible Mono"
+    fontSize: "20px"
+    fontWeight: 400
+  button:
+    fontFamily: "Atkinson Hyperlegible Next"
+    fontSize: "16px"
+    fontWeight: 600
+    letterSpacing: "0.02em"
+  body:
+    fontFamily: "Atkinson Hyperlegible Next"
+    fontSize: "14px"
+    fontWeight: 400
+    lineHeight: 1.4
+  data:
+    fontFamily: "Atkinson Hyperlegible Mono"
+    fontSize: "14px"
+    fontWeight: 400
+  label:
+    fontFamily: "Atkinson Hyperlegible Next"
+    fontSize: "12px"
+    fontWeight: 600
+    letterSpacing: "0.06em"
+  meter-scale:
+    fontFamily: "Atkinson Hyperlegible Mono"
+    fontSize: "11px"
+    fontWeight: 400
+rounded:
+  sm: "2px"
+  md: "4px"
+  zone: "8px"
+spacing:
+  s1: "4px"
+  s2: "8px"
+  s3: "12px"
+  s4: "16px"
+  s5: "24px"
+components:
+  button:
+    backgroundColor: "{colors.control}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.button}"
+    rounded: "{rounded.md}"
+    height: "48px"
+    padding: "0 16px"
+  button-hover:
+    backgroundColor: "{colors.control-hover}"
+  button-selected:
+    backgroundColor: "{colors.control}"
+    textColor: "{colors.select-cyan}"
+  button-transport:
+    backgroundColor: "{colors.control}"
+    textColor: "{colors.text-primary}"
+    rounded: "{rounded.md}"
+    height: "64px"
+    width: "72px"
+  button-transport-play:
+    height: "64px"
+    width: "112px"
+  button-compact:
+    height: "40px"
+    padding: "0 12px"
+  annunciator-off:
+    backgroundColor: "{colors.window}"
+    textColor: "{colors.text-disabled}"
+    rounded: "{rounded.md}"
+    height: "40px"
+  annunciator-caution:
+    backgroundColor: "{colors.caution-amber}"
+    textColor: "{colors.on-caution}"
+    rounded: "{rounded.md}"
+    height: "40px"
+  annunciator-warning:
+    backgroundColor: "{colors.warning-red}"
+    textColor: "{colors.on-warning}"
+    rounded: "{rounded.md}"
+    height: "40px"
+  timeline:
+    backgroundColor: "{colors.control}"
+    rounded: "{rounded.md}"
+    height: "40px"
+  readout-cell:
+    backgroundColor: "{colors.window}"
+    rounded: "{rounded.md}"
+    padding: "8px"
+  channel-label-solo:
+    backgroundColor: "{colors.select-cyan}"
+    textColor: "{colors.on-select}"
+    rounded: "{rounded.sm}"
+---
+
+# Design System: AnyPlay
+
+Reference render: `docs/design/mock.html` (serve `docs/design/` over HTTP; states `#main`, `#normal`, `#empty`, `#drop`, `#live`). All values in it are synthetic. Egui code keeps these tokens in `crates/ui/src/theme.rs`; that file and this one change together.
+
+## Overview
+
+**Creative North Star: "The dark cockpit"**
+
+AnyPlay follows the dark cockpit rule from aircraft flight decks: when every system is normal, the panel is dark and quiet; a light comes on only when the operator must act or know. The window is neutral grey with no hue, so it never biases the colour judgement the operator makes on the video next to it. Colour is a state vocabulary, never decoration.
+
+The density is that of a measuring instrument: many labelled numbers, each with a unit, set in a hyperlegible face with tabular figures. Controls are large because the operator uses them during playback without looking for them. Wording follows ASD-STE100: short words, one meaning per word, approved verbs.
+
+The rejected look: the consumer media player with full-bleed video, floating translucent controls and stats hidden in a drawer.
+
+**Key characteristics:**
+- Chroma-free greys for all chrome.
+- Three state colours: cyan (operator selection), amber (caution), red (warning).
+- Every number in a mono face with a unit.
+- No shadows, no gradients, no blur, no animation except state change.
+- Minimum control height 40px; transport controls 64px.
+
+## Colors
+
+Restrained, by function: neutrals carry the whole window, three state colours carry meaning only.
+
+### State
+- **Selection cyan** (#4cc2d9): the operator's active choice. Selected mode button text and border, soloed channel label, monitor pair markers, focus ring, hovered drop zone. Never a fault.
+- **Caution amber** (#e8a33a): a condition the operator must check. Silent channel, level above −6 dBFS, colour tags assumed, dropped frames.
+- **Warning red** (#ef5350): a condition that is wrong. Clip (sample at or above 0 dBFS), true peak above the limit, decode error, file not readable.
+
+### Neutral
+- **Window** (#121212): main background.
+- **Panel** (#1a1a1a): top bar, transport bar, right column.
+- **Control** (#262626) and **Control hover** (#303030): buttons, timeline track.
+- **Divider** (#2e2e2e): 1px lines between regions and around controls.
+- **Text primary** (#d6d6d6): values and button labels. Not pure white: the room is dim.
+- **Text secondary** (#9a9a9a): field names, units, scales. 6.6:1 on window.
+- **Text disabled** (#6b6b6b): disabled controls and the dark annunciator only. Never for information the operator must read.
+- **Video surround** (#000000): letterbox around the picture.
+
+### Meters
+- **Track** (#1f1f1f), **Peak** (#6e6e6e), **RMS** (#a8a8a8, inner half-width bar), **Peak hold** (#d6d6d6, 2px line). The part of the bar above −6 dBFS is amber; a clipped channel's top segment and clip light are red.
+
+### Named rules
+**The dark cockpit rule.** In the normal state no colour other than grey is on screen, except the operator's own selections in cyan. If a screenshot of a good file shows amber or red, it is a bug.
+
+**The two-signal rule.** Colour never works alone. Every amber or red state also shows a text label ("CH 7 NO SIGNAL", "CLIP", "ASSUMED").
+
+## Typography
+
+**Labels and body:** Atkinson Hyperlegible Next. **Numbers, timecode, codec strings:** Atkinson Hyperlegible Mono. One family, two widths; both bundled as TTF in `assets/fonts/` (SIL OFL).
+
+**Character:** designed by the Braille Institute so that 0/O, 1/l/I and 5/S cannot be confused, which is what a verification readout needs.
+
+### Hierarchy
+- **Timecode** (Mono 600, 28px): the transport position. Largest text on screen.
+- **Readout** (Mono 400, 20px): LUFS, true peak, speed.
+- **Button** (Next 600, 16px, +0.02em, uppercase): control labels.
+- **Body / data** (Next or Mono 400, 14px): panel field names and values.
+- **Label** (Next 600, 12px, +0.06em, uppercase): section headers, readout captions.
+- **Meter scale** (Mono 400, 11px): dB scale, channel numbers.
+
+### Named rules
+**The unit rule.** A number is never shown without its unit: dBFS, LUFS, dBTP, Mb/s, fps, Hz, bit.
+
+**The STE rule.** Labels use approved STE verbs (OPEN, CLOSE, PLAY, STOP, MEASURE, RESET) and one word per meaning. A file is "file", never also "clip" or "media". "Channel" is one audio signal; "track" is one stream that holds channels.
+
+## Layout
+
+Reference window 1440 × 900; minimum 1280 × 720.
+
+- **Top bar** (56px): OPEN, file name, file summary, fault strip at the right.
+- **Left column** (fills): video (16:9, letterboxed in black), timeline (56px band, 40px track), transport (88px band, 64px buttons, timecode, speed).
+- **Right column** (480px fixed): audio meters (mode buttons, all channels, track brackets), loudness readouts (4 cells), tabbed readouts FILE, VIDEO, AUDIO, COLOR, METADATA.
+- **Live mode**: the timeline band becomes the input bar (LIVE tag, VIDEO IN, AUDIO IN selectors); timecode shows time since open; MEASURE is hidden.
+- **Drop overlay**: the whole window splits into two equal zones, PLAY IN THIS WINDOW and OPEN NEW WINDOW.
+- **Empty state**: OPEN FILE and OPEN CAMERA buttons (64px), one line of help.
+
+Spacing is a 4px grid: 4, 8, 12, 16, 24. Meter bars share the column width: 16 channels at about 25px each, 32 channels at about 11px each; the full bar is the click target.
+
+## Elevation & Depth
+
+Flat. No shadows. Depth comes only from the three neutral layers (window, panel, control) and 1px dividers. The drop overlay is the only layer over content, and it is an opaque dim, not a blur.
+
+## Shapes
+
+Radius 4px on controls and cells, 2px on small tags and channel labels, 8px on drop zones. No pills, no circles except the clip light.
+
+## Components
+
+- **Button**: 48px default, 40px compact (top bar, tabs, mode row), 64px transport. States: default, hover (lighter control), pressed (control-hover plus 1px text-primary border), selected (cyan text and border), focus (2px cyan ring, 2px offset), disabled (disabled text, no hover).
+- **Fault strip (annunciators)**: in a normal state one dark "NO FAULTS" annunciator. Each fault is a 40px amber or red annunciator with a STE label; pressing it opens the panel or seeks to the time of the fault.
+- **Meter channel**: clip light, bar (peak, RMS, hold, −20 dBFS reference line), channel number, monitor marker (L/R). Silent channel: number in amber. Muted: bar at 35% and number struck through. Soloed: number on cyan.
+- **Mode row**: SOLO, MUTE, MONITOR, RESET. The selected mode decides what a press on a channel does.
+- **Loudness cell**: caption, Mono value, unit. Value turns red only above the limit.
+- **Readout table**: field name in secondary text, value right-aligned in Mono. A caution tag ("ASSUMED") sits after the value in amber.
+- **Timeline**: 40px track, played part in control-hover, 3px playhead, fault marks as 3px coloured ticks on the top edge.
+- **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; amber outline when a value is assumed.
+
+## Do's and Don'ts
+
+- Do keep the normal state grey. Do add a text label to every colour.
+- Do size anything used during playback at 48px or more.
+- Do show units and the source of each value (header or measured).
+- Don't add shadows, gradients, blur, glow, or animation that does not show a state change.
+- Don't tint the chrome. Any hue in the UI changes how the operator sees the picture.
+- Don't use amber or red for selection, or cyan for faults.
+- Don't hide stats in a drawer or behind hover.

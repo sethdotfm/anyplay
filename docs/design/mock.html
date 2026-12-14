@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AnyPlay reference mock (synthetic data)</title>
+<style>
+@font-face { font-family: "AHN"; font-weight: 200 800; src: url("fonts/atkinson-hyperlegible-next-latin.woff2") format("woff2"); }
+@font-face { font-family: "AHM"; font-weight: 200 800; src: url("fonts/atkinson-hyperlegible-mono-latin.woff2") format("woff2"); }
+
+/* Tokens: keep in step with DESIGN.md and crates/ui/src/theme.rs */
+:root {
+  --bg-0: #121212; --bg-1: #1a1a1a; --bg-2: #262626; --bg-3: #303030; --line: #2e2e2e;
+  --tx-1: #d6d6d6; --tx-2: #9a9a9a; --tx-3: #6b6b6b;
+  --sel: #4cc2d9; --caution: #e8a33a; --warning: #ef5350;
+  --m-peak: #6e6e6e; --m-rms: #a8a8a8; --m-hold: #d6d6d6; --m-track: #1f1f1f;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px;
+  --r: 4px; --h-btn: 48px; --h-transport: 64px;
+}
+* { box-sizing: border-box; margin: 0; }
+body { background: #000; font-family: "AHN", system-ui, sans-serif; color: var(--tx-1); }
+.win { width: 1440px; height: 900px; background: var(--bg-0); display: grid; grid-template-rows: 56px 1fr; position: relative; overflow: hidden; }
+.num { font-family: "AHM", ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+
+/* top bar */
+.top { display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s3); border-bottom: 1px solid var(--line); background: var(--bg-1); }
+.btn { height: var(--h-btn); min-width: 96px; padding: 0 var(--s4); border: 1px solid var(--line); border-radius: var(--r); background: var(--bg-2); color: var(--tx-1); font: 600 16px/1 "AHN"; letter-spacing: 0.02em; display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); cursor: pointer; }
+.btn:hover { background: var(--bg-3); }
+.btn.on { border-color: var(--sel); color: var(--sel); }
+.btn:focus-visible { outline: 2px solid var(--sel); outline-offset: 2px; }
+.top .btn { height: 40px; }
+.fname { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fsub { color: var(--tx-2); font-size: 14px; white-space: nowrap; }
+.faults { margin-left: auto; display: flex; gap: var(--s2); }
+.ann { height: 40px; padding: 0 var(--s3); border-radius: var(--r); font: 600 14px/40px "AHN"; letter-spacing: 0.04em; border: 1px solid var(--line); color: var(--tx-3); background: var(--bg-0); }
+.ann.caution { color: #1a1205; background: var(--caution); border-color: var(--caution); }
+.ann.warning { color: #1c0505; background: var(--warning); border-color: var(--warning); }
+
+/* body */
+.body { display: grid; grid-template-columns: 1fr 480px; min-height: 0; }
+.left { display: grid; grid-template-rows: 1fr auto auto; min-width: 0; border-right: 1px solid var(--line); }
+.video { background: #000; display: flex; align-items: center; justify-content: center; min-height: 0; position: relative; }
+.video img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.badges { position: absolute; left: var(--s3); top: var(--s3); display: flex; gap: var(--s2); }
+.badge { font: 600 12px/24px "AHN"; letter-spacing: 0.06em; padding: 0 var(--s2); border-radius: 2px; background: rgba(18,18,18,.85); color: var(--tx-2); border: 1px solid var(--line); }
+.badge.caution { color: var(--caution); border-color: var(--caution); }
+
+.timeline { height: 56px; padding: var(--s2) var(--s3); border-top: 1px solid var(--line); background: var(--bg-1); position: relative; }
+.track { position: relative; height: 40px; background: var(--bg-2); border-radius: var(--r); }
+.played { position: absolute; left: 0; top: 0; bottom: 0; width: 37%; background: var(--bg-3); border-radius: var(--r) 0 0 var(--r); }
+.head { position: absolute; left: 37%; top: -4px; bottom: -4px; width: 3px; margin-left: -1px; background: var(--tx-1); }
+.ticks { position: absolute; inset: 0; display: flex; justify-content: space-between; padding: 0 var(--s2); align-items: flex-end; }
+.ticks span { font-size: 11px; color: var(--tx-2); padding-bottom: 3px; }
+.mark { position: absolute; top: 0; height: 8px; width: 3px; }
+
+.transport { height: 88px; display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s3); background: var(--bg-1); border-top: 1px solid var(--line); }
+.transport .btn { height: var(--h-transport); min-width: 72px; padding: 0; }
+.transport .btn.play { min-width: 112px; }
+.transport svg { width: 24px; height: 24px; fill: currentColor; }
+.tc { margin-left: var(--s4); display: grid; }
+.tc .big { font-size: 28px; font-weight: 600; letter-spacing: 0.02em; }
+.tc .small { font-size: 14px; color: var(--tx-2); }
+.rate { margin-left: auto; display: grid; text-align: right; }
+.rate .lbl, .lbl { font-size: 12px; color: var(--tx-2); letter-spacing: 0.06em; }
+.rate .val { font-size: 20px; }
+
+/* right column */
+.right { display: grid; grid-template-rows: auto auto 1fr; min-height: 0; background: var(--bg-1); }
+.sect { padding: var(--s3); border-bottom: 1px solid var(--line); }
+.sect h2 { font-size: 12px; font-weight: 600; color: var(--tx-2); letter-spacing: 0.08em; margin-bottom: var(--s2); display: flex; justify-content: space-between; }
+.modes { display: flex; gap: var(--s2); margin-bottom: var(--s3); }
+.modes .btn { flex: 1; height: 40px; min-width: 0; font-size: 14px; }
+.meters { display: grid; grid-template-columns: 28px 1fr; gap: var(--s1); height: 264px; }
+.scale { display: grid; grid-template-rows: 10px 1fr 22px 14px; gap: 2px; }
+.scale .in { position: relative; }
+.scale span { position: absolute; right: 2px; font-size: 11px; color: var(--tx-2); transform: translateY(-50%); }
+.chs { display: flex; gap: 3px; }
+.ch { flex: 1; display: grid; grid-template-rows: 10px 1fr 22px 14px; gap: 2px; cursor: pointer; }
+.clip { border-radius: 1px; background: var(--m-track); }
+.clip.lit { background: var(--warning); }
+.bar { position: relative; background: var(--m-track); border-radius: 1px; overflow: hidden; }
+.bar .pk { position: absolute; left: 0; right: 0; bottom: 0; background: var(--m-peak); }
+.bar .rms { position: absolute; left: 25%; right: 25%; bottom: 0; background: var(--m-rms); }
+.bar .hot { position: absolute; left: 0; right: 0; background: var(--caution); }
+.bar .hold { position: absolute; left: 0; right: 0; height: 2px; background: var(--m-hold); }
+.bar .ref { position: absolute; left: 0; right: 0; height: 1px; background: var(--tx-3); }
+.ch .n { font-size: 12px; text-align: center; color: var(--tx-2); line-height: 22px; border-radius: 2px; }
+.ch.solo .n { background: var(--sel); color: #06181c; font-weight: 600; }
+.ch.mute .bar { opacity: .35; }
+.ch.mute .n { text-decoration: line-through; color: var(--tx-3); }
+.ch.silent .n { color: var(--caution); font-weight: 600; }
+.ch .mon { font-size: 10px; text-align: center; color: var(--sel); letter-spacing: 0.04em; }
+.trk { display: flex; gap: 3px; margin-left: 32px; margin-top: var(--s1); }
+.trk div { flex: 1; border-top: 1px solid var(--tx-3); font-size: 11px; color: var(--tx-2); padding-top: 2px; text-align: center; }
+
+.loud { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s2); }
+.loud .cell { background: var(--bg-0); border: 1px solid var(--line); border-radius: var(--r); padding: var(--s2); }
+.loud .val { font-size: 20px; }
+.loud .unit { font-size: 12px; color: var(--tx-2); margin-left: 2px; }
+
+.tabs { display: flex; gap: var(--s1); padding: var(--s2) var(--s3) 0; }
+.tabs .btn { flex: 1; min-width: 0; height: 40px; font-size: 13px; border-radius: var(--r) var(--r) 0 0; border-bottom: none; padding: 0 var(--s1); }
+.tabs .btn.on { background: var(--bg-0); }
+.panel { background: var(--bg-0); margin: 0 var(--s3) var(--s3); border: 1px solid var(--line); border-top: none; padding: var(--s3); overflow: auto; min-height: 0; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+td { padding: 4px 0; border-bottom: 1px solid #1f1f1f; vertical-align: baseline; }
+td:first-child { color: var(--tx-2); width: 44%; }
+td.num { text-align: right; }
+td .caution { color: var(--caution); font-weight: 600; font-family: "AHN"; font-size: 12px; letter-spacing: .04em; margin-left: var(--s2); }
+.measure { margin-top: var(--s3); display: flex; gap: var(--s2); align-items: center; }
+.measure .btn { height: 40px; font-size: 14px; }
+.measure p { font-size: 13px; color: var(--tx-2); }
+
+/* drop overlay */
+.drop { position: absolute; inset: 0; display: none; grid-template-columns: 1fr 1fr; gap: var(--s3); padding: var(--s5); background: rgba(10,10,10,.92); }
+.zone { border: 2px dashed var(--tx-3); border-radius: 8px; display: grid; place-content: center; text-align: center; gap: var(--s2); }
+.zone b { font-size: 28px; font-weight: 600; }
+.zone span { color: var(--tx-2); font-size: 16px; }
+.zone.hover { border: 3px solid var(--sel); background: rgba(76,194,217,.06); }
+.zone.hover b { color: var(--sel); }
+.state-drop .drop { display: grid; }
+
+/* empty state */
+.empty { position: absolute; inset: 56px 0 0 0; display: none; place-content: center; text-align: center; gap: var(--s4); background: var(--bg-0); }
+.empty .row { display: flex; gap: var(--s3); justify-content: center; }
+.empty .btn { height: 64px; min-width: 200px; font-size: 18px; }
+.empty p { color: var(--tx-2); font-size: 16px; }
+.state-empty .empty { display: grid; }
+.state-empty .fname, .state-empty .fsub { visibility: hidden; }
+
+/* live */
+.livebar { display: none; }
+.state-live .timeline, .state-live .seekbtn { display: none; }
+.state-live .livebar { display: flex; height: 56px; align-items: center; gap: var(--s3); padding: 0 var(--s3); background: var(--bg-1); border-top: 1px solid var(--line); }
+.sel { height: 40px; min-width: 260px; padding: 0 var(--s3); display: flex; align-items: center; justify-content: space-between; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r); font-size: 14px; }
+.sel svg { width: 12px; height: 12px; fill: var(--tx-2); }
+.livetag { font: 600 14px/32px "AHN"; letter-spacing: .08em; padding: 0 var(--s3); border: 1px solid var(--tx-2); border-radius: var(--r); color: var(--tx-1); }
+
+.note { color: #888; font: 13px system-ui; padding: 12px; }
+</style>
+</head>
+<body>
+<p class="note">Reference mock for the egui build. All values are synthetic. States: <a href="#main" style="color:#aaa">main</a> · <a href="#normal" style="color:#aaa">normal</a> · <a href="#empty" style="color:#aaa">empty</a> · <a href="#drop" style="color:#aaa">drop</a> · <a href="#live" style="color:#aaa">live</a></p>
+<div class="win" id="win">
+  <header class="top">
+    <button class="btn">OPEN</button>
+    <div style="min-width:0">
+      <div class="fname">A003C012_261214_R1KQ.mxf</div>
+    </div>
+    <div class="fsub num">MXF OP1a · 00:12:41:07 · 18.4 GB</div>
+    <div class="faults">
+      <div class="ann warning">CH 2 CLIP</div>
+      <div class="ann caution">CH 7 NO SIGNAL</div>
+    </div>
+  </header>
+
+  <div class="body">
+    <section class="left">
+      <div class="video">
+        <img src="frame.jpg" alt="Video frame (synthetic test pattern)">
+        <div class="badges"><span class="badge">BT.709 · LIMITED</span><span class="badge">SDR</span></div>
+      </div>
+      <div class="timeline">
+        <div class="track">
+          <div class="played"></div>
+          <div class="mark" style="left:52%;background:var(--warning)"></div>
+          <div class="ticks"><span>00:00</span><span>02:00</span><span>04:00</span><span>06:00</span><span>08:00</span><span>10:00</span><span>12:00</span></div>
+          <div class="head"></div>
+        </div>
+      </div>
+      <div class="livebar">
+        <span class="livetag">LIVE</span>
+        <span class="lbl">VIDEO IN</span>
+        <div class="sel">FaceTime HD Camera <svg viewBox="0 0 12 12"><path d="M1 3h10L6 9z"/></svg></div>
+        <span class="lbl">AUDIO IN</span>
+        <div class="sel">USB Audio Interface 1-2 <svg viewBox="0 0 12 12"><path d="M1 3h10L6 9z"/></svg></div>
+      </div>
+      <div class="transport">
+        <button class="btn seekbtn" title="Go to start (Home)"><svg viewBox="0 0 24 24"><path d="M5 5h2v14H5zM19 5v14L8 12z"/></svg></button>
+        <button class="btn seekbtn" title="Back one frame (Left)"><svg viewBox="0 0 24 24"><path d="M5 5h2v14H5zM17 5v14L7 12z"/></svg></button>
+        <button class="btn seekbtn" title="Shuttle back (J)"><svg viewBox="0 0 24 24"><path d="M12 5v14L3 12zM21 5v14l-9-7z"/></svg></button>
+        <button class="btn play on" title="Play or pause (K, Space)"><svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg></button>
+        <button class="btn seekbtn" title="Shuttle forward (L)"><svg viewBox="0 0 24 24"><path d="M3 5v14l9-7zM12 5v14l9-7z"/></svg></button>
+        <button class="btn seekbtn" title="Forward one frame (Right)"><svg viewBox="0 0 24 24"><path d="M7 5v14l10-7zM17 5h2v14h-2z"/></svg></button>
+        <div class="tc num">
+          <span class="big">10:04:41:13</span>
+          <span class="small">FRAME ~ 6,977 · 29.97 DF</span>
+        </div>
+        <div class="rate num"><span class="lbl">SPEED</span><span class="val">1×</span></div>
+      </div>
+    </section>
+
+    <aside class="right">
+      <section class="sect">
+        <h2><span>AUDIO · 16 CH · 2 TRACKS</span><span class="num">REF −20 dBFS</span></h2>
+        <div class="modes">
+          <button class="btn on">SOLO</button><button class="btn">MUTE</button><button class="btn">MONITOR</button><button class="btn">RESET</button>
+        </div>
+        <div class="meters">
+          <div class="scale num"><div></div><div class="in" id="scale"></div></div>
+          <div class="chs" id="chs"></div>
+        </div>
+        <div class="trk"><div style="flex:8">TRACK 1 · 8 × MONO</div><div style="flex:8">TRACK 2 · 8 × MONO</div></div>
+      </section>
+      <section class="sect">
+        <h2><span>LOUDNESS · CH 1–2</span><span>EBU R128</span></h2>
+        <div class="loud num">
+          <div class="cell"><div class="lbl">MOMENTARY</div><span class="val">−21.8</span><span class="unit">LUFS</span></div>
+          <div class="cell"><div class="lbl">SHORT</div><span class="val">−22.6</span><span class="unit">LUFS</span></div>
+          <div class="cell"><div class="lbl">INTEGRATED</div><span class="val">−23.1</span><span class="unit">LUFS</span></div>
+          <div class="cell"><div class="lbl">TRUE PEAK</div><span class="val" style="color:var(--warning)">+0.4</span><span class="unit">dBTP</span></div>
+        </div>
+      </section>
+      <div style="display:grid;grid-template-rows:auto 1fr;min-height:0">
+        <nav class="tabs"><button class="btn">FILE</button><button class="btn on">VIDEO</button><button class="btn">AUDIO</button><button class="btn">COLOR</button><button class="btn">METADATA</button></nav>
+        <div class="panel">
+          <table class="num">
+            <tr><td>Codec</td><td class="num">ProRes 422 HQ</td></tr>
+            <tr><td>Frame size</td><td class="num">3840 × 2160</td></tr>
+            <tr><td>Frame rate</td><td class="num">29.97 fps · CFR</td></tr>
+            <tr><td>Bit rate, stream</td><td class="num">707.3 Mb/s</td></tr>
+            <tr><td>Bit rate, file</td><td class="num">731.9 Mb/s</td></tr>
+            <tr><td>Pixel format</td><td class="num">yuv422p10le</td></tr>
+            <tr><td>Scan</td><td class="num">Progressive</td></tr>
+            <tr><td>Start timecode</td><td class="num">10:00:00;00</td></tr>
+          </table>
+          <div class="measure"><button class="btn">MEASURE FILE</button><p>Reads all of the file. Gives the bit rate graph, GOP and exact frame count.</p></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="empty">
+    <div class="row"><button class="btn">OPEN FILE</button><button class="btn">OPEN CAMERA</button></div>
+    <p>Or drag a file to this window.</p>
+  </div>
+
+  <div class="drop">
+    <div class="zone hover"><b>PLAY IN THIS WINDOW</b><span>Closes the current file.</span></div>
+    <div class="zone"><b>OPEN NEW WINDOW</b><span>Keeps the current file open.</span></div>
+  </div>
+</div>
+<script>
+// Synthetic levels in dBFS: [peak, rms, hold]; null = no signal.
+const L = [[-12,-19,-9],[0.4,-8,0.4],[-14,-22,-11],[-15,-23,-12],[-18,-26,-16],[-18,-27,-15],null,[-30,-38,-27],
+           [-24,-31,-20],[-24,-32,-21],[-26,-33,-22],[-25,-33,-23],[-40,-48,-36],[-41,-49,-37],[-35,-42,-30],[-35,-43,-31]];
+const hi = 0, lo = -60, y = d => (hi - Math.max(lo, Math.min(hi, d))) / (hi - lo) * 100;
+const scale = document.getElementById('scale');
+[0,-6,-12,-20,-30,-40,-60].forEach(d => { const s = document.createElement('span'); s.style.top = y(d) + '%'; s.textContent = d === 0 ? '0' : '−' + (-d); scale.appendChild(s); });
+const chs = document.getElementById('chs');
+L.forEach((v, i) => {
+  const c = document.createElement('div');
+  c.className = 'ch' + (v === null ? ' silent' : '') + (i < 2 ? ' solo' : '') + (i === 15 ? ' mute' : '');
+  const clip = v && v[0] >= 0;
+  const pk = v ? 100 - y(v[0]) : 0, rms = v ? 100 - y(v[1]) : 0, hold = v ? y(v[2]) : 100;
+  const hotStart = 100 - y(-6);
+  c.innerHTML = `<div class="clip ${clip ? 'lit' : ''}"></div>
+    <div class="bar"><div class="pk" style="height:${pk}%"></div><div class="rms" style="height:${rms}%"></div>
+    ${pk > hotStart ? `<div class="hot" style="bottom:${hotStart}%;height:${pk - hotStart}%;${clip ? 'background:var(--warning)' : ''}"></div>` : ''}
+    <div class="ref" style="top:${y(-20)}%"></div>${v ? `<div class="hold" style="top:${hold}%"></div>` : ''}</div>
+    <div class="n num">${i + 1}</div><div class="mon">${i === 0 ? 'L' : i === 1 ? 'R' : ''}</div>`;
+  chs.appendChild(c);
+});
+const faults = document.querySelector('.faults'), faultHTML = faults.innerHTML;
+const q = sel => document.querySelector(sel);
+const apply = () => {
+  const s = location.hash.slice(1) || 'main';
+  document.getElementById('win').className = 'win state-' + s;
+  const live = s === 'live';
+  faults.innerHTML = s === 'normal' || live ? '<div class="ann">NO FAULTS</div>' : s === 'empty' ? '' : faultHTML;
+  q('.fname').textContent = live ? 'FaceTime HD Camera' : 'A003C012_261214_R1KQ.mxf';
+  q('.fsub').textContent = live ? 'LIVE · 1920 × 1080 · 30 fps · 2 CH' : 'MXF OP1a · 00:12:41:07 · 18.4 GB';
+  q('.tc .big').textContent = live ? '00:03:12' : '10:04:41:13';
+  q('.tc .small').textContent = live ? 'TIME SINCE OPEN' : 'FRAME ~ 6,977 · 29.97 DF';
+  q('.measure').style.display = live ? 'none' : '';
+};
+addEventListener('hashchange', apply); apply();
+</script>
+</body>
+</html>
