@@ -85,7 +85,10 @@ pub fn view_model(session: &mut Session, settings_open: bool) -> ViewModel {
         ..ViewModel::default()
     };
     let (path, failure) = match session.state() {
-        State::Empty => return vm,
+        State::Empty => {
+            vm.faults = session.transient_faults(std::time::Instant::now());
+            return vm;
+        }
         State::Opening { path } | State::Ready { path } => (path.clone(), None),
         State::Failed { path, failure } => (path.clone(), Some(failure.clone())),
     };
@@ -226,6 +229,12 @@ impl AnyPlay {
             Action::MeasureFile => self.session.measure_file(),
             Action::CancelJob => self.session.cancel_measure(),
             Action::CopyText(text) => copy_text(ctx, &text),
+            Action::OpenInNewWindow(path) => {
+                if let Err(e) = crate::spawn::new_window(&path) {
+                    eprintln!("new window: {e}");
+                }
+            }
+            Action::Fault(kind) => self.session.note_fault(kind, std::time::Instant::now()),
             Action::ShowSettings => self.settings_open = true,
             Action::HideSettings => self.settings_open = false,
             // Other actions belong to the tickets that wire them.
@@ -291,6 +300,10 @@ impl AnyPlay {
         let seeking = self
             .seek_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(400));
+        // A transient fault must leave the strip with no other event to wake the window.
+        if self.session.has_transient() {
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
         if backward || seeking || self.meters_moving {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
@@ -425,7 +438,8 @@ impl eframe::App for AnyPlay {
         }
         self.meters_moving = self.session.tick(self.started.elapsed().as_secs_f64());
 
-        let vm = view_model(&mut self.session, self.settings_open);
+        let mut vm = view_model(&mut self.session, self.settings_open);
+        vm.drop = crate::drop::hover(&ctx, || crate::drop::native_pointer(&ctx));
         let out = self.shell.show(ui, &vm);
         // Above the shell's fills and below its overlays, which are in the Foreground order.
         let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::NULL.with("video"));

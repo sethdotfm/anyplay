@@ -45,8 +45,18 @@ impl Cli {
     {
         let mut cli = Cli::default();
         let mut args = args.into_iter().map(Into::into);
+        let mut only_paths = false;
         while let Some(a) = args.next() {
+            if only_paths {
+                if cli.open.is_some() {
+                    return Err(CliError::ExtraPath(a));
+                }
+                cli.open = Some(PathBuf::from(a));
+                continue;
+            }
             match a.as_str() {
+                // Everything after it is a path, so a file name that starts with a dash opens.
+                "--" => only_paths = true,
                 "--exit-after-first-frame" => cli.exit_after_first_frame = true,
                 "--check-play" => cli.check_play = true,
                 "--screenshot" => {

@@ -8,7 +8,7 @@ use crate::measure::{HeaderProbe, Measure, NoTools, Tools, Wake};
 use crate::transport::{Cmd, TimeBase, TransportState, snap_rate};
 use anyplay_player::video_info::VideoReport;
 use anyplay_probe::{MediaInfo, start_timecode};
-use anyplay_ui::model::{Badge, Fault, Job, Mark, Tabs};
+use anyplay_ui::model::{Badge, Fault, FaultKind, Job, Mark, Tabs};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -139,7 +139,12 @@ pub struct Session {
     scan_applied: bool,
     report: Option<VideoReport>,
     dropped_first_time: Option<f64>,
+    /// Faults that clear on their own: a kind and when it was noted.
+    transient: Vec<(FaultKind, Instant)>,
 }
+
+/// How long ONE FILE ONLY stays in the strip (SPEC 9).
+pub const TRANSIENT_FAULT: Duration = Duration::from_secs(10);
 
 /// What the file part of the view model needs from the session.
 #[derive(Clone, Debug, Default)]
@@ -192,6 +197,7 @@ impl Session {
             scan_applied: false,
             report: None,
             dropped_first_time: None,
+            transient: Vec::new(),
         }
     }
 
@@ -326,6 +332,7 @@ impl Session {
         self.time = TimeBase::default();
         self.audio.clear();
         self.forget_file();
+        self.transient.clear();
         let path = path.to_path_buf();
         // Nothing runs for a path that cannot open: no core, so no handle to free.
         if let Some(failure) = classify(&path) {
@@ -471,6 +478,26 @@ impl Session {
         self.measure.as_ref().map_or(0, Measure::job_count)
     }
 
+    /// A fault from the UI that goes away after `TRANSIENT_FAULT`, or at the next open.
+    pub fn note_fault(&mut self, kind: FaultKind, now: Instant) {
+        self.transient.retain(|(k, _)| *k != kind);
+        self.transient.push((kind, now));
+    }
+
+    pub fn has_transient(&self) -> bool {
+        !self.transient.is_empty()
+    }
+
+    /// The transient faults that have not expired at `now`.
+    pub fn transient_faults(&mut self, now: Instant) -> Vec<Fault> {
+        self.transient
+            .retain(|(_, at)| now.duration_since(*at) < TRANSIENT_FAULT);
+        self.transient
+            .iter()
+            .map(|(k, _)| Fault::new(k.clone()))
+            .collect()
+    }
+
     pub fn media(&self) -> Option<&MediaInfo> {
         self.media.as_ref()
     }
@@ -497,6 +524,7 @@ impl Session {
         let m = self.measure.as_ref().map(Measure::view);
         let packets = m.as_ref().and_then(|m| m.packets.clone());
         let loudness = m.as_ref().and_then(|m| m.loudness.clone());
+        let transient = self.transient_faults(Instant::now());
         let facts = Facts {
             media: self.media.as_ref(),
             probe_failed: self.probe_failed,
@@ -530,6 +558,7 @@ impl Session {
             },
             Some(_) => Job::Done,
         };
+        let all_faults = faults.iter().cloned().chain(transient).collect();
         FileView {
             summary: self
                 .media
@@ -538,7 +567,7 @@ impl Session {
             tabs: info::tabs(&facts),
             badges: info::badges(self.media.as_ref(), self.report.as_ref()),
             marks: faults::marks(&faults, loudness.as_deref()),
-            faults,
+            faults: all_faults,
             job,
         }
     }

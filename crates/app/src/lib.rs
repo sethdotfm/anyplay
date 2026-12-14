@@ -3,11 +3,14 @@
 pub mod app;
 pub mod audio;
 pub mod cli;
+pub mod drop;
 pub mod faults;
 pub mod info;
 pub mod keys;
 pub mod measure;
 pub mod mpv_player;
+pub mod pointer;
 pub mod session;
+pub mod spawn;
 pub mod transport;
 pub mod video;

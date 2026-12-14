@@ -76,6 +76,7 @@ dependencies = [
  "anyplay-probe",
  "anyplay-ui",
  "eframe",
+ "libc",
  "rfd",
  "serde_json",
 ]
