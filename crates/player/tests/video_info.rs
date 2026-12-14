@@ -1,0 +1,297 @@
+//! Video values and faults from real mpv and the generated media.
+
+mod common;
+
+use anyplay_player::video_info::{apply_display_settings, read_decoder};
+use anyplay_player::{
+    DisplaySettings, DropCounter, Event, FaultTracker, Options, VideoReport, read_video_info,
+};
+use anyplay_probe::{ColorReport, MediaInfo, color_report, probe_header};
+use common::*;
+use std::time::{Duration, Instant};
+
+fn probe(name: &str) -> MediaInfo {
+    let ffprobe = anyplay_probe::ToolSearch::from_process(None)
+        .locate()
+        .expect("ffprobe: run `cargo xtask deps`");
+    probe_header(&ffprobe, &media(name)).unwrap()
+}
+
+/// Draws until mpv reports the first frame.
+fn first_frame(h: &mut sw::Harness) -> VideoReport {
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        h.service();
+        while h.core.next_event(Duration::ZERO).is_some() {}
+        if let Some(r) = read_video_info(&h.core) {
+            return r;
+        }
+        assert!(Instant::now() < end, "no first frame in 5 s");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn report(name: &str) -> (VideoReport, ColorReport) {
+    let mut h = sw::Harness::open(name);
+    let r = first_frame(&mut h);
+    let info = probe(name);
+    let video = info.video_tracks().next().unwrap().video().unwrap().clone();
+    let colors = color_report(&video, &r.color);
+    (r, colors)
+}
+
+#[test]
+fn icc_off_by_default() {
+    let pairs = Options::default().pairs();
+    let v = pairs.iter().rev().find(|(k, _)| k == "icc-profile-auto");
+    assert_eq!(v.map(|(_, v)| v.as_str()), Some("no"));
+}
+
+#[test]
+#[ignore = "long"]
+fn icc_option_reaches_mpv() {
+    let _g = serial();
+    let h = sw::Harness::open("h264_709.mp4");
+    assert_eq!(
+        h.core.property_string("icc-profile-auto").as_deref(),
+        Some("no")
+    );
+    apply_display_settings(
+        &h.core,
+        &DisplaySettings {
+            hwdec: false,
+            icc_profile: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        h.core.property_string("icc-profile-auto").as_deref(),
+        Some("yes")
+    );
+}
+
+#[test]
+#[ignore = "long"]
+fn untagged_file_reports_used_values() {
+    let _g = serial();
+    let (r, colors) = report("h264_untagged.mp4");
+    // What mpv picked for a file with no tags: BT.601 matrix, BT.709 primaries, limited range.
+    assert_eq!(r.color.matrix.as_deref(), Some("bt.601"));
+    assert_eq!(r.color.primaries.as_deref(), Some("bt.709"));
+    assert_eq!(r.color.range.as_deref(), Some("limited"));
+    assert!(r.color.transfer.is_some());
+    for row in colors.rows() {
+        assert!(!row.file.is_set(), "{:?}", row.field);
+        assert!(row.player.is_some(), "{:?}", row.field);
+        assert!(row.assumed, "{:?} is ASSUMED", row.field);
+    }
+    assert!(colors.any_assumed());
+    assert_eq!(colors.matrix.player.as_deref(), Some("BT.601"));
+    assert_eq!(colors.primaries.player.as_deref(), Some("BT.709"));
+    assert_eq!(colors.range.player.as_deref(), Some("LIMITED"));
+    assert!(!r.tone_mapped);
+}
+
+#[test]
+#[ignore = "long"]
+fn tagged_file_matches_tags() {
+    let _g = serial();
+    let (r, colors) = report("h264_709.mp4");
+    assert_eq!(colors.primaries.player.as_deref(), Some("BT.709"));
+    assert_eq!(colors.matrix.player.as_deref(), Some("BT.709"));
+    assert_eq!(colors.range.player.as_deref(), Some("LIMITED"));
+    assert_eq!(colors.range.file, colors.range.file.clone());
+    assert!(!colors.any_assumed(), "{colors:?}");
+    assert!(
+        colors
+            .rows()
+            .iter()
+            .all(|row| row.file.is_set() && row.player.is_some())
+    );
+    assert!(!r.tone_mapped && !colors.tone_mapped);
+    assert_eq!((r.width, r.height), (320, 180));
+    assert_eq!(r.pixel_format.as_deref(), Some("yuv420p"));
+}
+
+#[test]
+#[ignore = "long"]
+fn wrong_tags_are_reported_as_tagged() {
+    let _g = serial();
+    // BT.601 content tagged BT.2020: the player follows the tag, so the picture is wrong and the
+    // readout says why.
+    let (r, colors) = report("h264_wrong_tags.mov");
+    assert_eq!(r.color.primaries.as_deref(), Some("bt.2020"));
+    assert_eq!(r.color.matrix.as_deref(), Some("bt.2020-ncl"));
+    assert!(!colors.any_assumed());
+}
+
+#[test]
+#[ignore = "long"]
+fn hdr10_values_from_first_frame() {
+    let _g = serial();
+    let (r, colors) = report("hevc10_hdr10.mkv");
+    let m = manifest();
+    let want = &m["files"]["hevc10_hdr10.mkv"]["video_expected"];
+    let cll = r.content_light_level.expect("MaxCLL");
+    assert_eq!(
+        f64::from(cll.max_cll_nits),
+        want["max_cll"].as_f64().unwrap()
+    );
+    assert_eq!(
+        f64::from(cll.max_fall_nits),
+        want["max_fall"].as_f64().unwrap()
+    );
+    assert_eq!(want["mastering_display"], true);
+    let md = r.mastering_display.expect("mastering display");
+    // The same values as the manifest records from the stream (ffprobe fractions).
+    let side = m["files"]["hevc10_hdr10.mkv"]["video"]["side_data"]
+        .as_array()
+        .unwrap();
+    let md_json = side
+        .iter()
+        .find(|d| d["side_data_type"] == "Mastering display metadata")
+        .unwrap();
+    let frac = |k: &str| {
+        let (n, d) = md_json[k].as_str().unwrap().split_once('/').unwrap();
+        n.parse::<f64>().unwrap() / d.parse::<f64>().unwrap()
+    };
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-3;
+    assert!(
+        near(md.red.0, frac("red_x")) && near(md.red.1, frac("red_y")),
+        "{md:?}"
+    );
+    assert!(
+        near(md.green.0, frac("green_x")) && near(md.green.1, frac("green_y")),
+        "{md:?}"
+    );
+    assert!(
+        near(md.blue.0, frac("blue_x")) && near(md.blue.1, frac("blue_y")),
+        "{md:?}"
+    );
+    assert!(
+        near(md.white_point.0, frac("white_point_x"))
+            && near(md.white_point.1, frac("white_point_y"))
+    );
+    assert!((md.max_luminance_nits - frac("max_luminance")).abs() < 0.5);
+    assert!((md.min_luminance_nits - frac("min_luminance")).abs() < 1e-4);
+    assert!(r.tone_mapped && colors.tone_mapped);
+    assert_eq!(r.color.transfer.as_deref(), Some("pq"));
+    assert_eq!(r.color.primaries.as_deref(), Some("bt.2020"));
+}
+
+#[test]
+#[ignore = "long"]
+fn hlg_is_tone_mapped_without_static_metadata() {
+    let _g = serial();
+    let (r, colors) = report("hevc_hlg.mov");
+    assert!(r.tone_mapped && colors.tone_mapped);
+    assert_eq!(r.mastering_display, None);
+    assert_eq!(r.content_light_level, None);
+}
+
+/// Plays to the end at 8x, drawing as the window does, and feeds every event to a tracker.
+fn play_to_end(name: &str) -> (FaultTracker, sw::Harness) {
+    let mut h = sw::Harness::open(name);
+    h.core
+        .observe("eof-reached", anyplay_player::ObserveFormat::Flag)
+        .unwrap();
+    h.core.set_property("speed", "8").unwrap();
+    h.core.set_property("pause", "no").unwrap();
+    let mut tracker = FaultTracker::default();
+    let end = Instant::now() + Duration::from_secs(15);
+    let mut eof = false;
+    while !eof && Instant::now() < end {
+        h.service();
+        if let Some(ev) = h.core.next_event(Duration::from_millis(10)) {
+            tracker.observe(&ev);
+            eof = matches!(&ev, Event::Property { name, value } if name == "eof-reached" && value.as_bool() == Some(true));
+        }
+    }
+    assert!(eof, "{name} did not reach its end");
+    // The last log lines can trail the end-of-file flag.
+    let settle = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < settle {
+        if let Some(ev) = h.core.next_event(Duration::from_millis(10)) {
+            tracker.observe(&ev);
+        }
+    }
+    (tracker, h)
+}
+
+#[test]
+#[ignore = "long"]
+fn truncated_file_reports_decode_error() {
+    let _g = serial();
+    let (tracker, h) = play_to_end("truncated.mp4");
+    assert!(tracker.total() > 0, "no fault reported: {tracker:?}");
+    assert!(tracker.decode_errors > 0 || tracker.read_errors > 0);
+    // The core is still destroyable: render context first, then the core, quickly.
+    let sw::Harness { rc, core, .. } = h;
+    drop(rc);
+    let took = core.destroy().unwrap();
+    assert!(took < Duration::from_millis(500), "{took:?}");
+}
+
+#[test]
+#[ignore = "long"]
+fn clean_file_reports_no_fault() {
+    let _g = serial();
+    let (tracker, _h) = play_to_end("h264_709.mp4");
+    assert_eq!(tracker, FaultTracker::default());
+}
+
+#[test]
+#[ignore = "long"]
+#[cfg(target_os = "macos")]
+fn hwdec_option_applies() {
+    let _g = serial();
+    let mut on = sw::Harness::open_with(
+        "h264_709.mp4",
+        Options {
+            hwdec: true,
+            ..Options::headless()
+        },
+    );
+    first_frame(&mut on);
+    let d = read_decoder(&on.core);
+    assert!(d.hardware && d.name.contains("videotoolbox"), "{d:?}");
+    drop(on);
+
+    let mut off = sw::Harness::open("h264_709.mp4");
+    first_frame(&mut off);
+    let d = read_decoder(&off.core);
+    assert!(!d.hardware && !d.name.contains("videotoolbox"), "{d:?}");
+    assert!(!d.name.is_empty());
+
+    // The setting also applies to a file that is already open.
+    apply_display_settings(
+        &off.core,
+        &DisplaySettings {
+            hwdec: true,
+            icc_profile: false,
+        },
+    )
+    .unwrap();
+    off.core.command(&["seek", "1", "absolute+exact"]).unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    while !read_decoder(&off.core).hardware && Instant::now() < end {
+        off.service();
+        while off.core.next_event(Duration::ZERO).is_some() {}
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(read_decoder(&off.core).name.contains("videotoolbox"));
+}
+
+#[test]
+#[ignore = "long"]
+fn dropped_frame_counter_reads_mpv() {
+    let _g = serial();
+    let mut h = sw::Harness::open("h264_709.mp4");
+    first_frame(&mut h);
+    let mut c = DropCounter::default();
+    c.reset(&h.core);
+    assert_eq!(c.read(&h.core).total(), 0);
+    // mpv's own counters exist and never read lower than the baseline.
+    assert!(h.core.property_i64("frame-drop-count").is_some());
+    assert!(h.core.property_i64("decoder-frame-drop-count").is_some());
+}

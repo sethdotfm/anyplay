@@ -9,6 +9,9 @@ publish.workspace = true
 [lints.rust]
 unsafe_code = "allow"
 
+[dependencies]
+anyplay-probe = { path = "../probe" }
+
 [dev-dependencies]
 serde_json = "1"
 # The window example. Same feature set as the spike: glow only.

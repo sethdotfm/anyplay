@@ -1,0 +1,529 @@
+//! What the COLOR and VIDEO tabs read from mpv after the first frame, the faults that mpv logs,
+//! and the display options that change at run time.
+//!
+//! mpv's names (`bt.709`, `bt.2020-ncl`, `pq`) go to `anyplay_probe::color_report`, which meets
+//! them with ffprobe's. The values come from `video-out-params`: `video-params` still holds the
+//! decoder's `auto` for a moment after the first frame. Values that mpv has not decided yet read `auto` and become `None`.
+
+use crate::core::{Core, Error};
+use crate::events::{Event, LogLevel, LogLine};
+use anyplay_probe::{ContentLightLevel, MasteringDisplay, PlayerColor, is_hdr_transfer};
+
+/// The few property reads that this module makes, so that tests can use a fake.
+pub trait PropertySource {
+    fn prop_string(&self, name: &str) -> Option<String>;
+    fn prop_f64(&self, name: &str) -> Option<f64>;
+    fn prop_i64(&self, name: &str) -> Option<i64>;
+}
+
+impl PropertySource for Core {
+    fn prop_string(&self, name: &str) -> Option<String> {
+        self.property_string(name)
+    }
+    fn prop_f64(&self, name: &str) -> Option<f64> {
+        self.property_f64(name)
+    }
+    fn prop_i64(&self, name: &str) -> Option<i64> {
+        self.property_i64(name)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Decoder {
+    /// The hardware decoder (`videotoolbox-copy`), or the software codec description.
+    pub name: String,
+    pub hardware: bool,
+}
+
+/// Values from mpv for the first frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VideoReport {
+    /// What mpv used for the picture. `None` where mpv has not decided.
+    pub color: PlayerColor,
+    pub mastering_display: Option<MasteringDisplay>,
+    pub content_light_level: Option<ContentLightLevel>,
+    /// The transfer is PQ or HLG, so mpv maps the picture to SDR.
+    pub tone_mapped: bool,
+    pub decoder: Decoder,
+    pub pixel_format: Option<String>,
+    pub width: u32,
+    pub height: u32,
+}
+
+fn decided(v: Option<String>) -> Option<String> {
+    v.filter(|s| !s.is_empty() && s != "auto" && s != "unknown")
+}
+
+/// Reads the report. `None` until mpv has a first frame, and for a file with no picture.
+pub fn read_video_info(src: &impl PropertySource) -> Option<VideoReport> {
+    let width = u32::try_from(src.prop_i64("video-out-params/w")?).ok()?;
+    let height = u32::try_from(src.prop_i64("video-out-params/h")?).ok()?;
+    let color = PlayerColor {
+        primaries: decided(src.prop_string("video-out-params/primaries")),
+        transfer: decided(src.prop_string("video-out-params/gamma")),
+        matrix: decided(src.prop_string("video-out-params/colormatrix")),
+        range: decided(src.prop_string("video-out-params/colorlevels")),
+    };
+    let f = |k: &str| src.prop_f64(&format!("video-out-params/{k}"));
+    // The primaries exist only when the file carries mastering display metadata.
+    let mastering_display = match (
+        f("prim-red-x"),
+        f("prim-red-y"),
+        f("prim-green-x"),
+        f("prim-green-y"),
+        f("prim-blue-x"),
+        f("prim-blue-y"),
+        f("prim-white-x"),
+        f("prim-white-y"),
+    ) {
+        (Some(rx), Some(ry), Some(gx), Some(gy), Some(bx), Some(by), Some(wx), Some(wy)) => {
+            Some(MasteringDisplay {
+                red: (rx, ry),
+                green: (gx, gy),
+                blue: (bx, by),
+                white_point: (wx, wy),
+                min_luminance_nits: f("min-luma").unwrap_or(0.0),
+                max_luminance_nits: f("max-luma").unwrap_or(0.0),
+            })
+        }
+        _ => None,
+    };
+    let content_light_level = match (f("max-cll"), f("max-fall")) {
+        (Some(cll), Some(fall)) if cll > 0.0 || fall > 0.0 => Some(ContentLightLevel {
+            max_cll_nits: cll.round() as u32,
+            max_fall_nits: fall.round() as u32,
+        }),
+        _ => None,
+    };
+    let tone_mapped = color.transfer.as_deref().is_some_and(is_hdr_transfer);
+    Some(VideoReport {
+        tone_mapped,
+        color,
+        mastering_display,
+        content_light_level,
+        decoder: read_decoder(src),
+        pixel_format: decided(src.prop_string("video-out-params/pixelformat")),
+        width,
+        height,
+    })
+}
+
+pub fn read_decoder(src: &impl PropertySource) -> Decoder {
+    let hw = src
+        .prop_string("hwdec-current")
+        .filter(|s| !s.is_empty() && s != "no");
+    match hw {
+        Some(name) => Decoder {
+            name,
+            hardware: true,
+        },
+        None => Decoder {
+            name: src.prop_string("video-codec").unwrap_or_default(),
+            hardware: false,
+        },
+    }
+}
+
+/// Frames dropped since the last reset. mpv's counters only grow, so a reset keeps a baseline.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DropCounter {
+    base_vo: i64,
+    base_decoder: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DroppedFrames {
+    /// Dropped by the video output because they were late.
+    pub output: u32,
+    /// Dropped by the decoder.
+    pub decoder: u32,
+}
+
+impl DroppedFrames {
+    pub fn total(&self) -> u32 {
+        self.output.saturating_add(self.decoder)
+    }
+}
+
+fn counters(src: &impl PropertySource) -> (i64, i64) {
+    (
+        src.prop_i64("frame-drop-count").unwrap_or(0),
+        src.prop_i64("decoder-frame-drop-count").unwrap_or(0),
+    )
+}
+
+impl DropCounter {
+    /// Starts from the counters now. Call it when a file loads, because mpv counts across files.
+    pub fn reset(&mut self, src: &impl PropertySource) {
+        let (vo, dec) = counters(src);
+        self.base_vo = vo;
+        self.base_decoder = dec;
+    }
+
+    pub fn read(&self, src: &impl PropertySource) -> DroppedFrames {
+        let (vo, dec) = counters(src);
+        // A counter that went backwards (a new file) counts from zero.
+        let since = |now: i64, base: i64| u32::try_from((now - base).max(0)).unwrap_or(u32::MAX);
+        DroppedFrames {
+            output: since(vo, if vo < self.base_vo { 0 } else { self.base_vo }),
+            decoder: since(
+                dec,
+                if dec < self.base_decoder {
+                    0
+                } else {
+                    self.base_decoder
+                },
+            ),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// The demuxer found damaged or missing data.
+    Read(String),
+    /// The decoder could not decode a frame.
+    Decode(String),
+}
+
+/// Maps one mpv log line to a fault. Samples are in the tests (from `truncated.mp4`).
+pub fn classify_log(line: &LogLine) -> Option<Fault> {
+    if line.level > LogLevel::Warn {
+        return None;
+    }
+    let text = line.text.to_ascii_lowercase();
+    let p = line.prefix.as_str();
+    if p.starts_with("ffmpeg/demuxer") || p == "demux" || p == "lavf" {
+        let damaged = [
+            "packet corrupt",
+            "partial file",
+            "truncated",
+            "invalid data",
+            "error while reading",
+            "i/o error",
+        ];
+        return damaged
+            .iter()
+            .any(|k| text.contains(k))
+            .then(|| Fault::Read(line.text.clone()));
+    }
+    if p == "vd" || p.starts_with("ffmpeg/video") {
+        let bad = [
+            "error while decoding",
+            "invalid nal",
+            "error splitting",
+            "decode error",
+            "corrupt",
+            "missing picture",
+            "invalid data",
+        ];
+        return bad
+            .iter()
+            .any(|k| text.contains(k))
+            .then(|| Fault::Decode(line.text.clone()));
+    }
+    None
+}
+
+/// Counts faults from the event stream. Feed it every event.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FaultTracker {
+    pub read_errors: u32,
+    pub decode_errors: u32,
+    pub last: Option<Fault>,
+}
+
+impl FaultTracker {
+    pub fn observe(&mut self, ev: &Event) -> Option<Fault> {
+        let Event::Log(line) = ev else { return None };
+        let fault = classify_log(line)?;
+        match fault {
+            Fault::Read(_) => self.read_errors = self.read_errors.saturating_add(1),
+            Fault::Decode(_) => self.decode_errors = self.decode_errors.saturating_add(1),
+        }
+        self.last = Some(fault.clone());
+        Some(fault)
+    }
+
+    pub fn total(&self) -> u32 {
+        self.read_errors.saturating_add(self.decode_errors)
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// The settings that change the picture path while a file is open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisplaySettings {
+    /// `hwdec=auto-copy`. Software decode otherwise.
+    pub hwdec: bool,
+    /// Use the display's ICC profile. Off by default (ADR 0008).
+    pub icc_profile: bool,
+}
+
+/// Applies the settings to a running core. mpv restarts the decoder on a `hwdec` change.
+pub fn apply_display_settings(core: &Core, s: &DisplaySettings) -> Result<(), Error> {
+    core.set_property("hwdec", if s.hwdec { "auto-copy" } else { "no" })?;
+    core.set_property("icc-profile-auto", if s.icc_profile { "yes" } else { "no" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[derive(Default)]
+    struct Fake(std::cell::RefCell<HashMap<String, String>>);
+
+    impl Fake {
+        fn set(&self, k: &str, v: &str) {
+            self.0.borrow_mut().insert(k.into(), v.into());
+        }
+    }
+
+    impl PropertySource for Fake {
+        fn prop_string(&self, n: &str) -> Option<String> {
+            self.0.borrow().get(n).cloned()
+        }
+        fn prop_f64(&self, n: &str) -> Option<f64> {
+            self.prop_string(n)?.parse().ok()
+        }
+        fn prop_i64(&self, n: &str) -> Option<i64> {
+            self.prop_string(n)?.parse().ok()
+        }
+    }
+
+    #[test]
+    fn dropped_frame_counter() {
+        let f = Fake::default();
+        f.set("frame-drop-count", "1");
+        f.set("decoder-frame-drop-count", "0");
+        let mut c = DropCounter::default();
+        // Before any reset the counter is mpv's own.
+        assert_eq!(
+            c.read(&f),
+            DroppedFrames {
+                output: 1,
+                decoder: 0
+            }
+        );
+        c.reset(&f);
+        assert_eq!(c.read(&f).total(), 0);
+        f.set("frame-drop-count", "6");
+        f.set("decoder-frame-drop-count", "3");
+        assert_eq!(
+            c.read(&f),
+            DroppedFrames {
+                output: 5,
+                decoder: 3
+            }
+        );
+        assert_eq!(c.read(&f).total(), 8);
+        c.reset(&f);
+        assert_eq!(c.read(&f).total(), 0);
+        // A new file starts mpv's counters again.
+        f.set("frame-drop-count", "2");
+        f.set("decoder-frame-drop-count", "0");
+        assert_eq!(
+            c.read(&f),
+            DroppedFrames {
+                output: 2,
+                decoder: 0
+            }
+        );
+    }
+
+    #[test]
+    fn missing_counters_read_zero() {
+        assert_eq!(DropCounter::default().read(&Fake::default()).total(), 0);
+    }
+
+    #[test]
+    fn no_report_before_the_first_frame() {
+        assert_eq!(read_video_info(&Fake::default()), None);
+    }
+
+    #[test]
+    fn auto_values_are_not_decided() {
+        let f = Fake::default();
+        f.set("video-out-params/w", "320");
+        f.set("video-out-params/h", "180");
+        f.set("video-out-params/primaries", "auto");
+        f.set("video-out-params/gamma", "bt.1886");
+        f.set("video-out-params/colormatrix", "bt.601");
+        f.set("video-out-params/colorlevels", "limited");
+        let r = read_video_info(&f).unwrap();
+        assert_eq!(r.color.primaries, None);
+        assert_eq!(r.color.transfer.as_deref(), Some("bt.1886"));
+        assert!(!r.tone_mapped);
+        assert_eq!(r.mastering_display, None);
+        assert_eq!(r.content_light_level, None);
+    }
+
+    #[test]
+    fn hdr_values_and_tone_mapped_flag() {
+        let f = Fake::default();
+        for (k, v) in [
+            ("w", "320"),
+            ("h", "180"),
+            ("gamma", "pq"),
+            ("max-cll", "1000.000000"),
+            ("max-fall", "400.000000"),
+            ("max-luma", "1000.000000"),
+            ("min-luma", "0.000100"),
+            ("prim-red-x", "0.68"),
+            ("prim-red-y", "0.32"),
+            ("prim-green-x", "0.265"),
+            ("prim-green-y", "0.69"),
+            ("prim-blue-x", "0.15"),
+            ("prim-blue-y", "0.06"),
+            ("prim-white-x", "0.3127"),
+            ("prim-white-y", "0.329"),
+        ] {
+            f.set(&format!("video-out-params/{k}"), v);
+        }
+        let r = read_video_info(&f).unwrap();
+        assert!(r.tone_mapped);
+        assert_eq!(
+            r.content_light_level,
+            Some(ContentLightLevel {
+                max_cll_nits: 1000,
+                max_fall_nits: 400
+            })
+        );
+        let m = r.mastering_display.unwrap();
+        assert_eq!(m.max_luminance_nits, 1000.0);
+        assert_eq!(m.red, (0.68, 0.32));
+    }
+
+    #[test]
+    fn hlg_has_no_light_level_when_the_file_gives_none() {
+        let f = Fake::default();
+        for (k, v) in [
+            ("w", "320"),
+            ("h", "180"),
+            ("gamma", "hlg"),
+            ("max-cll", "0.000000"),
+            ("max-fall", "0.000000"),
+            ("max-luma", "1000.000000"),
+        ] {
+            f.set(&format!("video-out-params/{k}"), v);
+        }
+        let r = read_video_info(&f).unwrap();
+        assert!(r.tone_mapped);
+        assert_eq!(r.content_light_level, None);
+        assert_eq!(r.mastering_display, None);
+    }
+
+    #[test]
+    fn decoder_name_is_the_hardware_decoder_or_the_codec() {
+        let f = Fake::default();
+        f.set("video-codec", "H.264 / AVC");
+        f.set("hwdec-current", "no");
+        assert_eq!(
+            read_decoder(&f),
+            Decoder {
+                name: "H.264 / AVC".into(),
+                hardware: false
+            }
+        );
+        f.set("hwdec-current", "videotoolbox-copy");
+        assert_eq!(
+            read_decoder(&f),
+            Decoder {
+                name: "videotoolbox-copy".into(),
+                hardware: true
+            }
+        );
+    }
+
+    fn line(level: LogLevel, prefix: &str, text: &str) -> LogLine {
+        LogLine {
+            level,
+            prefix: prefix.into(),
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn log_lines_of_a_truncated_file_classify() {
+        // Samples from mpv 0.42 playing truncated.mp4.
+        let read = [
+            (
+                LogLevel::Warn,
+                "ffmpeg/demuxer",
+                "mov,mp4,m4a,3gp,3g2,mj2: Packet corrupt (stream = 0, dts = 31744).",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/demuxer",
+                "mov,mp4,m4a,3gp,3g2,mj2: stream 0, offset 0x1a0f8: partial file",
+            ),
+        ];
+        let decode = [
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "h264: Invalid NAL unit size (1451 > 449).",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "h264: Error splitting the input into NAL units.",
+            ),
+            (LogLevel::Warn, "vd", "Error while decoding frame!"),
+        ];
+        for (l, p, t) in read {
+            assert!(
+                matches!(classify_log(&line(l, p, t)), Some(Fault::Read(_))),
+                "{t}"
+            );
+        }
+        for (l, p, t) in decode {
+            assert!(
+                matches!(classify_log(&line(l, p, t)), Some(Fault::Decode(_))),
+                "{t}"
+            );
+        }
+    }
+
+    #[test]
+    fn ordinary_log_lines_are_not_faults() {
+        for (l, p, t) in [
+            (LogLevel::Warn, "cplayer", "Audio device underrun detected."),
+            (LogLevel::Info, "vd", "Error while decoding frame!"),
+            (
+                LogLevel::Warn,
+                "ffmpeg/demuxer",
+                "mov: timestamps are unset in a packet",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg",
+                "NULL: missing picture in access unit with size 453",
+            ),
+        ] {
+            assert_eq!(classify_log(&line(l, p, t)), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn tracker_counts_and_clears() {
+        let mut t = FaultTracker::default();
+        let ev = |p: &str, x: &str| Event::Log(line(LogLevel::Error, p, x));
+        assert!(
+            t.observe(&ev("ffmpeg/video", "h264: Error splitting the input"))
+                .is_some()
+        );
+        assert!(
+            t.observe(&ev("ffmpeg/demuxer", "mov: partial file"))
+                .is_some()
+        );
+        assert!(t.observe(&Event::FileLoaded).is_none());
+        assert_eq!((t.decode_errors, t.read_errors, t.total()), (1, 1, 2));
+        t.clear();
+        assert_eq!(t, FaultTracker::default());
+    }
+}

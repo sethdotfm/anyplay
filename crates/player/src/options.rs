@@ -124,6 +124,10 @@ const FIXED: &[(&str, &str)] = &[
     ("save-position-on-quit", "no"),
     ("write-filename-in-watch-later-config", "no"),
     ("hr-seek", "yes"),
+    // HDR is mapped to SDR from the file's metadata, not from a peak that changes by scene, so
+    // the picture is the same on every run (ADR 0008).
+    ("tone-mapping", "bt.2390"),
+    ("hdr-compute-peak", "no"),
     ("cursor-autohide", "no"),
     ("stop-screensaver", "no"),
 ];

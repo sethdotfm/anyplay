@@ -102,6 +102,7 @@ dependencies = [
 name = "anyplay-player"
 version = "0.1.0"
 dependencies = [
+ "anyplay-probe",
  "eframe",
  "libc",
  "serde_json",
