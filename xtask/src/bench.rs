@@ -1002,34 +1002,57 @@ mod tests {
         }
     }
 
-    fn ctx() -> Ctx {
-        Ctx::new(false).expect("release binary and test media")
+    // CI runs `test-long` without a release build, and budgets are gated only on the reference
+    // Mac (SPEC 11), so a missing binary is a recorded skip there and a failure everywhere else.
+    fn ctx(test: &str) -> Option<Ctx> {
+        match Ctx::new(false) {
+            Ok(c) => Some(c),
+            Err(e) if !enforce() && e.contains("anyplay") && e.contains("is missing") => {
+                crate::package::report_skip(
+                    test,
+                    "no release binary; budgets are gated on the reference Mac",
+                );
+                None
+            }
+            Err(e) => panic!("release binary and test media: {e}"),
+        }
     }
 
     #[test]
     #[ignore = "long"]
     fn bench_launch_to_window() {
-        check(&ctx().launch_to_window().unwrap());
+        let Some(c) = ctx("bench_launch_to_window") else {
+            return;
+        };
+        check(&c.launch_to_window().unwrap());
     }
 
     #[test]
     #[ignore = "long"]
     fn bench_idle_cpu_empty() {
-        let rows = ctx().empty().unwrap();
+        let Some(c) = ctx("bench_idle_cpu_empty") else {
+            return;
+        };
+        let rows = c.empty().unwrap();
         check(&rows[0]);
     }
 
     #[test]
     #[ignore = "long"]
     fn bench_rss_empty() {
-        let rows = ctx().empty().unwrap();
+        let Some(c) = ctx("bench_rss_empty") else {
+            return;
+        };
+        let rows = c.empty().unwrap();
         check(&rows[1]);
     }
 
     #[test]
     #[ignore = "long"]
     fn bench_cpu_stopped() {
-        let c = ctx();
+        let Some(c) = ctx("bench_cpu_stopped") else {
+            return;
+        };
         let clips = make_clips(&c.tmp).unwrap();
         let rows = c.stopped(&clips.h264_1080).unwrap();
         let _ = std::fs::remove_dir_all(&c.tmp);
@@ -1039,7 +1062,9 @@ mod tests {
     #[test]
     #[ignore = "long"]
     fn bench_rss_playing() {
-        let c = ctx();
+        let Some(c) = ctx("bench_rss_playing") else {
+            return;
+        };
         let clips = make_clips(&c.tmp).unwrap();
         for (file, limit) in [(&clips.h264_1080, 300.0), (&clips.prores_uhd, 700.0)] {
             let (_, rss, _) = c.playing(file).unwrap();
@@ -1051,7 +1076,9 @@ mod tests {
     #[test]
     #[ignore = "long"]
     fn bench_first_frame() {
-        let c = ctx();
+        let Some(c) = ctx("bench_first_frame") else {
+            return;
+        };
         let clips = make_clips(&c.tmp).unwrap();
         check(
             &c.first_frame("h264_709.mp4", &c.media.join("h264_709.mp4"), 500.0)
@@ -1071,7 +1098,9 @@ mod tests {
     #[test]
     #[ignore = "long"]
     fn bench_meter_cost() {
-        let c = ctx();
+        let Some(c) = ctx("bench_meter_cost") else {
+            return;
+        };
         let clips = make_clips(&c.tmp).unwrap();
         let (with, _, _) = c.playing(&clips.h264_1080).unwrap();
         let (without, _, _) = c.playing(&clips.h264_1080_no_audio).unwrap();

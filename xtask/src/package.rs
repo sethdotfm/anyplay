@@ -214,7 +214,7 @@ pub fn sources_text(
 
 /// Records a skipped test for the job summary of `cargo xtask test-long`, which names the file
 /// in `ANYPLAY_SKIP_FILE`. A skip with no runner to read it still prints.
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 pub fn report_skip(test: &str, reason: &str) {
     use std::io::Write;
     eprintln!("skipped {test}: {reason}");
@@ -224,7 +224,8 @@ pub fn report_skip(test: &str, reason: &str) {
             .append(true)
             .open(path)
     {
-        let _ = writeln!(f, "{test}: {reason}");
+        // One write: tests run in parallel and append to the same file.
+        let _ = f.write_all(format!("{test}: {reason}\n").as_bytes());
     }
 }
 
