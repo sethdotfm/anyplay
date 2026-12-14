@@ -145,8 +145,8 @@ Restrained, by function: neutrals carry the whole window, three state colours ca
 
 ### State
 - **Selection cyan** (#4cc2d9): the operator's active choice. Selected mode button text and border, soloed channel label, monitor pair markers, focus ring, hovered drop zone. Never a fault.
-- **Caution amber** (#e8a33a): a condition the operator must check. Silent channel, level above −6 dBFS, colour tags assumed, dropped frames.
-- **Warning red** (#ef5350): a condition that is wrong. Clip (sample at or above 0 dBFS), true peak above the limit, decode error, file not readable.
+- **Caution amber** (#e8a33a): a condition the operator must check. Silent channel, true peak above the limit (default −1 dBTP), colour tags assumed, dropped frames.
+- **Warning red** (#ef5350): a condition that is wrong. Clip (sample peak at or above −0.1 dBFS; integer PCM never decodes to exactly 0), decode error, file not readable.
 
 ### Neutral
 - **Window** (#121212): main background.
@@ -159,7 +159,7 @@ Restrained, by function: neutrals carry the whole window, three state colours ca
 - **Video surround** (#000000): letterbox around the picture.
 
 ### Meters
-- **Track** (#1f1f1f), **Peak** (#6e6e6e), **RMS** (#a8a8a8, inner half-width bar), **Peak hold** (#d6d6d6, 2px line). The part of the bar above −6 dBFS is amber; a clipped channel's top segment and clip light are red.
+- **Track** (#1f1f1f), **Peak** (#6e6e6e), **RMS** (#a8a8a8, inner half-width bar), **Peak hold** (#d6d6d6, 2px line). The bar stays grey for any healthy level, so a good file peaking at −3 dBFS shows no colour. The part of the bar above the true-peak limit is amber; a clipped channel's top segment and clip light are red.
 
 ### Named rules
 **The dark cockpit rule.** In the normal state no colour other than grey is on screen, except the operator's own selections in cyan. If a screenshot of a good file shows amber or red, it is a bug.
@@ -212,7 +212,7 @@ Radius 4px on controls and cells, 2px on small tags and channel labels, 8px on d
 - **Fault strip (annunciators)**: in a normal state one dark "NO FAULTS" annunciator. Each fault is a 40px amber or red annunciator with a STE label; pressing it opens the panel or seeks to the time of the fault.
 - **Meter channel**: clip light, bar (peak, RMS, hold, −20 dBFS reference line), channel number, monitor marker (L/R). Silent channel: number in amber. Muted: bar at 35% and number struck through. Soloed: number on cyan.
 - **Mode row**: SOLO, MUTE, MONITOR, RESET. The selected mode decides what a press on a channel does.
-- **Loudness cell**: caption, Mono value, unit. Value turns red only above the limit.
+- **Loudness cell**: caption, Mono value, unit. True peak turns amber above the limit and red at clip.
 - **Readout table**: field name in secondary text, value right-aligned in Mono. A caution tag ("ASSUMED") sits after the value in amber.
 - **Timeline**: 40px track, played part in control-hover, 3px playhead, fault marks as 3px coloured ticks on the top edge.
 - **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; amber outline when a value is assumed.

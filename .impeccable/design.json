@@ -4,5 +4,5 @@
   "focusRing": { "color": "#4cc2d9", "width": "2px", "offset": "2px" },
   "motion": { "stateChangeMs": 120, "easing": "ease-out", "rule": "motion only for state change; meters update every frame without easing on rise, peak hold decays after 2 s" },
   "elevation": "flat: no shadows; layers are window, panel, control",
-  "meterBallistics": { "peakHoldSeconds": 2, "fallDbPerSecond": 20, "scaleDb": [0, -6, -12, -20, -30, -40, -60], "referenceDbfs": -20, "cautionAboveDbfs": -6 }
+  "meterBallistics": { "peakHoldSeconds": 2, "fallDbPerSecond": 20, "scaleDb": [0, -6, -12, -20, -30, -40, -60], "referenceDbfs": -20, "cautionAboveDbtp": -1, "clipAtDbfs": -0.1 }
 }

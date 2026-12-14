@@ -250,9 +250,9 @@ const chs = document.getElementById('chs');
 L.forEach((v, i) => {
   const c = document.createElement('div');
   c.className = 'ch' + (v === null ? ' silent' : '') + (i < 2 ? ' solo' : '') + (i === 15 ? ' mute' : '');
-  const clip = v && v[0] >= 0;
+  const clip = v && v[0] >= -0.1;
   const pk = v ? 100 - y(v[0]) : 0, rms = v ? 100 - y(v[1]) : 0, hold = v ? y(v[2]) : 100;
-  const hotStart = 100 - y(-6);
+  const hotStart = 100 - y(-1);
   c.innerHTML = `<div class="clip ${clip ? 'lit' : ''}"></div>
     <div class="bar"><div class="pk" style="height:${pk}%"></div><div class="rms" style="height:${rms}%"></div>
     ${pk > hotStart ? `<div class="hot" style="bottom:${hotStart}%;height:${pk - hotStart}%;${clip ? 'background:var(--warning)' : ''}"></div>` : ''}
