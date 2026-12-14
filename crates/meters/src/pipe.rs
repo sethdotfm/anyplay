@@ -181,6 +181,13 @@ mod tests {
     const ASTATS: &str = include_str!("../tests/fixtures/tap_astats_16ch.txt");
     const R128: &str = include_str!("../tests/fixtures/tap_r128_16ch.txt");
 
+    /// Tests that check a freed port by binding it again must not run beside a test that binds
+    /// port 0: the system can hand that test the same port.
+    fn ports() -> std::sync::MutexGuard<'static, ()> {
+        static PORTS: Mutex<()> = Mutex::new(());
+        PORTS.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn expected(text: &str) -> Vec<TapFrame> {
         let mut p = TapParser::new();
         let mut v = vec![];
@@ -210,6 +217,7 @@ mod tests {
 
     #[test]
     fn pipe_round_trip() {
+        let _ports = ports();
         let mut r = TapReader::bind(None).unwrap();
         // 1000 bytes cut records in the middle of lines.
         send_chunks(r.port(), ASTATS.as_bytes(), 1000, &[]);
@@ -225,6 +233,7 @@ mod tests {
 
     #[test]
     fn pipe_round_trip_with_source_and_loudness() {
+        let _ports = ports();
         let mut r = TapReader::bind(Some(LoudnessSource::Pair)).unwrap();
         send_chunks(r.port(), R128.as_bytes(), 1400, &[]);
         wait_for("frames", || r.queued() >= 7);
@@ -240,6 +249,7 @@ mod tests {
 
     #[test]
     fn pipe_reassembles_one_byte_datagrams() {
+        let _ports = ports();
         let mut r = TapReader::bind(None).unwrap();
         let head = &ASTATS.as_bytes()[..1500];
         let s = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -261,6 +271,7 @@ mod tests {
 
     #[test]
     fn pipe_lost_datagrams_are_counted() {
+        let _ports = ports();
         let mut r = TapReader::bind(None).unwrap();
         // Records are about 2.3 KB. Dropping chunk 3 damages one record and keeps the rest.
         let data = ASTATS.as_bytes();
@@ -300,6 +311,7 @@ mod tests {
 
     #[test]
     fn pipe_open_does_not_block() {
+        let _ports = ports();
         let t = Instant::now();
         let r = TapReader::bind(None).unwrap();
         assert!(t.elapsed() < Duration::from_millis(100));
@@ -309,6 +321,7 @@ mod tests {
 
     #[test]
     fn pipe_drop_without_writer() {
+        let _ports = ports();
         let r = TapReader::bind(None).unwrap();
         let port = r.port();
         std::thread::sleep(Duration::from_millis(30));
@@ -325,6 +338,7 @@ mod tests {
 
     #[test]
     fn pipe_stop_ends_thread_and_frees_socket() {
+        let _ports = ports();
         let mut r = TapReader::bind(None).unwrap();
         let port = r.port();
         send_chunks(port, ASTATS.as_bytes(), 1400, &[]);
@@ -340,6 +354,7 @@ mod tests {
 
     #[test]
     fn pipe_repeated_open_and_close_leaves_no_threads_or_sockets() {
+        let _ports = ports();
         let mut ports = vec![];
         for _ in 0..100 {
             let r = TapReader::bind(None).unwrap();
@@ -353,6 +368,7 @@ mod tests {
 
     #[test]
     fn pipe_never_stalls_writer() {
+        let _ports = ports();
         let mut r = TapReader::bind_with_capacity(None, 16).unwrap();
         let s = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let send = |from: u64, to: u64| {
@@ -392,6 +408,7 @@ mod tests {
 
     #[test]
     fn pipe_memory_is_bounded_for_hostile_input() {
+        let _ports = ports();
         let mut r = TapReader::bind_with_capacity(None, 8).unwrap();
         let s = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         // Megabytes with no newline: the parser must not keep them.
@@ -413,6 +430,7 @@ mod tests {
 
     #[test]
     fn pipe_unique_name() {
+        let _ports = ports();
         let a = TapReader::bind(None).unwrap();
         let b = TapReader::bind(None).unwrap();
         assert_ne!(a.port(), b.port());
