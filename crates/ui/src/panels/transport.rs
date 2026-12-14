@@ -187,9 +187,16 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     x = x - gap + gap_between;
 
     // Readout: timecode over one detail line. In live mode the timecode is the time since open.
+    let right = rect.right() - pad;
+    let speed = speed_text(t.speed);
+    let speed_w = width(ui, &speed, &theme::READOUT).max(width(ui, labels::SPEED, &theme::LABEL));
+    let side_block = !live && x + readout_w + gap_between + speed_w <= right;
+    // Without the side block the speed gets a third row, which the 88 px band has room for.
+    let rows_height = if live || side_block { 56.0 } else { 74.0 };
+    let top_y = cy - rows_height / 2.0;
     let big = draw(
         ui,
-        Pos2::new(x, cy - 26.0),
+        Pos2::new(x, top_y),
         &t.timecode,
         &theme::TIMECODE,
         theme::TEXT_PRIMARY,
@@ -197,13 +204,15 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     if live {
         return;
     }
-    let right = rect.right() - pad;
-    let speed = speed_text(t.speed);
-    let speed_w = width(ui, &speed, &theme::READOUT).max(width(ui, labels::SPEED, &theme::LABEL));
     let detail_pos = Pos2::new(x, big.bottom() + 2.0);
-    let room_for_speed_block = x + readout_w + gap_between + speed_w <= right;
-    if room_for_speed_block {
-        draw(ui, detail_pos, &detail, &theme::DATA, theme::TEXT_SECONDARY);
+    // FRAME gives way when the line does not fit.
+    let line = if x + detail_w <= right {
+        detail
+    } else {
+        detail_line(&t, false)
+    };
+    let detail_rect = draw(ui, detail_pos, &line, &theme::DATA, theme::TEXT_SECONDARY);
+    if side_block {
         let sx = right - speed_w;
         draw(
             ui,
@@ -220,22 +229,11 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             theme::TEXT_PRIMARY,
         );
     } else {
-        // Not enough room for a separate block: speed joins the detail line, and FRAME gives way if it must.
-        let mut line = detail_line(&t, true);
-        let join = |line: &str| {
-            if line.is_empty() {
-                speed.clone()
-            } else {
-                format!("{line}{}{speed}", labels::SEPARATOR)
-            }
-        };
-        if x + width(ui, &join(&line), &theme::DATA) > right {
-            line = detail_line(&t, false);
-        }
+        let text = format!("{} {speed}", labels::SPEED);
         draw(
             ui,
-            detail_pos,
-            &join(&line),
+            Pos2::new(x, detail_rect.bottom() + 2.0),
+            &text,
             &theme::DATA,
             theme::TEXT_SECONDARY,
         );
