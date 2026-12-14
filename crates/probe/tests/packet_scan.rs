@@ -1,0 +1,610 @@
+use anyplay_jobs::CancelToken;
+use anyplay_probe::{
+    FrameRateType, PacketScanner, ProbeError, ScanKind, ToolSearch, frame_number_at,
+    frame_rate_type, parse_packet_line, scan_packets,
+};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .unwrap()
+}
+
+/// The full ffprobe for tests. The bundled build is for the app.
+fn ffprobe() -> PathBuf {
+    if let Some(p) = std::env::var_os("ANYPLAY_REF_FFPROBE") {
+        return p.into();
+    }
+    ToolSearch {
+        path_var: std::env::var_os("PATH"),
+        ..ToolSearch::default()
+    }
+    .locate()
+    .expect("install FFmpeg or set ANYPLAY_REF_FFPROBE")
+}
+
+fn media_dir() -> &'static Path {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let status = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .args(["xtask", "gen-media"])
+            .current_dir(root())
+            .status()
+            .unwrap();
+        assert!(status.success(), "cargo xtask gen-media failed");
+        root().join("target/test-media")
+    })
+}
+
+fn manifest() -> Value {
+    let text = std::fs::read_to_string(media_dir().join("manifest.json")).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+fn fixture(name: &str) -> String {
+    std::fs::read_to_string(format!(
+        "{}/tests/fixtures/{name}.csv",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap()
+}
+
+fn scan_text(text: &str) -> anyplay_probe::PacketScan {
+    let mut s = PacketScanner::new(0, None);
+    for line in text.lines() {
+        s.push_line(line);
+    }
+    s.finish()
+}
+
+fn video_line(pts: f64, size: u64, flags: &str) -> String {
+    format!("video,0,{pts:.6},{pts:.6},0.040000,{size},0,{flags}")
+}
+
+#[test]
+fn scan_parse_lines() {
+    let p = parse_packet_line("video,0,0.133467,-0.033367,0.033367,2187,5022,___").unwrap();
+    assert_eq!(p.kind, ScanKind::Video);
+    assert_eq!(p.stream_index, 0);
+    assert_eq!(p.pts_secs, Some(0.133467));
+    assert_eq!(p.dts_secs, Some(-0.033367));
+    assert_eq!(p.duration_secs, Some(0.033367));
+    assert_eq!((p.size, p.pos), (2187, Some(5022)));
+    assert!(!p.keyframe && !p.corrupt);
+
+    let k = parse_packet_line("audio,1,0.000000,0.000000,0.021333,6144,4077,K__\r\n").unwrap();
+    assert_eq!(k.kind, ScanKind::Audio);
+    assert!(k.keyframe);
+
+    let n = parse_packet_line("video,0,0.000000,N/A,0.033000,4217,N/A,K_C").unwrap();
+    assert_eq!(n.dts_secs, None);
+    assert_eq!(n.pos, None);
+    assert!(n.keyframe && n.corrupt);
+
+    assert_eq!(
+        parse_packet_line("data,1,0.0,0.0,5.0,4,36,K__")
+            .unwrap()
+            .kind,
+        ScanKind::Other
+    );
+    for bad in [
+        "",
+        "not a packet",
+        "video,0,0.0,0.0,0.04,abc,0,K__",
+        "video,x,0.0,0.0,0.04,10,0,K__",
+        "video,0,0.0,0.0,0.04,10,0",
+        "video,0,0.0,0.0,0.04,10,0,K__,extra",
+        "mystery,0,0.0,0.0,0.04,10,0,K__",
+        "video,0,0.0,0.0,0.04,-5,0,K__",
+    ] {
+        assert_eq!(parse_packet_line(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn scan_bad_lines_are_counted_and_skipped() {
+    let scan = scan_text(&fixture("packets_bad"));
+    assert_eq!(scan.bad_lines, 5);
+    let v = scan.track(0).unwrap();
+    assert_eq!(v.packets, 3);
+    assert_eq!(v.corrupt_packets, 1);
+    let vs = v.video.as_ref().unwrap();
+    assert_eq!(vs.frame_count, 2, "a corrupt packet is not a frame");
+    assert_eq!(vs.keyframes, 2);
+    assert_eq!(
+        vs.keyframe_interval.map(|k| (k.min, k.usual, k.max)),
+        Some((2, 2, 2))
+    );
+    assert_eq!(scan.track(1).unwrap().kind, ScanKind::Audio);
+    assert!(scan.track(2).is_none(), "unknown codec type was skipped");
+}
+
+#[test]
+fn scan_empty_input_gives_no_tracks() {
+    let s = scan_text("");
+    assert!(s.tracks.is_empty());
+    assert_eq!(s.bad_lines, 0);
+    let s = scan_text("\n\n  \n");
+    assert_eq!(s.bad_lines, 0, "blank lines are not errors");
+}
+
+#[test]
+fn scan_bitrate_buckets() {
+    let text = "\
+video,0,0.0,0.0,0.5,100,0,K__
+video,0,0.5,0.5,0.5,200,0,___
+video,0,1.0,1.0,0.5,300,0,___
+video,0,1.5,1.5,0.5,400,0,___
+video,0,2.5,2.5,0.5,500,0,___
+audio,1,10.0,10.0,0.5,10,0,K__
+audio,1,10.9,10.9,0.5,20,0,K__
+audio,1,12.2,12.2,0.5,30,0,K__
+";
+    let scan = scan_text(text);
+    let v = scan.track(0).unwrap();
+    assert_eq!(v.bits_per_second, [2400, 5600, 4000]);
+    assert_eq!(v.bytes, 1500);
+    // Buckets count from each track's own first packet.
+    let a = scan.track(1).unwrap();
+    assert_eq!(a.bits_per_second, [240, 0, 240]);
+    let b = v.bitrate.unwrap();
+    assert_eq!(
+        (b.min_bps, b.max_bps),
+        (2400.0, 5600.0),
+        "the last partial second is left out"
+    );
+    // 12000 bits over 0 to 3.0 s.
+    assert!((b.mean_bps - 4000.0).abs() < 1e-9, "{b:?}");
+}
+
+#[test]
+fn scan_bitrate_with_one_second_and_without_times() {
+    let one = scan_text("video,0,0.0,0.0,0.04,100,0,K__\nvideo,0,0.04,0.04,0.04,100,0,___\n");
+    let t = one.track(0).unwrap();
+    assert_eq!(t.bits_per_second, [1600]);
+    assert_eq!(
+        t.bitrate.unwrap().min_bps,
+        1600.0,
+        "one bucket is all there is"
+    );
+    let none = scan_text("video,0,N/A,N/A,N/A,100,0,K__\n");
+    let t = none.track(0).unwrap();
+    assert_eq!(t.bits_per_second, [0]);
+    assert!(t.bitrate.is_none());
+    assert_eq!(t.video.as_ref().unwrap().untimed_frames, 1);
+    assert_eq!(t.video.as_ref().unwrap().frame_count, 1);
+}
+
+#[test]
+fn scan_negative_decode_times_start_the_graph_at_the_first_packet() {
+    let s = scan_text(&fixture("packets_cfr"));
+    let v = s.track(0).unwrap();
+    // First dts is below 0 (B-frame delay). No bucket index may underflow.
+    assert!(!v.bits_per_second.is_empty());
+    assert_eq!(v.bytes * 8, v.bits_per_second.iter().sum::<u64>());
+}
+
+#[test]
+fn scan_keyframe_interval_min_usual_max() {
+    let mut text = String::new();
+    let mut t = 0.0;
+    // Keyframes after 4, 4, 5, 4 frames, then a short tail.
+    for gap in [4, 4, 5, 4, 2] {
+        text.push_str(&video_line(t, 10, "K__"));
+        text.push('\n');
+        t += 0.04;
+        for _ in 1..gap {
+            text.push_str(&video_line(t, 10, "___"));
+            text.push('\n');
+            t += 0.04;
+        }
+    }
+    let k = scan_text(&text)
+        .track(0)
+        .unwrap()
+        .video
+        .clone()
+        .unwrap()
+        .keyframe_interval
+        .unwrap();
+    assert_eq!((k.min, k.usual, k.max), (4, 4, 5));
+
+    // Gaps 3 and 5 are equally common: the smaller wins.
+    let mut tie = String::new();
+    for gap in [3, 5, 1] {
+        tie.push_str(&video_line(0.0, 1, "K__"));
+        tie.push('\n');
+        for _ in 1..gap {
+            tie.push_str(&video_line(0.0, 1, "___"));
+            tie.push('\n');
+        }
+    }
+    let k = scan_text(&tie)
+        .track(0)
+        .unwrap()
+        .video
+        .clone()
+        .unwrap()
+        .keyframe_interval
+        .unwrap();
+    assert_eq!((k.min, k.usual, k.max), (3, 3, 5));
+
+    let one = scan_text(&format!(
+        "{}\n{}\n",
+        video_line(0.0, 1, "K__"),
+        video_line(0.04, 1, "___")
+    ));
+    assert_eq!(
+        one.track(0)
+            .unwrap()
+            .video
+            .as_ref()
+            .unwrap()
+            .keyframe_interval,
+        None
+    );
+}
+
+#[test]
+fn scan_gop_30_fixture() {
+    let s = scan_text(&fixture("packets_gop30"));
+    let v = s.track(0).unwrap().video.clone().unwrap();
+    let k = v.keyframe_interval.unwrap();
+    assert_eq!((k.min, k.usual, k.max), (30, 30, 30));
+    assert_eq!(v.frame_count, 100);
+    assert_eq!(v.keyframes, 4);
+}
+
+#[test]
+fn scan_vfr_and_cfr_fixtures() {
+    let vfr = scan_text(&fixture("packets_vfr"));
+    assert_eq!(
+        vfr.video_tracks()
+            .next()
+            .unwrap()
+            .video
+            .as_ref()
+            .unwrap()
+            .frame_rate_type,
+        Some(FrameRateType::Variable)
+    );
+    let cfr = scan_text(&fixture("packets_cfr"));
+    let v = cfr.video_tracks().next().unwrap().video.as_ref().unwrap();
+    assert_eq!(v.frame_rate_type, Some(FrameRateType::Constant));
+    assert!(
+        v.frame_times.windows(2).all(|w| w[0] <= w[1]),
+        "sorted although B-frames reorder"
+    );
+}
+
+#[test]
+fn scan_mixed_tracks_fixtures() {
+    let s = scan_text(&fixture("packets_mov_av"));
+    assert_eq!(s.video_tracks().count(), 1);
+    let a = s.track(1).unwrap();
+    assert_eq!(a.kind, ScanKind::Audio);
+    assert!(a.video.is_none());
+    let t = scan_text(&fixture("packets_mov_tmcd"));
+    let d = t.track(1).unwrap();
+    assert_eq!(d.kind, ScanKind::Other);
+    assert!(d.video.is_none());
+    assert!(t.track(0).unwrap().video.is_some());
+}
+
+#[test]
+fn scan_frame_rate_type_rules() {
+    let times = |gaps: &[f64]| -> Vec<f64> {
+        let mut t = vec![0.0];
+        for g in gaps {
+            t.push(t.last().unwrap() + g);
+        }
+        t
+    };
+    assert_eq!(frame_rate_type(&[]), None);
+    assert_eq!(frame_rate_type(&[0.0, 0.04]), None);
+    assert_eq!(
+        frame_rate_type(&times(&[0.04; 50])),
+        Some(FrameRateType::Constant)
+    );
+    // 30000/1001 on a millisecond clock alternates between 33 and 34 ms.
+    let ms: Vec<f64> = (0..60)
+        .map(|i| if i % 3 == 0 { 0.034 } else { 0.033 })
+        .collect();
+    assert_eq!(frame_rate_type(&times(&ms)), Some(FrameRateType::Constant));
+    let mut vfr = vec![0.04; 20];
+    vfr[10] = 0.12;
+    assert_eq!(frame_rate_type(&times(&vfr)), Some(FrameRateType::Variable));
+    // One dropped frame in a 25 fps stream is a gap of 80 ms.
+    let mut dropped = vec![0.04; 30];
+    dropped[15] = 0.08;
+    assert_eq!(
+        frame_rate_type(&times(&dropped)),
+        Some(FrameRateType::Variable)
+    );
+}
+
+#[test]
+fn scan_frame_number_lookup() {
+    let t = [0.0, 0.04, 0.08, 0.12];
+    assert_eq!(frame_number_at(&t, 0.0), Some(0));
+    assert_eq!(frame_number_at(&t, 0.039), Some(0));
+    assert_eq!(frame_number_at(&t, 0.04), Some(1));
+    assert_eq!(
+        frame_number_at(&t, 0.0399999999),
+        Some(1),
+        "float noise below a frame time"
+    );
+    assert_eq!(frame_number_at(&t, 0.1), Some(2));
+    assert_eq!(frame_number_at(&t, 0.12), Some(3));
+    assert_eq!(frame_number_at(&t, 99.0), Some(3), "after the last frame");
+    assert_eq!(frame_number_at(&t, -1.0), Some(0), "before the first frame");
+    assert_eq!(frame_number_at(&[], 1.0), None);
+    assert_eq!(frame_number_at(&t, f64::NAN), None);
+    // Frames that start late, and a time search on a VFR list.
+    let v = [1.0, 1.1, 2.1];
+    assert_eq!(frame_number_at(&v, 1.5), Some(1));
+    assert_eq!(frame_number_at(&v, 2.0999), Some(1));
+    assert_eq!(frame_number_at(&v, 2.1), Some(2));
+}
+
+#[test]
+fn scan_frame_numbers_come_from_sorted_times_even_with_b_frames() {
+    let s = scan_text(&fixture("packets_gop30"));
+    let times = &s.track(0).unwrap().video.as_ref().unwrap().frame_times;
+    for (i, t) in times.iter().enumerate() {
+        assert_eq!(frame_number_at(times, *t), Some(i));
+        assert_eq!(frame_number_at(times, *t + 0.01), Some(i));
+    }
+}
+
+#[test]
+fn scan_progress_from_file_offsets_and_times() {
+    let mut s = PacketScanner::new(1000, None);
+    assert_eq!(s.progress(), 0);
+    s.push_line("video,0,0.0,0.0,0.04,10,250,K__");
+    assert_eq!(s.progress(), 25);
+    s.push_line("video,0,0.0,0.0,0.04,10,100,___");
+    assert_eq!(s.progress(), 25, "never goes back");
+    s.push_line("video,0,0.0,0.0,0.04,10,999,___");
+    assert_eq!(s.progress(), 99, "100 is for the end of the job");
+    let mut by_time = PacketScanner::new(1000, Some(10.0));
+    by_time.push_line("video,0,5.0,5.0,0.04,10,N/A,K__");
+    assert_eq!(by_time.progress(), 50);
+    let none = PacketScanner::new(0, None);
+    assert_eq!(none.progress(), 0);
+}
+
+#[cfg(unix)]
+fn slow_tool(dir: &Path, lines: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let p = dir.join("slow_ffprobe");
+    std::fs::write(
+        &p,
+        format!("#!/bin/sh\ncat <<'EOF'\n{lines}EOF\nexec sleep 60\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+#[cfg(windows)]
+fn slow_tool(dir: &Path, lines: &str) -> PathBuf {
+    let p = dir.join("slow_ffprobe.cmd");
+    let echoes: String = lines.lines().map(|l| format!("echo {l}\r\n")).collect();
+    std::fs::write(
+        &p,
+        format!("@echo off\r\n{echoes}ping -n 60 127.0.0.1 >nul\r\n"),
+    )
+    .unwrap();
+    p
+}
+
+#[test]
+fn scan_cancel_ends_the_child_within_200ms_and_returns_no_result() {
+    let dir = std::env::temp_dir().join(format!("anyplay-scan-cancel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("input.bin");
+    std::fs::write(&file, vec![0u8; 1000]).unwrap();
+    let tool = slow_tool(
+        &dir,
+        "video,0,0.000000,0.000000,0.040000,100,100,K__\nvideo,0,0.040000,0.040000,0.040000,100,300,___\n",
+    );
+    let cancel = CancelToken::new();
+    let seen = std::cell::RefCell::new(Vec::new());
+    let cancelled_at = std::cell::Cell::new(None::<Instant>);
+    let result = scan_packets(&tool, &file, None, &cancel, |p| {
+        seen.borrow_mut().push(p);
+        if p >= 30 && cancelled_at.get().is_none() {
+            cancelled_at.set(Some(Instant::now()));
+            cancel.cancel();
+        }
+    });
+    let took = cancelled_at.get().expect("progress reached 30").elapsed();
+    assert_eq!(result.unwrap_err(), ProbeError::Cancelled);
+    assert!(took < Duration::from_millis(200), "cancel took {took:?}");
+    let seen = seen.into_inner();
+    assert_eq!(seen.first(), Some(&0));
+    assert!(
+        !seen.contains(&100),
+        "no completion after a cancel: {seen:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scan_missing_file_and_failing_tool() {
+    let missing = std::env::temp_dir().join("anyplay-scan-no-such-file.mov");
+    let err = scan_packets(
+        Path::new("/no/such/ffprobe"),
+        &missing,
+        None,
+        &CancelToken::new(),
+        |_| {},
+    )
+    .unwrap_err();
+    assert_eq!(err, ProbeError::FileNotFound(missing));
+}
+
+#[test]
+#[ignore = "long"]
+fn scan_not_media_is_an_error_and_truncated_gives_what_is_there() {
+    let dir = media_dir();
+    let err = scan_packets(
+        &ffprobe(),
+        &dir.join("not_media.txt"),
+        None,
+        &CancelToken::new(),
+        |_| {},
+    )
+    .unwrap_err();
+    assert!(matches!(err, ProbeError::Failed { .. }), "{err:?}");
+    let scan = scan_packets(
+        &ffprobe(),
+        &dir.join("truncated.mp4"),
+        None,
+        &CancelToken::new(),
+        |_| {},
+    );
+    match scan {
+        Ok(s) => assert!(
+            s.video_tracks()
+                .next()
+                .unwrap()
+                .video
+                .as_ref()
+                .unwrap()
+                .frame_count
+                > 0
+        ),
+        Err(e) => assert!(matches!(e, ProbeError::Failed { .. }), "{e:?}"),
+    }
+}
+
+fn scan_file(name: &str) -> anyplay_probe::PacketScan {
+    scan_packets(
+        &ffprobe(),
+        &media_dir().join(name),
+        None,
+        &CancelToken::new(),
+        |_| {},
+    )
+    .unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn video_of(scan: &anyplay_probe::PacketScan) -> &anyplay_probe::VideoScan {
+    scan.video_tracks().next().unwrap().video.as_ref().unwrap()
+}
+
+#[test]
+#[ignore = "long"]
+fn scan_gop_30() {
+    let s = scan_file("gop_30.mp4");
+    let k = video_of(&s).keyframe_interval.unwrap();
+    assert_eq!((k.min, k.usual, k.max), (30, 30, 30));
+    assert_eq!(video_of(&s).frame_count, 250);
+    let b = s.video_tracks().next().unwrap().bitrate.unwrap();
+    // The file targets 200 kb/s constant. Allow for the container and the first seconds.
+    assert!(b.mean_bps > 100_000.0 && b.mean_bps < 300_000.0, "{b:?}");
+    assert_eq!(s.video_tracks().next().unwrap().bits_per_second.len(), 10);
+}
+
+#[test]
+#[ignore = "long"]
+fn scan_prores_all_intra() {
+    let s = scan_file("prores422hq.mov");
+    let k = video_of(&s).keyframe_interval.unwrap();
+    assert_eq!((k.min, k.usual, k.max), (1, 1, 1));
+}
+
+#[test]
+#[ignore = "long"]
+fn scan_exact_frame_count() {
+    let manifest = manifest();
+    let mut checked = 0;
+    for (name, entry) in manifest["files"].as_object().unwrap() {
+        let Some(want) = entry["video"]["frame_count"].as_u64() else {
+            continue;
+        };
+        let s = scan_file(name);
+        assert_eq!(video_of(&s).frame_count, want, "{name}");
+        assert_eq!(
+            video_of(&s).frame_times.len() as u64,
+            want,
+            "{name}: frame times"
+        );
+        checked += 1;
+    }
+    assert!(checked >= 15, "only {checked} video files checked");
+}
+
+#[test]
+#[ignore = "long"]
+fn scan_vfr_fact() {
+    assert_eq!(
+        video_of(&scan_file("vfr.mkv")).frame_rate_type,
+        Some(FrameRateType::Variable)
+    );
+    for name in [
+        "h264_709.mp4",
+        "hevc10_hdr10.mkv",
+        "tc_df_2997.mov",
+        "gop_30.mp4",
+        "prores422hq.mov",
+        "h264.avi",
+    ] {
+        assert_eq!(
+            video_of(&scan_file(name)).frame_rate_type,
+            Some(FrameRateType::Constant),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "long"]
+fn scan_frame_numbers_match_the_burned_in_numbers() {
+    let s = scan_file("h264_709.mp4");
+    let times = &video_of(&s).frame_times;
+    // The burn-in starts at 0 and counts frames in display order.
+    for n in [0usize, 1, 37, 124] {
+        assert_eq!(frame_number_at(times, times[n] + 0.001), Some(n));
+    }
+}
+
+#[test]
+#[ignore = "long"]
+fn scan_progress_and_cancel() {
+    let file = media_dir().join("gop_30.mp4");
+    let mut seen = Vec::new();
+    let s = scan_packets(&ffprobe(), &file, None, &CancelToken::new(), |p| {
+        seen.push(p)
+    })
+    .unwrap();
+    assert_eq!(video_of(&s).frame_count, 250);
+    assert_eq!(seen.first(), Some(&0));
+    assert_eq!(seen.last(), Some(&100));
+    assert!(
+        seen.windows(2).all(|w| w[0] < w[1]),
+        "rises each time: {seen:?}"
+    );
+    assert!(seen.len() >= 5, "{seen:?}");
+
+    let cancel = CancelToken::new();
+    let mut last = 0;
+    let err = scan_packets(&ffprobe(), &file, None, &cancel, |p| {
+        last = p;
+        if p >= 50 {
+            cancel.cancel();
+        }
+    })
+    .unwrap_err();
+    assert_eq!(err, ProbeError::Cancelled);
+    assert!((50..100).contains(&last));
+}
