@@ -123,16 +123,16 @@ pub struct TapGraph {
     pub sources: Vec<TrackSource>,
 }
 
-const ASTATS: &str = "astats=metadata=1:reset=1:measure_perchannel=Peak_level+RMS_level+Flat_factor+Peak_count:measure_overall=none";
-const EBUR128: &str = "ebur128=metadata=1:peak=true";
+pub(crate) const ASTATS: &str = "astats=metadata=1:reset=1:measure_perchannel=Peak_level+RMS_level+Flat_factor+Peak_count:measure_overall=none";
+pub(crate) const EBUR128: &str = "ebur128=metadata=1:peak=true";
 
-fn ametadata(target: &TapTarget) -> String {
+pub(crate) fn ametadata(target: &TapTarget) -> String {
     format!("ametadata=mode=print:file={}", target.escaped())
 }
 
 /// A measuring stage that ends in `anullsink`. It sits on a branch, so the audible path has no
 /// `ebur128` re-blocking and the audio that mpv plays passes through unchanged.
-fn measure(filter: &str, target: &TapTarget) -> String {
+pub(crate) fn measure(filter: &str, target: &TapTarget) -> String {
     format!("{filter},{},anullsink", ametadata(target))
 }
 
@@ -141,6 +141,34 @@ fn measure(filter: &str, target: &TapTarget) -> String {
 pub fn build_lavfi_complex(
     tracks: &[AudioTrack],
     targets: &TapTargets,
+) -> Result<TapGraph, GraphError> {
+    build_graph(tracks, targets, &GraphShape::mpv())
+}
+
+/// What differs between the mpv tap and the loudness scan in ffmpeg.
+pub(crate) struct GraphShape {
+    /// Input pad of a track.
+    pub pad: fn(&AudioTrack) -> String,
+    /// The levels branch, up to the measuring filter and its target.
+    pub levels: fn(&TapTarget) -> String,
+    /// A third branch of the merged stream, for the loudness of the monitor pair.
+    pub pair_branch: Option<String>,
+}
+
+impl GraphShape {
+    fn mpv() -> Self {
+        GraphShape {
+            pad: |t| format!("[aid{}]", t.aid),
+            levels: |target| measure(ASTATS, target),
+            pair_branch: None,
+        }
+    }
+}
+
+pub(crate) fn build_graph(
+    tracks: &[AudioTrack],
+    targets: &TapTargets,
+    shape: &GraphShape,
 ) -> Result<TapGraph, GraphError> {
     if tracks.is_empty() {
         return Err(GraphError::NoAudio);
@@ -165,7 +193,11 @@ pub fn build_lavfi_complex(
         if keep < t.channels {
             // Unnamed layout: amerge cannot take part of a named layout.
             let map: Vec<String> = (0..keep).map(|c| format!("c{c}=c{c}")).collect();
-            stages.push_str(&format!("[aid{aid}]pan={keep}c|{}[t{aid}];", map.join("|")));
+            stages.push_str(&format!(
+                "{}pan={keep}c|{}[t{aid}];",
+                (shape.pad)(t),
+                map.join("|")
+            ));
             labels.push(format!("[t{aid}]"));
         } else if t.has_loudness_source() {
             let target = targets
@@ -173,7 +205,8 @@ pub fn build_lavfi_complex(
                 .get(i)
                 .ok_or(GraphError::MissingTarget { track: i })?;
             stages.push_str(&format!(
-                "[aid{aid}]asplit[a{aid}][b{aid}];[b{aid}]{};",
+                "{}asplit[a{aid}][b{aid}];[b{aid}]{};",
+                (shape.pad)(t),
                 measure(EBUR128, target)
             ));
             labels.push(format!("[a{aid}]"));
@@ -183,7 +216,7 @@ pub fn build_lavfi_complex(
                 channels: keep,
             });
         } else {
-            labels.push(format!("[aid{aid}]"));
+            labels.push((shape.pad)(t));
         }
         used += keep;
     }
@@ -195,8 +228,15 @@ pub fn build_lavfi_complex(
     } else {
         g.push_str(&labels[0]);
     }
-    g.push_str("asplit[ao][t];[t]");
-    g.push_str(&measure(ASTATS, &targets.levels));
+    match &shape.pair_branch {
+        Some(pair) => {
+            g.push_str("asplit=3[ao][t][p];[p]");
+            g.push_str(pair);
+            g.push_str(";[t]");
+        }
+        None => g.push_str("asplit[ao][t];[t]"),
+    }
+    g.push_str(&(shape.levels)(&targets.levels));
 
     Ok(TapGraph {
         lavfi_complex: g,

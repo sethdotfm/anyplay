@@ -1,0 +1,281 @@
+//! Long tests: they run the real ffmpeg on generated media (`cargo xtask gen-media`).
+//! ffmpeg comes from `ANYPLAY_FFMPEG`, else the bundled build, else `ffmpeg` on PATH.
+
+use anyplay_jobs::{CancelToken, live_children};
+use anyplay_meters::graph::AudioTrack;
+use anyplay_meters::parse::LoudnessSource;
+use anyplay_meters::scan::{ScanOutcome, ScanRequest, run_loudness_scan};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+/// `live_children` counts the whole process, so the tests take turns.
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    L.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn media(name: &str) -> PathBuf {
+    let p = root().join("target/test-media").join(name);
+    assert!(
+        p.exists(),
+        "{} is missing: run `cargo xtask gen-media`",
+        p.display()
+    );
+    p
+}
+
+fn ffmpeg() -> PathBuf {
+    if let Some(p) = std::env::var_os("ANYPLAY_FFMPEG") {
+        return p.into();
+    }
+    let bundled = root().join("target/deps/macos-arm64/bin/ffmpeg");
+    // The bundled build must have the filters of the scan.
+    if bundled.exists() && has_filters(&bundled) {
+        return bundled;
+    }
+    "ffmpeg".into()
+}
+
+fn has_filters(ffmpeg: &Path) -> bool {
+    Command::new(ffmpeg)
+        .args(["-hide_banner", "-filters"])
+        .output()
+        .is_ok_and(|o| {
+            let t = String::from_utf8_lossy(&o.stdout);
+            ["asplit", "asetnsamples", "ebur128", "astats", "amerge"]
+                .iter()
+                .all(|f| t.contains(&format!(" {f} ")))
+        })
+}
+
+fn track(aid: u32, channels: u32, standard_layout: bool) -> AudioTrack {
+    AudioTrack {
+        aid,
+        channels,
+        standard_layout,
+    }
+}
+
+fn request(file: PathBuf, tracks: Vec<AudioTrack>, duration_s: f64) -> ScanRequest {
+    ScanRequest {
+        ffmpeg: ffmpeg(),
+        file,
+        tracks,
+        duration_s,
+        pair: None,
+        input_args: vec![],
+    }
+}
+
+fn scan(req: &ScanRequest) -> anyplay_meters::scan::LoudnessScan {
+    match run_loudness_scan(req, &CancelToken::new(), |_| {}).expect("scan failed") {
+        ScanOutcome::Done(s) => s,
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+fn reference(name: &str) -> (f64, f64) {
+    let text = std::fs::read_to_string(root().join("target/test-media/manifest.json")).unwrap();
+    let m: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let r = &m["files"][name]["reference"][0];
+    (
+        r["integrated_lufs"].as_f64().unwrap(),
+        r["true_peak_dbtp"].as_f64().unwrap(),
+    )
+}
+
+#[test]
+#[ignore = "long"]
+fn scan_integrated_matches_reference() {
+    let _lock = serial();
+    for (name, channels) in [("sine_m20_stereo.mov", 2), ("surround_51.mov", 6)] {
+        let s = scan(&request(media(name), vec![track(1, channels, true)], 10.0));
+        let (lufs, tp) = reference(name);
+        assert_eq!(s.sources.len(), 1, "{name}");
+        let got = s.sources[0];
+        assert_eq!(got.source, LoudnessSource::Track(0));
+        assert!(
+            (f64::from(got.integrated_lufs) - lufs).abs() <= 0.1,
+            "{name} I {} vs {lufs}",
+            got.integrated_lufs
+        );
+        assert!(
+            (f64::from(got.true_peak_dbtp) - tp).abs() <= 0.1,
+            "{name} TP {} vs {tp}",
+            got.true_peak_dbtp
+        );
+        assert_eq!(s.channels.len(), channels as usize);
+        assert!(s.channels.iter().all(|c| c.has_signal));
+    }
+    assert_eq!(live_children(), 0);
+}
+
+#[test]
+#[ignore = "long"]
+fn scan_finds_silent_channel() {
+    let _lock = serial();
+    let tracks = (1..=16).map(|a| track(a, 1, false)).collect();
+    let s = scan(&request(media("mono16_one_silent.mxf"), tracks, 10.0));
+    assert_eq!(s.channels.len(), 16);
+    let silent: Vec<usize> = s
+        .channels
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| !c.has_signal)
+        .map(|(i, _)| i + 1)
+        .collect();
+    assert_eq!(silent, vec![7]);
+    // Peaks match the generator: channel 1 at -40 dBFS, channel 16 at -10 dBFS.
+    assert!((s.channels[0].peak_db + 40.0).abs() < 0.1);
+    assert!((s.channels[15].peak_db + 10.0).abs() < 0.1);
+    // Mono tracks have no loudness source of their own.
+    assert!(s.sources.is_empty());
+    assert!(s.clips.is_empty());
+}
+
+#[test]
+#[ignore = "long"]
+fn scan_finds_clip_times() {
+    let _lock = serial();
+    let s = scan(&request(
+        media("clipped.mov"),
+        vec![track(1, 1, false)],
+        10.0,
+    ));
+    assert!(!s.clips.is_empty());
+    assert!(s.channels[0].peak_db >= -0.1);
+    // The whole file is clipped, so the runs cover it and none leaves it.
+    assert!(
+        s.clips
+            .iter()
+            .all(|c| c.channel == 1 && c.start_s >= 0.0 && c.end_s <= 10.3 && c.end_s > c.start_s)
+    );
+    assert!(s.clips[0].start_s < 0.2);
+
+    // A clip in the middle of a quiet file gives one run inside the clipped second.
+    let dir = std::env::temp_dir().join(format!("anyplay-scan-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("partial_clip.wav");
+    let ok = Command::new(ffmpeg())
+        .args([
+            "-nostdin",
+            "-hide_banner",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+        ])
+        .arg("sine=f=1000:d=6:r=48000,volume=24dB:enable='between(t,2,3)'")
+        .args(["-c:a", "pcm_s16le"])
+        .arg(&file)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    let s = scan(&request(file, vec![track(1, 1, false)], 6.0));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(s.clips.len(), 1, "{:?}", s.clips);
+    let c = s.clips[0];
+    assert!(c.start_s >= 1.9 && c.start_s <= 2.2, "{c:?}");
+    assert!(c.end_s >= 2.8 && c.end_s <= 3.2, "{c:?}");
+    assert!(!s.clips_truncated);
+}
+
+#[test]
+#[ignore = "long"]
+fn scan_pair_loudness_matches_direct_measurement() {
+    let _lock = serial();
+    let tracks: Vec<_> = (1..=16).map(|a| track(a, 1, false)).collect();
+    let mut req = request(media("mono16_one_silent.mxf"), tracks, 10.0);
+    req.pair = Some((15, 16));
+    let s = scan(&req);
+    assert_eq!(s.sources.len(), 1);
+    assert_eq!(s.sources[0].source, LoudnessSource::Pair);
+    // Channels 15 and 16 are -12 and -10 dBFS sines. The manifest has each track alone, so measure
+    // the pair directly with a separate ffmpeg run.
+    let out = Command::new(ffmpeg())
+        .args(["-nostdin", "-hide_banner", "-nostats", "-i"])
+        .arg(media("mono16_one_silent.mxf"))
+        .args([
+            "-filter_complex",
+            "[0:a:14][0:a:15]amerge=inputs=2,pan=stereo|c0=c0|c1=c1,ebur128=peak=true",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stderr);
+    let summary = text.rsplit("Summary:").next().unwrap();
+    let find = |key: &str| -> f64 {
+        let l = summary
+            .lines()
+            .find(|l| l.trim_start().starts_with(key))
+            .unwrap_or_else(|| panic!("{key} in {summary}"));
+        l.split_whitespace().nth(1).unwrap().parse().unwrap()
+    };
+    let (i, tp) = (find("I:"), find("Peak:"));
+    assert!(
+        (f64::from(s.sources[0].integrated_lufs) - i).abs() <= 0.1,
+        "{} vs {i}",
+        s.sources[0].integrated_lufs
+    );
+    assert!(
+        (f64::from(s.sources[0].true_peak_dbtp) - tp).abs() <= 0.1,
+        "{} vs {tp}",
+        s.sources[0].true_peak_dbtp
+    );
+    // A pair inside one stereo track selects the track and adds no pair source.
+    let mut req = request(media("sine_m20_stereo.mov"), vec![track(1, 2, true)], 10.0);
+    req.pair = Some((1, 2));
+    let s = scan(&req);
+    assert_eq!(s.sources.len(), 1);
+    assert_eq!(s.sources[0].source, LoudnessSource::Track(0));
+}
+
+#[test]
+#[ignore = "long"]
+fn scan_reports_progress_and_caps_channels() {
+    let _lock = serial();
+    let mut seen = vec![];
+    let req = request(media("ch32.mov"), vec![track(1, 32, false)], 10.0);
+    let out = run_loudness_scan(&req, &CancelToken::new(), |p| seen.push(p)).unwrap();
+    assert!(
+        matches!(out, ScanOutcome::Done(ref s) if s.channels.len() == 32 && s.channels_not_shown == 0)
+    );
+    assert!(seen.windows(2).all(|w| w[0] <= w[1]));
+    assert_eq!(*seen.last().unwrap(), 1.0);
+}
+
+#[test]
+#[ignore = "long"]
+fn scan_cancel() {
+    let _lock = serial();
+    let mut req = request(media("ch32.mov"), vec![track(1, 32, false)], 10.0);
+    // Real time pacing, so that the scan is still running when the cancel comes.
+    req.input_args = vec!["-re".into()];
+    let cancel = CancelToken::new();
+    let mut cancelled_at = None;
+    let t = Instant::now();
+    let out = run_loudness_scan(&req, &cancel, |p| {
+        if cancelled_at.is_none() && p > 0.0 {
+            cancelled_at = Some(Instant::now());
+            cancel.cancel();
+        }
+    })
+    .unwrap();
+    assert_eq!(out, ScanOutcome::Cancelled);
+    let ended = cancelled_at
+        .expect("progress came before the end")
+        .elapsed();
+    assert!(ended < Duration::from_millis(200), "{ended:?}");
+    assert!(t.elapsed() < Duration::from_secs(5));
+    assert_eq!(live_children(), 0);
+}
