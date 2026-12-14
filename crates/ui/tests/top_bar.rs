@@ -369,3 +369,46 @@ fn bundled_fonts_have_the_ellipsis_that_cut_text_uses() {
         );
     }
 }
+
+fn painted_rect(h: &Harness<'_, Panel>, text: &str) -> egui::Rect {
+    text_rects(h)
+        .into_iter()
+        .find(|(t, _)| t == text)
+        .unwrap_or_else(|| panic!("{text} not painted: {:?}", texts(h)))
+        .1
+}
+
+#[test]
+fn top_bar_name_and_summary_use_the_free_width() {
+    // A long name and summary with one annunciator: both show whole, there is room.
+    let mut vm = testing::faulty_file();
+    vm.faults = vec![Fault::new(FaultKind::ColorAssumed)];
+    vm.top_bar.name = "h264_untagged_long_name.mp4".into();
+    vm.top_bar.summary = Some("QuickTime / MOV \u{b7} 00:00:05 \u{b7} 209.2 KB".into());
+    let mut h = bar(vm.clone(), W1440);
+    h.run();
+    let shown = texts(&h);
+    assert!(shown.contains(&vm.top_bar.name), "{shown:?}");
+    assert!(
+        shown.contains(vm.top_bar.summary.as_ref().unwrap()),
+        "{shown:?}"
+    );
+    let summary = painted_rect(&h, vm.top_bar.summary.as_ref().unwrap());
+    let strip = h.get_by_label(labels::COLOR_ASSUMED).rect();
+    assert!(summary.right() <= strip.left());
+}
+
+#[test]
+fn top_bar_elides_the_middle_of_a_name_that_does_not_fit() {
+    let mut vm = testing::faulty_file();
+    vm.top_bar.name = "a-very-long-file-name-".repeat(12) + "final.mov";
+    let mut h = bar(vm, W1280);
+    h.run();
+    let name = texts(&h)
+        .into_iter()
+        .find(|t| t.contains("a-very-long"))
+        .expect("name painted");
+    assert!(name.contains('\u{2026}'), "{name}");
+    // The extension stays visible.
+    assert!(name.ends_with(".mov"), "{name}");
+}

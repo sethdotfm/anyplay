@@ -13,6 +13,9 @@ use egui::{
     Align2, Area, Color32, CornerRadius, Frame, Order, Pos2, Rect, Sense, Stroke, Ui, Vec2,
 };
 
+/// Marks the cut in an elided name. A character, not a word.
+const ELLIPSIS: char = '\u{2026}';
+
 /// The name and summary need at least this much room before the fault strip takes the rest.
 const NAME_MIN_WIDTH: f32 = 240.0;
 
@@ -94,8 +97,13 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let text_left = open.right() + pad;
     let strip_right = settings.left() - pad;
     let strip_left_limit = text_left + NAME_MIN_WIDTH + pad;
+    // The strip takes the width its annunciators need, and the name and summary take the rest.
+    let needed = fault_strip::needed_width(ui, &cx.vm.faults);
+    let strip_left = (strip_right - needed)
+        .max(strip_left_limit)
+        .min(strip_right);
     let strip = Rect::from_min_max(
-        Pos2::new(strip_left_limit.min(strip_right), rect.top()),
+        Pos2::new(strip_left, rect.top()),
         Pos2::new(strip_right, rect.bottom()),
     );
     if !empty {
@@ -109,18 +117,75 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     name_and_summary(ui, cx, text_left, text_right, cy);
 }
 
+/// `text` cut to `width` with the middle replaced by an ellipsis, so that an extension stays visible.
+fn middle_elide(
+    ui: &Ui,
+    text: &str,
+    token: &theme::TextToken,
+    color: Color32,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let full = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font(token), color);
+    if full.size().x <= width {
+        return full;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    // Keep the end (extension) and as much of the start as fits, one character at a time.
+    let tail = 6.min(chars.len() / 2);
+    let mut head = chars.len() - tail;
+    while head > 0 {
+        let candidate: String = chars[..head]
+            .iter()
+            .chain(std::iter::once(&ELLIPSIS))
+            .chain(chars[chars.len() - tail..].iter())
+            .collect();
+        let g = ui.painter().layout_no_wrap(candidate, font(token), color);
+        if g.size().x <= width {
+            return g;
+        }
+        head -= 1;
+    }
+    ui.painter()
+        .layout_no_wrap(ELLIPSIS.to_string(), font(token), color)
+}
+
 fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) {
     let top_bar = &cx.vm.top_bar;
     if top_bar.name.is_empty() {
         return;
     }
     let avail = (right - left).max(0.0);
-    let name_cap = if top_bar.summary.is_some() {
-        avail * 0.6
+    let natural_name = ui
+        .painter()
+        .layout_no_wrap(
+            top_bar.name.clone(),
+            font(&theme::BUTTON),
+            theme::TEXT_PRIMARY,
+        )
+        .size()
+        .x;
+    let natural_summary = top_bar.summary.as_ref().map_or(0.0, |s| {
+        ui.painter()
+            .layout_no_wrap(s.clone(), font(&theme::BODY), theme::TEXT_SECONDARY)
+            .size()
+            .x
+    });
+    // Both at full width when they fit. Otherwise the name keeps up to 60 % and the summary the rest.
+    let gap = if top_bar.summary.is_some() {
+        theme::S3
+    } else {
+        0.0
+    };
+    let name_cap = if natural_name + gap + natural_summary <= avail {
+        natural_name
+    } else if top_bar.summary.is_some() {
+        natural_name.min(avail * 0.6)
     } else {
         avail
     };
-    let name = line(
+    let name = middle_elide(
         ui,
         &top_bar.name,
         &theme::BUTTON,

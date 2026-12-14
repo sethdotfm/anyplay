@@ -146,6 +146,15 @@ fn go_to_evidence(cx: &mut Cx, fault: &Fault) {
     }
 }
 
+/// The width that the whole strip needs with no "+n MORE", so the top bar can leave the rest to the name.
+pub fn needed_width(ui: &Ui, faults: &[Fault]) -> f32 {
+    if faults.is_empty() {
+        return width_of(ui, labels::NO_FAULTS);
+    }
+    let widths: Vec<f32> = faults.iter().map(|f| width_of(ui, &f.label())).collect();
+    widths.iter().sum::<f32>() + theme::S2 * (widths.len() - 1) as f32
+}
+
 /// Draws the strip right-aligned so that it ends at `rect.right()`, inside `rect`.
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let h = theme::ANNUNCIATOR_HEIGHT;
