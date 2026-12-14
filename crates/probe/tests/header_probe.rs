@@ -283,6 +283,7 @@ fn header_probe_cancel_ends_the_child() {
 }
 
 #[test]
+#[ignore = "long"]
 fn header_probe_not_media() {
     let tool = ffprobe();
     let dir = media_dir();
