@@ -437,6 +437,35 @@ fn app_first_frame_time_logged() {
     assert!(ms > 0 && ms < 5000, "{ms}");
 }
 
+fn software_gl(renderer: &str) -> bool {
+    let r = renderer.to_lowercase();
+    [
+        "paravirtual",
+        "llvmpipe",
+        "softpipe",
+        "software",
+        "swrast",
+        "basic render",
+        "generic",
+    ]
+    .iter()
+    .any(|w| r.contains(w))
+}
+
+/// Records a skip for the job summary of `cargo xtask test-long`.
+fn skip(test: &str, reason: &str) {
+    use std::io::Write;
+    eprintln!("skipped {test}: {reason}");
+    if let Some(path) = std::env::var_os("ANYPLAY_SKIP_FILE")
+        && let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+    {
+        let _ = f.write_all(format!("{test}: {reason}\n").as_bytes());
+    }
+}
+
 /// mpv blocks property reads for ~200 ms while its video output waits for this thread to
 /// render, so a read before the first frame shows as a second, slower cluster of times.
 #[test]
@@ -444,6 +473,7 @@ fn app_first_frame_time_logged() {
 fn open_does_not_stall_on_mpv_before_first_frame() {
     for name in ["no_audio.mp4", "multichannel_16.mov"] {
         let f = media(name);
+        let mut renderer = String::new();
         let times: Vec<u64> = (0..6)
             .map(|_| {
                 let (code, _, err) = run_app(
@@ -452,6 +482,9 @@ fn open_does_not_stall_on_mpv_before_first_frame() {
                     Duration::from_secs(30),
                 );
                 assert_eq!(code, Some(0), "{err}");
+                if let Some(r) = err.split("gl-renderer=\"").nth(1) {
+                    renderer = r.split('"').next().unwrap_or("").to_owned();
+                }
                 err.split("first-frame-ms=")
                     .nth(1)
                     .and_then(|s| s.split_whitespace().next())
@@ -459,6 +492,16 @@ fn open_does_not_stall_on_mpv_before_first_frame() {
                     .unwrap_or_else(|| panic!("no trace line in: {err}"))
             })
             .collect();
+        // Software GL on a VM draws the first frame in 350 to 600 ms with no relation to mpv's
+        // 200 ms wait, so a spread of 150 ms proves nothing there.
+        if software_gl(&renderer) {
+            println!("{name}: first frame times {times:?} ms on {renderer:?}");
+            skip(
+                "open_does_not_stall_on_mpv_before_first_frame",
+                &format!("software GL ({renderer}); the spread is gated on a hardware GPU"),
+            );
+            return;
+        }
         let (min, max) = (times.iter().min().unwrap(), times.iter().max().unwrap());
         assert!(max - min < 150, "{name}: first frame times {times:?} ms");
     }

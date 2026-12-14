@@ -246,6 +246,15 @@ impl AnyPlay {
         fonts::install(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx);
         let loader = cc.get_proc_address.clone();
+        // A test reads this to tell a VM with software GL from the reference machine.
+        if std::env::var_os("ANYPLAY_TRACE").is_some_and(|v| !v.is_empty() && v != "0")
+            && let Some(gl) = &cc.gl
+        {
+            use eframe::glow::HasContext;
+            // SAFETY: the context is current on this thread inside the creation callback.
+            let name = unsafe { gl.get_parameter_string(eframe::glow::RENDERER) };
+            eprintln!("anyplay-trace gl-renderer=\"{name}\"");
+        }
         let surface = Surface::new(
             cc.egui_ctx.clone(),
             loader.unwrap_or_else(|| Arc::new(|_| std::ptr::null())),
