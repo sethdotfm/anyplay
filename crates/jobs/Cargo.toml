@@ -8,3 +8,20 @@ publish.workspace = true
 
 [lints.rust]
 unsafe_code = "allow"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+# Test child. An example is built for `cargo test` and never ships in the package.
+[[example]]
+name = "jobs_helper"
+path = "tests/helper/jobs_helper.rs"
