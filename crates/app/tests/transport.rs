@@ -1,3 +1,5 @@
+mod common;
+
 use anyplay_app::keys::{self, Binding, CMD, CMD_SHIFT, NONE};
 use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session, State};
 use anyplay_app::transport::{Cmd, TimeBase, TransportState, readout, snap_rate};
@@ -351,6 +353,9 @@ fn app_play_and_stop() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+    if common::no_opengl_skip("app_play_and_stop", out.status.code(), &text) {
+        return;
+    }
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert!(text.contains("play check: position"), "{text}");
 }

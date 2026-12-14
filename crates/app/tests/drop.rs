@@ -1,3 +1,5 @@
+mod common;
+
 use anyplay_app::drop::{HOVER_FRAME, hover};
 use anyplay_app::pointer;
 use anyplay_app::session::{Player, PlayerEvent, Session, State};
@@ -215,13 +217,23 @@ fn spawn_new_window() {
     let exe = Path::new(env!("CARGO_BIN_EXE_anyplay"));
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-media/h264_709.mp4");
     assert!(file.exists(), "run `cargo xtask gen-media` first");
-    let mut child = anyplay_app::spawn::command(exe, &file)
+    let mut cmd = anyplay_app::spawn::command(exe, &file);
+    // The real command shares no stdio; the test needs the exit message.
+    let mut child = cmd
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("starts");
     std::thread::sleep(Duration::from_millis(1500));
-    assert!(child.try_wait().unwrap().is_none(), "the new window exited");
-    child.kill().unwrap();
-    child.wait().unwrap();
+    let exited = child.try_wait().unwrap();
+    let _ = child.kill();
+    let out = child.wait_with_output().unwrap();
+    if let Some(status) = exited {
+        let err = String::from_utf8_lossy(&out.stderr);
+        if common::no_opengl_skip("spawn_new_window", status.code(), &err) {
+            return;
+        }
+        panic!("the new window exited: {status} {err}");
+    }
 }
 
 /// The new process must not hold what this one has open.

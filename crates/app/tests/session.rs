@@ -1,3 +1,5 @@
+mod common;
+
 use anyplay_app::cli::{Cli, CliError};
 use anyplay_app::measure::{LoudnessJob, NoTools, Tools, Wake};
 use anyplay_app::session::{FailKind, PictureInfo, Player, PlayerEvent, Session, State};
@@ -398,6 +400,9 @@ fn app_opens_file_and_shows_frame() {
         false,
         Duration::from_secs(30),
     );
+    if common::no_opengl_skip("app_opens_file_and_shows_frame", code, &err) {
+        return;
+    }
     assert_eq!(code, Some(0), "{out}\n{err}");
     assert!(out.contains("frame 0 on screen"), "{out}");
 }
@@ -410,6 +415,9 @@ fn app_reactive_when_empty() {
         true,
         Duration::from_secs(30),
     );
+    if common::no_opengl_skip("app_reactive_when_empty", code, &err) {
+        return;
+    }
     assert_eq!(code, Some(0), "{err}");
     assert!(err.contains("settled-frames="), "no frame count in: {err}");
     let settled = frames_without_input(&err, 2000);
@@ -466,6 +474,9 @@ fn app_first_frame_time_logged() {
         true,
         Duration::from_secs(30),
     );
+    if common::no_opengl_skip("app_first_frame_time_logged", code, &err) {
+        return;
+    }
     assert_eq!(code, Some(0), "{err}");
     let ms: u64 = err
         .split("first-frame-ms=")
@@ -491,20 +502,6 @@ fn software_gl(renderer: &str) -> bool {
     .any(|w| r.contains(w))
 }
 
-/// Records a skip for the job summary of `cargo xtask test-long`.
-fn skip(test: &str, reason: &str) {
-    use std::io::Write;
-    eprintln!("skipped {test}: {reason}");
-    if let Some(path) = std::env::var_os("ANYPLAY_SKIP_FILE")
-        && let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-    {
-        let _ = f.write_all(format!("{test}: {reason}\n").as_bytes());
-    }
-}
-
 /// mpv blocks property reads for ~200 ms while its video output waits for this thread to
 /// render, so a read before the first frame shows as a second, slower cluster of times.
 #[test]
@@ -513,6 +510,7 @@ fn open_does_not_stall_on_mpv_before_first_frame() {
     for name in ["no_audio.mp4", "multichannel_16.mov"] {
         let f = media(name);
         let mut renderer = String::new();
+        let mut no_gl = false;
         let times: Vec<u64> = (0..6)
             .map(|_| {
                 let (code, _, err) = run_app(
@@ -520,6 +518,14 @@ fn open_does_not_stall_on_mpv_before_first_frame() {
                     true,
                     Duration::from_secs(30),
                 );
+                no_gl |= common::no_opengl_skip(
+                    "open_does_not_stall_on_mpv_before_first_frame",
+                    code,
+                    &err,
+                );
+                if no_gl {
+                    return 0;
+                }
                 assert_eq!(code, Some(0), "{err}");
                 if let Some(r) = err.split("gl-renderer=\"").nth(1) {
                     renderer = r.split('"').next().unwrap_or("").to_owned();
@@ -531,11 +537,14 @@ fn open_does_not_stall_on_mpv_before_first_frame() {
                     .unwrap_or_else(|| panic!("no trace line in: {err}"))
             })
             .collect();
+        if no_gl {
+            return;
+        }
         // Software GL on a VM draws the first frame in 350 to 600 ms with no relation to mpv's
         // 200 ms wait, so a spread of 150 ms proves nothing there.
         if software_gl(&renderer) {
             println!("{name}: first frame times {times:?} ms on {renderer:?}");
-            skip(
+            common::skip(
                 "open_does_not_stall_on_mpv_before_first_frame",
                 &format!("software GL ({renderer}); the spread is gated on a hardware GPU"),
             );
@@ -567,8 +576,17 @@ fn window_keeps_drawing_after_first_frame_with_16_channels() {
             .spawn()
             .unwrap();
         std::thread::sleep(Duration::from_millis(3500));
-        child.kill().unwrap();
-        let err = String::from_utf8_lossy(&child.wait_with_output().unwrap().stderr).into_owned();
+        // A window that failed to open has exited already.
+        let _ = child.kill();
+        let out = child.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        if common::no_opengl_skip(
+            "window_keeps_drawing_after_first_frame_with_16_channels",
+            out.status.code(),
+            &err,
+        ) {
+            return;
+        }
         let at = |key: &str, line: &str| -> Option<u64> {
             line.split(key)
                 .nth(1)?
@@ -592,7 +610,7 @@ fn window_keeps_drawing_after_first_frame_with_16_channels() {
             .and_then(|r| r.split('"').next())
             && software_gl(r)
         {
-            skip(
+            common::skip(
                 "window_keeps_drawing_after_first_frame_with_16_channels",
                 &format!("software GL ({r}) cannot draw at the display rate"),
             );
