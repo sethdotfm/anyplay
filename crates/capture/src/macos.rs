@@ -1,0 +1,103 @@
+//! AVFoundation backend. Reads device lists and authorization status only. It must never call
+//! the access request, which is the one call that shows the system prompt.
+
+use objc2_av_foundation::{
+    AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio, AVMediaTypeVideo,
+};
+use objc2_core_media::CMVideoFormatDescriptionGetDimensions;
+use objc2_foundation::NSString;
+
+use crate::{AudioInput, Camera, Devices, Mode, Permission, normalize_modes};
+
+pub(crate) fn list() -> Devices {
+    let video = unsafe { AVMediaTypeVideo }.expect("AVMediaTypeVideo is always linked");
+    let audio = unsafe { AVMediaTypeAudio }.expect("AVMediaTypeAudio is always linked");
+    // The older call keeps FFmpeg's device order, and it lists without opening anything.
+    #[allow(deprecated)]
+    let (video_devices, audio_devices) = unsafe {
+        (
+            AVCaptureDevice::devicesWithMediaType(video),
+            AVCaptureDevice::devicesWithMediaType(audio),
+        )
+    };
+    Devices {
+        cameras: video_devices.iter().map(|d| camera(&d)).collect(),
+        audio_inputs: audio_devices
+            .iter()
+            .map(|d| AudioInput {
+                name: text(unsafe { d.localizedName() }),
+                unique_id: text(unsafe { d.uniqueID() }),
+            })
+            .collect(),
+        camera_permission: permission(unsafe {
+            AVCaptureDevice::authorizationStatusForMediaType(video)
+        }),
+        audio_permission: permission(unsafe {
+            AVCaptureDevice::authorizationStatusForMediaType(audio)
+        }),
+    }
+}
+
+fn camera(device: &AVCaptureDevice) -> Camera {
+    let mut modes = Vec::new();
+    for format in unsafe { device.formats() }.iter() {
+        let dims = unsafe { CMVideoFormatDescriptionGetDimensions(&format.formatDescription()) };
+        let (Ok(width), Ok(height)) = (u32::try_from(dims.width), u32::try_from(dims.height))
+        else {
+            continue;
+        };
+        for range in unsafe { format.videoSupportedFrameRateRanges() }.iter() {
+            let (min, max) = unsafe { (range.minFrameRate(), range.maxFrameRate()) };
+            // FFmpeg needs a rate inside the range, so offer both ends of a continuous one.
+            for fps in [max, min] {
+                if fps > 0.0 {
+                    modes.push(Mode { width, height, fps });
+                }
+            }
+        }
+    }
+    Camera {
+        name: text(unsafe { device.localizedName() }),
+        unique_id: text(unsafe { device.uniqueID() }),
+        modes: normalize_modes(modes),
+    }
+}
+
+fn text(s: objc2::rc::Retained<NSString>) -> String {
+    s.to_string()
+}
+
+pub(crate) fn permission(status: AVAuthorizationStatus) -> Permission {
+    match status {
+        AVAuthorizationStatus::Authorized => Permission::Granted,
+        AVAuthorizationStatus::NotDetermined => Permission::NotDetermined,
+        // Restricted and any status that a future macOS adds both mean "do not open".
+        _ => Permission::Denied,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_maps_to_permission() {
+        assert_eq!(
+            permission(AVAuthorizationStatus::NotDetermined),
+            Permission::NotDetermined
+        );
+        assert_eq!(
+            permission(AVAuthorizationStatus::Restricted),
+            Permission::Denied
+        );
+        assert_eq!(
+            permission(AVAuthorizationStatus::Denied),
+            Permission::Denied
+        );
+        assert_eq!(
+            permission(AVAuthorizationStatus::Authorized),
+            Permission::Granted
+        );
+        assert_eq!(permission(AVAuthorizationStatus(99)), Permission::Denied);
+    }
+}
