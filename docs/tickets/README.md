@@ -1,0 +1,146 @@
+# Tickets
+
+One ticket is one commit. Each ticket file gives the goal, the files it owns, what it depends on, what can run next to it, and its acceptance tests by name. A ticket is done when those tests exist with those names and pass, and the fast group passes.
+
+Rules for parallel work:
+
+- Two tickets can run at the same time if neither depends on the other and they own different files.
+- A ticket edits only the files that it owns. The app tickets 042 to 049 all edit `crates/app/src/session.rs`, so they are serial.
+- Tests marked "Long" run through `cargo xtask test-long`. Tests marked "Manual" need a person, and the result goes in the commit message.
+- If spike 001 rejects a design, update the ADR and the tickets that the spike's results file names before anyone starts them.
+
+## Waves
+
+Tickets in one wave can run in parallel once the waves before them are done. A ticket can start earlier if its own "Depends on" list is done.
+
+| Wave | Tickets | What exists after it |
+| --- | --- | --- |
+| 0 | 001, 002 | Spike results. Empty workspace |
+| 1 | 003, 005, 006, 008, 009, 010, 012, 015, 016, 024, 028, 029 | macOS deps, fast CI, audio test media, the pure parsers and models, theme and fonts |
+| 2 | 004, 007, 017, 018, 019, 025, 026, 030 | Windows deps, video test media, filter strings, tap reader, player core, device URLs, labels and buttons |
+| 3 | 011, 014, 020, 021, 022, 023, 027, 031 | Header probe, loudness scan, render, transport, tap in the player, live open, the UI contract |
+| 4 | 013, 032, 033, 034, 035, 039, 040, 041, 042 | Packet scan, most UI regions, the first runnable app |
+| 5 | 036, 037, 038, 043 | The other tabs, transport in the app |
+| 6 | 044, then 045, 046, 047, 048, 049 in order | The full app and the release loop |
+| 7 | 050, 051, 052 | Budgets checked, both packages |
+| 8 | 053, 054 | Long CI with packages, manual checklist |
+
+## Dependency graph
+
+```mermaid
+graph TD
+  001[001 spike] --> 003[003 deps macOS]
+  002[002 workspace] --> 003
+  002 --> 005[005 CI fast]
+  002 --> 006[006 media audio]
+  002 --> 008[008 probe model]
+  002 --> 009[009 timecode]
+  002 --> 010[010 color map]
+  002 --> 012[012 jobs]
+  002 --> 015[015 tap parser]
+  002 --> 016[016 meter model]
+  002 --> 024[024 capture macOS]
+  002 --> 028[028 theme]
+  002 --> 029[029 fonts]
+  003 --> 004[004 deps Windows]
+  005 --> 004
+  006 --> 007[007 media video]
+  001 --> 017[017 filter strings]
+  012 --> 018[018 tap reader]
+  015 --> 018
+  003 --> 019[019 player core]
+  024 --> 025[025 capture Windows]
+  001 --> 026[026 device URL]
+  024 --> 026
+  028 --> 030[030 labels, buttons]
+  029 --> 030
+  003 --> 011[011 header probe]
+  007 --> 011
+  008 --> 011
+  012 --> 011
+  011 --> 013[013 packet scan]
+  006 --> 014[014 loudness scan]
+  012 --> 014
+  015 --> 014
+  017 --> 014
+  019 --> 020[020 render]
+  007 --> 021[021 transport]
+  019 --> 021
+  006 --> 022[022 tap in player]
+  017 --> 022
+  018 --> 022
+  019 --> 022
+  010 --> 023[023 video values]
+  019 --> 023
+  019 --> 027[027 live open]
+  026 --> 027
+  008 --> 031[031 view model, shell]
+  009 --> 031
+  010 --> 031
+  016 --> 031
+  024 --> 031
+  030 --> 031
+  031 --> 032[032 top bar, fault strip]
+  031 --> 033[033 timeline, transport]
+  031 --> 034[034 meters]
+  031 --> 035[035 FILE tab, measure]
+  035 --> 036[036 VIDEO, AUDIO tabs]
+  035 --> 037[037 COLOR tab, badges]
+  035 --> 038[038 METADATA tab]
+  031 --> 039[039 drop overlay]
+  031 --> 040[040 live input bar]
+  031 --> 041[041 settings, errors]
+  020 --> 042[042 app window]
+  031 --> 042
+  021 --> 043[043 app transport]
+  033 --> 043
+  042 --> 043
+  022 --> 044[044 app meters]
+  034 --> 044
+  043 --> 044
+  013 --> 045[045 app probe, jobs, faults]
+  014 --> 045
+  023 --> 045
+  032 --> 045
+  036 --> 045
+  037 --> 045
+  038 --> 045
+  044 --> 045
+  039 --> 046[046 app drop, new window]
+  045 --> 046
+  025 --> 047[047 app live]
+  027 --> 047
+  040 --> 047
+  046 --> 047
+  041 --> 048[048 app settings]
+  047 --> 048
+  048 --> 049[049 release loop]
+  049 --> 050[050 bench]
+  049 --> 051[051 package macOS]
+  004 --> 052[052 package Windows]
+  049 --> 052
+  051 --> 053[053 CI long, packages]
+  052 --> 053
+  051 --> 054[054 checklist]
+  052 --> 054
+```
+
+The graph shows the main edges. The "Depends on" line in each ticket is the full list.
+
+## Tracks
+
+Five tracks can each have one builder for most of the project.
+
+| Track | Tickets | Crates |
+| --- | --- | --- |
+| Build and test base | 003, 004, 005, 006, 007, 053 | `deps/`, `xtask`, `.github` |
+| Probe and jobs | 008, 009, 010, 012, 011, 013 | `probe`, `jobs` |
+| Meters and player | 015, 016, 017, 018, 019, 020, 021, 022, 023, 014 | `meters`, `player` |
+| Capture and live | 024, 025, 026, 027 | `capture`, `player/src/live.rs` |
+| UI | 028, 029, 030, 031, then 032 to 041 in any order | `ui`, `assets/fonts` |
+
+The app track (042 to 049) starts when 020 and 031 are done and takes one builder. Packaging and the checklist (050 to 054) close the project.
+
+## Critical path
+
+001, 003, 019, 022, 044, 045, 049, 051, 053. The spike and the native deps build decide the date. Start 003 the day the spike gives its configure flags, and start 004 as soon as 003 builds, because Windows CI rounds are slow.

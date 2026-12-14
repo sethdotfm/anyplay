@@ -1,0 +1,194 @@
+# AnyPlay
+
+The words that the AnyPlay team uses for media verification. Each word has one meaning. UI text, code names and documents use these words.
+
+## People and modes
+
+**Operator**:
+The person who uses AnyPlay to verify media.
+_Avoid_: User, viewer
+
+**File**:
+The media source on disk.
+_Avoid_: Clip, media, asset
+
+**Session**:
+One open file or one open camera in one window, from open to close.
+_Avoid_: Document, project
+
+**File mode**:
+A session whose source is a media file.
+
+**Live mode**:
+A session whose source is a camera.
+_Avoid_: Capture mode, monitor mode
+
+**Window**:
+One AnyPlay process with at most one session.
+_Avoid_: Instance, tab
+
+## Sources
+
+**Camera**:
+A UVC video device that the computer sees.
+_Avoid_: Webcam, capture device, video input
+
+**Audio input**:
+A UAC audio device that the computer sees.
+_Avoid_: Microphone, sound card
+
+**Pairing**:
+The operator's choice of which audio input goes with a camera.
+
+**Track**:
+One video or audio stream in a container.
+_Avoid_: Stream (in UI text), essence
+
+**Channel**:
+One mono audio signal. A track has one or more channels. AnyPlay numbers channels across all audio tracks, from 1.
+_Avoid_: Track (for a mono signal), leg
+
+**Container**:
+The file format that holds the tracks (MOV, MP4, MKV, MXF, AVI).
+_Avoid_: Wrapper, format (alone)
+
+## Reading the file
+
+**Header probe**:
+The read of container and track headers that gives the stats, the colour tags and the metadata without reading the media data.
+_Avoid_: Scan, analysis
+
+**Job**:
+Work that reads the whole file. The operator starts the jobs with MEASURE FILE and can cancel them.
+_Avoid_: Task, background process, analysis
+
+**Packet scan**:
+The job that reads every packet header to give the bitrate graph, the keyframe interval, the exact frame count and the exact frame numbers.
+_Avoid_: Index, bitrate analysis
+
+**Loudness scan**:
+The job that decodes all audio in the file to give whole-file loudness and peak values.
+
+**Approximate**:
+A value computed from time and frame rate, not from a packet scan.
+_Avoid_: Estimated, rough
+
+## Audio
+
+**Audio tap**:
+The point in the playback audio path where AnyPlay measures every channel.
+_Avoid_: Probe, sniffer
+
+**Sample peak**:
+The largest absolute sample value in a period, in dBFS.
+
+**True peak**:
+The largest value of the reconstructed signal between samples, in dBTP, measured as in ITU-R BS.1770.
+
+**RMS**:
+The root mean square level of a channel over 300 ms, in dBFS.
+
+**Peak hold**:
+The mark that stays at the highest recent sample peak for 2 seconds.
+
+**Momentary loudness**:
+EBU R 128 loudness over 400 ms, in LUFS.
+
+**Short-term loudness**:
+EBU R 128 loudness over 3 seconds, in LUFS.
+
+**Integrated loudness**:
+EBU R 128 gated loudness from the last reset to now, in LUFS. Only a loudness scan gives the value for the whole file.
+_Avoid_: Programme loudness (unless from a loudness scan)
+
+**Monitor pair**:
+The two channels that the operator hears on the left and right outputs.
+_Avoid_: Output pair, listen bus
+
+**Mode row**:
+The row of SOLO, MUTE and MONITOR buttons that selects what a press on a meter does.
+
+**Solo**:
+To hear only the selected channels, on both outputs.
+
+**Mute**:
+To remove a channel from what the operator hears. Mute does not change the meters.
+
+**Silent channel**:
+A channel whose sample peak stays below -90 dBFS for 2 seconds of playback. The UI label is "NO SIGNAL".
+_Avoid_: Dead channel, empty channel
+
+**Clip**:
+A sample peak at or above -0.1 dBFS. The word never means a file.
+_Avoid_: Over, overload
+
+## Picture
+
+**Colour tag**:
+A value in the file that says how to read the picture: primaries, transfer, matrix or range.
+_Avoid_: Colour flag, colour metadata
+
+**Not set**:
+The file has no value for a colour tag.
+_Avoid_: Unknown, unspecified, missing
+
+**Assumed**:
+The value that the player used because a colour tag is not set.
+_Avoid_: Guessed, default
+
+**Tone-mapped**:
+An HDR picture that AnyPlay shows compressed to the SDR range of the display.
+
+**Dropped frame**:
+A video frame that the player did not show because decode or display was late.
+
+## Time and transport
+
+**Timecode**:
+The hours, minutes, seconds and frames label of a frame, counted from the start timecode.
+
+**Start timecode**:
+The timecode of the first frame, read from the file. If the file has none, it is 00:00:00:00.
+
+**Drop-frame**:
+The timecode count for 29.97 and 59.94 fps that skips frame labels to stay near clock time. A semicolon before the frames shows it.
+
+**Frame number**:
+The count of video frames from the first frame, which is frame 0.
+
+**Scrub**:
+To move the playhead by a drag on the timeline.
+
+**Frame step**:
+To move the playhead by one video frame.
+
+**Shuttle**:
+To play forward or backward at a speed that the operator selects with J and L.
+
+**Playhead**:
+The position in the file that the window shows.
+
+## Display rules
+
+**Dark cockpit**:
+The rule that the normal state has no colour, so that colour always means an abnormal state.
+
+**Caution**:
+An abnormal state that the operator must know about. It shows in amber.
+
+**Warning**:
+An abnormal state that makes the result wrong or stops playback. It shows in red.
+
+**Annunciator**:
+A labelled light in the fault strip that shows one caution or one warning.
+_Avoid_: Alert, notification, toast
+
+**Fault strip**:
+The row of annunciators in the top bar. It shows "NO FAULTS" when no caution or warning is active.
+_Avoid_: Status bar, status strip
+
+**Fault mark**:
+A mark on the timeline at the time of a clip, a decode error or a dropped frame.
+
+**Badge**:
+A short tag on the picture or next to a value that names a state.

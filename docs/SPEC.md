@@ -1,0 +1,502 @@
+# AnyPlay v1 specification
+
+Status: draft for build. Words in this document follow `GLOSSARY.md`. Decisions and their reasons are in `adr/`.
+
+## 1. Purpose
+
+An operator opens a recorded file or a camera and checks five things: audio is present, audio sounds right, the meters read correctly, the bitrate is as expected, and the colour tags are right. AnyPlay shows the values. The operator judges them.
+
+Three constraints shape every section.
+
+1. The app is light: a small package, low idle CPU, low RAM.
+2. Open is cheap and close is complete. The operator can close a file one second after open, and nothing stays behind.
+3. The operator has direct control. The app starts expensive work only when the operator asks.
+
+## 2. Platforms and formats
+
+| Item | v1 |
+| --- | --- |
+| macOS | 13 or later, Apple Silicon. Intel is built if the deps build allows it, and is not a release gate |
+| Windows | 10 and 11, x64. CI builds and tests it. The GUI is unverified until a person runs it (section 14) |
+| Video codecs | H.264, HEVC, ProRes |
+| Containers | MOV, MP4, MKV, MXF, AVI |
+| Audio codecs | PCM, AAC, AC-3, E-AC-3, MP2, MP3, ALAC, FLAC, Opus |
+| Camera formats | Raw YUV and MJPEG from UVC devices |
+| Signing | None. The Mac bundle is ad-hoc signed at build time |
+| Distribution | A zip on the internal file share |
+
+A file with a codec outside this list shows the error "CANNOT PLAY THIS FILE" with the codec name. The tabs still show the header probe.
+
+## 3. Session model
+
+A window has at most one session. The session states are below.
+
+| State | Meaning | What runs |
+| --- | --- | --- |
+| Empty | No source | No mpv core, no child process, no reader thread |
+| Opening | Source selected, first frame not shown yet | mpv core, header probe (file mode) |
+| Ready | First frame shown. Playback is stopped or playing | mpv core, audio tap reader, jobs if started |
+| Failed | The source did not open or stopped working | Nothing. The error text stays until the next open or close |
+| Closing | Release in progress | Release steps of section 10 |
+
+Open on a window that already has a session closes that session first.
+
+## 4. File mode
+
+### 4.1 Open
+
+The operator opens a file with OPEN, with a drop on the window, or with a path on the command line (`anyplay <path>`).
+
+On open, AnyPlay does two things in parallel and nothing else.
+
+1. It creates the mpv core and loads the file. Playback is stopped on the first frame. The setting "Play on open" changes this.
+2. It runs the header probe: one `ffprobe -show_format -show_streams -show_chapters` call that writes JSON. The call has a read limit (`-probesize 5M -analyzeduration 1M`) and a 5 second timeout.
+
+The picture does not wait for the header probe. If the probe fails or times out, playback continues and the fault strip shows "STATS NOT AVAILABLE".
+
+When mpv reports the track list, AnyPlay sets the audio tap graph (section 6). No audio decode runs while playback is stopped on the first frame.
+
+### 4.2 What open never does
+
+Open never reads the whole file, never builds an index, never measures loudness, never draws a bitrate graph. Those are jobs (section 8).
+
+### 4.3 Transport
+
+| Control | Key | Action |
+| --- | --- | --- |
+| PLAY | Space, L | Play forward at 1x. Each more L press goes to 2x, 4x, 8x |
+| STOP | Space, K | Stop on the current frame |
+| PLAY BACKWARD | J | Shuttle backward by repeated seeks, with no audio. Each more J press goes to 2x, 4x, 8x |
+| +1 FRAME | Right arrow | Frame step forward, with no audio |
+| -1 FRAME | Left arrow | Frame step backward, with no audio |
+| GO TO START | Home | Move the playhead to the first frame |
+| GO TO END | End | Move the playhead to the last frame |
+| Timeline | Drag or click | Scrub. Seeks are exact (frame-accurate), and the picture follows the drag |
+
+Space toggles between PLAY and STOP. Slow shuttle (K held with J or L) is out of scope.
+
+Forward shuttle above 1x keeps audio with pitch correction at 2x and has no audio at 4x and 8x. The meters show no level when audio is off.
+
+### 4.4 Timecode and frame number
+
+The timeline shows both, in a large monospace readout.
+
+- Timecode starts from the start timecode in the file. The probe looks for it in this order: the `timecode` tag of a timecode track, the `timecode` tag of the video track, the `timecode` tag of the container. If none exists, it is 00:00:00:00 and the readout has no badge, because a file without timecode is normal.
+- Drop-frame applies when the tag has a semicolon before the frames and the frame rate is 29.97 or 59.94.
+- The frame number is `round((playhead - first frame time) x frame rate)`. It is approximate and has "~" before it until a packet scan finishes. After the scan, the number comes from the scan and the mark goes away.
+- If the header probe marks the file as variable frame rate, the timecode has the "~" mark too.
+
+## 5. Live mode
+
+### 5.1 Open
+
+OPEN CAMERA opens the camera that the operator used last, or the first camera in the list, with its remembered mode and pairing. The picture area shows the camera at once, and the operator changes the camera, the mode or the audio input in the live input bar (section 7.11).
+
+AnyPlay opens the camera through libmpv with the device URL (`av://avfoundation:<video>:<audio>` on macOS, `av://dshow:video=<name>:audio=<name>` on Windows). The spike confirms the exact form and whether to address a device by name or by index. The player uses mpv's low-latency profile with no cache.
+
+### 5.2 Pairing
+
+A camera usually has no audio of its own, and its sound arrives on a separate audio input. The AUDIO IN selector shows every audio input and the choice "NO AUDIO". On the first open of a camera, AnyPlay selects the audio input whose name contains the camera name, or "NO AUDIO" if none matches. The operator can change the choice. AnyPlay remembers the last pairing for each camera name in the settings file.
+
+### 5.3 Differences from file mode
+
+| Item | Live mode |
+| --- | --- |
+| Timeline, scrub, J/K/L, frame step | Not shown. The timeline band holds the live input bar |
+| Transport band | The timecode readout shows the time since open. The transport buttons are disabled |
+| Jobs | Not available. MEASURE FILE is hidden |
+| FILE, VIDEO and AUDIO tabs | Device names, mode, measured frame rate, pixel format, dropped frames |
+| COLOR tab | Same readout. Cameras rarely set colour tags, so ASSUMED is common here and still shows |
+| Meters | Same as file mode. Integrated loudness counts from open or from RESET |
+
+### 5.4 Device loss and permission
+
+If the camera stops (unplugged, or taken by another app), the session goes to Failed with "CAMERA DISCONNECTED". AnyPlay does not reconnect. The operator opens the camera again.
+
+On macOS, if the system denies camera or microphone access, the session goes to Failed with "NO CAMERA PERMISSION" or "NO AUDIO INPUT PERMISSION" and one line that says where the system setting is.
+
+## 6. Audio and meters
+
+### 6.1 Channels
+
+AnyPlay numbers every channel across all audio tracks from 1, in track order. The limit is 32 channels. If the file has more, the meters show the first 32 and the caution "MORE THAN 32 CHANNELS. n NOT SHOWN".
+
+Both layouts are first-class: many mono tracks (MXF) and one multichannel track (MOV).
+
+### 6.2 What each meter shows
+
+For each channel:
+
+- a sample peak bar with peak hold (2 seconds), fall rate 20 dB per second
+- an RMS bar inside the peak bar (300 ms window)
+- the highest sample peak since the last reset, as a number
+- the NO SIGNAL and CLIP states (section 9)
+
+For loudness (EBU R 128): momentary, short-term and integrated loudness in LUFS, and true peak in dBTP.
+
+- The loudness source follows the monitor pair. If both channels of the pair are in one track with a stereo or surround layout, the source is that whole track, and the caption names the track.
+- In every other case (mono tracks, a pair across two tracks, a track with no standard layout) the source is the monitor pair itself, and the caption names the two channels.
+- Integrated loudness counts from the last seek, the last change of source, or the last RESET. The loudness scan gives the whole-file value in the AUDIO tab.
+
+The scale goes from 0 to -60 dBFS with marks at 0, -6, -12, -18, -20, -24, -40 and -60.
+
+### 6.3 Monitor, solo and mute
+
+- The monitor pair is two channels sent to the left and right outputs. The default is channels 1 and 2, or channel 1 on both outputs if there is one channel.
+- Soloed channels play on both outputs at equal level and replace the monitor pair until the solo set is empty.
+- Mute removes a channel from the outputs and does not change the meters.
+- The operator does all three with the mode row (section 7.5).
+- Solo, mute and pair changes do not reset the per-channel meters or the per-track loudness.
+
+### 6.4 Meter source
+
+The meters read from the audio tap inside mpv's audio path (ADR 0004). All audio tracks merge into one stream, a measuring stage writes sample peak and RMS for each channel and loudness for each qualifying track to a pipe, and a later stage builds the outputs from the monitor pair, solo and mute. Each value carries its time. AnyPlay shows a value when mpv's audio position reaches that time, so the meters match what the operator hears. No value between two screen frames is lost: a peak that falls between frames still moves the peak hold and the CLIP badge.
+
+If mpv has no audio output device, playback continues with a null output, the meters work, and the fault strip shows the caution "NO AUDIO OUTPUT".
+
+## 7. Screens and controls
+
+`DESIGN.md` owns how the UI looks: colours, type, sizes, spacing and component states. `docs/design/mock.html` is the reference render, with the states `#main`, `#normal`, `#empty`, `#drop` and `#live`. `crates/ui/src/theme.rs` mirrors the DESIGN.md tokens, and the two files change together.
+
+This section says what each region does. It does not repeat the values in DESIGN.md. If the two documents disagree about a look, DESIGN.md is right. If they disagree about behaviour, this section is right. Section 7.14 lists the known gaps.
+
+### 7.1 Rules for every control
+
+- Control sizes come from DESIGN.md. Anything that the operator uses during playback has the 48 or 64 size.
+- Every control works with the pointer and has a key. Hover shows the key.
+- A control acts on press and shows its new state in under 100 ms.
+- Grey is the normal state. Cyan shows the operator's own selection. Amber is a caution and red is a warning. Every amber or red state also has a text label.
+- Every number has a unit.
+- The window repaints only on input or on a state change, so that the idle budget of section 11 holds.
+
+### 7.2 Regions
+
+| Region | Holds |
+| --- | --- |
+| Top bar | OPEN, file or camera name, one-line summary, fault strip, SETTINGS, CLOSE |
+| Picture | The video, letterboxed and never stretched, with the video badges |
+| Timeline band | File mode: the timeline. Live mode: the input bar |
+| Transport band | Transport buttons, timecode readout, speed readout |
+| Right column | Meters with the mode row, loudness cells, tabbed readouts |
+
+In the Empty state the picture area shows OPEN FILE, OPEN CAMERA and one line of help. The other regions keep their place and show as disabled, so that the layout does not move on open.
+
+### 7.3 Top bar
+
+| Control | Action |
+| --- | --- |
+| OPEN | Shows two choices, FILE (Cmd/Ctrl+O, the system file dialog) and CAMERA (Cmd/Ctrl+Shift+O) |
+| Name | File name or camera name. Hover shows the full path. No action |
+| Summary | Container, duration and file size from the header probe. Empty until the probe returns |
+| Fault strip | Section 7.4 |
+| SETTINGS (Cmd/Ctrl+,) | Shows the settings sheet |
+| CLOSE (Cmd/Ctrl+W) | Closes the session. The window stays open in the Empty state |
+
+### 7.4 Fault strip
+
+The fault strip is the one place that lists every active caution and warning. Section 9 says which states have an annunciator.
+
+- With no active state, the strip shows one dark annunciator, "NO FAULTS".
+- Warnings come first, then cautions, each in order of first occurrence.
+- A press on an annunciator goes to the evidence. For a state with a time (clip, decode error, dropped frames) the playhead moves to the first occurrence. For a state with a value (assumed color tag, stats not available) the related tab opens.
+- If the strip is full, its last annunciator shows "+n MORE", and a press shows the full list.
+
+### 7.5 Meters and the mode row
+
+The mode row has SOLO, MUTE, MONITOR and RESET. SOLO, MUTE and MONITOR are modes, and one of them is always selected. SOLO is selected at open. The whole meter bar of a channel is the click target, and a press does the action of the selected mode.
+
+| Mode | A press on a channel |
+| --- | --- |
+| SOLO | Toggles solo for the channel. More than one channel can be in the solo set |
+| MUTE | Toggles mute for the channel |
+| MONITOR | The first press sets the left channel of the monitor pair. The second press sets the right channel |
+
+RESET is an action, not a mode. It clears the peak numbers, the clip lights, the fault marks for audio and the integrated loudness.
+
+Number keys 1 to 9 and 0 do the mode action on channels 1 to 10.
+
+Each channel shows the items that DESIGN.md lists for a meter channel. Brackets group the channels of one track and name it, for example "TRACK 2 · 5.1". Mono tracks that are next to each other share one bracket, for example "TRACKS 1-16 · MONO".
+
+### 7.6 Loudness cells
+
+Four cells show momentary, short-term and integrated loudness and true peak for one source. The caption names the source. The source follows the monitor pair (section 6.2).
+
+### 7.7 Timeline and transport
+
+- A press or drag on the timeline scrubs.
+- Fault marks on the timeline show the times of clips, decode errors and dropped frames that AnyPlay has seen during playback or that MEASURE FILE found.
+- The readout shows the timecode, the frame number, the frame rate and "DF" for drop-frame. An approximate frame number has "~" before it (section 4.4).
+- The transport buttons and keys are in section 4.3. The speed readout shows the shuttle speed.
+
+### 7.8 Tabs
+
+Five tabs: FILE, VIDEO, AUDIO, COLOR, METADATA. A value that the header probe cannot give shows "NOT IN HEADER". Values from MEASURE FILE have the caption "MEASURED".
+
+**FILE.** Container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. Then the MEASURE FILE button with its one line of help. While the jobs run, the button's place shows progress as a percentage and CANCEL. After the packet scan: the bit rate graph (one value for each second, for each track), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
+
+**VIDEO.** For each video track: codec, profile, level, frame size, display aspect, frame rate, frame rate type (CFR, or "VFR LIKELY" when the two header rates differ, or the measured fact after a packet scan), scan (progressive, or interlaced with field order), bit rate of the track, pixel format. Then decode (SOFTWARE, or HARDWARE with the decoder name) and dropped frames.
+
+**AUDIO.** For each audio track: codec, sample rate, bit depth, channel count, layout, bit rate of the track. After the loudness scan: for each channel the whole-file sample peak and whether it has signal, and for each loudness source the integrated loudness, loudness range and true peak.
+
+**COLOR.** One row for each value. Each row shows what the file says and, if the tag is not set, what the player used.
+
+| Field | File value | Player value |
+| --- | --- | --- |
+| Primaries | tag or NOT SET | value used, with ASSUMED if the tag is not set |
+| Transfer | tag or NOT SET | same rule |
+| Matrix | tag or NOT SET | same rule |
+| Range | tag or NOT SET | same rule |
+| Pixel format | from track header | |
+| Bit depth | from pixel format | |
+| Chroma subsampling | from pixel format | |
+| HDR mastering display (primaries, white point, minimum and maximum luminance) | track side data, or the first decoded frame | "NONE" |
+| MaxCLL, MaxFALL | track side data, or the first decoded frame | "NONE" |
+| Display | "TONE-MAPPED TO SDR" when the transfer is PQ or HLG. "DISPLAY CORRECTION ON" when the ICC setting is on | empty |
+
+The file values come from the header probe. The player values come from mpv after the first frame, which the player decodes anyway. No extra decode runs for this tab.
+
+**METADATA.** Every tag that ffprobe reports, as a tree grouped by container, track and chapter. A FIND field filters the tree by key or value as the operator types. COPY AS JSON puts the full ffprobe JSON on the clipboard. The fixed summary of the file is the FILE, VIDEO and AUDIO tabs, so this tab does not repeat it. Vendor binary metadata (camera maker blobs) is out of scope.
+
+### 7.9 Video badges
+
+Small tags on the picture show the color space, the range, and SDR or HDR. A tag has the caution style when its value is assumed. An HDR file shows "HDR · TONE-MAPPED" in the caution style.
+
+### 7.10 Drop overlay
+
+While a file hovers over the window, an opaque overlay covers the window.
+
+- If the window is Empty: one zone, "PLAY IN THIS WINDOW".
+- If the window has a session: two equal zones. "PLAY IN THIS WINDOW" has the line "Closes the current file." and "OPEN NEW WINDOW" has the line "Keeps the current file open." The zone under the pointer has the selection style.
+
+"OPEN NEW WINDOW" starts a second AnyPlay process with the path. The two windows share nothing (ADR 0007).
+
+If the drop has more than one file, AnyPlay uses the first and the fault strip shows the caution "ONE FILE ONLY". There is no playlist and AnyPlay registers no file associations.
+
+### 7.11 Live input bar
+
+In live mode the timeline band holds the LIVE tag and three selectors: VIDEO IN (camera), MODE (frame size and frame rate) and AUDIO IN (audio input, with the choice "NO AUDIO"). A change of any selector closes the session and opens it again with the new choice. The device lists are read when a selector opens. If there is no camera, VIDEO IN shows "NO CAMERA FOUND".
+
+### 7.12 Settings sheet
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| Play on open | Off | A file starts to play when it opens |
+| Hardware decode | Off | Uses `hwdec=auto-copy`. Applies at the next open |
+| Display color correction | Off | Uses the display ICC profile. When on, the COLOR tab says so |
+| Audio output | System default | Selects the output device |
+
+Settings live in one small file in the OS config directory. A missing or damaged file gives the defaults.
+
+### 7.13 Label vocabulary
+
+Every label comes from this table, from the field names in section 7.8, or from section 9. One word has one meaning. UI text uses American spelling ("COLOR"), as ASD-STE100 does.
+
+| Word | Meaning in AnyPlay | Not used for this |
+| --- | --- | --- |
+| OPEN | Start a session from a source | Load, import |
+| CLOSE | End the session | Eject, unload, exit |
+| PLAY | Move forward in time at a speed | Run, start |
+| STOP | Hold on the current frame | Pause, halt |
+| GO TO | Move the playhead to a named place | Jump, skip, seek |
+| MEASURE | Start the jobs | Scan, analyse, calculate |
+| CANCEL | End the jobs or a sheet with no result | Stop, abort |
+| RESET | Clear held values | Clear, zero |
+| FIND | Filter by typed text | Search, filter |
+| COPY | Put on the clipboard | Export |
+| FILE | The source on disk | Clip, media |
+| SOLO, MUTE, MONITOR | As in the glossary | |
+| NO SIGNAL | A silent channel | Silent, dead |
+| CLIP | A sample peak at the clip level | Over. Never a file |
+| NOT SET | The file has no value | Unknown, N/A |
+| NOT IN HEADER | The header probe cannot give the value | N/A, unknown |
+| ASSUMED | The player selected the value | Guessed, default |
+| MEASURED | The value comes from MEASURE FILE | Exact, scanned |
+
+The word list in `crates/ui/approved_words.txt` starts from this table. A person with the ASD-STE100 dictionary reviews it once before release (Open question 8).
+
+### 7.14 Gaps between this spec and the design
+
+The design owner must settle these. Until then the build follows the "build as" column.
+
+| Item | Gap | Build as |
+| --- | --- | --- |
+| CLOSE and SETTINGS | Not in the mock | Compact buttons at the right end of the top bar |
+| OPEN with a session open | The mock shows one OPEN button | A two-choice menu, FILE and CAMERA |
+| MODE selector | Not in the live input bar of the mock | A third selector between VIDEO IN and AUDIO IN |
+| MEASURE FILE in progress | No progress, CANCEL or result layout | Progress and CANCEL replace the button. Results are readout rows and one graph in the FILE tab |
+| Fault strip overflow | Not defined | "+n MORE" as in section 7.4 |
+| Error text in the picture area | Not in the mock | Label style, centered, with the warning color and one line of reason |
+| Settings sheet | Not in the mock | A modal panel with readout rows and default buttons |
+
+## 8. Jobs
+
+A job reads the whole file. MEASURE FILE in the FILE tab starts both jobs. They show one progress value as a percentage of file duration, CANCEL ends both, and close kills both. A job runs as a child process at low priority. Its results stay until close.
+
+| Job | Tool | Gives |
+| --- | --- | --- |
+| Packet scan | ffprobe packet list, no decode | Bitrate graph (one value for each second, for each track), minimum, mean and maximum bitrate, keyframe interval (minimum, usual, maximum), exact frame count, exact frame numbers, CONSTANT or VARIABLE frame rate as a fact |
+| Loudness scan | ffmpeg audio decode with the same measuring filters as the tap | For each channel: sample peak and whether it is silent for the whole file. For each qualifying track and for the monitor pair: integrated loudness, loudness range, true peak |
+
+Rules:
+
+- The two jobs run at the same time as two child processes. If one fails, the other continues.
+- The loudness scan does not start if the file has no audio.
+- The graph draws as results arrive. Clips that the loudness scan finds become fault marks on the timeline.
+- Playback continues during a job. If the file is on a slow share, playback can stutter, and the operator can cancel.
+- A job that fails shows "MEASUREMENT FAILED" with the tool's last error line.
+- Jobs are not available in live mode.
+- MEASURE FILE on a file that already has results runs the jobs again and replaces the results.
+
+## 9. Abnormal states
+
+Normal is grey. This table is the complete list of states that have amber or red. "Strip" says if the state has an annunciator in the fault strip.
+
+| State and label | Level | Strip | Also shown | Trigger | Clears |
+| --- | --- | --- | --- | --- | --- |
+| CH n NO SIGNAL | Caution | Yes | Channel number | Sample peak below -90 dBFS for 2 s of playback | When level returns |
+| CH n CLIP | Warning | Yes | Clip light, fault mark | Sample peak at or above -0.1 dBFS | RESET |
+| Level above true-peak limit | Caution | No | Amber bar segment, true peak cell | True peak above -1 dBTP (setting) | When level falls |
+| TRUE PEAK | Warning | Yes | True peak cell | True peak above 0.0 dBTP | RESET |
+| COLOR ASSUMED | Caution | Yes | NOT SET and ASSUMED in the COLOR tab, video badge | A color tag is absent or "unspecified" | Never |
+| HDR · TONE-MAPPED | Caution | No | Video badge, COLOR tab | PQ or HLG transfer | Never |
+| DROPPED FRAMES | Caution | Yes | VIDEO tab count, fault marks | Counter above 0 | RESET |
+| VFR LIKELY, VFR | Caution | No | VIDEO tab | Header rates differ, or packet scan result | Never |
+| DECODE ERROR | Warning | Yes | Fault marks | mpv reports a decode error | Next open |
+| CANNOT PLAY THIS FILE | Warning | Yes | Picture area, with the reason | mpv cannot load the file | Next open or close |
+| FILE NOT FOUND, CANNOT READ FILE | Warning | Yes | Picture area | Open fails, or a read fails during playback (the share went away) | Next open or close |
+| STATS NOT AVAILABLE | Caution | Yes | Tabs | Header probe failed or timed out | Next open |
+| MEASUREMENT FAILED | Warning | Yes | FILE tab, with the tool's last error line | A job exited with an error | Next MEASURE FILE |
+| CAMERA DISCONNECTED | Warning | Yes | Picture area | Device stops | Next open |
+| NO CAMERA PERMISSION, NO AUDIO INPUT PERMISSION | Warning | Yes | Picture area | System denied access | Next open |
+| NO AUDIO OUTPUT | Caution | Yes | | No output device | Device returns |
+| MORE THAN 32 CHANNELS | Caution | Yes | Meters | Channel count above 32 | Never |
+| NO AUDIO IN FILE | Caution | Yes | Meters | No audio track | Never |
+| ONE FILE ONLY | Caution | Yes | | A drop had more than one file | Next open or 10 s |
+
+The "~" mark on an approximate frame number is grey. It is not a fault.
+
+A read error during playback puts the session in Failed and runs the release steps, so the file handle is free even after an error.
+
+## 10. Resource lifecycle
+
+### 10.1 What a session owns
+
+- one mpv core and its render context
+- one tap pipe and one reader thread
+- zero to two job child processes
+- the header probe child process, for at most 5 seconds
+- probe results and job results in memory
+
+### 10.2 Release steps
+
+Close, open-over, window close, device loss and read error all run the same steps in this order.
+
+1. Kill every child process of the session and wait for each to exit.
+2. Tell mpv to stop. Free the render context on the GL thread.
+3. Destroy the mpv core. This closes the file handles and the write end of the tap pipe.
+4. The reader thread sees end of stream and ends. Remove the pipe.
+5. Drop probe and job results.
+
+The UI shows the Empty state as soon as step 1 starts. Steps 3 and 4 run on a release thread so that a slow share cannot freeze the window. At window close, the process waits up to 2 seconds for the release thread, then exits.
+
+### 10.3 Limits
+
+| Item | Limit |
+| --- | --- |
+| Child processes after close | 0 within 200 ms |
+| File handle on the media file | Released within 500 ms on a local disk. On Windows the file can be renamed or deleted after that time |
+| Open handles | Back to the baseline of the Empty state, with a tolerance of 4 |
+| RSS after close | Within 15 MB of the Empty baseline. No growth trend over 50 open and close cycles |
+| Child processes if AnyPlay crashes | None stay. Windows uses a job object. On macOS each child writes to a pipe that AnyPlay holds, so the child ends on its next write |
+
+The test `release_loop` (ticket 049) checks every row except the crash row, which has its own test in ticket 012.
+
+## 11. Performance budgets
+
+Reference machine: an M-series MacBook, local SSD. `cargo xtask bench` measures these (ticket 050). Windows numbers come from CI runners and are recorded, not gated.
+
+| Item | Budget |
+| --- | --- |
+| Launch to window | 700 ms |
+| Idle CPU, Empty state | Under 1% of one core. No repaint without input |
+| CPU, stopped on a frame | Under 2% of one core |
+| RSS, Empty state | 80 MB |
+| RSS, 1080p H.264 playing with 16 channels | 300 MB |
+| RSS, UHD HEVC 10-bit or UHD ProRes 422 HQ playing | 700 MB |
+| Open to first frame, 1080p H.264, local | 500 ms |
+| Open to first frame, UHD HEVC 10-bit or UHD ProRes 422 HQ, local | 1000 ms |
+| Open to first frame, SMB share | 2000 ms. Measured by hand, not in CI |
+| Header probe, local | 300 ms |
+| Scrub, 1080p H.264 | New frame within 150 ms of pointer movement |
+| Meter delay against sound | Under 50 ms |
+| Package size, unzipped | 60 MB target for each platform. CI fails above 80 MB |
+
+The demuxer cache is limited to 64 MB forward and 16 MB back so that a 200 GB file costs the same RAM as a small one.
+
+UHD 60 fps 10-bit HEVC with software decode can drop frames on the reference machine. This is allowed. The DROPPED FRAMES annunciator shows it, and the operator can turn on hardware decode. The spike records the measured frame drops.
+
+## 12. Display of colour
+
+- AnyPlay honours the colour tags of the file.
+- If a tag is not set, mpv selects a value by its own rules (from resolution), and the COLOR tab shows that value with ASSUMED.
+- The display ICC profile is not applied unless the operator turns the setting on.
+- HDR (PQ or HLG) is tone-mapped to SDR, with the "HDR · TONE-MAPPED" badge on the picture. HDR output to an HDR display is out of scope.
+- The picture is never stretched. Non-square pixels follow the aspect in the file.
+
+## 13. Packaging
+
+- macOS: `AnyPlay.app` with the binary, libmpv, the shared FFmpeg libraries, `ffprobe` and `ffmpeg` in the bundle. `Info.plist` has `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`. The build signs the bundle ad hoc.
+- Windows: a zip with `anyplay.exe`, `libmpv-2.dll`, the shared FFmpeg DLLs, `ffprobe.exe` and `ffmpeg.exe`. No installer.
+- There is one copy of FFmpeg in the package. libmpv, ffprobe and ffmpeg all link to the same shared libraries (ADR 0005).
+- A binary that Terminal starts gets Terminal's camera permission. The packaged app must be checked on its own (ticket 054).
+
+## 14. Test evidence
+
+| Layer | What | Where it runs |
+| --- | --- | --- |
+| Unit | Parsers, timecode math, meter model, colour mapping, filter strings, device URLs | Fast group, macOS and Windows CI |
+| UI | egui_kittest tests for each region, the drop overlay, the fault strip, the label word check, the theme against DESIGN.md | Fast group, macOS and Windows CI |
+| Media | Header probe, jobs, player and tap against generated media. Loudness and true peak within 0.1 of ffmpeg's ebur128 values. Sine levels within 0.1 dB | Long group, macOS and Windows CI, with no window |
+| Release | `release_loop`, 50 cycles | Long group, macOS and Windows CI |
+| Window | Real window with the mpv picture, drop, keys | macOS, by `cargo xtask bench` and by hand. CI runs it on macOS if the runner gives a GL context |
+| Packaged app | Camera and microphone permission, launch from Finder, size | By hand on macOS (ticket 054) |
+
+Windows statement: the dev machine is a Mac. CI is the only Windows evidence, and CI runners have no GPU and no camera. On Windows, the logic, the player without a window, and the release loop are tested. The window, the mpv picture in the GL context, drag and drop, the named pipe under a real audio device, and cameras are unverified until a person runs the checklist in `docs/VERIFICATION.md` on a Windows PC.
+
+Test media is generated by `cargo xtask gen-media` and is not in git (ADR 0010). The set: a sine at a known dBFS, 16 mono tracks with one silent, clipped audio, a 5.1 track, files with missing colour tags and with wrong colour tags, a VFR file, AVI, ProRes, 10-bit HEVC with HDR side data, MXF, drop-frame timecode, and a truncated file.
+
+## 15. Out of scope for v1
+
+- Pass or fail presets (v1.1). v1 shows values and the operator judges.
+- A warning when container and bitstream colour tags differ, and manual override of matrix and range (v1.1).
+- In, out, take and star metadata editing (v1.1, not designed).
+- Linux.
+- Code signing, notarisation, installers, auto-update.
+- Playlists, file associations, recent files.
+- Vendor binary metadata.
+- HDR output, waveform monitor, vectorscope, histogram.
+- Subtitles and captions.
+- Codecs outside section 2 (DNxHD, AV1, MPEG-2 and others).
+- Image sequences and network streams.
+- Recording from a camera.
+- Audio scrub and audio during backward play.
+- More than one session in a window.
+
+## 16. Open questions
+
+Each line gives the assumption that the spec uses until someone answers.
+
+1. Typical audio layouts. Assumed: both multi-mono MXF (up to 16 mono tracks) and multichannel MOV. Both are in the test media.
+2. Heaviest file. Assumed: UHD 60 fps 10-bit HEVC and UHD ProRes 422 HQ on an M-series laptop. The budgets in section 11 use these.
+3. Where files live. Assumed: local disk and SMB share, up to about 200 GB. SMB timing is measured by hand.
+4. Windows tester. Unknown. Until someone is named, the Windows GUI is unverified and the release notes must say so.
+5. Distribution. Assumed: a zip on the internal file share, no signing. macOS Gatekeeper will block a downloaded ad-hoc app until the operator clears the quarantine flag. The verification checklist gives the steps. Is that acceptable for operators?
+6. Play on open. Assumed: off, so that a file never makes sound before the operator presses PLAY.
+7. Settings location. Assumed: the OS config directory. If "portable" must mean that nothing is written outside the app folder, this changes.
+8. STE review. Assumed: the label table in section 7.13 is enough for the build, and one person checks it against the ASD-STE100 dictionary before release. Who?
+9. Design gaps. Section 7.14 lists seven places where this spec needs something that DESIGN.md and the mock do not show or define differently. Assumed: the "build as" column.
+10. More than one file in a drop. Assumed: the first file opens and the others are ignored with a message.
+11. NO SIGNAL and CLIP levels. Assumed: -90 dBFS for 2 seconds, and -0.1 dBFS. Confirm against house practice.
+12. Cameras to support. Assumed: any UVC camera that gives raw YUV or MJPEG. Which models do operators use, and do any need a fixed mode?
+13. Intel Mac. Assumed: built if cheap, not tested, not a release gate.
+14. Audio codecs. Assumed: the list in section 2. Is anything else recorded in house (for example Dolby E)?
