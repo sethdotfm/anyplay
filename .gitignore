@@ -1,0 +1,4 @@
+target/
+spike/media/
+.DS_Store
+/test-media/
