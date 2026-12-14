@@ -5,11 +5,13 @@ pub mod events;
 pub mod options;
 pub mod render;
 pub(crate) mod sys;
+pub mod transport;
 
 pub use core::{Core, Error, ObserveFormat, Track, TrackKind};
 pub use events::{EndReason, Event, LogLevel, LogLine, PropValue};
 pub use options::{AudioOut, Options, VideoOut};
 pub use render::{GlLoader, RenderContext, SwFormat, Waker};
+pub use transport::{Backend, SeekCoalescer, Shuttle, Transport};
 
 /// True when this build links libmpv. Without it `Core::create` returns `Error::Unavailable`.
 pub const LIBMPV_LINKED: bool = sys::LINKED;

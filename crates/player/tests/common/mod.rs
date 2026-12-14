@@ -161,8 +161,9 @@ pub mod sw {
                 _ => None,
             })
             .expect("file loaded");
-            let w = core.property_i64("width").unwrap() as usize;
-            let h = core.property_i64("height").unwrap() as usize;
+            // Audio-only files have no picture: a small target keeps the buffer valid.
+            let w = core.property_i64("width").unwrap_or(16) as usize;
+            let h = core.property_i64("height").unwrap_or(16) as usize;
             Harness {
                 rc,
                 core,
@@ -170,6 +171,16 @@ pub mod sw {
                 w,
                 h,
                 buf: vec![0; w * h * 4],
+            }
+        }
+
+        /// What the UI does on each update: take mpv's state, and draw when a frame is due. mpv
+        /// waits for the draw before it finishes a seek, so a test that never draws runs slowly.
+        pub fn service(&mut self) {
+            if self.rc.update() {
+                self.rc
+                    .render_sw(&mut self.buf, self.w, self.h, self.w * 4, SwFormat::Rgb0)
+                    .unwrap();
             }
         }
 

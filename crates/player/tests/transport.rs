@@ -1,0 +1,304 @@
+//! Transport against real mpv and the generated media. Frames come from the software renderer
+//! and the number burned into the picture, so no window is needed.
+
+mod common;
+
+use anyplay_player::{Core, Event, Options, Shuttle, Transport};
+use common::*;
+use std::time::{Duration, Instant};
+
+struct Rig {
+    h: sw::Harness,
+    t: Transport,
+    clock: Instant,
+}
+
+impl Rig {
+    fn open(name: &str) -> Rig {
+        let h = sw::Harness::open(name);
+        let mut t = Transport::new();
+        Transport::observe(&h.core).unwrap();
+        t.file_loaded(&h.core);
+        Rig {
+            h,
+            t,
+            clock: Instant::now(),
+        }
+    }
+
+    fn now(&self) -> f64 {
+        self.clock.elapsed().as_secs_f64()
+    }
+
+    /// Drains events into the transport and ticks it.
+    fn pump(&mut self) {
+        self.h.service();
+        while let Some(ev) = self.h.core.next_event(Duration::ZERO) {
+            let now = self.now();
+            self.t.on_event(&self.h.core, &ev, now).unwrap();
+        }
+        let now = self.now();
+        self.t.tick(&self.h.core, now).unwrap();
+    }
+
+    fn run_for(&mut self, d: Duration) {
+        let end = Instant::now() + d;
+        while Instant::now() < end {
+            self.pump();
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    }
+
+    fn seek_and_settle(&mut self, t: f64) -> u32 {
+        let now = self.now();
+        self.t.seek(&self.h.core, t, now).unwrap();
+        self.run_for(Duration::from_millis(250));
+        self.h.settled_frame()
+    }
+
+    fn frame_estimate(&self) -> Option<i64> {
+        self.h.core.property_i64("estimated-frame-number")
+    }
+}
+
+#[test]
+#[ignore = "long"]
+fn seek_is_frame_exact() {
+    let _g = serial();
+    for file in ["h264_709.mp4", "prores422hq.mov"] {
+        let mut r = Rig::open(file);
+        assert_eq!(r.t.frame_duration(), Some(0.04), "{file}");
+        // The time of frame 100, then times inside frames: the frame that holds the time shows.
+        for (time, frame) in [
+            (4.0, 100),
+            (0.0, 0),
+            (1.48, 37),
+            (1.499, 37),
+            (1.52, 38),
+            (4.959, 123),
+            (4.96, 124),
+            (100.0, 124),
+        ] {
+            assert_eq!(r.seek_and_settle(time), frame, "{file} seek {time}");
+            assert_eq!(
+                r.frame_estimate(),
+                Some(i64::from(frame)),
+                "{file} seek {time}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "long"]
+fn frame_step_forward_and_back() {
+    let _g = serial();
+    for file in ["h264_709.mp4", "prores422hq.mov"] {
+        let mut r = Rig::open(file);
+        assert_eq!(r.seek_and_settle(4.0), 100);
+        let now = r.now();
+        r.t.step_forward(&r.h.core, now).unwrap();
+        r.run_for(Duration::from_millis(200));
+        assert_eq!(r.h.settled_frame(), 101, "{file} +1");
+        r.t.step_back(&r.h.core, now).unwrap();
+        r.run_for(Duration::from_millis(200));
+        assert_eq!(r.h.settled_frame(), 100, "{file} -1");
+        r.t.step_back(&r.h.core, now).unwrap();
+        r.run_for(Duration::from_millis(200));
+        assert_eq!(r.h.settled_frame(), 99, "{file} -2");
+        assert_eq!(r.h.core.property_bool("pause"), Some(true));
+    }
+}
+
+#[test]
+#[ignore = "long"]
+fn go_to_end_shows_last_frame() {
+    let _g = serial();
+    let mut r = Rig::open("h264_709.mp4");
+    let now = r.now();
+    r.t.go_to_end(&r.h.core, now).unwrap();
+    r.run_for(Duration::from_millis(400));
+    assert_eq!(r.h.settled_frame(), 124);
+    // Stopped on the last frame, and the file is still open.
+    assert_eq!(r.h.core.property_bool("pause"), Some(true));
+    assert!(r.h.core.property_string("path").is_some());
+    assert_eq!(r.h.core.property_bool("idle-active"), Some(false));
+    assert_eq!(r.t.shuttle(), Shuttle::Stopped);
+    // Nothing closes it later.
+    r.run_for(Duration::from_millis(600));
+    assert!(r.h.core.property_string("path").is_some());
+    assert_eq!(r.h.settled_frame(), 124);
+
+    let now = r.now();
+    r.t.go_to_start(&r.h.core, now).unwrap();
+    r.run_for(Duration::from_millis(300));
+    assert_eq!(r.h.settled_frame(), 0);
+}
+
+#[test]
+#[ignore = "long"]
+fn forward_play_to_the_end_stops_on_the_last_frame() {
+    let _g = serial();
+    let mut r = Rig::open("h264_709.mp4");
+    let now = r.now();
+    r.t.seek(&r.h.core, 4.2, now).unwrap();
+    r.run_for(Duration::from_millis(250));
+    for _ in 0..4 {
+        let now = r.now();
+        r.t.press_l(&r.h.core, now).unwrap();
+    }
+    assert_eq!(r.t.shuttle(), Shuttle::Forward(8));
+    r.run_for(Duration::from_millis(1500));
+    assert_eq!(r.t.shuttle(), Shuttle::Stopped, "eof ends the shuttle");
+    assert_eq!(r.h.core.property_f64("speed"), Some(1.0));
+    assert_eq!(r.h.core.property_bool("mute"), Some(false));
+    assert_eq!(r.h.settled_frame(), 124);
+}
+
+#[test]
+#[ignore = "long"]
+fn shuttle_forward_speeds() {
+    let _g = serial();
+    let mut r = Rig::open("multichannel_16.mov");
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        let now = r.now();
+        r.t.press_l(&r.h.core, now).unwrap();
+        seen.push((
+            r.h.core.property_f64("speed").unwrap(),
+            r.h.core.property_bool("mute").unwrap(),
+            r.t.audio_on(),
+            r.h.core.property_bool("pause").unwrap(),
+        ));
+    }
+    let want = [
+        (1.0, false, true),
+        (2.0, false, true),
+        (4.0, true, false),
+        (8.0, true, false),
+        (8.0, true, false),
+    ];
+    for (got, w) in seen.iter().zip(want) {
+        assert_eq!((got.0, got.1, got.2), w);
+        assert!(!got.3, "playing");
+    }
+}
+
+#[test]
+#[ignore = "long"]
+fn shuttle_backward_moves_back() {
+    let _g = serial();
+    let mut r = Rig::open("gop_30.mp4");
+    r.seek_and_settle(5.0);
+    r.run_for(Duration::from_millis(200));
+    let start = r.h.core.property_f64("time-pos").unwrap();
+    assert!((start - 5.0).abs() < 0.1, "start {start}");
+
+    let now = r.now();
+    r.t.press_j(&r.h.core, now).unwrap();
+    assert_eq!(r.t.shuttle(), Shuttle::Backward(1));
+    r.run_for(Duration::from_millis(1000));
+    let pos = r.h.core.property_f64("time-pos").unwrap();
+    assert!(
+        (3.7..=4.3).contains(&pos),
+        "after 1 s backward from 5 s: {pos}"
+    );
+    assert_eq!(r.h.core.property_bool("mute"), Some(true), "audio off");
+    assert!(!r.t.audio_on());
+    // It paused itself: the picture moves by seeks, not by playing.
+    assert_eq!(r.h.core.property_bool("pause"), Some(true));
+    // The seeks were coalesced: far fewer than one per 8 ms tick.
+    assert!(r.t.seeks_sent() < 40, "seeks {}", r.t.seeks_sent());
+
+    // Faster backward reaches the start and stops there.
+    let now = r.now();
+    r.t.press_j(&r.h.core, now).unwrap();
+    r.t.press_j(&r.h.core, now).unwrap();
+    r.t.press_j(&r.h.core, now).unwrap();
+    assert_eq!(r.t.shuttle(), Shuttle::Backward(8));
+    r.run_for(Duration::from_millis(1000));
+    assert_eq!(r.t.shuttle(), Shuttle::Stopped);
+    r.run_for(Duration::from_millis(300));
+    assert_eq!(r.frame_estimate(), Some(0));
+}
+
+#[test]
+#[ignore = "long"]
+fn stop_cancels_shuttle() {
+    let _g = serial();
+    let mut r = Rig::open("multichannel_16.mov");
+    for presses in 1..=4 {
+        for forward in [true, false] {
+            for _ in 0..presses {
+                let now = r.now();
+                if forward {
+                    r.t.press_l(&r.h.core, now).unwrap();
+                } else {
+                    r.t.press_j(&r.h.core, now).unwrap();
+                }
+            }
+            r.run_for(Duration::from_millis(60));
+            let now = r.now();
+            r.t.stop(&r.h.core, now).unwrap();
+            assert_eq!(r.t.shuttle(), Shuttle::Stopped);
+            assert_eq!(r.h.core.property_f64("speed"), Some(1.0));
+            assert_eq!(r.h.core.property_bool("pause"), Some(true));
+            assert_eq!(r.h.core.property_bool("mute"), Some(false));
+            // Stopped means the playhead stays put.
+            // The audio device drains a little after the pause.
+            r.run_for(Duration::from_millis(250));
+            let a = r.h.core.property_f64("time-pos").unwrap();
+            r.run_for(Duration::from_millis(150));
+            let b = r.h.core.property_f64("time-pos").unwrap();
+            assert!(
+                (a - b).abs() < 0.001,
+                "playhead moved after stop: {a} -> {b}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "long"]
+fn scrub_follows_pointer() {
+    let _g = serial();
+    let mut r = Rig::open("gop_30.mp4");
+    let sent_before = r.t.seeks_sent();
+    // 100 requests in 100 ms across the file, ending at 7.0 s (frame 175).
+    let start = Instant::now();
+    for i in 0..100 {
+        let target = if i == 99 { 7.0 } else { f64::from(i) * 0.09 };
+        let now = r.now();
+        r.t.seek(&r.h.core, target, now).unwrap();
+        r.pump();
+        let due = start + Duration::from_millis(i as u64 + 1);
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+    }
+    r.run_for(Duration::from_millis(800));
+    let sent = r.t.seeks_sent() - sent_before;
+    assert!(sent <= 8, "{sent} seeks for 100 requests");
+    assert_eq!(r.frame_estimate(), Some(175));
+}
+
+#[test]
+#[ignore = "long"]
+fn play_toggle_plays_and_stops_with_audio() {
+    let _g = serial();
+    let core = Core::create(&Options::null()).unwrap();
+    core.load(&media("multichannel_16.mov")).unwrap();
+    core.wait_for(Duration::from_secs(10), |e| {
+        matches!(e, Event::FileLoaded).then_some(())
+    })
+    .unwrap();
+    let mut t = Transport::new();
+    t.file_loaded(&core);
+    t.toggle(&core, 0.0).unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(core.property_bool("pause"), Some(false));
+    assert!(core.property_f64("time-pos").unwrap() > 0.2);
+    t.toggle(&core, 0.5).unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    let a = core.property_f64("time-pos").unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(core.property_f64("time-pos"), Some(a));
+}
