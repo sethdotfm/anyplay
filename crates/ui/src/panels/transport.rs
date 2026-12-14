@@ -11,7 +11,7 @@ use egui::{Pos2, Rect, Ui, Vec2};
 
 /// Seven buttons at the DESIGN.md sizes need 592 px with 8 px gaps. The left column is 776 px
 /// wide inside its padding at the smallest window, so the gaps shrink to 4 px when the readout needs the room.
-const BUTTON_COUNT: usize = 7;
+const BUTTON_COUNT: usize = 6;
 
 pub fn speed_text(speed: f32) -> String {
     let magnitude = speed.abs();
@@ -73,8 +73,6 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let h = theme::BUTTON_TRANSPORT_HEIGHT;
     let top = cy - h / 2.0;
 
-    let buttons_width = 6.0 * theme::BUTTON_TRANSPORT_WIDTH + theme::BUTTON_TRANSPORT_PLAY_WIDTH;
-    let avail = rect.width() - 2.0 * pad;
     let timecode_w = width(
         ui,
         if t.timecode.is_empty() {
@@ -91,75 +89,75 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     };
     let detail_w = width(ui, &detail, &theme::DATA);
     let readout_w = timecode_w.max(detail_w);
-    let roomy =
-        buttons_width + (BUTTON_COUNT - 1) as f32 * theme::S2 + theme::S4 + readout_w <= avail;
-    let (gap, gap_between) = if roomy {
-        (theme::S2, theme::S4)
-    } else {
-        (theme::S1, theme::S3)
-    };
+    let (gap, gap_between) = (theme::S2, theme::S4);
 
-    let playing_forward = t.playing && t.speed > 0.0;
     let playing_backward = t.playing && t.speed < 0.0;
+    let shuttling_forward = t.playing && t.speed > 1.0;
     let enabled = !live;
-    let transport = Size::Transport;
+    let small = Size::Transport;
+    let space = labels::KEY_SPACE;
+    // The mock's six buttons. Play and stop share one toggle: Space and K stop, L and Space play.
     // (label, icon, size, selected, key hint, action)
+    let (toggle_label, toggle_icon, toggle_action) = if t.playing {
+        (labels::STOP, Icon::Pause, Action::Stop)
+    } else {
+        (labels::PLAY, Icon::Play, Action::Play)
+    };
     let buttons: [(&str, Icon, Size, bool, String, Action); BUTTON_COUNT] = [
         (
             labels::GO_TO_START,
             Icon::ToStart,
-            transport,
+            small,
             false,
             labels::KEY_HOME.into(),
             Action::GoToStart,
         ),
         (
-            labels::PLAY_BACKWARD,
-            Icon::Backward,
-            transport,
-            playing_backward,
-            labels::KEY_J.into(),
-            Action::PlayBackward,
-        ),
-        (
             labels::STEP_BACK,
             Icon::StepBack,
-            transport,
+            small,
             false,
             labels::KEY_LEFT.into(),
             Action::StepBack,
         ),
         (
-            labels::STOP,
-            Icon::Stop,
-            transport,
-            !t.playing,
-            format!("{}, {}", labels::KEY_SPACE, labels::KEY_K),
-            Action::Stop,
+            labels::PLAY_BACKWARD,
+            Icon::Backward,
+            small,
+            playing_backward,
+            labels::KEY_J.into(),
+            Action::PlayBackward,
         ),
         (
-            labels::PLAY,
-            Icon::Play,
+            toggle_label,
+            toggle_icon,
             Size::TransportPlay,
-            playing_forward,
-            format!("{}, {}", labels::KEY_SPACE, labels::KEY_L),
-            Action::Play,
+            t.playing && !playing_backward && !shuttling_forward,
+            format!(
+                "{space}, {}",
+                if t.playing {
+                    labels::KEY_K
+                } else {
+                    labels::KEY_L
+                }
+            ),
+            toggle_action,
+        ),
+        (
+            labels::PLAY_FORWARD,
+            Icon::Forward,
+            small,
+            shuttling_forward,
+            labels::KEY_L.into(),
+            Action::ShuttleForward,
         ),
         (
             labels::STEP_FORWARD,
             Icon::StepForward,
-            transport,
+            small,
             false,
             labels::KEY_RIGHT.into(),
             Action::StepForward,
-        ),
-        (
-            labels::GO_TO_END,
-            Icon::ToEnd,
-            transport,
-            false,
-            labels::KEY_END.into(),
-            Action::GoToEnd,
         ),
     ];
     let mut x = rect.left() + pad;

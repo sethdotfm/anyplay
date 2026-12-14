@@ -29,12 +29,11 @@ fn transport_buttons_return_actions() {
     let mut h = band(testing::normal_file(), W1440);
     let expected = [
         (labels::GO_TO_START, Action::GoToStart),
-        (labels::PLAY_BACKWARD, Action::PlayBackward),
         (labels::STEP_BACK, Action::StepBack),
-        (labels::STOP, Action::Stop),
+        (labels::PLAY_BACKWARD, Action::PlayBackward),
         (labels::PLAY, Action::Play),
+        (labels::PLAY_FORWARD, Action::ShuttleForward),
         (labels::STEP_FORWARD, Action::StepForward),
-        (labels::GO_TO_END, Action::GoToEnd),
     ];
     for (n, (label, action)) in expected.iter().enumerate() {
         h.get_by_label(label).click();
@@ -42,12 +41,48 @@ fn transport_buttons_return_actions() {
         assert_eq!(h.state().actions.len(), n + 1, "{label}");
         assert_eq!(h.state().actions.last(), Some(action), "{label}");
     }
+    // While playing, the 112 px button is STOP and returns Stop.
+    let mut h = band(playing(), W1440);
+    assert!(h.query_by_label(labels::PLAY).is_none());
+    h.get_by_label(labels::STOP).click();
+    h.run();
+    assert_eq!(h.state().actions, [Action::Stop]);
+}
+
+#[test]
+fn transport_has_the_six_buttons_of_the_mock() {
+    let h = band(testing::normal_file(), W1440);
+    let order = [
+        labels::GO_TO_START,
+        labels::STEP_BACK,
+        labels::PLAY_BACKWARD,
+        labels::PLAY,
+        labels::PLAY_FORWARD,
+        labels::STEP_FORWARD,
+    ];
+    let rects: Vec<Rect> = order.iter().map(|l| h.get_by_label(l).rect()).collect();
+    for pair in rects.windows(2) {
+        assert_eq!(
+            pair[1].left() - pair[0].right(),
+            theme::S2,
+            "gap between buttons"
+        );
+    }
+    assert!(h.query_by_label(labels::GO_TO_END).is_none());
+    assert!(
+        h.query_by_label(labels::STOP).is_none(),
+        "no separate STOP button"
+    );
 }
 
 #[test]
 fn transport_button_sizes() {
     let h = band(testing::normal_file(), W1440);
-    for label in [labels::GO_TO_START, labels::STOP, labels::STEP_FORWARD] {
+    for label in [
+        labels::GO_TO_START,
+        labels::PLAY_BACKWARD,
+        labels::STEP_FORWARD,
+    ] {
         let r = h.get_by_label(label).rect();
         assert_eq!(
             (r.width(), r.height()),
@@ -85,21 +120,32 @@ fn is_selected(h: &Harness<Panel>, label: &str) -> bool {
 fn transport_active_button_is_selected() {
     let mut h = band(playing(), W1440);
     h.run();
-    assert!(is_selected(&h, labels::PLAY));
-    assert!(!is_selected(&h, labels::STOP));
+    assert!(
+        is_selected(&h, labels::STOP),
+        "the toggle is selected while playing"
+    );
     assert!(!is_selected(&h, labels::PLAY_BACKWARD));
+    assert!(!is_selected(&h, labels::PLAY_FORWARD));
 
     let mut h = band(testing::normal_file(), W1440);
     h.run();
-    assert!(!is_selected(&h, labels::PLAY));
-    assert!(is_selected(&h, labels::STOP), "STOP marks the held frame");
+    assert!(
+        !is_selected(&h, labels::PLAY),
+        "nothing is selected on a held frame"
+    );
 
     let mut vm = playing();
     vm.transport.speed = -2.0;
     let mut h = band(vm, W1440);
     h.run();
     assert!(is_selected(&h, labels::PLAY_BACKWARD));
-    assert!(!is_selected(&h, labels::PLAY));
+    assert!(!is_selected(&h, labels::STOP));
+
+    let mut vm = playing();
+    vm.transport.speed = 4.0;
+    let mut h = band(vm, W1440);
+    h.run();
+    assert!(is_selected(&h, labels::PLAY_FORWARD));
 }
 
 fn seek_actions(h: &Harness<Panel>) -> Vec<Action> {
@@ -341,7 +387,7 @@ fn readout_fits_beside_the_buttons_at_every_size() {
             let mut h = band(vm, size);
             h.run();
             let r = region(size).transport;
-            let buttons_right = h.get_by_label(labels::GO_TO_END).rect().right();
+            let buttons_right = h.get_by_label(labels::STEP_FORWARD).rect().right();
             for (text, rect) in text_rects(&h) {
                 assert!(
                     rect.right() <= r.right() - theme::S3 + 0.5,
@@ -352,7 +398,7 @@ fn readout_fits_beside_the_buttons_at_every_size() {
                     "{size:?}: {text:?} overlaps the buttons: {rect:?}"
                 );
             }
-            for label in [labels::GO_TO_START, labels::GO_TO_END] {
+            for label in [labels::GO_TO_START, labels::STEP_FORWARD] {
                 let b = h.get_by_label(label).rect();
                 assert!(r.contains_rect(b), "{size:?}: {label} outside the band");
             }
@@ -364,7 +410,7 @@ fn readout_fits_beside_the_buttons_at_every_size() {
 fn transport_disabled_in_live() {
     let mut h = band(testing::live(), W1440);
     h.run();
-    for label in [labels::PLAY, labels::STOP, labels::GO_TO_START] {
+    for label in [labels::PLAY, labels::PLAY_FORWARD, labels::GO_TO_START] {
         h.get_by_label(label).click();
         h.run();
     }

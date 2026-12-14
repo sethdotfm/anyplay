@@ -12,6 +12,8 @@ pub enum Action {
     Play,
     Stop,
     PlayBackward,
+    /// L: play forward at 1x, then 2x, 4x and 8x with each more press.
+    ShuttleForward,
     StepForward,
     StepBack,
     GoToStart,
