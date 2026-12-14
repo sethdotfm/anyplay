@@ -285,9 +285,8 @@ mod sha256 {
 }
 
 /// Reads the import and export tables of a PE file (DLL or EXE), so the Windows output can be
-/// checked on any host without dumpbin.
-#[cfg(test)]
-mod pe {
+/// checked on any host without dumpbin. The Windows packager uses it too.
+pub(crate) mod pe {
     fn u16_at(d: &[u8], o: usize) -> Option<usize> {
         Some(u16::from_le_bytes(d.get(o..o + 2)?.try_into().ok()?) as usize)
     }
@@ -380,7 +379,14 @@ mod pe {
         }
     }
 
+    /// The optional header's Subsystem: 2 is a window program, 3 a console program.
+    pub fn subsystem(data: &[u8]) -> Option<u16> {
+        let pe = u32_at(data, 0x3c)?;
+        u16_at(data, pe + 24 + 68).map(|v| v as u16)
+    }
+
     /// Exported function names.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn exports(data: &[u8]) -> Option<Vec<String>> {
         let l = parse(data)?;
         let (rva, _) = *l.dirs.first()?;

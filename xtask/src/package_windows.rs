@@ -1,3 +1,701 @@
+//! The Windows zip of SPEC 13: one folder with `anyplay.exe`, `libmpv-2.dll`, the FFmpeg DLLs,
+//! `ffprobe.exe`, `ffmpeg.exe` and the license texts. The program links the MSVC target, and
+//! the DLLs come from the mingw cross build in `target/deps/windows-x64`.
+//!
+//! The icon, the manifest (DPI awareness) and the windows subsystem go in at link time from
+//! here, so `crates/app` stays free of Windows build code and dev builds keep their console.
+//! The CRT is linked statically: Windows has no vcruntime140.dll of its own.
+
+use crate::deps::pe;
+use crate::package::{
+    dir_size, run_checked, size_verdict, summary, target_dir, version, workspace_root,
+    write_notices,
+};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const PLATFORM: &str = "windows-x64";
+const TARGET: &str = "x86_64-pc-windows-msvc";
+const TOOLS: [&str; 2] = ["ffprobe.exe", "ffmpeg.exe"];
+const SUBSYSTEM_WINDOWS: u16 = 2;
+
+/// Windows ships these in System32 on every supported version. Names are lower case.
+const SYSTEM_DLLS: &[&str] = &[
+    "kernel32.dll",
+    "kernelbase.dll",
+    "ntdll.dll",
+    "user32.dll",
+    "gdi32.dll",
+    "advapi32.dll",
+    "shell32.dll",
+    "ole32.dll",
+    "oleaut32.dll",
+    "ws2_32.dll",
+    "bcrypt.dll",
+    "msvcrt.dll",
+    "ucrtbase.dll",
+    "shlwapi.dll",
+    "winmm.dll",
+    "avrt.dll",
+    "dwmapi.dll",
+    "opengl32.dll",
+    "d3d9.dll",
+    "dxgi.dll",
+    "d3d11.dll",
+    "dwrite.dll",
+    "secur32.dll",
+    "crypt32.dll",
+    "setupapi.dll",
+    "version.dll",
+    "imm32.dll",
+    "comdlg32.dll",
+    "comctl32.dll",
+    "shcore.dll",
+    "uxtheme.dll",
+    "rpcrt4.dll",
+    "iphlpapi.dll",
+    "dxva2.dll",
+    "userenv.dll",
+    "propsys.dll",
+    "mf.dll",
+    "mfplat.dll",
+    "mfreadwrite.dll",
+    "mmdevapi.dll",
+    "ksuser.dll",
+    "cfgmgr32.dll",
+    "powrprof.dll",
+    "wldap32.dll",
+    "winspool.drv",
+    "hid.dll",
+    "shell32.dll",
+];
+
+/// C++ and C runtimes that a clean Windows does not have, even when a CI image does.
+const NOT_SYSTEM_PREFIXES: &[&str] = &[
+    "vcruntime",
+    "msvcp",
+    "vcomp",
+    "concrt",
+    "mfc",
+    "libgcc",
+    "libstdc++",
+    "libwinpthread",
+];
+
+pub struct Built {
+    pub folder: PathBuf,
+    pub zip: PathBuf,
+}
+
+pub fn folder_name(version: &str) -> String {
+    format!("AnyPlay-{version}-windows-x64")
+}
+
 pub fn run(_args: &[String]) -> Result<(), String> {
-    Err("not implemented yet".into())
+    let built = build()?;
+    let bytes = dir_size(&built.folder)?;
+    let zip_bytes = std::fs::metadata(&built.zip)
+        .map_err(|e| e.to_string())?
+        .len();
+    let line = size_verdict(&folder_name(&version()?), bytes);
+    let zip_line = format!("{}: {:.1} MB", built.zip.display(), zip_bytes as f64 / 1e6);
+    summary(&format!(
+        "### Windows package\n\n- {}\n- {zip_line}\n",
+        line.as_ref().unwrap_or_else(|e| e)
+    ));
+    println!("{}\n{zip_line}", line?);
+    Ok(())
+}
+
+pub fn build() -> Result<Built, String> {
+    if !cfg!(windows) {
+        return Err("the Windows exe links with MSVC and is built on Windows; \
+            CI does it on windows-latest"
+            .into());
+    }
+    let deps = deps_dir()?;
+    let res = compile_resources()?;
+    let exe = build_release(&res)?;
+    let bytes = std::fs::read(&exe).map_err(|e| format!("{}: {e}", exe.display()))?;
+    if pe::subsystem(&bytes) != Some(SUBSYSTEM_WINDOWS) {
+        return Err(format!(
+            "{} is not a windows-subsystem program",
+            exe.display()
+        ));
+    }
+    stage_and_zip(&exe, &deps)
+}
+
+fn deps_dir() -> Result<PathBuf, String> {
+    let deps = target_dir().join("deps").join(PLATFORM);
+    if deps.join("bin").is_dir() {
+        Ok(deps)
+    } else {
+        Err(format!(
+            "{} is missing: run `cargo xtask deps`, or unpack the deps workflow artifact there",
+            deps.display()
+        ))
+    }
+}
+
+/// Stages the folder and zips it. The host does not matter, so tests can run it with a stand-in exe.
+pub fn stage_and_zip(exe: &Path, deps: &Path) -> Result<Built, String> {
+    let version = version()?;
+    let out_dir = target_dir().join("package").join("windows");
+    if out_dir.exists() {
+        std::fs::remove_dir_all(&out_dir).map_err(|e| e.to_string())?;
+    }
+    let folder = out_dir.join(folder_name(&version));
+    stage(exe, deps, &folder)?;
+    let missing = missing_imports(&folder)?;
+    if !missing.is_empty() {
+        return Err(format!(
+            "imports that the package does not hold:\n{}",
+            missing.join("\n")
+        ));
+    }
+    let zip = out_dir.join(format!("{}.zip", folder_name(&version)));
+    // bsdtar picks the zip format from the extension; Windows 10+ and macOS both ship it.
+    run_checked(
+        Command::new(bsdtar())
+            .args(["-a", "-c", "-f"])
+            .arg(&zip)
+            .arg("-C")
+            .arg(&out_dir)
+            .arg(folder_name(&version)),
+    )?;
+    Ok(Built { folder, zip })
+}
+
+fn bsdtar() -> PathBuf {
+    if cfg!(windows) {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        PathBuf::from(root).join("System32").join("tar.exe")
+    } else {
+        PathBuf::from("tar")
+    }
+}
+
+/// What to copy from `deps/<platform>/bin`, as file names. Every DLL goes in, so a library that
+/// FFmpeg gains later cannot be left out; the tools and libmpv must be there.
+pub fn files_from_deps(bin_names: &[String]) -> Result<Vec<String>, String> {
+    let lower = |s: &String| s.to_ascii_lowercase();
+    let mut out: Vec<String> = bin_names
+        .iter()
+        .filter(|n| lower(n).ends_with(".dll") || TOOLS.contains(&lower(n).as_str()))
+        .cloned()
+        .collect();
+    out.sort();
+    let mut missing = Vec::new();
+    for want in ["libmpv-2.dll", "ffprobe.exe", "ffmpeg.exe"] {
+        if !out.iter().any(|n| lower(n) == want) {
+            missing.push(want.to_string());
+        }
+    }
+    for prefix in [
+        "avcodec-",
+        "avformat-",
+        "avutil-",
+        "avfilter-",
+        "swscale-",
+        "swresample-",
+    ] {
+        if !out.iter().any(|n| lower(n).starts_with(prefix)) {
+            missing.push(format!("{prefix}*.dll"));
+        }
+    }
+    if missing.is_empty() {
+        Ok(out)
+    } else {
+        Err(format!("deps bin is missing: {}", missing.join(", ")))
+    }
+}
+
+fn stage(exe: &Path, deps: &Path, folder: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let bin = deps.join("bin");
+    let names: Vec<String> = std::fs::read_dir(&bin)
+        .map_err(|e| format!("{}: {e}", bin.display()))?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    for name in files_from_deps(&names)? {
+        std::fs::copy(bin.join(&name), folder.join(&name))
+            .map_err(|e| format!("cannot copy {name}: {e}"))?;
+    }
+    std::fs::copy(exe, folder.join("anyplay.exe"))
+        .map_err(|e| format!("cannot copy {}: {e}", exe.display()))?;
+    write_notices(folder, PLATFORM)
+}
+
+fn is_pe(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.ends_with(".exe") || n.ends_with(".dll")
+}
+
+fn system_dll(name: &str) -> bool {
+    if SYSTEM_DLLS.contains(&name)
+        || name.starts_with("api-ms-win-")
+        || name.starts_with("ext-ms-win-")
+    {
+        return true;
+    }
+    // On a Windows host the real System32 is the better list, minus the runtimes that a clean
+    // install lacks.
+    if cfg!(windows) && !NOT_SYSTEM_PREFIXES.iter().any(|p| name.starts_with(p)) {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        return Path::new(&root).join("System32").join(name).is_file();
+    }
+    false
+}
+
+/// Imports of every exe and DLL in `folder` that are neither in the folder nor in Windows.
+pub fn missing_imports(folder: &Path) -> Result<Vec<String>, String> {
+    let mut files: Vec<String> = std::fs::read_dir(folder)
+        .map_err(|e| format!("{}: {e}", folder.display()))?
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().to_ascii_lowercase())
+        .collect();
+    files.sort();
+    let mut missing = Vec::new();
+    for file in files.iter().filter(|f| is_pe(f)) {
+        let path = std::fs::read_dir(folder)
+            .map_err(|e| e.to_string())?
+            .filter_map(|e| e.ok())
+            .find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(file))
+            .map(|e| e.path())
+            .ok_or("file vanished")?;
+        let data = std::fs::read(&path).map_err(|e| e.to_string())?;
+        let imports = pe::imports(&data).ok_or_else(|| format!("{file} is not a PE file"))?;
+        for imp in imports {
+            let imp = imp.to_ascii_lowercase();
+            if !files.contains(&imp) && !system_dll(&imp) {
+                missing.push(format!("{file} imports {imp}"));
+            }
+        }
+    }
+    Ok(missing)
+}
+
+/// rc.exe from PATH, else the newest Windows SDK under Program Files (x86).
+fn find_rc() -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            let rc = dir.join("rc.exe");
+            if rc.is_file() {
+                return Ok(rc);
+            }
+        }
+    }
+    let pf =
+        std::env::var("ProgramFiles(x86)").unwrap_or_else(|_| "C:\\Program Files (x86)".into());
+    newest_sdk_rc(&Path::new(&pf).join("Windows Kits").join("10").join("bin"))
+        .ok_or_else(|| "rc.exe not found: install the Windows SDK".into())
+}
+
+/// `<bin>/<version>/x64/rc.exe` with the highest version folder, compared by number parts.
+fn newest_sdk_rc(bin: &Path) -> Option<PathBuf> {
+    let key = |name: &str| -> Vec<u32> { name.split('.').filter_map(|p| p.parse().ok()).collect() };
+    std::fs::read_dir(bin)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| {
+            (
+                key(&e.file_name().to_string_lossy()),
+                e.path().join("x64").join("rc.exe"),
+            )
+        })
+        .filter(|(k, rc)| !k.is_empty() && rc.is_file())
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, rc)| rc)
+}
+
+fn compile_resources() -> Result<PathBuf, String> {
+    let dir = workspace_root().join("packaging/windows");
+    let out = target_dir().join("package");
+    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let res = out.join("anyplay.res");
+    run_checked(
+        Command::new(find_rc()?)
+            .arg("/nologo")
+            .arg("/fo")
+            .arg(&res)
+            .arg("anyplay.rc")
+            // rc resolves the icon and manifest names against the working directory.
+            .current_dir(&dir),
+    )?;
+    Ok(res)
+}
+
+/// Link arguments for the packaged exe. The entry point stays Rust's `main`: link.exe would
+/// otherwise want WinMain for the windows subsystem.
+fn rustflags(res: &Path) -> String {
+    [
+        "-Ctarget-feature=+crt-static".to_string(),
+        "-Clink-arg=/SUBSYSTEM:WINDOWS".to_string(),
+        "-Clink-arg=/ENTRY:mainCRTStartup".to_string(),
+        format!("-Clink-arg={}", res.display()),
+    ]
+    .join("\x1f")
+}
+
+fn build_release(res: &Path) -> Result<PathBuf, String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    // `--target` keeps these flags off the build scripts.
+    run_checked(
+        Command::new(cargo)
+            .args(["build", "--release", "-p", "anyplay", "--target", TARGET])
+            .env("CARGO_ENCODED_RUSTFLAGS", rustflags(res))
+            .env_remove("RUSTFLAGS")
+            .env("ANYPLAY_REQUIRE_MPV", "1")
+            .current_dir(workspace_root()),
+    )?;
+    let exe = target_dir()
+        .join(TARGET)
+        .join("release")
+        .join("anyplay.exe");
+    if exe.is_file() {
+        Ok(exe)
+    } else {
+        Err(format!("{} was not built", exe.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    const DEPS_BIN: &[&str] = &[
+        "avcodec-63.dll",
+        "avdevice-63.dll",
+        "avfilter-12.dll",
+        "avformat-63.dll",
+        "avutil-61.dll",
+        "ffmpeg.exe",
+        "ffprobe.exe",
+        "libmpv-2.dll",
+        "swresample-7.dll",
+        "swscale-10.dll",
+    ];
+
+    #[test]
+    fn files_from_deps_takes_every_dll_and_both_tools() {
+        let mut all = names(DEPS_BIN);
+        all.extend(names(&[
+            "mpv.def",
+            "notes.txt",
+            "libfuture-1.dll",
+            "FFPROBE.EXE.bak",
+        ]));
+        let got = files_from_deps(&all).unwrap();
+        assert!(
+            got.contains(&"libfuture-1.dll".to_string()),
+            "a new DLL ships"
+        );
+        assert!(
+            !got.iter()
+                .any(|n| n.ends_with(".def") || n.ends_with(".txt") || n.ends_with(".bak"))
+        );
+        assert_eq!(got.len(), DEPS_BIN.len() + 1);
+    }
+
+    #[test]
+    fn files_from_deps_names_each_missing_piece() {
+        let err = files_from_deps(&names(&["avcodec-63.dll", "ffprobe.exe"])).unwrap_err();
+        for want in [
+            "libmpv-2.dll",
+            "ffmpeg.exe",
+            "avformat-*.dll",
+            "swscale-*.dll",
+        ] {
+            assert!(err.contains(want), "{err}");
+        }
+        assert!(!err.contains("ffprobe.exe"), "{err}");
+    }
+
+    #[test]
+    fn missing_imports_finds_a_dll_that_is_neither_shipped_nor_system() {
+        let dir = temp("imports");
+        std::fs::write(
+            dir.join("a.dll"),
+            pe::build_test_image(
+                &[
+                    "kernel32.dll",
+                    "b.dll",
+                    "VCRUNTIME140.dll",
+                    "api-ms-win-crt-heap-l1-1-0.dll",
+                ],
+                &[],
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("b.dll"),
+            pe::build_test_image(&["KERNEL32.dll", "nowhere.dll"], &[]),
+        )
+        .unwrap();
+        std::fs::write(dir.join("readme.txt"), "not a PE").unwrap();
+        let missing = missing_imports(&dir).unwrap();
+        assert_eq!(
+            missing,
+            [
+                "a.dll imports vcruntime140.dll",
+                "b.dll imports nowhere.dll"
+            ]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn missing_imports_rejects_a_dll_that_is_not_a_pe_file() {
+        let dir = temp("notpe");
+        std::fs::write(dir.join("broken.dll"), "text").unwrap();
+        assert!(missing_imports(&dir).unwrap_err().contains("not a PE"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn subsystem_is_read_from_the_optional_header() {
+        let mut image = pe::build_test_image(&["kernel32.dll"], &[]);
+        assert_eq!(pe::subsystem(&image), Some(0));
+        let at = 0x80 + 24 + 68;
+        image[at..at + 2].copy_from_slice(&SUBSYSTEM_WINDOWS.to_le_bytes());
+        assert_eq!(pe::subsystem(&image), Some(2));
+        assert_eq!(pe::subsystem(b"MZ"), None);
+    }
+
+    #[test]
+    fn rustflags_are_one_encoded_list_with_the_paths_intact() {
+        let flags = rustflags(Path::new("C:\\a b\\anyplay.res"));
+        let parts: Vec<&str> = flags.split('\x1f').collect();
+        assert_eq!(parts.len(), 4);
+        assert!(parts.contains(&"-Clink-arg=/SUBSYSTEM:WINDOWS"));
+        assert!(parts.contains(&"-Clink-arg=/ENTRY:mainCRTStartup"));
+        assert!(parts.contains(&"-Ctarget-feature=+crt-static"));
+        assert!(parts.contains(&"-Clink-arg=C:\\a b\\anyplay.res"));
+    }
+
+    #[test]
+    fn newest_sdk_rc_compares_versions_by_number() {
+        let bin = temp("sdk");
+        for v in [
+            "10.0.9999.0",
+            "10.0.22621.0",
+            "10.0.19041.0",
+            "x86",
+            "10.0.26100.0",
+        ] {
+            std::fs::create_dir_all(bin.join(v).join("x64")).unwrap();
+            if v != "10.0.26100.0" {
+                std::fs::write(bin.join(v).join("x64/rc.exe"), "").unwrap();
+            }
+        }
+        // 26100 has no rc.exe, and 9999 sorts above 22621 only as text.
+        assert_eq!(
+            newest_sdk_rc(&bin),
+            Some(bin.join("10.0.22621.0/x64/rc.exe"))
+        );
+        assert_eq!(newest_sdk_rc(&bin.join("none")), None);
+        std::fs::remove_dir_all(&bin).unwrap();
+    }
+
+    #[test]
+    fn the_resource_files_exist_and_the_manifest_asks_for_dpi_awareness() {
+        let dir = workspace_root().join("packaging/windows");
+        let rc = std::fs::read_to_string(dir.join("anyplay.rc")).unwrap();
+        assert!(rc.contains("anyplay.ico") && rc.contains("anyplay.manifest"));
+        assert!(dir.join("anyplay.ico").is_file());
+        let manifest = std::fs::read_to_string(dir.join("anyplay.manifest")).unwrap();
+        assert!(manifest.contains("PerMonitorV2"));
+    }
+
+    #[test]
+    fn the_folder_is_named_for_the_version_and_platform() {
+        assert_eq!(folder_name("0.1.0"), "AnyPlay-0.1.0-windows-x64");
+    }
+
+    fn temp(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("anyplay-win-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    // The package tests run on Windows CI against the real exe. On another host they stage a
+    // stand-in exe (a PE file that imports kernel32), so the layout and the dependency walk are
+    // still checked against the real DLLs from target/deps/windows-x64.
+    mod package {
+        use super::*;
+        use std::sync::OnceLock;
+
+        fn built() -> &'static Built {
+            static BUILT: OnceLock<Result<Built, String>> = OnceLock::new();
+            BUILT
+                .get_or_init(|| {
+                    if cfg!(windows) {
+                        build()
+                    } else {
+                        let dir = temp("standin");
+                        let exe = dir.join("anyplay.exe");
+                        std::fs::write(
+                            &exe,
+                            pe::build_test_image(&["kernel32.dll", "libmpv-2.dll"], &[]),
+                        )
+                        .map_err(|e| e.to_string())?;
+                        stage_and_zip(&exe, &deps_dir()?)
+                    }
+                })
+                .as_ref()
+                .unwrap_or_else(|e| panic!("cannot build the package: {e}"))
+        }
+
+        fn list_zip(zip: &Path) -> Vec<String> {
+            let out = Command::new(bsdtar()).arg("-tf").arg(zip).output().unwrap();
+            assert!(out.status.success());
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .map(str::to_string)
+                .collect()
+        }
+
+        fn unzip(zip: &Path, tag: &str) -> PathBuf {
+            let dir = temp(tag);
+            run_checked(
+                Command::new(bsdtar())
+                    .arg("-xf")
+                    .arg(zip)
+                    .arg("-C")
+                    .arg(&dir),
+            )
+            .unwrap();
+            dir.join(folder_name(&version().unwrap()))
+        }
+
+        #[test]
+        #[ignore = "long"]
+        fn zip_layout() {
+            let b = built();
+            let root = folder_name(&version().unwrap());
+            let entries = list_zip(&b.zip);
+            assert!(
+                entries.iter().all(|e| e.starts_with(&format!("{root}/"))),
+                "one folder: {entries:?}"
+            );
+            let has = |f: &str| entries.iter().any(|e| e == &format!("{root}/{f}"));
+            for f in [
+                "anyplay.exe",
+                "libmpv-2.dll",
+                "avcodec-63.dll",
+                "avformat-63.dll",
+                "avutil-61.dll",
+                "avfilter-12.dll",
+                "avdevice-63.dll",
+                "swscale-10.dll",
+                "swresample-7.dll",
+                "ffprobe.exe",
+                "ffmpeg.exe",
+                "GPL-3.0.txt",
+                "LGPL-2.1.txt",
+                "THIRD-PARTY-NOTICES.txt",
+                "OFL.txt",
+                "OFL-Mono.txt",
+                "SOURCES.txt",
+            ] {
+                assert!(has(f), "missing {f} in {entries:?}");
+            }
+            assert_eq!(
+                b.zip.file_name().unwrap().to_string_lossy(),
+                format!("{root}.zip")
+            );
+        }
+
+        #[test]
+        #[ignore = "long"]
+        fn zip_no_missing_dlls() {
+            let dir = unzip(&built().zip, "nomissing");
+            let missing = missing_imports(&dir).unwrap();
+            assert!(missing.is_empty(), "{}", missing.join("\n"));
+            // Every PE file was seen, not just a subset.
+            let pes = std::fs::read_dir(&dir)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .filter(|e| is_pe(&e.file_name().to_string_lossy()))
+                .count();
+            assert!(pes >= 10, "only {pes} PE files");
+            std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+        }
+
+        #[cfg(windows)]
+        #[test]
+        #[ignore = "long"]
+        fn zip_runs_from_other_path() {
+            use crate::package::run_bounded;
+            use std::time::Duration;
+            let dir = unzip(&built().zip, "runs");
+            // A path with a space, away from the checkout and its target/deps.
+            let moved = dir.parent().unwrap().join("Any Play");
+            std::fs::rename(&dir, &moved).unwrap();
+            let out = run_bounded(
+                Command::new(moved.join("anyplay.exe")).arg("--version"),
+                Duration::from_secs(30),
+            )
+            .unwrap();
+            assert!(
+                out.status.success(),
+                "--version exit {:?}: {}",
+                out.status.code(),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(
+                String::from_utf8_lossy(&out.stdout).contains(&version().unwrap()),
+                "{}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+            // CI has no GL context, so the open runs through the bundled ffprobe and its DLLs.
+            let media = target_dir().join("test-media/h264_709.mp4");
+            assert!(media.is_file(), "run `cargo xtask gen-media`");
+            let out = run_bounded(
+                Command::new(moved.join("ffprobe.exe"))
+                    .args(["-v", "error", "-show_format", "-i"])
+                    .arg(&media),
+                Duration::from_secs(30),
+            )
+            .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(String::from_utf8_lossy(&out.stdout).contains("format_name"));
+            std::fs::remove_dir_all(moved.parent().unwrap()).unwrap();
+        }
+
+        #[cfg(windows)]
+        #[test]
+        #[ignore = "long"]
+        fn zip_no_console_window() {
+            let dir = unzip(&built().zip, "subsystem");
+            let exe = std::fs::read(dir.join("anyplay.exe")).unwrap();
+            assert_eq!(pe::subsystem(&exe), Some(SUBSYSTEM_WINDOWS));
+            std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+            // `--version` still prints through redirected output; zip_runs_from_other_path
+            // checks that text.
+        }
+
+        #[test]
+        #[ignore = "long"]
+        fn zip_size() {
+            let line = size_verdict("windows folder", dir_size(&built().folder).unwrap()).unwrap();
+            println!("{line}");
+            println!(
+                "zip {:.1} MB",
+                std::fs::metadata(&built().zip).unwrap().len() as f64 / 1e6
+            );
+        }
+    }
 }

@@ -1,0 +1,4 @@
+// Compiled by `cargo xtask package` with rc.exe, run from this directory. Resource 1 of type
+// ICON is the exe icon, and RT_MANIFEST (24) holds the DPI awareness and long path settings.
+1 ICON "anyplay.ico"
+1 24 "anyplay.manifest"
