@@ -1,9 +1,15 @@
 use anyplay_app::cli::{Cli, CliError};
+use anyplay_app::measure::{LoudnessJob, NoTools, Tools, Wake};
 use anyplay_app::session::{FailKind, PictureInfo, Player, PlayerEvent, Session, State};
+use anyplay_jobs::CancelToken;
+use anyplay_meters::scan::{ScanError, ScanOutcome};
+use anyplay_probe::{MediaInfo, PacketScan, ProbeError};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -45,30 +51,51 @@ struct Rig {
 }
 
 fn rig(load_error: Option<&str>, create_error: Option<&str>) -> Rig {
+    rig_with(load_error, create_error, None)
+}
+
+fn rig_with(load_error: Option<&str>, create_error: Option<&str>, wake: Option<Wake>) -> Rig {
     let log: Log = Rc::default();
     let events: Rc<RefCell<Vec<PlayerEvent>>> = Rc::default();
     let (l, e) = (log.clone(), events.clone());
     let load_error = load_error.map(str::to_string);
     let create_error = create_error.map(str::to_string);
     let mut n = 0;
-    let session = Session::new(Box::new(move || {
-        n += 1;
-        l.borrow_mut().push(format!("create#{n}"));
-        if let Some(err) = &create_error {
-            return Err(err.clone());
-        }
-        Ok(Box::new(Fake {
-            log: l.clone(),
-            id: n,
-            events: e.clone(),
-            load_error: load_error.clone(),
-        }) as Box<dyn Player>)
-    }));
+    let session = Session::with_tools(
+        Box::new(move || {
+            n += 1;
+            l.borrow_mut().push(format!("create#{n}"));
+            if let Some(err) = &create_error {
+                return Err(err.clone());
+            }
+            Ok(Box::new(Fake {
+                log: l.clone(),
+                id: n,
+                events: e.clone(),
+                load_error: load_error.clone(),
+            }) as Box<dyn Player>)
+        }),
+        Arc::new(NoTools),
+        wake,
+    );
     Rig {
         session,
         log,
         events,
     }
+}
+
+/// A wake that counts probe threads as they end. The probe sends its answer before it wakes, so
+/// after `recv` the answer is waiting for the next `poll`.
+fn probe_wake() -> (Wake, Receiver<()>) {
+    let (tx, rx) = channel();
+    let tx = std::sync::Mutex::new(tx);
+    (
+        Arc::new(move || {
+            let _ = tx.lock().unwrap().send(());
+        }),
+        rx,
+    )
 }
 
 /// A real file, because open checks the path before it creates a player.
@@ -82,11 +109,15 @@ fn temp_file(name: &str) -> PathBuf {
 fn session_state_machine() {
     let a = temp_file("a");
     let b = temp_file("b");
-    let mut r = rig(None, None);
+    let (wake, probed) = probe_wake();
+    let mut r = rig_with(None, None, Some(wake));
     assert_eq!(*r.session.state(), State::Empty);
 
     r.session.open(&a);
     assert_eq!(*r.session.state(), State::Opening { path: a.clone() });
+    // The probe thread answers at any time and its answer is a change, so settle it first.
+    probed.recv().unwrap();
+    assert!(r.session.poll(), "the probe's answer is a change");
     assert!(!r.session.poll(), "no event, no change");
     r.events.borrow_mut().push(PlayerEvent::FirstFrame);
     assert!(r.session.poll());
@@ -102,9 +133,12 @@ fn session_state_machine() {
     assert_eq!(*r.session.state(), State::Opening { path: b.clone() });
     assert!(r.session.first_frame_time().is_none());
 
-    // A late first frame in Ready changes nothing.
+    // The first frame of b, then a late one in Ready that changes nothing.
+    probed.recv().unwrap();
+    assert!(r.session.poll(), "the probe of b answered");
     r.events.borrow_mut().push(PlayerEvent::FirstFrame);
-    r.session.poll();
+    assert!(r.session.poll());
+    assert_eq!(*r.session.state(), State::Ready { path: b.clone() });
     r.events.borrow_mut().push(PlayerEvent::FirstFrame);
     assert!(!r.session.poll());
 
@@ -120,6 +154,74 @@ fn session_state_machine() {
             .count(),
         2
     );
+}
+
+/// The header probe of a file named "slow" fails only after it is cancelled. Any other file's
+/// probe waits for `hold` to open and then reports no ffprobe.
+struct GatedTools {
+    hold: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Tools for GatedTools {
+    fn header(&self, file: &Path, cancel: &CancelToken) -> Result<MediaInfo, ProbeError> {
+        use std::sync::atomic::Ordering;
+        let slow = file.to_string_lossy().contains("slow");
+        while !cancel.is_cancelled() && (slow || self.hold.load(Ordering::SeqCst)) {
+            std::thread::yield_now();
+        }
+        NoTools.header(file, cancel)
+    }
+    fn packets(
+        &self,
+        f: &Path,
+        d: Option<f64>,
+        c: &CancelToken,
+        p: &mut dyn FnMut(u8),
+    ) -> Result<PacketScan, ProbeError> {
+        NoTools.packets(f, d, c, p)
+    }
+    fn loudness(
+        &self,
+        j: &LoudnessJob,
+        c: &CancelToken,
+        p: &mut dyn FnMut(f32),
+    ) -> Result<ScanOutcome, ScanError> {
+        NoTools.loudness(j, c, p)
+    }
+}
+
+#[test]
+fn probe_answer_of_the_previous_file_is_never_applied() {
+    let old = temp_file("slow");
+    let new = temp_file("new");
+    let hold = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (wake, probed) = probe_wake();
+    let log: Log = Rc::default();
+    let mut session = Session::with_tools(
+        Box::new(move || {
+            Ok(Box::new(Fake {
+                log: log.clone(),
+                id: 1,
+                events: Rc::default(),
+                load_error: None,
+            }) as Box<dyn Player>)
+        }),
+        Arc::new(GatedTools { hold: hold.clone() }),
+        Some(wake),
+    );
+    session.open(&old);
+    // Opening the next file cancels the old probe and waits for it, so its answer is sent
+    // (into a channel that nobody reads) before the new open returns.
+    session.open(&new);
+    probed.recv().unwrap();
+    assert!(!session.poll(), "the new probe has not answered");
+    assert!(session.file_view(false).faults.is_empty());
+    // Closing cancels the new probe, whose answer also goes nowhere.
+    session.close();
+    probed.recv().unwrap();
+    assert!(!session.poll());
+    assert!(session.file_view(false).faults.is_empty());
+    hold.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 
 #[test]
