@@ -185,6 +185,7 @@ labels! {
         HELP_CAMERA_WINDOWS = "Open Settings, then Privacy and security, then Camera.";
         HELP_AUDIO_INPUT_MAC = "Open System Settings, then Privacy and Security, then Microphone.";
         HELP_AUDIO_INPUT_WINDOWS = "Open Settings, then Privacy and security, then Microphone.";
+        NO_OPENGL = "ANYPLAY CANNOT OPEN THE WINDOW. THIS PC HAS NO OPENGL 2 DRIVER. INSTALL THE GRAPHICS DRIVER.";
     }
 
     // Key names for hover text (SPEC 4.3, 7.1).

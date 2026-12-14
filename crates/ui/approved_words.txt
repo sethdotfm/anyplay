@@ -175,3 +175,11 @@ privacy
 security
 microphone
 esc
+# Window error box (Windows)
+anyplay
+pc
+has
+opengl
+driver
+install
+graphics

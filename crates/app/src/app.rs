@@ -764,6 +764,7 @@ pub fn run(cli: Cli) -> i32 {
             .with_min_inner_size([1280.0, 720.0]),
         ..Default::default()
     };
+    let quiet_cli = cli.clone();
     let result = eframe::run_native(
         "anyplay",
         options,
@@ -771,6 +772,7 @@ pub fn run(cli: Cli) -> i32 {
     );
     if let Err(e) = result {
         eprintln!("anyplay: cannot open the window: {e}");
+        crate::dialog::window_failed(&e.to_string(), &quiet_cli);
         return 1;
     }
     exit.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or(0)

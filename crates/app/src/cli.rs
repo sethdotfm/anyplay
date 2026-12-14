@@ -47,6 +47,15 @@ impl std::fmt::Display for CliError {
 }
 
 impl Cli {
+    /// Any flag that only a test or a dev aid uses.
+    pub fn is_test_run(&self) -> bool {
+        self.exit_after_first_frame
+            || self.exit_after_ms.is_some()
+            || self.screenshot.is_some()
+            || self.check_play
+            || self.release_cycles.is_some()
+    }
+
     pub fn parse<I, S>(args: I) -> Result<Cli, CliError>
     where
         I: IntoIterator<Item = S>,
