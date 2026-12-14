@@ -1,0 +1,488 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use anyplay_ui::theme;
+use egui::Color32;
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Flatten the DESIGN.md front matter into `a.b.c -> raw value`. Handles only the 2-space
+/// nested `key: value` subset the file uses.
+fn front_matter() -> BTreeMap<String, String> {
+    let text = std::fs::read_to_string(repo_root().join("DESIGN.md")).unwrap();
+    let mut lines = text.lines();
+    assert_eq!(
+        lines.next(),
+        Some("---"),
+        "DESIGN.md must start with front matter"
+    );
+    let mut stack: Vec<(usize, String)> = Vec::new();
+    let mut map = BTreeMap::new();
+    for line in lines {
+        if line == "---" {
+            return map;
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        let (key, value) = line
+            .trim()
+            .split_once(':')
+            .expect("front matter line without colon");
+        let value = value.trim().trim_matches('"').to_string();
+        while stack.last().is_some_and(|(i, _)| *i >= indent) {
+            stack.pop();
+        }
+        let path: Vec<&str> = stack.iter().map(|(_, k)| k.as_str()).chain([key]).collect();
+        let path = path.join(".");
+        if value.is_empty() {
+            stack.push((indent, key.to_string()));
+        } else {
+            map.insert(path, value);
+        }
+    }
+    panic!("front matter has no closing ---");
+}
+
+fn group<'a>(fm: &'a BTreeMap<String, String>, prefix: &str) -> BTreeMap<String, &'a String> {
+    let p = format!("{prefix}.");
+    fm.iter()
+        .filter_map(|(k, v)| k.strip_prefix(&p).map(|rest| (rest.to_string(), v)))
+        .collect()
+}
+
+fn names_of<T>(table: &[(&str, T)]) -> Vec<String> {
+    let mut names: Vec<String> = table.iter().map(|(n, _)| n.to_string()).collect();
+    names.sort();
+    names
+}
+
+fn parse_hex(s: &str) -> Color32 {
+    let h = s
+        .strip_prefix('#')
+        .unwrap_or_else(|| panic!("not a hex color: {s}"));
+    assert_eq!(h.len(), 6, "{s}");
+    let n = u32::from_str_radix(h, 16).unwrap();
+    Color32::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
+}
+
+fn px(s: &str) -> f32 {
+    s.strip_suffix("px")
+        .unwrap_or_else(|| panic!("not px: {s}"))
+        .parse()
+        .unwrap()
+}
+
+fn em(s: &str) -> f32 {
+    s.strip_suffix("em")
+        .unwrap_or_else(|| panic!("not em: {s}"))
+        .parse()
+        .unwrap()
+}
+
+/// "0 16px" is (0, 16); "8px" is (8, 8).
+fn padding(s: &str) -> (f32, f32) {
+    let parts: Vec<f32> = s
+        .split_whitespace()
+        .map(|p| p.strip_suffix("px").unwrap_or(p).parse().unwrap())
+        .collect();
+    match parts.as_slice() {
+        [all] => (*all, *all),
+        [v, h] => (*v, *h),
+        other => panic!("unsupported padding {other:?}"),
+    }
+}
+
+fn resolve_color(fm: &BTreeMap<String, String>, s: &str) -> Color32 {
+    let name = s
+        .strip_prefix("{colors.")
+        .and_then(|r| r.strip_suffix('}'))
+        .unwrap_or_else(|| panic!("bad color ref {s}"));
+    parse_hex(
+        fm.get(&format!("colors.{name}"))
+            .unwrap_or_else(|| panic!("unknown color {name}")),
+    )
+}
+
+fn resolve_radius(fm: &BTreeMap<String, String>, s: &str) -> f32 {
+    let name = s
+        .strip_prefix("{rounded.")
+        .and_then(|r| r.strip_suffix('}'))
+        .unwrap_or_else(|| panic!("bad radius ref {s}"));
+    px(fm.get(&format!("rounded.{name}")).unwrap())
+}
+
+fn resolve_typography(s: &str) -> &str {
+    s.strip_prefix("{typography.")
+        .and_then(|r| r.strip_suffix('}'))
+        .unwrap_or_else(|| panic!("bad typography ref {s}"))
+}
+
+#[test]
+fn theme_matches_design_md() {
+    let fm = front_matter();
+
+    let colors = group(&fm, "colors");
+    assert_eq!(
+        colors.keys().cloned().collect::<Vec<_>>(),
+        names_of(theme::COLORS),
+        "color token sets differ"
+    );
+    for (name, value) in theme::COLORS {
+        assert_eq!(*value, parse_hex(colors[*name]), "color {name}");
+    }
+
+    let radii = group(&fm, "rounded");
+    assert_eq!(
+        radii.keys().cloned().collect::<Vec<_>>(),
+        names_of(theme::RADII),
+        "radius token sets differ"
+    );
+    for (name, value) in theme::RADII {
+        assert_eq!(*value, px(radii[*name]), "radius {name}");
+    }
+
+    let spacing = group(&fm, "spacing");
+    assert_eq!(
+        spacing.keys().cloned().collect::<Vec<_>>(),
+        names_of(theme::SPACING),
+        "spacing token sets differ"
+    );
+    for (name, value) in theme::SPACING {
+        assert_eq!(*value, px(spacing[*name]), "spacing {name}");
+    }
+
+    let typo = group(&fm, "typography");
+    let mut typo_names: Vec<String> = typo
+        .keys()
+        .filter_map(|k| k.split('.').next())
+        .map(String::from)
+        .collect();
+    typo_names.sort();
+    typo_names.dedup();
+    assert_eq!(
+        typo_names,
+        names_of(theme::TYPOGRAPHY),
+        "typography token sets differ"
+    );
+    for (name, t) in theme::TYPOGRAPHY {
+        let get = |field: &str| typo.get(&format!("{name}.{field}")).map(|s| s.as_str());
+        assert_eq!(Some(t.face.name()), get("fontFamily"), "{name} font family");
+        assert_eq!(t.size, px(get("fontSize").unwrap()), "{name} size");
+        assert_eq!(
+            t.weight,
+            get("fontWeight").unwrap().parse::<u16>().unwrap(),
+            "{name} weight"
+        );
+        assert_eq!(
+            t.letter_spacing,
+            get("letterSpacing").map_or(0.0, em),
+            "{name} letter spacing"
+        );
+        assert_eq!(
+            t.line_height,
+            get("lineHeight").map(|s| s.parse::<f32>().unwrap()),
+            "{name} line height"
+        );
+        let known = [
+            "fontFamily",
+            "fontSize",
+            "fontWeight",
+            "letterSpacing",
+            "lineHeight",
+        ];
+        for key in typo
+            .keys()
+            .filter_map(|k| k.strip_prefix(&format!("{name}.")))
+        {
+            assert!(
+                known.contains(&key),
+                "typography {name} has unmodelled field {key}"
+            );
+        }
+    }
+
+    let comps = group(&fm, "components");
+    let mut comp_names: Vec<String> = comps
+        .keys()
+        .filter_map(|k| k.split('.').next())
+        .map(String::from)
+        .collect();
+    comp_names.sort();
+    comp_names.dedup();
+    assert_eq!(
+        comp_names,
+        names_of(theme::COMPONENTS),
+        "component sets differ"
+    );
+    for (name, c) in theme::COMPONENTS {
+        let get = |field: &str| comps.get(&format!("{name}.{field}")).map(|s| s.as_str());
+        assert_eq!(
+            c.background,
+            get("backgroundColor").map(|s| resolve_color(&fm, s)),
+            "{name} background"
+        );
+        assert_eq!(
+            c.text,
+            get("textColor").map(|s| resolve_color(&fm, s)),
+            "{name} text color"
+        );
+        assert_eq!(
+            c.typography,
+            get("typography").map(resolve_typography),
+            "{name} typography"
+        );
+        assert_eq!(
+            c.rounded,
+            get("rounded").map(|s| resolve_radius(&fm, s)),
+            "{name} radius"
+        );
+        assert_eq!(c.height, get("height").map(px), "{name} height");
+        assert_eq!(c.width, get("width").map(px), "{name} width");
+        assert_eq!(c.padding, get("padding").map(padding), "{name} padding");
+        let known = [
+            "backgroundColor",
+            "textColor",
+            "typography",
+            "rounded",
+            "height",
+            "width",
+            "padding",
+        ];
+        for key in comps
+            .keys()
+            .filter_map(|k| k.strip_prefix(&format!("{name}.")))
+        {
+            assert!(
+                known.contains(&key),
+                "component {name} has unmodelled field {key}"
+            );
+        }
+    }
+}
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            rust_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// A `#rrggbb` or `#rgb` literal: '#' then 3 or 6 hex digits that do not continue into more.
+fn has_hex_literal(line: &str) -> bool {
+    let b = line.as_bytes();
+    for (i, &c) in b.iter().enumerate() {
+        if c != b'#' {
+            continue;
+        }
+        let digits = b[i + 1..]
+            .iter()
+            .take_while(|d| d.is_ascii_hexdigit())
+            .count();
+        if digits == 3 || digits == 6 {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn theme_no_color_outside_tokens() {
+    let mut files = Vec::new();
+    rust_files(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
+    assert!(!files.is_empty());
+    let mut hits = Vec::new();
+    for file in files
+        .iter()
+        .filter(|f| f.file_name().unwrap() != "theme.rs")
+    {
+        for (n, line) in std::fs::read_to_string(file).unwrap().lines().enumerate() {
+            // `Color32` as a type is fine; any constructor or named constant is not.
+            let bad = line.contains("Color32::")
+                || line.contains("Rgba::")
+                || line.contains("Hsva")
+                || line.contains("hex_color!")
+                || line.contains("Color32(")
+                || has_hex_literal(line)
+                || line.contains("from_gray")
+                || line.contains("from_black_alpha")
+                || line.contains("from_white_alpha");
+            if bad {
+                hits.push(format!("{}:{}: {}", file.display(), n + 1, line.trim()));
+            }
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "colors outside theme.rs:\n{}",
+        hits.join("\n")
+    );
+}
+
+#[test]
+fn scanner_detects_hex_literals() {
+    assert!(has_hex_literal("let c = \"#4cc2d9\";"));
+    assert!(has_hex_literal("// #fff"));
+    assert!(!has_hex_literal("#[derive(Debug)]"));
+    assert!(!has_hex_literal("r#\"raw\"#"));
+}
+
+fn is_grey(c: Color32) -> bool {
+    c.r() == c.g() && c.g() == c.b()
+}
+
+#[test]
+fn theme_state_colors_are_three() {
+    for (name, c) in theme::COLORS {
+        let allowed = theme::CHROMA_COLORS.contains(name);
+        if allowed {
+            assert!(!is_grey(*c), "{name} is listed as chroma but is grey");
+        } else {
+            assert!(is_grey(*c), "{name} has chroma but is not a state color");
+        }
+    }
+    let states: Vec<_> = theme::CHROMA_COLORS
+        .iter()
+        .filter(|n| !n.starts_with("on-"))
+        .collect();
+    assert_eq!(states, [&"select-cyan", &"caution-amber", &"warning-red"]);
+    for name in theme::CHROMA_COLORS {
+        assert!(
+            theme::COLORS.iter().any(|(n, _)| n == name),
+            "{name} is not a token"
+        );
+    }
+}
+
+fn luminance(c: Color32) -> f64 {
+    let lin = |v: u8| {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+}
+
+fn contrast(a: Color32, b: Color32) -> f64 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+#[test]
+fn theme_contrast() {
+    for text in [theme::TEXT_PRIMARY, theme::TEXT_SECONDARY] {
+        for bg in [theme::WINDOW, theme::PANEL] {
+            let ratio = contrast(text, bg);
+            assert!(ratio >= 4.5, "{text:?} on {bg:?} is {ratio:.2}:1");
+        }
+    }
+    // Text on each state fill must stay readable too.
+    for (text, bg) in [
+        (theme::ON_CAUTION, theme::CAUTION_AMBER),
+        (theme::ON_WARNING, theme::WARNING_RED),
+        (theme::ON_SELECT, theme::SELECT_CYAN),
+    ] {
+        assert!(contrast(text, bg) >= 4.5, "{text:?} on {bg:?}");
+    }
+}
+
+#[test]
+fn contrast_formula_matches_known_values() {
+    assert!(
+        (contrast(Color32::from_rgb(255, 255, 255), Color32::from_rgb(0, 0, 0)) - 21.0).abs()
+            < 1e-9
+    );
+    assert!(
+        (contrast(theme::TEXT_SECONDARY, theme::WINDOW) - 6.6).abs() < 0.1,
+        "DESIGN.md says 6.6:1"
+    );
+}
+
+#[test]
+fn theme_applies_to_egui() {
+    let ctx = egui::Context::default();
+    theme::apply(&ctx);
+    let style = ctx.style_of(egui::Theme::Dark);
+    let v = &style.visuals;
+
+    assert_eq!(style.animation_time, 0.0);
+    assert_eq!(v.window_shadow, egui::Shadow::NONE);
+    assert_eq!(v.popup_shadow, egui::Shadow::NONE);
+
+    let allowed: Vec<egui::CornerRadius> = theme::RADII
+        .iter()
+        .map(|(_, r)| egui::CornerRadius::same(*r as u8))
+        .collect();
+    let w = &v.widgets;
+    let radii = [
+        v.window_corner_radius,
+        v.menu_corner_radius,
+        w.noninteractive.corner_radius,
+        w.inactive.corner_radius,
+        w.hovered.corner_radius,
+        w.active.corner_radius,
+        w.open.corner_radius,
+    ];
+    for r in radii {
+        assert!(allowed.contains(&r), "corner radius {r:?} is not a token");
+    }
+    for state in [
+        &w.noninteractive,
+        &w.inactive,
+        &w.hovered,
+        &w.active,
+        &w.open,
+    ] {
+        assert_eq!(state.expansion, 0.0);
+    }
+
+    assert!(v.dark_mode);
+    assert_eq!(v.panel_fill, theme::PANEL);
+    assert_eq!(v.extreme_bg_color, theme::WINDOW);
+    assert_eq!(w.inactive.weak_bg_fill, theme::CONTROL);
+    assert_eq!(w.hovered.weak_bg_fill, theme::CONTROL_HOVER);
+    assert_eq!(w.active.bg_stroke.color, theme::TEXT_PRIMARY);
+    assert_eq!(v.selection.bg_fill, theme::SELECT_CYAN);
+    assert_eq!(style.spacing.interact_size.y, theme::BUTTON_COMPACT_HEIGHT);
+
+    assert_eq!(
+        style.text_styles[&egui::TextStyle::Body].size,
+        theme::BODY.size
+    );
+    assert_eq!(
+        style.text_styles[&egui::TextStyle::Button].size,
+        theme::BUTTON.size
+    );
+    assert_eq!(
+        style.text_styles[&egui::TextStyle::Heading].size,
+        theme::TIMECODE.size
+    );
+    assert_eq!(
+        style.text_styles[&egui::TextStyle::Monospace].family,
+        egui::FontFamily::Monospace
+    );
+}
+
+#[test]
+fn theme_applies_even_if_os_prefers_light() {
+    let ctx = egui::Context::default();
+    ctx.set_theme(egui::ThemePreference::Light);
+    theme::apply(&ctx);
+    for t in [egui::Theme::Dark, egui::Theme::Light] {
+        assert_eq!(ctx.style_of(t).visuals.panel_fill, theme::PANEL);
+    }
+    assert_eq!(ctx.theme(), egui::Theme::Dark);
+}
