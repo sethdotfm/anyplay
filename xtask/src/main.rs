@@ -2,6 +2,8 @@ mod bench;
 mod deps;
 mod gen_media;
 mod package;
+mod package_macos;
+mod package_windows;
 mod test_long;
 
 type Run = fn(&[String]) -> Result<(), String>;

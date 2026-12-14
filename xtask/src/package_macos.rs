@@ -1,0 +1,673 @@
+//! `AnyPlay.app` for Apple Silicon: the program, libmpv and the shared FFmpeg libraries, and the
+//! two FFmpeg tools, ad-hoc signed.
+//!
+//! Layout (one rpath each, no absolute paths):
+//! - `Contents/MacOS/anyplay`, rpath `@executable_path/../Frameworks`
+//! - `Contents/Frameworks/*.dylib`, rpath `@loader_path`
+//! - `Contents/MacOS/{ffprobe,ffmpeg}`, rpath `@executable_path/../Frameworks`. They sit next to
+//!   the program because that is where `anyplay-probe` looks first; a `Helpers` folder would need a
+//!   change there.
+//! - `Contents/Resources`: icon, license texts, `SOURCES.txt`
+
+use crate::package::{
+    dir_size, run_checked, run_output, size_verdict, summary, target_dir, version, workspace_root,
+    write_notices,
+};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const PLATFORM: &str = "macos-arm64";
+const FRAMEWORKS_RPATH: &str = "@executable_path/../Frameworks";
+const HELPERS: [&str; 2] = ["ffprobe", "ffmpeg"];
+
+pub struct Built {
+    pub app: PathBuf,
+    pub zip: PathBuf,
+}
+
+pub fn run(_args: &[String]) -> Result<(), String> {
+    if std::env::consts::ARCH != "aarch64" {
+        return Err("the macOS package is built on Apple Silicon".into());
+    }
+    let built = build()?;
+    let app_bytes = dir_size(&built.app)?;
+    let zip_bytes = std::fs::metadata(&built.zip)
+        .map_err(|e| e.to_string())?
+        .len();
+    let app_line = size_verdict("AnyPlay.app", app_bytes);
+    let zip_line = format!("{}: {:.1} MB", built.zip.display(), zip_bytes as f64 / 1e6);
+    summary(&format!(
+        "### macOS package\n\n- {}\n- {zip_line}\n",
+        app_line.as_ref().unwrap_or_else(|e| e)
+    ));
+    println!("{}\n{zip_line}", app_line?);
+    Ok(())
+}
+
+pub fn build() -> Result<Built, String> {
+    let version = version()?;
+    let deps = target_dir().join("deps").join(PLATFORM);
+    for f in ["bin/ffprobe", "bin/ffmpeg", "lib/libmpv.2.dylib"] {
+        if !deps.join(f).is_file() {
+            return Err(format!(
+                "{} is missing: run `cargo xtask deps` first",
+                deps.join(f).display()
+            ));
+        }
+    }
+    let exe = build_release(&deps)?;
+
+    let out_dir = target_dir().join("package").join("macos");
+    let app = out_dir.join("AnyPlay.app");
+    if out_dir.exists() {
+        std::fs::remove_dir_all(&out_dir).map_err(|e| e.to_string())?;
+    }
+    let contents = app.join("Contents");
+    let dirs = ["MacOS", "Frameworks", "Resources"].map(|d| contents.join(d));
+    for d in &dirs {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    let [macos, frameworks, resources] = dirs;
+    let helpers = macos.clone();
+
+    copy(&exe, &macos.join("anyplay"))?;
+    set_rpaths(&macos.join("anyplay"), &[FRAMEWORKS_RPATH])?;
+    for name in HELPERS {
+        copy(&deps.join("bin").join(name), &helpers.join(name))?;
+        set_rpaths(&helpers.join(name), &[FRAMEWORKS_RPATH])?;
+    }
+    for lib in frameworks_from(&deps.join("lib"))? {
+        copy(&lib.0, &frameworks.join(&lib.1))?;
+        set_rpaths(&frameworks.join(&lib.1), &["@loader_path"])?;
+    }
+
+    let plist = std::fs::read_to_string(workspace_root().join("packaging/macos/Info.plist"))
+        .map_err(|e| format!("cannot read packaging/macos/Info.plist: {e}"))?;
+    std::fs::write(contents.join("Info.plist"), render_plist(&plist, &version))
+        .map_err(|e| e.to_string())?;
+    copy(
+        &workspace_root().join("packaging/macos/AnyPlay.icns"),
+        &resources.join("AnyPlay.icns"),
+    )?;
+    write_notices(&resources, PLATFORM)?;
+
+    // Inside out: libraries, tools, then the program and the bundle.
+    let mut inner: Vec<PathBuf> = list(&frameworks)?;
+    inner.extend(HELPERS.iter().map(|n| helpers.join(n)));
+    for f in &inner {
+        sign(f)?;
+    }
+    sign(&app)?;
+    run_checked(
+        Command::new("codesign")
+            .args(["--verify", "--deep", "--strict"])
+            .arg(&app),
+    )?;
+    audit_links(&app).map_err(|e| e.join("\n"))?;
+
+    let zip = out_dir.join(format!("AnyPlay-{version}-macos-arm64.zip"));
+    // ditto keeps the signature and the file modes; zip(1) would drop extended attributes.
+    run_checked(
+        Command::new("ditto")
+            .args(["-c", "-k", "--keepParent"])
+            .arg(&app)
+            .arg(&zip),
+    )?;
+    Ok(Built { app, zip })
+}
+
+fn build_release(deps: &Path) -> Result<PathBuf, String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    // The pinned libmpv, never Homebrew's.
+    run_checked(
+        Command::new(cargo)
+            .args(["build", "--release", "-p", "anyplay"])
+            .env("MPV_LIB_DIR", deps.join("lib"))
+            .env("ANYPLAY_REQUIRE_MPV", "1")
+            .current_dir(workspace_root()),
+    )?;
+    let exe = target_dir().join("release/anyplay");
+    if exe.is_file() {
+        Ok(exe)
+    } else {
+        Err(format!("{} was not built", exe.display()))
+    }
+}
+
+fn copy(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::copy(from, to)
+        .map(|_| ())
+        .map_err(|e| format!("cannot copy {}: {e}", from.display()))
+}
+
+fn list(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .map(|e| e.map(|e| e.path()))
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    v.sort();
+    Ok(v)
+}
+
+/// The libraries to ship, as (file, name in Frameworks). Each real file goes in once, under the
+/// name that other files link to (its install name), so the bundle holds no symlinks.
+fn frameworks_from(lib_dir: &Path) -> Result<Vec<(PathBuf, String)>, String> {
+    let mut out = Vec::new();
+    for path in list(lib_dir)? {
+        let is_dylib = path.extension().is_some_and(|e| e == "dylib");
+        if !is_dylib
+            || std::fs::symlink_metadata(&path)
+                .map_err(|e| e.to_string())?
+                .is_symlink()
+        {
+            continue;
+        }
+        let id = run_output(Command::new("otool").arg("-D").arg(&path))?;
+        let name =
+            install_name(&id).ok_or_else(|| format!("{} has no install name", path.display()))?;
+        out.push((path, name));
+    }
+    Ok(out)
+}
+
+/// File name of the install name in `otool -D` output (a header line, then the name).
+fn install_name(otool_d: &str) -> Option<String> {
+    let id = otool_d.lines().nth(1)?.trim();
+    id.rsplit('/')
+        .next()
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
+}
+
+/// Dependencies in `otool -L` output, without the file's own header line.
+fn parse_links(otool_l: &str) -> Vec<String> {
+    otool_l
+        .lines()
+        .skip(1)
+        .filter_map(|l| {
+            let l = l.trim();
+            l.split(" (compatibility")
+                .next()
+                .filter(|s| !s.is_empty() && l.contains("(compat"))
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// `LC_RPATH` entries in `otool -l` output.
+fn parse_rpaths(otool_l: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut in_rpath = false;
+    for line in otool_l.lines() {
+        let line = line.trim();
+        if let Some(cmd) = line.strip_prefix("cmd ") {
+            in_rpath = cmd == "LC_RPATH";
+        } else if in_rpath && let Some(p) = line.strip_prefix("path ") {
+            out.push(p.split(" (offset").next().unwrap_or(p).to_string());
+            in_rpath = false;
+        }
+    }
+    out
+}
+
+/// Links that a bundle may have: its own files by rpath or relative path, and the system.
+fn link_allowed(dep: &str) -> bool {
+    [
+        "@rpath/",
+        "@executable_path/",
+        "@loader_path/",
+        "/System/",
+        "/usr/lib/",
+    ]
+    .iter()
+    .any(|p| dep.starts_with(p))
+}
+
+/// Makes the file's rpaths exactly `keep`. Absolute rpaths from the build (the checkout's
+/// `target/deps`, Homebrew) would let a dev machine run the bundle from outside it.
+fn set_rpaths(file: &Path, keep: &[&str]) -> Result<(), String> {
+    let have = parse_rpaths(&run_output(Command::new("otool").arg("-l").arg(file))?);
+    for r in have.iter().filter(|r| !keep.contains(&r.as_str())) {
+        run_checked(
+            Command::new("install_name_tool")
+                .args(["-delete_rpath", r])
+                .arg(file),
+        )?;
+    }
+    for r in keep.iter().filter(|r| !have.iter().any(|h| h == **r)) {
+        run_checked(
+            Command::new("install_name_tool")
+                .args(["-add_rpath", r])
+                .arg(file),
+        )?;
+    }
+    Ok(())
+}
+
+/// install_name_tool and the linker leave a stale signature, and arm64 refuses to run one.
+fn sign(path: &Path) -> Result<(), String> {
+    run_checked(
+        Command::new("codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(path),
+    )
+}
+
+fn is_macho(path: &Path) -> bool {
+    use std::io::Read;
+    let mut magic = [0u8; 4];
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut magic))
+        .is_ok()
+        && matches!(
+            magic,
+            [0xcf, 0xfa, 0xed, 0xfe] | [0xce, 0xfa, 0xed, 0xfe] | [0xca, 0xfe, 0xba, 0xbe]
+        )
+}
+
+fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    for p in list(dir)? {
+        let kind = std::fs::symlink_metadata(&p)
+            .map_err(|e| e.to_string())?
+            .file_type();
+        if kind.is_dir() {
+            walk(&p, out)?;
+        } else if kind.is_file() {
+            out.push(p);
+        }
+    }
+    Ok(())
+}
+
+/// Every Mach-O in the bundle: links only to the bundle or the system, `@rpath` names that exist
+/// in `Contents/Frameworks`, and no absolute rpath. Returns the problems.
+pub fn audit_links(app: &Path) -> Result<(), Vec<String>> {
+    let frameworks = app.join("Contents/Frameworks");
+    let mut files = Vec::new();
+    walk(app, &mut files).map_err(|e| vec![e])?;
+    let mut problems = Vec::new();
+    let mut seen = 0;
+    for f in files.iter().filter(|f| is_macho(f)) {
+        seen += 1;
+        let shown = f.strip_prefix(app).unwrap_or(f).display().to_string();
+        let links = run_output(Command::new("otool").arg("-L").arg(f));
+        let rpaths = run_output(Command::new("otool").arg("-l").arg(f));
+        let (Ok(links), Ok(rpaths)) = (links, rpaths) else {
+            problems.push(format!("{shown}: otool failed"));
+            continue;
+        };
+        for dep in parse_links(&links) {
+            if !link_allowed(&dep) {
+                problems.push(format!("{shown}: links outside the bundle: {dep}"));
+            } else if let Some(name) = dep.strip_prefix("@rpath/")
+                && !frameworks.join(name).is_file()
+            {
+                problems.push(format!("{shown}: {dep} is not in Contents/Frameworks"));
+            }
+        }
+        for r in parse_rpaths(&rpaths) {
+            if !r.starts_with('@') {
+                problems.push(format!("{shown}: absolute rpath {r}"));
+            }
+        }
+    }
+    if seen == 0 {
+        problems.push("no Mach-O file found in the bundle".into());
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}
+
+fn render_plist(template: &str, version: &str) -> String {
+    template.replace("@VERSION@", version)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OTOOL_L: &str = "target/release/anyplay:\n\t/usr/lib/libobjc.A.dylib (compatibility version 1.0.0, current version 228.0.0)\n\t@rpath/libmpv.2.dylib (compatibility version 2.0.0, current version 2.0.0)\n";
+    const OTOOL_RPATH: &str = "Load command 20\n          cmd LC_RPATH\n      cmdsize 40\n         path @executable_path/../lib (offset 12)\nLoad command 21\n          cmd LC_FUNCTION_STARTS\n      cmdsize 16\n         path nonsense\nLoad command 22\n          cmd LC_RPATH\n      cmdsize 72\n         path /Library/Developer/CommandLineTools/usr/lib/swift/macosx (offset 12)\n";
+
+    #[test]
+    fn links_are_read_without_the_header_line() {
+        assert_eq!(
+            parse_links(OTOOL_L),
+            ["/usr/lib/libobjc.A.dylib", "@rpath/libmpv.2.dylib"]
+        );
+    }
+
+    #[test]
+    fn rpaths_are_read_only_from_rpath_commands() {
+        assert_eq!(
+            parse_rpaths(OTOOL_RPATH),
+            [
+                "@executable_path/../lib",
+                "/Library/Developer/CommandLineTools/usr/lib/swift/macosx"
+            ]
+        );
+    }
+
+    #[test]
+    fn install_name_is_the_file_name_of_the_id() {
+        assert_eq!(
+            install_name("lib/libmpv.2.dylib:\n@rpath/libmpv.2.dylib\n").as_deref(),
+            Some("libmpv.2.dylib")
+        );
+        assert_eq!(install_name("only a header\n"), None);
+    }
+
+    #[test]
+    fn link_allowed_accepts_bundle_and_system_and_refuses_homebrew() {
+        for ok in [
+            "@rpath/libmpv.2.dylib",
+            "@loader_path/x.dylib",
+            "@executable_path/../Frameworks/x.dylib",
+            "/usr/lib/libSystem.B.dylib",
+            "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
+        ] {
+            assert!(link_allowed(ok), "{ok}");
+        }
+        for bad in [
+            "/opt/homebrew/opt/mpv/lib/libmpv.2.dylib",
+            "/usr/local/lib/libfoo.dylib",
+            "/Users/seth/Desktop/anyplay/target/deps/macos-arm64/lib/libmpv.2.dylib",
+            "/Library/Frameworks/X.framework/X",
+        ] {
+            assert!(!link_allowed(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn plist_gets_the_workspace_version() {
+        assert_eq!(
+            render_plist("<s>@VERSION@</s><t>@VERSION@</t>", "1.2.3"),
+            "<s>1.2.3</s><t>1.2.3</t>"
+        );
+    }
+
+    #[test]
+    fn is_macho_reads_the_magic_number() {
+        let dir = std::env::temp_dir().join(format!("anyplay-macho-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("m"), [0xcf, 0xfa, 0xed, 0xfe, 0]).unwrap();
+        std::fs::write(dir.join("t"), b"text").unwrap();
+        std::fs::write(dir.join("short"), [0xcf]).unwrap();
+        assert!(is_macho(&dir.join("m")));
+        assert!(!is_macho(&dir.join("t")));
+        assert!(!is_macho(&dir.join("short")));
+        assert!(!is_macho(&dir.join("missing")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // The bundle tests build the real package once per test run. They need the macOS deps in
+    // target/deps/macos-arm64 and test media from `cargo xtask gen-media`.
+    #[cfg(target_os = "macos")]
+    mod bundle {
+        use super::*;
+        use crate::package::run_bounded;
+        use std::sync::OnceLock;
+        use std::time::Duration;
+
+        fn bundle() -> &'static Built {
+            static BUILT: OnceLock<Result<Built, String>> = OnceLock::new();
+            BUILT
+                .get_or_init(build)
+                .as_ref()
+                .unwrap_or_else(|e| panic!("cannot build the bundle: {e}"))
+        }
+
+        fn media() -> PathBuf {
+            let p = target_dir().join("test-media/h264_709.mp4");
+            assert!(
+                p.is_file(),
+                "run `cargo xtask gen-media`: {} is missing",
+                p.display()
+            );
+            p
+        }
+
+        #[test]
+        #[ignore = "long"]
+        fn bundle_layout() {
+            let c = bundle().app.join("Contents");
+            for f in [
+                "MacOS/anyplay",
+                "Frameworks/libmpv.2.dylib",
+                "Frameworks/libavcodec.63.dylib",
+                "Frameworks/libavformat.63.dylib",
+                "Frameworks/libavutil.61.dylib",
+                "Frameworks/libavfilter.12.dylib",
+                "Frameworks/libavdevice.63.dylib",
+                "Frameworks/libswscale.10.dylib",
+                "Frameworks/libswresample.7.dylib",
+                "MacOS/ffprobe",
+                "MacOS/ffmpeg",
+                "Info.plist",
+                "Resources/AnyPlay.icns",
+                "Resources/OFL.txt",
+                "Resources/OFL-Mono.txt",
+                "Resources/GPL-3.0.txt",
+                "Resources/LGPL-2.1.txt",
+                "Resources/THIRD-PARTY-NOTICES.txt",
+                "Resources/SOURCES.txt",
+            ] {
+                assert!(c.join(f).is_file(), "missing Contents/{f}");
+            }
+            // One copy of FFmpeg and no symlinks that a zip could break.
+            let mut all = Vec::new();
+            walk(&bundle().app, &mut all).unwrap();
+            let links: Vec<_> = list(&c.join("Frameworks"))
+                .unwrap()
+                .into_iter()
+                .filter(|p| std::fs::symlink_metadata(p).unwrap().is_symlink())
+                .collect();
+            assert!(links.is_empty(), "{links:?}");
+            let avcodec: Vec<_> = all
+                .iter()
+                .filter(|p| {
+                    p.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with("libavcodec")
+                })
+                .collect();
+            assert_eq!(avcodec.len(), 1, "{avcodec:?}");
+        }
+
+        #[test]
+        #[ignore = "long"]
+        fn bundle_plist_keys() {
+            let path = bundle().app.join("Contents/Info.plist");
+            let read = |key: &str| {
+                run_output(
+                    Command::new("/usr/libexec/PlistBuddy")
+                        .args(["-c", &format!("Print :{key}")])
+                        .arg(&path),
+                )
+                .map(|s| s.trim().to_string())
+                .unwrap_or_else(|e| panic!("{key}: {e}"))
+            };
+            assert!(read("NSCameraUsageDescription").len() > 10);
+            assert!(read("NSMicrophoneUsageDescription").len() > 10);
+            assert_eq!(read("CFBundleIdentifier"), "com.meyerpro.anyplay");
+            assert_eq!(read("LSMinimumSystemVersion"), "13.0");
+            assert_eq!(read("NSHighResolutionCapable"), "true");
+            assert_eq!(read("CFBundleExecutable"), "anyplay");
+            assert_eq!(read("CFBundleShortVersionString"), version().unwrap());
+            run_checked(Command::new("plutil").arg("-lint").arg(&path)).unwrap();
+        }
+
+        #[test]
+        #[ignore = "long"]
+        fn bundle_no_outside_links() {
+            if let Err(problems) = audit_links(&bundle().app) {
+                panic!("{}", problems.join("\n"));
+            }
+        }
+
+        #[test]
+        #[ignore = "long"]
+        fn bundle_signature_valid() {
+            let out = Command::new("codesign")
+                .args(["--verify", "--deep", "--strict", "--verbose=2"])
+                .arg(&bundle().app)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let info = run_output(
+                Command::new("codesign")
+                    .args(["-dv"])
+                    .arg(&bundle().app)
+                    .stderr(std::process::Stdio::inherit()),
+            );
+            // `-dv` writes to stderr; the exit status is what matters here.
+            assert!(info.is_ok());
+        }
+
+        /// Copies the bundle with ditto, so the copy keeps its signature like an unzipped one.
+        fn copy_elsewhere(tag: &str) -> PathBuf {
+            let dir = std::env::temp_dir().join(format!("anyplay-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let to = dir.join("Moved AnyPlay.app");
+            run_checked(Command::new("ditto").arg(&bundle().app).arg(&to)).unwrap();
+            to
+        }
+
+        #[test]
+        #[ignore = "long"]
+        fn bundle_runs_from_other_path() {
+            let app = copy_elsewhere("run");
+            let exe = app.join("Contents/MacOS/anyplay");
+            let out =
+                run_bounded(Command::new(&exe).arg("--version"), Duration::from_secs(20)).unwrap();
+            assert!(
+                out.status.success(),
+                "--version: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(
+                String::from_utf8_lossy(&out.stdout).contains(&version().unwrap()),
+                "{}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+            for tool in HELPERS {
+                let out = run_bounded(
+                    Command::new(app.join("Contents/MacOS").join(tool)).arg("-version"),
+                    Duration::from_secs(20),
+                )
+                .unwrap();
+                assert!(
+                    out.status.success(),
+                    "{tool}: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+            let out = run_bounded(
+                Command::new(&exe)
+                    .arg("--exit-after-first-frame")
+                    .arg(media()),
+                Duration::from_secs(60),
+            )
+            .unwrap();
+            assert!(
+                out.status.success(),
+                "open: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            std::fs::remove_dir_all(app.parent().unwrap()).unwrap();
+        }
+
+        /// The dyld load list of a real run holds only the bundle and the system.
+        #[test]
+        #[ignore = "long"]
+        fn bundle_loads_only_bundled_libs() {
+            let app = copy_elsewhere("dyld");
+            let out = run_bounded(
+                Command::new(app.join("Contents/MacOS/anyplay"))
+                    .arg("--exit-after-first-frame")
+                    .arg(media())
+                    .env("DYLD_PRINT_LIBRARIES", "1"),
+                Duration::from_secs(60),
+            )
+            .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let log = String::from_utf8_lossy(&out.stderr).into_owned();
+            let loaded: Vec<&str> = log
+                .lines()
+                .filter_map(|l| l.split("dyld[").nth(1))
+                // Lines read `dyld[pid]: <UUID> /path`; the other lines name no path.
+                .filter_map(|l| l.split_once("]: <").and_then(|(_, r)| r.split_once("> ")))
+                .map(|(_, path)| path.trim())
+                .filter(|r| r.starts_with('/'))
+                .collect();
+            let bundle = app.canonicalize().unwrap();
+            assert!(
+                loaded.iter().any(|l| l.contains("libmpv.2.dylib")),
+                "no libmpv in the dyld log ({} lines):\n{log}",
+                loaded.len()
+            );
+            for l in &loaded {
+                assert!(
+                    l.starts_with(bundle.to_str().unwrap())
+                        || l.starts_with("/System/")
+                        || l.starts_with("/usr/lib/")
+                        || l.starts_with("/Library/Apple/")
+                        || l.starts_with("/private/preboot/"),
+                    "loaded from outside the bundle: {l}"
+                );
+            }
+            std::fs::remove_dir_all(app.parent().unwrap()).unwrap();
+        }
+
+        #[test]
+        #[ignore = "long"]
+        fn bundle_size() {
+            let line = size_verdict("AnyPlay.app", dir_size(&bundle().app).unwrap()).unwrap();
+            println!("{line}");
+        }
+
+        #[test]
+        #[ignore = "long"]
+        fn bundle_zip() {
+            let b = bundle();
+            assert_eq!(
+                b.zip.file_name().unwrap().to_string_lossy(),
+                format!("AnyPlay-{}-macos-arm64.zip", version().unwrap())
+            );
+            // The signature has to survive the zip.
+            let dir = std::env::temp_dir().join(format!("anyplay-unzip-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            run_checked(
+                Command::new("ditto")
+                    .args(["-x", "-k"])
+                    .arg(&b.zip)
+                    .arg(&dir),
+            )
+            .unwrap();
+            run_checked(
+                Command::new("codesign")
+                    .args(["--verify", "--deep", "--strict"])
+                    .arg(dir.join("AnyPlay.app")),
+            )
+            .unwrap();
+            let zip_bytes = std::fs::metadata(&b.zip).unwrap().len();
+            println!("zip {:.1} MB", zip_bytes as f64 / 1e6);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+}

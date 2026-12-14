@@ -1,0 +1,52 @@
+AnyPlay third-party notices
+
+AnyPlay is free software under the GNU General Public License, version 3 or
+later (GPL-3.0.txt). It ships with the components below. Each keeps its own
+license. Versions and source locations are in SOURCES.txt.
+
+FFmpeg (libavcodec, libavformat, libavutil, libavfilter, libavdevice,
+libswscale, libswresample, and the ffprobe and ffmpeg programs)
+  License: LGPL 2.1 or later (LGPL-2.1.txt). The build enables no GPL or
+  nonfree parts. The libraries are shared, so you can replace them with your
+  own build of the same major versions.
+
+mpv (libmpv)
+  License: GPL 2 or later. This build sets -Dgpl=true. Used under GPL 3
+  with the rest of AnyPlay (GPL-3.0.txt).
+
+libplacebo
+  License: LGPL 2.1 or later (LGPL-2.1.txt). Linked into libmpv.
+
+libass
+  License: ISC. Linked into libmpv.
+
+Little CMS (lcms2)
+  License: MIT. Linked into libmpv and libplacebo.
+
+FreeType
+  License: FreeType License or GPL 2, at the licensee's choice. Used under
+  the FreeType License. Linked into libmpv through libass.
+
+HarfBuzz
+  License: MIT (Old MIT). Linked into libmpv through libass.
+
+FriBidi
+  License: LGPL 2.1 or later (LGPL-2.1.txt). Linked into libmpv through libass.
+
+zlib
+  License: zlib license. Windows package only. macOS uses the system zlib.
+
+Atkinson Hyperlegible Next and Atkinson Hyperlegible Mono
+  Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors.
+  License: SIL Open Font License 1.1 (OFL.txt for Next, OFL-Mono.txt for
+  Mono). The fonts are compiled into the anyplay program.
+
+Rust crates
+  The anyplay program statically links Rust crates, among them eframe, egui,
+  glow, winit, rfd and serde_json. They use MIT, Apache 2.0 and similar
+  licenses. The full list comes from `cargo metadata` at the source revision
+  named in SOURCES.txt.
+
+The MIT, ISC and zlib licenses require that their notices stay with copies of
+the software. The upstream license files in the source archives named in
+SOURCES.txt carry the full copyright lines.
