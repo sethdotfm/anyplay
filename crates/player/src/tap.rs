@@ -19,6 +19,19 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::io;
 
+/// Label under the integrated value. A file counts from its last seek or reset.
+pub const INTEGRATED_LABEL_PLAYBACK: &str = "INTEGRATED since last seek or reset";
+/// A camera cannot seek, so its integrated value counts from open or reset.
+pub const INTEGRATED_LABEL_LIVE: &str = "INTEGRATED since open or reset";
+
+pub fn integrated_label(live: bool) -> &'static str {
+    if live {
+        INTEGRATED_LABEL_LIVE
+    } else {
+        INTEGRATED_LABEL_PLAYBACK
+    }
+}
+
 #[derive(Debug)]
 pub enum TapError {
     Bind(io::Error),
@@ -333,6 +346,16 @@ impl TapSession {
             self.scratch.clear();
             self.lanes.entry(i).or_default().clear_queue(target_pts);
         }
+    }
+
+    /// Restarts every loudness stage by setting the same graph again (the sound drops out for a
+    /// moment). Live sources cannot seek, so there this is the only way to count from RESET.
+    pub fn restart_loudness(&mut self, core: &Core, audio_pts: f64) -> Result<(), Error> {
+        core.set_property("lavfi-complex", &self.graph.lavfi_complex)?;
+        self.apply_monitor(core)?;
+        self.seek(audio_pts);
+        self.lanes.clear();
+        Ok(())
     }
 
     /// RESET: clears highest peaks, clips and fault times. Bars and holds keep following. The

@@ -111,6 +111,7 @@ dependencies = [
 name = "anyplay-player"
 version = "0.1.0"
 dependencies = [
+ "anyplay-capture",
  "anyplay-meters",
  "anyplay-probe",
  "eframe",

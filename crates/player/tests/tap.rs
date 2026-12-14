@@ -420,15 +420,16 @@ fn tap_close_frees_threads_and_sockets() {
     for _ in 0..10 {
         cycle();
     }
-    assert_eq!(
-        settled(thread_count),
-        threads,
-        "threads after 10 open and close cycles"
+    // Not above the baseline: threads that earlier tests left (audio device) may still be
+    // exiting when the baseline is taken, so the count can fall.
+    let (t, h) = (settled(thread_count), settled(handle_count));
+    assert!(
+        t <= threads,
+        "threads after 10 open and close cycles: {t:?} > {threads:?}"
     );
-    assert_eq!(
-        settled(handle_count),
-        handles,
-        "handles after 10 open and close cycles"
+    assert!(
+        h <= handles,
+        "handles after 10 open and close cycles: {h:?} > {handles:?}"
     );
 }
 
@@ -499,4 +500,33 @@ fn tap_alignment_under_50ms() {
         worst < 0.05,
         "displayed frame trails the sound by {worst} s"
     );
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_restart_loudness_counts_from_reset() {
+    let _g = serial();
+    let mut r = Rig::open("surround_51.mov");
+    r.play();
+    r.run_for(Duration::from_secs(2));
+    assert!(r.tap().loudness().is_some());
+    let pts = audio_position(&r.core).unwrap_or(0.0);
+    r.tap
+        .as_mut()
+        .unwrap()
+        .restart_loudness(&r.core, pts)
+        .unwrap();
+    assert!(
+        r.tap().loudness().is_none(),
+        "old value survived the restart"
+    );
+    r.run_for(Duration::from_secs(2));
+    let l = r.tap().loudness().expect("counts again");
+    assert!((f64::from(l.integrated_lufs) + 12.7).abs() < 0.5, "{l:?}");
+}
+
+#[test]
+fn integrated_labels_differ() {
+    assert!(anyplay_player::integrated_label(true).contains("open"));
+    assert!(anyplay_player::integrated_label(false).contains("seek"));
 }

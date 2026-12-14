@@ -2,6 +2,7 @@
 
 pub mod core;
 pub mod events;
+pub mod live;
 pub mod options;
 pub mod render;
 pub(crate) mod sys;
@@ -11,9 +12,13 @@ pub mod video_info;
 
 pub use core::{Core, Error, ObserveFormat, Track, TrackKind};
 pub use events::{EndReason, Event, LogLevel, LogLine, PropValue};
+pub use live::{Closed, LiveError, LiveEvent, LiveRequest, LiveSession, Permissions, Wanted};
 pub use options::{AudioOut, Options, VideoOut};
 pub use render::{GlLoader, RenderContext, SwFormat, Waker};
-pub use tap::{StreamFilter, TapError, TapSession, TapStats, audio_position, audio_tracks};
+pub use tap::{
+    INTEGRATED_LABEL_LIVE, INTEGRATED_LABEL_PLAYBACK, StreamFilter, TapError, TapSession, TapStats,
+    audio_position, audio_tracks, integrated_label,
+};
 pub use transport::{Backend, SeekCoalescer, Shuttle, Transport};
 pub use video_info::{
     DisplaySettings, DropCounter, DroppedFrames, Fault, FaultTracker, VideoReport, read_video_info,

@@ -10,6 +10,7 @@ publish.workspace = true
 unsafe_code = "allow"
 
 [dependencies]
+anyplay-capture = { path = "../capture" }
 anyplay-meters = { path = "../meters" }
 anyplay-probe = { path = "../probe" }
 
