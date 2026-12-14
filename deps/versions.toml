@@ -1,0 +1,129 @@
+# Pinned native dependencies. deps/build-macos.sh reads this file (python3 tomllib);
+# xtask/src/deps.rs reads [output] for the size gate. Update a version and its
+# sha256 together. Every source comes from the project's own upstream.
+#
+# Measured macOS arm64 output size (target/deps/macos-arm64): see [output].
+
+[target]
+macos_deployment_target = "13.0"
+
+[ffmpeg]
+version = "9.1"
+url = "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
+sha256 = "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
+# No encoders beyond the few the shipped ffmpeg needs for `-f null` and raw
+# PCM output. The udp protocol is required because the meter tap writes
+# ametadata output to udp://127.0.0.1 (ADR 0004). No other network protocol.
+# No GPL parts (no yadif, no postproc), so the libraries stay LGPL.
+# The fsync filter is there only because configure links libavfilter to libavformat
+# when it is enabled, and ametadata needs avio from libavformat.
+configure = [
+  "--disable-everything",
+  "--disable-autodetect",
+  "--disable-doc",
+  "--disable-debug",
+  "--disable-iconv",
+  "--disable-ffplay",
+  "--enable-shared",
+  "--disable-static",
+  "--enable-network",
+  "--enable-zlib",
+  "--enable-videotoolbox",
+  "--enable-avfoundation",
+  "--enable-protocol=file,pipe,udp",
+  "--enable-demuxer=mov,matroska,mxf,avi,wav,mp3,flac,aac,ac3,eac3,ogg",
+  "--enable-parser=h264,hevc,aac,aac_latm,ac3,mpegaudio,flac,opus,mjpeg",
+  "--enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata,null",
+  "--enable-decoder=h264,hevc,prores,mjpeg,rawvideo,aac,ac3,eac3,mp2float,mp3float,alac,flac,opus,pcm_alaw,pcm_mulaw,pcm_s8,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,ass,ssa,subrip,srt,webvtt,mov_text",
+  "--enable-hwaccel=h264_videotoolbox,hevc_videotoolbox,prores_videotoolbox",
+  "--enable-indev=avfoundation",
+  "--enable-encoder=pcm_s16le,pcm_f32le,rawvideo,wrapped_avframe",
+  "--enable-muxer=null,pcm_f32le,pcm_s16le",
+  "--enable-filter=abuffer,abuffersink,buffer,buffersink,aformat,format,anull,null,anullsink,nullsink,aresample,scale,amerge,astats,ebur128,ametadata,pan,asplit,asetnsamples,volume,atempo,channelmap,channelsplit,setpts,asetpts,trim,atrim,fps,bwdif,hflip,vflip,transpose,crop,fsync",
+]
+
+[mpv]
+version = "0.42.0"
+url = "https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz"
+sha256 = "bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd"
+# libmpv only, OpenGL render API with VideoToolbox zero-copy, CoreAudio, no Lua,
+# no cplayer. Swift stays on because the cocoa feature (needed by videotoolbox-gl)
+# does not compile without it; the window, media-key and touch-bar parts are off. auto_features=disabled keeps Homebrew libraries out.
+# deps/patches/mpv-*.patch is applied to the source: it lets the Swift view code build
+# without Vulkan (MoltenVK would add a loader and a libplacebo Vulkan build).
+meson = [
+  "-Dauto_features=disabled",
+  "-Dlibmpv=true",
+  "-Dcplayer=false",
+  "-Dgpl=true",
+  "-Dbuild-date=false",
+  "-Dtests=false",
+  "-Dcocoa=enabled",
+  "-Dswift-build=enabled",
+  "-Dmacos-cocoa-cb=disabled",
+  "-Dmacos-media-player=disabled",
+  "-Dmacos-touchbar=disabled",
+  "-Dgl=enabled",
+  "-Dgl-cocoa=enabled",
+  "-Dplain-gl=enabled",
+  "-Dvideotoolbox-gl=enabled",
+  "-Dcoreaudio=enabled",
+  "-Dlcms2=enabled",
+  "-Dlibavdevice=enabled",
+  "-Dzlib=enabled",
+]
+
+[libplacebo]
+version = "7.387.0"
+# Official repository, pinned by commit. A release archive lacks the submodules
+# (glad, jinja, fast_float, xxhash) that the build needs, so there is no tarball
+# hash. The commit hash fixes the submodule commits too.
+git = "https://code.videolan.org/videolan/libplacebo.git"
+tag = "v7.387.0"
+commit = "275f7dea27924cdd34ab2e6c20e448b6bc4fab65"
+meson = [
+  "-Dvulkan=disabled",
+  "-Dopengl=enabled",
+  "-Dd3d11=disabled",
+  "-Dglslang=disabled",
+  "-Dshaderc=disabled",
+  "-Dlcms=enabled",
+  "-Ddovi=disabled",
+  "-Dlibdovi=disabled",
+  "-Dxxhash=disabled",
+  "-Ddemos=false",
+  "-Dtests=false",
+]
+
+[libass]
+version = "0.17.5"
+url = "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz"
+sha256 = "2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc"
+configure = ["--disable-shared", "--enable-static", "--disable-fontconfig", "--enable-coretext", "--disable-libunibreak"]
+
+[lcms2]
+version = "2.20"
+url = "https://github.com/mm2/Little-CMS/releases/download/lcms2.20/lcms2-2.20.tar.gz"
+sha256 = "18ff5504fa9cc8a2b1f3591180d90ead16c8a2ea78e530523b46eab70e1ca6b9"
+
+[freetype]
+version = "2.15.0"
+url = "https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz"
+sha256 = "93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5"
+
+[harfbuzz]
+version = "15.2.0"
+url = "https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz"
+sha256 = "e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb"
+
+[fribidi]
+version = "1.0.18"
+url = "https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz"
+sha256 = "1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f"
+
+[output]
+# Size gate for target/deps/<platform>, in MB (1 MB = 1000 * 1000 bytes).
+max_mb = 45
+# Measured (du of regular files, stripped, ad-hoc signed):
+#   macos-arm64   13.6 MB (libmpv 6.7, libavcodec 3.2, libswscale 1.3, ffmpeg 0.46, ffprobe 0.24)
+#   macos-x86_64  15.5 MB (cross-built on arm64, ran under Rosetta, not a release gate)

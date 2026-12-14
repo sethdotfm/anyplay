@@ -1,0 +1,15 @@
+--- a/meson.build	2026-12-14 11:41:18
++++ b/meson.build	2026-12-14 11:41:18
+@@ -1688,9 +1688,11 @@
+                            'video/out/cocoa_cb_common.swift',
+                            'video/out/mac/gl_layer.swift')
+ endif
+-if features['cocoa'] and features['vulkan'] and features['swift']
++if features['cocoa'] and features['swift']
+     swift_sources += files('video/out/mac_common.swift',
+                            'video/out/mac/metal_layer.swift')
++endif
++if features['cocoa'] and features['vulkan'] and features['swift']
+     sources += files('video/out/vulkan/context_mac.m')
+ endif
+ 
