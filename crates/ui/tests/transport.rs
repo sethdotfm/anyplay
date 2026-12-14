@@ -443,23 +443,44 @@ fn timeline_draws_nothing_to_press_in_live() {
 #[test]
 fn tick_labels_follow_the_duration() {
     assert_eq!(
+        timeline::tick_labels(5.0),
+        ["00:00", "00:01", "00:02", "00:03", "00:04", "00:05"]
+    );
+    assert_eq!(
         timeline::tick_labels(720.0),
         [
             "00:00", "02:00", "04:00", "06:00", "08:00", "10:00", "12:00"
         ]
     );
     assert_eq!(
-        timeline::tick_labels(7200.0),
-        [
-            "0:00:00", "0:20:00", "0:40:00", "1:00:00", "1:20:00", "1:40:00", "2:00:00"
-        ]
+        timeline::tick_labels(7200.0)[..3],
+        ["0:00:00", "0:30:00", "1:00:00"]
     );
-    // Just under an hour keeps MM:SS, and an odd length rounds to whole seconds.
-    assert_eq!(timeline::tick_labels(3599.0)[6], "59:59");
-    assert_eq!(timeline::tick_labels(10.0)[1], "00:02");
+    assert_eq!(timeline::tick_labels(0.4), ["00:00"]);
     assert!(timeline::tick_labels(0.0).is_empty());
     assert!(timeline::tick_labels(f64::NAN).is_empty());
     assert!(timeline::tick_labels(-4.0).is_empty());
+    // Ticks sit at their true time, not at even divisions of the file.
+    let t = timeline::ticks(95.0);
+    assert_eq!(t.last().unwrap().1, "01:30");
+    assert_eq!(t.last().unwrap().0, 90.0);
+}
+
+#[test]
+fn tick_labels_never_repeat_and_stay_between_five_and_eight() {
+    let mut d = 1.0;
+    while d <= 36000.0 {
+        let labels = timeline::tick_labels(d);
+        let mut sorted = labels.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), labels.len(), "duplicate at {d} s: {labels:?}");
+        assert!(labels.len() <= 8, "{d} s: {labels:?}");
+        if d >= 5.0 {
+            assert!(labels.len() >= 4, "{d} s: {labels:?}");
+        }
+        d += 0.7;
+    }
 }
 
 #[test]

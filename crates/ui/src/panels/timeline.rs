@@ -12,8 +12,8 @@ const PLAYHEAD_WIDTH: f32 = 3.0;
 const PLAYHEAD_OVERHANG: f32 = 4.0;
 const MARK_WIDTH: f32 = 3.0;
 const MARK_HEIGHT: f32 = 8.0;
-/// Labels under the track: both ends and five more, as the mock has.
-pub const TICK_COUNT: usize = 7;
+/// Most labels under the track. The step is the smallest round one that fits this many.
+pub const MAX_TICKS: usize = 8;
 const TICK_BOTTOM_PAD: f32 = 3.0;
 
 /// The 40 px track inside the 56 px band.
@@ -27,53 +27,71 @@ pub fn track_rect(band: Rect) -> Rect {
     )
 }
 
-/// The tick labels for a duration in seconds: `TICK_COUNT` evenly spaced times from 0 to the
-/// duration, as `MM:SS`, or `H:MM:SS` for a file of an hour or more. Empty with no duration.
-pub fn tick_labels(duration: f64) -> Vec<String> {
+/// Round steps in seconds: 1, 2, 5, 10, 15, 30 s, then minutes, then hours.
+const STEPS: [f64; 15] = [
+    1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0, 7200.0,
+    21600.0,
+];
+
+/// The step between ticks: the smallest round step that gives at most `MAX_TICKS` labels.
+pub fn tick_step(duration: f64) -> f64 {
+    let fits = |step: f64| ((duration / step).floor() as usize) < MAX_TICKS;
+    if let Some(s) = STEPS.iter().copied().find(|s| fits(*s)) {
+        return s;
+    }
+    // Longer than 7 x 6 h: whole multiples of 6 h.
+    let mut step = 21600.0;
+    while !fits(step) {
+        step += 21600.0;
+    }
+    step
+}
+
+/// Ticks at multiples of the step, at their true time, as `MM:SS` or `H:MM:SS` for a file of an
+/// hour or more. Every step is a whole second, so no two labels are the same. Empty with no duration.
+pub fn ticks(duration: f64) -> Vec<(f64, String)> {
     if duration.is_nan() || duration <= 0.0 || duration.is_infinite() {
         return Vec::new();
     }
+    let step = tick_step(duration);
     let hours = duration >= 3600.0;
-    (0..TICK_COUNT)
-        .map(|i| {
-            let t = (duration * i as f64 / (TICK_COUNT - 1) as f64).round() as u64;
-            let (h, m, s) = (t / 3600, t / 60 % 60, t % 60);
-            if hours {
-                format!("{h}:{m:02}:{s:02}")
+    (0..)
+        .map(|k| k as f64 * step)
+        .take_while(|t| *t <= duration)
+        .map(|t| {
+            let n = t as u64;
+            let label = if hours {
+                format!("{}:{:02}:{:02}", n / 3600, n / 60 % 60, n % 60)
             } else {
-                format!("{:02}:{s:02}", t / 60)
-            }
+                format!("{:02}:{:02}", n / 60, n % 60)
+            };
+            (t, label)
         })
         .collect()
 }
 
-/// Labels spread over the track like the mock: first at the left edge, last at the right edge,
-/// equal gaps between them, inside the track's side padding.
+pub fn tick_labels(duration: f64) -> Vec<String> {
+    ticks(duration).into_iter().map(|(_, l)| l).collect()
+}
+
+/// Each label starts at its time. One that would run past the right edge is pushed back in, and
+/// one that would touch the label before it is left out.
 fn paint_ticks(ui: &Ui, track: Rect, duration: f64) {
-    let labels = tick_labels(duration);
-    if labels.is_empty() {
-        return;
-    }
-    let galleys: Vec<_> = labels
-        .into_iter()
-        .map(|l| {
-            ui.painter()
-                .layout_no_wrap(l, font(&theme::METER_SCALE), theme::TEXT_SECONDARY)
-        })
-        .collect();
     let inner = track.shrink2(Vec2::new(theme::S2, 0.0));
-    let total: f32 = galleys.iter().map(|g| g.size().x).sum();
-    let gap = (inner.width() - total) / (galleys.len() - 1) as f32;
-    if gap < theme::S1 {
-        return;
-    }
-    let mut x = inner.left();
-    for g in galleys {
-        let y = track.bottom() - TICK_BOTTOM_PAD - g.size().y;
+    let mut right_of_last = f32::NEG_INFINITY;
+    for (t, label) in ticks(duration) {
+        let g =
+            ui.painter()
+                .layout_no_wrap(label, font(&theme::METER_SCALE), theme::TEXT_SECONDARY);
         let w = g.size().x;
+        let x = (x_at(inner, t, duration)).min(inner.right() - w);
+        if x < right_of_last + theme::S1 {
+            continue;
+        }
+        right_of_last = x + w;
+        let y = track.bottom() - TICK_BOTTOM_PAD - g.size().y;
         ui.painter()
             .galley(Pos2::new(x, y), g, theme::TEXT_SECONDARY);
-        x += w + gap;
     }
 }
 
