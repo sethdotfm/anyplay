@@ -11,7 +11,7 @@ use crate::options::{AudioOut, Options, VideoOut};
 use anyplay_capture::url::{
     Device, PixelFormat, Platform, UrlError, device_url, lavf_option_string, mode_options,
 };
-use anyplay_capture::{AudioInput, Camera, Mode, Permission};
+use anyplay_capture::{AudioInput, Camera, Devices, Mode, Permission};
 use std::fmt;
 use std::time::{Duration, Instant};
 
@@ -80,6 +80,8 @@ const NOT_FOUND: &[&str] = &[
     "i/o error",
     "no such device",
     "device not found",
+    // dshow.c when the system lists no device of that type, as on a PC with no camera.
+    "devices (or none found)",
 ];
 
 const DENIED: &[&str] = &[
@@ -127,6 +129,56 @@ pub fn classify_open_failure(
         return LiveError::CameraDisconnected;
     }
     LiveError::Other(reason.to_string())
+}
+
+/// The device names that a dshow URL asks for, as `(is_video, name)`. dshow splits the URL on `:`
+/// and has no escape, so a name holds no colon (`anyplay-capture::url`).
+fn dshow_names(url: &str) -> Vec<(bool, &str)> {
+    let Some(rest) = url.strip_prefix("av://dshow:") else {
+        return Vec::new();
+    };
+    rest.split(':')
+        .filter_map(|p| match p.split_once('=') {
+            Some(("video", n)) => Some((true, n)),
+            Some(("audio", n)) => Some((false, n)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// True when a dshow URL names a device that the list does not have. A URL with no dshow name
+/// is never absent.
+pub fn dshow_device_absent(url: &str, devices: &Devices) -> bool {
+    dshow_names(url).into_iter().any(|(video, name)| {
+        if video {
+            !devices
+                .cameras
+                .iter()
+                .any(|c| c.unique_id == name || c.name == name)
+        } else {
+            !devices
+                .audio_inputs
+                .iter()
+                .any(|a| a.unique_id == name || a.name == name)
+        }
+    })
+}
+
+/// dshow's failure text depends on the system: with some drivers it only says the format is
+/// unrecognized. An unclassified dshow failure is a missing device when the device list does not
+/// have the device. `list` runs only then, and a list that fails changes nothing.
+pub fn refine_dshow_failure(
+    e: LiveError,
+    url: &str,
+    list: impl FnOnce() -> Option<Devices>,
+) -> LiveError {
+    match e {
+        LiveError::Other(_) if !dshow_names(url).is_empty() => match list() {
+            Some(d) if dshow_device_absent(url, &d) => LiveError::CameraDisconnected,
+            _ => e,
+        },
+        e => e,
+    }
 }
 
 /// An open that did not answer in time. While the system has not decided on the permission, the
@@ -386,6 +438,11 @@ impl LiveSession {
             // mpv delivers the log lines that explain a failure after the failure event.
             let log = core.log_tail();
             let e = classify_open_failure(reason, &log, self.request.wanted, self.perms);
+            // On the UI thread, once, and only for an unclassified dshow failure; the bound
+            // keeps the strip from freezing on a slow bus.
+            let e = refine_dshow_failure(e, &self.request.url, || {
+                anyplay_capture::list_devices_with_timeout(Duration::from_millis(500)).ok()
+            });
             self.failing = None;
             self.state = State::Failed;
             out.push(LiveEvent::Failed(e));
@@ -605,6 +662,91 @@ mod tests {
             classify_open_failure("", none, CAM, GRANTED),
             LiveError::Other(String::new())
         );
+    }
+
+    fn devices(camera: Option<(&str, &str)>) -> Devices {
+        Devices {
+            cameras: camera
+                .map(|(name, id)| Camera {
+                    name: name.into(),
+                    unique_id: id.into(),
+                    modes: vec![],
+                })
+                .into_iter()
+                .collect(),
+            audio_inputs: vec![],
+            camera_permission: Permission::Granted,
+            audio_permission: Permission::Granted,
+        }
+    }
+
+    #[test]
+    fn dshow_texts_from_windows_classify_as_not_found() {
+        // dshow.c: the system lists no video device, and the named one is not among those listed.
+        for text in [
+            "Could not enumerate video devices (or none found).",
+            "Could not enumerate audio only devices (or none found).",
+            "Could not find video device with name [anyplay no such camera] among source devices of type video.",
+        ] {
+            assert_eq!(
+                classify_open_failure("unrecognized file format", &[line(text)], CAM, GRANTED),
+                LiveError::CameraDisconnected,
+                "{text}"
+            );
+        }
+        // A COM failure is not a missing device.
+        assert_eq!(
+            classify_open_failure(
+                "unrecognized file format",
+                &[line("Could not enumerate system devices.")],
+                CAM,
+                GRANTED
+            ),
+            LiveError::Other("unrecognized file format".into())
+        );
+    }
+
+    #[test]
+    fn dshow_failure_with_the_device_absent_is_disconnected() {
+        let url = "av://dshow:video=anyplay no such camera";
+        let other = || LiveError::Other("unrecognized file format".into());
+        let present = devices(Some(("Cam", "anyplay no such camera")));
+        // Nothing listed: the device is absent.
+        assert_eq!(
+            refine_dshow_failure(other(), url, || Some(devices(None))),
+            LiveError::CameraDisconnected
+        );
+        // Listed by its alternative name or its friendly name: the failure is something else.
+        assert_eq!(
+            refine_dshow_failure(other(), url, || Some(present)),
+            other()
+        );
+        let by_name = devices(Some(("anyplay no such camera", "@device_pnp_x")));
+        assert_eq!(
+            refine_dshow_failure(other(), url, || Some(by_name)),
+            other()
+        );
+        // A list that did not come back changes nothing.
+        assert_eq!(refine_dshow_failure(other(), url, || None), other());
+        // Not a dshow URL, or already classified: the list is not read.
+        let never = || -> Option<Devices> { panic!("listed") };
+        assert_eq!(
+            refine_dshow_failure(other(), "av://avfoundation:99", never),
+            other()
+        );
+        assert_eq!(
+            refine_dshow_failure(LiveError::NoCameraPermission, url, never),
+            LiveError::NoCameraPermission
+        );
+    }
+
+    #[test]
+    fn dshow_names_split_video_and_audio() {
+        assert_eq!(
+            dshow_names("av://dshow:video=@device_pnp_a:audio=Mic (USB)"),
+            [(true, "@device_pnp_a"), (false, "Mic (USB)")]
+        );
+        assert!(dshow_names("av://avfoundation:0").is_empty());
     }
 
     #[test]
