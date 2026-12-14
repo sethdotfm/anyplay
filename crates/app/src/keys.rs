@@ -1,0 +1,110 @@
+//! The keyboard map of SPEC 4.3, 7.3 and 7.5. One table, so a test can check that each key
+//! has one meaning.
+
+use crate::transport::Cmd;
+use anyplay_ui::action::Action;
+use eframe::egui::{self, Key, Modifiers};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Binding {
+    Action(Action),
+    Transport(Cmd),
+    /// Keys 1 to 9 and 0 act on channels 1 to 10. The meters panel reads them itself, because
+    /// the action depends on the selected mode, which is view state.
+    Channel(usize),
+}
+
+pub const NONE: Modifiers = Modifiers::NONE;
+pub const CMD: Modifiers = Modifiers::COMMAND;
+pub const CMD_SHIFT: Modifiers = Modifiers {
+    command: true,
+    shift: true,
+    ..Modifiers::NONE
+};
+
+/// Every key of the spec. Escape closes the settings sheet inside the UI and is not listed.
+pub fn table() -> Vec<(Key, Modifiers, Binding)> {
+    use Binding::{Action as A, Channel, Transport as T};
+    let mut t = vec![
+        (Key::Space, NONE, T(Cmd::Toggle)),
+        (Key::L, NONE, T(Cmd::ShuttleForward)),
+        (Key::K, NONE, T(Cmd::Stop)),
+        (Key::J, NONE, T(Cmd::PlayBackward)),
+        (Key::ArrowRight, NONE, T(Cmd::StepForward)),
+        (Key::ArrowLeft, NONE, T(Cmd::StepBack)),
+        (Key::Home, NONE, T(Cmd::GoToStart)),
+        (Key::End, NONE, T(Cmd::GoToEnd)),
+        (Key::O, CMD, A(Action::OpenFileDialog)),
+        (Key::O, CMD_SHIFT, A(Action::OpenCamera)),
+        (Key::Comma, CMD, A(Action::ShowSettings)),
+        (Key::W, CMD, A(Action::Close)),
+    ];
+    let numbers = [
+        Key::Num1,
+        Key::Num2,
+        Key::Num3,
+        Key::Num4,
+        Key::Num5,
+        Key::Num6,
+        Key::Num7,
+        Key::Num8,
+        Key::Num9,
+        Key::Num0,
+    ];
+    t.extend(
+        numbers
+            .into_iter()
+            .enumerate()
+            .map(|(i, k)| (k, NONE, Channel(i + 1))),
+    );
+    t
+}
+
+/// Keys that repeat while held: frame steps. The others act once per press.
+fn repeats(b: &Binding) -> bool {
+    matches!(b, Binding::Transport(Cmd::StepForward | Cmd::StepBack))
+}
+
+/// The bindings pressed in this frame, in order. Keys that the app handles are consumed, so a
+/// focused button does not also act on Space. While the operator types in a text field
+/// (the FIND field), plain keys do nothing and only the Cmd/Ctrl shortcuts work.
+pub fn poll(ctx: &egui::Context) -> Vec<Binding> {
+    let typing = ctx.egui_wants_keyboard_input();
+    let table = table();
+    let mut out = Vec::new();
+    ctx.input_mut(|input| {
+        let events: Vec<_> = input.events.clone();
+        for ev in events {
+            let egui::Event::Key {
+                key,
+                pressed: true,
+                repeat,
+                modifiers,
+                ..
+            } = ev
+            else {
+                continue;
+            };
+            // Cmd+Shift+O also matches Cmd+O logically, so the entry with most modifiers wins.
+            let Some((_, m, b)) = table
+                .iter()
+                .filter(|(k, m, _)| *k == key && modifiers.matches_logically(*m))
+                .max_by_key(|(_, m, _)| u8::from(m.command) + u8::from(m.shift) + u8::from(m.alt))
+            else {
+                continue;
+            };
+            if matches!(b, Binding::Channel(_)) {
+                continue;
+            }
+            if typing && !m.command {
+                continue;
+            }
+            input.consume_key(*m, key);
+            if repeat && !repeats(b) {
+                continue;
+            }
+            out.push(b.clone());
+        }
+    });
+    out
+}

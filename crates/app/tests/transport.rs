@@ -1,0 +1,356 @@
+use anyplay_app::keys::{self, Binding, CMD, CMD_SHIFT, NONE};
+use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session, State};
+use anyplay_app::transport::{Cmd, TimeBase, TransportState, readout, snap_rate};
+use anyplay_probe::{Rational, parse_timecode};
+use anyplay_ui::action::Action;
+use eframe::egui::{self, Key, Modifiers};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+#[test]
+fn keymap_complete() {
+    let t = keys::table();
+    let find = |key: Key, m: Modifiers| {
+        let hits: Vec<_> = t
+            .iter()
+            .filter(|(k, km, _)| *k == key && km.command == m.command && km.shift == m.shift)
+            .collect();
+        assert_eq!(hits.len(), 1, "{key:?} {m:?} has {} meanings", hits.len());
+        hits[0].2.clone()
+    };
+    // SPEC 4.3
+    assert_eq!(find(Key::Space, NONE), Binding::Transport(Cmd::Toggle));
+    assert_eq!(find(Key::L, NONE), Binding::Transport(Cmd::ShuttleForward));
+    assert_eq!(find(Key::K, NONE), Binding::Transport(Cmd::Stop));
+    assert_eq!(find(Key::J, NONE), Binding::Transport(Cmd::PlayBackward));
+    assert_eq!(
+        find(Key::ArrowRight, NONE),
+        Binding::Transport(Cmd::StepForward)
+    );
+    assert_eq!(
+        find(Key::ArrowLeft, NONE),
+        Binding::Transport(Cmd::StepBack)
+    );
+    assert_eq!(find(Key::Home, NONE), Binding::Transport(Cmd::GoToStart));
+    assert_eq!(find(Key::End, NONE), Binding::Transport(Cmd::GoToEnd));
+    // SPEC 7.3
+    assert_eq!(find(Key::O, CMD), Binding::Action(Action::OpenFileDialog));
+    assert_eq!(find(Key::O, CMD_SHIFT), Binding::Action(Action::OpenCamera));
+    assert_eq!(find(Key::Comma, CMD), Binding::Action(Action::ShowSettings));
+    assert_eq!(find(Key::W, CMD), Binding::Action(Action::Close));
+    // SPEC 7.5: 1 to 9 are channels 1 to 9, and 0 is channel 10.
+    let numbers = [
+        Key::Num1,
+        Key::Num2,
+        Key::Num3,
+        Key::Num4,
+        Key::Num5,
+        Key::Num6,
+        Key::Num7,
+        Key::Num8,
+        Key::Num9,
+        Key::Num0,
+    ];
+    for (i, k) in numbers.into_iter().enumerate() {
+        assert_eq!(find(k, NONE), Binding::Channel(i + 1));
+    }
+    // One key, one action: no two entries share a binding either.
+    for (i, (_, _, a)) in t.iter().enumerate() {
+        for (_, _, b) in &t[i + 1..] {
+            assert_ne!(a, b);
+        }
+    }
+}
+
+fn key_event(key: Key, modifiers: Modifiers, repeat: bool) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed: true,
+        repeat,
+        modifiers,
+    }
+}
+
+/// Runs one frame with `events`. `typing` shows a focused text field after the poll, like the
+/// FIND field, which the app draws after it has read the keys.
+fn frame(ctx: &egui::Context, events: Vec<egui::Event>, typing: bool) -> Vec<Binding> {
+    let mut out = Vec::new();
+    let mut text = String::new();
+    let input = egui::RawInput {
+        events,
+        ..Default::default()
+    };
+    let mut o = ctx.run_ui(input, |ui| {
+        out = keys::poll(ui.ctx());
+        if typing {
+            let r = ui.text_edit_singleline(&mut text);
+            r.request_focus();
+        }
+    });
+    o.textures_delta.clear();
+    out
+}
+
+fn focused_text_field_ctx() -> egui::Context {
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        frame(&ctx, vec![], true);
+    }
+    assert!(ctx.egui_wants_keyboard_input(), "the text field has focus");
+    ctx
+}
+
+#[test]
+fn keys_ignored_in_text_field() {
+    let ctx = focused_text_field_ctx();
+    for k in [
+        Key::Space,
+        Key::J,
+        Key::K,
+        Key::L,
+        Key::ArrowLeft,
+        Key::Home,
+    ] {
+        assert!(
+            frame(&ctx, vec![key_event(k, NONE, false)], true).is_empty(),
+            "{k:?}"
+        );
+    }
+    // The shortcuts with Cmd/Ctrl still work while typing.
+    assert_eq!(
+        frame(&ctx, vec![key_event(Key::W, CMD, false)], true),
+        vec![Binding::Action(Action::Close)]
+    );
+
+    let plain = egui::Context::default();
+    assert_eq!(
+        frame(&plain, vec![key_event(Key::Space, NONE, false)], false),
+        vec![Binding::Transport(Cmd::Toggle)]
+    );
+}
+
+#[test]
+fn held_keys_repeat_only_for_frame_steps() {
+    let ctx = egui::Context::default();
+    // egui marks a press as a repeat when the key is already down, so each key is pressed twice.
+    let hold = |k: Key| {
+        let first = frame(&ctx, vec![key_event(k, NONE, false)], false);
+        let again = frame(&ctx, vec![key_event(k, NONE, false)], false);
+        (first.len(), again.len())
+    };
+    assert_eq!(hold(Key::Space), (1, 0));
+    assert_eq!(hold(Key::L), (1, 0));
+    assert_eq!(hold(Key::ArrowRight), (1, 1));
+    // Cmd+Shift+O is the camera, not the file dialog; plain O does nothing.
+    assert_eq!(
+        frame(&ctx, vec![key_event(Key::O, CMD_SHIFT, false)], false),
+        vec![Binding::Action(Action::OpenCamera)]
+    );
+    assert!(frame(&ctx, vec![key_event(Key::O, NONE, false)], false).is_empty());
+}
+
+#[test]
+fn timecode_in_view_model() {
+    // A fake player at 29.97 fps with the playhead at 60 s, and a file that starts at 10:00:00;00.
+    let mut s = fake_session(Some(29.97), 60.0);
+    let file = temp_file("tc");
+    s.open(&file);
+    s.poll();
+    assert!(matches!(s.state(), State::Ready { .. }));
+    assert_eq!(
+        s.time.rate,
+        Some(Rational {
+            num: 30000,
+            den: 1001
+        })
+    );
+    s.time.start = parse_timecode("10:00:00;00");
+    let r = readout(&s.time, s.transport().position);
+    // 60 s is frame 1798 (60 x 29.97 = 1798.2). Drop-frame minute 1 starts at frame 1800, so
+    // frame 1798 is ;28 of the last second of minute 0.
+    assert_eq!(r.timecode, "10:00:59;28");
+    assert_eq!(r.frame_number, Some(1798));
+    assert!(r.frame_approximate, "no packet scan yet");
+    assert!(r.drop_frame);
+    assert!((r.frame_rate.unwrap() - 29.97).abs() < 0.001);
+    // Two frames later the minute turns over and the timecode skips ;00 and ;01.
+    let r = readout(&s.time, 60.0 + 2.0 / 29.97);
+    assert_eq!(r.timecode, "10:01:00;02");
+}
+
+#[test]
+fn timecode_without_start_tag_and_with_vfr() {
+    let tb = TimeBase {
+        rate: Some(Rational { num: 25, den: 1 }),
+        ..TimeBase::default()
+    };
+    let r = readout(&tb, 1.0);
+    assert_eq!(r.timecode, "00:00:01:00");
+    assert!(!r.drop_frame);
+    let vfr = TimeBase {
+        vfr: true,
+        ..tb.clone()
+    };
+    assert_eq!(readout(&vfr, 1.0).timecode, "~00:00:01:00");
+    // No rate, no readout.
+    let none = readout(&TimeBase::default(), 5.0);
+    assert!(none.timecode.is_empty() && none.frame_number.is_none());
+    // A playhead before the first frame does not go below frame 0.
+    assert_eq!(readout(&tb, -3.0).frame_number, Some(0));
+    // A drop-frame tag at 25 fps counts as non-drop.
+    let odd = TimeBase {
+        start: parse_timecode("01:00:00;00"),
+        ..tb
+    };
+    assert!(!readout(&odd, 0.0).drop_frame);
+}
+
+#[test]
+fn frame_number_exact_after_scan() {
+    // Irregular frame times: the rate formula would say frame 25 at 1.0 s.
+    let tb = TimeBase {
+        rate: Some(Rational { num: 25, den: 1 }),
+        vfr: true,
+        scan_times: Some(Arc::new(vec![0.0, 0.5, 0.6, 2.0])),
+        ..TimeBase::default()
+    };
+    let r = readout(&tb, 1.0);
+    assert_eq!(r.frame_number, Some(2));
+    assert!(!r.frame_approximate);
+    assert_eq!(
+        r.timecode, "00:00:00:02",
+        "the mark goes away with the scan"
+    );
+    assert_eq!(readout(&tb, 2.0).frame_number, Some(3));
+    assert_eq!(readout(&tb, 0.0).frame_number, Some(0));
+    // An empty scan falls back to the estimate.
+    let empty = TimeBase {
+        scan_times: Some(Arc::new(vec![])),
+        ..tb
+    };
+    assert!(readout(&empty, 1.0).frame_approximate);
+}
+
+#[test]
+fn snap_rate_keeps_ntsc_exact() {
+    assert_eq!(
+        snap_rate(29.97),
+        Some(Rational {
+            num: 30000,
+            den: 1001
+        })
+    );
+    assert_eq!(snap_rate(25.0), Some(Rational { num: 25, den: 1 }));
+}
+
+// A fake player that records what the session sends.
+type Log = Rc<RefCell<Vec<Cmd>>>;
+
+struct Fake {
+    fps: Option<f64>,
+    position: f64,
+    log: Log,
+}
+
+impl Player for Fake {
+    fn load(&mut self, _: &Path) -> Result<(), String> {
+        Ok(())
+    }
+    fn poll(&mut self) -> Vec<PlayerEvent> {
+        vec![PlayerEvent::FirstFrame]
+    }
+    fn picture(&self) -> Option<PictureInfo> {
+        None
+    }
+    fn command(&mut self, cmd: Cmd, _now: f64) {
+        self.log.borrow_mut().push(cmd);
+    }
+    fn transport(&self) -> TransportState {
+        TransportState {
+            position: self.position,
+            duration: 100.0,
+            ..TransportState::default()
+        }
+    }
+    fn frame_rate(&self) -> Option<f64> {
+        self.fps
+    }
+    fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
+        None
+    }
+}
+
+fn fake_session(fps: Option<f64>, position: f64) -> Session {
+    fake_session_logged(fps, position, Rc::default())
+}
+
+fn fake_session_logged(fps: Option<f64>, position: f64, log: Log) -> Session {
+    Session::new(Box::new(move || {
+        Ok(Box::new(Fake {
+            fps,
+            position,
+            log: log.clone(),
+        }) as Box<dyn Player>)
+    }))
+}
+
+fn temp_file(name: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("anyplay-transport-{}-{name}", std::process::id()));
+    std::fs::write(&p, b"x").unwrap();
+    p
+}
+
+#[test]
+fn commands_reach_the_player_only_when_ready() {
+    let log: Log = Rc::default();
+    let mut s = fake_session_logged(None, 0.0, log.clone());
+    s.command(Cmd::Toggle, 0.0);
+    assert!(log.borrow().is_empty(), "Empty takes no command");
+    s.open(&temp_file("cmd"));
+    s.command(Cmd::Toggle, 0.0);
+    assert!(log.borrow().is_empty(), "Opening takes no command");
+    s.poll();
+    s.command(Cmd::Toggle, 0.0);
+    s.command(Cmd::SeekTo(3.0), 0.1);
+    assert_eq!(*log.borrow(), vec![Cmd::Toggle, Cmd::SeekTo(3.0)]);
+    s.close();
+    s.command(Cmd::Toggle, 0.2);
+    assert_eq!(log.borrow().len(), 2, "closed takes no command");
+    assert_eq!(s.transport(), TransportState::default());
+}
+
+#[test]
+#[ignore = "long"]
+fn app_play_and_stop() {
+    let f = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-media/h264_709.mp4");
+    assert!(f.exists(), "run `cargo xtask gen-media` first");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_anyplay"))
+        .arg(&f)
+        .arg("--check-play")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > Duration::from_secs(30) {
+            let _ = child.kill();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let out = child.wait_with_output().unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("play check: position"), "{text}");
+}

@@ -1,0 +1,194 @@
+//! Transport commands, the transport state that the view model shows, and the timecode and
+//! frame number readout of SPEC 4.4.
+
+use anyplay_probe::{Rational, Timecode, TimecodeRate, frame_number_at, frame_number_from_time};
+use std::sync::Arc;
+
+/// What the operator asked for, from a button, a key or the timeline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cmd {
+    /// Space.
+    Toggle,
+    /// PLAY: forward at 1x. Does nothing while a forward play runs.
+    Play,
+    /// L: forward, one speed step faster with each press.
+    ShuttleForward,
+    /// J: backward, one speed step faster with each press.
+    PlayBackward,
+    Stop,
+    StepForward,
+    StepBack,
+    GoToStart,
+    GoToEnd,
+    /// Seconds. A press on the timeline, a fault, the end of a drag.
+    SeekTo(f64),
+    /// Seconds. The pointer drags on the timeline: the seeks are rate limited.
+    Scrub(f64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TransportState {
+    pub playing: bool,
+    /// Negative is backward.
+    pub speed: f32,
+    /// Seconds. 0 until mpv has a position.
+    pub position: f64,
+    pub duration: f64,
+}
+
+impl Default for TransportState {
+    fn default() -> Self {
+        Self {
+            playing: false,
+            speed: 1.0,
+            position: 0.0,
+            duration: 0.0,
+        }
+    }
+}
+
+/// What the readout needs to know about the open file. The header probe fills the start
+/// timecode and the VFR fact, mpv fills the rate, and a packet scan fills the frame times.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TimeBase {
+    pub start: Option<Timecode>,
+    pub rate: Option<Rational>,
+    /// Header probe marked the file as variable frame rate, or the scan found it so.
+    pub vfr: bool,
+    /// Seconds of the first frame.
+    pub first_frame_secs: f64,
+    /// Presentation times of the video frames from the packet scan, sorted.
+    pub scan_times: Option<Arc<Vec<f64>>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Readout {
+    pub timecode: String,
+    pub drop_frame: bool,
+    pub frame_number: Option<u64>,
+    pub frame_approximate: bool,
+    pub frame_rate: Option<f64>,
+}
+
+/// mpv reports the rate as a float. Snaps it to the fraction that the file means, so that
+/// 29.97 is 30000/1001 and the timecode math does not drift.
+pub fn snap_rate(fps: f64) -> Option<Rational> {
+    if !fps.is_finite() || fps < 1.0 || fps > 1000.0 {
+        return None;
+    }
+    for n in [24u32, 30, 60, 120] {
+        let ntsc = f64::from(n) * 1000.0 / 1001.0;
+        if (fps - ntsc).abs() < 0.005 {
+            return Some(Rational {
+                num: n * 1000,
+                den: 1001,
+            });
+        }
+    }
+    if (fps - fps.round()).abs() < 0.001 {
+        return Some(Rational {
+            num: fps.round() as u32,
+            den: 1,
+        });
+    }
+    Some(Rational {
+        num: (fps * 1000.0).round() as u32,
+        den: 1000,
+    })
+}
+
+fn rate_f64(r: Rational) -> f64 {
+    f64::from(r.num) / f64::from(r.den)
+}
+
+/// The timecode and frame number for a playhead.
+///
+/// With a packet scan the frame number is the index of the frame on screen, exact, and the
+/// timecode counts from it. Without a scan the number is `round((playhead - first) x rate)`,
+/// approximate (SPEC 4.4), and a variable frame rate file marks the timecode too.
+pub fn readout(tb: &TimeBase, playhead: f64) -> Readout {
+    let Some(rate) = tb.rate else {
+        return Readout {
+            timecode: String::new(),
+            drop_frame: false,
+            frame_number: None,
+            frame_approximate: false,
+            frame_rate: None,
+        };
+    };
+    let tcr = TimecodeRate::new(rate);
+    let scan = tb.scan_times.as_deref().filter(|t| !t.is_empty());
+    let (frame, approximate) = match scan.and_then(|t| frame_number_at(t, playhead)) {
+        Some(i) => (i as i64, false),
+        None => (
+            frame_number_from_time(playhead, tb.first_frame_secs, rate).max(0),
+            true,
+        ),
+    };
+    let start = tb.start;
+    let drop_frame =
+        start.is_some_and(|s| s.drop_frame) && tcr.is_some_and(|r| r.supports_drop_frame());
+    let timecode = tcr
+        .map(|tcr| {
+            let offset = start.and_then(|s| tcr.timecode_to_frame(s)).unwrap_or(0);
+            let tc = tcr.frame_to_timecode(offset + frame as u64, drop_frame);
+            // A scanned file has an exact frame, so the mark goes away with the scan.
+            let mark = if tb.vfr && approximate { "~" } else { "" };
+            format!("{mark}{tc}")
+        })
+        .unwrap_or_default();
+    Readout {
+        timecode,
+        drop_frame,
+        frame_number: Some(frame as u64),
+        frame_approximate: approximate,
+        frame_rate: Some(rate_f64(rate)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snaps_ntsc_and_integer_rates() {
+        assert_eq!(
+            snap_rate(29.97),
+            Some(Rational {
+                num: 30000,
+                den: 1001
+            })
+        );
+        assert_eq!(
+            snap_rate(29.970029970029973),
+            Some(Rational {
+                num: 30000,
+                den: 1001
+            })
+        );
+        assert_eq!(
+            snap_rate(23.976),
+            Some(Rational {
+                num: 24000,
+                den: 1001
+            })
+        );
+        assert_eq!(
+            snap_rate(59.94),
+            Some(Rational {
+                num: 60000,
+                den: 1001
+            })
+        );
+        assert_eq!(snap_rate(25.0), Some(Rational { num: 25, den: 1 }));
+        assert_eq!(
+            snap_rate(12.5),
+            Some(Rational {
+                num: 12500,
+                den: 1000
+            })
+        );
+        assert_eq!(snap_rate(0.0), None);
+        assert_eq!(snap_rate(f64::NAN), None);
+    }
+}

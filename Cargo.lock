@@ -71,6 +71,7 @@ name = "anyplay"
 version = "0.1.0"
 dependencies = [
  "anyplay-player",
+ "anyplay-probe",
  "anyplay-ui",
  "eframe",
  "rfd",

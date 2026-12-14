@@ -2,8 +2,7 @@
 
 use std::path::PathBuf;
 
-pub const USAGE: &str =
-    "usage: anyplay [PATH] [--exit-after-first-frame] [--exit-after-ms N] [--screenshot FILE.ppm]";
+pub const USAGE: &str = "usage: anyplay [PATH] [--exit-after-first-frame] [--exit-after-ms N] [--screenshot FILE.ppm] [--check-play]";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cli {
@@ -15,6 +14,8 @@ pub struct Cli {
     pub exit_after_ms: Option<u64>,
     /// Save the window to this PPM file after the first frame and exit 0 (a dev aid, also for the check against the mock).
     pub screenshot: Option<PathBuf>,
+    /// Presses Space, waits, presses Space, and exits 0 if the playhead moved and playback stopped.
+    pub check_play: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +48,7 @@ impl Cli {
         while let Some(a) = args.next() {
             match a.as_str() {
                 "--exit-after-first-frame" => cli.exit_after_first_frame = true,
+                "--check-play" => cli.check_play = true,
                 "--screenshot" => {
                     let v = args
                         .next()

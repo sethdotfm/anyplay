@@ -19,6 +19,7 @@ name = "anyplay"
 path = "src/main.rs"
 
 [dependencies]
+anyplay-probe = { path = "../probe" }
 anyplay-player = { path = "../player" }
 anyplay-ui = { path = "../ui" }
 eframe = { version = "0.38", default-features = false, features = ["glow"] }

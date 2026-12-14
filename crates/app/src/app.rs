@@ -2,12 +2,16 @@
 //! picture, and carries out the actions that the shell returns.
 
 use crate::cli::Cli;
+use crate::keys::{self, Binding};
 use crate::session::{FailKind, PictureInfo, Player, PlayerEvent, Session, State};
+use crate::transport::{Cmd, TransportState, readout};
 use crate::video::Surface;
-use anyplay_player::{Core, Event, Options};
+use anyplay_player::{Core, Event, Options, Shuttle, Transport};
 use anyplay_ui::action::Action;
 use anyplay_ui::fonts;
-use anyplay_ui::model::{Fault, FaultKind, Picture, Session as UiSession, TopBar, ViewModel};
+use anyplay_ui::model::{
+    Fault, FaultKind, Picture, Session as UiSession, TopBar, Transport as UiTransport, ViewModel,
+};
 use anyplay_ui::shell::Shell;
 use anyplay_ui::theme;
 use eframe::{egui, glow};
@@ -35,6 +39,8 @@ pub struct MpvPlayer {
     /// Held until the render context exists.
     pending_load: Option<std::path::PathBuf>,
     attach_id: u64,
+    transport: Transport,
+    t0: Instant,
 }
 
 impl MpvPlayer {
@@ -43,6 +49,8 @@ impl MpvPlayer {
         let c = ctx.clone();
         // Runs on an mpv thread: it only asks egui to repaint.
         core.set_waker(Some(Arc::new(move || c.request_repaint())));
+        // Failure to observe only costs the stop at the end of the file.
+        let _ = Transport::observe(&core);
         let attach_id = surface.attach(&core);
         Ok(Self {
             core,
@@ -50,6 +58,8 @@ impl MpvPlayer {
             first_frame_sent: false,
             pending_load: None,
             attach_id,
+            transport: Transport::new(),
+            t0: Instant::now(),
         })
     }
 }
@@ -77,7 +87,9 @@ impl Player for MpvPlayer {
         if let Err(e) = self.start_pending_load() {
             out.push(PlayerEvent::LoadFailed(e));
         }
+        let now = self.t0.elapsed().as_secs_f64();
         while let Some(ev) = self.core.next_event(Duration::ZERO) {
+            let _ = self.transport.on_event(&*self.core, &ev, now);
             match ev {
                 // mpv sends it after the first frame of a load that starts paused.
                 Event::PlaybackRestart if !self.first_frame_sent => {
@@ -108,6 +120,48 @@ impl Player for MpvPlayer {
         })
     }
 
+    fn command(&mut self, cmd: Cmd, now: f64) {
+        let (t, core) = (&mut self.transport, &*self.core);
+        let _ = match cmd {
+            Cmd::Toggle => t.toggle(core, now),
+            Cmd::Play => match t.shuttle() {
+                Shuttle::Forward(_) => Ok(()),
+                _ => t.press_l(core, now),
+            },
+            Cmd::ShuttleForward => t.press_l(core, now),
+            Cmd::PlayBackward => t.press_j(core, now),
+            Cmd::Stop => t.stop(core, now),
+            Cmd::StepForward => t.step_forward(core, now),
+            Cmd::StepBack => t.step_back(core, now),
+            Cmd::GoToStart => t.go_to_start(core, now),
+            Cmd::GoToEnd => t.go_to_end(core, now),
+            Cmd::SeekTo(s) | Cmd::Scrub(s) => t.seek(core, s, now),
+        };
+    }
+
+    fn tick(&mut self, now: f64) {
+        let _ = self.transport.tick(&*self.core, now);
+    }
+
+    fn transport(&self) -> TransportState {
+        let sh = self.transport.shuttle();
+        TransportState {
+            playing: sh.is_playing(),
+            speed: match sh {
+                Shuttle::Backward(s) => -(s as f32),
+                other => other.speed() as f32,
+            },
+            position: self.core.property_f64("time-pos").unwrap_or(0.0).max(0.0),
+            duration: self.core.property_f64("duration").unwrap_or(0.0).max(0.0),
+        }
+    }
+
+    fn frame_rate(&self) -> Option<f64> {
+        self.core
+            .property_f64("container-fps")
+            .or_else(|| self.core.property_f64("estimated-vf-fps"))
+    }
+
     fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
         let this = *self;
         let _ = this.core.unload();
@@ -123,6 +177,13 @@ impl Player for MpvPlayer {
     }
 }
 
+/// `--check-play`: Space, wait, Space, then the playhead must have moved and the shuttle stopped.
+#[derive(Default)]
+struct PlayCheck {
+    stage: u8,
+    since: Option<Instant>,
+}
+
 pub struct AnyPlay {
     session: Session,
     shell: Shell,
@@ -135,6 +196,9 @@ pub struct AnyPlay {
     trace: bool,
     trace_printed: bool,
     settings_open: bool,
+    /// The last seek request: a rate limited seek may still wait for a later frame to go out.
+    seek_at: Option<Instant>,
+    play_check: PlayCheck,
     ready_since: Option<Instant>,
     shot_asked: bool,
     shot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
@@ -173,6 +237,19 @@ fn view_model(app: &AnyPlay) -> ViewModel {
         picture.error = Some((Fault::new(kind), f.reason.clone()));
     }
     vm.picture = picture;
+    let st = app.session.transport();
+    let r = readout(&app.session.time, st.position);
+    vm.transport = UiTransport {
+        playing: st.playing,
+        speed: st.speed,
+        position: st.position,
+        duration: st.duration,
+        timecode: r.timecode,
+        drop_frame: r.drop_frame,
+        frame_number: r.frame_number,
+        frame_approximate: r.frame_approximate,
+        frame_rate: r.frame_rate,
+    };
     vm
 }
 
@@ -200,6 +277,8 @@ impl AnyPlay {
             trace: std::env::var_os("ANYPLAY_TRACE").is_some_and(|v| !v.is_empty() && v != "0"),
             trace_printed: false,
             settings_open: false,
+            seek_at: None,
+            play_check: PlayCheck::default(),
             ready_since: None,
             shot_asked: false,
             shot: Arc::default(),
@@ -219,6 +298,14 @@ impl AnyPlay {
         }
     }
 
+    fn send(&mut self, cmd: Cmd) {
+        let now = self.started.elapsed().as_secs_f64();
+        if matches!(cmd, Cmd::SeekTo(_) | Cmd::Scrub(_)) {
+            self.seek_at = Some(Instant::now());
+        }
+        self.session.command(cmd, now);
+    }
+
     fn act(&mut self, action: Action) {
         match action {
             Action::OpenFileDialog => {
@@ -228,10 +315,83 @@ impl AnyPlay {
             }
             Action::OpenFile(path) => self.session.open(&path),
             Action::Close => self.session.close(),
+            Action::Play => self.send(Cmd::Play),
+            Action::Stop => self.send(Cmd::Stop),
+            Action::PlayBackward => self.send(Cmd::PlayBackward),
+            Action::ShuttleForward => self.send(Cmd::ShuttleForward),
+            Action::StepForward => self.send(Cmd::StepForward),
+            Action::StepBack => self.send(Cmd::StepBack),
+            Action::GoToStart => self.send(Cmd::GoToStart),
+            Action::GoToEnd => self.send(Cmd::GoToEnd),
+            Action::SeekTo(t) => self.send(Cmd::SeekTo(t)),
+            Action::Scrub(t) => self.send(Cmd::Scrub(t)),
             Action::ShowSettings => self.settings_open = true,
             Action::HideSettings => self.settings_open = false,
             // Other actions belong to the tickets that wire them.
             _ => {}
+        }
+    }
+
+    fn run_play_check(&mut self, ctx: &egui::Context) {
+        if !self.cli.check_play {
+            return;
+        }
+        let press = |ctx: &egui::Context| {
+            ctx.input_mut(|i| {
+                i.events.push(egui::Event::Key {
+                    key: egui::Key::Space,
+                    physical_key: Some(egui::Key::Space),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+            })
+        };
+        let ready = matches!(self.session.state(), State::Ready { .. });
+        let c = &mut self.play_check;
+        match c.stage {
+            0 if ready => {
+                press(ctx);
+                c.stage = 1;
+                c.since = Some(Instant::now());
+            }
+            1 if c
+                .since
+                .is_some_and(|t| t.elapsed() > Duration::from_millis(700)) =>
+            {
+                press(ctx);
+                c.stage = 2;
+                c.since = Some(Instant::now());
+            }
+            2 if c
+                .since
+                .is_some_and(|t| t.elapsed() > Duration::from_millis(300)) =>
+            {
+                let st = self.session.transport();
+                let ok = st.position > 0.0 && !st.playing;
+                println!(
+                    "play check: position {:.3} s, playing {}",
+                    st.position, st.playing
+                );
+                c.stage = 3;
+                self.finish(ctx, if ok { 0 } else { 1 });
+            }
+            _ => {}
+        }
+        if self.play_check.stage < 3 {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+    }
+
+    /// The backward shuttle moves on ticks, and a rate limited seek waits for one, so the window
+    /// repaints for them. Forward play repaints on mpv's frame callback.
+    fn keep_awake(&self, ctx: &egui::Context, vm: &ViewModel) {
+        let backward = vm.transport.playing && vm.transport.speed < 0.0;
+        let seeking = self
+            .seek_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(400));
+        if backward || seeking {
+            ctx.request_repaint_after(Duration::from_millis(16));
         }
     }
 
@@ -354,6 +514,16 @@ impl eframe::App for AnyPlay {
             }
         }
 
+        self.run_play_check(&ctx);
+        for b in keys::poll(&ctx) {
+            match b {
+                Binding::Action(a) => self.act(a),
+                Binding::Transport(c) => self.send(c),
+                Binding::Channel(_) => {}
+            }
+        }
+        self.session.tick(self.started.elapsed().as_secs_f64());
+
         let vm = view_model(self);
         let out = self.shell.show(ui, &vm);
         // Above the shell's fills and below its overlays, which are in the Foreground order.
@@ -367,6 +537,7 @@ impl eframe::App for AnyPlay {
         }
         self.check_exit(&ctx);
         self.screenshot(&ctx);
+        self.keep_awake(&ctx, &vm);
     }
 
     fn on_exit(&mut self, gl: Option<&glow::Context>) {

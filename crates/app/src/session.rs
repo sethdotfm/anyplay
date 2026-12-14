@@ -1,6 +1,7 @@
 //! The session state machine of SPEC 3. It owns the player behind a trait, so tests need no libmpv.
 //! Open, close, a failed load and a playback error all run the same release steps (SPEC 10.2).
 
+use crate::transport::{Cmd, TimeBase, TransportState, snap_rate};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
@@ -74,6 +75,17 @@ pub trait Player {
     fn load(&mut self, path: &Path) -> Result<(), String>;
     fn poll(&mut self) -> Vec<PlayerEvent>;
     fn picture(&self) -> Option<PictureInfo>;
+    /// Runs a transport command. `now` is seconds on one clock for the whole run.
+    fn command(&mut self, _cmd: Cmd, _now: f64) {}
+    /// Called each frame while the file is open: sends waiting seeks and moves a backward shuttle.
+    fn tick(&mut self, _now: f64) {}
+    fn transport(&self) -> TransportState {
+        TransportState::default()
+    }
+    /// Frames per second of the loaded file, as mpv reports it.
+    fn frame_rate(&self) -> Option<f64> {
+        None
+    }
     fn release(self: Box<Self>) -> Option<JoinHandle<()>>;
 }
 
@@ -86,6 +98,8 @@ pub struct Session {
     opened_at: Option<Instant>,
     first_frame: Option<Duration>,
     releasing: Vec<JoinHandle<()>>,
+    /// What the timecode readout knows about the open file. Reset by each open.
+    pub time: TimeBase,
 }
 
 fn classify(path: &Path) -> Option<Failure> {
@@ -111,6 +125,7 @@ impl Session {
             opened_at: None,
             first_frame: None,
             releasing: Vec::new(),
+            time: TimeBase::default(),
         }
     }
 
@@ -129,6 +144,31 @@ impl Session {
 
     pub fn picture(&self) -> Option<PictureInfo> {
         self.player.as_deref().and_then(|p| p.picture())
+    }
+
+    /// A transport command. Only a Ready session takes one: before the first frame there is
+    /// nothing to play, and after a failure there is no player.
+    pub fn command(&mut self, cmd: Cmd, now: f64) {
+        if matches!(self.state, State::Ready { .. })
+            && let Some(p) = self.player.as_mut()
+        {
+            p.command(cmd, now);
+        }
+    }
+
+    pub fn tick(&mut self, now: f64) {
+        if matches!(self.state, State::Ready { .. })
+            && let Some(p) = self.player.as_mut()
+        {
+            p.tick(now);
+        }
+    }
+
+    pub fn transport(&self) -> TransportState {
+        self.player
+            .as_ref()
+            .map(|p| p.transport())
+            .unwrap_or_default()
     }
 
     pub fn player_ref(&self) -> Option<&(dyn Player + 'static)> {
@@ -163,6 +203,7 @@ impl Session {
     pub fn open(&mut self, path: &Path) {
         self.release();
         self.first_frame = None;
+        self.time = TimeBase::default();
         let path = path.to_path_buf();
         // Nothing runs for a path that cannot open: no core, so no handle to free.
         if let Some(failure) = classify(&path) {
@@ -211,6 +252,9 @@ impl Session {
             match (ev, &self.state) {
                 (PlayerEvent::FirstFrame, State::Opening { .. }) => {
                     self.first_frame = self.opened_at.map(|t| t.elapsed());
+                    if let Some(fps) = self.player.as_ref().and_then(|p| p.frame_rate()) {
+                        self.time.rate = snap_rate(fps);
+                    }
                     self.state = State::Ready { path };
                     changed = true;
                 }
