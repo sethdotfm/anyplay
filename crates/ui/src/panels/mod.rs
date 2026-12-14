@@ -2,9 +2,11 @@
 
 pub mod drop_overlay;
 pub mod fault_strip;
+pub mod file_tab;
 pub mod live_bar;
 pub mod loudness;
 pub mod meters;
+pub mod tabs;
 pub mod timeline;
 pub mod top_bar;
 pub mod transport;

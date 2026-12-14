@@ -1,0 +1,352 @@
+mod common;
+
+use anyplay_ui::action::Action;
+use anyplay_ui::model::*;
+use anyplay_ui::panels::{file_tab, tabs};
+use anyplay_ui::widgets::{graph, readout_table};
+use anyplay_ui::{fonts, labels, testing, theme};
+use common::*;
+use egui::{Color32, Pos2, Rect, Shape, epaint::ColorMode};
+use egui_kittest::{Harness, kittest::Queryable};
+
+const SIZE: [f32; 2] = [1440.0, 900.0];
+
+fn panel<'a>(vm: ViewModel) -> Harness<'a, Panel> {
+    harness(vm, SIZE, |r| r.tabs, tabs::show)
+}
+
+/// A window tall enough that every row shows without a scroll.
+fn tall<'a>(vm: ViewModel) -> Harness<'a, Panel> {
+    harness(vm, [1440.0, 1500.0], |r| r.tabs, tabs::show)
+}
+
+fn is_state_color(c: Color32) -> bool {
+    [theme::CAUTION_AMBER, theme::WARNING_RED, theme::SELECT_CYAN].contains(&c)
+}
+
+fn is_grey(c: Color32) -> bool {
+    c.r() == c.g() && c.g() == c.b()
+}
+
+fn field(name: &'static str, value: &str) -> Row {
+    Row::new(name, Field::Header(value.into()))
+}
+
+fn full_file() -> ViewModel {
+    let mut vm = testing::normal_file();
+    vm.tabs.file.rows = vec![
+        field(labels::CONTAINER, "MOV"),
+        field(labels::FILE_SIZE, "1.2 GB"),
+        field(labels::DURATION, "00:02:00"),
+        field(labels::BIT_RATE, "81.3 Mb/s"),
+        field(labels::START_TIMECODE, "10:00:00:00"),
+        Row::new(labels::REEL_NAME, Field::NotInHeader),
+        field(labels::CREATION_TIME, "2026-01-02 03:04:05"),
+        field(labels::ENCODER, "Lavf61.7.100"),
+    ];
+    vm
+}
+
+fn measured(buckets: usize) -> Measured {
+    Measured {
+        bit_rate_graph: vec![
+            (0..buckets).map(|i| 70.0 + (i % 7) as f32).collect(),
+            (0..buckets).map(|i| 1.5 + (i % 3) as f32 * 0.1).collect(),
+        ],
+        rows: vec![
+            Row::new(labels::MIN, Field::Measured("60.1 Mb/s".into())),
+            Row::new(labels::MEAN, Field::Measured("80.9 Mb/s".into())),
+            Row::new(labels::MAX, Field::Measured("99.9 Mb/s".into())),
+            Row::new(
+                labels::KEYFRAME_INTERVAL,
+                Field::Measured("12 / 30 / 60 frames".into()),
+            ),
+            Row::new(labels::FRAME_COUNT, Field::Measured("3600".into())),
+        ],
+    }
+}
+
+fn press_tab(h: &mut Harness<'_, Panel>, label: &str) {
+    h.get_by_label(label).click();
+    h.run();
+}
+
+#[test]
+fn tabs_switch() {
+    let mut h = panel(full_file());
+    h.run();
+    assert_eq!(h.state().view.tab, Tab::File);
+    for tab in [Tab::Video, Tab::Audio, Tab::Color, Tab::Metadata, Tab::File] {
+        press_tab(&mut h, tab.label());
+        assert_eq!(h.state().view.tab, tab);
+        assert_eq!(h.state().actions.last(), Some(&Action::ShowTab(tab)));
+    }
+    // A tab that another panel asks for.
+    let mut view = anyplay_ui::shell::ViewState::default();
+    tabs::apply(&mut view, &Action::ShowTab(Tab::Color));
+    assert_eq!(view.tab, Tab::Color);
+    tabs::apply(&mut view, &Action::MeasureFile);
+    assert_eq!(view.tab, Tab::Color);
+}
+
+#[test]
+fn tabs_bar_selected_style() {
+    let mut h = panel(full_file());
+    h.state_mut().view.tab = Tab::Audio;
+    h.run();
+    assert_eq!(text_color(&h, labels::TAB_AUDIO), Some(theme::SELECT_CYAN));
+    assert_eq!(text_color(&h, labels::FILE), Some(theme::TEXT_PRIMARY));
+}
+
+#[test]
+fn file_tab_fields() {
+    let mut h = panel(full_file());
+    h.run();
+    let shown = texts(&h);
+    for name in [
+        labels::CONTAINER,
+        labels::FILE_SIZE,
+        labels::DURATION,
+        labels::BIT_RATE,
+        labels::START_TIMECODE,
+        labels::REEL_NAME,
+        labels::CREATION_TIME,
+        labels::ENCODER,
+    ] {
+        assert!(shown.iter().any(|t| t == name), "{name} missing");
+    }
+    for unit in ["1.2 GB", "81.3 Mb/s", "00:02:00"] {
+        assert!(shown.iter().any(|t| t == unit), "{unit} missing");
+    }
+    h.get_by_label(labels::MEASURE_FILE);
+    assert!(shown.iter().any(|t| t == labels::HELP_MEASURE));
+    assert!(
+        !fill_colors_in(&h, h.get_by_label(labels::MEASURE_FILE).rect())
+            .into_iter()
+            .any(is_state_color)
+    );
+}
+
+#[test]
+fn file_tab_not_in_header() {
+    let mut vm = full_file();
+    vm.tabs.file.rows[3] = Row::new(labels::BIT_RATE, Field::NotInHeader);
+    let mut h = panel(vm);
+    h.run();
+    let rects = text_rects(&h);
+    let name = rects.iter().find(|(t, _)| t == labels::BIT_RATE).unwrap().1;
+    let value = rects
+        .iter()
+        .find(|(t, r)| t == labels::NOT_IN_HEADER && (r.center().y - name.center().y).abs() < 3.0)
+        .expect("NOT IN HEADER on the bit rate row")
+        .1;
+    assert!(value.left() > name.right());
+    assert!(!texts(&h).iter().any(|t| t == "0" || t.is_empty()));
+}
+
+#[test]
+fn measure_button_starts() {
+    let mut h = panel(full_file());
+    h.run();
+    h.get_by_label(labels::MEASURE_FILE).click();
+    h.run();
+    assert_eq!(h.state().actions, [Action::MeasureFile]);
+}
+
+#[test]
+fn measure_progress_and_cancel() {
+    let mut vm = full_file();
+    vm.job = Job::Running { percent: 40.0 };
+    let mut h = panel(vm);
+    h.run();
+    assert!(texts(&h).iter().any(|t| t == "40 %"));
+    assert!(h.query_by_label(labels::MEASURE_FILE).is_none());
+    h.get_by_label(labels::CANCEL).click();
+    h.run();
+    assert_eq!(h.state().actions, [Action::CancelJob]);
+}
+
+#[test]
+fn measure_results_labelled() {
+    let mut vm = full_file();
+    vm.job = Job::Done;
+    vm.tabs.file.measured = Some(measured(120));
+    let mut h = tall(vm);
+    h.run();
+    let rects = text_rects(&h);
+    let caption = rects
+        .iter()
+        .find(|(t, _)| t == labels::MEASURED)
+        .expect("MEASURED")
+        .1;
+    for unit in ["60.1 Mb/s", "80.9 Mb/s", "99.9 Mb/s"] {
+        let r = rects.iter().find(|(t, _)| t == unit).expect(unit).1;
+        assert!(r.top() > caption.bottom(), "{unit} sits above the caption");
+    }
+    for name in [
+        labels::MIN,
+        labels::MEAN,
+        labels::MAX,
+        labels::KEYFRAME_INTERVAL,
+        labels::FRAME_COUNT,
+    ] {
+        let r = rects.iter().find(|(t, _)| t == name).expect(name).1;
+        assert!(r.top() > caption.bottom());
+    }
+    // The header fields stay above, and the button is gone after the scan.
+    assert!(h.query_by_label(labels::MEASURE_FILE).is_none());
+    assert_eq!(
+        rects.iter().filter(|(t, _)| t == labels::MEASURED).count(),
+        1
+    );
+}
+
+#[test]
+fn measure_failed() {
+    let mut vm = full_file();
+    vm.job = Job::Failed {
+        reason: "ffprobe stopped with code 1".into(),
+    };
+    let mut h = tall(vm);
+    h.run();
+    assert_eq!(
+        text_color(&h, labels::MEASUREMENT_FAILED),
+        Some(theme::WARNING_RED)
+    );
+    assert_eq!(
+        text_color(&h, "ffprobe stopped with code 1"),
+        Some(theme::WARNING_RED)
+    );
+    // The operator can try again.
+    h.get_by_label(labels::MEASURE_FILE).click();
+    h.run();
+    assert_eq!(h.state().actions, [Action::MeasureFile]);
+}
+
+#[test]
+fn measure_hidden_in_live() {
+    let mut h = panel(testing::live());
+    h.run();
+    assert!(h.query_by_label(labels::MEASURE_FILE).is_none());
+    assert!(!texts(&h).iter().any(|t| t == labels::HELP_MEASURE));
+}
+
+fn graph_lines(h: &Harness<'_, Panel>) -> Vec<(Vec<Pos2>, Color32)> {
+    shapes(h)
+        .into_iter()
+        .filter_map(|s| match s {
+            Shape::Path(p) if !p.closed => match &p.stroke.color {
+                ColorMode::Solid(c) => Some((p.points.clone(), *c)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn graph_draws_partial_results() {
+    // 60 of 120 seconds are in, at 50 percent.
+    let mut vm = full_file();
+    vm.job = Job::Running { percent: 50.0 };
+    vm.tabs.file.measured = Some(measured(60));
+    let mut h = panel(vm);
+    h.run();
+    let lines = graph_lines(&h);
+    assert_eq!(lines.len(), 2, "one line for each track");
+    let all: Vec<Pos2> = lines.iter().flat_map(|(p, _)| p.clone()).collect();
+    assert_eq!(all.len(), 120);
+    let left = all.iter().map(|p| p.x).fold(f32::MAX, f32::min);
+    let right = all.iter().map(|p| p.x).fold(f32::MIN, f32::max);
+    // The data stops at the middle of the plot, not at its right edge.
+    let tabs_rect = anyplay_ui::shell::Regions::of(Rect::from_min_size(
+        Pos2::ZERO,
+        egui::vec2(SIZE[0], SIZE[1]),
+    ))
+    .tabs;
+    let content = tabs::content(tabs_rect);
+    let mid = content.center().x;
+    assert!(left < content.left() + 40.0, "starts at the left edge");
+    assert!(
+        (right - mid).abs() < 20.0,
+        "ends near the middle: {right} vs {mid}"
+    );
+    for (_, color) in &lines {
+        assert!(is_grey(*color) && !is_state_color(*color), "{color:?}");
+    }
+    // Every color painted by the graph is grey.
+    for c in fill_colors_in(&h, content) {
+        assert!(is_grey(c) || c == theme::WINDOW, "{c:?}");
+    }
+}
+
+#[test]
+fn graph_axis_helpers() {
+    assert_eq!(graph::axis_max(&[]), 1.0);
+    assert_eq!(graph::axis_max(&[vec![0.0, f32::NAN]]), 1.0);
+    assert_eq!(graph::axis_max(&[vec![81.3], vec![3.0]]), 90.0);
+    assert_eq!(graph::axis_max(&[vec![100.0]]), 100.0);
+    assert_eq!(graph::axis_seconds(&[vec![1.0; 10]], 60.0), 60);
+    assert_eq!(graph::axis_seconds(&[vec![1.0; 70]], 60.0), 70);
+    assert_eq!(graph::axis_seconds(&[], 0.0), 1);
+}
+
+#[test]
+fn readout_table_layout() {
+    let mut h = panel(full_file());
+    h.run();
+    let shapes = shapes(&h);
+    let mut checked = 0;
+    let content = tabs::content(
+        anyplay_ui::shell::Regions::of(Rect::from_min_size(
+            Pos2::ZERO,
+            egui::vec2(SIZE[0], SIZE[1]),
+        ))
+        .tabs,
+    );
+    for (name, value) in [
+        (labels::CONTAINER, "MOV"),
+        (labels::FILE_SIZE, "1.2 GB"),
+        (labels::BIT_RATE, "81.3 Mb/s"),
+    ] {
+        let find = |text: &str| {
+            shapes.iter().find_map(|s| match s {
+                Shape::Text(t) if t.galley.text() == text => Some(t),
+                _ => None,
+            })
+        };
+        let n = find(name).unwrap();
+        let v = find(value).unwrap();
+        let nf = &n.galley.job.sections[0].format;
+        let vf = &v.galley.job.sections[0].format;
+        assert_eq!(nf.color, theme::TEXT_SECONDARY);
+        assert_eq!(nf.font_id, anyplay_ui::widgets::font(&theme::BODY));
+        assert_eq!(
+            vf.font_id.family,
+            fonts::family(theme::DATA.face, theme::DATA.weight)
+        );
+        assert_eq!(vf.color, theme::TEXT_PRIMARY);
+        // Values end at the same right edge, left of which the names start.
+        assert!((v.visual_bounding_rect().right() - content.right()).abs() < 1.5);
+        assert!((n.visual_bounding_rect().left() - content.left()).abs() < 1.5);
+        checked += 1;
+    }
+    assert_eq!(checked, 3);
+}
+
+#[test]
+fn readout_table_cells() {
+    let assumed = Row {
+        assumed: Some("BT.709".into()),
+        ..Row::new(labels::PRIMARIES, Field::NotSet)
+    };
+    let line = readout_table::Line::from_row(&assumed);
+    assert_eq!(line.cells[0].text, "BT.709");
+    assert_eq!(line.cells[0].tag, Some(labels::ASSUMED));
+    assert_eq!(line.cells[0].tone, readout_table::Tone::Caution);
+    let not_set = readout_table::Line::from_row(&Row::new(labels::RANGE, Field::NotSet));
+    assert_eq!(not_set.cells[0].text, labels::NOT_SET);
+    let none = readout_table::Line::from_row(&Row::new(labels::MAX_CLL, Field::None));
+    assert_eq!(none.cells[0].text, labels::NONE);
+    let _ = file_tab::show;
+}

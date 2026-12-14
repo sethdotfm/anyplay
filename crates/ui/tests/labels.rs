@@ -15,7 +15,9 @@ fn approved() -> BTreeSet<String> {
 
 /// Words of a label. Placeholders, numbers, units and symbols are not words.
 /// Units are exempt from the word list.
-const UNITS: &[&str] = &["fps", "dbfs", "lufs", "dbtp", "hz"];
+const UNITS: &[&str] = &[
+    "fps", "dbfs", "lufs", "dbtp", "hz", "mb", "s", "lu", "cd", "mb/s", "cd/m2", "bit",
+];
 
 fn words(text: &str) -> Vec<String> {
     let mut plain = String::new();

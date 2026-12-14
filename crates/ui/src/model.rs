@@ -327,6 +327,8 @@ pub struct Loudness {
 pub enum Field {
     NotInHeader,
     NotSet,
+    /// The file has no such value, for example no mastering display (COLOR tab).
+    None,
     Header(String),
     Measured(String),
 }
@@ -351,7 +353,8 @@ impl Row {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Measured {
-    /// Bit rate for each second, for each track.
+    /// Bit rate in Mb/s for each second, for each track. A scan in progress gives a prefix of the
+    /// seconds, and the graph keeps the whole duration on its time axis.
     pub bit_rate_graph: Vec<Vec<f32>>,
     pub rows: Vec<Row>,
 }
@@ -421,6 +424,10 @@ pub enum Job {
         percent: f32,
     },
     Done,
+    /// One line of reason for the FILE tab, under MEASUREMENT FAILED.
+    Failed {
+        reason: String,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -431,13 +438,6 @@ pub struct Settings {
     pub audio_output: Selector,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ViewModel {
-    pub session: Session,
-    pub top_bar: TopBar,
-    pub faults: Vec<Fault>,
-    pub picture: Picture,
-    pub transport: Transport,
 /// A file hovers over the window. winit does not report the pointer during a drag, so `app`
 /// supplies its position, in points from the window's top-left corner (ADR 0003).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -445,6 +445,13 @@ pub struct DropHover {
     pub pointer: Option<egui::Pos2>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ViewModel {
+    pub session: Session,
+    pub top_bar: TopBar,
+    pub faults: Vec<Fault>,
+    pub picture: Picture,
+    pub transport: Transport,
     pub marks: Vec<Mark>,
     pub video_in: Selector,
     pub mode: Selector,

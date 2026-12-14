@@ -32,7 +32,8 @@ pub enum Action {
     ShowTab(Tab),
     MeasureFile,
     CancelJob,
-    CopyJson,
+    /// Text for the clipboard. COPY AS JSON sends the full ffprobe JSON.
+    CopyText(String),
     /// A new choice in the live input bar. Closes the session and opens it again with these indexes.
     OpenCameraWith {
         camera: usize,

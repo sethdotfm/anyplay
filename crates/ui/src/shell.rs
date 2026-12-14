@@ -4,7 +4,7 @@ use crate::action::Action;
 use crate::empty;
 use crate::labels;
 use crate::model::{Mode, Session, Tab, ViewModel};
-use crate::panels::{drop_overlay, loudness, meters, timeline, top_bar, transport};
+use crate::panels::{drop_overlay, loudness, meters, tabs, timeline, top_bar, transport};
 use crate::theme;
 use crate::widgets::font;
 use egui::{Align, Color32, Layout, Pos2, Rect, Stroke, Ui, UiBuilder, vec2};
@@ -253,6 +253,7 @@ impl Shell {
             regions.loudness.left_bottom(),
             regions.loudness.right_bottom(),
         );
+        tabs::show(&mut column, &mut cx, regions.tabs);
         divider(ui, regions.right.left_top(), regions.right.left_bottom());
 
         // PANEL: drop_overlay

@@ -1,4 +1,6 @@
 pub mod button;
+pub mod graph;
+pub mod readout_table;
 
 use crate::{fonts, theme::TextToken};
 

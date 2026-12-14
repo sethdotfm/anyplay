@@ -9,7 +9,6 @@ assumed
 audio
 available
 backward
-bit
 camera
 can
 cancel

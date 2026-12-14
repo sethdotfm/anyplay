@@ -93,6 +93,11 @@ labels! {
         MINUS = "\u{2212}";
         SEPARATOR = " \u{00b7} ";
         LUFS = "LUFS";
+        MBPS = "Mb/s";
+        HZ = "Hz";
+        BIT = "bit";
+        LU = "LU";
+        CD_M2 = "cd/m2";
         DBTP = "dBTP";
         DBFS = "dBFS";
         NO_VALUE = "--";
