@@ -598,3 +598,30 @@ fn loudness_without_values_shows_no_number() {
     let all = texts(&h);
     assert_eq!(all.iter().filter(|t| *t == labels::NO_VALUE).count(), 4);
 }
+
+#[test]
+fn track_layout_words_are_operator_words() {
+    use anyplay_ui::labels::layout_name;
+    assert_eq!(layout_name("mono", 1), "MONO");
+    assert_eq!(layout_name("stereo", 2), "STEREO");
+    assert_eq!(layout_name("5.1", 6), "5.1");
+    assert_eq!(layout_name("5.1(side)", 6), "5.1");
+    assert_eq!(layout_name("7.1", 8), "7.1");
+    // mpv's internal names and layouts with no operator word read as a channel count.
+    assert_eq!(layout_name("unknown16", 16), "16 CH");
+    assert_eq!(layout_name("unknown", 4), "4 CH");
+    assert_eq!(layout_name("quad", 4), "4 CH");
+    assert_eq!(layout_name("", 3), "3 CH");
+    assert_eq!(layout_name("", 0), "--");
+}
+
+#[test]
+fn bracket_never_shows_an_internal_layout_name() {
+    let t = [Track {
+        number: 1,
+        channel_count: 16,
+        layout: "unknown16".into(),
+    }];
+    let b = meters::brackets(&t);
+    assert_eq!(b[0].label, "TRACK 1 \u{00b7} 16 CH");
+}

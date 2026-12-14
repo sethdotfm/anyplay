@@ -434,3 +434,45 @@ fn loudness_floors_show_no_value() {
         (None, None, None)
     );
 }
+
+#[test]
+fn caption_follows_the_monitor_pair_and_hides_internal_layout_names() {
+    use anyplay_meters::graph::{AudioTrack, loudness_source};
+    let mut snap = snapshot(1);
+    snap.tracks = vec![TrackInfo {
+        channels: 16,
+        layout: "unknown16".into(),
+    }];
+    snap.channels = vec![quiet(); 16];
+    let tracks = [AudioTrack {
+        aid: 1,
+        channels: 16,
+        standard_layout: false,
+    }];
+    let mut st = AudioState::default();
+    snap.source = loudness_source((1, 2), &tracks);
+    let v = st.view(&snap, -1.0, 0.0);
+    assert_eq!(v.loudness.source, "CH 1+2");
+    assert_eq!(v.audio.tracks[0].layout, "unknown16");
+    // MONITOR mode: the new pair moves the caption and the source with it.
+    let m = st.set_pair(3, 4).unwrap();
+    snap.source = loudness_source(m.pair, &tracks);
+    assert_eq!(snap.source, LoudnessSource::Pair);
+    assert_eq!(st.view(&snap, -1.0, 0.1).loudness.source, "CH 3+4");
+
+    // A stereo track as a whole is named with the operator word.
+    let mut stereo = snapshot(1);
+    stereo.tracks = vec![TrackInfo {
+        channels: 2,
+        layout: "stereo".into(),
+    }];
+    stereo.channels = vec![quiet(); 2];
+    stereo.source = LoudnessSource::Track(0);
+    assert_eq!(
+        AudioState::default()
+            .view(&stereo, -1.0, 0.0)
+            .loudness
+            .source,
+        "TRACK 1 · STEREO"
+    );
+}

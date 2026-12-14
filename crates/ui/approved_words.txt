@@ -138,6 +138,7 @@ solo
 space
 start
 stats
+stereo
 stop
 subsampling
 system

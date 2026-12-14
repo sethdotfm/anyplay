@@ -236,12 +236,11 @@ impl AudioState {
 fn source_caption(snap: &AudioSnapshot, monitor: &Monitor) -> String {
     match snap.source {
         LoudnessSource::Track(i) => {
-            let layout = snap
-                .tracks
-                .get(i as usize)
-                .map(|t| t.layout.as_str())
-                .unwrap_or("");
-            labels::track(i as usize + 1, &layout.to_uppercase())
+            let name = snap.tracks.get(i as usize).map_or_else(
+                || labels::layout_name("", 0),
+                |t| labels::layout_name(&t.layout, t.channels as usize),
+            );
+            labels::track(i as usize + 1, &name)
         }
         LoudnessSource::Pair => format!("CH {}+{}", monitor.pair.0, monitor.pair.1),
     }

@@ -313,12 +313,17 @@ fn audio_rows(t: &Track) -> Vec<Row> {
 fn source_name(source: LoudnessSource, media: Option<&MediaInfo>, pair: (u32, u32)) -> String {
     match source {
         LoudnessSource::Track(i) => {
-            let layout = media
+            let audio = media
                 .and_then(|m| m.audio_tracks().nth(i as usize))
-                .and_then(Track::audio)
-                .and_then(|a| a.channel_layout.clone())
-                .unwrap_or_default();
-            labels::track(i as usize + 1, &layout.to_uppercase())
+                .and_then(Track::audio);
+            let name = audio.map_or_else(
+                || labels::layout_name("", 0),
+                |a| {
+                    let layout = a.channel_layout.as_deref().unwrap_or("");
+                    labels::layout_name(layout, a.channels as usize)
+                },
+            );
+            labels::track(i as usize + 1, &name)
         }
         LoudnessSource::Pair => format!("CH {}+{}", pair.0, pair.1),
     }

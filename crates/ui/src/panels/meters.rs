@@ -149,7 +149,10 @@ pub fn brackets(tracks: &[Track]) -> Vec<Bracket> {
         } else {
             flush(&mut run, channel, &mut out);
             out.push(Bracket {
-                label: labels::track(track.number, &track.layout.to_uppercase()),
+                label: labels::track(
+                    track.number,
+                    &labels::layout_name(&track.layout, track.channel_count),
+                ),
                 first_channel: channel,
                 channel_count: track.channel_count,
             });

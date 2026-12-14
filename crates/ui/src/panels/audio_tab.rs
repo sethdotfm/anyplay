@@ -20,13 +20,19 @@ fn with_unit(value: Option<f32>, signed: bool, unit: &str) -> String {
 
 /// The layout from the track's rows, for the caption.
 fn layout(rows: &[crate::model::Row]) -> String {
-    rows.iter()
-        .find(|r| r.name == labels::LAYOUT)
-        .and_then(|r| match &r.value {
-            Field::Header(v) | Field::Measured(v) => Some(v.clone()),
-            _ => None,
-        })
-        .unwrap_or_else(|| labels::NO_VALUE.to_owned())
+    let text = |name: &str| {
+        rows.iter()
+            .find(|r| r.name == name)
+            .and_then(|r| match &r.value {
+                Field::Header(v) | Field::Measured(v) => Some(v.clone()),
+                _ => None,
+            })
+    };
+    let channels = text(labels::CHANNELS).and_then(|c| c.trim().parse().ok());
+    labels::layout_name(
+        &text(labels::LAYOUT).unwrap_or_default(),
+        channels.unwrap_or(0),
+    )
 }
 
 /// SPEC 6.2: the highest sample peak of each channel since RESET. A level at the clip level is a warning.
@@ -60,7 +66,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let limit = cx.vm.audio.true_peak_limit_dbtp;
     scrolled(ui, rect, |ui| {
         for (i, rows) in tab.tracks.iter().enumerate() {
-            readout_table::caption(ui, &labels::track(i + 1, &layout(rows).to_uppercase()));
+            readout_table::caption(ui, &labels::track(i + 1, &layout(rows)));
             readout_table::show_rows(ui, rows);
         }
         highest_peaks(ui, &cx.vm.audio.channels);

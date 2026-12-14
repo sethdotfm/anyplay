@@ -109,6 +109,8 @@ labels! {
         MONITOR_RIGHT = "R";
         CH = "CH {n}";
         MONO = "MONO";
+        STEREO = "STEREO";
+        CHANNEL_COUNT = "{n} CH";
         LIVE = "LIVE";
         VIDEO_IN = "VIDEO IN";
         MODE = "MODE";
@@ -241,6 +243,23 @@ pub fn ch_no_signal(channel: usize) -> String {
 
 pub fn ch_clip(channel: usize) -> String {
     CH_CLIP.replace("{n}", &channel.to_string())
+}
+
+/// The operator's word for a track layout. mpv and ffprobe names such as `unknown16` or `quad`
+/// are not shown: a layout with no standard name reads as its channel count.
+pub fn layout_name(layout: &str, channels: usize) -> String {
+    let l = layout.trim().to_ascii_lowercase();
+    let b = l.as_bytes();
+    match l.as_str() {
+        "mono" => MONO.to_owned(),
+        "stereo" => STEREO.to_owned(),
+        // `5.1`, `7.1`, and variants such as `5.1(side)`.
+        _ if b.len() >= 3 && b[0].is_ascii_digit() && b[1] == b'.' && b[2].is_ascii_digit() => {
+            l[..3].to_owned()
+        }
+        _ if channels == 0 => NO_VALUE.to_owned(),
+        _ => CHANNEL_COUNT.replace("{n}", &channels.to_string()),
+    }
 }
 
 pub fn track(n: usize, layout: &str) -> String {
