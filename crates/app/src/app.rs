@@ -635,10 +635,26 @@ impl eframe::App for AnyPlay {
         let ctx = ui.ctx().clone();
         self.frames += 1;
         if self.trace {
+            // `causes` and `events` tell an OS-driven redraw (a VM runner) from an app repaint.
+            let events = ctx.input(|i| {
+                i.raw
+                    .events
+                    .iter()
+                    .map(|e| {
+                        let d = format!("{e:?}");
+                        d.split(|c: char| !c.is_alphanumeric())
+                            .next()
+                            .unwrap_or("")
+                            .to_owned()
+                    })
+                    .collect::<Vec<_>>()
+            });
             eprintln!(
-                "anyplay-trace frame={} at-ms={}",
+                "anyplay-trace frame={} at-ms={} causes={:?} events={events:?} focused={:?}",
                 self.frames,
-                self.started.elapsed().as_millis()
+                self.started.elapsed().as_millis(),
+                ctx.repaint_causes(),
+                ctx.input(|i| i.raw.focused),
             );
         }
         if self.started.elapsed() > SETTLE {
