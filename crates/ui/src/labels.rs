@@ -85,6 +85,12 @@ labels! {
         SDR = "SDR";
         HDR = "HDR";
         DF = "DF";
+        FRAME = "FRAME";
+        SPEED = "SPEED";
+        FPS = "fps";
+        TIMES = "\u{00d7}";
+        MINUS = "\u{2212}";
+        SEPARATOR = " \u{00b7} ";
         LIVE = "LIVE";
         VIDEO_IN = "VIDEO IN";
         MODE = "MODE";

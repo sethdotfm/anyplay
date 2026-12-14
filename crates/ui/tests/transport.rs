@@ -1,0 +1,389 @@
+mod common;
+
+use anyplay_ui::action::Action;
+use anyplay_ui::model::*;
+use anyplay_ui::panels::{timeline, transport};
+use anyplay_ui::shell::Regions;
+use anyplay_ui::{labels, testing, theme};
+use common::*;
+use egui::{Pos2, Rect, vec2};
+use egui_kittest::{Harness, kittest::Queryable};
+
+const W1440: [f32; 2] = [1440.0, 900.0];
+const W1280: [f32; 2] = [1280.0, 720.0];
+
+fn region(size: [f32; 2]) -> Regions {
+    Regions::of(Rect::from_min_size(Pos2::ZERO, vec2(size[0], size[1])))
+}
+
+fn band<'a>(vm: ViewModel, size: [f32; 2]) -> Harness<'a, Panel> {
+    harness(vm, size, |r| r.transport, transport::show)
+}
+
+fn line<'a>(vm: ViewModel, size: [f32; 2]) -> Harness<'a, Panel> {
+    harness(vm, size, |r| r.timeline, timeline::show)
+}
+
+#[test]
+fn transport_buttons_return_actions() {
+    let mut h = band(testing::normal_file(), W1440);
+    let expected = [
+        (labels::GO_TO_START, Action::GoToStart),
+        (labels::PLAY_BACKWARD, Action::PlayBackward),
+        (labels::STEP_BACK, Action::StepBack),
+        (labels::STOP, Action::Stop),
+        (labels::PLAY, Action::Play),
+        (labels::STEP_FORWARD, Action::StepForward),
+        (labels::GO_TO_END, Action::GoToEnd),
+    ];
+    for (n, (label, action)) in expected.iter().enumerate() {
+        h.get_by_label(label).click();
+        h.run();
+        assert_eq!(h.state().actions.len(), n + 1, "{label}");
+        assert_eq!(h.state().actions.last(), Some(action), "{label}");
+    }
+}
+
+#[test]
+fn transport_button_sizes() {
+    let h = band(testing::normal_file(), W1440);
+    for label in [labels::GO_TO_START, labels::STOP, labels::STEP_FORWARD] {
+        let r = h.get_by_label(label).rect();
+        assert_eq!(
+            (r.width(), r.height()),
+            (
+                theme::BUTTON_TRANSPORT_WIDTH,
+                theme::BUTTON_TRANSPORT_HEIGHT
+            )
+        );
+    }
+    let play = h.get_by_label(labels::PLAY).rect();
+    assert_eq!(
+        (play.width(), play.height()),
+        (
+            theme::BUTTON_TRANSPORT_PLAY_WIDTH,
+            theme::BUTTON_TRANSPORT_HEIGHT
+        )
+    );
+}
+
+fn playing() -> ViewModel {
+    let mut vm = testing::normal_file();
+    vm.transport.playing = true;
+    vm
+}
+
+fn is_selected(h: &Harness<Panel>, label: &str) -> bool {
+    let r = h.get_by_label(label).rect();
+    let cyan_border = strokes_at(h, r).contains(&theme::SELECT_CYAN);
+    let cyan_icon = polygon_fills_in(h, r).contains(&theme::SELECT_CYAN);
+    assert_eq!(cyan_border, cyan_icon, "{label}: border and icon disagree");
+    cyan_border
+}
+
+#[test]
+fn transport_active_button_is_selected() {
+    let mut h = band(playing(), W1440);
+    h.run();
+    assert!(is_selected(&h, labels::PLAY));
+    assert!(!is_selected(&h, labels::STOP));
+    assert!(!is_selected(&h, labels::PLAY_BACKWARD));
+
+    let mut h = band(testing::normal_file(), W1440);
+    h.run();
+    assert!(!is_selected(&h, labels::PLAY));
+    assert!(is_selected(&h, labels::STOP), "STOP marks the held frame");
+
+    let mut vm = playing();
+    vm.transport.speed = -2.0;
+    let mut h = band(vm, W1440);
+    h.run();
+    assert!(is_selected(&h, labels::PLAY_BACKWARD));
+    assert!(!is_selected(&h, labels::PLAY));
+}
+
+fn seek_actions(h: &Harness<Panel>) -> Vec<Action> {
+    h.state().actions.clone()
+}
+
+fn track(size: [f32; 2]) -> Rect {
+    timeline::track_rect(region(size).timeline)
+}
+
+fn at_fraction(size: [f32; 2], f: f32) -> Pos2 {
+    let t = track(size);
+    Pos2::new(t.left() + f * t.width(), t.center().y)
+}
+
+fn assert_seek(action: &Action, seconds: f64) {
+    match action {
+        Action::SeekTo(t) | Action::Scrub(t) => {
+            assert!((t - seconds).abs() < 1e-3, "{action:?} is not {seconds}")
+        }
+        other => panic!("not a seek: {other:?}"),
+    }
+}
+
+#[test]
+fn timeline_press_returns_seek() {
+    for size in [W1440, W1280] {
+        let mut h = line(testing::normal_file(), size);
+        h.run();
+        let p = at_fraction(size, 0.25);
+        h.hover_at(p);
+        h.run();
+        h.drag_at(p);
+        h.run();
+        // On press, before any release.
+        let actions = seek_actions(&h);
+        assert_eq!(actions.len(), 1, "{actions:?}");
+        assert_seek(&actions[0], 30.0);
+        assert!(matches!(actions[0], Action::SeekTo(_)));
+        h.drop_at(p);
+        h.run();
+        assert_eq!(
+            seek_actions(&h).len(),
+            1,
+            "a release with no move adds a seek"
+        );
+    }
+}
+
+#[test]
+fn timeline_drag_returns_scrub() {
+    let size = W1440;
+    let mut h = line(testing::normal_file(), size);
+    h.run();
+    let start = at_fraction(size, 0.10);
+    h.hover_at(start);
+    h.run();
+    h.drag_at(start);
+    h.run();
+    for f in [0.30, 0.60] {
+        h.hover_at(at_fraction(size, f));
+        h.run();
+    }
+    h.drop_at(at_fraction(size, 0.60));
+    h.run();
+    let a = seek_actions(&h);
+    assert_eq!(a.len(), 4, "{a:?}");
+    assert!(matches!(a[0], Action::SeekTo(_)));
+    assert!(matches!(a[1], Action::Scrub(_)));
+    assert!(matches!(a[2], Action::Scrub(_)));
+    assert!(matches!(a[3], Action::SeekTo(_)), "a drag ends with a seek");
+    assert_seek(&a[0], 12.0);
+    assert_seek(&a[1], 36.0);
+    assert_seek(&a[2], 72.0);
+    assert_seek(&a[3], 72.0);
+    assert!(h.state().view.scrub.is_none());
+}
+
+#[test]
+fn timeline_drag_past_the_ends_clamps() {
+    let size = W1440;
+    let mut h = line(testing::normal_file(), size);
+    h.run();
+    let p = at_fraction(size, 0.5);
+    h.hover_at(p);
+    h.run();
+    h.drag_at(p);
+    h.run();
+    h.hover_at(Pos2::new(5000.0 / 5.0, p.y));
+    h.run();
+    h.hover_at(Pos2::new(1.0, p.y));
+    h.run();
+    h.drop_at(Pos2::new(1.0, p.y));
+    h.run();
+    let last = seek_actions(&h).pop().unwrap();
+    assert_seek(&last, 0.0);
+}
+
+#[test]
+fn timeline_ignores_press_outside_the_track() {
+    let size = W1440;
+    let mut h = line(testing::normal_file(), size);
+    h.run();
+    let outside = Pos2::new(track(size).center().x, region(size).picture.center().y);
+    h.hover_at(outside);
+    h.run();
+    h.drag_at(outside);
+    h.run();
+    h.drop_at(outside);
+    h.run();
+    assert!(seek_actions(&h).is_empty());
+}
+
+#[test]
+fn timeline_fault_marks() {
+    let size = W1440;
+    let mut vm = testing::normal_file();
+    vm.marks = vec![
+        Mark {
+            seconds: 30.0,
+            level: Level::Warning,
+        },
+        Mark {
+            seconds: 90.0,
+            level: Level::Caution,
+        },
+    ];
+    let mut h = line(vm, size);
+    h.run();
+    let t = track(size);
+    for (seconds, color) in [(30.0, theme::WARNING_RED), (90.0, theme::CAUTION_AMBER)] {
+        let x = t.left() + (seconds / 120.0) as f32 * t.width();
+        let found = shapes(&h).into_iter().any(|s| match s {
+            egui::Shape::Rect(r) => {
+                r.fill == color
+                    && r.rect.width() == 3.0
+                    && r.rect.height() == 8.0
+                    && r.rect.top() == t.top()
+                    && (r.rect.center().x - x).abs() < 0.01
+            }
+            _ => false,
+        });
+        assert!(found, "no mark at {seconds} s with {color:?}");
+    }
+}
+
+#[test]
+fn timeline_draws_track_played_part_and_playhead() {
+    let size = W1440;
+    let mut h = line(testing::normal_file(), size);
+    h.run();
+    let t = track(size);
+    assert_eq!(t.height(), theme::TIMELINE_HEIGHT);
+    assert_eq!(fills_at(&h, t), [theme::CONTROL]);
+    // Position 12 s of 120 s.
+    let x = t.left() + 0.1 * t.width();
+    let played = Rect::from_min_max(t.min, Pos2::new(x, t.bottom()));
+    assert_eq!(fills_at(&h, played), [theme::CONTROL_HOVER]);
+    let head = Rect::from_min_max(
+        Pos2::new(x - 1.5, t.top() - 4.0),
+        Pos2::new(x + 1.5, t.bottom() + 4.0),
+    );
+    assert_eq!(fills_at(&h, head), [theme::TEXT_PRIMARY]);
+}
+
+fn drop_frame() -> ViewModel {
+    let mut vm = testing::normal_file();
+    vm.transport.timecode = "10:04:41;13".into();
+    vm.transport.drop_frame = true;
+    vm.transport.frame_rate = Some(29.97);
+    vm
+}
+
+#[test]
+fn readout_shows_df() {
+    for size in [W1440, W1280] {
+        let mut h = band(drop_frame(), size);
+        h.run();
+        let all = texts(&h);
+        assert!(all.iter().any(|t| t == "10:04:41;13"), "{all:?}");
+        assert!(
+            all.iter()
+                .any(|t| t.contains(labels::DF) && t.contains("29.97")),
+            "{all:?}"
+        );
+    }
+    let mut h = band(testing::normal_file(), W1440);
+    h.run();
+    assert!(
+        !texts(&h).iter().any(|t| t.contains(labels::DF)),
+        "DF on a non-drop timecode"
+    );
+}
+
+#[test]
+fn readout_approximate_mark() {
+    let mut vm = testing::normal_file();
+    vm.transport.frame_approximate = true;
+    let mut h = band(vm, W1440);
+    h.run();
+    assert!(
+        texts(&h).iter().any(|t| t.contains("~300")),
+        "{:?}",
+        texts(&h)
+    );
+    let mut h = band(testing::normal_file(), W1440);
+    h.run();
+    let all = texts(&h);
+    assert!(all.iter().any(|t| t.contains("300")));
+    assert!(!all.iter().any(|t| t.contains('~')), "{all:?}");
+}
+
+#[test]
+fn readout_units() {
+    for size in [W1440, W1280] {
+        let mut vm = testing::normal_file();
+        vm.transport.speed = 2.0;
+        let mut h = band(vm, size);
+        h.run();
+        let all = texts(&h);
+        assert!(
+            all.iter().any(|t| t.contains("25 fps")),
+            "{size:?}: {all:?}"
+        );
+        assert!(
+            all.iter().any(|t| t.contains("2\u{00d7}")),
+            "{size:?}: {all:?}"
+        );
+    }
+    assert_eq!(transport::speed_text(1.0), "1\u{00d7}");
+    assert_eq!(transport::speed_text(-4.0), "\u{2212}4\u{00d7}");
+    assert_eq!(transport::speed_text(0.5), "0.5\u{00d7}");
+}
+
+#[test]
+fn readout_fits_beside_the_buttons_at_every_size() {
+    for size in [W1440, W1280] {
+        for vm in [testing::normal_file(), drop_frame()] {
+            let mut h = band(vm, size);
+            h.run();
+            let r = region(size).transport;
+            let buttons_right = h.get_by_label(labels::GO_TO_END).rect().right();
+            for (text, rect) in text_rects(&h) {
+                assert!(
+                    rect.right() <= r.right() - theme::S3 + 0.5,
+                    "{size:?}: {text:?} runs past the band: {rect:?}"
+                );
+                assert!(
+                    rect.left() >= buttons_right,
+                    "{size:?}: {text:?} overlaps the buttons: {rect:?}"
+                );
+            }
+            for label in [labels::GO_TO_START, labels::GO_TO_END] {
+                let b = h.get_by_label(label).rect();
+                assert!(r.contains_rect(b), "{size:?}: {label} outside the band");
+            }
+        }
+    }
+}
+
+#[test]
+fn transport_disabled_in_live() {
+    let mut h = band(testing::live(), W1440);
+    h.run();
+    for label in [labels::PLAY, labels::STOP, labels::GO_TO_START] {
+        h.get_by_label(label).click();
+        h.run();
+    }
+    assert!(h.state().actions.is_empty(), "a disabled button fired");
+    let r = h.get_by_label(labels::PLAY).rect();
+    assert_eq!(polygon_fills_in(&h, r), [theme::TEXT_DISABLED]);
+    let all = texts(&h);
+    assert_eq!(all, ["00:00:07:12"], "live shows only the time since open");
+}
+
+#[test]
+fn timeline_draws_nothing_to_press_in_live() {
+    let size = W1440;
+    let mut h = line(testing::live(), size);
+    h.run();
+    let p = at_fraction(size, 0.5);
+    h.hover_at(p);
+    h.run();
+    h.drag_at(p);
+    h.run();
+    assert!(seek_actions(&h).is_empty());
+}

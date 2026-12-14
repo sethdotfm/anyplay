@@ -158,3 +158,4 @@ video
 w
 whole
 window
+speed

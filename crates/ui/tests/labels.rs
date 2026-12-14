@@ -14,6 +14,9 @@ fn approved() -> BTreeSet<String> {
 }
 
 /// Words of a label. Placeholders, numbers, units and symbols are not words.
+/// Units are exempt from the word list.
+const UNITS: &[&str] = &["fps", "dbfs", "lufs", "dbtp", "hz"];
+
 fn words(text: &str) -> Vec<String> {
     let mut plain = String::new();
     let mut depth = 0;
@@ -29,6 +32,7 @@ fn words(text: &str) -> Vec<String> {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.chars().any(char::is_alphabetic) && !w.chars().any(|c| c.is_ascii_digit()))
         .map(str::to_lowercase)
+        .filter(|w| !UNITS.contains(&w.as_str()))
         .collect()
 }
 
@@ -91,6 +95,9 @@ fn labels_are_uppercase_and_short() {
         assert!(!text.is_empty(), "{name} is empty");
     }
     for (name, text) in labels::STATES.iter().chain(labels::CAPTIONS) {
+        if UNITS.contains(&text.to_lowercase().as_str()) {
+            continue;
+        }
         assert!(upper(text), "{name} is not uppercase");
     }
 }
@@ -100,7 +107,10 @@ fn labels_have_no_duplicate_names_or_stray_text() {
     let mut seen = BTreeSet::new();
     for (name, text) in labels::all() {
         assert!(seen.insert(name), "{name} is declared twice");
-        assert_eq!(text, text.trim(), "{name} has outer spaces");
+        // The separator carries its own spaces so that joins need no literal.
+        if name != "SEPARATOR" {
+            assert_eq!(text, text.trim(), "{name} has outer spaces");
+        }
         assert!(!text.contains('\u{2014}'), "{name} has an em dash");
     }
 }

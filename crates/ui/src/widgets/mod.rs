@@ -19,3 +19,14 @@ pub fn focus_ring(ui: &egui::Ui, rect: egui::Rect) {
         egui::StrokeKind::Middle,
     );
 }
+
+/// Runs `add` in a child Ui over `rect`, laid out left to right and centered vertically.
+pub fn at<R>(ui: &mut egui::Ui, rect: egui::Rect, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        add,
+    )
+    .inner
+}

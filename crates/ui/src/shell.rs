@@ -4,7 +4,7 @@ use crate::action::Action;
 use crate::empty;
 use crate::labels;
 use crate::model::{Mode, Session, Tab, ViewModel};
-use crate::panels::top_bar;
+use crate::panels::{timeline, top_bar, transport};
 use crate::theme;
 use crate::widgets::font;
 use egui::{Align, Color32, Layout, Pos2, Rect, Stroke, Ui, UiBuilder, vec2};
@@ -25,6 +25,14 @@ pub struct ViewState {
     pub open_menu: bool,
     /// The full fault list that "+n MORE" opens.
     pub fault_list_open: bool,
+    /// A press on the timeline is held. The pointer drags the playhead until it lifts.
+    pub scrub: Option<Scrub>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scrub {
+    pub last: f64,
+    pub moved: bool,
 }
 
 /// What a panel gets to draw and to answer with. Panels take the `Cx` and the rect of their region.
@@ -178,6 +186,8 @@ impl Shell {
         // The other regions are disabled in the Empty state and keep their place.
         fill(ui, regions.timeline, theme::PANEL);
         // PANEL: timeline
+        let mut band = child_ui(ui, regions.timeline, !empty_state);
+        timeline::show(&mut band, &mut cx, regions.timeline);
         divider(
             ui,
             regions.timeline.left_top(),
@@ -186,6 +196,8 @@ impl Shell {
 
         fill(ui, regions.transport, theme::PANEL);
         // PANEL: transport
+        let mut band = child_ui(ui, regions.transport, !empty_state);
+        transport::show(&mut band, &mut cx, regions.transport);
         divider(
             ui,
             regions.transport.left_top(),

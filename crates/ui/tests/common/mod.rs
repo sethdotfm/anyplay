@@ -100,3 +100,41 @@ pub fn fill_colors_in<S>(h: &Harness<S>, region: Rect) -> Vec<Color32> {
         })
         .collect()
 }
+
+/// Fill colors of painted polygons (icons) whose points all lie inside `region`.
+pub fn polygon_fills_in<S>(h: &Harness<S>, region: Rect) -> Vec<Color32> {
+    shapes(h)
+        .into_iter()
+        .filter_map(|s| match s {
+            Shape::Path(p)
+                if p.fill != Color32::TRANSPARENT
+                    && p.points.iter().all(|pt| region.contains(*pt)) =>
+            {
+                Some(p.fill)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Stroke colors of rectangles painted at exactly `rect`.
+pub fn strokes_at<S>(h: &Harness<S>, rect: Rect) -> Vec<Color32> {
+    shapes(h)
+        .into_iter()
+        .filter_map(|s| match s {
+            Shape::Rect(r) if r.rect == rect && r.stroke.width > 0.0 => Some(r.stroke.color),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Bounding rects of every painted text.
+pub fn text_rects<S>(h: &Harness<S>) -> Vec<(String, Rect)> {
+    shapes(h)
+        .into_iter()
+        .filter_map(|s| match s {
+            Shape::Text(t) => Some((t.galley.text().to_string(), t.visual_bounding_rect())),
+            _ => None,
+        })
+        .collect()
+}

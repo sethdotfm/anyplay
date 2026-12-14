@@ -7,25 +7,14 @@ use crate::panels::fault_strip;
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::button::{Button, Size};
-use crate::widgets::font;
+use crate::widgets::{at, font};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
-    Align, Align2, Area, Color32, CornerRadius, Frame, Layout, Order, Pos2, Rect, Sense, Stroke,
-    Ui, UiBuilder, Vec2,
+    Align2, Area, Color32, CornerRadius, Frame, Order, Pos2, Rect, Sense, Stroke, Ui, Vec2,
 };
 
 /// The name and summary need at least this much room before the fault strip takes the rest.
 const NAME_MIN_WIDTH: f32 = 240.0;
-
-fn at<R>(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
-    ui.scope_builder(
-        UiBuilder::new()
-            .max_rect(rect)
-            .layout(Layout::left_to_right(Align::Center)),
-        add,
-    )
-    .inner
-}
 
 fn compact_width(ui: &Ui, label: &str) -> f32 {
     let g =
