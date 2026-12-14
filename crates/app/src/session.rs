@@ -7,7 +7,7 @@ use crate::info::{self, Facts};
 use crate::live::{self, Capture, Memory, Selection};
 use crate::measure::{HeaderProbe, Measure, NoTools, Tools, Wake};
 use crate::transport::{Cmd, TimeBase, TransportState, snap_rate};
-use anyplay_capture::{Camera, Devices, Mode};
+use anyplay_capture::{Camera, Devices, Media, Mode, Pending, Permission, Requester};
 use anyplay_player::live::{LiveError, LiveRequest, Permissions};
 use anyplay_player::video_info::VideoReport;
 use anyplay_probe::{MediaInfo, start_timecode};
@@ -70,6 +70,9 @@ pub enum State {
 pub enum LiveState {
     /// The lists have no camera. No player.
     NoCamera,
+    /// The system prompt for access is open. There is no deadline: the operator is reading it.
+    /// No player exists yet.
+    WaitingForAccess,
     Opening,
     Ready,
     /// The reason stays until the next open or close.
@@ -147,8 +150,16 @@ struct Current {
     audio: Option<anyplay_capture::AudioInput>,
 }
 
+/// An OPEN CAMERA that waits for the answer to the system prompt. Dropping it cancels the wait.
+struct Waiting {
+    sel: Selection,
+    asked: Vec<(Media, Pending)>,
+}
+
 struct LiveCtx {
     capture: Arc<dyn Capture>,
+    access: Arc<dyn Requester>,
+    waiting: Option<Waiting>,
     factory: Option<LiveFactory>,
     /// As read when OPEN CAMERA ran or a selector opened: the bar's indexes point into it.
     devices: Devices,
@@ -238,6 +249,8 @@ impl Session {
             transient: Vec::new(),
             live: LiveCtx {
                 capture: Arc::new(live::SystemCapture),
+                access: Arc::new(live::NoAccess),
+                waiting: None,
                 factory: None,
                 devices: live::empty_devices(),
                 current: None,
@@ -250,6 +263,12 @@ impl Session {
     pub fn with_live(mut self, capture: Arc<dyn Capture>, factory: LiveFactory) -> Self {
         self.live.capture = capture;
         self.live.factory = Some(factory);
+        self
+    }
+
+    /// Who answers the request for camera and microphone access.
+    pub fn with_access(mut self, access: Arc<dyn Requester>) -> Self {
+        self.live.access = access;
         self
     }
 
@@ -375,6 +394,7 @@ impl Session {
     }
 
     fn release(&mut self) {
+        self.live.waiting = None;
         self.opened_at = None;
         // Dropping the probe and the jobs kills their children and waits for them.
         let (header, measure) = (self.header.take(), self.measure.take());
@@ -442,6 +462,7 @@ impl Session {
     /// Reads the player's events and moves the state. Returns true when the state changed.
     pub fn poll(&mut self) -> bool {
         let mut changed = self.poll_info();
+        changed |= self.poll_access();
         let Some(player) = self.player.as_mut() else {
             return changed;
         };
@@ -703,6 +724,10 @@ impl Session {
     /// The lists are read when OPEN CAMERA runs and when a selector opens (SPEC 7.11). A list
     /// that cannot be read is an empty one. An open session is not touched.
     pub fn refresh_devices(&mut self) {
+        // The wait holds indexes into the lists that it was started with.
+        if self.live.waiting.is_some() {
+            return;
+        }
         self.live.devices = self
             .live
             .capture
@@ -712,6 +737,10 @@ impl Session {
 
     /// OPEN CAMERA: the camera used last, or the first one, with its remembered mode and pairing.
     pub fn open_camera(&mut self) {
+        // A second press while the prompt is open must not ask again.
+        if self.live.waiting.is_some() {
+            return;
+        }
         self.refresh_devices();
         match live::choose(&self.live.devices, &self.live.memory) {
             Some(sel) => {
@@ -782,6 +811,18 @@ impl Session {
             self.state = State::Live(LiveState::Failed(e));
             return;
         }
+        let undecided = live::undecided(request.wanted, perms);
+        if !undecided.is_empty() {
+            // The prompt can stay open as long as the operator needs. Opening now would start the
+            // 3 s deadline and fail the open before the operator answers.
+            let asked = undecided
+                .into_iter()
+                .map(|m| (m, self.live.access.request(m)))
+                .collect();
+            self.live.waiting = Some(Waiting { sel, asked });
+            self.state = State::Live(LiveState::WaitingForAccess);
+            return;
+        }
         let made = match self.live.factory.as_mut() {
             Some(make) => make(&request, perms),
             None => Err("no capture".to_owned()),
@@ -801,6 +842,52 @@ impl Session {
             },
             Err(e) => self.state = State::Live(LiveState::Failed(LiveError::Other(e))),
         }
+    }
+
+    /// Reads the answers to the system prompt. Granted starts the normal open, denied fails it.
+    fn poll_access(&mut self) -> bool {
+        let Some(waiting) = self.live.waiting.as_mut() else {
+            return false;
+        };
+        let answers: Vec<(Media, Option<Permission>)> = waiting
+            .asked
+            .iter_mut()
+            .map(|(m, p)| (*m, p.poll()))
+            .collect();
+        if let Some((media, _)) = answers.iter().find(|(_, a)| *a == Some(Permission::Denied)) {
+            let e = live::refused(*media);
+            self.release();
+            self.set_permission(*media, Permission::Denied);
+            self.state = State::Live(LiveState::Failed(e));
+            return true;
+        }
+        if answers.iter().any(|(_, a)| a.is_none()) {
+            return false;
+        }
+        let sel = waiting.sel;
+        self.live.waiting = None;
+        for (media, _) in answers {
+            self.set_permission(media, Permission::Granted);
+        }
+        self.start_live(sel);
+        true
+    }
+
+    fn set_permission(&mut self, media: Media, p: Permission) {
+        match media {
+            Media::Camera => self.live.devices.camera_permission = p,
+            Media::Microphone => self.live.devices.audio_permission = p,
+        }
+    }
+
+    /// Which access the open waits for, for the live bar.
+    pub fn waiting_for(&self) -> Option<Media> {
+        self.live
+            .waiting
+            .as_ref()?
+            .asked
+            .first()
+            .map(|(media, _)| *media)
     }
 
     /// A camera session ends: the same release steps as any other end (SPEC 10.2).

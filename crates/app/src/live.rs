@@ -4,7 +4,9 @@
 
 use anyplay_capture::pairing::{Remembered, default_audio_input};
 use anyplay_capture::url::{Platform, UrlError};
-use anyplay_capture::{AudioInput, Camera, Devices, ListError, Mode, Permission};
+use anyplay_capture::{
+    AudioInput, Camera, Devices, ListError, Media, Mode, Pending, Permission, Requester,
+};
 use anyplay_player::live::{
     LiveError, LiveRequest, Permissions, Wanted, classify_open_failure, classify_timeout,
 };
@@ -26,6 +28,37 @@ pub struct SystemCapture;
 impl Capture for SystemCapture {
     fn devices(&self) -> Result<Devices, ListError> {
         anyplay_capture::list_devices()
+    }
+}
+
+/// The default requester: it never shows a prompt and answers `Denied`, so a session that was not
+/// given the system requester cannot ask the operator for anything. The window installs
+/// `anyplay_capture::SystemRequester` through `Session::with_access`.
+pub struct NoAccess;
+
+impl Requester for NoAccess {
+    fn request(&self, _media: Media) -> Pending {
+        Pending::ready(Permission::Denied)
+    }
+}
+
+/// The accesses that the system has not decided on yet and that this open needs. Camera first.
+pub fn undecided(wanted: Wanted, perms: Permissions) -> Vec<Media> {
+    let mut need = Vec::new();
+    if wanted.video && perms.camera == Permission::NotDetermined {
+        need.push(Media::Camera);
+    }
+    if wanted.audio && perms.audio == Permission::NotDetermined {
+        need.push(Media::Microphone);
+    }
+    need
+}
+
+/// What a refused request reads as in the fault strip.
+pub fn refused(media: Media) -> LiveError {
+    match media {
+        Media::Camera => LiveError::NoCameraPermission,
+        Media::Microphone => LiveError::NoAudioInputPermission,
     }
 }
 

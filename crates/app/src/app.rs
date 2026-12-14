@@ -14,8 +14,8 @@ use anyplay_ui::action::Action;
 use anyplay_ui::fonts;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    Fault, FaultKind, Field, Picture, Row, Session as UiSession, TopBar, Transport as UiTransport,
-    ViewModel,
+    AccessWait, Fault, FaultKind, Field, Picture, Row, Session as UiSession, TopBar,
+    Transport as UiTransport, ViewModel,
 };
 use anyplay_ui::shell::Shell;
 use anyplay_ui::theme;
@@ -224,6 +224,10 @@ fn live_view_model(
     if let Some(info) = session.picture() {
         picture.aspect = info.aspect;
     }
+    vm.live_wait = session.waiting_for().map(|m| match m {
+        anyplay_capture::Media::Camera => AccessWait::Camera,
+        anyplay_capture::Media::Microphone => AccessWait::Microphone,
+    });
     if let LiveState::Failed(e) = phase {
         let (kind, reason) = crate::live::fault(e);
         picture.error = Some((Fault::new(kind.clone()), reason));
@@ -275,6 +279,7 @@ impl AnyPlay {
             // Runs on a job thread: it only asks egui to repaint.
             Some(Arc::new(move || wake_ctx.request_repaint())),
         )
+        .with_access(Arc::new(anyplay_capture::SystemRequester))
         .with_live(
             Arc::new(crate::live::SystemCapture),
             Box::new(move |request, perms| {
@@ -519,7 +524,11 @@ impl AnyPlay {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
         // The open deadline of a camera is a timer: nothing else wakes the window if it hangs.
-        if matches!(self.session.state(), State::Live(LiveState::Opening)) {
+        // The answer to the system prompt arrives on another thread, with no way to wake egui.
+        if matches!(
+            self.session.state(),
+            State::Live(LiveState::Opening | LiveState::WaitingForAccess)
+        ) {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
         if backward || seeking || self.meters_moving {

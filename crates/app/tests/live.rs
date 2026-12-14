@@ -2,13 +2,16 @@ use anyplay_app::app::view_model;
 use anyplay_app::live::{Capture, Memory, Selection, Watch, choose, mode_text, resolve};
 use anyplay_app::session::{LiveState, PictureInfo, Player, PlayerEvent, Session, State};
 use anyplay_capture::url::Platform;
-use anyplay_capture::{AudioInput, Camera, Devices, ListError, Mode, Permission};
+use anyplay_capture::{
+    AudioInput, Camera, Devices, ListError, Media, Mode, Pending, Permission, Requester,
+};
 use anyplay_player::live::{LiveError, LiveRequest, Permissions, Wanted};
 use anyplay_player::{EndReason, Event, LogLevel, LogLine};
-use anyplay_ui::model::{FaultKind, Session as UiSession};
+use anyplay_ui::model::{AccessWait, FaultKind, Session as UiSession};
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -58,6 +61,34 @@ impl Capture for FakeCapture {
     }
 }
 
+/// Stands in for the system prompt. The test answers through the senders, early, late or never.
+#[derive(Default)]
+struct FakeAccess {
+    asked: Mutex<Vec<(Media, Sender<Permission>)>>,
+}
+
+impl FakeAccess {
+    fn media(&self) -> Vec<Media> {
+        self.asked.lock().unwrap().iter().map(|(m, _)| *m).collect()
+    }
+
+    /// `Err` once the session dropped its end, which is what cancel must do.
+    fn answer(&self, media: Media, p: Permission) -> Result<(), ()> {
+        let asked = self.asked.lock().unwrap();
+        // The newest request: an older one belongs to a wait that was cancelled.
+        let (_, tx) = asked.iter().rfind(|(m, _)| *m == media).expect("asked");
+        tx.send(p).map_err(|_| ())
+    }
+}
+
+impl Requester for FakeAccess {
+    fn request(&self, media: Media) -> Pending {
+        let (tx, pending) = Pending::channel();
+        self.asked.lock().unwrap().push((media, tx));
+        pending
+    }
+}
+
 type Log = Rc<RefCell<Vec<String>>>;
 type Events = Rc<RefCell<Vec<PlayerEvent>>>;
 
@@ -92,6 +123,8 @@ struct Rig {
     log: Log,
     events: Events,
     requests: Rc<RefCell<Vec<LiveRequest>>>,
+    access: Arc<FakeAccess>,
+    perms: Rc<RefCell<Vec<Permissions>>>,
 }
 
 fn rig(d: Devices) -> Rig {
@@ -100,26 +133,34 @@ fn rig(d: Devices) -> Rig {
     let requests: Rc<RefCell<Vec<LiveRequest>>> = Rc::default();
     let capture = Arc::new(FakeCapture(Mutex::new(d)));
     let (l, e, r) = (log.clone(), events.clone(), requests.clone());
+    let access = Arc::new(FakeAccess::default());
+    let perms: Rc<RefCell<Vec<Permissions>>> = Rc::default();
+    let p = perms.clone();
     let mut n = 0;
-    let session = Session::new(Box::new(|| Err("no files here".into()))).with_live(
-        capture.clone(),
-        Box::new(move |request, _perms| {
-            n += 1;
-            r.borrow_mut().push(request.clone());
-            l.borrow_mut().push(format!("create#{n}"));
-            Ok(Box::new(Fake {
-                log: l.clone(),
-                id: n,
-                events: e.clone(),
-            }) as Box<dyn Player>)
-        }),
-    );
+    let session = Session::new(Box::new(|| Err("no files here".into())))
+        .with_live(
+            capture.clone(),
+            Box::new(move |request, perms| {
+                n += 1;
+                p.borrow_mut().push(perms);
+                r.borrow_mut().push(request.clone());
+                l.borrow_mut().push(format!("create#{n}"));
+                Ok(Box::new(Fake {
+                    log: l.clone(),
+                    id: n,
+                    events: e.clone(),
+                }) as Box<dyn Player>)
+            }),
+        )
+        .with_access(access.clone());
     Rig {
         session,
         capture,
         log,
         events,
         requests,
+        access,
+        perms,
     }
 }
 
@@ -624,5 +665,236 @@ fn watch_reads_a_lost_device_once_open() {
     assert_eq!(
         w.event(&failed, t0, &none),
         Some(LiveError::CameraDisconnected)
+    );
+}
+
+fn undecided(camera: Permission, audio: Permission) -> Devices {
+    // The input has the camera's name, so the pairing by name picks it.
+    let mut d = devices(&["Alpha"], &["Alpha"]);
+    d.camera_permission = camera;
+    d.audio_permission = audio;
+    d
+}
+
+fn waiting_rig() -> Rig {
+    let mut r = rig(undecided(Permission::NotDetermined, Permission::Granted));
+    r.session.open_camera();
+    r
+}
+
+const WAITING: State = State::Live(LiveState::WaitingForAccess);
+
+#[test]
+fn undecided_camera_asks_first_and_opens_nothing() {
+    let mut r = waiting_rig();
+    assert_eq!(*r.session.state(), WAITING);
+    assert_eq!(r.access.media(), [Media::Camera]);
+    assert!(
+        r.log.borrow().is_empty(),
+        "a player was made before the answer"
+    );
+    let vm = view_model(&mut r.session, false);
+    assert_eq!(vm.session, UiSession::Live);
+    assert_eq!(vm.live_wait, Some(AccessWait::Camera));
+    assert!(vm.picture.error.is_none());
+    assert!(vm.faults.is_empty());
+}
+
+#[test]
+fn waiting_has_no_deadline() {
+    let mut r = waiting_rig();
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(!r.session.poll());
+    }
+    assert_eq!(*r.session.state(), WAITING);
+    assert!(r.log.borrow().is_empty());
+    assert_eq!(r.access.media().len(), 1, "it asked again");
+}
+
+#[test]
+fn a_late_grant_starts_the_normal_open() {
+    let mut r = waiting_rig();
+    assert!(!r.session.poll());
+    r.access.answer(Media::Camera, Permission::Granted).unwrap();
+    assert!(r.session.poll());
+    assert_eq!(*r.session.state(), State::Live(LiveState::Opening));
+    assert_eq!(
+        *r.log.borrow(),
+        vec![
+            "create#1".to_string(),
+            format!("load#1 {}", r.requests.borrow()[0].url)
+        ]
+    );
+    // The player gets the new answer, so its own deadline rules apply.
+    assert_eq!(r.perms.borrow()[0].camera, Permission::Granted);
+    let vm = view_model(&mut r.session, false);
+    assert_eq!(vm.live_wait, None);
+    r.events.borrow_mut().push(PlayerEvent::FirstFrame);
+    r.session.poll();
+    assert_eq!(*r.session.state(), State::Live(LiveState::Ready));
+}
+
+#[test]
+fn a_denial_shows_the_permission_fault_and_makes_no_player() {
+    let mut r = waiting_rig();
+    r.access.answer(Media::Camera, Permission::Denied).unwrap();
+    assert!(r.session.poll());
+    assert_eq!(
+        *r.session.state(),
+        State::Live(LiveState::Failed(LiveError::NoCameraPermission))
+    );
+    assert!(r.log.borrow().is_empty());
+    let vm = view_model(&mut r.session, false);
+    assert_eq!(vm.live_wait, None);
+    assert_eq!(
+        vm.picture.error.as_ref().unwrap().0.kind,
+        FaultKind::NoCameraPermission
+    );
+    // The next press asks the system again, which answers without a prompt now.
+    r.session.refresh_devices();
+}
+
+#[test]
+fn close_while_waiting_cancels_and_leaves_nothing() {
+    let mut r = waiting_rig();
+    r.session.close();
+    assert_eq!(*r.session.state(), State::Empty);
+    assert!(r.log.borrow().is_empty());
+    assert_eq!(r.session.waiting_for(), None);
+    // The prompt may still be answered later. Nobody listens, and nothing opens.
+    assert!(r.access.answer(Media::Camera, Permission::Granted).is_err());
+    assert!(!r.session.poll());
+    assert_eq!(*r.session.state(), State::Empty);
+    assert!(r.log.borrow().is_empty());
+}
+
+#[test]
+fn a_second_press_while_waiting_does_not_ask_again() {
+    let mut r = waiting_rig();
+    r.session.open_camera();
+    assert_eq!(*r.session.state(), WAITING);
+    assert_eq!(r.access.media(), [Media::Camera]);
+    // The answer to the first request is still the one that counts.
+    r.access.answer(Media::Camera, Permission::Granted).unwrap();
+    r.session.poll();
+    assert_eq!(*r.session.state(), State::Live(LiveState::Opening));
+    assert_eq!(
+        r.log
+            .borrow()
+            .iter()
+            .filter(|l| l.starts_with("create"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn opening_a_file_while_waiting_cancels_the_wait() {
+    let mut r = waiting_rig();
+    r.session.open(Path::new("/no/such/file.mov"));
+    assert!(!matches!(*r.session.state(), State::Live(_)));
+    assert_eq!(r.session.waiting_for(), None);
+    assert!(r.access.answer(Media::Camera, Permission::Granted).is_err());
+    assert!(r.log.borrow().is_empty());
+}
+
+#[test]
+fn a_new_choice_while_waiting_restarts_the_wait() {
+    let mut r = waiting_rig();
+    r.session.open_camera_with(0, 0, None);
+    // No audio is wanted now, and the camera is still undecided, so it waits for the camera.
+    assert_eq!(*r.session.state(), WAITING);
+    assert_eq!(r.access.media(), [Media::Camera, Media::Camera]);
+    assert!(r.access.answer(Media::Camera, Permission::Granted).is_ok());
+}
+
+#[test]
+fn undecided_microphone_asks_only_when_audio_is_wanted() {
+    let mut r = rig(undecided(Permission::Granted, Permission::NotDetermined));
+    // OPEN CAMERA pairs the input of the same name, so the microphone is asked at once.
+    r.session.open_camera();
+    assert_eq!(*r.session.state(), WAITING);
+    assert_eq!(r.access.media(), [Media::Microphone]);
+    // NO AUDIO needs no microphone: the choice cancels the wait and opens.
+    r.session.open_camera_with(0, 0, None);
+    assert_eq!(*r.session.state(), State::Live(LiveState::Opening));
+    assert_eq!(r.access.media(), [Media::Microphone]);
+    assert!(
+        r.access
+            .answer(Media::Microphone, Permission::Granted)
+            .is_err()
+    );
+
+    r.session.open_camera_with(0, 0, Some(0));
+    assert_eq!(*r.session.state(), WAITING);
+    assert_eq!(r.access.media().len(), 2);
+    assert_eq!(
+        view_model(&mut r.session, false).live_wait,
+        Some(AccessWait::Microphone)
+    );
+    r.access
+        .answer(Media::Microphone, Permission::Denied)
+        .unwrap();
+    r.session.poll();
+    assert_eq!(
+        *r.session.state(),
+        State::Live(LiveState::Failed(LiveError::NoAudioInputPermission))
+    );
+}
+
+#[test]
+fn both_accesses_are_asked_and_both_must_be_granted() {
+    let mut r = rig(undecided(
+        Permission::NotDetermined,
+        Permission::NotDetermined,
+    ));
+    r.session.refresh_devices();
+    r.session.open_camera_with(0, 0, Some(0));
+    assert_eq!(r.access.media(), [Media::Camera, Media::Microphone]);
+    r.access.answer(Media::Camera, Permission::Granted).unwrap();
+    assert!(!r.session.poll());
+    assert_eq!(*r.session.state(), WAITING);
+    assert!(r.log.borrow().is_empty());
+    r.access
+        .answer(Media::Microphone, Permission::Granted)
+        .unwrap();
+    r.session.poll();
+    assert_eq!(*r.session.state(), State::Live(LiveState::Opening));
+    let p = r.perms.borrow()[0];
+    assert_eq!(
+        (p.camera, p.audio),
+        (Permission::Granted, Permission::Granted)
+    );
+}
+
+#[test]
+fn decided_permissions_never_ask() {
+    for (c, a) in [
+        (Permission::Granted, Permission::Granted),
+        (Permission::Granted, Permission::Denied),
+        (Permission::Denied, Permission::Granted),
+    ] {
+        let mut r = rig(undecided(c, a));
+        r.session.open_camera_with(0, 0, None);
+        r.session.refresh_devices();
+        r.session.open_camera();
+        assert!(r.access.media().is_empty(), "{c:?} {a:?} asked");
+    }
+}
+
+#[test]
+fn a_session_without_a_requester_never_prompts() {
+    let capture = Arc::new(FakeCapture(Mutex::new(undecided(
+        Permission::NotDetermined,
+        Permission::Granted,
+    ))));
+    let mut s = Session::new(Box::new(|| Err("no files here".into())))
+        .with_live(capture, Box::new(|_, _| Err("no player".into())));
+    s.open_camera();
+    s.poll();
+    assert_eq!(
+        *s.state(),
+        State::Live(LiveState::Failed(LiveError::NoCameraPermission))
     );
 }
