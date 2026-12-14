@@ -2,7 +2,9 @@
 
 mod common;
 
-use anyplay_player::video_info::{apply_display_settings, read_decoder};
+use anyplay_player::video_info::apply_display_settings;
+#[cfg(target_os = "macos")]
+use anyplay_player::video_info::read_decoder;
 use anyplay_player::{
     DisplaySettings, DropCounter, Event, FaultTracker, Options, VideoReport, read_video_info,
 };
