@@ -65,7 +65,8 @@ impl Cell {
     pub fn from_field(field: &Field) -> Self {
         match field {
             Field::NotInHeader => Self::new(labels::NOT_IN_HEADER, Tone::Secondary),
-            Field::NotSet => Self::new(labels::NOT_SET, Tone::Caution),
+            // Missing optional metadata is normal. Only an assumed color tag is a caution (see the COLOR tab).
+            Field::NotSet => Self::new(labels::NOT_SET, Tone::Secondary),
             Field::None => Self::new(labels::NONE, Tone::Secondary),
             Field::Header(v) | Field::Measured(v) => Self::new(v.clone(), Tone::Normal),
         }

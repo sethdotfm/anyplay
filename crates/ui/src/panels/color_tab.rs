@@ -17,7 +17,11 @@ const TAGS: [&str; 4] = [
 
 /// File value, then player value. The player uses the file's value unless it assumed one.
 fn tag_line(row: &Row) -> Line {
-    let file = Cell::from_field(&row.value);
+    // SPEC 9: NOT SET with an ASSUMED player value is the caution.
+    let file = match (&row.value, &row.assumed) {
+        (Field::NotSet, Some(_)) => Cell::new(labels::NOT_SET, Tone::Caution),
+        _ => Cell::from_field(&row.value),
+    };
     let player = match &row.assumed {
         Some(v) => Cell::new(v.clone(), Tone::Caution).tagged(labels::ASSUMED),
         None => match &row.value {
