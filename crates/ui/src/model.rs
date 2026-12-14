@@ -322,6 +322,15 @@ pub struct Loudness {
     pub true_peak_dbtp: Option<f32>,
 }
 
+/// The whole-file loudness of one source, from the loudness scan (SPEC 7.8).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SourceLoudness {
+    pub source: String,
+    pub integrated_lufs: Option<f32>,
+    pub loudness_range_lu: Option<f32>,
+    pub true_peak_dbtp: Option<f32>,
+}
+
 /// One value of a tab (SPEC 7.8).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Field {
@@ -383,9 +392,10 @@ pub struct VideoTab {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioTab {
     pub tracks: Vec<Vec<Row>>,
-    /// After the loudness scan.
+    /// After the loudness scan: channel number from 1, whole-file sample peak in dBFS, and
+    /// whether the channel has signal.
     pub channel_peaks: Vec<(usize, f32, bool)>,
-    pub sources: Vec<Loudness>,
+    pub sources: Vec<SourceLoudness>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

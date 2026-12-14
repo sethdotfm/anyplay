@@ -49,6 +49,7 @@ labels! {
         NO_FAULTS = "NO FAULTS";
         MORE = "+{n} MORE";
         CH_NO_SIGNAL = "CH {n} NO SIGNAL";
+        NO_SIGNAL = "NO SIGNAL";
         CH_CLIP = "CH {n} CLIP";
         TRUE_PEAK_WARNING = "TRUE PEAK";
         COLOR_ASSUMED = "COLOR ASSUMED";

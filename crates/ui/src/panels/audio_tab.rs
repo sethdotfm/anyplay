@@ -1,0 +1,94 @@
+//! The AUDIO tab: rows for each audio track, then the loudness scan results.
+
+use crate::labels;
+use crate::model::Field;
+use crate::panels::loudness::value_text;
+use crate::panels::tabs::scrolled;
+use crate::shell::Cx;
+use crate::widgets::readout_table::{self, Cell, Line, Tone};
+use egui::{Rect, Ui};
+
+fn with_unit(value: Option<f32>, signed: bool, unit: &str) -> String {
+    match value {
+        Some(v) if v.is_finite() => format!("{} {unit}", value_text(v, signed)),
+        _ => labels::NO_VALUE.to_owned(),
+    }
+}
+
+/// The layout from the track's rows, for the caption.
+fn layout(rows: &[crate::model::Row]) -> String {
+    rows.iter()
+        .find(|r| r.name == labels::LAYOUT)
+        .and_then(|r| match &r.value {
+            Field::Header(v) | Field::Measured(v) => Some(v.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| labels::NO_VALUE.to_owned())
+}
+
+pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
+    let tab = &cx.vm.tabs.audio;
+    let limit = cx.vm.audio.true_peak_limit_dbtp;
+    scrolled(ui, rect, |ui| {
+        for (i, rows) in tab.tracks.iter().enumerate() {
+            readout_table::caption(ui, &labels::track(i + 1, &layout(rows).to_uppercase()));
+            readout_table::show_rows(ui, rows);
+        }
+        if tab.channel_peaks.is_empty() && tab.sources.is_empty() {
+            return;
+        }
+        readout_table::caption(ui, labels::MEASURED);
+        if !tab.channel_peaks.is_empty() {
+            let lines: Vec<Line> = tab
+                .channel_peaks
+                .iter()
+                .map(|&(channel, peak, has_signal)| {
+                    let cell = if has_signal {
+                        Cell::new(with_unit(Some(peak), false, labels::DBFS), Tone::Normal)
+                    } else {
+                        Cell::new(labels::NO_VALUE, Tone::Caution).tagged(labels::NO_SIGNAL)
+                    };
+                    Line::new(
+                        format!("{} {}", labels::SAMPLE_PEAK, labels::ch(channel)),
+                        vec![cell],
+                    )
+                })
+                .collect();
+            readout_table::show(ui, &lines);
+        }
+        for source in &tab.sources {
+            readout_table::caption(ui, &source.source);
+            let peak_tone = match source.true_peak_dbtp {
+                Some(v) if v > 0.0 => Tone::Warning,
+                Some(v) if v > limit => Tone::Caution,
+                _ => Tone::Normal,
+            };
+            readout_table::show(
+                ui,
+                &[
+                    Line::new(
+                        labels::INTEGRATED,
+                        vec![Cell::new(
+                            with_unit(source.integrated_lufs, false, labels::LUFS),
+                            Tone::Normal,
+                        )],
+                    ),
+                    Line::new(
+                        labels::LOUDNESS_RANGE,
+                        vec![Cell::new(
+                            with_unit(source.loudness_range_lu, false, labels::LU),
+                            Tone::Normal,
+                        )],
+                    ),
+                    Line::new(
+                        labels::TRUE_PEAK,
+                        vec![Cell::new(
+                            with_unit(source.true_peak_dbtp, true, labels::DBTP),
+                            peak_tone,
+                        )],
+                    ),
+                ],
+            );
+        }
+    });
+}

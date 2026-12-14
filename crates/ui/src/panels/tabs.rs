@@ -2,7 +2,7 @@
 
 use crate::action::Action;
 use crate::model::Tab;
-use crate::panels::file_tab;
+use crate::panels::{audio_tab, file_tab, video_tab};
 use crate::shell::{Cx, ViewState};
 use crate::theme;
 use crate::widgets::at;
@@ -92,6 +92,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let inner = content(rect);
     match cx.view.tab {
         Tab::File => file_tab::show(ui, cx, inner),
-        Tab::Video | Tab::Audio | Tab::Color | Tab::Metadata => {}
+        Tab::Video => video_tab::show(ui, cx, inner),
+        Tab::Audio => audio_tab::show(ui, cx, inner),
+        Tab::Color | Tab::Metadata => {}
     }
 }
