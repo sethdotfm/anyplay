@@ -386,19 +386,17 @@ fn tap_no_audio_file() {
 #[ignore = "long"]
 fn tap_no_audio_mp4_from_the_set() {
     let _g = serial();
-    // no_audio.mp4 is MPEG-4 part 2, which the bundled FFmpeg does not decode: mpv has nothing to
-    // play and reports a failed load. Either way no tap starts and nothing is left behind.
     let core = Core::create(&Options::null()).unwrap();
     core.load(&media("no_audio.mp4")).unwrap();
-    let r = core.wait_for(Duration::from_secs(10), |e| match e {
-        Event::FileLoaded | Event::LoadFailed { .. } => Some(e.clone()),
+    core.wait_for(Duration::from_secs(10), |e| match e {
+        Event::FileLoaded => Some(()),
+        Event::LoadFailed { reason, .. } => panic!("no_audio.mp4 did not load: {reason}"),
         _ => None,
-    });
-    if matches!(r, Some(Event::FileLoaded)) {
-        assert!(TapSession::start_for_core(&core).unwrap().is_none());
-    } else {
-        eprintln!("no_audio.mp4 did not load: {r:?}");
-    }
+    })
+    .expect("loaded");
+    let threads = settled(thread_count);
+    assert!(TapSession::start_for_core(&core).unwrap().is_none());
+    assert_eq!(settled(thread_count), threads, "a reader thread started");
     core.destroy().unwrap();
 }
 
