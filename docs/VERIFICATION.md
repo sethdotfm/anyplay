@@ -1,0 +1,60 @@
+# Manual verification
+
+Until a named person runs the Windows table below on a Windows PC and signs it, the Windows GUI is unverified. CI builds and tests the Windows logic, the player without a window and the release loop, but CI runners have no GPU, no camera and no audio device (SPEC section 14).
+
+This file covers what no automated test covers: the packaged Mac app, everything on a real Windows PC, and the STE review of the label words. Write the result of each step in its row: PASS, FAIL with a short note, or NOT RUN with the reason.
+
+Use files that are like the files you verify at work. For the timing steps, use a large file (10 GB or more) on the SMB share that you use every day.
+
+## macOS, packaged app
+
+Build with `cargo xtask package`, or take `AnyPlay-macos-arm64` from the CI run. Copy the zip to the Mac under test through the file share, so the quarantine flag is set as it will be for an operator.
+
+| Step | Do this | Expected result | Result |
+| --- | --- | --- | --- |
+| 1 | Unzip the file. | `AnyPlay.app` is in the folder. | |
+| 2 | Run `xattr -dr com.apple.quarantine AnyPlay.app` in Terminal. | No output. (Without this step, Gatekeeper blocks the ad-hoc signed app.) | |
+| 3 | Open `AnyPlay.app` from Finder. | The window shows the Empty state. No dialog. | |
+| 4 | Press OPEN CAMERA for the first time. | The macOS camera prompt shows the text from `Info.plist`. The live bar shows "ALLOW CAMERA ACCESS IN THE SYSTEM PROMPT" while the prompt is open. | |
+| 5 | Wait 10 s, then press Allow. | The camera picture shows. The wait did not cause an error. | |
+| 6 | Select a paired audio input. | The microphone prompt shows the text from `Info.plist`. After Allow, the meters move with sound. | |
+| 7 | Press CLOSE, then OPEN CAMERA again. | No prompt. The picture shows in less than 3 s. | |
+| 8 | Drag a file over the window and drop it on "Play in this window". | The file opens in this window. | |
+| 9 | Drop a file on "Open new window". | A second window opens with the file. The first window does not change. | |
+| 10 | In the second window, press OPEN CAMERA. | No prompt. The camera picture shows. | |
+| 11 | Open the large file on the SMB share. Measure the time from the drop to the first frame with a stopwatch. | Less than 2 s (SPEC section 11). Write the time. | |
+| 12 | Press CLOSE, then eject the share in Finder. | The share ejects. No "in use" message. | |
+| 13 | Close all windows. In Activity Monitor, search for `anyplay`, `ffprobe` and `ffmpeg`. | No process is found. | |
+| 14 | To check the denied path: in System Settings, Privacy and Security, Camera, turn AnyPlay off. Press OPEN CAMERA. | The live bar shows NO CAMERA PERMISSION and the help line. | |
+
+Tested by: ______________________  Date: __________  macOS version: __________  Mac model: __________
+
+## Windows
+
+Take `AnyPlay-windows-x64` from the CI run. Copy the zip to the PC through the file share.
+
+| Step | Do this | Expected result | Result |
+| --- | --- | --- | --- |
+| 1 | Unzip the file. | `anyplay.exe`, `libmpv-2.dll`, the FFmpeg DLLs, `ffprobe.exe` and `ffmpeg.exe` are in one folder. | |
+| 2 | Start `anyplay.exe`. If SmartScreen shows "Windows protected your PC", select More info, then Run anyway. | The window shows the Empty state. No console window. | |
+| 3 | Open `h264_709.mp4` from the test media set with OPEN. | The picture shows in the window, not black and not in a separate window. | |
+| 4 | Press each transport key: Space, J, K, L, Left arrow, Right arrow, Home, End. | Each key does the action in SPEC section 4.3. The timecode follows. | |
+| 5 | Open `multichannel_16.mov` and press PLAY with speakers or headphones on. | You hear the tone. The meters move with the sound, with no visible delay. | |
+| 6 | Drop a file on "Play in this window", then another on "Open new window". | Each opens where you dropped it. | |
+| 7 | Connect a UVC camera. Press OPEN CAMERA, select it, and select a paired audio input. | The picture and the meters show. If Windows camera privacy is off, the bar shows NO CAMERA PERMISSION. | |
+| 8 | Unplug the camera while it plays. | The bar shows CAMERA DISCONNECTED. The window does not stop responding. | |
+| 9 | Open a file, press CLOSE, then delete the file in Explorer. | The file deletes. No "in use" message. | |
+| 10 | Open a file, press MEASURE FILE, then press CLOSE while the jobs run. In Task Manager, Details, look for `ffprobe.exe` and `ffmpeg.exe`. | Neither is in the list. | |
+| 11 | Open the large file on the SMB share. Measure the time to the first frame with a stopwatch. | Less than 2 s (SPEC section 11). Write the time. | |
+
+Tested by: ______________________  Date: __________  Windows version: __________  GPU: __________
+
+## STE review of the label words
+
+One person checks each word in `crates/ui/approved_words.txt` against the ASD-STE100 dictionary. For a word that is not in the dictionary, write whether it is a technical name or technical verb that the operator needs, or give the approved word to use. The file has 176 words.
+
+| Word | In the STE dictionary (yes / no) | If no: technical name, or the word to use | Reviewer note |
+| --- | --- | --- | --- |
+| | | | |
+
+Reviewed by: ______________________  Date: __________  Dictionary issue: __________
