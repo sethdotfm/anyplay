@@ -1,0 +1,453 @@
+//! What the UI draws. `app` builds one `ViewModel` per frame; the UI holds only view state
+//! (selected tab and mode, FIND text, open menus). Each field names the SPEC section it serves.
+
+use crate::labels;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Session {
+    #[default]
+    Empty,
+    File,
+    Live,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Caution,
+    Warning,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum Tab {
+    #[default]
+    File,
+    Video,
+    Audio,
+    Color,
+    Metadata,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 5] = [Tab::File, Tab::Video, Tab::Audio, Tab::Color, Tab::Metadata];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tab::File => labels::FILE,
+            Tab::Video => labels::TAB_VIDEO,
+            Tab::Audio => labels::TAB_AUDIO,
+            Tab::Color => labels::TAB_COLOR,
+            Tab::Metadata => labels::TAB_METADATA,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Mode {
+    #[default]
+    Solo,
+    Mute,
+    Monitor,
+}
+
+/// Every state of SPEC 9 that has an annunciator in the fault strip.
+/// States without one are in other fields: the level above the true-peak limit in
+/// `Channel::true_peak_dbtp`, HDR tone mapping in `Badge`, VFR in `VideoTrack::frame_rate_type`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FaultKind {
+    ChNoSignal(usize),
+    ChClip(usize),
+    TruePeak,
+    ColorAssumed,
+    DroppedFrames,
+    DecodeError,
+    CannotPlayThisFile,
+    FileNotFound,
+    CannotReadFile,
+    StatsNotAvailable,
+    MeasurementFailed,
+    CameraDisconnected,
+    NoCameraPermission,
+    NoAudioInputPermission,
+    NoAudioOutput,
+    MoreThan32Channels,
+    NoAudioInFile,
+    OneFileOnly,
+}
+
+/// What a press on an annunciator goes to (SPEC 7.4).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Evidence {
+    Time(f64),
+    Tab(Tab),
+    Nothing,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fault {
+    pub kind: FaultKind,
+    /// Seconds of the first occurrence, for the states that have a time.
+    pub first_time: Option<f64>,
+}
+
+impl Fault {
+    pub fn new(kind: FaultKind) -> Self {
+        Self {
+            kind,
+            first_time: None,
+        }
+    }
+
+    pub fn at(kind: FaultKind, seconds: f64) -> Self {
+        Self {
+            kind,
+            first_time: Some(seconds),
+        }
+    }
+
+    pub fn level(&self) -> Level {
+        use FaultKind::*;
+        match self.kind {
+            ChClip(_)
+            | TruePeak
+            | DecodeError
+            | CannotPlayThisFile
+            | FileNotFound
+            | CannotReadFile
+            | MeasurementFailed
+            | CameraDisconnected
+            | NoCameraPermission
+            | NoAudioInputPermission => Level::Warning,
+            ChNoSignal(_) | ColorAssumed | DroppedFrames | StatsNotAvailable | NoAudioOutput
+            | MoreThan32Channels | NoAudioInFile | OneFileOnly => Level::Caution,
+        }
+    }
+
+    pub fn label(&self) -> String {
+        use FaultKind::*;
+        match &self.kind {
+            ChNoSignal(n) => labels::ch_no_signal(*n),
+            ChClip(n) => labels::ch_clip(*n),
+            TruePeak => labels::TRUE_PEAK_WARNING.into(),
+            ColorAssumed => labels::COLOR_ASSUMED.into(),
+            DroppedFrames => labels::DROPPED_FRAMES.into(),
+            DecodeError => labels::DECODE_ERROR.into(),
+            CannotPlayThisFile => labels::CANNOT_PLAY_THIS_FILE.into(),
+            FileNotFound => labels::FILE_NOT_FOUND.into(),
+            CannotReadFile => labels::CANNOT_READ_FILE.into(),
+            StatsNotAvailable => labels::STATS_NOT_AVAILABLE.into(),
+            MeasurementFailed => labels::MEASUREMENT_FAILED.into(),
+            CameraDisconnected => labels::CAMERA_DISCONNECTED.into(),
+            NoCameraPermission => labels::NO_CAMERA_PERMISSION.into(),
+            NoAudioInputPermission => labels::NO_AUDIO_INPUT_PERMISSION.into(),
+            NoAudioOutput => labels::NO_AUDIO_OUTPUT.into(),
+            MoreThan32Channels => labels::MORE_THAN_32_CHANNELS.into(),
+            NoAudioInFile => labels::NO_AUDIO_IN_FILE.into(),
+            OneFileOnly => labels::ONE_FILE_ONLY.into(),
+        }
+    }
+
+    /// A state with a time seeks to it, a state with a value opens its tab (SPEC 7.4).
+    pub fn evidence(&self) -> Evidence {
+        use FaultKind::*;
+        match (&self.kind, self.first_time) {
+            (ChClip(_) | TruePeak | DecodeError | DroppedFrames, Some(t)) => Evidence::Time(t),
+            (DroppedFrames, None) => Evidence::Tab(Tab::Video),
+            (ColorAssumed | StatsNotAvailable | MeasurementFailed, _) => {
+                Evidence::Tab(if self.kind == ColorAssumed {
+                    Tab::Color
+                } else {
+                    Tab::File
+                })
+            }
+            _ => Evidence::Nothing,
+        }
+    }
+}
+
+/// A fault mark on the timeline (SPEC 7.7).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark {
+    pub seconds: f64,
+    pub level: Level,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TopBar {
+    pub name: String,
+    /// Shown on hover over the name.
+    pub path: String,
+    /// Container, duration and file size. `None` until the header probe returns.
+    pub summary: Option<String>,
+}
+
+/// A small tag on the picture (SPEC 7.9).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Badge {
+    pub text: String,
+    /// Caution style: the value is assumed, or the file is HDR and tone-mapped.
+    pub caution: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    pub aspect: f32,
+    pub badges: Vec<Badge>,
+    /// Error text in the picture area: a fault and one line of reason (SPEC 7.14).
+    pub error: Option<(Fault, String)>,
+}
+
+impl Default for Picture {
+    fn default() -> Self {
+        Self {
+            aspect: 16.0 / 9.0,
+            badges: Vec::new(),
+            error: None,
+        }
+    }
+}
+
+/// SPEC 4.3, 4.4 and 7.7.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Transport {
+    pub playing: bool,
+    /// Shuttle speed. Negative is backward.
+    pub speed: f32,
+    pub position: f64,
+    pub duration: f64,
+    pub timecode: String,
+    pub drop_frame: bool,
+    pub frame_number: Option<u64>,
+    /// The frame number is approximate, so it shows "~" (SPEC 4.4).
+    pub frame_approximate: bool,
+    pub frame_rate: Option<f64>,
+}
+
+impl Default for Transport {
+    fn default() -> Self {
+        Self {
+            playing: false,
+            speed: 1.0,
+            position: 0.0,
+            duration: 0.0,
+            timecode: String::new(),
+            drop_frame: false,
+            frame_number: None,
+            frame_approximate: false,
+            frame_rate: None,
+        }
+    }
+}
+
+/// One selector of the live input bar (SPEC 7.11). `selected` is `None` for NO AUDIO.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Selector {
+    pub options: Vec<String>,
+    pub selected: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+/// One audio channel (SPEC 6, 7.5). Levels are dB; `NEG_INFINITY` means no signal yet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Channel {
+    /// From 1, across all tracks.
+    pub number: usize,
+    pub peak_dbfs: f32,
+    pub rms_dbfs: f32,
+    pub hold_dbfs: f32,
+    pub true_peak_dbtp: f32,
+    pub silent: bool,
+    pub clipped: bool,
+    pub muted: bool,
+    pub soloed: bool,
+    pub monitor: Option<Side>,
+}
+
+impl Channel {
+    pub fn new(number: usize) -> Self {
+        Self {
+            number,
+            peak_dbfs: f32::NEG_INFINITY,
+            rms_dbfs: f32::NEG_INFINITY,
+            hold_dbfs: f32::NEG_INFINITY,
+            true_peak_dbtp: f32::NEG_INFINITY,
+            silent: false,
+            clipped: false,
+            muted: false,
+            soloed: false,
+            monitor: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Track {
+    /// From 1.
+    pub number: usize,
+    pub channel_count: usize,
+    /// Layout name such as "5.1".
+    pub layout: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Audio {
+    pub channels: Vec<Channel>,
+    pub tracks: Vec<Track>,
+    /// Setting of SPEC 9. Default -1 dBTP.
+    pub true_peak_limit_dbtp: f32,
+}
+
+impl Default for Audio {
+    fn default() -> Self {
+        Self {
+            channels: Vec::new(),
+            tracks: Vec::new(),
+            true_peak_limit_dbtp: -1.0,
+        }
+    }
+}
+
+/// SPEC 7.6. `None` shows no value yet.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Loudness {
+    /// Names the source, which follows the monitor pair.
+    pub source: String,
+    pub momentary_lufs: Option<f32>,
+    pub short_term_lufs: Option<f32>,
+    pub integrated_lufs: Option<f32>,
+    pub true_peak_dbtp: Option<f32>,
+}
+
+/// One value of a tab (SPEC 7.8).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Field {
+    NotInHeader,
+    NotSet,
+    Header(String),
+    Measured(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub name: &'static str,
+    pub value: Field,
+    /// The value that the player used when the file has none: the ASSUMED tag.
+    pub assumed: Option<String>,
+}
+
+impl Row {
+    pub fn new(name: &'static str, value: Field) -> Self {
+        Self {
+            name,
+            value,
+            assumed: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Measured {
+    /// Bit rate for each second, for each track.
+    pub bit_rate_graph: Vec<Vec<f32>>,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FileTab {
+    pub rows: Vec<Row>,
+    pub measured: Option<Measured>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VideoTrack {
+    pub rows: Vec<Row>,
+    /// Header value, "VFR LIKELY", or the measured fact after a packet scan.
+    pub frame_rate_type: Field,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VideoTab {
+    pub tracks: Vec<VideoTrack>,
+    /// `Some(name)` for hardware decode with the decoder name.
+    pub hardware_decoder: Option<String>,
+    pub dropped_frames: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AudioTab {
+    pub tracks: Vec<Vec<Row>>,
+    /// After the loudness scan.
+    pub channel_peaks: Vec<(usize, f32, bool)>,
+    pub sources: Vec<Loudness>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ColorTab {
+    pub rows: Vec<Row>,
+    pub tone_mapped: bool,
+    pub display_correction: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MetaGroup {
+    pub name: String,
+    pub tags: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MetadataTab {
+    pub groups: Vec<MetaGroup>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tabs {
+    pub file: FileTab,
+    pub video: VideoTab,
+    pub audio: AudioTab,
+    pub color: ColorTab,
+    pub metadata: MetadataTab,
+}
+
+/// MEASURE FILE (SPEC 7.8, 8).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Job {
+    #[default]
+    Idle,
+    Running {
+        percent: f32,
+    },
+    Done,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Settings {
+    pub play_on_open: bool,
+    pub hardware_decode: bool,
+    pub display_color_correction: bool,
+    pub audio_output: Selector,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ViewModel {
+    pub session: Session,
+    pub top_bar: TopBar,
+    pub faults: Vec<Fault>,
+    pub picture: Picture,
+    pub transport: Transport,
+    pub marks: Vec<Mark>,
+    pub video_in: Selector,
+    pub mode: Selector,
+    pub audio_in: Selector,
+    pub audio: Audio,
+    pub loudness: Loudness,
+    pub tabs: Tabs,
+    pub job: Job,
+    /// A file hovers over the window (SPEC 7.10).
+    pub drop_active: bool,
+    pub settings: Settings,
+    pub settings_open: bool,
+}

@@ -1,4 +1,10 @@
+pub mod action;
+pub mod empty;
 pub mod fonts;
 pub mod labels;
+pub mod model;
+pub mod panels;
+pub mod shell;
+pub mod testing;
 pub mod theme;
 pub mod widgets;

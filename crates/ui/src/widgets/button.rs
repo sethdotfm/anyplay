@@ -1,4 +1,3 @@
-use crate::fonts;
 use crate::theme;
 use egui::{
     Color32, CornerRadius, CursorIcon, Key, PointerButton, Response, Role, Sense, Stroke,
@@ -11,6 +10,8 @@ pub enum Size {
     Compact,
     Transport,
     TransportPlay,
+    /// 64 px high with the label deciding the width, for the Empty state.
+    Large,
 }
 
 /// Fixed width for the transport sizes, `None` when the label decides.
@@ -18,7 +19,7 @@ fn fixed_width(size: Size) -> Option<f32> {
     match size {
         Size::Transport => Some(theme::BUTTON_TRANSPORT_WIDTH),
         Size::TransportPlay => Some(theme::BUTTON_TRANSPORT_PLAY_WIDTH),
-        Size::Default | Size::Compact => None,
+        Size::Default | Size::Compact | Size::Large => None,
     }
 }
 
@@ -27,13 +28,14 @@ impl Size {
         match self {
             Size::Default => theme::BUTTON_HEIGHT,
             Size::Compact => theme::BUTTON_COMPACT_HEIGHT,
-            Size::Transport | Size::TransportPlay => theme::BUTTON_TRANSPORT_HEIGHT,
+            Size::Transport | Size::TransportPlay | Size::Large => theme::BUTTON_TRANSPORT_HEIGHT,
         }
     }
 
     fn pad_x(self) -> f32 {
         match self {
             Size::Compact => theme::BUTTON_COMPACT_PAD_X,
+            Size::Large => theme::S5,
             _ => theme::BUTTON_PAD_X,
         }
     }
@@ -120,9 +122,11 @@ impl<'a> Button<'a> {
         self
     }
 
-    pub fn show(self, ui: &mut Ui) -> Outcome {
+    pub fn show(mut self, ui: &mut Ui) -> Outcome {
+        // A disabled region disables every button in it.
+        self.enabled &= ui.is_enabled();
         let token = theme::BUTTON;
-        let font = egui::FontId::new(token.size, fonts::family(token.face, token.weight));
+        let font = super::font(&token);
         let probe = look(self.selected, self.enabled, false, false);
         let galley = ui
             .painter()

@@ -1,0 +1,213 @@
+//! The regions of SPEC 7.2 at the sizes of DESIGN.md, and the view state the UI keeps.
+
+use crate::action::Action;
+use crate::empty;
+use crate::labels;
+use crate::model::{Mode, Session, Tab, ViewModel};
+use crate::theme;
+use crate::widgets::font;
+use egui::{Align, Color32, Layout, Pos2, Rect, Stroke, Ui, UiBuilder, vec2};
+
+pub const TOP_BAR_HEIGHT: f32 = 56.0;
+pub const TIMELINE_BAND_HEIGHT: f32 = 56.0;
+pub const TRANSPORT_BAND_HEIGHT: f32 = 88.0;
+pub const RIGHT_COLUMN_WIDTH: f32 = 480.0;
+
+/// State that belongs to the view, not to the session.
+#[derive(Clone, Debug, Default)]
+pub struct ViewState {
+    pub tab: Tab,
+    pub mode: Mode,
+    pub find: String,
+    /// First press of the MONITOR mode, waiting for the second.
+    pub monitor_first: Option<usize>,
+    pub open_menu: bool,
+}
+
+/// What a panel gets to draw and to answer with.
+pub struct Cx<'a> {
+    pub vm: &'a ViewModel,
+    pub view: &'a mut ViewState,
+    pub actions: &'a mut Vec<Action>,
+    pub key_open_file: String,
+    pub key_open_camera: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Regions {
+    pub top_bar: Rect,
+    pub picture: Rect,
+    pub timeline: Rect,
+    pub transport: Rect,
+    pub right: Rect,
+}
+
+impl Regions {
+    pub fn of(window: Rect) -> Self {
+        let top_bar = Rect::from_min_size(window.min, vec2(window.width(), TOP_BAR_HEIGHT));
+        let body = Rect::from_min_max(top_bar.left_bottom(), window.max);
+        let right_width = RIGHT_COLUMN_WIDTH.min(body.width());
+        let right = Rect::from_min_max(Pos2::new(body.right() - right_width, body.top()), body.max);
+        let left = Rect::from_min_max(body.min, Pos2::new(right.left(), body.bottom()));
+        let transport = Rect::from_min_max(
+            Pos2::new(
+                left.left(),
+                (left.bottom() - TRANSPORT_BAND_HEIGHT).max(left.top()),
+            ),
+            left.max,
+        );
+        let timeline = Rect::from_min_max(
+            Pos2::new(
+                left.left(),
+                (transport.top() - TIMELINE_BAND_HEIGHT).max(left.top()),
+            ),
+            Pos2::new(left.right(), transport.top()),
+        );
+        let picture = Rect::from_min_max(left.min, Pos2::new(left.right(), timeline.top()));
+        Self {
+            top_bar,
+            picture,
+            timeline,
+            transport,
+            right,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Output {
+    pub actions: Vec<Action>,
+    pub regions: Regions,
+    /// Where `app` places the paint callback for the picture area.
+    pub picture_rect: Rect,
+    /// The picture area with the video letterboxed inside it.
+    pub video_rect: Rect,
+}
+
+#[derive(Default)]
+pub struct Shell {
+    pub view: ViewState,
+}
+
+fn fit(area: Rect, aspect: f32) -> Rect {
+    if aspect <= 0.0 || area.width() <= 0.0 || area.height() <= 0.0 {
+        return area;
+    }
+    let (w, h) = if area.width() / area.height() > aspect {
+        (area.height() * aspect, area.height())
+    } else {
+        (area.width(), area.width() / aspect)
+    };
+    Rect::from_center_size(area.center(), vec2(w, h))
+}
+
+/// A child Ui over `rect`. A disabled region disables every widget in it.
+pub fn child_ui(ui: &mut Ui, rect: Rect, enabled: bool) -> Ui {
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    child.shrink_clip_rect(rect);
+    if !enabled {
+        child.disable();
+    }
+    child
+}
+
+fn fill(ui: &Ui, rect: Rect, color: Color32) {
+    ui.painter().rect_filled(rect, 0.0, color);
+}
+
+fn divider(ui: &Ui, from: Pos2, to: Pos2) {
+    ui.painter()
+        .line_segment([from, to], Stroke::new(1.0, theme::DIVIDER));
+}
+
+impl Shell {
+    pub fn show(&mut self, ui: &mut Ui, vm: &ViewModel) -> Output {
+        // The whole window, not the margin that a parent frame may leave around `ui`.
+        let window = ui.ctx().content_rect();
+        let regions = Regions::of(window);
+        let mut actions = Vec::new();
+        let empty_state = vm.session == Session::Empty;
+        let modifier = labels::modifier();
+        let mut cx = Cx {
+            vm,
+            view: &mut self.view,
+            actions: &mut actions,
+            key_open_file: labels::shortcut(&[modifier, labels::KEY_O]),
+            key_open_camera: labels::shortcut(&[modifier, labels::KEY_SHIFT, labels::KEY_O]),
+        };
+
+        ui.painter().rect_filled(window, 0.0, theme::WINDOW);
+
+        // The top bar keeps its own enabled states, because SETTINGS works in the Empty state.
+        fill(ui, regions.top_bar, theme::PANEL);
+        // PANEL: top_bar
+        divider(
+            ui,
+            regions.top_bar.left_bottom(),
+            regions.top_bar.right_bottom(),
+        );
+
+        let picture_fill = if empty_state {
+            theme::WINDOW
+        } else {
+            theme::VIDEO_SURROUND
+        };
+        fill(ui, regions.picture, picture_fill);
+        let mut picture = child_ui(ui, regions.picture, true);
+        if empty_state {
+            empty::show(&mut picture, &mut cx, regions.picture);
+        } else if let Some((fault, reason)) = &vm.picture.error {
+            picture_error(&mut picture, regions.picture, &fault.label(), reason);
+        }
+
+        // The other regions are disabled in the Empty state and keep their place.
+        fill(ui, regions.timeline, theme::PANEL);
+        // PANEL: timeline
+        divider(
+            ui,
+            regions.timeline.left_top(),
+            regions.timeline.right_top(),
+        );
+
+        fill(ui, regions.transport, theme::PANEL);
+        // PANEL: transport
+        divider(
+            ui,
+            regions.transport.left_top(),
+            regions.transport.right_top(),
+        );
+
+        fill(ui, regions.right, theme::PANEL);
+        // PANEL: meters, loudness, tabs
+        divider(ui, regions.right.left_top(), regions.right.left_bottom());
+
+        // PANEL: drop_overlay, settings_sheet
+
+        Output {
+            actions,
+            picture_rect: regions.picture,
+            video_rect: fit(regions.picture, vm.picture.aspect),
+            regions,
+        }
+    }
+}
+
+/// The reason line under a warning label, centered (SPEC 7.14).
+fn picture_error(ui: &mut Ui, rect: Rect, label: &str, reason: &str) {
+    let painter = ui.painter();
+    let title = painter.layout_no_wrap(label.to_owned(), font(&theme::LABEL), theme::WARNING_RED);
+    let line = painter.layout_no_wrap(reason.to_owned(), font(&theme::BODY), theme::TEXT_SECONDARY);
+    let total = title.size().y + theme::S2 + line.size().y;
+    let top = rect.center().y - total / 2.0;
+    let title_pos = Pos2::new(rect.center().x - title.size().x / 2.0, top);
+    let line_pos = Pos2::new(
+        rect.center().x - line.size().x / 2.0,
+        top + title.size().y + theme::S2,
+    );
+    painter.galley(title_pos, title, theme::WARNING_RED);
+    painter.galley(line_pos, line, theme::TEXT_SECONDARY);
+}

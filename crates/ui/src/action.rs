@@ -1,0 +1,44 @@
+//! What the UI asks `app` to do. The UI never changes the session itself.
+
+use crate::model::Tab;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    OpenFileDialog,
+    OpenCamera,
+    Close,
+    ShowSettings,
+    HideSettings,
+    Play,
+    Stop,
+    PlayBackward,
+    StepForward,
+    StepBack,
+    GoToStart,
+    GoToEnd,
+    /// Seconds. Sent for a press on the timeline, a fault and the end of a drag.
+    SeekTo(f64),
+    /// Seconds. Sent while the pointer drags on the timeline.
+    Scrub(f64),
+    ToggleSolo(usize),
+    ToggleMute(usize),
+    /// Left and right channel numbers.
+    SetMonitorPair(usize, usize),
+    ResetMeters,
+    /// The UI also switches its own tab.
+    ShowTab(Tab),
+    MeasureFile,
+    CancelJob,
+    CopyJson,
+    /// Index into the selector options.
+    SelectVideoIn(usize),
+    SelectMode(usize),
+    /// `None` is NO AUDIO.
+    SelectAudioIn(Option<usize>),
+    PlayDropped,
+    OpenDroppedInNewWindow,
+    SetPlayOnOpen(bool),
+    SetHardwareDecode(bool),
+    SetDisplayColorCorrection(bool),
+    SelectAudioOutput(usize),
+}

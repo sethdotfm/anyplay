@@ -273,8 +273,9 @@ fn no_string_literals_in_panels() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
         &mut files,
     );
-    // theme.rs and fonts.rs hold font family and style names, which are not shown.
-    let skip = ["labels.rs", "theme.rs", "fonts.rs"];
+    // theme.rs and fonts.rs hold font family and style names, which are not shown. testing.rs
+    // holds synthetic file names and values for tests.
+    let skip = ["labels.rs", "theme.rs", "fonts.rs", "testing.rs"];
     let mut hits = Vec::new();
     for file in files
         .iter()
