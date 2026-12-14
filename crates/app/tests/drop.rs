@@ -232,6 +232,8 @@ fn spawn_does_not_inherit_handles() {
     use anyplay_app::mpv_player::MpvPlayer;
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-media/h264_709.mp4");
     assert!(file.exists(), "run `cargo xtask gen-media` first");
+    // A CI runner starts this process with extra descriptors that a child may inherit by design.
+    let before = fds(std::process::id() as i32);
     let mut s = Session::new(Box::new(|| {
         MpvPlayer::headless(&anyplay_player::Options::null())
             .map(|p| Box::new(p) as Box<dyn Player>)
@@ -243,26 +245,47 @@ fn spawn_does_not_inherit_handles() {
         s.poll();
         std::thread::sleep(Duration::from_millis(5));
     }
-    let mine = fd_count(std::process::id() as i32);
+    let mine = fds(std::process::id() as i32);
     let mut child = anyplay_app::spawn::command_with_args(Path::new("/bin/sleep"), &["5".as_ref()])
         .spawn()
         .unwrap();
-    let theirs = fd_count(child.id() as i32);
+    // Until exec, the child is a copy of this process and shows every descriptor.
+    let t0 = Instant::now();
+    while !exe_path(child.id() as i32).ends_with("sleep") {
+        assert!(
+            t0.elapsed() < Duration::from_secs(5),
+            "the child did not exec"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let theirs = fds(child.id() as i32);
     child.kill().unwrap();
     child.wait().unwrap();
     s.close();
     s.wait_released(Duration::from_secs(2));
-    // This process has the file, the sockets and the pipes of mpv open. A fresh `sleep` has
-    // only what it opened itself: no more than the three standard streams.
-    assert!(mine > 3, "this process has {mine} descriptors");
+    // The session opened the file, the sockets and the pipes of mpv after `before`. The child may
+    // hold only descriptors that existed before them.
     assert!(
-        theirs <= 3,
-        "the child has {theirs} descriptors, this process {mine}"
+        mine.iter().any(|fd| !before.contains(fd)),
+        "the session opened no descriptor"
+    );
+    let leaked: Vec<_> = theirs.iter().filter(|fd| !before.contains(fd)).collect();
+    assert!(
+        leaked.is_empty(),
+        "the child holds {leaked:?}; before the session: {before:?}"
     );
 }
 
 #[cfg(target_os = "macos")]
-fn fd_count(pid: i32) -> usize {
+fn exe_path(pid: i32) -> String {
+    let mut buf = vec![0u8; 4096];
+    // SAFETY: the buffer is as large as the size that is passed.
+    let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    String::from_utf8_lossy(&buf[..n.max(0) as usize]).into_owned()
+}
+
+#[cfg(target_os = "macos")]
+fn fds(pid: i32) -> Vec<i32> {
     // SAFETY: the buffer is as large as the size that is passed.
     let mut list = vec![
         libc::proc_fdinfo {
@@ -282,7 +305,8 @@ fn fd_count(pid: i32) -> usize {
         )
     };
     assert!(bytes >= 0, "proc_pidinfo failed");
-    bytes as usize / std::mem::size_of::<libc::proc_fdinfo>()
+    let n = bytes as usize / std::mem::size_of::<libc::proc_fdinfo>();
+    list[..n].iter().map(|f| f.proc_fd).collect()
 }
 
 /// Windows: the file can be renamed once the first window has closed its session.
