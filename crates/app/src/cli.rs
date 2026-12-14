@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-pub const USAGE: &str = "usage: anyplay [PATH | --camera] [--exit-after-first-frame] [--exit-after-ms N] [--screenshot FILE.ppm] [--check-play]";
+pub const USAGE: &str = "usage: anyplay [PATH | --camera] [--exit-after-first-frame] [--exit-after-ms N] [--screenshot FILE.ppm] [--check-play] [--release-cycles N] | --version";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cli {
@@ -18,6 +18,11 @@ pub struct Cli {
     pub check_play: bool,
     /// Opens the camera at start, as OPEN CAMERA does. A path wins over it.
     pub camera: bool,
+    /// Opens the file, closes it and opens it again N times through the real window, and prints
+    /// a line after each close for the release test to measure (SPEC 10.3). Needs a PATH.
+    pub release_cycles: Option<u32>,
+    /// Print the version and exit 0, with no window.
+    pub version: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +67,13 @@ impl Cli {
                 "--exit-after-first-frame" => cli.exit_after_first_frame = true,
                 "--check-play" => cli.check_play = true,
                 "--camera" => cli.camera = true,
+                "--version" => cli.version = true,
+                "--release-cycles" => {
+                    let v = args
+                        .next()
+                        .ok_or_else(|| CliError::MissingValue(a.clone()))?;
+                    cli.release_cycles = Some(v.parse().map_err(|_| CliError::BadValue(a))?);
+                }
                 "--screenshot" => {
                     let v = args
                         .next()

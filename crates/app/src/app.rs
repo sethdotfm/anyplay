@@ -33,6 +33,22 @@ const SETTLE: Duration = Duration::from_secs(2);
 /// SPEC 10.2: the process waits this long for the release threads at window close.
 const EXIT_RELEASE_WAIT: Duration = Duration::from_secs(2);
 
+/// `--release-cycles`: open, show, close, wait for the release, say so on stdout, wait for the
+/// test's answer on stdin, again.
+struct Cycles {
+    total: u32,
+    done: u32,
+    phase: CyclePhase,
+    frames_shown: u32,
+    ack: std::sync::mpsc::Receiver<()>,
+}
+
+enum CyclePhase {
+    Showing,
+    Releasing,
+    Waiting,
+}
+
 /// `--check-play`: Space, wait, Space, then the playhead must have moved and the shuttle stopped.
 #[derive(Default)]
 struct PlayCheck {
@@ -59,6 +75,7 @@ pub struct AnyPlay {
     /// The last seek request: a rate limited seek may still wait for a later frame to go out.
     seek_at: Option<Instant>,
     play_check: PlayCheck,
+    cycles: Option<Cycles>,
     /// The meters moved in the last frame, so the next one is due.
     meters_moving: bool,
     ready_since: Option<Instant>,
@@ -236,7 +253,8 @@ impl AnyPlay {
         let testing = cli.exit_after_first_frame
             || cli.exit_after_ms.is_some()
             || cli.screenshot.is_some()
-            || cli.check_play;
+            || cli.check_play
+            || cli.release_cycles.is_some();
         let store = if testing {
             None
         } else {
@@ -281,13 +299,36 @@ impl AnyPlay {
             audio_devices,
             seek_at: None,
             play_check: PlayCheck::default(),
+            cycles: None,
             meters_moving: false,
             ready_since: None,
             shot_asked: false,
             shot: Arc::default(),
             exit,
         };
-        if let Some(path) = app.cli.open.clone() {
+        if let (Some(total), Some(path)) = (app.cli.release_cycles, app.cli.open.clone()) {
+            let (tx, ack) = std::sync::mpsc::channel();
+            let wake = cc.egui_ctx.clone();
+            // One line on stdin is the test's answer that it has measured.
+            std::thread::spawn(move || {
+                let mut line = String::new();
+                while std::io::stdin().read_line(&mut line).is_ok_and(|n| n > 0) {
+                    line.clear();
+                    if tx.send(()).is_err() {
+                        break;
+                    }
+                    wake.request_repaint();
+                }
+            });
+            app.cycles = Some(Cycles {
+                total,
+                done: 0,
+                phase: CyclePhase::Showing,
+                frames_shown: 0,
+                ack,
+            });
+            app.session.open(&path);
+        } else if let Some(path) = app.cli.open.clone() {
             app.session.open(&path);
         } else if app.cli.camera {
             app.session.open_camera();
@@ -368,6 +409,50 @@ impl AnyPlay {
             }
             // Other actions belong to the tickets that wire them.
             _ => {}
+        }
+    }
+
+    fn run_cycles(&mut self, ctx: &egui::Context) {
+        let Some(c) = self.cycles.as_mut() else {
+            return;
+        };
+        ctx.request_repaint_after(Duration::from_millis(20));
+        match c.phase {
+            CyclePhase::Showing => {
+                if matches!(
+                    self.session.state(),
+                    State::Ready { .. } | State::Failed { .. }
+                ) {
+                    c.frames_shown += 1;
+                    // A few frames, so that the picture was drawn through the render context.
+                    if c.frames_shown >= 5 {
+                        c.frames_shown = 0;
+                        self.session.close();
+                        c.phase = CyclePhase::Releasing;
+                    }
+                }
+            }
+            CyclePhase::Releasing => {
+                // The render context frees in a paint callback, so the loop must keep painting.
+                if !self.session.release_pending() {
+                    c.done += 1;
+                    println!("cycle-closed {}", c.done);
+                    use std::io::Write;
+                    let _ = std::io::stdout().flush();
+                    c.phase = CyclePhase::Waiting;
+                }
+            }
+            CyclePhase::Waiting => {
+                if c.ack.try_recv().is_ok() {
+                    if c.done >= c.total {
+                        self.cycles = None;
+                        self.finish(ctx, 0);
+                    } else if let Some(path) = self.cli.open.clone() {
+                        c.phase = CyclePhase::Showing;
+                        self.session.open(&path);
+                    }
+                }
+            }
         }
     }
 
@@ -570,6 +655,7 @@ impl eframe::App for AnyPlay {
         }
 
         self.run_play_check(&ctx);
+        self.run_cycles(&ctx);
         for b in keys::poll(&ctx) {
             match b {
                 Binding::Action(a) => self.act(&ctx, a),

@@ -362,6 +362,11 @@ impl Session {
     fn forget_file(&mut self) {
         self.header = None;
         self.measure = None;
+        self.drop_results();
+    }
+
+    /// Step 5 of the release steps: what the probe and the jobs gave.
+    fn drop_results(&mut self) {
         self.media = None;
         self.probe_failed = false;
         self.scan_applied = false;
@@ -371,13 +376,18 @@ impl Session {
 
     fn release(&mut self) {
         self.opened_at = None;
-        // Kills the children first, so nothing runs while the core goes away.
-        self.forget_file();
-        if let Some(p) = self.player.take()
-            && let Some(h) = p.release()
-        {
-            self.releasing.push(h);
-        }
+        // Dropping the probe and the jobs kills their children and waits for them.
+        let (header, measure) = (self.header.take(), self.measure.take());
+        let player = self.player.take();
+        let handle = crate::release::run(
+            move || {
+                drop(header);
+                drop(measure);
+            },
+            player,
+            || self.drop_results(),
+        );
+        self.releasing.extend(handle);
     }
 
     /// Opens `path`. An open session is released first.
@@ -655,6 +665,12 @@ impl Session {
                 let _ = h.join();
             }
         }
+    }
+
+    /// True while a release thread still runs.
+    pub fn release_pending(&mut self) -> bool {
+        self.reap();
+        !self.releasing.is_empty()
     }
 
     /// Joins release threads that have ended and drops the handles.

@@ -410,15 +410,7 @@ impl Player for MpvPlayer {
         let _ = self.core.unload();
         let this = *self;
         let freed = this.window.as_ref().map(|w| w.surface.detach());
-        std::thread::Builder::new()
-            .name("anyplay-release".into())
-            .spawn(move || {
-                // The render context frees on the GL thread first; then the last Arc destroys the core.
-                if let Some(rx) = freed {
-                    let _ = rx.recv_timeout(DETACH_WAIT);
-                }
-                drop(this.core);
-            })
-            .ok()
+        // The last Arc of the core drops after the render context is free.
+        crate::release::destroy_on_release_thread(freed, DETACH_WAIT, move || drop(this.core))
     }
 }

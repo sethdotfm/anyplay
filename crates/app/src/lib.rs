@@ -11,6 +11,7 @@ pub mod live;
 pub mod measure;
 pub mod mpv_player;
 pub mod pointer;
+pub mod release;
 pub mod session;
 pub mod settings;
 pub mod spawn;
