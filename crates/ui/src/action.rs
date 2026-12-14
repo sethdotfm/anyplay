@@ -33,11 +33,15 @@ pub enum Action {
     MeasureFile,
     CancelJob,
     CopyJson,
-    /// Index into the selector options.
-    SelectVideoIn(usize),
-    SelectMode(usize),
-    /// `None` is NO AUDIO.
-    SelectAudioIn(Option<usize>),
+    /// A new choice in the live input bar. Closes the session and opens it again with these indexes.
+    OpenCameraWith {
+        camera: usize,
+        mode: usize,
+        /// `None` is NO AUDIO.
+        audio: Option<usize>,
+    },
+    /// A live selector opened, so `app` reads the device lists again (SPEC 7.11).
+    RefreshDevices,
     /// A file dropped on the zone that plays it in this window.
     OpenFile(PathBuf),
     /// A file dropped on the zone that opens a new window.

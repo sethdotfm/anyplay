@@ -33,6 +33,15 @@ pub struct ViewState {
     pub scrub: Option<Scrub>,
     /// Last pointer position the model gave during a drag, kept because the hover has ended when the drop arrives.
     pub drop_pointer: Option<Pos2>,
+    /// The open selector of the live input bar.
+    pub live_open: Option<LiveSelector>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveSelector {
+    Video,
+    Mode,
+    Audio,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

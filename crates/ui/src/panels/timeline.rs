@@ -2,6 +2,7 @@
 
 use crate::action::Action;
 use crate::model::{Level, Session};
+use crate::panels::live_bar;
 use crate::shell::{Cx, Scrub};
 use crate::theme;
 use egui::{CornerRadius, Pos2, Rect, Sense, Ui, Vec2};
@@ -37,6 +38,7 @@ fn seconds_at(track: Rect, x: f32, duration: f64) -> f64 {
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     // In live mode the band holds the input bar instead.
     if cx.vm.session == Session::Live {
+        live_bar::show(ui, cx, rect);
         return;
     }
     let track = track_rect(rect);
