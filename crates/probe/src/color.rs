@@ -54,7 +54,8 @@ pub fn color_name(field: ColorField, raw: &str) -> String {
         (ColorField::Primaries, "smpte432" | "displayp3") => "DISPLAY P3",
         (ColorField::Primaries, "film") => "FILM",
 
-        (ColorField::Transfer, "bt709") => "BT.709",
+        // mpv names the transfer of BT.709 content "bt.1886", so the two must not look different.
+        (ColorField::Transfer, "bt709" | "bt1886") => "BT.709",
         (ColorField::Transfer, "smpte170m") => "SMPTE 170M",
         (ColorField::Transfer, "smpte240m") => "SMPTE 240M",
         (ColorField::Transfer, "bt202010" | "bt202012") => "BT.2020",
@@ -353,6 +354,23 @@ mod tests {
         assert_eq!(name(Range, "limited"), "LIMITED");
         // A value outside the table shows as itself.
         assert_eq!(name(Primaries, "weird-thing"), "WEIRD-THING");
+    }
+
+    #[test]
+    fn mpv_bt1886_is_the_bt709_transfer() {
+        use ColorField::*;
+        assert_eq!(name(Transfer, "bt.1886"), "BT.709");
+        // A bt709-tagged file with mpv's "bt.1886" shows the same name in both columns.
+        let r = merge_row(Transfer, Some("bt709"), Some("bt.1886"));
+        assert_eq!(r.player.as_deref(), Some("BT.709"));
+        assert!(matches!(&r.file, TagValue::Set { name, .. } if name == "BT.709"));
+        assert!(!r.assumed);
+        // Untagged file: the player's value is assumed, under the same name.
+        let r = merge_row(Transfer, None, Some("bt.1886"));
+        assert!(r.assumed);
+        assert_eq!(r.player.as_deref(), Some("BT.709"));
+        // Other fields are unchanged.
+        assert_eq!(name(Primaries, "bt.1886"), "BT.1886");
     }
 
     #[test]
