@@ -4,7 +4,7 @@ use crate::action::Action;
 use crate::empty;
 use crate::labels;
 use crate::model::{Mode, Session, Tab, ViewModel};
-use crate::panels::{loudness, meters, timeline, top_bar, transport};
+use crate::panels::{drop_overlay, loudness, meters, timeline, top_bar, transport};
 use crate::theme;
 use crate::widgets::font;
 use egui::{Align, Color32, Layout, Pos2, Rect, Stroke, Ui, UiBuilder, vec2};
@@ -31,6 +31,8 @@ pub struct ViewState {
     pub fault_list_open: bool,
     /// A press on the timeline is held. The pointer drags the playhead until it lifts.
     pub scrub: Option<Scrub>,
+    /// Last pointer position the model gave during a drag, kept because the hover has ended when the drop arrives.
+    pub drop_pointer: Option<Pos2>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -244,7 +246,9 @@ impl Shell {
         );
         divider(ui, regions.right.left_top(), regions.right.left_bottom());
 
-        // PANEL: drop_overlay, settings_sheet
+        // PANEL: drop_overlay
+        drop_overlay::show(ui, &mut cx, window);
+        // PANEL: settings_sheet
 
         Output {
             actions,

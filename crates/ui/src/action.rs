@@ -1,6 +1,7 @@
 //! What the UI asks `app` to do. The UI never changes the session itself.
 
-use crate::model::Tab;
+use crate::model::{FaultKind, Tab};
+use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -37,8 +38,12 @@ pub enum Action {
     SelectMode(usize),
     /// `None` is NO AUDIO.
     SelectAudioIn(Option<usize>),
-    PlayDropped,
-    OpenDroppedInNewWindow,
+    /// A file dropped on the zone that plays it in this window.
+    OpenFile(PathBuf),
+    /// A file dropped on the zone that opens a new window.
+    OpenInNewWindow(PathBuf),
+    /// A state that the UI saw and `app` must add to the fault strip.
+    Fault(FaultKind),
     SetPlayOnOpen(bool),
     SetHardwareDecode(bool),
     SetDisplayColorCorrection(bool),

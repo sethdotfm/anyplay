@@ -205,7 +205,7 @@ fn view_model_covers_spec() {
         loudness,      // 7.6
         tabs,          // 7.8
         job,           // 7.8, 8: MEASURE FILE progress
-        drop_active,   // 7.10
+        drop,          // 7.10
         settings,      // 7.12
         settings_open, // 7.12
     } = testing::faulty_file();
@@ -223,7 +223,7 @@ fn view_model_covers_spec() {
         loudness,
         tabs,
         job,
-        drop_active,
+        drop,
         settings,
         settings_open,
     );

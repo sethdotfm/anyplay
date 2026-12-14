@@ -438,6 +438,13 @@ pub struct ViewModel {
     pub faults: Vec<Fault>,
     pub picture: Picture,
     pub transport: Transport,
+/// A file hovers over the window. winit does not report the pointer during a drag, so `app`
+/// supplies its position, in points from the window's top-left corner (ADR 0003).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DropHover {
+    pub pointer: Option<egui::Pos2>,
+}
+
     pub marks: Vec<Mark>,
     pub video_in: Selector,
     pub mode: Selector,
@@ -447,7 +454,7 @@ pub struct ViewModel {
     pub tabs: Tabs,
     pub job: Job,
     /// A file hovers over the window (SPEC 7.10).
-    pub drop_active: bool,
+    pub drop: Option<DropHover>,
     pub settings: Settings,
     pub settings_open: bool,
 }
