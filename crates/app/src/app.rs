@@ -71,10 +71,11 @@ pub fn paint_picture(
     painter: &egui::Painter,
     picture: egui::PaintCallback,
     badges: &[anyplay_ui::model::Badge],
-    video: egui::Rect,
+    panel: egui::Rect,
 ) {
     painter.add(picture);
-    anyplay_ui::panels::video_badges::paint(painter, badges, video);
+    // The corner of the panel, as in the mock: in the letterbox when there is one.
+    anyplay_ui::panels::video_badges::paint(painter, badges, panel);
 }
 
 /// The view model for the session as it is now. Public so that the long tests can read it.
@@ -432,7 +433,7 @@ impl eframe::App for AnyPlay {
             &ctx.layer_painter(layer).with_clip_rect(out.picture_rect),
             self.surface.paint_callback(out.video_rect),
             &vm.picture.badges,
-            out.video_rect,
+            out.picture_rect,
         );
 
         for action in out.actions {
