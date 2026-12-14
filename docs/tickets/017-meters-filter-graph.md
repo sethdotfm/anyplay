@@ -1,5 +1,7 @@
 # 017 Meters: filter graph strings
 
+> Transport update from spike 001 (ADR 0004): the tap uses UDP on 127.0.0.1, not a FIFO or named pipe. Read every "pipe" in this ticket as that UDP socket. Exact option strings: `spike/RESULTS.md`.
+
 ## Goal
 
 Build the `lavfi-complex` string from the audio track list, and the `af` string from the monitor pair, solo set and mute set.

@@ -1,5 +1,7 @@
 # 018 Meters: tap pipe and reader thread
 
+> Transport update from spike 001 (ADR 0004): the tap uses UDP on 127.0.0.1, not a FIFO or named pipe. Read every "pipe" in this ticket as that UDP socket. Exact option strings: `spike/RESULTS.md`.
+
 ## Goal
 
 Create the pipe that mpv writes to (FIFO on macOS, named pipe on Windows), read it on a thread into a bounded queue of `TapFrame`, and shut down cleanly.

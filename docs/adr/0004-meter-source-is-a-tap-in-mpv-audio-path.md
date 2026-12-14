@@ -1,6 +1,6 @@
 # Meter source is a tap in mpv's audio path
 
-Status: proposed, spike 001 must prove or reject it
+Status: accepted after spike 001, with UDP as the transport
 
 ## Context
 
@@ -36,3 +36,16 @@ Second fallback, for the pipe only: if a named pipe does not work on Windows, `a
 - Integrated loudness during playback counts from the last seek or reset. The UI label says so, and the loudness scan gives the whole-file value.
 - The reader must always drain the pipe. A stalled reader would stall mpv's audio.
 - The Windows named pipe can only be proved in CI with a null audio output until a person tests on a PC.
+
+## Spike 001 result
+
+See `spike/RESULTS.md` for the exact option strings.
+
+- The tap works through libmpv: peak error at most 0.0021 dB on 16 and 32 channels, `-inf` on a silent channel, clip flagged by peak, `Flat_factor` and `Peak_count`.
+- `ametadata file=` is block-buffered. A FIFO, a regular file and stdout all deliver in bursts about 1 s apart, which is too late. The transport is UDP to 127.0.0.1 instead: `file=udp\\://127.0.0.1\\:PORT`. The reader binds the port, treats datagrams as one byte stream and reassembles records. This replaces the FIFO and the Windows named pipe.
+- UDP never blocks mpv: a slow reader loses datagrams, it does not stall audio. The reader counts gaps in `frame` numbers and reports them.
+- Values lead `time-pos` by 250 to 500 ms. The reader keeps a ring buffer keyed by pts, and the UI shows the record nearest the playback position.
+- Put `ametadata` after `astats` and before `ebur128`: `ebur128` re-blocks to 100 ms frames.
+- Amerge of mono tracks without a layout: use `channelmap=...:channel_layout=16c` (or the count), not `aformat=channel_layouts=0xFFFF`.
+- `af set lavfi=[pan=...]` at run time changed the monitor pair without breaking the metadata stream.
+- Still open: behaviour on seek, sync against video, a real MXF, and Windows.

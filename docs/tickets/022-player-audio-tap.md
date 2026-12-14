@@ -1,5 +1,7 @@
 # 022 Player: audio tap integration
 
+> Transport update from spike 001 (ADR 0004): the tap uses UDP on 127.0.0.1, not a FIFO or named pipe. Read every "pipe" in this ticket as that UDP socket. Exact option strings: `spike/RESULTS.md`.
+
 ## Goal
 
 Wire the tap into a session: after mpv reports the tracks, set the graph from ticket 017, connect the reader from ticket 018, and expose meter frames aligned to `audio-pts`. Apply monitor, solo and mute changes.
