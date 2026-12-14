@@ -625,3 +625,36 @@ fn bracket_never_shows_an_internal_layout_name() {
     let b = meters::brackets(&t);
     assert_eq!(b[0].label, "TRACK 1 \u{00b7} 16 CH");
 }
+
+/// DESIGN.md owns the look and `mock.html` is its reference render, so the drawn marks follow it.
+#[test]
+fn scale_marks_match_the_mock() {
+    let mock = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/mock.html"),
+    )
+    .unwrap();
+    let line = mock
+        .lines()
+        .find(|l| l.starts_with("[0,-6"))
+        .expect("scale array in mock.html");
+    let marks: Vec<i32> = line[1..line.find(']').unwrap()]
+        .split(',')
+        .map(|v| v.trim().parse().unwrap())
+        .collect();
+    assert_eq!(marks, [0, -6, -12, -20, -30, -40, -60]);
+    let mut h = panel(model(2), SIZE);
+    h.run();
+    let all = texts(&h);
+    for m in marks {
+        let want = if m == 0 {
+            "0".to_owned()
+        } else {
+            format!("{}{}", labels::MINUS, -m)
+        };
+        assert!(all.contains(&want), "mark {want} not drawn");
+    }
+    // SPEC 6.2 lists -18, -24 too: it is out of step with the design and not drawn.
+    for m in ["18", "24"] {
+        assert!(!all.contains(&format!("{}{m}", labels::MINUS)));
+    }
+}
