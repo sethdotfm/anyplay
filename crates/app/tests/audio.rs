@@ -134,6 +134,9 @@ fn faults_from_meter_model() {
         ]
     );
     assert!(v.audio.channels[1].clipped);
+    // The highest peak does not follow the falling bar.
+    assert_eq!(v.audio.channels[0].highest_dbfs, -18.0);
+    assert!(v.audio.channels[0].hold_dbfs <= v.audio.channels[0].highest_dbfs);
     assert!(v.audio.channels[2].silent);
 }
 
@@ -333,6 +336,11 @@ fn app_meters_show_levels() {
             continue;
         }
         assert!(!c.silent, "channel {}", i + 1);
+        assert!(
+            c.highest_dbfs >= c.hold_dbfs - 0.01,
+            "channel {} highest",
+            i + 1
+        );
         // The hold mark is the highest sample peak of the last 2 s. The bar follows each 21 ms
         // frame, which a low tone does not fill with a full cycle.
         let (peak, rms) = (

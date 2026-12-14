@@ -162,6 +162,7 @@ impl AudioState {
                 c.peak_dbfs = m.bar_db;
                 c.rms_dbfs = m.rms_db;
                 c.hold_dbfs = m.hold_db;
+                c.highest_dbfs = m.highest_db;
                 c.silent = m.no_signal;
                 c.clipped = m.clip();
                 c.muted = monitor.mute.contains(&n);
