@@ -239,7 +239,7 @@ pub fn run_job(
             .name("job-stderr".into())
             .spawn(move || {
                 read_lines(err, |line| {
-                    if !line.trim().is_empty() {
+                    if let Some(line) = stderr_line(&line) {
                         *last.lock().unwrap_or_else(|e| e.into_inner()) = Some(line);
                     }
                     true
@@ -297,6 +297,12 @@ pub fn run_job(
 
 /// Calls `f` for each line (`\n` or `\r\n` ended, lossy UTF-8) until EOF, a read error, or `f` returns false.
 /// A final line without a newline counts. Lines over `MAX_LINE` bytes are cut.
+/// Windows tools and cmd scripts leave trailing spaces and CR on a line.
+fn stderr_line(line: &str) -> Option<String> {
+    let line = line.trim_end();
+    (!line.trim_start().is_empty()).then(|| line.to_string())
+}
+
 fn read_lines(mut reader: impl Read, mut f: impl FnMut(String) -> bool) {
     let mut chunk = [0u8; 8192];
     let mut line: Vec<u8> = Vec::new();
@@ -337,6 +343,17 @@ fn read_lines(mut reader: impl Read, mut f: impl FnMut(String) -> bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stderr_line_drops_trailing_space_and_cr() {
+        assert_eq!(stderr_line("boom \r"), Some("boom".into()));
+        assert_eq!(
+            stderr_line("  indented error"),
+            Some("  indented error".into())
+        );
+        assert_eq!(stderr_line(" \r"), None);
+        assert_eq!(stderr_line(""), None);
+    }
 
     fn lines(input: &[u8]) -> Vec<String> {
         let mut out = Vec::new();
