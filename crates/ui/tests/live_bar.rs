@@ -3,7 +3,7 @@ mod common;
 use anyplay_ui::action::Action;
 use anyplay_ui::model::*;
 use anyplay_ui::panels::{live_bar, timeline};
-use anyplay_ui::shell::Regions;
+use anyplay_ui::shell::{LiveSelector, Regions};
 use anyplay_ui::{labels, testing, theme};
 use common::*;
 use egui::{Pos2, Rect, vec2};
@@ -266,4 +266,34 @@ fn live_bar_list_opens_above_and_stays_on_screen() {
         assert!(screen.contains_rect(r), "{name} is off screen");
         assert!(r.bottom() <= selector.top(), "{name} covers the selector");
     }
+}
+
+#[test]
+fn live_bar_waiting_for_access_says_so_and_hides_the_selectors() {
+    for (wait, label) in [
+        (AccessWait::Camera, labels::ALLOW_CAMERA_ACCESS),
+        (AccessWait::Microphone, labels::ALLOW_MICROPHONE_ACCESS),
+    ] {
+        let mut vm = two_of_each();
+        vm.live_wait = Some(wait);
+        let mut h = band(vm);
+        h.run();
+        let all = texts(&h);
+        assert!(all.contains(&label.to_string()), "{label}: {all:?}");
+        assert!(all.contains(&labels::LIVE.to_string()));
+        for t in [labels::VIDEO_IN, labels::MODE, labels::AUDIO_IN] {
+            assert!(!all.contains(&t.to_string()), "{t} shown while waiting");
+        }
+        assert!(h.state().actions.is_empty());
+    }
+}
+
+#[test]
+fn live_bar_waiting_closes_an_open_list() {
+    let mut h = band(two_of_each());
+    open(&mut h, labels::VIDEO_IN);
+    assert_eq!(h.state().view.live_open, Some(LiveSelector::Video));
+    h.state_mut().vm.live_wait = Some(AccessWait::Camera);
+    h.run();
+    assert_eq!(h.state().view.live_open, None);
 }

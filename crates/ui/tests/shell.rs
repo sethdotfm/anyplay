@@ -201,6 +201,7 @@ fn view_model_covers_spec() {
         video_in,      // 7.11
         mode,          // 7.11
         audio_in,      // 7.11
+        live_wait,     // 5.4: waiting for the system prompt
         audio,         // 6, 7.5: channels, tracks, true-peak limit
         loudness,      // 7.6
         tabs,          // 7.8
@@ -219,6 +220,7 @@ fn view_model_covers_spec() {
         video_in,
         mode,
         audio_in,
+        live_wait,
         audio,
         loudness,
         tabs,

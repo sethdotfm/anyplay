@@ -154,6 +154,13 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         .galley(l.tag.center() - g.size() / 2.0, g, theme::TEXT_PRIMARY);
 
     let vm = cx.vm;
+    if let Some(wait) = vm.live_wait {
+        // No selector works while the prompt is open: a choice would restart the request.
+        cx.view.live_open = None;
+        let pos = pos2(l.tag.right() + theme::S3, l.tag.center().y - 8.0);
+        text(ui, pos, wait.label(), &theme::BODY, theme::CAUTION_AMBER);
+        return;
+    }
     let rows = [
         (LiveSelector::Video, labels::VIDEO_IN, &vm.video_in, true),
         (

@@ -2,6 +2,8 @@
 # A person with the ASD-STE100 dictionary reviews it once before release.
 # Numbers and units (dBFS, LUFS, Hz, fps) are exempt and not listed.
 a
+access
+allow
 arrow
 as
 aspect
@@ -113,6 +115,7 @@ player
 press
 primaries
 profile
+prompt
 progressive
 range
 rate

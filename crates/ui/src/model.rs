@@ -11,6 +11,22 @@ pub enum Session {
     Live,
 }
 
+/// Which access the system prompt asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessWait {
+    Camera,
+    Microphone,
+}
+
+impl AccessWait {
+    pub fn label(self) -> &'static str {
+        match self {
+            AccessWait::Camera => labels::ALLOW_CAMERA_ACCESS,
+            AccessWait::Microphone => labels::ALLOW_MICROPHONE_ACCESS,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
     Caution,
@@ -471,6 +487,9 @@ pub struct ViewModel {
     pub video_in: Selector,
     pub mode: Selector,
     pub audio_in: Selector,
+    /// The system prompt for camera or microphone access is open (SPEC 5.4). The live bar says so
+    /// in place of the selectors, and the open waits with no deadline.
+    pub live_wait: Option<AccessWait>,
     pub audio: Audio,
     pub loudness: Loudness,
     pub tabs: Tabs,
