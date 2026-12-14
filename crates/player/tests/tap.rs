@@ -313,12 +313,14 @@ fn reference_loudness(name: &str, pan: &str) -> (f64, f64) {
     } else {
         format!("{pan},ebur128=peak=true")
     };
-    let out = std::process::Command::new("/opt/homebrew/bin/ffmpeg")
-        .args(["-nostdin", "-hide_banner", "-t", "30", "-i"])
-        .arg(media(name))
-        .args(["-vn", "-af", &af, "-f", "null", "-"])
-        .output()
-        .expect("ffmpeg");
+    let out = std::process::Command::new(
+        std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+    )
+    .args(["-nostdin", "-hide_banner", "-t", "30", "-i"])
+    .arg(media(name))
+    .args(["-vn", "-af", &af, "-f", "null", "-"])
+    .output()
+    .expect("ffmpeg");
     let text = String::from_utf8_lossy(&out.stderr);
     let summary = text.rsplit("Summary:").next().unwrap();
     let after = |key: &str| -> f64 {

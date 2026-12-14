@@ -660,6 +660,9 @@ fn play_flag_saves_a_screenshot_of_playback() {
         false,
         Duration::from_secs(30),
     );
+    if common::no_opengl_skip("play_flag_saves_a_screenshot_of_playback", code, &err) {
+        return;
+    }
     assert_eq!(code, Some(0), "{err}");
     let bytes = std::fs::read(&out).unwrap();
     let _ = std::fs::remove_file(&out);
