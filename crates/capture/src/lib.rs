@@ -2,11 +2,14 @@
 
 use std::time::Duration;
 
+mod access;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod pairing;
 pub mod url;
 mod windows;
+
+pub use access::{Media, Pending, Requester, SystemRequester};
 
 /// System permission for one kind of input. `Denied` includes parental or MDM restriction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
