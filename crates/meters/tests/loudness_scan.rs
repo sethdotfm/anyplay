@@ -194,6 +194,56 @@ fn scan_finds_clip_times() {
     assert!(!s.clips_truncated);
 }
 
+/// One 16-channel track with no layout: the source is the pair, not the whole track.
+#[test]
+#[ignore = "long"]
+fn scan_unnamed_track_measures_the_pair() {
+    let _lock = serial();
+    let mut req = request(
+        media("multichannel_16.mov"),
+        vec![track(1, 16, false)],
+        10.0,
+    );
+    req.pair = Some((3, 4));
+    let s = scan(&req);
+    assert_eq!(s.sources.len(), 1);
+    assert_eq!(s.sources[0].source, LoudnessSource::Pair);
+    let out = Command::new(reference_ffmpeg())
+        .args(["-nostdin", "-hide_banner", "-nostats", "-vn", "-i"])
+        .arg(media("multichannel_16.mov"))
+        .args([
+            "-af",
+            "pan=stereo|c0=c2|c1=c3,ebur128=peak=true",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stderr);
+    let summary = text.rsplit("Summary:").next().unwrap();
+    let find = |key: &str| -> f64 {
+        let l = summary
+            .lines()
+            .find(|l| l.trim_start().starts_with(key))
+            .unwrap_or_else(|| panic!("{key} in {summary}"));
+        l.split_whitespace().nth(1).unwrap().parse().unwrap()
+    };
+    let (i, tp) = (find("I:"), find("Peak:"));
+    assert!(
+        (f64::from(s.sources[0].integrated_lufs) - i).abs() <= 0.1,
+        "{} vs {i}",
+        s.sources[0].integrated_lufs
+    );
+    // The metadata text has 3 decimals of linear, which is a coarse step at -31 dBTP.
+    let step = 20.0 * (1.0 + 0.0005 / 10f64.powf(tp / 20.0)).log10();
+    assert!(
+        (f64::from(s.sources[0].true_peak_dbtp) - tp).abs() <= 0.1 + step,
+        "{} vs {tp}",
+        s.sources[0].true_peak_dbtp
+    );
+}
+
 #[test]
 #[ignore = "long"]
 fn scan_pair_loudness_matches_direct_measurement() {

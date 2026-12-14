@@ -303,6 +303,91 @@ fn tap_pair_loudness_for_unnamed_layout() {
     assert!(r.tap().stats().pushed > before + 20);
 }
 
+/// Integrated loudness and true peak from the full ffmpeg `ebur128`, for the first `channels`
+/// listed (or the whole file when `pan` is empty). Bounded by `-t`.
+fn reference_loudness(name: &str, pan: &str) -> (f64, f64) {
+    let af = if pan.is_empty() {
+        "ebur128=peak=true".to_string()
+    } else {
+        format!("{pan},ebur128=peak=true")
+    };
+    let out = std::process::Command::new("/opt/homebrew/bin/ffmpeg")
+        .args(["-nostdin", "-hide_banner", "-t", "30", "-i"])
+        .arg(media(name))
+        .args(["-vn", "-af", &af, "-f", "null", "-"])
+        .output()
+        .expect("ffmpeg");
+    let text = String::from_utf8_lossy(&out.stderr);
+    let summary = text.rsplit("Summary:").next().unwrap();
+    let after = |key: &str| -> f64 {
+        let line = summary
+            .lines()
+            .find(|l| l.trim_start().starts_with(key))
+            .unwrap_or_else(|| panic!("no {key} in {summary}"));
+        line.split_whitespace().nth(1).unwrap().parse().unwrap()
+    };
+    (after("I:"), after("Peak:"))
+}
+
+fn assert_near(what: &str, got: f32, want: f64) {
+    assert!(
+        (f64::from(got) - want).abs() < 0.1,
+        "{what}: {got} want {want}"
+    );
+}
+
+/// `ametadata` prints true peak as linear with 3 decimals, so a low peak reads up to 0.0005 high
+/// or low. The allowance is that step in dB, on top of the 0.1 of SPEC section 14.
+fn assert_true_peak(what: &str, got: f32, want: f64) {
+    let step = 20.0 * (1.0 + 0.0005 / 10f64.powf(want / 20.0)).log10();
+    assert!(
+        (f64::from(got) - want).abs() < 0.1 + step,
+        "{what}: {got} want {want} (step {step:.3})"
+    );
+}
+
+/// The loudness cells measure the monitor pair itself when the track has no standard layout
+/// (SPEC 6.2), not the whole 16-channel track, and solo or mute do not move them.
+#[test]
+#[ignore = "long"]
+fn tap_pair_loudness_matches_reference_pair() {
+    let _g = serial();
+    for (pair, solo) in [((1, 2), &[][..]), ((3, 4), &[]), ((15, 16), &[9u32])] {
+        let pan = format!("pan=stereo|c0=c{}|c1=c{}", pair.0 - 1, pair.1 - 1);
+        let (lufs, tp) = reference_loudness("multichannel_16.mov", &pan);
+        let mut r = Rig::open("multichannel_16.mov");
+        let monitor = Monitor {
+            pair,
+            solo: set(solo),
+            mute: BTreeSet::new(),
+        };
+        r.tap
+            .as_mut()
+            .unwrap()
+            .set_monitor(&r.core, monitor)
+            .unwrap();
+        assert_eq!(r.tap().source(), LoudnessSource::Pair);
+        r.play_to_end();
+        let l = r.tap().loudness().expect("pair loudness");
+        assert_near(&format!("integrated {pair:?}"), l.integrated_lufs, lufs);
+        assert_true_peak(&format!("true peak {pair:?}"), l.true_peak_dbtp, tp);
+    }
+}
+
+/// A stereo track still measures as a whole, and the reference is the plain file.
+#[test]
+#[ignore = "long"]
+fn tap_stereo_track_loudness_matches_reference() {
+    let _g = serial();
+    let (lufs, tp) = reference_loudness("sine_m20_stereo.mov", "");
+    let mut r = Rig::open("sine_m20_stereo.mov");
+    assert_eq!(r.tap().source(), LoudnessSource::Track(0));
+    r.play_to_end();
+    let l = r.tap().loudness().expect("loudness");
+    assert_near("integrated", l.integrated_lufs, lufs);
+    assert_true_peak("true peak", l.true_peak_dbtp, tp);
+}
+
 #[test]
 #[ignore = "long"]
 fn tap_seek_resyncs() {

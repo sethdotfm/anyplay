@@ -304,13 +304,26 @@ pub fn pan_filter(monitor: &Monitor, channels: u32) -> String {
     }
 }
 
-/// The `af` value: the monitor mix, then loudness of the mix when `loudness` has a target. Pass it
-/// to mpv as an argument (`mpv_command` with `af set`), not through the command-string parser,
-/// which treats backslashes itself.
+/// The `af` value: the monitor mix, plus a loudness branch of the monitor pair alone when
+/// `loudness` has a target. The branch reads the pair from the merged stream, so solo and mute do
+/// not change it and it matches the scan (SPEC section 6.2). Pass it to mpv as an argument
+/// (`mpv_command` with `af set`), not through the command-string parser, which treats
+/// backslashes itself.
 pub fn af_string(monitor: &Monitor, channels: u32, loudness: Option<&TapTarget>) -> String {
     let pan = pan_filter(monitor, channels);
     match loudness {
-        Some(t) => format!("lavfi=[asplit[a][b];[b]{};[a]{pan}]", measure(EBUR128, t)),
+        Some(t) => {
+            let pair_only = Monitor {
+                pair: monitor.pair,
+                solo: BTreeSet::new(),
+                mute: BTreeSet::new(),
+            };
+            format!(
+                "lavfi=[asplit[a][b];[b]{},{};[a]{pan}]",
+                pan_filter(&pair_only, channels),
+                measure(EBUR128, t)
+            )
+        }
         None => format!("lavfi=[{pan}]"),
     }
 }
@@ -598,8 +611,13 @@ mod tests {
         assert_eq!(af_string(&m, 16, None), "lavfi=[pan=stereo|c0=c0|c1=c1]");
         assert_eq!(
             af_string(&m, 16, Some(&TapTarget::Udp(9200))),
-            "lavfi=[asplit[a][b];[b]ebur128=metadata=1:peak=true,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9200,anullsink;[a]pan=stereo|c0=c0|c1=c1]"
+            "lavfi=[asplit[a][b];[b]pan=stereo|c0=c0|c1=c1,ebur128=metadata=1:peak=true,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9200,anullsink;[a]pan=stereo|c0=c0|c1=c1]"
         );
+        // Solo and mute change what is heard, not what is measured.
+        let m = monitor((3, 4), &[7], &[3]);
+        let af = af_string(&m, 16, Some(&TapTarget::Udp(9200)));
+        assert!(af.contains("[b]pan=stereo|c0=c2|c1=c3,ebur128"), "{af}");
+        assert!(af.ends_with("[a]pan=stereo|c0=c6|c1=c6]"), "{af}");
     }
 
     #[test]
