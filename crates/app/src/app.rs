@@ -81,6 +81,7 @@ pub struct AnyPlay {
     ready_since: Option<Instant>,
     shot_asked: bool,
     shot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
+    open_dialog: crate::open_dialog::OpenDialog,
     exit: Arc<Mutex<Option<i32>>>,
 }
 
@@ -336,6 +337,7 @@ impl AnyPlay {
             ready_since: None,
             shot_asked: false,
             shot: Arc::default(),
+            open_dialog: Default::default(),
             exit,
         };
         if let (Some(total), Some(path)) = (app.cli.release_cycles, app.cli.open.clone()) {
@@ -387,9 +389,7 @@ impl AnyPlay {
     fn act(&mut self, ctx: &egui::Context, action: Action) {
         match action {
             Action::OpenFileDialog => {
-                if let Some(path) = rfd::FileDialog::new().pick_file() {
-                    self.session.open(&path);
-                }
+                self.open_dialog.open();
             }
             Action::OpenFile(path) => self.session.open(&path),
             Action::Close => self.session.close(),
@@ -738,6 +738,9 @@ impl eframe::App for AnyPlay {
 
         for action in out.actions {
             self.act(&ctx, action);
+        }
+        if let Some(path) = self.open_dialog.poll(&ctx) {
+            self.session.open(&path);
         }
         self.check_exit(&ctx);
         self.screenshot(&ctx);
