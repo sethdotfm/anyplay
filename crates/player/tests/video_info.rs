@@ -297,3 +297,24 @@ fn dropped_frame_counter_reads_mpv() {
     assert!(h.core.property_i64("frame-drop-count").is_some());
     assert!(h.core.property_i64("decoder-frame-drop-count").is_some());
 }
+
+#[test]
+#[ignore = "long"]
+fn watched_report_matches_the_direct_read() {
+    let _g = serial();
+    let mut h = sw::Harness::open("h264_709.mp4");
+    anyplay_player::watch_for_display(&h.core);
+    let direct = first_frame(&mut h);
+    let end = Instant::now() + Duration::from_secs(5);
+    let watched = loop {
+        while h.core.next_event(Duration::ZERO).is_some() {}
+        if let Some(r) = read_video_info(&anyplay_player::Watched(&h.core)) {
+            break r;
+        }
+        assert!(Instant::now() < end, "watched values never arrived");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(watched, direct);
+    assert_eq!(h.core.watched_i64("width"), h.core.property_i64("width"));
+    assert!(h.core.watched_f64("container-fps").is_some_and(|f| f > 0.0));
+}

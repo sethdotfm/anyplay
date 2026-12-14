@@ -463,3 +463,56 @@ fn open_does_not_stall_on_mpv_before_first_frame() {
         assert!(max - min < 150, "{name}: first frame times {times:?} ms");
     }
 }
+
+/// The tap sets its graph after the first frame and mpv's core thread rebuilds the audio chain
+/// for ~200 ms. A read that waits for the core froze the window then, so it shows as a gap.
+#[test]
+#[ignore = "long"]
+fn window_keeps_drawing_after_first_frame_with_16_channels() {
+    let f = media("multichannel_16.mov");
+    let dir = std::env::temp_dir().join(format!("anyplay-nostall-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("settings.json"), r#"{"play_on_open":true}"#).unwrap();
+    let mut worst = Vec::new();
+    for run in 0..5 {
+        // Not a test flag: those ignore the settings file, and Play on open is the case.
+        let mut child = Command::new(env!("CARGO_BIN_EXE_anyplay"))
+            .arg(&f)
+            .env("ANYPLAY_TRACE", "1")
+            .env("ANYPLAY_CONFIG_DIR", &dir)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(3500));
+        child.kill().unwrap();
+        let err = String::from_utf8_lossy(&child.wait_with_output().unwrap().stderr).into_owned();
+        let at = |key: &str, line: &str| -> Option<u64> {
+            line.split(key)
+                .nth(1)?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()
+        };
+        let first = err
+            .lines()
+            .find_map(|l| at("first-frame-ms=", l))
+            .unwrap_or_else(|| panic!("run {run}: no first frame in: {err}"));
+        let frames: Vec<u64> = err
+            .lines()
+            .filter_map(|l| at("at-ms=", l))
+            .filter(|t| (first..=first + 2000).contains(t))
+            .collect();
+        assert!(frames.len() > 20, "run {run}: only {} frames", frames.len());
+        worst.push(frames.windows(2).map(|w| w[1] - w[0]).max().unwrap());
+    }
+    // The old stall was 100 ms or more in every run. The median lets one run lose a frame to a
+    // busy machine.
+    worst.sort_unstable();
+    assert!(
+        worst[worst.len() / 2] <= 50,
+        "longest gaps per run: {worst:?} ms"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -13,7 +13,8 @@ use anyplay_player::video_info::{
     DropCounter, Fault as LogFault, FaultTracker, VideoReport, read_video_info,
 };
 use anyplay_player::{
-    Core, Event, Options, Shuttle, TapSession, TrackKind, Transport, audio_position,
+    Core, Event, Options, Shuttle, TapSession, TrackKind, Transport, Watched, watch_for_display,
+    watched_audio_position,
 };
 use eframe::egui;
 use std::path::{Path, PathBuf};
@@ -126,6 +127,7 @@ impl MpvPlayer {
         }
         // Failure to observe only costs the stop at the end of the file.
         let _ = Transport::observe(&core);
+        watch_for_display(&core);
         Ok(Self {
             core,
             window: None,
@@ -182,13 +184,9 @@ impl MpvPlayer {
         self.sync_audio();
     }
 
-    /// None before the first frame: mpv blocks `time-pos` (the fallback) for ~200 ms while the
-    /// VO waits on this thread to render, so the open would stall.
     fn audio_pts(&self) -> Option<f64> {
-        if self.tap.is_none() || !self.first_frame_sent {
-            return None;
-        }
-        audio_position(&self.core)
+        self.tap.as_ref()?;
+        watched_audio_position(&self.core)
     }
 
     /// Audio is on only for forward play up to 2x, and the meters follow.
@@ -245,11 +243,7 @@ impl Player for MpvPlayer {
             if let Some(f) = self.tracker.observe(&ev)
                 && self.faults.len() < MAX_FAULTS
             {
-                let time = if self.first_frame_sent {
-                    self.core.property_f64("time-pos").unwrap_or(0.0).max(0.0)
-                } else {
-                    0.0
-                };
+                let time = self.core.watched_f64("time-pos").unwrap_or(0.0).max(0.0);
                 self.faults.push(match f {
                     LogFault::Read(text) => PlayerFault {
                         kind: PlayerFaultKind::Read,
@@ -267,7 +261,7 @@ impl Player for MpvPlayer {
                 Event::FileLoaded => self.tap_due = true,
                 Event::PlaybackRestart => {
                     // A seek settled: frames of the old position are stale.
-                    let pts = audio_position(&self.core).unwrap_or(0.0);
+                    let pts = watched_audio_position(&self.core).unwrap_or(0.0);
                     if let Some(t) = self.tap.as_mut() {
                         t.seek(pts);
                     }
@@ -279,7 +273,7 @@ impl Player for MpvPlayer {
                     if !self.first_frame_sent {
                         self.first_frame_sent = true;
                         // The load itself drops frames while mpv starts up; only later drops count.
-                        self.drops.reset(&*self.core);
+                        self.drops.reset(&Watched(&self.core));
                         if let Some(l) = self.live.as_mut() {
                             l.first_frame_at = Some(Instant::now());
                         }
@@ -309,11 +303,11 @@ impl Player for MpvPlayer {
         if !self.first_frame_sent {
             return None;
         }
-        let w = self.core.property_i64("width")?;
-        let h = self.core.property_i64("height")?;
+        let w = self.core.watched_i64("width")?;
+        let h = self.core.watched_i64("height")?;
         let (dw, dh) = (
-            self.core.property_i64("dwidth").unwrap_or(w),
-            self.core.property_i64("dheight").unwrap_or(h),
+            self.core.watched_i64("dwidth").unwrap_or(w),
+            self.core.watched_i64("dheight").unwrap_or(h),
         );
         (w > 0 && h > 0 && dw > 0 && dh > 0).then_some(PictureInfo {
             width: w as u32,
@@ -370,23 +364,14 @@ impl Player for MpvPlayer {
             };
         }
         let sh = self.transport.shuttle();
-        let ready = self.first_frame_sent;
         TransportState {
             playing: sh.is_playing(),
             speed: match sh {
                 Shuttle::Backward(s) => -(s as f32),
                 other => other.speed() as f32,
             },
-            position: if ready {
-                self.core.property_f64("time-pos").unwrap_or(0.0).max(0.0)
-            } else {
-                0.0
-            },
-            duration: if ready {
-                self.core.property_f64("duration").unwrap_or(0.0).max(0.0)
-            } else {
-                0.0
-            },
+            position: self.core.watched_f64("time-pos").unwrap_or(0.0).max(0.0),
+            duration: self.core.watched_f64("duration").unwrap_or(0.0).max(0.0),
         }
     }
 
@@ -395,8 +380,8 @@ impl Player for MpvPlayer {
             return None;
         }
         self.core
-            .property_f64("container-fps")
-            .or_else(|| self.core.property_f64("estimated-vf-fps"))
+            .watched_f64("container-fps")
+            .or_else(|| self.core.watched_f64("estimated-vf-fps"))
     }
 
     fn audio(&self) -> Option<AudioSnapshot> {
@@ -425,7 +410,7 @@ impl Player for MpvPlayer {
     fn video_report(&mut self) -> Option<VideoReport> {
         if self.first_frame_sent && !self.report.as_ref().is_some_and(complete) {
             // mpv can still say `auto` for a moment after the first frame, so read again until it decided.
-            self.report = read_video_info(&*self.core).or(self.report.take());
+            self.report = read_video_info(&Watched(&self.core)).or(self.report.take());
         }
         self.report.clone()
     }
@@ -434,7 +419,7 @@ impl Player for MpvPlayer {
         if !self.first_frame_sent {
             return 0;
         }
-        u64::from(self.drops.read(&*self.core).total())
+        u64::from(self.drops.read(&Watched(&self.core)).total())
     }
 
     fn faults(&self) -> Vec<PlayerFault> {
@@ -443,7 +428,7 @@ impl Player for MpvPlayer {
 
     fn audio_command(&mut self, cmd: AudioCmd) {
         if cmd == AudioCmd::Reset {
-            self.drops.reset(&*self.core);
+            self.drops.reset(&Watched(&self.core));
         }
         let Some(tap) = self.tap.as_mut() else { return };
         match cmd {

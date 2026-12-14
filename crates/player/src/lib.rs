@@ -17,11 +17,12 @@ pub use options::{AudioOut, Options, VideoOut};
 pub use render::{GlLoader, RenderContext, SwFormat, Waker};
 pub use tap::{
     INTEGRATED_LABEL_LIVE, INTEGRATED_LABEL_PLAYBACK, StreamFilter, TapError, TapSession, TapStats,
-    audio_position, audio_tracks, integrated_label,
+    audio_position, audio_tracks, integrated_label, watched_audio_position,
 };
 pub use transport::{Backend, SeekCoalescer, Shuttle, Transport};
 pub use video_info::{
-    DisplaySettings, DropCounter, DroppedFrames, Fault, FaultTracker, VideoReport, read_video_info,
+    DisplaySettings, DropCounter, DroppedFrames, Fault, FaultTracker, VideoReport, Watched,
+    read_video_info, watch_for_display,
 };
 
 /// True when this build links libmpv. Without it `Core::create` returns `Error::Unavailable`.

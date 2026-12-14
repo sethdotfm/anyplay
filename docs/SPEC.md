@@ -54,7 +54,7 @@ On open, AnyPlay does two things in parallel and nothing else.
 
 The picture does not wait for the header probe. If the probe fails or times out, playback continues and the fault strip shows "STATS NOT AVAILABLE".
 
-When mpv reports the track list, AnyPlay sets the audio tap graph (section 6). No audio decode runs while playback is stopped on the first frame.
+AnyPlay sets the audio tap graph (section 6) at the first PlaybackRestart, after the first frame is drawn. The window reads mpv values from property events, never with a call that waits for the mpv core thread, because mpv rebuilds its audio chain for about 200 ms after the graph is set. No audio decode runs while playback is stopped on the first frame.
 
 ### 4.2 What open never does
 

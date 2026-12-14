@@ -4,10 +4,10 @@
 //! is shared by `Core` and every `RenderContext`, so the last owner destroys mpv, and a render
 //! context always frees itself before it lets go of the handle.
 
-use crate::events::{self, Event, LogLine};
+use crate::events::{self, Event, LogLine, PropValue};
 use crate::options::Options;
 use crate::sys;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::{CString, c_char, c_void};
 use std::fmt;
 use std::path::Path;
@@ -100,6 +100,8 @@ pub struct Core {
     pub(crate) handle: Arc<Handle>,
     loaded: AtomicBool,
     log_tail: Mutex<VecDeque<LogLine>>,
+    /// Last value of each property from `watch`, kept up to date by `next_event`.
+    watched: Box<Mutex<HashMap<String, PropValue>>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,6 +147,7 @@ impl Core {
             }),
             loaded: AtomicBool::new(false),
             log_tail: Mutex::new(VecDeque::new()),
+            watched: Box::default(),
         };
         // From here a failure drops `core`, which destroys the handle.
         for (k, v) in options.pairs() {
@@ -281,6 +284,37 @@ impl Core {
         )
     }
 
+    /// Like `observe`, and `watched_*` then answer from the last event. A `property_*` read waits
+    /// for the mpv core thread, which can be busy for 200 ms (an audio chain rebuild), so the UI
+    /// thread reads watched values instead.
+    pub fn watch(&self, name: &str, format: ObserveFormat) -> Result<(), Error> {
+        self.observe(name, format)
+    }
+
+    fn watched(&self, name: &str) -> Option<PropValue> {
+        let w = self.watched.lock().unwrap_or_else(|e| e.into_inner());
+        w.get(name).cloned()
+    }
+
+    /// `None` until the first event for `name`, and while the property has no value.
+    pub fn watched_f64(&self, name: &str) -> Option<f64> {
+        self.watched(name)?.as_f64()
+    }
+
+    pub fn watched_i64(&self, name: &str) -> Option<i64> {
+        match self.watched(name)? {
+            PropValue::Int(i) => Some(i),
+            _ => None,
+        }
+    }
+
+    pub fn watched_string(&self, name: &str) -> Option<String> {
+        match self.watched(name)? {
+            PropValue::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
     /// The function runs on an mpv thread when events are waiting. It must not call mpv and
     /// must return fast. Pass `None` to remove it.
     pub fn set_waker(&self, waker: Option<Waker>) {
@@ -324,6 +358,13 @@ impl Core {
             match &event {
                 Event::LoadFailed { .. } | Event::PlaybackFailed { .. } | Event::EndFile(_) => {
                     self.loaded.store(false, Ordering::Release)
+                }
+                Event::Property { name, value } => {
+                    let mut w = self.watched.lock().unwrap_or_else(|e| e.into_inner());
+                    match value {
+                        PropValue::Unavailable => w.remove(name),
+                        v => w.insert(name.clone(), v.clone()),
+                    };
                 }
                 Event::Log(line) => {
                     let mut t = self.log_tail.lock().unwrap_or_else(|e| e.into_inner());

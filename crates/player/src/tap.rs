@@ -429,6 +429,13 @@ pub fn audio_position(core: &Core) -> Option<f64> {
         .or_else(|| core.property_f64("time-pos"))
 }
 
+/// `audio_position` from the values that `Core::watch_for_display` keeps: it never waits for the
+/// mpv core thread.
+pub fn watched_audio_position(core: &Core) -> Option<f64> {
+    core.watched_f64("audio-pts")
+        .or_else(|| core.watched_f64("time-pos"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -28,6 +28,64 @@ impl PropertySource for Core {
     }
 }
 
+/// Reads from the values that `Core::watch` keeps, so it never waits for the mpv core thread.
+pub struct Watched<'a>(pub &'a Core);
+
+impl PropertySource for Watched<'_> {
+    fn prop_string(&self, name: &str) -> Option<String> {
+        self.0.watched_string(name)
+    }
+    fn prop_f64(&self, name: &str) -> Option<f64> {
+        self.0.watched_f64(name)
+    }
+    fn prop_i64(&self, name: &str) -> Option<i64> {
+        self.0.watched_i64(name)
+    }
+}
+
+/// The properties that the window reads on each update, with the format that `Watched` expects.
+pub fn watch_for_display(core: &Core) {
+    use crate::core::ObserveFormat::{Double, Int, Str};
+    const NAMES: &[(&str, crate::core::ObserveFormat)] = &[
+        ("time-pos", Double),
+        ("audio-pts", Double),
+        ("duration", Double),
+        ("width", Int),
+        ("height", Int),
+        ("dwidth", Int),
+        ("dheight", Int),
+        ("container-fps", Double),
+        ("estimated-vf-fps", Double),
+        ("frame-drop-count", Int),
+        ("decoder-frame-drop-count", Int),
+        ("hwdec-current", Str),
+        ("video-codec", Str),
+        ("video-out-params/w", Int),
+        ("video-out-params/h", Int),
+        ("video-out-params/primaries", Str),
+        ("video-out-params/gamma", Str),
+        ("video-out-params/colormatrix", Str),
+        ("video-out-params/colorlevels", Str),
+        ("video-out-params/pixelformat", Str),
+        ("video-out-params/prim-red-x", Double),
+        ("video-out-params/prim-red-y", Double),
+        ("video-out-params/prim-green-x", Double),
+        ("video-out-params/prim-green-y", Double),
+        ("video-out-params/prim-blue-x", Double),
+        ("video-out-params/prim-blue-y", Double),
+        ("video-out-params/prim-white-x", Double),
+        ("video-out-params/prim-white-y", Double),
+        ("video-out-params/min-luma", Double),
+        ("video-out-params/max-luma", Double),
+        ("video-out-params/max-cll", Double),
+        ("video-out-params/max-fall", Double),
+    ];
+    for (n, f) in NAMES {
+        // A property that this mpv lacks only leaves its readout empty.
+        let _ = core.watch(n, *f);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Decoder {
     /// The hardware decoder (`videotoolbox-copy`), or the software codec description.
