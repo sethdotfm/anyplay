@@ -175,12 +175,29 @@ build_mpv() {
 make_import_lib() {
   local dll="$1" lib_dir="$2" name
   name="$(basename "$dll")"
-  python3 -I - "$TRIPLE-objdump" "$dll" "$lib_dir/mpv.def" <<'PY'
-import re, subprocess, sys
-objdump, dll, out = sys.argv[1:]
-text = subprocess.run([objdump, "-p", dll], capture_output=True, text=True, check=True).stdout
-section = text.split("[Ordinal/Name Pointer] Table", 1)[1]
-names = re.findall(r"^\s*\[\s*\d+\]\s+\+base\[\s*\d+\]\s+[0-9a-f]+\s+(\S+)\s*$", section, re.M)
+  # Reads the PE export table itself: objdump's text layout differs between binutils builds.
+  python3 -I - "$dll" "$lib_dir/mpv.def" <<'PY'
+import struct, sys
+dll, out = sys.argv[1:]
+data = open(dll, "rb").read()
+pe = struct.unpack_from("<I", data, 0x3C)[0]
+assert data[pe:pe + 4] == b"PE\0\0", "not a PE file"
+nsec, opt_size = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
+opt = pe + 24
+assert struct.unpack_from("<H", data, opt)[0] == 0x20B, "not PE32+"
+export_rva = struct.unpack_from("<I", data, opt + 112)[0]
+sections = [struct.unpack_from("<IIII", data, opt + opt_size + 40 * i + 8) for i in range(nsec)]
+def off(rva):
+    for vsize, va, rawsize, raw in sections:
+        if va <= rva < va + max(vsize, rawsize):
+            return rva - va + raw
+    raise ValueError("RVA %x outside every section" % rva)
+e = off(export_rva)
+count, names_rva = struct.unpack_from("<I", data, e + 24)[0], struct.unpack_from("<I", data, e + 32)[0]
+names = []
+for i in range(count):
+    n = off(struct.unpack_from("<I", data, off(names_rva) + 4 * i)[0])
+    names.append(data[n:data.index(b"\0", n)].decode())
 assert "mpv_client_api_version" in names, "no mpv exports found"
 with open(out, "w") as f:
     f.write("LIBRARY %s\nEXPORTS\n" % dll.rsplit("/", 1)[-1])
