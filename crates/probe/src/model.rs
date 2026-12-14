@@ -1,0 +1,209 @@
+//! Typed view of one `ffprobe -show_format -show_streams -show_chapters -of json` result.
+
+/// A frame rate or aspect ratio. `den` is never zero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rational {
+    pub num: u32,
+    pub den: u32,
+}
+
+impl Rational {
+    pub fn as_f64(self) -> f64 {
+        f64::from(self.num) / f64::from(self.den)
+    }
+
+    /// Equal as fractions, so 50/2 equals 25/1.
+    pub fn same_value(self, other: Rational) -> bool {
+        u64::from(self.num) * u64::from(other.den) == u64::from(other.num) * u64::from(self.den)
+    }
+}
+
+/// Key and value pairs in the order the file lists them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tags(pub Vec<(String, String)>);
+
+impl Tags {
+    /// Looks a key up ignoring ASCII case, because MKV upper-cases keys that MOV writes in lower case.
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            .map(|(_, v)| v.as_str())
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrackKind {
+    Video,
+    Audio,
+    Subtitle,
+    Data,
+    Attachment,
+    Other(String),
+}
+
+/// Mastering display colour volume. Chromaticities are CIE 1931 xy, luminance is in cd/m2 (nits).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MasteringDisplay {
+    pub red: (f64, f64),
+    pub green: (f64, f64),
+    pub blue: (f64, f64),
+    pub white_point: (f64, f64),
+    pub min_luminance_nits: f64,
+    pub max_luminance_nits: f64,
+}
+
+/// MaxCLL and MaxFALL in cd/m2 (nits).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContentLightLevel {
+    pub max_cll_nits: u32,
+    pub max_fall_nits: u32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SideData {
+    MasteringDisplay(MasteringDisplay),
+    ContentLightLevel(ContentLightLevel),
+    /// Side data this model does not type, kept by its ffprobe name.
+    Other(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct VideoInfo {
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub sample_aspect_ratio: Option<Rational>,
+    pub display_aspect_ratio: Option<Rational>,
+    /// `r_frame_rate`, the lowest rate that fits every timestamp.
+    pub r_frame_rate: Option<Rational>,
+    pub avg_frame_rate: Option<Rational>,
+    /// The two header rates differ, so the file is probably variable frame rate.
+    pub vfr_likely: bool,
+    pub pix_fmt: Option<String>,
+    pub field_order: Option<String>,
+    pub color_range: Option<String>,
+    pub color_space: Option<String>,
+    pub color_transfer: Option<String>,
+    pub color_primaries: Option<String>,
+    pub mastering_display: Option<MasteringDisplay>,
+    pub content_light_level: Option<ContentLightLevel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioInfo {
+    pub sample_rate: Option<u32>,
+    pub channels: u32,
+    /// `None` when the file gives no layout, which ffprobe shows by leaving the field out.
+    pub channel_layout: Option<String>,
+    /// Number of the first channel of this track across all audio tracks, counted from 1.
+    pub first_channel: u32,
+}
+
+impl AudioInfo {
+    /// Global channel numbers of this track, counted from 1.
+    pub fn channel_numbers(&self) -> std::ops::Range<u32> {
+        self.first_channel..self.first_channel + self.channels
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TrackDetail {
+    Video(Box<VideoInfo>),
+    Audio(AudioInfo),
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Track {
+    pub index: u32,
+    pub kind: TrackKind,
+    pub codec_name: Option<String>,
+    pub codec_long_name: Option<String>,
+    pub codec_tag: Option<String>,
+    pub profile: Option<String>,
+    pub level: Option<i32>,
+    /// `None` when the header has no value. Never zero as a stand-in.
+    pub bit_rate: Option<u64>,
+    /// Bit depth from the codec parameters (`bits_per_raw_sample` or, for audio, `bits_per_sample`).
+    pub bit_depth: Option<u32>,
+    pub duration_secs: Option<f64>,
+    pub nb_frames: Option<u64>,
+    pub tags: Tags,
+    pub detail: TrackDetail,
+}
+
+impl Track {
+    pub fn video(&self) -> Option<&VideoInfo> {
+        match &self.detail {
+            TrackDetail::Video(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    pub fn audio(&self) -> Option<&AudioInfo> {
+        match &self.detail {
+            TrackDetail::Audio(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    /// QuickTime and MXF timecode tracks show up as data tracks with the `tmcd` tag.
+    pub fn is_timecode_track(&self) -> bool {
+        self.kind == TrackKind::Data
+            && (self.codec_tag.as_deref() == Some("tmcd") || self.tags.get("timecode").is_some())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Container {
+    pub format_name: Option<String>,
+    pub format_long_name: Option<String>,
+    pub duration_secs: Option<f64>,
+    pub start_time_secs: Option<f64>,
+    pub size_bytes: Option<u64>,
+    pub bit_rate: Option<u64>,
+    pub tags: Tags,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chapter {
+    pub id: Option<i64>,
+    pub start_secs: Option<f64>,
+    pub end_secs: Option<f64>,
+    pub tags: Tags,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MediaInfo {
+    pub container: Container,
+    pub tracks: Vec<Track>,
+    pub chapters: Vec<Chapter>,
+    /// The text ffprobe wrote, for COPY AS JSON.
+    pub raw_json: String,
+}
+
+impl MediaInfo {
+    pub fn video_tracks(&self) -> impl Iterator<Item = &Track> {
+        self.tracks.iter().filter(|t| t.kind == TrackKind::Video)
+    }
+
+    pub fn audio_tracks(&self) -> impl Iterator<Item = &Track> {
+        self.tracks.iter().filter(|t| t.kind == TrackKind::Audio)
+    }
+
+    /// Channels across all audio tracks.
+    pub fn audio_channel_count(&self) -> u32 {
+        self.audio_tracks()
+            .filter_map(Track::audio)
+            .map(|a| a.channels)
+            .sum()
+    }
+}

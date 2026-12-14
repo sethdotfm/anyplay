@@ -1,0 +1,3 @@
+Captured with Homebrew ffprobe 9.1 using:
+  ffprobe -v error -show_format -show_streams -show_chapters -of json <file>
+Source media was generated with the full ffmpeg 9.1 and is not committed.
