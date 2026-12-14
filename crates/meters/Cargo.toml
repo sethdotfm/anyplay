@@ -8,3 +8,6 @@ publish.workspace = true
 
 [lints.rust]
 unsafe_code = "allow"
+
+[dev-dependencies]
+proptest = "1"
