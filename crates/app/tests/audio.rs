@@ -1,0 +1,371 @@
+use anyplay_app::audio::{AudioCmd, AudioSnapshot, AudioState, MeterSink, TrackInfo, step_meters};
+use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session};
+use anyplay_meters::graph::{Monitor, af_string};
+use anyplay_meters::model::ChannelMeter;
+use anyplay_meters::parse::{Loudness, LoudnessSource};
+use anyplay_ui::model::{Fault, FaultKind, Side};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::thread::JoinHandle;
+
+fn quiet() -> ChannelMeter {
+    ChannelMeter {
+        bar_db: -20.0,
+        rms_db: -23.0,
+        hold_db: -18.0,
+        highest_db: -18.0,
+        no_signal: false,
+        clip_pts: None,
+        no_signal_pts: None,
+    }
+}
+
+fn snapshot(channels: usize) -> AudioSnapshot {
+    AudioSnapshot {
+        tracks: (0..channels)
+            .map(|_| TrackInfo {
+                channels: 1,
+                layout: "mono".into(),
+            })
+            .collect(),
+        channels: vec![quiet(); channels],
+        channels_not_shown: 0,
+        loudness: None,
+        source: LoudnessSource::Pair,
+    }
+}
+
+fn af(m: &Monitor, channels: u32) -> String {
+    af_string(m, channels, None)
+}
+
+#[test]
+fn solo_mute_monitor_state() {
+    let mut st = AudioState::default();
+    let _ = st.view(&snapshot(4), -1.0, 0.0);
+    let default = st.monitor().unwrap().clone();
+    assert_eq!(default.pair, (1, 2));
+    let base = af(&default, 4);
+
+    let solo3 = st.toggle_solo(3).unwrap();
+    assert_eq!(solo3.solo.iter().copied().collect::<Vec<_>>(), vec![3]);
+    assert_ne!(af(&solo3, 4), base, "solo changes the mix");
+    // Solo replaces the pair: another pair gives the same mix while the set is not empty.
+    let other_pair = st.set_pair(3, 4).unwrap();
+    assert_eq!(other_pair.pair, (3, 4));
+    let mut same = other_pair.clone();
+    same.pair = (1, 2);
+    assert_eq!(af(&other_pair, 4), af(&same, 4));
+    // A second channel joins the set, a repeat press takes one out.
+    let solo34 = st.toggle_solo(4).unwrap();
+    assert_eq!(solo34.solo.len(), 2);
+    st.toggle_solo(3);
+    let back = st.toggle_solo(4).unwrap();
+    assert!(back.solo.is_empty());
+    assert_eq!(
+        back.pair,
+        (3, 4),
+        "the pair plays again once the set is empty"
+    );
+    assert_ne!(af(&back, 4), af(&same, 4));
+
+    // Mute removes a channel from the mix and toggles back.
+    let muted = st.toggle_mute(3).unwrap();
+    assert!(muted.mute.contains(&3));
+    assert_ne!(af(&muted, 4), af(&back, 4));
+    let unmuted = st.toggle_mute(3).unwrap();
+    assert_eq!(af(&unmuted, 4), af(&back, 4));
+
+    // Channels outside the file do nothing.
+    assert!(st.toggle_solo(0).is_none());
+    assert!(st.toggle_mute(5).is_none());
+    assert!(st.set_pair(1, 9).is_none());
+
+    // The view shows the sets and the pair.
+    st.toggle_solo(2);
+    st.toggle_mute(1);
+    let v = st.view(&snapshot(4), -1.0, 0.0);
+    let ch = &v.audio.channels;
+    assert!(ch[1].soloed && !ch[0].soloed);
+    assert!(ch[0].muted);
+    assert_eq!(ch[2].monitor, Some(Side::Left));
+    assert_eq!(ch[3].monitor, Some(Side::Right));
+}
+
+#[derive(Default)]
+struct Counter {
+    updates: u32,
+}
+
+impl MeterSink for Counter {
+    fn update(&mut self, _now: f64, _pts: Option<f64>) {
+        self.updates += 1;
+    }
+}
+
+#[test]
+fn meters_update_only_when_playing() {
+    let mut c = Counter::default();
+    assert!(
+        !step_meters(&mut c, false, 1.0, Some(0.0)),
+        "stopped asks for no repaint"
+    );
+    assert!(!step_meters(&mut c, false, 2.0, None));
+    assert_eq!(c.updates, 0, "the model does not advance while stopped");
+    assert!(step_meters(&mut c, true, 3.0, Some(0.1)));
+    assert_eq!(c.updates, 1);
+}
+
+#[test]
+fn faults_from_meter_model() {
+    let mut snap = snapshot(3);
+    snap.channels[1].clip_pts = Some(4.5);
+    snap.channels[2].no_signal = true;
+    snap.channels[2].no_signal_pts = Some(1.0);
+    let mut st = AudioState::default();
+    let v = st.view(&snap, -1.0, 6.0);
+    // In order of first occurrence.
+    assert_eq!(
+        v.faults,
+        vec![
+            Fault::at(FaultKind::ChNoSignal(3), 1.0),
+            Fault::at(FaultKind::ChClip(2), 4.5),
+        ]
+    );
+    assert!(v.audio.channels[1].clipped);
+    assert!(v.audio.channels[2].silent);
+}
+
+#[test]
+fn true_peak_above_zero_latches_until_reset() {
+    let mut snap = snapshot(2);
+    let loud = |tp: f32| Loudness {
+        momentary_lufs: -20.0,
+        short_term_lufs: -21.0,
+        integrated_lufs: -22.0,
+        range_lu: 3.0,
+        true_peak_dbtp: tp,
+    };
+    snap.loudness = Some(loud(0.4));
+    let mut st = AudioState::default();
+    let v = st.view(&snap, -1.0, 7.0);
+    assert_eq!(v.faults, vec![Fault::at(FaultKind::TruePeak, 7.0)]);
+    // The value falls, the warning stays and keeps its first time.
+    snap.loudness = Some(loud(-3.0));
+    assert_eq!(
+        st.view(&snap, -1.0, 9.0).faults,
+        vec![Fault::at(FaultKind::TruePeak, 7.0)]
+    );
+    st.reset();
+    assert!(st.view(&snap, -1.0, 10.0).faults.is_empty());
+    // Under the limit is no fault. Silence (-inf) shows no value.
+    snap.loudness = Some(loud(f32::NEG_INFINITY));
+    let v = st.view(&snap, -1.0, 11.0);
+    assert!(v.faults.is_empty() && v.loudness.true_peak_dbtp.is_none());
+}
+
+#[test]
+fn view_names_the_loudness_source_and_flags_odd_files() {
+    let mut st = AudioState::default();
+    let v = st.view(&snapshot(2), -1.0, 0.0);
+    assert_eq!(v.loudness.source, "CH 1+2");
+    assert_eq!(v.audio.tracks.len(), 2);
+
+    let mut surround = snapshot(1);
+    surround.tracks = vec![TrackInfo {
+        channels: 6,
+        layout: "5.1".into(),
+    }];
+    surround.channels = vec![quiet(); 6];
+    surround.source = LoudnessSource::Track(0);
+    let mut st = AudioState::default();
+    assert_eq!(
+        st.view(&surround, -1.0, 0.0).loudness.source,
+        "TRACK 1 · 5.1"
+    );
+
+    let mut none = snapshot(0);
+    none.tracks.clear();
+    let v = AudioState::default().view(&none, -1.0, 0.0);
+    assert_eq!(v.faults, vec![Fault::new(FaultKind::NoAudioInFile)]);
+    assert!(v.audio.channels.is_empty());
+
+    let mut many = snapshot(32);
+    many.tracks.push(TrackInfo {
+        channels: 2,
+        layout: "stereo".into(),
+    });
+    many.channels_not_shown = 2;
+    let v = AudioState::default().view(&many, -1.0, 0.0);
+    assert!(
+        v.faults
+            .contains(&Fault::new(FaultKind::MoreThan32Channels))
+    );
+    assert_eq!(v.audio.channels.len(), 32);
+}
+
+// A fake player that keeps a snapshot, so that the session's RESET path is tested.
+struct Fake {
+    snap: Rc<RefCell<AudioSnapshot>>,
+    commands: Rc<RefCell<Vec<AudioCmd>>>,
+}
+
+impl Player for Fake {
+    fn load(&mut self, _: &Path) -> Result<(), String> {
+        Ok(())
+    }
+    fn poll(&mut self) -> Vec<PlayerEvent> {
+        vec![PlayerEvent::FirstFrame]
+    }
+    fn picture(&self) -> Option<PictureInfo> {
+        None
+    }
+    fn audio(&self) -> Option<AudioSnapshot> {
+        Some(self.snap.borrow().clone())
+    }
+    fn audio_command(&mut self, cmd: AudioCmd) {
+        if cmd == AudioCmd::Reset {
+            for c in &mut self.snap.borrow_mut().channels {
+                c.clip_pts = None;
+                c.no_signal_pts = None;
+                c.no_signal = false;
+            }
+        }
+        self.commands.borrow_mut().push(cmd);
+    }
+    fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
+        None
+    }
+}
+
+fn temp_file(name: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("anyplay-audio-{}-{name}", std::process::id()));
+    std::fs::write(&p, b"x").unwrap();
+    p
+}
+
+#[test]
+fn reset_clears_audio_faults() {
+    let snap = Rc::new(RefCell::new(snapshot(2)));
+    snap.borrow_mut().channels[0].clip_pts = Some(2.0);
+    let commands: Rc<RefCell<Vec<AudioCmd>>> = Rc::default();
+    let (s2, c2) = (snap.clone(), commands.clone());
+    let mut s = Session::new(Box::new(move || {
+        Ok(Box::new(Fake {
+            snap: s2.clone(),
+            commands: c2.clone(),
+        }) as Box<dyn Player>)
+    }));
+    s.open(&temp_file("reset"));
+    s.poll();
+    s.extra_faults.push(Fault::new(FaultKind::ColorAssumed));
+    let v = s.audio_view(-1.0);
+    assert_eq!(v.faults, vec![Fault::at(FaultKind::ChClip(1), 2.0)]);
+
+    s.reset_meters();
+    assert_eq!(commands.borrow().last(), Some(&AudioCmd::Reset));
+    let v = s.audio_view(-1.0);
+    assert!(v.faults.is_empty(), "clip fault cleared");
+    assert_eq!(
+        s.extra_faults,
+        vec![Fault::new(FaultKind::ColorAssumed)],
+        "color fault stays"
+    );
+
+    // Solo through the session reaches the player as a monitor change.
+    s.toggle_solo(2);
+    assert!(
+        matches!(commands.borrow().last(), Some(AudioCmd::SetMonitor(m)) if m.solo.contains(&2))
+    );
+}
+
+#[test]
+#[ignore = "long"]
+fn app_meters_show_levels() {
+    use anyplay_app::app::view_model;
+    use anyplay_app::mpv_player::MpvPlayer;
+    use anyplay_app::session::State;
+    use anyplay_app::transport::Cmd;
+    use anyplay_player::Options;
+    use std::time::{Duration, Instant};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-media");
+    let file = root.join("mono16_one_silent.mxf");
+    assert!(file.exists(), "run `cargo xtask gen-media` first");
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("manifest.json")).unwrap())
+            .unwrap();
+    let want = manifest["files"]["mono16_one_silent.mxf"]["expected"]
+        .as_array()
+        .unwrap()
+        .clone();
+
+    // No window and no sound device: vo=null and ao=null.
+    let mut s = Session::new(Box::new(|| {
+        MpvPlayer::headless(&Options::null()).map(|p| Box::new(p) as Box<dyn Player>)
+    }));
+    s.open(&file);
+    let t0 = Instant::now();
+    while !matches!(s.state(), State::Ready { .. }) {
+        assert!(
+            t0.elapsed() < Duration::from_secs(10),
+            "no first frame: {:?}",
+            s.state()
+        );
+        s.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    s.command(Cmd::Toggle, t0.elapsed().as_secs_f64());
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        s.poll();
+        s.tick(t0.elapsed().as_secs_f64());
+        std::thread::sleep(Duration::from_millis(8));
+    }
+
+    let vm = view_model(&mut s, false);
+    assert_eq!(vm.audio.channels.len(), 16);
+    for (i, w) in want.iter().enumerate() {
+        let c = &vm.audio.channels[i];
+        if w["silent"].as_bool().unwrap() {
+            assert!(c.silent, "channel {} should have no signal", i + 1);
+            continue;
+        }
+        assert!(!c.silent, "channel {}", i + 1);
+        // The hold mark is the highest sample peak of the last 2 s. The bar follows each 21 ms
+        // frame, which a low tone does not fill with a full cycle.
+        let (peak, rms) = (
+            w["peak_dbfs"].as_f64().unwrap(),
+            w["rms_dbfs"].as_f64().unwrap(),
+        );
+        assert!(
+            (f64::from(c.hold_dbfs) - peak).abs() < 0.2,
+            "channel {} peak hold {} want {peak}",
+            i + 1,
+            c.hold_dbfs
+        );
+        assert!(
+            (f64::from(c.rms_dbfs) - rms).abs() < 0.2,
+            "channel {} rms {} want {rms}",
+            i + 1,
+            c.rms_dbfs
+        );
+    }
+    assert!(vm.audio.channels[6].silent);
+    assert!(
+        vm.faults
+            .iter()
+            .any(|f| f.kind == FaultKind::ChNoSignal(7) && f.first_time.is_some()),
+        "{:?}",
+        vm.faults
+    );
+    assert_eq!(
+        vm.faults.len(),
+        1,
+        "only channel 7 is a fault: {:?}",
+        vm.faults
+    );
+    s.close();
+    s.wait_released(Duration::from_secs(2));
+}

@@ -3,10 +3,11 @@
 
 use crate::cli::Cli;
 use crate::keys::{self, Binding};
-use crate::session::{FailKind, PictureInfo, Player, PlayerEvent, Session, State};
-use crate::transport::{Cmd, TransportState, readout};
+use crate::mpv_player::MpvPlayer;
+use crate::session::{FailKind, Player, Session, State};
+use crate::transport::{Cmd, readout};
 use crate::video::Surface;
-use anyplay_player::{Core, Event, Options, Shuttle, Transport};
+use anyplay_player::Options;
 use anyplay_ui::action::Action;
 use anyplay_ui::fonts;
 use anyplay_ui::model::{
@@ -17,7 +18,6 @@ use anyplay_ui::theme;
 use eframe::{egui, glow};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// The picture check of `--exit-after-first-frame` gives up after this long.
@@ -28,154 +28,6 @@ const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(8);
 const SETTLE: Duration = Duration::from_secs(2);
 /// SPEC 10.2: the process waits this long for the release threads at window close.
 const EXIT_RELEASE_WAIT: Duration = Duration::from_secs(2);
-/// A render context that does not free in this time leaves its core to be destroyed later.
-const DETACH_WAIT: Duration = Duration::from_secs(2);
-
-/// The mpv core of one session. It draws through the shared `Surface`.
-pub struct MpvPlayer {
-    core: Arc<Core>,
-    surface: Surface,
-    first_frame_sent: bool,
-    /// Held until the render context exists.
-    pending_load: Option<std::path::PathBuf>,
-    attach_id: u64,
-    transport: Transport,
-    t0: Instant,
-}
-
-impl MpvPlayer {
-    pub fn new(options: &Options, surface: &Surface, ctx: &egui::Context) -> Result<Self, String> {
-        let core = Arc::new(Core::create(options).map_err(|e| e.to_string())?);
-        let c = ctx.clone();
-        // Runs on an mpv thread: it only asks egui to repaint.
-        core.set_waker(Some(Arc::new(move || c.request_repaint())));
-        // Failure to observe only costs the stop at the end of the file.
-        let _ = Transport::observe(&core);
-        let attach_id = surface.attach(&core);
-        Ok(Self {
-            core,
-            surface: surface.clone(),
-            first_frame_sent: false,
-            pending_load: None,
-            attach_id,
-            transport: Transport::new(),
-            t0: Instant::now(),
-        })
-    }
-}
-
-impl MpvPlayer {
-    fn start_pending_load(&mut self) -> Result<(), String> {
-        if !self.surface.attached(self.attach_id) {
-            return Ok(());
-        }
-        match self.pending_load.take() {
-            Some(p) => self.core.load(&p).map_err(|e| e.to_string()),
-            None => Ok(()),
-        }
-    }
-}
-
-impl Player for MpvPlayer {
-    fn load(&mut self, path: &Path) -> Result<(), String> {
-        self.pending_load = Some(path.to_path_buf());
-        self.start_pending_load()
-    }
-
-    fn poll(&mut self) -> Vec<PlayerEvent> {
-        let mut out = Vec::new();
-        if let Err(e) = self.start_pending_load() {
-            out.push(PlayerEvent::LoadFailed(e));
-        }
-        let now = self.t0.elapsed().as_secs_f64();
-        while let Some(ev) = self.core.next_event(Duration::ZERO) {
-            let _ = self.transport.on_event(&*self.core, &ev, now);
-            match ev {
-                // mpv sends it after the first frame of a load that starts paused.
-                Event::PlaybackRestart if !self.first_frame_sent => {
-                    self.first_frame_sent = true;
-                    out.push(PlayerEvent::FirstFrame);
-                }
-                Event::LoadFailed { reason, .. } => out.push(PlayerEvent::LoadFailed(reason)),
-                Event::PlaybackFailed { reason, .. } => {
-                    out.push(PlayerEvent::PlaybackFailed(reason))
-                }
-                _ => {}
-            }
-        }
-        out
-    }
-
-    fn picture(&self) -> Option<PictureInfo> {
-        let w = self.core.property_i64("width")?;
-        let h = self.core.property_i64("height")?;
-        let (dw, dh) = (
-            self.core.property_i64("dwidth").unwrap_or(w),
-            self.core.property_i64("dheight").unwrap_or(h),
-        );
-        (w > 0 && h > 0 && dw > 0 && dh > 0).then_some(PictureInfo {
-            width: w as u32,
-            height: h as u32,
-            aspect: dw as f32 / dh as f32,
-        })
-    }
-
-    fn command(&mut self, cmd: Cmd, now: f64) {
-        let (t, core) = (&mut self.transport, &*self.core);
-        let _ = match cmd {
-            Cmd::Toggle => t.toggle(core, now),
-            Cmd::Play => match t.shuttle() {
-                Shuttle::Forward(_) => Ok(()),
-                _ => t.press_l(core, now),
-            },
-            Cmd::ShuttleForward => t.press_l(core, now),
-            Cmd::PlayBackward => t.press_j(core, now),
-            Cmd::Stop => t.stop(core, now),
-            Cmd::StepForward => t.step_forward(core, now),
-            Cmd::StepBack => t.step_back(core, now),
-            Cmd::GoToStart => t.go_to_start(core, now),
-            Cmd::GoToEnd => t.go_to_end(core, now),
-            Cmd::SeekTo(s) | Cmd::Scrub(s) => t.seek(core, s, now),
-        };
-    }
-
-    fn tick(&mut self, now: f64) {
-        let _ = self.transport.tick(&*self.core, now);
-    }
-
-    fn transport(&self) -> TransportState {
-        let sh = self.transport.shuttle();
-        TransportState {
-            playing: sh.is_playing(),
-            speed: match sh {
-                Shuttle::Backward(s) => -(s as f32),
-                other => other.speed() as f32,
-            },
-            position: self.core.property_f64("time-pos").unwrap_or(0.0).max(0.0),
-            duration: self.core.property_f64("duration").unwrap_or(0.0).max(0.0),
-        }
-    }
-
-    fn frame_rate(&self) -> Option<f64> {
-        self.core
-            .property_f64("container-fps")
-            .or_else(|| self.core.property_f64("estimated-vf-fps"))
-    }
-
-    fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
-        let this = *self;
-        let _ = this.core.unload();
-        let freed = this.surface.detach();
-        std::thread::Builder::new()
-            .name("anyplay-release".into())
-            .spawn(move || {
-                // The render context frees on the GL thread first; then the last Arc destroys the core.
-                let _ = freed.recv_timeout(DETACH_WAIT);
-                drop(this.core);
-            })
-            .ok()
-    }
-}
 
 /// `--check-play`: Space, wait, Space, then the playhead must have moved and the shuttle stopped.
 #[derive(Default)]
@@ -199,18 +51,21 @@ pub struct AnyPlay {
     /// The last seek request: a rate limited seek may still wait for a later frame to go out.
     seek_at: Option<Instant>,
     play_check: PlayCheck,
+    /// The meters moved in the last frame, so the next one is due.
+    meters_moving: bool,
     ready_since: Option<Instant>,
     shot_asked: bool,
     shot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
     exit: Arc<Mutex<Option<i32>>>,
 }
 
-fn view_model(app: &AnyPlay) -> ViewModel {
+/// The view model for the session as it is now. Public so that the long tests can read it.
+pub fn view_model(session: &mut Session, settings_open: bool) -> ViewModel {
     let mut vm = ViewModel {
-        settings_open: app.settings_open,
+        settings_open,
         ..ViewModel::default()
     };
-    let (path, failure) = match app.session.state() {
+    let (path, failure) = match session.state() {
         State::Empty => return vm,
         State::Opening { path } | State::Ready { path } => (path, None),
         State::Failed { path, failure } => (path, Some(failure)),
@@ -225,7 +80,7 @@ fn view_model(app: &AnyPlay) -> ViewModel {
         summary: None,
     };
     let mut picture = Picture::default();
-    if let Some(info) = app.session.picture() {
+    if let Some(info) = session.picture() {
         picture.aspect = info.aspect;
     }
     if let Some(f) = failure {
@@ -237,8 +92,13 @@ fn view_model(app: &AnyPlay) -> ViewModel {
         picture.error = Some((Fault::new(kind), f.reason.clone()));
     }
     vm.picture = picture;
-    let st = app.session.transport();
-    let r = readout(&app.session.time, st.position);
+    let av = session.audio_view(vm.audio.true_peak_limit_dbtp);
+    vm.audio = av.audio;
+    vm.loudness = av.loudness;
+    vm.faults = av.faults;
+    vm.faults.extend(session.extra_faults.iter().cloned());
+    let st = session.transport();
+    let r = readout(&session.time, st.position);
     vm.transport = UiTransport {
         playing: st.playing,
         speed: st.speed,
@@ -264,7 +124,8 @@ impl AnyPlay {
         );
         let (s, ctx) = (surface.clone(), cc.egui_ctx.clone());
         let session = Session::new(Box::new(move || {
-            MpvPlayer::new(&Options::default(), &s, &ctx).map(|p| Box::new(p) as Box<dyn Player>)
+            MpvPlayer::windowed(&Options::default(), &s, &ctx)
+                .map(|p| Box::new(p) as Box<dyn Player>)
         }));
         let mut app = Self {
             session,
@@ -279,6 +140,7 @@ impl AnyPlay {
             settings_open: false,
             seek_at: None,
             play_check: PlayCheck::default(),
+            meters_moving: false,
             ready_since: None,
             shot_asked: false,
             shot: Arc::default(),
@@ -325,6 +187,10 @@ impl AnyPlay {
             Action::GoToEnd => self.send(Cmd::GoToEnd),
             Action::SeekTo(t) => self.send(Cmd::SeekTo(t)),
             Action::Scrub(t) => self.send(Cmd::Scrub(t)),
+            Action::ToggleSolo(n) => self.session.toggle_solo(n),
+            Action::ToggleMute(n) => self.session.toggle_mute(n),
+            Action::SetMonitorPair(l, r) => self.session.set_monitor_pair(l, r),
+            Action::ResetMeters => self.session.reset_meters(),
             Action::ShowSettings => self.settings_open = true,
             Action::HideSettings => self.settings_open = false,
             // Other actions belong to the tickets that wire them.
@@ -390,7 +256,7 @@ impl AnyPlay {
         let seeking = self
             .seek_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(400));
-        if backward || seeking {
+        if backward || seeking || self.meters_moving {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
     }
@@ -522,9 +388,9 @@ impl eframe::App for AnyPlay {
                 Binding::Channel(_) => {}
             }
         }
-        self.session.tick(self.started.elapsed().as_secs_f64());
+        self.meters_moving = self.session.tick(self.started.elapsed().as_secs_f64());
 
-        let vm = view_model(self);
+        let vm = view_model(&mut self.session, self.settings_open);
         let out = self.shell.show(ui, &vm);
         // Above the shell's fills and below its overlays, which are in the Foreground order.
         let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::NULL.with("video"));

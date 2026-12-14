@@ -1,0 +1,291 @@
+//! The real player of a session: one mpv core, its transport, and the audio tap. With a window
+//! it draws through the shared `Surface`; headless (`vo=null`) it needs none, which the long
+//! tests and the release loop use.
+
+use crate::audio::{AudioCmd, AudioSnapshot, MeterSink, TrackInfo, step_meters};
+use crate::session::{PictureInfo, Player, PlayerEvent};
+use crate::transport::{Cmd, TransportState};
+use crate::video::Surface;
+use anyplay_player::{
+    Core, Event, Options, Shuttle, TapSession, TrackKind, Transport, audio_position,
+};
+use eframe::egui;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// A render context that does not free in this time leaves its core to be destroyed later.
+const DETACH_WAIT: Duration = Duration::from_secs(2);
+
+struct Window {
+    surface: Surface,
+    attach_id: u64,
+}
+
+pub struct MpvPlayer {
+    core: Arc<Core>,
+    window: Option<Window>,
+    first_frame_sent: bool,
+    /// Held until the render context exists.
+    pending_load: Option<PathBuf>,
+    transport: Transport,
+    /// `None` until mpv has the track list, and for a file with no audio.
+    tap: Option<TapSession>,
+    /// `None` until mpv has the track list. Empty for a file with no audio.
+    tracks: Option<Vec<TrackInfo>>,
+    t0: Instant,
+}
+
+impl MpvPlayer {
+    pub fn windowed(
+        options: &Options,
+        surface: &Surface,
+        ctx: &egui::Context,
+    ) -> Result<Self, String> {
+        let c = ctx.clone();
+        // Runs on an mpv thread: it only asks egui to repaint.
+        let mut p = Self::create(options, Some(Arc::new(move || c.request_repaint())))?;
+        let attach_id = surface.attach(&p.core);
+        p.window = Some(Window {
+            surface: surface.clone(),
+            attach_id,
+        });
+        Ok(p)
+    }
+
+    /// No window: use options with `VideoOut::Null`. The caller polls on its own clock.
+    pub fn headless(options: &Options) -> Result<Self, String> {
+        Self::create(options, None)
+    }
+
+    fn create(
+        options: &Options,
+        waker: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Result<Self, String> {
+        let core = Arc::new(Core::create(options).map_err(|e| e.to_string())?);
+        if let Some(w) = waker {
+            core.set_waker(Some(w));
+        }
+        // Failure to observe only costs the stop at the end of the file.
+        let _ = Transport::observe(&core);
+        Ok(Self {
+            core,
+            window: None,
+            first_frame_sent: false,
+            pending_load: None,
+            transport: Transport::new(),
+            tap: None,
+            tracks: None,
+            t0: Instant::now(),
+        })
+    }
+
+    fn start_pending_load(&mut self) -> Result<(), String> {
+        if self
+            .window
+            .as_ref()
+            .is_some_and(|w| !w.surface.attached(w.attach_id))
+        {
+            return Ok(());
+        }
+        match self.pending_load.take() {
+            Some(p) => self.core.load(&p).map_err(|e| e.to_string()),
+            None => Ok(()),
+        }
+    }
+
+    /// The track list is known at FileLoaded: the tap starts then (SPEC 4.1).
+    fn start_tap(&mut self) {
+        self.tracks = Some(
+            self.core
+                .tracks()
+                .into_iter()
+                .filter(|t| t.kind == TrackKind::Audio)
+                .map(|t| TrackInfo {
+                    channels: t.channels,
+                    layout: t.layout,
+                })
+                .collect(),
+        );
+        self.tap = match TapSession::start_for_core(&self.core) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("audio tap: {e}");
+                None
+            }
+        };
+        self.sync_audio();
+    }
+
+    /// Audio is on only for forward play up to 2x, and the meters follow.
+    fn sync_audio(&mut self) {
+        let on = self.transport.audio_on();
+        let pts = audio_position(&self.core).unwrap_or(0.0);
+        if let Some(t) = self.tap.as_mut() {
+            t.set_audio_on(on, pts);
+        }
+    }
+}
+
+impl MeterSink for TapSession {
+    fn update(&mut self, now: f64, audio_pts: Option<f64>) {
+        TapSession::update(self, now, audio_pts);
+    }
+}
+
+impl Player for MpvPlayer {
+    fn load(&mut self, path: &Path) -> Result<(), String> {
+        self.pending_load = Some(path.to_path_buf());
+        self.start_pending_load()
+    }
+
+    fn poll(&mut self) -> Vec<PlayerEvent> {
+        let mut out = Vec::new();
+        if let Err(e) = self.start_pending_load() {
+            out.push(PlayerEvent::LoadFailed(e));
+        }
+        let now = self.t0.elapsed().as_secs_f64();
+        while let Some(ev) = self.core.next_event(Duration::ZERO) {
+            let _ = self.transport.on_event(&*self.core, &ev, now);
+            match ev {
+                Event::FileLoaded => self.start_tap(),
+                Event::PlaybackRestart => {
+                    // A seek settled: frames of the old position are stale.
+                    let pts = audio_position(&self.core).unwrap_or(0.0);
+                    if let Some(t) = self.tap.as_mut() {
+                        t.seek(pts);
+                    }
+                    // mpv sends it after the first frame of a load that starts paused.
+                    if !self.first_frame_sent {
+                        self.first_frame_sent = true;
+                        out.push(PlayerEvent::FirstFrame);
+                    }
+                }
+                Event::LoadFailed { reason, .. } => out.push(PlayerEvent::LoadFailed(reason)),
+                Event::PlaybackFailed { reason, .. } => {
+                    out.push(PlayerEvent::PlaybackFailed(reason))
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn picture(&self) -> Option<PictureInfo> {
+        let w = self.core.property_i64("width")?;
+        let h = self.core.property_i64("height")?;
+        let (dw, dh) = (
+            self.core.property_i64("dwidth").unwrap_or(w),
+            self.core.property_i64("dheight").unwrap_or(h),
+        );
+        (w > 0 && h > 0 && dw > 0 && dh > 0).then_some(PictureInfo {
+            width: w as u32,
+            height: h as u32,
+            aspect: dw as f32 / dh as f32,
+        })
+    }
+
+    fn command(&mut self, cmd: Cmd, now: f64) {
+        let (t, core) = (&mut self.transport, &*self.core);
+        let _ = match cmd {
+            Cmd::Toggle => t.toggle(core, now),
+            Cmd::Play => match t.shuttle() {
+                Shuttle::Forward(_) => Ok(()),
+                _ => t.press_l(core, now),
+            },
+            Cmd::ShuttleForward => t.press_l(core, now),
+            Cmd::PlayBackward => t.press_j(core, now),
+            Cmd::Stop => t.stop(core, now),
+            Cmd::StepForward => t.step_forward(core, now),
+            Cmd::StepBack => t.step_back(core, now),
+            Cmd::GoToStart => t.go_to_start(core, now),
+            Cmd::GoToEnd => t.go_to_end(core, now),
+            Cmd::SeekTo(s) | Cmd::Scrub(s) => t.seek(core, s, now),
+        };
+        self.sync_audio();
+    }
+
+    fn tick(&mut self, now: f64) -> bool {
+        let _ = self.transport.tick(&*self.core, now);
+        self.sync_audio();
+        let playing = self.transport.shuttle().is_playing();
+        let pts = audio_position(&self.core);
+        match self.tap.as_mut() {
+            Some(tap) => step_meters(tap, playing, now, pts),
+            None => false,
+        }
+    }
+
+    fn transport(&self) -> TransportState {
+        let sh = self.transport.shuttle();
+        TransportState {
+            playing: sh.is_playing(),
+            speed: match sh {
+                Shuttle::Backward(s) => -(s as f32),
+                other => other.speed() as f32,
+            },
+            position: self.core.property_f64("time-pos").unwrap_or(0.0).max(0.0),
+            duration: self.core.property_f64("duration").unwrap_or(0.0).max(0.0),
+        }
+    }
+
+    fn frame_rate(&self) -> Option<f64> {
+        self.core
+            .property_f64("container-fps")
+            .or_else(|| self.core.property_f64("estimated-vf-fps"))
+    }
+
+    fn audio(&self) -> Option<AudioSnapshot> {
+        let tracks = self.tracks.clone()?;
+        let Some(tap) = self.tap.as_ref() else {
+            return Some(AudioSnapshot {
+                tracks,
+                channels: Vec::new(),
+                channels_not_shown: 0,
+                loudness: None,
+                source: anyplay_meters::parse::LoudnessSource::Pair,
+            });
+        };
+        let model = tap.model();
+        Some(AudioSnapshot {
+            tracks,
+            channels: (0..model.channel_count())
+                .filter_map(|i| model.channel(i).copied())
+                .collect(),
+            channels_not_shown: tap.channels_not_shown(),
+            loudness: tap.loudness(),
+            source: tap.source(),
+        })
+    }
+
+    fn audio_command(&mut self, cmd: AudioCmd) {
+        let Some(tap) = self.tap.as_mut() else { return };
+        match cmd {
+            AudioCmd::SetMonitor(m) => {
+                if let Err(e) = tap.set_monitor(&self.core, m) {
+                    eprintln!("monitor: {e}");
+                }
+            }
+            AudioCmd::Reset => tap.reset(),
+        }
+    }
+
+    fn release(mut self: Box<Self>) -> Option<JoinHandle<()>> {
+        // Readers first: nothing then waits on a core that is going away.
+        self.tap = None;
+        let _ = self.core.unload();
+        let this = *self;
+        let freed = this.window.as_ref().map(|w| w.surface.detach());
+        std::thread::Builder::new()
+            .name("anyplay-release".into())
+            .spawn(move || {
+                // The render context frees on the GL thread first; then the last Arc destroys the core.
+                if let Some(rx) = freed {
+                    let _ = rx.recv_timeout(DETACH_WAIT);
+                }
+                drop(this.core);
+            })
+            .ok()
+    }
+}

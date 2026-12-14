@@ -19,9 +19,13 @@ name = "anyplay"
 path = "src/main.rs"
 
 [dependencies]
+anyplay-meters = { path = "../meters" }
 anyplay-probe = { path = "../probe" }
 anyplay-player = { path = "../player" }
 anyplay-ui = { path = "../ui" }
 eframe = { version = "0.38", default-features = false, features = ["glow"] }
 # Native open dialog. Both target OSes use the system dialog; no extra backend is pulled in.
 rfd = { version = "0.15", default-features = false }
+
+[dev-dependencies]
+serde_json = "1"

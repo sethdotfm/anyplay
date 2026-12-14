@@ -1,7 +1,9 @@
 //! The session state machine of SPEC 3. It owns the player behind a trait, so tests need no libmpv.
 //! Open, close, a failed load and a playback error all run the same release steps (SPEC 10.2).
 
+use crate::audio::{AudioCmd, AudioSnapshot, AudioState, AudioView};
 use crate::transport::{Cmd, TimeBase, TransportState, snap_rate};
+use anyplay_ui::model::Fault;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
@@ -78,10 +80,18 @@ pub trait Player {
     /// Runs a transport command. `now` is seconds on one clock for the whole run.
     fn command(&mut self, _cmd: Cmd, _now: f64) {}
     /// Called each frame while the file is open: sends waiting seeks and moves a backward shuttle.
-    fn tick(&mut self, _now: f64) {}
+    /// Returns true when the window should repaint soon (the meters move).
+    fn tick(&mut self, _now: f64) -> bool {
+        false
+    }
     fn transport(&self) -> TransportState {
         TransportState::default()
     }
+    /// `None` until mpv has the track list.
+    fn audio(&self) -> Option<AudioSnapshot> {
+        None
+    }
+    fn audio_command(&mut self, _cmd: AudioCmd) {}
     /// Frames per second of the loaded file, as mpv reports it.
     fn frame_rate(&self) -> Option<f64> {
         None
@@ -100,6 +110,10 @@ pub struct Session {
     releasing: Vec<JoinHandle<()>>,
     /// What the timecode readout knows about the open file. Reset by each open.
     pub time: TimeBase,
+    /// The mode row's state.
+    pub audio: AudioState,
+    /// Faults that other sources set: color, probe, dropped frames. RESET leaves them alone.
+    pub extra_faults: Vec<Fault>,
 }
 
 fn classify(path: &Path) -> Option<Failure> {
@@ -126,6 +140,8 @@ impl Session {
             first_frame: None,
             releasing: Vec::new(),
             time: TimeBase::default(),
+            audio: AudioState::default(),
+            extra_faults: Vec::new(),
         }
     }
 
@@ -156,12 +172,14 @@ impl Session {
         }
     }
 
-    pub fn tick(&mut self, now: f64) {
+    /// True when the meters moved, so the window should repaint soon.
+    pub fn tick(&mut self, now: f64) -> bool {
         if matches!(self.state, State::Ready { .. })
             && let Some(p) = self.player.as_mut()
         {
-            p.tick(now);
+            return p.tick(now);
         }
+        false
     }
 
     pub fn transport(&self) -> TransportState {
@@ -169,6 +187,44 @@ impl Session {
             .as_ref()
             .map(|p| p.transport())
             .unwrap_or_default()
+    }
+
+    fn send_monitor(&mut self, monitor: Option<anyplay_meters::graph::Monitor>) {
+        if let (Some(m), Some(p)) = (monitor, self.player.as_mut()) {
+            p.audio_command(AudioCmd::SetMonitor(m));
+        }
+    }
+
+    pub fn toggle_solo(&mut self, n: usize) {
+        let m = self.audio.toggle_solo(n);
+        self.send_monitor(m);
+    }
+
+    pub fn toggle_mute(&mut self, n: usize) {
+        let m = self.audio.toggle_mute(n);
+        self.send_monitor(m);
+    }
+
+    pub fn set_monitor_pair(&mut self, left: usize, right: usize) {
+        let m = self.audio.set_pair(left, right);
+        self.send_monitor(m);
+    }
+
+    /// RESET: peaks, clips, audio fault times and the latched true peak. Faults from other sources stay.
+    pub fn reset_meters(&mut self) {
+        self.audio.reset();
+        if let Some(p) = self.player.as_mut() {
+            p.audio_command(AudioCmd::Reset);
+        }
+    }
+
+    /// The meters, the loudness cells and the audio faults for the view model.
+    pub fn audio_view(&mut self, limit_dbtp: f32) -> AudioView {
+        let position = self.transport().position;
+        match self.player.as_ref().and_then(|p| p.audio()) {
+            Some(snap) => self.audio.view(&snap, limit_dbtp, position),
+            None => AudioView::none(),
+        }
     }
 
     pub fn player_ref(&self) -> Option<&(dyn Player + 'static)> {
@@ -204,6 +260,8 @@ impl Session {
         self.release();
         self.first_frame = None;
         self.time = TimeBase::default();
+        self.audio.clear();
+        self.extra_faults.clear();
         let path = path.to_path_buf();
         // Nothing runs for a path that cannot open: no core, so no handle to free.
         if let Some(failure) = classify(&path) {
