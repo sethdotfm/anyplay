@@ -1,7 +1,8 @@
 //! Filter strings for the audio tap (ADR 0004, spike results in `spike/RESULTS.md`).
 //!
-//! `lavfi_complex` merges all audio tracks, measures them and sends the text to UDP. The `af` string
-//! holds the monitor mix and changes at run time without touching the measuring stage. Channels are
+//! `lavfi_complex` merges all audio tracks and sends measurements to UDP from `anullsink` branches,
+//! so the audible path has no measuring filter in it. The `af` string holds the monitor mix and
+//! changes at run time without touching the measuring stages. Channels are
 //! numbered from 1 across all tracks, as in SPEC section 6.1. Filter index `cN` is channel N+1.
 
 use crate::parse::{LoudnessSource, MAX_CHANNELS};
@@ -129,6 +130,12 @@ fn ametadata(target: &TapTarget) -> String {
     format!("ametadata=mode=print:file={}", target.escaped())
 }
 
+/// A measuring stage that ends in `anullsink`. It sits on a branch, so the audible path has no
+/// `ebur128` re-blocking and the audio that mpv plays passes through unchanged.
+fn measure(filter: &str, target: &TapTarget) -> String {
+    format!("{filter},{},anullsink", ametadata(target))
+}
+
 /// Builds the `lavfi-complex` string. Channels past 32 are left out. A track that crosses the limit
 /// is cut to the channels that fit, and loses its own loudness stage.
 pub fn build_lavfi_complex(
@@ -154,57 +161,42 @@ pub fn build_lavfi_complex(
             break;
         }
         let keep = t.channels.min(room);
-        let label = format!("[aid{}]", t.aid);
-        let mut chain = Vec::new();
+        let aid = t.aid;
         if keep < t.channels {
             // Unnamed layout: amerge cannot take part of a named layout.
             let map: Vec<String> = (0..keep).map(|c| format!("c{c}=c{c}")).collect();
-            chain.push(format!("pan={keep}c|{}", map.join("|")));
+            stages.push_str(&format!("[aid{aid}]pan={keep}c|{}[t{aid}];", map.join("|")));
+            labels.push(format!("[t{aid}]"));
         } else if t.has_loudness_source() {
             let target = targets
                 .tracks
                 .get(i)
                 .ok_or(GraphError::MissingTarget { track: i })?;
-            chain.push(EBUR128.to_string());
-            chain.push(ametadata(target));
+            stages.push_str(&format!(
+                "[aid{aid}]asplit[a{aid}][b{aid}];[b{aid}]{};",
+                measure(EBUR128, target)
+            ));
+            labels.push(format!("[a{aid}]"));
             sources.push(TrackSource {
                 track: i,
                 first_channel: used + 1,
                 channels: keep,
             });
-        }
-        if tracks.len() > 1 {
-            // Pads need a name only when a merge reads them.
-            if chain.is_empty() {
-                labels.push(label);
-            } else {
-                let out = format!("[t{}]", t.aid);
-                stages.push_str(&format!("{label}{}{out};", chain.join(",")));
-                labels.push(out);
-            }
         } else {
-            stages.push_str(&label);
-            if !chain.is_empty() {
-                stages.push_str(&chain.join(","));
-                stages.push(',');
-            }
+            labels.push(format!("[aid{aid}]"));
         }
         used += keep;
     }
 
     let mut g = stages;
-    let merged = labels.len() > 1;
-    if merged {
+    if labels.len() > 1 {
         g.push_str(&labels.concat());
-        g.push_str(&format!("amerge=inputs={}[m];[m]", labels.len()));
-    } else if let Some(only) = labels.first() {
-        // More than one track in the list but one left after the limit.
-        g.push_str(only);
+        g.push_str(&format!("amerge=inputs={},", labels.len()));
+    } else {
+        g.push_str(&labels[0]);
     }
-    g.push_str(ASTATS);
-    g.push(',');
-    g.push_str(&ametadata(&targets.levels));
-    g.push_str("[ao]");
+    g.push_str("asplit[ao][t];[t]");
+    g.push_str(&measure(ASTATS, &targets.levels));
 
     Ok(TapGraph {
         lavfi_complex: g,
@@ -276,14 +268,11 @@ pub fn pan_filter(monitor: &Monitor, channels: u32) -> String {
 /// to mpv as an argument (`mpv_command` with `af set`), not through the command-string parser,
 /// which treats backslashes itself.
 pub fn af_string(monitor: &Monitor, channels: u32, loudness: Option<&TapTarget>) -> String {
-    let mut chain = pan_filter(monitor, channels);
-    if let Some(t) = loudness {
-        chain.push(',');
-        chain.push_str(EBUR128);
-        chain.push(',');
-        chain.push_str(&ametadata(t));
+    let pan = pan_filter(monitor, channels);
+    match loudness {
+        Some(t) => format!("lavfi=[asplit[a][b];[b]{};[a]{pan}]", measure(EBUR128, t)),
+        None => format!("lavfi=[{pan}]"),
     }
-    format!("lavfi=[{chain}]")
 }
 
 /// Picks the loudness source for the monitor pair (SPEC section 6.2). Both channels in one track
@@ -355,10 +344,10 @@ mod tests {
     fn graph_16_mono() {
         let tracks: Vec<_> = (1..=16).map(mono).collect();
         let g = build_lavfi_complex(&tracks, &targets(16)).unwrap();
-        // The string that the spike proved, with the loudness stage left out.
+        // The spike's astats options, now on an anullsink branch.
         let ins: String = (1..=16).map(|n| format!("[aid{n}]")).collect();
         let want = format!(
-            "{ins}amerge=inputs=16[m];[m]astats=metadata=1:reset=1:measure_perchannel=Peak_level+RMS_level+Flat_factor+Peak_count:measure_overall=none,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9000[ao]"
+            "{ins}amerge=inputs=16,asplit[ao][t];[t]astats=metadata=1:reset=1:measure_perchannel=Peak_level+RMS_level+Flat_factor+Peak_count:measure_overall=none,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9000,anullsink"
         );
         assert_eq!(g.lavfi_complex, want);
         assert_eq!(g.channels, 16);
@@ -373,11 +362,11 @@ mod tests {
         let g = build_lavfi_complex(&tracks, &targets(4)).unwrap();
         let s = &g.lavfi_complex;
         assert!(s.starts_with(
-            "[aid1]ebur128=metadata=1:peak=true,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9100[t1];\
-             [aid2]ebur128=metadata=1:peak=true,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9101[t2];"
+            "[aid1]asplit[a1][b1];[b1]ebur128=metadata=1:peak=true,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9100,anullsink;\
+             [aid2]asplit[a2][b2];[b2]ebur128=metadata=1:peak=true,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9101,anullsink;"
         ), "{s}");
         assert!(
-            s.contains("[t1][t2][aid3][aid4]amerge=inputs=4[m];[m]astats="),
+            s.contains("[a1][a2][aid3][aid4]amerge=inputs=4,asplit[ao][t];[t]astats="),
             "{s}"
         );
         assert_eq!(s.matches("ebur128").count(), 2);
@@ -397,6 +386,8 @@ mod tests {
                 },
             ]
         );
+        // Every ebur128 stage ends in anullsink, so none of them is in the audible path.
+        assert_eq!(s.matches("anullsink").count(), 3);
         // A multichannel track without a named layout is not measured on its own.
         let odd = AudioTrack {
             aid: 1,
@@ -411,16 +402,19 @@ mod tests {
     fn graph_one_track() {
         let g = build_lavfi_complex(&[mono(1)], &targets(1)).unwrap();
         assert!(!g.lavfi_complex.contains("amerge"));
-        assert!(g.lavfi_complex.starts_with("[aid1]astats="));
-        assert!(g.lavfi_complex.ends_with("[ao]"));
-        // One 5.1 track keeps its loudness stage, ahead of astats.
+        assert!(
+            g.lavfi_complex
+                .starts_with("[aid1]asplit[ao][t];[t]astats=")
+        );
+        assert!(g.lavfi_complex.ends_with(",anullsink"));
+        // One 5.1 track keeps its loudness branch.
         let g = build_lavfi_complex(&[surround(1)], &targets(1)).unwrap();
         assert!(!g.lavfi_complex.contains("amerge"));
         assert!(
             g.lavfi_complex
-                .starts_with("[aid1]ebur128=metadata=1:peak=true,ametadata=")
+                .starts_with("[aid1]asplit[a1][b1];[b1]ebur128=metadata=1:peak=true,ametadata=")
         );
-        assert!(g.lavfi_complex.contains(",astats="));
+        assert!(g.lavfi_complex.contains("[a1]asplit[ao][t];[t]astats="));
         assert_eq!(g.channels, 6);
         assert_eq!(g.sources.len(), 1);
     }
@@ -564,7 +558,7 @@ mod tests {
         assert_eq!(af_string(&m, 16, None), "lavfi=[pan=stereo|c0=c0|c1=c1]");
         assert_eq!(
             af_string(&m, 16, Some(&TapTarget::Udp(9200))),
-            "lavfi=[pan=stereo|c0=c0|c1=c1,ebur128=metadata=1:peak=true,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9200]"
+            "lavfi=[asplit[a][b];[b]ebur128=metadata=1:peak=true,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9200,anullsink;[a]pan=stereo|c0=c0|c1=c1]"
         );
     }
 
