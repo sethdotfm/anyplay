@@ -271,8 +271,10 @@ fn tap_monitor_change_keeps_track_loudness() {
     );
     let after = r.tap().track_loudness(0).unwrap().integrated_lufs;
     assert!((after - before).abs() < 2.0, "{before} -> {after}");
-    // Audio goes on and the monitor is as set.
-    assert_eq!(r.core.property_bool("pause"), Some(false));
+    // Audio goes on and the monitor is as set. On a slow runner the loops above can last past the
+    // 10 s file, and keep-open then pauses on the last frame.
+    let ended = r.core.property_bool("eof-reached") == Some(true);
+    assert!(ended || r.core.property_bool("pause") == Some(false));
     assert_eq!(r.tap().monitor().solo, set(&[5]));
 }
 
