@@ -91,6 +91,14 @@ labels! {
         TIMES = "\u{00d7}";
         MINUS = "\u{2212}";
         SEPARATOR = " \u{00b7} ";
+        LUFS = "LUFS";
+        DBTP = "dBTP";
+        DBFS = "dBFS";
+        NO_VALUE = "--";
+        MONITOR_LEFT = "L";
+        MONITOR_RIGHT = "R";
+        CH = "CH {n}";
+        MONO = "MONO";
         LIVE = "LIVE";
         VIDEO_IN = "VIDEO IN";
         MODE = "MODE";
@@ -204,6 +212,10 @@ pub fn shortcut(keys: &[&str]) -> String {
 
 pub fn more(n: usize) -> String {
     MORE.replace("{n}", &n.to_string())
+}
+
+pub fn ch(channel: usize) -> String {
+    CH.replace("{n}", &channel.to_string())
 }
 
 pub fn ch_no_signal(channel: usize) -> String {

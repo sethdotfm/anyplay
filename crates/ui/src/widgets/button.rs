@@ -112,6 +112,7 @@ pub struct Button<'a> {
     enabled: bool,
     key_hint: Option<&'a str>,
     icon: Option<Icon>,
+    width: Option<f32>,
 }
 
 pub struct Outcome {
@@ -130,6 +131,7 @@ impl<'a> Button<'a> {
             enabled: true,
             key_hint: None,
             icon: None,
+            width: None,
         }
     }
 
@@ -145,6 +147,12 @@ impl<'a> Button<'a> {
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// Overrides the width, for buttons that share a row equally.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
         self
     }
 
@@ -169,7 +177,10 @@ impl<'a> Button<'a> {
             .painter()
             .layout_no_wrap(self.label.to_owned(), font.clone(), probe.text);
 
-        let width = fixed_width(self.size).unwrap_or(galley.size().x + 2.0 * self.size.pad_x());
+        let width = self
+            .width
+            .or(fixed_width(self.size))
+            .unwrap_or(galley.size().x + 2.0 * self.size.pad_x());
         let sense = if self.enabled {
             Sense::click()
         } else {

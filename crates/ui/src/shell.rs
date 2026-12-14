@@ -4,7 +4,7 @@ use crate::action::Action;
 use crate::empty;
 use crate::labels;
 use crate::model::{Mode, Session, Tab, ViewModel};
-use crate::panels::{timeline, top_bar, transport};
+use crate::panels::{loudness, meters, timeline, top_bar, transport};
 use crate::theme;
 use crate::widgets::font;
 use egui::{Align, Color32, Layout, Pos2, Rect, Stroke, Ui, UiBuilder, vec2};
@@ -13,6 +13,10 @@ pub const TOP_BAR_HEIGHT: f32 = 56.0;
 pub const TIMELINE_BAND_HEIGHT: f32 = 56.0;
 pub const TRANSPORT_BAND_HEIGHT: f32 = 88.0;
 pub const RIGHT_COLUMN_WIDTH: f32 = 480.0;
+/// Mode row, meters and brackets with their padding.
+pub const METERS_SECTION_HEIGHT: f32 = 364.0;
+/// Source caption and the four cells with their padding.
+pub const LOUDNESS_SECTION_HEIGHT: f32 = 106.0;
 
 /// State that belongs to the view, not to the session.
 #[derive(Clone, Debug, Default)]
@@ -64,6 +68,10 @@ pub struct Regions {
     pub timeline: Rect,
     pub transport: Rect,
     pub right: Rect,
+    /// The sections of the right column, top to bottom.
+    pub meters: Rect,
+    pub loudness: Rect,
+    pub tabs: Rect,
 }
 
 impl Regions {
@@ -88,12 +96,27 @@ impl Regions {
             Pos2::new(left.right(), transport.top()),
         );
         let picture = Rect::from_min_max(left.min, Pos2::new(left.right(), timeline.top()));
+        let meters = Rect::from_min_size(
+            right.min,
+            vec2(right.width(), METERS_SECTION_HEIGHT.min(right.height())),
+        );
+        let loudness = Rect::from_min_size(
+            meters.left_bottom(),
+            vec2(
+                right.width(),
+                LOUDNESS_SECTION_HEIGHT.min(right.bottom() - meters.bottom()),
+            ),
+        );
+        let tabs = Rect::from_min_max(loudness.left_bottom(), right.max);
         Self {
             top_bar,
             picture,
             timeline,
             transport,
             right,
+            meters,
+            loudness,
+            tabs,
         }
     }
 }
@@ -206,6 +229,19 @@ impl Shell {
 
         fill(ui, regions.right, theme::PANEL);
         // PANEL: meters, loudness, tabs
+        let mut column = child_ui(ui, regions.right, !empty_state);
+        meters::show(&mut column, &mut cx, regions.meters);
+        divider(
+            ui,
+            regions.meters.left_bottom(),
+            regions.meters.right_bottom(),
+        );
+        loudness::show(&mut column, &mut cx, regions.loudness);
+        divider(
+            ui,
+            regions.loudness.left_bottom(),
+            regions.loudness.right_bottom(),
+        );
         divider(ui, regions.right.left_top(), regions.right.left_bottom());
 
         // PANEL: drop_overlay, settings_sheet

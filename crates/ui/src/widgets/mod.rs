@@ -30,3 +30,19 @@ pub fn at<R>(ui: &mut egui::Ui, rect: egui::Rect, add: impl FnOnce(&mut egui::Ui
     )
     .inner
 }
+
+/// Paints one line of text with its top-left at `pos` and returns its rect.
+pub fn text(
+    ui: &egui::Ui,
+    pos: egui::Pos2,
+    text: &str,
+    token: &TextToken,
+    color: egui::Color32,
+) -> egui::Rect {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font(token), color);
+    let rect = egui::Rect::from_min_size(pos, galley.size());
+    ui.painter().galley(pos, galley, color);
+    rect
+}
