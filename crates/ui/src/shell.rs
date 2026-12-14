@@ -4,9 +4,10 @@ use crate::action::Action;
 use crate::empty;
 use crate::labels;
 use crate::model::{Mode, Session, Tab, ViewModel};
-use crate::panels::{drop_overlay, loudness, meters, tabs, timeline, top_bar, transport};
+use crate::panels::{
+    drop_overlay, error_text, loudness, meters, settings, tabs, timeline, top_bar, transport,
+};
 use crate::theme;
-use crate::widgets::font;
 use egui::{Align, Color32, Layout, Pos2, Rect, Stroke, Ui, UiBuilder, vec2};
 
 pub const TOP_BAR_HEIGHT: f32 = 56.0;
@@ -35,6 +36,8 @@ pub struct ViewState {
     pub drop_pointer: Option<Pos2>,
     /// The open selector of the live input bar.
     pub live_open: Option<LiveSelector>,
+    /// The audio output list of the settings sheet.
+    pub settings_audio_open: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,8 +216,8 @@ impl Shell {
         let mut picture = child_ui(ui, regions.picture, true);
         if empty_state {
             empty::show(&mut picture, &mut cx, regions.picture);
-        } else if let Some((fault, reason)) = &vm.picture.error {
-            picture_error(&mut picture, regions.picture, &fault.label(), reason);
+        } else {
+            error_text::show(&mut picture, &mut cx, regions.picture);
         }
 
         // The other regions are disabled in the Empty state and keep their place.
@@ -259,6 +262,7 @@ impl Shell {
         // PANEL: drop_overlay
         drop_overlay::show(ui, &mut cx, window);
         // PANEL: settings_sheet
+        settings::show(ui, &mut cx, window);
 
         Output {
             actions,
@@ -267,20 +271,4 @@ impl Shell {
             regions,
         }
     }
-}
-
-/// The reason line under a warning label, centered (SPEC 7.14).
-fn picture_error(ui: &mut Ui, rect: Rect, label: &str, reason: &str) {
-    let painter = ui.painter();
-    let title = painter.layout_no_wrap(label.to_owned(), font(&theme::LABEL), theme::WARNING_RED);
-    let line = painter.layout_no_wrap(reason.to_owned(), font(&theme::BODY), theme::TEXT_SECONDARY);
-    let total = title.size().y + theme::S2 + line.size().y;
-    let top = rect.center().y - total / 2.0;
-    let title_pos = Pos2::new(rect.center().x - title.size().x / 2.0, top);
-    let line_pos = Pos2::new(
-        rect.center().x - line.size().x / 2.0,
-        top + title.size().y + theme::S2,
-    );
-    painter.galley(title_pos, title, theme::WARNING_RED);
-    painter.galley(line_pos, line, theme::TEXT_SECONDARY);
 }

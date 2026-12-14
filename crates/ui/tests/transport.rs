@@ -431,5 +431,11 @@ fn timeline_draws_nothing_to_press_in_live() {
     h.run();
     h.drag_at(p);
     h.run();
-    assert!(seek_actions(&h).is_empty());
+    // The live input bar sits there now. A press may open a selector, but it never seeks.
+    let seeks: Vec<_> = seek_actions(&h)
+        .into_iter()
+        .filter(|a| matches!(a, Action::SeekTo(_) | Action::Scrub(_)))
+        .collect();
+    assert!(seeks.is_empty(), "{seeks:?}");
+    assert!(h.state().view.scrub.is_none());
 }

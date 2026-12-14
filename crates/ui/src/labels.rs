@@ -174,6 +174,11 @@ labels! {
         HELP_MEASURE = "Reads the whole file. This can take a long time.";
         ZONE_CLOSES_FILE = "Closes the current file.";
         ZONE_KEEPS_FILE = "Keeps the current file open.";
+        HWDEC_NOTE = "Applies at the next open.";
+        HELP_CAMERA_MAC = "Open System Settings, then Privacy and Security, then Camera.";
+        HELP_CAMERA_WINDOWS = "Open Settings, then Privacy and security, then Camera.";
+        HELP_AUDIO_INPUT_MAC = "Open System Settings, then Privacy and Security, then Microphone.";
+        HELP_AUDIO_INPUT_WINDOWS = "Open Settings, then Privacy and security, then Microphone.";
     }
 
     // Key names for hover text (SPEC 4.3, 7.1).
@@ -190,6 +195,7 @@ labels! {
         KEY_CTRL = "Ctrl";
         KEY_SHIFT = "Shift";
         KEY_COMMA = ",";
+        KEY_ESCAPE = "Esc";
         KEY_O = "O";
         KEY_W = "W";
     }

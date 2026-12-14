@@ -160,3 +160,12 @@ window
 speed
 r
 forward
+applies
+at
+next
+then
+and
+privacy
+security
+microphone
+esc

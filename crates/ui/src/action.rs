@@ -49,8 +49,15 @@ pub enum Action {
     OpenInNewWindow(PathBuf),
     /// A state that the UI saw and `app` must add to the fault strip.
     Fault(FaultKind),
-    SetPlayOnOpen(bool),
-    SetHardwareDecode(bool),
-    SetDisplayColorCorrection(bool),
-    SelectAudioOutput(usize),
+    SetSetting(Setting),
+}
+
+/// One change in the settings sheet (SPEC 7.12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    PlayOnOpen(bool),
+    HardwareDecode(bool),
+    DisplayColorCorrection(bool),
+    /// Index into the audio output options.
+    AudioOutput(usize),
 }
