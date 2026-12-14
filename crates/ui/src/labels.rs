@@ -1,0 +1,221 @@
+//! Every user-visible string. Words come from SPEC 7.13 and are checked against
+//! `approved_words.txt` by `tests/labels.rs`. A new label needs a SPEC 7 or 9 edit in the same commit.
+//! `{n}`, `{a}`, `{b}` and `{layout}` are filled by the helpers at the end of the file.
+
+macro_rules! labels {
+    ($($group:ident { $($name:ident = $text:expr;)* })*) => {
+        $($(pub const $name: &str = $text;)*)*
+        $(pub const $group: &[(&str, &str)] = &[$((stringify!($name), $name)),*];)*
+    };
+}
+
+labels! {
+    // Text on controls. Uppercase and at most 24 characters.
+    BUTTONS {
+        OPEN = "OPEN";
+        OPEN_FILE = "OPEN FILE";
+        OPEN_CAMERA = "OPEN CAMERA";
+        FILE = "FILE";
+        CAMERA = "CAMERA";
+        SETTINGS = "SETTINGS";
+        CLOSE = "CLOSE";
+        SOLO = "SOLO";
+        MUTE = "MUTE";
+        MONITOR = "MONITOR";
+        RESET = "RESET";
+        PLAY = "PLAY";
+        STOP = "STOP";
+        PLAY_BACKWARD = "PLAY BACKWARD";
+        STEP_FORWARD = "+1 FRAME";
+        STEP_BACK = "-1 FRAME";
+        GO_TO_START = "GO TO START";
+        GO_TO_END = "GO TO END";
+        MEASURE_FILE = "MEASURE FILE";
+        CANCEL = "CANCEL";
+        COPY_AS_JSON = "COPY AS JSON";
+        TAB_VIDEO = "VIDEO";
+        TAB_AUDIO = "AUDIO";
+        TAB_COLOR = "COLOR";
+        TAB_METADATA = "METADATA";
+        PLAY_IN_THIS_WINDOW = "PLAY IN THIS WINDOW";
+        OPEN_NEW_WINDOW = "OPEN NEW WINDOW";
+        ON = "ON";
+        OFF = "OFF";
+    }
+
+    // Fault strip and picture area states (SPEC 9) and the strip itself (SPEC 7.4).
+    STATES {
+        NO_FAULTS = "NO FAULTS";
+        MORE = "+{n} MORE";
+        CH_NO_SIGNAL = "CH {n} NO SIGNAL";
+        CH_CLIP = "CH {n} CLIP";
+        TRUE_PEAK_WARNING = "TRUE PEAK";
+        COLOR_ASSUMED = "COLOR ASSUMED";
+        HDR_TONE_MAPPED = "HDR · TONE-MAPPED";
+        DROPPED_FRAMES = "DROPPED FRAMES";
+        VFR_LIKELY = "VFR LIKELY";
+        VFR = "VFR";
+        CFR = "CFR";
+        DECODE_ERROR = "DECODE ERROR";
+        CANNOT_PLAY_THIS_FILE = "CANNOT PLAY THIS FILE";
+        FILE_NOT_FOUND = "FILE NOT FOUND";
+        CANNOT_READ_FILE = "CANNOT READ FILE";
+        STATS_NOT_AVAILABLE = "STATS NOT AVAILABLE";
+        MEASUREMENT_FAILED = "MEASUREMENT FAILED";
+        CAMERA_DISCONNECTED = "CAMERA DISCONNECTED";
+        NO_CAMERA_PERMISSION = "NO CAMERA PERMISSION";
+        NO_AUDIO_INPUT_PERMISSION = "NO AUDIO INPUT PERMISSION";
+        NO_AUDIO_OUTPUT = "NO AUDIO OUTPUT";
+        MORE_THAN_32_CHANNELS = "MORE THAN 32 CHANNELS";
+        NO_AUDIO_IN_FILE = "NO AUDIO IN FILE";
+        ONE_FILE_ONLY = "ONE FILE ONLY";
+    }
+
+    // Captions and field names (SPEC 7.5 to 7.12).
+    CAPTIONS {
+        NOT_SET = "NOT SET";
+        NOT_IN_HEADER = "NOT IN HEADER";
+        ASSUMED = "ASSUMED";
+        MEASURED = "MEASURED";
+        NONE = "NONE";
+        TONE_MAPPED_TO_SDR = "TONE-MAPPED TO SDR";
+        DISPLAY_CORRECTION_ON = "DISPLAY CORRECTION ON";
+        SOFTWARE = "SOFTWARE";
+        HARDWARE = "HARDWARE";
+        SDR = "SDR";
+        HDR = "HDR";
+        DF = "DF";
+        LIVE = "LIVE";
+        VIDEO_IN = "VIDEO IN";
+        MODE = "MODE";
+        AUDIO_IN = "AUDIO IN";
+        NO_AUDIO = "NO AUDIO";
+        NO_CAMERA_FOUND = "NO CAMERA FOUND";
+        FIND = "FIND";
+        TRACK = "TRACK {n} · {layout}";
+        MONO_TRACKS = "TRACKS {a}-{b} · MONO";
+        MOMENTARY = "MOMENTARY";
+        SHORT_TERM = "SHORT-TERM";
+        INTEGRATED = "INTEGRATED";
+        TRUE_PEAK = "TRUE PEAK";
+        LOUDNESS_RANGE = "LOUDNESS RANGE";
+        SAMPLE_PEAK = "SAMPLE PEAK";
+        FILE_VALUE = "FILE VALUE";
+        PLAYER_VALUE = "PLAYER VALUE";
+        CONTAINER = "CONTAINER";
+        FILE_SIZE = "FILE SIZE";
+        DURATION = "DURATION";
+        BIT_RATE = "BIT RATE";
+        START_TIMECODE = "START TIMECODE";
+        REEL_NAME = "REEL NAME";
+        CREATION_TIME = "CREATION TIME";
+        ENCODER = "ENCODER";
+        MIN = "MIN";
+        MEAN = "MEAN";
+        MAX = "MAX";
+        KEYFRAME_INTERVAL = "KEYFRAME INTERVAL";
+        FRAME_COUNT = "FRAME COUNT";
+        CODEC = "CODEC";
+        PROFILE = "PROFILE";
+        LEVEL = "LEVEL";
+        FRAME_SIZE = "FRAME SIZE";
+        DISPLAY_ASPECT = "DISPLAY ASPECT";
+        FRAME_RATE = "FRAME RATE";
+        FRAME_RATE_TYPE = "FRAME RATE TYPE";
+        SCAN = "SCAN";
+        PROGRESSIVE = "PROGRESSIVE";
+        INTERLACED = "INTERLACED";
+        PIXEL_FORMAT = "PIXEL FORMAT";
+        DECODE = "DECODE";
+        SAMPLE_RATE = "SAMPLE RATE";
+        BIT_DEPTH = "BIT DEPTH";
+        CHANNELS = "CHANNELS";
+        LAYOUT = "LAYOUT";
+        PRIMARIES = "PRIMARIES";
+        TRANSFER = "TRANSFER";
+        MATRIX = "MATRIX";
+        RANGE = "RANGE";
+        CHROMA_SUBSAMPLING = "CHROMA SUBSAMPLING";
+        MASTERING_DISPLAY = "MASTERING DISPLAY";
+        MAX_CLL = "MAXCLL";
+        MAX_FALL = "MAXFALL";
+        DISPLAY = "DISPLAY";
+        PLAY_ON_OPEN = "PLAY ON OPEN";
+        HARDWARE_DECODE = "HARDWARE DECODE";
+        DISPLAY_COLOR_CORRECTION = "DISPLAY COLOR CORRECTION";
+        AUDIO_OUTPUT = "AUDIO OUTPUT";
+        SYSTEM_DEVICE = "SYSTEM DEVICE";
+    }
+
+    // Lines of help and error reasons. One sentence each, STE style.
+    LINES {
+        HELP_EMPTY = "Drop a file on this window, or press OPEN FILE.";
+        HELP_MEASURE = "Reads the whole file. This can take a long time.";
+        ZONE_CLOSES_FILE = "Closes the current file.";
+        ZONE_KEEPS_FILE = "Keeps the current file open.";
+    }
+
+    // Key names for hover text (SPEC 4.3, 7.1).
+    KEYS {
+        KEY_SPACE = "Space";
+        KEY_L = "L";
+        KEY_K = "K";
+        KEY_J = "J";
+        KEY_RIGHT = "Right arrow";
+        KEY_LEFT = "Left arrow";
+        KEY_HOME = "Home";
+        KEY_END = "End";
+        KEY_CMD = "Cmd";
+        KEY_CTRL = "Ctrl";
+        KEY_SHIFT = "Shift";
+        KEY_COMMA = ",";
+        KEY_O = "O";
+        KEY_W = "W";
+    }
+}
+
+/// The modifier that the operator's OS uses for shortcuts.
+pub const fn modifier() -> &'static str {
+    if cfg!(target_os = "macos") {
+        KEY_CMD
+    } else {
+        KEY_CTRL
+    }
+}
+
+/// Every label, for the tests.
+pub fn all() -> impl Iterator<Item = (&'static str, &'static str)> {
+    [BUTTONS, STATES, CAPTIONS, LINES, KEYS]
+        .into_iter()
+        .flatten()
+        .copied()
+}
+
+/// Joins key names with "+", for example `shortcut(&[modifier(), KEY_O])`.
+pub fn shortcut(keys: &[&str]) -> String {
+    keys.join("+")
+}
+
+pub fn more(n: usize) -> String {
+    MORE.replace("{n}", &n.to_string())
+}
+
+pub fn ch_no_signal(channel: usize) -> String {
+    CH_NO_SIGNAL.replace("{n}", &channel.to_string())
+}
+
+pub fn ch_clip(channel: usize) -> String {
+    CH_CLIP.replace("{n}", &channel.to_string())
+}
+
+pub fn track(n: usize, layout: &str) -> String {
+    TRACK
+        .replace("{n}", &n.to_string())
+        .replace("{layout}", layout)
+}
+
+pub fn mono_tracks(first: usize, last: usize) -> String {
+    MONO_TRACKS
+        .replace("{a}", &first.to_string())
+        .replace("{b}", &last.to_string())
+}
