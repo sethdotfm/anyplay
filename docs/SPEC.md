@@ -140,7 +140,7 @@ For loudness (EBU R 128): momentary, short-term and integrated loudness in LUFS,
 - In every other case (mono tracks, a pair across two tracks, a track with no standard layout) the source is the monitor pair itself, and the caption names the two channels.
 - Integrated loudness counts from the last seek, the last change of source, or the last RESET. The loudness scan gives the whole-file value in the AUDIO tab.
 
-The scale goes from 0 to -60 dBFS with marks at 0, -6, -12, -18, -20, -24, -40 and -60.
+The scale goes from 0 to -60 dBFS with marks at 0, -6, -12, -20, -30, -40 and -60, as in the design mock.
 
 ### 6.3 Monitor, solo and mute
 
