@@ -436,3 +436,30 @@ fn app_first_frame_time_logged() {
         .unwrap_or_else(|| panic!("no trace line in: {err}"));
     assert!(ms > 0 && ms < 5000, "{ms}");
 }
+
+/// mpv blocks property reads for ~200 ms while its video output waits for this thread to
+/// render, so a read before the first frame shows as a second, slower cluster of times.
+#[test]
+#[ignore = "long"]
+fn open_does_not_stall_on_mpv_before_first_frame() {
+    for name in ["no_audio.mp4", "multichannel_16.mov"] {
+        let f = media(name);
+        let times: Vec<u64> = (0..6)
+            .map(|_| {
+                let (code, _, err) = run_app(
+                    &[f.as_os_str(), "--exit-after-ms".as_ref(), "1500".as_ref()],
+                    true,
+                    Duration::from_secs(30),
+                );
+                assert_eq!(code, Some(0), "{err}");
+                err.split("first-frame-ms=")
+                    .nth(1)
+                    .and_then(|s| s.split_whitespace().next())
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or_else(|| panic!("no trace line in: {err}"))
+            })
+            .collect();
+        let (min, max) = (times.iter().min().unwrap(), times.iter().max().unwrap());
+        assert!(max - min < 150, "{name}: first frame times {times:?} ms");
+    }
+}

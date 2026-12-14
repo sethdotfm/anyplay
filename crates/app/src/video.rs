@@ -163,6 +163,8 @@ impl Gpu {
                         Ok(rc) => {
                             self.rc = Some(rc);
                             self.rc_id = Some(id);
+                            // The session starts the load on the first poll after this.
+                            ctx.request_repaint();
                         }
                         Err(e) => eprintln!("render context: {e}"),
                     }

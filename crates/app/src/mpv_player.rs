@@ -39,6 +39,8 @@ pub struct MpvPlayer {
     core: Arc<Core>,
     window: Option<Window>,
     first_frame_sent: bool,
+    tap_due: bool,
+    loaded_due: bool,
     /// Held until the render context exists.
     pending_load: Option<PathBuf>,
     transport: Transport,
@@ -128,6 +130,8 @@ impl MpvPlayer {
             core,
             window: None,
             first_frame_sent: false,
+            tap_due: false,
+            loaded_due: false,
             pending_load: None,
             transport: Transport::new(),
             tap: None,
@@ -178,10 +182,19 @@ impl MpvPlayer {
         self.sync_audio();
     }
 
+    /// None before the first frame: mpv blocks `time-pos` (the fallback) for ~200 ms while the
+    /// VO waits on this thread to render, so the open would stall.
+    fn audio_pts(&self) -> Option<f64> {
+        if self.tap.is_none() || !self.first_frame_sent {
+            return None;
+        }
+        audio_position(&self.core)
+    }
+
     /// Audio is on only for forward play up to 2x, and the meters follow.
     fn sync_audio(&mut self) {
         let on = self.live.is_some() || self.transport.audio_on();
-        let pts = audio_position(&self.core).unwrap_or(0.0);
+        let pts = self.audio_pts().unwrap_or(0.0);
         if let Some(t) = self.tap.as_mut() {
             t.set_audio_on(on, pts);
         }
@@ -208,7 +221,20 @@ impl Player for MpvPlayer {
         let now = self.t0.elapsed().as_secs_f64();
         while let Some(ev) = self.core.next_event(Duration::ZERO) {
             if self.live.is_none() {
-                let _ = self.transport.on_event(&*self.core, &ev, now);
+                // FileLoaded reads `container-fps`, which blocks until the first frame is drawn.
+                match ev {
+                    Event::FileLoaded => self.loaded_due = true,
+                    Event::PlaybackRestart if self.loaded_due => {
+                        self.loaded_due = false;
+                        let _ = self
+                            .transport
+                            .on_event(&*self.core, &Event::FileLoaded, now);
+                        let _ = self.transport.on_event(&*self.core, &ev, now);
+                    }
+                    _ => {
+                        let _ = self.transport.on_event(&*self.core, &ev, now);
+                    }
+                }
             }
             if let Some(l) = self.live.as_mut() {
                 let core = &self.core;
@@ -219,7 +245,11 @@ impl Player for MpvPlayer {
             if let Some(f) = self.tracker.observe(&ev)
                 && self.faults.len() < MAX_FAULTS
             {
-                let time = self.core.property_f64("time-pos").unwrap_or(0.0).max(0.0);
+                let time = if self.first_frame_sent {
+                    self.core.property_f64("time-pos").unwrap_or(0.0).max(0.0)
+                } else {
+                    0.0
+                };
                 self.faults.push(match f {
                     LogFault::Read(text) => PlayerFault {
                         kind: PlayerFaultKind::Read,
@@ -234,7 +264,7 @@ impl Player for MpvPlayer {
                 });
             }
             match ev {
-                Event::FileLoaded => self.start_tap(),
+                Event::FileLoaded => self.tap_due = true,
                 Event::PlaybackRestart => {
                     // A seek settled: frames of the old position are stale.
                     let pts = audio_position(&self.core).unwrap_or(0.0);
@@ -242,6 +272,10 @@ impl Player for MpvPlayer {
                         t.seek(pts);
                     }
                     // mpv sends it after the first frame of a load that starts paused.
+                    if self.tap_due {
+                        self.tap_due = false;
+                        self.start_tap();
+                    }
                     if !self.first_frame_sent {
                         self.first_frame_sent = true;
                         // The load itself drops frames while mpv starts up; only later drops count.
@@ -272,6 +306,9 @@ impl Player for MpvPlayer {
     }
 
     fn picture(&self) -> Option<PictureInfo> {
+        if !self.first_frame_sent {
+            return None;
+        }
         let w = self.core.property_i64("width")?;
         let h = self.core.property_i64("height")?;
         let (dw, dh) = (
@@ -317,7 +354,7 @@ impl Player for MpvPlayer {
             self.sync_audio();
             self.transport.shuttle().is_playing()
         };
-        let pts = audio_position(&self.core);
+        let pts = self.audio_pts();
         match self.tap.as_mut() {
             Some(tap) => step_meters(tap, playing, now, pts),
             None => false,
@@ -333,18 +370,30 @@ impl Player for MpvPlayer {
             };
         }
         let sh = self.transport.shuttle();
+        let ready = self.first_frame_sent;
         TransportState {
             playing: sh.is_playing(),
             speed: match sh {
                 Shuttle::Backward(s) => -(s as f32),
                 other => other.speed() as f32,
             },
-            position: self.core.property_f64("time-pos").unwrap_or(0.0).max(0.0),
-            duration: self.core.property_f64("duration").unwrap_or(0.0).max(0.0),
+            position: if ready {
+                self.core.property_f64("time-pos").unwrap_or(0.0).max(0.0)
+            } else {
+                0.0
+            },
+            duration: if ready {
+                self.core.property_f64("duration").unwrap_or(0.0).max(0.0)
+            } else {
+                0.0
+            },
         }
     }
 
     fn frame_rate(&self) -> Option<f64> {
+        if !self.first_frame_sent {
+            return None;
+        }
         self.core
             .property_f64("container-fps")
             .or_else(|| self.core.property_f64("estimated-vf-fps"))
@@ -382,6 +431,9 @@ impl Player for MpvPlayer {
     }
 
     fn dropped_frames(&self) -> u64 {
+        if !self.first_frame_sent {
+            return 0;
+        }
         u64::from(self.drops.read(&*self.core).total())
     }
 
