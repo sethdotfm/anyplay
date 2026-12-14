@@ -41,6 +41,12 @@ fn ffmpeg() -> PathBuf {
     "ffmpeg".into()
 }
 
+/// The full ffmpeg for fixtures and reference values. The bundled build has no lavfi sources and
+/// no video decoders, so it cannot make a clip or read the video track of an MXF file.
+fn reference_ffmpeg() -> PathBuf {
+    std::env::var_os("ANYPLAY_REF_FFMPEG").map_or_else(|| "ffmpeg".into(), PathBuf::from)
+}
+
 fn has_filters(ffmpeg: &Path) -> bool {
     Command::new(ffmpeg)
         .args(["-hide_banner", "-filters"])
@@ -161,7 +167,7 @@ fn scan_finds_clip_times() {
     let dir = std::env::temp_dir().join(format!("anyplay-scan-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("partial_clip.wav");
-    let ok = Command::new(ffmpeg())
+    let ok = Command::new(reference_ffmpeg())
         .args([
             "-nostdin",
             "-hide_banner",
@@ -200,8 +206,8 @@ fn scan_pair_loudness_matches_direct_measurement() {
     assert_eq!(s.sources[0].source, LoudnessSource::Pair);
     // Channels 15 and 16 are -12 and -10 dBFS sines. The manifest has each track alone, so measure
     // the pair directly with a separate ffmpeg run.
-    let out = Command::new(ffmpeg())
-        .args(["-nostdin", "-hide_banner", "-nostats", "-i"])
+    let out = Command::new(reference_ffmpeg())
+        .args(["-nostdin", "-hide_banner", "-nostats", "-vn", "-i"])
         .arg(media("mono16_one_silent.mxf"))
         .args([
             "-filter_complex",
