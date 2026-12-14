@@ -1,0 +1,99 @@
+# Audio test set. Each [[file]] is one ffmpeg run from lavfi sources.
+# Levels are the peak of the generated sine in dBFS. A level above 0 is clipped at full scale.
+# `count` repeats a channel, stepping freq and level by the step fields.
+
+[[file]]
+name = "sine_m20_stereo.mov"
+args = ["-c:v", "mpeg4", "-q:v", "5", "-pix_fmt", "yuv420p", "-c:a", "pcm_s24le"]
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+# Track 7 (index 6) is silent. The others differ in frequency and level.
+[[file]]
+name = "mono16_one_silent.mxf"
+args = ["-c:v", "mpeg2video", "-pix_fmt", "yuv422p", "-c:a", "pcm_s24le"]
+
+[[file.track]]
+channels = [{ freq = 200.0, level_dbfs = -40.0 }]
+
+[[file.track]]
+channels = [{ freq = 300.0, level_dbfs = -38.0 }]
+
+[[file.track]]
+channels = [{ freq = 400.0, level_dbfs = -36.0 }]
+
+[[file.track]]
+channels = [{ freq = 500.0, level_dbfs = -34.0 }]
+
+[[file.track]]
+channels = [{ freq = 600.0, level_dbfs = -32.0 }]
+
+[[file.track]]
+channels = [{ freq = 700.0, level_dbfs = -30.0 }]
+
+[[file.track]]
+channels = [{ silent = true }]
+
+[[file.track]]
+channels = [{ freq = 900.0, level_dbfs = -26.0 }]
+
+[[file.track]]
+channels = [{ freq = 1000.0, level_dbfs = -24.0 }]
+
+[[file.track]]
+channels = [{ freq = 1100.0, level_dbfs = -22.0 }]
+
+[[file.track]]
+channels = [{ freq = 1200.0, level_dbfs = -20.0 }]
+
+[[file.track]]
+channels = [{ freq = 1300.0, level_dbfs = -18.0 }]
+
+[[file.track]]
+channels = [{ freq = 1400.0, level_dbfs = -16.0 }]
+
+[[file.track]]
+channels = [{ freq = 1500.0, level_dbfs = -14.0 }]
+
+[[file.track]]
+channels = [{ freq = 1600.0, level_dbfs = -12.0 }]
+
+[[file.track]]
+channels = [{ freq = 1700.0, level_dbfs = -10.0 }]
+
+[[file]]
+name = "multichannel_16.mov"
+args = ["-c:v", "mpeg4", "-q:v", "5", "-pix_fmt", "yuv420p", "-c:a", "pcm_s24le"]
+
+[[file.track]]
+channels = [{ freq = 220.0, freq_step = 110.0, level_dbfs = -36.0, level_step_db = 1.5, count = 16 }]
+
+[[file]]
+name = "surround_51.mov"
+args = ["-c:v", "mpeg4", "-q:v", "5", "-pix_fmt", "yuv420p", "-c:a", "pcm_s24le"]
+
+[[file.track]]
+layout = "5.1"
+channels = [{ freq = 440.0, freq_step = 110.0, level_dbfs = -24.0, level_step_db = 2.0, count = 6 }]
+
+# Amplitude 2.0 (+6.02 dB) clipped to full scale.
+[[file]]
+name = "clipped.mov"
+args = ["-c:v", "mpeg4", "-q:v", "5", "-pix_fmt", "yuv420p", "-c:a", "pcm_s24le"]
+
+[[file.track]]
+layout = "mono"
+channels = [{ freq = 1000.0, level_dbfs = 6.020599913279624 }]
+
+[[file]]
+name = "ch32.mov"
+args = ["-c:v", "mpeg4", "-q:v", "5", "-pix_fmt", "yuv420p", "-c:a", "pcm_s24le"]
+
+[[file.track]]
+channels = [{ freq = 100.0, freq_step = 100.0, level_dbfs = -40.0, level_step_db = 0.5, count = 32 }]
+
+[[file]]
+name = "no_audio.mp4"
+args = ["-c:v", "mpeg4", "-q:v", "5", "-pix_fmt", "yuv420p"]

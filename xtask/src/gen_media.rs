@@ -1,3 +1,933 @@
-pub fn run(_args: &[String]) -> Result<(), String> {
-    Err("not implemented yet".into())
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const SETS: &[(&str, &str)] = &[("audio", include_str!("../media/audio.toml"))];
+
+const SAMPLE_RATE: f64 = 48_000.0;
+const VIDEO_SIZE_AND_RATE: &str = "testsrc2=size=160x90:rate=25";
+const DEFAULT_DURATION_S: f64 = 10.0;
+
+fn default_duration() -> f64 {
+    DEFAULT_DURATION_S
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_count() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SetFile {
+    file: Vec<Entry>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    name: String,
+    #[serde(default = "default_true")]
+    video: bool,
+    #[serde(default = "default_duration")]
+    duration_s: f64,
+    /// Output arguments: codecs and container options.
+    args: Vec<String>,
+    #[serde(default)]
+    track: Vec<Track>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Track {
+    /// ffmpeg layout name. Without it, one channel is mono and more are unspecified.
+    layout: Option<String>,
+    channels: Vec<ChannelSpec>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ChannelSpec {
+    #[serde(default)]
+    silent: bool,
+    #[serde(default)]
+    freq: f64,
+    #[serde(default)]
+    freq_step: f64,
+    #[serde(default)]
+    level_dbfs: f64,
+    #[serde(default)]
+    level_step_db: f64,
+    #[serde(default = "default_count")]
+    count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct ExpectedChannel {
+    track: usize,
+    channel: usize,
+    silent: bool,
+    freq_hz: Option<f64>,
+    peak_dbfs: Option<f64>,
+    rms_dbfs: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Level {
+    peak_dbfs: Option<f64>,
+    rms_dbfs: Option<f64>,
+}
+
+/// What full FFmpeg reports for one audio stream. `None` is -inf or absent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Measured {
+    integrated_lufs: Option<f64>,
+    true_peak_dbtp: Option<f64>,
+    channels: Vec<Level>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ManifestEntry {
+    set: String,
+    spec: serde_json::Value,
+    command: Vec<String>,
+    expected: Vec<ExpectedChannel>,
+    reference: Vec<Measured>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Manifest {
+    ffmpeg_version: String,
+    files: BTreeMap<String, ManifestEntry>,
+}
+
+fn parse_set(text: &str) -> Result<Vec<Entry>, String> {
+    let set: SetFile = toml::from_str(text).map_err(|e| e.to_string())?;
+    validate(&set.file)?;
+    Ok(set.file)
+}
+
+fn validate(entries: &[Entry]) -> Result<(), String> {
+    let mut seen = std::collections::BTreeSet::new();
+    for e in entries {
+        let name = &e.name;
+        if name.is_empty() || name.contains(['/', '\\']) || Path::new(name).extension().is_none() {
+            return Err(format!(
+                "{name:?}: needs a plain file name with an extension"
+            ));
+        }
+        if !seen.insert(name.as_str()) {
+            return Err(format!("{name}: listed twice"));
+        }
+        if e.duration_s.is_nan() || e.duration_s <= 0.0 {
+            return Err(format!("{name}: duration_s must be above 0"));
+        }
+        if !e.video && e.track.is_empty() {
+            return Err(format!("{name}: no video and no audio tracks"));
+        }
+        for (t, track) in e.track.iter().enumerate() {
+            if track.channels.is_empty() {
+                return Err(format!("{name}: track {t} has no channels"));
+            }
+            for c in &track.channels {
+                if c.count == 0 {
+                    return Err(format!("{name}: track {t} has a channel with count 0"));
+                }
+                if c.silent {
+                    if c.freq != 0.0 || c.level_dbfs != 0.0 || c.count != 1 {
+                        return Err(format!(
+                            "{name}: track {t}: a silent channel takes no other field"
+                        ));
+                    }
+                    continue;
+                }
+                let last = c.count - 1;
+                for i in [0, last] {
+                    let f = c.freq + c.freq_step * f64::from(i);
+                    if !(f > 0.0 && f < SAMPLE_RATE / 2.0) {
+                        return Err(format!(
+                            "{name}: track {t}: frequency {f} Hz is outside 0 to {} Hz",
+                            SAMPLE_RATE / 2.0
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// RMS of one sine of `amplitude` clipped to full scale, found by integrating one period.
+fn clipped_rms(amplitude: f64) -> f64 {
+    const STEPS: u32 = 1_000_000;
+    let mut sum = 0.0;
+    for i in 0..STEPS {
+        let theta = (f64::from(i) + 0.5) / f64::from(STEPS) * std::f64::consts::TAU;
+        let v = (amplitude * theta.sin()).clamp(-1.0, 1.0);
+        sum += v * v;
+    }
+    (sum / f64::from(STEPS)).sqrt()
+}
+
+fn db(amplitude: f64) -> f64 {
+    20.0 * amplitude.log10()
+}
+
+fn amplitude(level_dbfs: f64) -> f64 {
+    10f64.powf(level_dbfs / 20.0)
+}
+
+/// Peak and RMS in dBFS of a generated sine, with the clipping that a level above 0 causes.
+fn intended_levels(level_dbfs: f64) -> (f64, f64) {
+    if level_dbfs > 0.0 {
+        (0.0, db(clipped_rms(amplitude(level_dbfs))))
+    } else {
+        (level_dbfs, level_dbfs - 10.0 * 2f64.log10())
+    }
+}
+
+/// One entry per channel, in file order across tracks.
+fn expected_channels(entry: &Entry) -> Vec<ExpectedChannel> {
+    let mut out = Vec::new();
+    for (t, track) in entry.track.iter().enumerate() {
+        let mut channel = 0;
+        for spec in &track.channels {
+            for i in 0..spec.count {
+                let freq = spec.freq + spec.freq_step * f64::from(i);
+                let level = spec.level_dbfs + spec.level_step_db * f64::from(i);
+                let (peak, rms) = intended_levels(level);
+                out.push(ExpectedChannel {
+                    track: t,
+                    channel,
+                    silent: spec.silent,
+                    freq_hz: (!spec.silent).then_some(freq),
+                    peak_dbfs: (!spec.silent).then_some(peak),
+                    rms_dbfs: (!spec.silent).then_some(rms),
+                });
+                channel += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Sample expression for one channel. Clipping is explicit so a level above 0 is full scale.
+fn channel_expr(spec: &ChannelSpec, i: u32) -> String {
+    if spec.silent {
+        return "0".into();
+    }
+    let freq = spec.freq + spec.freq_step * f64::from(i);
+    let level = spec.level_dbfs + spec.level_step_db * f64::from(i);
+    let sine = format!("{:.12}*sin(2*PI*{freq}*t)", amplitude(level));
+    if level > 0.0 {
+        format!("clip({sine},-1,1)")
+    } else {
+        sine
+    }
+}
+
+fn source(exprs: &[String], layout: &str, duration_s: f64) -> String {
+    format!(
+        "aevalsrc=exprs='{}':c={layout}:s={SAMPLE_RATE}:d={duration_s}",
+        exprs.join("|")
+    )
+}
+
+fn track_exprs(track: &Track) -> Vec<String> {
+    track
+        .channels
+        .iter()
+        .flat_map(|s| (0..s.count).map(move |i| channel_expr(s, i)))
+        .collect()
+}
+
+/// The ffmpeg arguments, without the program name, that make `entry` at `out`.
+fn build_command(entry: &Entry, out: &Path) -> Vec<String> {
+    let mut a: Vec<String> = ["-nostdin", "-hide_banner", "-v", "error", "-y"]
+        .map(String::from)
+        .into();
+    let mut maps = Vec::new();
+    let mut inputs = 0;
+    if entry.video {
+        a.extend(["-f".into(), "lavfi".into(), "-i".into()]);
+        a.push(format!(
+            "{VIDEO_SIZE_AND_RATE}:duration={}",
+            entry.duration_s
+        ));
+        maps.push("0:v".to_string());
+        inputs += 1;
+    }
+    let mut graph = Vec::new();
+    for (t, track) in entry.track.iter().enumerate() {
+        let exprs = track_exprs(track);
+        match (&track.layout, exprs.len()) {
+            (Some(layout), _) => {
+                a.extend(["-f".into(), "lavfi".into(), "-i".into()]);
+                a.push(source(&exprs, layout, entry.duration_s));
+                maps.push(format!("{inputs}:a"));
+                inputs += 1;
+            }
+            (None, 1) => {
+                a.extend(["-f".into(), "lavfi".into(), "-i".into()]);
+                a.push(source(&exprs, "mono", entry.duration_s));
+                maps.push(format!("{inputs}:a"));
+                inputs += 1;
+            }
+            // aevalsrc has no layout name for more than 8 unnamed channels, so merge mono sources.
+            (None, n) => {
+                let mut labels = String::new();
+                for (c, e) in exprs.iter().enumerate() {
+                    let src = source(std::slice::from_ref(e), "mono", entry.duration_s);
+                    graph.push(format!("{src}[t{t}c{c}]"));
+                    labels.push_str(&format!("[t{t}c{c}]"));
+                }
+                graph.push(format!("{labels}amerge=inputs={n}[t{t}]"));
+                maps.push(format!("[t{t}]"));
+            }
+        }
+    }
+    if !graph.is_empty() {
+        a.extend(["-filter_complex".into(), graph.join(";")]);
+    }
+    for m in maps {
+        a.extend(["-map".into(), m]);
+    }
+    a.extend(entry.args.iter().cloned());
+    a.push(out.to_string_lossy().into_owned());
+    a
+}
+
+fn ffmpeg_program() -> PathBuf {
+    std::env::var_os("ANYPLAY_REF_FFMPEG").map_or_else(|| "ffmpeg".into(), PathBuf::from)
+}
+
+fn run_ffmpeg(ffmpeg: &Path, args: &[String]) -> Result<String, String> {
+    let out = Command::new(ffmpeg)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| {
+            format!(
+                "cannot run {} (install full FFmpeg or set ANYPLAY_REF_FFMPEG): {e}",
+                ffmpeg.display()
+            )
+        })?;
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    if out.status.success() {
+        return Ok(stderr);
+    }
+    let tail: Vec<&str> = stderr.lines().rev().take(8).collect();
+    let tail: Vec<&str> = tail.into_iter().rev().collect();
+    Err(format!(
+        "ffmpeg failed ({}):\n{}",
+        out.status,
+        tail.join("\n")
+    ))
+}
+
+fn ffmpeg_version(ffmpeg: &Path) -> Result<String, String> {
+    let out = Command::new(ffmpeg)
+        .arg("-version")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| {
+            format!(
+                "cannot run {} (install full FFmpeg or set ANYPLAY_REF_FFMPEG): {e}",
+                ffmpeg.display()
+            )
+        })?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()
+        .map(str::to_string)
+        .filter(|l| l.starts_with("ffmpeg version"))
+        .ok_or_else(|| format!("{} did not print an ffmpeg version", ffmpeg.display()))
+}
+
+fn parse_db(text: &str) -> Option<f64> {
+    let word = text.split_whitespace().next()?;
+    match word.parse::<f64>() {
+        Ok(v) if v.is_finite() => Some(v),
+        _ => None,
+    }
+}
+
+fn strip_log_prefix(line: &str) -> &str {
+    if line.starts_with('[') {
+        line.rsplit_once("] ").map_or(line, |(_, rest)| rest)
+    } else {
+        line
+    }
+}
+
+/// Reads the summary of `astats` (per channel) and `ebur128` from ffmpeg's log.
+fn parse_measurements(log: &str) -> Measured {
+    let mut m = Measured {
+        integrated_lufs: None,
+        true_peak_dbtp: None,
+        channels: Vec::new(),
+    };
+    let mut section = "";
+    for raw in log.lines() {
+        let line = strip_log_prefix(raw).trim();
+        if line.starts_with("Channel:") {
+            m.channels.push(Level {
+                peak_dbfs: None,
+                rms_dbfs: None,
+            });
+        } else if let Some(v) = line.strip_prefix("Peak level dB:") {
+            if let Some(c) = m.channels.last_mut() {
+                c.peak_dbfs = parse_db(v);
+            }
+        } else if let Some(v) = line.strip_prefix("RMS level dB:") {
+            if let Some(c) = m.channels.last_mut() {
+                c.rms_dbfs = parse_db(v);
+            }
+        } else if line == "Integrated loudness:" {
+            section = "integrated";
+        } else if line == "True peak:" {
+            section = "true_peak";
+        } else if section == "integrated" && line.starts_with("I:") {
+            m.integrated_lufs = parse_db(&line[2..]);
+            section = "";
+        } else if section == "true_peak" && line.starts_with("Peak:") {
+            m.true_peak_dbtp = parse_db(&line[5..]);
+            section = "";
+        }
+    }
+    m
+}
+
+fn measure(ffmpeg: &Path, file: &Path, stream: usize) -> Result<Measured, String> {
+    let args: Vec<String> = [
+        "-nostdin",
+        "-hide_banner",
+        "-nostats",
+        "-i",
+        &file.to_string_lossy(),
+        "-map",
+        &format!("0:a:{stream}"),
+        "-af",
+        "astats=measure_overall=none:measure_perchannel=Peak_level+RMS_level,ebur128=peak=true",
+        "-f",
+        "null",
+        "-",
+    ]
+    .map(String::from)
+    .into();
+    let log = run_ffmpeg(ffmpeg, &args)?;
+    let m = parse_measurements(&log);
+    if m.channels.is_empty() {
+        return Err(format!("{}: astats reported no channels", file.display()));
+    }
+    Ok(m)
+}
+
+fn load_manifest(path: &Path) -> Manifest {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn save_manifest(path: &Path, manifest: &Manifest) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(manifest).map_err(|e| e.to_string())?;
+    // Rename so a crash never leaves a half-written manifest.
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text + "\n").map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Report {
+    generated: Vec<String>,
+    up_to_date: Vec<String>,
+}
+
+/// Makes every file in `sets` that is missing or whose manifest entry or FFmpeg version changed.
+fn generate(sets: &[(&str, &str)], out_dir: &Path, ffmpeg: &Path) -> Result<Report, String> {
+    let mut all = Vec::new();
+    for (set, text) in sets {
+        for e in parse_set(text).map_err(|e| format!("{set}.toml: {e}"))? {
+            all.push((*set, e));
+        }
+    }
+    // Names must be unique across sets because they share one output directory.
+    validate(&all.iter().map(|(_, e)| e.clone()).collect::<Vec<_>>())?;
+
+    let version = ffmpeg_version(ffmpeg)?;
+    std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
+    let manifest_path = out_dir.join("manifest.json");
+    let mut manifest = load_manifest(&manifest_path);
+    let version_changed = manifest.ffmpeg_version != version;
+    manifest.ffmpeg_version = version;
+    let wanted: std::collections::BTreeSet<&str> =
+        all.iter().map(|(_, e)| e.name.as_str()).collect();
+    manifest.files.retain(|k, _| wanted.contains(k.as_str()));
+
+    let mut report = Report::default();
+    for (set, entry) in &all {
+        let path = out_dir.join(&entry.name);
+        let ext = path
+            .extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let partial = path.with_extension(format!("partial.{ext}"));
+        let command = build_command(entry, Path::new(&entry.name));
+        let spec = serde_json::to_value(entry).map_err(|e| e.to_string())?;
+        let fresh = !version_changed
+            && path.is_file()
+            && manifest
+                .files
+                .get(&entry.name)
+                .is_some_and(|m| m.spec == spec && m.command == command);
+        if fresh {
+            report.up_to_date.push(entry.name.clone());
+            continue;
+        }
+        let args = build_command(entry, &partial);
+        let made = run_ffmpeg(ffmpeg, &args).and_then(|_| {
+            std::fs::rename(&partial, &path).map_err(|e| format!("{}: {e}", path.display()))
+        });
+        if let Err(e) = made {
+            let _ = std::fs::remove_file(&partial);
+            return Err(format!("{}: {e}", entry.name));
+        }
+        let streams = entry.track.len();
+        let mut reference = Vec::new();
+        for s in 0..streams {
+            reference.push(measure(ffmpeg, &path, s).map_err(|e| format!("{}: {e}", entry.name))?);
+        }
+        manifest.files.insert(
+            entry.name.clone(),
+            ManifestEntry {
+                set: (*set).to_string(),
+                spec,
+                command,
+                expected: expected_channels(entry),
+                reference,
+            },
+        );
+        save_manifest(&manifest_path, &manifest)?;
+        report.generated.push(entry.name.clone());
+    }
+    save_manifest(&manifest_path, &manifest)?;
+    Ok(report)
+}
+
+fn default_out_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask sits in the workspace root")
+        .join("target")
+        .join("test-media")
+}
+
+pub fn run(args: &[String]) -> Result<(), String> {
+    let mut out_dir = default_out_dir();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--out" => {
+                out_dir = it.next().ok_or("--out needs a directory")?.into();
+            }
+            other => return Err(format!("unknown argument: {other}")),
+        }
+    }
+    let report = generate(SETS, &out_dir, &ffmpeg_program())?;
+    for n in &report.generated {
+        println!("generated   {n}");
+    }
+    for n in &report.up_to_date {
+        println!("up to date  {n}");
+    }
+    println!("manifest: {}", out_dir.join("manifest.json").display());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Mutex, OnceLock};
+
+    const ASTATS_LOG: &str = "\
+[Parsed_astats_0 @ 0xa6d064b40] Channel: 1
+[Parsed_astats_0 @ 0xa6d064b40] Peak level dB: -19.999998
+[Parsed_astats_0 @ 0xa6d064b40] RMS level dB: -23.010300
+[Parsed_astats_0 @ 0xa6d064b40] Channel: 2
+[Parsed_astats_0 @ 0xa6d064b40] Peak level dB: -inf
+[Parsed_astats_0 @ 0xa6d064b40] RMS level dB: -inf
+[Parsed_ebur128_1 @ 0xa6d064c00] Summary:
+
+  Integrated loudness:
+    I:         -20.3 LUFS
+    Threshold: -30.3 LUFS
+
+  Loudness range:
+    LRA:         0.0 LU
+
+  True peak:
+    Peak:      -19.9 dBFS
+";
+
+    fn entry(toml_text: &str) -> Entry {
+        parse_set(toml_text).unwrap().remove(0)
+    }
+
+    fn rejects(toml_text: &str, needle: &str) {
+        let e = parse_set(toml_text).unwrap_err();
+        assert!(e.contains(needle), "wanted {needle:?} in {e:?}");
+    }
+
+    #[test]
+    fn parses_astats_and_ebur128_log() {
+        let m = parse_measurements(ASTATS_LOG);
+        assert_eq!(m.channels.len(), 2);
+        assert_eq!(m.channels[0].peak_dbfs, Some(-19.999998));
+        assert_eq!(m.channels[0].rms_dbfs, Some(-23.0103));
+        assert_eq!(m.channels[1].peak_dbfs, None, "-inf is silence");
+        assert_eq!(m.integrated_lufs, Some(-20.3));
+        assert_eq!(m.true_peak_dbtp, Some(-19.9));
+    }
+
+    #[test]
+    fn parses_log_without_summary() {
+        let m = parse_measurements("some other output\nChannel: no\n");
+        assert_eq!(m.integrated_lufs, None);
+        assert_eq!(m.true_peak_dbtp, None);
+        assert_eq!(m.channels.len(), 1);
+        assert_eq!(m.channels[0].peak_dbfs, None);
+    }
+
+    #[test]
+    fn sine_rms_is_peak_minus_3_01_db() {
+        let (peak, rms) = intended_levels(-20.0);
+        assert_eq!(peak, -20.0);
+        assert!((rms - -23.0103).abs() < 1e-4);
+    }
+
+    #[test]
+    fn clipped_sine_peaks_at_full_scale_with_analytic_rms() {
+        let (peak, rms) = intended_levels(20.0 * 2f64.log10());
+        assert_eq!(peak, 0.0);
+        // sqrt(0.782008) for amplitude 2 clipped at 1, worked out by hand.
+        assert!((rms - -1.0675).abs() < 0.005, "rms {rms}");
+    }
+
+    #[test]
+    fn expands_count_and_steps_and_marks_silence() {
+        let e = entry(
+            r#"
+[[file]]
+name = "a.mov"
+args = []
+[[file.track]]
+channels = [{ freq = 100.0, freq_step = 50.0, level_dbfs = -30.0, level_step_db = 2.0, count = 3 }]
+[[file.track]]
+channels = [{ silent = true }]
+"#,
+        );
+        let x = expected_channels(&e);
+        assert_eq!(x.len(), 4);
+        assert_eq!((x[2].track, x[2].channel), (0, 2));
+        assert_eq!(x[2].freq_hz, Some(200.0));
+        assert_eq!(x[2].peak_dbfs, Some(-26.0));
+        assert_eq!((x[3].track, x[3].channel), (1, 0));
+        assert!(x[3].silent && x[3].peak_dbfs.is_none() && x[3].rms_dbfs.is_none());
+    }
+
+    #[test]
+    fn rejects_bad_specs() {
+        let head = "[[file]]\nname = \"a.mov\"\nargs = []\n";
+        rejects(
+            &format!("{head}[[file.track]]\nchannels = []\n"),
+            "no channels",
+        );
+        rejects(
+            &format!("{head}[[file.track]]\nchannels = [{{ freq = 30000.0 }}]\n"),
+            "outside",
+        );
+        rejects(
+            &format!("{head}[[file.track]]\nchannels = [{{ freq = 0.0 }}]\n"),
+            "outside",
+        );
+        rejects(
+            &format!("{head}[[file.track]]\nchannels = [{{ freq = 1000.0, count = 0 }}]\n"),
+            "count 0",
+        );
+        rejects(
+            &format!("{head}[[file.track]]\nchannels = [{{ silent = true, freq = 5.0 }}]\n"),
+            "silent",
+        );
+        rejects(
+            &format!("{head}[[file.track]]\nchannels = [{{ freq = 1000.0, bogus = 1 }}]\n"),
+            "bogus",
+        );
+        rejects("[[file]]\nname = \"noext\"\nargs = []\n", "extension");
+        rejects(
+            "[[file]]\nname = \"../a.mov\"\nargs = []\n",
+            "plain file name",
+        );
+        rejects(&format!("{head}{head}"), "twice");
+        rejects(
+            "[[file]]\nname = \"a.mov\"\nvideo = false\nargs = []\n",
+            "no video",
+        );
+        rejects(&format!("{head}duration_s = 0.0\n"), "duration_s");
+    }
+
+    #[test]
+    fn command_shapes() {
+        let e = entry(
+            r#"
+[[file]]
+name = "a.mov"
+args = ["-c:a", "pcm_s24le"]
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+[[file.track]]
+channels = [{ freq = 100.0, freq_step = 100.0, level_dbfs = 6.0, count = 3 }]
+"#,
+        );
+        let a = build_command(&e, Path::new("out.mov"));
+        let joined = a.join(" ");
+        assert!(joined.contains("testsrc2=size=160x90:rate=25:duration=10"));
+        assert!(joined.contains("c=stereo"));
+        assert!(joined.contains("amerge=inputs=3[t1]"));
+        assert!(
+            joined.contains("clip("),
+            "level above 0 must clip: {joined}"
+        );
+        assert_eq!(a.last().unwrap(), "out.mov");
+        let maps: Vec<&String> = a.iter().skip_while(|x| *x != "-map").collect();
+        assert!(maps.iter().any(|m| *m == "0:v"));
+        assert!(maps.iter().any(|m| *m == "1:a"));
+        assert!(maps.iter().any(|m| *m == "[t1]"));
+    }
+
+    #[test]
+    fn video_only_entry_has_no_audio_map() {
+        let e = entry("[[file]]\nname = \"a.mp4\"\nargs = []\n");
+        let a = build_command(&e, Path::new("a.mp4"));
+        assert!(!a.iter().any(|x| x.contains(":a") || x.contains("aevalsrc")));
+    }
+
+    #[test]
+    fn audio_set_lists_the_required_files() {
+        let set = parse_set(SETS[0].1).unwrap();
+        let by = |n: &str| {
+            set.iter()
+                .find(|e| e.name == n)
+                .unwrap_or_else(|| panic!("{n}"))
+        };
+        let count = |n: &str| expected_channels(by(n)).len();
+        assert_eq!(count("sine_m20_stereo.mov"), 2);
+        assert_eq!(count("mono16_one_silent.mxf"), 16);
+        assert_eq!(by("mono16_one_silent.mxf").track.len(), 16);
+        let silent: Vec<usize> = expected_channels(by("mono16_one_silent.mxf"))
+            .iter()
+            .filter(|c| c.silent)
+            .map(|c| c.track)
+            .collect();
+        assert_eq!(silent, [6]);
+        assert_eq!(by("multichannel_16.mov").track.len(), 1);
+        assert_eq!(count("multichannel_16.mov"), 16);
+        assert_eq!(count("surround_51.mov"), 6);
+        assert_eq!(count("clipped.mov"), 1);
+        assert_eq!(count("ch32.mov"), 32);
+        assert!(by("no_audio.mp4").track.is_empty());
+        let m = expected_channels(by("mono16_one_silent.mxf"));
+        let mut freqs: Vec<f64> = m.iter().filter_map(|c| c.freq_hz).collect();
+        freqs.dedup();
+        assert_eq!(freqs.len(), 15, "each audible track has its own frequency");
+    }
+
+    #[test]
+    fn missing_ffmpeg_gives_a_clear_error() {
+        let e = ffmpeg_version(Path::new("/nonexistent/ffmpeg")).unwrap_err();
+        assert!(e.contains("ANYPLAY_REF_FFMPEG"), "{e}");
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("anyplay-gen-media-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    const MINI: &str = r#"
+[[file]]
+name = "mini.mov"
+duration_s = 1.0
+args = ["-c:v", "mpeg4", "-c:a", "pcm_s16le"]
+[[file.track]]
+channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
+"#;
+
+    #[test]
+    #[ignore = "long"]
+    fn gen_media_is_idempotent() {
+        let dir = scratch("idem");
+        let ff = ffmpeg_program();
+        let sets = [("mini", MINI)];
+        let first = generate(&sets, &dir, &ff).unwrap();
+        assert_eq!(first.generated, ["mini.mov"]);
+        let file = dir.join("mini.mov");
+        let stamp = std::fs::metadata(&file).unwrap().modified().unwrap();
+        let manifest = std::fs::read(dir.join("manifest.json")).unwrap();
+
+        let second = generate(&sets, &dir, &ff).unwrap();
+        assert!(second.generated.is_empty(), "{second:?}");
+        assert_eq!(second.up_to_date, ["mini.mov"]);
+        assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), stamp);
+        assert_eq!(std::fs::read(dir.join("manifest.json")).unwrap(), manifest);
+
+        let changed = MINI.replace("-20.0", "-30.0");
+        let third = generate(&[("mini", changed.as_str())], &dir, &ff).unwrap();
+        assert_eq!(third.generated, ["mini.mov"], "a changed entry is rebuilt");
+
+        std::fs::remove_file(&file).unwrap();
+        let fourth = generate(&[("mini", changed.as_str())], &dir, &ff).unwrap();
+        assert_eq!(fourth.generated, ["mini.mov"], "a missing file is rebuilt");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn failed_run_leaves_no_partial_file_and_no_entry() {
+        let dir = scratch("fail");
+        let bad = MINI.replace("pcm_s16le", "no_such_codec");
+        let err = generate(&[("mini", bad.as_str())], &dir, &ffmpeg_program()).unwrap_err();
+        assert!(err.contains("mini.mov"), "{err}");
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".mov"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+        assert!(load_manifest(&dir.join("manifest.json")).files.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The real set is made once per test run and shared by the tests below.
+    fn audio_set() -> &'static (PathBuf, Manifest) {
+        static SET: OnceLock<(PathBuf, Manifest)> = OnceLock::new();
+        static LOCK: Mutex<()> = Mutex::new(());
+        let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        SET.get_or_init(|| {
+            let dir = default_out_dir();
+            generate(SETS, &dir, &ffmpeg_program()).unwrap();
+            let manifest = load_manifest(&dir.join("manifest.json"));
+            (dir, manifest)
+        })
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn gen_media_audio_set() {
+        let (dir, manifest) = audio_set();
+        let required = [
+            "sine_m20_stereo.mov",
+            "mono16_one_silent.mxf",
+            "multichannel_16.mov",
+            "surround_51.mov",
+            "clipped.mov",
+            "ch32.mov",
+            "no_audio.mp4",
+        ];
+        let mut total = 0;
+        for name in required {
+            let len = std::fs::metadata(dir.join(name))
+                .unwrap_or_else(|e| panic!("{name}: {e}"))
+                .len();
+            assert!(len > 0, "{name} is empty");
+            total += len;
+            assert!(manifest.files.contains_key(name), "{name} not in manifest");
+        }
+        assert!(total < 300 * 1024 * 1024, "set is {total} bytes");
+
+        let channels = |n: &str| -> Vec<usize> {
+            manifest.files[n]
+                .reference
+                .iter()
+                .map(|t| t.channels.len())
+                .collect()
+        };
+        assert_eq!(channels("sine_m20_stereo.mov"), [2]);
+        assert_eq!(channels("mono16_one_silent.mxf"), [1; 16]);
+        assert_eq!(channels("multichannel_16.mov"), [16]);
+        assert_eq!(channels("surround_51.mov"), [6]);
+        assert_eq!(channels("clipped.mov"), [1]);
+        assert_eq!(channels("ch32.mov"), [32]);
+        assert!(manifest.files["no_audio.mp4"].reference.is_empty());
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn gen_media_reference_values() {
+        let (_, manifest) = audio_set();
+        for (name, m) in &manifest.files {
+            assert_eq!(
+                m.expected.len(),
+                m.reference.iter().map(|t| t.channels.len()).sum::<usize>(),
+                "{name}: channel count"
+            );
+            for x in &m.expected {
+                let got = &m.reference[x.track].channels[x.channel];
+                let at = format!("{name} track {} channel {}", x.track, x.channel);
+                match (x.peak_dbfs, x.rms_dbfs) {
+                    (Some(peak), Some(rms)) => {
+                        let gp = got.peak_dbfs.unwrap_or_else(|| panic!("{at}: no peak"));
+                        let gr = got.rms_dbfs.unwrap_or_else(|| panic!("{at}: no rms"));
+                        assert!((gp - peak).abs() < 0.1, "{at}: peak {gp} vs {peak}");
+                        assert!((gr - rms).abs() < 0.1, "{at}: rms {gr} vs {rms}");
+                    }
+                    _ => {
+                        assert!(x.silent, "{at}");
+                        assert!(
+                            got.peak_dbfs.is_none(),
+                            "{at}: silent peak {:?}",
+                            got.peak_dbfs
+                        );
+                        assert!(
+                            got.rms_dbfs.is_none(),
+                            "{at}: silent rms {:?}",
+                            got.rms_dbfs
+                        );
+                    }
+                }
+            }
+            for (t, track) in m.reference.iter().enumerate() {
+                let silent = m.expected.iter().filter(|x| x.track == t).all(|x| x.silent);
+                if !silent {
+                    assert!(
+                        track.integrated_lufs.is_some(),
+                        "{name} track {t}: no loudness"
+                    );
+                    assert!(
+                        track.true_peak_dbtp.is_some(),
+                        "{name} track {t}: no true peak"
+                    );
+                }
+            }
+        }
+        let sine = &manifest.files["sine_m20_stereo.mov"].reference[0];
+        let lufs = sine.integrated_lufs.unwrap();
+        assert!(
+            (lufs - -20.0).abs() < 1.0,
+            "stereo -20 dBFS sine is about -20 LUFS, got {lufs}"
+        );
+        let tp = sine.true_peak_dbtp.unwrap();
+        assert!((tp - -20.0).abs() < 0.5, "true peak {tp}");
+        let clipped = manifest.files["clipped.mov"].reference[0]
+            .true_peak_dbtp
+            .unwrap();
+        assert!(clipped > -0.5, "clipped true peak {clipped}");
+    }
 }
