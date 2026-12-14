@@ -3,7 +3,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const SETS: &[(&str, &str)] = &[("audio", include_str!("../media/audio.toml"))];
+mod video;
+use video::{BurnIn, VideoExpect, VideoInfo};
+
+const SETS: &[(&str, &str)] = &[
+    ("audio", include_str!("../media/audio.toml")),
+    ("video", include_str!("../media/video.toml")),
+];
 
 const SAMPLE_RATE: f64 = 48_000.0;
 const VIDEO_SIZE_AND_RATE: &str = "testsrc2=size=160x90:rate=25";
@@ -36,9 +42,54 @@ struct Entry {
     #[serde(default = "default_duration")]
     duration_s: f64,
     /// Output arguments: codecs and container options.
+    #[serde(default)]
     args: Vec<String>,
     #[serde(default)]
     track: Vec<Track>,
+    /// Picture size as WxH. The default is the small audio-set picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    video_size: Option<String>,
+    /// Frame rate as ffmpeg writes it, such as 25 or 30000/1001.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    video_rate: Option<String>,
+    /// ffmpeg filters applied to the picture before the burn-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    video_filter: Option<String>,
+    /// Burn the frame number into a pixel block and as digits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    burn_in: bool,
+    /// Write this text as the file and run no ffmpeg.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    content: Option<String>,
+    /// Cut the finished file at this fraction of its media data (0 to 1, exclusive).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    truncate_media_data: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expect: Option<VideoExpect>,
+}
+
+fn parse_size(size: &str) -> Option<(u32, u32)> {
+    let (w, h) = size.split_once('x')?;
+    let (w, h) = (w.parse().ok()?, h.parse().ok()?);
+    (w > 0 && h > 0 && w % 2 == 0 && h % 2 == 0).then_some((w, h))
+}
+
+impl Entry {
+    fn size(&self) -> (u32, u32) {
+        self.video_size
+            .as_deref()
+            .and_then(parse_size)
+            .unwrap_or((160, 90))
+    }
+
+    fn rate(&self) -> &str {
+        self.video_rate.as_deref().unwrap_or("25")
+    }
+
+    /// A picture that needs a filter graph instead of a plain lavfi input.
+    fn graph_video(&self) -> bool {
+        self.video_filter.is_some() || self.burn_in
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -97,6 +148,14 @@ struct ManifestEntry {
     command: Vec<String>,
     expected: Vec<ExpectedChannel>,
     reference: Vec<Measured>,
+    /// What ffprobe reports about the picture, for files with video.
+    #[serde(default)]
+    video: Option<VideoInfo>,
+    /// The set file's expectations for the picture, already checked against `video`.
+    #[serde(default)]
+    video_expected: Option<VideoExpect>,
+    #[serde(default)]
+    burn_in: Option<BurnIn>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -125,6 +184,40 @@ fn validate(entries: &[Entry]) -> Result<(), String> {
         }
         if e.duration_s.is_nan() || e.duration_s <= 0.0 {
             return Err(format!("{name}: duration_s must be above 0"));
+        }
+        if let Some(text) = &e.content {
+            if e.video || !e.track.is_empty() || !e.args.is_empty() || text.is_empty() {
+                return Err(format!(
+                    "{name}: content needs video = false, no tracks, no args and some text"
+                ));
+            }
+            continue;
+        }
+        if let Some(size) = &e.video_size {
+            let Some((w, h)) = parse_size(size) else {
+                return Err(format!(
+                    "{name}: video_size {size:?} must be WxH with even sides"
+                ));
+            };
+            if e.burn_in && (w < video::MIN_BURN_WIDTH || h < video::MIN_BURN_HEIGHT) {
+                return Err(format!(
+                    "{name}: burn_in needs at least {}x{}",
+                    video::MIN_BURN_WIDTH,
+                    video::MIN_BURN_HEIGHT
+                ));
+            }
+        } else if e.burn_in {
+            return Err(format!("{name}: burn_in needs a video_size"));
+        }
+        if let Some(f) = e.truncate_media_data
+            && !(f > 0.0 && f < 1.0)
+        {
+            return Err(format!(
+                "{name}: truncate_media_data must be between 0 and 1"
+            ));
+        }
+        if !e.video && (e.graph_video() || e.expect.is_some()) {
+            return Err(format!("{name}: picture options need video = true"));
         }
         if !e.video && e.track.is_empty() {
             return Err(format!("{name}: no video and no audio tracks"));
@@ -252,16 +345,37 @@ fn build_command(entry: &Entry, out: &Path) -> Vec<String> {
         .into();
     let mut maps = Vec::new();
     let mut inputs = 0;
-    if entry.video {
-        a.extend(["-f".into(), "lavfi".into(), "-i".into()]);
-        a.push(format!(
-            "{VIDEO_SIZE_AND_RATE}:duration={}",
-            entry.duration_s
-        ));
-        maps.push("0:v".to_string());
-        inputs += 1;
-    }
     let mut graph = Vec::new();
+    if entry.video {
+        let (w, h) = entry.size();
+        let source = if entry.video_size.is_some() || entry.video_rate.is_some() {
+            format!(
+                "testsrc2=size={w}x{h}:rate={}:duration={}",
+                entry.rate(),
+                entry.duration_s
+            )
+        } else {
+            format!("{VIDEO_SIZE_AND_RATE}:duration={}", entry.duration_s)
+        };
+        if entry.graph_video() {
+            let mut base = source;
+            if let Some(f) = &entry.video_filter {
+                base = format!("{base},{f}");
+            }
+            if entry.burn_in {
+                graph.push(format!("{base},format=yuv420p[vbase]"));
+                graph.extend(video::burn_graph("vbase", entry.rate(), entry.duration_s));
+            } else {
+                graph.push(format!("{base}[vout]"));
+            }
+            maps.push("[vout]".to_string());
+        } else {
+            a.extend(["-f".into(), "lavfi".into(), "-i".into()]);
+            a.push(source);
+            maps.push("0:v".to_string());
+            inputs += 1;
+        }
+    }
     for (t, track) in entry.track.iter().enumerate() {
         let exprs = track_exprs(track);
         match (&track.layout, exprs.len()) {
@@ -303,6 +417,18 @@ fn build_command(entry: &Entry, out: &Path) -> Vec<String> {
 
 fn ffmpeg_program() -> PathBuf {
     std::env::var_os("ANYPLAY_REF_FFMPEG").map_or_else(|| "ffmpeg".into(), PathBuf::from)
+}
+
+fn ffprobe_program(ffmpeg: &Path) -> PathBuf {
+    if let Some(p) = std::env::var_os("ANYPLAY_REF_FFPROBE") {
+        return p.into();
+    }
+    let sibling = ffmpeg.with_file_name(format!("ffprobe{}", std::env::consts::EXE_SUFFIX));
+    if ffmpeg.parent().is_some_and(|d| !d.as_os_str().is_empty()) && sibling.is_file() {
+        sibling
+    } else {
+        "ffprobe".into()
+    }
 }
 
 fn run_ffmpeg(ffmpeg: &Path, args: &[String]) -> Result<String, String> {
@@ -448,6 +574,17 @@ struct Report {
     up_to_date: Vec<String>,
 }
 
+fn make_file(entry: &Entry, ffmpeg: &Path, out: &Path) -> Result<(), String> {
+    if let Some(text) = &entry.content {
+        return std::fs::write(out, text).map_err(|e| format!("{}: {e}", out.display()));
+    }
+    run_ffmpeg(ffmpeg, &build_command(entry, out))?;
+    if let Some(fraction) = entry.truncate_media_data {
+        video::truncate_in_media_data(out, fraction)?;
+    }
+    Ok(())
+}
+
 /// Makes every file in `sets` that is missing or whose manifest entry or FFmpeg version changed.
 fn generate(sets: &[(&str, &str)], out_dir: &Path, ffmpeg: &Path) -> Result<Report, String> {
     let mut all = Vec::new();
@@ -478,7 +615,11 @@ fn generate(sets: &[(&str, &str)], out_dir: &Path, ffmpeg: &Path) -> Result<Repo
             .to_string_lossy()
             .into_owned();
         let partial = path.with_extension(format!("partial.{ext}"));
-        let command = build_command(entry, Path::new(&entry.name));
+        let command = if entry.content.is_some() {
+            Vec::new()
+        } else {
+            build_command(entry, Path::new(&entry.name))
+        };
         let spec = serde_json::to_value(entry).map_err(|e| e.to_string())?;
         let fresh = !version_changed
             && path.is_file()
@@ -490,13 +631,29 @@ fn generate(sets: &[(&str, &str)], out_dir: &Path, ffmpeg: &Path) -> Result<Repo
             report.up_to_date.push(entry.name.clone());
             continue;
         }
-        let args = build_command(entry, &partial);
-        let made = run_ffmpeg(ffmpeg, &args).and_then(|_| {
+        let made = make_file(entry, ffmpeg, &partial).and_then(|()| {
             std::fs::rename(&partial, &path).map_err(|e| format!("{}: {e}", path.display()))
         });
         if let Err(e) = made {
             let _ = std::fs::remove_file(&partial);
             return Err(format!("{}: {e}", entry.name));
+        }
+        let mut video = None;
+        if entry.video {
+            let info = video::measure_video(
+                &ffprobe_program(ffmpeg),
+                &path,
+                entry.truncate_media_data.is_some(),
+            )
+            .map_err(|e| format!("{}: {e}", entry.name))?;
+            if let Some(want) = &entry.expect {
+                let bad = video::compare(want, &info);
+                if !bad.is_empty() {
+                    let _ = std::fs::remove_file(&path);
+                    return Err(format!("{}: {}", entry.name, bad.join("; ")));
+                }
+            }
+            video = Some(info);
         }
         let streams = entry.track.len();
         let mut reference = Vec::new();
@@ -511,6 +668,9 @@ fn generate(sets: &[(&str, &str)], out_dir: &Path, ffmpeg: &Path) -> Result<Repo
                 command,
                 expected: expected_channels(entry),
                 reference,
+                video,
+                video_expected: entry.expect.clone(),
+                burn_in: entry.burn_in.then(video::burn_in_layout),
             },
         );
         save_manifest(&manifest_path, &manifest)?;
@@ -815,8 +975,8 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The real set is made once per test run and shared by the tests below.
-    fn audio_set() -> &'static (PathBuf, Manifest) {
+    /// The real sets are made once per test run and shared by the tests below.
+    fn media_set() -> &'static (PathBuf, Manifest) {
         static SET: OnceLock<(PathBuf, Manifest)> = OnceLock::new();
         static LOCK: Mutex<()> = Mutex::new(());
         let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
@@ -831,7 +991,7 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
     #[test]
     #[ignore = "long"]
     fn gen_media_audio_set() {
-        let (dir, manifest) = audio_set();
+        let (dir, manifest) = media_set();
         let required = [
             "sine_m20_stereo.mov",
             "mono16_one_silent.mxf",
@@ -871,7 +1031,7 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
     #[test]
     #[ignore = "long"]
     fn gen_media_reference_values() {
-        let (_, manifest) = audio_set();
+        let (_, manifest) = media_set();
         for (name, m) in &manifest.files {
             assert_eq!(
                 m.expected.len(),
@@ -929,5 +1089,295 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
             .true_peak_dbtp
             .unwrap();
         assert!(clipped > -0.5, "clipped true peak {clipped}");
+    }
+
+    const VIDEO_FILES: [&str; 16] = [
+        "h264_709.mp4",
+        "h264_untagged.mp4",
+        "h264_wrong_tags.mov",
+        "hevc10_hdr10.mkv",
+        "hevc10_hdr10.mp4",
+        "hevc_hlg.mov",
+        "prores422hq.mov",
+        "prores_uhd.mov",
+        "h264.avi",
+        "h264.mxf",
+        "vfr.mkv",
+        "tc_df_2997.mov",
+        "tc_ndf_25.mxf",
+        "gop_30.mp4",
+        "truncated.mp4",
+        "not_media.txt",
+    ];
+
+    fn video_entries() -> Vec<Entry> {
+        parse_set(SETS[1].1).unwrap()
+    }
+
+    #[test]
+    fn video_set_lists_the_required_files_with_expectations() {
+        let set = video_entries();
+        let names: Vec<&str> = set.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, VIDEO_FILES);
+        let by = |n: &str| set.iter().find(|e| e.name == n).unwrap();
+        let ex = |n: &str| by(n).expect.clone().unwrap();
+        assert_eq!(ex("h264_709.mp4").color_space.as_deref(), Some("bt709"));
+        assert_eq!(ex("h264_untagged.mp4").color_space.as_deref(), Some("none"));
+        assert_eq!(
+            ex("h264_wrong_tags.mov").color_primaries.as_deref(),
+            Some("bt2020")
+        );
+        assert_eq!(ex("hevc10_hdr10.mkv"), ex("hevc10_hdr10.mp4"));
+        assert_eq!(
+            ex("hevc10_hdr10.mkv").color_transfer.as_deref(),
+            Some("smpte2084")
+        );
+        assert_eq!(ex("hevc10_hdr10.mkv").max_cll, Some(1000));
+        assert_eq!(
+            ex("hevc_hlg.mov").color_transfer.as_deref(),
+            Some("arib-std-b67")
+        );
+        assert_eq!(
+            ex("tc_df_2997.mov").timecode.as_deref(),
+            Some("10:00:00;00")
+        );
+        assert_eq!(ex("tc_ndf_25.mxf").timecode.as_deref(), Some("01:00:00:00"));
+        assert_eq!(ex("tc_ndf_25.mxf").reel_name.as_deref(), Some("REEL01"));
+        assert_eq!(ex("gop_30.mp4").keyframe_interval, Some(30));
+        assert_eq!(ex("vfr.mkv").vfr, Some(true));
+        assert_eq!(ex("truncated.mp4").truncated, Some(true));
+        assert!(by("h264_709.mp4").burn_in && by("prores422hq.mov").burn_in);
+        assert_eq!(
+            by("not_media.txt").content.as_deref().map(|t| t.is_empty()),
+            Some(false)
+        );
+        for e in &set {
+            if let Some(x) = &e.expect
+                && let (Some(frames), Some(rate)) = (x.frame_count, &x.frame_rate)
+            {
+                let (num, den) = rate.split_once('/').unwrap();
+                let fps = num.parse::<f64>().unwrap() / den.parse::<f64>().unwrap();
+                assert_eq!(frames, (e.duration_s * fps).round() as u64, "{}", e.name);
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_bad_video_specs() {
+        let head = "[[file]]\nname = \"a.mp4\"\nargs = []\n";
+        rejects(&format!("{head}burn_in = true\n"), "needs a video_size");
+        rejects(
+            &format!("{head}video_size = \"200x100\"\nburn_in = true\n"),
+            "at least",
+        );
+        rejects(&format!("{head}video_size = \"321x180\"\n"), "even sides");
+        rejects(&format!("{head}video_size = \"wide\"\n"), "WxH");
+        rejects(
+            &format!("{head}truncate_media_data = 1.0\n"),
+            "between 0 and 1",
+        );
+        rejects(
+            &format!("{head}truncate_media_data = 0.0\n"),
+            "between 0 and 1",
+        );
+        rejects(
+            "[[file]]\nname = \"a.txt\"\nvideo = false\ncontent = \"x\"\nargs = [\"-y\"]\n",
+            "content needs",
+        );
+        rejects(
+            "[[file]]\nname = \"a.txt\"\nvideo = false\ncontent = \"\"\n",
+            "content needs",
+        );
+        rejects(
+            "[[file]]\nname = \"a.txt\"\ncontent = \"x\"\n",
+            "content needs",
+        );
+        rejects(
+            "[[file]]\nname = \"a.mp4\"\nvideo = false\nburn_in = true\nvideo_size = \"320x180\"\n[[file.track]]\nchannels = [{ freq = 100.0 }]\n",
+            "picture options",
+        );
+        rejects(&format!("{head}[file.expect]\nbogus = 1\n"), "bogus");
+    }
+
+    #[test]
+    fn burn_in_command_uses_one_graph_and_maps_vout() {
+        let e = video_entries()
+            .into_iter()
+            .find(|e| e.name == "h264_709.mp4")
+            .unwrap();
+        let a = build_command(&e, Path::new("o.mp4"));
+        let graph = &a[a.iter().position(|x| x == "-filter_complex").unwrap() + 1];
+        assert!(graph.starts_with("testsrc2=size=320x180:rate=25:duration=5,scale="));
+        assert!(graph.contains("[vbase]") && graph.contains("overlay=0:16[vout]"));
+        assert!(!a.iter().any(|x| x == "-i"), "no separate input: {a:?}");
+        let map = a.iter().position(|x| x == "-map").unwrap();
+        assert_eq!(a[map + 1], "[vout]");
+    }
+
+    #[test]
+    fn plain_video_entry_is_one_lavfi_input() {
+        let e = video_entries()
+            .into_iter()
+            .find(|e| e.name == "h264_untagged.mp4")
+            .unwrap();
+        let a = build_command(&e, Path::new("o.mp4"));
+        assert!(
+            a.iter()
+                .any(|x| x == "testsrc2=size=320x180:rate=25:duration=5")
+        );
+        assert!(!a.iter().any(|x| x == "-filter_complex"));
+    }
+
+    #[test]
+    fn content_entry_has_no_command_and_is_written_as_is() {
+        let e = video_entries()
+            .into_iter()
+            .find(|e| e.name == "not_media.txt")
+            .unwrap();
+        let dir = scratch("content");
+        std::fs::create_dir_all(&dir).unwrap();
+        make_file(&e, Path::new("/nonexistent/ffmpeg"), &dir.join("n.txt")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("n.txt")).unwrap(),
+            e.content.unwrap()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn manifest_video(m: &Manifest, name: &str) -> VideoInfo {
+        m.files[name]
+            .video
+            .clone()
+            .unwrap_or_else(|| panic!("{name}: no video info"))
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn gen_media_video_set() {
+        let (dir, manifest) = media_set();
+        let mut total = 0;
+        for name in VIDEO_FILES {
+            let len = std::fs::metadata(dir.join(name))
+                .unwrap_or_else(|e| panic!("{name}: {e}"))
+                .len();
+            assert!(len > 0, "{name} is empty");
+            total += len;
+            assert!(manifest.files.contains_key(name), "{name} not in manifest");
+        }
+        assert!(total < 100 * 1024 * 1024, "video set is {total} bytes");
+        assert!(
+            std::fs::read_to_string(dir.join("not_media.txt"))
+                .unwrap()
+                .contains("not media")
+        );
+        let v = |n: &str| manifest_video(manifest, n);
+        assert_eq!(v("prores_uhd.mov").width, Some(3840));
+        assert_eq!(v("prores_uhd.mov").height, Some(2160));
+        assert_eq!(v("prores422hq.mov").codec.as_deref(), Some("prores"));
+        assert_eq!(v("h264.avi").codec.as_deref(), Some("h264"));
+        assert_eq!(v("h264.mxf").codec.as_deref(), Some("h264"));
+        for n in ["hevc10_hdr10.mkv", "hevc10_hdr10.mp4", "hevc_hlg.mov"] {
+            assert_eq!(v(n).codec.as_deref(), Some("hevc"), "{n}");
+            assert_eq!(v(n).pix_fmt.as_deref(), Some("yuv420p10le"), "{n}");
+        }
+        let cut = v("truncated.mp4");
+        assert!(cut.frame_count < cut.declared_frame_count, "{cut:?}");
+        assert!(cut.frame_count.unwrap() > 0, "the cut leaves some frames");
+        assert!(manifest.files["not_media.txt"].video.is_none());
+    }
+
+    /// Decoded luma of frame `n`, as ffmpeg's gray format.
+    fn decode_luma(file: &Path, n: u32, w: usize, h: usize) -> Vec<u8> {
+        let out = Command::new(ffmpeg_program())
+            .args(["-nostdin", "-v", "error", "-i"])
+            .arg(file)
+            .args(["-vf", &format!("select=eq(n\\,{n})"), "-frames:v", "1"])
+            .args(["-pix_fmt", "gray", "-f", "rawvideo", "-"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout.len(), w * h, "frame {n} of {}", file.display());
+        out.stdout
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn gen_media_frame_numbers() {
+        let (dir, manifest) = media_set();
+        for name in ["h264_709.mp4", "prores422hq.mov"] {
+            let burn = manifest.files[name]
+                .burn_in
+                .clone()
+                .unwrap_or_else(|| panic!("{name}: no burn_in"));
+            assert_eq!(burn, video::burn_in_layout());
+            let info = manifest_video(manifest, name);
+            let (w, h) = (info.width.unwrap() as usize, info.height.unwrap() as usize);
+            let last = info.frame_count.unwrap() as u32 - 1;
+            for n in [0, 1, 2, 37, 99, last] {
+                let luma = decode_luma(&dir.join(name), n, w, h);
+                assert_eq!(video::read_bits(&luma, w), n, "{name} bits of frame {n}");
+                assert_eq!(
+                    video::read_digits(&luma, w),
+                    Some(n),
+                    "{name} digits of frame {n}"
+                );
+            }
+        }
+        for name in ["h264_untagged.mp4", "gop_30.mp4"] {
+            assert!(manifest.files[name].burn_in.is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn gen_media_video_manifest() {
+        let (_, manifest) = media_set();
+        let set = video_entries();
+        for e in set.iter().filter(|e| e.video) {
+            let m = &manifest.files[&e.name];
+            let info = manifest_video(manifest, &e.name);
+            assert_eq!(m.video_expected, e.expect, "{}", e.name);
+            if let Some(want) = &e.expect {
+                let bad = video::compare(want, &info);
+                assert!(bad.is_empty(), "{}: {bad:?}", e.name);
+            }
+            assert!(
+                info.frame_count.is_some_and(|n| n > 0),
+                "{}: frame count",
+                e.name
+            );
+            assert!(info.frame_rate.is_some(), "{}: frame rate", e.name);
+            assert!(info.keyframe_count > 0, "{}: keyframes", e.name);
+        }
+        let v = |n: &str| manifest_video(manifest, n);
+        assert_eq!(v("gop_30.mp4").keyframe_interval, Some(30));
+        assert_eq!(v("gop_30.mp4").frame_count, Some(250));
+        assert_eq!(v("h264_709.mp4").color_space.as_deref(), Some("bt709"));
+        assert_eq!(v("h264_untagged.mp4").color_space, None);
+        assert_eq!(
+            v("h264_wrong_tags.mov").color_space.as_deref(),
+            Some("bt2020nc")
+        );
+        assert_eq!(v("tc_df_2997.mov").timecode.as_deref(), Some("10:00:00;00"));
+        assert_eq!(
+            v("tc_df_2997.mov").frame_rate.as_deref(),
+            Some("30000/1001")
+        );
+        assert_eq!(v("tc_ndf_25.mxf").reel_name.as_deref(), Some("REEL01"));
+        assert!(v("vfr.mkv").vfr && !v("h264_709.mp4").vfr);
+        let hdr = v("hevc10_hdr10.mp4");
+        let kinds: Vec<&str> = hdr
+            .side_data
+            .iter()
+            .filter_map(|d| d["side_data_type"].as_str())
+            .collect();
+        assert!(kinds.contains(&"Mastering display metadata"), "{kinds:?}");
+        assert!(kinds.contains(&"Content light level metadata"), "{kinds:?}");
+        assert!(v("hevc_hlg.mov").side_data.is_empty());
     }
 }
