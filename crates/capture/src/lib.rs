@@ -4,6 +4,8 @@ use std::time::Duration;
 
 #[cfg(target_os = "macos")]
 mod macos;
+pub mod pairing;
+pub mod url;
 
 /// System permission for one kind of input. `Denied` includes parental or MDM restriction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
