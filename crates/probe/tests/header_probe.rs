@@ -485,9 +485,57 @@ fn locate_tools() {
     s.path_var = None;
     s.exe_dir = Some(root.join("empty"));
     match s.locate().unwrap_err() {
-        ProbeError::ToolNotFound { tried } => assert_eq!(tried, [root.join("empty").join(exe)]),
+        ProbeError::ToolNotFound { tried } => assert_eq!(
+            tried,
+            [
+                root.join("empty").join("runtime").join(exe),
+                root.join("empty").join(exe)
+            ]
+        ),
         e => panic!("{e:?}"),
     }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The Windows package keeps the tools in `runtime\` beside the exe, with their DLLs.
+#[test]
+fn tool_lookup_prefers_runtime_dir() {
+    let root = scratch("locate-runtime");
+    let exe = if cfg!(windows) {
+        "ffprobe.exe"
+    } else {
+        "ffprobe"
+    };
+    let make = |dir: &Path| {
+        std::fs::create_dir_all(dir).unwrap();
+        let p = dir.join(exe);
+        std::fs::write(&p, b"").unwrap();
+        p
+    };
+    let pkg = root.join("AnyPlay");
+    let in_runtime = make(&pkg.join("runtime"));
+    let beside = make(&pkg);
+    let path_dir = root.join("path");
+    let on_path = make(&path_dir);
+    let mut s = ToolSearch {
+        exe_dir: Some(pkg.clone()),
+        deps_dir: Some(root.join("deps")),
+        path_var: Some(std::env::join_paths([path_dir]).unwrap()),
+        ..ToolSearch::default()
+    };
+    assert_eq!(s.locate().unwrap(), in_runtime, "runtime first");
+    std::fs::remove_file(&in_runtime).unwrap();
+    assert_eq!(s.locate().unwrap(), beside, "then next to the exe");
+    std::fs::remove_file(&beside).unwrap();
+    assert_eq!(s.locate().unwrap(), on_path, "then PATH, for development");
+    // A folder named like the tool is not the tool.
+    std::fs::create_dir_all(pkg.join("runtime").join(exe)).unwrap();
+    assert_eq!(s.locate().unwrap(), on_path);
+    s.path_var = None;
+    assert!(matches!(
+        s.locate().unwrap_err(),
+        ProbeError::ToolNotFound { .. }
+    ));
     let _ = std::fs::remove_dir_all(&root);
 }
 

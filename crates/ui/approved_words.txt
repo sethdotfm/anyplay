@@ -183,3 +183,6 @@ opengl
 driver
 install
 graphics
+# Start error box (Windows package)
+folder
+again

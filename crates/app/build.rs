@@ -6,6 +6,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=MPV_LIB_DIR");
     println!("cargo:rerun-if-env-changed=CARGO_TARGET_DIR");
     println!("cargo:rerun-if-changed=build.rs");
+    // main.rs reads it with option_env!: the packaged Windows exe requires runtime\.
+    println!("cargo:rerun-if-env-changed=ANYPLAY_PACKAGED");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if os != "macos" {
         return;

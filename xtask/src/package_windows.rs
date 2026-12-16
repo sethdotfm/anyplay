@@ -1,6 +1,9 @@
-//! The Windows zip of SPEC 13: one folder with `anyplay.exe`, `libmpv-2.dll`, the FFmpeg DLLs,
-//! `ffprobe.exe`, `ffmpeg.exe` and the license texts. The program links the MSVC target, and
-//! the DLLs come from the mingw cross build in `target/deps/windows-x64`.
+//! The Windows zip of SPEC 13: one folder with `AnyPlay.exe`, `runtime\` (`libmpv-2.dll`, the
+//! FFmpeg DLLs, `ffprobe.exe`, `ffmpeg.exe`) and `licenses\`. The program links the MSVC target,
+//! and the DLLs come from the mingw cross build in `target/deps/windows-x64`.
+//!
+//! The exe delay-loads libmpv, so Windows does not look for it at start; `main` adds
+//! `runtime\` to the DLL search first. The tools sit beside their DLLs and need nothing extra.
 //!
 //! The icon, the manifest (DPI awareness) and the windows subsystem go in at link time from
 //! here, so `crates/app` stays free of Windows build code and dev builds keep their console.
@@ -11,12 +14,19 @@ use crate::package::{
     dir_size, run_checked, size_verdict, summary, target_dir, version, workspace_root,
     write_notices,
 };
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const PLATFORM: &str = "windows-x64";
 const TARGET: &str = "x86_64-pc-windows-msvc";
 const TOOLS: [&str; 2] = ["ffprobe.exe", "ffmpeg.exe"];
+const EXE_NAME: &str = "AnyPlay.exe";
+const RUNTIME: &str = "runtime";
+const LICENSES: &str = "licenses";
+const LIBMPV: &str = "libmpv-2.dll";
+/// Set at compile time of the packaged exe: `main` then requires `runtime\`.
+const PACKAGED_ENV: &str = "ANYPLAY_PACKAGED";
 const SUBSYSTEM_WINDOWS: u16 = 2;
 
 /// Windows ships these in System32 on every supported version. Names are lower case.
@@ -115,7 +125,8 @@ pub fn build() -> Result<Built, String> {
     }
     let deps = deps_dir()?;
     let res = compile_resources()?;
-    let exe = build_release(&res)?;
+    let mpv_lib = msvc_import_lib(&deps)?;
+    let exe = build_release(&res, &mpv_lib)?;
     let bytes = std::fs::read(&exe).map_err(|e| format!("{}: {e}", exe.display()))?;
     if pe::subsystem(&bytes) != Some(SUBSYSTEM_WINDOWS) {
         return Err(format!(
@@ -123,6 +134,7 @@ pub fn build() -> Result<Built, String> {
             exe.display()
         ));
     }
+    check_delay_load(&bytes)?;
     stage_and_zip(&exe, &deps)
 }
 
@@ -138,20 +150,24 @@ fn deps_dir() -> Result<PathBuf, String> {
     }
 }
 
-/// Stages the folder and zips it. The host does not matter, so tests can run it with a stand-in exe.
 pub fn stage_and_zip(exe: &Path, deps: &Path) -> Result<Built, String> {
+    stage_and_zip_into(exe, deps, &target_dir().join("package").join("windows"))
+}
+
+/// Stages the folder in `out_dir` and zips it. The host does not matter, so tests can run it
+/// with a stand-in exe.
+pub fn stage_and_zip_into(exe: &Path, deps: &Path, out_dir: &Path) -> Result<Built, String> {
     let version = version()?;
-    let out_dir = target_dir().join("package").join("windows");
     if out_dir.exists() {
-        std::fs::remove_dir_all(&out_dir).map_err(|e| e.to_string())?;
+        std::fs::remove_dir_all(out_dir).map_err(|e| e.to_string())?;
     }
     let folder = out_dir.join(folder_name(&version));
     stage(exe, deps, &folder)?;
-    let missing = missing_imports(&folder)?;
-    if !missing.is_empty() {
+    let problems = layout_problems(&folder)?;
+    if !problems.is_empty() {
         return Err(format!(
-            "imports that the package does not hold:\n{}",
-            missing.join("\n")
+            "the package folder is wrong:\n{}",
+            problems.join("\n")
         ));
     }
     let zip = out_dir.join(format!("{}.zip", folder_name(&version)));
@@ -161,7 +177,7 @@ pub fn stage_and_zip(exe: &Path, deps: &Path) -> Result<Built, String> {
             .args(["-a", "-c", "-f"])
             .arg(&zip)
             .arg("-C")
-            .arg(&out_dir)
+            .arg(out_dir)
             .arg(folder_name(&version)),
     )?;
     Ok(Built { folder, zip })
@@ -170,10 +186,16 @@ pub fn stage_and_zip(exe: &Path, deps: &Path) -> Result<Built, String> {
 fn bsdtar() -> PathBuf {
     if cfg!(windows) {
         let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
-        PathBuf::from(root).join("System32").join("tar.exe")
-    } else {
-        PathBuf::from("tar")
+        return PathBuf::from(root).join("System32").join("tar.exe");
     }
+    // macOS `tar` is bsdtar; on Linux GNU tar cannot write a zip, so take bsdtar when present.
+    std::env::var_os("PATH")
+        .and_then(|p| {
+            std::env::split_paths(&p)
+                .map(|d| d.join("bsdtar"))
+                .find(|t| t.is_file())
+        })
+        .unwrap_or_else(|| PathBuf::from("tar"))
 }
 
 /// What to copy from `deps/<platform>/bin`, as file names. Every DLL goes in, so a library that
@@ -212,7 +234,11 @@ pub fn files_from_deps(bin_names: &[String]) -> Result<Vec<String>, String> {
 }
 
 fn stage(exe: &Path, deps: &Path, folder: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let runtime = folder.join(RUNTIME);
+    let licenses = folder.join(LICENSES);
+    for dir in [&runtime, &licenses] {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
     let bin = deps.join("bin");
     let names: Vec<String> = std::fs::read_dir(&bin)
         .map_err(|e| format!("{}: {e}", bin.display()))?
@@ -221,12 +247,12 @@ fn stage(exe: &Path, deps: &Path, folder: &Path) -> Result<(), String> {
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
     for name in files_from_deps(&names)? {
-        std::fs::copy(bin.join(&name), folder.join(&name))
+        std::fs::copy(bin.join(&name), runtime.join(&name))
             .map_err(|e| format!("cannot copy {name}: {e}"))?;
     }
-    std::fs::copy(exe, folder.join("anyplay.exe"))
+    std::fs::copy(exe, folder.join(EXE_NAME))
         .map_err(|e| format!("cannot copy {}: {e}", exe.display()))?;
-    write_notices(folder, PLATFORM)
+    write_notices(&licenses, PLATFORM)
 }
 
 fn is_pe(name: &str) -> bool {
@@ -267,7 +293,8 @@ pub fn missing_imports(folder: &Path) -> Result<Vec<String>, String> {
             .map(|e| e.path())
             .ok_or("file vanished")?;
         let data = std::fs::read(&path).map_err(|e| e.to_string())?;
-        let imports = pe::imports(&data).ok_or_else(|| format!("{file} is not a PE file"))?;
+        let mut imports = pe::imports(&data).ok_or_else(|| format!("{file} is not a PE file"))?;
+        imports.extend(delay_imports(&data).ok_or_else(|| format!("{file}: bad delay table"))?);
         for imp in imports {
             let imp = imp.to_ascii_lowercase();
             if !files.contains(&imp) && !system_dll(&imp) {
@@ -276,6 +303,130 @@ pub fn missing_imports(folder: &Path) -> Result<Vec<String>, String> {
         }
     }
     Ok(missing)
+}
+
+/// Faults of the staged or unzipped folder: anything at the root but the exe and the two
+/// folders, an exe import that Windows cannot resolve before `runtime\\` is on the DLL search,
+/// and an import of a `runtime\\` file that neither the folder nor Windows holds.
+pub fn layout_problems(folder: &Path) -> Result<Vec<String>, String> {
+    let mut problems = Vec::new();
+    let mut root: Vec<String> = std::fs::read_dir(folder)
+        .map_err(|e| format!("{}: {e}", folder.display()))?
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    root.sort();
+    let want = [EXE_NAME, LICENSES, RUNTIME];
+    for name in root.iter().filter(|n| !want.contains(&n.as_str())) {
+        problems.push(format!("not allowed at the folder root: {name}"));
+    }
+    for name in want.iter().filter(|w| !root.iter().any(|n| n == *w)) {
+        problems.push(format!("missing at the folder root: {name}"));
+    }
+    let runtime = folder.join(RUNTIME);
+    let shipped: Vec<String> = std::fs::read_dir(&runtime)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().to_ascii_lowercase())
+        .collect();
+    if let Ok(exe) = std::fs::read(folder.join(EXE_NAME)) {
+        let at_start = pe::imports(&exe).ok_or(format!("{EXE_NAME} is not a PE file"))?;
+        for imp in at_start.iter().map(|i| i.to_ascii_lowercase()) {
+            if !system_dll(&imp) {
+                problems.push(format!(
+                    "{EXE_NAME} imports {imp} at start, before runtime\\ is on the DLL search"
+                ));
+            }
+        }
+        let delayed = delay_imports(&exe).ok_or(format!("{EXE_NAME}: bad delay table"))?;
+        for imp in delayed.iter().map(|i| i.to_ascii_lowercase()) {
+            if !shipped.contains(&imp) && !system_dll(&imp) {
+                problems.push(format!(
+                    "{EXE_NAME} delay-loads {imp}, which runtime\\ does not hold"
+                ));
+            }
+        }
+    }
+    if runtime.is_dir() {
+        problems.extend(missing_imports(&runtime)?);
+    }
+    Ok(problems)
+}
+
+/// libmpv must be in the delay-load table: in the normal table Windows would look for it before
+/// `main` runs, in the exe folder and on PATH only.
+pub fn check_delay_load(exe: &[u8]) -> Result<(), String> {
+    let is_mpv = |n: &String| n.eq_ignore_ascii_case(LIBMPV);
+    let normal = pe::imports(exe).ok_or("the exe is not a PE file")?;
+    if normal.iter().any(is_mpv) {
+        return Err(format!("the exe imports {LIBMPV} at start"));
+    }
+    let delayed = delay_imports(exe).ok_or("the exe has a bad delay-load table")?;
+    if !delayed.iter().any(is_mpv) {
+        return Err(format!("the exe does not delay-load {LIBMPV}"));
+    }
+    Ok(())
+}
+
+/// DLL names in the delay-load table (data directory 13). MSVC writes RVA-based descriptors
+/// (attribute bit 0); the old VA form is refused rather than misread.
+pub fn delay_imports(data: &[u8]) -> Option<Vec<String>> {
+    let u16_at = |o: usize| -> Option<usize> {
+        Some(u16::from_le_bytes(data.get(o..o + 2)?.try_into().ok()?) as usize)
+    };
+    let u32_at = |o: usize| -> Option<usize> {
+        Some(u32::from_le_bytes(data.get(o..o + 4)?.try_into().ok()?) as usize)
+    };
+    if data.get(0..2)? != b"MZ" {
+        return None;
+    }
+    let pe = u32_at(0x3c)?;
+    if data.get(pe..pe + 4)? != b"PE\0\0" {
+        return None;
+    }
+    let nsections = u16_at(pe + 6)?;
+    let opt = pe + 24;
+    let dirs = match u16_at(opt)? {
+        0x20b => opt + 112,
+        0x10b => opt + 96,
+        _ => return None,
+    };
+    if u32_at(dirs - 4)? <= 13 {
+        return Some(Vec::new());
+    }
+    let rva = u32_at(dirs + 13 * 8)?;
+    if rva == 0 {
+        return Some(Vec::new());
+    }
+    let table = opt + u16_at(pe + 20)?;
+    let offset = |rva: usize| -> Option<usize> {
+        (0..nsections).find_map(|i| {
+            let s = table + i * 40;
+            let (vs, va, rs, raw) = (
+                u32_at(s + 8)?,
+                u32_at(s + 12)?,
+                u32_at(s + 16)?,
+                u32_at(s + 20)?,
+            );
+            (rva >= va && rva < va + vs.max(rs)).then_some(raw + rva - va)
+        })
+    };
+    let mut at = offset(rva)?;
+    let mut names = Vec::new();
+    loop {
+        let name_rva = u32_at(at + 4)?;
+        if name_rva == 0 {
+            return Some(names);
+        }
+        if u32_at(at)? & 1 == 0 {
+            return None;
+        }
+        let rest = data.get(offset(name_rva)?..)?;
+        let end = rest.iter().position(|&b| b == 0)?;
+        names.push(String::from_utf8_lossy(&rest[..end]).into_owned());
+        at += 32;
+    }
 }
 
 /// rc.exe from PATH, else the newest Windows SDK under Program Files (x86).
@@ -336,11 +487,86 @@ fn rustflags(res: &Path) -> String {
         "-Clink-arg=/SUBSYSTEM:WINDOWS".to_string(),
         "-Clink-arg=/ENTRY:mainCRTStartup".to_string(),
         format!("-Clink-arg={}", res.display()),
+        // Windows looks for a normal import before `main`; a delay-load waits for first use.
+        format!("-Clink-arg=/DELAYLOAD:{LIBMPV}"),
+        "-Clink-arg=delayimp.lib".to_string(),
     ]
     .join("\x1f")
 }
 
-fn build_release(res: &Path) -> Result<PathBuf, String> {
+fn build_env(mpv_lib: &Path) -> Vec<(&'static str, OsString)> {
+    vec![
+        ("ANYPLAY_REQUIRE_MPV", "1".into()),
+        (PACKAGED_ENV, "windows".into()),
+        ("MPV_LIB_DIR", mpv_lib.into()),
+    ]
+}
+
+/// link.exe ignores /DELAYLOAD for the dlltool `mpv.lib` in the deps (LNK4199): it only
+/// delay-loads from the short import format that lib.exe writes. So rebuild it from mpv.def.
+fn msvc_import_lib(deps: &Path) -> Result<PathBuf, String> {
+    let def = deps.join("lib").join("mpv.def");
+    if !def.is_file() {
+        return Err(format!("{} is missing: rebuild the deps", def.display()));
+    }
+    let dir = target_dir().join("package").join("mpv-msvc");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    run_checked(Command::new(find_lib_exe()?).args(import_lib_args(&def, &dir.join("mpv.lib"))))?;
+    Ok(dir)
+}
+
+fn import_lib_args(def: &Path, out: &Path) -> Vec<String> {
+    vec![
+        "/nologo".into(),
+        "/machine:x64".into(),
+        format!("/def:{}", def.display()),
+        format!("/name:{LIBMPV}"),
+        format!("/out:{}", out.display()),
+    ]
+}
+
+/// lib.exe is not on PATH outside a developer prompt; vswhere ships with every VS install.
+fn find_lib_exe() -> Result<PathBuf, String> {
+    let pf =
+        std::env::var("ProgramFiles(x86)").unwrap_or_else(|_| "C:\\Program Files (x86)".into());
+    let vswhere = Path::new(&pf)
+        .join("Microsoft Visual Studio")
+        .join("Installer")
+        .join("vswhere.exe");
+    let out = Command::new(&vswhere)
+        .args([
+            "-latest",
+            "-products",
+            "*",
+            "-requires",
+            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+            "-find",
+            "VC\\Tools\\MSVC\\**\\bin\\Hostx64\\x64\\lib.exe",
+        ])
+        .output()
+        .map_err(|e| format!("{}: {e}", vswhere.display()))?;
+    newest_msvc_tool(&String::from_utf8_lossy(&out.stdout))
+        .ok_or_else(|| "lib.exe not found: install the MSVC build tools".into())
+}
+
+/// The path under `MSVC\<version>\` with the highest version, compared by number parts.
+fn newest_msvc_tool(vswhere_out: &str) -> Option<PathBuf> {
+    let key = |line: &str| -> Vec<u32> {
+        line.split('\\')
+            .skip_while(|p| !p.eq_ignore_ascii_case("MSVC"))
+            .nth(1)
+            .map(|v| v.split('.').filter_map(|p| p.parse().ok()).collect())
+            .unwrap_or_default()
+    };
+    vswhere_out
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .max_by_key(|l| key(l))
+        .map(PathBuf::from)
+}
+
+fn build_release(res: &Path, mpv_lib: &Path) -> Result<PathBuf, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     // `--target` keeps these flags off the build scripts.
     run_checked(
@@ -348,7 +574,7 @@ fn build_release(res: &Path) -> Result<PathBuf, String> {
             .args(["build", "--release", "-p", "anyplay", "--target", TARGET])
             .env("CARGO_ENCODED_RUSTFLAGS", rustflags(res))
             .env_remove("RUSTFLAGS")
-            .env("ANYPLAY_REQUIRE_MPV", "1")
+            .envs(build_env(mpv_lib))
             .current_dir(workspace_root()),
     )?;
     let exe = target_dir()
@@ -365,6 +591,7 @@ fn build_release(res: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
@@ -473,11 +700,13 @@ mod tests {
     fn rustflags_are_one_encoded_list_with_the_paths_intact() {
         let flags = rustflags(Path::new("C:\\a b\\anyplay.res"));
         let parts: Vec<&str> = flags.split('\x1f').collect();
-        assert_eq!(parts.len(), 4);
+        assert_eq!(parts.len(), 6);
         assert!(parts.contains(&"-Clink-arg=/SUBSYSTEM:WINDOWS"));
         assert!(parts.contains(&"-Clink-arg=/ENTRY:mainCRTStartup"));
         assert!(parts.contains(&"-Ctarget-feature=+crt-static"));
         assert!(parts.contains(&"-Clink-arg=C:\\a b\\anyplay.res"));
+        assert!(parts.contains(&"-Clink-arg=/DELAYLOAD:libmpv-2.dll"));
+        assert!(parts.contains(&"-Clink-arg=delayimp.lib"));
     }
 
     #[test]
@@ -519,6 +748,236 @@ mod tests {
         assert_eq!(folder_name("0.1.0"), "AnyPlay-0.1.0-windows-x64");
     }
 
+    /// A PE32+ image with a normal import table and a delay-load table, as MSVC writes them
+    /// (attribute 1: the delay descriptors hold RVAs).
+    pub(super) fn image_with_delay(imports: &[&str], delayed: &[&str]) -> Vec<u8> {
+        let va = 0x1000usize;
+        let raw = 0x400usize;
+        let imp = 0;
+        let del = (imports.len() + 1) * 20;
+        let strings = del + (delayed.len() + 1) * 32;
+        let mut sec = vec![0u8; strings];
+        for (i, name) in imports.iter().chain(delayed).enumerate() {
+            let rva = (va + sec.len()) as u32;
+            sec.extend_from_slice(name.as_bytes());
+            sec.push(0);
+            if i < imports.len() {
+                let at = imp + i * 20 + 12;
+                sec[at..at + 4].copy_from_slice(&rva.to_le_bytes());
+            } else {
+                let at = del + (i - imports.len()) * 32;
+                sec[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+                sec[at + 4..at + 8].copy_from_slice(&rva.to_le_bytes());
+            }
+        }
+        let mut d = vec![0u8; raw];
+        d[0..2].copy_from_slice(b"MZ");
+        let pe = 0x80usize;
+        d[0x3c..0x40].copy_from_slice(&(pe as u32).to_le_bytes());
+        d[pe..pe + 4].copy_from_slice(b"PE\0\0");
+        d[pe + 6..pe + 8].copy_from_slice(&1u16.to_le_bytes());
+        d[pe + 20..pe + 22].copy_from_slice(&240u16.to_le_bytes());
+        let opt = pe + 24;
+        d[opt..opt + 2].copy_from_slice(&0x20bu16.to_le_bytes());
+        d[opt + 108..opt + 112].copy_from_slice(&16u32.to_le_bytes());
+        let dirs = opt + 112;
+        if !imports.is_empty() {
+            d[dirs + 8..dirs + 12].copy_from_slice(&((va + imp) as u32).to_le_bytes());
+        }
+        if !delayed.is_empty() {
+            let at = dirs + 13 * 8;
+            d[at..at + 4].copy_from_slice(&((va + del) as u32).to_le_bytes());
+        }
+        let s = opt + 240;
+        d[s + 8..s + 12].copy_from_slice(&(sec.len() as u32).to_le_bytes());
+        d[s + 12..s + 16].copy_from_slice(&(va as u32).to_le_bytes());
+        d[s + 16..s + 20].copy_from_slice(&(sec.len() as u32).to_le_bytes());
+        d[s + 20..s + 24].copy_from_slice(&(raw as u32).to_le_bytes());
+        d.extend_from_slice(&sec);
+        d
+    }
+
+    /// The stand-in for the real exe: Windows DLLs at start, libmpv on first use.
+    fn standin_exe() -> Vec<u8> {
+        image_with_delay(&["KERNEL32.dll", "USER32.dll"], &[LIBMPV])
+    }
+
+    /// A deps folder of small PE files with the real names and the real import shape.
+    fn fake_deps(tag: &str) -> PathBuf {
+        let deps = temp(tag);
+        let bin = deps.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for name in DEPS_BIN {
+            let imports: &[&str] = match *name {
+                "libmpv-2.dll" => &["kernel32.dll", "avcodec-63.dll", "avformat-63.dll"],
+                "ffprobe.exe" | "ffmpeg.exe" => &["kernel32.dll", "avformat-63.dll"],
+                _ => &["kernel32.dll"],
+            };
+            std::fs::write(bin.join(name), pe::build_test_image(imports, &[])).unwrap();
+        }
+        std::fs::write(bin.join("mpv.def"), "EXPORTS").unwrap();
+        deps
+    }
+
+    /// Names directly under the one folder of a zip listing.
+    fn zip_root(entries: &[String], root: &str) -> BTreeSet<String> {
+        entries
+            .iter()
+            .filter_map(|e| e.strip_prefix(&format!("{root}/")))
+            .filter_map(|rest| rest.split('/').next())
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn list_zip(zip: &Path) -> Vec<String> {
+        let out = Command::new(bsdtar()).arg("-tf").arg(zip).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn windows_zip_layout() {
+        let deps = fake_deps("layout-deps");
+        let out = temp("layout-out");
+        let exe = out.join("built.exe");
+        std::fs::write(&exe, standin_exe()).unwrap();
+        let built = stage_and_zip_into(&exe, &deps, &out.join("pkg")).unwrap();
+        let root = folder_name(&version().unwrap());
+        let entries = list_zip(&built.zip);
+        assert!(
+            entries.iter().all(|e| e.starts_with(&format!("{root}/"))),
+            "one folder: {entries:?}"
+        );
+        assert_eq!(
+            zip_root(&entries, &root),
+            BTreeSet::from([EXE_NAME.into(), "licenses".into(), "runtime".into()]),
+            "{entries:?}"
+        );
+        let has = |f: &str| entries.iter().any(|e| e == &format!("{root}/{f}"));
+        for f in DEPS_BIN {
+            assert!(has(&format!("runtime/{f}")), "missing runtime/{f}");
+        }
+        assert!(!entries.iter().any(|e| e.ends_with("mpv.def")));
+        for (_, name) in crate::package::NOTICE_FILES {
+            assert!(has(&format!("licenses/{name}")), "missing licenses/{name}");
+        }
+        assert!(has("licenses/SOURCES.txt"));
+        assert_eq!(
+            layout_problems(&built.folder).unwrap(),
+            Vec::<String>::new()
+        );
+        std::fs::remove_dir_all(&deps).unwrap();
+        std::fs::remove_dir_all(&out).unwrap();
+    }
+
+    #[test]
+    fn delay_imports_are_read_from_the_delay_table() {
+        let img = image_with_delay(&["KERNEL32.dll"], &["libmpv-2.dll", "other.dll"]);
+        assert_eq!(pe::imports(&img).unwrap(), ["KERNEL32.dll"]);
+        assert_eq!(delay_imports(&img).unwrap(), ["libmpv-2.dll", "other.dll"]);
+        let plain = pe::build_test_image(&["libmpv-2.dll"], &[]);
+        assert_eq!(delay_imports(&plain).unwrap(), Vec::<String>::new());
+        assert_eq!(delay_imports(b"MZ"), None);
+        let mut cut = img.clone();
+        cut.truncate(0x400 + 30);
+        assert_eq!(delay_imports(&cut), None, "a cut image must not panic");
+    }
+
+    #[test]
+    fn delay_load_check_refuses_libmpv_in_the_normal_import_table() {
+        assert_eq!(check_delay_load(&standin_exe()), Ok(()));
+        let err = check_delay_load(&image_with_delay(&["kernel32.dll", "libmpv-2.dll"], &[]))
+            .unwrap_err();
+        assert!(err.contains("imports libmpv-2.dll at start"), "{err}");
+        let err = check_delay_load(&image_with_delay(&["kernel32.dll"], &[])).unwrap_err();
+        assert!(err.contains("does not delay-load libmpv-2.dll"), "{err}");
+        // The loader compares names without case.
+        let upper = image_with_delay(&["kernel32.dll"], &["LIBMPV-2.DLL"]);
+        assert_eq!(check_delay_load(&upper), Ok(()));
+        assert!(check_delay_load(b"text").is_err());
+    }
+
+    #[test]
+    fn layout_problems_name_each_fault() {
+        let dir = temp("problems");
+        std::fs::create_dir_all(dir.join("runtime")).unwrap();
+        std::fs::write(
+            dir.join(EXE_NAME),
+            image_with_delay(&["kernel32.dll", "avutil-61.dll"], &[LIBMPV]),
+        )
+        .unwrap();
+        std::fs::write(dir.join("ffprobe.exe"), standin_exe()).unwrap();
+        std::fs::write(
+            dir.join("runtime").join("avutil-61.dll"),
+            image_with_delay(&["kernel32.dll"], &["gone.dll"]),
+        )
+        .unwrap();
+        let problems = layout_problems(&dir).unwrap();
+        assert_eq!(
+            problems,
+            [
+                "not allowed at the folder root: ffprobe.exe",
+                "missing at the folder root: licenses",
+                "AnyPlay.exe imports avutil-61.dll at start, before runtime\\ is on the DLL search",
+                "AnyPlay.exe delay-loads libmpv-2.dll, which runtime\\ does not hold",
+                "avutil-61.dll imports gone.dll",
+            ]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_package_build_requires_the_runtime_folder_in_the_exe() {
+        // main.rs reads this at compile time: a packaged exe must find runtime\ or say so.
+        let env = build_env(Path::new("x"));
+        assert!(env.contains(&(PACKAGED_ENV, "windows".into())), "{env:?}");
+    }
+
+    #[test]
+    fn the_package_build_links_the_msvc_import_library() {
+        // link.exe ignores /DELAYLOAD for a dlltool import library (LNK4199).
+        let dir = Path::new("C:\\t\\package\\mpv-msvc");
+        let env = build_env(dir);
+        assert!(env.contains(&("MPV_LIB_DIR", dir.into())), "{env:?}");
+    }
+
+    #[test]
+    fn import_lib_args_name_the_def_machine_and_dll() {
+        let args = import_lib_args(Path::new("C:\\d\\mpv.def"), Path::new("C:\\o\\mpv.lib"));
+        assert_eq!(
+            args,
+            [
+                "/nologo",
+                "/machine:x64",
+                "/def:C:\\d\\mpv.def",
+                "/name:libmpv-2.dll",
+                "/out:C:\\o\\mpv.lib",
+            ]
+        );
+    }
+
+    #[test]
+    fn newest_msvc_tool_compares_versions_by_number() {
+        let found = "C:\\VS\\VC\\Tools\\MSVC\\14.9.1\\bin\\Hostx64\\x64\\lib.exe\r\n\
+            C:\\VS\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\lib.exe\r\n\
+            C:\\VS\\VC\\Tools\\MSVC\\14.38.33130\\bin\\Hostx64\\x64\\lib.exe\r\n";
+        assert_eq!(
+            newest_msvc_tool(found),
+            Some(PathBuf::from(
+                "C:\\VS\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\lib.exe"
+            ))
+        );
+        assert_eq!(newest_msvc_tool(""), None);
+    }
+
     fn temp(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("anyplay-win-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -527,7 +986,7 @@ mod tests {
     }
 
     // The package tests run on Windows CI against the real exe. On another host they stage a
-    // stand-in exe (a PE file that imports kernel32), so the layout and the dependency walk are
+    // stand-in exe (a PE file that delay-loads libmpv), so the layout and the dependency walk are
     // still checked against the real DLLs from target/deps/windows-x64.
     mod package {
         use super::*;
@@ -542,25 +1001,12 @@ mod tests {
                     } else {
                         let dir = temp("standin");
                         let exe = dir.join("anyplay.exe");
-                        std::fs::write(
-                            &exe,
-                            pe::build_test_image(&["kernel32.dll", "libmpv-2.dll"], &[]),
-                        )
-                        .map_err(|e| e.to_string())?;
+                        std::fs::write(&exe, standin_exe()).map_err(|e| e.to_string())?;
                         stage_and_zip(&exe, &deps_dir()?)
                     }
                 })
                 .as_ref()
                 .unwrap_or_else(|e| panic!("cannot build the package: {e}"))
-        }
-
-        fn list_zip(zip: &Path) -> Vec<String> {
-            let out = Command::new(bsdtar()).arg("-tf").arg(zip).output().unwrap();
-            assert!(out.status.success());
-            String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .map(str::to_string)
-                .collect()
         }
 
         fn unzip(zip: &Path, tag: &str) -> PathBuf {
@@ -586,9 +1032,13 @@ mod tests {
                 entries.iter().all(|e| e.starts_with(&format!("{root}/"))),
                 "one folder: {entries:?}"
             );
+            assert_eq!(
+                zip_root(&entries, &root),
+                BTreeSet::from([EXE_NAME.into(), LICENSES.into(), RUNTIME.into()]),
+                "{entries:?}"
+            );
             let has = |f: &str| entries.iter().any(|e| e == &format!("{root}/{f}"));
             for f in [
-                "anyplay.exe",
                 "libmpv-2.dll",
                 "avcodec-63.dll",
                 "avformat-63.dll",
@@ -599,6 +1049,13 @@ mod tests {
                 "swresample-7.dll",
                 "ffprobe.exe",
                 "ffmpeg.exe",
+            ] {
+                assert!(
+                    has(&format!("runtime/{f}")),
+                    "missing runtime/{f} in {entries:?}"
+                );
+            }
+            for f in [
                 "GPL-3.0.txt",
                 "LGPL-2.1.txt",
                 "THIRD-PARTY-NOTICES.txt",
@@ -606,7 +1063,10 @@ mod tests {
                 "OFL-Mono.txt",
                 "SOURCES.txt",
             ] {
-                assert!(has(f), "missing {f} in {entries:?}");
+                assert!(
+                    has(&format!("licenses/{f}")),
+                    "missing licenses/{f} in {entries:?}"
+                );
             }
             assert_eq!(
                 b.zip.file_name().unwrap().to_string_lossy(),
@@ -618,10 +1078,10 @@ mod tests {
         #[ignore = "long"]
         fn zip_no_missing_dlls() {
             let dir = unzip(&built().zip, "nomissing");
-            let missing = missing_imports(&dir).unwrap();
-            assert!(missing.is_empty(), "{}", missing.join("\n"));
+            let problems = layout_problems(&dir).unwrap();
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
             // Every PE file was seen, not just a subset.
-            let pes = std::fs::read_dir(&dir)
+            let pes = std::fs::read_dir(dir.join(RUNTIME))
                 .unwrap()
                 .filter_map(|e| e.ok())
                 .filter(|e| is_pe(&e.file_name().to_string_lossy()))
@@ -630,23 +1090,53 @@ mod tests {
             std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
         }
 
+        /// The real exe from the zip, read through its PE tables.
+        #[cfg(windows)]
+        #[test]
+        #[ignore = "long"]
+        fn exe_delay_loads_libmpv() {
+            let dir = unzip(&built().zip, "delayload");
+            let exe = std::fs::read(dir.join(EXE_NAME)).unwrap();
+            let delayed = delay_imports(&exe).unwrap();
+            assert!(
+                delayed.iter().any(|n| n.eq_ignore_ascii_case(LIBMPV)),
+                "delay table: {delayed:?}"
+            );
+            let normal = pe::imports(&exe).unwrap();
+            assert!(
+                !normal.iter().any(|n| n.eq_ignore_ascii_case(LIBMPV)),
+                "import table: {normal:?}"
+            );
+            std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+        }
+
+        /// Unzips to a path with a space, away from the checkout and its target/deps.
+        #[cfg(windows)]
+        fn moved_package(tag: &str) -> PathBuf {
+            let dir = unzip(&built().zip, tag);
+            let moved = dir.parent().unwrap().join("Any Play");
+            std::fs::rename(&dir, &moved).unwrap();
+            moved
+        }
+
+        /// System directories only, so DLLs that CI put on PATH cannot hide one that the zip
+        /// lacks.
+        #[cfg(windows)]
+        fn system_path() -> String {
+            let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+            format!("{root}\\System32;{root}")
+        }
+
         #[cfg(windows)]
         #[test]
         #[ignore = "long"]
         fn zip_runs_from_other_path() {
             use crate::package::run_bounded;
             use std::time::Duration;
-            let dir = unzip(&built().zip, "runs");
-            // A path with a space, away from the checkout and its target/deps.
-            let moved = dir.parent().unwrap().join("Any Play");
-            std::fs::rename(&dir, &moved).unwrap();
-            // System directories only, so DLLs that CI put on PATH cannot hide one that the
-            // zip lacks.
-            let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
-            let path = format!("{root}\\System32;{root}");
+            let moved = moved_package("runs");
             let out = run_bounded(
-                Command::new(moved.join("anyplay.exe"))
-                    .env("PATH", &path)
+                Command::new(moved.join(EXE_NAME))
+                    .env("PATH", system_path())
                     .arg("--version"),
                 Duration::from_secs(30),
             )
@@ -662,12 +1152,12 @@ mod tests {
                 "{}",
                 String::from_utf8_lossy(&out.stdout)
             );
-            // CI has no GL context, so the open runs through the bundled ffprobe and its DLLs.
+            // The bundled ffprobe reads the file through the DLLs beside it in runtime\.
             let media = target_dir().join("test-media/h264_709.mp4");
             assert!(media.is_file(), "run `cargo xtask gen-media`");
             let out = run_bounded(
-                Command::new(moved.join("ffprobe.exe"))
-                    .env("PATH", &path)
+                Command::new(moved.join(RUNTIME).join("ffprobe.exe"))
+                    .env("PATH", system_path())
                     .args(["-v", "error", "-show_format", "-i"])
                     .arg(&media),
                 Duration::from_secs(30),
@@ -682,12 +1172,73 @@ mod tests {
             std::fs::remove_dir_all(moved.parent().unwrap()).unwrap();
         }
 
+        /// The unzipped package opens a test file and exits by itself. `main` loads libmpv and
+        /// the FFmpeg DLLs from runtime\ before the window, so a runner without a GL context
+        /// still proves the DLL search; only the picture part is then reported as a skip.
+        #[cfg(windows)]
+        #[test]
+        #[ignore = "long"]
+        fn packaged_app_opens_file() {
+            use crate::package::{report_skip, run_bounded};
+            use std::time::Duration;
+            let moved = moved_package("opens");
+            let media = target_dir().join("test-media/h264_709.mp4");
+            assert!(media.is_file(), "run `cargo xtask gen-media`");
+            let out = run_bounded(
+                Command::new(moved.join(EXE_NAME))
+                    .env("PATH", system_path())
+                    .arg("--exit-after-first-frame")
+                    .arg(&media),
+                Duration::from_secs(60),
+            )
+            .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !stderr.contains("runtime\\"),
+                "a DLL did not load: {stderr}"
+            );
+            if !out.status.success() && stderr.contains("cannot open the window") {
+                assert_eq!(out.status.code(), Some(1), "{stderr}");
+                report_skip(
+                    "packaged_app_opens_file",
+                    "no GL context for the window; the DLLs loaded from runtime\\",
+                );
+            } else {
+                assert!(out.status.success(), "open: {stderr}");
+            }
+            std::fs::remove_dir_all(moved.parent().unwrap()).unwrap();
+        }
+
+        /// The real exe without runtime\ names the file and exits, with no loader crash.
+        #[cfg(windows)]
+        #[test]
+        #[ignore = "long"]
+        fn packaged_app_without_runtime_names_the_file() {
+            use crate::package::run_bounded;
+            use std::time::Duration;
+            let moved = moved_package("noruntime");
+            std::fs::remove_dir_all(moved.join(RUNTIME)).unwrap();
+            let out = run_bounded(
+                Command::new(moved.join(EXE_NAME))
+                    .env("PATH", system_path())
+                    .env("ANYPLAY_NO_DIALOG", "1")
+                    .arg("--exit-after-ms")
+                    .arg("100"),
+                Duration::from_secs(30),
+            )
+            .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(1), "{stderr}");
+            assert!(stderr.contains("runtime\\libmpv-2.dll"), "{stderr}");
+            std::fs::remove_dir_all(moved.parent().unwrap()).unwrap();
+        }
+
         #[cfg(windows)]
         #[test]
         #[ignore = "long"]
         fn zip_no_console_window() {
             let dir = unzip(&built().zip, "subsystem");
-            let exe = std::fs::read(dir.join("anyplay.exe")).unwrap();
+            let exe = std::fs::read(dir.join(EXE_NAME)).unwrap();
             assert_eq!(pe::subsystem(&exe), Some(SUBSYSTEM_WINDOWS));
             std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
             // `--version` still prints through redirected output; zip_runs_from_other_path
