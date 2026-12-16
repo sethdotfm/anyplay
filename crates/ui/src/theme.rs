@@ -308,11 +308,14 @@ pub const CONTROL_H: f32 = 36.0;
 pub const CONTROL_H_SM: f32 = 30.0;
 pub const CONTROL_H_LG: f32 = 44.0;
 pub const BUTTON_COMPACT_PAD_X: f32 = SPACE_5;
-/// Wide enough for " 1.00×" in the readout style, and the width of the speed menu.
+/// Wide enough for " 1.00×" in the readout style.
 pub const BUTTON_SPEED_WIDTH: f32 = 104.0;
-pub const SPEED_MENU_ROW_H: f32 = 40.0;
-/// Mono 16 px for the speed menu rows. Not a DESIGN.md token: the table lists it under the speed menu.
-pub const SPEED_MENU_TEXT: TextToken = TextToken {
+/// The speed dial: space left and right of the ruler, tick heights, and the Mono 16 px value
+/// over the thumb. Not DESIGN.md tokens: the table describes them under the speed button.
+pub const SPEED_DIAL_INSET: f32 = SPACE_6;
+pub const SPEED_DIAL_TICK_LONG: f32 = 16.0;
+pub const SPEED_DIAL_TICK_SHORT: f32 = 8.0;
+pub const SPEED_DIAL_TEXT: TextToken = TextToken {
     face: Face::Mono,
     size: 16.0,
     weight: 400,

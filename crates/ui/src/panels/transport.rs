@@ -4,13 +4,14 @@ use crate::action::Action;
 use crate::caution;
 use crate::labels;
 use crate::model::{Session, Transport};
-use crate::shell::{Cx, SpeedDrag};
+use crate::shell::Cx;
 use crate::theme::{self, TextToken};
 use crate::widgets::button::{Button, Icon, Look, Size, look};
+use crate::widgets::speed_dial::{self, Gesture, Release};
 use crate::widgets::{at, focus_ring, font};
 use egui::{
-    Align2, Area, Color32, CornerRadius, CursorIcon, Frame, Key, Order, PointerButton, Pos2, Rect,
-    Role, Sense, Stroke, Ui, Vec2, WidgetInfo,
+    Color32, CornerRadius, CursorIcon, Key, PointerButton, Pos2, Rect, Role, Sense, Ui, Vec2,
+    WidgetInfo,
 };
 
 const BUTTON_COUNT: usize = 7;
@@ -33,32 +34,11 @@ const READOUT_GAP: f32 = theme::SPACE_6;
 /// Readout rows: caption, timecode, frame line.
 const READOUT_ROWS: [f32; 3] = [14.0, 30.0, 16.0];
 
-pub const MIN_SPEED: f32 = 0.25;
-pub const MAX_SPEED: f32 = 4.0;
-pub const SPEED_STEP: f32 = 0.25;
-/// Pixels of horizontal travel for one speed step.
-pub const DRAG_STEP_PX: f32 = 12.0;
-/// Less travel than this, from press to release, is a click.
-pub const DRAG_THRESHOLD_PX: f32 = 4.0;
-pub const MENU_SPEEDS: [f32; 6] = [0.25, 0.5, 1.0, 1.5, 2.0, 4.0];
-
 /// One fixed format so the box never changes: the sign column is a space when positive, which
 /// is as wide as the minus sign in Mono.
 pub fn speed_text(speed: f32) -> String {
     let sign = if speed < 0.0 { labels::MINUS } else { " " };
     format!("{sign}{:.2}{}", speed.abs(), labels::TIMES)
-}
-
-/// The speed for a drag of `dx` px from a press at `from`. The sign of `from` stays: right is faster.
-pub fn drag_speed(from: f32, dx: f32) -> f32 {
-    let steps = (dx / DRAG_STEP_PX).trunc();
-    let magnitude = (snap(from.abs()) + steps * SPEED_STEP).clamp(MIN_SPEED, MAX_SPEED);
-    if from < 0.0 { -magnitude } else { magnitude }
-}
-
-/// Onto the 0.25x grid and into range, so that J at 8x starts a drag from 4x.
-fn snap(magnitude: f32) -> f32 {
-    ((magnitude / SPEED_STEP).round() * SPEED_STEP).clamp(MIN_SPEED, MAX_SPEED)
 }
 
 /// The frame number with the word FRAME. The rate is in the fact strip and DF is in the caption.
@@ -229,12 +209,28 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         return;
     }
     row(ui, 2, &frame_line(&t), &theme::DATA, theme::TEXT_MUTED);
-    speed_button(ui, cx, speed_rect, t.speed, enabled, empty);
+    speed_button(ui, cx, rect, speed_rect, t.speed, enabled, empty);
 }
 
-/// Caption over value, in the DESIGN.md button states. Drag to change, click for the menu,
-/// double click for 1x (SPEC 7.7).
-fn speed_button(ui: &mut Ui, cx: &mut Cx, rect: Rect, speed: f32, enabled: bool, empty: bool) {
+/// What the speed button keeps between frames.
+#[derive(Clone, Copy, Debug, Default)]
+struct SpeedState {
+    gesture: Option<Gesture>,
+    /// Release time of the last click, for the double click.
+    last_click: Option<f64>,
+}
+
+/// Caption over value, in the DESIGN.md button states. Click for the next preset, hold or drag
+/// sideways for the dial, double click for 1x (SPEC 7.7).
+fn speed_button(
+    ui: &mut Ui,
+    cx: &mut Cx,
+    band: Rect,
+    rect: Rect,
+    speed: f32,
+    enabled: bool,
+    empty: bool,
+) {
     let enabled = enabled && ui.is_enabled();
     let id = ui.scope_id().with("speed");
     let sense = if enabled {
@@ -245,35 +241,24 @@ fn speed_button(ui: &mut Ui, cx: &mut Cx, rect: Rect, speed: f32, enabled: bool,
     let response = ui.interact(rect, id, sense);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, labels::SPEED));
     let now = ui.input(|i| i.time);
-    let double_click = ui.ctx().options(|o| o.input_options.max_double_click_delay);
     let hovered = enabled && response.hovered();
+    let mut state: SpeedState = ui.data(|d| d.get_temp(id)).unwrap_or_default();
 
     if enabled {
-        speed_pointer(ui, cx, hovered, speed, now, double_click);
+        speed_pointer(ui, cx, &mut state, band, hovered, speed, now);
+        // A focused button acts on Enter and Space like a click.
         let key = response.has_focus()
             && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
         if key {
-            cx.view.speed_menu = !cx.view.speed_menu;
+            cx.actions
+                .push(Action::SetSpeed(speed_dial::next_preset(speed)));
         }
     } else {
-        cx.view.speed_drag = None;
-        cx.view.speed_click = None;
-        cx.view.speed_menu = false;
+        state = SpeedState::default();
     }
-    // egui reports the first click of a double click on its own, so the menu waits out the window.
-    if let Some(at) = cx.view.speed_click {
-        let left = at + double_click - now;
-        if left < 0.0 {
-            cx.view.speed_click = None;
-            cx.view.speed_menu = true;
-        } else {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs_f64(left));
-        }
-    }
-
-    let held = cx.view.speed_drag.is_some();
-    let look = look(cx.view.speed_menu, enabled, hovered, held);
+    let dial_open = state.gesture.is_some_and(|g| g.is_dial());
+    let held = state.gesture.is_some();
+    let look = look(dial_open, enabled, hovered, held);
     paint_speed_button(ui, rect, speed, look, empty);
     if enabled && response.has_focus() {
         focus_ring(ui, rect);
@@ -285,17 +270,41 @@ fn speed_button(ui: &mut Ui, cx: &mut Cx, rect: Rect, speed: f32, enabled: bool,
             CursorIcon::PointingHand
         });
     }
-    response.on_hover_text(labels::HELP_SPEED);
-    if cx.view.speed_menu {
-        speed_menu(ui, cx, rect, speed);
+    if let Some(g) = state.gesture.filter(|g| g.is_dial()) {
+        let area = dial_rect(band);
+        speed_dial::show(
+            ui.ctx(),
+            id.with("dial"),
+            area,
+            g.value(speed_dial::ruler_width(area)),
+        );
+    } else {
+        response.on_hover_text(labels::HELP_SPEED);
     }
+    ui.data_mut(|d| d.insert_temp(id, state));
 }
 
-fn speed_pointer(ui: &Ui, cx: &mut Cx, hovered: bool, speed: f32, now: f64, double_click: f64) {
-    let (pressed, released, pos) = ui.input(|i| {
+/// The dial covers the transport band, never the timeline above it. The buttons under it have
+/// no use during the gesture.
+fn dial_rect(band: Rect) -> Rect {
+    band.shrink2(Vec2::new(theme::SPACE_5, theme::SPACE_2))
+}
+
+fn speed_pointer(
+    ui: &Ui,
+    cx: &mut Cx,
+    state: &mut SpeedState,
+    band: Rect,
+    hovered: bool,
+    speed: f32,
+    now: f64,
+) {
+    let double_click = ui.ctx().options(|o| o.input_options.max_double_click_delay);
+    let (pressed, released, down, pos) = ui.input(|i| {
         (
             i.pointer.button_pressed(PointerButton::Primary),
             i.pointer.button_released(PointerButton::Primary),
+            i.pointer.button_down(PointerButton::Primary),
             i.pointer.latest_pos(),
         )
     });
@@ -303,47 +312,38 @@ fn speed_pointer(ui: &Ui, cx: &mut Cx, hovered: bool, speed: f32, now: f64, doub
         && hovered
         && let Some(origin) = pos
     {
-        let second = cx
-            .view
-            .speed_click
+        let second = state
+            .last_click
             .take()
             .is_some_and(|at| now - at <= double_click);
-        let consumed = second || cx.view.speed_menu;
-        cx.view.speed_menu = false;
         if second {
             cx.actions.push(Action::SetSpeed(1.0));
         }
-        cx.view.speed_drag = Some(SpeedDrag {
-            origin,
-            from: speed,
-            dragging: false,
-            sent: if second { 1.0 } else { speed },
-            consumed,
-        });
+        state.gesture = Some(Gesture::press(origin, now, speed, second));
     }
-    let Some(mut drag) = cx.view.speed_drag else {
+    let Some(mut gesture) = state.gesture else {
         return;
     };
-    if let Some(p) = pos {
-        let delta = p - drag.origin;
-        if !drag.dragging && !drag.consumed && delta.length() >= DRAG_THRESHOLD_PX {
-            drag.dragging = true;
-        }
-        if drag.dragging {
-            let new = drag_speed(drag.from, delta.x);
-            if new != drag.sent {
-                cx.actions.push(Action::SetSpeed(new));
-                drag.sent = new;
+    gesture.update(pos, now);
+    if released || !down {
+        let width = speed_dial::ruler_width(dial_rect(band));
+        match gesture.release(width) {
+            Release::Click => {
+                cx.actions
+                    .push(Action::SetSpeed(speed_dial::next_preset(speed)));
+                state.last_click = Some(now);
             }
+            Release::Commit(value) => cx.actions.push(Action::SetSpeed(value)),
+            Release::Nothing => {}
         }
-    }
-    if released {
-        if !drag.dragging && !drag.consumed {
-            cx.view.speed_click = Some(now);
-        }
-        cx.view.speed_drag = None;
+        state.gesture = None;
     } else {
-        cx.view.speed_drag = Some(drag);
+        // A hold opens the dial with no pointer event, so ask for the frame.
+        if let Some(left) = gesture.hold_left(now) {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(left));
+        }
+        state.gesture = Some(gesture);
     }
 }
 
@@ -360,10 +360,11 @@ fn paint_speed_button(ui: &Ui, rect: Rect, speed: f32, look: Look, empty: bool) 
     let caption =
         painter.layout_no_wrap(labels::SPEED.to_owned(), font(&theme::LABEL), caption_color);
     // No file, no speed: 1x would be a reading that is not true.
+    // The visible text is centered: the sign slot of `speed_text` would push the digits right.
     let value_text = if empty {
         labels::NO_VALUE.to_owned()
     } else {
-        speed_text(speed)
+        speed_text(speed).trim_start().to_owned()
     };
     let value = painter.layout_no_wrap(value_text, font(&theme::READOUT), look.text);
     let gap = 2.0;
@@ -376,81 +377,4 @@ fn paint_speed_button(ui: &Ui, rect: Rect, speed: f32, look: Look, empty: bool) 
     );
     painter.galley(caption_pos, caption, caption_color);
     painter.galley(value_pos, value, look.text);
-}
-
-/// A menu row in Mono: the proportional button font cut "0.25×" in a 64 px row.
-fn speed_row(ui: &mut Ui, value: f32, width: f32, selected: bool) -> bool {
-    let text = speed_text(value);
-    let text = text.trim_start();
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(width, theme::SPEED_MENU_ROW_H), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, text));
-    let hovered = response.hovered();
-    let pressed = hovered && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary));
-    let look = look(
-        selected,
-        true,
-        hovered,
-        response.is_pointer_button_down_on(),
-    );
-    let painter = ui.painter();
-    let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
-    painter.rect_filled(rect, radius, look.fill);
-    crate::widgets::border(painter, rect, radius, look.border);
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        text,
-        font(&theme::SPEED_MENU_TEXT),
-        look.text,
-    );
-    if hovered {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    pressed
-}
-
-/// The speeds of the menu, above the button: the band is at the bottom of the window.
-fn speed_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect, speed: f32) {
-    let mut menu_rect = None;
-    Area::new(ui.scope_id().with("speed_menu"))
-        .order(Order::Foreground)
-        .fixed_pos(Pos2::new(anchor.right(), anchor.top() - theme::SPACE_2))
-        .pivot(Align2::RIGHT_BOTTOM)
-        .show(ui.ctx(), |ui| {
-            let inner = Frame::new()
-                .fill(theme::SURFACE_RAISED)
-                .stroke(Stroke::new(theme::STROKE, theme::EDGE_SOFT))
-                .corner_radius(CornerRadius::same(theme::RADIUS_CONTROL as u8))
-                .inner_margin(theme::MENU_PAD as i8)
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = Vec2::splat(theme::SPACE_4);
-                    // The frame adds the border outside the margin; the total is the button width.
-                    let row_w = theme::BUTTON_SPEED_WIDTH - 2.0 * (theme::MENU_PAD + 1.0);
-                    for value in MENU_SPEEDS {
-                        if speed_row(ui, value, row_w, value == speed) {
-                            cx.actions.push(Action::SetSpeed(value));
-                            cx.view.speed_menu = false;
-                        }
-                    }
-                });
-            menu_rect = Some(inner.response.rect);
-        });
-    let (pressed, pos, escape) = ui.input(|i| {
-        (
-            i.pointer.button_pressed(PointerButton::Primary),
-            i.pointer.interact_pos(),
-            i.key_pressed(Key::Escape),
-        )
-    });
-    if escape {
-        cx.view.speed_menu = false;
-    }
-    if let (Some(menu), Some(pos)) = (menu_rect, pos)
-        && pressed
-        && !menu.contains(pos)
-        && !anchor.contains(pos)
-    {
-        cx.view.speed_menu = false;
-    }
 }

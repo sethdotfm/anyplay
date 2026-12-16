@@ -107,6 +107,7 @@ labels! {
         CAPTION_END = "END";
         CAPTION_BACKWARD = "BACKWARD";
         CAPTION_FORWARD = "FORWARD";
+        SPEED_DIAL = "SPEED DIAL";
         ASSUMED = "ASSUMED";
         ANALYZED = "ANALYZED";
         NONE = "NONE";
@@ -233,7 +234,7 @@ labels! {
         COLOR_NOTE = "Uses the display profile.";
         HELP_CAP_IN = "Drag to set IN. Press two times to reset.";
         HELP_CAP_OUT = "Drag to set OUT. Press two times to reset.";
-        HELP_SPEED = "Drag to set the speed. Press two times to set 1.00\u{00d7}.";
+        HELP_SPEED = "Press: next speed. Hold or drag: set the speed on a dial. Press two times: set 1.00\u{00d7}.";
         HELP_CAMERA_MAC = "Open System Settings, then Privacy and Security, then Camera.";
         HELP_CAMERA_WINDOWS = "Open Settings, then Privacy and security, then Camera.";
         HELP_AUDIO_INPUT_MAC = "Open System Settings, then Privacy and Security, then Microphone.";

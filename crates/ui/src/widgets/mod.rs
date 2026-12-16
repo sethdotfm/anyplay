@@ -3,6 +3,7 @@ pub mod graph;
 pub mod menu;
 pub mod readout_table;
 pub mod segment;
+pub mod speed_dial;
 
 use crate::{fonts, theme::TextToken};
 

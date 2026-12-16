@@ -72,7 +72,7 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | GO TO START | Home | Move the playhead to the first frame |
 | GO TO END | End | Move the playhead to the last frame |
 | Timeline | Drag or click | Scrub. Seeks are exact (frame-accurate), and the picture follows the drag |
-| SPEED | Drag, click, double click | Set the speed from 0.25x to 4x (section 7.7). The core `speed` property applies it, and mpv corrects the audio pitch |
+| SPEED | Click, hold or drag, double click | Set the speed from 0.25x to 4x with the presets or the dial (section 7.7). The core `speed` property applies it, and mpv corrects the audio pitch |
 | IN | I | Set the IN point at the playhead (7.7) |
 | OUT | O | Set the OUT point at the playhead |
 | Clear the range | X | Send both points back to the ends of the file |
@@ -273,12 +273,12 @@ The loudness section is 128 px high. At the 440 px minimum column the longest li
 - A mark and its sidebar entry (section 7.4) link through one hovered event: hover on a mark gives its entry the hover fill and a 1 px outline and scrolls it into view, and hover on an entry outlines its marks.
 - The readout has three lines. The caption reads TIMECODE, TIMECODE · DF for drop-frame, or TIMECODE NOT SET in the caution color when the file has no timecode. Then the timecode, then FRAME with the frame number. An approximate frame number has "~" before it (section 4.4). The frame rate is in the fact strip. In live mode the caption reads TIME SINCE OPEN and the readout has no frame line.
 - The transport buttons and keys are in section 4.3. The speed readout shows the shuttle speed.
-- The speed readout is a button (SPEED, 104 x 64 px) at the right end of the transport band, with the caption over the value. The value has one format and one type size (Mono 20 px): a reserved sign column, one digit, a point, two decimals and the times sign, for example " 1.00x" and "-2.00x". Live mode has no SPEED button.
-  - Press and drag left or right: the speed changes by 0.25x for each 12 px of travel, from 0.25x to 4x. The drag starts after 4 px of travel, so a press with less travel is a click. A drag that starts during a backward play keeps the sign, and right is faster.
-  - Click: when the double-click time passes with no second press, a menu opens above the button as wide as the button, with six 40 px rows: 0.25x, 0.50x, 1.00x, 1.50x, 2.00x and 4.00x. The current speed is selected. A pick sets that speed; a press outside the menu, a press on SPEED or Esc closes it.
-  - Double click: the speed goes to 1.00x and the menu does not open. egui reports the first click of a double click as a click, so the menu waits out the double-click time.
-  - Hover text: "Drag to set the speed. Press two times to set 1.00x."
-  - The band is 80 px high. The six buttons, the readout and SPEED fit at 1280 px with no gap that shrinks.
+- The speed readout is a button (SPEED, 104 x 64 px) at the right end of the transport band, with the caption over the value. The value has one format and one type size (Mono 20 px): one digit, a point, two decimals and the times sign, with a minus sign for backward, for example "1.00x" and "-2.00x". The visible text is centered in the button. Live mode has no SPEED button.
+  - Click (a release under 260 ms and under 8 px of sideways travel): the speed goes to the next preset above it: 0.50x, 0.75x, 1.00x, 1.25x, 1.50x, 2.00x, 4.00x, and from 4.00x back to 0.50x. From a speed that is not in the list it goes to the next preset above. A backward play keeps its direction.
+  - Hold for 260 ms, or move 8 px sideways: a dial opens over the transport band, never over the timeline. The dial is a ruler from 0.25x to 4x with a long tick and a label at each 0.50x, a short tick at each 0.05x, and a thumb with its value. It is relative to the speed at the press: a sideways move of the ruler's width sweeps the whole range. Within 0.03x of a quarter step the value snaps to it, otherwise it rounds to 0.01x. The release sets the speed. A hold or a drag that ends with the same speed changes nothing, and the release of a hold or drag never cycles the presets.
+  - Double click: the speed goes to 1.00x. The first press of the double click acts as a click.
+  - Hover text: "Press: next speed. Hold or drag: set the speed on a dial. Press two times: set 1.00x."
+  - The band is 80 px high. The seven buttons, the readout and SPEED fit at 1280 px with no gap that shrinks.
 
 ### 7.8 Tabs
 

@@ -119,6 +119,8 @@ permission
 pixel
 play
 pause
+hold
+dial
 player
 press
 primaries
