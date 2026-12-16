@@ -4,8 +4,10 @@ use anyplay_app::drop::{HOVER_FRAME, hover};
 use anyplay_app::pointer;
 use anyplay_app::session::{Player, PlayerEvent, Session, State};
 use anyplay_ui::action::Action;
+use anyplay_ui::labels;
 use anyplay_ui::model::{FaultKind, Session as UiSession};
 use anyplay_ui::panels::drop_overlay::{drop_actions, zones};
+use anyplay_ui::shell::Shell;
 use eframe::egui::{self, Context, HoveredFile, Pos2, RawInput, Rect, vec2};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -76,6 +78,192 @@ fn pointer_in_window_follows_the_inner_rect() {
     let inner = Rect::from_min_size(Pos2::new(100.0, 50.0), vec2(800.0, 600.0));
     let p = pointer::in_window(Pos2::new(150.0, 80.0), inner, 1.0);
     assert_eq!(p, Pos2::new(50.0, 30.0));
+}
+
+/// egui's inner rect is the window's client rect in native pixels divided by its pixels per point.
+fn inner_from_pixels(min_px: Pos2, size_px: egui::Vec2, ppp: f32) -> Rect {
+    Rect::from_min_size(min_px, size_px) / ppp
+}
+
+fn assert_near(a: Pos2, b: Pos2) {
+    assert!((a - b).length() < 0.01, "{a:?} is not {b:?}");
+}
+
+#[test]
+fn in_window_on_monitor_left_of_primary() {
+    // Windows: a 100 % display left of the primary has negative x. Units are pixels.
+    let inner = inner_from_pixels(Pos2::new(-1800.0, 200.0), vec2(1440.0, 900.0), 1.0);
+    let p = pointer::in_window(Pos2::new(-1700.0, 260.0), inner, 1.0);
+    assert_near(p, Pos2::new(100.0, 60.0));
+    // Above the primary too: both axes negative.
+    let inner = inner_from_pixels(Pos2::new(-1800.0, -1000.0), vec2(1440.0, 900.0), 1.0);
+    let p = pointer::in_window(Pos2::new(-1000.0, -400.0), inner, 1.0);
+    assert_near(p, Pos2::new(800.0, 600.0));
+}
+
+#[test]
+fn in_window_on_mixed_dpi() {
+    // Windows: the primary is 100 %, the window is on a 150 % display beside it. GetCursorPos and
+    // the client rect are both physical pixels; egui's points are pixels / 1.5.
+    let ppp = 1.5;
+    for origin in [Pos2::new(2120.0, 150.0), Pos2::new(-2400.0, 300.0)] {
+        let inner = inner_from_pixels(origin, vec2(2160.0, 1350.0), ppp);
+        let cursor = origin + vec2(300.0, 450.0);
+        let p = pointer::in_window(cursor, inner, ppp);
+        assert_near(p, Pos2::new(200.0, 300.0));
+    }
+    // macOS: the cursor and the inner rect are already points, whatever the backing scale.
+    let inner = Rect::from_min_size(Pos2::new(-1200.0, 40.0), vec2(1440.0, 900.0));
+    let p = pointer::in_window(Pos2::new(-1100.0, 140.0), inner, 1.0);
+    assert_near(p, Pos2::new(100.0, 100.0));
+}
+
+#[test]
+fn native_units_per_point_follow_the_os() {
+    let u = pointer::native_units_per_point(1.5);
+    if cfg!(windows) {
+        assert_eq!(u, 1.5);
+    } else {
+        assert_eq!(u, 1.0);
+    }
+    // A broken scale never divides by zero.
+    assert!(pointer::native_units_per_point(0.0) > 0.0);
+}
+
+#[derive(Debug)]
+struct Dropped(PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Err("not readable in tests".into())
+    }
+}
+
+/// The real window loop in small: egui input, `drop::hover`, then the shell.
+struct Window {
+    ctx: Context,
+    shell: Shell,
+    vm: UiSession,
+}
+
+struct Frame {
+    actions: Vec<Action>,
+    texts: Vec<String>,
+}
+
+const WINDOW: [f32; 2] = [1440.0, 900.0];
+
+fn flatten<'a>(shape: &'a egui::Shape, out: &mut Vec<&'a egui::Shape>) {
+    match shape {
+        egui::Shape::Vec(v) => v.iter().for_each(|s| flatten(s, out)),
+        s => out.push(s),
+    }
+}
+
+impl Window {
+    fn new(session: UiSession) -> Self {
+        let ctx = Context::default();
+        anyplay_ui::theme::apply(&ctx);
+        anyplay_ui::fonts::install(&ctx);
+        Self {
+            ctx,
+            shell: Shell::default(),
+            vm: session,
+        }
+    }
+
+    fn frame(&mut self, hovered: bool, dropped: &[&str], pointer: Option<Pos2>) -> Frame {
+        let mut input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, WINDOW.into())),
+            ..Default::default()
+        };
+        if hovered {
+            input.hovered_files.push(HoveredFile::default());
+        }
+        for d in dropped {
+            input
+                .dropped_files
+                .push(std::sync::Arc::new(Dropped(PathBuf::from(d))));
+        }
+        let mut vm = match self.vm {
+            UiSession::Empty => anyplay_ui::testing::empty(),
+            _ => anyplay_ui::testing::normal_file(),
+        };
+        let mut actions = Vec::new();
+        let ctx = self.ctx.clone();
+        let shell = &mut self.shell;
+        let mut out = ctx.run_ui(input, |ui| {
+            vm.drop = hover(ui.ctx(), || pointer);
+            actions = shell.show(ui, &vm).actions;
+        });
+        out.textures_delta.clear();
+        let mut shapes = Vec::new();
+        for c in &out.shapes {
+            flatten(&c.shape, &mut shapes);
+        }
+        let texts = shapes
+            .into_iter()
+            .filter_map(|s| match s {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        Frame { actions, texts }
+    }
+}
+
+fn overlay_shows(f: &Frame) -> bool {
+    f.texts.iter().any(|t| t == labels::PLAY_IN_THIS_WINDOW)
+}
+
+#[test]
+fn drop_hover_ends_after_cancel() {
+    let right = zones(Rect::from_min_size(Pos2::ZERO, WINDOW.into()), true)[1].center();
+    let mut w = Window::new(UiSession::File);
+    assert!(!overlay_shows(&w.frame(false, &[], None)));
+    let f = w.frame(true, &[], Some(right));
+    assert!(overlay_shows(&f));
+    assert!(f.texts.iter().any(|t| t == labels::OPEN_NEW_WINDOW));
+    // winit sends HoveredFileCancelled: egui clears the hovered files.
+    let f = w.frame(false, &[], None);
+    assert!(!overlay_shows(&f), "the overlay stays after the cancel");
+    assert!(f.actions.is_empty());
+    assert_eq!(
+        w.shell.view.drop_pointer, None,
+        "a stale drag pointer is kept"
+    );
+}
+
+#[test]
+fn drop_hover_without_pointer_still_shows_overlay() {
+    let mut w = Window::new(UiSession::Empty);
+    let f = w.frame(true, &[], None);
+    assert!(overlay_shows(&f), "no native pointer hides the overlay");
+    // winit clears the hover in the same event that delivers the drop.
+    let f = w.frame(false, &["/m/a.mov"], None);
+    assert_eq!(f.actions, [Action::OpenFile(PathBuf::from("/m/a.mov"))]);
+    assert!(!overlay_shows(&f));
+}
+
+/// The cause: a cancelled drag left its pointer in the view state, and a later drop whose hover
+/// gave no pointer (a quick drop with no hover frame, or no native pointer) went by that pointer.
+#[test]
+fn drop_after_cancelled_hover_ignores_the_old_pointer() {
+    let window = Rect::from_min_size(Pos2::ZERO, WINDOW.into());
+    let left = zones(window, true)[0].center();
+    let mut w = Window::new(UiSession::File);
+    w.frame(true, &[], Some(left));
+    w.frame(false, &[], None);
+    // A second drag drops before any hover frame with a pointer.
+    let f = w.frame(false, &["/m/b.mov"], None);
+    assert_eq!(
+        f.actions,
+        [Action::OpenInNewWindow(PathBuf::from("/m/b.mov"))],
+        "the drop used the pointer of the cancelled drag and closed the current file"
+    );
 }
 
 #[test]

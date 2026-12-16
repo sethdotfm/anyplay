@@ -140,6 +140,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, window: Rect) {
     }
 
     let Some(hover) = cx.vm.drop else {
+        // A drop clears the hover in the same frame, so a frame with neither is a cancelled drag:
+        // its pointer must not steer the next drop.
+        cx.view.drop_pointer = None;
         return;
     };
     // Its own layer above everything, so no widget shows through.
