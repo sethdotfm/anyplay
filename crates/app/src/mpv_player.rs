@@ -393,6 +393,10 @@ impl Player for MpvPlayer {
             .or_else(|| self.core.watched_f64("estimated-vf-fps"))
     }
 
+    fn audio_pts(&self) -> Option<f64> {
+        self.tap.as_ref()?.displayed_pts()
+    }
+
     fn audio(&self) -> Option<AudioSnapshot> {
         let tracks = self.tracks.clone()?;
         let Some(tap) = self.tap.as_ref() else {

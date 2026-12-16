@@ -79,6 +79,8 @@ pub enum FaultKind {
     CannotPlayThisFile,
     FileNotFound,
     CannotReadFile,
+    /// A live mode that the camera or the decoder would not open. Holds the mode text.
+    CannotOpenMode(String),
     StatsNotAvailable,
     AnalysisFailed,
     CameraDisconnected,
@@ -128,6 +130,7 @@ impl Fault {
             | CannotPlayThisFile
             | FileNotFound
             | CannotReadFile
+            | CannotOpenMode(_)
             | AnalysisFailed
             | CameraDisconnected
             | NoCameraPermission
@@ -149,6 +152,7 @@ impl Fault {
             CannotPlayThisFile => labels::CANNOT_PLAY_THIS_FILE.into(),
             FileNotFound => labels::FILE_NOT_FOUND.into(),
             CannotReadFile => labels::CANNOT_READ_FILE.into(),
+            CannotOpenMode(mode) => labels::cannot_open_mode(mode),
             StatsNotAvailable => labels::STATS_NOT_AVAILABLE.into(),
             AnalysisFailed => labels::ANALYSIS_FAILED.into(),
             CameraDisconnected => labels::CAMERA_DISCONNECTED.into(),
@@ -563,6 +567,9 @@ pub struct Transport {
     pub frame_rate: Option<f64>,
     /// The file has no timecode, so the count starts at zero (SPEC 4.4).
     pub timecode_not_set: bool,
+    /// Live mode: every time in the panels (sidebar, loudness FROM) is a time of day in seconds,
+    /// from one clock. `position` stays the time since open.
+    pub clock_time: bool,
 }
 
 impl Default for Transport {
@@ -578,6 +585,7 @@ impl Default for Transport {
             frame_approximate: false,
             frame_rate: None,
             timecode_not_set: false,
+            clock_time: false,
         }
     }
 }

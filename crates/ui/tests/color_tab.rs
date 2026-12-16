@@ -183,3 +183,12 @@ fn color_tab_names_the_active_lut() {
     let lut = t.iter().position(|x| x == labels::LUT).unwrap();
     assert_eq!(t[lut + 1], "Invert.cube", "{t:?}");
 }
+
+#[test]
+fn live_color_tab_says_assumed_in_a_camera_session() {
+    let mut vm = untagged();
+    vm.session = Session::Live;
+    let h = color_tab(vm);
+    assert_eq!(count(&h, labels::NOT_SET), 4);
+    assert_eq!(count(&h, labels::ASSUMED), 4);
+}

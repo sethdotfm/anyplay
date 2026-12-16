@@ -7,7 +7,8 @@ use objc2_av_foundation::{
 use objc2_core_media::CMVideoFormatDescriptionGetDimensions;
 use objc2_foundation::NSString;
 
-use crate::{AudioInput, Camera, Devices, Mode, Permission, normalize_modes};
+use crate::modes::{Offer, avf_format_is_raw, listed};
+use crate::{AudioInput, Camera, Devices, Mode, Permission};
 
 pub(crate) fn list() -> Devices {
     let video = unsafe { AVMediaTypeVideo }.expect("AVMediaTypeVideo is always linked");
@@ -41,7 +42,9 @@ pub(crate) fn list() -> Devices {
 fn camera(device: &AVCaptureDevice) -> Camera {
     let mut modes = Vec::new();
     for format in unsafe { device.formats() }.iter() {
-        let dims = unsafe { CMVideoFormatDescriptionGetDimensions(&format.formatDescription()) };
+        let description = unsafe { format.formatDescription() };
+        let dims = unsafe { CMVideoFormatDescriptionGetDimensions(&description) };
+        let raw = avf_format_is_raw(unsafe { description.media_sub_type() });
         let (Ok(width), Ok(height)) = (u32::try_from(dims.width), u32::try_from(dims.height))
         else {
             continue;
@@ -51,7 +54,10 @@ fn camera(device: &AVCaptureDevice) -> Camera {
             // FFmpeg needs a rate inside the range, so offer both ends of a continuous one.
             for fps in [max, min] {
                 if fps > 0.0 {
-                    modes.push(Mode { width, height, fps });
+                    modes.push(Offer {
+                        mode: Mode { width, height, fps },
+                        raw,
+                    });
                 }
             }
         }
@@ -59,7 +65,7 @@ fn camera(device: &AVCaptureDevice) -> Camera {
     Camera {
         name: text(unsafe { device.localizedName() }),
         unique_id: text(unsafe { device.uniqueID() }),
-        modes: normalize_modes(modes),
+        modes: listed(modes),
     }
 }
 

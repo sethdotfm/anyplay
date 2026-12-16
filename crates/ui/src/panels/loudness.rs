@@ -1,7 +1,7 @@
 //! The loudness caption lines and the four cells of SPEC 7.6.
 
 use crate::labels;
-use crate::model::{Loudness, Session};
+use crate::model::Loudness;
 use crate::panels::timeline::timecode_at;
 use crate::shell::Cx;
 use crate::theme::{self, TextToken};
@@ -79,12 +79,8 @@ fn span_line(cx: &Cx) -> Option<(String, Vec<String>)> {
         return Some((labels::integrated_in_out(&a, &b), vec![a, b]));
     }
     let at = cx.vm.loudness.counted_from?;
-    let from = if cx.vm.session == Session::Live {
-        // A camera counts time since open, with no frame field.
-        crate::clock::hms(at.max(0.0) as u64)
-    } else {
-        timecode_at(t, at)
-    };
+    // A camera has no frame field. Its times come from the live clock, as in the sidebar.
+    let from = timecode_at(t, at);
     Some((labels::integrated_from(&from), vec![from]))
 }
 

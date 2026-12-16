@@ -157,6 +157,10 @@ fn minor_times(duration: f64, step: f64) -> Vec<f64> {
 /// between. Without a timecode or a frame rate it is `HH:MM:SS.mmm` of the file.
 pub fn timecode_at(t: &Transport, seconds: f64) -> String {
     let seconds = seconds.max(0.0);
+    if t.clock_time {
+        // Live: `seconds` is a time of day from the one live clock. It wraps at midnight.
+        return clock::hms(seconds.rem_euclid(86_400.0) as u64);
+    }
     let parsed = t
         .frame_rate
         .filter(|r| r.is_finite() && *r >= 1.0)

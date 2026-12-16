@@ -333,6 +333,7 @@ fn view_model_covers_spec() {
         frame_approximate,
         frame_rate,
         timecode_not_set,
+        clock_time,
     } = Transport::default();
     let _ = (
         playing,
@@ -345,6 +346,7 @@ fn view_model_covers_spec() {
         frame_approximate,
         frame_rate,
         timecode_not_set,
+        clock_time,
     );
     let Channel {
         number,
@@ -401,6 +403,7 @@ fn view_model_covers_spec() {
         FaultKind::CannotPlayThisFile,
         FaultKind::FileNotFound,
         FaultKind::CannotReadFile,
+        FaultKind::CannotOpenMode(String::new()),
         FaultKind::StatsNotAvailable,
         FaultKind::AnalysisFailed,
         FaultKind::CameraDisconnected,
@@ -410,7 +413,7 @@ fn view_model_covers_spec() {
         FaultKind::MoreThan32Channels,
         FaultKind::OneFileOnly,
     ];
-    assert_eq!(kinds.len(), 17, "SPEC 9 lists 17 rows with an annunciator");
+    assert_eq!(kinds.len(), 18, "SPEC 9 lists 18 rows with an annunciator");
     for kind in kinds {
         match kind {
             FaultKind::ChNoSignal(_)
@@ -422,6 +425,7 @@ fn view_model_covers_spec() {
             | FaultKind::CannotPlayThisFile
             | FaultKind::FileNotFound
             | FaultKind::CannotReadFile
+            | FaultKind::CannotOpenMode(_)
             | FaultKind::StatsNotAvailable
             | FaultKind::AnalysisFailed
             | FaultKind::CameraDisconnected
@@ -447,6 +451,7 @@ fn fault_levels_and_evidence_follow_spec_9_and_7_4() {
         CannotPlayThisFile,
         FileNotFound,
         CannotReadFile,
+        CannotOpenMode(String::new()),
         AnalysisFailed,
         CameraDisconnected,
         NoCameraPermission,
@@ -520,6 +525,7 @@ fn no_audio_is_not_a_fault_kind() {
             | FaultKind::CannotPlayThisFile
             | FaultKind::FileNotFound
             | FaultKind::CannotReadFile
+            | FaultKind::CannotOpenMode(_)
             | FaultKind::StatsNotAvailable
             | FaultKind::AnalysisFailed
             | FaultKind::CameraDisconnected
@@ -896,4 +902,18 @@ fn meter_split_double_click_resets() {
     assert_eq!(regions(&h).meters.height(), default);
     assert_eq!(h.state().shell.view.meter_height, None);
     assert_eq!(meter_actions(&h), [None]);
+}
+
+/// A live mode that fails names the mode. It never says "file" or "format", which belong to a file.
+#[test]
+fn failed_mode_uses_live_wording() {
+    let fault = Fault::new(FaultKind::CannotOpenMode("1920x1080 30 FPS".into()));
+    assert_eq!(fault.label(), "CANNOT OPEN 1920x1080 30 FPS");
+    assert_eq!(fault.level(), Level::Warning);
+    let text = fault.label().to_lowercase();
+    assert!(!text.contains("file") && !text.contains("format"), "{text}");
+    assert_ne!(
+        fault.label(),
+        Fault::new(FaultKind::CannotPlayThisFile).label()
+    );
 }

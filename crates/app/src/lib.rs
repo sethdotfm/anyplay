@@ -12,6 +12,7 @@ pub mod info;
 pub mod ipc;
 pub mod keys;
 pub mod live;
+pub mod live_color;
 pub mod lut;
 pub mod measure;
 pub mod mpv_player;

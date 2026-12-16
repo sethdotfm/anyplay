@@ -19,6 +19,7 @@ fn transport_at(position: f64, duration: f64) -> Transport {
         frame_approximate: false,
         frame_rate: Some(25.0),
         timecode_not_set: false,
+        clock_time: false,
     }
 }
 
@@ -128,6 +129,7 @@ pub fn live() -> ViewModel {
         },
         transport: Transport {
             timecode: "00:00:07:12".into(),
+            clock_time: true,
             ..Transport::default()
         },
         video_in: Selector {
