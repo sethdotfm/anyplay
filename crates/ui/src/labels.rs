@@ -23,6 +23,7 @@ labels! {
         MUTE = "MUTE";
         MONITOR = "MONITOR";
         RESET = "RESET";
+        VOLUME = "VOLUME";
         PIN = "PIN";
         LUT = "LUT";
         LOAD = "LOAD";
@@ -175,6 +176,7 @@ labels! {
         CD_M2 = "cd/m2";
         DBTP = "dBTP";
         DBFS = "dBFS";
+        DB = "dB";
         NO_VALUE = "--";
         ROUTE_LEFT = "L";
         ROUTE_RIGHT = "R";

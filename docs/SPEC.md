@@ -292,7 +292,9 @@ The mode row has SOLO, MUTE and MONITOR as one joined control at the left, and R
 | MUTE | Toggles mute for the channel |
 | MONITOR | A press moves the route of the channel one step: L, R, M, X |
 
-RESET is an action, not a mode. It clears the peak numbers, the clip lights, the fault marks for audio and the integrated loudness.
+RESET is an action, not a mode. It clears the peak numbers, the clip lights, the fault marks for audio and the integrated loudness. It also puts the monitor patching back to the state at open: SOLO is the selected mode, no channel is in the solo set or the mute set, and every route is at its default. It does not move the volume fader.
+
+A volume fader sits in the mode row between the mode control and RESET. Its range is OFF to 0 dB in whole dB, with no gain above 0 dB. It sets the volume of the player after the meter tap, so the meters and the loudness cells read the same at any fader value. It is for listening only: it starts at 0 dB at every launch, it is not saved, and live input uses the same fader. The value shows in dB (`-12 dB`, or OFF at the left end). A double click on the fader goes back to 0 dB.
 
 Number keys 1 to 9 and 0 do the mode action on channels 1 to 10.
 

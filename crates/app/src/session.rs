@@ -194,6 +194,8 @@ pub struct Session {
     player: Option<Box<dyn Player>>,
     /// The meter rules from the settings. A new player gets them when it is installed.
     ballistics: anyplay_meters::model::Ballistics,
+    /// Listening volume in dB (SPEC 7.6). Starts at 0 and is not saved.
+    volume_db: f32,
     make: Factory,
     opened_at: Option<Instant>,
     first_frame: Option<Duration>,
@@ -268,6 +270,7 @@ impl Session {
             state: State::Empty,
             player: None,
             ballistics: Default::default(),
+            volume_db: 0.0,
             make,
             opened_at: None,
             first_frame: None,
@@ -443,6 +446,10 @@ impl Session {
         if self.ballistics != Default::default() {
             player.audio_command(AudioCmd::SetBallistics(self.ballistics));
         }
+        // A new core starts at full volume.
+        if self.volume_db != 0.0 {
+            player.audio_command(AudioCmd::SetVolume(self.volume_db));
+        }
         self.player = Some(player);
     }
 
@@ -461,8 +468,29 @@ impl Session {
         self.send_monitor(m);
     }
 
-    /// RESET: peaks, clips, audio fault times and the latched true peak. Faults from other sources stay.
+    /// The listening volume in dB. 0 at every launch and for every file: it is never saved.
+    pub fn volume_db(&self) -> f32 {
+        self.volume_db
+    }
+
+    /// The volume fader. Clamped to the range OFF to 0 dB, so monitoring never adds gain.
+    pub fn set_volume(&mut self, db: f32) {
+        let floor = anyplay_ui::model::VOLUME_OFF_DB;
+        self.volume_db = if db.is_nan() {
+            0.0
+        } else {
+            db.clamp(floor, 0.0)
+        };
+        if let Some(p) = self.player.as_mut() {
+            p.audio_command(AudioCmd::SetVolume(self.volume_db));
+        }
+    }
+
+    /// RESET: peaks, clips, audio fault times, the latched true peak and the monitor patching.
+    /// Faults from other sources and the volume stay.
     pub fn reset_meters(&mut self) {
+        let monitor = self.audio.reset_monitor();
+        self.send_monitor(monitor);
         self.audio.reset();
         self.dropped_first_time = None;
         self.drops.reset();
@@ -491,6 +519,7 @@ impl Session {
             (snap, t.position)
         };
         let mut view = self.audio.view(&snap, limit_dbtp, position);
+        view.audio.volume_db = self.volume_db;
         let span = self.range.is_set().then(|| Span {
             start: self.range.start(),
             end: self.range.end(t.duration),

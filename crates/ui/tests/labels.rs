@@ -16,7 +16,7 @@ fn approved() -> BTreeSet<String> {
 /// Words of a label. Placeholders, numbers, units and symbols are not words.
 /// Units are exempt from the word list.
 const UNITS: &[&str] = &[
-    "fps", "dbfs", "lufs", "dbtp", "hz", "khz", "mb", "kb", "s", "lu", "cd", "mb/s", "kb/s",
+    "fps", "db", "dbfs", "lufs", "dbtp", "hz", "khz", "mb", "kb", "s", "lu", "cd", "mb/s", "kb/s",
     "cd/m2", "bit",
 ];
 

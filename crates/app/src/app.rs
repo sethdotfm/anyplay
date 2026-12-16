@@ -630,6 +630,7 @@ impl AnyPlay {
             Action::ToggleMute(n) => self.session.toggle_mute(n),
             Action::CycleRoute(n) => self.session.cycle_route(n),
             Action::ResetMeters => self.session.reset_meters(),
+            Action::SetVolume(db) => self.session.set_volume(db),
             Action::AnalyzeFile => self.session.measure_file(),
             Action::AnalyzeRange => self.session.measure_range(),
             Action::CancelJob => self.session.cancel_measure(),

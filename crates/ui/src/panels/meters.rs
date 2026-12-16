@@ -2,7 +2,7 @@
 
 use crate::action::Action;
 use crate::labels;
-use crate::model::{Channel, LoudnessTargetView, Mode, Session, Side, Track};
+use crate::model::{Channel, LoudnessTargetView, Mode, Session, Side, Track, VOLUME_OFF_DB};
 use crate::shell::Cx;
 use crate::theme::{self, TextToken};
 use crate::widgets::button::{Button, Size};
@@ -48,6 +48,8 @@ pub struct ChannelRects {
 pub struct Layout {
     /// The joined SOLO, MUTE and MONITOR control starts at its left edge.
     pub modes: Rect,
+    /// The volume fader, between the mode control and RESET.
+    pub volume: Rect,
     pub reset: Rect,
     pub scale: Rect,
     /// "dBFS", level with the channel numbers.
@@ -55,6 +57,12 @@ pub struct Layout {
     pub channels: Vec<ChannelRects>,
     pub brackets: Rect,
 }
+
+/// Room that the SOLO, MUTE and MONITOR control takes at the left of the mode row.
+const MODES_RESERVE: f32 = 232.0;
+/// Height of the fader track, and of its handle.
+const VOLUME_TRACK_H: f32 = 4.0;
+const VOLUME_HANDLE_W: f32 = 6.0;
 
 /// The height of a meters section whose bars are `bar_height` tall.
 pub fn section_height(bar_height: f32) -> f32 {
@@ -74,9 +82,15 @@ pub fn layout(section: Rect, channel_count: usize) -> Layout {
         pos2(inner.right() - theme::METER_RESET_WIDTH, mode_top),
         vec2(theme::METER_RESET_WIDTH, theme::CONTROL_H),
     );
+    let volume_left = inner.left() + MODES_RESERVE + theme::SPACE_4;
     let modes = Rect::from_min_max(
         pos2(inner.left(), mode_top),
-        pos2(reset.left(), mode_top + theme::CONTROL_H),
+        pos2(volume_left - theme::SPACE_4, mode_top + theme::CONTROL_H),
+    );
+    let volume_right = (reset.left() - theme::SPACE_4).max(volume_left);
+    let volume = Rect::from_min_max(
+        pos2(volume_left, mode_top),
+        pos2(volume_right, mode_top + theme::CONTROL_H),
     );
     let meters_top = section.top() + theme::METER_MODE_BAND;
     let bar_height = bar_height(section);
@@ -138,12 +152,124 @@ pub fn layout(section: Rect, channel_count: usize) -> Layout {
     );
     Layout {
         modes,
+        volume,
         reset,
         scale,
         unit,
         channels,
         brackets,
     }
+}
+
+/// The fader text: "-12 dB", "0 dB" or OFF at the floor.
+pub fn volume_text(db: f32) -> String {
+    if db <= VOLUME_OFF_DB {
+        return labels::OFF.to_owned();
+    }
+    let n = db.round().min(0.0) as i32;
+    let sign = if n < 0 { labels::MINUS } else { "" };
+    labels::with_unit(format!("{sign}{}", n.abs()), labels::DB)
+}
+
+/// The track of the fader inside its rect: where the handle can go.
+fn volume_track(volume: Rect) -> Rect {
+    let h = VOLUME_HANDLE_W / 2.0;
+    Rect::from_min_max(
+        pos2(
+            volume.left() + h,
+            volume.bottom() - VOLUME_TRACK_H - theme::SPACE_2,
+        ),
+        pos2(volume.right() - h, volume.bottom() - theme::SPACE_2),
+    )
+}
+
+/// The volume under pointer `x`: whole dB, 0 dB at the right end, OFF at the left end, never above 0.
+pub fn volume_at(volume: Rect, x: f32) -> f32 {
+    let track = volume_track(volume);
+    let fraction = ((x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0);
+    if fraction <= 0.0 {
+        return VOLUME_OFF_DB;
+    }
+    (VOLUME_OFF_DB * (1.0 - fraction)).round().min(0.0)
+}
+
+fn volume_x(volume: Rect, db: f32) -> f32 {
+    let track = volume_track(volume);
+    let fraction = 1.0 - db.clamp(VOLUME_OFF_DB, 0.0) / VOLUME_OFF_DB;
+    track.left() + fraction * track.width()
+}
+
+fn volume_fader(ui: &mut Ui, cx: &mut Cx, rect: Rect, enabled: bool) {
+    let db = cx.vm.audio.volume_db;
+    let id = ui.scope_id().with("volume");
+    let sense = if enabled {
+        Sense::click_and_drag()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(rect, id, sense);
+    response.widget_info(|| WidgetInfo::labeled(Role::Slider, enabled, labels::VOLUME));
+    if enabled {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if enabled && response.double_clicked() {
+        cx.actions.push(Action::SetVolume(0.0));
+    } else if enabled
+        && (response.dragged() || response.is_pointer_button_down_on())
+        && let Some(p) = response.interact_pointer_pos()
+    {
+        let next = volume_at(rect, p.x);
+        if next != db {
+            cx.actions.push(Action::SetVolume(next));
+        }
+    }
+    if enabled && response.has_focus() {
+        let step = ui.input(|i| {
+            i.key_pressed(Key::ArrowRight) as i32 - i.key_pressed(Key::ArrowLeft) as i32
+        });
+        if step != 0 {
+            let next =
+                (db.max(VOLUME_OFF_DB + 1.0).round() + step as f32).clamp(VOLUME_OFF_DB, 0.0);
+            cx.actions.push(Action::SetVolume(next));
+        }
+        focus_ring(ui, rect);
+    }
+    let (caption, value, track_color, handle) = if enabled {
+        (
+            theme::now().text_muted,
+            theme::now().text,
+            theme::now().edge,
+            theme::now().text,
+        )
+    } else {
+        let d = theme::now().text_disabled;
+        (d, d, theme::now().edge, d)
+    };
+    let p = ui.painter();
+    let top = rect.top() + theme::SPACE_1;
+    let g = p.layout_no_wrap(
+        labels::VOLUME.to_owned(),
+        crate::widgets::font(&SCALE_TEXT),
+        caption,
+    );
+    p.galley(pos2(rect.left(), top), g, caption);
+    let g = p.layout_no_wrap(volume_text(db), crate::widgets::font(&theme::DATA), value);
+    p.galley(pos2(rect.right() - g.size().x, top), g, value);
+    let track = volume_track(rect);
+    let radius = CornerRadius::same(2);
+    p.rect_filled(track, radius, track_color);
+    let x = volume_x(rect, db);
+    // The part up to the handle is the level: neutral, because the fader is a value, not a selection.
+    p.rect_filled(
+        Rect::from_min_max(track.min, pos2(x, track.bottom())),
+        radius,
+        handle,
+    );
+    let h = Rect::from_center_size(
+        pos2(x, track.center().y),
+        vec2(VOLUME_HANDLE_W, VOLUME_TRACK_H + 2.0 * theme::SPACE_2),
+    );
+    p.rect_filled(h, radius, handle);
 }
 
 pub fn db_to_y(bar: Rect, db: f32) -> f32 {
@@ -456,6 +582,7 @@ fn mode_row(ui: &mut Ui, cx: &mut Cx, l: &Layout, enabled: bool) {
         let mode = [Mode::Solo, Mode::Mute, Mode::Monitor][i];
         cx.view.mode = mode;
     }
+    volume_fader(ui, cx, l.volume, enabled);
     let out = at(ui, l.reset, |ui| {
         Button::new(labels::RESET)
             .size(Size::Compact)
@@ -464,6 +591,8 @@ fn mode_row(ui: &mut Ui, cx: &mut Cx, l: &Layout, enabled: bool) {
             .show(ui)
     });
     if out.pressed {
+        // RESET also resets the patching, and SOLO is the mode at open.
+        cx.view.mode = Mode::Solo;
         cx.actions.push(Action::ResetMeters);
     }
 }

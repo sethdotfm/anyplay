@@ -674,3 +674,13 @@ fn lut_does_not_change_the_meters() {
     });
     let _ = std::fs::remove_file(&path);
 }
+
+/// mpv applies `volume` after the tap's `lavfi-complex`, so the fader never moves a meter.
+#[test]
+#[ignore = "long"]
+fn tap_levels_ignore_the_volume() {
+    let _g = serial();
+    check_levels_with("sine_m20_stereo.mov", 3, |core| {
+        core.set_property("volume", "10").unwrap();
+    });
+}

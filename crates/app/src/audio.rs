@@ -39,6 +39,8 @@ pub struct AudioSnapshot {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AudioCmd {
     SetMonitor(Monitor),
+    /// The listening volume in dB, at most 0. `VOLUME_OFF_DB` and below is silence.
+    SetVolume(f32),
     /// How the bars move. The player keeps it for the next file too.
     SetBallistics(Ballistics),
     /// RESET: peaks, clips and fault times.
@@ -46,6 +48,15 @@ pub enum AudioCmd {
     /// Restart the loudness stages so INTEGRATED and TRUE PEAK count from here. A seek does it
     /// already, so only a point move or a pass through IN by play asks for it.
     RestartLoudness,
+}
+
+/// mpv's `volume` in percent for a gain in dB. mpv applies `(volume / 100)^3` as amplitude, so
+/// the percent that gives `db` is `100 * 10^(db / 60)`. 100 is no gain and the fader never goes above it.
+pub fn volume_percent(db: f32) -> f64 {
+    if db <= anyplay_ui::model::VOLUME_OFF_DB {
+        return 0.0;
+    }
+    100.0 * 10f64.powf(f64::from(db.min(0.0)) / 60.0)
 }
 
 /// What the view model takes from the audio.
@@ -139,6 +150,13 @@ impl AudioState {
     pub fn reset(&mut self) {
         self.true_peak_at = None;
         self.true_peak_max = 0.0;
+    }
+
+    /// RESET also puts the monitor patching back to the state at open: no solo, no mute and the
+    /// default routes. Returns the mix to send to the player, or `None` with no audio.
+    pub fn reset_monitor(&mut self) -> Option<Monitor> {
+        self.monitor = (self.channels > 0).then(|| Monitor::default_for(self.channels));
+        self.monitor.clone()
     }
 
     /// A new file.
@@ -259,6 +277,8 @@ impl AudioState {
                 channels,
                 tracks,
                 true_peak_limit_dbtp: limit_dbtp,
+                // The session owns the fader and fills it in.
+                volume_db: 0.0,
             },
             loudness,
             faults,
