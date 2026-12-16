@@ -1,6 +1,8 @@
-//! The formats this build opens. One table feeds the open dialog, the CANNOT PLAY THIS FILE check
-//! and SPEC section 2. `deps/versions.toml` decides what the build holds; the tests keep the
-//! table in step with it.
+//! The formats this build opens. The build holds every decoder, demuxer and parser that FFmpeg has
+//! built in (`deps/versions.toml`). Two lists come from the build itself: `decoders.txt` and
+//! `demuxers.txt`. The CANNOT PLAY THIS FILE check reads the first. The table below is the short
+//! list for the open dialog and SPEC section 2, grouped by family; the tests keep it inside the
+//! build lists.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Family {
@@ -97,7 +99,7 @@ pub const FORMATS: &[Format] = &[
     video(
         "MS-MPEG4 v1 to v3",
         &["msmpeg4v1", "msmpeg4v2", "msmpeg4v3"],
-        &["msmpeg4v1", "msmpeg4v2", "msmpeg4v3"],
+        &["msmpeg4v1", "msmpeg4v2", "msmpeg4"],
     ),
     video("H.263", &["h263"], &["h263"]),
     video("MJPEG", &["mjpeg"], &["mjpeg"]),
@@ -112,6 +114,19 @@ pub const FORMATS: &[Format] = &[
         &["rawvideo", "v210", "v210x", "r210"],
         &["rawvideo", "v210", "v210x", "r210"],
     ),
+    video("FFV1", &["ffv1"], &["ffv1"]),
+    video("HAP", &["hap"], &["hap"]),
+    video("CineForm", &["cfhd"], &["cfhd"]),
+    video("QuickTime Animation", &["qtrle"], &["qtrle"]),
+    video("JPEG 2000", &["jpeg2000"], &["jpeg2000"]),
+    video("Theora", &["theora"], &["theora"]),
+    video("MPEG-1", &["mpeg1video"], &["mpeg1video"]),
+    video("Ut Video", &["utvideo"], &["utvideo"]),
+    video("HuffYUV", &["huffyuv"], &["huffyuv"]),
+    video("WMV", &["wmv3"], &["wmv3"]),
+    audio("TrueHD and MLP", &["truehd", "mlp"], &["truehd", "mlp"]),
+    audio("WMA", &["wmav2"], &["wmav2"]),
+    audio("AMR", &["amr_nb"], &["amrnb"]),
     audio("AAC", &["aac"], &["aac"]),
     audio("AC-3", &["ac3"], &["ac3"]),
     audio("E-AC-3", &["eac3"], &["eac3"]),
@@ -173,9 +188,10 @@ pub const FORMATS: &[Format] = &[
     container("AC-3", &["ac3"], &["ac3"]),
     container("E-AC-3", &["eac3"], &["eac3"]),
     container("Ogg", &["ogg"], &["ogg", "oga", "ogv", "opus"]),
+    container("ASF and WMV", &["asf"], &["asf", "wmv", "wma"]),
     container("IVF", &["ivf"], &["ivf"]),
     container("MPEG-TS", &["mpegts"], &["ts", "m2ts", "mts"]),
-    container("MPEG-PS", &["mpegps"], &["mpg", "mpeg", "vob", "ps"]),
+    container("MPEG-PS", &["mpeg"], &["mpg", "mpeg", "vob", "ps"]),
     // Also the probe of the video stream inside MPEG-PS: without it that stream reads as MP3.
     container("MPEG video file", &["mpegvideo"], &["m2v", "mpv"]),
 ];
@@ -183,23 +199,63 @@ pub const FORMATS: &[Format] = &[
 /// Subtitle decoders in the build. They are not a format family of the dialog.
 pub const SUBTITLE_DECODERS: &[&str] = &["ass", "ssa", "subrip", "srt", "webvtt", "mov_text"];
 
-fn codecs_of(families: &[Family]) -> Vec<&'static str> {
-    FORMATS
+/// One decoder of the build, from `decoders.txt`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildDecoder {
+    /// `V` video, `A` audio or `S` subtitle.
+    pub kind: char,
+    pub decoder: String,
+    /// The ffprobe `codec_name` that the decoder handles.
+    pub codec: String,
+}
+
+/// Reads `decoders.txt`, or the `ffprobe -decoders` text after it was reduced the same way.
+pub fn parse_decoder_list(text: &str) -> Vec<BuildDecoder> {
+    text.lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            let (k, d, c) = (it.next()?, it.next()?, it.next()?);
+            Some(BuildDecoder {
+                kind: k.chars().next()?,
+                decoder: d.to_owned(),
+                codec: c.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Every decoder in the pinned build.
+pub fn build_decoders() -> Vec<BuildDecoder> {
+    parse_decoder_list(include_str!("decoders.txt"))
+}
+
+/// Every demuxer format name in the pinned build.
+pub fn build_demuxers() -> Vec<&'static str> {
+    include_str!("demuxers.txt")
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .collect()
+}
+
+fn codecs_of(kind: char) -> Vec<&'static str> {
+    static ALL: std::sync::OnceLock<Vec<BuildDecoder>> = std::sync::OnceLock::new();
+    ALL.get_or_init(build_decoders)
         .iter()
-        .filter(|f| families.contains(&f.family))
-        .flat_map(|f| f.codecs.iter().copied())
+        .filter(|d| d.kind == kind)
+        .map(|d| d.codec.as_str())
         .collect()
 }
 
 /// ffprobe names of the video codecs that the build decodes. A still image is a video track to
 /// ffprobe, so its codecs are here too.
 pub fn video_codecs() -> Vec<&'static str> {
-    codecs_of(&[Family::Video, Family::StillImage])
+    codecs_of('V')
 }
 
 /// ffprobe names of the audio codecs that the build decodes.
 pub fn audio_codecs() -> Vec<&'static str> {
-    codecs_of(&[Family::Audio])
+    codecs_of('A')
 }
 
 /// One filter of the open dialog: a name and the extensions it lets through.
@@ -248,19 +304,6 @@ pub fn dialog_filters() -> Vec<DialogFilter> {
 mod tests {
     use super::*;
 
-    const TOML: &str = include_str!("../../../deps/versions.toml");
-
-    /// The comma list after `--enable-<kind>=` in the `[ffmpeg]` configure array.
-    fn built(kind: &str) -> Vec<&'static str> {
-        let prefix = format!("\"--enable-{kind}=");
-        TOML.lines()
-            .find_map(|l| l.trim().strip_prefix(prefix.as_str()))
-            .unwrap_or_else(|| panic!("an --enable-{kind} line"))
-            .trim_end_matches(['"', ','])
-            .split(',')
-            .collect()
-    }
-
     fn table_decoders() -> Vec<&'static str> {
         FORMATS
             .iter()
@@ -275,32 +318,62 @@ mod tests {
             .collect()
     }
 
-    fn sorted(mut v: Vec<&'static str>) -> Vec<&'static str> {
-        v.sort_unstable();
-        v.dedup();
-        v
-    }
-
     #[test]
     fn format_table_lists_only_built_decoders() {
-        let decoders = built("decoder");
+        let built = build_decoders();
         for d in table_decoders() {
-            assert!(decoders.contains(&d), "{d} is not in --enable-decoder");
+            assert!(
+                built.iter().any(|b| b.decoder == d),
+                "{d} is not in the build"
+            );
         }
-        let demuxers = built("demuxer");
+        // The ffprobe name of every row is one that a built decoder handles.
+        for f in FORMATS {
+            for c in f.codecs {
+                assert!(built.iter().any(|b| b.codec == *c), "{}: {c}", f.name);
+            }
+        }
+        let demuxers = build_demuxers();
         for d in table_demuxers() {
-            assert!(demuxers.contains(&d), "{d} is not in --enable-demuxer");
+            assert!(demuxers.contains(&d), "{d} is not in the build");
         }
     }
 
-    /// A decoder or a demuxer in the build that the table does not name is a format that the
-    /// dialog and SPEC would hide.
+    /// The build is the wide list: the table is the short one, so the build has more.
     #[test]
-    fn format_table_names_every_built_decoder_and_demuxer() {
-        let mut want = table_decoders();
-        want.extend(SUBTITLE_DECODERS);
-        assert_eq!(sorted(built("decoder")), sorted(want));
-        assert_eq!(sorted(built("demuxer")), sorted(table_demuxers()));
+    fn the_build_decodes_more_than_the_table_lists() {
+        let (video, audio) = (video_codecs(), audio_codecs());
+        for c in [
+            "ffv1",
+            "hap",
+            "cfhd",
+            "qtrle",
+            "jpeg2000",
+            "dpx",
+            "exr",
+            "theora",
+            "mpeg1video",
+        ] {
+            assert!(video.contains(&c), "{c}");
+        }
+        for c in ["truehd", "mlp", "wmav2", "amr_nb", "dts"] {
+            assert!(audio.contains(&c), "{c}");
+        }
+        let demuxers = build_demuxers();
+        for d in ["asf", "scc", "srt", "webvtt", "ass"] {
+            assert!(demuxers.contains(&d), "{d}");
+        }
+    }
+
+    #[test]
+    fn decoder_list_text_parses() {
+        let l = parse_decoder_list("# x\nV libdav1d av1\nA dca dts\n\n");
+        assert_eq!(l.len(), 2);
+        assert_eq!(
+            (l[1].kind, l[1].decoder.as_str(), l[1].codec.as_str()),
+            ('A', "dca", "dts")
+        );
+        assert!(build_decoders().len() > 400);
     }
 
     #[test]
@@ -324,7 +397,7 @@ mod tests {
             assert!(audio.contains(&c), "{c}");
         }
         let demuxers = table_demuxers();
-        for d in ["ivf", "mpegts", "mpegps"] {
+        for d in ["ivf", "mpegts", "mpeg"] {
             assert!(demuxers.contains(&d), "{d}");
         }
     }

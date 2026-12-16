@@ -1294,12 +1294,12 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
     /// and the app now fails it with CANNOT PLAY THIS FILE.
     #[test]
     fn every_fixture_video_has_a_pinned_decoder() {
-        let toml = include_str!("../../deps/versions.toml");
-        let line = toml
+        // The decoder list of the build: kind, decoder name, ffprobe codec name.
+        let decoders: Vec<&str> = include_str!("../../crates/probe/src/decoders.txt")
             .lines()
-            .find_map(|l| l.trim().strip_prefix("\"--enable-decoder="))
-            .expect("an --enable-decoder line");
-        let decoders: Vec<&str> = line.trim_end_matches(['"', ',']).split(',').collect();
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| l.split_whitespace().nth(1))
+            .collect();
         for (set, text) in SETS {
             for e in parse_set(text).unwrap().iter().filter(|e| e.video) {
                 let encoder = arg_after(&e.args, "-c:v")
@@ -1311,7 +1311,10 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
                     "libvpx" => "vp8",
                     "libvpx-vp9" => "vp9",
                     // The pinned build decodes AV1 in software through dav1d.
+                    "msmpeg4v3" => "msmpeg4",
                     "libaom-av1" => "libdav1d",
+                    "libopenjpeg" => "jpeg2000",
+                    "mpeg1video" => "mpeg1video",
                     other => other,
                 };
                 assert!(
@@ -1341,7 +1344,16 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
                 "mpeg2.ts",
                 "mpeg2.mpg",
                 "vorbis.ogg",
-                "dts.mka"
+                "dts.mka",
+                "hevc10.mkv",
+                "ffv1.mkv",
+                "hap.mov",
+                "cineform.mov",
+                "qtrle.mov",
+                "opus.ogg",
+                "truehd.mka",
+                "pcm24.wav",
+                "bwf.wav"
             ]
         );
         for e in &set {
@@ -1351,6 +1363,54 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
                 e.name
             );
         }
+    }
+
+    /// The sample matrix of ticket 091: each format of the list has a clip. Image sequences are
+    /// not in it, because the generator writes one file for each entry.
+    #[test]
+    fn sample_matrix_covers_the_listed_formats() {
+        let mut video = Vec::new();
+        let mut audio = Vec::new();
+        let mut files = Vec::new();
+        for (_, text) in SETS {
+            for e in parse_set(text).unwrap() {
+                video.extend(arg_after(&e.args, "-c:v").map(str::to_owned));
+                audio.extend(arg_after(&e.args, "-c:a").map(str::to_owned));
+                files.push(e.name.clone());
+            }
+        }
+        for want in [
+            "libvpx",
+            "libvpx-vp9",
+            "libaom-av1",
+            "mpeg2video",
+            "libx265",
+            "prores_ks",
+            "dnxhd",
+            "ffv1",
+            "hap",
+            "cfhd",
+            "qtrle",
+            "mjpeg",
+        ] {
+            assert!(
+                video.iter().any(|v| v == want),
+                "no sample for video {want}"
+            );
+        }
+        for want in ["vorbis", "libopus", "dca", "truehd", "pcm_s24le"] {
+            assert!(
+                audio.iter().any(|a| a == want),
+                "no sample for audio {want}"
+            );
+        }
+        let ext = |e: &str| files.iter().any(|f| f.ends_with(e));
+        for want in [
+            ".ts", ".mpg", ".mxf", ".wav", ".webm", ".ivf", ".mkv", ".mov",
+        ] {
+            assert!(ext(want), "no sample in {want}");
+        }
+        assert!(files.iter().any(|f| f == "bwf.wav"));
     }
 
     #[test]

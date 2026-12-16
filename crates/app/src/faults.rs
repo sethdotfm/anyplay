@@ -392,12 +392,12 @@ mod tests {
             "{},{PCM}",
             video(
                 0,
-                r#""codec_name": "cinepak", "codec_long_name": "Cinepak","#,
-                "cvid"
+                r#""codec_name": "evc", "codec_long_name": "EVC","#,
+                "evc1"
             )
         ));
         let reason = missing_video_decoder(&m).unwrap();
-        assert!(reason.contains("cinepak"), "{reason}");
+        assert!(reason.contains("evc"), "{reason}");
     }
 
     #[test]
@@ -412,9 +412,9 @@ mod tests {
         let m = probe(&format!(
             "{},{},{PCM}",
             video(0, r#""codec_name": "h264","#, "avc1"),
-            video(2, r#""codec_name": "huffyuv","#, "HFYU")
+            video(2, r#""codec_name": "jpegxl","#, "jxl ")
         ));
-        assert!(missing_video_decoder(&m).unwrap().contains("huffyuv"));
+        assert!(missing_video_decoder(&m).unwrap().contains("jpegxl"));
     }
 
     #[test]
@@ -497,56 +497,41 @@ mod tests {
         assert_eq!(starts, [(1, 10.0), (2, 10.1), (1, 30.0)]);
     }
 
-    /// Decoder names in the pinned build, from the `--enable-decoder` line of the toml.
-    fn built_decoders() -> Vec<&'static str> {
-        include_str!("../../../deps/versions.toml")
-            .lines()
-            .find_map(|l| l.trim().strip_prefix("\"--enable-decoder="))
-            .expect("an --enable-decoder line")
-            .trim_end_matches(['"', ','])
-            .split(',')
-            .collect()
-    }
-
-    fn table_decoders(families: &[anyplay_probe::Family]) -> Vec<&'static str> {
-        let mut v: Vec<&str> = anyplay_probe::FORMATS
-            .iter()
-            .filter(|f| families.contains(&f.family))
-            .flat_map(|f| f.decoders.iter().copied())
-            .collect();
-        v.sort_unstable();
-        v
-    }
-
-    /// What the build decodes, less the other kinds, is what the format table lists.
-    fn built_except(others: &[Vec<&str>]) -> Vec<&'static str> {
-        let mut v: Vec<&str> = built_decoders()
+    fn names(kind: char) -> Vec<String> {
+        let mut v: Vec<String> = anyplay_probe::build_decoders()
             .into_iter()
-            .filter(|d| !others.iter().any(|o| o.contains(d)))
+            .filter(|d| d.kind == kind)
+            .map(|d| d.codec)
             .collect();
         v.sort_unstable();
         v
     }
 
-    /// The table and the pinned build cannot drift apart.
+    fn sorted(v: Vec<&str>) -> Vec<String> {
+        let mut v: Vec<String> = v.into_iter().map(String::from).collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// The check reads the decoder list of the build, and the build has the one external
+    /// decoder that the toml asks for.
     #[test]
     fn video_decoders_match_versions_toml() {
-        use anyplay_probe::Family::{Audio, StillImage, Video};
-        let others = [
-            table_decoders(&[Audio]),
-            anyplay_probe::SUBTITLE_DECODERS.to_vec(),
-        ];
-        assert_eq!(built_except(&others), table_decoders(&[Video, StillImage]));
+        assert_eq!(sorted(anyplay_probe::video_codecs()), names('V'));
+        let toml = include_str!("../../../deps/versions.toml");
+        let dav1d = toml.contains("\"--enable-libdav1d\"");
+        let listed = anyplay_probe::build_decoders()
+            .iter()
+            .any(|d| d.decoder == "libdav1d");
+        assert_eq!(dav1d, listed, "libdav1d in the toml and in decoders.txt");
+        // The wide build has no hand-kept allow-list for decoders.
+        assert!(!toml.contains("--enable-decoder="));
     }
 
     #[test]
     fn audio_decoders_match_versions_toml() {
-        use anyplay_probe::Family::{Audio, StillImage, Video};
-        let others = [
-            table_decoders(&[Video, StillImage]),
-            anyplay_probe::SUBTITLE_DECODERS.to_vec(),
-        ];
-        assert_eq!(built_except(&others), table_decoders(&[Audio]));
+        assert_eq!(sorted(anyplay_probe::audio_codecs()), names('A'));
+        assert!(!include_str!("../../../deps/versions.toml").contains("--enable-demuxer="));
     }
 
     #[test]
@@ -562,20 +547,20 @@ mod tests {
     #[test]
     fn unsupported_audio_codec_raises_a_fault() {
         let m = probe(&format!(
-            r#"{},{{"index": 1, "codec_type": "audio", "codec_name": "wmav2", "channels": 2}}"#,
+            r#"{},{{"index": 1, "codec_type": "audio", "codec_name": "lc3", "channels": 2}}"#,
             video(0, r#""codec_name": "h264","#, "avc1")
         ));
         let reason = missing_audio_decoder(&m).unwrap();
-        assert!(reason.contains("wmav2"), "{reason}");
+        assert!(reason.contains("lc3"), "{reason}");
         assert_eq!(missing_decoder(&m), Some(reason));
     }
 
     #[test]
     fn video_fault_comes_before_audio_fault() {
         let m = probe(&format!(
-            r#"{},{{"index": 1, "codec_type": "audio", "codec_name": "wmav2", "channels": 2}}"#,
-            video(0, r#""codec_name": "cinepak","#, "cvid")
+            r#"{},{{"index": 1, "codec_type": "audio", "codec_name": "lc3", "channels": 2}}"#,
+            video(0, r#""codec_name": "evc","#, "evc1")
         ));
-        assert!(missing_decoder(&m).unwrap().contains("cinepak"));
+        assert!(missing_decoder(&m).unwrap().contains("evc"));
     }
 }
