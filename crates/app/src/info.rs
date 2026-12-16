@@ -21,7 +21,8 @@ pub struct Facts<'a> {
     /// The header probe failed or timed out: its values are NOT IN HEADER, not empty.
     pub probe_failed: bool,
     pub report: Option<&'a VideoReport>,
-    pub dropped_frames: u64,
+    /// Frames mpv dropped since the last RESET.
+    pub player_dropped_frames: u64,
     /// The measured display rate while the file plays forward.
     pub live_rate: Option<LiveRate>,
     pub scan: Option<&'a PacketScan>,
@@ -660,7 +661,13 @@ pub fn tabs(f: &Facts) -> Tabs {
             .collect();
         tabs.metadata = metadata_tab(m);
     }
-    tabs.video.dropped_frames = f.dropped_frames;
+    tabs.video.player_dropped_frames = f.player_dropped_frames;
+    tabs.video.file_missing_frames = f.scan.map(|s| {
+        s.video_tracks()
+            .filter_map(|t| t.video.as_ref())
+            .map(anyplay_probe::VideoScan::missing_frames)
+            .sum()
+    });
     if let Some(r) = f.report
         && r.decoder.hardware
     {

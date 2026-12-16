@@ -47,7 +47,8 @@ fn video_vm(tracks: Vec<VideoTrack>) -> ViewModel {
     vm.tabs.video = VideoTab {
         tracks,
         hardware_decoder: None,
-        dropped_frames: 0,
+        file_missing_frames: Some(0),
+        player_dropped_frames: 0,
     };
     vm
 }
@@ -80,7 +81,8 @@ fn video_tab_fields() {
         labels::BIT_RATE,
         labels::PIXEL_FORMAT,
         labels::DECODE,
-        labels::DROPPED_FRAMES,
+        labels::FRAMES_MISSING_IN_FILE,
+        labels::PLAYER_DROPPED_FRAMES,
     ] {
         assert!(shown.iter().any(|t| t == name), "{name} missing");
     }
@@ -137,18 +139,34 @@ fn video_tab_vfr_likely() {
 }
 
 #[test]
-fn video_tab_dropped_frames() {
+fn video_tab_shows_file_and_player_drops_on_separate_rows() {
     let mut vm = video_vm(vec![video_track(Field::Header(labels::CFR.into()))]);
-    vm.tabs.video.dropped_frames = 3;
+    vm.tabs.video.file_missing_frames = Some(3);
+    vm.tabs.video.player_dropped_frames = 7;
     let h = show(vm, Tab::Video, TALL);
+    let file = rect_of(&h, labels::FRAMES_MISSING_IN_FILE);
+    let player = rect_of(&h, labels::PLAYER_DROPPED_FRAMES);
+    assert!(file.top() != player.top(), "one row for both counts");
+    let on_row = |row: Rect, text: &str| (rect_of(&h, text).center().y - row.center().y).abs();
+    // Each count sits on its own row.
+    assert!(on_row(file, "3") < 2.0 && on_row(player, "7") < 2.0);
+    // A hole in the file is a caution. A player drop is a fact of this play, so it stays grey.
     assert_eq!(text_color(&h, "3"), Some(theme::STATUS_WARN));
+    assert!(!is_state_color(text_color(&h, "7").unwrap()));
+}
+
+#[test]
+fn video_tab_file_count_waits_for_analyze() {
+    let mut vm = video_vm(vec![video_track(Field::Header(labels::CFR.into()))]);
+    vm.tabs.video.file_missing_frames = None;
+    let h = show(vm, Tab::Video, TALL);
+    assert!(texts(&h).iter().any(|t| t == labels::NOT_ANALYZED));
     let h = show(
         video_vm(vec![video_track(Field::Header(labels::CFR.into()))]),
         Tab::Video,
         TALL,
     );
-    let c = text_color(&h, "0").unwrap();
-    assert!(!is_state_color(c));
+    assert!(!is_state_color(text_color(&h, "0").unwrap()));
 }
 
 fn audio_rows(channels: u32) -> Vec<Row> {

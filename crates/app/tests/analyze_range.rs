@@ -70,6 +70,7 @@ fn scan(frames: u64, kind: FrameRateType) -> PacketScan {
                 keyframe_interval: None,
                 frame_rate_type: Some(kind),
                 untimed_frames: 0,
+                gaps: Vec::new(),
             }),
         }],
         bad_lines: 0,

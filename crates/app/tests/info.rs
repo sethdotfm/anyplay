@@ -10,12 +10,12 @@ use anyplay_meters::parse::LoudnessSource;
 use anyplay_meters::scan::{ChannelScan, LoudnessScan, ScanError, ScanOutcome, SourceScan};
 use anyplay_player::video_info::{Decoder, VideoReport};
 use anyplay_probe::{
-    BitrateStats, FrameRateType, KeyframeInterval, MediaInfo, PacketScan, PlayerColor, ProbeError,
-    ScanKind, TrackScan, VideoScan, parse_ffprobe,
+    BitrateStats, FrameGap, FrameRateType, KeyframeInterval, MediaInfo, PacketScan, PlayerColor,
+    ProbeError, ScanKind, TrackScan, VideoScan, parse_ffprobe,
 };
-use anyplay_ui::model::{Fault, FaultKind, Field, Job, Level};
+use anyplay_ui::model::{EventKind, Fault, FaultKind, Field, Job, Level};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -62,6 +62,8 @@ struct Fake {
     packet_calls: AtomicUsize,
     loudness_calls: AtomicUsize,
     loudness_fails: bool,
+    /// Holes in the video times that the packet scan reports.
+    gaps: Vec<FrameGap>,
 }
 
 impl Fake {
@@ -73,7 +75,14 @@ impl Fake {
             packet_calls: AtomicUsize::new(0),
             loudness_calls: AtomicUsize::new(0),
             loudness_fails: false,
+            gaps: Vec::new(),
         })
+    }
+
+    fn gapped(header: Header, gaps: Vec<FrameGap>) -> Arc<Self> {
+        let mut f = Arc::try_unwrap(Self::new(header)).ok().unwrap();
+        f.gaps = gaps;
+        Arc::new(f)
     }
 
     fn failing_loudness(header: Header) -> Arc<Self> {
@@ -88,7 +97,7 @@ impl Fake {
     }
 }
 
-fn scan() -> PacketScan {
+fn scan(gaps: &[FrameGap]) -> PacketScan {
     PacketScan {
         tracks: vec![TrackScan {
             stream_index: 0,
@@ -113,6 +122,7 @@ fn scan() -> PacketScan {
                 }),
                 frame_rate_type: Some(FrameRateType::Constant),
                 untimed_frames: 0,
+                gaps: gaps.to_vec(),
             }),
         }],
         bad_lines: 0,
@@ -169,7 +179,7 @@ impl Tools for Fake {
     ) -> Result<PacketScan, ProbeError> {
         self.packet_calls.fetch_add(1, Ordering::SeqCst);
         progress(50);
-        Ok(scan())
+        Ok(scan(&self.gaps))
     }
 
     fn loudness(
@@ -190,6 +200,8 @@ impl Tools for Fake {
 }
 
 struct FakePlayer {
+    /// Frames dropped since RESET, as mpv counts them.
+    drops: Arc<AtomicU64>,
     report: Option<VideoReport>,
     commands: Arc<Mutex<Vec<String>>>,
 }
@@ -221,7 +233,14 @@ impl Player for FakePlayer {
             source: LoudnessSource::Pair,
         })
     }
-    fn audio_command(&mut self, _: AudioCmd) {}
+    fn audio_command(&mut self, cmd: AudioCmd) {
+        if matches!(cmd, AudioCmd::Reset) {
+            self.drops.store(0, Ordering::SeqCst);
+        }
+    }
+    fn dropped_frames(&self) -> u64 {
+        self.drops.load(Ordering::SeqCst)
+    }
     fn video_report(&mut self) -> Option<VideoReport> {
         self.report.clone()
     }
@@ -259,11 +278,20 @@ fn temp_file(name: &str) -> PathBuf {
 }
 
 fn session(tools: Arc<Fake>, report: Option<VideoReport>) -> (Session, Arc<Mutex<Vec<String>>>) {
+    session_with_drops(tools, report, Arc::default())
+}
+
+fn session_with_drops(
+    tools: Arc<Fake>,
+    report: Option<VideoReport>,
+    drops: Arc<AtomicU64>,
+) -> (Session, Arc<Mutex<Vec<String>>>) {
     let commands: Arc<Mutex<Vec<String>>> = Arc::default();
     let c = commands.clone();
     let s = Session::with_tools(
         Box::new(move || {
             Ok(Box::new(FakePlayer {
+                drops: drops.clone(),
                 report: report.clone(),
                 commands: c.clone(),
             }) as Box<dyn Player>)
@@ -557,7 +585,7 @@ fn fact_strip_cells_come_from_the_header() {
 fn fact_strip_frame_rate_shows_the_analyzed_value() {
     use anyplay_ui::model::FactId::FrameRate;
     let m = media(false, true);
-    let mut measured = scan();
+    let mut measured = scan(&[]);
     // The header says 25 fps. The file has 24 frames in each second.
     if let Some(v) = measured.tracks[0].video.as_mut() {
         v.frame_times = (0..240).map(|i| f64::from(i) / 24.0).collect();
@@ -691,15 +719,20 @@ fn fault_list_complete() {
     let list = faults::build(&FaultInputs {
         probe_failed: true,
         color_assumed: true,
-        dropped_frames: 4,
-        dropped_first_time: Some(2.0),
+        file_gaps: &[anyplay_probe::FrameGap {
+            time: 2.0,
+            missing: 3,
+        }],
         player_faults: &player,
         measurement_failed: true,
     });
     let expected = [
         (Fault::new(FaultKind::StatsNotAvailable), Level::Caution),
         (Fault::new(FaultKind::ColorAssumed), Level::Caution),
-        (Fault::at(FaultKind::DroppedFrames, 2.0), Level::Caution),
+        (
+            Fault::at(FaultKind::FramesMissingInFile, 2.0),
+            Level::Caution,
+        ),
         // The first decode error time.
         (Fault::at(FaultKind::DecodeError, 3.0), Level::Warning),
         (Fault::new(FaultKind::CannotReadFile), Level::Warning),
@@ -937,4 +970,48 @@ fn metadata_tab_lists_everything_the_probe_reads() {
     // A chapter with no tags has no empty TAGS group.
     assert!(rows("CHAPTER 2", "TAGS").is_empty());
     assert_eq!(tab.raw_json, json);
+}
+
+#[test]
+fn reset_clears_player_drops_and_keeps_file_gaps() {
+    let gap = FrameGap {
+        time: 3.0,
+        missing: 2,
+    };
+    let tools = Fake::gapped(Header::Ok(media(true, true)), vec![gap]);
+    let drops = Arc::new(AtomicU64::new(0));
+    let (mut s, _) = session_with_drops(tools, None, drops.clone());
+    s.open(&temp_file("reset-drops"));
+    wait(&mut s, "the probe", |s| s.media().is_some());
+    s.measure_file();
+    wait(&mut s, "the jobs", finished);
+
+    drops.store(6, Ordering::SeqCst);
+    let v = s.file_view(false);
+    let kinds =
+        |v: &anyplay_app::session::FileView| v.events.iter().map(|e| e.kind).collect::<Vec<_>>();
+    assert_eq!(v.tabs.video.player_dropped_frames, 6);
+    assert_eq!(v.tabs.video.file_missing_frames, Some(2));
+    assert!(kinds(&v).contains(&EventKind::PlayerDroppedFrames));
+    assert!(kinds(&v).contains(&EventKind::FramesMissingInFile));
+    // The player drop is no fault. The hole is one.
+    assert!(
+        v.faults
+            .iter()
+            .all(|f| f.kind == FaultKind::FramesMissingInFile)
+    );
+
+    s.reset_meters();
+    let v = s.file_view(false);
+    assert_eq!(v.tabs.video.player_dropped_frames, 0);
+    assert!(!kinds(&v).contains(&EventKind::PlayerDroppedFrames));
+    assert_eq!(v.tabs.video.file_missing_frames, Some(2));
+    assert_eq!(v.faults, [Fault::at(FaultKind::FramesMissingInFile, 3.0)]);
+    let gaps: Vec<_> = v
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::FramesMissingInFile)
+        .map(|e| (e.start, e.data.frames))
+        .collect();
+    assert_eq!(gaps, [(3.0, Some(2))]);
 }

@@ -212,7 +212,7 @@ pub struct Session {
     measure: Option<Measure>,
     scan_applied: bool,
     report: Option<VideoReport>,
-    dropped_first_time: Option<f64>,
+    /// Frames mpv dropped since RESET, as events. Never a fault of the file.
     drops: DropLog,
     /// A seek command went out since the last `file_view`.
     seek_sent: bool,
@@ -285,7 +285,6 @@ impl Session {
             measure: None,
             scan_applied: false,
             report: None,
-            dropped_first_time: None,
             drops: DropLog::default(),
             seek_sent: false,
             epoch: std::time::Instant::now(),
@@ -492,7 +491,6 @@ impl Session {
         let monitor = self.audio.reset_monitor();
         self.send_monitor(monitor);
         self.audio.reset();
-        self.dropped_first_time = None;
         self.drops.reset();
         if let Some(p) = self.player.as_mut() {
             p.audio_command(AudioCmd::Reset);
@@ -580,7 +578,6 @@ impl Session {
         self.probe_failed = false;
         self.scan_applied = false;
         self.report = None;
-        self.dropped_first_time = None;
         self.drops.reset();
     }
 
@@ -859,11 +856,6 @@ impl Session {
         if report.is_some() {
             self.report = report;
         }
-        if dropped > 0 {
-            self.dropped_first_time.get_or_insert(position);
-        } else {
-            self.dropped_first_time = None;
-        }
         let seeking = std::mem::take(&mut self.seek_sent);
         let now = self.epoch.elapsed().as_secs_f64();
         self.drops.observe_at(dropped, position, seeking, now);
@@ -875,11 +867,15 @@ impl Session {
         let packets = m.as_ref().and_then(|m| m.packets.clone());
         let loudness = m.as_ref().and_then(|m| m.loudness.clone());
         let analyzed_range = m.as_ref().and_then(|m| m.range);
+        let file_gaps = packets
+            .as_deref()
+            .map(faults::video_gaps)
+            .unwrap_or_default();
         let facts = Facts {
             media: self.media.as_ref(),
             probe_failed: self.probe_failed,
             report: self.report.as_ref(),
-            dropped_frames: dropped,
+            player_dropped_frames: dropped,
             live_rate,
             scan: packets.as_deref(),
             crop: m.as_ref().and_then(|m| m.active_picture),
@@ -901,8 +897,7 @@ impl Session {
         let faults = faults::build(&FaultInputs {
             probe_failed: self.probe_failed,
             color_assumed,
-            dropped_frames: dropped,
-            dropped_first_time: self.dropped_first_time,
+            file_gaps: &file_gaps,
             player_faults: &player_faults,
             measurement_failed: failed,
         });
@@ -929,6 +924,12 @@ impl Session {
             analyzed_range,
             events: {
                 let mut e = self.drops.events().to_vec();
+                e.extend(
+                    packets
+                        .as_deref()
+                        .map(faults::gap_events)
+                        .unwrap_or_default(),
+                );
                 e.extend(faults::decode_events(&player_faults));
                 if let Some(s) = loudness.as_deref() {
                     e.extend(faults::scan_clip_events(s));

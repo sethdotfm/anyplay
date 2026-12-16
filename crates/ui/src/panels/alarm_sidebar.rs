@@ -24,6 +24,8 @@ pub struct Entry {
     pub time: Option<String>,
     /// "TO ..." for a range, "FROM ..." (in `time`) for an active fault.
     pub to: Option<String>,
+    /// What the operator can do about it. Muted, last line.
+    pub hint: Option<String>,
     /// Seconds of the first start. `None` for a state of the whole file.
     pub first: Option<f64>,
     pub evidence: Evidence,
@@ -41,6 +43,9 @@ impl Entry {
         }
         for l in [&self.count, &self.time, &self.to].into_iter().flatten() {
             out.push((l, small, theme::now().text));
+        }
+        if let Some(h) = &self.hint {
+            out.push((h, small, theme::now().text_muted));
         }
         out
     }
@@ -61,7 +66,7 @@ fn event_kind(kind: &FaultKind) -> Option<(EventKind, Option<usize>)> {
         FaultKind::ChClip(n) => Some((EventKind::Clip, Some(*n))),
         FaultKind::ChNoSignal(n) => Some((EventKind::NoSignal, Some(*n))),
         FaultKind::TruePeak => Some((EventKind::TruePeak, None)),
-        FaultKind::DroppedFrames => Some((EventKind::DroppedFrames, None)),
+        FaultKind::FramesMissingInFile => Some((EventKind::FramesMissingInFile, None)),
         FaultKind::DecodeError => Some((EventKind::DecodeError, None)),
         _ => None,
     }
@@ -107,7 +112,8 @@ pub fn occurrence_entry(vm: &ViewModel, o: &Occurrence) -> Entry {
         EventKind::Clip => labels::CLIP,
         EventKind::TruePeak => labels::TRUE_PEAK_WARNING,
         EventKind::NoSignal => labels::NO_SIGNAL,
-        EventKind::DroppedFrames => labels::DROPPED_FRAMES,
+        EventKind::FramesMissingInFile => labels::FRAMES_MISSING_IN_FILE,
+        EventKind::PlayerDroppedFrames => labels::PLAYER_DROPPED_FRAMES,
         EventKind::DecodeError => labels::DECODE_ERROR,
         EventKind::OutOfTarget => labels::OUT_OF_TARGET,
     };
@@ -128,7 +134,9 @@ pub fn occurrence_entry(vm: &ViewModel, o: &Occurrence) -> Entry {
             .join(labels::SEPARATOR),
         EventKind::NoSignal => channels_text(&o.channels).unwrap_or_default(),
         EventKind::OutOfTarget => String::new(),
-        EventKind::DroppedFrames | EventKind::DecodeError => frames.unwrap_or_default(),
+        EventKind::FramesMissingInFile
+        | EventKind::PlayerDroppedFrames
+        | EventKind::DecodeError => frames.unwrap_or_default(),
     };
     let start = timecode_at(&vm.transport, o.first_start);
     // The event has no end while it is active. A range shows only when the end differs from the
@@ -141,6 +149,10 @@ pub fn occurrence_entry(vm: &ViewModel, o: &Occurrence) -> Entry {
             (start, to)
         }
     };
+    // Hardware decode is the only thing the operator can change, so a hint with it on is noise.
+    let hint = (o.kind == EventKind::PlayerDroppedFrames
+        && vm.tabs.video.hardware_decoder.is_none())
+    .then(|| labels::TURN_ON_HARDWARE_DECODE.to_owned());
     Entry {
         level: o.level(),
         kind: kind.to_owned(),
@@ -148,6 +160,7 @@ pub fn occurrence_entry(vm: &ViewModel, o: &Occurrence) -> Entry {
         count: (o.count > 1).then(|| labels::times_first(o.count)),
         time: Some(time),
         to,
+        hint,
         first: Some(o.first_start),
         evidence: Evidence::Time(o.first_start),
         key: Some(EventKey {
@@ -165,6 +178,7 @@ fn fault_entry(vm: &ViewModel, f: &Fault) -> Entry {
         count: None,
         time: f.first_time.map(|t| timecode_at(&vm.transport, t)),
         to: None,
+        hint: None,
         first: f.first_time,
         evidence: f.evidence(),
         key: None,
@@ -182,7 +196,11 @@ pub fn entries(vm: &ViewModel) -> Vec<Entry> {
         .chain(vm.occurrences.iter().map(|o| occurrence_entry(vm, o)))
         .collect();
     out.sort_by(|a, b| {
-        let rank = |l: Level| l == Level::Caution;
+        let rank = |l: Level| match l {
+            Level::Warning => 0,
+            Level::Caution => 1,
+            Level::Info => 2,
+        };
         rank(a.level)
             .cmp(&rank(b.level))
             .then(a.first.is_some().cmp(&b.first.is_some()))
@@ -193,6 +211,7 @@ pub fn entries(vm: &ViewModel) -> Vec<Entry> {
 
 fn level_color(level: Level) -> Color32 {
     match level {
+        Level::Info => theme::now().text_muted,
         Level::Caution => theme::now().lamp_warn,
         Level::Warning => theme::now().lamp_error,
     }

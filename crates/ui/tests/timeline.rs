@@ -456,7 +456,7 @@ fn fault_range_is_drawn_from_start_to_end() {
     let size = W1440;
     let vm = with_events(vec![
         event(EventKind::Clip, &[2], 30.0, Some(60.0)),
-        event(EventKind::DroppedFrames, &[], 40.0, Some(50.0)),
+        event(EventKind::FramesMissingInFile, &[], 40.0, Some(50.0)),
     ]);
     let h = line(vm, size);
     let t = track(size);
@@ -516,7 +516,7 @@ fn mark_hover_shows_kind_data_and_time() {
     let size = W1440;
     let vm = with_events(vec![
         event(EventKind::Clip, &[2], 30.0, Some(31.0)),
-        event(EventKind::DroppedFrames, &[], 30.5, Some(30.6)),
+        event(EventKind::FramesMissingInFile, &[], 30.5, Some(30.6)),
     ]);
     let mut h = line(vm, size);
     assert!(!texts(&h).iter().any(|t| t == "CLIP"));
@@ -528,7 +528,7 @@ fn mark_hover_shows_kind_data_and_time() {
         "CLIP",
         "CH 2 \u{b7} \u{2212}0.0 dBFS \u{b7} 12 FRAMES",
         "01:00:30:05 TO 01:00:31:05",
-        "DROPPED FRAMES",
+        "FRAMES MISSING IN FILE",
         "12 FRAMES",
     ];
     for w in want {
@@ -536,7 +536,7 @@ fn mark_hover_shows_kind_data_and_time() {
     }
     // Warnings first, over the band.
     let at = |w: &str| rect_of(&h, w).unwrap();
-    assert!(at("CLIP").top() < at("DROPPED FRAMES").top());
+    assert!(at("CLIP").top() < at("FRAMES MISSING IN FILE").top());
     assert!(at("CLIP").bottom() <= band_rect(size).top());
     // Off the marks the box closes.
     h.hover_at(over_mark(size, 80.0));
@@ -685,4 +685,17 @@ fn mark_hover_box_is_an_overlay() {
     let shadow = shapes(&h).into_iter().any(|s| matches!(s, Shape::Rect(r)
         if r.fill == theme::OVERLAY_SHADOW.color && r.rect == overlay.rect.translate(vec2(6.0, 6.0))));
     assert!(shadow, "no overlay shadow");
+}
+
+#[test]
+fn player_drop_leaves_no_mark_on_the_timeline() {
+    let size = W1440;
+    let vm = with_events(vec![
+        event(EventKind::Clip, &[2], 30.0, Some(31.0)),
+        event(EventKind::PlayerDroppedFrames, &[], 70.0, Some(71.0)),
+    ]);
+    let h = line(vm, size);
+    assert_eq!(mark_rects(&h, size, theme::LAMP_ERROR).len(), 1);
+    assert!(mark_rects(&h, size, theme::LAMP_WARN).is_empty());
+    assert!(mark_rects(&h, size, theme::TEXT_MUTED).is_empty());
 }

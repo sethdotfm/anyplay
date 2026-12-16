@@ -776,6 +776,8 @@ fn mark_boxes(track: Rect, duration: f64, vm: &ViewModel) -> Vec<MarkBox> {
         vm.events
             .iter()
             .enumerate()
+            // A player drop is not a fault of the file, so it leaves no mark.
+            .filter(|(_, e)| e.level() != Level::Info)
             .map(|(i, e)| MarkBox {
                 rect: place(e.start, e.end.unwrap_or(e.start)),
                 level: e.level(),
@@ -874,6 +876,7 @@ fn paint_tip(ui: &Ui, vm: &ViewModel, band: Rect, pointer_x: f32, hits: &[usize]
     for (level, lines) in blocks {
         let h = block_h(&lines);
         let color = match level {
+            Level::Info => theme::now().text_muted,
             Level::Caution => theme::now().lamp_warn,
             Level::Warning => theme::now().lamp_error,
         };
@@ -1055,6 +1058,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let linked = cx.view.hovered_event.clone();
     for mark in &boxes {
         let color = match mark.level {
+            Level::Info => theme::now().text_muted,
             Level::Caution => theme::now().lamp_warn,
             Level::Warning => theme::now().lamp_error,
         };

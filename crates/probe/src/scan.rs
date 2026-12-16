@@ -20,6 +20,10 @@ const CFR_TOLERANCE_SECS: f64 = 0.0015;
 const CFR_TOLERANCE_FRACTION: f64 = 0.01;
 /// A frame time lookup treats a time this close below a frame as that frame.
 const LOOKUP_EPSILON_SECS: f64 = 1e-6;
+/// A gap above this multiple of the usual frame gap is a hole, not jitter.
+const GAP_FACTOR: f64 = 1.5;
+/// More holes than this fraction of the gaps is a pattern of the track (pulldown, VFR), not a cut.
+const GAP_MAX_FRACTION: f64 = 0.1;
 /// A packet this close before the range start still belongs to it (timestamp rounding).
 const RANGE_EPSILON_SECS: f64 = 1e-6;
 
@@ -94,6 +98,15 @@ pub struct BitrateStats {
     pub max_bps: f64,
 }
 
+/// A hole in the video times of a track: frames the recording lacks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrameGap {
+    /// Time of the first missing frame, in seconds.
+    pub time: f64,
+    /// Frames that should lie in the hole.
+    pub missing: u64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct VideoScan {
     /// Packets that are not marked corrupt.
@@ -107,6 +120,15 @@ pub struct VideoScan {
     pub frame_rate_type: Option<FrameRateType>,
     /// Packets that have no time at all, so they are not in `frame_times`.
     pub untimed_frames: u64,
+    /// Holes in a track that is constant apart from them. Empty for a VFR track.
+    pub gaps: Vec<FrameGap>,
+}
+
+impl VideoScan {
+    /// Frames missing in all holes.
+    pub fn missing_frames(&self) -> u64 {
+        self.gaps.iter().map(|g| g.missing).sum()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -316,9 +338,16 @@ fn finish_track(stream_index: u32, mut st: TrackState) -> TrackScan {
                 max: *st.gaps.keys().next_back().unwrap(),
             }
         });
+        let gaps = frame_gaps(&st.frame_times);
         VideoScan {
             frame_count: st.frames,
-            frame_rate_type: frame_rate_type(&st.frame_times),
+            // A hole does not make a constant track variable.
+            frame_rate_type: if gaps.is_empty() {
+                frame_rate_type(&st.frame_times)
+            } else {
+                Some(FrameRateType::Constant)
+            },
+            gaps,
             frame_times: st.frame_times,
             keyframes: st.keyframes,
             keyframe_interval,
@@ -351,6 +380,44 @@ pub fn frame_rate_type(sorted_times: &[f64]) -> Option<FrameRateType> {
     } else {
         FrameRateType::Variable
     })
+}
+
+/// The holes in a CFR track: each gap above `GAP_FACTOR` times the usual gap that is a whole
+/// number of usual gaps. A track with any other uneven gap, or with holes in more than a tenth of
+/// its gaps, is VFR, so it has no holes.
+pub fn frame_gaps(sorted_times: &[f64]) -> Vec<FrameGap> {
+    if sorted_times.len() < 3 {
+        return Vec::new();
+    }
+    let mut sorted: Vec<f64> = sorted_times.windows(2).map(|w| w[1] - w[0]).collect();
+    sorted.sort_by(f64::total_cmp);
+    let usual = sorted[sorted.len() / 2];
+    if usual <= 0.0 {
+        return Vec::new();
+    }
+    let tolerance = CFR_TOLERANCE_SECS + CFR_TOLERANCE_FRACTION * usual;
+    let mut gaps = Vec::new();
+    for (w, g) in sorted_times
+        .windows(2)
+        .zip(sorted_times.windows(2).map(|w| w[1] - w[0]))
+    {
+        if (g - usual).abs() <= tolerance {
+            continue;
+        }
+        let n = (g / usual).round();
+        if g <= GAP_FACTOR * usual || (g - n * usual).abs() > tolerance * n {
+            return Vec::new();
+        }
+        gaps.push(FrameGap {
+            time: w[0] + usual,
+            missing: n as u64 - 1,
+        });
+    }
+    // A regular run of long gaps is how a VFR track looks, not a damaged recording.
+    if gaps.len() as f64 > GAP_MAX_FRACTION * (sorted_times.len() - 1) as f64 {
+        return Vec::new();
+    }
+    gaps
 }
 
 /// Index from 0 of the frame on screen at `secs`: the last frame at or before that time.

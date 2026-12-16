@@ -102,7 +102,7 @@ fn sidebar_keeps_its_width_with_no_alarm() {
 fn warnings_rank_above_cautions() {
     let mut vm = with_occurrences(vec![
         occ(EventKind::NoSignal, &[7], 1.0),
-        occ(EventKind::DroppedFrames, &[], 2.0),
+        occ(EventKind::FramesMissingInFile, &[], 2.0),
         clip(2, 50.0),
     ]);
     vm.faults = vec![Fault::new(FaultKind::ColorAssumed)];
@@ -112,7 +112,7 @@ fn warnings_rank_above_cautions() {
     let clip = top_of(&h, "CLIP");
     let color = top_of(&h, "COLOR ASSUMED");
     let silent = top_of(&h, "NO SIGNAL");
-    let dropped = top_of(&h, "DROPPED FRAMES");
+    let dropped = top_of(&h, "FRAMES MISSING IN FILE");
     assert!(clip < color && color < silent && silent < dropped);
 }
 
@@ -252,7 +252,7 @@ fn entry_shows_data_for_each_kind() {
     };
     let drops = Occurrence {
         frames: Some(12),
-        ..occ(EventKind::DroppedFrames, &[], 6.0)
+        ..occ(EventKind::FramesMissingInFile, &[], 6.0)
     };
     let bad = Occurrence {
         frames: Some(1),
@@ -350,4 +350,49 @@ fn hover_on_a_mark_scrolls_its_entry_into_view() {
     h.run();
     let last = h.get_by_label_contains("CH 30").rect();
     assert!(area.contains_rect(last), "{last:?} not in {area:?}");
+}
+
+#[test]
+fn player_drop_entry_says_it_is_the_player() {
+    let drops = Occurrence {
+        frames: Some(5),
+        ..occ(EventKind::PlayerDroppedFrames, &[], 6.0)
+    };
+    let mut h = sidebar(with_occurrences(vec![drops.clone()]), W1440);
+    h.run();
+    let all = texts(&h);
+    for want in [
+        labels::PLAYER_DROPPED_FRAMES,
+        "5 FRAMES",
+        labels::TURN_ON_HARDWARE_DECODE,
+    ] {
+        assert!(all.iter().any(|t| t == want), "{want} missing in {all:?}");
+    }
+    assert!(!all.iter().any(|t| t == labels::FRAMES_MISSING_IN_FILE));
+    // Grey, not a caution: its bar is not the warn lamp.
+    let vm = with_occurrences(vec![drops]);
+    let entries = alarm_sidebar::entries(&vm);
+    assert_eq!(entries[0].level, Level::Info);
+
+    // With hardware decode on, the hint has nothing to offer.
+    let mut vm = with_occurrences(vec![occ(EventKind::PlayerDroppedFrames, &[], 6.0)]);
+    vm.tabs.video.hardware_decoder = Some("videotoolbox".into());
+    let mut h = sidebar(vm, W1440);
+    h.run();
+    assert!(
+        !texts(&h)
+            .iter()
+            .any(|t| t == labels::TURN_ON_HARDWARE_DECODE)
+    );
+}
+
+#[test]
+fn player_drops_rank_below_the_cautions_of_the_file() {
+    let vm = with_occurrences(vec![
+        occ(EventKind::PlayerDroppedFrames, &[], 1.0),
+        occ(EventKind::FramesMissingInFile, &[], 9.0),
+    ]);
+    let entries = alarm_sidebar::entries(&vm);
+    assert_eq!(entries[0].kind, labels::FRAMES_MISSING_IN_FILE);
+    assert_eq!(entries[1].kind, labels::PLAYER_DROPPED_FRAMES);
 }
