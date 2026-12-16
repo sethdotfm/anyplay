@@ -732,21 +732,37 @@ fn live_latency_rows(metrics: &str) -> Vec<Row> {
 }
 
 fn scrub_rows(metrics: &str) -> Vec<Row> {
-    metrics
-        .lines()
-        .filter_map(|l| {
-            let ms: f64 = l
-                .strip_prefix("scrub 4k step: worst ")?
-                .split_once(" ms")?
-                .0
-                .parse()
-                .ok()?;
-            Some(
+    let mut rows = Vec::new();
+    for l in metrics.lines() {
+        if let Some(ms) = l
+            .strip_prefix("scrub 4k step: worst ")
+            .and_then(|r| r.split_once(" ms"))
+            .and_then(|(n, _)| n.parse::<f64>().ok())
+        {
+            rows.push(
                 Row::new("Scrub, UHD, worst step", ms, "ms", Some(200.0))
                     .note("ProRes UHD, 200 steps, keyframe seeks"),
-            )
-        })
-        .collect()
+            );
+        }
+        // "scrub drag scrub_uhd_gop250.mp4 Speed: 3 pictures in 2 s (1.5/s), worst gap 1189 ms, ..."
+        if let Some(rest) = l.strip_prefix("scrub drag scrub_uhd_gop250.mp4 Speed: ")
+            && let Some(ms) = rest
+                .split_once("worst gap ")
+                .and_then(|(_, r)| r.split_once(" ms"))
+                .and_then(|(n, _)| n.parse::<f64>().ok())
+        {
+            rows.push(
+                Row::new(
+                    "Scrub drag, UHD long GOP, worst gap",
+                    ms,
+                    "ms",
+                    Some(2500.0),
+                )
+                .note("H.264 UHD, one keyframe in 250 frames, SPEED, 2 s drag"),
+            );
+        }
+    }
+    rows
 }
 
 /// The player long test moves 200 steps over the UHD clip and reports the worst one.
@@ -765,6 +781,7 @@ fn scrub_4k() -> Result<Vec<Row>, String> {
         "--ignored",
         "--exact",
         "scrub_4k_worst_step_within_budget",
+        "scrub_updates_the_picture_during_the_drag",
     ])
     .env("ANYPLAY_METRICS_FILE", &metrics)
     .stdout(Stdio::null());
@@ -1196,6 +1213,17 @@ mod tests {
             }
             Err(e) => panic!("release binary and test media: {e}"),
         }
+    }
+
+    #[test]
+    fn scrub_4k_budget() {
+        let text = "scrub drag scrub_hd_gop250.mp4 Speed: 10 pictures in 2 s (5.0/s), worst gap 100 ms, release to exact picture 386 ms\nscrub drag scrub_uhd_gop250.mp4 Speed: 3 pictures in 2 s (1.5/s), worst gap 1189 ms, release to exact picture 779 ms\n";
+        let rows = scrub_rows(text);
+        assert_eq!(rows.len(), 1, "only the UHD drag is a row");
+        assert_eq!(rows[0].value, 1189.0);
+        assert_eq!(rows[0].verdict(), Verdict::Pass);
+        let slow = scrub_rows(&text.replace("1189", "2600"));
+        assert_eq!(slow[0].verdict(), Verdict::Fail);
     }
 
     #[test]

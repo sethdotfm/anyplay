@@ -110,23 +110,37 @@ impl Shuttle {
 }
 
 /// Turns a stream of seek requests into few mpv seeks that end on the last request.
-/// A seek goes out when the last one was long enough ago and mpv has finished it (or too long has
-/// passed to wait for it).
+/// Only the newest request waits; an older one is dropped. A seek goes out when the last one
+/// was long enough ago and mpv has finished it. A seek in flight is never cut short for another
+/// scrub step: a seek that takes longer than the step rate would otherwise be cancelled every
+/// time and the picture would never change until the pointer lifts.
 #[derive(Debug, Default)]
 pub struct SeekCoalescer {
     pending: Option<f64>,
+    /// The waiting seek is a scrub step or a shuttle chase, not a click or a release.
+    pending_scrub: bool,
     last_issue: Option<f64>,
     in_flight: bool,
+    /// The seek in flight was a scrub step or a shuttle chase.
+    flight_scrub: bool,
 }
 
 impl SeekCoalescer {
-    /// At most 25 seeks a second.
-    pub const MIN_INTERVAL: f64 = 0.04;
-    /// A lost `PlaybackRestart` must not block scrubbing for good.
-    pub const MAX_WAIT: f64 = 0.25;
+    /// At most 60 seeks a second. The wait for `PlaybackRestart` is the real limit.
+    pub const MIN_INTERVAL: f64 = 0.016;
+    /// Only a lost `PlaybackRestart` ends a wait: a UHD seek of a long GOP takes seconds.
+    pub const MAX_WAIT: f64 = 3.0;
 
+    /// A click or a release: the final target, so it replaces a scrub step in flight.
     pub fn request(&mut self, target: f64) {
         self.pending = Some(target);
+        self.pending_scrub = false;
+    }
+
+    /// One step of a drag or of a shuttle: a newer step makes an older one stale.
+    pub fn request_scrub(&mut self, target: f64) {
+        self.pending = Some(target);
+        self.pending_scrub = true;
     }
 
     /// The seek to send now, if any.
@@ -134,13 +148,18 @@ impl SeekCoalescer {
         let target = self.pending?;
         if let Some(last) = self.last_issue {
             let since = now - last;
-            if since < Self::MIN_INTERVAL || (self.in_flight && since < Self::MAX_WAIT) {
+            // mpv drops the seek in flight when a new one arrives. A final target may do that to a
+            // scrub step, which only costs a picture the operator no longer wants.
+            let preempts = !self.pending_scrub && self.flight_scrub;
+            if since < Self::MIN_INTERVAL || (self.in_flight && since < Self::MAX_WAIT && !preempts)
+            {
                 return None;
             }
         }
         self.pending = None;
         self.last_issue = Some(now);
         self.in_flight = true;
+        self.flight_scrub = self.pending_scrub;
         Some(target)
     }
 
@@ -208,6 +227,9 @@ pub struct Transport {
     frame_s: Option<f64>,
     /// Backward shuttle: the playhead that the seeks chase.
     back_pos: f64,
+    /// The seek target that the chase asked for last. The same frame is not asked for twice: a
+    /// 1x backward play moves less than a frame between two ticks.
+    last_chase: Option<f64>,
     last_tick: Option<f64>,
     seeks_sent: u64,
     /// IN and OUT in seconds while the loop is on. A forward play from outside it starts at IN.
@@ -230,6 +252,7 @@ impl Transport {
             set_speed: None,
             frame_s: None,
             back_pos: 0.0,
+            last_chase: None,
             last_tick: None,
             seeks_sent: 0,
             loop_range: None,
@@ -391,6 +414,7 @@ impl Transport {
     fn set(&mut self, b: &impl Backend, new: Shuttle, now: f64) -> Result<(), Error> {
         let old = self.shuttle;
         self.shuttle = new;
+        self.last_chase = None;
         if !matches!(new, Shuttle::Backward(_)) {
             // Seeks of a backward shuttle must not land after the stop or the forward play.
             self.seeks.clear();
@@ -456,24 +480,29 @@ impl Transport {
     /// An exact seek: a click, or the release of a scrub. Many calls in a short time become a
     /// few seeks, and the last target is always sent.
     pub fn seek(&mut self, b: &impl Backend, t: f64, now: f64) -> Result<(), Error> {
-        self.request(t, true);
+        self.request(t, true, false);
         self.pump(b, now)
     }
 
     /// A seek while the pointer drags. SPEED asks for the nearest keyframe, which decodes far
     /// less than an exact frame; the release then seeks exact.
     pub fn scrub(&mut self, b: &impl Backend, t: f64, now: f64) -> Result<(), Error> {
-        self.request(t, self.scrub_mode == ScrubMode::Quality);
+        self.request(t, self.scrub_mode == ScrubMode::Quality, true);
         self.pump(b, now)
     }
 
-    fn request(&mut self, t: f64, exact: bool) {
+    fn request(&mut self, t: f64, exact: bool, scrub: bool) {
+        self.last_chase = None;
         if matches!(self.shuttle, Shuttle::Backward(_)) {
             self.back_pos = t.max(0.0);
         }
         self.next_exact = exact;
-        self.seeks
-            .request(if exact { self.aim(t) } else { t.max(0.0) });
+        let target = if exact { self.aim(t) } else { t.max(0.0) };
+        if scrub {
+            self.seeks.request_scrub(target);
+        } else {
+            self.seeks.request(target);
+        }
     }
 
     /// Call on each UI update while the file is open. It sends a waiting seek and moves the
@@ -496,8 +525,12 @@ impl Transport {
                 }
                 return Ok(());
             }
-            self.next_exact = true;
-            self.seeks.request(self.aim(self.back_pos));
+            let aim = self.aim(self.back_pos);
+            if self.last_chase != Some(aim) {
+                self.last_chase = Some(aim);
+                self.next_exact = true;
+                self.seeks.request_scrub(aim);
+            }
         }
         self.pump(b, now)
     }
@@ -564,6 +597,7 @@ impl Transport {
     /// play is at the start at once, so its next tick stops there.
     pub fn restart(&mut self, b: &impl Backend, _now: f64) -> Result<(), Error> {
         self.seeks.clear();
+        self.last_chase = None;
         self.back_pos = 0.0;
         self.seeks_sent += 1;
         b.command(&["seek", "0", "absolute+exact"])
@@ -839,7 +873,8 @@ mod tests {
             t.tick(&m, now).unwrap();
         }
         assert!(m.seeks().len() <= 3, "seeks in 100 ms: {:?}", m.seeks());
-        // The last request still goes out, and it is the last one asked for.
+        // The last request still goes out once mpv has the picture, and it is the last one asked for.
+        t.on_event(&m, &Event::PlaybackRestart, 0.1).unwrap();
         for i in 0..10 {
             t.tick(&m, 0.1 + f64::from(i) * 0.05).unwrap();
         }
@@ -880,6 +915,68 @@ mod tests {
         c.request(2.0);
         assert_eq!(c.poll(0.01), None);
         assert_eq!(c.poll(SeekCoalescer::MIN_INTERVAL + 0.001), Some(2.0));
+    }
+
+    #[test]
+    fn scrub_drops_stale_seeks() {
+        let (m, mut t) = loaded();
+        t.scrub(&m, 1.0, 0.0).unwrap();
+        // The pointer keeps moving while the first seek runs: 50 steps, none goes out.
+        for i in 1..=50 {
+            t.scrub(&m, 1.0 + f64::from(i) * 0.1, f64::from(i) * 0.01)
+                .unwrap();
+        }
+        assert_eq!(m.seeks().len(), 1, "{:?}", m.seeks());
+        // When mpv has the first picture, only the newest step goes out.
+        t.on_event(&m, &Event::PlaybackRestart, 0.6).unwrap();
+        let seeks = m.seeks();
+        assert_eq!(seeks.len(), 2, "{seeks:?}");
+        assert_eq!(seeks[1], "seek 6.000000 absolute+keyframes");
+        // Nothing older is left behind it.
+        t.on_event(&m, &Event::PlaybackRestart, 0.7).unwrap();
+        assert_eq!(m.seeks().len(), 2);
+    }
+
+    #[test]
+    fn a_slow_scrub_seek_is_not_cut_short() {
+        let mut c = SeekCoalescer::default();
+        c.request_scrub(1.0);
+        assert_eq!(c.poll(0.0), Some(1.0));
+        c.request_scrub(2.0);
+        // A UHD seek of a long GOP: 1.5 s later it still runs, and a new step must not cancel it.
+        assert_eq!(c.poll(1.5), None);
+        c.restarted();
+        assert_eq!(c.poll(1.5), Some(2.0));
+    }
+
+    #[test]
+    fn a_release_replaces_a_scrub_step_in_flight() {
+        let mut c = SeekCoalescer::default();
+        c.request_scrub(1.0);
+        assert_eq!(c.poll(0.0), Some(1.0));
+        c.request(2.0);
+        assert_eq!(c.poll(SeekCoalescer::MIN_INTERVAL + 0.001), Some(2.0));
+        // Two clicks in a row still wait for each other.
+        c.request(3.0);
+        assert_eq!(c.poll(0.1), None);
+    }
+
+    #[test]
+    fn backward_chase_asks_once_for_each_frame() {
+        let (m, mut t) = loaded();
+        t.press_j(&m, 0.0).unwrap();
+        t.seek(&m, 5.0, 0.0).unwrap();
+        t.on_event(&m, &Event::PlaybackRestart, 0.02).unwrap();
+        // 60 ticks a second at 1x backward over one second: 25 frames of 25 fps, not 60 seeks.
+        for i in 1..=60 {
+            let now = f64::from(i) / 60.0;
+            t.tick(&m, now).unwrap();
+            t.on_event(&m, &Event::PlaybackRestart, now).unwrap();
+        }
+        let n = m.seeks().len();
+        assert!((24..=27).contains(&n), "{n} seeks: {:?}", m.seeks());
+        let targets: std::collections::HashSet<_> = m.seeks().into_iter().collect();
+        assert_eq!(targets.len(), n, "no frame twice");
     }
 
     fn loaded() -> (Mock, Transport) {
@@ -930,18 +1027,18 @@ mod tests {
         t.scrub(&m, 2.0, 0.01).unwrap();
         t.scrub(&m, 3.0, 0.02).unwrap();
         assert_eq!(m.seeks().len(), 1);
-        t.on_event(&m, &Event::PlaybackRestart, 0.03).unwrap();
-        t.tick(&m, 0.039).unwrap();
-        assert_eq!(m.seeks().len(), 1, "40 ms minimum");
-        t.tick(&m, 0.041).unwrap();
+        t.on_event(&m, &Event::PlaybackRestart, 0.01).unwrap();
+        t.tick(&m, 0.015).unwrap();
+        assert_eq!(m.seeks().len(), 1, "16 ms minimum");
+        t.tick(&m, 0.017).unwrap();
         assert_eq!(m.seeks().len(), 2);
         assert!(m.seeks()[1].starts_with("seek 3.0"));
-        // A lost restart does not block for ever: 250 ms maximum wait.
+        // A lost restart does not block for ever: 3 s maximum wait.
         t.scrub(&m, 4.0, 0.1).unwrap();
         assert_eq!(m.seeks().len(), 2);
-        t.tick(&m, 0.2).unwrap();
+        t.tick(&m, 2.0).unwrap();
         assert_eq!(m.seeks().len(), 2);
-        t.tick(&m, 0.30).unwrap();
+        t.tick(&m, 3.1).unwrap();
         assert_eq!(m.seeks().len(), 3);
     }
 

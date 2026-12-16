@@ -176,12 +176,15 @@ pub mod sw {
 
         /// What the UI does on each update: take mpv's state, and draw when a frame is due. mpv
         /// waits for the draw before it finishes a seek, so a test that never draws runs slowly.
-        pub fn service(&mut self) {
-            if self.rc.update() {
+        /// True when it drew a new frame.
+        pub fn service(&mut self) -> bool {
+            let due = self.rc.update();
+            if due {
                 self.rc
                     .render_sw(&mut self.buf, self.w, self.h, self.w * 4, SwFormat::Rgb0)
                     .unwrap();
             }
+            due
         }
 
         /// Renders the current frame and reads its burned-in number.
