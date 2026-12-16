@@ -461,6 +461,11 @@ impl AnyPlay {
             }
             Action::OpenFile(path) => self.session.open(&path),
             Action::Close => self.session.close(),
+            Action::SetFullscreen(on) => {
+                for cmd in fullscreen_commands(on) {
+                    ctx.send_viewport_cmd(cmd);
+                }
+            }
             Action::Play => self.send(Cmd::Play),
             Action::TogglePlay => self.send(Cmd::Toggle),
             Action::Stop => self.send(Cmd::Stop),
@@ -804,7 +809,10 @@ impl eframe::App for AnyPlay {
             match b {
                 Binding::Action(a) => self.act(&ctx, a),
                 Binding::Transport(c) => self.send(c),
-                Binding::Channel(_) | Binding::AlphaView => {}
+                Binding::Channel(_)
+                | Binding::AlphaView
+                | Binding::Fullscreen
+                | Binding::MeterOverlay => {}
             }
         }
         self.meters_moving = self.session.tick(self.started.elapsed().as_secs_f64());
@@ -817,6 +825,7 @@ impl eframe::App for AnyPlay {
         );
         vm.drop = crate::drop::hover(&ctx, || crate::drop::native_pointer(&ctx));
         vm.picture.alpha_view = self.alpha_view;
+        vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         let out = self.shell.show(ui, &vm);
         if out.framing != self.framing {
             self.framing = out.framing;
@@ -869,6 +878,21 @@ impl eframe::App for AnyPlay {
 /// 256 px is enough for the title bar, taskbar and Dock; the master is 1024 px.
 const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../packaging/brand/anyplay-256.png");
 
+/// The smallest window in a window. Fullscreen has no minimum.
+const MIN_WINDOW: [f32; 2] = [1280.0, 720.0];
+
+/// The viewport commands that enter or leave fullscreen, in the order they are sent: the
+/// minimum size goes first when entering and last when leaving, so the OS never sees a window
+/// that is both fullscreen and under its own minimum.
+pub fn fullscreen_commands(on: bool) -> Vec<egui::ViewportCommand> {
+    let min = |v: [f32; 2]| egui::ViewportCommand::MinInnerSize(egui::vec2(v[0], v[1]));
+    if on {
+        vec![min([0.0, 0.0]), egui::ViewportCommand::Fullscreen(true)]
+    } else {
+        vec![egui::ViewportCommand::Fullscreen(false), min(MIN_WINDOW)]
+    }
+}
+
 /// Without an icon eframe shows its own egui logo.
 fn native_options() -> eframe::NativeOptions {
     // A build-time asset: the tests decode it, so this cannot fail in a tested build.
@@ -878,7 +902,7 @@ fn native_options() -> eframe::NativeOptions {
             .with_title("AnyPlay")
             .with_icon(icon)
             .with_inner_size([1440.0, 900.0])
-            .with_min_inner_size([1280.0, 720.0]),
+            .with_min_inner_size(MIN_WINDOW),
         ..Default::default()
     }
 }

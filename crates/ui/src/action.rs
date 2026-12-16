@@ -73,6 +73,8 @@ pub enum Action {
     SetSetting(Setting),
     /// Pixels. Sent when a drag of the right column handle ends, and on the reset by double click.
     SetRightWidth(f32),
+    /// F, F11 or Cmd+Ctrl+F, and Escape to leave: `app` sends the viewport command.
+    SetFullscreen(bool),
     /// A press on ALPHA VIEW or its key: the view to show next (SPEC 7.15).
     SetAlphaView(AlphaView),
     /// The AUDIO OUTPUT list opened, so `app` reads the output devices again.

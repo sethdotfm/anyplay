@@ -862,6 +862,8 @@ pub struct DropHover {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ViewModel {
     pub session: Session,
+    /// The window is fullscreen: the picture, the transport band and the meter overlay only.
+    pub fullscreen: bool,
     pub top_bar: TopBar,
     pub faults: Vec<Fault>,
     /// Every fault with a time, one event for each range. Drawn by the sidebar and the timeline.

@@ -209,6 +209,8 @@ fill
 key
 split
 view
+pin
+hide
 # Start error box (Windows package)
 folder
 again

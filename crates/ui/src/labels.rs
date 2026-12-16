@@ -22,6 +22,8 @@ labels! {
         MUTE = "MUTE";
         MONITOR = "MONITOR";
         RESET = "RESET";
+        PIN = "PIN";
+        HIDE = "HIDE";
         PLAY = "PLAY";
         STOP = "STOP";
         PLAY_BACKWARD = "PLAY BACKWARD";

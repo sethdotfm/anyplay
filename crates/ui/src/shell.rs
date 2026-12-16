@@ -9,6 +9,7 @@ use crate::panels::{
     tabs, timeline, top_bar, transport,
 };
 use crate::theme;
+use crate::widgets::button::{Button, Size};
 use egui::{Align, Color32, CursorIcon, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, vec2};
 
 /// The tab strip and the 180 px of tab content with their padding. Spare height above this and
@@ -63,6 +64,15 @@ pub struct ViewState {
     pub picture_press: Option<picture::Press>,
     /// The session and path that `framing` belongs to.
     pub framing_for: Option<(Session, String)>,
+    /// Fullscreen: a press on PIN keeps the transport band.
+    pub band_pinned: bool,
+    /// Egui time of the last pointer move in fullscreen, and where the pointer was.
+    pub last_move: f64,
+    pub last_pointer: Option<Pos2>,
+    pub was_fullscreen: bool,
+    pub overlay_pos: OverlayPos,
+    pub overlay_hidden: bool,
+    pub overlay_drag: Option<OverlayDrag>,
 }
 
 /// The right column width for a window: from the minimum token to half the window, less if the
@@ -227,6 +237,8 @@ pub struct Output {
     pub video_rect: Rect,
     /// Zoom and pan for the picture. `app` passes it to the player.
     pub framing: picture::Framing,
+    /// Fullscreen: the meter overlay, `None` while it is hidden.
+    pub overlay: Option<Rect>,
 }
 
 #[derive(Default)]
@@ -315,6 +327,10 @@ impl Shell {
             window,
             self.view.right_width.unwrap_or(theme::RIGHT_COLUMN_WIDTH),
         );
+        if vm.fullscreen && vm.session != Session::Empty {
+            return self.show_fullscreen(ui, vm);
+        }
+        self.view.was_fullscreen = false;
         let mut actions = Vec::new();
         let empty_state = vm.session == Session::Empty;
         let hovering = self.view.hovering_event.take();
@@ -323,6 +339,7 @@ impl Shell {
             ui.ctx().request_repaint();
         }
         let mut cx = Cx::new(vm, &mut self.view, &mut actions);
+        fullscreen_keys(ui, &mut cx);
 
         ui.painter().rect_filled(window, 0.0, theme::SURFACE_BASE);
 
@@ -423,7 +440,339 @@ impl Shell {
             picture_rect: regions.picture,
             video_rect: fit(regions.picture, vm.picture.aspect),
             framing: self.view.framing,
+            overlay: None,
             regions,
         }
     }
+}
+
+/// The band hides this long after the last pointer move.
+pub const BAND_HIDE_SECONDS: f64 = 2.0;
+/// The overlay snaps to a corner when it is let go this close to it.
+pub const OVERLAY_SNAP: f32 = 48.0;
+/// The strip of the meter overlay that moves it, and holds HIDE.
+pub const OVERLAY_HANDLE_H: f32 = theme::CONTROL_H;
+const PIN_WIDTH: f32 = 72.0;
+const HIDE_WIDTH: f32 = 72.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+/// Where the meter overlay sits in fullscreen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OverlayPos {
+    Corner(Corner),
+    /// The top left of the overlay, as the operator let it go.
+    Free(Pos2),
+}
+
+impl Default for OverlayPos {
+    fn default() -> Self {
+        OverlayPos::Corner(Corner::TopLeft)
+    }
+}
+
+/// A press on the overlay's strip: where the pointer and the overlay were.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OverlayDrag {
+    pub origin: Pos2,
+    pub from: Pos2,
+}
+
+/// The pin button, hanging over the right end of the transport band in fullscreen.
+pub fn pin_rect(band: Rect) -> Rect {
+    Rect::from_min_size(
+        Pos2::new(
+            band.right() - theme::SPACE_5 - PIN_WIDTH,
+            band.top() - theme::CONTROL_H - theme::SPACE_3,
+        ),
+        vec2(PIN_WIDTH, theme::CONTROL_H),
+    )
+}
+
+pub fn overlay_size(area: Rect) -> egui::Vec2 {
+    vec2(
+        theme::RIGHT_COLUMN_WIDTH.min(area.width() / 2.0),
+        OVERLAY_HANDLE_H + meters::section_height(theme::METER_BAR_MIN_HEIGHT),
+    )
+}
+
+fn corner_min(area: Rect, size: egui::Vec2, corner: Corner) -> Pos2 {
+    let inset = theme::SPACE_5;
+    let (left, top) = (area.left() + inset, area.top() + inset);
+    let (right, bottom) = (
+        area.right() - inset - size.x,
+        area.bottom() - inset - size.y,
+    );
+    match corner {
+        Corner::TopLeft => Pos2::new(left, top),
+        Corner::TopRight => Pos2::new(right, top),
+        Corner::BottomLeft => Pos2::new(left, bottom),
+        Corner::BottomRight => Pos2::new(right, bottom),
+    }
+}
+
+/// The overlay inside `area`. A free position is kept inside the window.
+pub fn overlay_rect(area: Rect, pos: OverlayPos) -> Rect {
+    let size = overlay_size(area);
+    let min = match pos {
+        OverlayPos::Corner(c) => corner_min(area, size, c),
+        OverlayPos::Free(p) => Pos2::new(
+            p.x.clamp(area.left(), (area.right() - size.x).max(area.left())),
+            p.y.clamp(area.top(), (area.bottom() - size.y).max(area.top())),
+        ),
+    };
+    Rect::from_min_size(min, size)
+}
+
+/// Where the overlay stays when it is let go with its top left at `min`: in the nearest corner if
+/// it is within `OVERLAY_SNAP` of that corner, else where it is.
+pub fn snap_overlay(area: Rect, min: Pos2) -> OverlayPos {
+    let size = overlay_size(area);
+    [
+        Corner::TopLeft,
+        Corner::TopRight,
+        Corner::BottomLeft,
+        Corner::BottomRight,
+    ]
+    .into_iter()
+    .map(|c| (c, (corner_min(area, size, c) - min).length()))
+    .filter(|(_, d)| *d <= OVERLAY_SNAP)
+    .min_by(|a, b| a.1.total_cmp(&b.1))
+    .map_or(OverlayPos::Free(min), |(c, _)| OverlayPos::Corner(c))
+}
+
+fn overlay_header(overlay: Rect) -> Rect {
+    Rect::from_min_size(overlay.min, vec2(overlay.width(), OVERLAY_HANDLE_H))
+}
+
+/// HIDE, at the right end of the overlay's strip.
+pub fn overlay_hide(overlay: Rect) -> Rect {
+    let h = overlay_header(overlay);
+    Rect::from_min_size(
+        Pos2::new(h.right() - theme::SPACE_2 - HIDE_WIDTH, h.top()),
+        vec2(HIDE_WIDTH, OVERLAY_HANDLE_H),
+    )
+}
+
+/// The part of the strip that moves the overlay.
+pub fn overlay_handle(overlay: Rect) -> Rect {
+    let h = overlay_header(overlay);
+    Rect::from_min_max(h.min, Pos2::new(overlay_hide(overlay).left(), h.bottom()))
+}
+
+impl Regions {
+    /// Fullscreen: the picture takes the window, and the transport band lies over its bottom edge.
+    pub fn fullscreen(window: Rect) -> Self {
+        let none = Rect::from_min_size(window.min, egui::Vec2::ZERO);
+        Self {
+            top_bar: none,
+            fact_strip: none,
+            alarms: none,
+            picture: window,
+            timeline: none,
+            transport: Rect::from_min_max(
+                Pos2::new(
+                    window.left(),
+                    (window.bottom() - theme::TRANSPORT_BAND_HEIGHT).max(window.top()),
+                ),
+                window.max,
+            ),
+            right: none,
+            meters: none,
+            loudness: none,
+            tabs: none,
+        }
+    }
+}
+
+/// F, F11 and Cmd+Ctrl+F (macOS) toggle fullscreen. Escape leaves it.
+fn fullscreen_keys(ui: &Ui, cx: &mut Cx) {
+    if cx.vm.session == Session::Empty || ui.ctx().egui_wants_keyboard_input() {
+        return;
+    }
+    let toggle = ui.input(|i| {
+        i.events.iter().any(|e| match e {
+            egui::Event::Key {
+                key,
+                pressed: true,
+                repeat: false,
+                modifiers,
+                ..
+            } => match key {
+                egui::Key::F => {
+                    modifiers.is_none()
+                        || (modifiers.mac_cmd
+                            && modifiers.ctrl
+                            && !modifiers.alt
+                            && !modifiers.shift)
+                }
+                egui::Key::F11 => modifiers.is_none(),
+                _ => false,
+            },
+            _ => false,
+        })
+    });
+    let escape = cx.vm.fullscreen
+        && !cx.view.speed_menu
+        && ui.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::Escape));
+    if escape {
+        cx.actions.push(Action::SetFullscreen(false));
+    } else if toggle {
+        cx.actions.push(Action::SetFullscreen(!cx.vm.fullscreen));
+    }
+}
+
+impl Shell {
+    /// The picture and the transport band, with the meters floating over the picture. The band and
+    /// the overlay are foreground areas, because the picture is painted in a layer over the shell.
+    fn show_fullscreen(&mut self, ui: &mut Ui, vm: &ViewModel) -> Output {
+        let window = ui.ctx().content_rect();
+        let regions = Regions::fullscreen(window);
+        let mut actions = Vec::new();
+        let now = ui.input(|i| i.time);
+        let pointer = ui.input(|i| i.pointer.latest_pos());
+        let view = &mut self.view;
+        if !view.was_fullscreen || pointer != view.last_pointer {
+            view.last_move = now;
+        }
+        view.was_fullscreen = true;
+        view.last_pointer = pointer;
+        let mut cx = Cx::new(vm, &mut self.view, &mut actions);
+        fullscreen_keys(ui, &mut cx);
+        if !ui.ctx().egui_wants_keyboard_input()
+            && ui.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::M))
+        {
+            cx.view.overlay_hidden = !cx.view.overlay_hidden;
+        }
+
+        ui.painter()
+            .rect_filled(window, 0.0, theme::AP_VIDEO_SURROUND);
+        let mut picture = child_ui(ui, regions.picture, true);
+        error_text::show(&mut picture, &mut cx, regions.picture);
+        picture::show(&mut picture, &mut cx, regions.picture);
+        alpha_view::show(&mut picture, &mut cx, regions.picture);
+
+        let over_band = pointer.is_some_and(|p| regions.transport.contains(p));
+        let band_on =
+            cx.view.band_pinned || over_band || now - cx.view.last_move < BAND_HIDE_SECONDS;
+        if band_on {
+            if !cx.view.band_pinned && !over_band {
+                let left = BAND_HIDE_SECONDS - (now - cx.view.last_move);
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(left.max(0.0)));
+            }
+            band(ui, &mut cx, regions.transport);
+        }
+
+        let overlay = (!cx.view.overlay_hidden).then(|| meter_overlay(ui, &mut cx, window));
+        Output {
+            actions,
+            picture_rect: regions.picture,
+            video_rect: fit(regions.picture, vm.picture.aspect),
+            regions,
+            framing: self.view.framing,
+            overlay,
+        }
+    }
+}
+
+fn band(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
+    egui::Area::new(ui.scope_id().with("band"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(rect.min)
+        .show(ui.ctx(), |ui| {
+            // First, so the controls on top of it win, and a press on the bare band is not a click on the picture.
+            ui.interact(
+                rect,
+                ui.scope_id().with("band_block"),
+                Sense::click_and_drag(),
+            );
+            fill(ui, rect, theme::SURFACE_RAISED);
+            divider(ui, rect.left_top(), rect.right_top());
+            let mut band = child_ui(ui, rect, true);
+            transport::show(&mut band, cx, rect);
+        });
+    let pin = pin_rect(rect);
+    let pinned = cx.view.band_pinned;
+    let pressed = egui::Area::new(ui.scope_id().with("pin"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(pin.min)
+        .show(ui.ctx(), |ui| {
+            crate::widgets::at(ui, pin, |ui| {
+                Button::new(labels::PIN)
+                    .size(Size::Compact)
+                    .width(PIN_WIDTH)
+                    .selected(pinned)
+                    .show(ui)
+                    .pressed
+            })
+        })
+        .inner;
+    if pressed {
+        cx.view.band_pinned = !pinned;
+    }
+}
+
+/// The meters, with no tabs and no loudness, over a see-through panel. It moves by its strip and
+/// snaps to a corner. Returns where it is.
+fn meter_overlay(ui: &mut Ui, cx: &mut Cx, window: Rect) -> Rect {
+    let mut rect = overlay_rect(window, cx.view.overlay_pos);
+    let handle = overlay_handle(rect);
+    let hide = overlay_hide(rect);
+    let id = ui.scope_id().with("overlay");
+    egui::Area::new(id)
+        .order(egui::Order::Foreground)
+        .fixed_pos(rect.min)
+        .show(ui.ctx(), |ui| {
+            // First, so the meters and the buttons on top of it win.
+            ui.interact(rect, id.with("block"), Sense::click_and_drag());
+            ui.painter().rect_filled(
+                rect,
+                theme::RADIUS_PANEL,
+                theme::SURFACE_OVERLAY.gamma_multiply(0.82),
+            );
+            let grip = ui.interact(handle, id.with("handle"), Sense::drag());
+            if grip.hovered() || grip.dragged() {
+                ui.ctx().set_cursor_icon(CursorIcon::Grab);
+            }
+            let hide_pressed = crate::widgets::at(ui, hide, |ui| {
+                Button::new(labels::HIDE)
+                    .size(Size::Compact)
+                    .width(HIDE_WIDTH)
+                    .show(ui)
+                    .pressed
+            });
+            if hide_pressed {
+                cx.view.overlay_hidden = true;
+            }
+            let body = Rect::from_min_max(Pos2::new(rect.left(), handle.bottom()), rect.max);
+            let mut meters_ui = child_ui(ui, body, true);
+            meters::show(&mut meters_ui, cx, body);
+            if grip.is_pointer_button_down_on() {
+                let latest = ui.input(|i| i.pointer.latest_pos());
+                let origin = ui.input(|i| i.pointer.press_origin());
+                if let (Some(now), Some(origin)) = (latest, origin) {
+                    let drag = *cx.view.overlay_drag.get_or_insert(OverlayDrag {
+                        origin,
+                        from: rect.min,
+                    });
+                    let min = drag.from + (now - drag.origin);
+                    cx.view.overlay_pos = OverlayPos::Free(min);
+                    rect = overlay_rect(window, cx.view.overlay_pos);
+                }
+            } else if cx.view.overlay_drag.take().is_some()
+                && let OverlayPos::Free(min) = cx.view.overlay_pos
+            {
+                cx.view.overlay_pos =
+                    snap_overlay(window, overlay_rect(window, OverlayPos::Free(min)).min);
+                rect = overlay_rect(window, cx.view.overlay_pos);
+            }
+        });
+    rect
 }

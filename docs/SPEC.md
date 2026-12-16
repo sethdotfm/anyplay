@@ -77,6 +77,8 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | OUT | O | Set the OUT point at the playhead |
 | Clear the range | X | Send both points back to the ends of the file |
 | LOOP | Shift+L, press | Turn the loop on or off. With a range set, PLAY loops from IN to OUT (7.7) |
+| FULLSCREEN | F, F11, Cmd+Ctrl+F (macOS) | Go to fullscreen, or leave it. Escape also leaves it (7.1) |
+| METERS | M | Hide or show the meter overlay in fullscreen (7.1) |
 | ALPHA VIEW | A | Go to the next alpha view: FILL, KEY, SPLIT. Only for a track with alpha (7.15) |
 
 The range (IN and OUT) lives in the session and lasts until the file closes. It is not saved with the file, and the same file opens again with no range. If a new IN would be at or after OUT, OUT goes back to the end of the file. If a new OUT would be at or before IN, IN goes back to the start. With a range set the loop is on, and each new range starts with it on. PLAY then starts at IN when the playhead is outside the range, and at OUT the play goes back to IN (mpv `ab-loop-a` and `ab-loop-b`; an OUT at the end of the file loops at the end). With the loop off the play runs through OUT to the end of the file.
@@ -190,6 +192,8 @@ This section says what each region does. It does not repeat the values in DESIGN
 - A click on the picture pauses a file, or plays it when it is paused. A press that moves 8 px or more is a drag and does not pause. A camera has nothing to pause. A double click pauses and plays again, so the state stays as it was.
 - The wheel zooms around the pointer from fit (1x) to 16x, about 10% for each notch. While zoomed, a drag pans and stops at the edge of the picture. A double click, or the key 0, goes back to fit. While the picture is at fit, 0 stays the key for channel 10.
 - While zoomed, a minimap shows in the lower right corner of the picture: the outline of the picture and a rectangle for the part that shows. A press or drag on the minimap moves the frame. It is hidden at fit.
+- Fullscreen shows the picture and the transport band only. The band hides 2 s after the last pointer move and shows again on a move. PIN keeps it. The window minimum of 1280x720 does not apply in fullscreen.
+- In fullscreen the meters float over the picture with no tabs and no loudness band. The overlay starts at the top left. The operator moves it by its top strip, and it snaps into the nearest corner when it is let go within 48 px of it. HIDE hides it and M brings it back.
 - The zoom applies to the plain picture and to each alpha view. It goes back to fit when a file opens or closes. It is not saved.
 
 ### 7.2 Regions

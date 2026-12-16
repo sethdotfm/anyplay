@@ -15,11 +15,23 @@ pub enum Binding {
     /// A: the next alpha view. The picture control reads it, because it shows only for a track
     /// with alpha and knows the current view.
     AlphaView,
+    /// F, F11 and Cmd+Ctrl+F toggle fullscreen, and Escape leaves it. The shell reads them,
+    /// because it knows if the window is fullscreen and if a field has the keyboard.
+    Fullscreen,
+    /// M hides or shows the meter overlay of fullscreen. The shell reads it.
+    MeterOverlay,
 }
 
 pub const NONE: Modifiers = Modifiers::NONE;
 pub const SHIFT: Modifiers = Modifiers {
     shift: true,
+    ..Modifiers::NONE
+};
+/// Cmd+Ctrl+F, the macOS fullscreen key.
+pub const CMD_CTRL: Modifiers = Modifiers {
+    command: true,
+    ctrl: true,
+    mac_cmd: true,
     ..Modifiers::NONE
 };
 pub const CMD: Modifiers = Modifiers::COMMAND;
@@ -45,6 +57,10 @@ pub fn table() -> Vec<(Key, Modifiers, Binding)> {
         (Key::O, CMD_SHIFT, A(Action::OpenCamera)),
         (Key::W, CMD, A(Action::Close)),
         (Key::A, NONE, Binding::AlphaView),
+        (Key::F, NONE, Binding::Fullscreen),
+        (Key::F11, NONE, Binding::Fullscreen),
+        (Key::F, CMD_CTRL, Binding::Fullscreen),
+        (Key::M, NONE, Binding::MeterOverlay),
         (Key::I, NONE, A(Action::MarkIn)),
         (Key::O, NONE, A(Action::MarkOut)),
         (Key::X, NONE, A(Action::ClearRange)),
@@ -104,7 +120,13 @@ pub fn poll(ctx: &egui::Context) -> Vec<Binding> {
             else {
                 continue;
             };
-            if matches!(b, Binding::Channel(_) | Binding::AlphaView) {
+            if matches!(
+                b,
+                Binding::Channel(_)
+                    | Binding::AlphaView
+                    | Binding::Fullscreen
+                    | Binding::MeterOverlay
+            ) {
                 continue;
             }
             if typing && !m.command {
