@@ -45,7 +45,7 @@ impl<'a> Segments<'a> {
             .map(|(i, label)| {
                 let natural = ui
                     .painter()
-                    .layout_no_wrap(label.to_string(), font(&theme::SEGMENT), theme::TEXT)
+                    .layout_no_wrap(label.to_string(), font(&theme::SEGMENT), theme::now().text)
                     .size()
                     .x;
                 let min = self.widths.and_then(|w| w.get(i)).copied().unwrap_or(0.0);
@@ -115,17 +115,29 @@ impl<'a> Segments<'a> {
                 Rect::from_min_max(pos2(slot.left() - 1.0, slot.top()), slot.max)
             };
             let (fill, border, text) = if !enabled {
-                (theme::SURFACE_CONTROL, theme::EDGE, theme::TEXT_DISABLED)
+                (
+                    theme::now().surface_control,
+                    theme::now().edge,
+                    theme::now().text_disabled,
+                )
             } else if on {
-                (theme::LATCH, theme::LATCH, theme::TEXT_ON_LATCH)
+                (
+                    theme::now().latch,
+                    theme::now().latch,
+                    theme::now().text_on_latch,
+                )
             } else {
                 let fill = if hovered || held {
-                    theme::SURFACE_HOVER
+                    theme::now().surface_hover
                 } else {
-                    theme::SURFACE_CONTROL
+                    theme::now().surface_control
                 };
-                let border: Color32 = if held { theme::TEXT } else { theme::EDGE };
-                (fill, border, theme::TEXT)
+                let border: Color32 = if held {
+                    theme::now().text
+                } else {
+                    theme::now().edge
+                };
+                (fill, border, theme::now().text)
             };
             let painter = ui.painter();
             painter.rect_filled(paint, outer, fill);

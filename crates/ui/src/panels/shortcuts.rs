@@ -28,8 +28,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, window: Rect) {
         .constrain(false)
         .show(&ctx, |ui| {
             Frame::new()
-                .fill(theme::SURFACE_OVERLAY)
-                .stroke(Stroke::new(theme::STROKE, theme::EDGE_HARD))
+                .fill(theme::now().surface_overlay)
+                .stroke(Stroke::new(theme::STROKE, theme::now().edge_hard))
                 .shadow(theme::OVERLAY_SHADOW)
                 .corner_radius(CornerRadius::same(theme::RADIUS_PANEL as u8))
                 .inner_margin(Margin::symmetric(
@@ -43,11 +43,12 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, window: Rect) {
                     let title = ui.painter().layout_no_wrap(
                         labels::SHORTCUTS.to_owned(),
                         font(&theme::LABEL),
-                        theme::TEXT,
+                        theme::now().text,
                     );
                     let (title_rect, _) =
                         ui.allocate_exact_size(vec2(width, title.size().y), Sense::hover());
-                    ui.painter().galley(title_rect.min, title, theme::TEXT);
+                    ui.painter()
+                        .galley(title_rect.min, title, theme::now().text);
                     ui.add_space(theme::SPACE_4);
                     let (body, _) = ui.allocate_exact_size(
                         vec2(width, per_column as f32 * ROW_HEIGHT),
@@ -63,17 +64,17 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, window: Rect) {
                         let what = ui.painter().layout_no_wrap(
                             row.what.clone(),
                             font(&theme::BODY),
-                            theme::TEXT,
+                            theme::now().text,
                         );
                         ui.painter().galley(
                             pos2(cell.left(), cell.center().y - what.size().y / 2.0),
                             what,
-                            theme::TEXT,
+                            theme::now().text,
                         );
                         let keys = ui.painter().layout_no_wrap(
                             row.keys.clone(),
                             font(&theme::DATA),
-                            theme::TEXT_MUTED,
+                            theme::now().text_muted,
                         );
                         ui.painter().galley(
                             pos2(
@@ -81,7 +82,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, window: Rect) {
                                 cell.center().y - keys.size().y / 2.0,
                             ),
                             keys,
-                            theme::TEXT_MUTED,
+                            theme::now().text_muted,
                         );
                     }
                 })

@@ -79,7 +79,7 @@ fn widths(ui: &Ui, strip: f32) -> Vec<f32> {
         .iter()
         .map(|t| {
             ui.painter()
-                .layout_no_wrap(t.label().to_owned(), font(&theme::TAB), theme::TEXT)
+                .layout_no_wrap(t.label().to_owned(), font(&theme::TAB), theme::now().text)
                 .size()
                 .x
                 + 2.0 * theme::TAB_PAD_X
@@ -101,7 +101,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             pos2(bar.left(), bar.bottom() - 0.5),
             pos2(bar.right(), bar.bottom() - 0.5),
         ],
-        Stroke::new(theme::STROKE, theme::EDGE_SOFT),
+        Stroke::new(theme::STROKE, theme::now().edge_soft),
     );
     let mut x = bar.left();
     for (tab, width) in Tab::ALL.into_iter().zip(widths(ui, bar.width())) {
@@ -127,14 +127,14 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             ui.painter().rect_filled(
                 cell,
                 CornerRadius::same(theme::RADIUS_CONTROL as u8),
-                theme::SURFACE_HOVER,
+                theme::now().surface_hover,
             );
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
         let color = match (enabled, current) {
-            (false, _) => theme::TEXT_DISABLED,
-            (true, true) => theme::CURRENT,
-            (true, false) => theme::TEXT,
+            (false, _) => theme::now().text_disabled,
+            (true, true) => theme::now().current,
+            (true, false) => theme::now().text,
         };
         let galley = ui
             .painter()
@@ -148,7 +148,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                     cell.right_bottom(),
                 ),
                 CornerRadius::ZERO,
-                theme::CURRENT,
+                theme::now().current,
             );
         }
         if enabled && response.has_focus() {

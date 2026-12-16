@@ -48,7 +48,7 @@ pub fn kind_label(kind: ScopeKind) -> &'static str {
 }
 
 fn caption(ui: &Ui, pos: Pos2, s: &str) -> Rect {
-    text(ui, pos, s, &theme::METER_SCALE, theme::TEXT_MUTED)
+    text(ui, pos, s, &theme::METER_SCALE, theme::now().text_muted)
 }
 
 fn caption_right(ui: &Ui, right: f32, top: f32, s: &str) {
@@ -57,7 +57,7 @@ fn caption_right(ui: &Ui, right: f32, top: f32, s: &str) {
         .layout_no_wrap(
             s.to_owned(),
             crate::widgets::font(&theme::METER_SCALE),
-            theme::TEXT_MUTED,
+            theme::now().text_muted,
         )
         .size()
         .x;
@@ -104,7 +104,7 @@ fn vector_image(v: &Vectorscope) -> ColorImage {
 fn hline(ui: &Ui, plot: Rect, y: f32) {
     ui.painter().line_segment(
         [pos2(plot.left(), y), pos2(plot.right(), y)],
-        Stroke::new(theme::STROKE, theme::EDGE_SOFT),
+        Stroke::new(theme::STROKE, theme::now().edge_soft),
     );
 }
 
@@ -167,7 +167,7 @@ fn paint_parade(ui: &Ui, rect: Rect, p: Option<&Parade>, scale: Scale, id: Id) {
         if i > 0 {
             ui.painter().line_segment(
                 [part.left_top(), part.left_bottom()],
-                Stroke::new(theme::STROKE, theme::EDGE_SOFT),
+                Stroke::new(theme::STROKE, theme::now().edge_soft),
             );
         }
         if let Some(p) = p {
@@ -193,7 +193,7 @@ fn paint_vector(ui: &Ui, rect: Rect, v: Option<&Vectorscope>, s: &ScopesView, id
     let plot = Rect::from_center_size(rect.center(), vec2(side, side));
     let at = |cb: f32, cr: f32| pos2(plot.center().x + cb * side, plot.center().y - cr * side);
     let p = ui.painter();
-    let edge = Stroke::new(theme::STROKE, theme::EDGE_SOFT);
+    let edge = Stroke::new(theme::STROKE, theme::now().edge_soft);
     p.circle_stroke(plot.center(), side / 2.0, edge);
     p.line_segment([plot.center_top(), plot.center_bottom()], edge);
     p.line_segment([plot.left_center(), plot.right_center()], edge);
@@ -205,7 +205,7 @@ fn paint_vector(ui: &Ui, rect: Rect, v: Option<&Vectorscope>, s: &ScopesView, id
         p.rect_stroke(
             Rect::from_center_size(at(mark.cb, mark.cr), vec2(2.0 * half, 2.0 * half)),
             CornerRadius::ZERO,
-            Stroke::new(theme::STROKE, theme::EDGE),
+            Stroke::new(theme::STROKE, theme::now().edge),
             egui::StrokeKind::Middle,
         );
         if mark.percent == 100 {
@@ -217,7 +217,7 @@ fn paint_vector(ui: &Ui, rect: Rect, v: Option<&Vectorscope>, s: &ScopesView, id
     let skin = skin_tone_line();
     p.line_segment(
         [plot.center(), at(skin.cb, skin.cr)],
-        Stroke::new(theme::STROKE_THICK, theme::EDGE),
+        Stroke::new(theme::STROKE_THICK, theme::now().edge),
     );
     caption(ui, at(skin.cb, skin.cr) + vec2(4.0, -2.0), labels::SKIN);
     // What the two boxes mean.
@@ -281,7 +281,7 @@ fn paint_histogram(ui: &Ui, rect: Rect, h: Option<&Histogram>, scale: Scale) {
             .layout_no_wrap(
                 label.clone(),
                 crate::widgets::font(&theme::METER_SCALE),
-                theme::TEXT_MUTED,
+                theme::now().text_muted,
             )
             .size()
             .x;
@@ -295,8 +295,9 @@ fn paint_histogram(ui: &Ui, rect: Rect, h: Option<&Histogram>, scale: Scale) {
 /// `id` is unique for each place that paints, so the textures do not fight over a name.
 pub fn paint(ui: &Ui, rect: Rect, s: &ScopesView, id: Id) {
     let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
-    ui.painter().rect_filled(rect, radius, theme::SURFACE_BASE);
-    border(ui.painter(), rect, radius, theme::EDGE_SOFT);
+    ui.painter()
+        .rect_filled(rect, radius, theme::now().surface_base);
+    border(ui.painter(), rect, radius, theme::now().edge_soft);
     let scale = Scale::new(s.range);
     let data = s.data.as_ref();
     match s.kind {

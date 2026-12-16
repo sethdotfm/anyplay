@@ -70,19 +70,23 @@ fn selector_row(
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, caption));
     let hovered = enabled && response.hovered();
     let fill = if hovered || open {
-        theme::SURFACE_HOVER
+        theme::now().surface_hover
     } else {
-        theme::SURFACE_CONTROL
+        theme::now().surface_control
     };
-    let border = if open { theme::LATCH } else { theme::EDGE_SOFT };
+    let border = if open {
+        theme::now().latch
+    } else {
+        theme::now().edge_soft
+    };
     let p = ui.painter();
     let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     p.rect_filled(rect, radius, fill);
     crate::widgets::border(p, rect, radius, border);
     let value_color = if enabled {
-        theme::TEXT
+        theme::now().text
     } else {
-        theme::TEXT_DISABLED
+        theme::now().text_disabled
     };
     // A device name from outside wraps (SPEC 7.11). The row keeps its height, so a name that
     // does not fit under its caption moves the caption to the left and takes two lines.
@@ -90,13 +94,15 @@ fn selector_row(
     let one = ui
         .painter()
         .layout_no_wrap(value.to_owned(), font(&theme::BODY), value_color);
-    let cap =
-        ui.painter()
-            .layout_no_wrap(caption.to_owned(), font(&theme::LABEL), theme::TEXT_MUTED);
+    let cap = ui.painter().layout_no_wrap(
+        caption.to_owned(),
+        font(&theme::LABEL),
+        theme::now().text_muted,
+    );
     if one.size().x <= room {
         let x = rect.left() + theme::SPACE_5;
         ui.painter()
-            .galley(pos2(x, rect.top() + 6.0), cap, theme::TEXT_MUTED);
+            .galley(pos2(x, rect.top() + 6.0), cap, theme::now().text_muted);
         ui.painter()
             .galley(pos2(x, rect.top() + 24.0), one, value_color);
     } else {
@@ -111,7 +117,8 @@ fn selector_row(
         job.wrap.max_rows = 2;
         let galley = ui.painter().layout_job(job);
         let cap_y = rect.center().y - cap.size().y / 2.0;
-        ui.painter().galley(pos2(x, cap_y), cap, theme::TEXT_MUTED);
+        ui.painter()
+            .galley(pos2(x, cap_y), cap, theme::now().text_muted);
         let y = rect.center().y - galley.size().y / 2.0;
         ui.painter().galley(pos2(value_x, y), galley, value_color);
     }
@@ -119,7 +126,7 @@ fn selector_row(
         rect.right() - theme::SPACE_5 - theme::CARET_WIDTH / 2.0,
         rect.center().y,
     );
-    caret(ui.painter(), c, theme::TEXT_MUTED);
+    caret(ui.painter(), c, theme::now().text_muted);
     if enabled && response.has_focus() {
         focus_ring(ui, rect);
     }
@@ -130,7 +137,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let tag_font = &theme::LABEL;
     let tag_width = ui
         .painter()
-        .layout_no_wrap(labels::LIVE.to_owned(), font(tag_font), theme::TEXT)
+        .layout_no_wrap(labels::LIVE.to_owned(), font(tag_font), theme::now().text)
         .size()
         .x
         + 2.0 * theme::SPACE_4;
@@ -138,26 +145,32 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     ui.painter().rect_filled(
         l.tag,
         CornerRadius::same(theme::RADIUS_MARK as u8),
-        theme::SURFACE_BASE,
+        theme::now().surface_base,
     );
     crate::widgets::border(
         ui.painter(),
         l.tag,
         CornerRadius::same(theme::RADIUS_MARK as u8),
-        theme::EDGE_SOFT,
+        theme::now().edge_soft,
     );
     let g = ui
         .painter()
-        .layout_no_wrap(labels::LIVE.to_owned(), font(tag_font), theme::TEXT);
+        .layout_no_wrap(labels::LIVE.to_owned(), font(tag_font), theme::now().text);
     ui.painter()
-        .galley(l.tag.center() - g.size() / 2.0, g, theme::TEXT);
+        .galley(l.tag.center() - g.size() / 2.0, g, theme::now().text);
 
     let vm = cx.vm;
     if let Some(wait) = vm.live_wait {
         // No selector works while the prompt is open: a choice would restart the request.
         cx.view.live_open = None;
         let pos = pos2(l.tag.right() + theme::SPACE_5, l.tag.center().y - 8.0);
-        text(ui, pos, wait.label(), &theme::BODY, theme::STATUS_WARN);
+        text(
+            ui,
+            pos,
+            wait.label(),
+            &theme::BODY,
+            theme::now().status_warn,
+        );
         return;
     }
     let rows = [

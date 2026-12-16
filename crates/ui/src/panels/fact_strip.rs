@@ -56,7 +56,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         let hovered = enabled && response.hovered();
         if hovered {
             ui.painter()
-                .rect_filled(cell_rect, CornerRadius::ZERO, theme::SURFACE_HOVER);
+                .rect_filled(cell_rect, CornerRadius::ZERO, theme::now().surface_hover);
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
         // CODEC starts at the strip's own padding, the others inside their cell.
@@ -68,9 +68,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         let right = cell_rect.right() - pad;
 
         let caption_color = if enabled {
-            theme::TEXT_MUTED
+            theme::now().text_muted
         } else {
-            theme::TEXT_DISABLED
+            theme::now().text_disabled
         };
         let caption =
             ui.painter()
@@ -81,9 +81,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         let mut tag_right = right;
         for tag in cell.tags.iter().rev() {
             let color = if enabled {
-                caution::color(&tag.text).unwrap_or(theme::TEXT_MUTED)
+                caution::color(&tag.text).unwrap_or(theme::now().text_muted)
             } else {
-                theme::TEXT_DISABLED
+                theme::now().text_disabled
             };
             let galley = ui
                 .painter()
@@ -95,10 +95,10 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         }
 
         let (text, color): (&str, Color32) = match &cell.value {
-            _ if empty => (DASHES, theme::TEXT_DISABLED),
-            FactValue::Text(t) => (t, theme::TEXT),
-            FactValue::NotInHeader => (DASHES, theme::STATUS_WARN),
-            FactValue::NoHeader => (DASHES, theme::TEXT_MUTED),
+            _ if empty => (DASHES, theme::now().text_disabled),
+            FactValue::Text(t) => (t, theme::now().text),
+            FactValue::NotInHeader => (DASHES, theme::now().status_warn),
+            FactValue::NoHeader => (DASHES, theme::now().text_muted),
         };
         let value = ui
             .painter()
@@ -115,7 +115,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                     pos2(cell_rect.right() - 0.5, rect.top() + theme::SPACE_3),
                     pos2(cell_rect.right() - 0.5, rect.bottom() - theme::SPACE_3),
                 ],
-                Stroke::new(theme::STROKE, theme::EDGE_SOFT),
+                Stroke::new(theme::STROKE, theme::now().edge_soft),
             );
         }
         if enabled && response.has_focus() {

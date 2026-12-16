@@ -159,8 +159,8 @@ pub fn show(ctx: &Context, id: Id, rect: Rect, value: f32) {
 
 fn paint(painter: &egui::Painter, rect: Rect, value: f32) {
     let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
-    painter.rect_filled(rect, radius, theme::SURFACE_OVERLAY);
-    crate::widgets::border(painter, rect, radius, theme::EDGE_HARD);
+    painter.rect_filled(rect, radius, theme::now().surface_overlay);
+    crate::widgets::border(painter, rect, radius, theme::now().edge_hard);
     let left = rect.left() + theme::SPEED_DIAL_INSET;
     let width = ruler_width(rect);
     let at = |speed: f32| left + (speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED) * width;
@@ -175,7 +175,11 @@ fn paint(painter: &egui::Painter, rect: Rect, value: f32) {
         } else {
             theme::SPEED_DIAL_TICK_SHORT
         };
-        let color = if long { theme::TEXT_MUTED } else { theme::EDGE };
+        let color = if long {
+            theme::now().text_muted
+        } else {
+            theme::now().edge
+        };
         let x = at(speed);
         painter.line_segment(
             [Pos2::new(x, base - h), Pos2::new(x, base)],
@@ -187,7 +191,7 @@ fn paint(painter: &egui::Painter, rect: Rect, value: f32) {
                 Align2::CENTER_TOP,
                 tick_label(speed),
                 font(&theme::LABEL),
-                theme::TEXT_MUTED,
+                theme::now().text_muted,
             );
         }
     }
@@ -198,7 +202,7 @@ fn paint(painter: &egui::Painter, rect: Rect, value: f32) {
             Pos2::new(x, rect.top() + theme::SPACE_8 + theme::SPACE_2),
             Pos2::new(x, base),
         ],
-        Stroke::new(theme::STROKE_THICK, theme::ACCENT),
+        Stroke::new(theme::STROKE_THICK, theme::now().accent),
     );
     painter.text(
         Pos2::new(x, rect.top() + theme::SPACE_2),
@@ -207,7 +211,7 @@ fn paint(painter: &egui::Painter, rect: Rect, value: f32) {
             .trim_start()
             .to_owned(),
         font(&theme::SPEED_DIAL_TEXT),
-        theme::ACCENT,
+        theme::now().accent,
     );
 }
 

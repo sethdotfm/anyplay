@@ -147,7 +147,7 @@ impl<'a> Menu<'a> {
                 .layout(
                     text.to_owned(),
                     super::font(&theme::BUTTON),
-                    theme::TEXT,
+                    theme::now().text,
                     wrap,
                 )
                 .size()
@@ -158,7 +158,7 @@ impl<'a> Menu<'a> {
             .map(|item| {
                 let detail = item.detail.map_or(0.0, |d| {
                     ui.painter()
-                        .layout_no_wrap(d.to_owned(), super::font(&theme::DATA), theme::TEXT)
+                        .layout_no_wrap(d.to_owned(), super::font(&theme::DATA), theme::now().text)
                         .size()
                         .x
                         + theme::SPACE_5
@@ -234,8 +234,8 @@ impl<'a> Menu<'a> {
             .constrain(false)
             .show(&ctx, |ui| {
                 Frame::new()
-                    .fill(theme::SURFACE_OVERLAY)
-                    .stroke(Stroke::new(theme::STROKE, theme::EDGE_HARD))
+                    .fill(theme::now().surface_overlay)
+                    .stroke(Stroke::new(theme::STROKE, theme::now().edge_hard))
                     .shadow(theme::OVERLAY_SHADOW)
                     .corner_radius(CornerRadius::same(theme::RADIUS_PANEL as u8))
                     .inner_margin(theme::MENU_PAD as i8)
@@ -308,11 +308,11 @@ fn style_scroll_bar(ui: &mut Ui) {
     // DESIGN.md allows no animation but state change.
     ui.style_mut().scroll_animation = ScrollAnimation::none();
     let v = ui.visuals_mut();
-    v.extreme_bg_color = theme::SURFACE_BASE;
+    v.extreme_bg_color = theme::now().surface_base;
     let w = &mut v.widgets;
-    w.inactive.bg_fill = theme::EDGE;
-    w.hovered.bg_fill = theme::TEXT_MUTED;
-    w.active.bg_fill = theme::TEXT_MUTED;
+    w.inactive.bg_fill = theme::now().edge;
+    w.hovered.bg_fill = theme::now().text_muted;
+    w.active.bg_fill = theme::now().text_muted;
     for state in [&mut w.inactive, &mut w.hovered, &mut w.active] {
         state.corner_radius = CornerRadius::same(theme::RADIUS_MARK as u8);
     }

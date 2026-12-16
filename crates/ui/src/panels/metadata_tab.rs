@@ -120,34 +120,36 @@ fn tag_height(value: &str, per_line: usize) -> f32 {
 }
 
 fn paint_section(ui: &Ui, rect: Rect, name: &str) {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(name.to_owned(), font(&theme::LABEL), theme::TEXT);
+    let galley =
+        ui.painter()
+            .layout_no_wrap(name.to_owned(), font(&theme::LABEL), theme::now().text);
     ui.painter().galley(
         pos2(
             rect.left(),
             rect.bottom() - galley.size().y - theme::SPACE_2,
         ),
         galley,
-        theme::TEXT,
+        theme::now().text,
     );
     ui.painter().line_segment(
         [rect.left_bottom(), rect.right_bottom()],
-        egui::Stroke::new(theme::STROKE, theme::EDGE_SOFT),
+        egui::Stroke::new(theme::STROKE, theme::now().edge_soft),
     );
 }
 
 fn paint_group(ui: &Ui, rect: Rect, group: &MetaGroup) {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(group.name.clone(), font(&theme::BODY), theme::TEXT_MUTED);
+    let galley = ui.painter().layout_no_wrap(
+        group.name.clone(),
+        font(&theme::BODY),
+        theme::now().text_muted,
+    );
     ui.painter().galley(
         pos2(
             rect.left(),
             rect.bottom() - galley.size().y - theme::SPACE_2,
         ),
         galley,
-        theme::TEXT_MUTED,
+        theme::now().text_muted,
     );
 }
 
@@ -158,7 +160,7 @@ fn marked_job(text: &str, marks: &[usize], token: &theme::TextToken, color: Colo
     let mut run_marked = false;
     let flush = |job: &mut LayoutJob, run: &mut String, marked: bool| {
         if !run.is_empty() {
-            let c = if marked { theme::ACCENT } else { color };
+            let c = if marked { theme::now().accent } else { color };
             job.append(run, 0.0, TextFormat::simple(font(token), c));
             run.clear();
         }
@@ -183,7 +185,7 @@ fn paint_tag(ui: &Ui, rect: Rect, row: (&str, &str), find: &str, key_w: f32) -> 
             .map(|m| m.positions)
             .unwrap_or_default()
     };
-    let mut kjob = marked_job(key, &marks(key), &theme::BODY, theme::TEXT_MUTED);
+    let mut kjob = marked_job(key, &marks(key), &theme::BODY, theme::now().text_muted);
     kjob.wrap.max_width = key_w - theme::SPACE_4;
     kjob.wrap.max_rows = 1;
     kjob.wrap.break_anywhere = true;
@@ -191,16 +193,16 @@ fn paint_tag(ui: &Ui, rect: Rect, row: (&str, &str), find: &str, key_w: f32) -> 
     ui.painter().galley(
         pos2(rect.left(), rect.top() + ROW_PAD),
         kg,
-        theme::TEXT_MUTED,
+        theme::now().text_muted,
     );
-    let mut vjob = marked_job(value, &marks(value), &theme::DATA, theme::TEXT);
+    let mut vjob = marked_job(value, &marks(value), &theme::DATA, theme::now().text);
     vjob.wrap.max_width = rect.width() - key_w;
     vjob.wrap.break_anywhere = true;
     let vg = ui.painter().layout_job(vjob);
     ui.painter().galley(
         pos2(rect.left() + key_w, rect.top() + ROW_PAD),
         vg,
-        theme::TEXT,
+        theme::now().text,
     );
     ui.painter().line_segment(
         [rect.left_bottom(), rect.right_bottom()],
@@ -219,7 +221,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         .layout_no_wrap(
             labels::COPY_AS_JSON.to_owned(),
             font(&theme::BUTTON),
-            theme::TEXT,
+            theme::now().text,
         )
         .size()
         .x
@@ -256,12 +258,12 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         let galley = ui.painter().layout_no_wrap(
             labels::NO_TAG_FOUND.to_owned(),
             font(&theme::LABEL),
-            theme::TEXT_MUTED,
+            theme::now().text_muted,
         );
         ui.painter().galley(
             list.min + vec2(0.0, theme::SPACE_4),
             galley,
-            theme::TEXT_MUTED,
+            theme::now().text_muted,
         );
         return;
     }
@@ -269,7 +271,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let value_w = list.width() - key_w - theme::SPACE_4;
     let char_w = ui
         .painter()
-        .layout_no_wrap("0".to_owned(), font(&theme::DATA), theme::TEXT)
+        .layout_no_wrap("0".to_owned(), font(&theme::DATA), theme::now().text)
         .size()
         .x
         .max(1.0);

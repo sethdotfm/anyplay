@@ -238,12 +238,13 @@ fn minimap(ui: &mut Ui, cx: &mut Cx, video: Rect) {
         .show(ui.ctx(), |ui| {
             // Painted at `map` itself: the area snaps its own origin to whole pixels.
             let response = ui.interact(map, ui.scope_id().with("map"), Sense::click_and_drag());
-            ui.painter().rect_filled(map, 0.0, theme::SURFACE_OVERLAY);
-            border(ui.painter(), map, 0.0, theme::EDGE);
+            ui.painter()
+                .rect_filled(map, 0.0, theme::now().surface_overlay);
+            border(ui.painter(), map, 0.0, theme::now().edge);
             ui.painter().rect_stroke(
                 minimap_view(&framing, map),
                 0.0,
-                Stroke::new(theme::STROKE_THICK, theme::TEXT),
+                Stroke::new(theme::STROKE_THICK, theme::now().text),
                 egui::StrokeKind::Inside,
             );
             response
@@ -275,10 +276,22 @@ fn badge(ui: &mut Ui, picture: Rect) {
         .show(ui.ctx(), |ui| {
             // Painted at `rect` itself: the area snaps its own origin to whole pixels.
             let painter = ui.painter();
-            painter.rect_filled(rect, theme::RADIUS_CONTROL, theme::SURFACE_OVERLAY);
-            border(painter, rect, theme::RADIUS_CONTROL as u8, theme::EDGE);
-            let galley =
-                painter.layout_no_wrap(labels::ALPHA.to_owned(), font(&theme::BUTTON), theme::TEXT);
-            painter.galley(rect.center() - galley.size() / 2.0, galley, theme::TEXT);
+            painter.rect_filled(rect, theme::RADIUS_CONTROL, theme::now().surface_overlay);
+            border(
+                painter,
+                rect,
+                theme::RADIUS_CONTROL as u8,
+                theme::now().edge,
+            );
+            let galley = painter.layout_no_wrap(
+                labels::ALPHA.to_owned(),
+                font(&theme::BUTTON),
+                theme::now().text,
+            );
+            painter.galley(
+                rect.center() - galley.size() / 2.0,
+                galley,
+                theme::now().text,
+            );
         });
 }

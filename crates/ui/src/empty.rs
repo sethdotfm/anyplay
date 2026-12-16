@@ -23,7 +23,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let widths = [labels::OPEN_FILE, labels::OPEN_CAMERA].map(|l| {
         let g = ui
             .painter()
-            .layout_no_wrap(l.to_owned(), font(&theme::BUTTON), theme::TEXT);
+            .layout_no_wrap(l.to_owned(), font(&theme::BUTTON), theme::now().text);
         g.size().x + 2.0 * theme::SPACE_8
     });
     let row = widths[0] + widths[1] + theme::SPACE_6;
@@ -49,6 +49,6 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     ui.label(
         RichText::new(labels::HELP_EMPTY)
             .font(font(&theme::BODY))
-            .color(theme::TEXT_MUTED),
+            .color(theme::now().text_muted),
     );
 }

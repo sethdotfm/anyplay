@@ -46,9 +46,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     }
 
     let (word, hover, action) = if empty {
-        (labels::EXIT, theme::STATUS_ERROR, Action::Exit)
+        (labels::EXIT, theme::now().status_error, Action::Exit)
     } else {
-        (labels::CLOSE, theme::STATUS_WARN, Action::Close)
+        (labels::CLOSE, theme::now().status_warn, Action::Close)
     };
     let close_w = compact_width(ui, word);
     let close = row(open.right() + theme::SPACE_4, close_w);
@@ -84,7 +84,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let notice = cx.vm.top_bar.notice.clone();
     let notice_w = notice.as_ref().map_or(0.0, |n| {
         ui.painter()
-            .layout_no_wrap(n.clone(), font(&theme::LABEL), theme::STATUS_WARN)
+            .layout_no_wrap(n.clone(), font(&theme::LABEL), theme::now().status_warn)
             .size()
             .x
             + pad
@@ -93,10 +93,13 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     if let Some(n) = notice {
         let g = ui
             .painter()
-            .layout_no_wrap(n, font(&theme::LABEL), theme::STATUS_WARN);
+            .layout_no_wrap(n, font(&theme::LABEL), theme::now().status_warn);
         let x = end.unwrap_or(close.right() - pad) + pad;
-        ui.painter()
-            .galley(Pos2::new(x, cy - g.size().y / 2.0), g, theme::STATUS_WARN);
+        ui.painter().galley(
+            Pos2::new(x, cy - g.size().y / 2.0),
+            g,
+            theme::now().status_warn,
+        );
     }
 }
 
@@ -109,12 +112,16 @@ fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) ->
     let avail = (right - left).max(0.0);
     let natural_name = ui
         .painter()
-        .layout_no_wrap(top_bar.name.clone(), font(&theme::BUTTON), theme::TEXT)
+        .layout_no_wrap(
+            top_bar.name.clone(),
+            font(&theme::BUTTON),
+            theme::now().text,
+        )
         .size()
         .x;
     let natural_summary = top_bar.summary.as_ref().map_or(0.0, |s| {
         ui.painter()
-            .layout_no_wrap(s.clone(), font(&theme::BODY), theme::TEXT_MUTED)
+            .layout_no_wrap(s.clone(), font(&theme::BODY), theme::now().text_muted)
             .size()
             .x
     });
@@ -135,13 +142,14 @@ fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) ->
         ui,
         &top_bar.name,
         &theme::BUTTON,
-        theme::TEXT,
+        theme::now().text,
         name_cap,
         Elide::Middle,
     );
     let name_pos = Pos2::new(left, cy - name.size().y / 2.0);
     let name_rect = Rect::from_min_size(name_pos, name.size());
-    ui.painter().galley(name_pos, name.clone(), theme::TEXT);
+    ui.painter()
+        .galley(name_pos, name.clone(), theme::now().text);
     if !top_bar.path.is_empty() {
         let id = ui.scope_id().with("name");
         ui.interact(name_rect, id, Sense::hover())
@@ -150,10 +158,19 @@ fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) ->
     let mut end = name_rect.right();
     if let Some(summary) = &top_bar.summary {
         let x = name_rect.right() + theme::SPACE_5;
-        let g = line(ui, summary, &theme::BODY, theme::TEXT_MUTED, right - x);
+        let g = line(
+            ui,
+            summary,
+            &theme::BODY,
+            theme::now().text_muted,
+            right - x,
+        );
         end = x + g.size().x;
-        ui.painter()
-            .galley(Pos2::new(x, cy - g.size().y / 2.0), g, theme::TEXT_MUTED);
+        ui.painter().galley(
+            Pos2::new(x, cy - g.size().y / 2.0),
+            g,
+            theme::now().text_muted,
+        );
     }
     Some(end)
 }

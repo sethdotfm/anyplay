@@ -75,8 +75,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
         .constrain(false)
         .show(&ctx, |ui| {
             Frame::new()
-                .fill(theme::SURFACE_OVERLAY)
-                .stroke(Stroke::new(theme::STROKE, theme::EDGE_HARD))
+                .fill(theme::now().surface_overlay)
+                .stroke(Stroke::new(theme::STROKE, theme::now().edge_hard))
                 .shadow(theme::OVERLAY_SHADOW)
                 .corner_radius(CornerRadius::same(theme::RADIUS_PANEL as u8))
                 .inner_margin(Margin::symmetric(
@@ -202,7 +202,7 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         let text = labels::build(&top_bar.version, build);
         let galley = ui
             .painter()
-            .layout_no_wrap(text, font(&theme::BODY), theme::TEXT_MUTED);
+            .layout_no_wrap(text, font(&theme::BODY), theme::now().text_muted);
         let (rect, _) = ui.allocate_exact_size(
             vec2(width, galley.size().y + theme::SPACE_3 + theme::SPACE_2),
             Sense::hover(),
@@ -210,7 +210,7 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         ui.painter().galley(
             pos2(rect.left(), rect.top() + theme::SPACE_3),
             galley,
-            theme::TEXT_MUTED,
+            theme::now().text_muted,
         );
     }
 }
@@ -224,7 +224,10 @@ fn row(
     control_height: f32,
     control: impl FnOnce(&mut Ui),
 ) {
-    let lines: Vec<_> = line.map(|l| (l, theme::TEXT_MUTED)).into_iter().collect();
+    let lines: Vec<_> = line
+        .map(|l| (l, theme::now().text_muted))
+        .into_iter()
+        .collect();
     row_colored(ui, width, name, &lines, control_height, control);
 }
 
@@ -258,15 +261,15 @@ fn divider(ui: &Ui, row: Rect) {
     ui.painter().hline(
         row.x_range(),
         row.bottom() - 0.5,
-        Stroke::new(theme::STROKE, theme::EDGE_SOFT),
+        Stroke::new(theme::STROKE, theme::now().edge_soft),
     );
 }
 
 /// The name and the lines under it, centered on the row. Returns the block height.
 fn paint_name(ui: &Ui, row: Rect, name: &str, lines: &[(&str, Color32)]) {
-    let name = ui
-        .painter()
-        .layout_no_wrap(name.to_owned(), font(&theme::SEGMENT), theme::TEXT);
+    let name =
+        ui.painter()
+            .layout_no_wrap(name.to_owned(), font(&theme::SEGMENT), theme::now().text);
     let lines: Vec<_> = lines
         .iter()
         .map(|(l, color)| {
@@ -280,7 +283,8 @@ fn paint_name(ui: &Ui, row: Rect, name: &str, lines: &[(&str, Color32)]) {
     let block = name.size().y + lines.iter().map(|(l, _)| l.size().y).sum::<f32>();
     let mut y = row.center().y - block / 2.0;
     let name_h = name.size().y;
-    ui.painter().galley(pos2(row.left(), y), name, theme::TEXT);
+    ui.painter()
+        .galley(pos2(row.left(), y), name, theme::now().text);
     y += name_h;
     for (line, color) in lines {
         let h = line.size().y;
@@ -293,7 +297,7 @@ fn paint_name(ui: &Ui, row: Rect, name: &str, lines: &[(&str, Color32)]) {
 fn block_height(ui: &Ui, lines: usize) -> f32 {
     let h = |t: &theme::TextToken| {
         ui.painter()
-            .layout_no_wrap(labels::LUT.to_owned(), font(t), theme::TEXT)
+            .layout_no_wrap(labels::LUT.to_owned(), font(t), theme::now().text)
             .size()
             .y
     };
@@ -335,7 +339,7 @@ fn list_row(
     let galley = ui.painter().layout(
         shown.clone(),
         font(&theme::SEGMENT),
-        theme::TEXT,
+        theme::now().text,
         text_width,
     );
     let button_h = theme::CONTROL_H.max(galley.size().y + 2.0 * theme::SPACE_3);
@@ -434,10 +438,10 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
     // The active name stays, and a fault goes under it.
     let mut lines: Vec<(&str, Color32)> = Vec::new();
     if let Some(name) = &lut.name {
-        lines.push((name.as_str(), theme::TEXT_MUTED));
+        lines.push((name.as_str(), theme::now().text_muted));
     }
     if let Some(f) = &fault {
-        lines.push((f.as_str(), theme::STATUS_WARN));
+        lines.push((f.as_str(), theme::now().status_warn));
     }
     row_colored(ui, width, labels::LUT, &lines, theme::CONTROL_H, |ui| {
         let has = lut.name.is_some();
@@ -571,10 +575,12 @@ fn plugin_row(ui: &mut Ui, width: f32, p: &PluginRow) -> Option<bool> {
             ui.min_rect().center().y,
         );
         let (text, color) = match p.state {
-            PluginState::NotInstalled => (labels::NOT_INSTALLED.to_owned(), theme::TEXT_MUTED),
-            PluginState::Installing => (labels::INSTALLING.to_owned(), theme::TEXT_MUTED),
-            PluginState::Installed { version } => (labels::installed(version), theme::TEXT),
-            PluginState::Failed { .. } => (labels::FAILED.to_owned(), theme::STATUS_WARN),
+            PluginState::NotInstalled => {
+                (labels::NOT_INSTALLED.to_owned(), theme::now().text_muted)
+            }
+            PluginState::Installing => (labels::INSTALLING.to_owned(), theme::now().text_muted),
+            PluginState::Installed { version } => (labels::installed(version), theme::now().text),
+            PluginState::Failed { .. } => (labels::FAILED.to_owned(), theme::now().status_warn),
         };
         let mut x = origin.x;
         if *p.state == PluginState::Installing {
@@ -591,13 +597,13 @@ fn plugin_row(ui: &mut Ui, width: f32, p: &PluginRow) -> Option<bool> {
         ui.painter().galley(pos2(x, top), galley, color);
     });
     if let PluginState::Failed { reason } = p.state {
-        note(ui, width, reason, theme::TEXT);
+        note(ui, width, reason, theme::now().text);
     }
     if let Some(line) = p.note {
-        note(ui, width, line, theme::TEXT_MUTED);
+        note(ui, width, line, theme::now().text_muted);
     }
     if let Some((reason, button, url)) = p.missing {
-        note(ui, width, reason, theme::TEXT);
+        note(ui, width, reason, theme::now().text);
         let (rect, _) = ui.allocate_exact_size(
             vec2(width, theme::CONTROL_H + theme::SPACE_4),
             Sense::hover(),

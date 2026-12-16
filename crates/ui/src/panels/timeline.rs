@@ -268,7 +268,7 @@ fn arrow(painter: &egui::Painter, tip_x: f32, cy: f32, right: bool) {
             Pos2::new(base, cy - h / 2.0),
             Pos2::new(base, cy + h / 2.0),
         ],
-        theme::TEXT_MUTED,
+        theme::now().text_muted,
         Stroke::NONE,
     ));
 }
@@ -287,7 +287,7 @@ fn paint_ticks(ui: &Ui, track: Rect, t: &Transport) {
         .layout_no_wrap(
             "00:00:00:00".to_owned(),
             font(&theme::METER_SCALE),
-            theme::TEXT_MUTED,
+            theme::now().text_muted,
         )
         .size()
         .x;
@@ -306,7 +306,11 @@ fn paint_ticks(ui: &Ui, track: Rect, t: &Transport) {
         painter.rect_filled(r, 0.0, color);
     };
     for m in minor_times(duration, step) {
-        tick(m, theme::TIMELINE_TICK_MINOR_HEIGHT, theme::TEXT_DISABLED);
+        tick(
+            m,
+            theme::TIMELINE_TICK_MINOR_HEIGHT,
+            theme::now().text_disabled,
+        );
     }
     // Labels to draw as (tick x, label x, galley, arrow points right). The label at the end of the
     // file is kept: where it would touch the one before it, that one goes.
@@ -315,12 +319,12 @@ fn paint_ticks(ui: &Ui, track: Rect, t: &Transport) {
     for at in major_times(duration, step) {
         // The ends of the track are its rounded edges, so they get a label only.
         if at > 0.0 && at < duration {
-            tick(at, theme::TIMELINE_TICK_HEIGHT, theme::TEXT_MUTED);
+            tick(at, theme::TIMELINE_TICK_HEIGHT, theme::now().text_muted);
         }
         let g = painter.layout_no_wrap(
             ruler_label(t, at),
             font(&theme::METER_SCALE),
-            theme::TEXT_MUTED,
+            theme::now().text_muted,
         );
         let w = g.size().x;
         let tick_x = x_at(track, at, duration);
@@ -342,7 +346,7 @@ fn paint_ticks(ui: &Ui, track: Rect, t: &Transport) {
     for (tick_x, x, g, to_left) in placed {
         let y = track.bottom() - theme::TIMELINE_TICK_BOTTOM_PAD - g.size().y;
         arrow(painter, tick_x, y + g.size().y / 2.0, to_left);
-        painter.galley(Pos2::new(x, y), g, theme::TEXT_MUTED);
+        painter.galley(Pos2::new(x, y), g, theme::now().text_muted);
     }
 }
 
@@ -407,19 +411,19 @@ fn paint_to_end(ui: &Ui, band: Rect, track: Rect, t: &Transport, position: f64) 
     let caption = painter.layout_no_wrap(
         labels::TO_END.to_owned(),
         font(&theme::LABEL),
-        theme::TEXT_MUTED,
+        theme::now().text_muted,
     );
     let value = painter.layout_no_wrap(
         to_end_text(t, position),
         font(&theme::DATA),
-        theme::TEXT_MUTED,
+        theme::now().text_muted,
     );
     let cell_left = band.right() - theme::SPACE_5 - theme::TIMELINE_TO_END_WIDTH;
     let left = cell_left;
     let top = track.center().y - (caption.size().y + value.size().y) / 2.0;
     let value_top = top + caption.size().y;
-    painter.galley(Pos2::new(left, top), caption, theme::TEXT_MUTED);
-    painter.galley(Pos2::new(left, value_top), value, theme::TEXT_MUTED);
+    painter.galley(Pos2::new(left, top), caption, theme::now().text_muted);
+    painter.galley(Pos2::new(left, value_top), value, theme::now().text_muted);
 }
 
 /// Where a tag centered on `x` sits in the strip above the track, and its text.
@@ -510,7 +514,7 @@ fn cap_geometry(
         .layout_no_wrap(
             point.label().to_owned(),
             font(&theme::CAP),
-            theme::TEXT_ON_ACCENT,
+            theme::now().text_on_accent,
         )
         .size()
         .x
@@ -675,15 +679,15 @@ fn paint_caps(ui: &Ui, band: Rect, track: Rect, range: &Range, duration: f64, ta
                 Pos2::new(left + w, track.bottom()),
             )
         };
-        painter.rect_filled(down(a), 0.0, theme::ACCENT);
-        painter.rect_filled(down(b - w), 0.0, theme::ACCENT);
+        painter.rect_filled(down(a), 0.0, theme::now().accent);
+        painter.rect_filled(down(b - w), 0.0, theme::now().accent);
         let join = Rect::from_min_max(Pos2::new(a, track.top() - w), Pos2::new(b, track.top()));
-        painter.rect_filled(join, 0.0, theme::ACCENT);
+        painter.rect_filled(join, 0.0, theme::now().accent);
     }
     let fill = if set {
-        theme::ACCENT
+        theme::now().accent
     } else {
-        theme::TEXT_DISABLED
+        theme::now().text_disabled
     };
     let radius = theme::RADIUS_MARK as u8;
     for point in [Point::In, Point::Out] {
@@ -707,9 +711,13 @@ fn paint_caps(ui: &Ui, band: Rect, track: Rect, range: &Range, duration: f64, ta
         let g = painter.layout_no_wrap(
             point.label().to_owned(),
             font(&theme::CAP),
-            theme::TEXT_ON_ACCENT,
+            theme::now().text_on_accent,
         );
-        painter.galley(rect.center() - g.size() / 2.0, g, theme::TEXT_ON_ACCENT);
+        painter.galley(
+            rect.center() - g.size() / 2.0,
+            g,
+            theme::now().text_on_accent,
+        );
     }
 }
 
@@ -830,9 +838,9 @@ fn paint_tip(ui: &Ui, vm: &ViewModel, band: Rect, pointer_x: f32, hits: &[usize]
             .into_iter()
             .map(|(text, head)| {
                 let (token, color) = if head {
-                    (&theme::LABEL, theme::TEXT)
+                    (&theme::LABEL, theme::now().text)
                 } else {
-                    (&theme::METER_SCALE, theme::TEXT_MUTED)
+                    (&theme::METER_SCALE, theme::now().text_muted)
                 };
                 painter.layout_no_wrap(text, font(token), color)
             })
@@ -857,13 +865,13 @@ fn paint_tip(ui: &Ui, vm: &ViewModel, band: Rect, pointer_x: f32, hits: &[usize]
     let outer = Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, height));
     let radius = CornerRadius::same(theme::RADIUS_PANEL as u8);
     painter.add(theme::OVERLAY_SHADOW.as_shape(outer, radius));
-    painter.rect_filled(outer, radius, theme::SURFACE_OVERLAY);
+    painter.rect_filled(outer, radius, theme::now().surface_overlay);
     let mut y = top;
     for (level, lines) in blocks {
         let h = block_h(&lines);
         let color = match level {
-            Level::Caution => theme::LAMP_WARN,
-            Level::Warning => theme::LAMP_ERROR,
+            Level::Caution => theme::now().lamp_warn,
+            Level::Warning => theme::now().lamp_error,
         };
         painter.rect_filled(
             Rect::from_min_size(Pos2::new(left, y), Vec2::new(bar, h)),
@@ -873,12 +881,12 @@ fn paint_tip(ui: &Ui, vm: &ViewModel, band: Rect, pointer_x: f32, hits: &[usize]
         let mut ty = y + theme::SPACE_3;
         for g in lines {
             let gh = g.size().y;
-            painter.galley(Pos2::new(left + bar + pad, ty), g, theme::TEXT);
+            painter.galley(Pos2::new(left + bar + pad, ty), g, theme::now().text);
             ty += gh;
         }
         y += h + theme::SPACE_2;
     }
-    crate::widgets::border(&painter, outer, radius, theme::EDGE_HARD);
+    crate::widgets::border(&painter, outer, radius, theme::now().edge_hard);
 }
 
 /// The time under the pointer, large, over the picture above the band: a tag in the strip is too
@@ -888,7 +896,7 @@ fn paint_hover_tag(ui: &Ui, band: Rect, x: f32, text: String) {
         Order::Tooltip,
         ui.scope_id().with("hover_tag"),
     ));
-    let g = painter.layout_no_wrap(text, font(&theme::TIMELINE_HOVER_TEXT), theme::TEXT);
+    let g = painter.layout_no_wrap(text, font(&theme::TIMELINE_HOVER_TEXT), theme::now().text);
     let w = g.size().x + 2.0 * theme::TIMELINE_TAG_PAD_X;
     let screen = ui.ctx().content_rect();
     let left = (x - w / 2.0)
@@ -900,13 +908,13 @@ fn paint_hover_tag(ui: &Ui, band: Rect, x: f32, text: String) {
         Vec2::new(w, theme::TIMELINE_HOVER_TAG_HEIGHT),
     );
     let radius = CornerRadius::same(theme::RADIUS_MARK as u8);
-    painter.rect_filled(tag, radius, theme::SURFACE_BASE);
-    crate::widgets::border(&painter, tag, radius, theme::EDGE);
+    painter.rect_filled(tag, radius, theme::now().surface_base);
+    crate::widgets::border(&painter, tag, radius, theme::now().edge);
     let pos = Pos2::new(
         tag.left() + theme::TIMELINE_TAG_PAD_X,
         tag.center().y - g.size().y / 2.0,
     );
-    painter.galley(pos, g, theme::TEXT);
+    painter.galley(pos, g, theme::now().text);
 }
 
 /// RESET IN and RESET OUT, in the strip over the to-end readout, only for a point that is set.
@@ -930,7 +938,7 @@ fn clear_buttons(ui: &mut Ui, cx: &mut Cx, band: Rect) {
         }
         let g = ui
             .painter()
-            .layout_no_wrap(label.to_owned(), font(&theme::CAP), theme::TEXT);
+            .layout_no_wrap(label.to_owned(), font(&theme::CAP), theme::now().text);
         let w = g.size().x + 2.0 * theme::TIMELINE_CAP_PAD_X;
         let rect = Rect::from_min_size(
             Pos2::new(right - w, band.top()),
@@ -940,15 +948,15 @@ fn clear_buttons(ui: &mut Ui, cx: &mut Cx, band: Rect) {
         let response = ui.interact(rect, ui.scope_id().with(("clear", label)), Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         let fill = if response.hovered() {
-            theme::SURFACE_HOVER
+            theme::now().surface_hover
         } else {
-            theme::SURFACE_CONTROL
+            theme::now().surface_control
         };
         let radius = CornerRadius::same(theme::RADIUS_MARK as u8);
         ui.painter().rect_filled(rect, radius, fill);
-        crate::widgets::border(ui.painter(), rect, radius, theme::EDGE);
+        crate::widgets::border(ui.painter(), rect, radius, theme::now().edge);
         ui.painter()
-            .galley(rect.center() - g.size() / 2.0, g, theme::TEXT);
+            .galley(rect.center() - g.size() / 2.0, g, theme::now().text);
         if response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -1011,7 +1019,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
 
     let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     let painter = ui.painter().clone();
-    painter.rect_filled(track, radius, theme::SURFACE_CONTROL);
+    painter.rect_filled(track, radius, theme::now().surface_control);
 
     let playhead_x = x_at(track, shown, duration);
     let played = Rect::from_min_max(track.min, Pos2::new(playhead_x, track.bottom()));
@@ -1028,7 +1036,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             } else {
                 left_only
             },
-            theme::SURFACE_HOVER,
+            theme::now().surface_hover,
         );
     }
 
@@ -1043,8 +1051,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let linked = cx.view.hovered_event.clone();
     for mark in &boxes {
         let color = match mark.level {
-            Level::Caution => theme::LAMP_WARN,
-            Level::Warning => theme::LAMP_ERROR,
+            Level::Caution => theme::now().lamp_warn,
+            Level::Warning => theme::now().lamp_error,
         };
         painter.rect_filled(mark.rect, 0.0, color);
     }
@@ -1060,7 +1068,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             painter.rect_stroke(
                 mark.rect,
                 0.0,
-                Stroke::new(theme::STROKE, theme::ACCENT),
+                Stroke::new(theme::STROKE, theme::now().accent),
                 StrokeKind::Outside,
             );
         }
@@ -1070,7 +1078,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         let mut tags = Vec::new();
         if scrub.is_some() {
             let s = playhead_text(t, scrub);
-            tags.push(tag_layout(ui, rect, track, playhead_x, s, theme::TEXT).0);
+            tags.push(tag_layout(ui, rect, track, playhead_x, s, theme::now().text).0);
         }
         paint_caps(ui, rect, track, &cx.vm.range, duration, &tags);
         clear_buttons(ui, cx, rect);
@@ -1082,7 +1090,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             Pos2::new(x - theme::TIMELINE_HOVER_WIDTH / 2.0, track.top()),
             Pos2::new(x + theme::TIMELINE_HOVER_WIDTH / 2.0, track.bottom()),
         );
-        painter.rect_filled(line, 0.0, theme::TEXT_MUTED);
+        painter.rect_filled(line, 0.0, theme::now().text_muted);
         // A fault box over the same place carries the time of its marks; the big time waits.
         if hits.is_empty() {
             let at = timecode_at(t, seconds_at(track, x, duration));
@@ -1100,8 +1108,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             track,
             playhead_x,
             s,
-            theme::TEXT,
-            theme::SURFACE_BASE,
+            theme::now().text,
+            theme::now().surface_base,
         );
     }
     if has_file {
@@ -1114,7 +1122,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 track.bottom() + theme::TIMELINE_PLAYHEAD_OVERHANG,
             ),
         );
-        painter.rect_filled(head, 0.0, theme::TEXT);
+        painter.rect_filled(head, 0.0, theme::now().text);
     }
 
     if !hits.is_empty() {

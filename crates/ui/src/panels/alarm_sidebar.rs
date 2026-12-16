@@ -34,13 +34,13 @@ pub struct Entry {
 impl Entry {
     /// The lines top to bottom, with the style of each (UX revision, section C).
     fn lines(&self) -> Vec<(&str, &TextToken, Color32)> {
-        let mut out = vec![(self.kind.as_str(), &theme::LABEL, theme::TEXT)];
+        let mut out = vec![(self.kind.as_str(), &theme::LABEL, theme::now().text)];
         let small = &theme::METER_SCALE;
         if let Some(d) = &self.data {
-            out.push((d, small, theme::TEXT_MUTED));
+            out.push((d, small, theme::now().text_muted));
         }
         for l in [&self.count, &self.time, &self.to].into_iter().flatten() {
-            out.push((l, small, theme::TEXT));
+            out.push((l, small, theme::now().text));
         }
         out
     }
@@ -193,8 +193,8 @@ pub fn entries(vm: &ViewModel) -> Vec<Entry> {
 
 fn level_color(level: Level) -> Color32 {
     match level {
-        Level::Caution => theme::LAMP_WARN,
-        Level::Warning => theme::LAMP_ERROR,
+        Level::Caution => theme::now().lamp_warn,
+        Level::Warning => theme::now().lamp_error,
     }
 }
 
@@ -224,14 +224,14 @@ fn no_alarm(ui: &mut Ui, width: f32) {
     response.widget_info(|| WidgetInfo::labeled(Role::Label, false, labels::NO_ALARM));
     let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     let painter = ui.painter();
-    painter.rect_filled(row, radius, theme::SURFACE_BASE);
-    crate::widgets::border(painter, row, radius, theme::EDGE_SOFT);
+    painter.rect_filled(row, radius, theme::now().surface_base);
+    crate::widgets::border(painter, row, radius, theme::now().edge_soft);
     let g = painter.layout_no_wrap(
         labels::NO_ALARM.to_owned(),
         font(&theme::LABEL),
-        theme::TEXT_DISABLED,
+        theme::now().text_disabled,
     );
-    painter.galley(row.center() - g.size() / 2.0, g, theme::TEXT_DISABLED);
+    painter.galley(row.center() - g.size() / 2.0, g, theme::now().text_disabled);
 }
 
 /// What a row reports for one frame.
@@ -266,9 +266,9 @@ fn row(ui: &mut Ui, entry: &Entry, width: f32, linked: bool) -> RowResult {
 
     let hovered = enabled && response.hovered();
     let fill = if hovered || linked {
-        theme::SURFACE_HOVER
+        theme::now().surface_hover
     } else {
-        theme::SURFACE_CONTROL
+        theme::now().surface_control
     };
     let r = theme::RADIUS_CONTROL as u8;
     let painter = ui.painter();
@@ -285,7 +285,7 @@ fn row(ui: &mut Ui, entry: &Entry, width: f32, linked: bool) -> RowResult {
     };
     painter.rect_filled(bar, bar_radius, level_color(entry.level));
     if linked {
-        crate::widgets::border(painter, rect, CornerRadius::same(r), theme::ACCENT);
+        crate::widgets::border(painter, rect, CornerRadius::same(r), theme::now().accent);
     }
     let mut y = rect.top() + theme::ALARM_ENTRY_PAD_Y;
     let x = rect.left() + text_left;

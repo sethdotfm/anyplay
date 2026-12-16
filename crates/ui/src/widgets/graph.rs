@@ -9,12 +9,14 @@ use egui::{CornerRadius, Pos2, Rect, Sense, Shape, Stroke, Ui, vec2};
 pub const HEIGHT: f32 = 96.0;
 const LINE_WIDTH: f32 = 1.5;
 /// Track lines in turn. All grey: a graph carries no state.
-const TRACK_COLORS: [egui::Color32; 4] = [
-    theme::AP_METER_RMS,
-    theme::AP_METER_PEAK,
-    theme::TEXT_MUTED,
-    theme::AP_METER_HOLD,
-];
+fn track_colors() -> [egui::Color32; 4] {
+    [
+        theme::AP_METER_RMS,
+        theme::AP_METER_PEAK,
+        theme::now().text_muted,
+        theme::AP_METER_HOLD,
+    ]
+}
 
 /// The top of the vertical axis: the largest value, up to a round number.
 pub fn axis_max(tracks: &[Vec<f32>]) -> f32 {
@@ -42,12 +44,12 @@ pub fn show(ui: &mut Ui, tracks: &[Vec<f32>], duration: f64) -> Rect {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::hover());
     let painter = ui.painter();
     let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
-    painter.rect_filled(rect, radius, theme::SURFACE_BASE);
-    crate::widgets::border(painter, rect, radius, theme::EDGE_SOFT);
+    painter.rect_filled(rect, radius, theme::now().surface_base);
+    crate::widgets::border(painter, rect, radius, theme::now().edge_soft);
     let plot = rect.shrink2(vec2(theme::SPACE_4, theme::SPACE_4));
     painter.line_segment(
         [plot.left_bottom(), plot.right_bottom()],
-        Stroke::new(theme::STROKE, theme::EDGE_SOFT),
+        Stroke::new(theme::STROKE, theme::now().edge_soft),
     );
     let top = axis_max(tracks);
     let seconds = axis_seconds(tracks, duration);
@@ -60,7 +62,7 @@ pub fn show(ui: &mut Ui, tracks: &[Vec<f32>], duration: f64) -> Rect {
             .filter(|(_, v)| v.is_finite())
             .map(|(s, v)| Pos2::new(x_of(s), y_of(*v)))
             .collect();
-        let stroke = Stroke::new(LINE_WIDTH, TRACK_COLORS[t % TRACK_COLORS.len()]);
+        let stroke = Stroke::new(LINE_WIDTH, track_colors()[t % track_colors().len()]);
         if points.len() > 1 {
             painter.add(Shape::line(points, stroke));
         } else if let Some(p) = points.first() {
@@ -68,7 +70,7 @@ pub fn show(ui: &mut Ui, tracks: &[Vec<f32>], duration: f64) -> Rect {
         }
     }
     let axis = format!("{top} {}", labels::MBPS);
-    let galley = painter.layout_no_wrap(axis, font(&theme::METER_SCALE), theme::TEXT_MUTED);
-    painter.galley(plot.left_top(), galley, theme::TEXT_MUTED);
+    let galley = painter.layout_no_wrap(axis, font(&theme::METER_SCALE), theme::now().text_muted);
+    painter.galley(plot.left_top(), galley, theme::now().text_muted);
     rect
 }

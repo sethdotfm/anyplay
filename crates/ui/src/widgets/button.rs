@@ -91,13 +91,13 @@ pub struct Look {
 
 pub fn look(selected: bool, enabled: bool, hovered: bool, pressed: bool) -> Look {
     let base = Look {
-        fill: theme::SURFACE_CONTROL,
-        border: theme::EDGE,
-        text: theme::TEXT,
+        fill: theme::now().surface_control,
+        border: theme::now().edge,
+        text: theme::now().text,
     };
     if !enabled {
         return Look {
-            text: theme::TEXT_DISABLED,
+            text: theme::now().text_disabled,
             ..base
         };
     }
@@ -105,16 +105,16 @@ pub fn look(selected: bool, enabled: bool, hovered: bool, pressed: bool) -> Look
     // A latched control shows a value, not a choice to act on, so it is neutral and never the accent.
     if selected {
         look = Look {
-            fill: theme::LATCH,
-            border: theme::LATCH,
-            text: theme::TEXT_ON_LATCH,
+            fill: theme::now().latch,
+            border: theme::now().latch,
+            text: theme::now().text_on_latch,
         };
     }
     if (hovered || pressed) && !selected {
-        look.fill = theme::SURFACE_HOVER;
+        look.fill = theme::now().surface_hover;
     }
     if pressed {
-        look.border = theme::TEXT;
+        look.border = theme::now().text;
     }
     look
 }
@@ -130,9 +130,11 @@ pub fn centered_by_ink(galley: &egui::Galley, zone: Rect) -> Pos2 {
 
 /// Width of a compact button whose label decides it.
 pub fn compact_width(ui: &Ui, label: &str) -> f32 {
-    let g = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), super::font(&theme::BUTTON), theme::TEXT);
+    let g = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        super::font(&theme::BUTTON),
+        theme::now().text,
+    );
     g.size().x + 2.0 * theme::BUTTON_COMPACT_PAD_X
 }
 
@@ -160,11 +162,11 @@ pub fn caret_button(
     }
     let out = super::at(ui, rect, |ui| button.show(ui));
     let color = if open {
-        theme::TEXT_ON_LATCH
+        theme::now().text_on_latch
     } else if out.response.hovered() {
-        hover.unwrap_or(theme::TEXT)
+        hover.unwrap_or(theme::now().text)
     } else {
-        theme::TEXT
+        theme::now().text
     };
     let c = pos2(
         rect.right() - theme::SPACE_4 - theme::CARET_WIDTH / 2.0,
@@ -305,7 +307,7 @@ impl<'a> Button<'a> {
     fn look(&self, hovered: bool, pressed: bool) -> Look {
         let mut look = look(self.selected, self.enabled, hovered, pressed);
         if self.current && self.enabled {
-            look.text = theme::CURRENT;
+            look.text = theme::now().current;
         }
         if let Some(color) = self.hover_color
             && (hovered || pressed)
@@ -331,8 +333,11 @@ impl<'a> Button<'a> {
 
         let pad = self.size.pad_x();
         let detail = self.detail.map(|d| {
-            ui.painter()
-                .layout_no_wrap(d.to_owned(), super::font(&theme::DATA), theme::TEXT_MUTED)
+            ui.painter().layout_no_wrap(
+                d.to_owned(),
+                super::font(&theme::DATA),
+                theme::now().text_muted,
+            )
         });
         let natural = natural + detail.as_ref().map_or(0.0, |d| d.size().x + theme::SPACE_5);
         let cutting = self.elide == Elide::Middle;
@@ -383,8 +388,8 @@ impl<'a> Button<'a> {
         painter.rect_filled(rect, radius, look.fill);
         crate::widgets::border(painter, rect, radius, look.border);
         if let Some(caption) = self.caption {
-            let caption_color = if look.text == theme::TEXT {
-                theme::TEXT_MUTED
+            let caption_color = if look.text == theme::now().text {
+                theme::now().text_muted
             } else {
                 look.text
             };
@@ -429,7 +434,7 @@ impl<'a> Button<'a> {
                 look.text,
             );
             let color = if self.enabled {
-                theme::TEXT_MUTED
+                theme::now().text_muted
             } else {
                 look.text
             };
@@ -460,7 +465,7 @@ impl<'a> Button<'a> {
                 pos2(rect.left() + inset, rect.bottom() - theme::TAB_LINE_HEIGHT),
                 pos2(rect.right() - inset, rect.bottom()),
             );
-            painter.rect_filled(line, CornerRadius::ZERO, theme::CURRENT);
+            painter.rect_filled(line, CornerRadius::ZERO, theme::now().current);
         }
         if self.enabled && response.has_focus() {
             super::focus_ring(ui, rect);

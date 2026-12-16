@@ -288,6 +288,23 @@ impl ThemeSetting {
     }
 }
 
+std::thread_local! {
+    // egui draws on one thread, and each test harness has its own thread.
+    static SHOWING: std::cell::Cell<Theme> = const { std::cell::Cell::new(Theme::Dark) };
+}
+
+/// Sets the theme of this frame. The shell calls it first, from `ctx.theme()`, so `System`
+/// follows the OS.
+pub fn set_showing(theme: Theme) {
+    SHOWING.with(|s| s.set(theme));
+}
+
+/// The palette of the theme on screen. Every color that changes with the theme comes from here;
+/// the constants above are the dark values that DESIGN.md lists.
+pub fn now() -> &'static Palette {
+    palette(SHOWING.with(std::cell::Cell::get))
+}
+
 pub fn palette(theme: Theme) -> &'static Palette {
     match theme {
         Theme::Dark => &DARK,

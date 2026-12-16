@@ -47,13 +47,13 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let mut lines: Vec<(&str, FontId, Color32)> = vec![(
         label.as_str(),
         scaled(&theme::LABEL, theme::ERROR_LABEL_SCALE),
-        theme::STATUS_ERROR,
+        theme::now().status_error,
     )];
     if !reason.is_empty() {
-        lines.push((reason, font(&theme::BODY), theme::TEXT_MUTED));
+        lines.push((reason, font(&theme::BODY), theme::now().text_muted));
     }
     if let Some(help) = help {
-        lines.push((help, font(&theme::BODY), theme::TEXT_MUTED));
+        lines.push((help, font(&theme::BODY), theme::now().text_muted));
     }
     let galleys: Vec<_> = lines
         .iter()

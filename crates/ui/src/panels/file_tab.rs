@@ -44,13 +44,13 @@ fn analyze_row(ui: &mut Ui, cx: &mut Cx) {
         let pct = ui.painter().layout_no_wrap(
             format!("{:.0} %", percent.clamp(0.0, 100.0)),
             font(&theme::DATA),
-            theme::TEXT,
+            theme::now().text,
         );
         let x = cancel.left() - theme::SPACE_4 - pct.size().x;
         ui.painter().galley(
             pos2(x, slot.center().y - pct.size().y / 2.0),
             pct,
-            theme::TEXT,
+            theme::now().text,
         );
         let job_name = if cx.vm.analyzed_range.is_some() {
             labels::ANALYZE_RANGE
@@ -59,12 +59,19 @@ fn analyze_row(ui: &mut Ui, cx: &mut Cx) {
         };
         let spin_w = theme::SPINNER_SIZE + theme::SPACE_4;
         let room = (x - theme::SPACE_4 - slot.left() - spin_w).max(0.0);
-        let name = elide(ui, job_name, &theme::BODY, theme::TEXT, room, Elide::Middle);
+        let name = elide(
+            ui,
+            job_name,
+            &theme::BODY,
+            theme::now().text,
+            room,
+            Elide::Middle,
+        );
         let nx = x - theme::SPACE_4 - name.size().x;
         ui.painter().galley(
             pos2(nx, slot.center().y - name.size().y / 2.0),
             name,
-            theme::TEXT,
+            theme::now().text,
         );
         spinner(
             ui,
@@ -72,14 +79,20 @@ fn analyze_row(ui: &mut Ui, cx: &mut Cx) {
                 nx - theme::SPACE_4 - theme::SPINNER_SIZE / 2.0,
                 slot.center().y,
             ),
-            theme::TEXT,
+            theme::now().text,
         );
         return;
     }
     let w = caret_width(ui, labels::ANALYZE);
     let button = Rect::from_min_size(slot.min, vec2(w, slot.height()));
     let open = cx.view.analyze_menu;
-    if caret_button(ui, button, labels::ANALYZE, open, Some(theme::STATUS_WARN)) {
+    if caret_button(
+        ui,
+        button,
+        labels::ANALYZE,
+        open,
+        Some(theme::now().status_warn),
+    ) {
         cx.view.analyze_menu = !open;
     }
     if cx.view.analyze_menu {
@@ -122,11 +135,11 @@ fn name_row(ui: &mut Ui, name: &str) {
     let label = ui.painter().layout_no_wrap(
         labels::NAME.to_owned(),
         font(&theme::BODY),
-        theme::TEXT_MUTED,
+        theme::now().text_muted,
     );
     let mut job = LayoutJob::single_section(
         name.to_owned(),
-        TextFormat::simple(font(&theme::DATA), theme::TEXT),
+        TextFormat::simple(font(&theme::DATA), theme::now().text),
     );
     job.wrap.max_width = width * (1.0 - readout_table::NAME_FRACTION) - theme::SPACE_4;
     job.wrap.break_anywhere = true;
@@ -140,13 +153,13 @@ fn name_row(ui: &mut Ui, name: &str) {
             row.top() + (readout_table::ROW_HEIGHT - label.size().y) / 2.0,
         ),
         label,
-        theme::TEXT_MUTED,
+        theme::now().text_muted,
     );
     // A right-aligned galley is anchored at its right edge.
     ui.painter().galley(
         pos2(row.right(), row.center().y - value.size().y / 2.0),
         value,
-        theme::TEXT,
+        theme::now().text,
     );
     ui.painter().line_segment(
         [row.left_bottom(), row.right_bottom()],
@@ -174,18 +187,20 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             let title = ui.painter().layout_no_wrap(
                 labels::ANALYSIS_FAILED.to_owned(),
                 font(&theme::LABEL),
-                theme::STATUS_ERROR,
+                theme::now().status_error,
             );
             let (area, _) = ui.allocate_exact_size(vec2(width, title.size().y), Sense::hover());
-            ui.painter().galley(area.min, title, theme::STATUS_ERROR);
+            ui.painter()
+                .galley(area.min, title, theme::now().status_error);
             let mut job = LayoutJob::single_section(
                 reason.clone(),
-                TextFormat::simple(font(&theme::BODY), theme::STATUS_ERROR),
+                TextFormat::simple(font(&theme::BODY), theme::now().status_error),
             );
             job.wrap.max_width = width;
             let galley = ui.painter().layout_job(job);
             let (line, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
-            ui.painter().galley(line.min, galley, theme::STATUS_ERROR);
+            ui.painter()
+                .galley(line.min, galley, theme::now().status_error);
         }
         if let Some(m) = &cx.vm.tabs.file.measured {
             caption(ui, &crate::panels::tabs::analyzed_caption(cx.vm));

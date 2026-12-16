@@ -238,7 +238,7 @@ fn paint_bar(ui: &Ui, bar: Rect, ch: &Channel, limit_dbtp: f32) {
             db_to_y(bar, top_db),
             db_to_y(bar, limit_dbtp),
             0.0,
-            theme::STATUS_WARN,
+            theme::now().status_warn,
         );
     } else {
         fill(
@@ -266,11 +266,11 @@ fn paint_bar(ui: &Ui, bar: Rect, ch: &Channel, limit_dbtp: f32) {
     let y = db_to_y(bar, REFERENCE_DB);
     p.line_segment(
         [pos2(bar.left(), y), pos2(bar.right(), y)],
-        Stroke::new(theme::STROKE, theme::TEXT_DISABLED),
+        Stroke::new(theme::STROKE, theme::now().text_disabled),
     );
     if ch.clipped {
         let top = Rect::from_min_size(bar.min, vec2(bar.width(), 4.0));
-        p.rect_filled(top, 0.0, theme::STATUS_ERROR);
+        p.rect_filled(top, 0.0, theme::now().status_error);
     }
 }
 
@@ -279,8 +279,8 @@ fn paint_bar(ui: &Ui, bar: Rect, ch: &Channel, limit_dbtp: f32) {
 fn paint_target_marks(ui: &Ui, scale: Rect, bar: Rect, t: &LoudnessTargetView, with_tick: bool) {
     let p = ui.painter();
     for (db, color) in [
-        (t.integrated_lufs, theme::EDGE),
-        (t.true_peak_dbtp, theme::TEXT_MUTED),
+        (t.integrated_lufs, theme::now().edge),
+        (t.true_peak_dbtp, theme::now().text_muted),
     ] {
         if !(FLOOR_DB..=0.0).contains(&db) {
             continue;
@@ -302,7 +302,7 @@ fn paint_target_marks(ui: &Ui, scale: Rect, bar: Rect, t: &LoudnessTargetView, w
 fn paint_channel(ui: &Ui, r: &ChannelRects, ch: &Channel, limit_dbtp: f32) {
     let p = ui.painter();
     let clip_color = if ch.clipped {
-        theme::STATUS_ERROR
+        theme::now().status_error
     } else {
         theme::AP_METER_TRACK
     };
@@ -311,19 +311,19 @@ fn paint_channel(ui: &Ui, r: &ChannelRects, ch: &Channel, limit_dbtp: f32) {
 
     let label = ch.number.to_string();
     let (token, color) = if ch.soloed {
-        (NUMBER_TEXT_STRONG, theme::TEXT_ON_LATCH)
+        (NUMBER_TEXT_STRONG, theme::now().text_on_latch)
     } else if ch.muted {
-        (SCALE_TEXT, theme::TEXT_DISABLED)
+        (SCALE_TEXT, theme::now().text_disabled)
     } else if ch.silent {
-        (NUMBER_TEXT_STRONG, theme::STATUS_WARN)
+        (NUMBER_TEXT_STRONG, theme::now().status_warn)
     } else {
-        (SCALE_TEXT, theme::TEXT_MUTED)
+        (SCALE_TEXT, theme::now().text_muted)
     };
     if ch.soloed {
         p.rect_filled(
             r.number,
             CornerRadius::same(theme::RADIUS_MARK as u8),
-            theme::LATCH,
+            theme::now().latch,
         );
     }
     let galley = p.layout_no_wrap(label.clone(), crate::widgets::font(&token), color);
@@ -337,7 +337,7 @@ fn paint_channel(ui: &Ui, r: &ChannelRects, ch: &Channel, limit_dbtp: f32) {
                 pos2(r.number.center().x - half, y),
                 pos2(r.number.center().x + half, y),
             ],
-            Stroke::new(theme::STROKE, theme::TEXT_DISABLED),
+            Stroke::new(theme::STROKE, theme::now().text_disabled),
         );
     }
 
@@ -347,10 +347,10 @@ fn paint_channel(ui: &Ui, r: &ChannelRects, ch: &Channel, limit_dbtp: f32) {
 /// The marker shows the route that the audio uses: white for L, R and M, grey for X.
 fn paint_route(ui: &Ui, rect: Rect, route: Option<Side>) {
     let (text, color) = match route {
-        Some(Side::Left) => (labels::ROUTE_LEFT, theme::CURRENT),
-        Some(Side::Right) => (labels::ROUTE_RIGHT, theme::CURRENT),
-        Some(Side::Mono) => (labels::ROUTE_MONO, theme::CURRENT),
-        None => (labels::ROUTE_OFF, theme::TEXT_MUTED),
+        Some(Side::Left) => (labels::ROUTE_LEFT, theme::now().current),
+        Some(Side::Right) => (labels::ROUTE_RIGHT, theme::now().current),
+        Some(Side::Mono) => (labels::ROUTE_MONO, theme::now().current),
+        None => (labels::ROUTE_OFF, theme::now().text_muted),
     };
     let p = ui.painter();
     let g = p.layout_no_wrap(text.to_owned(), crate::widgets::font(&SCALE_TEXT), color);
@@ -367,17 +367,21 @@ fn paint_scale(ui: &Ui, l: &Layout) {
         } else {
             format!("{}{}", labels::MINUS, -db)
         };
-        let g = p.layout_no_wrap(label, crate::widgets::font(&SCALE_TEXT), theme::TEXT_MUTED);
+        let g = p.layout_no_wrap(
+            label,
+            crate::widgets::font(&SCALE_TEXT),
+            theme::now().text_muted,
+        );
         let y = db_to_y(bar, db) - g.size().y / 2.0;
-        p.galley(pos2(right - g.size().x, y), g, theme::TEXT_MUTED);
+        p.galley(pos2(right - g.size().x, y), g, theme::now().text_muted);
     }
     let g = p.layout_no_wrap(
         labels::DBFS.to_owned(),
         crate::widgets::font(&SCALE_TEXT),
-        theme::TEXT_MUTED,
+        theme::now().text_muted,
     );
     let pos = pos2(right - g.size().x, l.unit.center().y - g.size().y / 2.0);
-    p.galley(pos, g, theme::TEXT_MUTED);
+    p.galley(pos, g, theme::now().text_muted);
 }
 
 fn paint_brackets(ui: &Ui, layout: &Layout, tracks: &[Track]) {
@@ -392,12 +396,12 @@ fn paint_brackets(ui: &Ui, layout: &Layout, tracks: &[Track]) {
         let y = layout.brackets.top();
         ui.painter().line_segment(
             [pos2(left, y), pos2(right, y)],
-            Stroke::new(theme::STROKE, theme::TEXT_DISABLED),
+            Stroke::new(theme::STROKE, theme::now().text_disabled),
         );
         let g = ui.painter().layout_no_wrap(
             b.label.clone(),
             crate::widgets::font(&SCALE_TEXT),
-            theme::TEXT_MUTED,
+            theme::now().text_muted,
         );
         let width = right - left;
         // A label wider than its bracket would run into the next one, so it starts at the left edge.
@@ -406,7 +410,8 @@ fn paint_brackets(ui: &Ui, layout: &Layout, tracks: &[Track]) {
         } else {
             left
         };
-        ui.painter().galley(pos2(x, y + 2.0), g, theme::TEXT_MUTED);
+        ui.painter()
+            .galley(pos2(x, y + 2.0), g, theme::now().text_muted);
     }
 }
 
@@ -481,10 +486,10 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         let g = ui.painter().layout_no_wrap(
             labels::NO_AUDIO.to_owned(),
             crate::widgets::font(&theme::LABEL),
-            theme::TEXT_MUTED,
+            theme::now().text_muted,
         );
         ui.painter()
-            .galley(area.center() - g.size() / 2.0, g, theme::TEXT_MUTED);
+            .galley(area.center() - g.size() / 2.0, g, theme::now().text_muted);
         return;
     }
 

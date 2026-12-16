@@ -82,23 +82,28 @@ fn dashed_border(painter: &egui::Painter, rect: Rect, stroke: Stroke) {
 
 fn draw_zone(painter: &egui::Painter, rect: Rect, title: &str, line: Option<&str>, hovered: bool) {
     let radius = CornerRadius::same(theme::RADIUS_PANEL as u8);
-    let title_color = if hovered { theme::ACCENT } else { theme::TEXT };
+    let title_color = if hovered {
+        theme::now().accent
+    } else {
+        theme::now().text
+    };
     if hovered {
         painter.rect_stroke(
             rect,
             radius,
-            Stroke::new(theme::DROP_BORDER_WIDTH, theme::ACCENT),
+            Stroke::new(theme::DROP_BORDER_WIDTH, theme::now().accent),
             StrokeKind::Inside,
         );
     } else {
         dashed_border(
             painter,
             rect,
-            Stroke::new(theme::STROKE_THICK, theme::TEXT_DISABLED),
+            Stroke::new(theme::STROKE_THICK, theme::now().text_disabled),
         );
     }
     let t = painter.layout_no_wrap(title.to_owned(), font(&TITLE), title_color);
-    let l = line.map(|l| painter.layout_no_wrap(l.to_owned(), font(&LINE), theme::TEXT_MUTED));
+    let l =
+        line.map(|l| painter.layout_no_wrap(l.to_owned(), font(&LINE), theme::now().text_muted));
     let total = t.size().y + l.as_ref().map_or(0.0, |l| theme::SPACE_4 + l.size().y);
     let top = rect.center().y - total / 2.0;
     painter.galley(
@@ -113,7 +118,7 @@ fn draw_zone(painter: &egui::Painter, rect: Rect, title: &str, line: Option<&str
                 top + t.size().y + theme::SPACE_4,
             ),
             l,
-            theme::TEXT_MUTED,
+            theme::now().text_muted,
         );
     }
 }
@@ -149,7 +154,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, window: Rect) {
     let layer = LayerId::new(Order::Foreground, ui.scope_id().with("drop_overlay"));
     let painter = ui.ctx().layer_painter(layer);
     // The opaque dim: DESIGN.md has no token for it, so it is the window color at full alpha.
-    painter.rect_filled(window, 0.0, theme::SURFACE_BASE);
+    painter.rect_filled(window, 0.0, theme::now().surface_base);
     if session == Session::Empty {
         draw_zone(
             &painter,

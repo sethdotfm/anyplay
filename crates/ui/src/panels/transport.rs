@@ -57,14 +57,14 @@ fn clock(timecode: &str) -> &str {
 /// The caption and its color, from the state of the timecode (SPEC 4.4).
 fn caption(t: &Transport, live: bool) -> (&'static str, Color32) {
     if live {
-        (labels::TIME_SINCE_OPEN, theme::TEXT_MUTED)
+        (labels::TIME_SINCE_OPEN, theme::now().text_muted)
     } else if t.timecode_not_set {
-        let color = caution::color(labels::TIMECODE_NOT_SET).unwrap_or(theme::TEXT_MUTED);
+        let color = caution::color(labels::TIMECODE_NOT_SET).unwrap_or(theme::now().text_muted);
         (labels::TIMECODE_NOT_SET, color)
     } else if t.drop_frame {
-        (labels::TIMECODE_DF, theme::TEXT_MUTED)
+        (labels::TIMECODE_DF, theme::now().text_muted)
     } else {
-        (labels::TIMECODE, theme::TEXT_MUTED)
+        (labels::TIMECODE, theme::now().text_muted)
     }
 }
 
@@ -199,19 +199,25 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         ui.painter().galley(Pos2::new(x, y), galley, color);
     };
     let (timecode, timecode_color) = if empty {
-        caption_color = theme::TEXT_DISABLED;
-        (labels::NO_TIMECODE, theme::TEXT_DISABLED)
+        caption_color = theme::now().text_disabled;
+        (labels::NO_TIMECODE, theme::now().text_disabled)
     } else if live {
-        (clock(&t.timecode), theme::TEXT)
+        (clock(&t.timecode), theme::now().text)
     } else {
-        (t.timecode.as_str(), theme::TEXT)
+        (t.timecode.as_str(), theme::now().text)
     };
     row(ui, 0, caption_text, &theme::LABEL, caption_color);
     row(ui, 1, timecode, &theme::TIMECODE, timecode_color);
     if live {
         return;
     }
-    row(ui, 2, &frame_line(&t), &theme::DATA, theme::TEXT_MUTED);
+    row(
+        ui,
+        2,
+        &frame_line(&t),
+        &theme::DATA,
+        theme::now().text_muted,
+    );
     speed_button(ui, cx, rect, speed_rect, t.speed, enabled, empty);
     loop_button(ui, cx, loop_rect, enabled);
 }
@@ -378,8 +384,8 @@ fn paint_speed_button(ui: &Ui, rect: Rect, speed: f32, look: Look, empty: bool) 
     let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     painter.rect_filled(rect, radius, look.fill);
     crate::widgets::border(painter, rect, radius, look.border);
-    let caption_color = if look.text == theme::TEXT {
-        theme::TEXT_MUTED
+    let caption_color = if look.text == theme::now().text {
+        theme::now().text_muted
     } else {
         look.text
     };

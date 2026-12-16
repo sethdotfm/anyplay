@@ -57,14 +57,18 @@ fn caption_line(ui: &Ui, left: f32, cy: f32, line: &str, times: &[String]) {
         let Some(at) = rest.find(t.as_str()) else {
             continue;
         };
-        job.append(&rest[..at], 0.0, format(&theme::LABEL, theme::TEXT_MUTED));
-        job.append(t, 0.0, format(&TIME_TEXT, theme::TEXT));
+        job.append(
+            &rest[..at],
+            0.0,
+            format(&theme::LABEL, theme::now().text_muted),
+        );
+        job.append(t, 0.0, format(&TIME_TEXT, theme::now().text));
         rest = &rest[at + t.len()..];
     }
-    job.append(rest, 0.0, format(&theme::LABEL, theme::TEXT_MUTED));
+    job.append(rest, 0.0, format(&theme::LABEL, theme::now().text_muted));
     let galley = ui.painter().layout_job(job);
     let pos = pos2(left, cy - galley.size().y / 2.0);
-    ui.painter().galley(pos, galley, theme::TEXT_MUTED);
+    ui.painter().galley(pos, galley, theme::now().text_muted);
 }
 
 /// What a line on the audio-over-time plot marks (SPEC 6.2).
@@ -127,9 +131,9 @@ fn target_line(t: &LoudnessTargetView) -> (String, Color32) {
             format!("{} {}", value_text(t.integrated_lufs, false), labels::LUFS),
         ]
         .join(labels::SEPARATOR);
-        (text, theme::TEXT_MUTED)
+        (text, theme::now().text_muted)
     } else {
-        (cautions.join(labels::SEPARATOR), theme::STATUS_WARN)
+        (cautions.join(labels::SEPARATOR), theme::now().status_warn)
     }
 }
 
@@ -186,11 +190,11 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     }
     let true_peak_color = |v: f32| {
         if v > 0.0 {
-            theme::STATUS_ERROR
+            theme::now().status_error
         } else if v > limit {
-            theme::STATUS_WARN
+            theme::now().status_warn
         } else {
-            theme::TEXT
+            theme::now().text
         }
     };
     let entries = [
@@ -201,8 +205,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     ];
     for (cell, (caption, value, unit, is_peak)) in cells(rect).iter().zip(entries) {
         let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
-        ui.painter().rect_filled(*cell, radius, theme::SURFACE_BASE);
-        crate::widgets::border(ui.painter(), *cell, radius, theme::EDGE_SOFT);
+        ui.painter()
+            .rect_filled(*cell, radius, theme::now().surface_base);
+        crate::widgets::border(ui.painter(), *cell, radius, theme::now().edge_soft);
         let pad = theme::READOUT_CELL_PAD;
         let cy = cell.center().y;
         let paint = |x: f32, align_right: bool, t: &str, token: &TextToken, color: Color32| {
@@ -218,7 +223,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             false,
             caption,
             &theme::LABEL,
-            theme::TEXT_MUTED,
+            theme::now().text_muted,
         );
         let integrated = caption == labels::INTEGRATED;
         let (shown, color) = match value {
@@ -226,21 +231,27 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 value_text(v, is_peak),
                 if is_peak {
                     let c = true_peak_color(v);
-                    if c == theme::TEXT && target.is_some_and(|t| t.true_peak_caution) {
-                        theme::STATUS_WARN
+                    if c == theme::now().text && target.is_some_and(|t| t.true_peak_caution) {
+                        theme::now().status_warn
                     } else {
                         c
                     }
                 } else if integrated && target.is_some_and(|t| t.integrated_caution) {
-                    theme::STATUS_WARN
+                    theme::now().status_warn
                 } else {
-                    theme::TEXT
+                    theme::now().text
                 },
             ),
-            None => (labels::NO_VALUE.to_owned(), theme::TEXT_MUTED),
+            None => (labels::NO_VALUE.to_owned(), theme::now().text_muted),
         };
         let slot_left = cell.right() - pad - theme::LOUDNESS_UNIT_SLOT;
         paint(slot_left - 4.0, true, &shown, &theme::READOUT, color);
-        paint(slot_left, false, unit, &theme::LABEL, theme::TEXT_MUTED);
+        paint(
+            slot_left,
+            false,
+            unit,
+            &theme::LABEL,
+            theme::now().text_muted,
+        );
     }
 }

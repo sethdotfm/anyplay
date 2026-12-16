@@ -1,5 +1,5 @@
 //! The one list of words that stand in place of a value, or that say the player supplied or doubts it.
-//! Each shows in `theme::STATUS_WARN`. Moving the no-data words to `status-idle` is a change to `tone` only.
+//! Each shows in `theme::now().status_warn`. Moving the no-data words to `status-idle` is a change to `tone` only.
 
 use crate::labels;
 use crate::theme;
@@ -28,5 +28,5 @@ pub fn is_caution_value(word: &str) -> bool {
 
 /// The color of a value word, or `None` when it has no caution color.
 pub fn color(word: &str) -> Option<Color32> {
-    is_caution_value(word).then_some(theme::STATUS_WARN)
+    is_caution_value(word).then_some(theme::now().status_warn)
 }

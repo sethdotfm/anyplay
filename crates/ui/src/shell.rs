@@ -317,8 +317,10 @@ fn fill(ui: &Ui, rect: Rect, color: Color32) {
 }
 
 fn divider(ui: &Ui, from: Pos2, to: Pos2) {
-    ui.painter()
-        .line_segment([from, to], Stroke::new(theme::STROKE, theme::EDGE_SOFT));
+    ui.painter().line_segment(
+        [from, to],
+        Stroke::new(theme::STROKE, theme::now().edge_soft),
+    );
 }
 
 /// The drag handle on the right column's left edge. It works in every state, because it only moves the layout.
@@ -354,7 +356,7 @@ fn column_handle(ui: &Ui, cx: &mut Cx, regions: &Regions, window: Rect) {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         ui.painter().line_segment(
             [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-            Stroke::new(theme::STROKE_THICK, theme::COLUMN_HANDLE_HOVER),
+            Stroke::new(theme::STROKE_THICK, theme::now().text_muted),
         );
     }
 }
@@ -391,7 +393,7 @@ fn meter_handle(ui: &Ui, cx: &mut Cx, regions: &Regions) {
                 Pos2::new(regions.right.left(), y),
                 Pos2::new(regions.right.right(), y),
             ],
-            Stroke::new(theme::STROKE_THICK, theme::METER_HANDLE_HOVER),
+            Stroke::new(theme::STROKE_THICK, theme::now().text_muted),
         );
     }
 }
@@ -418,6 +420,7 @@ pub fn close_topmost(view: &mut ViewState) -> bool {
 
 impl Shell {
     pub fn show(&mut self, ui: &mut Ui, vm: &ViewModel) -> Output {
+        theme::set_showing(ui.ctx().theme());
         // The whole window, not the margin that a parent frame may leave around `ui`.
         let window = ui.ctx().content_rect();
         let regions = Regions::layout_with(
@@ -444,10 +447,11 @@ impl Shell {
         let mut cx = Cx::new(vm, &mut self.view, &mut actions);
         fullscreen_keys(ui, &mut cx);
 
-        ui.painter().rect_filled(window, 0.0, theme::SURFACE_BASE);
+        ui.painter()
+            .rect_filled(window, 0.0, theme::now().surface_base);
 
         // The top bar keeps its own enabled states, because OPEN and the settings work in the Empty state.
-        fill(ui, regions.top_bar, theme::SURFACE_RAISED);
+        fill(ui, regions.top_bar, theme::now().surface_raised);
         // PANEL: top_bar
         let mut top = child_ui(ui, regions.top_bar, true);
         top_bar::show(&mut top, &mut cx, regions.top_bar);
@@ -457,7 +461,7 @@ impl Shell {
             regions.top_bar.right_bottom(),
         );
 
-        fill(ui, regions.fact_strip, theme::SURFACE_RAISED);
+        fill(ui, regions.fact_strip, theme::now().surface_raised);
         // PANEL: fact_strip
         let mut facts = child_ui(ui, regions.fact_strip, !empty_state);
         fact_strip::show(&mut facts, &mut cx, regions.fact_strip);
@@ -468,7 +472,7 @@ impl Shell {
         );
 
         let picture_fill = if empty_state {
-            theme::SURFACE_BASE
+            theme::now().surface_base
         } else {
             theme::AP_VIDEO_SURROUND
         };
@@ -487,7 +491,7 @@ impl Shell {
         }
 
         // The other regions are disabled in the Empty state and keep their place.
-        fill(ui, regions.alarms, theme::SURFACE_RAISED);
+        fill(ui, regions.alarms, theme::now().surface_raised);
         // PANEL: alarm_sidebar
         let mut alarms = child_ui(ui, regions.alarms, !empty_state);
         alarm_sidebar::show(&mut alarms, &mut cx, regions.alarms);
@@ -497,7 +501,7 @@ impl Shell {
             regions.alarms.right_bottom(),
         );
 
-        fill(ui, regions.timeline, theme::SURFACE_RAISED);
+        fill(ui, regions.timeline, theme::now().surface_raised);
         // PANEL: timeline
         let mut band = child_ui(ui, regions.timeline, !empty_state);
         timeline::show(&mut band, &mut cx, regions.timeline);
@@ -507,7 +511,7 @@ impl Shell {
             regions.timeline.right_top(),
         );
 
-        fill(ui, regions.transport, theme::SURFACE_RAISED);
+        fill(ui, regions.transport, theme::now().surface_raised);
         // PANEL: transport
         let mut band = child_ui(ui, regions.transport, !empty_state);
         transport::show(&mut band, &mut cx, regions.transport);
@@ -517,7 +521,7 @@ impl Shell {
             regions.transport.right_top(),
         );
 
-        fill(ui, regions.right, theme::SURFACE_RAISED);
+        fill(ui, regions.right, theme::now().surface_raised);
         // PANEL: meters, loudness, tabs
         let mut column = child_ui(ui, regions.right, !empty_state);
         meters::show(&mut column, &mut cx, regions.meters);
@@ -803,7 +807,7 @@ fn band(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 ui.scope_id().with("band_block"),
                 Sense::click_and_drag(),
             );
-            fill(ui, rect, theme::SURFACE_RAISED);
+            fill(ui, rect, theme::now().surface_raised);
             divider(ui, rect.left_top(), rect.right_top());
             let mut band = child_ui(ui, rect, true);
             transport::show(&mut band, cx, rect);
@@ -845,7 +849,7 @@ fn meter_overlay(ui: &mut Ui, cx: &mut Cx, window: Rect) -> Rect {
             ui.painter().rect_filled(
                 rect,
                 theme::RADIUS_PANEL,
-                theme::SURFACE_OVERLAY.gamma_multiply(0.82),
+                theme::now().surface_overlay.gamma_multiply(0.82),
             );
             let grip = ui.interact(handle, id.with("handle"), Sense::drag());
             if grip.hovered() || grip.dragged() {

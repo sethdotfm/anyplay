@@ -20,7 +20,7 @@ pub fn focus_ring(ui: &egui::Ui, rect: egui::Rect) {
     ui.painter().with_clip_rect(ring.expand(2.0)).rect_stroke(
         ring,
         egui::CornerRadius::same((theme::RADIUS_CONTROL + 3.0) as u8),
-        egui::Stroke::new(theme::STROKE_THICK, theme::ACCENT),
+        egui::Stroke::new(theme::STROKE_THICK, theme::now().accent),
         egui::StrokeKind::Middle,
     );
 }

@@ -37,7 +37,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
         Order::Foreground,
         ui.scope_id().with("guides"),
     ));
-    let stroke = Stroke::new(theme::STROKE, theme::TEXT_MUTED);
+    let stroke = Stroke::new(theme::STROKE, theme::now().text_muted);
     for video in alpha_view::video_rects(picture, p.aspect, p.alpha_view) {
         for (share, label) in [
             (ACTION_SAFE, labels::ACTION_SAFE),
@@ -50,7 +50,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
                 egui::Align2::LEFT_TOP,
                 label,
                 font(&theme::TAG),
-                theme::TEXT_MUTED,
+                theme::now().text_muted,
             );
         }
     }

@@ -931,3 +931,19 @@ fn failed_mode_uses_live_wording() {
         Fault::new(FaultKind::CannotPlayThisFile).label()
     );
 }
+
+#[test]
+fn light_theme_reaches_the_panels() {
+    // The panels draw with `theme::now()`, so the shell must set the theme on screen each frame.
+    let mut h = harness(ViewModel::default(), [1280.0, 720.0]);
+    h.run();
+    assert_eq!(theme::now(), &theme::DARK);
+    h.ctx.set_theme(egui::ThemePreference::Light);
+    h.run();
+    assert_eq!(theme::now(), &theme::LIGHT);
+    assert_ne!(
+        theme::now().text,
+        theme::TEXT,
+        "light text is not the dark token"
+    );
+}

@@ -28,10 +28,10 @@ pub enum Tone {
 impl Tone {
     pub fn color(self) -> Color32 {
         match self {
-            Tone::Normal => theme::TEXT,
-            Tone::Secondary => theme::TEXT_MUTED,
-            Tone::Caution => theme::STATUS_WARN,
-            Tone::Warning => theme::STATUS_ERROR,
+            Tone::Normal => theme::now().text,
+            Tone::Secondary => theme::now().text_muted,
+            Tone::Caution => theme::now().status_warn,
+            Tone::Warning => theme::now().status_error,
         }
     }
 }
@@ -141,14 +141,14 @@ fn paint_line(ui: &Ui, rect: Rect, line: &Line) {
         ui,
         &line.name,
         &theme::BODY,
-        theme::TEXT_MUTED,
+        theme::now().text_muted,
         name_width - TAG_GAP,
     );
     let y = |h: f32| rect.center().y - h / 2.0;
     painter.galley(
         Pos2::new(rect.left(), y(name.size().y)),
         name,
-        theme::TEXT_MUTED,
+        theme::now().text_muted,
     );
     let columns = line.cells.len().max(1);
     let values = Rect::from_min_max(Pos2::new(rect.left() + name_width, rect.top()), rect.max);
@@ -157,19 +157,19 @@ fn paint_line(ui: &Ui, rect: Rect, line: &Line) {
         let right = values.left() + (i + 1) as f32 * column_width;
         let mut available = column_width - TAG_GAP;
         if let Some(tag) = cell.tag {
-            let t = one_line(ui, tag, &theme::LABEL, theme::STATUS_WARN, available);
+            let t = one_line(ui, tag, &theme::LABEL, theme::now().status_warn, available);
             let tag_x = right - t.size().x;
             painter.galley(
                 Pos2::new(tag_x, y(t.size().y)),
                 t.clone(),
-                theme::STATUS_WARN,
+                theme::now().status_warn,
             );
             available -= t.size().x + TAG_GAP;
         }
         let color = cell.tone.color();
         let value = one_line(ui, &cell.text, &theme::DATA, color, available);
         let tag_width = cell.tag.map_or(0.0, |tag| {
-            one_line(ui, tag, &theme::LABEL, theme::STATUS_WARN, f32::MAX)
+            one_line(ui, tag, &theme::LABEL, theme::now().status_warn, f32::MAX)
                 .size()
                 .x
                 + TAG_GAP
@@ -215,13 +215,16 @@ pub fn show_rows(ui: &mut Ui, rows: &[Row]) -> Vec<Rect> {
 /// A label-style caption such as ANALYZED, with room above it.
 pub fn caption(ui: &mut Ui, text: &str) -> Rect {
     ui.add_space(theme::SPACE_5);
-    let galley =
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), font(&theme::LABEL), theme::TEXT_MUTED);
+    let galley = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        font(&theme::LABEL),
+        theme::now().text_muted,
+    );
     let (rect, _) = ui.allocate_exact_size(
         vec2(ui.available_width(), galley.size().y + theme::SPACE_2),
         Sense::hover(),
     );
-    ui.painter().galley(rect.min, galley, theme::TEXT_MUTED);
+    ui.painter()
+        .galley(rect.min, galley, theme::now().text_muted);
     rect
 }
