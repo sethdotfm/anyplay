@@ -661,6 +661,8 @@ mod tests {
 
     #[test]
     fn scan_returns_a_peak_and_loudness_time_series() {
+        // write_levels adds a scan directory that scan_no_audio counts.
+        let _lock = serial();
         let text = [
             rec(0, &["-20.0", "-30.0"]),
             rec(1, &["-10.0", "-inf"]),
