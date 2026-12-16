@@ -162,6 +162,7 @@ const EXCEPTIONS: &[(&str, &str)] = &[
     ("scan", "SCAN"),
     // CLIP is the label for a sample peak at the clip level.
     ("clip", "CH {n} CLIP"),
+    ("clip", "CLIP"),
     // SPEC 7.3: the build has no commit record, not a file value that is missing.
     ("unknown", "UNKNOWN BUILD"),
 ];

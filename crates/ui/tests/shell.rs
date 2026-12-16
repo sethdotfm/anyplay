@@ -109,7 +109,7 @@ fn regions_have_alarm_sidebar_left_of_picture() {
 
         // The shell draws the alarms in the sidebar, not in the top bar.
         for label in ["CH 2 CLIP", "CH 7 NO SIGNAL"] {
-            let row = h.get_by_label(label).rect();
+            let row = h.get_by_label_contains(label).rect();
             assert!(r.alarms.contains_rect(row), "{size:?}: {label} at {row:?}");
         }
         let h = harness(testing::normal_file(), size);
