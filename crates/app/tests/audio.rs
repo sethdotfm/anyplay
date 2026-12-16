@@ -31,6 +31,7 @@ fn snapshot(channels: usize) -> AudioSnapshot {
             .collect(),
         channels: vec![quiet(); channels],
         channels_not_shown: 0,
+        events: Vec::new(),
         loudness: None,
         source: LoudnessSource::Pair,
     }
@@ -490,4 +491,47 @@ fn no_audio_file_raises_no_fault() {
         assert!(v.audio.tracks.is_empty());
         assert_eq!(v.loudness.integrated_lufs, None);
     }
+}
+
+#[test]
+fn audio_view_has_events_with_channel_peak_and_range() {
+    use anyplay_meters::model::{MeterEvent, MeterEventKind};
+    use anyplay_ui::model::EventKind;
+    let mut snap = snapshot(2);
+    snap.events = vec![MeterEvent {
+        kind: MeterEventKind::Clip,
+        channel: 2,
+        start: 31.0,
+        end: Some(31.2),
+        peak_db: -0.02,
+        frames: 4,
+    }];
+    snap.loudness = Some(Loudness {
+        momentary_lufs: -20.0,
+        short_term_lufs: -21.0,
+        integrated_lufs: -22.0,
+        range_lu: 3.0,
+        true_peak_dbtp: 0.3,
+    });
+    let mut st = AudioState::default();
+    let v = st.view(&snap, -1.0, 40.0);
+    assert_eq!(v.events.len(), 2, "{:?}", v.events);
+    let clip = &v.events[0];
+    assert_eq!(clip.kind, EventKind::Clip);
+    assert_eq!(clip.data.channels, [2]);
+    assert_eq!(
+        (clip.data.peak_db, clip.data.frames),
+        (Some(-0.02), Some(4))
+    );
+    assert_eq!((clip.start, clip.end), (31.0, Some(31.2)));
+    let tp = &v.events[1];
+    assert_eq!(tp.kind, EventKind::TruePeak);
+    assert_eq!(
+        (tp.start, tp.end, tp.data.channels.clone()),
+        (40.0, None, vec![1, 2])
+    );
+    st.reset();
+    snap.loudness = None;
+    snap.events.clear();
+    assert!(st.view(&snap, -1.0, 41.0).events.is_empty());
 }

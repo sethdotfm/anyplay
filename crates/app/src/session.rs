@@ -2,7 +2,7 @@
 //! Open, close, a failed load and a playback error all run the same release steps (SPEC 10.2).
 
 use crate::audio::{AudioCmd, AudioSnapshot, AudioState, AudioView};
-use crate::faults::{self, FaultInputs, PlayerFault};
+use crate::faults::{self, DropLog, FaultInputs, PlayerFault};
 use crate::info::{self, Facts};
 use crate::live::{self, Capture, Memory, Selection};
 use crate::measure::{HeaderProbe, Measure, NoTools, Tools, Wake};
@@ -11,7 +11,7 @@ use anyplay_capture::{Camera, Devices, Media, Mode, Pending, Permission, Request
 use anyplay_player::live::{LiveError, LiveRequest, Permissions};
 use anyplay_player::video_info::VideoReport;
 use anyplay_probe::{MediaInfo, start_timecode};
-use anyplay_ui::model::{Badge, Fault, FaultKind, Job, Mark, Selector, Tabs};
+use anyplay_ui::model::{Badge, Fault, FaultEvent, FaultKind, Job, Mark, Selector, Tabs};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -189,6 +189,7 @@ pub struct Session {
     scan_applied: bool,
     report: Option<VideoReport>,
     dropped_first_time: Option<f64>,
+    drops: DropLog,
     /// Faults that clear on their own: a kind and when it was noted.
     transient: Vec<(FaultKind, Instant)>,
     live: LiveCtx,
@@ -206,6 +207,8 @@ pub struct FileView {
     /// Faults that are not the meters' own: probe, color, dropped frames, decode, read, jobs.
     pub faults: Vec<Fault>,
     pub marks: Vec<Mark>,
+    /// Dropped frames, decode errors and the clips of the loudness scan, with their ranges.
+    pub events: Vec<FaultEvent>,
     pub job: Job,
 }
 
@@ -248,6 +251,7 @@ impl Session {
             scan_applied: false,
             report: None,
             dropped_first_time: None,
+            drops: DropLog::default(),
             transient: Vec::new(),
             live: LiveCtx {
                 capture: Arc::new(live::SystemCapture),
@@ -345,6 +349,7 @@ impl Session {
     pub fn reset_meters(&mut self) {
         self.audio.reset();
         self.dropped_first_time = None;
+        self.drops.reset();
         if let Some(p) = self.player.as_mut() {
             p.audio_command(AudioCmd::Reset);
         }
@@ -393,6 +398,7 @@ impl Session {
         self.scan_applied = false;
         self.report = None;
         self.dropped_first_time = None;
+        self.drops.reset();
     }
 
     fn release(&mut self) {
@@ -641,6 +647,7 @@ impl Session {
         } else {
             self.dropped_first_time = None;
         }
+        self.drops.observe(dropped, position);
         let ext = self
             .path()
             .and_then(|p| p.extension())
@@ -690,6 +697,15 @@ impl Session {
                 .and_then(|m| info::summary(m, ext.as_deref())),
             tabs: info::tabs(&facts),
             badges: info::badges(self.media.as_ref(), self.report.as_ref()),
+            events: {
+                let mut e = self.drops.events().to_vec();
+                e.extend(faults::decode_events(&player_faults));
+                if let Some(s) = loudness.as_deref() {
+                    e.extend(faults::scan_clip_events(s));
+                }
+                e.sort_by(|a, b| a.start.total_cmp(&b.start));
+                e
+            },
             marks: faults::marks(&faults, loudness.as_deref()),
             faults: all_faults,
             job,
