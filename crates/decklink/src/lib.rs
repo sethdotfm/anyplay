@@ -2,4 +2,5 @@
 //! AnyPlay never links the Blackmagic SDK. It talks to `anyplay-decklink` over a pipe.
 
 pub mod helper;
+pub mod install;
 pub mod protocol;
