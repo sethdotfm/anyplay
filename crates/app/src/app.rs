@@ -323,9 +323,11 @@ impl AnyPlay {
             }),
         );
         *session.memory_mut() = memory;
+        let mut shell = Shell::default();
+        shell.view.right_width = persist.settings.right_width();
         let mut app = Self {
             session,
-            shell: Shell::default(),
+            shell,
             surface,
             cli,
             started: Instant::now(),
@@ -447,6 +449,7 @@ impl AnyPlay {
                 *self.options.lock().unwrap_or_else(|e| e.into_inner()) =
                     core_options(&self.persist.settings, &self.audio_devices, self.cli.play);
             }
+            Action::SetRightWidth(w) => self.persist.set_right_width(w, self.session.memory()),
             // Other actions belong to the tickets that wire them.
             _ => {}
         }

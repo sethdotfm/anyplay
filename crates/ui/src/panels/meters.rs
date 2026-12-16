@@ -15,8 +15,14 @@ const CLIP_HEIGHT: f32 = 10.0;
 const NUMBER_HEIGHT: f32 = 22.0;
 const MONITOR_HEIGHT: f32 = 14.0;
 const ROW_GAP: f32 = 2.0;
-const METERS_HEIGHT: f32 = 264.0;
-const BRACKET_HEIGHT: f32 = 20.0;
+/// Clip light, number and monitor marker with their gaps: the parts of a column that do not scale.
+const COLUMN_FIXED: f32 = CLIP_HEIGHT + NUMBER_HEIGHT + MONITOR_HEIGHT + 3.0 * ROW_GAP;
+const BRACKET_HEIGHT: f32 = 16.0;
+/// Padding above the mode row, between the mode row and the meters, and below the brackets.
+const PAD: f32 = theme::S2;
+/// Everything in the section except the bars.
+const SECTION_FIXED: f32 =
+    PAD + theme::BUTTON_COMPACT_HEIGHT + PAD + COLUMN_FIXED + theme::S1 + BRACKET_HEIGHT + PAD;
 const FLOOR_DB: f32 = -60.0;
 const SCALE_DB: [f32; 7] = [0.0, -6.0, -12.0, -20.0, -30.0, -40.0, -60.0];
 /// Reference line of DESIGN.md.
@@ -47,10 +53,20 @@ pub struct Layout {
     pub brackets: Rect,
 }
 
+/// The height of a meters section whose bars are `bar_height` tall.
+pub fn section_height(bar_height: f32) -> f32 {
+    SECTION_FIXED + bar_height
+}
+
+/// The bar height that fills `section`, never below the token.
+fn bar_height(section: Rect) -> f32 {
+    (section.height() - SECTION_FIXED).max(theme::METER_BAR_MIN_HEIGHT)
+}
+
 /// Where everything goes inside the meters section. Pure, so tests can aim at it.
 pub fn layout(section: Rect, channel_count: usize) -> Layout {
     let inner = section.shrink2(vec2(theme::S3, 0.0));
-    let modes_top = section.top() + theme::S3;
+    let modes_top = section.top() + PAD;
     let mode_width = (inner.width() - 3.0 * theme::S2) / 4.0;
     let modes = std::array::from_fn(|i| {
         Rect::from_min_size(
@@ -61,20 +77,21 @@ pub fn layout(section: Rect, channel_count: usize) -> Layout {
             vec2(mode_width, theme::BUTTON_COMPACT_HEIGHT),
         )
     });
-    let meters_top = modes_top + theme::BUTTON_COMPACT_HEIGHT + theme::S3;
+    let meters_top = modes_top + theme::BUTTON_COMPACT_HEIGHT + PAD;
+    let bar_height = bar_height(section);
+    let meters_height = COLUMN_FIXED + bar_height;
     let scale = Rect::from_min_size(
         pos2(inner.left(), meters_top),
-        vec2(SCALE_WIDTH, METERS_HEIGHT),
+        vec2(SCALE_WIDTH, meters_height),
     );
     let channels_left = inner.left() + SCALE_WIDTH + theme::S1;
     let channels_width = inner.right() - channels_left;
     let n = channel_count.max(1) as f32;
     let width = (channels_width - (n - 1.0) * CHANNEL_GAP) / n;
-    let bar_height = METERS_HEIGHT - CLIP_HEIGHT - NUMBER_HEIGHT - MONITOR_HEIGHT - 3.0 * ROW_GAP;
     let channels = (0..channel_count)
         .map(|i| {
             let x = channels_left + i as f32 * (width + CHANNEL_GAP);
-            let column = Rect::from_min_size(pos2(x, meters_top), vec2(width, METERS_HEIGHT));
+            let column = Rect::from_min_size(pos2(x, meters_top), vec2(width, meters_height));
             let clip = Rect::from_min_size(column.min, vec2(width, CLIP_HEIGHT));
             let bar =
                 Rect::from_min_size(pos2(x, clip.bottom() + ROW_GAP), vec2(width, bar_height));
@@ -94,7 +111,7 @@ pub fn layout(section: Rect, channel_count: usize) -> Layout {
         })
         .collect();
     let brackets = Rect::from_min_size(
-        pos2(channels_left, meters_top + METERS_HEIGHT + theme::S1),
+        pos2(channels_left, meters_top + meters_height + theme::S1),
         vec2(channels_width, BRACKET_HEIGHT),
     );
     Layout {

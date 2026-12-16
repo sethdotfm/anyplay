@@ -88,7 +88,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         open_menu(ui, cx, open);
     }
 
-    // The name and summary take the width between OPEN and SETTINGS.
+    // The name and summary take the width between OPEN and the version.
     let text_left = open.right() + pad;
     let text_right = version.map_or(settings.left(), |v| v.left()) - pad;
     name_and_summary(ui, cx, text_left, text_right, cy);

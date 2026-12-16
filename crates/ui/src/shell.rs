@@ -9,16 +9,15 @@ use crate::panels::{
     transport,
 };
 use crate::theme;
-use egui::{Align, Color32, Layout, Pos2, Rect, Stroke, Ui, UiBuilder, vec2};
+use egui::{Align, Color32, CursorIcon, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, vec2};
 
 pub const TOP_BAR_HEIGHT: f32 = 56.0;
 pub const TIMELINE_BAND_HEIGHT: f32 = 56.0;
 pub const TRANSPORT_BAND_HEIGHT: f32 = 88.0;
-pub const RIGHT_COLUMN_WIDTH: f32 = 480.0;
-/// Mode row, meters and brackets with their padding.
-pub const METERS_SECTION_HEIGHT: f32 = 364.0;
 /// Source caption and the four cells with their padding.
 pub const LOUDNESS_SECTION_HEIGHT: f32 = 106.0;
+/// The part of the right column that the tab area gets while the meter bars stay at their minimum or more.
+pub const TABS_SHARE: f32 = 0.5;
 
 /// State that belongs to the view, not to the session.
 #[derive(Clone, Debug, Default)]
@@ -43,6 +42,25 @@ pub struct ViewState {
     pub speed_drag: Option<SpeedDrag>,
     /// Time (egui seconds) of a click on the speed button that waits for the double-click time.
     pub speed_click: Option<f64>,
+    /// Pixels, as the operator dragged it. `None` is the default width. The window clamps it.
+    pub right_width: Option<f32>,
+}
+
+/// The right column width for a window: from the minimum token to half the window, less if the
+/// left column would drop below its minimum, and never wider than the window. A value that is
+/// not finite is the default.
+pub fn clamp_right_width(width: f32, window_width: f32) -> f32 {
+    let width = if width.is_finite() {
+        width
+    } else {
+        theme::RIGHT_COLUMN_WIDTH
+    };
+    let max = (window_width / 2.0)
+        .min(window_width - theme::LEFT_COLUMN_MIN_WIDTH)
+        .max(theme::RIGHT_COLUMN_MIN_WIDTH);
+    width
+        .clamp(theme::RIGHT_COLUMN_MIN_WIDTH, max)
+        .min(window_width.max(0.0))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -109,10 +127,16 @@ pub struct Regions {
 }
 
 impl Regions {
+    /// The regions with the right column at its default width.
     pub fn of(window: Rect) -> Self {
+        Self::layout(window, theme::RIGHT_COLUMN_WIDTH)
+    }
+
+    /// The regions with the right column `right_width` wide, clamped to the window.
+    pub fn layout(window: Rect, right_width: f32) -> Self {
         let top_bar = Rect::from_min_size(window.min, vec2(window.width(), TOP_BAR_HEIGHT));
         let body = Rect::from_min_max(top_bar.left_bottom(), window.max);
-        let right_width = RIGHT_COLUMN_WIDTH.min(body.width());
+        let right_width = clamp_right_width(right_width, body.width());
         let right = Rect::from_min_max(Pos2::new(body.right() - right_width, body.top()), body.max);
         let left = Rect::from_min_max(body.min, Pos2::new(right.left(), body.bottom()));
         let transport = Rect::from_min_max(
@@ -138,10 +162,11 @@ impl Regions {
         );
         let picture =
             Rect::from_min_max(alarms.right_top(), Pos2::new(left.right(), timeline.top()));
-        let meters = Rect::from_min_size(
-            right.min,
-            vec2(right.width(), METERS_SECTION_HEIGHT.min(right.height())),
-        );
+        // The tab area gets its share first, then the bars take what is left above their minimum.
+        let meters_height = (right.height() * (1.0 - TABS_SHARE) - LOUDNESS_SECTION_HEIGHT)
+            .max(meters::section_height(theme::METER_BAR_MIN_HEIGHT))
+            .min(right.height());
+        let meters = Rect::from_min_size(right.min, vec2(right.width(), meters_height));
         let loudness = Rect::from_min_size(
             meters.left_bottom(),
             vec2(
@@ -214,11 +239,52 @@ fn divider(ui: &Ui, from: Pos2, to: Pos2) {
         .line_segment([from, to], Stroke::new(1.0, theme::DIVIDER));
 }
 
+/// The drag handle on the right column's left edge. It works in every state, because it only moves the layout.
+fn column_handle(ui: &Ui, cx: &mut Cx, regions: &Regions, window: Rect) {
+    let x = regions.right.left();
+    let half = theme::COLUMN_HANDLE_WIDTH / 2.0;
+    let rect = Rect::from_min_max(
+        Pos2::new(x - half, regions.right.top()),
+        Pos2::new(x + half, regions.right.bottom()),
+    );
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with("column_handle"),
+        Sense::click_and_drag(),
+    );
+    if response.double_clicked() {
+        cx.view.right_width = None;
+        cx.actions
+            .push(Action::SetRightWidth(theme::RIGHT_COLUMN_WIDTH));
+    } else if let Some(p) = response
+        .dragged()
+        .then(|| response.interact_pointer_pos())
+        .flatten()
+    {
+        cx.view.right_width = Some(clamp_right_width(window.right() - p.x, window.width()));
+    }
+    if let Some(width) = cx.view.right_width.filter(|_| response.drag_stopped()) {
+        let width = clamp_right_width(width, window.width());
+        cx.view.right_width = Some(width);
+        cx.actions.push(Action::SetRightWidth(width));
+    }
+    if response.hovered() || response.dragged() {
+        ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        ui.painter().line_segment(
+            [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
+            Stroke::new(2.0, theme::COLUMN_HANDLE_HOVER),
+        );
+    }
+}
+
 impl Shell {
     pub fn show(&mut self, ui: &mut Ui, vm: &ViewModel) -> Output {
         // The whole window, not the margin that a parent frame may leave around `ui`.
         let window = ui.ctx().content_rect();
-        let regions = Regions::of(window);
+        let regions = Regions::layout(
+            window,
+            self.view.right_width.unwrap_or(theme::RIGHT_COLUMN_WIDTH),
+        );
         let mut actions = Vec::new();
         let empty_state = vm.session == Session::Empty;
         let mut cx = Cx::new(vm, &mut self.view, &mut actions);
@@ -299,6 +365,8 @@ impl Shell {
         );
         tabs::show(&mut column, &mut cx, regions.tabs);
         divider(ui, regions.right.left_top(), regions.right.left_bottom());
+        // Over the regions it borders, under the overlays.
+        column_handle(ui, &mut cx, &regions, window);
 
         // PANEL: drop_overlay
         drop_overlay::show(ui, &mut cx, window);

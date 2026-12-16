@@ -53,6 +53,8 @@ pub enum Action {
     /// A state that the UI saw and `app` must add to the fault strip.
     Fault(FaultKind),
     SetSetting(Setting),
+    /// Pixels. Sent when a drag of the right column handle ends, and on the reset by double click.
+    SetRightWidth(f32),
 }
 
 /// One change in the settings sheet (SPEC 7.12).
