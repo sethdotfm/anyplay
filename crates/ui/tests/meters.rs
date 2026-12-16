@@ -274,33 +274,62 @@ fn meter_press_in_monitor_mode() {
     h.run();
     let l = layout(16);
     press(&mut h, l.channels[2].column.center());
-    assert!(
-        h.state().actions.is_empty(),
-        "the first press only picks the left channel"
-    );
-    // The pending left channel shows its marker at once.
-    assert!(texts(&h).contains(&labels::MONITOR_LEFT.to_string()));
-    press(&mut h, l.channels[3].column.center());
-    assert_eq!(h.state().actions, [Action::SetMonitorPair(3, 4)]);
-    assert_eq!(h.state().view.monitor_first, None);
-    // The next pair starts over.
-    press(&mut h, l.channels[6].column.center());
-    press(&mut h, l.channels[7].column.center());
-    assert_eq!(
-        h.state().actions.last(),
-        Some(&Action::SetMonitorPair(7, 8))
-    );
+    assert_eq!(h.state().actions, [Action::CycleRoute(3)]);
+    press(&mut h, l.channels[2].number.center());
+    assert_eq!(h.state().actions.last(), Some(&Action::CycleRoute(3)));
+}
+
+fn routes_model() -> ViewModel {
+    let mut vm = model(4);
+    let ch = &mut vm.audio.channels;
+    ch[0].route = Some(Side::Left);
+    ch[1].route = Some(Side::Right);
+    ch[2].route = Some(Side::Mono);
+    ch[3].route = None;
+    vm
 }
 
 #[test]
-fn changing_mode_drops_a_pending_monitor_press() {
-    let mut h = panel(model(16), SIZE);
-    h.get_by_label(labels::MONITOR).click();
+fn route_marker_shows_route_from_model() {
+    let mut h = panel(routes_model(), SIZE);
     h.run();
-    press(&mut h, layout(16).channels[2].column.center());
-    h.get_by_label(labels::SOLO).click();
+    let l = layout(4);
+    let want = [
+        (labels::ROUTE_LEFT, theme::CURRENT),
+        (labels::ROUTE_RIGHT, theme::CURRENT),
+        (labels::ROUTE_MONO, theme::CURRENT),
+        (labels::ROUTE_OFF, theme::TEXT_MUTED),
+    ];
+    for (i, (text, color)) in want.iter().enumerate() {
+        assert_eq!(
+            text_in(&h, l.channels[i].monitor),
+            [(text.to_string(), *color)],
+            "channel {}",
+            i + 1
+        );
+        h.get_by_label(&labels::ch_output(i + 1));
+    }
+}
+
+#[test]
+fn route_marker_press_sends_cycle_route() {
+    let mut h = panel(routes_model(), SIZE);
     h.run();
-    assert_eq!(h.state().view.monitor_first, None);
+    let l = layout(4);
+    // SOLO mode: the marker still changes the route, and the rest of the column solos.
+    press(&mut h, l.channels[2].monitor.center());
+    assert_eq!(h.state().actions, [Action::CycleRoute(3)]);
+    press(&mut h, l.channels[0].bar.center());
+    assert_eq!(h.state().actions.last(), Some(&Action::ToggleSolo(1)));
+    // Number keys do the mode action, never a route change.
+    h.key_press(Key::Num2);
+    h.run();
+    assert_eq!(h.state().actions.last(), Some(&Action::ToggleSolo(2)));
+    let before = h.state().actions.len();
+    h.get_by_label(&labels::ch_output(4)).click();
+    h.run();
+    assert_eq!(h.state().actions.len(), before + 1);
+    assert_eq!(h.state().actions.last(), Some(&Action::CycleRoute(4)));
 }
 
 #[test]
@@ -353,7 +382,7 @@ fn states_model() -> ViewModel {
     ch[4].clipped = true;
     ch[4].peak_dbfs = 0.0;
     ch[4].true_peak_dbtp = 0.2;
-    ch[5].monitor = Some(Side::Right);
+    ch[5].route = Some(Side::Right);
     vm
 }
 
@@ -431,9 +460,12 @@ fn meter_states_draw() {
     // Monitor marker.
     assert_eq!(
         text_in(&h, l.channels[5].monitor),
-        [(labels::MONITOR_RIGHT.to_string(), theme::CURRENT)]
+        [(labels::ROUTE_RIGHT.to_string(), theme::CURRENT)]
     );
-    assert!(text_in(&h, l.channels[0].monitor).is_empty());
+    assert_eq!(
+        text_in(&h, l.channels[0].monitor),
+        [(labels::ROUTE_OFF.to_string(), theme::TEXT_MUTED)]
+    );
 }
 
 #[test]

@@ -272,7 +272,7 @@ fn paint_bar(ui: &Ui, bar: Rect, ch: &Channel, limit_dbtp: f32) {
     }
 }
 
-fn paint_channel(ui: &Ui, r: &ChannelRects, ch: &Channel, limit_dbtp: f32, pending_left: bool) {
+fn paint_channel(ui: &Ui, r: &ChannelRects, ch: &Channel, limit_dbtp: f32) {
     let p = ui.painter();
     let clip_color = if ch.clipped {
         theme::STATUS_ERROR
@@ -314,23 +314,20 @@ fn paint_channel(ui: &Ui, r: &ChannelRects, ch: &Channel, limit_dbtp: f32, pendi
         );
     }
 
-    let side = if pending_left {
-        Some(Side::Left)
-    } else {
-        ch.monitor
+    paint_route(ui, r.monitor, ch.route);
+}
+
+/// The marker shows the route that the audio uses: white for L, R and M, grey for X.
+fn paint_route(ui: &Ui, rect: Rect, route: Option<Side>) {
+    let (text, color) = match route {
+        Some(Side::Left) => (labels::ROUTE_LEFT, theme::CURRENT),
+        Some(Side::Right) => (labels::ROUTE_RIGHT, theme::CURRENT),
+        Some(Side::Mono) => (labels::ROUTE_MONO, theme::CURRENT),
+        None => (labels::ROUTE_OFF, theme::TEXT_MUTED),
     };
-    if let Some(side) = side {
-        let mark = match side {
-            Side::Left => labels::MONITOR_LEFT,
-            Side::Right => labels::MONITOR_RIGHT,
-        };
-        let g = p.layout_no_wrap(
-            mark.to_owned(),
-            crate::widgets::font(&SCALE_TEXT),
-            theme::CURRENT,
-        );
-        p.galley(r.monitor.center() - g.size() / 2.0, g, theme::CURRENT);
-    }
+    let p = ui.painter();
+    let g = p.layout_no_wrap(text.to_owned(), crate::widgets::font(&SCALE_TEXT), color);
+    p.galley(rect.center() - g.size() / 2.0, g, color);
 }
 
 fn paint_scale(ui: &Ui, l: &Layout) {
@@ -391,10 +388,7 @@ fn press_channel(cx: &mut Cx, number: usize) {
     match cx.view.mode {
         Mode::Solo => cx.actions.push(Action::ToggleSolo(number)),
         Mode::Mute => cx.actions.push(Action::ToggleMute(number)),
-        Mode::Monitor => match cx.view.monitor_first.take() {
-            None => cx.view.monitor_first = Some(number),
-            Some(left) => cx.actions.push(Action::SetMonitorPair(left, number)),
-        },
+        Mode::Monitor => cx.actions.push(Action::CycleRoute(number)),
     }
 }
 
@@ -428,9 +422,6 @@ fn mode_row(ui: &mut Ui, cx: &mut Cx, l: &Layout, enabled: bool) {
     });
     if let Some(i) = pressed {
         let mode = [Mode::Solo, Mode::Mute, Mode::Monitor][i];
-        if cx.view.mode != mode {
-            cx.view.monitor_first = None;
-        }
         cx.view.mode = mode;
     }
     let out = at(ui, l.reset, |ui| {
@@ -474,20 +465,16 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let limit = cx.vm.audio.true_peak_limit_dbtp;
     let enabled = ui.is_enabled();
     let channels = cx.vm.audio.channels.clone();
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     for (ch, r) in channels.iter().zip(&l.channels) {
-        let pending_left = cx.view.monitor_first == Some(ch.number);
-        paint_channel(ui, r, ch, limit, pending_left);
+        paint_channel(ui, r, ch, limit);
         // The whole column is the click target.
         let id = ui.scope_id().with(("channel", ch.number));
-        let response = ui.interact(
-            r.column,
-            id,
-            if enabled {
-                Sense::click()
-            } else {
-                Sense::hover()
-            },
-        );
+        let response = ui.interact(r.column, id, sense);
         response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, labels::ch(ch.number)));
         if enabled && response.has_focus() {
             focus_ring(ui, r.column);
@@ -497,6 +484,19 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
         if pressed {
             press_channel(cx, ch.number);
+        }
+
+        // The marker cycles the route in every mode. Registered after the column, so it wins.
+        let id = ui.scope_id().with(("route", ch.number));
+        let tag = ui.interact(r.monitor, id, sense);
+        tag.widget_info(|| {
+            WidgetInfo::labeled(Role::Button, enabled, labels::ch_output(ch.number))
+        });
+        if enabled && tag.has_focus() {
+            focus_ring(ui, r.monitor);
+        }
+        if enabled && tag.clicked() {
+            cx.actions.push(Action::CycleRoute(ch.number));
         }
     }
 

@@ -42,8 +42,8 @@ pub enum Action {
     ToggleLoop,
     ToggleSolo(usize),
     ToggleMute(usize),
-    /// Left and right channel numbers.
-    SetMonitorPair(usize, usize),
+    /// A press on a channel's route tag: the next of L, R, M and X.
+    CycleRoute(usize),
     ResetMeters,
     /// The UI also switches its own tab.
     ShowTab(Tab),

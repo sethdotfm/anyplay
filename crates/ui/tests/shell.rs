@@ -344,7 +344,7 @@ fn view_model_covers_spec() {
         clipped,
         muted,
         soloed,
-        monitor,
+        route,
     } = Channel::new(1);
     let _ = (
         number,
@@ -357,7 +357,7 @@ fn view_model_covers_spec() {
         clipped,
         muted,
         soloed,
-        monitor,
+        route,
     );
     let Loudness {
         source,

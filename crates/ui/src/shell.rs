@@ -30,8 +30,6 @@ pub struct ViewState {
     pub tab: Tab,
     pub mode: Mode,
     pub find: String,
-    /// First press of the MONITOR mode, waiting for the second.
-    pub monitor_first: Option<usize>,
     pub open_menu: bool,
     /// The ANALYZE menu in the top bar.
     pub analyze_menu: bool,

@@ -151,7 +151,7 @@ pub(crate) struct GraphShape {
     pub pad: fn(&AudioTrack) -> String,
     /// The levels branch, up to the measuring filter and its target.
     pub levels: fn(&TapTarget) -> String,
-    /// A third branch of the merged stream, for the loudness of the monitor pair.
+    /// A third branch of the merged stream, for the loudness of the routes.
     pub pair_branch: Option<String>,
 }
 
@@ -246,22 +246,108 @@ pub(crate) fn build_graph(
     })
 }
 
+/// Where one channel goes in the monitor mix: the tag under its meter (SPEC 6.3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Route {
+    Left,
+    Right,
+    /// Both outputs at equal gain.
+    Mono,
+    #[default]
+    Off,
+}
+
+impl Route {
+    /// The tag's cycle: L, R, M, X, L.
+    pub fn next(self) -> Self {
+        match self {
+            Route::Left => Route::Right,
+            Route::Right => Route::Mono,
+            Route::Mono => Route::Off,
+            Route::Off => Route::Left,
+        }
+    }
+
+    fn to_left(self) -> bool {
+        matches!(self, Route::Left | Route::Mono)
+    }
+
+    fn to_right(self) -> bool {
+        matches!(self, Route::Right | Route::Mono)
+    }
+}
+
 /// The monitor mix: which channels the operator hears. Channels count from 1.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Monitor {
-    pub pair: (u32, u32),
+    /// The route of channel N is at index N-1. A channel past the end is off.
+    pub routes: Vec<Route>,
     pub solo: BTreeSet<u32>,
     pub mute: BTreeSet<u32>,
 }
 
 impl Monitor {
-    /// Channels 1 and 2, or channel 1 on both outputs for a mono file.
+    /// Channel 1 left and channel 2 right, or channel 1 on both outputs for a mono file.
     pub fn default_for(channels: u32) -> Self {
-        let right = if channels >= 2 { 2 } else { 1 };
+        if channels == 1 {
+            return Self::with_pair(1, 1, 1);
+        }
+        Self::with_pair(1, 2, channels)
+    }
+
+    /// `left` on L and `right` on R, every other channel off. One channel for both is M.
+    pub fn with_pair(left: u32, right: u32, channels: u32) -> Self {
+        let routes = (1..=channels)
+            .map(|c| match c {
+                _ if c == left && c == right => Route::Mono,
+                _ if c == left => Route::Left,
+                _ if c == right => Route::Right,
+                _ => Route::Off,
+            })
+            .collect();
         Monitor {
-            pair: (1, right),
+            routes,
             solo: BTreeSet::new(),
             mute: BTreeSet::new(),
+        }
+    }
+
+    pub fn route(&self, channel: u32) -> Route {
+        (channel as usize)
+            .checked_sub(1)
+            .and_then(|i| self.routes.get(i).copied())
+            .unwrap_or_default()
+    }
+
+    /// Moves the channel's tag one step. False for a channel that is not in the mix.
+    pub fn cycle(&mut self, channel: u32) -> bool {
+        match (channel as usize)
+            .checked_sub(1)
+            .and_then(|i| self.routes.get_mut(i))
+        {
+            Some(r) => {
+                *r = r.next();
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn routed(&self, to: fn(Route) -> bool) -> Vec<u32> {
+        (1..=self.routes.len() as u32)
+            .filter(|&c| to(self.route(c)))
+            .collect()
+    }
+
+    /// The routes as a plain pair: one channel on L and one on R, or one channel on M. `None` for
+    /// any other mix, which the loudness caption calls the monitor mix.
+    pub fn pair(&self) -> Option<(u32, u32)> {
+        match (
+            self.routed(Route::to_left).as_slice(),
+            self.routed(Route::to_right).as_slice(),
+        ) {
+            (&[l], &[r]) => Some((l, r)),
+            _ => None,
         }
     }
 }
@@ -273,7 +359,7 @@ fn equal_gain(n: u32) -> String {
     s.trim_end_matches('0').to_string()
 }
 
-/// One output side. A term is `None` for a channel that is muted or not in the file.
+/// One output side: the sum of `channels` at equal gain, or silence when there are none.
 fn side(channels: &[u32]) -> String {
     match channels {
         [] => "0*c0".to_string(),
@@ -289,14 +375,21 @@ fn side(channels: &[u32]) -> String {
 }
 
 /// The `pan` filter for the monitor mix. `channels` is the merged channel count. A solo set
-/// replaces the pair. A muted channel, or one that is not in the file, gives silence.
+/// replaces the routes. A muted channel, or one that is not in the file, gives silence.
 pub fn pan_filter(monitor: &Monitor, channels: u32) -> String {
     let audible = |c: &u32| (1..=channels).contains(c) && !monitor.mute.contains(c);
     if monitor.solo.is_empty() {
-        let (l, r) = monitor.pair;
-        let l: Vec<u32> = Some(l).filter(audible).into_iter().collect();
-        let r: Vec<u32> = Some(r).filter(audible).into_iter().collect();
-        format!("pan=stereo|c0={}|c1={}", side(&l), side(&r))
+        let pick = |to: fn(Route) -> bool| -> Vec<u32> {
+            (1..=channels)
+                .filter(|&c| to(monitor.route(c)))
+                .filter(audible)
+                .collect()
+        };
+        format!(
+            "pan=stereo|c0={}|c1={}",
+            side(&pick(Route::to_left)),
+            side(&pick(Route::to_right))
+        )
     } else {
         let set: Vec<u32> = monitor.solo.iter().copied().filter(audible).collect();
         let mix = side(&set);
@@ -304,23 +397,23 @@ pub fn pan_filter(monitor: &Monitor, channels: u32) -> String {
     }
 }
 
-/// The `af` value: the monitor mix, plus a loudness branch of the monitor pair alone when
-/// `loudness` has a target. The branch reads the pair from the merged stream, so solo and mute do
-/// not change it and it matches the scan (SPEC section 6.2). Pass it to mpv as an argument
+/// The `af` value: the monitor mix, plus a loudness branch of the routes alone when `loudness`
+/// has a target. The branch reads the routes from the merged stream, so solo and mute do not
+/// change it and it matches the scan (SPEC section 6.2). Pass it to mpv as an argument
 /// (`mpv_command` with `af set`), not through the command-string parser, which treats
 /// backslashes itself.
 pub fn af_string(monitor: &Monitor, channels: u32, loudness: Option<&TapTarget>) -> String {
     let pan = pan_filter(monitor, channels);
     match loudness {
         Some(t) => {
-            let pair_only = Monitor {
-                pair: monitor.pair,
+            let routes_only = Monitor {
+                routes: monitor.routes.clone(),
                 solo: BTreeSet::new(),
                 mute: BTreeSet::new(),
             };
             format!(
                 "lavfi=[asplit[a][b];[b]{},{};[a]{pan}]",
-                pan_filter(&pair_only, channels),
+                pan_filter(&routes_only, channels),
                 measure(EBUR128, t)
             )
         }
@@ -328,7 +421,7 @@ pub fn af_string(monitor: &Monitor, channels: u32, loudness: Option<&TapTarget>)
     }
 }
 
-/// Picks the loudness source for the monitor pair (SPEC section 6.2). Both channels in one track
+/// Picks the loudness source for a monitor pair (SPEC section 6.2). Both channels in one track
 /// with a stereo or surround layout select that track. Everything else selects the pair.
 pub fn loudness_source(pair: (u32, u32), tracks: &[AudioTrack]) -> LoudnessSource {
     let find = |ch: u32| {
@@ -349,6 +442,14 @@ pub fn loudness_source(pair: (u32, u32), tracks: &[AudioTrack]) -> LoudnessSourc
         }
         _ => LoudnessSource::Pair,
     }
+}
+
+/// The loudness source for the routes: a track for a plain pair inside one, else the monitor
+/// mix, which `LoudnessSource::Pair` names.
+pub fn monitor_source(monitor: &Monitor, tracks: &[AudioTrack]) -> LoudnessSource {
+    monitor
+        .pair()
+        .map_or(LoudnessSource::Pair, |p| loudness_source(p, tracks))
 }
 
 #[cfg(test)]
@@ -385,12 +486,150 @@ mod tests {
     fn set(v: &[u32]) -> BTreeSet<u32> {
         v.iter().copied().collect()
     }
+    /// Routes for 32 channels, so a pair can name a channel that the file does not have.
     fn monitor(pair: (u32, u32), solo: &[u32], mute: &[u32]) -> Monitor {
         Monitor {
-            pair,
             solo: set(solo),
             mute: set(mute),
+            ..Monitor::with_pair(pair.0, pair.1, 32)
         }
+    }
+    fn routes(r: &[Route]) -> Monitor {
+        Monitor {
+            routes: r.to_vec(),
+            solo: BTreeSet::new(),
+            mute: BTreeSet::new(),
+        }
+    }
+    /// One output side: (channel number, gain) for each term.
+    type Side = Vec<(u32, f64)>;
+
+    fn terms(side: &str) -> Side {
+        if side == "0*c0" {
+            return Vec::new();
+        }
+        side.split('+')
+            .map(|t| match t.split_once('*') {
+                Some((g, c)) => (c[1..].parse::<u32>().unwrap() + 1, g.parse().unwrap()),
+                None => (t[1..].parse::<u32>().unwrap() + 1, 1.0),
+            })
+            .collect()
+    }
+    fn sides(pan: &str) -> (Side, Side) {
+        let mut it = pan.trim_start_matches("pan=stereo|").split('|');
+        let l = it.next().unwrap().trim_start_matches("c0=");
+        let r = it.next().unwrap().trim_start_matches("c1=");
+        (terms(l), terms(r))
+    }
+
+    #[test]
+    fn route_tag_cycles_l_r_m_x() {
+        use Route::*;
+        assert_eq!(Left.next(), Right);
+        assert_eq!(Right.next(), Mono);
+        assert_eq!(Mono.next(), Off);
+        assert_eq!(Off.next(), Left);
+        let mut m = Monitor::default_for(4);
+        let mut seen = vec![m.route(3)];
+        for _ in 0..4 {
+            assert!(m.cycle(3));
+            seen.push(m.route(3));
+        }
+        assert_eq!(seen, [Off, Left, Right, Mono, Off]);
+        // Only the pressed channel moves.
+        assert_eq!(m.routes, [Left, Right, Off, Off]);
+        // A channel that is not in the mix does nothing.
+        assert!(!m.cycle(0));
+        assert!(!m.cycle(5));
+        assert_eq!(m.routes, [Left, Right, Off, Off]);
+        assert_eq!(m.route(0), Off);
+        assert_eq!(m.route(9), Off);
+    }
+
+    #[test]
+    fn default_routes_stereo_and_mono() {
+        use Route::*;
+        assert_eq!(Monitor::default_for(2).routes, [Left, Right]);
+        assert_eq!(
+            Monitor::default_for(6).routes,
+            [Left, Right, Off, Off, Off, Off]
+        );
+        assert_eq!(Monitor::default_for(1).routes, [Mono]);
+        assert!(Monitor::default_for(0).routes.is_empty());
+        let d = Monitor::default_for(16);
+        assert!(d.solo.is_empty() && d.mute.is_empty());
+        assert_eq!(d.pair(), Some((1, 2)));
+        assert_eq!(Monitor::default_for(1).pair(), Some((1, 1)));
+    }
+
+    #[test]
+    fn pan_string_for_routes() {
+        use Route::*;
+        // L, R, M and X: M goes to both sides, X to neither.
+        let p = pan_filter(&routes(&[Left, Right, Mono, Off]), 4);
+        assert_eq!(p, "pan=stereo|c0=0.5*c0+0.5*c2|c1=0.5*c1+0.5*c2");
+        // Several channels on one side share it at equal gain, which sums to at most 1.
+        for n in 1..=32u32 {
+            let m = routes(&vec![Left; n as usize]);
+            let (l, r) = sides(&pan_filter(&m, 32));
+            assert_eq!(l.len(), n as usize);
+            let sum: f64 = l.iter().map(|t| t.1).sum();
+            assert!(sum <= 1.0 + 1e-9 && sum > 0.99, "n={n} sum={sum}");
+            assert!(r.is_empty(), "the right side is silent");
+        }
+        let (l, r) = sides(&pan_filter(&routes(&[Left, Left, Right, Mono, Mono]), 5));
+        assert_eq!(l, [(1, 0.25), (2, 0.25), (4, 0.25), (5, 0.25)]);
+        assert_eq!(r, [(3, 0.333333), (4, 0.333333), (5, 0.333333)]);
+        // A side with no channel is silent, and so is a mix with every channel off.
+        assert_eq!(
+            pan_filter(&routes(&[Off, Right]), 2),
+            "pan=stereo|c0=0*c0|c1=c1"
+        );
+        assert_eq!(
+            pan_filter(&routes(&[Off, Off]), 2),
+            "pan=stereo|c0=0*c0|c1=0*c0"
+        );
+        // One M channel alone is the same on both sides.
+        assert_eq!(
+            pan_filter(&routes(&[Off, Off, Mono]), 3),
+            "pan=stereo|c0=c2|c1=c2"
+        );
+        // A route past the file's channels is silent.
+        assert_eq!(
+            pan_filter(&routes(&[Left, Off, Off, Right]), 2),
+            "pan=stereo|c0=c0|c1=0*c0"
+        );
+        // Mute takes a channel out of its sides, and the rest share the side.
+        let mut m = routes(&[Left, Left, Mono]);
+        m.mute.insert(2);
+        assert_eq!(pan_filter(&m, 3), "pan=stereo|c0=0.5*c0+0.5*c2|c1=c2");
+        // Solo replaces the routes and plays on both sides.
+        m.solo.insert(1);
+        assert_eq!(pan_filter(&m, 3), "pan=stereo|c0=c0|c1=c0");
+    }
+
+    #[test]
+    fn routes_name_a_pair_only_when_plain() {
+        use Route::*;
+        assert_eq!(routes(&[Off, Right, Left]).pair(), Some((3, 2)));
+        assert_eq!(routes(&[Off, Mono]).pair(), Some((2, 2)));
+        assert_eq!(routes(&[Left, Left, Right]).pair(), None);
+        assert_eq!(routes(&[Left, Mono]).pair(), None);
+        assert_eq!(routes(&[Left]).pair(), None);
+        assert_eq!(routes(&[Off, Off]).pair(), None);
+        let tracks = [stereo(1), mono(2), mono(3)];
+        assert_eq!(
+            monitor_source(&routes(&[Left, Right]), &tracks),
+            LoudnessSource::Track(0)
+        );
+        assert_eq!(
+            monitor_source(&routes(&[Off, Off, Left, Right]), &tracks),
+            LoudnessSource::Pair
+        );
+        assert_eq!(
+            monitor_source(&routes(&[Left, Right, Mono]), &tracks),
+            LoudnessSource::Pair
+        );
     }
 
     #[test]

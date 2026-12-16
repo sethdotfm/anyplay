@@ -180,11 +180,7 @@ fn plan(req: &ScanRequest, dir: &Path) -> Result<Plan, ScanError> {
         .map(|_| dir.join("pair.txt"));
     let pair_branch = match (&pair_file, req.pair) {
         (Some(f), Some(pair)) => {
-            let monitor = Monitor {
-                pair,
-                solo: Default::default(),
-                mute: Default::default(),
-            };
+            let monitor = Monitor::with_pair(pair.0, pair.1, channels);
             let target = TapTarget::Path(f.to_string_lossy().into_owned());
             Some(format!(
                 "{},{}",

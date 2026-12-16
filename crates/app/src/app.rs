@@ -481,7 +481,7 @@ impl AnyPlay {
             }
             Action::ToggleSolo(n) => self.session.toggle_solo(n),
             Action::ToggleMute(n) => self.session.toggle_mute(n),
-            Action::SetMonitorPair(l, r) => self.session.set_monitor_pair(l, r),
+            Action::CycleRoute(n) => self.session.cycle_route(n),
             Action::ResetMeters => self.session.reset_meters(),
             Action::AnalyzeFile => self.session.measure_file(),
             Action::AnalyzeRange => self.session.measure_range(),
@@ -824,6 +824,7 @@ impl eframe::App for AnyPlay {
             .with_clip_rect(out.picture_rect)
             .add(picture);
 
+        wake_after_actions(&ctx, out.actions.len());
         for action in out.actions {
             self.act(&ctx, action);
         }
@@ -890,9 +891,32 @@ fn save_ppm(path: &Path, img: &egui::ColorImage) -> Result<(), String> {
     std::fs::write(path, data).map_err(|e| e.to_string())
 }
 
+/// Actions run after the frame is drawn, so what they change shows only on the next frame. A
+/// paused window with settled meters asks for no repaint, and the old picture would stay up.
+fn wake_after_actions(ctx: &egui::Context, count: usize) {
+    if count > 0 {
+        ctx.request_repaint();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn action_wakes_a_paused_window() {
+        let ctx = egui::Context::default();
+        // The first passes lay out fonts and ask for repaints; a few frames settle it.
+        for _ in 0..5 {
+            let mut out = ctx.run_ui(Default::default(), |_| {});
+            out.textures_delta.clear();
+        }
+        assert!(!ctx.has_requested_repaint());
+        wake_after_actions(&ctx, 0);
+        assert!(!ctx.has_requested_repaint(), "no action, no repaint");
+        wake_after_actions(&ctx, 1);
+        assert!(ctx.has_requested_repaint(), "a route press while paused");
+    }
 
     // The brand icon keeps its own cyan; it does not follow the UI accent.
     const ICON_CYAN: egui::Color32 = egui::Color32::from_rgb(0x4c, 0xc2, 0xd9);
