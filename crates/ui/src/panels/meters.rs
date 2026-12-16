@@ -19,10 +19,10 @@ const ROW_GAP: f32 = 2.0;
 const COLUMN_FIXED: f32 = CLIP_HEIGHT + NUMBER_HEIGHT + MONITOR_HEIGHT + 3.0 * ROW_GAP;
 const BRACKET_HEIGHT: f32 = 16.0;
 /// Padding above the mode row, between the mode row and the meters, and below the brackets.
-const PAD: f32 = theme::S2;
+const PAD: f32 = theme::SPACE_4;
 /// Everything in the section except the bars.
 const SECTION_FIXED: f32 =
-    PAD + theme::BUTTON_COMPACT_HEIGHT + PAD + COLUMN_FIXED + theme::S1 + BRACKET_HEIGHT + PAD;
+    PAD + theme::CONTROL_H + PAD + COLUMN_FIXED + theme::SPACE_2 + BRACKET_HEIGHT + PAD;
 const FLOOR_DB: f32 = -60.0;
 const SCALE_DB: [f32; 7] = [0.0, -6.0, -12.0, -20.0, -30.0, -40.0, -60.0];
 /// Reference line of DESIGN.md.
@@ -65,26 +65,26 @@ fn bar_height(section: Rect) -> f32 {
 
 /// Where everything goes inside the meters section. Pure, so tests can aim at it.
 pub fn layout(section: Rect, channel_count: usize) -> Layout {
-    let inner = section.shrink2(vec2(theme::S3, 0.0));
+    let inner = section.shrink2(vec2(theme::SPACE_5, 0.0));
     let modes_top = section.top() + PAD;
-    let mode_width = (inner.width() - 3.0 * theme::S2) / 4.0;
+    let mode_width = (inner.width() - 3.0 * theme::SPACE_4) / 4.0;
     let modes = std::array::from_fn(|i| {
         Rect::from_min_size(
             pos2(
-                inner.left() + i as f32 * (mode_width + theme::S2),
+                inner.left() + i as f32 * (mode_width + theme::SPACE_4),
                 modes_top,
             ),
-            vec2(mode_width, theme::BUTTON_COMPACT_HEIGHT),
+            vec2(mode_width, theme::CONTROL_H),
         )
     });
-    let meters_top = modes_top + theme::BUTTON_COMPACT_HEIGHT + PAD;
+    let meters_top = modes_top + theme::CONTROL_H + PAD;
     let bar_height = bar_height(section);
     let meters_height = COLUMN_FIXED + bar_height;
     let scale = Rect::from_min_size(
         pos2(inner.left(), meters_top),
         vec2(SCALE_WIDTH, meters_height),
     );
-    let channels_left = inner.left() + SCALE_WIDTH + theme::S1;
+    let channels_left = inner.left() + SCALE_WIDTH + theme::SPACE_2;
     let channels_width = inner.right() - channels_left;
     let n = channel_count.max(1) as f32;
     let width = (channels_width - (n - 1.0) * CHANNEL_GAP) / n;
@@ -111,7 +111,7 @@ pub fn layout(section: Rect, channel_count: usize) -> Layout {
         })
         .collect();
     let brackets = Rect::from_min_size(
-        pos2(channels_left, meters_top + meters_height + theme::S1),
+        pos2(channels_left, meters_top + meters_height + theme::SPACE_2),
         vec2(channels_width, BRACKET_HEIGHT),
     );
     Layout {
@@ -191,7 +191,7 @@ fn muted(color: Color32, is_muted: bool) -> Color32 {
 fn paint_bar(ui: &Ui, bar: Rect, ch: &Channel, limit_dbtp: f32) {
     let p = ui.painter();
     let radius = CornerRadius::same(1);
-    p.rect_filled(bar, radius, theme::METER_TRACK);
+    p.rect_filled(bar, radius, theme::AP_METER_TRACK);
     let fill = |top: f32, bottom: f32, inset: f32, color: Color32| {
         if bottom - top > 0.0 {
             let r = Rect::from_min_max(
@@ -208,27 +208,27 @@ fn paint_bar(ui: &Ui, bar: Rect, ch: &Channel, limit_dbtp: f32) {
             db_to_y(bar, limit_dbtp),
             bar.bottom(),
             0.0,
-            theme::METER_PEAK,
+            theme::AP_METER_PEAK,
         );
         fill(
             db_to_y(bar, top_db),
             db_to_y(bar, limit_dbtp),
             0.0,
-            theme::CAUTION_AMBER,
+            theme::STATUS_WARN,
         );
     } else {
         fill(
             db_to_y(bar, ch.peak_dbfs),
             bar.bottom(),
             0.0,
-            theme::METER_PEAK,
+            theme::AP_METER_PEAK,
         );
     }
     fill(
         db_to_y(bar, ch.rms_dbfs),
         bar.bottom(),
         bar.width() * 0.25,
-        theme::METER_RMS,
+        theme::AP_METER_RMS,
     );
     if ch.hold_dbfs.is_finite() {
         let y = db_to_y(bar, ch.hold_dbfs);
@@ -236,7 +236,7 @@ fn paint_bar(ui: &Ui, bar: Rect, ch: &Channel, limit_dbtp: f32) {
             (y - 1.0).max(bar.top()),
             (y + 1.0).min(bar.bottom()),
             0.0,
-            theme::METER_HOLD,
+            theme::AP_METER_HOLD,
         );
     }
     let y = db_to_y(bar, REFERENCE_DB);
@@ -246,35 +246,35 @@ fn paint_bar(ui: &Ui, bar: Rect, ch: &Channel, limit_dbtp: f32) {
     );
     if ch.clipped {
         let top = Rect::from_min_size(bar.min, vec2(bar.width(), 4.0));
-        p.rect_filled(top, 0.0, theme::WARNING_RED);
+        p.rect_filled(top, 0.0, theme::STATUS_ERROR);
     }
 }
 
 fn paint_channel(ui: &Ui, r: &ChannelRects, ch: &Channel, limit_dbtp: f32, pending_left: bool) {
     let p = ui.painter();
     let clip_color = if ch.clipped {
-        theme::WARNING_RED
+        theme::STATUS_ERROR
     } else {
-        theme::METER_TRACK
+        theme::AP_METER_TRACK
     };
     p.rect_filled(r.clip, CornerRadius::same(1), clip_color);
     paint_bar(ui, r.bar, ch, limit_dbtp);
 
     let label = ch.number.to_string();
     let (token, color) = if ch.soloed {
-        (NUMBER_TEXT_STRONG, theme::ON_SELECT)
+        (NUMBER_TEXT_STRONG, theme::TEXT_ON_LATCH)
     } else if ch.muted {
         (SCALE_TEXT, theme::TEXT_DISABLED)
     } else if ch.silent {
-        (NUMBER_TEXT_STRONG, theme::CAUTION_AMBER)
+        (NUMBER_TEXT_STRONG, theme::STATUS_WARN)
     } else {
-        (SCALE_TEXT, theme::TEXT_SECONDARY)
+        (SCALE_TEXT, theme::TEXT_MUTED)
     };
     if ch.soloed {
         p.rect_filled(
             r.number,
-            CornerRadius::same(theme::RADIUS_SM as u8),
-            theme::SELECT_CYAN,
+            CornerRadius::same(theme::RADIUS_MARK as u8),
+            theme::LATCH,
         );
     }
     let galley = p.layout_no_wrap(label.clone(), crate::widgets::font(&token), color);
@@ -305,9 +305,9 @@ fn paint_channel(ui: &Ui, r: &ChannelRects, ch: &Channel, limit_dbtp: f32, pendi
         let g = p.layout_no_wrap(
             mark.to_owned(),
             crate::widgets::font(&SCALE_TEXT),
-            theme::SELECT_CYAN,
+            theme::CURRENT,
         );
-        p.galley(r.monitor.center() - g.size() / 2.0, g, theme::SELECT_CYAN);
+        p.galley(r.monitor.center() - g.size() / 2.0, g, theme::CURRENT);
     }
 }
 
@@ -323,14 +323,14 @@ fn paint_scale(ui: &Ui, scale: Rect, bar_top: f32, bar_bottom: f32) {
         let g = ui.painter().layout_no_wrap(
             label,
             crate::widgets::font(&SCALE_TEXT),
-            theme::TEXT_SECONDARY,
+            theme::TEXT_MUTED,
         );
         // Keep the first and last labels inside the bar.
         let top = (y - g.size().y / 2.0).clamp(bar.top(), bar.bottom() - g.size().y);
         ui.painter().galley(
             pos2(scale.right() - 2.0 - g.size().x, top),
             g,
-            theme::TEXT_SECONDARY,
+            theme::TEXT_MUTED,
         );
     }
 }
@@ -352,7 +352,7 @@ fn paint_brackets(ui: &Ui, layout: &Layout, tracks: &[Track]) {
         let g = ui.painter().layout_no_wrap(
             b.label.clone(),
             crate::widgets::font(&SCALE_TEXT),
-            theme::TEXT_SECONDARY,
+            theme::TEXT_MUTED,
         );
         let width = right - left;
         // A label wider than its bracket would run into the next one, so it starts at the left edge.
@@ -361,8 +361,7 @@ fn paint_brackets(ui: &Ui, layout: &Layout, tracks: &[Track]) {
         } else {
             left
         };
-        ui.painter()
-            .galley(pos2(x, y + 2.0), g, theme::TEXT_SECONDARY);
+        ui.painter().galley(pos2(x, y + 2.0), g, theme::TEXT_MUTED);
     }
 }
 
@@ -432,15 +431,15 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     if !has_audio {
         let area = Rect::from_min_max(
             l.scale.left_top(),
-            pos2(rect.right() - theme::S3, l.scale.bottom()),
+            pos2(rect.right() - theme::SPACE_5, l.scale.bottom()),
         );
         let g = ui.painter().layout_no_wrap(
             labels::NO_AUDIO.to_owned(),
             crate::widgets::font(&theme::LABEL),
-            theme::TEXT_SECONDARY,
+            theme::TEXT_MUTED,
         );
         ui.painter()
-            .galley(area.center() - g.size() / 2.0, g, theme::TEXT_SECONDARY);
+            .galley(area.center() - g.size() / 2.0, g, theme::TEXT_MUTED);
         return;
     }
 

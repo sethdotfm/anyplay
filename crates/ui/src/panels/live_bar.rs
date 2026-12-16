@@ -23,18 +23,18 @@ pub struct BarLayout {
 
 /// The selectors have the default button height, centered in the 56 px band.
 pub fn layout(band: Rect, tag_width: f32) -> BarLayout {
-    let left = band.left() + theme::S3;
+    let left = band.left() + theme::SPACE_5;
     let cy = band.center().y;
     let tag = Rect::from_min_size(
         pos2(left, cy - TAG_HEIGHT / 2.0),
         vec2(tag_width, TAG_HEIGHT),
     );
-    let first = tag.right() + theme::S3;
-    let width = (band.right() - theme::S3 - first - 2.0 * theme::S2) / 3.0;
+    let first = tag.right() + theme::SPACE_5;
+    let width = (band.right() - theme::SPACE_5 - first - 2.0 * theme::SPACE_4) / 3.0;
     let selectors = std::array::from_fn(|i| {
         Rect::from_min_size(
             pos2(
-                first + i as f32 * (width + theme::S2),
+                first + i as f32 * (width + theme::SPACE_4),
                 cy - theme::BUTTON_HEIGHT / 2.0,
             ),
             vec2(width, theme::BUTTON_HEIGHT),
@@ -74,46 +74,42 @@ fn selector_row(
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, caption));
     let hovered = enabled && response.hovered();
     let fill = if hovered || open {
-        theme::CONTROL_HOVER
+        theme::SURFACE_HOVER
     } else {
-        theme::CONTROL
+        theme::SURFACE_CONTROL
     };
-    let border = if open {
-        theme::SELECT_CYAN
-    } else {
-        theme::DIVIDER
-    };
+    let border = if open { theme::LATCH } else { theme::EDGE_SOFT };
     let p = ui.painter();
-    let radius = CornerRadius::same(theme::RADIUS_MD as u8);
+    let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     p.rect_filled(rect, radius, fill);
     p.rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
     let value_color = if enabled {
-        theme::TEXT_PRIMARY
+        theme::TEXT
     } else {
         theme::TEXT_DISABLED
     };
     text(
         ui,
-        rect.min + vec2(theme::S3, 6.0),
+        rect.min + vec2(theme::SPACE_5, 6.0),
         caption,
         &theme::LABEL,
-        theme::TEXT_SECONDARY,
+        theme::TEXT_MUTED,
     );
     // The value is cut in the middle so that it stays clear of the arrow and the end of a device
     // name, which often tells two devices apart, stays visible.
-    let room = rect.width() - 2.0 * theme::S3 - theme::S4;
+    let room = rect.width() - 2.0 * theme::SPACE_5 - theme::SPACE_6;
     let galley = elide(ui, value, &theme::BODY, value_color, room, Elide::Middle);
     let cut = galley.text() != value;
     ui.painter()
-        .galley(rect.min + vec2(theme::S3, 24.0), galley, value_color);
-    let c = pos2(rect.right() - theme::S3 - 4.0, rect.center().y);
+        .galley(rect.min + vec2(theme::SPACE_5, 24.0), galley, value_color);
+    let c = pos2(rect.right() - theme::SPACE_5 - 4.0, rect.center().y);
     ui.painter().add(Shape::convex_polygon(
         vec![
             c + vec2(-5.0, -3.0),
             c + vec2(5.0, -3.0),
             c + vec2(0.0, 4.0),
         ],
-        theme::TEXT_SECONDARY,
+        theme::TEXT_MUTED,
         Stroke::NONE,
     ));
     if enabled && response.has_focus() {
@@ -131,34 +127,34 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let tag_font = &theme::LABEL;
     let tag_width = ui
         .painter()
-        .layout_no_wrap(labels::LIVE.to_owned(), font(tag_font), theme::TEXT_PRIMARY)
+        .layout_no_wrap(labels::LIVE.to_owned(), font(tag_font), theme::TEXT)
         .size()
         .x
-        + 2.0 * theme::S2;
+        + 2.0 * theme::SPACE_4;
     let l = layout(rect, tag_width);
     ui.painter().rect_filled(
         l.tag,
-        CornerRadius::same(theme::RADIUS_SM as u8),
-        theme::WINDOW,
+        CornerRadius::same(theme::RADIUS_MARK as u8),
+        theme::SURFACE_BASE,
     );
     ui.painter().rect_stroke(
         l.tag,
-        CornerRadius::same(theme::RADIUS_SM as u8),
-        Stroke::new(1.0, theme::DIVIDER),
+        CornerRadius::same(theme::RADIUS_MARK as u8),
+        Stroke::new(1.0, theme::EDGE_SOFT),
         StrokeKind::Inside,
     );
-    let g =
-        ui.painter()
-            .layout_no_wrap(labels::LIVE.to_owned(), font(tag_font), theme::TEXT_PRIMARY);
+    let g = ui
+        .painter()
+        .layout_no_wrap(labels::LIVE.to_owned(), font(tag_font), theme::TEXT);
     ui.painter()
-        .galley(l.tag.center() - g.size() / 2.0, g, theme::TEXT_PRIMARY);
+        .galley(l.tag.center() - g.size() / 2.0, g, theme::TEXT);
 
     let vm = cx.vm;
     if let Some(wait) = vm.live_wait {
         // No selector works while the prompt is open: a choice would restart the request.
         cx.view.live_open = None;
-        let pos = pos2(l.tag.right() + theme::S3, l.tag.center().y - 8.0);
-        text(ui, pos, wait.label(), &theme::BODY, theme::CAUTION_AMBER);
+        let pos = pos2(l.tag.right() + theme::SPACE_5, l.tag.center().y - 8.0);
+        text(ui, pos, wait.label(), &theme::BODY, theme::STATUS_WARN);
         return;
     }
     let rows = [

@@ -87,13 +87,13 @@ fn code_values(c: egui::Color32) -> [f32; 3] {
 pub fn backdrop(bg: AlphaBackground, pixels_per_point: f32) -> Backdrop {
     match bg {
         AlphaBackground::Checkerboard => Backdrop::Tiles {
-            light: code_values(theme::ALPHA_TILE_LIGHT),
-            dark: code_values(theme::ALPHA_TILE_DARK),
+            light: code_values(theme::AP_ALPHA_TILE_LIGHT),
+            dark: code_values(theme::AP_ALPHA_TILE_DARK),
             size: theme::ALPHA_TILE_SIZE * pixels_per_point,
         },
-        AlphaBackground::Black => Backdrop::Color(code_values(theme::ALPHA_BLACK)),
-        AlphaBackground::White => Backdrop::Color(code_values(theme::ALPHA_WHITE)),
-        AlphaBackground::Gray => Backdrop::Color(code_values(theme::ALPHA_GRAY)),
+        AlphaBackground::Black => Backdrop::Color(code_values(theme::AP_ALPHA_BLACK)),
+        AlphaBackground::White => Backdrop::Color(code_values(theme::AP_ALPHA_WHITE)),
+        AlphaBackground::Gray => Backdrop::Color(code_values(theme::AP_ALPHA_GRAY)),
     }
 }
 
@@ -542,8 +542,8 @@ mod tests {
         assert_eq!(
             tiles,
             Backdrop::Tiles {
-                light: code_values(theme::ALPHA_TILE_LIGHT),
-                dark: code_values(theme::ALPHA_TILE_DARK),
+                light: code_values(theme::AP_ALPHA_TILE_LIGHT),
+                dark: code_values(theme::AP_ALPHA_TILE_DARK),
                 size: 32.0,
             },
             "tile size is in points"

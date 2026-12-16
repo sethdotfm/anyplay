@@ -6,70 +6,104 @@ use egui::{
     Theme, ThemePreference, Vec2,
 };
 
-// Colors. Chrome is chroma-free grey; only the three state colors (and their `on-*` text) have a hue.
-pub const WINDOW: Color32 = Color32::from_rgb(0x12, 0x12, 0x12);
-pub const PANEL: Color32 = Color32::from_rgb(0x1a, 0x1a, 0x1a);
-pub const CONTROL: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
-pub const CONTROL_HOVER: Color32 = Color32::from_rgb(0x30, 0x30, 0x30);
-pub const DIVIDER: Color32 = Color32::from_rgb(0x2e, 0x2e, 0x2e);
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xd6, 0xd6, 0xd6);
-pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
-pub const TEXT_DISABLED: Color32 = Color32::from_rgb(0x6b, 0x6b, 0x6b);
-pub const VIDEO_SURROUND: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
-pub const SELECT_CYAN: Color32 = Color32::from_rgb(0x4c, 0xc2, 0xd9);
-pub const CAUTION_AMBER: Color32 = Color32::from_rgb(0xe8, 0xa3, 0x3a);
-pub const WARNING_RED: Color32 = Color32::from_rgb(0xef, 0x53, 0x50);
-pub const ON_CAUTION: Color32 = Color32::from_rgb(0x1a, 0x12, 0x05);
-pub const ON_WARNING: Color32 = Color32::from_rgb(0x1c, 0x05, 0x05);
-pub const ON_SELECT: Color32 = Color32::from_rgb(0x06, 0x18, 0x1c);
-pub const METER_TRACK: Color32 = Color32::from_rgb(0x1f, 0x1f, 0x1f);
-pub const METER_PEAK: Color32 = Color32::from_rgb(0x6e, 0x6e, 0x6e);
-pub const METER_RMS: Color32 = Color32::from_rgb(0xa8, 0xa8, 0xa8);
-pub const METER_HOLD: Color32 = Color32::from_rgb(0xd6, 0xd6, 0xd6);
-// Backdrops behind the transparent pixels of a picture with alpha. Picture, not chrome: white is
-// pure white so the operator can check an edge against it.
-pub const ALPHA_BLACK: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
-pub const ALPHA_WHITE: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
-pub const ALPHA_GRAY: Color32 = Color32::from_rgb(0x80, 0x80, 0x80);
-pub const ALPHA_TILE_LIGHT: Color32 = Color32::from_rgb(0x8c, 0x8c, 0x8c);
-pub const ALPHA_TILE_DARK: Color32 = Color32::from_rgb(0x59, 0x59, 0x59);
+// Colors: the dark values of Belay Lab UI (DESIGN.md, revision section H). Neutrals lean slightly
+// blue, as the kit's do. Only the status set, the accent and their lamps have a hue.
+pub const SURFACE_BASE: Color32 = Color32::from_rgb(0x0f, 0x10, 0x12);
+pub const SURFACE_SUNKEN: Color32 = Color32::from_rgb(0x0f, 0x10, 0x12);
+pub const SURFACE_RAISED: Color32 = Color32::from_rgb(0x17, 0x19, 0x1c);
+pub const SURFACE_OVERLAY: Color32 = Color32::from_rgb(0x17, 0x19, 0x1c);
+pub const SURFACE_CONTROL: Color32 = Color32::from_rgb(0x24, 0x27, 0x2c);
+pub const SURFACE_HOVER: Color32 = Color32::from_rgb(0x30, 0x34, 0x3a);
+pub const EDGE_SOFT: Color32 = Color32::from_rgb(0x30, 0x34, 0x3a);
+pub const EDGE: Color32 = Color32::from_rgb(0x6b, 0x72, 0x7c);
+pub const EDGE_HARD: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
+pub const TEXT: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(0xa9, 0xb0, 0xba);
+// White at 36%. Premultiplied, because `from_rgba_unmultiplied` is not const here.
+pub const TEXT_DISABLED: Color32 = Color32::from_rgba_premultiplied(92, 92, 92, 92);
+pub const ACCENT: Color32 = Color32::from_rgb(0x45, 0xbd, 0xf0);
+pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0x7d, 0xd1, 0xf5);
+pub const CURRENT: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
+pub const LATCH: Color32 = Color32::from_rgb(0xa9, 0xb0, 0xba);
+pub const TEXT_ON_LATCH: Color32 = Color32::from_rgb(0x17, 0x19, 0x1c);
+pub const TEXT_ON_ACCENT: Color32 = Color32::from_rgb(0x0f, 0x10, 0x12);
+pub const STATUS_WARN: Color32 = Color32::from_rgb(0xf5, 0xd6, 0x0a);
+pub const STATUS_WARN_FILL: Color32 = Color32::from_rgb(0xf5, 0xd6, 0x0a);
+pub const LAMP_WARN: Color32 = Color32::from_rgb(0xff, 0xd6, 0x0a);
+pub const STATUS_ERROR: Color32 = Color32::from_rgb(0xff, 0x7b, 0x7f);
+pub const LAMP_ERROR: Color32 = Color32::from_rgb(0xff, 0x52, 0x57);
+// No data. Kept for later use: AnyPlay shows no-data words as warn for now.
+pub const STATUS_IDLE: Color32 = Color32::from_rgb(0xc5, 0x9b, 0xff);
+pub const LAMP_IDLE: Color32 = Color32::from_rgb(0xb5, 0x7b, 0xff);
+pub const STATUS_INFO: Color32 = Color32::from_rgb(0x45, 0xbd, 0xf0);
+pub const CONFIRM: Color32 = Color32::from_rgb(0x5c, 0xcf, 0x8f);
+// App tokens: the kit has no meter or picture colors. The picture surround and the alpha backdrops
+// are picture, not chrome: white is pure white so the operator can check an edge against it.
+pub const AP_VIDEO_SURROUND: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
+pub const AP_METER_TRACK: Color32 = Color32::from_rgb(0x1f, 0x1f, 0x1f);
+pub const AP_METER_PEAK: Color32 = Color32::from_rgb(0x6e, 0x6e, 0x6e);
+pub const AP_METER_RMS: Color32 = Color32::from_rgb(0xa8, 0xa8, 0xa8);
+pub const AP_METER_HOLD: Color32 = Color32::from_rgb(0xd6, 0xd6, 0xd6);
+pub const AP_ALPHA_BLACK: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
+pub const AP_ALPHA_WHITE: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
+pub const AP_ALPHA_GRAY: Color32 = Color32::from_rgb(0x80, 0x80, 0x80);
+pub const AP_ALPHA_TILE_LIGHT: Color32 = Color32::from_rgb(0x8c, 0x8c, 0x8c);
+pub const AP_ALPHA_TILE_DARK: Color32 = Color32::from_rgb(0x59, 0x59, 0x59);
 
 /// Token name (as in DESIGN.md) and value.
 pub const COLORS: &[(&str, Color32)] = &[
-    ("window", WINDOW),
-    ("panel", PANEL),
-    ("control", CONTROL),
-    ("control-hover", CONTROL_HOVER),
-    ("divider", DIVIDER),
-    ("text-primary", TEXT_PRIMARY),
-    ("text-secondary", TEXT_SECONDARY),
+    ("surface-base", SURFACE_BASE),
+    ("surface-sunken", SURFACE_SUNKEN),
+    ("surface-raised", SURFACE_RAISED),
+    ("surface-overlay", SURFACE_OVERLAY),
+    ("surface-control", SURFACE_CONTROL),
+    ("surface-hover", SURFACE_HOVER),
+    ("edge-soft", EDGE_SOFT),
+    ("edge", EDGE),
+    ("edge-hard", EDGE_HARD),
+    ("text", TEXT),
+    ("text-muted", TEXT_MUTED),
     ("text-disabled", TEXT_DISABLED),
-    ("video-surround", VIDEO_SURROUND),
-    ("select-cyan", SELECT_CYAN),
-    ("caution-amber", CAUTION_AMBER),
-    ("warning-red", WARNING_RED),
-    ("on-caution", ON_CAUTION),
-    ("on-warning", ON_WARNING),
-    ("on-select", ON_SELECT),
-    ("meter-track", METER_TRACK),
-    ("meter-peak", METER_PEAK),
-    ("meter-rms", METER_RMS),
-    ("meter-hold", METER_HOLD),
-    ("alpha-black", ALPHA_BLACK),
-    ("alpha-white", ALPHA_WHITE),
-    ("alpha-gray", ALPHA_GRAY),
-    ("alpha-tile-light", ALPHA_TILE_LIGHT),
-    ("alpha-tile-dark", ALPHA_TILE_DARK),
+    ("accent", ACCENT),
+    ("accent-hover", ACCENT_HOVER),
+    ("current", CURRENT),
+    ("latch", LATCH),
+    ("text-on-latch", TEXT_ON_LATCH),
+    ("text-on-accent", TEXT_ON_ACCENT),
+    ("status-warn", STATUS_WARN),
+    ("status-warn-fill", STATUS_WARN_FILL),
+    ("lamp-warn", LAMP_WARN),
+    ("status-error", STATUS_ERROR),
+    ("lamp-error", LAMP_ERROR),
+    ("status-idle", STATUS_IDLE),
+    ("lamp-idle", LAMP_IDLE),
+    ("status-info", STATUS_INFO),
+    ("confirm", CONFIRM),
+    ("ap-video-surround", AP_VIDEO_SURROUND),
+    ("ap-meter-track", AP_METER_TRACK),
+    ("ap-meter-peak", AP_METER_PEAK),
+    ("ap-meter-rms", AP_METER_RMS),
+    ("ap-meter-hold", AP_METER_HOLD),
+    ("ap-alpha-black", AP_ALPHA_BLACK),
+    ("ap-alpha-white", AP_ALPHA_WHITE),
+    ("ap-alpha-gray", AP_ALPHA_GRAY),
+    ("ap-alpha-tile-light", AP_ALPHA_TILE_LIGHT),
+    ("ap-alpha-tile-dark", AP_ALPHA_TILE_DARK),
 ];
 
-/// Colors allowed to have chroma: the three states and the text that sits on each.
+/// Colors allowed to have a hue: the accent and the status set with their lamps.
 pub const CHROMA_COLORS: &[&str] = &[
-    "select-cyan",
-    "caution-amber",
-    "warning-red",
-    "on-select",
-    "on-caution",
-    "on-warning",
+    "accent",
+    "accent-hover",
+    "status-warn",
+    "status-warn-fill",
+    "lamp-warn",
+    "status-error",
+    "lamp-error",
+    "status-idle",
+    "lamp-idle",
+    "status-info",
+    "confirm",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,33 +210,60 @@ pub const TYPOGRAPHY: &[(&str, TextToken)] = &[
 ];
 
 // Radii, in pixels.
-pub const RADIUS_SM: f32 = 2.0;
-pub const RADIUS_MD: f32 = 4.0;
-pub const RADIUS_ZONE: f32 = 8.0;
-pub const RADII: &[(&str, f32)] = &[("sm", RADIUS_SM), ("md", RADIUS_MD), ("zone", RADIUS_ZONE)];
+pub const RADIUS_MARK: f32 = 4.0;
+pub const RADIUS_CONTROL: f32 = 8.0;
+pub const RADIUS_PANEL: f32 = 10.0;
+pub const RADIUS_CHIP: f32 = 99.0;
+pub const RADII: &[(&str, f32)] = &[
+    ("mark", RADIUS_MARK),
+    ("control", RADIUS_CONTROL),
+    ("panel", RADIUS_PANEL),
+    ("chip", RADIUS_CHIP),
+];
 
-// Spacing, a 4 px grid.
-pub const S1: f32 = 4.0;
-pub const S2: f32 = 8.0;
-pub const S3: f32 = 12.0;
-pub const S4: f32 = 16.0;
-pub const S5: f32 = 24.0;
-pub const SPACING: &[(&str, f32)] = &[("s1", S1), ("s2", S2), ("s3", S3), ("s4", S4), ("s5", S5)];
+// Spacing, the Belay scale at density 2, in pixels.
+pub const SPACE_1: f32 = 2.0;
+pub const SPACE_2: f32 = 4.0;
+pub const SPACE_3: f32 = 7.0;
+pub const SPACE_4: f32 = 9.0;
+pub const SPACE_5: f32 = 14.0;
+pub const SPACE_6: f32 = 16.0;
+pub const SPACE_7: f32 = 18.0;
+pub const SPACE_8: f32 = 22.0;
+pub const SPACE_9: f32 = 28.0;
+pub const SPACE_10: f32 = 38.0;
+pub const SPACING: &[(&str, f32)] = &[
+    ("space-1", SPACE_1),
+    ("space-2", SPACE_2),
+    ("space-3", SPACE_3),
+    ("space-4", SPACE_4),
+    ("space-5", SPACE_5),
+    ("space-6", SPACE_6),
+    ("space-7", SPACE_7),
+    ("space-8", SPACE_8),
+    ("space-9", SPACE_9),
+    ("space-10", SPACE_10),
+];
 
 // Component sizes, in pixels.
 pub const BUTTON_HEIGHT: f32 = 48.0;
-pub const BUTTON_PAD_X: f32 = 16.0;
-pub const BUTTON_TRANSPORT_HEIGHT: f32 = 64.0;
+pub const BUTTON_PAD_X: f32 = SPACE_6;
+/// The kit has no control this tall: transport, SPEED and the empty-state buttons.
+pub const AP_TRANSPORT_H: f32 = 64.0;
 pub const BUTTON_TRANSPORT_WIDTH: f32 = 72.0;
 pub const BUTTON_TRANSPORT_PLAY_WIDTH: f32 = 112.0;
-pub const BUTTON_COMPACT_HEIGHT: f32 = 40.0;
-pub const BUTTON_COMPACT_PAD_X: f32 = 12.0;
+pub const CONTROL_H: f32 = 36.0;
+pub const CONTROL_H_SM: f32 = 30.0;
+pub const CONTROL_H_LG: f32 = 44.0;
+pub const BUTTON_COMPACT_PAD_X: f32 = SPACE_5;
 pub const BUTTON_SPEED_WIDTH: f32 = 64.0;
 /// Minimum height of an annunciator row. A long label wraps and makes its row taller.
 pub const ANNUNCIATOR_HEIGHT: f32 = 40.0;
 pub const ALARM_SIDEBAR_WIDTH: f32 = 168.0;
-pub const ALARM_SIDEBAR_PAD: f32 = 8.0;
+pub const ALARM_SIDEBAR_PAD: f32 = SPACE_4;
 pub const ALARM_LEVEL_BAR_WIDTH: f32 = 4.0;
+/// The line under the selected tab.
+pub const TAB_LINE_HEIGHT: f32 = 2.0;
 pub const TIMELINE_HEIGHT: f32 = 40.0;
 pub const TIMELINE_PLAYHEAD_WIDTH: f32 = 2.0;
 pub const TIMELINE_TAG_HEIGHT: f32 = 16.0;
@@ -211,16 +272,17 @@ pub const TIMELINE_HOVER_WIDTH: f32 = 1.0;
 pub const TIMELINE_TICK_WIDTH: f32 = 1.0;
 pub const TIMELINE_TICK_HEIGHT: f32 = 6.0;
 pub const TIMELINE_TICK_MINOR_HEIGHT: f32 = 3.0;
-pub const READOUT_CELL_PAD: f32 = 8.0;
+pub const READOUT_CELL_PAD: f32 = SPACE_4;
 /// The AUDIO OUTPUT button in the top bar. The device name is cut to fit.
 pub const BUTTON_AUDIO_OUTPUT_WIDTH: f32 = 200.0;
 /// A menu is never wider than this, however long its items are.
 pub const MENU_MAX_WIDTH: f32 = 480.0;
 /// Inner padding of a menu, around its items.
-pub const MENU_PAD: f32 = S2;
+pub const MENU_PAD: f32 = SPACE_4;
 /// Smallest gap between a menu and the window edge.
-pub const MENU_EDGE_MARGIN: f32 = S2;
-pub const SCROLL_BAR_WIDTH: f32 = 8.0;
+pub const MENU_EDGE_MARGIN: f32 = SPACE_4;
+pub const SCROLL_BAR_WIDTH: f32 = 10.0;
+pub const SCROLL_BAR_INSET: f32 = 3.0;
 /// The default; the operator drags it from the minimum to half the window.
 pub const RIGHT_COLUMN_WIDTH: f32 = 560.0;
 pub const RIGHT_COLUMN_MIN_WIDTH: f32 = 400.0;
@@ -228,7 +290,7 @@ pub const RIGHT_COLUMN_MIN_WIDTH: f32 = 400.0;
 pub const LEFT_COLUMN_MIN_WIDTH: f32 = 800.0;
 /// The hit area of the handle, centered on the column's left divider.
 pub const COLUMN_HANDLE_WIDTH: f32 = 8.0;
-pub const COLUMN_HANDLE_HOVER: Color32 = TEXT_SECONDARY;
+pub const COLUMN_HANDLE_HOVER: Color32 = TEXT_MUTED;
 pub const METER_BAR_MIN_HEIGHT: f32 = 120.0;
 /// Fits the widest alpha view, FILL + KEY, so the control keeps its size on each press.
 pub const ALPHA_VIEW_WIDTH: f32 = 152.0;
@@ -267,10 +329,10 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "button",
         Component {
-            background: Some(CONTROL),
-            text: Some(TEXT_PRIMARY),
+            background: Some(SURFACE_CONTROL),
+            text: Some(TEXT),
             typography: Some("button"),
-            rounded: Some(RADIUS_MD),
+            rounded: Some(RADIUS_CONTROL),
             height: Some(BUTTON_HEIGHT),
             padding: Some((0.0, BUTTON_PAD_X)),
             ..NONE
@@ -279,25 +341,40 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "button-hover",
         Component {
-            background: Some(CONTROL_HOVER),
+            background: Some(SURFACE_HOVER),
             ..NONE
         },
     ),
     (
         "button-selected",
         Component {
-            background: Some(CONTROL),
-            text: Some(SELECT_CYAN),
+            background: Some(LATCH),
+            text: Some(TEXT_ON_LATCH),
+            ..NONE
+        },
+    ),
+    (
+        "tab-selected",
+        Component {
+            text: Some(CURRENT),
+            ..NONE
+        },
+    ),
+    (
+        "tab-line",
+        Component {
+            background: Some(CURRENT),
+            height: Some(TAB_LINE_HEIGHT),
             ..NONE
         },
     ),
     (
         "button-transport",
         Component {
-            background: Some(CONTROL),
-            text: Some(TEXT_PRIMARY),
-            rounded: Some(RADIUS_MD),
-            height: Some(BUTTON_TRANSPORT_HEIGHT),
+            background: Some(SURFACE_CONTROL),
+            text: Some(TEXT),
+            rounded: Some(RADIUS_CONTROL),
+            height: Some(AP_TRANSPORT_H),
             width: Some(BUTTON_TRANSPORT_WIDTH),
             ..NONE
         },
@@ -305,7 +382,7 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "button-transport-play",
         Component {
-            height: Some(BUTTON_TRANSPORT_HEIGHT),
+            height: Some(AP_TRANSPORT_H),
             width: Some(BUTTON_TRANSPORT_PLAY_WIDTH),
             ..NONE
         },
@@ -313,11 +390,11 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "button-speed",
         Component {
-            background: Some(CONTROL),
-            text: Some(TEXT_PRIMARY),
+            background: Some(SURFACE_CONTROL),
+            text: Some(TEXT),
             typography: Some("readout"),
-            rounded: Some(RADIUS_MD),
-            height: Some(BUTTON_TRANSPORT_HEIGHT),
+            rounded: Some(RADIUS_CONTROL),
+            height: Some(AP_TRANSPORT_H),
             width: Some(BUTTON_SPEED_WIDTH),
             ..NONE
         },
@@ -325,7 +402,7 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "button-compact",
         Component {
-            height: Some(BUTTON_COMPACT_HEIGHT),
+            height: Some(CONTROL_H),
             padding: Some((0.0, BUTTON_COMPACT_PAD_X)),
             ..NONE
         },
@@ -333,7 +410,7 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "button-audio-output",
         Component {
-            height: Some(BUTTON_COMPACT_HEIGHT),
+            height: Some(CONTROL_H),
             width: Some(BUTTON_AUDIO_OUTPUT_WIDTH),
             ..NONE
         },
@@ -341,9 +418,9 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "annunciator-off",
         Component {
-            background: Some(WINDOW),
+            background: Some(SURFACE_BASE),
             text: Some(TEXT_DISABLED),
-            rounded: Some(RADIUS_MD),
+            rounded: Some(RADIUS_CONTROL),
             height: Some(ANNUNCIATOR_HEIGHT),
             ..NONE
         },
@@ -351,9 +428,9 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "annunciator",
         Component {
-            background: Some(CONTROL),
-            text: Some(TEXT_PRIMARY),
-            rounded: Some(RADIUS_MD),
+            background: Some(SURFACE_CONTROL),
+            text: Some(TEXT),
+            rounded: Some(RADIUS_CONTROL),
             height: Some(ANNUNCIATOR_HEIGHT),
             ..NONE
         },
@@ -361,7 +438,7 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "alarm-bar-caution",
         Component {
-            background: Some(CAUTION_AMBER),
+            background: Some(LAMP_WARN),
             width: Some(ALARM_LEVEL_BAR_WIDTH),
             ..NONE
         },
@@ -369,7 +446,7 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "alarm-bar-warning",
         Component {
-            background: Some(WARNING_RED),
+            background: Some(LAMP_ERROR),
             width: Some(ALARM_LEVEL_BAR_WIDTH),
             ..NONE
         },
@@ -377,7 +454,7 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "alarm-sidebar",
         Component {
-            background: Some(PANEL),
+            background: Some(SURFACE_RAISED),
             width: Some(ALARM_SIDEBAR_WIDTH),
             padding: Some((ALARM_SIDEBAR_PAD, ALARM_SIDEBAR_PAD)),
             ..NONE
@@ -386,8 +463,8 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "timeline",
         Component {
-            background: Some(CONTROL),
-            rounded: Some(RADIUS_MD),
+            background: Some(SURFACE_CONTROL),
+            rounded: Some(RADIUS_CONTROL),
             height: Some(TIMELINE_HEIGHT),
             ..NONE
         },
@@ -395,7 +472,7 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "timeline-playhead",
         Component {
-            background: Some(TEXT_PRIMARY),
+            background: Some(TEXT),
             width: Some(TIMELINE_PLAYHEAD_WIDTH),
             ..NONE
         },
@@ -403,10 +480,10 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "timeline-tag",
         Component {
-            background: Some(TEXT_PRIMARY),
-            text: Some(WINDOW),
+            background: Some(TEXT),
+            text: Some(SURFACE_BASE),
             typography: Some("meter-scale"),
-            rounded: Some(RADIUS_SM),
+            rounded: Some(RADIUS_MARK),
             height: Some(TIMELINE_TAG_HEIGHT),
             padding: Some((0.0, TIMELINE_TAG_PAD_X)),
             ..NONE
@@ -415,7 +492,7 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "timeline-hover",
         Component {
-            background: Some(TEXT_SECONDARY),
+            background: Some(TEXT_MUTED),
             width: Some(TIMELINE_HOVER_WIDTH),
             ..NONE
         },
@@ -423,10 +500,10 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "timeline-hover-tag",
         Component {
-            background: Some(WINDOW),
-            text: Some(TEXT_PRIMARY),
+            background: Some(SURFACE_BASE),
+            text: Some(TEXT),
             typography: Some("meter-scale"),
-            rounded: Some(RADIUS_SM),
+            rounded: Some(RADIUS_MARK),
             height: Some(TIMELINE_TAG_HEIGHT),
             padding: Some((0.0, TIMELINE_TAG_PAD_X)),
             ..NONE
@@ -435,7 +512,7 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "timeline-tick",
         Component {
-            background: Some(TEXT_SECONDARY),
+            background: Some(TEXT_MUTED),
             height: Some(TIMELINE_TICK_HEIGHT),
             width: Some(TIMELINE_TICK_WIDTH),
             ..NONE
@@ -453,8 +530,8 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "readout-cell",
         Component {
-            background: Some(WINDOW),
-            rounded: Some(RADIUS_MD),
+            background: Some(SURFACE_BASE),
+            rounded: Some(RADIUS_CONTROL),
             padding: Some((READOUT_CELL_PAD, READOUT_CELL_PAD)),
             ..NONE
         },
@@ -462,8 +539,8 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "menu",
         Component {
-            background: Some(PANEL),
-            rounded: Some(RADIUS_MD),
+            background: Some(SURFACE_OVERLAY),
+            rounded: Some(RADIUS_PANEL),
             padding: Some((MENU_PAD, MENU_PAD)),
             max_width: Some(MENU_MAX_WIDTH),
             margin: Some(MENU_EDGE_MARGIN),
@@ -473,24 +550,25 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "scroll-bar",
         Component {
-            background: Some(WINDOW),
-            rounded: Some(RADIUS_SM),
+            background: Some(SURFACE_BASE),
+            rounded: Some(RADIUS_MARK),
             width: Some(SCROLL_BAR_WIDTH),
+            padding: Some((SCROLL_BAR_INSET, SCROLL_BAR_INSET)),
             ..NONE
         },
     ),
     (
         "scroll-bar-handle",
         Component {
-            background: Some(TEXT_SECONDARY),
-            rounded: Some(RADIUS_SM),
+            background: Some(EDGE),
+            rounded: Some(RADIUS_MARK),
             ..NONE
         },
     ),
     (
         "scroll-bar-handle-hover",
         Component {
-            background: Some(TEXT_PRIMARY),
+            background: Some(TEXT_MUTED),
             ..NONE
         },
     ),
@@ -539,16 +617,16 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "channel-label-solo",
         Component {
-            background: Some(SELECT_CYAN),
-            text: Some(ON_SELECT),
-            rounded: Some(RADIUS_SM),
+            background: Some(LATCH),
+            text: Some(TEXT_ON_LATCH),
+            rounded: Some(RADIUS_MARK),
             ..NONE
         },
     ),
     (
         "button-alpha-view",
         Component {
-            height: Some(BUTTON_COMPACT_HEIGHT),
+            height: Some(CONTROL_H),
             width: Some(ALPHA_VIEW_WIDTH),
             ..NONE
         },
@@ -556,13 +634,21 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "alpha-tile",
         Component {
-            background: Some(ALPHA_TILE_LIGHT),
+            background: Some(AP_ALPHA_TILE_LIGHT),
             height: Some(ALPHA_TILE_SIZE),
             width: Some(ALPHA_TILE_SIZE),
             ..NONE
         },
     ),
 ];
+
+/// The kit's overlay shadow: a 1 px rim (drawn by the frame) plus a 6 px hard block.
+pub const OVERLAY_SHADOW: Shadow = Shadow {
+    offset: [6, 6],
+    blur: 0,
+    spread: 0,
+    color: EDGE_HARD,
+};
 
 fn radius(px: f32) -> CornerRadius {
     CornerRadius::same(px as u8)
@@ -602,56 +688,56 @@ pub fn style() -> Style {
     };
 
     let spacing = &mut style.spacing;
-    spacing.item_spacing = Vec2::splat(S2);
-    spacing.window_margin = Margin::same(S2 as i8);
-    spacing.menu_margin = Margin::same(S1 as i8);
-    spacing.button_padding = Vec2::new(BUTTON_PAD_X, S2);
-    spacing.interact_size = Vec2::new(BUTTON_COMPACT_HEIGHT, BUTTON_COMPACT_HEIGHT);
-    spacing.indent = S4;
+    spacing.item_spacing = Vec2::splat(SPACE_4);
+    spacing.window_margin = Margin::same(SPACE_4 as i8);
+    spacing.menu_margin = Margin::same(SPACE_2 as i8);
+    spacing.button_padding = Vec2::new(BUTTON_PAD_X, SPACE_4);
+    spacing.interact_size = Vec2::new(CONTROL_H, CONTROL_H);
+    spacing.indent = SPACE_6;
 
     let v = &mut style.visuals;
     v.dark_mode = true;
     v.override_text_color = None;
-    v.weak_text_color = Some(TEXT_SECONDARY);
-    v.hyperlink_color = TEXT_PRIMARY;
-    v.faint_bg_color = PANEL;
-    v.extreme_bg_color = WINDOW;
-    v.text_edit_bg_color = Some(WINDOW);
-    v.warn_fg_color = CAUTION_AMBER;
-    v.error_fg_color = WARNING_RED;
-    v.window_fill = PANEL;
-    v.window_stroke = stroke(DIVIDER);
-    v.window_corner_radius = radius(RADIUS_MD);
-    v.menu_corner_radius = radius(RADIUS_MD);
-    v.panel_fill = PANEL;
-    v.window_shadow = Shadow::NONE;
-    v.popup_shadow = Shadow::NONE;
+    v.weak_text_color = Some(TEXT_MUTED);
+    v.hyperlink_color = TEXT;
+    v.faint_bg_color = SURFACE_RAISED;
+    v.extreme_bg_color = SURFACE_BASE;
+    v.text_edit_bg_color = Some(SURFACE_BASE);
+    v.warn_fg_color = STATUS_WARN;
+    v.error_fg_color = STATUS_ERROR;
+    v.window_fill = SURFACE_OVERLAY;
+    v.window_stroke = stroke(EDGE_HARD);
+    v.window_corner_radius = radius(RADIUS_PANEL);
+    v.menu_corner_radius = radius(RADIUS_PANEL);
+    v.panel_fill = SURFACE_RAISED;
+    v.window_shadow = OVERLAY_SHADOW;
+    v.popup_shadow = OVERLAY_SHADOW;
     v.image_loading_spinners = false;
     v.slider_trailing_fill = false;
-    v.text_cursor.stroke = Stroke::new(2.0, SELECT_CYAN);
+    v.text_cursor.stroke = Stroke::new(2.0, ACCENT);
 
-    // Text on a selection uses `fg_stroke`, so it must be the dark on-select color.
-    v.selection.bg_fill = SELECT_CYAN;
-    v.selection.stroke = stroke(ON_SELECT);
+    // Text on a selection uses `fg_stroke`, so it must be the dark ink for the accent fill.
+    v.selection.bg_fill = ACCENT;
+    v.selection.stroke = stroke(TEXT_ON_ACCENT);
 
     let w = &mut v.widgets;
-    w.noninteractive.bg_fill = PANEL;
-    w.noninteractive.weak_bg_fill = PANEL;
-    w.noninteractive.bg_stroke = stroke(DIVIDER);
-    w.noninteractive.fg_stroke = stroke(TEXT_PRIMARY);
-    w.inactive.bg_fill = CONTROL;
-    w.inactive.weak_bg_fill = CONTROL;
-    w.inactive.bg_stroke = stroke(DIVIDER);
-    w.inactive.fg_stroke = stroke(TEXT_PRIMARY);
-    w.hovered.bg_fill = CONTROL_HOVER;
-    w.hovered.weak_bg_fill = CONTROL_HOVER;
-    w.hovered.bg_stroke = stroke(DIVIDER);
-    w.hovered.fg_stroke = stroke(TEXT_PRIMARY);
-    // Pressed: hover fill plus a 1 px text-primary border.
-    w.active.bg_fill = CONTROL_HOVER;
-    w.active.weak_bg_fill = CONTROL_HOVER;
-    w.active.bg_stroke = stroke(TEXT_PRIMARY);
-    w.active.fg_stroke = stroke(TEXT_PRIMARY);
+    w.noninteractive.bg_fill = SURFACE_RAISED;
+    w.noninteractive.weak_bg_fill = SURFACE_RAISED;
+    w.noninteractive.bg_stroke = stroke(EDGE_SOFT);
+    w.noninteractive.fg_stroke = stroke(TEXT);
+    w.inactive.bg_fill = SURFACE_CONTROL;
+    w.inactive.weak_bg_fill = SURFACE_CONTROL;
+    w.inactive.bg_stroke = stroke(EDGE);
+    w.inactive.fg_stroke = stroke(TEXT);
+    w.hovered.bg_fill = SURFACE_HOVER;
+    w.hovered.weak_bg_fill = SURFACE_HOVER;
+    w.hovered.bg_stroke = stroke(EDGE);
+    w.hovered.fg_stroke = stroke(TEXT);
+    // Pressed: hover fill plus a 1 px `text` border.
+    w.active.bg_fill = SURFACE_HOVER;
+    w.active.weak_bg_fill = SURFACE_HOVER;
+    w.active.bg_stroke = stroke(TEXT);
+    w.active.fg_stroke = stroke(TEXT);
     w.open = w.hovered;
     for state in [
         &mut w.noninteractive,
@@ -660,7 +746,7 @@ pub fn style() -> Style {
         &mut w.active,
         &mut w.open,
     ] {
-        state.corner_radius = radius(RADIUS_MD);
+        state.corner_radius = radius(RADIUS_CONTROL);
         state.expansion = 0.0;
     }
 

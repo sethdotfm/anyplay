@@ -14,10 +14,10 @@ use egui::{Align2, Area, Key, Order, Rect, Ui, pos2, vec2};
 pub fn control_rect(picture: Rect) -> Rect {
     Rect::from_min_size(
         pos2(
-            picture.right() - theme::S3 - theme::ALPHA_VIEW_WIDTH,
-            picture.top() + theme::S3,
+            picture.right() - theme::SPACE_5 - theme::ALPHA_VIEW_WIDTH,
+            picture.top() + theme::SPACE_5,
         ),
-        vec2(theme::ALPHA_VIEW_WIDTH, theme::BUTTON_COMPACT_HEIGHT),
+        vec2(theme::ALPHA_VIEW_WIDTH, theme::CONTROL_H),
     )
 }
 

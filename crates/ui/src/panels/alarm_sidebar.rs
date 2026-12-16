@@ -38,8 +38,8 @@ pub fn time_text(seconds: f64) -> String {
 
 fn level_color(level: Level) -> Color32 {
     match level {
-        Level::Caution => theme::CAUTION_AMBER,
-        Level::Warning => theme::WARNING_RED,
+        Level::Caution => theme::LAMP_WARN,
+        Level::Warning => theme::LAMP_ERROR,
     }
 }
 
@@ -67,13 +67,13 @@ fn no_alarm(ui: &mut Ui, width: f32) {
         ui.allocate_exact_size(Vec2::new(width, theme::ANNUNCIATOR_HEIGHT), Sense::hover());
     let response = ui.interact(row, ui.scope_id().with("no_alarm"), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, false, labels::NO_ALARM));
-    let radius = CornerRadius::same(theme::RADIUS_MD as u8);
+    let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     let painter = ui.painter();
-    painter.rect_filled(row, radius, theme::WINDOW);
+    painter.rect_filled(row, radius, theme::SURFACE_BASE);
     painter.rect_stroke(
         row,
         radius,
-        Stroke::new(1.0, theme::DIVIDER),
+        Stroke::new(1.0, theme::EDGE_SOFT),
         StrokeKind::Inside,
     );
     let g = painter.layout_no_wrap(
@@ -87,20 +87,14 @@ fn no_alarm(ui: &mut Ui, width: f32) {
 /// One annunciator row. Returns true on the frame it is pressed.
 fn row(ui: &mut Ui, fault: &Fault, width: f32) -> bool {
     let label = fault.label();
-    let pad = theme::S2;
+    let pad = theme::SPACE_4;
     let text_left = theme::ALARM_LEVEL_BAR_WIDTH + pad;
     let text_w = width - text_left - pad;
-    let name = wrapped(ui, &label, &ANNUNCIATOR_TEXT, theme::TEXT_PRIMARY, text_w);
-    let time = fault.first_time.map(|t| {
-        wrapped(
-            ui,
-            &time_text(t),
-            &theme::DATA,
-            theme::TEXT_SECONDARY,
-            text_w,
-        )
-    });
-    let content_h = name.size().y + time.as_ref().map_or(0.0, |g| theme::S1 + g.size().y);
+    let name = wrapped(ui, &label, &ANNUNCIATOR_TEXT, theme::TEXT, text_w);
+    let time = fault
+        .first_time
+        .map(|t| wrapped(ui, &time_text(t), &theme::DATA, theme::TEXT_MUTED, text_w));
+    let content_h = name.size().y + time.as_ref().map_or(0.0, |g| theme::SPACE_2 + g.size().y);
     let height = (content_h + 2.0 * pad).max(theme::ANNUNCIATOR_HEIGHT);
 
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
@@ -114,11 +108,11 @@ fn row(ui: &mut Ui, fault: &Fault, width: f32) -> bool {
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &label));
 
     let fill = if enabled && response.hovered() {
-        theme::CONTROL_HOVER
+        theme::SURFACE_HOVER
     } else {
-        theme::CONTROL
+        theme::SURFACE_CONTROL
     };
-    let r = theme::RADIUS_MD as u8;
+    let r = theme::RADIUS_CONTROL as u8;
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(r), fill);
     let bar = Rect::from_min_size(
@@ -135,10 +129,10 @@ fn row(ui: &mut Ui, fault: &Fault, width: f32) -> bool {
     let mut y = rect.center().y - content_h / 2.0;
     let x = rect.left() + text_left;
     let name_h = name.size().y;
-    painter.galley(Pos2::new(x, y), name, theme::TEXT_PRIMARY);
+    painter.galley(Pos2::new(x, y), name, theme::TEXT);
     if let Some(time) = time {
-        y += name_h + theme::S1;
-        painter.galley(Pos2::new(x, y), time, theme::TEXT_SECONDARY);
+        y += name_h + theme::SPACE_2;
+        painter.galley(Pos2::new(x, y), time, theme::TEXT_MUTED);
     }
 
     if !enabled {
@@ -177,7 +171,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                     }
                     for (i, fault) in newest_first(&cx.vm.faults).into_iter().enumerate() {
                         if i > 0 {
-                            ui.add_space(theme::S2);
+                            ui.add_space(theme::SPACE_4);
                         }
                         if row(ui, fault, width) {
                             go_to_evidence(cx, fault);

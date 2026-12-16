@@ -48,9 +48,9 @@ fn alpha_view_control_hidden_without_alpha() {
     let control = alpha_view::control_rect(picture());
     // The control is a compact button at the top right of the picture, inside it.
     assert!(picture().contains_rect(control));
-    assert_eq!(control.height(), theme::BUTTON_COMPACT_HEIGHT);
-    assert_eq!(control.right(), picture().right() - theme::S3);
-    assert_eq!(control.top(), picture().top() + theme::S3);
+    assert_eq!(control.height(), theme::CONTROL_H);
+    assert_eq!(control.right(), picture().right() - theme::SPACE_5);
+    assert_eq!(control.top(), picture().top() + theme::SPACE_5);
 
     let mut h = panel(model(false, AlphaView::Fill));
     h.run();
@@ -103,9 +103,13 @@ fn alpha_view_cycles_fill_key_split() {
         let mut h = panel(model(true, view));
         h.run();
         assert_eq!(shown_in(&h, control), [view.label()], "{view:?}");
-        // FILL is the normal view and stays grey; KEY and FILL + KEY are a selection in cyan.
-        let cyan = strokes_at(&h, control).contains(&theme::SELECT_CYAN);
-        assert_eq!(cyan, view != AlphaView::Fill, "{view:?}");
+        // FILL is the normal view and stays grey; KEY and FILL + KEY are latched, never accent.
+        let latched = strokes_at(&h, control).contains(&theme::LATCH);
+        assert_eq!(latched, view != AlphaView::Fill, "{view:?}");
+        assert!(
+            !strokes_at(&h, control).contains(&theme::ACCENT),
+            "{view:?}"
+        );
 
         press(&mut h, control.center());
         assert_eq!(

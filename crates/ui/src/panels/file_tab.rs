@@ -13,7 +13,7 @@ use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
 
 /// Room for the MEASURE FILE row: the button and two lines of help beside it.
-const ACTION_ROW_HEIGHT: f32 = theme::BUTTON_COMPACT_HEIGHT;
+const ACTION_ROW_HEIGHT: f32 = theme::CONTROL_H;
 
 /// A wrapped line of body text at the top left of `rect`.
 fn wrapped(ui: &Ui, rect: Rect, text: &str, color: Color32) {
@@ -29,7 +29,7 @@ fn wrapped(ui: &Ui, rect: Rect, text: &str, color: Color32) {
 
 /// The row where the button sits, with help or the job state beside it.
 fn action_row(ui: &mut Ui) -> Rect {
-    ui.add_space(theme::S3);
+    ui.add_space(theme::SPACE_5);
     let (row, _) = ui.allocate_exact_size(
         vec2(ui.available_width(), ACTION_ROW_HEIGHT),
         Sense::hover(),
@@ -42,7 +42,7 @@ fn measure_button(ui: &mut Ui, cx: &mut Cx, row: Rect) -> f32 {
         let g = ui.painter().layout_no_wrap(
             labels::MEASURE_FILE.to_owned(),
             font(&theme::BUTTON),
-            theme::TEXT_PRIMARY,
+            theme::TEXT,
         );
         g.size().x + 2.0 * theme::BUTTON_COMPACT_PAD_X
     };
@@ -71,27 +71,23 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             Job::Running { percent } => {
                 let row = action_row(ui);
                 let shown = format!("{:.0} %", percent.clamp(0.0, 100.0));
-                let galley =
-                    ui.painter()
-                        .layout_no_wrap(shown, font(&theme::READOUT), theme::TEXT_PRIMARY);
+                let galley = ui
+                    .painter()
+                    .layout_no_wrap(shown, font(&theme::READOUT), theme::TEXT);
                 let size = galley.size();
                 ui.painter().galley(
                     pos2(row.left(), row.center().y - size.y / 2.0),
                     galley,
-                    theme::TEXT_PRIMARY,
+                    theme::TEXT,
                 );
                 let cancel_w = ui
                     .painter()
-                    .layout_no_wrap(
-                        labels::CANCEL.to_owned(),
-                        font(&theme::BUTTON),
-                        theme::TEXT_PRIMARY,
-                    )
+                    .layout_no_wrap(labels::CANCEL.to_owned(), font(&theme::BUTTON), theme::TEXT)
                     .size()
                     .x
                     + 2.0 * theme::BUTTON_COMPACT_PAD_X;
                 let cancel = Rect::from_min_size(
-                    pos2(row.left() + size.x + theme::S3, row.top()),
+                    pos2(row.left() + size.x + theme::SPACE_5, row.top()),
                     vec2(cancel_w, row.height()),
                 );
                 if at(ui, cancel, |ui| {
@@ -104,23 +100,23 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 }
             }
             Job::Failed { reason } => {
-                ui.add_space(theme::S3);
+                ui.add_space(theme::SPACE_5);
                 let width = ui.available_width();
                 let title = ui.painter().layout_no_wrap(
                     labels::MEASUREMENT_FAILED.to_owned(),
                     font(&theme::LABEL),
-                    theme::WARNING_RED,
+                    theme::STATUS_ERROR,
                 );
                 let (area, _) = ui.allocate_exact_size(vec2(width, title.size().y), Sense::hover());
-                ui.painter().galley(area.min, title, theme::WARNING_RED);
+                ui.painter().galley(area.min, title, theme::STATUS_ERROR);
                 let mut job = LayoutJob::single_section(
                     reason.clone(),
-                    TextFormat::simple(font(&theme::BODY), theme::WARNING_RED),
+                    TextFormat::simple(font(&theme::BODY), theme::STATUS_ERROR),
                 );
                 job.wrap.max_width = width;
                 let galley = ui.painter().layout_job(job);
                 let (line, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
-                ui.painter().galley(line.min, galley, theme::WARNING_RED);
+                ui.painter().galley(line.min, galley, theme::STATUS_ERROR);
                 let row = action_row(ui);
                 measure_button(ui, cx, row);
             }
@@ -128,9 +124,11 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 if cx.vm.tabs.file.measured.is_none() {
                     let row = action_row(ui);
                     let right = measure_button(ui, cx, row);
-                    let help =
-                        Rect::from_min_max(pos2(right + theme::S2, row.top()), row.right_bottom());
-                    wrapped(ui, help, labels::HELP_MEASURE, theme::TEXT_SECONDARY);
+                    let help = Rect::from_min_max(
+                        pos2(right + theme::SPACE_4, row.top()),
+                        row.right_bottom(),
+                    );
+                    wrapped(ui, help, labels::HELP_MEASURE, theme::TEXT_MUTED);
                 }
             }
         }

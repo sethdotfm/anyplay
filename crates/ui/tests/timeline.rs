@@ -63,7 +63,7 @@ fn lines_in(h: &Harness<Panel>, color: Color32, width: f32) -> Vec<Rect> {
 
 /// The hover line spans the whole track, unlike the short tick lines of the same color.
 fn hover_lines(h: &Harness<Panel>) -> Vec<Rect> {
-    lines_in(h, theme::TEXT_SECONDARY, theme::TIMELINE_HOVER_WIDTH)
+    lines_in(h, theme::TEXT_MUTED, theme::TIMELINE_HOVER_WIDTH)
         .into_iter()
         .filter(|r| r.height() >= theme::TIMELINE_HEIGHT)
         .collect()
@@ -80,8 +80,8 @@ fn playhead_tag_shows_timecode() {
         vm.transport.frame_number = None;
         let h = line(vm, size);
         let (tag, fill) = tag_behind(&h, "01:00:12:05").expect("no playhead tag");
-        assert_eq!(fill, theme::TEXT_PRIMARY);
-        assert_eq!(text_color(&h, "01:00:12:05"), Some(theme::WINDOW));
+        assert_eq!(fill, theme::TEXT);
+        assert_eq!(text_color(&h, "01:00:12:05"), Some(theme::SURFACE_BASE));
         assert_eq!(tag.height(), theme::TIMELINE_TAG_HEIGHT);
         // Above the track, centered on the playhead.
         let t = track(size);
@@ -89,7 +89,7 @@ fn playhead_tag_shows_timecode() {
         let x = playhead_x(size, 12.0, 120.0);
         assert!((tag.center().x - x).abs() < 0.5, "{tag:?} not on {x}");
         // The 2 px line runs from the tag down past the track.
-        let heads = lines_in(&h, theme::TEXT_PRIMARY, theme::TIMELINE_PLAYHEAD_WIDTH);
+        let heads = lines_in(&h, theme::TEXT, theme::TIMELINE_PLAYHEAD_WIDTH);
         assert!(
             heads.iter().any(|r| (r.center().x - x).abs() < 0.01
                 && r.top() <= tag.bottom() + 0.5
@@ -139,7 +139,7 @@ fn playhead_tag_stays_inside_band_at_start_and_end() {
             );
             // The line itself stays at the true time.
             let x = playhead_x(size, position, 120.0);
-            let heads = lines_in(&h, theme::TEXT_PRIMARY, theme::TIMELINE_PLAYHEAD_WIDTH);
+            let heads = lines_in(&h, theme::TEXT, theme::TIMELINE_PLAYHEAD_WIDTH);
             assert!(
                 heads.iter().any(|r| (r.center().x - x).abs() < 0.01),
                 "{position}: {heads:?}"
@@ -159,8 +159,8 @@ fn hover_tag_shows_time_under_pointer() {
     h.run();
     h.run();
     let (tag, fill) = tag_behind(&h, "01:01:00:05").expect("no hover tag");
-    assert_eq!(fill, theme::WINDOW);
-    assert_eq!(text_color(&h, "01:01:00:05"), Some(theme::TEXT_PRIMARY));
+    assert_eq!(fill, theme::SURFACE_BASE);
+    assert_eq!(text_color(&h, "01:01:00:05"), Some(theme::TEXT));
     assert!((tag.center().x - p.x).abs() < 0.5);
     let hover = hover_lines(&h);
     assert!(
@@ -222,7 +222,7 @@ fn scrub_tag_shows_scrub_time() {
     // 72 s is 60 s (1500 frames) after the play position. The model has not moved yet.
     let text = format!("01:01:12:05{}1800", labels::SEPARATOR);
     let (tag, fill) = tag_behind(&h, &text).unwrap_or_else(|| panic!("{:?}", texts(&h)));
-    assert_eq!(fill, theme::TEXT_PRIMARY);
+    assert_eq!(fill, theme::TEXT);
     assert!((tag.center().x - end.x).abs() < 0.5);
     assert!(
         rect_of(&h, &format!("01:00:12:05{}300", labels::SEPARATOR)).is_none(),
@@ -284,7 +284,7 @@ fn minor_ticks_between_major_ticks() {
         assert_eq!(r.height(), theme::TIMELINE_TICK_MINOR_HEIGHT);
     }
     // Majors inside the file get a taller line in secondary text.
-    let majors = lines_in(&h, theme::TEXT_SECONDARY, theme::TIMELINE_TICK_WIDTH);
+    let majors = lines_in(&h, theme::TEXT_MUTED, theme::TIMELINE_TICK_WIDTH);
     assert_eq!(majors.len(), 5, "02:00 to 10:00: {majors:?}");
     for r in &majors {
         assert_eq!(r.height(), theme::TIMELINE_TICK_HEIGHT);
@@ -300,12 +300,15 @@ fn elapsed_and_remaining_at_band_ends() {
         let elapsed = rect_of(&h, "00:12").unwrap_or_else(|| panic!("{:?}", texts(&h)));
         let remaining_text = format!("{}01:48", labels::MINUS);
         let remaining = rect_of(&h, &remaining_text).unwrap_or_else(|| panic!("{:?}", texts(&h)));
-        assert_eq!(text_color(&h, "00:12"), Some(theme::TEXT_SECONDARY));
-        assert_eq!(text_color(&h, &remaining_text), Some(theme::TEXT_SECONDARY));
+        assert_eq!(text_color(&h, "00:12"), Some(theme::TEXT_MUTED));
+        assert_eq!(text_color(&h, &remaining_text), Some(theme::TEXT_MUTED));
         assert!(t.contains_rect(elapsed) && t.contains_rect(remaining));
-        assert!(elapsed.left() - t.left() <= theme::S2 + 1.0, "{elapsed:?}");
         assert!(
-            t.right() - remaining.right() <= theme::S2 + 1.0,
+            elapsed.left() - t.left() <= theme::SPACE_4 + 1.0,
+            "{elapsed:?}"
+        );
+        assert!(
+            t.right() - remaining.right() <= theme::SPACE_4 + 1.0,
             "{remaining:?}"
         );
         // Under the tags, clear of the tick labels.

@@ -17,9 +17,9 @@ const BUTTON_COUNT: usize = 6;
 /// (gap between buttons, gap on each side of the readout). The left column is 776 px wide inside
 /// its padding at the smallest window, so the gaps shrink until the timecode fits.
 const GAPS: [(f32, f32); 3] = [
-    (theme::S2, theme::S4),
-    (theme::S1, theme::S2),
-    (theme::S1, theme::S1),
+    (theme::SPACE_4, theme::SPACE_6),
+    (theme::SPACE_2, theme::SPACE_4),
+    (theme::SPACE_2, theme::SPACE_2),
 ];
 
 pub const MIN_SPEED: f32 = 0.25;
@@ -77,7 +77,7 @@ fn detail_line(t: &Transport, caption: bool) -> String {
 
 fn width(ui: &Ui, text: &str, token: &TextToken) -> f32 {
     ui.painter()
-        .layout_no_wrap(text.to_owned(), font(token), theme::TEXT_PRIMARY)
+        .layout_no_wrap(text.to_owned(), font(token), theme::TEXT)
         .size()
         .x
 }
@@ -94,9 +94,9 @@ fn draw(ui: &Ui, pos: Pos2, text: &str, token: &TextToken, color: egui::Color32)
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let live = cx.vm.session == Session::Live;
     let t = cx.vm.transport.clone();
-    let pad = theme::S3;
+    let pad = theme::SPACE_5;
     let cy = rect.center().y;
-    let h = theme::BUTTON_TRANSPORT_HEIGHT;
+    let h = theme::AP_TRANSPORT_H;
     let top = cy - h / 2.0;
 
     let timecode_w = width(
@@ -232,7 +232,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         Pos2::new(x, top_y),
         &t.timecode,
         &theme::TIMECODE,
-        theme::TEXT_PRIMARY,
+        theme::TEXT,
     );
     if live {
         return;
@@ -244,7 +244,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     } else {
         detail_line(&t, false)
     };
-    draw(ui, detail_pos, &line, &theme::DATA, theme::TEXT_SECONDARY);
+    draw(ui, detail_pos, &line, &theme::DATA, theme::TEXT_MUTED);
     speed_button(ui, cx, speed_rect, t.speed, enabled);
 }
 
@@ -365,7 +365,7 @@ fn speed_pointer(ui: &Ui, cx: &mut Cx, hovered: bool, speed: f32, now: f64, doub
 
 fn paint_speed_button(ui: &Ui, rect: Rect, speed: f32, look: Look) {
     let painter = ui.painter();
-    let radius = CornerRadius::same(theme::RADIUS_MD as u8);
+    let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     painter.rect_filled(rect, radius, look.fill);
     painter.rect_stroke(
         rect,
@@ -373,15 +373,15 @@ fn paint_speed_button(ui: &Ui, rect: Rect, speed: f32, look: Look) {
         Stroke::new(1.0, look.border),
         StrokeKind::Inside,
     );
-    let caption_color = if look.text == theme::TEXT_PRIMARY {
-        theme::TEXT_SECONDARY
+    let caption_color = if look.text == theme::TEXT {
+        theme::TEXT_MUTED
     } else {
         look.text
     };
     let caption =
         painter.layout_no_wrap(labels::SPEED.to_owned(), font(&theme::LABEL), caption_color);
     let value_text = speed_text(speed);
-    let inner = rect.width() - 2.0 * theme::S1;
+    let inner = rect.width() - 2.0 * theme::SPACE_2;
     let mut value = painter.layout_no_wrap(value_text.clone(), font(&theme::READOUT), look.text);
     if value.size().x > inner {
         // A negative step such as -2.75x is wider than the button at the readout size.
@@ -404,16 +404,16 @@ fn speed_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect, speed: f32) {
     let mut menu_rect = None;
     Area::new(ui.scope_id().with("speed_menu"))
         .order(Order::Foreground)
-        .fixed_pos(Pos2::new(anchor.right(), anchor.top() - theme::S1))
+        .fixed_pos(Pos2::new(anchor.right(), anchor.top() - theme::SPACE_2))
         .pivot(Align2::RIGHT_BOTTOM)
         .show(ui.ctx(), |ui| {
             let inner = Frame::new()
-                .fill(theme::PANEL)
-                .stroke(Stroke::new(1.0, theme::DIVIDER))
-                .corner_radius(CornerRadius::same(theme::RADIUS_MD as u8))
-                .inner_margin(theme::S2 as i8)
+                .fill(theme::SURFACE_RAISED)
+                .stroke(Stroke::new(1.0, theme::EDGE_SOFT))
+                .corner_radius(CornerRadius::same(theme::RADIUS_CONTROL as u8))
+                .inner_margin(theme::SPACE_4 as i8)
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = Vec2::splat(theme::S2);
+                    ui.spacing_mut().item_spacing = Vec2::splat(theme::SPACE_4);
                     for value in MENU_SPEEDS {
                         let text = speed_text(value);
                         let picked = Button::new(&text)

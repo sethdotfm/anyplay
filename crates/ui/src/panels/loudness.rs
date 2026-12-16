@@ -10,12 +10,12 @@ use egui::{CornerRadius, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 const CELL_HEIGHT: f32 = 64.0;
 
 pub fn cells(section: Rect) -> [Rect; 4] {
-    let inner = section.shrink2(vec2(theme::S3, 0.0));
-    let width = (inner.width() - 3.0 * theme::S2) / 4.0;
-    let top = section.bottom() - theme::S3 - CELL_HEIGHT;
+    let inner = section.shrink2(vec2(theme::SPACE_5, 0.0));
+    let width = (inner.width() - 3.0 * theme::SPACE_4) / 4.0;
+    let top = section.bottom() - theme::SPACE_5 - CELL_HEIGHT;
     std::array::from_fn(|i| {
         Rect::from_min_size(
-            pos2(inner.left() + i as f32 * (width + theme::S2), top),
+            pos2(inner.left() + i as f32 * (width + theme::SPACE_4), top),
             vec2(width, CELL_HEIGHT),
         )
     })
@@ -46,19 +46,19 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     if !l.source.is_empty() {
         text(
             ui,
-            Pos2::new(rect.left() + theme::S3, rect.top() + theme::S3),
+            Pos2::new(rect.left() + theme::SPACE_5, rect.top() + theme::SPACE_5),
             &l.source,
             &theme::LABEL,
-            theme::TEXT_SECONDARY,
+            theme::TEXT_MUTED,
         );
     }
     let true_peak_color = |v: f32| {
         if v > 0.0 {
-            theme::WARNING_RED
+            theme::STATUS_ERROR
         } else if v > limit {
-            theme::CAUTION_AMBER
+            theme::STATUS_WARN
         } else {
-            theme::TEXT_PRIMARY
+            theme::TEXT
         }
     };
     let entries = [
@@ -68,12 +68,12 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         (labels::TRUE_PEAK, l.true_peak_dbtp, labels::DBTP, true),
     ];
     for (cell, (caption, value, unit, is_peak)) in cells(rect).iter().zip(entries) {
-        let radius = CornerRadius::same(theme::RADIUS_MD as u8);
-        ui.painter().rect_filled(*cell, radius, theme::WINDOW);
+        let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
+        ui.painter().rect_filled(*cell, radius, theme::SURFACE_BASE);
         ui.painter().rect_stroke(
             *cell,
             radius,
-            Stroke::new(1.0, theme::DIVIDER),
+            Stroke::new(1.0, theme::EDGE_SOFT),
             StrokeKind::Inside,
         );
         let pad = theme::READOUT_CELL_PAD;
@@ -82,7 +82,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             cell.min + vec2(pad, pad),
             caption,
             &theme::LABEL,
-            theme::TEXT_SECONDARY,
+            theme::TEXT_MUTED,
         );
         let (shown, color) = match value {
             Some(v) => (
@@ -90,10 +90,10 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 if is_peak {
                     true_peak_color(v)
                 } else {
-                    theme::TEXT_PRIMARY
+                    theme::TEXT
                 },
             ),
-            None => (labels::NO_VALUE.to_owned(), theme::TEXT_SECONDARY),
+            None => (labels::NO_VALUE.to_owned(), theme::TEXT_MUTED),
         };
         let value_rect = text(
             ui,
@@ -110,7 +110,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             ),
             unit,
             &theme::LABEL,
-            theme::TEXT_SECONDARY,
+            theme::TEXT_MUTED,
         );
     }
 }

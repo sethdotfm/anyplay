@@ -16,7 +16,7 @@ const TAG_TOP: f32 = 1.0;
 const CAP_HALF_WIDTH: f32 = 3.0;
 const CAP_HEIGHT: f32 = 4.0;
 /// Elapsed and remaining sit between the tags and the tick labels.
-const ELAPSED_TOP: f32 = theme::S2 + 2.0;
+const ELAPSED_TOP: f32 = theme::SPACE_4 + 2.0;
 const MARK_WIDTH: f32 = 3.0;
 const MARK_HEIGHT: f32 = 8.0;
 /// Most labels under the track. The step is the smallest round one that fits this many.
@@ -26,10 +26,10 @@ const TICK_BOTTOM_PAD: f32 = 3.0;
 /// The 40 px track inside the 56 px band.
 pub fn track_rect(band: Rect) -> Rect {
     Rect::from_min_max(
-        Pos2::new(band.left() + theme::S3, band.top() + theme::S2),
+        Pos2::new(band.left() + theme::SPACE_5, band.top() + theme::SPACE_4),
         Pos2::new(
-            band.right() - theme::S3,
-            band.top() + theme::S2 + theme::TIMELINE_HEIGHT,
+            band.right() - theme::SPACE_5,
+            band.top() + theme::SPACE_4 + theme::TIMELINE_HEIGHT,
         ),
     )
 }
@@ -224,19 +224,19 @@ fn paint_ticks(ui: &Ui, track: Rect, duration: f64) {
     for (t, label) in ticks(duration) {
         // The ends of the track are its rounded edges, so they get a label only.
         if t > 0.0 && t < duration {
-            tick(t, theme::TIMELINE_TICK_HEIGHT, theme::TEXT_SECONDARY);
+            tick(t, theme::TIMELINE_TICK_HEIGHT, theme::TEXT_MUTED);
         }
-        let g = painter.layout_no_wrap(label, font(&theme::METER_SCALE), theme::TEXT_SECONDARY);
+        let g = painter.layout_no_wrap(label, font(&theme::METER_SCALE), theme::TEXT_MUTED);
         let w = g.size().x;
-        let x = (x_at(track, t, duration) + theme::S1)
-            .max(track.left() + theme::S2)
-            .min(track.right() - theme::S2 - w);
-        if x < right_of_last + theme::S1 {
+        let x = (x_at(track, t, duration) + theme::SPACE_2)
+            .max(track.left() + theme::SPACE_4)
+            .min(track.right() - theme::SPACE_4 - w);
+        if x < right_of_last + theme::SPACE_2 {
             continue;
         }
         right_of_last = x + w;
         let y = track.bottom() - TICK_BOTTOM_PAD - g.size().y;
-        painter.galley(Pos2::new(x, y), g, theme::TEXT_SECONDARY);
+        painter.galley(Pos2::new(x, y), g, theme::TEXT_MUTED);
     }
 }
 
@@ -262,16 +262,16 @@ fn paint_elapsed(ui: &Ui, track: Rect, seconds: f64, duration: f64) {
     let token = &theme::METER_SCALE;
     text(
         ui,
-        Pos2::new(track.left() + theme::S2, y),
+        Pos2::new(track.left() + theme::SPACE_4, y),
         elapsed,
         token,
-        theme::TEXT_SECONDARY,
+        theme::TEXT_MUTED,
     );
     let g = ui
         .painter()
-        .layout_no_wrap(remaining, font(token), theme::TEXT_SECONDARY);
-    let pos = Pos2::new(track.right() - theme::S2 - g.size().x, y);
-    ui.painter().galley(pos, g, theme::TEXT_SECONDARY);
+        .layout_no_wrap(remaining, font(token), theme::TEXT_MUTED);
+    let pos = Pos2::new(track.right() - theme::SPACE_4 - g.size().x, y);
+    ui.painter().galley(pos, g, theme::TEXT_MUTED);
 }
 
 /// A 16 px tag centered on `x` at the top of the band. It stops at the track ends.
@@ -294,7 +294,7 @@ fn paint_tag(
         Vec2::new(w, theme::TIMELINE_TAG_HEIGHT),
     );
     ui.painter()
-        .rect_filled(tag, CornerRadius::same(theme::RADIUS_SM as u8), fill);
+        .rect_filled(tag, CornerRadius::same(theme::RADIUS_MARK as u8), fill);
     let pos = Pos2::new(
         tag.left() + theme::TIMELINE_TAG_PAD_X,
         tag.center().y - g.size().y / 2.0,
@@ -337,9 +337,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let t = &cx.vm.transport;
     let shown = scrub.unwrap_or(t.position);
 
-    let radius = CornerRadius::same(theme::RADIUS_MD as u8);
+    let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     let painter = ui.painter().clone();
-    painter.rect_filled(track, radius, theme::CONTROL);
+    painter.rect_filled(track, radius, theme::SURFACE_CONTROL);
 
     let playhead_x = x_at(track, shown, duration);
     let played = Rect::from_min_max(track.min, Pos2::new(playhead_x, track.bottom()));
@@ -356,7 +356,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             } else {
                 left_only
             },
-            theme::CONTROL_HOVER,
+            theme::SURFACE_HOVER,
         );
     }
 
@@ -368,8 +368,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     for mark in &cx.vm.marks {
         let x = x_at(track, mark.seconds, duration);
         let color = match mark.level {
-            Level::Caution => theme::CAUTION_AMBER,
-            Level::Warning => theme::WARNING_RED,
+            Level::Caution => theme::LAMP_WARN,
+            Level::Warning => theme::LAMP_ERROR,
         };
         let r = Rect::from_min_size(
             Pos2::new(x - MARK_WIDTH / 2.0, track.top()),
@@ -384,9 +384,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             Pos2::new(x - theme::TIMELINE_HOVER_WIDTH / 2.0, track.top()),
             Pos2::new(x + theme::TIMELINE_HOVER_WIDTH / 2.0, track.bottom()),
         );
-        painter.rect_filled(line, 0.0, theme::TEXT_SECONDARY);
+        painter.rect_filled(line, 0.0, theme::TEXT_MUTED);
         let at = timecode_at(t, seconds_at(track, x, duration));
-        paint_tag(ui, rect, track, x, at, theme::WINDOW, theme::TEXT_PRIMARY);
+        paint_tag(ui, rect, track, x, at, theme::SURFACE_BASE, theme::TEXT);
     }
 
     // The playhead goes last, so its tag covers the hover tag where they meet.
@@ -398,19 +398,15 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             track,
             playhead_x,
             s,
-            theme::TEXT_PRIMARY,
-            theme::WINDOW,
+            theme::TEXT,
+            theme::SURFACE_BASE,
         );
         let cap = vec![
             Pos2::new(playhead_x - CAP_HALF_WIDTH, tag.bottom()),
             Pos2::new(playhead_x + CAP_HALF_WIDTH, tag.bottom()),
             Pos2::new(playhead_x, tag.bottom() + CAP_HEIGHT),
         ];
-        painter.add(Shape::convex_polygon(
-            cap,
-            theme::TEXT_PRIMARY,
-            Stroke::NONE,
-        ));
+        painter.add(Shape::convex_polygon(cap, theme::TEXT, Stroke::NONE));
         tag.bottom()
     } else {
         track.top() - PLAYHEAD_OVERHANG
@@ -420,7 +416,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         Pos2::new(playhead_x - half, tag_bottom),
         Pos2::new(playhead_x + half, track.bottom() + PLAYHEAD_OVERHANG),
     );
-    painter.rect_filled(head, 0.0, theme::TEXT_PRIMARY);
+    painter.rect_filled(head, 0.0, theme::TEXT);
 }
 
 /// A press seeks at once. Moves while the button is held scrub, and the lift seeks to where it ended.

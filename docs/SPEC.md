@@ -174,7 +174,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 - Control sizes come from DESIGN.md. Anything that the operator uses during playback has the 48 or 64 size.
 - Every control works with the pointer and has a key. Hover shows the key.
 - A control acts on press and shows its new state in under 100 ms.
-- Grey is the normal state. Cyan shows the operator's own selection. Amber is a caution and red is a warning. Every amber or red state also has a text label.
+- Grey is the normal state. The accent (cyan) shows focus and items the operator selects to act on. Locations and values are neutral (selected tab, latched button). Yellow is a caution and red is a warning. Every yellow or red state also has a text label.
 - Every number has a unit.
 - The window repaints only on input or on a state change, so that the idle budget of section 11 holds.
 
@@ -201,7 +201,7 @@ The right column has a drag handle on its left edge. The operator drags it to se
 | Name | File name or camera name. Hover shows the full path. No action |
 | Summary | Container, duration and file size from the header probe. Empty until the probe returns |
 | Version | The AnyPlay version in secondary text, for example "0.1.0". Hover shows the version, the short git commit and the build date. A build with no git (a source zip) shows "UNKNOWN BUILD" there: the build has no commit record. The Empty state shows the version under its line of help. No action |
-| PLAY ON OPEN, HARDWARE DECODE, COLOR CORRECTION | Toggle buttons for the settings of section 7.12. A setting that is on is selected (cyan). A press changes it |
+| PLAY ON OPEN, HARDWARE DECODE, COLOR CORRECTION | Toggle buttons for the settings of section 7.12. A setting that is on is latched (neutral fill). A press changes it |
 | AUDIO OUTPUT | A button with the name of the output device, cut in the middle when it is long. A press shows the devices; a press on one selects it |
 | ALPHA BACKGROUND | A button with the current choice. A press shows the four choices; a press on one selects it |
 | OPTIONS | Shown in place of the settings when the window is too narrow for them (the minimum window width of 7.2 is). Shows one menu with the same controls |
@@ -213,7 +213,7 @@ The alarm sidebar is the one place that lists every active caution and warning. 
 
 - The sidebar always holds its width, so the picture does not move when an alarm comes or goes. With no active state it shows one dark annunciator, "NO ALARM".
 - One annunciator per row, newest at the top, in reverse order of first occurrence. Every active alarm has a row: there is no "+n MORE". When the rows do not fit, the column scrolls.
-- A row has the level color bar on its left edge (amber for a caution, red for a warning), the label, and the time of the first occurrence when the state has one. The label is the text that goes with the color.
+- A row has the level color bar on its left edge (yellow for a caution, red for a warning), the label, and the time of the first occurrence when the state has one. The label is the text that goes with the color.
 - A press on a row goes to the evidence. For a state with a time (clip, decode error, dropped frames) the playhead moves to the first occurrence. For a state with a value (assumed color tag, stats not available) the related tab opens.
 
 ### 7.5 Meters and the mode row

@@ -64,9 +64,18 @@ fn parse_hex(s: &str) -> Color32 {
     let h = s
         .strip_prefix('#')
         .unwrap_or_else(|| panic!("not a hex color: {s}"));
-    assert_eq!(h.len(), 6, "{s}");
     let n = u32::from_str_radix(h, 16).unwrap();
-    Color32::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
+    match h.len() {
+        6 => Color32::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8),
+        // #rrggbbaa is straight alpha, as in CSS.
+        8 => Color32::from_rgba_unmultiplied(
+            (n >> 24) as u8,
+            (n >> 16) as u8,
+            (n >> 8) as u8,
+            n as u8,
+        ),
+        _ => panic!("bad hex length: {s}"),
+    }
 }
 
 fn px(s: &str) -> f32 {
@@ -341,31 +350,89 @@ fn scanner_detects_hex_literals() {
     assert!(!has_hex_literal("r#\"raw\"#"));
 }
 
-fn is_grey(c: Color32) -> bool {
-    c.r() == c.g() && c.g() == c.b()
+/// Belay neutrals lean a little blue (the kit's own greys); this bounds the lean.
+fn chroma(c: Color32) -> u8 {
+    c.r().max(c.g()).max(c.b()) - c.r().min(c.g()).min(c.b())
 }
 
 #[test]
-fn theme_state_colors_are_three() {
+fn theme_only_status_colors_have_a_hue() {
     for (name, c) in theme::COLORS {
-        let allowed = theme::CHROMA_COLORS.contains(name);
-        if allowed {
-            assert!(!is_grey(*c), "{name} is listed as chroma but is grey");
+        if theme::CHROMA_COLORS.contains(name) {
+            assert!(chroma(*c) > 24, "{name} is listed as chroma but is neutral");
         } else {
-            assert!(is_grey(*c), "{name} has chroma but is not a state color");
+            assert!(
+                chroma(*c) <= 24,
+                "{name} has a hue but is not a status color"
+            );
         }
     }
-    let states: Vec<_> = theme::CHROMA_COLORS
-        .iter()
-        .filter(|n| !n.starts_with("on-"))
-        .collect();
-    assert_eq!(states, [&"select-cyan", &"caution-amber", &"warning-red"]);
     for name in theme::CHROMA_COLORS {
         assert!(
             theme::COLORS.iter().any(|(n, _)| n == name),
             "{name} is not a token"
         );
     }
+}
+
+#[test]
+fn theme_uses_belay_dark_values() {
+    let want: &[(&str, &str)] = &[
+        ("surface-base", "#0f1012"),
+        ("surface-sunken", "#0f1012"),
+        ("surface-raised", "#17191c"),
+        ("surface-overlay", "#17191c"),
+        ("surface-control", "#24272c"),
+        ("surface-hover", "#30343a"),
+        ("edge-soft", "#30343a"),
+        ("edge", "#6b727c"),
+        ("edge-hard", "#000000"),
+        ("text", "#ffffff"),
+        ("text-muted", "#a9b0ba"),
+        ("text-disabled", "#ffffff5c"),
+        ("accent", "#45bdf0"),
+        ("accent-hover", "#7dd1f5"),
+        ("current", "#ffffff"),
+        ("latch", "#a9b0ba"),
+        ("text-on-latch", "#17191c"),
+        ("status-warn", "#f5d60a"),
+        ("status-warn-fill", "#f5d60a"),
+        ("lamp-warn", "#ffd60a"),
+        ("status-error", "#ff7b7f"),
+        ("lamp-error", "#ff5257"),
+        ("status-idle", "#c59bff"),
+        ("lamp-idle", "#b57bff"),
+        ("status-info", "#45bdf0"),
+        ("confirm", "#5ccf8f"),
+    ];
+    for (name, hex) in want {
+        let got = theme::COLORS
+            .iter()
+            .find(|(n, _)| n == name)
+            .unwrap_or_else(|| panic!("no token {name}"));
+        assert_eq!(got.1, parse_hex(hex), "{name}");
+    }
+    // Meter and picture colors have no Belay token, so they carry the app prefix.
+    for (name, _) in theme::COLORS {
+        let belay = want.iter().any(|(n, _)| n == name);
+        let app = name.starts_with("ap-");
+        assert!(
+            belay || app || *name == "text-on-accent",
+            "{name} is neither a Belay token nor an ap- token"
+        );
+    }
+    let space: Vec<f32> = theme::SPACING.iter().map(|(_, v)| *v).collect();
+    assert_eq!(
+        space,
+        [2.0, 4.0, 7.0, 9.0, 14.0, 16.0, 18.0, 22.0, 28.0, 38.0]
+    );
+    assert_eq!(theme::CONTROL_H, 36.0);
+    assert_eq!(theme::AP_TRANSPORT_H, 64.0);
+    assert_eq!(theme::RADIUS_CONTROL, 8.0);
+    assert_eq!(theme::RADIUS_PANEL, 10.0);
+    assert_eq!(theme::RADIUS_MARK, 4.0);
+    assert_eq!(theme::SCROLL_BAR_WIDTH, 10.0);
+    assert_eq!(theme::SCROLL_BAR_INSET, 3.0);
 }
 
 fn luminance(c: Color32) -> f64 {
@@ -386,18 +453,30 @@ fn contrast(a: Color32, b: Color32) -> f64 {
 }
 
 #[test]
-fn theme_contrast() {
-    for text in [theme::TEXT_PRIMARY, theme::TEXT_SECONDARY] {
-        for bg in [theme::WINDOW, theme::PANEL] {
+fn text_pairs_meet_contrast_minimums() {
+    let surfaces = [
+        theme::SURFACE_BASE,
+        theme::SURFACE_RAISED,
+        theme::SURFACE_CONTROL,
+    ];
+    for text in [
+        theme::TEXT,
+        theme::TEXT_MUTED,
+        theme::STATUS_WARN,
+        theme::STATUS_ERROR,
+        theme::STATUS_IDLE,
+        theme::STATUS_INFO,
+        theme::ACCENT,
+    ] {
+        for bg in surfaces {
             let ratio = contrast(text, bg);
             assert!(ratio >= 4.5, "{text:?} on {bg:?} is {ratio:.2}:1");
         }
     }
-    // Text on each state fill must stay readable too.
+    // Ink on a latched or accent fill must stay readable too.
     for (text, bg) in [
-        (theme::ON_CAUTION, theme::CAUTION_AMBER),
-        (theme::ON_WARNING, theme::WARNING_RED),
-        (theme::ON_SELECT, theme::SELECT_CYAN),
+        (theme::TEXT_ON_LATCH, theme::LATCH),
+        (theme::TEXT_ON_ACCENT, theme::ACCENT),
     ] {
         assert!(contrast(text, bg) >= 4.5, "{text:?} on {bg:?}");
     }
@@ -410,8 +489,8 @@ fn contrast_formula_matches_known_values() {
             < 1e-9
     );
     assert!(
-        (contrast(theme::TEXT_SECONDARY, theme::WINDOW) - 6.6).abs() < 0.1,
-        "DESIGN.md says 6.6:1"
+        (contrast(theme::TEXT_MUTED, theme::SURFACE_BASE) - 8.7).abs() < 0.1,
+        "DESIGN.md says 8.7:1"
     );
 }
 
@@ -423,8 +502,15 @@ fn theme_applies_to_egui() {
     let v = &style.visuals;
 
     assert_eq!(style.animation_time, 0.0);
-    assert_eq!(v.window_shadow, egui::Shadow::NONE);
-    assert_eq!(v.popup_shadow, egui::Shadow::NONE);
+    // The kit's overlay shadow: a hard 6 px block, no blur.
+    let block = egui::Shadow {
+        offset: [6, 6],
+        blur: 0,
+        spread: 0,
+        color: theme::EDGE_HARD,
+    };
+    assert_eq!(v.popup_shadow, block);
+    assert_eq!(v.window_shadow, block);
 
     let allowed: Vec<egui::CornerRadius> = theme::RADII
         .iter()
@@ -454,13 +540,14 @@ fn theme_applies_to_egui() {
     }
 
     assert!(v.dark_mode);
-    assert_eq!(v.panel_fill, theme::PANEL);
-    assert_eq!(v.extreme_bg_color, theme::WINDOW);
-    assert_eq!(w.inactive.weak_bg_fill, theme::CONTROL);
-    assert_eq!(w.hovered.weak_bg_fill, theme::CONTROL_HOVER);
-    assert_eq!(w.active.bg_stroke.color, theme::TEXT_PRIMARY);
-    assert_eq!(v.selection.bg_fill, theme::SELECT_CYAN);
-    assert_eq!(style.spacing.interact_size.y, theme::BUTTON_COMPACT_HEIGHT);
+    assert_eq!(v.panel_fill, theme::SURFACE_RAISED);
+    assert_eq!(v.extreme_bg_color, theme::SURFACE_BASE);
+    assert_eq!(w.inactive.weak_bg_fill, theme::SURFACE_CONTROL);
+    assert_eq!(w.hovered.weak_bg_fill, theme::SURFACE_HOVER);
+    assert_eq!(w.active.bg_stroke.color, theme::TEXT);
+    assert_eq!(w.inactive.bg_stroke.color, theme::EDGE);
+    assert_eq!(v.selection.bg_fill, theme::ACCENT);
+    assert_eq!(style.spacing.interact_size.y, theme::CONTROL_H);
 
     assert_eq!(
         style.text_styles[&egui::TextStyle::Body].size,
@@ -486,7 +573,7 @@ fn theme_applies_even_if_os_prefers_light() {
     ctx.set_theme(egui::ThemePreference::Light);
     theme::apply(&ctx);
     for t in [egui::Theme::Dark, egui::Theme::Light] {
-        assert_eq!(ctx.style_of(t).visuals.panel_fill, theme::PANEL);
+        assert_eq!(ctx.style_of(t).visuals.panel_fill, theme::SURFACE_RAISED);
     }
     assert_eq!(ctx.theme(), egui::Theme::Dark);
 }

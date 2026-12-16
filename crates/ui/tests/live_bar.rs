@@ -60,14 +60,14 @@ fn live_bar_replaces_timeline() {
         "the timeline track is drawn in live mode"
     );
     assert!(
-        !fill_colors_in(&h, region().timeline).contains(&theme::TEXT_PRIMARY),
+        !fill_colors_in(&h, region().timeline).contains(&theme::TEXT),
         "a playhead is drawn"
     );
 
     let mut h = band(testing::normal_file());
     h.run();
     assert!(!texts(&h).contains(&labels::LIVE.to_string()));
-    assert_eq!(fills_at(&h, track), [theme::CONTROL]);
+    assert_eq!(fills_at(&h, track), [theme::SURFACE_CONTROL]);
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn live_bar_layout_fits_the_band() {
         let l = live_bar::layout(band, 60.0);
         assert!(band.contains_rect(l.tag));
         for pair in l.selectors.windows(2) {
-            assert_eq!(pair[1].left() - pair[0].right(), theme::S2);
+            assert_eq!(pair[1].left() - pair[0].right(), theme::SPACE_4);
         }
         for s in l.selectors {
             assert!(band.contains_rect(s));
@@ -85,7 +85,7 @@ fn live_bar_layout_fits_the_band() {
             assert_eq!(s.center().y, band.center().y);
         }
         assert!(l.selectors[0].left() > l.tag.right());
-        assert!((l.selectors[2].right() - (band.right() - theme::S3)).abs() < 0.01);
+        assert!((l.selectors[2].right() - (band.right() - theme::SPACE_5)).abs() < 0.01);
     }
 }
 

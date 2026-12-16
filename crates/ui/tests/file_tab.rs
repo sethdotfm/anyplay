@@ -21,11 +21,12 @@ fn tall<'a>(vm: ViewModel) -> Harness<'a, Panel> {
 }
 
 fn is_state_color(c: Color32) -> bool {
-    [theme::CAUTION_AMBER, theme::WARNING_RED, theme::SELECT_CYAN].contains(&c)
+    [theme::STATUS_WARN, theme::STATUS_ERROR, theme::ACCENT].contains(&c)
 }
 
 fn is_grey(c: Color32) -> bool {
-    c.r() == c.g() && c.g() == c.b()
+    // Belay neutrals lean a little blue, so "grey" means a hue spread of 24 or less.
+    c.r().max(c.g()).max(c.b()) - c.r().min(c.g()).min(c.b()) <= 24
 }
 
 fn field(name: &'static str, value: &str) -> Row {
@@ -90,12 +91,21 @@ fn tabs_switch() {
 }
 
 #[test]
-fn tabs_bar_selected_style() {
+fn selected_tab_is_neutral_not_accent() {
     let mut h = panel(full_file());
     h.state_mut().view.tab = Tab::Audio;
     h.run();
-    assert_eq!(text_color(&h, labels::TAB_AUDIO), Some(theme::SELECT_CYAN));
-    assert_eq!(text_color(&h, labels::FILE), Some(theme::TEXT_PRIMARY));
+    assert_eq!(text_color(&h, labels::TAB_AUDIO), Some(theme::CURRENT));
+    assert_eq!(text_color(&h, labels::FILE), Some(theme::TEXT));
+    let tab = h.get_by_label(labels::TAB_AUDIO).rect();
+    assert!(!strokes_at(&h, tab).contains(&theme::ACCENT));
+    assert!(!fill_colors_in(&h, tab).contains(&theme::ACCENT));
+    // A 2 px line in `current` marks the location.
+    let line = shapes(&h).into_iter().any(|s| {
+        matches!(s, Shape::Rect(r)
+            if r.fill == theme::CURRENT && r.rect.height() == 2.0 && tab.contains_rect(r.rect))
+    });
+    assert!(line, "no 2 px current line under the selected tab");
 }
 
 #[test]
@@ -211,11 +221,11 @@ fn measure_failed() {
     h.run();
     assert_eq!(
         text_color(&h, labels::MEASUREMENT_FAILED),
-        Some(theme::WARNING_RED)
+        Some(theme::STATUS_ERROR)
     );
     assert_eq!(
         text_color(&h, "ffprobe stopped with code 1"),
-        Some(theme::WARNING_RED)
+        Some(theme::STATUS_ERROR)
     );
     // The operator can try again.
     h.get_by_label(labels::MEASURE_FILE).click();
@@ -276,7 +286,7 @@ fn graph_draws_partial_results() {
     }
     // Every color painted by the graph is grey.
     for c in fill_colors_in(&h, content) {
-        assert!(is_grey(c) || c == theme::WINDOW, "{c:?}");
+        assert!(is_grey(c) || c == theme::SURFACE_BASE, "{c:?}");
     }
 }
 
@@ -319,13 +329,13 @@ fn readout_table_layout() {
         let v = find(value).unwrap();
         let nf = &n.galley.job.sections[0].format;
         let vf = &v.galley.job.sections[0].format;
-        assert_eq!(nf.color, theme::TEXT_SECONDARY);
+        assert_eq!(nf.color, theme::TEXT_MUTED);
         assert_eq!(nf.font_id, anyplay_ui::widgets::font(&theme::BODY));
         assert_eq!(
             vf.font_id.family,
             fonts::family(theme::DATA.face, theme::DATA.weight)
         );
-        assert_eq!(vf.color, theme::TEXT_PRIMARY);
+        assert_eq!(vf.color, theme::TEXT);
         // Values end at the same right edge, left of which the names start.
         assert!((v.visual_bounding_rect().right() - content.right()).abs() < 1.5);
         assert!((n.visual_bounding_rect().left() - content.left()).abs() < 1.5);
@@ -364,10 +374,10 @@ fn file_tab_missing_metadata_is_not_amber() {
     ];
     let h = tall(vm);
     assert_eq!(count_text(&h, labels::NOT_SET), 3);
-    assert_eq!(text_color(&h, labels::NOT_SET), Some(theme::TEXT_SECONDARY));
+    assert_eq!(text_color(&h, labels::NOT_SET), Some(theme::TEXT_MUTED));
     assert!(
         !shapes(&h).iter().any(|s| matches!(s, Shape::Text(t)
-            if t.galley.job.sections.iter().any(|sec| sec.format.color == theme::CAUTION_AMBER))),
+            if t.galley.job.sections.iter().any(|sec| sec.format.color == theme::STATUS_WARN))),
         "amber text in the FILE tab"
     );
 }

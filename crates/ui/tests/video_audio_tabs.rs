@@ -18,7 +18,7 @@ fn show<'a>(vm: ViewModel, tab: Tab, size: [f32; 2]) -> Harness<'a, Panel> {
 }
 
 fn is_state_color(c: Color32) -> bool {
-    [theme::CAUTION_AMBER, theme::WARNING_RED, theme::SELECT_CYAN].contains(&c)
+    [theme::STATUS_WARN, theme::STATUS_ERROR, theme::ACCENT].contains(&c)
 }
 
 fn header(name: &'static str, value: &str) -> Row {
@@ -126,17 +126,14 @@ fn video_tab_vfr_likely() {
         Tab::Video,
         TALL,
     );
-    assert_eq!(
-        text_color(&h, labels::VFR_LIKELY),
-        Some(theme::CAUTION_AMBER)
-    );
+    assert_eq!(text_color(&h, labels::VFR_LIKELY), Some(theme::STATUS_WARN));
     let h = show(
         video_vm(vec![video_track(Field::Measured(labels::VFR.into()))]),
         Tab::Video,
         TALL,
     );
     assert!(!texts(&h).iter().any(|t| t == labels::VFR_LIKELY));
-    assert_eq!(text_color(&h, labels::VFR), Some(theme::TEXT_PRIMARY));
+    assert_eq!(text_color(&h, labels::VFR), Some(theme::TEXT));
 }
 
 #[test]
@@ -144,7 +141,7 @@ fn video_tab_dropped_frames() {
     let mut vm = video_vm(vec![video_track(Field::Header(labels::CFR.into()))]);
     vm.tabs.video.dropped_frames = 3;
     let h = show(vm, Tab::Video, TALL);
-    assert_eq!(text_color(&h, "3"), Some(theme::CAUTION_AMBER));
+    assert_eq!(text_color(&h, "3"), Some(theme::STATUS_WARN));
     let h = show(
         video_vm(vec![video_track(Field::Header(labels::CFR.into()))]),
         Tab::Video,
@@ -266,10 +263,7 @@ fn audio_tab_measured_values() {
         assert!(r.top() > measured.bottom(), "{value} above the caption");
     }
     // A channel with no signal says so in words and in amber.
-    assert_eq!(
-        text_color(&h, labels::NO_SIGNAL),
-        Some(theme::CAUTION_AMBER)
-    );
+    assert_eq!(text_color(&h, labels::NO_SIGNAL), Some(theme::STATUS_WARN));
     assert!(texts(&h).iter().any(|t| t == "SAMPLE PEAK CH 2"));
     // Before the scan there is no MEASURED caption.
     let h = show(audio_vm(2), Tab::Audio, TALL);
@@ -290,7 +284,7 @@ fn audio_tab_true_peak_over_limit() {
     let mut vm = scanned_vm();
     vm.tabs.audio.sources[0].true_peak_dbtp = Some(0.4);
     let h = show(vm, Tab::Audio, TALL);
-    assert_eq!(text_color(&h, "+0.4 dBTP"), Some(theme::WARNING_RED));
+    assert_eq!(text_color(&h, "+0.4 dBTP"), Some(theme::STATUS_ERROR));
 }
 
 #[test]
@@ -310,9 +304,12 @@ fn audio_tab_shows_the_highest_peak_since_reset() {
         assert!(r.top() > caption.bottom(), "{value} under its caption");
     }
     // A peak at the clip level uses the warning color.
-    assert_eq!(text_color(&h, "\u{2212}0.1 dBFS"), Some(theme::WARNING_RED));
     assert_eq!(
-        text_color(&h, "\u{2212}6.5 dBFS").map(|c| c != theme::WARNING_RED),
+        text_color(&h, "\u{2212}0.1 dBFS"),
+        Some(theme::STATUS_ERROR)
+    );
+    assert_eq!(
+        text_color(&h, "\u{2212}6.5 dBFS").map(|c| c != theme::STATUS_ERROR),
         Some(true)
     );
     // After RESET the number is empty again: no value, not minus infinity.

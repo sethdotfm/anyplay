@@ -12,8 +12,8 @@ use egui::{CornerRadius, Rect, ScrollArea, Stroke, StrokeKind, Ui, pos2, vec2};
 /// The tab buttons, as one row of equal widths.
 pub fn bar(tabs: Rect) -> Rect {
     Rect::from_min_size(
-        pos2(tabs.left() + theme::S3, tabs.top() + theme::S2),
-        vec2(tabs.width() - 2.0 * theme::S3, theme::BUTTON_COMPACT_HEIGHT),
+        pos2(tabs.left() + theme::SPACE_5, tabs.top() + theme::SPACE_4),
+        vec2(tabs.width() - 2.0 * theme::SPACE_5, theme::CONTROL_H),
     )
 }
 
@@ -21,17 +21,17 @@ pub fn bar(tabs: Rect) -> Rect {
 pub fn body(tabs: Rect) -> Rect {
     let bar = bar(tabs);
     Rect::from_min_max(
-        pos2(bar.left(), bar.bottom() + theme::S1),
+        pos2(bar.left(), bar.bottom() + theme::SPACE_2),
         pos2(
             bar.right(),
-            (tabs.bottom() - theme::S3).max(bar.bottom() + theme::S1),
+            (tabs.bottom() - theme::SPACE_5).max(bar.bottom() + theme::SPACE_2),
         ),
     )
 }
 
 /// The rect that a tab's rows use, inside the frame.
 pub fn content(tabs: Rect) -> Rect {
-    body(tabs).shrink(theme::S3)
+    body(tabs).shrink(theme::SPACE_5)
 }
 
 /// An action that shows a tab from outside the panel, such as a press on a fault. The panels
@@ -60,7 +60,7 @@ pub fn scrolled(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui)) {
 
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let bar = bar(rect);
-    let gap = theme::S1;
+    let gap = theme::SPACE_2;
     let width = (bar.width() - gap * (Tab::ALL.len() - 1) as f32) / Tab::ALL.len() as f32;
     for (i, tab) in Tab::ALL.into_iter().enumerate() {
         let cell = Rect::from_min_size(
@@ -71,7 +71,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             Button::new(tab.label())
                 .size(Size::Compact)
                 .width(width)
-                .selected(cx.view.tab == tab)
+                .current(cx.view.tab == tab)
                 .show(ui)
                 .pressed
         });
@@ -81,12 +81,12 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         }
     }
     let frame = body(rect);
-    let radius = CornerRadius::same(theme::RADIUS_MD as u8);
-    ui.painter().rect_filled(frame, radius, theme::WINDOW);
+    let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
+    ui.painter().rect_filled(frame, radius, theme::SURFACE_BASE);
     ui.painter().rect_stroke(
         frame,
         radius,
-        Stroke::new(1.0, theme::DIVIDER),
+        Stroke::new(1.0, theme::EDGE_SOFT),
         StrokeKind::Inside,
     );
     let inner = content(rect);

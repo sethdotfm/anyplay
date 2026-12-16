@@ -18,17 +18,17 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let version = &cx.vm.top_bar.version;
     let lines = if version.is_empty() { 1.0 } else { 2.0 };
     let content_height =
-        theme::BUTTON_TRANSPORT_HEIGHT + lines * (theme::S4 + theme::BODY.size * 1.4) - theme::S4;
+        theme::AP_TRANSPORT_H + lines * (theme::SPACE_6 + theme::BODY.size * 1.4) - theme::SPACE_6;
     ui.add_space(((rect.height() - content_height) / 2.0).max(0.0));
-    ui.spacing_mut().item_spacing = egui::vec2(theme::S4, theme::S4);
+    ui.spacing_mut().item_spacing = egui::vec2(theme::SPACE_6, theme::SPACE_6);
     // Both buttons side by side, centered. Measure first so the pair stays centered.
     let widths = [labels::OPEN_FILE, labels::OPEN_CAMERA].map(|l| {
-        let g =
-            ui.painter()
-                .layout_no_wrap(l.to_owned(), font(&theme::BUTTON), theme::TEXT_PRIMARY);
-        g.size().x + 2.0 * theme::S5
+        let g = ui
+            .painter()
+            .layout_no_wrap(l.to_owned(), font(&theme::BUTTON), theme::TEXT);
+        g.size().x + 2.0 * theme::SPACE_8
     });
-    let row = widths[0] + widths[1] + theme::S4;
+    let row = widths[0] + widths[1] + theme::SPACE_6;
     ui.horizontal(|ui| {
         ui.add_space(((rect.width() - row) / 2.0).max(0.0));
         if Button::new(labels::OPEN_FILE)
@@ -51,13 +51,13 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     ui.label(
         RichText::new(labels::HELP_EMPTY)
             .font(font(&theme::BODY))
-            .color(theme::TEXT_SECONDARY),
+            .color(theme::TEXT_MUTED),
     );
     if !version.is_empty() {
         ui.label(
             RichText::new(version)
                 .font(font(&theme::BODY))
-                .color(theme::TEXT_SECONDARY),
+                .color(theme::TEXT_MUTED),
         );
     }
 }

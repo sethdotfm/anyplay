@@ -64,7 +64,7 @@ fn transport_has_the_six_buttons_of_the_mock() {
     for pair in rects.windows(2) {
         assert_eq!(
             pair[1].left() - pair[0].right(),
-            theme::S2,
+            theme::SPACE_4,
             "gap between buttons"
         );
     }
@@ -86,19 +86,13 @@ fn transport_button_sizes() {
         let r = h.get_by_label(label).rect();
         assert_eq!(
             (r.width(), r.height()),
-            (
-                theme::BUTTON_TRANSPORT_WIDTH,
-                theme::BUTTON_TRANSPORT_HEIGHT
-            )
+            (theme::BUTTON_TRANSPORT_WIDTH, theme::AP_TRANSPORT_H)
         );
     }
     let play = h.get_by_label(labels::PLAY).rect();
     assert_eq!(
         (play.width(), play.height()),
-        (
-            theme::BUTTON_TRANSPORT_PLAY_WIDTH,
-            theme::BUTTON_TRANSPORT_HEIGHT
-        )
+        (theme::BUTTON_TRANSPORT_PLAY_WIDTH, theme::AP_TRANSPORT_H)
     );
 }
 
@@ -110,10 +104,17 @@ fn playing() -> ViewModel {
 
 fn is_selected(h: &Harness<Panel>, label: &str) -> bool {
     let r = h.get_by_label(label).rect();
-    let cyan_border = strokes_at(h, r).contains(&theme::SELECT_CYAN);
-    let cyan_icon = polygon_fills_in(h, r).contains(&theme::SELECT_CYAN);
-    assert_eq!(cyan_border, cyan_icon, "{label}: border and icon disagree");
-    cyan_border
+    let latch_border = strokes_at(h, r).contains(&theme::LATCH);
+    let latch_icon = polygon_fills_in(h, r).contains(&theme::TEXT_ON_LATCH);
+    assert_eq!(
+        latch_border, latch_icon,
+        "{label}: border and icon disagree"
+    );
+    assert!(
+        !strokes_at(h, r).contains(&theme::ACCENT),
+        "{label}: accent on a latched control"
+    );
+    latch_border
 }
 
 #[test]
@@ -276,7 +277,7 @@ fn timeline_fault_marks() {
     let mut h = line(vm, size);
     h.run();
     let t = track(size);
-    for (seconds, color) in [(30.0, theme::WARNING_RED), (90.0, theme::CAUTION_AMBER)] {
+    for (seconds, color) in [(30.0, theme::LAMP_ERROR), (90.0, theme::LAMP_WARN)] {
         let x = t.left() + (seconds / 120.0) as f32 * t.width();
         let found = shapes(&h).into_iter().any(|s| match s {
             egui::Shape::Rect(r) => {
@@ -299,18 +300,16 @@ fn timeline_draws_track_played_part_and_playhead() {
     h.run();
     let t = track(size);
     assert_eq!(t.height(), theme::TIMELINE_HEIGHT);
-    assert_eq!(fills_at(&h, t), [theme::CONTROL]);
+    assert_eq!(fills_at(&h, t), [theme::SURFACE_CONTROL]);
     // Position 12 s of 120 s.
     let x = t.left() + 0.1 * t.width();
     let played = Rect::from_min_max(t.min, Pos2::new(x, t.bottom()));
-    assert_eq!(fills_at(&h, played), [theme::CONTROL_HOVER]);
+    assert_eq!(fills_at(&h, played), [theme::SURFACE_HOVER]);
     // A 2 px line from the playhead tag over the top of the track to 4 px below it.
     let half = theme::TIMELINE_PLAYHEAD_WIDTH / 2.0;
     let head = shapes(&h).into_iter().find_map(|s| match s {
         egui::Shape::Rect(r)
-            if r.fill == theme::TEXT_PRIMARY
-                && r.rect.left() == x - half
-                && r.rect.right() == x + half =>
+            if r.fill == theme::TEXT && r.rect.left() == x - half && r.rect.right() == x + half =>
         {
             Some(r.rect)
         }
@@ -403,7 +402,7 @@ fn readout_fits_beside_the_buttons_at_every_size() {
             let buttons_right = h.get_by_label(labels::STEP_FORWARD).rect().right();
             for (text, rect) in text_rects(&h) {
                 assert!(
-                    rect.right() <= r.right() - theme::S3 + 0.5,
+                    rect.right() <= r.right() - theme::SPACE_5 + 0.5,
                     "{size:?}: {text:?} runs past the band: {rect:?}"
                 );
                 assert!(
@@ -504,7 +503,7 @@ fn timeline_draws_the_tick_labels_in_text_secondary() {
     let shown = texts(&h);
     for l in ["00:00", "06:00", "12:00"] {
         assert!(shown.iter().any(|t| t == l), "{l} in {shown:?}");
-        assert_eq!(text_color(&h, l), Some(theme::TEXT_SECONDARY), "{l}");
+        assert_eq!(text_color(&h, l), Some(theme::TEXT_MUTED), "{l}");
     }
     // They sit inside the 40 px track, left to right in order.
     let r = region(W1440).timeline;
@@ -762,10 +761,10 @@ fn speed_click_opens_menu_after_double_click_time() {
     }
     assert!(rects.windows(2).all(|w| w[0].bottom() <= w[1].top()));
     // The current speed is the selected entry.
-    assert!(strokes_at(&h, h.get_by_label("1\u{00d7}").rect()).contains(&theme::SELECT_CYAN));
-    assert!(!strokes_at(&h, h.get_by_label("2\u{00d7}").rect()).contains(&theme::SELECT_CYAN));
+    assert!(strokes_at(&h, h.get_by_label("1\u{00d7}").rect()).contains(&theme::LATCH));
+    assert!(!strokes_at(&h, h.get_by_label("2\u{00d7}").rect()).contains(&theme::LATCH));
     // While the menu is open the button shows the selected state.
-    assert!(strokes_at(&h, b).contains(&theme::SELECT_CYAN));
+    assert!(strokes_at(&h, b).contains(&theme::LATCH));
 }
 
 #[test]
@@ -863,12 +862,12 @@ fn speed_button_size_and_place() {
         let b = speed_button(&h);
         assert_eq!(
             (b.width(), b.height()),
-            (theme::BUTTON_SPEED_WIDTH, theme::BUTTON_TRANSPORT_HEIGHT)
+            (theme::BUTTON_SPEED_WIDTH, theme::AP_TRANSPORT_H)
         );
         let r = region(size).transport;
         assert_eq!(
             b.right(),
-            r.right() - theme::S3,
+            r.right() - theme::SPACE_5,
             "{size:?}: at the right end"
         );
         assert_eq!(b.center().y, r.center().y);

@@ -98,9 +98,9 @@ fn button_sizes() {
     let stop = rect_of(&h, labels::STOP);
     let play = rect_of(&h, labels::PLAY);
     assert_eq!(default.height(), theme::BUTTON_HEIGHT);
-    assert_eq!(compact.height(), theme::BUTTON_COMPACT_HEIGHT);
-    assert_eq!(stop.height(), theme::BUTTON_TRANSPORT_HEIGHT);
-    assert_eq!(play.height(), theme::BUTTON_TRANSPORT_HEIGHT);
+    assert_eq!(compact.height(), theme::CONTROL_H);
+    assert_eq!(stop.height(), theme::AP_TRANSPORT_H);
+    assert_eq!(play.height(), theme::AP_TRANSPORT_H);
     assert_eq!(stop.width(), theme::BUTTON_TRANSPORT_WIDTH);
     assert_eq!(play.width(), theme::BUTTON_TRANSPORT_PLAY_WIDTH);
     // Label buttons are wider than the label by the token padding on each side.
@@ -110,27 +110,33 @@ fn button_sizes() {
 
 #[test]
 fn button_look_table() {
-    let (c, p, s, d) = (
-        theme::CONTROL,
-        theme::CONTROL_HOVER,
-        theme::SELECT_CYAN,
-        theme::DIVIDER,
+    let (c, p, l, e) = (
+        theme::SURFACE_CONTROL,
+        theme::SURFACE_HOVER,
+        theme::LATCH,
+        theme::EDGE,
     );
-    let l = look(false, true, false, false);
-    assert_eq!((l.fill, l.border, l.text), (c, d, theme::TEXT_PRIMARY));
-    let l = look(false, true, true, false);
-    assert_eq!((l.fill, l.border, l.text), (p, d, theme::TEXT_PRIMARY));
-    let l = look(false, true, true, true);
+    let look_of = |l: anyplay_ui::widgets::button::Look| (l.fill, l.border, l.text);
     assert_eq!(
-        (l.fill, l.border, l.text),
-        (p, theme::TEXT_PRIMARY, theme::TEXT_PRIMARY)
+        look_of(look(false, true, false, false)),
+        (c, e, theme::TEXT)
     );
-    let l = look(true, true, false, false);
-    assert_eq!((l.fill, l.border, l.text), (c, s, s));
-    let l = look(false, false, true, true);
-    assert_eq!((l.fill, l.border, l.text), (c, d, theme::TEXT_DISABLED));
-    // Selected keeps cyan text while pressed.
-    assert_eq!(look(true, true, true, true).text, s);
+    assert_eq!(look_of(look(false, true, true, false)), (p, e, theme::TEXT));
+    assert_eq!(
+        look_of(look(false, true, true, true)),
+        (p, theme::TEXT, theme::TEXT)
+    );
+    assert_eq!(
+        look_of(look(true, true, false, false)),
+        (l, l, theme::TEXT_ON_LATCH)
+    );
+    assert_eq!(
+        look_of(look(false, false, true, true)),
+        (c, e, theme::TEXT_DISABLED)
+    );
+    // A latched button keeps its fill and ink while pressed.
+    let pressed = look(true, true, true, true);
+    assert_eq!((pressed.fill, pressed.text), (l, theme::TEXT_ON_LATCH));
 }
 
 #[test]
@@ -140,44 +146,27 @@ fn button_states() {
     h.run();
     let r = rect_of(&h, labels::OPEN);
     let p = painted(&h, r);
-    assert_eq!(p.fill, Some(theme::CONTROL));
-    assert_eq!(p.border.map(|s| s.color), Some(theme::DIVIDER));
-    assert_eq!(p.text, Some(theme::TEXT_PRIMARY));
+    assert_eq!(p.fill, Some(theme::SURFACE_CONTROL));
+    assert_eq!(p.border.map(|s| s.color), Some(theme::EDGE));
+    assert_eq!(p.text, Some(theme::TEXT));
     assert!(p.ring.is_none());
 
     // Hover.
     h.hover_at(r.center());
     h.run();
     let p = painted(&h, r);
-    assert_eq!(p.fill, Some(theme::CONTROL_HOVER));
-    assert_eq!(p.border.map(|s| s.color), Some(theme::DIVIDER));
+    assert_eq!(p.fill, Some(theme::SURFACE_HOVER));
+    assert_eq!(p.border.map(|s| s.color), Some(theme::EDGE));
 
     // Pressed.
     h.drag_at(r.center());
     h.run();
     let p = painted(&h, r);
-    assert_eq!(p.fill, Some(theme::CONTROL_HOVER));
-    assert_eq!(p.border.map(|s| s.color), Some(theme::TEXT_PRIMARY));
+    assert_eq!(p.fill, Some(theme::SURFACE_HOVER));
+    assert_eq!(p.border.map(|s| s.color), Some(theme::TEXT));
     assert_eq!(p.border.map(|s| s.width), Some(1.0));
     h.drop_at(r.center());
     h.run();
-
-    // Selected.
-    let mut h = harness(true, true);
-    h.run();
-    let r = rect_of(&h, labels::OPEN);
-    let p = painted(&h, r);
-    assert_eq!(p.fill, Some(theme::CONTROL));
-    assert_eq!(p.text, Some(theme::SELECT_CYAN));
-    assert_eq!(p.border.map(|s| s.color), Some(theme::SELECT_CYAN));
-
-    // Focus: a 2 px cyan ring 2 px outside the button.
-    let mut h = harness(false, true);
-    h.get_by_label(labels::OPEN).focus();
-    h.run();
-    let r = rect_of(&h, labels::OPEN);
-    let ring = painted(&h, r).ring.expect("no focus ring");
-    assert_eq!((ring.color, ring.width), (theme::SELECT_CYAN, 2.0));
 
     // Disabled: disabled text, no hover fill, no ring.
     let mut h = harness(false, false);
@@ -187,8 +176,62 @@ fn button_states() {
     h.run();
     let p = painted(&h, r);
     assert_eq!(p.text, Some(theme::TEXT_DISABLED));
-    assert_eq!(p.fill, Some(theme::CONTROL));
+    assert_eq!(p.fill, Some(theme::SURFACE_CONTROL));
     assert!(p.ring.is_none());
+}
+
+#[test]
+fn latched_button_uses_latch_fill() {
+    let mut h = harness(true, true);
+    h.run();
+    let r = rect_of(&h, labels::OPEN);
+    let p = painted(&h, r);
+    assert_eq!(p.fill, Some(theme::LATCH));
+    assert_eq!(p.text, Some(theme::TEXT_ON_LATCH));
+    assert_ne!(p.fill, Some(theme::ACCENT));
+    assert_ne!(p.text, Some(theme::ACCENT));
+}
+
+#[test]
+fn focus_ring_uses_accent() {
+    let mut h = harness(false, true);
+    h.get_by_label(labels::OPEN).focus();
+    h.run();
+    let r = rect_of(&h, labels::OPEN);
+    let ring = painted(&h, r).ring.expect("no focus ring");
+    assert_eq!((ring.color, ring.width), (theme::ACCENT, 2.0));
+    // A latched button keeps the ring.
+    let mut h = harness(true, true);
+    h.get_by_label(labels::OPEN).focus();
+    h.run();
+    let r = rect_of(&h, labels::OPEN);
+    assert_eq!(painted(&h, r).ring.map(|s| s.color), Some(theme::ACCENT));
+}
+
+#[test]
+fn controls_have_8_px_radius() {
+    let mut h = harness(false, true);
+    h.run();
+    let r = rect_of(&h, labels::OPEN);
+    let mut flat = Vec::new();
+    for clipped in &h.output().shapes {
+        flatten(&clipped.shape, &mut flat);
+    }
+    let radii: Vec<_> = flat
+        .into_iter()
+        .filter_map(|s| match s {
+            Shape::Rect(rs) if rs.rect == r => Some(rs.corner_radius),
+            _ => None,
+        })
+        .collect();
+    assert!(!radii.is_empty());
+    for radius in radii {
+        assert_eq!(radius, egui::CornerRadius::same(8));
+    }
+    let ctx = egui::Context::default();
+    theme::apply(&ctx);
+    let w = ctx.style_of(egui::Theme::Dark).visuals.widgets.inactive;
+    assert_eq!(w.corner_radius, egui::CornerRadius::same(8));
 }
 
 #[test]

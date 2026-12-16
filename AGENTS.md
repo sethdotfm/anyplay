@@ -61,8 +61,8 @@ cargo xtask package           # .app on macOS, zip on Windows
 - Write labels in the ASD-STE100 spirit. Use a short label, an approved verb, and one meaning for each word. SPEC.md section "Label vocabulary" has the table.
 - Use the plain word when one exists. Keep industry terms that the operator needs (LUFS, dBFS, timecode).
 - UI text and code use American spelling ("COLOR"), as ASD-STE100 does. Prose in docs can use "colour".
-- Dark cockpit: the normal state is grey. Cyan is the operator's selection, amber is a caution, red is a warning, and each amber or red state also has a text label.
-- Take every color, size and font from `crates/ui/src/theme.rs`. That file mirrors the tokens in `DESIGN.md`, and the test `theme_matches_design_md` fails if they differ. A token change edits both files in one commit, and only when the design owner asks.
+- Dark cockpit: the normal state is grey. The accent (cyan) is for focus and for items the operator selects to act on. Locations and values are neutral: the selected tab uses `current`, a latched button or segment uses `latch`. Warn yellow is a caution, error red is a warning, and each yellow or red state also has a text label. Styling follows Belay Lab UI (section H of `docs/design/ux-revision.md`).
+- Take every color, size and font from `crates/ui/src/theme.rs`. Token names are Belay names (`surface-base`, `text-muted`, `status-warn`, `lamp-error`); the meter and picture colors and the 64 px transport size keep the `ap-` prefix. That file mirrors the tokens in `DESIGN.md`, and the test `theme_matches_design_md` fails if they differ. A token change edits both files in one commit, and only when the design owner asks.
 
 ## Comments
 

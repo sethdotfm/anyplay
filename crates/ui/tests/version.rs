@@ -44,7 +44,7 @@ fn top_bar_shows_version() {
         let mut h = bar(built(vm, known()), size);
         h.run();
         let version = painted(&h, "0.1.0");
-        assert_eq!(text_color(&h, "0.1.0"), Some(theme::TEXT_SECONDARY));
+        assert_eq!(text_color(&h, "0.1.0"), Some(theme::TEXT_MUTED));
         // At the right end: right of the name and summary, left of the settings (or OPTIONS).
         let settings = h
             .query_by_label(labels::PLAY_ON_OPEN)
@@ -104,7 +104,7 @@ fn empty_state_shows_version() {
     h.run();
     let help = painted(&h, labels::HELP_EMPTY);
     let version = painted(&h, "0.1.0");
-    assert_eq!(text_color(&h, "0.1.0"), Some(theme::TEXT_SECONDARY));
+    assert_eq!(text_color(&h, "0.1.0"), Some(theme::TEXT_MUTED));
     assert!(
         version.top() >= help.bottom(),
         "{version:?} is not under {help:?}"

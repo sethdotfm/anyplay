@@ -12,7 +12,7 @@ use egui::text::{LayoutJob, TextFormat};
 use egui::{Rect, ScrollArea, TextEdit, Ui, pos2, vec2};
 
 /// Space above and below the text of a tag row.
-const ROW_PAD: f32 = theme::S1;
+const ROW_PAD: f32 = theme::SPACE_2;
 const HEADER_HEIGHT: f32 = 28.0;
 /// Share of the width that keys take.
 const KEY_FRACTION: f32 = 0.38;
@@ -64,35 +64,36 @@ fn tag_height(value: &str, per_line: usize) -> f32 {
 }
 
 fn paint_group(ui: &Ui, rect: Rect, group: &MetaGroup) {
-    let galley = ui.painter().layout_no_wrap(
-        group.name.clone(),
-        font(&theme::LABEL),
-        theme::TEXT_SECONDARY,
-    );
+    let galley =
+        ui.painter()
+            .layout_no_wrap(group.name.clone(), font(&theme::LABEL), theme::TEXT_MUTED);
     ui.painter().galley(
-        pos2(rect.left(), rect.bottom() - galley.size().y - theme::S1),
+        pos2(
+            rect.left(),
+            rect.bottom() - galley.size().y - theme::SPACE_2,
+        ),
         galley,
-        theme::TEXT_SECONDARY,
+        theme::TEXT_MUTED,
     );
 }
 
 fn paint_tag(ui: &Ui, rect: Rect, key: &str, value: &str, key_w: f32) {
     let mut kjob = LayoutJob::single_section(
         key.to_owned(),
-        TextFormat::simple(font(&theme::BODY), theme::TEXT_SECONDARY),
+        TextFormat::simple(font(&theme::BODY), theme::TEXT_MUTED),
     );
-    kjob.wrap.max_width = key_w - theme::S2;
+    kjob.wrap.max_width = key_w - theme::SPACE_4;
     kjob.wrap.max_rows = 1;
     kjob.wrap.break_anywhere = true;
     let kg = ui.painter().layout_job(kjob);
     ui.painter().galley(
         pos2(rect.left(), rect.top() + ROW_PAD),
         kg,
-        theme::TEXT_SECONDARY,
+        theme::TEXT_MUTED,
     );
     let mut vjob = LayoutJob::single_section(
         value.to_owned(),
-        TextFormat::simple(font(&theme::DATA), theme::TEXT_PRIMARY),
+        TextFormat::simple(font(&theme::DATA), theme::TEXT),
     );
     vjob.wrap.max_width = rect.width() - key_w;
     vjob.wrap.break_anywhere = true;
@@ -100,30 +101,33 @@ fn paint_tag(ui: &Ui, rect: Rect, key: &str, value: &str, key_w: f32) {
     ui.painter().galley(
         pos2(rect.left() + key_w, rect.top() + ROW_PAD),
         vg,
-        theme::TEXT_PRIMARY,
+        theme::TEXT,
     );
     ui.painter().line_segment(
         [rect.left_bottom(), rect.right_bottom()],
-        egui::Stroke::new(1.0, theme::METER_TRACK),
+        egui::Stroke::new(1.0, theme::AP_METER_TRACK),
     );
 }
 
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let tab = &cx.vm.tabs.metadata;
     // FIND and COPY AS JSON.
-    let bar_h = theme::BUTTON_COMPACT_HEIGHT;
+    let bar_h = theme::CONTROL_H;
     let copy_w = ui
         .painter()
         .layout_no_wrap(
             labels::COPY_AS_JSON.to_owned(),
             font(&theme::BUTTON),
-            theme::TEXT_PRIMARY,
+            theme::TEXT,
         )
         .size()
         .x
         + 2.0 * theme::BUTTON_COMPACT_PAD_X;
     let copy = Rect::from_min_size(pos2(rect.right() - copy_w, rect.top()), vec2(copy_w, bar_h));
-    let find = Rect::from_min_max(rect.min, pos2(copy.left() - theme::S2, rect.top() + bar_h));
+    let find = Rect::from_min_max(
+        rect.min,
+        pos2(copy.left() - theme::SPACE_4, rect.top() + bar_h),
+    );
     at(ui, find, |ui| {
         ui.add_sized(
             find.size(),
@@ -142,26 +146,29 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         cx.actions.push(Action::CopyText(tab.raw_json.clone()));
     }
 
-    let list = Rect::from_min_max(pos2(rect.left(), rect.top() + bar_h + theme::S2), rect.max);
+    let list = Rect::from_min_max(
+        pos2(rect.left(), rect.top() + bar_h + theme::SPACE_4),
+        rect.max,
+    );
     let items = visible(tab, &cx.view.find);
     if items.is_empty() && !cx.view.find.trim().is_empty() {
         let galley = ui.painter().layout_no_wrap(
             labels::NO_TAG_FOUND.to_owned(),
             font(&theme::LABEL),
-            theme::TEXT_SECONDARY,
+            theme::TEXT_MUTED,
         );
         ui.painter().galley(
-            list.min + vec2(0.0, theme::S2),
+            list.min + vec2(0.0, theme::SPACE_4),
             galley,
-            theme::TEXT_SECONDARY,
+            theme::TEXT_MUTED,
         );
         return;
     }
     let key_w = list.width() * KEY_FRACTION;
-    let value_w = list.width() - key_w - theme::S2;
+    let value_w = list.width() - key_w - theme::SPACE_4;
     let char_w = ui
         .painter()
-        .layout_no_wrap("0".to_owned(), font(&theme::DATA), theme::TEXT_PRIMARY)
+        .layout_no_wrap("0".to_owned(), font(&theme::DATA), theme::TEXT)
         .size()
         .x
         .max(1.0);

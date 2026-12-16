@@ -14,7 +14,7 @@ pub const NAME_FRACTION: f32 = 0.44;
 /// A line with several value columns gives the names less room.
 pub const NAME_FRACTION_MULTI: f32 = 0.26;
 /// Space between a value and the tag after it.
-const TAG_GAP: f32 = theme::S2;
+const TAG_GAP: f32 = theme::SPACE_4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -27,10 +27,10 @@ pub enum Tone {
 impl Tone {
     pub fn color(self) -> Color32 {
         match self {
-            Tone::Normal => theme::TEXT_PRIMARY,
-            Tone::Secondary => theme::TEXT_SECONDARY,
-            Tone::Caution => theme::CAUTION_AMBER,
-            Tone::Warning => theme::WARNING_RED,
+            Tone::Normal => theme::TEXT,
+            Tone::Secondary => theme::TEXT_MUTED,
+            Tone::Caution => theme::STATUS_WARN,
+            Tone::Warning => theme::STATUS_ERROR,
         }
     }
 }
@@ -126,14 +126,14 @@ fn paint_line(ui: &Ui, rect: Rect, line: &Line) {
         ui,
         &line.name,
         &theme::BODY,
-        theme::TEXT_SECONDARY,
+        theme::TEXT_MUTED,
         name_width - TAG_GAP,
     );
     let y = |h: f32| rect.center().y - h / 2.0;
     painter.galley(
         Pos2::new(rect.left(), y(name.size().y)),
         name,
-        theme::TEXT_SECONDARY,
+        theme::TEXT_MUTED,
     );
     let columns = line.cells.len().max(1);
     let values = Rect::from_min_max(Pos2::new(rect.left() + name_width, rect.top()), rect.max);
@@ -142,19 +142,19 @@ fn paint_line(ui: &Ui, rect: Rect, line: &Line) {
         let right = values.left() + (i + 1) as f32 * column_width;
         let mut available = column_width - TAG_GAP;
         if let Some(tag) = cell.tag {
-            let t = one_line(ui, tag, &theme::LABEL, theme::CAUTION_AMBER, available);
+            let t = one_line(ui, tag, &theme::LABEL, theme::STATUS_WARN, available);
             let tag_x = right - t.size().x;
             painter.galley(
                 Pos2::new(tag_x, y(t.size().y)),
                 t.clone(),
-                theme::CAUTION_AMBER,
+                theme::STATUS_WARN,
             );
             available -= t.size().x + TAG_GAP;
         }
         let color = cell.tone.color();
         let value = one_line(ui, &cell.text, &theme::DATA, color, available);
         let tag_width = cell.tag.map_or(0.0, |tag| {
-            one_line(ui, tag, &theme::LABEL, theme::CAUTION_AMBER, f32::MAX)
+            one_line(ui, tag, &theme::LABEL, theme::STATUS_WARN, f32::MAX)
                 .size()
                 .x
                 + TAG_GAP
@@ -167,7 +167,7 @@ fn paint_line(ui: &Ui, rect: Rect, line: &Line) {
     }
     painter.line_segment(
         [rect.left_bottom(), rect.right_bottom()],
-        Stroke::new(1.0, theme::METER_TRACK),
+        Stroke::new(1.0, theme::AP_METER_TRACK),
     );
 }
 
@@ -199,14 +199,14 @@ pub fn show_rows(ui: &mut Ui, rows: &[Row]) -> Vec<Rect> {
 
 /// A label-style caption such as MEASURED, with room above it.
 pub fn caption(ui: &mut Ui, text: &str) -> Rect {
-    ui.add_space(theme::S3);
+    ui.add_space(theme::SPACE_5);
     let galley =
         ui.painter()
-            .layout_no_wrap(text.to_owned(), font(&theme::LABEL), theme::TEXT_SECONDARY);
+            .layout_no_wrap(text.to_owned(), font(&theme::LABEL), theme::TEXT_MUTED);
     let (rect, _) = ui.allocate_exact_size(
-        vec2(ui.available_width(), galley.size().y + theme::S1),
+        vec2(ui.available_width(), galley.size().y + theme::SPACE_2),
         Sense::hover(),
     );
-    ui.painter().galley(rect.min, galley, theme::TEXT_SECONDARY);
+    ui.painter().galley(rect.min, galley, theme::TEXT_MUTED);
     rect
 }

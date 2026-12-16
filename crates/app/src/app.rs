@@ -850,6 +850,9 @@ fn save_ppm(path: &Path, img: &egui::ColorImage) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    // The brand icon keeps its own cyan; it does not follow the UI accent.
+    const ICON_CYAN: egui::Color32 = egui::Color32::from_rgb(0x4c, 0xc2, 0xd9);
+
     const MASTER_PNG: &[u8] = include_bytes!("../../../packaging/brand/anyplay.png");
 
     fn icon() -> Arc<egui::IconData> {
@@ -897,9 +900,9 @@ mod tests {
         assert_eq!(icon.rgba.len(), 4 * 256 * 256);
         let d = distance_from_master(&icon);
         assert!(d <= 8.0, "the window icon is {d:.2} from the master");
-        // The play triangle sits in the centre, in the selection cyan.
+        // The play triangle sits in the centre, in the icon cyan.
         let centre = 4 * (128 * 256 + 128);
-        let c = theme::SELECT_CYAN;
+        let c = ICON_CYAN;
         assert_eq!(&icon.rgba[centre..centre + 4], &[c.r(), c.g(), c.b(), 255]);
     }
 
@@ -916,7 +919,7 @@ mod tests {
             .filter(|p| p[3] > 128 && p[..3].iter().all(|&v| v > 200))
             .count();
         assert_eq!(white, 0, "{white} white pixels");
-        let c = theme::SELECT_CYAN;
+        let c = ICON_CYAN;
         let cyan = icon
             .rgba
             .chunks(4)
