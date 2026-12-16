@@ -9,7 +9,7 @@ The timeline shows every fault where it happened, says what it is on hover, and 
 - Band 52 px, track 36 px, 12 px above the track for the IN and OUT caps of ticket 086.
 - Ruler labels in file timecode (HH:MM:SS without timecode). The elapsed time leaves the band; a TO END readout (104 px) sits at the right.
 - The playhead tag shows only during a scrub.
-- Fault marks are 12 px high on the top edge, from start to end for a range, never under 4 px; red draws over amber. Hover opens a box with kind, data and time or range (several when marks overlap). A press seeks to the start.
+- Fault marks are 12 px high on the top edge, from start to end for a range, never under 4 px; marks use `lamp-error` and `lamp-warn`, and error draws over warn. Hover opens a box with kind, data and time or range (several when marks overlap). A press seeks to the start.
 - Hover on a mark outlines its sidebar entry and scrolls it into view; hover on an entry outlines its marks, through one shared hovered-event value.
 - Revision section C, Timeline band.
 

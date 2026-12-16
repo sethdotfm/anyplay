@@ -9,7 +9,7 @@ The operator starts the jobs from an ANALYZE button in the top bar, and the word
 - Renames: MEASURE FILE to ANALYZE FILE, MEASURED to ANALYZED, MEASUREMENT FAILED to ANALYSIS FAILED, the help line. Add analyze, analyzed and analysis to `approved_words.txt`, and move "analyse" out of the not-used column in SPEC 7.13. (Open question 7 asks the product owner to confirm ANALYZED and ANALYSIS FAILED; follow the revision until answered.)
 - A 280 px slot in the top bar holds ANALYZE with a caret. Its menu has ANALYZE FILE with the file length and ANALYZE RANGE, which stays disabled until ticket 087.
 - During the jobs the slot shows the job name, the percentage and CANCEL, and keeps its width. The slot is empty in live mode and in the empty state. The analyze button leaves the FILE tab; its results stay there.
-- ONE FILE ONLY becomes a 10 s amber notice after the summary, not a sidebar entry.
+- ONE FILE ONLY becomes a 10 s `status-warn` notice after the summary, not a sidebar entry.
 - Revision section C, Top bar.
 
 The target is `docs/design/ux-revision.md` and its render `docs/design/mock-revised.html`. Move your part of it into `DESIGN.md`, `docs/SPEC.md`, `theme.rs` and the labels in the same commit.

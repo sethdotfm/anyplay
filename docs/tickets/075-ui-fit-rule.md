@@ -20,7 +20,7 @@ The target is `docs/design/ux-revision.md` and its render `docs/design/mock-revi
 
 ## Depends on
 
-Nothing.
+090, for the Belay Lab UI sizes and colors.
 
 ## Parallel with
 

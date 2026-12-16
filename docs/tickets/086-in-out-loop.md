@@ -7,7 +7,7 @@ The operator marks a range on the timeline, plays it in a loop, and gets numbers
 ## Design
 
 - The range lives in the session state and lasts until the file closes.
-- Two caps (IN, OUT) above the track rest at the ends in grey with no range. With a range they are cyan, a cyan line joins them, and the track outside is darker (#1c1c1c).
+- Two caps (IN, OUT) above the track rest at the ends in grey with no range. With a range they use the accent (the range is selected to act on, revision section H), an accent line joins them, and the track outside is darker (#1c1c1c).
 - Keys: I sets IN at the playhead, O sets OUT, X clears both. If IN would be at or after OUT, the other point goes back to its end. Drag a cap in one-frame steps with the picture following; double-click a cap to clear its point.
 - LOOP (in the timeline band) is on when a range is set; Shift+L or a press turns it off. PLAY inside the range uses mpv `ab-loop-a` and `ab-loop-b`.
 - Live mode has no range, no caps and no LOOP.
@@ -40,7 +40,7 @@ The target is `docs/design/ux-revision.md` and its render `docs/design/mock-revi
 - `cap_drag_moves_in_frame_steps`
 - `cap_double_click_clears_its_point`
 - `caps_rest_at_the_ends_with_no_range`
-- `range_is_cyan_on_the_track`
+- `range_uses_accent_on_the_track`
 - `loop_is_on_when_a_range_is_set`
 - `loop_off_plays_through_out`
 - `loop_is_disabled_with_no_range`
