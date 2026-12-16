@@ -15,6 +15,7 @@ pub enum Icon {
     StepForward,
     StepBack,
     ToStart,
+    ToEnd,
 }
 
 impl Icon {
@@ -31,6 +32,7 @@ impl Icon {
             Icon::StepForward => vec![tri_r(-8.0, 12.0), bar(6.0)],
             Icon::StepBack => vec![tri_l(8.0, 12.0), bar(-8.0)],
             Icon::ToStart => vec![bar(-9.0), tri_l(8.0, 13.0)],
+            Icon::ToEnd => vec![bar(7.0), tri_r(-8.0, 13.0)],
         }
     }
 }
@@ -122,7 +124,13 @@ pub struct Button<'a> {
     elide: Elide,
     wrap: bool,
     detail: Option<&'a str>,
+    caption: Option<&'a str>,
+    glyph: Option<&'a str>,
 }
+
+/// Glyph box and its gap to the caption on a transport button.
+const GLYPH_BOX: f32 = 24.0;
+const GLYPH_GAP: f32 = 6.0;
 
 pub struct Outcome {
     pub response: Response,
@@ -145,6 +153,8 @@ impl<'a> Button<'a> {
             elide: Elide::None,
             wrap: false,
             detail: None,
+            caption: None,
+            glyph: None,
         }
     }
 
@@ -193,6 +203,18 @@ impl<'a> Button<'a> {
         self
     }
 
+    /// A short word under the glyph. The label stays the accessible name and the hover text.
+    pub fn caption(mut self, caption: &'a str) -> Self {
+        self.caption = Some(caption);
+        self
+    }
+
+    /// Mono text in the glyph box, for a button whose symbol is a number such as -1.
+    pub fn glyph_text(mut self, glyph: &'a str) -> Self {
+        self.glyph = Some(glyph);
+        self
+    }
+
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
         self
@@ -233,7 +255,11 @@ impl<'a> Button<'a> {
         // The fit rule: a label wider than a requested width widens the control, unless it wraps
         // or is a file name. The transport sizes keep their fixed width: their labels are icons.
         let width = match (self.width, fixed_width(self.size)) {
-            (Some(w), _) if self.icon.is_some() || self.wrap || cutting => w,
+            (Some(w), _)
+                if self.icon.is_some() || self.caption.is_some() || self.wrap || cutting =>
+            {
+                w
+            }
             (Some(w), _) => w.max(natural + 2.0 * pad),
             (None, Some(w)) => w,
             (None, None) => natural + 2.0 * pad,
@@ -277,7 +303,45 @@ impl<'a> Button<'a> {
             Stroke::new(1.0, look.border),
             StrokeKind::Inside,
         );
-        if let (Some(d), None) = (&detail, self.icon) {
+        if let Some(caption) = self.caption {
+            let caption_color = if look.text == theme::TEXT {
+                theme::TEXT_MUTED
+            } else {
+                look.text
+            };
+            let caption = painter.layout_no_wrap(
+                caption.to_owned(),
+                super::font(&theme::TRANSPORT_CAPTION),
+                caption_color,
+            );
+            let total = GLYPH_BOX + GLYPH_GAP + caption.size().y;
+            let top = rect.center().y - total / 2.0;
+            let glyph_center = pos2(rect.center().x, top + GLYPH_BOX / 2.0);
+            if let Some(icon) = self.icon {
+                for points in icon.polygons() {
+                    let points = points
+                        .into_iter()
+                        .map(|(x, y)| glyph_center + egui::vec2(x, y));
+                    painter.add(egui::Shape::convex_polygon(
+                        points.collect(),
+                        look.text,
+                        Stroke::NONE,
+                    ));
+                }
+            } else if let Some(glyph) = self.glyph {
+                let galley = painter.layout_no_wrap(
+                    glyph.to_owned(),
+                    super::font(&theme::READOUT),
+                    look.text,
+                );
+                painter.galley(glyph_center - galley.size() / 2.0, galley, look.text);
+            }
+            let at = pos2(
+                rect.center().x - caption.size().x / 2.0,
+                top + GLYPH_BOX + GLYPH_GAP,
+            );
+            painter.galley(at, caption, caption_color);
+        } else if let (Some(d), None) = (&detail, self.icon) {
             let label = super::elide(ui, self.label, &token, look.text, text_area, self.elide);
             let y = rect.center().y;
             painter.galley(
@@ -326,7 +390,7 @@ impl<'a> Button<'a> {
         }
 
         // An icon or a cut label does not show the whole label, so the hover text has it.
-        let hidden = self.icon.is_some() || cut;
+        let hidden = self.icon.is_some() || self.caption.is_some() || cut;
         let response = match (self.key_hint, hidden) {
             (Some(hint), true) => response.on_hover_text(format!("{} ({hint})", self.label)),
             (Some(hint), false) => response.on_hover_text(hint),

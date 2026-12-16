@@ -13,7 +13,7 @@ use egui::{Align, Color32, CursorIcon, Layout, Pos2, Rect, Sense, Stroke, Ui, Ui
 
 pub const TOP_BAR_HEIGHT: f32 = theme::TOP_BAR_HEIGHT;
 pub const TIMELINE_BAND_HEIGHT: f32 = 52.0;
-pub const TRANSPORT_BAND_HEIGHT: f32 = 88.0;
+pub const TRANSPORT_BAND_HEIGHT: f32 = 80.0;
 /// Two caption lines and the 2 x 2 grid of cells with their padding.
 pub const LOUDNESS_SECTION_HEIGHT: f32 = 128.0;
 /// The tab strip and the 180 px of tab content with their padding. Spare height above this and

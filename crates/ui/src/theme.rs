@@ -234,6 +234,15 @@ pub const TAG: TextToken = TextToken {
     line_height: None,
 };
 
+/// The caption under a transport glyph.
+pub const TRANSPORT_CAPTION: TextToken = TextToken {
+    face: Face::Next,
+    size: 11.0,
+    weight: 600,
+    letter_spacing: 0.06,
+    line_height: None,
+};
+
 pub const TYPOGRAPHY: &[(&str, TextToken)] = &[
     ("timecode", TIMECODE),
     ("readout", READOUT),
@@ -245,6 +254,7 @@ pub const TYPOGRAPHY: &[(&str, TextToken)] = &[
     ("segment", SEGMENT),
     ("cap", CAP),
     ("tag", TAG),
+    ("transport-caption", TRANSPORT_CAPTION),
     ("meter-scale", METER_SCALE),
 ];
 
@@ -289,8 +299,10 @@ pub const BUTTON_HEIGHT: f32 = 48.0;
 pub const BUTTON_PAD_X: f32 = SPACE_6;
 /// The kit has no control this tall: transport, SPEED and the empty-state buttons.
 pub const AP_TRANSPORT_H: f32 = 64.0;
-pub const BUTTON_TRANSPORT_WIDTH: f32 = 72.0;
-pub const BUTTON_TRANSPORT_PLAY_WIDTH: f32 = 112.0;
+pub const BUTTON_TRANSPORT_WIDTH: f32 = 56.0;
+/// PLAY BACKWARD: its caption is the widest.
+pub const BUTTON_TRANSPORT_WIDE_WIDTH: f32 = 72.0;
+pub const BUTTON_TRANSPORT_PLAY_WIDTH: f32 = 96.0;
 pub const CONTROL_H: f32 = 36.0;
 pub const CONTROL_H_SM: f32 = 30.0;
 pub const CONTROL_H_LG: f32 = 44.0;
@@ -489,9 +501,18 @@ pub const COMPONENTS: &[(&str, Component)] = &[
         Component {
             background: Some(SURFACE_CONTROL),
             text: Some(TEXT),
+            typography: Some("transport-caption"),
             rounded: Some(RADIUS_CONTROL),
             height: Some(AP_TRANSPORT_H),
             width: Some(BUTTON_TRANSPORT_WIDTH),
+            ..NONE
+        },
+    ),
+    (
+        "button-transport-wide",
+        Component {
+            height: Some(AP_TRANSPORT_H),
+            width: Some(BUTTON_TRANSPORT_WIDE_WIDTH),
             ..NONE
         },
     ),

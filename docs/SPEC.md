@@ -81,6 +81,8 @@ Open never reads the whole file, never builds an index, never measures loudness,
 
 The range (IN and OUT) lives in the session and lasts until the file closes. It is not saved with the file, and the same file opens again with no range. If a new IN would be at or after OUT, OUT goes back to the end of the file. If a new OUT would be at or before IN, IN goes back to the start. With a range set the loop is on, and each new range starts with it on. PLAY then starts at IN when the playhead is outside the range, and at OUT the play goes back to IN (mpv `ab-loop-a` and `ab-loop-b`; an OUT at the end of the file loops at the end). With the loop off the play runs through OUT to the end of the file.
 
+The transport band has six buttons, each a glyph over a caption: START (GO TO START), -1 FRAME, BACKWARD (PLAY BACKWARD), PLAY, +1 FRAME and END (GO TO END). PLAY reads STOP with a square glyph during a forward play, in the same box. L has a key and no button. The hover text of a button has its full label and its key.
+
 Space toggles between PLAY and STOP. Slow shuttle (K held with J or L) is out of scope.
 
 Forward shuttle above 1x keeps audio with pitch correction at 2x and has no audio at 4x and 8x. The meters show no level when audio is off.
@@ -91,7 +93,7 @@ A speed set with SPEED follows the same audio rule: audio up to 2x, no audio abo
 
 The timeline shows both, in a large monospace readout.
 
-- Timecode starts from the start timecode in the file. The probe looks for it in this order: the `timecode` tag of a timecode track, the `timecode` tag of the video track, the `timecode` tag of the container. If none exists, it is 00:00:00:00 and the readout has no badge, because a file without timecode is normal.
+- Timecode starts from the start timecode in the file. The probe looks for it in this order: the `timecode` tag of a timecode track, the `timecode` tag of the video track, the `timecode` tag of the container. If none exists, it is 00:00:00:00 and the readout caption reads TIMECODE NOT SET in the caution color (SPEC 7.7).
 - Drop-frame applies when the tag has a semicolon before the frames and the frame rate is 29.97 or 59.94.
 - The frame number is `round((playhead - first frame time) x frame rate)`. It is approximate and has "~" before it until a packet scan finishes. After the scan, the number comes from the scan and the mark goes away.
 - If the header probe marks the file as variable frame rate, the timecode has the "~" mark too.
@@ -267,14 +269,14 @@ The loudness section is 128 px high. At the 440 px minimum column the longest li
   - LOOP is selected while the loop is on and disabled with no range. A press or Shift+L turns the loop off and on. Live mode has none of these.
 - Fault marks show every fault event, 12 px high on the top edge of the track. A mark runs from the start to the end of its event and is never under 4 px wide; red draws over amber. The hover box over the band gives kind, data, and time or range for each mark under the pointer, warnings first. A press on a mark goes to its start.
 - A mark and its sidebar entry (section 7.4) link through one hovered event: hover on a mark gives its entry the hover fill and a 1 px outline and scrolls it into view, and hover on an entry outlines its marks.
-- The readout shows the timecode, the frame number, the frame rate and "DF" for drop-frame. An approximate frame number has "~" before it (section 4.4).
+- The readout has three lines. The caption reads TIMECODE, TIMECODE · DF for drop-frame, or TIMECODE NOT SET in the caution color when the file has no timecode. Then the timecode, then FRAME with the frame number. An approximate frame number has "~" before it (section 4.4). The frame rate is in the fact strip. In live mode the caption reads TIME SINCE OPEN and the readout has no frame line.
 - The transport buttons and keys are in section 4.3. The speed readout shows the shuttle speed.
 - The speed readout is a button (SPEED, 104 x 64 px) at the right end of the transport band, with the caption over the value. The value has one format and one type size (Mono 20 px): a reserved sign column, one digit, a point, two decimals and the times sign, for example " 1.00x" and "-2.00x". Live mode has no SPEED button.
   - Press and drag left or right: the speed changes by 0.25x for each 12 px of travel, from 0.25x to 4x. The drag starts after 4 px of travel, so a press with less travel is a click. A drag that starts during a backward play keeps the sign, and right is faster.
   - Click: when the double-click time passes with no second press, a menu opens above the button as wide as the button, with six 40 px rows: 0.25x, 0.50x, 1.00x, 1.50x, 2.00x and 4.00x. The current speed is selected. A pick sets that speed; a press outside the menu, a press on SPEED or Esc closes it.
   - Double click: the speed goes to 1.00x and the menu does not open. egui reports the first click of a double click as a click, so the menu waits out the double-click time.
   - Hover text: "Drag to set the speed. Press two times to set 1.00x."
-  - When the band is narrow, the gaps between the transport buttons shrink to 4 px, then the gaps around the readout, and FRAME leaves the detail line, so that the timecode and SPEED both fit at 1280 px.
+  - The band is 80 px high. The six buttons, the readout and SPEED fit at 1280 px with no gap that shrinks.
 
 ### 7.8 Tabs
 
@@ -369,7 +371,7 @@ Every label comes from this table, from the field names in section 7.8, or from 
 | CLOSE | End the session | Eject, unload, exit |
 | PLAY | Move forward in time at a speed | Run, start |
 | STOP | Hold on the current frame | Pause, halt |
-| GO TO | Move the playhead to a named place | Jump, skip, seek |
+| GO TO | Move the playhead to a named place. On a transport button the caption is the short form: START, END | Jump, skip, seek |
 | ANALYZE | Start the jobs. ANALYZE FILE reads the whole file | Scan, measure, calculate |
 | CANCEL | End the jobs or a sheet with no result | Stop, abort |
 | RESET | Clear held values, or send a range point back to its end | Clear, zero |

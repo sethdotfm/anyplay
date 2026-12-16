@@ -32,8 +32,8 @@ fn transport_buttons_return_actions() {
         (labels::STEP_BACK, Action::StepBack),
         (labels::PLAY_BACKWARD, Action::PlayBackward),
         (labels::PLAY, Action::Play),
-        (labels::PLAY_FORWARD, Action::ShuttleForward),
         (labels::STEP_FORWARD, Action::StepForward),
+        (labels::GO_TO_END, Action::GoToEnd),
     ];
     for (n, (label, action)) in expected.iter().enumerate() {
         h.get_by_label(label).click();
@@ -41,7 +41,7 @@ fn transport_buttons_return_actions() {
         assert_eq!(h.state().actions.len(), n + 1, "{label}");
         assert_eq!(h.state().actions.last(), Some(action), "{label}");
     }
-    // While playing, the 112 px button is STOP and returns Stop.
+    // While playing, the 96 px button is STOP and returns Stop.
     let mut h = band(playing(), W1440);
     assert!(h.query_by_label(labels::PLAY).is_none());
     h.get_by_label(labels::STOP).click();
@@ -57,8 +57,8 @@ fn transport_has_the_six_buttons_of_the_mock() {
         labels::STEP_BACK,
         labels::PLAY_BACKWARD,
         labels::PLAY,
-        labels::PLAY_FORWARD,
         labels::STEP_FORWARD,
+        labels::GO_TO_END,
     ];
     let rects: Vec<Rect> = order.iter().map(|l| h.get_by_label(l).rect()).collect();
     for pair in rects.windows(2) {
@@ -68,7 +68,10 @@ fn transport_has_the_six_buttons_of_the_mock() {
             "gap between buttons"
         );
     }
-    assert!(h.query_by_label(labels::GO_TO_END).is_none());
+    assert!(
+        h.query_by_label(labels::PLAY_FORWARD).is_none(),
+        "L is a key, not a button"
+    );
     assert!(
         h.query_by_label(labels::STOP).is_none(),
         "no separate STOP button"
@@ -78,22 +81,18 @@ fn transport_has_the_six_buttons_of_the_mock() {
 #[test]
 fn transport_button_sizes() {
     let h = band(testing::normal_file(), W1440);
-    for label in [
-        labels::GO_TO_START,
-        labels::PLAY_BACKWARD,
-        labels::STEP_FORWARD,
-    ] {
+    let expected = [
+        (labels::GO_TO_START, 56.0),
+        (labels::STEP_BACK, 56.0),
+        (labels::PLAY_BACKWARD, 72.0),
+        (labels::PLAY, 96.0),
+        (labels::STEP_FORWARD, 56.0),
+        (labels::GO_TO_END, 56.0),
+    ];
+    for (label, width) in expected {
         let r = h.get_by_label(label).rect();
-        assert_eq!(
-            (r.width(), r.height()),
-            (theme::BUTTON_TRANSPORT_WIDTH, theme::AP_TRANSPORT_H)
-        );
+        assert_eq!((r.width(), r.height()), (width, 64.0), "{label}");
     }
-    let play = h.get_by_label(labels::PLAY).rect();
-    assert_eq!(
-        (play.width(), play.height()),
-        (theme::BUTTON_TRANSPORT_PLAY_WIDTH, theme::AP_TRANSPORT_H)
-    );
 }
 
 fn playing() -> ViewModel {
@@ -126,7 +125,6 @@ fn transport_active_button_is_selected() {
         "the toggle is selected while playing"
     );
     assert!(!is_selected(&h, labels::PLAY_BACKWARD));
-    assert!(!is_selected(&h, labels::PLAY_FORWARD));
 
     let mut h = band(testing::normal_file(), W1440);
     h.run();
@@ -146,7 +144,10 @@ fn transport_active_button_is_selected() {
     vm.transport.speed = 4.0;
     let mut h = band(vm, W1440);
     h.run();
-    assert!(is_selected(&h, labels::PLAY_FORWARD));
+    assert!(
+        is_selected(&h, labels::STOP),
+        "a forward shuttle shows STOP, selected"
+    );
 }
 
 fn seek_actions(h: &Harness<Panel>) -> Vec<Action> {
@@ -332,24 +333,18 @@ fn drop_frame() -> ViewModel {
 }
 
 #[test]
-fn readout_shows_df() {
+fn readout_shows_df_in_the_caption_only() {
     for size in [W1440, W1280] {
         let mut h = band(drop_frame(), size);
         h.run();
         let all = texts(&h);
         assert!(all.iter().any(|t| t == "10:04:41;13"), "{all:?}");
         assert!(
-            all.iter()
-                .any(|t| t.contains(labels::DF) && t.contains("29.97")),
-            "{all:?}"
+            !all.iter()
+                .any(|t| t.contains("29.97") || t.contains(labels::FPS)),
+            "the frame rate left the readout: {all:?}"
         );
     }
-    let mut h = band(testing::normal_file(), W1440);
-    h.run();
-    assert!(
-        !texts(&h).iter().any(|t| t.contains(labels::DF)),
-        "DF on a non-drop timecode"
-    );
 }
 
 #[test]
@@ -378,10 +373,7 @@ fn readout_units() {
         let mut h = band(vm, size);
         h.run();
         let all = texts(&h);
-        assert!(
-            all.iter().any(|t| t.contains("25 fps")),
-            "{size:?}: {all:?}"
-        );
+        assert!(all.iter().any(|t| t == "FRAME 300"), "{size:?}: {all:?}");
         assert!(
             all.iter().any(|t| t.contains("2.00\u{00d7}")),
             "{size:?}: {all:?}"
@@ -396,8 +388,11 @@ fn readout_fits_beside_the_buttons_at_every_size() {
             let mut h = band(vm, size);
             h.run();
             let r = region(size).transport;
-            let buttons_right = h.get_by_label(labels::STEP_FORWARD).rect().right();
+            let buttons_right = h.get_by_label(labels::GO_TO_END).rect().right();
             for (text, rect) in text_rects(&h) {
+                if rect.right() <= buttons_right {
+                    continue;
+                }
                 assert!(
                     rect.right() <= r.right() - theme::SPACE_5 + 0.5,
                     "{size:?}: {text:?} runs past the band: {rect:?}"
@@ -407,7 +402,7 @@ fn readout_fits_beside_the_buttons_at_every_size() {
                     "{size:?}: {text:?} overlaps the buttons: {rect:?}"
                 );
             }
-            for label in [labels::GO_TO_START, labels::STEP_FORWARD] {
+            for label in [labels::GO_TO_START, labels::GO_TO_END] {
                 let b = h.get_by_label(label).rect();
                 assert!(r.contains_rect(b), "{size:?}: {label} outside the band");
             }
@@ -419,7 +414,7 @@ fn readout_fits_beside_the_buttons_at_every_size() {
 fn transport_disabled_in_live() {
     let mut h = band(testing::live(), W1440);
     h.run();
-    for label in [labels::PLAY, labels::PLAY_FORWARD, labels::GO_TO_START] {
+    for label in [labels::PLAY, labels::STEP_FORWARD, labels::GO_TO_START] {
         h.get_by_label(label).click();
         h.run();
     }
@@ -427,7 +422,13 @@ fn transport_disabled_in_live() {
     let r = h.get_by_label(labels::PLAY).rect();
     assert_eq!(polygon_fills_in(&h, r), [theme::TEXT_DISABLED]);
     let all = texts(&h);
-    assert_eq!(all, ["00:00:07:12"], "live shows only the time since open");
+    assert!(all.iter().any(|t| t == "00:00:07:12"), "{all:?}");
+    assert!(all.iter().any(|t| t == labels::TIME_SINCE_OPEN), "{all:?}");
+    assert!(
+        !all.iter()
+            .any(|t| t.contains(labels::FRAME) && t != labels::FRAME),
+        "live has no frame line: {all:?}"
+    );
 }
 
 #[test]
@@ -959,17 +960,15 @@ fn speed_button_size_and_place() {
 
 #[test]
 fn readout_fits_beside_the_speed_button_with_vfr_mark() {
-    // The 104 px speed button leaves the "~" timecode 39 px short at 1280 until the transport
-    // buttons shrink to their revised widths; that ticket restores W1280 here.
-    for size in [W1440] {
+    for size in [W1440, W1280] {
         let mut vm = drop_frame();
         vm.transport.timecode = "~10:04:41;13".into();
         let mut h = band(vm, size);
         h.run();
         let b = speed_button(&h);
-        let buttons_right = h.get_by_label(labels::STEP_FORWARD).rect().right();
+        let buttons_right = h.get_by_label(labels::GO_TO_END).rect().right();
         for (text, rect) in text_rects(&h) {
-            if b.contains_rect(rect) {
+            if b.contains_rect(rect) || rect.right() <= buttons_right {
                 continue;
             }
             assert!(
@@ -982,4 +981,198 @@ fn readout_fits_beside_the_speed_button_with_vfr_mark() {
             );
         }
     }
+}
+
+fn text_rect(h: &Harness<Panel>, text: &str) -> Rect {
+    let found: Vec<Rect> = text_rects(h)
+        .into_iter()
+        .filter(|(t, _)| t == text)
+        .map(|(_, r)| r)
+        .collect();
+    assert_eq!(found.len(), 1, "{text:?} painted {} times", found.len());
+    found[0]
+}
+
+#[test]
+fn transport_buttons_have_captions() {
+    for size in [W1440, W1280] {
+        let mut h = band(testing::normal_file(), size);
+        h.run();
+        // (button, caption, glyph text instead of an icon)
+        let faces = [
+            (labels::GO_TO_START, "START", None),
+            (labels::STEP_BACK, "FRAME", Some("\u{2212}1")),
+            (labels::PLAY_BACKWARD, "BACKWARD", None),
+            (labels::PLAY, "PLAY", None),
+            (labels::STEP_FORWARD, "FRAME", Some("+1")),
+            (labels::GO_TO_END, "END", None),
+        ];
+        for (label, caption, glyph) in faces {
+            let button = h.get_by_label(label).rect();
+            let inside: Vec<(String, Rect)> = text_rects(&h)
+                .into_iter()
+                .filter(|(_, r)| button.contains_rect(*r))
+                .collect();
+            let cap: Vec<_> = inside.iter().filter(|(t, _)| t == caption).collect();
+            assert_eq!(
+                cap.len(),
+                1,
+                "{size:?} {label}: caption {caption:?} in {inside:?}"
+            );
+            let cap = cap[0].1;
+            assert_eq!(
+                text_color_in(&h, button, caption),
+                Some(theme::TEXT_MUTED),
+                "{label}: caption color"
+            );
+            assert!(
+                cap.width() <= button.width() - 8.0,
+                "{label}: caption {cap:?} is too wide for {button:?}"
+            );
+            match glyph {
+                Some(g) => {
+                    let (_, gr) = inside.iter().find(|(t, _)| t == g).expect(g);
+                    assert!(gr.bottom() <= cap.top(), "{label}: glyph over caption");
+                    assert_eq!(gr.center().x.round(), button.center().x.round(), "{label}");
+                }
+                None => {
+                    let icon_fills = polygon_fills_in(&h, button);
+                    assert!(!icon_fills.is_empty(), "{label}: no glyph drawn");
+                }
+            }
+            // The caption sits under the glyph and the pair is centered in the 64 px height.
+            assert!(cap.center().x.round() - button.center().x.round() <= 1.0);
+            assert!(cap.top() > button.center().y - 4.0, "{label}: caption low");
+        }
+        // The full STE label is the accessible name, and the hover text keeps the key.
+        assert!(h.query_by_label(labels::GO_TO_END).is_some());
+    }
+}
+
+/// Color of a painted text that lies inside `region`.
+fn text_color_in<S>(h: &Harness<S>, region: Rect, text: &str) -> Option<egui::Color32> {
+    shapes(h).into_iter().find_map(|s| match s {
+        egui::Shape::Text(t)
+            if t.galley.text() == text && region.contains_rect(t.visual_bounding_rect()) =>
+        {
+            Some(t.galley.job.sections[0].format.color)
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn play_button_reads_stop_during_a_play() {
+    let mut h = band(testing::normal_file(), W1440);
+    h.run();
+    let play = h.get_by_label(labels::PLAY).rect();
+    assert!(texts(&h).iter().any(|t| t == "PLAY"));
+    assert!(!texts(&h).iter().any(|t| t == "STOP"));
+    let flat = polygon_fills_in(&h, play).len();
+    assert_eq!(flat, 1, "a triangle");
+
+    let mut h = band(playing(), W1440);
+    h.run();
+    let stop = h.get_by_label(labels::STOP).rect();
+    assert_eq!(stop.width(), 96.0, "same box as PLAY");
+    let all = texts(&h);
+    assert!(all.iter().any(|t| t == "STOP"), "{all:?}");
+    assert!(!all.iter().any(|t| t == "PLAY"), "{all:?}");
+    assert_eq!(polygon_fills_in(&h, stop).len(), 2, "two bars");
+    h.get_by_label(labels::STOP).click();
+    h.run();
+    assert_eq!(h.state().actions, [Action::Stop]);
+}
+
+fn caption_of(h: &Harness<Panel>) -> (String, egui::Color32) {
+    let all = text_rects(h);
+    let tc = all
+        .iter()
+        .find(|(t, _)| {
+            t.chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit() || c == '~')
+        })
+        .expect("timecode")
+        .1;
+    let (text, _) = all
+        .iter()
+        .find(|(t, r)| t.starts_with("TIME") && r.bottom() <= tc.top() + 2.0)
+        .cloned()
+        .expect("readout caption");
+    let color = text_color(h, &text).unwrap();
+    (text, color)
+}
+
+#[test]
+fn readout_caption_says_not_set_without_file_timecode() {
+    let mut vm = testing::normal_file();
+    vm.transport.timecode_not_set = true;
+    vm.transport.timecode = "00:00:12:05".into();
+    let mut h = band(vm, W1440);
+    h.run();
+    let (text, color) = caption_of(&h);
+    assert_eq!(text, labels::TIMECODE_NOT_SET);
+    assert_eq!(
+        Some(color),
+        anyplay_ui::caution::color(labels::TIMECODE_NOT_SET)
+    );
+
+    let mut h = band(testing::normal_file(), W1440);
+    h.run();
+    let (text, color) = caption_of(&h);
+    assert_eq!(text, "TIMECODE");
+    assert_eq!(color, theme::TEXT_MUTED);
+}
+
+#[test]
+fn readout_caption_says_df_for_drop_frame() {
+    for size in [W1440, W1280] {
+        let mut h = band(drop_frame(), size);
+        h.run();
+        let (text, color) = caption_of(&h);
+        assert_eq!(text, "TIMECODE \u{00b7} DF", "{size:?}");
+        assert_eq!(color, theme::TEXT_MUTED);
+    }
+}
+
+#[test]
+fn transport_fits_at_1280_with_no_shrink() {
+    let mut gaps = Vec::new();
+    for size in [W1440, W1280] {
+        let mut vm = drop_frame();
+        vm.transport.timecode = "~10:04:41;13".into();
+        vm.transport.frame_approximate = true;
+        let mut h = band(vm, size);
+        h.run();
+        let order = [
+            labels::GO_TO_START,
+            labels::STEP_BACK,
+            labels::PLAY_BACKWARD,
+            labels::PLAY,
+            labels::STEP_FORWARD,
+            labels::GO_TO_END,
+        ];
+        let rects: Vec<Rect> = order.iter().map(|l| h.get_by_label(l).rect()).collect();
+        let between: Vec<f32> = rects
+            .windows(2)
+            .map(|p| p[1].left() - p[0].right())
+            .collect();
+        let r = region(size).transport;
+        assert_eq!(r.height(), 80.0);
+        let speed = speed_button(&h);
+        let readout_left = rects[5].right() + theme::SPACE_6;
+        let line = text_rect(&h, "FRAME ~300");
+        let tc = text_rect(&h, "~10:04:41;13");
+        for rect in [line, tc] {
+            assert!(rect.left() >= readout_left - 0.5, "{size:?}: {rect:?}");
+            assert!(
+                rect.right() <= speed.left(),
+                "{size:?}: {rect:?} under SPEED"
+            );
+        }
+        assert!(speed.right() <= r.right(), "{size:?}");
+        gaps.push((between, readout_left - r.left()));
+    }
+    assert_eq!(gaps[0], gaps[1], "no gap shrinks at 1280");
 }

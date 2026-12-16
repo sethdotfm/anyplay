@@ -511,6 +511,8 @@ pub struct Transport {
     /// The frame number is approximate, so it shows "~" (SPEC 4.4).
     pub frame_approximate: bool,
     pub frame_rate: Option<f64>,
+    /// The file has no timecode, so the count starts at zero (SPEC 4.4).
+    pub timecode_not_set: bool,
 }
 
 impl Default for Transport {
@@ -525,6 +527,7 @@ impl Default for Transport {
             frame_number: None,
             frame_approximate: false,
             frame_rate: None,
+            timecode_not_set: false,
         }
     }
 }
