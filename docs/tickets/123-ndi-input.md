@@ -12,8 +12,8 @@ The operator checks INSTALL NDI PLUGIN in the settings, and the NDI sources on t
 - Settings row: INSTALL NDI PLUGIN in the SETTINGS panel, the same row as 113 with the same four states: NOT INSTALLED, INSTALLING with a spinner, INSTALLED with the version, FAILED with the reason in plain words. Checking it downloads `anyplay-ndi-<platform>` from the release `ndi-v<version>` on `sethdotfm/anyplay` over HTTPS, checks the SHA-256 published next to it, and installs it in the per-user app data folder (`AnyPlay/plugins/ndi`). Unchecking removes it. Nothing downloads before the box is checked.
 - Without the NDI runtime, the row says so and links to the NDI download page. AnyPlay never ships the NDI runtime or NDI Tools.
 - Attribution, as the NDI SDK license asks: the row carries the line "NDI® is a registered trademark of Vizrt NDI AB.", the package notices carry the same line and the link https://ndi.video, and the UI uses "NDI" only as the name of the protocol.
-- Sources: each NDI source shows as a `Camera` with the id prefix `ndi:` and the full source name (`HOST (SOURCE)`). The list puts them after cameras and cards, grouped by host and sorted by name inside a group, and shows `NDI · HOST · SOURCE`. NDI audio shows as the source's `AudioInput` (`NDI AUDIO · <n> CH`).
-- Receive full NDI and NDI HX (H.264 and HEVC). The helper asks for the highest bandwidth. The format of the source is a fact in the live fact strip: `NDI`, `NDI HX`, the frame rate, and the bandwidth (`HIGHEST`, `LOWEST`). An NDI source has no fixed mode list: the source sets size and rate, so the mode list holds the one current format.
+- Sources: each NDI source shows as a `Camera` with the id prefix `ndi:` and the full source name (`HOST (SOURCE)`). The list puts them after cameras and cards, grouped by host and sorted by name inside a group, and shows `NDI · HOST · SOURCE`. NDI audio shows as the source's `AudioInput` with the same id (`NDI · HOST · SOURCE · AUDIO`). NDI tells the channel count only after open, so the name has no count.
+- Receive full NDI and NDI HX (H.264 and HEVC). The helper asks for the highest bandwidth. The standard SDK gives decoded frames and does not name the sender's codec; telling HX apart needs the NDI Advanced SDK or a later check, and until then the helper reports full NDI. The format of the source is a fact in the live fact strip: `NDI`, `NDI HX`, the frame rate, and the bandwidth (`HIGHEST`, `LOWEST`). An NDI source has no fixed mode list: the source sets size and rate, so the mode list holds the one current format.
 - Live clock: the NDI timecode (100 ns ticks) becomes HH:MM:SS:FF at the source's rate and feeds the `LiveClock` seam of 113 and the clock of ticket 109. A synthesized timecode (the NDI "no timecode" value) leaves the clock of ticket 109 as it is.
 - Build and CI: `cargo xtask ndi-helper` and a CI job build the helper only when `NDI_SDK_DIR` is set (a secret in CI, a path on a developer machine). The release upload step stays disabled until the legal check in ADR 0013 is done. The main build and its tests never need the SDK.
 - Tests use a fake helper that speaks the NDI messages, so the protocol, the install, the checksum failure, the removal, the source list and the timecode are testable without a network source.
@@ -23,9 +23,9 @@ The operator checks INSTALL NDI PLUGIN in the settings, and the NDI sources on t
 - `crates/ndi/` (new package `anyplay-ndi-client`: messages, helper client, install, timecode)
 - `helpers/ndi/` (the helper program source, built only with the SDK)
 - `crates/capture/src/ndi.rs`, one `pub mod` line in `crates/capture/src/lib.rs`, `crates/capture/Cargo.toml`
-- `crates/ui/src/panels/settings_panel.rs` (the INSTALL NDI PLUGIN row), `crates/ui/src/model.rs`, `crates/ui/src/action.rs` (own block)
-- `crates/app/src/settings.rs` (the `ndi` flag)
-- `xtask/src/ndi.rs`, `.github/workflows/ndi-helper.yml`
+- `crates/ui/src/panels/settings_panel.rs` (the INSTALL NDI PLUGIN row; the DeckLink row and the NDI row share one function), `crates/ui/src/model.rs`, `crates/ui/src/action.rs` (own block), `crates/ui/tests/settings_panel.rs`
+- `crates/app/src/settings.rs` (the `ndi` flag), `crates/app/tests/settings.rs`
+- `xtask/src/ndi.rs`, the `ndi-helper` line in `xtask/src/main.rs`, `.github/workflows/ndi-helper.yml`
 - `docs/adr/0013-decklink-helper-program.md` (the NDI section), `docs/SPEC.md` (a short section for NDI), `crates/ui/src/labels.rs`, `approved_words.txt`
 
 ## Depends on
