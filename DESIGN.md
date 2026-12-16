@@ -29,6 +29,7 @@ colors:
   lamp-idle: "#b57bff"
   status-info: "#45bdf0"
   confirm: "#5ccf8f"
+  ap-timeline-outside: "#1c1c1c"
   ap-video-surround: "#000000"
   ap-meter-track: "#1f1f1f"
   ap-meter-peak: "#6e6e6e"
@@ -78,6 +79,11 @@ typography:
     fontSize: "14px"
     fontWeight: 600
     letterSpacing: "0.02em"
+  cap:
+    fontFamily: "Atkinson Hyperlegible Next"
+    fontSize: "11px"
+    fontWeight: 600
+    letterSpacing: "0.04em"
   meter-scale:
     fontFamily: "Atkinson Hyperlegible Mono"
     fontSize: "11px"
@@ -202,6 +208,18 @@ components:
   timeline-mark:
     height: "12px"
     width: "4px"
+  timeline-cap:
+    backgroundColor: "{colors.text-disabled}"
+    textColor: "{colors.text-on-accent}"
+    typography: "{typography.cap}"
+    rounded: "{rounded.mark}"
+    height: "12px"
+    padding: "0 3px"
+  timeline-range:
+    backgroundColor: "{colors.accent}"
+    width: "2px"
+  timeline-outside:
+    backgroundColor: "{colors.ap-timeline-outside}"
   timeline-to-end:
     textColor: "{colors.text-muted}"
     typography: "{typography.data}"
@@ -383,6 +401,7 @@ Radius 8px (`control`) on buttons, cells and inputs, 10px (`panel`) on menus and
   - **Hover**: while the pointer is over the track and no scrub is held, a 1px text-muted line follows it, with a **hover tag** (12px, `surface-base` fill, text text) in the strip above the track, so it never covers a mark.
   - **Ruler**: major ticks (1px × 6px, text-muted) at each labelled time inside the file, minor ticks (1px × 3px, text-disabled) between them, both on the bottom edge. Labels are file timecode in meter-scale Mono, or `HH:MM:SS` without a timecode, and start 4px right of their tick.
   - **Fault marks** (`timeline-mark`): 12px high on the top edge of the track, `lamp-warn` or `lamp-error`, from the start to the end of the event and never under 4px wide. Red draws over amber. The hover box `mark-tip` (`surface-raised`, 1px `edge-soft` border, 4px level bar) sits above the band and lists kind, data and time or range for each mark under the pointer, warnings first. A mark that the pointer or its sidebar entry hovers has a 1px `text` outline.
+  - **IN and OUT** (SPEC 7.7): two caps (`timeline-cap`, `cap` type) in the strip above the track. The IN cap grows right of its point and the OUT cap left of it. With no range they rest at the track ends in `text-disabled`. With a range the caps, a 2px line at each point down through the track and a 2px line along the top edge between them (`timeline-range`) are `accent`, with `text-on-accent` ink, because the range is selected to act on. The track outside the range is `timeline-outside`. A tag over a cap hides that cap. LOOP is a compact button between the track and the to-end readout: selected while the loop is on, disabled with no range.
   - **To end** (`timeline-to-end`): caption TO END over the time left with a minus sign, in Mono 14px, text-muted.
 - **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; yellow outline when a value is assumed.
 - **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; yellow outline when a value is assumed. A track with alpha adds a grey "ALPHA" tag.

@@ -244,6 +244,7 @@ fn view_model_covers_spec() {
         occurrences,   // 9: events grouped by kind and channel set
         picture,       // 7.9 badges, 7.14 picture error, aspect
         transport,     // 4.3, 4.4, 7.7: buttons, timecode, speed
+        range,         // 4.3, 7.7: IN and OUT points and the loop
         marks,         // 7.7: fault marks on the timeline
         video_in,      // 7.11
         mode,          // 7.11
@@ -265,6 +266,7 @@ fn view_model_covers_spec() {
         occurrences,
         picture,
         transport,
+        range,
         marks,
         video_in,
         mode,

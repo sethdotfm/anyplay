@@ -49,6 +49,14 @@ fn keymap_complete() {
     assert_eq!(find(Key::W, CMD), Binding::Action(Action::Close));
     // SPEC 7.15: the alpha view key. The picture control reads it, as the meters read 1 to 0.
     assert_eq!(find(Key::A, NONE), Binding::AlphaView);
+    // SPEC 4.3: the range keys. Shift+L is the loop and plain L is still the shuttle.
+    assert_eq!(find(Key::I, NONE), Binding::Action(Action::MarkIn));
+    assert_eq!(find(Key::O, NONE), Binding::Action(Action::MarkOut));
+    assert_eq!(find(Key::X, NONE), Binding::Action(Action::ClearRange));
+    assert_eq!(
+        find(Key::L, keys::SHIFT),
+        Binding::Action(Action::ToggleLoop)
+    );
     // SPEC 7.5: 1 to 9 are channels 1 to 9, and 0 is channel 10.
     let numbers = [
         Key::Num1,
@@ -153,12 +161,17 @@ fn held_keys_repeat_only_for_frame_steps() {
     assert_eq!(hold(Key::Space), (1, 0));
     assert_eq!(hold(Key::L), (1, 0));
     assert_eq!(hold(Key::ArrowRight), (1, 1));
-    // Cmd+Shift+O is the camera, not the file dialog; plain O does nothing.
+    // Cmd+Shift+O is the camera, not the file dialog.
     assert_eq!(
         frame(&ctx, vec![key_event(Key::O, CMD_SHIFT, false)], false),
         vec![Binding::Action(Action::OpenCamera)]
     );
-    assert!(frame(&ctx, vec![key_event(Key::O, NONE, false)], false).is_empty());
+    // Plain O is OUT (SPEC 4.3). A new context, because the O key is still down in this one.
+    let fresh = egui::Context::default();
+    assert_eq!(
+        frame(&fresh, vec![key_event(Key::O, NONE, false)], false),
+        vec![Binding::Action(Action::MarkOut)]
+    );
 }
 
 #[test]

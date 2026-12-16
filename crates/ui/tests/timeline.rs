@@ -376,8 +376,9 @@ fn to_end_readout_has_minus_sign() {
 fn ruler_labels_use_file_timecode() {
     let h = line(testing::normal_file(), W1440);
     let shown = texts(&h);
-    // Whole-second ticks, 30 s apart, from the start timecode of the file.
-    for l in ["01:00:00:05", "01:00:30:05", "01:02:00:05"] {
+    // Whole-second ticks, 30 s apart, from the start timecode of the file. The label at the end
+    // of the file drops out here: the LOOP button took the room that its pushed-in place needs.
+    for l in ["01:00:00:05", "01:00:30:05", "01:01:30:05"] {
         assert!(shown.iter().any(|t| t == l), "{l} in {shown:?}");
         assert_eq!(text_color(&h, l), Some(theme::TEXT_MUTED), "{l}");
     }
@@ -386,7 +387,7 @@ fn ruler_labels_use_file_timecode() {
     vm.transport.timecode.clear();
     let h = line(vm, W1440);
     let shown = texts(&h);
-    for l in ["00:00:00", "00:00:30", "00:02:00"] {
+    for l in ["00:00:00", "00:00:30", "00:01:30"] {
         assert!(shown.iter().any(|t| t == l), "{l} in {shown:?}");
     }
     // The widest label never touches the next one at the narrowest window.

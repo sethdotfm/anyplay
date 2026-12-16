@@ -11,7 +11,8 @@ use anyplay_capture::{Camera, Devices, Media, Mode, Pending, Permission, Request
 use anyplay_player::live::{LiveError, LiveRequest, Permissions};
 use anyplay_player::video_info::VideoReport;
 use anyplay_probe::{MediaInfo, start_timecode};
-use anyplay_ui::model::{Badge, Fault, FaultEvent, FaultKind, Job, Mark, Selector, Tabs};
+use anyplay_ui::action::Action;
+use anyplay_ui::model::{Badge, Fault, FaultEvent, FaultKind, Job, Mark, Range, Selector, Tabs};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -192,6 +193,8 @@ pub struct Session {
     drops: DropLog,
     /// Faults that clear on their own: a kind and when it was noted.
     transient: Vec<(FaultKind, Instant)>,
+    /// The IN and OUT points. Not saved: they last until the file closes.
+    range: Range,
     live: LiveCtx,
 }
 
@@ -253,6 +256,7 @@ impl Session {
             dropped_first_time: None,
             drops: DropLog::default(),
             transient: Vec::new(),
+            range: Range::default(),
             live: LiveCtx {
                 capture: Arc::new(live::SystemCapture),
                 access: Arc::new(live::NoAccess),
@@ -303,6 +307,46 @@ impl Session {
         {
             p.command(cmd, now);
         }
+    }
+
+    pub fn range(&self) -> Range {
+        self.range
+    }
+
+    /// Runs the IN and OUT actions. Only a file that plays has a range. Returns true when
+    /// `action` is one of them.
+    pub fn range_action(&mut self, action: &Action) -> bool {
+        let is_range = matches!(
+            action,
+            Action::MarkIn
+                | Action::MarkOut
+                | Action::SetIn(_)
+                | Action::SetOut(_)
+                | Action::ClearIn
+                | Action::ClearOut
+                | Action::ClearRange
+                | Action::ToggleLoop
+        );
+        if !is_range || !matches!(self.state, State::Ready { .. }) {
+            return is_range;
+        }
+        let st = self.transport();
+        let (before, d) = (self.range, st.duration);
+        match action {
+            Action::MarkIn => self.range.set_in(st.position, d),
+            Action::MarkOut => self.range.set_out(st.position, d),
+            Action::SetIn(t) => self.range.set_in(*t, d),
+            Action::SetOut(t) => self.range.set_out(*t, d),
+            Action::ClearIn => self.range.clear_in(),
+            Action::ClearOut => self.range.clear_out(),
+            Action::ClearRange => self.range.clear(),
+            Action::ToggleLoop => self.range.toggle_loop(),
+            _ => {}
+        }
+        if self.range != before {
+            self.command(Cmd::SetLoop(self.range.loop_bounds(d)), 0.0);
+        }
+        true
     }
 
     /// True when the meters moved, so the window should repaint soon.
@@ -402,6 +446,7 @@ impl Session {
     }
 
     fn release(&mut self) {
+        self.range.clear();
         self.live.waiting = None;
         self.opened_at = None;
         // Dropping the probe and the jobs kills their children and waits for them.

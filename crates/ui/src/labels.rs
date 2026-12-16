@@ -50,6 +50,9 @@ labels! {
         FILL = "FILL";
         KEY = "KEY";
         FILL_KEY = "FILL + KEY";
+        IN = "IN";
+        OUT = "OUT";
+        LOOP = "LOOP";
     }
 
     // Alarm sidebar and picture area states (SPEC 9) and the sidebar itself (SPEC 7.4).
@@ -200,6 +203,8 @@ labels! {
         ANYPLAY = "AnyPlay";
         HWDEC_NOTE = "Applies at the next open.";
         COLOR_NOTE = "Uses the display profile.";
+        HELP_CAP_IN = "Drag to set IN. Press two times to reset.";
+        HELP_CAP_OUT = "Drag to set OUT. Press two times to reset.";
         HELP_SPEED = "Drag to set the speed. Press two times to set 1.00\u{00d7}.";
         HELP_CAMERA_MAC = "Open System Settings, then Privacy and Security, then Camera.";
         HELP_CAMERA_WINDOWS = "Open Settings, then Privacy and security, then Camera.";
@@ -221,7 +226,9 @@ labels! {
         KEY_CMD = "Cmd";
         KEY_CTRL = "Ctrl";
         KEY_SHIFT = "Shift";
+        KEY_I = "I";
         KEY_O = "O";
+        KEY_X = "X";
         KEY_W = "W";
         KEY_A = "A";
     }

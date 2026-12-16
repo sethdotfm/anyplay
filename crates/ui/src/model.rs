@@ -433,6 +433,99 @@ impl Default for Transport {
     }
 }
 
+/// The IN and OUT points of the open file, in seconds (SPEC 4.3, 7.7). `None` is the end of the
+/// file that the point belongs to: the start for IN, the end for OUT.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Range {
+    pub in_point: Option<f64>,
+    pub out_point: Option<f64>,
+    /// The operator has not turned the loop off. Each new range starts with it on.
+    loop_enabled: bool,
+}
+
+impl Range {
+    pub fn is_set(&self) -> bool {
+        self.in_point.is_some() || self.out_point.is_some()
+    }
+
+    /// LOOP is on: a range exists and the operator has not turned the loop off.
+    pub fn looping(&self) -> bool {
+        self.is_set() && self.loop_enabled
+    }
+
+    pub fn start(&self) -> f64 {
+        self.in_point.unwrap_or(0.0)
+    }
+
+    pub fn end(&self, duration: f64) -> f64 {
+        self.out_point.unwrap_or(duration)
+    }
+
+    /// The loop points for mpv, or `None` when the loop is off.
+    pub fn loop_bounds(&self, duration: f64) -> Option<(f64, f64)> {
+        self.looping().then(|| (self.start(), self.end(duration)))
+    }
+
+    fn touched(&mut self, was_set: bool) {
+        if !was_set {
+            self.loop_enabled = true;
+        }
+        if !self.is_set() {
+            self.loop_enabled = false;
+        }
+    }
+
+    /// Sets IN. A time at or after OUT sends OUT back to the end. A time at the end is ignored,
+    /// because nothing would play.
+    pub fn set_in(&mut self, seconds: f64, duration: f64) {
+        if !seconds.is_finite() || seconds >= duration {
+            return;
+        }
+        let was = self.is_set();
+        let t = seconds.max(0.0);
+        if self.out_point.is_some_and(|o| t >= o) {
+            self.out_point = None;
+        }
+        self.in_point = Some(t);
+        self.touched(was);
+    }
+
+    /// Sets OUT. A time at or before IN sends IN back to the start.
+    pub fn set_out(&mut self, seconds: f64, duration: f64) {
+        if !seconds.is_finite() || seconds <= 0.0 {
+            return;
+        }
+        let was = self.is_set();
+        let t = seconds.min(duration);
+        if self.in_point.is_some_and(|i| t <= i) {
+            self.in_point = None;
+        }
+        self.out_point = Some(t);
+        self.touched(was);
+    }
+
+    pub fn clear_in(&mut self) {
+        self.in_point = None;
+        self.touched(true);
+    }
+
+    pub fn clear_out(&mut self) {
+        self.out_point = None;
+        self.touched(true);
+    }
+
+    pub fn clear(&mut self) {
+        *self = Range::default();
+    }
+
+    /// LOOP press. Does nothing with no range.
+    pub fn toggle_loop(&mut self) {
+        if self.is_set() {
+            self.loop_enabled = !self.loop_enabled;
+        }
+    }
+}
+
 /// One selector of the live input bar (SPEC 7.11). `selected` is `None` for NO AUDIO.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Selector {
@@ -668,6 +761,8 @@ pub struct ViewModel {
     pub occurrences: Vec<Occurrence>,
     pub picture: Picture,
     pub transport: Transport,
+    /// The IN and OUT points. Empty in live mode.
+    pub range: Range,
     pub marks: Vec<Mark>,
     pub video_in: Selector,
     pub mode: Selector,

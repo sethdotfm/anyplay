@@ -24,6 +24,22 @@ pub enum Action {
     SeekTo(f64),
     /// Seconds. Sent while the pointer drags on the timeline.
     Scrub(f64),
+    /// I: IN at the playhead.
+    MarkIn,
+    /// O: OUT at the playhead.
+    MarkOut,
+    /// Seconds. The end of a drag of the IN cap.
+    SetIn(f64),
+    /// Seconds. The end of a drag of the OUT cap.
+    SetOut(f64),
+    /// A double click on the IN cap.
+    ClearIn,
+    /// A double click on the OUT cap.
+    ClearOut,
+    /// X: both points back to the ends of the file.
+    ClearRange,
+    /// LOOP or Shift+L.
+    ToggleLoop,
     ToggleSolo(usize),
     ToggleMute(usize),
     /// Left and right channel numbers.
