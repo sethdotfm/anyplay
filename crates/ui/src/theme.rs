@@ -297,9 +297,15 @@ pub const TAB_LINE_HEIGHT: f32 = 2.0;
 pub const TAB_H: f32 = 40.0;
 /// Each side of a tab label. The spare strip width is shared on top of it.
 pub const TAB_PAD_X: f32 = 10.0;
-pub const TIMELINE_HEIGHT: f32 = 40.0;
+pub const TIMELINE_HEIGHT: f32 = 36.0;
+/// Free strip above the track, for the tags and the IN and OUT caps.
+pub const TIMELINE_CAP_HEIGHT: f32 = 12.0;
+pub const TIMELINE_MARK_HEIGHT: f32 = 12.0;
+/// A fault of one frame, or a range narrower than this, is drawn this wide.
+pub const TIMELINE_MARK_MIN_WIDTH: f32 = 4.0;
+pub const TIMELINE_TO_END_WIDTH: f32 = 104.0;
 pub const TIMELINE_PLAYHEAD_WIDTH: f32 = 2.0;
-pub const TIMELINE_TAG_HEIGHT: f32 = 16.0;
+pub const TIMELINE_TAG_HEIGHT: f32 = 12.0;
 pub const TIMELINE_TAG_PAD_X: f32 = 4.0;
 pub const TIMELINE_HOVER_WIDTH: f32 = 1.0;
 pub const TIMELINE_TICK_WIDTH: f32 = 1.0;
@@ -582,6 +588,32 @@ pub const COMPONENTS: &[(&str, Component)] = &[
             rounded: Some(RADIUS_MARK),
             height: Some(TIMELINE_TAG_HEIGHT),
             padding: Some((0.0, TIMELINE_TAG_PAD_X)),
+            ..NONE
+        },
+    ),
+    (
+        "timeline-mark",
+        Component {
+            height: Some(TIMELINE_MARK_HEIGHT),
+            width: Some(TIMELINE_MARK_MIN_WIDTH),
+            ..NONE
+        },
+    ),
+    (
+        "timeline-to-end",
+        Component {
+            text: Some(TEXT_MUTED),
+            typography: Some("data"),
+            width: Some(TIMELINE_TO_END_WIDTH),
+            ..NONE
+        },
+    ),
+    (
+        "mark-tip",
+        Component {
+            background: Some(SURFACE_RAISED),
+            rounded: Some(RADIUS_CONTROL),
+            padding: Some((SPACE_3, SPACE_4)),
             ..NONE
         },
     ),

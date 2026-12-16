@@ -178,7 +178,7 @@ components:
   timeline:
     backgroundColor: "{colors.surface-control}"
     rounded: "{rounded.control}"
-    height: "40px"
+    height: "36px"
   timeline-playhead:
     backgroundColor: "{colors.text}"
     width: "2px"
@@ -187,7 +187,7 @@ components:
     textColor: "{colors.surface-base}"
     typography: "{typography.meter-scale}"
     rounded: "{rounded.mark}"
-    height: "16px"
+    height: "12px"
     padding: "0 4px"
   timeline-hover:
     backgroundColor: "{colors.text-muted}"
@@ -197,8 +197,19 @@ components:
     textColor: "{colors.text}"
     typography: "{typography.meter-scale}"
     rounded: "{rounded.mark}"
-    height: "16px"
+    height: "12px"
     padding: "0 4px"
+  timeline-mark:
+    height: "12px"
+    width: "4px"
+  timeline-to-end:
+    textColor: "{colors.text-muted}"
+    typography: "{typography.data}"
+    width: "104px"
+  mark-tip:
+    backgroundColor: "{colors.surface-raised}"
+    rounded: "{rounded.control}"
+    padding: "7px 9px"
   timeline-tick:
     backgroundColor: "{colors.text-muted}"
     height: "6px"
@@ -336,7 +347,7 @@ Reference window 1440 × 900; minimum 1280 × 720.
 
 - **Top bar** (56px): OPEN, file name, file summary, SETTINGS and CLOSE at the right. The name and summary take the width between OPEN and SETTINGS. SETTINGS opens the settings panel under it at every window size; the settings are not in the bar and nothing folds.
 - **Settings panel** (`settings-panel`, 560px wide, right-aligned to SETTINGS): an overlay with the menu's rim, radius and shadow. Five rows of at least 56px (`settings-row`) with a 1px `edge-soft` divider under each. The name is at the left (`segment` type), with a body-size secondary line under it where the setting has one. The control sits in a 320px column (`settings-control`): OFF and ON as two 72px segments, ALPHA BACKGROUND as four segments (128, 64, 64 and 64px), AUDIO OUTPUT as a 320px button with the device name and a caret. A long device name wraps and the row grows. The last line is the build in body secondary text. Esc, a press outside, or a press on SETTINGS closes it. The empty state repeats the version under its help line.
-- **Left column** (fills): alarm sidebar (168px, left of the video, from the top bar down to the timeline band), video (16:9, letterboxed in black), timeline (56px band, 40px track), transport (88px band, 64px buttons, timecode, speed). The timeline and transport keep the full width of the left column.
+- **Left column** (fills): alarm sidebar (168px, left of the video, from the top bar down to the timeline band), video (16:9, letterboxed in black), timeline (52px band, 36px track), transport (88px band, 64px buttons, timecode, speed). The timeline and transport keep the full width of the left column.
 - **Right column** (560px default): audio meters (mode buttons, all channels, track brackets), loudness readouts (4 cells), tabbed readouts FILE, VIDEO, AUDIO, COLOR, METADATA. A handle on its left edge (8px hit area over the divider) drags the width from 440px to half the window; a double click resets it to 560px. The left column keeps at least 800px (`left-column-min`), so the transport buttons, the timecode and the speed button stay on one row: at the minimum window the column is 480px. The width saves to the settings file.
 - **Right column heights**: the loudness section stays one row (106px). The tab area takes half the column; the meter bars take the room left, down to 120px (`meter-bar-min`). Below that the tab area gives up room. At 1440 × 900 the tab area is half the column.
 - **Live mode**: the timeline band becomes the input bar (LIVE tag, VIDEO IN, AUDIO IN selectors); timecode shows time since open; MEASURE is hidden.
@@ -367,12 +378,12 @@ Radius 8px (`control`) on buttons, cells and inputs, 10px (`panel`) on menus and
 - **Column handle**: no mark in the normal state, only the 1px divider. Hover and drag show a 2px `text-muted` line and the horizontal resize pointer.
 - **Loudness cell**: caption, Mono value, unit. True peak turns yellow above the limit and red at clip.
 - **Readout table**: field name in secondary text, value right-aligned in Mono. A caution tag ("ASSUMED") sits after the value in `status-warn`.
-- **Timeline**: 40px track in the 56px band, played part in `surface-hover`, fault marks as 3px ticks on the top edge in `lamp-warn` or `lamp-error`.
-  - **Playhead**: 2px text line with a small downward cap, from the top of the band to 4px below the track. On it sits the **playhead tag** (16px, text fill, `surface-base` text, meter-scale Mono): the timecode, then " · " and the frame number when known ("~" when approximate). The tag sits at the top of the band, over the top 8px of the track, and stops at the track ends so it never leaves the band; the line stays at the true time. During a scrub the playhead and its tag show the scrub time.
-  - **Hover**: while the pointer is over the track and no scrub is held, a 1px text-muted line follows it, with a **hover tag** (16px, `surface-base` fill, text text) that shows the timecode under the pointer. The playhead tag draws over it where they meet.
-  - **Ruler**: major ticks (1px × 6px, text-muted) at each labelled time inside the file, minor ticks (1px × 3px, text-disabled) between them, both on the bottom edge. Labels start 4px right of their tick.
-  - **Elapsed and remaining**: meter-scale Mono in text-muted under the tags, elapsed at the left end of the track, remaining with a minus sign at the right end. Same format as the tick labels.
-  - The unplayed part stays plain: the view model has no buffered or measured range to show.
+- **Timeline**: 36px track in the 52px band (12px above the track for tags and the IN and OUT caps, 4px below), played part in `surface-hover`. The to-end readout (`timeline-to-end`, 104px) sits at the right end of the band.
+  - **Playhead**: 2px text line from 6px above the track to 4px below it. The **playhead tag** (12px, text fill, `surface-base` text, meter-scale Mono) shows only during a scrub: the scrub timecode, then " · " and the frame number when known ("~" when approximate). It sits in the strip above the track and stops at the track ends.
+  - **Hover**: while the pointer is over the track and no scrub is held, a 1px text-muted line follows it, with a **hover tag** (12px, `surface-base` fill, text text) in the strip above the track, so it never covers a mark.
+  - **Ruler**: major ticks (1px × 6px, text-muted) at each labelled time inside the file, minor ticks (1px × 3px, text-disabled) between them, both on the bottom edge. Labels are file timecode in meter-scale Mono, or `HH:MM:SS` without a timecode, and start 4px right of their tick.
+  - **Fault marks** (`timeline-mark`): 12px high on the top edge of the track, `lamp-warn` or `lamp-error`, from the start to the end of the event and never under 4px wide. Red draws over amber. The hover box `mark-tip` (`surface-raised`, 1px `edge-soft` border, 4px level bar) sits above the band and lists kind, data and time or range for each mark under the pointer, warnings first. A mark that the pointer or its sidebar entry hovers has a 1px `text` outline.
+  - **To end** (`timeline-to-end`): caption TO END over the time left with a minus sign, in Mono 14px, text-muted.
 - **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; yellow outline when a value is assumed.
 - **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; yellow outline when a value is assumed. A track with alpha adds a grey "ALPHA" tag.
 - **Alpha view**: a compact button (152 × 36px) at the top right of the picture, 12px in from both edges, shown only for a track with alpha. Its text is the current view: FILL (default, grey), KEY or FILL + KEY (latched). A press or the A key goes to the next view. FILL + KEY splits the picture area into two equal halves, fill left and key right, each letterboxed in black. The key is the alpha as grey: white is opaque, black is transparent.

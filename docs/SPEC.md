@@ -239,11 +239,12 @@ Four cells show momentary, short-term and integrated loudness and true peak for 
 ### 7.7 Timeline and transport
 
 - A press or drag on the timeline scrubs.
-- A tag on the playhead shows the timecode, and the frame number when it is known (with "~" when approximate). During a scrub the playhead and its tag show the scrub time. The tag stays inside the band at both ends of the file.
+- The playhead tag shows only during a scrub. It has the scrub timecode, and the frame number when it is known (with "~" when approximate), and it stays inside the band at both ends of the file. The playhead line stays at the true time. At rest the readout in the transport band gives the same number.
 - While the pointer is over the timeline, a thin line and a tag show the timecode under the pointer. It is the play position's timecode moved by the frames between, so it follows drop-frame. Without a timecode or a frame rate it shows the time in the file as `HH:MM:SS.mmm`.
-- The ruler has labelled major ticks and unlabelled minor ticks between them.
-- The time played shows at the left end of the band and the time left, with a minus sign, at the right end, in the format of the tick labels.
-- Fault marks on the timeline show the times of clips, decode errors and dropped frames that AnyPlay has seen during playback or that MEASURE FILE found.
+- The ruler has labelled major ticks and unlabelled minor ticks between them. Labels are the file timecode (`HH:MM:SS:FF`), or `HH:MM:SS` when the file has no timecode. The step leaves room for the widest label.
+- The band has a strip above the 36 px track for the tags (and the IN and OUT caps). A readout TO END at the right end of the band shows the time left with a minus sign (`HH:MM:SS:FF`, or `HH:MM:SS` without a frame rate). The elapsed time does not show in the band.
+- Fault marks show every fault event, 12 px high on the top edge of the track. A mark runs from the start to the end of its event and is never under 4 px wide; red draws over amber. The hover box over the band gives kind, data, and time or range for each mark under the pointer, warnings first. A press on a mark goes to its start.
+- A mark and its sidebar entry (section 7.4) link through one hovered event: hover on a mark gives its entry the hover fill and a 1 px outline and scrolls it into view, and hover on an entry outlines its marks.
 - The readout shows the timecode, the frame number, the frame rate and "DF" for drop-frame. An approximate frame number has "~" before it (section 4.4).
 - The transport buttons and keys are in section 4.3. The speed readout shows the shuttle speed.
 - The speed readout is a button (SPEED, 104 x 64 px) at the right end of the transport band, with the caption over the value. The value has one format and one type size (Mono 20 px): a reserved sign column, one digit, a point, two decimals and the times sign, for example " 1.00x" and "-2.00x". Live mode has no SPEED button.

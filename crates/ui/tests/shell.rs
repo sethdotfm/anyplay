@@ -64,7 +64,7 @@ fn shell_regions_present() {
         assert_eq!(r.right.bottom(), ht);
         assert_eq!(r.right.right(), w);
         assert_eq!(r.transport.height(), 88.0);
-        assert_eq!(r.timeline.height(), 56.0);
+        assert_eq!(r.timeline.height(), 52.0);
         assert_eq!(r.transport.bottom(), ht);
         assert_eq!(r.timeline.bottom(), r.transport.top());
         assert_eq!(r.picture.bottom(), r.timeline.top());
@@ -184,7 +184,7 @@ fn shell_picture_rect_reported() {
     assert_eq!(out.picture_rect, out.regions.picture);
     assert_eq!(
         out.picture_rect,
-        Rect::from_min_max(egui::pos2(168.0, 56.0), egui::pos2(880.0, 756.0))
+        Rect::from_min_max(egui::pos2(168.0, 56.0), egui::pos2(880.0, 760.0))
     );
     // 16:9 in a 712 x 700 area: full width, letterboxed in height.
     assert_eq!(out.video_rect.width(), 712.0);
