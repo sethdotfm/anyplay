@@ -2,9 +2,10 @@ use anyplay_app::measure::{RealTools, Tools};
 use anyplay_jobs::CancelToken;
 use std::process::Command;
 
-/// ffmpeg of this install, as `RealTools` finds it.
-fn ffmpeg() -> std::ffi::OsString {
-    std::env::var_os("ANYPLAY_FFMPEG").unwrap_or_else(|| "ffmpeg".into())
+/// The full ffmpeg that makes the sample. The shipped one has no lavfi source or encoder, and
+/// on the Windows runner it is first on PATH.
+fn ref_ffmpeg() -> std::ffi::OsString {
+    std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into())
 }
 
 #[test]
@@ -14,7 +15,7 @@ fn letterboxed_sample_reports_its_bars() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("letterbox.mkv");
     // A 320x136 picture on a 320x180 frame: 22 black rows above and below.
-    let made = Command::new(ffmpeg())
+    let made = Command::new(ref_ffmpeg())
         .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
         .arg("testsrc=size=320x136:rate=25:duration=3,pad=320:180:0:22:black")
         .args(["-pix_fmt", "yuv420p"])
