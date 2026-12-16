@@ -1,4 +1,5 @@
 //! The speed control: a click cycles the presets, a hold or a sideways drag opens a dial.
+//! The dial is a shuttle: 0 in the middle, backward to the left, forward to the right.
 //!
 //! The model is pure (no egui input), so the gesture rules have fast tests. The panel feeds it
 //! the pointer and draws it.
@@ -45,13 +46,17 @@ pub fn snap(magnitude: f32) -> f32 {
     value.clamp(MIN_SPEED, MAX_SPEED)
 }
 
-/// The speed of a dial that started at `from` and moved `dx` px. A move of `width` px sweeps the
-/// whole range. The sign of `from` stays.
+/// The signed speed of a dial that started at `from` and moved `dx` px. A move of `width` px
+/// sweeps the whole ruler, -4x to 4x. Within the snap of 0 it is 0 (a hold); between that and
+/// 0.25x it rises to 0.25x, the slowest play, so the sign always picks the direction.
 pub fn dial_value(from: f32, dx: f32, width: f32) -> f32 {
     let sweep = if width > 0.0 { dx / width } else { 0.0 };
-    let raw = (from.abs() + sweep * (MAX_SPEED - MIN_SPEED)).clamp(MIN_SPEED, MAX_SPEED);
-    let value = snap(raw);
-    if from < 0.0 { -value } else { value }
+    let raw = (from + sweep * 2.0 * MAX_SPEED).clamp(-MAX_SPEED, MAX_SPEED);
+    if raw.abs() <= SNAP {
+        0.0
+    } else {
+        snap(raw.abs()).copysign(raw)
+    }
 }
 
 /// What a release means.
@@ -59,7 +64,7 @@ pub fn dial_value(from: f32, dx: f32, width: f32) -> f32 {
 pub enum Release {
     /// Cycle to the next preset.
     Click,
-    /// The dial closes on this speed.
+    /// The dial closes on this speed. 0 means hold the frame.
     Commit(f32),
     /// The press did its work at the press (a double click) or closed something.
     Nothing,
@@ -133,14 +138,37 @@ impl Gesture {
     }
 }
 
-/// The width in px that sweeps the whole range, for a dial in `rect`.
+/// The width in px of the whole ruler, -4x to 4x, for a dial in `rect`.
 pub fn ruler_width(rect: Rect) -> f32 {
     rect.width() - 2.0 * theme::SPEED_DIAL_INSET
 }
 
-/// The label of a long tick: "1" and "1.5", with no trailing zero.
+/// The label of a long tick: "1" and "1.5", with no trailing zero, and the minus sign for
+/// backward.
 fn tick_label(speed: f32) -> String {
-    format!("{speed}")
+    let sign = if speed < 0.0 { labels::MINUS } else { "" };
+    format!("{sign}{}", speed.abs())
+}
+
+/// Ticks in 0.05x steps from -4x to 4x, as (speed, is long). Counted in integers so the sides
+/// mirror exactly.
+fn ticks() -> impl Iterator<Item = (f32, bool)> {
+    let half = (MAX_SPEED / SHORT_TICK).round() as i32;
+    let per_long = (LONG_TICK / SHORT_TICK).round() as i32;
+    (-half..=half).map(move |i| (i as f32 * SHORT_TICK, i % per_long == 0))
+}
+
+/// The labels of the long ticks, left to right.
+pub fn long_labels() -> Vec<String> {
+    ticks()
+        .filter(|(_, long)| *long)
+        .map(|(speed, _)| tick_label(speed))
+        .collect()
+}
+
+/// The x of `speed` on the ruler in `rect`. 0 is the center.
+pub fn x_at(rect: Rect, speed: f32) -> f32 {
+    rect.center().x + speed.clamp(-MAX_SPEED, MAX_SPEED) / (2.0 * MAX_SPEED) * ruler_width(rect)
 }
 
 /// Draws the dial in `rect` over everything else. `value` is the signed speed under the thumb.
@@ -161,15 +189,9 @@ fn paint(painter: &egui::Painter, rect: Rect, value: f32) {
     let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     painter.rect_filled(rect, radius, theme::now().surface_overlay);
     crate::widgets::border(painter, rect, radius, theme::now().edge_hard);
-    let left = rect.left() + theme::SPEED_DIAL_INSET;
-    let width = ruler_width(rect);
-    let at = |speed: f32| left + (speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED) * width;
+    let at = |speed: f32| x_at(rect, speed);
     let base = rect.center().y + theme::SPEED_DIAL_TICK_LONG / 2.0;
-    // The ticks run 0.25x to 4x in steps of 0.05x. A tick is long on each 0.5x.
-    let steps = ((MAX_SPEED - MIN_SPEED) / SHORT_TICK).round() as i32;
-    for i in 0..=steps {
-        let speed = MIN_SPEED + i as f32 * SHORT_TICK;
-        let long = ((speed / LONG_TICK).round() * LONG_TICK - speed).abs() < 1e-3;
+    for (speed, long) in ticks() {
         let h = if long {
             theme::SPEED_DIAL_TICK_LONG
         } else {
@@ -196,7 +218,7 @@ fn paint(painter: &egui::Painter, rect: Rect, value: f32) {
         }
     }
     // The thumb and its value: the cyan of a selection.
-    let x = at(value.abs().clamp(MIN_SPEED, MAX_SPEED));
+    let x = at(value);
     painter.line_segment(
         [
             Pos2::new(x, rect.top() + theme::SPACE_8 + theme::SPACE_2),
@@ -247,14 +269,92 @@ mod tests {
         assert_eq!(snap(0.0), MIN_SPEED);
     }
 
+    /// px of move for `speed` units on a ruler `width` px wide.
+    fn dx(speed: f32, width: f32) -> f32 {
+        speed / (2.0 * MAX_SPEED) * width
+    }
+
     #[test]
     fn dial_is_relative_and_clamped() {
         assert_eq!(dial_value(1.0, 0.0, 400.0), 1.0);
-        assert_eq!(dial_value(1.0, 400.0 / 3.75, 400.0), 2.0);
-        assert_eq!(dial_value(-1.0, 400.0 / 3.75, 400.0), -2.0);
+        assert_eq!(dial_value(1.0, dx(1.0, 400.0), 400.0), 2.0);
+        assert_eq!(dial_value(-1.0, dx(-1.0, 400.0), 400.0), -2.0);
         assert_eq!(dial_value(1.0, 4000.0, 400.0), MAX_SPEED);
-        assert_eq!(dial_value(1.0, -4000.0, 400.0), MIN_SPEED);
+        assert_eq!(dial_value(1.0, -4000.0, 400.0), -MAX_SPEED);
         assert_eq!(dial_value(1.0, 10.0, 0.0), 1.0, "no width, no change");
+    }
+
+    #[test]
+    fn dial_centers_zero() {
+        let rect = Rect::from_min_size(Pos2::new(10.0, 0.0), egui::vec2(500.0, 80.0));
+        assert_eq!(x_at(rect, 0.0), rect.center().x);
+        let w = ruler_width(rect);
+        assert_eq!(x_at(rect, MAX_SPEED), rect.center().x + w / 2.0);
+        assert_eq!(x_at(rect, -MAX_SPEED), rect.center().x - w / 2.0);
+        assert!(x_at(rect, -1.0) < x_at(rect, 0.0) && x_at(rect, 0.0) < x_at(rect, 1.0));
+        // The thumb at 0 sits on the 0 label's tick.
+        assert_eq!(x_at(rect, -9.0), x_at(rect, -MAX_SPEED), "clamped");
+    }
+
+    #[test]
+    fn dial_left_of_center_sets_a_backward_speed() {
+        assert_eq!(dial_value(1.0, dx(-2.0, 400.0), 400.0), -1.0);
+        assert_eq!(dial_value(1.0, dx(-1.5, 400.0), 400.0), -0.5);
+        assert_eq!(dial_value(0.0, dx(-2.0, 400.0), 400.0), -2.0);
+        assert_eq!(dial_value(-1.0, 0.0, 400.0), -1.0, "a backward start stays");
+        // Between 0 and the slowest play, the direction still follows the side.
+        assert_eq!(dial_value(0.0, dx(-0.1, 400.0), 400.0), -MIN_SPEED);
+    }
+
+    #[test]
+    fn dial_right_of_center_sets_a_forward_speed() {
+        assert_eq!(dial_value(-1.0, dx(2.0, 400.0), 400.0), 1.0);
+        assert_eq!(dial_value(0.0, dx(2.0, 400.0), 400.0), 2.0);
+        assert_eq!(dial_value(0.0, dx(1.27, 400.0), 400.0), 1.25, "snaps");
+        assert_eq!(dial_value(0.0, dx(0.1, 400.0), 400.0), MIN_SPEED);
+    }
+
+    #[test]
+    fn dial_labels_mirror_on_both_sides() {
+        let labels = long_labels();
+        assert_eq!(labels.len(), 17);
+        assert_eq!(labels[8], "0");
+        for i in 1..=8 {
+            let right = &labels[8 + i];
+            let left = &labels[8 - i];
+            assert_eq!(
+                *left,
+                format!("{}{right}", crate::labels::MINUS),
+                "step {i}"
+            );
+        }
+        assert_eq!(labels[9], "0.5");
+        assert_eq!(labels[16], "4");
+        assert_eq!(labels[0], format!("{}4", crate::labels::MINUS));
+        let all: Vec<_> = ticks().collect();
+        assert_eq!(all.len(), 161);
+        for (i, (speed, long)) in all.iter().enumerate() {
+            let (mirror, mlong) = all[160 - i];
+            assert_eq!(*speed, -mirror, "tick {i}");
+            assert_eq!(*long, mlong, "tick {i}");
+        }
+    }
+
+    #[test]
+    fn dial_release_at_zero_pauses() {
+        let at = Pos2::new(100.0, 50.0);
+        let mut g = Gesture::press(at, 0.0, 1.0, false);
+        g.update(Some(Pos2::new(100.0 - dx(1.0, 400.0), 50.0)), 0.05);
+        assert!(g.is_dial());
+        assert_eq!(g.release(400.0), Release::Commit(0.0));
+        // Inside the snap of 0 counts as 0.
+        let mut g = Gesture::press(at, 0.0, 1.0, false);
+        g.update(Some(Pos2::new(100.0 - dx(1.0 - 0.03, 400.0), 50.0)), 0.05);
+        assert_eq!(g.release(400.0), Release::Commit(0.0));
+        // A dial that started at 0 and stays there changes nothing.
+        let mut g = Gesture::press(at, 0.0, 0.0, false);
+        g.update(Some(at), 0.3);
+        assert_eq!(g.release(400.0), Release::Nothing);
     }
 
     #[test]
