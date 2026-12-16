@@ -128,6 +128,8 @@ const FIXED: &[(&str, &str)] = &[
     // the picture is the same on every run (ADR 0008).
     ("tone-mapping", "bt.2390"),
     ("hdr-compute-peak", "no"),
+    // A track with alpha keeps it, premultiplied: the alpha pass draws the backdrop or the key.
+    ("background", "none"),
     ("cursor-autohide", "no"),
     ("stop-screensaver", "no"),
 ];
@@ -162,6 +164,12 @@ mod tests {
         ] {
             assert_eq!(get(&o, k).as_deref(), Some(v), "{k}");
         }
+    }
+
+    #[test]
+    fn alpha_is_kept_for_the_alpha_pass() {
+        assert_eq!(get(&Options::default(), "background").unwrap(), "none");
+        assert_eq!(get(&Options::headless(), "background").unwrap(), "none");
     }
 
     #[test]

@@ -299,6 +299,15 @@ impl Player for MpvPlayer {
         out
     }
 
+    fn keep_alpha(&mut self) {
+        let option = self.core.property_string("hwdec");
+        let current = self.core.property_string("hwdec-current");
+        if crate::video::needs_software(option.as_deref(), current.as_deref()) {
+            // mpv applies it at once and keeps the position.
+            let _ = self.core.set_property("hwdec", "no");
+        }
+    }
+
     fn picture(&self) -> Option<PictureInfo> {
         if !self.first_frame_sent {
             return None;

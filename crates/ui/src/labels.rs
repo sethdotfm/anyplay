@@ -42,6 +42,13 @@ labels! {
         OPEN_NEW_WINDOW = "OPEN NEW WINDOW";
         ON = "ON";
         OFF = "OFF";
+        CHECKERBOARD = "CHECKERBOARD";
+        BLACK = "BLACK";
+        WHITE = "WHITE";
+        GRAY = "GRAY";
+        FILL = "FILL";
+        KEY = "KEY";
+        FILL_KEY = "FILL + KEY";
     }
 
     // Alarm sidebar and picture area states (SPEC 9) and the sidebar itself (SPEC 7.4).
@@ -171,6 +178,9 @@ labels! {
         DISPLAY_COLOR_CORRECTION = "DISPLAY COLOR CORRECTION";
         AUDIO_OUTPUT = "AUDIO OUTPUT";
         SYSTEM_DEVICE = "SYSTEM DEVICE";
+        ALPHA_BACKGROUND = "ALPHA BACKGROUND";
+        ALPHA_VIEW = "ALPHA VIEW";
+        ALPHA = "ALPHA";
     }
 
     // Lines of help and error reasons. One sentence each, STE style.
@@ -205,6 +215,7 @@ labels! {
         KEY_ESCAPE = "Esc";
         KEY_O = "O";
         KEY_W = "W";
+        KEY_A = "A";
     }
 }
 

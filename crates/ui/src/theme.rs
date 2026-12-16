@@ -26,6 +26,13 @@ pub const METER_TRACK: Color32 = Color32::from_rgb(0x1f, 0x1f, 0x1f);
 pub const METER_PEAK: Color32 = Color32::from_rgb(0x6e, 0x6e, 0x6e);
 pub const METER_RMS: Color32 = Color32::from_rgb(0xa8, 0xa8, 0xa8);
 pub const METER_HOLD: Color32 = Color32::from_rgb(0xd6, 0xd6, 0xd6);
+// Backdrops behind the transparent pixels of a picture with alpha. Picture, not chrome: white is
+// pure white so the operator can check an edge against it.
+pub const ALPHA_BLACK: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
+pub const ALPHA_WHITE: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
+pub const ALPHA_GRAY: Color32 = Color32::from_rgb(0x80, 0x80, 0x80);
+pub const ALPHA_TILE_LIGHT: Color32 = Color32::from_rgb(0x8c, 0x8c, 0x8c);
+pub const ALPHA_TILE_DARK: Color32 = Color32::from_rgb(0x59, 0x59, 0x59);
 
 /// Token name (as in DESIGN.md) and value.
 pub const COLORS: &[(&str, Color32)] = &[
@@ -48,6 +55,11 @@ pub const COLORS: &[(&str, Color32)] = &[
     ("meter-peak", METER_PEAK),
     ("meter-rms", METER_RMS),
     ("meter-hold", METER_HOLD),
+    ("alpha-black", ALPHA_BLACK),
+    ("alpha-white", ALPHA_WHITE),
+    ("alpha-gray", ALPHA_GRAY),
+    ("alpha-tile-light", ALPHA_TILE_LIGHT),
+    ("alpha-tile-dark", ALPHA_TILE_DARK),
 ];
 
 /// Colors allowed to have chroma: the three states and the text that sits on each.
@@ -216,6 +228,10 @@ pub const LEFT_COLUMN_MIN_WIDTH: f32 = 800.0;
 pub const COLUMN_HANDLE_WIDTH: f32 = 8.0;
 pub const COLUMN_HANDLE_HOVER: Color32 = TEXT_SECONDARY;
 pub const METER_BAR_MIN_HEIGHT: f32 = 120.0;
+/// Fits the widest alpha view, FILL + KEY, so the control keeps its size on each press.
+pub const ALPHA_VIEW_WIDTH: f32 = 152.0;
+/// One square of the checkerboard, in points.
+pub const ALPHA_TILE_SIZE: f32 = 16.0;
 
 /// One entry of the DESIGN.md `components` map. `None` means the component does not set it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -516,6 +532,23 @@ pub const COMPONENTS: &[(&str, Component)] = &[
             background: Some(SELECT_CYAN),
             text: Some(ON_SELECT),
             rounded: Some(RADIUS_SM),
+            ..NONE
+        },
+    ),
+    (
+        "button-alpha-view",
+        Component {
+            height: Some(BUTTON_COMPACT_HEIGHT),
+            width: Some(ALPHA_VIEW_WIDTH),
+            ..NONE
+        },
+    ),
+    (
+        "alpha-tile",
+        Component {
+            background: Some(ALPHA_TILE_LIGHT),
+            height: Some(ALPHA_TILE_SIZE),
+            width: Some(ALPHA_TILE_SIZE),
             ..NONE
         },
     ),

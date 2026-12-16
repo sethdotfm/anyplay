@@ -134,6 +134,8 @@ pub trait Player {
     fn frame_rate(&self) -> Option<f64> {
         None
     }
+    /// The header probe found an alpha plane. Hardware decode can drop it, so decode in software.
+    fn keep_alpha(&mut self) {}
     fn release(self: Box<Self>) -> Option<JoinHandle<()>>;
 }
 
@@ -521,6 +523,11 @@ impl Session {
                 Ok(media) => {
                     self.time.start = start_timecode(&media);
                     self.time.vfr = info::vfr(Some(&media), None);
+                    if crate::video::media_has_alpha(&media)
+                        && let Some(p) = self.player.as_mut()
+                    {
+                        p.keep_alpha();
+                    }
                     self.media = Some(media);
                 }
                 Err(_) => self.probe_failed = true,
@@ -603,6 +610,13 @@ impl Session {
 
     pub fn media(&self) -> Option<&MediaInfo> {
         self.media.as_ref()
+    }
+
+    /// The video track has an alpha plane, from the header probe (SPEC 7.15).
+    pub fn has_alpha(&self) -> bool {
+        self.media
+            .as_ref()
+            .is_some_and(crate::video::media_has_alpha)
     }
 
     /// The file's part of the view model, and the faults that do not come from the meters.

@@ -189,3 +189,12 @@ graphics
 # Version hover (no git at build time)
 unknown
 build
+alpha
+background
+checkerboard
+black
+white
+gray
+fill
+key
+view

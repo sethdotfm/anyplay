@@ -39,6 +39,7 @@ fn open_model() -> ViewModel {
             ],
             selected: Some(0),
         },
+        ..Settings::default()
     };
     vm
 }
@@ -144,6 +145,88 @@ fn settings_audio_output_returns_action() {
         [Action::SetSetting(Setting::AudioOutput(2))]
     );
     assert!(!h.state().view.settings_audio_open);
+}
+
+#[test]
+fn settings_sheet_sets_alpha_background() {
+    let l = settings::layout(window());
+    let row = l.rows[4];
+    let control = l.controls[4];
+    assert!(l.sheet.contains_rect(row) && row.contains_rect(control));
+    assert_eq!(control.height(), theme::BUTTON_HEIGHT);
+    assert!(row.top() >= l.rows[3].bottom(), "below AUDIO OUTPUT");
+
+    let mut h = sheet(open_model());
+    h.run();
+    let shown = |h: &Harness<Panel>, r: Rect| -> Vec<String> {
+        text_rects(h)
+            .into_iter()
+            .filter(|(_, tr)| r.contains_rect(*tr))
+            .map(|(t, _)| t)
+            .collect()
+    };
+    assert!(shown(&h, row).contains(&labels::ALPHA_BACKGROUND.to_string()));
+    // The default is the checkerboard, and the list starts closed.
+    assert_eq!(shown(&h, control), [labels::CHECKERBOARD]);
+    assert!(h.query_by_label(labels::WHITE).is_none());
+
+    press(&mut h, control.center());
+    assert!(
+        h.state().actions.is_empty(),
+        "opening the list is view state"
+    );
+    assert!(h.state().view.settings_alpha_open);
+    for choice in AlphaBackground::ALL {
+        // The current value is on the control and in the list.
+        let n = h.query_all_by_label(choice.label()).count();
+        let want = if choice == AlphaBackground::Checkerboard {
+            2
+        } else {
+            1
+        };
+        assert_eq!(n, want, "{choice:?}");
+    }
+    h.get_by_label(labels::WHITE).click();
+    h.run();
+    assert_eq!(
+        h.state().actions,
+        [Action::SetSetting(Setting::AlphaBackground(
+            AlphaBackground::White
+        ))]
+    );
+    assert!(
+        !h.state().view.settings_alpha_open,
+        "a choice closes the list"
+    );
+
+    // Each value shows on the control. GRAY is the American spelling of the UI text.
+    for choice in AlphaBackground::ALL {
+        let mut vm = open_model();
+        vm.settings.alpha_background = choice;
+        let mut h = sheet(vm);
+        h.run();
+        assert_eq!(shown(&h, control), [choice.label()], "{choice:?}");
+    }
+    assert_eq!(AlphaBackground::Gray.label(), "GRAY");
+
+    // One list at a time: opening the audio list closes the alpha list. (The open audio list
+    // covers the ALPHA BACKGROUND control, so the other order cannot happen.)
+    let mut h = sheet(open_model());
+    h.run();
+    press(&mut h, control.center());
+    press(&mut h, l.controls[3].center());
+    assert!(h.state().view.settings_audio_open);
+    assert!(!h.state().view.settings_alpha_open);
+    press(&mut h, l.controls[3].center());
+    press(&mut h, control.center());
+    assert!(h.state().view.settings_alpha_open);
+    assert!(!h.state().view.settings_audio_open);
+    // Closing the sheet forgets the open list.
+    let mut vm = open_model();
+    vm.settings_open = false;
+    h.state_mut().vm = vm;
+    h.run();
+    assert!(!h.state().view.settings_alpha_open);
 }
 
 #[test]

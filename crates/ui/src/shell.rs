@@ -5,8 +5,8 @@ use crate::empty;
 use crate::labels;
 use crate::model::{Mode, Session, Tab, ViewModel};
 use crate::panels::{
-    alarm_sidebar, drop_overlay, error_text, loudness, meters, settings, tabs, timeline, top_bar,
-    transport,
+    alarm_sidebar, alpha_view, drop_overlay, error_text, loudness, meters, settings, tabs,
+    timeline, top_bar, transport,
 };
 use crate::theme;
 use egui::{Align, Color32, CursorIcon, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, vec2};
@@ -36,6 +36,8 @@ pub struct ViewState {
     pub live_open: Option<LiveSelector>,
     /// The audio output list of the settings sheet.
     pub settings_audio_open: bool,
+    /// The ALPHA BACKGROUND list of the settings sheet.
+    pub settings_alpha_open: bool,
     /// The speed button's list of speeds.
     pub speed_menu: bool,
     /// A press on the speed button is held.
@@ -313,6 +315,7 @@ impl Shell {
             empty::show(&mut picture, &mut cx, regions.picture);
         } else {
             error_text::show(&mut picture, &mut cx, regions.picture);
+            alpha_view::show(&mut picture, &mut cx, regions.picture);
             // The badges are not drawn here: this layer is under the picture. The app draws them
             // with `video_badges::paint` on the painter that draws the picture.
         }

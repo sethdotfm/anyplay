@@ -119,6 +119,7 @@ dependencies = [
  "anyplay-meters",
  "anyplay-probe",
  "eframe",
+ "glow",
  "libc",
  "serde_json",
 ]

@@ -253,6 +253,337 @@ mod gl {
     }
 }
 
+/// The alpha pass on mpv's output, in an offscreen GL context (macOS). The generated clip is a red
+/// fill whose alpha is 1 left of x = 160 + frame and 0 right of it.
+#[cfg(target_os = "macos")]
+mod alpha {
+    use super::*;
+    use anyplay_player::{AlphaPass, Backdrop, Look};
+    use glow::HasContext;
+
+    const W: i32 = 320;
+    const H: i32 = 180;
+    /// Middle row, a quarter in from each side: well clear of the edge at x = 160 on frame 0.
+    const OPAQUE: (i32, i32) = (80, 90);
+    const CLEAR: (i32, i32) = (240, 90);
+
+    #[link(name = "OpenGL", kind = "framework")]
+    unsafe extern "C" {
+        fn CGLChoosePixelFormat(attribs: *const i32, pix: *mut *mut c_void, n: *mut i32) -> i32;
+        fn CGLCreateContext(pix: *mut c_void, share: *mut c_void, ctx: *mut *mut c_void) -> i32;
+        fn CGLDestroyPixelFormat(pix: *mut c_void) -> i32;
+        fn CGLSetCurrentContext(ctx: *mut c_void) -> i32;
+        fn CGLDestroyContext(ctx: *mut c_void) -> i32;
+    }
+    use std::ffi::{CStr, c_void};
+
+    struct Gl {
+        cgl: *mut c_void,
+        gl: glow::Context,
+    }
+
+    impl Drop for Gl {
+        fn drop(&mut self) {
+            unsafe {
+                CGLSetCurrentContext(std::ptr::null_mut());
+                CGLDestroyContext(self.cgl);
+            }
+        }
+    }
+
+    fn lookup(name: &CStr) -> *const c_void {
+        unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) as *const c_void }
+    }
+
+    /// A current offscreen 3.2 core context, as eframe makes on macOS.
+    fn offscreen() -> Option<Gl> {
+        let attribs: [i32; 4] = [99, 0x3200, 73, 0];
+        unsafe {
+            let (mut pix, mut n) = (std::ptr::null_mut(), 0);
+            if CGLChoosePixelFormat(attribs.as_ptr(), &mut pix, &mut n) != 0 || pix.is_null() {
+                return None;
+            }
+            let mut cgl = std::ptr::null_mut();
+            let r = CGLCreateContext(pix, std::ptr::null_mut(), &mut cgl);
+            CGLDestroyPixelFormat(pix);
+            if r != 0 || cgl.is_null() || CGLSetCurrentContext(cgl) != 0 {
+                return None;
+            }
+            let gl = glow::Context::from_loader_function_cstr(lookup);
+            Some(Gl { cgl, gl })
+        }
+    }
+
+    fn target(
+        gl: &glow::Context,
+        w: i32,
+        h: i32,
+    ) -> (glow::NativeFramebuffer, glow::NativeTexture) {
+        unsafe {
+            let tex = gl.create_texture().unwrap();
+            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA8 as i32,
+                w,
+                h,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(None),
+            );
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_MIN_FILTER,
+                glow::LINEAR as i32,
+            );
+            let fbo = gl.create_framebuffer().unwrap();
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+            gl.framebuffer_texture_2d(
+                glow::FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                glow::TEXTURE_2D,
+                Some(tex),
+                0,
+            );
+            assert_eq!(
+                gl.check_framebuffer_status(glow::FRAMEBUFFER),
+                glow::FRAMEBUFFER_COMPLETE
+            );
+            (fbo, tex)
+        }
+    }
+
+    /// RGBA at (x, y) from the top left, as a person reads the picture.
+    fn pixel(gl: &glow::Context, fbo: glow::NativeFramebuffer, h: i32, x: i32, y: i32) -> [u8; 4] {
+        let mut px = [0u8; 4];
+        unsafe {
+            gl.finish();
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+            gl.read_pixels(
+                x,
+                h - 1 - y,
+                1,
+                1,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelPackData::Slice(Some(&mut px)),
+            );
+        }
+        px
+    }
+
+    fn near(px: [u8; 4], rgb: [u8; 3], what: &str) {
+        for i in 0..3 {
+            assert!(
+                (i32::from(px[i]) - i32::from(rgb[i])).abs() <= 3,
+                "{what}: got {px:?}, want {rgb:?}"
+            );
+        }
+    }
+
+    /// mpv's picture of frame 0 of the alpha clip in a W x H texture, with what owns it.
+    struct Frame {
+        _gl: Gl,
+        core: Option<Core>,
+        rc: Option<RenderContext>,
+        fbo: glow::NativeFramebuffer,
+        tex: glow::NativeTexture,
+    }
+
+    impl Frame {
+        fn open() -> Option<Frame> {
+            let Some(g) = offscreen() else {
+                eprintln!("SKIP: no offscreen GL context on this machine");
+                return None;
+            };
+            let (fbo, tex) = target(&g.gl, W, H);
+            let core = Core::create(&Options::headless()).unwrap();
+            let loader: anyplay_player::GlLoader = Box::new(lookup);
+            let rc = unsafe { RenderContext::new_gl(&core, loader, noop()) }.unwrap();
+            core.load(&media("prores4444_alpha.mov")).unwrap();
+            core.wait_for(Duration::from_secs(10), |e| {
+                matches!(e, Event::FileLoaded).then_some(())
+            })
+            .expect("loaded");
+            let f = Frame {
+                _gl: g,
+                core: Some(core),
+                rc: Some(rc),
+                fbo,
+                tex,
+            };
+            // The first frame is in once the opaque side reads red.
+            let end = std::time::Instant::now() + Duration::from_secs(5);
+            let core = f.core.as_ref().unwrap();
+            let rc = f.rc.as_ref().unwrap();
+            loop {
+                while core.next_event(Duration::ZERO).is_some() {}
+                rc.update();
+                rc.render_gl(fbo.0.get() as i32, W, H).unwrap();
+                let px = pixel(&f._gl.gl, fbo, H, OPAQUE.0, OPAQUE.1);
+                if px[0] > 200 || std::time::Instant::now() > end {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            Some(f)
+        }
+
+        fn gl(&self) -> &glow::Context {
+            &self._gl.gl
+        }
+    }
+
+    impl Drop for Frame {
+        fn drop(&mut self) {
+            // The render context goes first, on this thread with the context current.
+            drop(self.rc.take());
+            if let Some(core) = self.core.take() {
+                core.destroy().unwrap();
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn key_view_shows_alpha_as_grey() {
+        let _g = serial();
+        let Some(f) = Frame::open() else { return };
+        let gl = f.gl();
+        // mpv's own output is premultiplied with the alpha kept: no background was blended in.
+        near(
+            pixel(gl, f.fbo, H, OPAQUE.0, OPAQUE.1),
+            [255, 0, 0],
+            "mpv, opaque",
+        );
+        assert!(pixel(gl, f.fbo, H, OPAQUE.0, OPAQUE.1)[3] > 250);
+        assert_eq!(
+            pixel(gl, f.fbo, H, CLEAR.0, CLEAR.1),
+            [0, 0, 0, 0],
+            "mpv, transparent"
+        );
+
+        let pass = AlphaPass::new(gl).expect("alpha pass compiles");
+        let (out, out_tex) = target(gl, W, H);
+        unsafe { gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(out)) };
+        pass.draw(gl, f.tex, [0, 0, W, H], Look::Key);
+        near(
+            pixel(gl, out, H, OPAQUE.0, OPAQUE.1),
+            [255, 255, 255],
+            "key, opaque",
+        );
+        near(
+            pixel(gl, out, H, CLEAR.0, CLEAR.1),
+            [0, 0, 0],
+            "key, transparent",
+        );
+
+        // FILL + KEY: the same picture twice, fill in the left half and key in the right, each
+        // scaled to half size.
+        let (split, split_tex) = target(gl, W, H);
+        unsafe { gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(split)) };
+        let half = [W / 2, H / 2];
+        let y = H / 4;
+        pass.draw(
+            gl,
+            f.tex,
+            [0, y, half[0], half[1]],
+            Look::Fill(Backdrop::Color([0.0; 3])),
+        );
+        pass.draw(gl, f.tex, [W / 2, y, half[0], half[1]], Look::Key);
+        let (ox, cx, row) = (OPAQUE.0 / 2, CLEAR.0 / 2, H / 2);
+        near(
+            pixel(gl, split, H, ox, row),
+            [255, 0, 0],
+            "split fill, opaque",
+        );
+        near(
+            pixel(gl, split, H, cx, row),
+            [0, 0, 0],
+            "split fill, transparent",
+        );
+        near(
+            pixel(gl, split, H, W / 2 + ox, row),
+            [255, 255, 255],
+            "split key, opaque",
+        );
+        near(
+            pixel(gl, split, H, W / 2 + cx, row),
+            [0, 0, 0],
+            "split key, transparent",
+        );
+
+        unsafe {
+            for (fbo, tex) in [(out, out_tex), (split, split_tex), (f.fbo, f.tex)] {
+                gl.delete_framebuffer(fbo);
+                gl.delete_texture(tex);
+            }
+        }
+        pass.free(gl);
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn alpha_background_shows_behind_transparent_pixels() {
+        let _g = serial();
+        let Some(f) = Frame::open() else { return };
+        let gl = f.gl();
+        let pass = AlphaPass::new(gl).expect("alpha pass compiles");
+        let (out, out_tex) = target(gl, W, H);
+        let grey = |v: u8| [f32::from(v) / 255.0; 3];
+        let cases = [
+            ("black", Backdrop::Color(grey(0)), [0u8; 3], [0u8; 3]),
+            ("white", Backdrop::Color(grey(255)), [255; 3], [255; 3]),
+            ("gray", Backdrop::Color(grey(128)), [128; 3], [128; 3]),
+            (
+                "checkerboard",
+                Backdrop::Tiles {
+                    light: grey(140),
+                    dark: grey(89),
+                    size: 16.0,
+                },
+                [140; 3],
+                [89; 3],
+            ),
+        ];
+        for (name, backdrop, even, odd) in cases {
+            unsafe {
+                gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(out));
+                gl.clear_color(0.5, 0.0, 0.5, 1.0);
+                gl.clear(glow::COLOR_BUFFER_BIT);
+            }
+            pass.draw(gl, f.tex, [0, 0, W, H], Look::Fill(backdrop));
+            // The fill keeps its own color where it is opaque, whatever the backdrop.
+            near(pixel(gl, out, H, OPAQUE.0, OPAQUE.1), [255, 0, 0], name);
+            // Tiles of 16 px from the bottom left: (248, 172) is tile (15, 0), (232, 172) is (14, 0).
+            near(
+                pixel(gl, out, H, 232, 172),
+                even,
+                &format!("{name}, even tile"),
+            );
+            near(
+                pixel(gl, out, H, 248, 172),
+                odd,
+                &format!("{name}, odd tile"),
+            );
+            near(
+                pixel(gl, out, H, 232, 156),
+                odd,
+                &format!("{name}, tile above"),
+            );
+        }
+        unsafe {
+            gl.delete_framebuffer(out);
+            gl.delete_texture(out_tex);
+            gl.delete_framebuffer(f.fbo);
+            gl.delete_texture(f.tex);
+        }
+        pass.free(gl);
+    }
+}
+
 /// Runs the window example in check mode. Needs a display, so CI reports a skip where there is none.
 #[cfg(target_os = "macos")]
 #[test]

@@ -73,6 +73,7 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | GO TO END | End | Move the playhead to the last frame |
 | Timeline | Drag or click | Scrub. Seeks are exact (frame-accurate), and the picture follows the drag |
 | SPEED | Drag, click, double click | Set the speed from 0.25x to 4x (section 7.7). The core `speed` property applies it, and mpv corrects the audio pitch |
+| ALPHA VIEW | A | Go to the next alpha view: FILL, KEY, FILL + KEY. Only for a track with alpha (7.15) |
 
 Space toggles between PLAY and STOP. Slow shuttle (K held with J or L) is out of scope.
 
@@ -279,7 +280,7 @@ The file values come from the header probe. The player values come from mpv afte
 
 ### 7.9 Video badges
 
-Small tags on the picture show the color space, the range, and SDR or HDR. A tag has the caution style when its value is assumed. An HDR file shows "HDR · TONE-MAPPED" in the caution style.
+Small tags on the picture show the color space, the range, and SDR or HDR. A tag has the caution style when its value is assumed. An HDR file shows "HDR · TONE-MAPPED" in the caution style. A video track with alpha shows "ALPHA" (7.15).
 
 ### 7.10 Drop overlay
 
@@ -304,6 +305,7 @@ In live mode the timeline band holds the LIVE tag and three selectors: VIDEO IN 
 | Hardware decode | Off | Uses `hwdec=auto-copy`. Applies at the next open |
 | Display color correction | Off | Uses the display ICC profile. When on, the COLOR tab says so |
 | Audio output | System default | Selects the output device |
+| Alpha background | Checkerboard | What shows behind transparent pixels: CHECKERBOARD, BLACK, WHITE or GRAY. Applies to the picture at once |
 
 Settings live in one small file in the OS config directory. A missing or damaged file gives the defaults.
 
@@ -331,6 +333,9 @@ Every label comes from this table, from the field names in section 7.8, or from 
 | NOT IN HEADER | The header probe cannot give the value | N/A, unknown |
 | ASSUMED | The player selected the value | Guessed, default |
 | MEASURED | The value comes from MEASURE FILE | Exact, scanned |
+| ALPHA | The channel that gives the opacity of each pixel | Matte, transparency |
+| FILL | The picture of a track with alpha, over the alpha background | Color, foreground |
+| KEY | The alpha shown as grey: white is opaque, black is transparent | Matte, mask |
 
 The word list in `crates/ui/approved_words.txt` starts from this table. A person with the ASD-STE100 dictionary reviews it once before release (Open question 8).
 
@@ -346,6 +351,23 @@ The design owner must settle these. Until then the build follows the "build as" 
 | MEASURE FILE in progress | No progress, CANCEL or result layout | Progress and CANCEL replace the button. Results are readout rows and one graph in the FILE tab |
 | Error text in the picture area | Not in the mock | Label style, centered, with the warning color and one line of reason |
 | Settings sheet | Not in the mock | A modal panel with readout rows and default buttons |
+
+### 7.15 Alpha view
+
+A video track has alpha when the header probe gives a pixel format with an alpha plane (for example `yuva444p12le` from ProRes 4444). Then:
+
+- The picture shows the badge "ALPHA" (7.9).
+- The control ALPHA VIEW shows at the top right of the picture. Its text is the current view. A press, or the A key, goes to the next view. It is hidden for a track without alpha, for a picture with error text, and while the settings sheet, the drop overlay or the fault list is open.
+
+| View | Picture |
+| --- | --- |
+| FILL | The picture over the alpha background (7.12). The default |
+| KEY | The alpha as grey: white where the pixel is opaque, black where it is transparent |
+| FILL + KEY | The picture area splits into two equal halves. Fill on the left, key on the right, each letterboxed in its half |
+
+The view stays until the window closes. It is not saved.
+
+mpv draws a track with alpha with the alpha kept (`background=none`, premultiplied). The app's own GL pass draws the backdrop or the key, so a change of view or background needs no new open and no FFmpeg filter. Hardware decode can drop the alpha plane (VideoToolbox with ProRes 4444), so a track with alpha always decodes in software, whatever the hardware decode setting is.
 
 ## 8. Jobs
 

@@ -14,8 +14,8 @@ use anyplay_ui::action::Action;
 use anyplay_ui::fonts;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AccessWait, Build, Fault, FaultKind, Field, Picture, Row, Session as UiSession, TopBar,
-    Transport as UiTransport, ViewModel,
+    AccessWait, AlphaView, Badge, Build, Fault, FaultKind, Field, Picture, Row,
+    Session as UiSession, TopBar, Transport as UiTransport, ViewModel,
 };
 use anyplay_ui::shell::Shell;
 use anyplay_ui::theme;
@@ -68,6 +68,7 @@ pub struct AnyPlay {
     trace: bool,
     trace_printed: bool,
     settings_open: bool,
+    alpha_view: AlphaView,
     persist: Persist,
     /// What the next player is made with. Read when a player is made, never by a running one.
     options: Arc<Mutex<Options>>,
@@ -170,6 +171,13 @@ pub fn view_model_for(
         vm.faults.push(Fault::new(kind));
     }
     picture.badges = file.badges;
+    picture.alpha = session.has_alpha();
+    if picture.alpha {
+        picture.badges.push(Badge {
+            text: labels::ALPHA.into(),
+            caution: false,
+        });
+    }
     vm.picture = picture;
     vm.faults.extend(file.faults);
     vm.marks = file.marks;
@@ -336,6 +344,7 @@ impl AnyPlay {
             trace: std::env::var_os("ANYPLAY_TRACE").is_some_and(|v| !v.is_empty() && v != "0"),
             trace_printed: false,
             settings_open: false,
+            alpha_view: AlphaView::Fill,
             persist,
             options,
             audio_devices,
@@ -444,6 +453,8 @@ impl AnyPlay {
                 self.settings_open = false;
                 self.persist.sheet_closed(self.session.memory());
             }
+            // View state that the paint needs, so it lives here. Kept until the window closes.
+            Action::SetAlphaView(v) => self.alpha_view = v,
             Action::SetSetting(s) => {
                 self.persist.set(s, &self.audio_devices);
                 *self.options.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -725,7 +736,7 @@ impl eframe::App for AnyPlay {
             match b {
                 Binding::Action(a) => self.act(&ctx, a),
                 Binding::Transport(c) => self.send(c),
-                Binding::Channel(_) => {}
+                Binding::Channel(_) | Binding::AlphaView => {}
             }
         }
         self.meters_moving = self.session.tick(self.started.elapsed().as_secs_f64());
@@ -737,12 +748,25 @@ impl eframe::App for AnyPlay {
             &self.audio_devices,
         );
         vm.drop = crate::drop::hover(&ctx, || crate::drop::native_pointer(&ctx));
+        vm.picture.alpha_view = self.alpha_view;
         let out = self.shell.show(ui, &vm);
         // Above the shell's fills and below its overlays, which are in the Foreground order.
         let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::NULL.with("video"));
+        let picture = if vm.picture.alpha && vm.picture.error.is_none() {
+            let parts = crate::video::alpha_parts(
+                out.picture_rect,
+                vm.picture.aspect,
+                self.alpha_view,
+                self.persist.settings.alpha_background,
+                ctx.pixels_per_point(),
+            );
+            self.surface.alpha_callback(out.picture_rect, parts)
+        } else {
+            self.surface.paint_callback(out.video_rect)
+        };
         paint_picture(
             &ctx.layer_painter(layer).with_clip_rect(out.picture_rect),
-            self.surface.paint_callback(out.video_rect),
+            picture,
             &vm.picture.badges,
             out.picture_rect,
         );

@@ -46,6 +46,8 @@ fn keymap_complete() {
     assert_eq!(find(Key::O, CMD_SHIFT), Binding::Action(Action::OpenCamera));
     assert_eq!(find(Key::Comma, CMD), Binding::Action(Action::ShowSettings));
     assert_eq!(find(Key::W, CMD), Binding::Action(Action::Close));
+    // SPEC 7.15: the alpha view key. The picture control reads it, as the meters read 1 to 0.
+    assert_eq!(find(Key::A, NONE), Binding::AlphaView);
     // SPEC 7.5: 1 to 9 are channels 1 to 9, and 0 is channel 10.
     let numbers = [
         Key::Num1,

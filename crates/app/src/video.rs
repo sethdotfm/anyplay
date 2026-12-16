@@ -2,7 +2,10 @@
 //! into an FBO and the callback blits it into the window. The GL thread owns the render context
 //! (ADR 0009), so create and free both happen inside a callback, or in `flush` at exit.
 
-use anyplay_player::{Core, RenderContext};
+use anyplay_player::{AlphaPass, Backdrop, Core, Look, RenderContext};
+use anyplay_ui::model::{AlphaBackground, AlphaView};
+use anyplay_ui::panels::alpha_view;
+use anyplay_ui::theme;
 use eframe::{egui, egui_glow, glow};
 use glow::HasContext;
 use std::collections::VecDeque;
@@ -40,6 +43,85 @@ struct Gpu {
     check_armed: bool,
     /// The frame number read from the burned-in cells, once a frame was read.
     check_read: Option<u32>,
+    /// Made at the first paint of a track with alpha, freed with the render context.
+    pass: Option<AlphaPass>,
+    /// The pass did not compile: the picture falls back to the plain blit, without asking again.
+    pass_failed: bool,
+}
+
+/// True for an ffmpeg pixel format with an alpha plane, such as yuva444p12le from ProRes 4444.
+pub fn pix_fmt_has_alpha(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    [
+        "yuva", "gbrap", "ya", "argb", "abgr", "ayuv", "vuya", "uyva",
+    ]
+    .iter()
+    .any(|p| n.starts_with(p))
+        || n.contains("rgba")
+        || n.contains("bgra")
+}
+
+/// The track that mpv shows by default is the first video track.
+pub fn media_has_alpha(media: &anyplay_probe::MediaInfo) -> bool {
+    media
+        .tracks
+        .iter()
+        .find_map(|t| t.video())
+        .and_then(|v| v.pix_fmt.as_deref())
+        .is_some_and(pix_fmt_has_alpha)
+}
+
+/// Hardware decode can drop the alpha plane (VideoToolbox with ProRes 4444), so a track with alpha
+/// decodes in software when either the setting or mpv's choice is a hardware decoder. mpv may not
+/// have chosen yet when the header probe answers, so the option counts too.
+pub fn needs_software(hwdec_option: Option<&str>, hwdec_current: Option<&str>) -> bool {
+    let hw = |v: Option<&str>| v.is_some_and(|v| !v.is_empty() && v != "no");
+    hw(hwdec_option) || hw(hwdec_current)
+}
+
+fn code_values(c: egui::Color32) -> [f32; 3] {
+    [c.r(), c.g(), c.b()].map(|v| f32::from(v) / 255.0)
+}
+
+/// The setting as the pass draws it. The tile size is in points, so it scales with the display.
+pub fn backdrop(bg: AlphaBackground, pixels_per_point: f32) -> Backdrop {
+    match bg {
+        AlphaBackground::Checkerboard => Backdrop::Tiles {
+            light: code_values(theme::ALPHA_TILE_LIGHT),
+            dark: code_values(theme::ALPHA_TILE_DARK),
+            size: theme::ALPHA_TILE_SIZE * pixels_per_point,
+        },
+        AlphaBackground::Black => Backdrop::Color(code_values(theme::ALPHA_BLACK)),
+        AlphaBackground::White => Backdrop::Color(code_values(theme::ALPHA_WHITE)),
+        AlphaBackground::Gray => Backdrop::Color(code_values(theme::ALPHA_GRAY)),
+    }
+}
+
+/// Each place the picture goes in `area` for `view`, and how it is drawn there.
+pub fn alpha_parts(
+    area: egui::Rect,
+    aspect: f32,
+    view: AlphaView,
+    bg: AlphaBackground,
+    pixels_per_point: f32,
+) -> Vec<(egui::Rect, Look)> {
+    let fill = Look::Fill(backdrop(bg, pixels_per_point));
+    let looks: &[Look] = match view {
+        AlphaView::Fill => &[fill],
+        AlphaView::Key => &[Look::Key],
+        AlphaView::FillKey => &[fill, Look::Key],
+    };
+    alpha_view::video_rects(area, aspect, view)
+        .into_iter()
+        .zip(looks.iter().copied())
+        .collect()
+}
+
+/// A rect in points as GL pixels: x, y from the bottom, width, height.
+fn gl_rect(r: egui::Rect, pixels_per_point: f32, screen_height_px: i32) -> [i32; 4] {
+    let [x0, y0, x1, y1] =
+        [r.min.x, r.min.y, r.max.x, r.max.y].map(|v| (v * pixels_per_point).round() as i32);
+    [x0, screen_height_px - y1, x1 - x0, y1 - y0]
 }
 
 #[derive(Clone)]
@@ -174,6 +256,9 @@ impl Gpu {
                     self.rc_id = None;
                     self.check_read = None;
                     free_fbo(gl, &mut self.fbo);
+                    if let Some(pass) = self.pass.take() {
+                        pass.free(gl);
+                    }
                     let _ = ack.send(());
                 }
             }
@@ -220,6 +305,81 @@ impl Gpu {
                 // Read what the blit put in the window, so a wrong blit, scissor or offset fails the check.
                 gl.bind_framebuffer(glow::READ_FRAMEBUFFER, fbo_of(prev_draw));
                 self.check_read = read_burn_in(gl, &vp, self.native);
+            }
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, fbo_of(prev_read));
+        }
+    }
+}
+
+impl Gpu {
+    /// A track with alpha: mpv draws once into the FBO at the size of one part, then the pass
+    /// draws it into each part, as the fill over the backdrop or as the key.
+    fn paint_alpha(
+        &mut self,
+        gl: &glow::Context,
+        info: &egui::PaintCallbackInfo,
+        parts: &[(egui::Rect, Look)],
+    ) {
+        if self.rc.is_none() || parts.is_empty() {
+            return;
+        }
+        if self.pass.is_none() && !self.pass_failed {
+            match AlphaPass::new(gl) {
+                Ok(p) => self.pass = Some(p),
+                Err(e) => {
+                    eprintln!("{e}");
+                    self.pass_failed = true;
+                }
+            }
+        }
+        let screen_h = info.screen_size_px[1] as i32;
+        let dsts: Vec<([i32; 4], Look)> = parts
+            .iter()
+            .map(|(r, look)| (gl_rect(*r, info.pixels_per_point, screen_h), *look))
+            .collect();
+        let (w, h) = (dsts[0].0[2].max(1), dsts[0].0[3].max(1));
+        let Some(rc) = self.rc.as_ref() else { return };
+        // SAFETY: as in `paint`.
+        unsafe {
+            let prev_draw = gl.get_parameter_i32(glow::DRAW_FRAMEBUFFER_BINDING);
+            let prev_read = gl.get_parameter_i32(glow::READ_FRAMEBUFFER_BINDING);
+            rc.update();
+            gl.disable(glow::SCISSOR_TEST);
+            let f = ensure_fbo(gl, &mut self.fbo, w, h);
+            let _ = rc.render_gl(f.0.get() as i32, w, h);
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, fbo_of(prev_draw));
+            let clip = info.clip_rect_in_pixels();
+            gl.scissor(
+                clip.left_px,
+                clip.from_bottom_px,
+                clip.width_px,
+                clip.height_px,
+            );
+            gl.enable(glow::SCISSOR_TEST);
+            let tex = self.fbo.as_ref().map(|f| f.tex);
+            match (&self.pass, tex) {
+                (Some(pass), Some(tex)) => {
+                    for (dst, look) in dsts {
+                        pass.draw(gl, tex, dst, look);
+                    }
+                }
+                // No pass: the plain picture, as mpv drew it, in the first part.
+                _ => {
+                    let [x, y, dw, dh] = dsts[0].0;
+                    gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(f));
+                    gl.blit_framebuffer(
+                        0,
+                        0,
+                        w,
+                        h,
+                        x,
+                        y,
+                        x + dw,
+                        y + dh,
+                        glow::COLOR_BUFFER_BIT,
+                        glow::LINEAR,
+                    );
+                }
             }
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, fbo_of(prev_read));
         }
@@ -285,6 +445,24 @@ impl Surface {
         self.lock().check_read
     }
 
+    /// The paint callback for a track with alpha, over the whole picture `area`. `parts` come from
+    /// `alpha_parts`.
+    pub fn alpha_callback(
+        &self,
+        area: egui::Rect,
+        parts: Vec<(egui::Rect, Look)>,
+    ) -> egui::PaintCallback {
+        let this = self.clone();
+        egui::PaintCallback {
+            rect: area,
+            callback: Arc::new(egui_glow::CallbackFn::new(move |info, painter| {
+                let mut g = this.lock();
+                g.apply_pending(painter.gl(), &this.loader, &this.ctx);
+                g.paint_alpha(painter.gl(), &info, &parts);
+            })),
+        }
+    }
+
     /// Always added, even when nothing plays, because the queue runs inside the callback.
     /// With no render context the callback draws nothing.
     pub fn paint_callback(&self, rect: egui::Rect) -> egui::PaintCallback {
@@ -297,5 +475,130 @@ impl Surface {
                 g.paint(painter.gl(), &info);
             })),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Rect, pos2, vec2};
+
+    #[test]
+    fn pix_fmt_alpha_names() {
+        for f in [
+            "yuva444p12le",
+            "yuva444p10le",
+            "yuva420p",
+            "gbrap12le",
+            "rgba",
+            "bgra",
+            "argb",
+            "abgr",
+            "rgba64le",
+            "ya8",
+            "ayuv64le",
+            "vuya",
+            " YUVA422P ",
+        ] {
+            assert!(pix_fmt_has_alpha(f), "{f}");
+        }
+        for f in [
+            "yuv422p10le",
+            "yuv420p",
+            "yuvj420p",
+            "gbrp10le",
+            "rgb24",
+            "rgb0",
+            "0rgb",
+            "bgr0",
+            "x2rgb10le",
+            "nv12",
+            "p010le",
+            "gray",
+            "vuyx",
+            "",
+        ] {
+            assert!(!pix_fmt_has_alpha(f), "{f}");
+        }
+    }
+
+    #[test]
+    fn alpha_track_needs_software_for_any_hardware_decoder() {
+        assert!(!needs_software(Some("no"), Some("no")));
+        assert!(!needs_software(None, None));
+        assert!(!needs_software(Some("no"), Some("")));
+        assert!(
+            needs_software(Some("auto-copy"), Some("no")),
+            "mpv may not have chosen yet"
+        );
+        assert!(needs_software(Some("auto-copy"), None));
+        assert!(needs_software(Some("no"), Some("videotoolbox-copy")));
+    }
+
+    #[test]
+    fn alpha_parts_follow_view_and_backdrop() {
+        let area = Rect::from_min_size(pos2(0.0, 56.0), vec2(960.0, 700.0));
+        let tiles = backdrop(AlphaBackground::Checkerboard, 2.0);
+        assert_eq!(
+            tiles,
+            Backdrop::Tiles {
+                light: code_values(theme::ALPHA_TILE_LIGHT),
+                dark: code_values(theme::ALPHA_TILE_DARK),
+                size: 32.0,
+            },
+            "tile size is in points"
+        );
+        assert_eq!(
+            backdrop(AlphaBackground::Black, 1.0),
+            Backdrop::Color([0.0; 3])
+        );
+        assert_eq!(
+            backdrop(AlphaBackground::White, 1.0),
+            Backdrop::Color([1.0; 3])
+        );
+        assert_eq!(
+            backdrop(AlphaBackground::Gray, 1.0),
+            Backdrop::Color([128.0 / 255.0; 3])
+        );
+
+        let fill = alpha_parts(
+            area,
+            16.0 / 9.0,
+            AlphaView::Fill,
+            AlphaBackground::White,
+            1.0,
+        );
+        assert_eq!(fill.len(), 1);
+        assert_eq!(fill[0].1, Look::Fill(Backdrop::Color([1.0; 3])));
+        let key = alpha_parts(
+            area,
+            16.0 / 9.0,
+            AlphaView::Key,
+            AlphaBackground::White,
+            1.0,
+        );
+        assert_eq!(key, [(fill[0].0, Look::Key)]);
+        let split = alpha_parts(
+            area,
+            16.0 / 9.0,
+            AlphaView::FillKey,
+            AlphaBackground::Black,
+            1.0,
+        );
+        let rects = alpha_view::video_rects(area, 16.0 / 9.0, AlphaView::FillKey);
+        assert_eq!(
+            split,
+            [
+                (rects[0], Look::Fill(Backdrop::Color([0.0; 3]))),
+                (rects[1], Look::Key)
+            ]
+        );
+    }
+
+    #[test]
+    fn gl_rect_counts_rows_from_the_bottom() {
+        let r = Rect::from_min_max(pos2(10.0, 20.0), pos2(110.0, 70.0));
+        // 2 px per point on a 400 px high screen: rows 40 to 140 from the top are 260 to 360 from the bottom.
+        assert_eq!(gl_rect(r, 2.0, 400), [20, 260, 200, 100]);
     }
 }

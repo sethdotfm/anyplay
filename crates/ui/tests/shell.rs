@@ -288,12 +288,14 @@ fn view_model_covers_spec() {
         hardware_decode,
         display_color_correction,
         audio_output,
+        alpha_background, // 7.12
     } = Settings::default();
     let _ = (
         play_on_open,
         hardware_decode,
         display_color_correction,
         audio_output,
+        alpha_background,
     );
     let Transport {
         playing,
