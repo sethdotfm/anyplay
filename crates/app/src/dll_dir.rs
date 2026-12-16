@@ -3,10 +3,10 @@
 //! search and loads libmpv from there. A missing or bad file gets a message box, not the loader's
 //! crash.
 
+use anyplay_probe::RUNTIME_DIR;
 use anyplay_ui::labels;
 use std::path::{Path, PathBuf};
 
-pub const RUNTIME_DIR: &str = "runtime";
 pub const LIBMPV: &str = "libmpv-2.dll";
 /// The FFmpeg DLLs that libmpv imports, by name prefix: the number after it is the ABI version.
 const LIBMPV_NEEDS: [&str; 6] = [

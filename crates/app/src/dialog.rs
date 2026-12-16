@@ -9,12 +9,26 @@ pub fn is_no_opengl(error: &str) -> bool {
     error.to_ascii_lowercase().contains("requires opengl 2")
 }
 
+/// A flag variable is on when it is set, not empty and not "0".
+fn flag_on(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+fn env_flag(key: &str) -> bool {
+    flag_on(std::env::var_os(key).as_deref())
+}
+
 /// Tests and CI must never wait on a modal box.
 fn quiet(cli: &Cli, env: impl Fn(&str) -> bool) -> bool {
     cli.is_test_run()
         || ["ANYPLAY_TRACE", "ANYPLAY_NO_DIALOG", "CI"]
             .iter()
             .any(|k| env(k))
+}
+
+/// True when no box may show: a test run, or one of the variables that CI sets.
+pub fn is_quiet(cli: &Cli) -> bool {
+    quiet(cli, env_flag)
 }
 
 /// The text of the box for this open failure, or `None` for no box.
@@ -24,14 +38,14 @@ pub fn text_for(error: &str, cli: &Cli, env: impl Fn(&str) -> bool) -> Option<&'
 
 /// Shows the box on Windows. macOS keeps the message on stderr.
 pub fn window_failed(error: &str, cli: &Cli) {
-    let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty() && v != "0");
-    if let Some(text) = text_for(error, cli, set) {
+    if let Some(text) = text_for(error, cli, env_flag) {
         message_box(text);
     }
 }
 
+/// Shows a modal error box. Only Windows has one: macOS keeps the message on stderr.
 #[cfg(windows)]
-fn message_box(text: &str) {
+pub fn message_box(text: &str) {
     const MB_OK_ICON_ERROR: u32 = 0x10;
     // SAFETY: both strings are NUL-terminated UTF-16 that outlive the call; no owner window.
     unsafe extern "system" {
@@ -55,7 +69,7 @@ fn message_box(text: &str) {
 }
 
 #[cfg(not(windows))]
-fn message_box(_text: &str) {}
+pub fn message_box(_text: &str) {}
 
 #[cfg(test)]
 mod tests {
@@ -64,6 +78,24 @@ mod tests {
     // The text that GitHub's windows-latest runner (GDI OpenGL 1.1) gave.
     const WIN_ERROR: &str = "egui_glow: OpenGL: egui_glow requires opengl 2.0+.";
     const NONE: fn(&str) -> bool = |_| false;
+
+    #[test]
+    fn a_flag_is_on_when_set_and_not_zero() {
+        use std::ffi::OsStr;
+        assert!(flag_on(Some(OsStr::new("1"))));
+        assert!(flag_on(Some(OsStr::new("yes"))));
+        for off in [None, Some(OsStr::new("")), Some(OsStr::new("0"))] {
+            assert!(!flag_on(off), "{off:?}");
+        }
+    }
+
+    #[test]
+    fn is_quiet_follows_the_cli_flags() {
+        assert!(is_quiet(&Cli {
+            exit_after_ms: Some(1),
+            ..Cli::default()
+        }));
+    }
 
     #[test]
     fn no_opengl_is_told_from_other_failures() {
