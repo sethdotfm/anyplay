@@ -72,7 +72,7 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | -1 FRAME | Left arrow | Frame step backward, with no audio |
 | GO TO START | Home | Move the playhead to the first frame |
 | GO TO END | End | Move the playhead to the last frame |
-| Timeline | Drag or click | Scrub. A click seeks exact (frame-accurate). While the pointer drags, the SCRUB setting picks the seek: SPEED (default) seeks to keyframes, QUALITY seeks exact. The release always does one exact seek to the frame under the pointer. Seeks go out at most every 40 ms (7.12) |
+| Timeline | Drag or click | Scrub. A click seeks exact (frame-accurate). While the pointer drags, the SCRUB setting picks the seek: SPEED (default) seeks to keyframes, QUALITY seeks exact. The release always does one exact seek to the frame under the pointer. Seeks go out at most every 16 ms. A seek that mpv still runs is not cut short by the next drag step: the newest step waits for it, older steps are dropped, and the release replaces a drag step at once (7.12) |
 | SPEED | Click, hold or drag, double click | Set the speed from 0.25x to 4x with the presets or the dial (section 7.7). The core `speed` property applies it, and mpv corrects the audio pitch |
 | IN | I | Set the IN point at the playhead (7.7) |
 | OUT | O | Set the OUT point at the playhead |
@@ -439,6 +439,8 @@ The panel has one row for each setting. The name is at the left and its state is
 | Output | A button with the output and mode, and a caret | NO OUTPUT | Sends playback to a DeckLink card. Shows only while the plugin is installed |
 | Loudness target | A button with the choice and a caret: NONE, EBU R128, ATSC A/85, STREAMING -14 LUFS, STREAMING -16 LUFS, CUSTOM | NONE | The target of section 6.2. CUSTOM adds three rows, INTEGRATED, TOLERANCE and TRUE PEAK LIMIT, each with - and + around its value. A press changes it by 0.5. INTEGRATED goes from -70 to 0 LUFS, TOLERANCE from 0 to 10 LU, TRUE PEAK LIMIT from -20 to 0 dBTP |
 
+**Scrub and backward play.** The seeks of a drag and of a backward play go out one at a time: the newest target waits until mpv shows the picture of the seek in flight, and older targets are dropped. A seek in flight is never cancelled by a later drag step, because a seek of a long GOP at 4K takes longer than a step and would never show a picture. The release (and a click) does replace a drag step still in flight. Budgets are in section 11. Backward play stays a chain of exact seeks: `play-direction=backward` of mpv does not play a long GOP (no picture in 2 s on a 250-frame GOP, 600 MB of RSS).
+
 - The chosen segment is latched (neutral fill, never the accent). A press on the other segment changes the setting and saves it at once. A press on the chosen segment does nothing. No setting waits for a device.
 - A press on the AUDIO OUTPUT button reads the devices again and shows them in a list under the button. SYSTEM DEVICE is always the first row, so the list never opens empty. A long device name wraps to a second line, on the button and in the list, and the row grows. The name is not cut. A press on a row selects it and closes the list. Esc closes the list first, then the panel.
 
@@ -668,6 +670,9 @@ Reference machine: an M-series MacBook, local SSD. `cargo xtask bench` measures 
 | Open to first frame, SMB share | 2000 ms. Measured by hand, not in CI |
 | Header probe, local | 300 ms |
 | Scrub, 1080p H.264 | New frame within 150 ms of pointer movement |
+| Scrub drag, 1080p H.264, one keyframe in 250 frames | Over 3 new pictures a second, no gap above 1.5 s, and the exact picture within 2.5 s of the release, on a loaded runner. `scrub_updates_the_picture_during_the_drag` |
+| Scrub drag, UHD H.264, one keyframe in 250 frames, SPEED | No gap above 2.5 s in a 2 s drag. `cargo xtask bench` row "Scrub drag, UHD long GOP, worst gap" |
+| Backward play, 1x, 2x and 4x, 30-frame GOP | Over 10 new pictures a second, no gap above 500 ms. `backward_play_frame_interval_is_even` |
 | Scrub, UHD ProRes, SPEED | Worst of 200 steps under 200 ms. The figure is a first estimate: set it from the first run on the reference machine |
 | Meter delay against sound | Under 50 ms |
 | Live latency, camera to screen | 150 ms, target 100 ms, with or without a paired audio input. `cargo xtask bench` measures it with a stand-in camera that starts 500 ms before the first draw. The camera pointed at a stopwatch is a check by hand |
