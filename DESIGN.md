@@ -175,6 +175,9 @@ sizes:
   timeline-playhead-lead: "6px"
   timeline-tick-bottom-pad: "3px"
   timeline-hover-tag-height: "30px"
+  graph-height: "220px"
+  graph-axis-y-width: "64px"
+  graph-axis-x-height: "22px"
   timeline-arrow-width: "5px"
   timeline-arrow-height: "6px"
   timeline-arrow-gap: "2px"
@@ -517,6 +520,7 @@ Radius 8px (`control`) on buttons, cells and inputs, 10px (`panel`) on menus and
   - **Fault marks** (`timeline-mark`): 12px high on the top edge of the track, `lamp-warn` or `lamp-error`, from the start to the end of the event and never under 4px wide. Red draws over amber. The hover box `mark-tip` is an overlay like the menus (`surface-overlay`, 1px `edge-hard` rim, 10px radius, the overlay shadow, 4px level bar). It sits above the band and lists kind, data and time or range for each mark under the pointer, warnings first. A mark that the pointer or its sidebar entry hovers has a 1px `accent` outline.
   - **IN and OUT** (SPEC 7.7): two caps (`timeline-cap`, `cap` type) in the strip above the track. The IN cap grows right of its point and the OUT cap left of it. With no range they rest at the track ends in `text-disabled`. With a range the caps, a 2px line at each point down through the track and a 2px line along the top edge between them (`timeline-range`) are `accent`, with `text-on-accent` ink, because the range is selected to act on. The track outside the range is `timeline-outside`. A tag over a cap hides that cap. LOOP is in the transport row. A set point shows a RESET IN or RESET OUT button in the strip over the to-end readout; Option+I and Option+O do the same.
   - **To end** (`timeline-to-end`): caption TO END over the time left with a minus sign, in Mono 14px, text-muted.
+- **Analyze graph** (`graph`): 220px high (`graph-height`) on `surface-base` with an `edge-soft` outline. The value axis has a 64px label column (`graph-axis-y-width`, Mono 11, `text-muted`), four gridlines in `edge-soft` and the unit at the top left. The time axis has five `HH:MM:SS` labels in a 22px band (`graph-axis-x-height`). Lines are 1.5px greys. The play position is a 1px `text-muted` line. The pointer crosshair is a 1px `text` line pair with a dot, and a box (`surface-raised`, `edge` outline, `data` type) with the stats. It draws over the play line.
 - **Alpha view**: a three-position switch (152 × 36px) at the top right of the picture, 12px in from both edges, shown only for a track with alpha. Its positions are FILL (default), KEY and SPLIT, and the chosen one is latched. A press goes to a position, and the A key goes to the next one. SPLIT splits the picture area into two equal halves, fill left and key right, each letterboxed in black. The key is the alpha as grey: white is opaque, black is transparent.
 - **Fullscreen**: the picture fills the window. The transport band lies over its bottom edge and hides 2 s after the last pointer move. PIN (compact button, 72px wide) hangs over the right end of the band. The meter overlay is the meters section on a see-through panel (`surface-overlay` at 82%) with a 36px strip on top that moves it and holds HIDE. It sits 14px from the window edges in the corner.
 - **Alpha badge**: the word ALPHA in the 16px button type, in an 88 × 36px box at the top left of the picture, 14px in from both edges. It shows only for a track with alpha and is the only badge on the picture.

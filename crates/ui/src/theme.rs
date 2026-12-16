@@ -657,6 +657,13 @@ pub const TIMELINE_PLAYHEAD_WIDTH: f32 = 2.0;
 pub const TIMELINE_TAG_HEIGHT: f32 = 12.0;
 /// The hover time floats over the picture, above the band, at twice the size of the old tag.
 pub const TIMELINE_HOVER_TAG_HEIGHT: f32 = 30.0;
+/// The analyze graph: plot height, the room for the value labels at the left and the time labels
+/// below, and the box that shows the stats at the pointer.
+pub const GRAPH_HEIGHT: f32 = 220.0;
+pub const GRAPH_AXIS_Y_WIDTH: f32 = 64.0;
+pub const GRAPH_AXIS_X_HEIGHT: f32 = 22.0;
+/// Seconds of file that the time axis shows while the file plays. A shorter file shows whole.
+pub const GRAPH_PLAY_WINDOW_S: f64 = 60.0;
 /// The arrow before a ruler label: it points at the tick of the label.
 pub const TIMELINE_ARROW_WIDTH: f32 = 5.0;
 pub const TIMELINE_ARROW_HEIGHT: f32 = 6.0;
@@ -797,6 +804,9 @@ pub const SIZES: &[(&str, f32)] = &[
     ("timeline-playhead-lead", TIMELINE_PLAYHEAD_LEAD),
     ("timeline-tick-bottom-pad", TIMELINE_TICK_BOTTOM_PAD),
     ("timeline-hover-tag-height", TIMELINE_HOVER_TAG_HEIGHT),
+    ("graph-height", GRAPH_HEIGHT),
+    ("graph-axis-y-width", GRAPH_AXIS_Y_WIDTH),
+    ("graph-axis-x-height", GRAPH_AXIS_X_HEIGHT),
     ("timeline-arrow-width", TIMELINE_ARROW_WIDTH),
     ("timeline-arrow-height", TIMELINE_ARROW_HEIGHT),
     ("timeline-arrow-gap", TIMELINE_ARROW_GAP),

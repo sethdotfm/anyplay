@@ -10,8 +10,8 @@ use anyplay_probe::{
 };
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AudioTab, ColorTab, FactCell, FactId, FactStrip, FactTag, FactValue, Field, FileTab, Measured,
-    MetaGroup, MetadataTab, Row, SourceLoudness, Tabs, VideoTrack,
+    AudioTab, ColorTab, FactCell, FactId, FactStrip, FactTag, FactValue, Field, FileTab,
+    GraphSeries, Measured, MetaGroup, MetadataTab, Row, SourceLoudness, Tabs, VideoTrack,
 };
 
 /// Everything the builders read. A part that is not known yet is `None`.
@@ -413,6 +413,25 @@ fn audio_tab(f: &Facts) -> AudioTab {
             .iter()
             .enumerate()
             .map(|(i, c)| (i + 1, c.peak_db, c.has_signal))
+            .collect();
+        let line = |name: String, s: &anyplay_meters::scan::Series| GraphSeries {
+            name,
+            start_s: s.start_s,
+            step_s: s.step_s,
+            values: s.values.clone(),
+        };
+        tab.peak_series = l
+            .series
+            .peaks
+            .iter()
+            .enumerate()
+            .map(|(i, s)| line(labels::ch(i + 1), s))
+            .collect();
+        tab.momentary_series = l
+            .series
+            .momentary
+            .iter()
+            .map(|(source, s)| line(source_name(*source, f.media, f.pair), s))
             .collect();
         tab.sources = l
             .sources

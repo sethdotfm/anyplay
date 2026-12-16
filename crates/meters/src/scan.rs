@@ -77,8 +77,61 @@ pub struct ClipRun {
     pub peak_db: f32,
 }
 
+/// Most points kept in one series. A longer one is thinned to this by taking the highest value of
+/// each group, so a short peak stays in the graph.
+pub const MAX_SERIES_POINTS: usize = 4000;
+
+/// Values at an even step: value `i` is at `start_s + i * step_s` of the file. A gap is NaN.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Series {
+    pub start_s: f64,
+    pub step_s: f64,
+    pub values: Vec<f32>,
+}
+
+impl Series {
+    /// The value at `t` seconds of the file, `None` outside the series or in a gap.
+    pub fn at(&self, t: f64) -> Option<f32> {
+        if self.step_s <= 0.0 || t < self.start_s {
+            return None;
+        }
+        let i = ((t - self.start_s) / self.step_s).floor() as usize;
+        self.values.get(i).copied().filter(|v| v.is_finite())
+    }
+
+    /// The same series with at most `max` points, each the highest value of its group.
+    fn thinned(mut self, max: usize) -> Series {
+        if max == 0 || self.values.len() <= max {
+            return self;
+        }
+        let group = self.values.len().div_ceil(max);
+        self.values = self
+            .values
+            .chunks(group)
+            .map(|c| {
+                c.iter()
+                    .copied()
+                    .filter(|v| v.is_finite())
+                    .fold(f32::NAN, f32::max)
+            })
+            .collect();
+        self.step_s *= group as f64;
+        self
+    }
+}
+
+/// The scan over time, for the graphs of SPEC 8.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScanSeries {
+    /// Sample peak in dBFS, one series for each channel in the order of `LoudnessScan::channels`.
+    pub peaks: Vec<Series>,
+    /// Momentary loudness in LUFS for each source. NaN where the window has no energy.
+    pub momentary: Vec<(LoudnessSource, Series)>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoudnessScan {
+    pub series: ScanSeries,
     pub channels: Vec<ChannelScan>,
     pub sources: Vec<SourceScan>,
     pub clips: Vec<ClipRun>,
@@ -297,7 +350,32 @@ pub fn run_loudness_scan(
             sources.push(s);
         }
     }
+    let mut series = ScanSeries {
+        peaks: read_peak_series(&plan.levels_file)?,
+        momentary: Vec::new(),
+    };
+    for (source, file) in plan.track_files.iter().cloned().chain(
+        plan.pair_file
+            .iter()
+            .map(|f| (LoudnessSource::Pair, f.clone())),
+    ) {
+        let m = read_momentary(&file, source)?;
+        if !m.values.is_empty() {
+            series.momentary.push((source, m));
+        }
+    }
+    // ffmpeg restarts the times at zero after the seek.
+    if let Some((start, _)) = req.range {
+        for s in series
+            .peaks
+            .iter_mut()
+            .chain(series.momentary.iter_mut().map(|(_, s)| s))
+        {
+            s.start_s += start;
+        }
+    }
     Ok(ScanOutcome::Done(LoudnessScan {
+        series,
         channels,
         sources,
         clips,
@@ -429,6 +507,76 @@ fn read_levels(path: &Path) -> io::Result<(Vec<ChannelScan>, Vec<ClipRun>, bool)
     Ok((channels, clips, truncated))
 }
 
+/// The sample peak of each channel in each frame of the levels file.
+fn read_peak_series(path: &Path) -> io::Result<Vec<Series>> {
+    let mut cols: Vec<Vec<f32>> = Vec::new();
+    let mut prev: Option<(u64, f64)> = None;
+    let mut first = None;
+    let mut step = DEFAULT_FRAME_S;
+    parse_file(path, None, |f| {
+        if let Some((n, p)) = prev
+            && f.frame == n + 1
+            && f.pts_time > p
+        {
+            step = f.pts_time - p;
+        }
+        let gap = prev.map_or(0, |(n, _)| f.frame.saturating_sub(n + 1));
+        prev = Some((f.frame, f.pts_time));
+        first.get_or_insert(f.pts_time);
+        let levels = f.channels();
+        if levels.len() > cols.len() {
+            let have = cols.first().map_or(0, Vec::len);
+            cols.resize(levels.len(), vec![f32::NAN; have]);
+        }
+        for (ch, col) in cols.iter_mut().enumerate() {
+            col.extend(std::iter::repeat_n(f32::NAN, gap as usize));
+            col.push(levels.get(ch).map_or(f32::NAN, |l| l.peak_db));
+        }
+    })?;
+    let start_s = first.unwrap_or(0.0);
+    Ok(cols
+        .into_iter()
+        .map(|values| {
+            Series {
+                start_s,
+                step_s: step,
+                values,
+            }
+            .thinned(MAX_SERIES_POINTS)
+        })
+        .collect())
+}
+
+/// The momentary loudness of one source in each frame of its file.
+fn read_momentary(path: &Path, source: LoudnessSource) -> io::Result<Series> {
+    let mut out = Series {
+        step_s: DEFAULT_FRAME_S,
+        ..Series::default()
+    };
+    let mut prev: Option<(u64, f64)> = None;
+    let mut first = true;
+    parse_file(path, Some(source), |f| {
+        let Some(l) = f.loudness else { return };
+        if let Some((n, p)) = prev
+            && f.frame == n + 1
+            && f.pts_time > p
+        {
+            out.step_s = f.pts_time - p;
+        }
+        let gap = prev.map_or(0, |(n, _)| f.frame.saturating_sub(n + 1));
+        prev = Some((f.frame, f.pts_time));
+        if first {
+            out.start_s = f.pts_time;
+            first = false;
+        }
+        out.values
+            .extend(std::iter::repeat_n(f32::NAN, gap as usize));
+        out.values
+            .push(crate::parse::window_reading(l.momentary_lufs).unwrap_or(f32::NAN));
+    })?;
+    Ok(out.thinned(MAX_SERIES_POINTS))
+}
+
 fn read_loudness(path: &Path, source: LoudnessSource) -> io::Result<Option<SourceScan>> {
     let mut last = None;
     parse_file(path, Some(source), |f| {
@@ -509,6 +657,43 @@ mod tests {
             s += &format!("lavfi.astats.{}.Peak_level={p}\n", i + 1);
         }
         s
+    }
+
+    #[test]
+    fn scan_returns_a_peak_and_loudness_time_series() {
+        let text = [
+            rec(0, &["-20.0", "-30.0"]),
+            rec(1, &["-10.0", "-inf"]),
+            rec(2, &["-6.0", "-25.0"]),
+        ]
+        .concat();
+        let path = write_levels("levels.txt", &text);
+        let peaks = read_peak_series(&path).unwrap();
+        assert_eq!(peaks.len(), 2, "one series for each channel");
+        assert_eq!(peaks[0].values, vec![-20.0, -10.0, -6.0]);
+        assert!((peaks[0].step_s - 0.1).abs() < 1e-9);
+        assert_eq!(peaks[0].at(0.15), Some(-10.0));
+        assert_eq!(peaks[0].at(5.0), None);
+
+        let text = "frame:0 pts:0 pts_time:0\nlavfi.r128.M=-120.691\nlavfi.r128.I=-70.0\n\
+                    frame:1 pts:0 pts_time:0.1\nlavfi.r128.M=-23.5\nlavfi.r128.I=-23.5\n";
+        let path = write_levels("track0.txt", text);
+        let m = read_momentary(&path, LoudnessSource::Track(0)).unwrap();
+        assert_eq!(m.values.len(), 2);
+        assert!(m.values[0].is_nan(), "an empty window is a gap");
+        assert_eq!(m.values[1], -23.5);
+    }
+
+    #[test]
+    fn series_thin_to_the_limit_and_keep_the_highest_value() {
+        let s = Series {
+            start_s: 0.0,
+            step_s: 0.1,
+            values: (0..10).map(|i| if i == 4 { 5.0 } else { 0.0 }).collect(),
+        }
+        .thinned(5);
+        assert_eq!(s.values, vec![0.0, 0.0, 5.0, 0.0, 0.0]);
+        assert!((s.step_s - 0.2).abs() < 1e-9);
     }
 
     #[test]
