@@ -91,7 +91,7 @@ fn tabs_switch() {
 }
 
 #[test]
-fn selected_tab_is_neutral_not_accent() {
+fn selected_tab_has_current_line() {
     let mut h = panel(full_file());
     h.state_mut().view.tab = Tab::Audio;
     h.run();
@@ -106,6 +106,84 @@ fn selected_tab_is_neutral_not_accent() {
             if r.fill == theme::CURRENT && r.rect.height() == 2.0 && tab.contains_rect(r.rect))
     });
     assert!(line, "no 2 px current line under the selected tab");
+    // The line sits on the bottom edge of the tab.
+    let on_edge = shapes(&h).into_iter().any(|s| {
+        matches!(s, Shape::Rect(r)
+            if r.fill == theme::CURRENT && r.rect.height() == 2.0 && r.rect.bottom() == tab.bottom())
+    });
+    assert!(on_edge, "the line is not on the bottom edge");
+    assert_eq!(tab.height(), theme::TAB_H);
+}
+
+#[test]
+fn tab_labels_fit_at_min_column() {
+    let mut h = harness(
+        full_file(),
+        [theme::RIGHT_COLUMN_MIN_WIDTH, 400.0],
+        |_| Rect::from_min_size(Pos2::ZERO, egui::vec2(theme::RIGHT_COLUMN_MIN_WIDTH, 400.0)),
+        tabs::show,
+    );
+    h.run();
+    let bar = tabs::bar(Rect::from_min_size(
+        Pos2::ZERO,
+        egui::vec2(theme::RIGHT_COLUMN_MIN_WIDTH, 400.0),
+    ));
+    let painted = text_rects(&h);
+    let mut last_right = bar.left();
+    for tab in Tab::ALL {
+        let button = h.get_by_label(tab.label()).rect();
+        let drawn = painted
+            .iter()
+            .find(|(t, r)| t == tab.label() && button.contains_rect(*r))
+            .unwrap_or_else(|| panic!("{} is not drawn whole inside {button:?}", tab.label()));
+        // Label plus 10 px each side is the least a tab takes.
+        assert!(button.width() >= drawn.1.width() + 2.0 * theme::TAB_PAD_X - 0.5);
+        assert!(bar.contains_rect(button), "{button:?} leaves {bar:?}");
+        assert!(button.left() >= last_right - 0.5, "tabs overlap");
+        last_right = button.right();
+    }
+}
+
+#[test]
+fn file_tab_is_disabled_in_live_mode() {
+    let mut h = panel(testing::live());
+    h.run();
+    assert_eq!(text_color(&h, labels::FILE), Some(theme::TEXT_DISABLED));
+    h.get_by_label(labels::FILE).click();
+    h.run();
+    assert!(h.state().actions.is_empty());
+    // The disabled tab never shows its body.
+    assert_ne!(h.state().view.tab, Tab::File);
+    assert_eq!(text_color(&h, labels::TAB_VIDEO), Some(theme::CURRENT));
+}
+
+#[test]
+fn file_tab_shows_full_name() {
+    let name = "A_very_long_camera_original_file_name_with_reel_and_take_numbers_0001_C003_220101_R2D2.mov";
+    let mut vm = full_file();
+    vm.top_bar.name = name.into();
+    let mut h = panel(vm);
+    h.run();
+    assert!(texts(&h).iter().any(|t| t == labels::NAME));
+    let content = tabs::content(
+        anyplay_ui::shell::Regions::of(Rect::from_min_size(
+            Pos2::ZERO,
+            egui::vec2(SIZE[0], SIZE[1]),
+        ))
+        .tabs,
+    );
+    let shown = text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t == name)
+        .expect("the full name is drawn");
+    assert!(
+        content.contains_rect(shown.1),
+        "{:?} vs {content:?}",
+        shown.1
+    );
+    // It wraps to a second line and stays right-aligned.
+    assert!(shown.1.height() > 20.0);
+    assert!((shown.1.right() - content.right()).abs() < 1.0);
 }
 
 #[test]
