@@ -6,6 +6,7 @@ pub mod events;
 pub mod live;
 pub mod options;
 pub mod render;
+pub mod scope_frame;
 pub(crate) mod sys;
 pub mod tap;
 pub mod transport;
@@ -17,6 +18,7 @@ pub use events::{EndReason, Event, LogLevel, LogLine, PropValue};
 pub use live::{Closed, LiveError, LiveEvent, LiveRequest, LiveSession, Permissions, Wanted};
 pub use options::{AudioOut, Options, VideoOut};
 pub use render::{GlLoader, RenderContext, SwFormat, Waker};
+pub use scope_frame::{ScopeFrame, rgb_from_sw};
 pub use tap::{
     INTEGRATED_LABEL_LIVE, INTEGRATED_LABEL_PLAYBACK, StreamFilter, TapError, TapSession, TapStats,
     audio_position, audio_tracks, integrated_label, watched_audio_position,

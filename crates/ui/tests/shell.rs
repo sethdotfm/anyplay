@@ -261,6 +261,7 @@ fn view_model_covers_spec() {
         drop,           // 7.10
         settings,       // 7.12
         settings_open,  // 7.12
+        scopes,         // 7.16: the scope of the displayed picture
     } = testing::faulty_file();
     let _ = (
         session,
@@ -285,6 +286,7 @@ fn view_model_covers_spec() {
         drop,
         settings,
         settings_open,
+        scopes,
     );
 
     let Tabs {

@@ -528,6 +528,7 @@ impl Ctx {
         let r = self.close(&clips.h264_1080)?;
         self.rows.push(r);
         self.rows.extend(live_latency()?);
+        self.rows.extend(scope_cost()?);
         self.rows.extend(sizes(&self.bin)?);
         Ok(())
     }
@@ -759,6 +760,55 @@ fn live_latency() -> Result<Vec<Row>, String> {
     Ok(rows)
 }
 
+fn scope_cost_rows(metrics: &str) -> Vec<Row> {
+    metrics
+        .lines()
+        .filter_map(|l| {
+            let ms: f64 = l
+                .strip_prefix("scope 4k: median ")?
+                .split_once(" ms")?
+                .0
+                .parse()
+                .ok()?;
+            Some(
+                Row::new("Scope update, UHD frame", ms, "ms", Some(4.0))
+                    .note("reduce and bin one frame, the slowest of the four scopes"),
+            )
+        })
+        .collect()
+}
+
+/// The scopes crate times one scope update for a UHD frame. The frame rate with the player is
+/// a check on a Mac, with a scope on screen while a UHD clip plays.
+fn scope_cost() -> Result<Vec<Row>, String> {
+    let metrics = std::env::temp_dir().join(format!("anyplay-scope-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&metrics);
+    let status = cargo_with_pinned_mpv()
+        .args([
+            "test",
+            "--release",
+            "-p",
+            "anyplay-scopes",
+            "--test",
+            "cost",
+            "--",
+            "--ignored",
+            "--exact",
+            "scope_4k_playback_keeps_its_frame_rate",
+        ])
+        .env("ANYPLAY_METRICS_FILE", &metrics)
+        .stdout(Stdio::null())
+        .status()
+        .map_err(|e| format!("cannot run cargo: {e}"))?;
+    let text = std::fs::read_to_string(&metrics).unwrap_or_default();
+    let _ = std::fs::remove_file(&metrics);
+    let rows = scope_cost_rows(&text);
+    if rows.is_empty() {
+        return Err(format!("scope cost test measured nothing ({status})"));
+    }
+    Ok(rows)
+}
+
 // ---- generated clips ----
 
 fn ffmpeg_program() -> PathBuf {
@@ -915,6 +965,17 @@ mod tests {
         assert_eq!(rows[1].value, 378.0);
         assert_eq!(rows[1].verdict(), Verdict::Fail);
         assert!(live_latency_rows("live latency, x: median ? ms").is_empty());
+    }
+
+    #[test]
+    fn scope_cost_line_parses() {
+        let rows = scope_cost_rows("scope 4k: median 1.25 ms, worst of 4 scopes\nother\n");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].value, 1.25);
+        assert_eq!(rows[0].verdict(), Verdict::Pass);
+        let slow = scope_cost_rows("scope 4k: median 9.50 ms, worst of 4 scopes");
+        assert_eq!(slow[0].verdict(), Verdict::Fail);
+        assert!(scope_cost_rows("scope 4k: median ? ms").is_empty());
     }
 
     #[test]

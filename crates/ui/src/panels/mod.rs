@@ -12,6 +12,8 @@ pub mod live_bar;
 pub mod loudness;
 pub mod metadata_tab;
 pub mod meters;
+pub mod picture;
+pub mod scopes_tab;
 pub mod settings_panel;
 pub mod tabs;
 pub mod timeline;

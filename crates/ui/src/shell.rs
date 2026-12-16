@@ -5,8 +5,8 @@ use crate::empty;
 use crate::labels;
 use crate::model::{EventKind, Mode, Session, Tab, ViewModel};
 use crate::panels::{
-    alarm_sidebar, alpha_view, drop_overlay, error_text, fact_strip, loudness, meters, tabs,
-    timeline, top_bar, transport,
+    alarm_sidebar, alpha_view, drop_overlay, error_text, fact_strip, loudness, meters,
+    picture as picture_overlay, tabs, timeline, top_bar, transport,
 };
 use crate::theme;
 use egui::{Align, Color32, CursorIcon, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, vec2};
@@ -219,6 +219,13 @@ pub struct Output {
     pub picture_rect: Rect,
     /// The picture area with the video letterboxed inside it.
     pub video_rect: Rect,
+    /// A scope is on screen, so `app` must bin the displayed frame. False means no frame is read.
+    pub scopes_wanted: bool,
+}
+
+/// Whether the SCOPES tab or the overlay shows a scope. The empty state has no picture.
+pub fn scopes_wanted(vm: &ViewModel, view: &ViewState) -> bool {
+    vm.session != Session::Empty && (view.tab == Tab::Scopes || vm.scopes.overlay)
 }
 
 #[derive(Default)]
@@ -351,6 +358,7 @@ impl Shell {
         } else {
             error_text::show(&mut picture, &mut cx, regions.picture);
             alpha_view::show(&mut picture, &mut cx, regions.picture);
+            picture_overlay::show(&mut picture, &mut cx, regions.picture);
         }
 
         // The other regions are disabled in the Empty state and keep their place.
@@ -411,6 +419,7 @@ impl Shell {
             actions,
             picture_rect: regions.picture,
             video_rect: fit(regions.picture, vm.picture.aspect),
+            scopes_wanted: scopes_wanted(vm, &self.view),
             regions,
         }
     }
