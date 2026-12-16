@@ -391,6 +391,7 @@ fn blend_id() -> egui::Id {
 /// requests repaints only until it ends; the first frame never fades.
 pub fn begin_frame(ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
+    crate::widgets::rule::install(&ctx);
     let theme = ctx.theme();
     SHOWING.with(|s| s.set(theme));
     let target = if theme == Theme::Light { 1.0 } else { 0.0 };
@@ -768,6 +769,11 @@ pub const LOUDNESS_CELL_HEIGHT: f32 = 36.0;
 pub const LOUDNESS_PAD_TOP: f32 = 8.0;
 /// The unit has its own slot, so every value ends at the same x and "dBTP" never touches the edge.
 pub const LOUDNESS_UNIT_SLOT: f32 = 32.0;
+/// The rule that joins parts of a line (`labels::SEPARATOR`): 1 px wide, about the cap height.
+pub const RULE_WIDTH: f32 = 1.0;
+pub const RULE_HEIGHT: f32 = 10.0;
+/// Space each side of the rule, made of two spaces of the text.
+pub const RULE_GAP: f32 = 6.0;
 pub const FACT_CAPTION_HEIGHT: f32 = 14.0;
 pub const FACT_VALUE_HEIGHT: f32 = 18.0;
 /// Width of one OFF or ON segment.
@@ -814,6 +820,9 @@ pub const SIZES: &[(&str, f32)] = &[
     ("loudness-cell-height", LOUDNESS_CELL_HEIGHT),
     ("loudness-pad-top", LOUDNESS_PAD_TOP),
     ("loudness-unit-slot", LOUDNESS_UNIT_SLOT),
+    ("rule-width", RULE_WIDTH),
+    ("rule-height", RULE_HEIGHT),
+    ("rule-gap", RULE_GAP),
     ("fact-caption-height", FACT_CAPTION_HEIGHT),
     ("fact-value-height", FACT_VALUE_HEIGHT),
     (
@@ -1372,6 +1381,7 @@ pub fn apply(ctx: &Context) {
 /// `System` follows the OS through egui's own preference, so a change of the OS theme reaches the
 /// next frame without a restart.
 pub fn apply_setting(ctx: &Context, setting: ThemeSetting) {
+    crate::widgets::rule::install(ctx);
     ctx.set_theme(match setting {
         ThemeSetting::System => ThemePreference::System,
         ThemeSetting::Dark => ThemePreference::Dark,

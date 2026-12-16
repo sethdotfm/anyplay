@@ -573,7 +573,7 @@ fn track_brackets() {
     assert_eq!(
         meters::brackets(&mono16),
         [Bracket {
-            label: "TRACKS 1-16 \u{00b7} MONO".into(),
+            label: "TRACKS 1-16  \u{2009}  MONO".into(),
             first_channel: 0,
             channel_count: 16
         }]
@@ -586,7 +586,7 @@ fn track_brackets() {
     assert_eq!(
         meters::brackets(&surround),
         [Bracket {
-            label: "TRACK 1 \u{00b7} 5.1".into(),
+            label: "TRACK 1  \u{2009}  5.1".into(),
             first_channel: 0,
             channel_count: 6
         }]
@@ -619,7 +619,7 @@ fn track_brackets() {
     assert_eq!(
         b[0],
         Bracket {
-            label: "TRACKS 1-2 \u{00b7} MONO".into(),
+            label: "TRACKS 1-2  \u{2009}  MONO".into(),
             first_channel: 0,
             channel_count: 2
         }
@@ -627,7 +627,7 @@ fn track_brackets() {
     assert_eq!(
         b[1],
         Bracket {
-            label: "TRACK 3 \u{00b7} STEREO".into(),
+            label: "TRACK 3  \u{2009}  STEREO".into(),
             first_channel: 2,
             channel_count: 2
         }
@@ -635,7 +635,7 @@ fn track_brackets() {
     assert_eq!(
         b[2],
         Bracket {
-            label: "TRACK 4 \u{00b7} MONO".into(),
+            label: "TRACK 4  \u{2009}  MONO".into(),
             first_channel: 4,
             channel_count: 1
         }
@@ -647,7 +647,7 @@ fn track_brackets() {
     h.run();
     let all = texts(&h);
     assert_eq!(all.iter().filter(|t| t.contains("TRACK")).count(), 1);
-    assert!(all.contains(&"TRACKS 1-16 \u{00b7} MONO".to_string()));
+    assert!(all.contains(&"TRACKS 1-16  \u{2009}  MONO".to_string()));
 
     let mut h = panel(testing::normal_file(), SIZE);
     h.run();
@@ -655,7 +655,7 @@ fn track_brackets() {
     let rects = text_rects(&h);
     let (_, r) = rects
         .iter()
-        .find(|(t, _)| t == "TRACK 1 \u{00b7} 5.1")
+        .find(|(t, _)| t == "TRACK 1  \u{2009}  5.1")
         .expect("no 5.1 bracket");
     assert!(r.left() >= l.channels[0].column.left() && r.right() <= l.channels[5].column.right());
     let line = shapes(&h).into_iter().any(|s| matches!(s, egui::Shape::LineSegment { points, .. }
@@ -729,7 +729,7 @@ fn loudness_cells_units() {
         assert!(all.contains(&caption.to_string()), "{caption}");
     }
     assert!(
-        all.contains(&"LOUDNESS \u{00b7} CH 1+2".to_string()),
+        all.contains(&"LOUDNESS  \u{2009}  CH 1+2".to_string()),
         "source caption: {all:?}"
     );
     for value in [
@@ -818,7 +818,7 @@ fn bracket_never_shows_an_internal_layout_name() {
         layout: "unknown16".into(),
     }];
     let b = meters::brackets(&t);
-    assert_eq!(b[0].label, "TRACK 1 \u{00b7} 16 CH");
+    assert_eq!(b[0].label, "TRACK 1  \u{2009}  16 CH");
 }
 
 /// DESIGN.md owns the look and `mock.html` is its reference render, so the drawn marks follow it.
@@ -874,7 +874,7 @@ fn loudness_cells_blank_without_audio() {
     );
     assert!(
         !all.iter()
-            .any(|t| t.contains("CH 1+2") || t.contains("INTEGRATED \u{00b7}")),
+            .any(|t| t.contains("CH 1+2") || t.contains("INTEGRATED  \u{2009}  ")),
         "a source or a span without audio: {all:?}"
     );
     assert_eq!(text_color(&h, labels::NO_VALUE), Some(theme::TEXT_MUTED));
@@ -950,17 +950,17 @@ fn loudness_caption_names_the_span() {
     h.run();
     let all = texts(&h);
     assert!(
-        all.contains(&"LOUDNESS \u{00b7} CH 1+2".to_string()),
+        all.contains(&"LOUDNESS  \u{2009}  CH 1+2".to_string()),
         "{all:?}"
     );
     assert!(
-        all.contains(&"INTEGRATED \u{00b7} FROM 01:00:02:05".to_string()),
+        all.contains(&"INTEGRATED  \u{2009}  FROM 01:00:02:05".to_string()),
         "{all:?}"
     );
     // Both caption lines sit above the cells.
     let cells = loudness::cells(regions(SIZE).loudness);
     for (t, r) in text_rects(&h) {
-        if t.starts_with("LOUDNESS") || t.starts_with("INTEGRATED \u{00b7}") {
+        if t.starts_with("LOUDNESS") || t.starts_with("INTEGRATED  \u{2009}  ") {
             assert!(r.bottom() <= cells[0].top(), "{t}");
         }
     }
@@ -975,7 +975,7 @@ fn loudness_caption_names_in_and_out_with_a_range() {
     h.run();
     let all = texts(&h);
     assert!(
-        all.contains(&"INTEGRATED \u{00b7} IN 01:00:20:05 TO OUT 01:00:50:05".to_string()),
+        all.contains(&"INTEGRATED  \u{2009}  IN 01:00:20:05 TO OUT 01:00:50:05".to_string()),
         "{all:?}"
     );
     assert!(!all.iter().any(|t| t.contains("FROM")));
@@ -1023,7 +1023,7 @@ fn loudness_cells_fit_at_min_column() {
     // The longest caption line fits the column.
     let (_, line) = all
         .iter()
-        .find(|(t, _)| t.starts_with("INTEGRATED \u{00b7} IN"))
+        .find(|(t, _)| t.starts_with("INTEGRATED  \u{2009}  IN"))
         .unwrap();
     assert!(
         line.right() <= section.right() - theme::SPACE_5 + 0.01,

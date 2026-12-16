@@ -80,7 +80,7 @@ fn approved_words_have_no_dead_entries() {
 #[test]
 fn word_splitter_ignores_placeholders_numbers_and_symbols() {
     assert_eq!(words("CH {n} NO SIGNAL"), ["ch", "no", "signal"]);
-    assert_eq!(words("TRACKS {a}-{b} · MONO"), ["tracks", "mono"]);
+    assert_eq!(words("TRACKS {a}-{b}  \u{2009}  MONO"), ["tracks", "mono"]);
     assert_eq!(words("+1 FRAME"), ["frame"]);
     assert_eq!(words("TONE-MAPPED"), ["tone", "mapped"]);
 }
@@ -124,7 +124,7 @@ fn labels_have_no_duplicate_names_or_stray_text() {
     for (name, text) in labels::all() {
         assert!(seen.insert(name), "{name} is declared twice");
         // The separator carries its own spaces so that joins need no literal.
-        if name != "SEPARATOR" {
+        if !name.starts_with("SEPARATOR") {
             assert_eq!(text, text.trim(), "{name} has outer spaces");
         }
         assert!(!text.contains('\u{2014}'), "{name} has an em dash");

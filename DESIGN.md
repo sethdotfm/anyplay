@@ -172,6 +172,9 @@ sizes:
   loudness-cell-height: "36px"
   loudness-pad-top: "8px"
   loudness-unit-slot: "32px"
+  rule-width: "1px"
+  rule-height: "10px"
+  rule-gap: "6px"
   fact-caption-height: "14px"
   fact-value-height: "18px"
   settings-switch-segment-width: "72px"
@@ -488,6 +491,8 @@ Reference window 1440 × 900; minimum 1280 × 720.
 - **Empty state**: OPEN FILE and OPEN CAMERA buttons (64px), one line of help.
 
 Spacing follows the Belay scale at density 2: `space-1` to `space-10` are 2, 4, 7, 9, 14, 16, 18, 22, 28 and 38px. The old 4, 8, 12, 16, 24 map to `space-2`, `space-4`, `space-5`, `space-6` and `space-8` (4, 9, 14, 16, 22px). Meter bars share the column width, 2px apart and at most 40px wide: 16 channels at about 29px each, 32 channels at about 13px each at the default width; the full bar is the click target.
+
+The vertical rule (`rule-width`, `rule-height`, `rule-gap`) joins the parts of a line in `edge`: the file line in the top bar, the frame rate and its measured rate, track and loudness captions, the alarm list and the build line. It replaces the middle dot. It is drawn, not set in a glyph, because the bundled font has no U+2502. Plain text that cannot hold a drawn rule (hover text, copied text) uses `|`.
 
 The `sizes` map holds the plain sizes that no component owns: the 1px and 2px strokes, the caret, the spinner, and the fixed heights and widths inside the meters, loudness cells, fact strip, settings panel, timeline and bands. `crates/ui/src/theme.rs` has the same values and `theme_matches_design_md` checks them.
 

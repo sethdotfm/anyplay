@@ -374,13 +374,13 @@ fn frame_rate_cell_shows_the_measured_rate_while_playing() {
     let h = strip(file_with(rate_facts(Some(("24.9", false)))), W1280);
     let t = texts(&h);
     assert!(t.iter().any(|x| x == "25 fps"), "{t:?}");
-    assert!(t.iter().any(|x| x == " \u{b7} 24.9"), "{t:?}");
+    assert!(t.iter().any(|x| x == "  \u{2009}  24.9"), "{t:?}");
 }
 
 #[test]
 fn frame_rate_cell_is_neutral_when_the_player_keeps_up() {
     let h = strip(file_with(rate_facts(Some(("25.0", false)))), W1280);
-    assert_eq!(text_color(&h, " \u{b7} 25.0"), Some(theme::TEXT_MUTED));
+    assert_eq!(text_color(&h, "  \u{2009}  25.0"), Some(theme::TEXT_MUTED));
     assert_eq!(text_color(&h, "25 fps"), Some(theme::TEXT));
     assert!(!texts(&h).iter().any(|x| x == labels::SLOW));
 }
@@ -388,7 +388,10 @@ fn frame_rate_cell_is_neutral_when_the_player_keeps_up() {
 #[test]
 fn frame_rate_cell_is_red_with_slow_when_behind() {
     let h = strip(file_with(rate_facts(Some(("19.0", true)))), W1280);
-    assert_eq!(text_color(&h, " \u{b7} 19.0"), Some(theme::STATUS_ERROR));
+    assert_eq!(
+        text_color(&h, "  \u{2009}  19.0"),
+        Some(theme::STATUS_ERROR)
+    );
     assert_eq!(text_color(&h, labels::SLOW), Some(theme::STATUS_ERROR));
     // The caption and SLOW do not meet in the 192 px cell.
     let rects = text_rects(&h);
@@ -401,7 +404,7 @@ fn frame_rate_cell_shows_only_the_nominal_rate_when_paused() {
     let h = strip(file_with(rate_facts(None)), W1280);
     let t = texts(&h);
     assert!(t.iter().any(|x| x == "25 fps"));
-    assert!(!t.iter().any(|x| x.contains('\u{b7}')), "{t:?}");
+    assert!(!t.iter().any(|x| x.contains('\u{2009}')), "{t:?}");
     assert!(!t.iter().any(|x| x == labels::SLOW));
 }
 

@@ -73,7 +73,7 @@ fn loudness_from_uses_the_live_clock() {
     h.run();
     let all = texts(&h);
     assert!(
-        all.contains(&"INTEGRATED \u{00b7} FROM 14:32:05".to_string()),
+        all.contains(&"INTEGRATED  \u{2009}  FROM 14:32:05".to_string()),
         "{all:?}"
     );
 }

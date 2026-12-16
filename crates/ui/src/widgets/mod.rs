@@ -2,6 +2,7 @@ pub mod button;
 pub mod graph;
 pub mod menu;
 pub mod readout_table;
+pub mod rule;
 pub mod segment;
 pub mod speed_dial;
 

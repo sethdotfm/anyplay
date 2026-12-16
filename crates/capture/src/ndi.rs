@@ -23,9 +23,9 @@ pub fn merge(mut devices: Devices, sources: &[SourceInfo]) -> Devices {
     sorted.sort_by(|a, b| (a.host(), a.source()).cmp(&(b.host(), b.source())));
     for s in sorted {
         let id = format!("{ID_PREFIX}{}", s.name);
-        let name = format!("NDI \u{b7} {} \u{b7} {}", s.host(), s.source());
+        let name = format!("NDI  \u{2009}  {}  \u{2009}  {}", s.host(), s.source());
         devices.audio_inputs.push(AudioInput {
-            name: format!("{name} \u{b7} AUDIO"),
+            name: format!("{name}  \u{2009}  AUDIO"),
             unique_id: id.clone(),
         });
         devices.cameras.push(Camera {

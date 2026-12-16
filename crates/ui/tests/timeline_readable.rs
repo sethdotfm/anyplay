@@ -457,7 +457,7 @@ fn point_at(size: [f32; 2], frames: u32, part: f64) -> (Pos2, u32) {
     (Pos2::new(x, t.center().y), frames)
 }
 
-/// The number after the separator in a scrub tag, such as `01:00:13:05 · 330`.
+/// The number after the separator in a scrub tag, such as `01:00:13:05  \u{2009}  330`.
 fn tag_frame<S>(h: &Harness<S>) -> Option<u32> {
     text_shapes(h).into_iter().find_map(|(text, _, _)| {
         let (_, n) = text.split_once(labels::SEPARATOR)?;

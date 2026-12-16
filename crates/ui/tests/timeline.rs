@@ -526,7 +526,7 @@ fn mark_hover_shows_kind_data_and_time() {
     let shown = texts(&h);
     let want = [
         "CLIP",
-        "CH 2 \u{b7} \u{2212}0.0 dBFS \u{b7} 12 FRAMES",
+        "CH 2  \u{2009}  \u{2212}0.0 dBFS  \u{2009}  12 FRAMES",
         "01:00:30:05 TO 01:00:31:05",
         "FRAMES MISSING IN FILE",
         "12 FRAMES",

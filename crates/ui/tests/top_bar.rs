@@ -186,7 +186,7 @@ fn top_bar_name_and_summary_use_the_free_width() {
     let mut vm = testing::faulty_file();
     vm.faults = vec![Fault::new(FaultKind::ColorAssumed)];
     vm.top_bar.name = "h264_untagged_long_name.mp4".into();
-    vm.top_bar.summary = Some("QuickTime / MOV \u{b7} 00:00:05 \u{b7} 209.2 KB".into());
+    vm.top_bar.summary = Some("QuickTime / MOV  \u{2009}  00:00:05  \u{2009}  209.2 KB".into());
     let mut h = bar(vm.clone(), W1920);
     h.run();
     let shown = texts(&h);
