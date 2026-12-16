@@ -3,7 +3,7 @@
 use crate::action::Action;
 use crate::empty;
 use crate::labels;
-use crate::model::{Mode, Session, Tab, ViewModel};
+use crate::model::{EventKind, Mode, Session, Tab, ViewModel};
 use crate::panels::{
     alarm_sidebar, alpha_view, drop_overlay, error_text, loudness, meters, tabs, timeline, top_bar,
     transport,
@@ -12,12 +12,20 @@ use crate::theme;
 use egui::{Align, Color32, CursorIcon, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, vec2};
 
 pub const TOP_BAR_HEIGHT: f32 = 56.0;
-pub const TIMELINE_BAND_HEIGHT: f32 = 56.0;
+pub const TIMELINE_BAND_HEIGHT: f32 = 52.0;
 pub const TRANSPORT_BAND_HEIGHT: f32 = 88.0;
 /// Source caption and the four cells with their padding.
 pub const LOUDNESS_SECTION_HEIGHT: f32 = 106.0;
 /// The part of the right column that the tab area gets while the meter bars stay at their minimum or more.
 pub const TABS_SHARE: f32 = 0.5;
+
+/// Names the events of one sidebar entry: the same kind and channel set. A timeline mark and a
+/// sidebar entry link through it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventKey {
+    pub kind: EventKind,
+    pub channels: Vec<usize>,
+}
 
 /// State that belongs to the view, not to the session.
 #[derive(Clone, Debug, Default)]
@@ -28,6 +36,12 @@ pub struct ViewState {
     /// First press of the MONITOR mode, waiting for the second.
     pub monitor_first: Option<usize>,
     pub open_menu: bool,
+    /// The event that the panels outline and fill this frame. It is last frame's `hovering_event`,
+    /// so a panel drawn before the hovered one still agrees with it.
+    pub hovered_event: Option<EventKey>,
+    /// Set by the panel that has the pointer over an event this frame. `Shell::show` moves it to
+    /// `hovered_event` at the start of the next frame.
+    pub hovering_event: Option<EventKey>,
     /// A press on the timeline is held. The pointer drags the playhead until it lifts.
     pub scrub: Option<Scrub>,
     /// Last pointer position the model gave during a drag, kept because the hover has ended when the drop arrives.
@@ -291,6 +305,11 @@ impl Shell {
         );
         let mut actions = Vec::new();
         let empty_state = vm.session == Session::Empty;
+        let hovering = self.view.hovering_event.take();
+        if hovering != self.view.hovered_event {
+            self.view.hovered_event = hovering;
+            ui.ctx().request_repaint();
+        }
         let mut cx = Cx::new(vm, &mut self.view, &mut actions);
 
         ui.painter().rect_filled(window, 0.0, theme::SURFACE_BASE);

@@ -282,8 +282,8 @@ fn timeline_fault_marks() {
         let found = shapes(&h).into_iter().any(|s| match s {
             egui::Shape::Rect(r) => {
                 r.fill == color
-                    && r.rect.width() == 3.0
-                    && r.rect.height() == 8.0
+                    && r.rect.width() == 4.0
+                    && r.rect.height() == 12.0
                     && r.rect.top() == t.top()
                     && (r.rect.center().x - x).abs() < 0.01
             }
@@ -501,18 +501,18 @@ fn timeline_draws_the_tick_labels_in_text_secondary() {
     vm.transport.duration = 720.0;
     let h = line(vm, W1440);
     let shown = texts(&h);
-    for l in ["00:00", "06:00", "12:00"] {
+    for l in ["01:00:00:05", "01:06:00:05", "01:10:00:05"] {
         assert!(shown.iter().any(|t| t == l), "{l} in {shown:?}");
         assert_eq!(text_color(&h, l), Some(theme::TEXT_MUTED), "{l}");
     }
-    // They sit inside the 40 px track, left to right in order.
+    // They sit inside the 36 px track, left to right in order.
     let r = region(W1440).timeline;
     let track = timeline::track_rect(r);
     let rects = text_rects(&h);
     let at = |l: &str| rects.iter().find(|(t, _)| t == l).map(|(_, r)| *r).unwrap();
-    assert!(track.contains_rect(at("00:00")) && track.contains_rect(at("12:00")));
-    assert!(at("00:00").right() < at("02:00").left());
-    assert!(at("10:00").right() < at("12:00").left());
+    assert!(track.contains_rect(at("01:00:00:05")) && track.contains_rect(at("01:10:00:05")));
+    assert!(at("01:00:00:05").right() < at("01:06:00:05").left());
+    assert!(at("01:06:00:05").right() < at("01:10:00:05").left());
     // No duration, no labels (the Empty state).
     let h = line(testing::empty(), W1440);
     assert!(!texts(&h).iter().any(|t| t.contains(':')));
