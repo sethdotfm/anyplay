@@ -86,8 +86,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
             ui.multiply_opacity(menu::fade(v));
             Frame::new()
                 .fill(theme::now().surface_overlay)
-                .stroke(Stroke::new(theme::STROKE, theme::now().edge_hard))
-                .shadow(theme::OVERLAY_SHADOW)
+                .stroke(Stroke::new(theme::STROKE, theme::now().shadow_rim))
+                .shadow(theme::now().overlay_shadow())
                 .corner_radius(CornerRadius::same(theme::RADIUS_PANEL as u8))
                 .inner_margin(Margin::symmetric(
                     theme::SPACE_6 as i8,

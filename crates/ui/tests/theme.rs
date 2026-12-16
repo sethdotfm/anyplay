@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+mod common;
+
 use anyplay_ui::theme;
 use egui::Color32;
 
@@ -397,6 +399,8 @@ fn theme_uses_belay_dark_values() {
         ("edge-soft", "#30343a"),
         ("edge", "#6b727c"),
         ("edge-hard", "#000000"),
+        ("shadow-rim", "#5a616b"),
+        ("shadow-block", "#000000cc"),
         ("text", "#ffffff"),
         ("text-muted", "#a9b0ba"),
         ("text-disabled", "#ffffff5c"),
@@ -405,9 +409,9 @@ fn theme_uses_belay_dark_values() {
         ("current", "#ffffff"),
         ("latch", "#a9b0ba"),
         ("text-on-latch", "#17191c"),
-        ("status-warn", "#f5d60a"),
-        ("status-warn-fill", "#f5d60a"),
-        ("lamp-warn", "#ffd60a"),
+        ("status-warn", "#facc15"),
+        ("status-warn-fill", "#facc15"),
+        ("lamp-warn", "#facc15"),
         ("status-error", "#ff7b7f"),
         ("lamp-error", "#ff5257"),
         ("status-idle", "#c59bff"),
@@ -512,13 +516,7 @@ fn theme_applies_to_egui() {
     let v = &style.visuals;
 
     assert_eq!(style.animation_time, 0.0);
-    // The kit's overlay shadow: a hard 6 px block, no blur.
-    let block = egui::Shadow {
-        offset: [6, 6],
-        blur: 0,
-        spread: 0,
-        color: theme::EDGE_HARD,
-    };
+    let block = theme::DARK.overlay_shadow();
     assert_eq!(v.popup_shadow, block);
     assert_eq!(v.window_shadow, block);
 
@@ -642,7 +640,13 @@ fn text_contrast_at_least_4_5(p: &theme::Palette) {
     for (sn, surface) in surfaces {
         for (tn, ink) in inks {
             let c = contrast(ink, surface);
-            assert!(c >= 4.5, "{tn} on {sn}: {c:.2}:1");
+            // Warn text on `surface-hover` is the one 3:1 case (DESIGN.md); see its own test.
+            let min = if tn == "status-warn" && sn == "surface-hover" && p == &theme::LIGHT {
+                3.0
+            } else {
+                4.5
+            };
+            assert!(c >= min, "{tn} on {sn}: {c:.2}:1");
         }
     }
     // Ink on a fill.
@@ -744,4 +748,163 @@ fn state_colors_keep_their_text_labels_in_light() {
         assert!(!w.is_empty());
         assert!(anyplay_ui::caution::color(w).is_some(), "{w}");
     }
+}
+
+#[test]
+fn light_status_warn_follows_belay_0_2_3() {
+    assert_eq!(theme::LIGHT.status_warn, parse_hex("#7e5e01"));
+    let fm = front_matter();
+    assert_eq!(group(&fm, "colors-light")["status-warn"], "#7e5e01");
+    // Dark warn, its fill and its lamp are one yellow (v0.2.4).
+    assert_eq!(theme::DARK.status_warn, parse_hex("#facc15"));
+    assert_eq!(theme::DARK.status_warn_fill, parse_hex("#facc15"));
+    assert_eq!(theme::DARK.lamp_warn, parse_hex("#facc15"));
+    assert_eq!(theme::LIGHT.status_warn_fill, parse_hex("#facc15"));
+    assert_eq!(theme::LIGHT.lamp_warn, parse_hex("#facc15"));
+}
+
+#[test]
+fn warn_text_meets_contrast_with_the_hover_exception() {
+    let p = &theme::LIGHT;
+    for (name, surface) in [
+        ("surface-base", p.surface_base),
+        ("surface-raised", p.surface_raised),
+        ("surface-overlay", p.surface_overlay),
+        ("surface-control", p.surface_control),
+    ] {
+        let c = contrast(p.status_warn, surface);
+        assert!(c >= 4.5, "status-warn on {name}: {c:.2}:1");
+    }
+    // On surface-hover the text is large bold caption text with a word, so 3:1 is the floor.
+    let hover = contrast(p.status_warn, p.surface_hover);
+    assert!(
+        (3.0..4.5).contains(&hover),
+        "status-warn on surface-hover: {hover:.2}:1"
+    );
+    // The exception is for warn only: dark warn and every other ink keep 4.5:1 everywhere.
+    for (name, surface) in [
+        ("surface-hover", theme::DARK.surface_hover),
+        ("surface-base", theme::DARK.surface_base),
+    ] {
+        assert!(
+            contrast(theme::DARK.status_warn, surface) >= 4.5,
+            "dark warn on {name}"
+        );
+    }
+}
+
+fn assert_rim_and_shadow<S>(h: &egui_kittest::Harness<S>, what: &str) {
+    let rim = common::shapes(h).into_iter().any(|s| {
+        matches!(s, egui::Shape::Rect(r)
+        if r.stroke.color == theme::SHADOW_RIM && r.stroke.width == 1.0
+            && r.fill == theme::SURFACE_OVERLAY)
+    });
+    assert!(rim, "{what}: no 1 px shadow-rim on the overlay");
+    let hard = common::shapes(h).into_iter().any(|s| {
+        matches!(s, egui::Shape::Rect(r)
+        if r.stroke.color == theme::EDGE_HARD && r.fill == theme::SURFACE_OVERLAY)
+    });
+    assert!(!hard, "{what}: an overlay keeps the edge-hard rim");
+    let soft = common::shapes(h).into_iter().any(|s| {
+        matches!(s, egui::Shape::Rect(r)
+        if r.fill == theme::SHADOW_BLOCK && r.blur_width == 24.0)
+    });
+    assert!(soft, "{what}: no soft shadow");
+}
+
+#[test]
+fn overlays_use_the_shadow_rim() {
+    use anyplay_ui::widgets::menu::{Item, Menu};
+    // A menu.
+    let anchor = egui::Rect::from_min_size(egui::pos2(100.0, 20.0), egui::vec2(120.0, 36.0));
+    let mut h = egui_kittest::Harness::builder()
+        .with_size([800.0, 600.0])
+        .with_accessibility_check(false)
+        .with_context_setup(|ctx| {
+            theme::apply(ctx);
+            anyplay_ui::fonts::install(ctx);
+        })
+        .build_ui(move |ui| {
+            Menu::new(ui.scope_id().with("rim_menu"), anchor)
+                .items(vec![Item::new("One"), Item::new("Two")])
+                .show(ui);
+        });
+    h.run();
+    h.run();
+    assert_rim_and_shadow(&h, "menu");
+
+    // The settings panel.
+    let mut h = common::harness(
+        anyplay_ui::testing::normal_file(),
+        [1440.0, 900.0],
+        |r| r.top_bar,
+        anyplay_ui::panels::top_bar::show,
+    );
+    h.run();
+    egui_kittest::kittest::Queryable::get_by_label(&h, anyplay_ui::labels::SETTINGS).click();
+    h.run();
+    h.run();
+    assert_rim_and_shadow(&h, "settings panel");
+
+    // The shortcuts panel.
+    let mut vm = anyplay_ui::testing::normal_file();
+    vm.shortcuts = vec![anyplay_ui::model::ShortcutRow {
+        what: "ACTION".into(),
+        keys: "Cmd+1".into(),
+    }];
+    let mut shell = anyplay_ui::shell::Shell::default();
+    shell.view.shortcuts_open = true;
+    let mut h = egui_kittest::Harness::builder()
+        .with_size([1280.0, 720.0])
+        .with_accessibility_check(false)
+        .with_context_setup(|ctx| {
+            theme::apply(ctx);
+            anyplay_ui::fonts::install(ctx);
+        })
+        .build_ui_state(
+            |ui, (shell, vm): &mut (anyplay_ui::shell::Shell, anyplay_ui::model::ViewModel)| {
+                let _ = shell.show(ui, vm);
+            },
+            (shell, vm),
+        );
+    h.run();
+    h.run();
+    assert_rim_and_shadow(&h, "shortcuts panel");
+}
+
+#[test]
+fn overlay_shadow_is_soft_and_follows_the_theme() {
+    let dark = theme::DARK.overlay_shadow();
+    assert_eq!((dark.offset, dark.blur, dark.spread), ([0, 8], 24, 0));
+    assert_eq!(dark.color, parse_hex("#000000cc"));
+    assert_eq!(dark.color.a(), 204, "black at 0.8");
+    let light = theme::LIGHT.overlay_shadow();
+    assert_eq!((light.offset, light.blur, light.spread), ([0, 8], 24, 0));
+    assert_eq!(light.color, parse_hex("#17191c24"));
+    assert_eq!(theme::DARK.shadow_rim, parse_hex("#5a616b"));
+    assert_eq!(theme::LIGHT.shadow_rim, parse_hex("#a9b0ba"));
+    // Egui's own overlay styles use it, one per theme.
+    let ctx = egui::Context::default();
+    theme::apply(&ctx);
+    for (t, p) in [
+        (egui::Theme::Dark, &theme::DARK),
+        (egui::Theme::Light, &theme::LIGHT),
+    ] {
+        let v = ctx.style_of(t).visuals.clone();
+        assert_eq!(v.popup_shadow, p.overlay_shadow());
+        assert_eq!(v.window_shadow, p.overlay_shadow());
+        assert_eq!(v.window_stroke.color, p.shadow_rim);
+    }
+    // During a theme fade the shadow is the blend, like every other color.
+    let mid = theme::DARK.lerp(&theme::LIGHT, 0.5);
+    let s = mid.overlay_shadow();
+    assert_eq!((s.offset, s.blur), ([0, 8], 24));
+    assert!(
+        s.color.a() < dark.color.a() && s.color.a() > light.color.a(),
+        "{:?}",
+        s.color
+    );
+    assert_ne!(mid.shadow_rim, theme::DARK.shadow_rim);
+    assert_eq!(theme::DARK.lerp(&theme::LIGHT, 0.0).overlay_shadow(), dark);
+    assert_eq!(theme::DARK.lerp(&theme::LIGHT, 1.0).overlay_shadow(), light);
 }

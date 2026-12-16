@@ -1167,7 +1167,7 @@ fn paint_tip(ui: &Ui, vm: &ViewModel, band: Rect, pointer_x: f32, hits: &[usize]
     let top = (band.top() - TIP_GAP - height).max(screen.top() + theme::MENU_EDGE_MARGIN);
     let outer = Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, height));
     let radius = CornerRadius::same(theme::RADIUS_PANEL as u8);
-    painter.add(theme::OVERLAY_SHADOW.as_shape(outer, radius));
+    painter.add(theme::now().overlay_shadow().as_shape(outer, radius));
     painter.rect_filled(outer, radius, theme::now().surface_overlay);
     let mut y = top;
     for (level, lines) in blocks {
@@ -1190,7 +1190,7 @@ fn paint_tip(ui: &Ui, vm: &ViewModel, band: Rect, pointer_x: f32, hits: &[usize]
         }
         y += h + theme::SPACE_2;
     }
-    crate::widgets::border(&painter, outer, radius, theme::now().edge_hard);
+    crate::widgets::border(&painter, outer, radius, theme::now().shadow_rim);
 }
 
 /// The time under the pointer, large, over the picture above the band: a tag in the strip is too

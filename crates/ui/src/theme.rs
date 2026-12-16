@@ -17,6 +17,9 @@ pub const SURFACE_HOVER: Color32 = Color32::from_rgb(0x30, 0x34, 0x3a);
 pub const EDGE_SOFT: Color32 = Color32::from_rgb(0x30, 0x34, 0x3a);
 pub const EDGE: Color32 = Color32::from_rgb(0x6b, 0x72, 0x7c);
 pub const EDGE_HARD: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
+pub const SHADOW_RIM: Color32 = Color32::from_rgb(0x5a, 0x61, 0x6b);
+// Black at 80%, premultiplied like `TEXT_DISABLED`. Lower alpha does not show on near-black.
+pub const SHADOW_BLOCK: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 204);
 pub const TEXT: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
 pub const TEXT_MUTED: Color32 = Color32::from_rgb(0xa9, 0xb0, 0xba);
 // White at 36%. Premultiplied, because `from_rgba_unmultiplied` is not const here.
@@ -27,9 +30,9 @@ pub const CURRENT: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
 pub const LATCH: Color32 = Color32::from_rgb(0xa9, 0xb0, 0xba);
 pub const TEXT_ON_LATCH: Color32 = Color32::from_rgb(0x17, 0x19, 0x1c);
 pub const TEXT_ON_ACCENT: Color32 = Color32::from_rgb(0x0f, 0x10, 0x12);
-pub const STATUS_WARN: Color32 = Color32::from_rgb(0xf5, 0xd6, 0x0a);
-pub const STATUS_WARN_FILL: Color32 = Color32::from_rgb(0xf5, 0xd6, 0x0a);
-pub const LAMP_WARN: Color32 = Color32::from_rgb(0xff, 0xd6, 0x0a);
+pub const STATUS_WARN: Color32 = Color32::from_rgb(0xfa, 0xcc, 0x15);
+pub const STATUS_WARN_FILL: Color32 = Color32::from_rgb(0xfa, 0xcc, 0x15);
+pub const LAMP_WARN: Color32 = Color32::from_rgb(0xfa, 0xcc, 0x15);
 pub const STATUS_ERROR: Color32 = Color32::from_rgb(0xff, 0x7b, 0x7f);
 pub const LAMP_ERROR: Color32 = Color32::from_rgb(0xff, 0x52, 0x57);
 // No data. Kept for later use: AnyPlay shows no-data words as warn for now.
@@ -80,6 +83,8 @@ pub const COLORS: &[(&str, Color32)] = &[
     ("edge-soft", EDGE_SOFT),
     ("edge", EDGE),
     ("edge-hard", EDGE_HARD),
+    ("shadow-rim", SHADOW_RIM),
+    ("shadow-block", SHADOW_BLOCK),
     ("text", TEXT),
     ("text-muted", TEXT_MUTED),
     ("text-disabled", TEXT_DISABLED),
@@ -138,6 +143,8 @@ pub struct Palette {
     pub edge_soft: Color32,
     pub edge: Color32,
     pub edge_hard: Color32,
+    pub shadow_rim: Color32,
+    pub shadow_block: Color32,
     pub text: Color32,
     pub text_muted: Color32,
     pub text_disabled: Color32,
@@ -178,6 +185,8 @@ impl Palette {
             edge_soft: mix(self.edge_soft, other.edge_soft),
             edge: mix(self.edge, other.edge),
             edge_hard: mix(self.edge_hard, other.edge_hard),
+            shadow_rim: mix(self.shadow_rim, other.shadow_rim),
+            shadow_block: mix(self.shadow_block, other.shadow_block),
             text: mix(self.text, other.text),
             text_muted: mix(self.text_muted, other.text_muted),
             text_disabled: mix(self.text_disabled, other.text_disabled),
@@ -211,6 +220,8 @@ impl Palette {
             ("edge-soft", self.edge_soft),
             ("edge", self.edge),
             ("edge-hard", self.edge_hard),
+            ("shadow-rim", self.shadow_rim),
+            ("shadow-block", self.shadow_block),
             ("text", self.text),
             ("text-muted", self.text_muted),
             ("text-disabled", self.text_disabled),
@@ -244,6 +255,8 @@ pub const DARK: Palette = Palette {
     edge_soft: EDGE_SOFT,
     edge: EDGE,
     edge_hard: EDGE_HARD,
+    shadow_rim: SHADOW_RIM,
+    shadow_block: SHADOW_BLOCK,
     text: TEXT,
     text_muted: TEXT_MUTED,
     text_disabled: TEXT_DISABLED,
@@ -275,6 +288,9 @@ pub const LIGHT: Palette = Palette {
     edge_soft: Color32::from_rgb(0xd9, 0xdc, 0xe0),
     edge: Color32::from_rgb(0x6b, 0x72, 0x7c),
     edge_hard: Color32::from_rgb(0x17, 0x19, 0x1c),
+    shadow_rim: Color32::from_rgb(0xa9, 0xb0, 0xba),
+    // #17191c at 14%, premultiplied.
+    shadow_block: Color32::from_rgba_premultiplied(3, 4, 4, 36),
     text: Color32::from_rgb(0x17, 0x19, 0x1c),
     text_muted: Color32::from_rgb(0x45, 0x4b, 0x54),
     text_disabled: Color32::from_rgba_premultiplied(0x09, 0x0a, 0x0b, 0x61),
@@ -284,7 +300,7 @@ pub const LIGHT: Palette = Palette {
     latch: Color32::from_rgb(0x45, 0x4b, 0x54),
     text_on_latch: Color32::from_rgb(0xff, 0xff, 0xff),
     text_on_accent: Color32::from_rgb(0xff, 0xff, 0xff),
-    status_warn: Color32::from_rgb(0x5c, 0x50, 0x00),
+    status_warn: Color32::from_rgb(0x7e, 0x5e, 0x01),
     status_warn_fill: Color32::from_rgb(0xfa, 0xcc, 0x15),
     lamp_warn: Color32::from_rgb(0xfa, 0xcc, 0x15),
     status_error: Color32::from_rgb(0x8c, 0x1d, 0x18),
@@ -1326,13 +1342,18 @@ pub const STROKE: f32 = 1.0;
 /// A line that must stand out from a rim: IN and OUT lines, the playhead.
 pub const STROKE_THICK: f32 = 2.0;
 
-/// The kit's overlay shadow: a 1 px rim (drawn by the frame) plus a 6 px hard block.
-pub const OVERLAY_SHADOW: Shadow = Shadow {
-    offset: [6, 6],
-    blur: 0,
-    spread: 0,
-    color: EDGE_HARD,
-};
+impl Palette {
+    /// The kit's overlay shadow, 0 8px 24px. The 1 px `shadow_rim` is drawn by the frame. It
+    /// takes its color from the palette, so it follows the theme and the fade between themes.
+    pub fn overlay_shadow(&self) -> Shadow {
+        Shadow {
+            offset: [0, 8],
+            blur: 24,
+            spread: 0,
+            color: self.shadow_block,
+        }
+    }
+}
 
 fn radius(px: f32) -> CornerRadius {
     CornerRadius::same(px as u8)
@@ -1412,12 +1433,12 @@ fn style_from(p: &Palette, dark: bool) -> Style {
     v.warn_fg_color = p.status_warn;
     v.error_fg_color = p.status_error;
     v.window_fill = p.surface_overlay;
-    v.window_stroke = stroke(p.edge_hard);
+    v.window_stroke = stroke(p.shadow_rim);
     v.window_corner_radius = radius(RADIUS_PANEL);
     v.menu_corner_radius = radius(RADIUS_PANEL);
     v.panel_fill = p.surface_raised;
-    v.window_shadow = OVERLAY_SHADOW;
-    v.popup_shadow = OVERLAY_SHADOW;
+    v.window_shadow = p.overlay_shadow();
+    v.popup_shadow = p.overlay_shadow();
     v.image_loading_spinners = false;
     v.slider_trailing_fill = false;
     v.text_cursor.stroke = Stroke::new(2.0, p.accent);

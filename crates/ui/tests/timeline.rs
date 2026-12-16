@@ -679,11 +679,14 @@ fn mark_hover_box_is_an_overlay() {
     assert_eq!(overlay.corner_radius, egui::CornerRadius::same(10));
     let rim = shapes(&h).into_iter().any(|s| {
         matches!(s, Shape::Rect(r)
-        if r.rect == overlay.rect && r.stroke.color == theme::EDGE_HARD && r.stroke.width == 1.0)
+        if r.rect == overlay.rect && r.stroke.color == theme::SHADOW_RIM && r.stroke.width == 1.0)
     });
-    assert!(rim, "no 1 px edge-hard rim");
-    let shadow = shapes(&h).into_iter().any(|s| matches!(s, Shape::Rect(r)
-        if r.fill == theme::OVERLAY_SHADOW.color && r.rect == overlay.rect.translate(vec2(6.0, 6.0))));
+    assert!(rim, "no 1 px shadow-rim");
+    let shadow = shapes(&h).into_iter().any(|s| {
+        matches!(s, Shape::Rect(r)
+        if r.fill == theme::SHADOW_BLOCK && r.blur_width == 24.0
+            && r.rect == overlay.rect.translate(vec2(0.0, 8.0)))
+    });
     assert!(shadow, "no overlay shadow");
 }
 

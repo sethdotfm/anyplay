@@ -531,7 +531,7 @@ fn overlays_have_rim_and_10_px_radius() {
         .expect("no menu frame");
     assert_eq!(
         (frame.stroke.color, frame.stroke.width),
-        (theme::EDGE_HARD, 1.0)
+        (theme::SHADOW_RIM, 1.0)
     );
     assert_eq!(frame.corner_radius, egui::CornerRadius::same(10));
     assert_eq!(frame.fill, theme::SURFACE_OVERLAY);

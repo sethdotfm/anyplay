@@ -313,7 +313,7 @@ Tickets 075 to 079 move no region and can go to the operator as one early build 
 
 ## H. Styling: Belay Lab UI
 
-The product owner chose Belay Lab UI for the styling on 2026-12-15. Source: https://raw.githubusercontent.com/belaylab/ui/refs/heads/main/llms.txt, with `GUIDE.md` and `css/bl.tokens.css` from https://github.com/belaylab/ui (Unlicense; fonts SIL OFL 1.1). Pinned at commit `ed309eca7de6` (2026-12-16). Belay Lab UI is a web kit, so AnyPlay takes its tokens and rules, not its CSS: `theme.rs` holds the dark values below (and the light values, in `DESIGN.md` `colors-light`), and the egui widgets follow the rules. Where this section and sections A to G disagree about color, type, radius, spacing or state style, this section wins. Sections A to G still own layout, sizes of regions, label text and behavior.
+The product owner chose Belay Lab UI for the styling on 2026-12-15. Source: https://raw.githubusercontent.com/belaylab/ui/refs/heads/main/llms.txt, with `GUIDE.md` and `css/bl.tokens.css` from https://github.com/belaylab/ui (Unlicense; fonts SIL OFL 1.1). Pinned at tag v0.2.4 (2026-12-16; first pinned at commit `ed309eca7de6`). Belay Lab UI is a web kit, so AnyPlay takes its tokens and rules, not its CSS: `theme.rs` holds the dark values below (and the light values, in `DESIGN.md` `colors-light`), and the egui widgets follow the rules. Where this section and sections A to G disagree about color, type, radius, spacing or state style, this section wins. Sections A to G still own layout, sizes of regions, label text and behavior.
 
 ### Theme and density
 
@@ -339,7 +339,7 @@ The product owner chose Belay Lab UI for the styling on 2026-12-15. Source: http
 | `select-cyan` #4cc2d9 | `accent` (focus and items selected to act on only) | #45bdf0, hover #7dd1f5 |
 | (location: selected tab) | `current` | #ffffff |
 | (value: pressed, on, selected segment) | `latch`, ink `text-on-latch` | #a9b0ba, ink #17191c |
-| `caution-amber` #e8a33a | `status-warn`, fill `status-warn-fill`, lamp `lamp-warn` | #f5d60a, fill #f5d60a, lamp #ffd60a |
+| `caution-amber` #e8a33a | `status-warn`, fill `status-warn-fill`, lamp `lamp-warn` | #facc15, fill #facc15, lamp #facc15 |
 | `warning-red` #ef5350 | `status-error`, lamp `lamp-error` | #ff7b7f, lamp #ff5257 |
 | (new) no data, kept for later use | `status-idle`, lamp `lamp-idle` | #c59bff, lamp #b57bff |
 | (new) info | `status-info` | #45bdf0 |
@@ -362,7 +362,7 @@ Mapping of the sizes in sections C and D:
 2. **Status set.** Only ok, warn, error, info, override and idle carry color, always with a word. Ok is grey. AnyPlay maps its states: CLIP, TRUE PEAK over the limit, DECODE ERROR, CANNOT PLAY THIS FILE and the other warnings of SPEC 9 use `status-error`; the cautions use `status-warn`; NO AUDIO OUTPUT uses `status-warn`.
 3. **Caution values (section C) use warn.** NOT IN HEADER, NOT SET, STATS NOT AVAILABLE, TIMECODE NOT SET, ASSUMED, VFR LIKELY, VFR, TONE-MAPPED TO SDR, HDR · TONE-MAPPED and DISPLAY CORRECTION ON use `status-warn` (yellow), as the product owner asked: the file gives no value, or the player supplied or doubts it. Belay's GUIDE shows no data as idle (purple); AnyPlay does not follow that rule for value words now. Open question 11 asks whether no-data words should move to idle.
 4. **Lamps and dots.** The alarm sidebar level bar and the timeline marks use the lamp colors (`lamp-error`, `lamp-warn`). A sidebar entry for an alarm the operator has not pressed or hovered yet may pulse its level bar (Belay `dot--pulse`), off under reduced motion. Belay has no sorted alarm list (its GUIDE lists it as a gap), so the ranked sidebar of section C is AnyPlay's own component built from kit tokens.
-5. **Panels and overlays.** Panels are `surface-raised` with a 1 px `edge-hard` rim and 10 px radius. Menus, the mark hover box and the settings panel are overlays: `surface-overlay`, 1 px rim, 10 px radius, and the kit's overlay shadow (1 px rim plus a 6 px block, drawn as an egui shadow).
+5. **Panels and overlays.** Panels are `surface-raised` with a 1 px `edge-hard` rim and 10 px radius. Menus, the mark hover box and the settings panel are overlays: `surface-overlay`, 10 px radius, and the kit's overlay shadow: a 1 px `shadow-rim` and a soft shadow (0 8px 24px, `shadow-block`), drawn as an egui shadow. Only overlays have a shadow.
 6. **Buttons.** Raised `surface-control` blocks with a 1 px `edge` outline, 8 px radius, `surface-hover` on hover, a 2 px accent focus ring that is never removed. Danger style only for irreversible actions; AnyPlay has none, so it does not use it. A job in progress shows a spinner before the label.
 7. **Switches show confirmed state.** HARDWARE DECODE applies at the next open, so it is a setting, not a device switch: the OFF and ON segments latch at once. COLOR CORRECTION and ALPHA BACKGROUND change the picture at once and latch at once. No setting in AnyPlay waits for a device.
 8. **Words.** Belay asks for ASD-STE100 with one word for each meaning. AnyPlay already does this; `approved_words.txt` is the app dictionary the kit asks for.
