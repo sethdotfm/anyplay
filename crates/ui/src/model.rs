@@ -62,7 +62,6 @@ pub enum Mode {
     #[default]
     Solo,
     Mute,
-    Monitor,
 }
 
 /// Every state of SPEC 9 that has an annunciator in the fault strip.
@@ -262,9 +261,12 @@ pub struct Selector {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where a channel goes in the monitor mix. A channel with no side is off (X).
 pub enum Side {
     Left,
     Right,
+    /// Both outputs at equal gain.
+    Mono,
 }
 
 /// One audio channel (SPEC 6, 7.5). Levels are dB; `NEG_INFINITY` means no signal yet.
@@ -282,7 +284,8 @@ pub struct Channel {
     pub clipped: bool,
     pub muted: bool,
     pub soloed: bool,
-    pub monitor: Option<Side>,
+    /// The route tag under the meter. `None` is off.
+    pub route: Option<Side>,
 }
 
 impl Channel {
@@ -298,7 +301,7 @@ impl Channel {
             clipped: false,
             muted: false,
             soloed: false,
-            monitor: None,
+            route: None,
         }
     }
 }
@@ -333,7 +336,7 @@ impl Default for Audio {
 /// SPEC 7.6. `None` shows no value yet.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Loudness {
-    /// Names the source, which follows the monitor pair.
+    /// Names the source, which follows the routes.
     pub source: String,
     pub momentary_lufs: Option<f32>,
     pub short_term_lufs: Option<f32>,

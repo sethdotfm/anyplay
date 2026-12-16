@@ -15,7 +15,7 @@ const MAX_LINE: usize = 4096;
 pub enum LoudnessSource {
     /// A whole stereo or surround track, by index in the file's audio track list.
     Track(u8),
-    /// The monitor pair.
+    /// The monitor mix: the routed channels, without solo and mute.
     Pair,
 }
 

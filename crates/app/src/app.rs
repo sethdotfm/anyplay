@@ -405,7 +405,7 @@ impl AnyPlay {
             Action::Scrub(t) => self.send(Cmd::Scrub(t)),
             Action::ToggleSolo(n) => self.session.toggle_solo(n),
             Action::ToggleMute(n) => self.session.toggle_mute(n),
-            Action::SetMonitorPair(l, r) => self.session.set_monitor_pair(l, r),
+            Action::CycleRoute(n) => self.session.cycle_route(n),
             Action::ResetMeters => self.session.reset_meters(),
             Action::MeasureFile => self.session.measure_file(),
             Action::CancelJob => self.session.cancel_measure(),

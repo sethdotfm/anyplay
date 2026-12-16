@@ -116,6 +116,18 @@ components:
     backgroundColor: "{colors.select-cyan}"
     textColor: "{colors.on-select}"
     rounded: "{rounded.sm}"
+  route-tag:
+    backgroundColor: "{colors.control}"
+    textColor: "{colors.select-cyan}"
+    typography: "{typography.meter-scale}"
+    rounded: "{rounded.sm}"
+    height: "18px"
+  route-tag-off:
+    backgroundColor: "{colors.control}"
+    textColor: "{colors.text-secondary}"
+    typography: "{typography.meter-scale}"
+    rounded: "{rounded.sm}"
+    height: "18px"
 ---
 
 # Design System: AnyPlay
@@ -144,7 +156,7 @@ The rejected look: the consumer media player with full-bleed video, floating tra
 Restrained, by function: neutrals carry the whole window, three state colours carry meaning only.
 
 ### State
-- **Selection cyan** (#4cc2d9): the operator's active choice. Selected mode button text and border, soloed channel label, monitor pair markers, focus ring, hovered drop zone. Never a fault.
+- **Selection cyan** (#4cc2d9): the operator's active choice. Selected mode button text and border, soloed channel label, route tags L, R and M, focus ring, hovered drop zone. Never a fault.
 - **Caution amber** (#e8a33a): a condition the operator must check. Silent channel, true peak above the limit (default −1 dBTP), colour tags assumed, dropped frames.
 - **Warning red** (#ef5350): a condition that is wrong. Clip (sample peak at or above −0.1 dBFS; integer PCM never decodes to exactly 0), decode error, file not readable.
 
@@ -210,8 +222,9 @@ Radius 4px on controls and cells, 2px on small tags and channel labels, 8px on d
 
 - **Button**: 48px default, 40px compact (top bar, tabs, mode row), 64px transport. States: default, hover (lighter control), pressed (control-hover plus 1px text-primary border), selected (cyan text and border), focus (2px cyan ring, 2px offset), disabled (disabled text, no hover).
 - **Fault strip (annunciators)**: in a normal state one dark "NO FAULTS" annunciator. Each fault is a 40px amber or red annunciator with a STE label; pressing it opens the panel or seeks to the time of the fault.
-- **Meter channel**: clip light, bar (peak, RMS, hold, −20 dBFS reference line), channel number, monitor marker (L/R). Silent channel: number in amber. Muted: bar at 35% and number struck through. Soloed: number on cyan.
-- **Mode row**: SOLO, MUTE, MONITOR, RESET. The selected mode decides what a press on a channel does.
+- **Meter channel**: clip light, bar (peak, RMS, hold, −20 dBFS reference line), channel number, route tag. Silent channel: number in amber. Muted: bar at 35% and number struck through. Soloed: number on cyan.
+- **Route tag**: an 18px tag under the channel number with L, R, M or X. A press moves it to the next route in the order L, R, M, X. L, R and M are cyan; X is grey. Control fill, control-hover on hover, focus ring as a button. It always shows the route that the audio uses.
+- **Mode row**: SOLO, MUTE, RESET. The selected mode decides what a press on the bar or the number of a channel does. A press on the route tag always changes the route.
 - **Loudness cell**: caption, Mono value, unit. True peak turns amber above the limit and red at clip.
 - **Readout table**: field name in secondary text, value right-aligned in Mono. A caution tag ("ASSUMED") sits after the value in amber.
 - **Timeline**: 40px track, played part in control-hover, 3px playhead, fault marks as 3px coloured ticks on the top edge.

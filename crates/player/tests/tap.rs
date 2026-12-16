@@ -247,9 +247,8 @@ fn tap_monitor_change_keeps_track_loudness() {
     let mut worst = f32::INFINITY;
     for solo in [&[3u32][..], &[1, 2], &[], &[5]] {
         let monitor = Monitor {
-            pair: (1, 2),
             solo: set(solo),
-            mute: BTreeSet::new(),
+            ..Monitor::with_pair(1, 2, 6)
         };
         r.tap
             .as_mut()
@@ -290,11 +289,7 @@ fn tap_pair_loudness_for_unnamed_layout() {
     let l = r.tap().loudness().expect("pair loudness");
     assert!(l.integrated_lufs.is_finite(), "{l:?}");
     // Changing the pair restarts only the pair: the levels keep coming.
-    let monitor = Monitor {
-        pair: (3, 4),
-        solo: BTreeSet::new(),
-        mute: BTreeSet::new(),
-    };
+    let monitor = Monitor::with_pair(3, 4, 16);
     r.tap
         .as_mut()
         .unwrap()
@@ -361,9 +356,8 @@ fn tap_pair_loudness_matches_reference_pair() {
         let (lufs, tp) = reference_loudness("multichannel_16.mov", &pan);
         let mut r = Rig::open("multichannel_16.mov");
         let monitor = Monitor {
-            pair,
             solo: set(solo),
-            mute: BTreeSet::new(),
+            ..Monitor::with_pair(pair.0, pair.1, 16)
         };
         r.tap
             .as_mut()

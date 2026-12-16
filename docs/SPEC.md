@@ -136,23 +136,24 @@ For each channel:
 
 For loudness (EBU R 128): momentary, short-term and integrated loudness in LUFS, and true peak in dBTP.
 
-- The loudness source follows the monitor pair. If both channels of the pair are in one track with a stereo or surround layout, the source is that whole track, and the caption names the track.
-- In every other case (mono tracks, a pair across two tracks, a track with no standard layout) the source is the monitor pair itself, and the caption names the two channels.
+- The loudness source follows the routes (section 6.3). If the routes are a plain pair (one channel on L and one on R) and both channels are in one track with a stereo or surround layout, the source is that whole track, and the caption names the track.
+- In every other case the source is the monitor mix itself: the routed channels without solo and mute. The caption is "CH 1+2" for a plain pair (left channel first), "CH 3 MONO" for one channel on M alone, and "MONITOR MIX" for any other mix.
 - Integrated loudness counts from the last seek, the last change of source, or the last RESET. The loudness scan gives the whole-file value in the AUDIO tab.
 
 The scale goes from 0 to -60 dBFS with marks at 0, -6, -12, -20, -30, -40 and -60, as in the design mock.
 
 ### 6.3 Monitor, solo and mute
 
-- The monitor pair is two channels sent to the left and right outputs. The default is channels 1 and 2, or channel 1 on both outputs if there is one channel.
-- Soloed channels play on both outputs at equal level and replace the monitor pair until the solo set is empty.
+- Each channel has a route: L (left output), R (right output), M (both outputs, "monoize") or X (off). The default is channel 1 on L and channel 2 on R, every other channel on X. A file with one channel starts with channel 1 on M.
+- Several channels can share a side. Each side sums its channels at equal gain, so the sum cannot clip. A side with no channel is silent.
+- Soloed channels play on both outputs at equal level and replace the routes until the solo set is empty.
 - Mute removes a channel from the outputs and does not change the meters.
-- The operator does all three with the mode row (section 7.5).
-- Solo, mute and pair changes do not reset the per-channel meters or the per-track loudness.
+- The operator sets solo and mute with the mode row, and the route with the route tag under each meter (section 7.5).
+- Solo, mute and route changes do not reset the per-channel meters or the per-track loudness.
 
 ### 6.4 Meter source
 
-The meters read from the audio tap inside mpv's audio path (ADR 0004). All audio tracks merge into one stream, a measuring stage writes sample peak and RMS for each channel and loudness for each qualifying track to a pipe, and a later stage builds the outputs from the monitor pair, solo and mute. Each value carries its time. AnyPlay shows a value when mpv's audio position reaches that time, so the meters match what the operator hears. No value between two screen frames is lost: a peak that falls between frames still moves the peak hold and the CLIP badge.
+The meters read from the audio tap inside mpv's audio path (ADR 0004). All audio tracks merge into one stream, a measuring stage writes sample peak and RMS for each channel and loudness for each qualifying track to a pipe, and a later stage builds the outputs from the routes, solo and mute. Each value carries its time. AnyPlay shows a value when mpv's audio position reaches that time, so the meters match what the operator hears. No value between two screen frames is lost: a peak that falls between frames still moves the peak hold and the CLIP badge.
 
 If mpv has no audio output device, playback continues with a null output, the meters work, and the fault strip shows the caution "NO AUDIO OUTPUT".
 
@@ -205,13 +206,14 @@ The fault strip is the one place that lists every active caution and warning. Se
 
 ### 7.5 Meters and the mode row
 
-The mode row has SOLO, MUTE, MONITOR and RESET. SOLO, MUTE and MONITOR are modes, and one of them is always selected. SOLO is selected at open. The whole meter bar of a channel is the click target, and a press does the action of the selected mode.
+The mode row has SOLO, MUTE and RESET. SOLO and MUTE are modes, and one of them is always selected. SOLO is selected at open. The meter bar and the number of a channel are the click target, and a press does the action of the selected mode.
 
 | Mode | A press on a channel |
 | --- | --- |
 | SOLO | Toggles solo for the channel. More than one channel can be in the solo set |
 | MUTE | Toggles mute for the channel |
-| MONITOR | The first press sets the left channel of the monitor pair. The second press sets the right channel |
+
+Under each channel number is the route tag (section 6.3). It shows L, R, M or X, and it always shows the route that the audio uses. A press on the tag, in any mode, moves the channel to the next route in the order L, R, M, X, L. The tag is cyan for L, R and M and grey for X. A screen reader names it "CH n OUTPUT".
 
 RESET is an action, not a mode. It clears the peak numbers, the clip lights, the fault marks for audio and the integrated loudness.
 
@@ -221,7 +223,7 @@ Each channel shows the items that DESIGN.md lists for a meter channel. Brackets 
 
 ### 7.6 Loudness cells
 
-Four cells show momentary, short-term and integrated loudness and true peak for one source. The caption names the source. The source follows the monitor pair (section 6.2).
+Four cells show momentary, short-term and integrated loudness and true peak for one source. The caption names the source. The source follows the routes (section 6.2).
 
 ### 7.7 Timeline and transport
 
@@ -306,7 +308,10 @@ Every label comes from this table, from the field names in section 7.8, or from 
 | FIND | Filter by typed text | Search, filter |
 | COPY | Put on the clipboard | Export |
 | FILE | The source on disk | Clip, media |
-| SOLO, MUTE, MONITOR | As in the glossary | |
+| SOLO, MUTE | As in the glossary | |
+| L, R, M, X | The route tag: left output, right output, both outputs, off | LEFT, RIGHT, MONO, OFF on the tag |
+| MONITOR MIX | The loudness source when the routes are not a plain pair or one M channel | Bus, sum |
+| OUTPUT | Where the route tag sends a channel, in the screen reader name | Route, bus |
 | NO SIGNAL | A silent channel | Silent, dead |
 | CLIP | A sample peak at the clip level | Over. Never a file |
 | NOT SET | The file has no value | Unknown, N/A |
@@ -337,7 +342,7 @@ A job reads the whole file. MEASURE FILE in the FILE tab starts both jobs. They 
 | Job | Tool | Gives |
 | --- | --- | --- |
 | Packet scan | ffprobe packet list, no decode | Bitrate graph (one value for each second, for each track), minimum, mean and maximum bitrate, keyframe interval (minimum, usual, maximum), exact frame count, exact frame numbers, CONSTANT or VARIABLE frame rate as a fact |
-| Loudness scan | ffmpeg audio decode with the same measuring filters as the tap | For each channel: sample peak and whether it is silent for the whole file. For each qualifying track and for the monitor pair: integrated loudness, loudness range, true peak |
+| Loudness scan | ffmpeg audio decode with the same measuring filters as the tap | For each channel: sample peak and whether it is silent for the whole file. For each qualifying track and for the routes when they are a plain pair: integrated loudness, loudness range, true peak |
 
 Rules:
 

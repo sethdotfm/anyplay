@@ -188,6 +188,7 @@ pub const BUTTON_COMPACT_PAD_X: f32 = 12.0;
 pub const ANNUNCIATOR_HEIGHT: f32 = 40.0;
 pub const TIMELINE_HEIGHT: f32 = 40.0;
 pub const READOUT_CELL_PAD: f32 = 8.0;
+pub const ROUTE_TAG_HEIGHT: f32 = 18.0;
 
 /// One entry of the DESIGN.md `components` map. `None` means the component does not set it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -210,6 +211,22 @@ const NONE: Component = Component {
     height: None,
     width: None,
     padding: None,
+};
+
+/// The route tag under a meter: L, R or M is the operator's selection.
+pub const ROUTE_TAG: Component = Component {
+    background: Some(CONTROL),
+    text: Some(SELECT_CYAN),
+    typography: Some("meter-scale"),
+    rounded: Some(RADIUS_SM),
+    height: Some(ROUTE_TAG_HEIGHT),
+    ..NONE
+};
+
+/// The route tag of a channel that is off (X): grey, as the dark cockpit asks.
+pub const ROUTE_TAG_OFF: Component = Component {
+    text: Some(TEXT_SECONDARY),
+    ..ROUTE_TAG
 };
 
 pub const COMPONENTS: &[(&str, Component)] = &[
@@ -324,6 +341,8 @@ pub const COMPONENTS: &[(&str, Component)] = &[
             ..NONE
         },
     ),
+    ("route-tag", ROUTE_TAG),
+    ("route-tag-off", ROUTE_TAG_OFF),
 ];
 
 fn radius(px: f32) -> CornerRadius {

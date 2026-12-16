@@ -21,7 +21,6 @@ labels! {
         CLOSE = "CLOSE";
         SOLO = "SOLO";
         MUTE = "MUTE";
-        MONITOR = "MONITOR";
         RESET = "RESET";
         PLAY = "PLAY";
         STOP = "STOP";
@@ -105,8 +104,14 @@ labels! {
         DBTP = "dBTP";
         DBFS = "dBFS";
         NO_VALUE = "--";
-        MONITOR_LEFT = "L";
-        MONITOR_RIGHT = "R";
+        ROUTE_LEFT = "L";
+        ROUTE_RIGHT = "R";
+        ROUTE_MONO = "M";
+        ROUTE_OFF = "X";
+        CH_OUTPUT = "CH {n} OUTPUT";
+        CH_PAIR = "CH {a}+{b}";
+        CH_MONO = "CH {n} MONO";
+        MONITOR_MIX = "MONITOR MIX";
         CH = "CH {n}";
         MONO = "MONO";
         STEREO = "STEREO";
@@ -236,6 +241,22 @@ pub fn more(n: usize) -> String {
 
 pub fn ch(channel: usize) -> String {
     CH.replace("{n}", &channel.to_string())
+}
+
+pub fn ch_output(channel: usize) -> String {
+    CH_OUTPUT.replace("{n}", &channel.to_string())
+}
+
+/// The loudness caption for a plain monitor pair.
+pub fn ch_pair(left: usize, right: usize) -> String {
+    CH_PAIR
+        .replace("{a}", &left.to_string())
+        .replace("{b}", &right.to_string())
+}
+
+/// The loudness caption for one channel on both outputs.
+pub fn ch_mono(channel: usize) -> String {
+    CH_MONO.replace("{n}", &channel.to_string())
 }
 
 pub fn ch_no_signal(channel: usize) -> String {

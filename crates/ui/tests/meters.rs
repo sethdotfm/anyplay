@@ -103,7 +103,10 @@ fn mode_row_default_solo() {
     assert_eq!(h.state().view.mode, Mode::Solo);
     assert!(selected(&h, labels::SOLO));
     assert!(!selected(&h, labels::MUTE));
-    assert!(!selected(&h, labels::MONITOR));
+    assert!(
+        h.query_by_label("MONITOR").is_none(),
+        "the route tag replaces the MONITOR mode"
+    );
     assert!(
         !selected(&h, labels::RESET),
         "RESET is an action, never a mode"
@@ -124,14 +127,17 @@ fn mode_row_default_solo() {
 fn mode_buttons_are_compact_and_share_the_row() {
     let h = panel(model(8), SIZE);
     let l = layout(8);
-    for (rect, label) in
-        l.modes
-            .iter()
-            .zip([labels::SOLO, labels::MUTE, labels::MONITOR, labels::RESET])
+    for (rect, label) in l
+        .modes
+        .iter()
+        .zip([labels::SOLO, labels::MUTE, labels::RESET])
     {
         let r = h.get_by_label(label).rect();
         assert_eq!(r.height(), theme::BUTTON_COMPACT_HEIGHT);
-        assert!((r.left() - rect.left()).abs() < 0.01 && (r.width() - rect.width()).abs() < 0.01);
+        assert!(
+            (r.left() - rect.left()).abs() < 0.01 && (r.width() - rect.width()).abs() < 0.01,
+            "{label} {r:?} {rect:?}"
+        );
     }
 }
 
@@ -152,40 +158,91 @@ fn meter_press_in_mute_mode() {
     assert_eq!(h.state().actions, [Action::ToggleMute(5)]);
 }
 
+fn routes_model() -> ViewModel {
+    let mut vm = model(4);
+    let ch = &mut vm.audio.channels;
+    ch[0].route = Some(Side::Left);
+    ch[1].route = Some(Side::Right);
+    ch[2].route = Some(Side::Mono);
+    ch[3].route = None;
+    vm
+}
+
 #[test]
-fn meter_press_in_monitor_mode() {
-    let mut h = panel(model(16), SIZE);
-    h.get_by_label(labels::MONITOR).click();
+fn route_tag_shows_route_from_model() {
+    let mut h = panel(routes_model(), SIZE);
     h.run();
-    let l = layout(16);
-    press(&mut h, l.channels[2].column.center());
-    assert!(
-        h.state().actions.is_empty(),
-        "the first press only picks the left channel"
-    );
-    // The pending left channel shows its marker at once.
-    assert!(texts(&h).contains(&labels::MONITOR_LEFT.to_string()));
-    press(&mut h, l.channels[3].column.center());
-    assert_eq!(h.state().actions, [Action::SetMonitorPair(3, 4)]);
-    assert_eq!(h.state().view.monitor_first, None);
-    // The next pair starts over.
-    press(&mut h, l.channels[6].column.center());
-    press(&mut h, l.channels[7].column.center());
+    let l = layout(4);
+    let want = [
+        (labels::ROUTE_LEFT, theme::SELECT_CYAN),
+        (labels::ROUTE_RIGHT, theme::SELECT_CYAN),
+        (labels::ROUTE_MONO, theme::SELECT_CYAN),
+        (labels::ROUTE_OFF, theme::TEXT_SECONDARY),
+    ];
+    for (i, (text, color)) in want.iter().enumerate() {
+        assert_eq!(
+            text_in(&h, l.channels[i].route),
+            [(text.to_string(), *color)],
+            "channel {}",
+            i + 1
+        );
+        // The tag is a control with its own name, so a screen reader can find it.
+        h.get_by_label(&labels::ch_output(i + 1));
+    }
+    // The tag sits on a control fill, the same grey in every route.
+    let fills: Vec<_> = (0..4).map(|i| fills_at(&h, l.channels[i].route)).collect();
+    assert!(fills.iter().all(|f| f == &[theme::CONTROL]), "{fills:?}");
+    // The tag draws what the model says and nothing else: a new model moves it.
+    let mut vm = routes_model();
+    vm.audio.channels[0].route = None;
+    vm.audio.channels[3].route = Some(Side::Left);
+    let mut h = panel(vm, SIZE);
+    h.run();
     assert_eq!(
-        h.state().actions.last(),
-        Some(&Action::SetMonitorPair(7, 8))
+        text_in(&h, l.channels[0].route),
+        [(labels::ROUTE_OFF.to_string(), theme::TEXT_SECONDARY)]
+    );
+    assert_eq!(
+        text_in(&h, l.channels[3].route),
+        [(labels::ROUTE_LEFT.to_string(), theme::SELECT_CYAN)]
     );
 }
 
 #[test]
-fn changing_mode_drops_a_pending_monitor_press() {
-    let mut h = panel(model(16), SIZE);
-    h.get_by_label(labels::MONITOR).click();
+fn route_tag_press_sends_cycle_route() {
+    let mut h = panel(routes_model(), SIZE);
     h.run();
-    press(&mut h, layout(16).channels[2].column.center());
-    h.get_by_label(labels::SOLO).click();
+    let l = layout(4);
+    press(&mut h, l.channels[2].route.center());
+    assert_eq!(h.state().actions, [Action::CycleRoute(3)]);
+    // In MUTE mode too: the tag is not a mode action.
+    h.get_by_label(labels::MUTE).click();
     h.run();
-    assert_eq!(h.state().view.monitor_first, None);
+    press(&mut h, l.channels[0].route.center());
+    assert_eq!(h.state().actions.last(), Some(&Action::CycleRoute(1)));
+    // The rest of the column still does the mode action.
+    press(&mut h, l.channels[0].bar.center());
+    assert_eq!(h.state().actions.last(), Some(&Action::ToggleMute(1)));
+    press(&mut h, l.channels[0].number.center());
+    assert_eq!(h.state().actions.last(), Some(&Action::ToggleMute(1)));
+    // Number keys do the mode action, never a route change.
+    h.key_press(Key::Num2);
+    h.run();
+    assert_eq!(h.state().actions.last(), Some(&Action::ToggleMute(2)));
+    assert_eq!(
+        h.state()
+            .actions
+            .iter()
+            .filter(|a| matches!(a, Action::CycleRoute(_)))
+            .count(),
+        2
+    );
+    // The tag is a button that the keyboard can press.
+    let before = h.state().actions.len();
+    h.get_by_label(&labels::ch_output(4)).click();
+    h.run();
+    assert_eq!(h.state().actions.len(), before + 1);
+    assert_eq!(h.state().actions.last(), Some(&Action::CycleRoute(4)));
 }
 
 #[test]
@@ -238,7 +295,7 @@ fn states_model() -> ViewModel {
     ch[4].clipped = true;
     ch[4].peak_dbfs = 0.0;
     ch[4].true_peak_dbtp = 0.2;
-    ch[5].monitor = Some(Side::Right);
+    ch[5].route = Some(Side::Right);
     vm
 }
 
@@ -313,12 +370,15 @@ fn meter_states_draw() {
     assert_eq!(fills_at(&h, clipped.clip), [theme::WARNING_RED]);
     assert!(fill_colors_in(&h, clipped.bar).contains(&theme::WARNING_RED));
 
-    // Monitor marker.
+    // Route tags.
     assert_eq!(
-        text_in(&h, l.channels[5].monitor),
-        [(labels::MONITOR_RIGHT.to_string(), theme::SELECT_CYAN)]
+        text_in(&h, l.channels[5].route),
+        [(labels::ROUTE_RIGHT.to_string(), theme::SELECT_CYAN)]
     );
-    assert!(text_in(&h, l.channels[0].monitor).is_empty());
+    assert_eq!(
+        text_in(&h, l.channels[0].route),
+        [(labels::ROUTE_OFF.to_string(), theme::TEXT_SECONDARY)]
+    );
 }
 
 #[test]

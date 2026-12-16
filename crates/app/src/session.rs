@@ -334,8 +334,8 @@ impl Session {
         self.send_monitor(m);
     }
 
-    pub fn set_monitor_pair(&mut self, left: usize, right: usize) {
-        let m = self.audio.set_pair(left, right);
+    pub fn cycle_route(&mut self, n: usize) {
+        let m = self.audio.cycle_route(n);
         self.send_monitor(m);
     }
 
@@ -558,7 +558,8 @@ impl Session {
         if !matches!(self.state, State::Ready { .. }) {
             return;
         }
-        let pair = self.audio.monitor().map(|m| m.pair);
+        // The scan measures a plain pair; a wider mix has no scan value yet.
+        let pair = self.audio.monitor().and_then(|m| m.pair());
         self.measure = None;
         self.scan_applied = false;
         self.measure = Some(Measure::start(
@@ -635,7 +636,11 @@ impl Session {
             dropped_frames: dropped,
             scan: packets.as_deref(),
             loudness: loudness.as_deref(),
-            pair: self.audio.monitor().map_or((1, 2), |m| m.pair),
+            pair: self
+                .audio
+                .monitor()
+                .and_then(|m| m.pair())
+                .unwrap_or((1, 2)),
             display_correction,
             extension: ext.as_deref(),
         };

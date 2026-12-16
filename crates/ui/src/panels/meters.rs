@@ -1,4 +1,5 @@
-//! The mode row, the meter channels and the track brackets (SPEC 6, 7.5; DESIGN.md meter channel).
+//! The mode row, the meter channels with their route tags, and the track brackets (SPEC 6, 7.5;
+//! DESIGN.md meter channel).
 
 use crate::action::Action;
 use crate::labels;
@@ -13,7 +14,6 @@ const SCALE_WIDTH: f32 = 28.0;
 const CHANNEL_GAP: f32 = 3.0;
 const CLIP_HEIGHT: f32 = 10.0;
 const NUMBER_HEIGHT: f32 = 22.0;
-const MONITOR_HEIGHT: f32 = 14.0;
 const ROW_GAP: f32 = 2.0;
 const METERS_HEIGHT: f32 = 264.0;
 const BRACKET_HEIGHT: f32 = 20.0;
@@ -36,12 +36,13 @@ pub struct ChannelRects {
     pub clip: Rect,
     pub bar: Rect,
     pub number: Rect,
-    pub monitor: Rect,
+    /// The route tag: its own click target.
+    pub route: Rect,
 }
 
 #[derive(Clone, Debug)]
 pub struct Layout {
-    pub modes: [Rect; 4],
+    pub modes: [Rect; 3],
     pub scale: Rect,
     pub channels: Vec<ChannelRects>,
     pub brackets: Rect,
@@ -51,7 +52,8 @@ pub struct Layout {
 pub fn layout(section: Rect, channel_count: usize) -> Layout {
     let inner = section.shrink2(vec2(theme::S3, 0.0));
     let modes_top = section.top() + theme::S3;
-    let mode_width = (inner.width() - 3.0 * theme::S2) / 4.0;
+    // Whole pixels: egui snaps a widget's rect, and the buttons must sit where the layout says.
+    let mode_width = ((inner.width() - 2.0 * theme::S2) / 3.0).floor();
     let modes = std::array::from_fn(|i| {
         Rect::from_min_size(
             pos2(
@@ -70,7 +72,8 @@ pub fn layout(section: Rect, channel_count: usize) -> Layout {
     let channels_width = inner.right() - channels_left;
     let n = channel_count.max(1) as f32;
     let width = (channels_width - (n - 1.0) * CHANNEL_GAP) / n;
-    let bar_height = METERS_HEIGHT - CLIP_HEIGHT - NUMBER_HEIGHT - MONITOR_HEIGHT - 3.0 * ROW_GAP;
+    let bar_height =
+        METERS_HEIGHT - CLIP_HEIGHT - NUMBER_HEIGHT - theme::ROUTE_TAG_HEIGHT - 3.0 * ROW_GAP;
     let channels = (0..channel_count)
         .map(|i| {
             let x = channels_left + i as f32 * (width + CHANNEL_GAP);
@@ -80,16 +83,16 @@ pub fn layout(section: Rect, channel_count: usize) -> Layout {
                 Rect::from_min_size(pos2(x, clip.bottom() + ROW_GAP), vec2(width, bar_height));
             let number =
                 Rect::from_min_size(pos2(x, bar.bottom() + ROW_GAP), vec2(width, NUMBER_HEIGHT));
-            let monitor = Rect::from_min_size(
+            let route = Rect::from_min_size(
                 pos2(x, number.bottom() + ROW_GAP),
-                vec2(width, MONITOR_HEIGHT),
+                vec2(width, theme::ROUTE_TAG_HEIGHT),
             );
             ChannelRects {
                 column,
                 clip,
                 bar,
                 number,
-                monitor,
+                route,
             }
         })
         .collect();
@@ -233,7 +236,7 @@ fn paint_bar(ui: &Ui, bar: Rect, ch: &Channel, limit_dbtp: f32) {
     }
 }
 
-fn paint_channel(ui: &Ui, r: &ChannelRects, ch: &Channel, limit_dbtp: f32, pending_left: bool) {
+fn paint_channel(ui: &Ui, r: &ChannelRects, ch: &Channel, limit_dbtp: f32) {
     let p = ui.painter();
     let clip_color = if ch.clipped {
         theme::WARNING_RED
@@ -274,24 +277,26 @@ fn paint_channel(ui: &Ui, r: &ChannelRects, ch: &Channel, limit_dbtp: f32, pendi
             Stroke::new(1.0, theme::TEXT_DISABLED),
         );
     }
+}
 
-    let side = if pending_left {
-        Some(Side::Left)
-    } else {
-        ch.monitor
+/// The tag shows the route that the audio uses: cyan for L, R and M, grey for X.
+fn paint_route(ui: &Ui, rect: Rect, route: Option<Side>, hovered: bool) {
+    let (text, component) = match route {
+        Some(Side::Left) => (labels::ROUTE_LEFT, theme::ROUTE_TAG),
+        Some(Side::Right) => (labels::ROUTE_RIGHT, theme::ROUTE_TAG),
+        Some(Side::Mono) => (labels::ROUTE_MONO, theme::ROUTE_TAG),
+        None => (labels::ROUTE_OFF, theme::ROUTE_TAG_OFF),
     };
-    if let Some(side) = side {
-        let mark = match side {
-            Side::Left => labels::MONITOR_LEFT,
-            Side::Right => labels::MONITOR_RIGHT,
-        };
-        let g = p.layout_no_wrap(
-            mark.to_owned(),
-            crate::widgets::font(&SCALE_TEXT),
-            theme::SELECT_CYAN,
-        );
-        p.galley(r.monitor.center() - g.size() / 2.0, g, theme::SELECT_CYAN);
-    }
+    let fill = if hovered {
+        theme::CONTROL_HOVER
+    } else {
+        component.background.unwrap_or(theme::CONTROL)
+    };
+    let color = component.text.unwrap_or(theme::TEXT_SECONDARY);
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(theme::RADIUS_SM as u8), fill);
+    let g = p.layout_no_wrap(text.to_owned(), crate::widgets::font(&SCALE_TEXT), color);
+    p.galley(rect.center() - g.size() / 2.0, g, color);
 }
 
 fn paint_scale(ui: &Ui, scale: Rect, bar_top: f32, bar_bottom: f32) {
@@ -354,10 +359,6 @@ fn press_channel(cx: &mut Cx, number: usize) {
     match cx.view.mode {
         Mode::Solo => cx.actions.push(Action::ToggleSolo(number)),
         Mode::Mute => cx.actions.push(Action::ToggleMute(number)),
-        Mode::Monitor => match cx.view.monitor_first.take() {
-            None => cx.view.monitor_first = Some(number),
-            Some(left) => cx.actions.push(Action::SetMonitorPair(left, number)),
-        },
     }
 }
 
@@ -374,11 +375,10 @@ const NUMBER_KEYS: [Key; 10] = [
     Key::Num0,
 ];
 
-fn mode_row(ui: &mut Ui, cx: &mut Cx, rects: &[Rect; 4], enabled: bool) {
+fn mode_row(ui: &mut Ui, cx: &mut Cx, rects: &[Rect; 3], enabled: bool) {
     let modes = [
         (labels::SOLO, Some(Mode::Solo)),
         (labels::MUTE, Some(Mode::Mute)),
-        (labels::MONITOR, Some(Mode::Monitor)),
         (labels::RESET, None),
     ];
     for (rect, (label, mode)) in rects.iter().zip(modes) {
@@ -395,12 +395,7 @@ fn mode_row(ui: &mut Ui, cx: &mut Cx, rects: &[Rect; 4], enabled: bool) {
             continue;
         }
         match mode {
-            Some(mode) => {
-                if cx.view.mode != mode {
-                    cx.view.monitor_first = None;
-                }
-                cx.view.mode = mode;
-            }
+            Some(mode) => cx.view.mode = mode,
             None => cx.actions.push(Action::ResetMeters),
         }
     }
@@ -441,29 +436,39 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let limit = cx.vm.audio.true_peak_limit_dbtp;
     let enabled = ui.is_enabled();
     let channels = cx.vm.audio.channels.clone();
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     for (ch, r) in channels.iter().zip(&l.channels) {
-        let pending_left = cx.view.monitor_first == Some(ch.number);
-        paint_channel(ui, r, ch, limit, pending_left);
-        // The whole column is the click target.
+        paint_channel(ui, r, ch, limit);
+        // The column above the tag is the click target of the mode.
+        let target = Rect::from_min_max(r.column.min, pos2(r.column.right(), r.number.bottom()));
         let id = ui.scope_id().with(("channel", ch.number));
-        let response = ui.interact(
-            r.column,
-            id,
-            if enabled {
-                Sense::click()
-            } else {
-                Sense::hover()
-            },
-        );
+        let response = ui.interact(target, id, sense);
         response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, labels::ch(ch.number)));
         if enabled && response.has_focus() {
-            focus_ring(ui, r.column);
+            focus_ring(ui, target);
         }
         let pressed = enabled
             && response.hovered()
             && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
         if pressed {
             press_channel(cx, ch.number);
+        }
+
+        let id = ui.scope_id().with(("route", ch.number));
+        let tag = ui.interact(r.route, id, sense);
+        tag.widget_info(|| {
+            WidgetInfo::labeled(Role::Button, enabled, labels::ch_output(ch.number))
+        });
+        paint_route(ui, r.route, ch.route, enabled && tag.hovered());
+        if enabled && tag.has_focus() {
+            focus_ring(ui, r.route);
+        }
+        if enabled && tag.clicked() {
+            cx.actions.push(Action::CycleRoute(ch.number));
         }
     }
 

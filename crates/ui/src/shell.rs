@@ -25,8 +25,6 @@ pub struct ViewState {
     pub tab: Tab,
     pub mode: Mode,
     pub find: String,
-    /// First press of the MONITOR mode, waiting for the second.
-    pub monitor_first: Option<usize>,
     pub open_menu: bool,
     /// The full fault list that "+n MORE" opens.
     pub fault_list_open: bool,

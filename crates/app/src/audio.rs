@@ -2,7 +2,7 @@
 //! that the meters raise (SPEC 6 and 9). The tap itself lives in `anyplay-player`; this module
 //! holds the parts that need no libmpv.
 
-use anyplay_meters::graph::Monitor;
+use anyplay_meters::graph::{Monitor, Route};
 use anyplay_meters::model::ChannelMeter;
 use anyplay_meters::parse::{
     Loudness as TapLoudness, LoudnessSource, integrated_reading, window_reading,
@@ -55,7 +55,7 @@ impl AudioView {
     }
 }
 
-/// The mode row's state: solo and mute sets and the monitor pair (SPEC 6.3), and the one
+/// The monitor mix: solo and mute sets and the route of each channel (SPEC 6.3), and the one
 /// fault that the meters latch until RESET.
 #[derive(Debug, Default)]
 pub struct AudioState {
@@ -105,13 +105,13 @@ impl AudioState {
         Some(m.clone())
     }
 
-    pub fn set_pair(&mut self, left: usize, right: usize) -> Option<Monitor> {
-        if !self.in_range(left) || !self.in_range(right) {
+    /// A press on the route tag: L, R, M, X and back to L.
+    pub fn cycle_route(&mut self, n: usize) -> Option<Monitor> {
+        if !self.in_range(n) {
             return None;
         }
         let m = self.monitor.as_mut()?;
-        m.pair = (left as u32, right as u32);
-        Some(m.clone())
+        m.cycle(n as u32).then(|| m.clone())
     }
 
     /// RESET clears the latched fault. The meter model clears its own clips and fault times.
@@ -145,15 +145,6 @@ impl AudioState {
             .monitor
             .clone()
             .unwrap_or_else(|| Monitor::default_for(1));
-        let side = |n: u32| {
-            if monitor.pair.0 == n {
-                Some(Side::Left)
-            } else if monitor.pair.1 == n {
-                Some(Side::Right)
-            } else {
-                None
-            }
-        };
         let channels: Vec<Channel> = snap
             .channels
             .iter()
@@ -169,7 +160,13 @@ impl AudioState {
                 c.clipped = m.clip();
                 c.muted = monitor.mute.contains(&n);
                 c.soloed = monitor.solo.contains(&n);
-                c.monitor = side(n);
+                // One route per channel, so the tag and the pan string cannot disagree.
+                c.route = match monitor.route(n) {
+                    Route::Left => Some(Side::Left),
+                    Route::Right => Some(Side::Right),
+                    Route::Mono => Some(Side::Mono),
+                    Route::Off => None,
+                };
                 if let Some(t) = m.clip_pts {
                     faults.push(Fault::at(FaultKind::ChClip(n as usize), t));
                 }
@@ -232,7 +229,7 @@ impl AudioState {
     }
 }
 
-/// Names the loudness source: the whole track, or the monitor pair (SPEC 6.2).
+/// Names the loudness source: the whole track, a plain pair, one channel on M, or the mix (SPEC 6.2).
 fn source_caption(snap: &AudioSnapshot, monitor: &Monitor) -> String {
     match snap.source {
         LoudnessSource::Track(i) => {
@@ -242,7 +239,11 @@ fn source_caption(snap: &AudioSnapshot, monitor: &Monitor) -> String {
             );
             labels::track(i as usize + 1, &name)
         }
-        LoudnessSource::Pair => format!("CH {}+{}", monitor.pair.0, monitor.pair.1),
+        LoudnessSource::Pair => match monitor.pair() {
+            Some((l, r)) if l == r => labels::ch_mono(l as usize),
+            Some((l, r)) => labels::ch_pair(l as usize, r as usize),
+            None => labels::MONITOR_MIX.to_owned(),
+        },
     }
 }
 

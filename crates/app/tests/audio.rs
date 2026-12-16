@@ -1,6 +1,6 @@
 use anyplay_app::audio::{AudioCmd, AudioSnapshot, AudioState, MeterSink, TrackInfo, step_meters};
 use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session};
-use anyplay_meters::graph::{Monitor, af_string};
+use anyplay_meters::graph::{Monitor, Route, af_string};
 use anyplay_meters::model::ChannelMeter;
 use anyplay_meters::parse::{Loudness, LoudnessSource};
 use anyplay_ui::model::{Fault, FaultKind, Side};
@@ -45,18 +45,18 @@ fn solo_mute_monitor_state() {
     let mut st = AudioState::default();
     let _ = st.view(&snapshot(4), -1.0, 0.0);
     let default = st.monitor().unwrap().clone();
-    assert_eq!(default.pair, (1, 2));
+    assert_eq!(default.pair(), Some((1, 2)));
     let base = af(&default, 4);
 
     let solo3 = st.toggle_solo(3).unwrap();
     assert_eq!(solo3.solo.iter().copied().collect::<Vec<_>>(), vec![3]);
     assert_ne!(af(&solo3, 4), base, "solo changes the mix");
-    // Solo replaces the pair: another pair gives the same mix while the set is not empty.
-    let other_pair = st.set_pair(3, 4).unwrap();
-    assert_eq!(other_pair.pair, (3, 4));
-    let mut same = other_pair.clone();
-    same.pair = (1, 2);
-    assert_eq!(af(&other_pair, 4), af(&same, 4));
+    // Solo replaces the routes: other routes give the same mix while the set is not empty.
+    let other = st.cycle_route(3).unwrap();
+    assert_eq!(other.route(3), Route::Left);
+    let mut same = other.clone();
+    same.routes = default.routes.clone();
+    assert_eq!(af(&other, 4), af(&same, 4));
     // A second channel joins the set, a repeat press takes one out.
     let solo34 = st.toggle_solo(4).unwrap();
     assert_eq!(solo34.solo.len(), 2);
@@ -64,9 +64,8 @@ fn solo_mute_monitor_state() {
     let back = st.toggle_solo(4).unwrap();
     assert!(back.solo.is_empty());
     assert_eq!(
-        back.pair,
-        (3, 4),
-        "the pair plays again once the set is empty"
+        back.routes, other.routes,
+        "the routes play again once the set is empty"
     );
     assert_ne!(af(&back, 4), af(&same, 4));
 
@@ -80,17 +79,21 @@ fn solo_mute_monitor_state() {
     // Channels outside the file do nothing.
     assert!(st.toggle_solo(0).is_none());
     assert!(st.toggle_mute(5).is_none());
-    assert!(st.set_pair(1, 9).is_none());
+    assert!(st.cycle_route(5).is_none());
+    assert!(st.cycle_route(0).is_none());
 
-    // The view shows the sets and the pair.
+    // The view shows the sets and the routes.
     st.toggle_solo(2);
     st.toggle_mute(1);
     let v = st.view(&snapshot(4), -1.0, 0.0);
     let ch = &v.audio.channels;
     assert!(ch[1].soloed && !ch[0].soloed);
     assert!(ch[0].muted);
-    assert_eq!(ch[2].monitor, Some(Side::Left));
-    assert_eq!(ch[3].monitor, Some(Side::Right));
+    let tags: Vec<_> = ch.iter().map(|c| c.route).collect();
+    assert_eq!(
+        tags,
+        [Some(Side::Left), Some(Side::Right), Some(Side::Left), None]
+    );
 }
 
 #[derive(Default)]
@@ -392,6 +395,83 @@ fn app_meters_show_levels() {
     s.wait_released(Duration::from_secs(2));
 }
 
+/// After a cycle the monitor mix that the tap measures is the new one: routing only the silent
+/// channel gives no loudness, and a channel with a tone brings it back.
+#[test]
+#[ignore = "long"]
+fn route_changes_reach_audio_output() {
+    use anyplay_app::app::view_model;
+    use anyplay_app::mpv_player::MpvPlayer;
+    use anyplay_app::session::State;
+    use anyplay_app::transport::Cmd;
+    use anyplay_player::Options;
+    use std::time::{Duration, Instant};
+
+    let file =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-media/mono16_one_silent.mxf");
+    assert!(file.exists(), "run `cargo xtask gen-media` first");
+    let mut s = Session::with_tools(
+        Box::new(|| MpvPlayer::headless(&Options::null()).map(|p| Box::new(p) as Box<dyn Player>)),
+        std::sync::Arc::new(anyplay_app::measure::RealTools::locate(None)),
+        None,
+    );
+    s.open(&file);
+    let t0 = Instant::now();
+    while !matches!(s.state(), State::Ready { .. }) {
+        assert!(
+            t0.elapsed() < Duration::from_secs(10),
+            "no first frame: {:?}",
+            s.state()
+        );
+        s.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    s.command(Cmd::Toggle, t0.elapsed().as_secs_f64());
+    let run = |s: &mut Session, secs: f64| {
+        let end = Instant::now() + Duration::from_secs_f64(secs);
+        while Instant::now() < end {
+            s.poll();
+            s.tick(t0.elapsed().as_secs_f64());
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        view_model(s, false)
+    };
+
+    // Default routes: channels 1 and 2 have tones.
+    let vm = run(&mut s, 1.5);
+    assert_eq!(vm.loudness.source, "CH 1+2");
+    let m = vm
+        .loudness
+        .momentary_lufs
+        .expect("loudness of channels 1 and 2");
+    assert!(m > -60.0, "{m}");
+
+    // Only channel 7, the silent one: channel 1 L to X, channel 2 R to X, channel 7 X to L.
+    for (n, presses) in [(1, 3), (2, 2), (7, 1)] {
+        for _ in 0..presses {
+            s.cycle_route(n);
+        }
+    }
+    let vm = run(&mut s, 1.5);
+    let tags: Vec<_> = vm.audio.channels.iter().map(|c| c.route).collect();
+    let mut want = vec![None; 16];
+    want[6] = Some(Side::Left);
+    assert_eq!(tags, want);
+    assert_eq!(vm.loudness.source, "MONITOR MIX");
+    assert_eq!(vm.loudness.momentary_lufs, None, "the mix is silent");
+
+    // Channel 8, a -26 dBFS tone, to R: loudness comes back.
+    s.cycle_route(8);
+    s.cycle_route(8);
+    let vm = run(&mut s, 1.5);
+    assert_eq!(vm.audio.channels[7].route, Some(Side::Right));
+    assert_eq!(vm.loudness.source, "CH 7+8");
+    let m = vm.loudness.momentary_lufs.expect("loudness of channel 8");
+    assert!(m > -45.0, "{m}");
+    s.close();
+    s.wait_released(Duration::from_secs(2));
+}
+
 #[test]
 fn loudness_floors_show_no_value() {
     let mut snap = snapshot(2);
@@ -437,7 +517,7 @@ fn loudness_floors_show_no_value() {
 
 #[test]
 fn caption_follows_the_monitor_pair_and_hides_internal_layout_names() {
-    use anyplay_meters::graph::{AudioTrack, loudness_source};
+    use anyplay_meters::graph::{AudioTrack, loudness_source, monitor_source};
     let mut snap = snapshot(1);
     snap.tracks = vec![TrackInfo {
         channels: 16,
@@ -454,9 +534,16 @@ fn caption_follows_the_monitor_pair_and_hides_internal_layout_names() {
     let v = st.view(&snap, -1.0, 0.0);
     assert_eq!(v.loudness.source, "CH 1+2");
     assert_eq!(v.audio.tracks[0].layout, "unknown16");
-    // MONITOR mode: the new pair moves the caption and the source with it.
-    let m = st.set_pair(3, 4).unwrap();
-    snap.source = loudness_source(m.pair, &tracks);
+    // The routes move the caption and the source with them.
+    let mut m = None;
+    for (n, presses) in [(3, 1), (4, 2), (1, 3), (2, 2)] {
+        for _ in 0..presses {
+            m = st.cycle_route(n);
+        }
+    }
+    let m = m.unwrap();
+    assert_eq!(m.pair(), Some((3, 4)));
+    snap.source = monitor_source(&m, &tracks);
     assert_eq!(snap.source, LoudnessSource::Pair);
     assert_eq!(st.view(&snap, -1.0, 0.1).loudness.source, "CH 3+4");
 
@@ -473,6 +560,199 @@ fn caption_follows_the_monitor_pair_and_hides_internal_layout_names() {
             .view(&stereo, -1.0, 0.0)
             .loudness
             .source,
+        "TRACK 1 · STEREO"
+    );
+}
+
+/// The tag that the window draws under each meter, after the keys and the presses on tags went
+/// through the shell and their actions to the session, as `App::act` sends them.
+fn drawn_marks(
+    ctx: &eframe::egui::Context,
+    shell: &mut anyplay_ui::shell::Shell,
+    s: &mut Session,
+    keys: &[eframe::egui::Key],
+    clicks: &[usize],
+) -> Vec<String> {
+    use anyplay_ui::action::Action;
+    use eframe::egui::{Event, Modifiers, Pos2, RawInput, Rect, Shape, vec2};
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0));
+    let mut frame = |events: Vec<Event>, s: &mut Session| {
+        let vm = anyplay_app::app::view_model(s, false);
+        let input = RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        let mut actions = Vec::new();
+        let mut out = ctx.run_ui(input, |ui| actions = shell.show(ui, &vm).actions);
+        // No renderer here takes the font atlas.
+        out.textures_delta.clear();
+        for a in actions {
+            match a {
+                Action::CycleRoute(n) => s.cycle_route(n),
+                Action::ToggleSolo(n) => s.toggle_solo(n),
+                Action::ToggleMute(n) => s.toggle_mute(n),
+                _ => {}
+            }
+        }
+        (vm, out)
+    };
+    for key in keys {
+        for pressed in [true, false] {
+            let ev = Event::Key {
+                key: *key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            frame(vec![ev], s);
+        }
+    }
+    let regions = anyplay_ui::shell::Regions::of(screen);
+    for &n in clicks {
+        let l = anyplay_ui::panels::meters::layout(regions.meters, 4);
+        let pos = l.channels[n - 1].route.center();
+        frame(vec![Event::PointerMoved(pos)], s);
+        for pressed in [true, false] {
+            let ev = Event::PointerButton {
+                pos,
+                button: eframe::egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            frame(vec![ev], s);
+        }
+    }
+    let (vm, out) = frame(Vec::new(), s);
+    let _ = &regions;
+    let regions = anyplay_ui::shell::Regions::of(screen);
+    let l = anyplay_ui::panels::meters::layout(regions.meters, vm.audio.channels.len());
+    l.channels
+        .iter()
+        .map(|c| {
+            out.shapes
+                .iter()
+                .filter_map(|cs| match &cs.shape {
+                    Shape::Text(t) if c.route.contains_rect(t.visual_bounding_rect()) => {
+                        Some(t.galley.text().to_string())
+                    }
+                    _ => None,
+                })
+                .collect::<String>()
+        })
+        .collect()
+}
+
+/// Before routes, a pair of one channel (the mono default, or one channel pressed twice in the
+/// old MONITOR mode) played on both outputs but drew only "L": one `Side` per channel could
+/// not say "both". Now the tag and the pan string read the same route.
+#[test]
+fn monitor_marks_follow_pair() {
+    let snap = Rc::new(RefCell::new(snapshot(4)));
+    let commands: Rc<RefCell<Vec<AudioCmd>>> = Rc::default();
+    let (s2, c2) = (snap.clone(), commands.clone());
+    let mut s = Session::new(Box::new(move || {
+        Ok(Box::new(Fake {
+            snap: s2.clone(),
+            commands: c2.clone(),
+        }) as Box<dyn Player>)
+    }));
+    s.open(&temp_file("marks"));
+    s.poll();
+    let ctx = eframe::egui::Context::default();
+    anyplay_ui::fonts::install(&ctx);
+    let mut shell = anyplay_ui::shell::Shell::default();
+    let tags = |s: &mut Session| -> Vec<Option<Side>> {
+        s.audio_view(-1.0)
+            .audio
+            .channels
+            .iter()
+            .map(|c| c.route)
+            .collect()
+    };
+    let sent = |c: &Rc<RefCell<Vec<AudioCmd>>>| match c.borrow().last() {
+        Some(AudioCmd::SetMonitor(m)) => af(m, 4),
+        other => panic!("no monitor change: {other:?}"),
+    };
+    use Side::*;
+    assert_eq!(tags(&mut s), [Some(Left), Some(Right), None, None]);
+    assert_eq!(
+        drawn_marks(&ctx, &mut shell, &mut s, &[], &[]),
+        ["L", "R", "X", "X"]
+    );
+
+    // Channels 3 and 4 become the pair: the audio and the tags move together.
+    let drawn = drawn_marks(&ctx, &mut shell, &mut s, &[], &[3, 4, 4, 1, 1, 1, 2, 2]);
+    assert_eq!(sent(&commands), "lavfi=[pan=stereo|c0=c2|c1=c3]");
+    assert_eq!(tags(&mut s), [None, None, Some(Left), Some(Right)]);
+    assert_eq!(drawn, ["X", "X", "L", "R"]);
+
+    // One channel on both outputs: the audio plays it on both sides and the tag says M.
+    let drawn = drawn_marks(&ctx, &mut shell, &mut s, &[], &[2, 2, 2, 3, 3, 3, 4, 4]);
+    assert_eq!(sent(&commands), "lavfi=[pan=stereo|c0=c1|c1=c1]");
+    assert_eq!(tags(&mut s), [None, Some(Mono), None, None]);
+    assert_eq!(drawn, ["X", "M", "X", "X"]);
+    assert_eq!(s.audio_view(-1.0).loudness.source, "CH 2 MONO");
+
+    // Number keys keep their mode action and leave the routes alone.
+    let drawn = drawn_marks(&ctx, &mut shell, &mut s, &[eframe::egui::Key::Num1], &[]);
+    assert!(
+        matches!(commands.borrow().last(), Some(AudioCmd::SetMonitor(m)) if m.solo.contains(&1))
+    );
+    assert_eq!(drawn, ["X", "M", "X", "X"]);
+}
+
+#[test]
+fn loudness_caption_follows_routes() {
+    let mut snap = snapshot(4);
+    let mut st = AudioState::default();
+    let caption =
+        |st: &mut AudioState, snap: &AudioSnapshot| st.view(snap, -1.0, 0.0).loudness.source;
+    // Four mono tracks: the loudness of the routes is measured as a mix of channels.
+    snap.source = LoudnessSource::Pair;
+    assert_eq!(caption(&mut st, &snap), "CH 1+2");
+    // L and R swap places: the caption keeps left first.
+    st.cycle_route(1); // R
+    st.cycle_route(2); // M
+    st.cycle_route(2); // X
+    st.cycle_route(3); // L
+    assert_eq!(caption(&mut st, &snap), "CH 3+1");
+    // Two channels on one side: no pair, so the caption names the mix.
+    st.cycle_route(4); // L
+    assert_eq!(caption(&mut st, &snap), "MONITOR MIX");
+    // One M channel alone.
+    st.cycle_route(1); // M
+    st.cycle_route(1); // X
+    st.cycle_route(3); // R
+    st.cycle_route(3); // M
+    st.cycle_route(4); // R
+    st.cycle_route(4); // M
+    st.cycle_route(4); // X
+    assert_eq!(st.monitor().unwrap().pair(), Some((3, 3)));
+    assert_eq!(caption(&mut st, &snap), "CH 3 MONO");
+    // Every channel off is a mix too.
+    st.cycle_route(3); // X
+    assert_eq!(caption(&mut st, &snap), "MONITOR MIX");
+    // A mono file starts on M.
+    let mut mono = snapshot(1);
+    mono.source = LoudnessSource::Pair;
+    let mut st = AudioState::default();
+    assert_eq!(caption(&mut st, &mono), "CH 1 MONO");
+    assert_eq!(
+        st.view(&mono, -1.0, 0.0).audio.channels[0].route,
+        Some(Side::Mono)
+    );
+    // A whole stereo track keeps its track caption.
+    let mut stereo = snapshot(1);
+    stereo.tracks = vec![TrackInfo {
+        channels: 2,
+        layout: "stereo".into(),
+    }];
+    stereo.channels = vec![quiet(); 2];
+    stereo.source = LoudnessSource::Track(0);
+    assert_eq!(
+        caption(&mut AudioState::default(), &stereo),
         "TRACK 1 · STEREO"
     );
 }
