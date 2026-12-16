@@ -50,12 +50,14 @@ pub fn text(
     rect
 }
 
-/// Where a label that does not fit is cut.
+/// Whether a label that does not fit is cut. The fit rule: AnyPlay labels are never cut, so only
+/// the file name in the top bar uses `Middle`. Other names grow their control or wrap.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Elide {
+    /// The control grows to the label.
     #[default]
-    End,
-    /// For file and device names: the end usually tells two of them apart.
+    None,
+    /// The end of a file name tells two of them apart.
     Middle,
 }
 
@@ -77,14 +79,11 @@ pub fn elide(
 ) -> std::sync::Arc<egui::Galley> {
     let layout = |s: String| ui.painter().layout_no_wrap(s, font(token), color);
     let full = layout(text.to_owned());
-    if full.size().x <= width {
+    if how == Elide::None || full.size().x <= width {
         return full;
     }
     let chars: Vec<char> = text.chars().collect();
-    let tail = match how {
-        Elide::End => 0,
-        Elide::Middle => MIDDLE_TAIL.min(chars.len() / 2),
-    };
+    let tail = MIDDLE_TAIL.min(chars.len() / 2);
     let candidate = |head: usize| -> String {
         chars[..head]
             .iter()

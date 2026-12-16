@@ -1,6 +1,5 @@
 //! The one menu: a list of buttons under or over its anchor that scrolls when it does not fit.
 
-use super::Elide;
 use super::button::{Button, Size};
 use crate::theme;
 use egui::style::{ScrollAnimation, ScrollStyle};
@@ -46,7 +45,6 @@ pub struct Menu<'a> {
     items: Vec<Item<'a>>,
     selected: Option<usize>,
     size: Size,
-    elide: Elide,
 }
 
 pub struct Outcome {
@@ -112,7 +110,6 @@ impl<'a> Menu<'a> {
             items: Vec::new(),
             selected: None,
             size: Size::Default,
-            elide: Elide::End,
         }
     }
 
@@ -133,39 +130,56 @@ impl<'a> Menu<'a> {
         self
     }
 
-    pub fn elide(mut self, elide: Elide) -> Self {
-        self.elide = elide;
-        self
-    }
-
     pub fn show(self, ui: &mut Ui) -> Outcome {
         let ctx = ui.ctx().clone();
         let edge = theme::MENU_PAD + BORDER;
         let gap = theme::SPACE_4;
-        let row = self.size.height();
-        let n = self.items.len() as f32;
-        let rows_height = (n * row + (n - 1.0) * gap).max(0.0);
+        let base = self.size.height();
+        let pad_x = self.size.pad_x();
+        let label_width = |text: &str, wrap: f32| {
+            ui.painter()
+                .layout(
+                    text.to_owned(),
+                    super::font(&theme::BUTTON),
+                    theme::TEXT,
+                    wrap,
+                )
+                .size()
+        };
         let widest = self
             .items
             .iter()
-            .map(|item| {
-                ui.painter()
-                    .layout_no_wrap(
-                        item.label.to_owned(),
-                        super::font(&theme::BUTTON),
-                        theme::TEXT,
-                    )
-                    .size()
-                    .x
-            })
+            .map(|item| label_width(item.label, f32::INFINITY).x)
             .fold(0.0, f32::max)
-            + 2.0 * self.size.pad_x();
+            + 2.0 * pad_x;
         let window = ctx.content_rect();
+        // The width follows from the rows alone, so row heights can follow from the width.
+        let width = place(self.anchor, vec2(widest + 2.0 * edge, 0.0), window).width();
+        // A row wraps when its label is wider than the menu allows (a device name).
+        let heights = |row_width: f32| -> Vec<f32> {
+            self.items
+                .iter()
+                .map(|item| {
+                    let text = label_width(item.label, (row_width - 2.0 * pad_x).max(1.0));
+                    base.max(text.y + 2.0 * theme::SPACE_3)
+                })
+                .collect()
+        };
+        let total = |h: &[f32]| h.iter().sum::<f32>() + (h.len() as f32 - 1.0).max(0.0) * gap;
+        let mut row_heights = heights(width - 2.0 * edge);
+        let mut rows_height = total(&row_heights);
         let natural = vec2(widest + 2.0 * edge, rows_height + 2.0 * edge);
         let mut rect = place(self.anchor, natural, window);
         let scrolls = rect.height() + 0.5 < natural.y;
         if scrolls {
-            rect = place(self.anchor, natural + vec2(SCROLL_BAR_ROOM, 0.0), window);
+            // The bar takes width from the rows, so they may wrap more.
+            row_heights = heights(width - 2.0 * edge - SCROLL_BAR_ROOM);
+            rows_height = total(&row_heights);
+            let natural = vec2(
+                widest + 2.0 * edge + SCROLL_BAR_ROOM,
+                rows_height + 2.0 * edge,
+            );
+            rect = place(self.anchor, natural, window);
         }
         let view_height = (rect.height() - 2.0 * edge).max(0.0);
         let inner_width = (rect.width() - 2.0 * edge).max(0.0);
@@ -184,7 +198,8 @@ impl<'a> Menu<'a> {
             .auto_shrink([false, true]);
         if let (true, Some(i)) = (opening, self.selected) {
             // Center the selected row; the scroll area clamps the ends.
-            let row_center = i as f32 * (row + gap) + row / 2.0;
+            let above: f32 = row_heights[..i].iter().map(|h| h + gap).sum();
+            let row_center = above + row_heights[i] / 2.0;
             let max = (rows_height - view_height).max(0.0);
             scroll =
                 scroll.vertical_scroll_offset((row_center - view_height / 2.0).clamp(0.0, max));
@@ -223,9 +238,9 @@ impl<'a> Menu<'a> {
                                 let mut button = Button::new(item.label)
                                     .size(self.size)
                                     .width(row_width)
+                                    .wrap(true)
                                     .selected(self.selected == Some(i))
-                                    .enabled(item.enabled)
-                                    .elide(self.elide);
+                                    .enabled(item.enabled);
                                 if let Some(hint) = item.key_hint {
                                     button = button.key_hint(hint);
                                 }
