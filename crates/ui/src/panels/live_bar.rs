@@ -225,7 +225,6 @@ fn list(ui: &mut Ui, cx: &mut Cx, which: LiveSelector, anchor: Rect) {
     let out = Menu::new(ui.scope_id().with(("live_list", which as u8)), anchor)
         .items(items)
         .selected(selected)
-        .elide(Elide::Middle)
         .show(ui);
     // The disabled row never returns a choice, so an index is always a device or NO AUDIO.
     let choice: Option<Option<usize>> = out.chosen.map(|i| (i < n).then_some(i));

@@ -120,6 +120,7 @@ pub struct Button<'a> {
     icon: Option<Icon>,
     width: Option<f32>,
     elide: Elide,
+    wrap: bool,
 }
 
 pub struct Outcome {
@@ -140,7 +141,8 @@ impl<'a> Button<'a> {
             key_hint: None,
             icon: None,
             width: None,
-            elide: Elide::End,
+            elide: Elide::None,
+            wrap: false,
         }
     }
 
@@ -171,9 +173,15 @@ impl<'a> Button<'a> {
         self
     }
 
-    /// Where the label is cut when it does not fit a fixed width. File and device names use `Middle`.
+    /// Cuts the label at a fixed width. Only a file name does; any other label grows the button.
     pub fn elide(mut self, elide: Elide) -> Self {
         self.elide = elide;
+        self
+    }
+
+    /// Wraps the label at the width and grows the height. For names from outside AnyPlay.
+    pub fn wrap(mut self, wrap: bool) -> Self {
+        self.wrap = wrap;
         self
     }
 
@@ -201,20 +209,40 @@ impl<'a> Button<'a> {
         self.enabled &= ui.is_enabled();
         let token = theme::BUTTON;
         let probe = self.look(false, false);
-        let galley =
-            ui.painter()
-                .layout_no_wrap(self.label.to_owned(), super::font(&token), probe.text);
+        let natural = ui
+            .painter()
+            .layout_no_wrap(self.label.to_owned(), super::font(&token), probe.text)
+            .size()
+            .x;
 
-        let width = self
-            .width
-            .or(fixed_width(self.size))
-            .unwrap_or(galley.size().x + 2.0 * self.size.pad_x());
+        let pad = self.size.pad_x();
+        let cutting = self.elide == Elide::Middle;
+        // The fit rule: a label wider than a requested width widens the control, unless it wraps
+        // or is a file name. The transport sizes keep their fixed width: their labels are icons.
+        let width = match (self.width, fixed_width(self.size)) {
+            (Some(w), _) if self.icon.is_some() || self.wrap || cutting => w,
+            (Some(w), _) => w.max(natural + 2.0 * pad),
+            (None, Some(w)) => w,
+            (None, None) => natural + 2.0 * pad,
+        };
+        let text_area = width - 2.0 * pad;
+        let wrapped = (self.wrap && self.icon.is_none() && natural > text_area).then(|| {
+            ui.painter().layout(
+                self.label.to_owned(),
+                super::font(&token),
+                probe.text,
+                text_area,
+            )
+        });
+        let height = wrapped.as_ref().map_or(self.size.height(), |g| {
+            self.size.height().max(g.size().y + 2.0 * theme::SPACE_3)
+        });
         let sense = if self.enabled {
             Sense::click()
         } else {
             Sense::hover()
         };
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, self.size.height()), sense);
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), sense);
         response.widget_info(|| WidgetInfo::labeled(Role::Button, self.enabled, self.label));
 
         let hovered = self.enabled && response.hovered();
@@ -226,8 +254,7 @@ impl<'a> Button<'a> {
         let held = self.enabled && response.is_pointer_button_down_on();
 
         let look = self.look(hovered, held);
-        let text_area = width - 2.0 * self.size.pad_x();
-        let cut = self.icon.is_none() && galley.size().x > text_area;
+        let cut = self.icon.is_none() && cutting && natural > text_area;
         let painter = ui.painter();
         let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
         painter.rect_filled(rect, radius, look.fill);
@@ -245,6 +272,9 @@ impl<'a> Button<'a> {
                     .collect();
                 painter.add(egui::Shape::convex_polygon(points, look.text, Stroke::NONE));
             }
+        } else if let Some(galley) = wrapped {
+            let pos = rect.center() - galley.size() / 2.0;
+            painter.galley(pos, galley, look.text);
         } else {
             let galley = super::elide(ui, self.label, &token, look.text, text_area, self.elide);
             let pos = rect.center() - galley.size() / 2.0;

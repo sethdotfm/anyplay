@@ -239,7 +239,6 @@ fn menu_stays_inside_right_edge() {
     for (t, r) in text_rects(&h) {
         assert!(menu.contains_rect(r), "{t:?} at {r:?} outside {menu:?}");
     }
-    // The cut row still has its full name for hover and the accessibility tree.
     assert!(h.query_by_label(&long).is_some());
 }
 
@@ -298,55 +297,27 @@ fn button_harness<'a>(long: &str, width: f32) -> Harness<'a, Labels> {
 }
 
 #[test]
-fn button_label_elides_when_too_long() {
+fn button_grows_to_a_label_wider_than_its_width() {
     let long = "THIS LABEL IS MUCH TOO LONG FOR ITS BUTTON";
     let mut h = button_harness(long, 160.0);
     h.run();
     let rect = h.get_by_label(long).rect();
-    let text_area = rect.width() - 2.0 * theme::BUTTON_PAD_X;
-    let drawn: Vec<_> = shapes(&h)
-        .into_iter()
-        .filter_map(|s| match s {
-            Shape::Text(t) if rect.contains_rect(t.visual_bounding_rect()) => Some(t),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(drawn.len(), 1);
-    let galley = &drawn[0].galley;
-    assert!(
-        galley.size().x <= text_area,
-        "{} > {text_area}",
-        galley.size().x
-    );
-    assert!(galley.text().ends_with(ELLIPSIS), "{:?}", galley.text());
-    assert!(galley.text().starts_with("THIS"));
-    // A label that fits is drawn whole.
+    assert!(rect.width() > 160.0, "{rect:?}");
+    let drawn = text_rects(&h);
+    let (_, text) = drawn.iter().find(|(t, _)| t == long).expect("drawn whole");
+    assert!(rect.contains_rect(*text), "{text:?} outside {rect:?}");
     assert!(texts(&h).contains(&labels::OPEN.to_string()));
 }
 
 #[test]
-fn button_long_label_shows_full_text_on_hover() {
-    let long = "THIS LABEL IS MUCH TOO LONG FOR ITS BUTTON";
-    let mut h = button_harness(long, 160.0);
-    h.run();
-    assert!(!texts(&h).contains(&long.to_string()), "drawn whole");
-    let rect = h.get_by_label(long).rect();
-    h.hover_at(rect.center());
-    h.run();
-    assert!(
-        texts(&h).contains(&long.to_string()),
-        "hover does not show the full label: {:?}",
-        texts(&h)
-    );
-
-    // With a key hint the hover text has both.
-    let mut h = button_harness(long, 160.0);
+fn button_key_hint_shows_on_hover() {
+    let mut h = button_harness(labels::CLOSE, 160.0);
     h.state_mut().hint = Some("Home");
     h.run();
+    let rect = h.get_by_label(labels::CLOSE).rect();
     h.hover_at(rect.center());
     h.run();
-    let want = format!("{long} (Home)");
-    assert!(texts(&h).contains(&want), "{:?}", texts(&h));
+    assert!(texts(&h).contains(&"Home".to_string()), "{:?}", texts(&h));
 
     // A label that fits gets no hover text of its own.
     let mut h = button_harness(labels::CLOSE, 160.0);
@@ -371,7 +342,7 @@ fn assert_middle_cut(text: &str) {
 }
 
 #[test]
-fn device_name_elides_in_middle() {
+fn device_value_cuts_in_the_middle_and_the_menu_row_is_whole() {
     // The shared helper.
     let ctx = egui::Context::default();
     fonts::install(&ctx);
@@ -379,9 +350,8 @@ fn device_name_elides_in_middle() {
         let g = elide(ui, DEVICE, &theme::BODY, theme::TEXT, 200.0, Elide::Middle);
         assert!(g.size().x <= 200.0);
         assert_middle_cut(g.text());
-        let g = elide(ui, DEVICE, &theme::BODY, theme::TEXT, 200.0, Elide::End);
-        assert!(g.size().x <= 200.0);
-        assert!(g.text().ends_with(ELLIPSIS));
+        let g = elide(ui, DEVICE, &theme::BODY, theme::TEXT, 200.0, Elide::None);
+        assert_eq!(g.text(), DEVICE, "no elide means no cut");
         let g = elide(ui, "Short", &theme::BODY, theme::TEXT, 200.0, Elide::Middle);
         assert_eq!(g.text(), "Short");
     });
@@ -417,8 +387,9 @@ fn device_name_elides_in_middle() {
         .into_iter()
         .filter(|(t, r)| t.starts_with("USB") && item.contains_rect(*r))
         .collect();
+    // The menu row shows the whole name.
     assert_eq!(cut.len(), 1, "{cut:?}");
-    assert_middle_cut(&cut[0].0);
+    assert_eq!(cut[0].0, DEVICE);
 
     // The AUDIO OUTPUT value in the top bar.
     let mut vm = settings_model(2);

@@ -353,7 +353,6 @@ fn lists(ui: &mut Ui, cx: &mut Cx, audio: Rect, alpha: Rect) -> Option<Rect> {
             .size(Size::Compact)
             .items(s.options.iter().map(|name| Item::new(name)).collect())
             .selected(s.selected)
-            .elide(Elide::Middle)
             .show(ui);
         if let Some(i) = out.chosen {
             cx.actions.push(Action::SetSetting(Setting::AudioOutput(i)));
