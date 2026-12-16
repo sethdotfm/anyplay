@@ -1,13 +1,12 @@
-//! The ALPHA VIEW control at the top right of the picture, and where each view puts the picture
+//! The KEY / FILL / SPLIT switch at the top right of the picture, and where each view puts the picture
 //! (SPEC 7.15).
 
 use crate::action::Action;
-use crate::labels;
 use crate::model::AlphaView;
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::at;
-use crate::widgets::button::{Button, Size};
+use crate::widgets::segment::Segments;
 use egui::{Align2, Area, Key, Order, Rect, Ui, pos2, vec2};
 
 /// The control, inset from the top right corner of the picture area.
@@ -33,12 +32,12 @@ fn fit(area: Rect, aspect: f32) -> Rect {
     Rect::from_center_size(area.center(), size)
 }
 
-/// Where the picture goes in `area` for `view`. FILL + KEY gives the fill rect, then the key rect,
+/// Where the picture goes in `area` for `view`. SPLIT gives the fill rect, then the key rect,
 /// each letterboxed in its half.
 pub fn video_rects(area: Rect, aspect: f32, view: AlphaView) -> Vec<Rect> {
     match view {
         AlphaView::Fill | AlphaView::Key => vec![fit(area, aspect)],
-        AlphaView::FillKey => {
+        AlphaView::Split => {
             let mid = area.center().x;
             let left = Rect::from_min_max(area.min, pos2(mid, area.bottom()));
             let right = Rect::from_min_max(pos2(mid, area.top()), area.max);
@@ -60,23 +59,25 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
     let key = !ui.ctx().egui_wants_keyboard_input()
         && ui.input(|i| i.modifiers.is_none() && i.key_pressed(Key::A));
     let rect = control_rect(picture);
+    let names = AlphaView::ALL.map(AlphaView::label);
+    let chosen = AlphaView::ALL.iter().position(|v| *v == view);
+    let third = theme::ALPHA_VIEW_WIDTH / 3.0;
     let pressed = Area::new(ui.scope_id().with("alpha_view"))
         .order(Order::Foreground)
         .fixed_pos(rect.min)
         .pivot(Align2::LEFT_TOP)
         .show(ui.ctx(), |ui| {
             at(ui, rect, |ui| {
-                Button::new(view.label())
-                    .size(Size::Compact)
-                    .width(theme::ALPHA_VIEW_WIDTH)
-                    .selected(view != AlphaView::Fill)
-                    .key_hint(labels::KEY_A)
+                Segments::new(ui.scope_id().with("alpha_switch"), &names)
+                    .widths(&[third; 3])
+                    .chosen(chosen)
                     .show(ui)
-                    .pressed
             })
         })
         .inner;
-    if pressed || key {
+    if let Some(i) = pressed {
+        cx.actions.push(Action::SetAlphaView(AlphaView::ALL[i]));
+    } else if key {
         cx.actions.push(Action::SetAlphaView(view.next()));
     }
 }

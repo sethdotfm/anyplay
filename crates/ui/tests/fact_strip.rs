@@ -2,7 +2,7 @@ mod common;
 
 use anyplay_ui::action::Action;
 use anyplay_ui::model::*;
-use anyplay_ui::panels::{alpha_view, error_text, fact_strip};
+use anyplay_ui::panels::{alpha_view, error_text, fact_strip, picture};
 use anyplay_ui::shell::Regions;
 use anyplay_ui::{labels, testing, theme};
 use common::*;
@@ -219,23 +219,28 @@ fn color_cell_shows_assumed_tag() {
     assert!(color_cell.contains_rect(tag));
 }
 
-#[test]
-fn picture_has_no_badges() {
-    let mut vm = file_with(header_facts());
-    vm.picture.alpha = true;
-    vm.fact_strip.cells[4].tags = vec![FactTag::new(labels::ASSUMED)];
-    vm.fact_strip.cells[0].tags = vec![FactTag::new(labels::ALPHA)];
-    let mut h = harness(
+fn picture_with(vm: ViewModel) -> egui_kittest::Harness<'static, Panel> {
+    harness(
         vm,
         [1440.0, 900.0],
         |r| r.picture,
         |ui, cx, rect| {
             error_text::show(ui, cx, rect);
+            picture::show(ui, cx, rect);
             alpha_view::show(ui, cx, rect);
         },
-    );
+    )
+}
+
+#[test]
+fn picture_has_only_the_alpha_badge() {
+    let mut vm = file_with(header_facts());
+    vm.picture.alpha = true;
+    vm.fact_strip.cells[4].tags = vec![FactTag::new(labels::ASSUMED)];
+    vm.fact_strip.cells[0].tags = vec![FactTag::new(labels::ALPHA)];
+    let mut h = picture_with(vm);
     h.run();
-    // The only text on the picture is the ALPHA VIEW control.
+    // The ALPHA badge is the one badge. The color and tone facts stay in the fact strip.
     let painted = texts(&h);
     for word in [
         "BT.709",
@@ -246,7 +251,69 @@ fn picture_has_no_badges() {
     ] {
         assert!(!painted.iter().any(|t| t == word), "{word}: {painted:?}");
     }
-    assert!(!painted.iter().any(|t| t == labels::ALPHA), "{painted:?}");
+    let badge = picture::badge_rect(region(W1440).picture);
+    let in_badge: Vec<_> = text_rects(&h)
+        .into_iter()
+        .filter(|(t, r)| t == labels::ALPHA && badge.contains_rect(*r))
+        .collect();
+    assert_eq!(in_badge.len(), 1, "{painted:?}");
+    assert_eq!(painted.iter().filter(|t| *t == labels::ALPHA).count(), 1);
+    // It is at the top left of the picture, and does not touch the ALPHA VIEW switch.
+    let picture_area = region(W1440).picture;
+    assert!(picture_area.contains_rect(badge));
+    assert!(badge.left() < picture_area.center().x && badge.top() < picture_area.center().y);
+    assert!(!badge.intersects(alpha_view::control_rect(picture_area)));
+}
+
+#[test]
+fn alpha_badge_is_absent_without_alpha() {
+    let mut vm = file_with(header_facts());
+    vm.picture.alpha = false;
+    let mut h = picture_with(vm);
+    h.run();
+    assert!(
+        !texts(&h).iter().any(|t| t == labels::ALPHA),
+        "{:?}",
+        texts(&h)
+    );
+    // A track with alpha but no picture (a failed open) has no badge either.
+    let mut vm = file_with(header_facts());
+    vm.picture.alpha = true;
+    vm.picture.error = Some((
+        Fault::new(FaultKind::CannotPlayThisFile),
+        "No decoder.".into(),
+    ));
+    let mut h = picture_with(vm);
+    h.run();
+    assert!(!texts(&h).iter().any(|t| t == labels::ALPHA));
+}
+
+#[test]
+fn alpha_badge_is_larger_than_the_fact_tag() {
+    let mut vm = file_with(header_facts());
+    vm.picture.alpha = true;
+    vm.fact_strip.cells[0].tags = vec![FactTag::new(labels::ALPHA)];
+    let tag = strip(vm.clone(), W1440);
+    let tag_rect = text_rects(&tag)
+        .into_iter()
+        .find(|(t, _)| t == labels::ALPHA)
+        .unwrap()
+        .1;
+    let mut h = picture_with(vm);
+    h.run();
+    let badge = text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t == labels::ALPHA)
+        .unwrap()
+        .1;
+    assert!(badge.height() > tag_rect.height(), "{badge:?} {tag_rect:?}");
+    assert!(
+        badge.width() > tag_rect.width() * 1.3,
+        "{badge:?} {tag_rect:?}"
+    );
+    // The box around the word is larger still.
+    let area = picture::badge_rect(region(W1440).picture);
+    assert!(area.width() > badge.width() && area.height() > badge.height());
 }
 
 #[test]

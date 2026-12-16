@@ -12,7 +12,7 @@ use crate::settings::{self, AudioDevice, Persist, Settings, Store};
 use crate::transport::{Cmd, readout};
 use crate::video::Surface;
 use anyplay_player::Options;
-use anyplay_ui::action::Action;
+use anyplay_ui::action::{Action, Setting};
 use anyplay_ui::fonts;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
@@ -393,7 +393,7 @@ impl AnyPlay {
             settled_frames: 0,
             trace: std::env::var_os("ANYPLAY_TRACE").is_some_and(|v| !v.is_empty() && v != "0"),
             trace_printed: false,
-            alpha_view: AlphaView::Fill,
+            alpha_view: persist.settings.alpha_view,
             framing: anyplay_ui::panels::picture::Framing::default(),
             persist,
             options,
@@ -508,8 +508,16 @@ impl AnyPlay {
             }
             Action::RefreshDevices => self.session.refresh_devices(),
             Action::RefreshAudioOutputs => self.audio_devices = settings::audio_devices(),
-            // View state that the paint needs, so it lives here. Kept until the window closes.
-            Action::SetAlphaView(v) => self.alpha_view = v,
+            // The paint reads the view from here, and the file keeps it for the next window.
+            Action::SetAlphaView(v) => {
+                self.alpha_view = v;
+                change_setting(
+                    &mut self.persist,
+                    Setting::AlphaView(v),
+                    &self.audio_devices,
+                    self.session.memory(),
+                );
+            }
             Action::SetSetting(s) => {
                 change_setting(
                     &mut self.persist,

@@ -35,6 +35,16 @@ fn press(h: &mut Harness<Panel>, p: Pos2) {
     h.run();
 }
 
+/// The words inside `r`, left to right. The chosen position paints last, so paint order is not it.
+fn words_in(h: &Harness<Panel>, r: Rect) -> Vec<String> {
+    let mut found: Vec<_> = text_rects(h)
+        .into_iter()
+        .filter(|(_, tr)| r.contains_rect(*tr))
+        .collect();
+    found.sort_by(|a, b| a.1.center().x.total_cmp(&b.1.center().x));
+    found.into_iter().map(|(t, _)| t).collect()
+}
+
 fn shown_in(h: &Harness<Panel>, r: Rect) -> Vec<String> {
     text_rects(h)
         .into_iter()
@@ -63,7 +73,10 @@ fn alpha_view_control_hidden_without_alpha() {
     // The same model with alpha shows the control and its current view.
     let mut h = panel(model(true, AlphaView::Fill));
     h.run();
-    assert_eq!(shown_in(&h, control), [labels::FILL]);
+    assert_eq!(
+        words_in(&h, control),
+        [labels::FILL, labels::KEY, labels::SPLIT]
+    );
 
     // A file that failed to open has no picture, so no control.
     let mut vm = model(true, AlphaView::Fill);
@@ -94,30 +107,11 @@ fn alpha_view_control_hidden_without_alpha() {
 fn alpha_view_cycles_fill_key_split() {
     assert_eq!(AlphaView::default(), AlphaView::Fill);
     assert_eq!(AlphaView::Fill.next(), AlphaView::Key);
-    assert_eq!(AlphaView::Key.next(), AlphaView::FillKey);
-    assert_eq!(AlphaView::FillKey.next(), AlphaView::Fill);
-    assert_eq!(AlphaView::FillKey.label(), "FILL + KEY");
-
-    let control = alpha_view::control_rect(picture());
-    for view in [AlphaView::Fill, AlphaView::Key, AlphaView::FillKey] {
-        let mut h = panel(model(true, view));
-        h.run();
-        assert_eq!(shown_in(&h, control), [view.label()], "{view:?}");
-        // FILL is the normal view and stays grey; KEY and FILL + KEY are latched, never accent.
-        let latched = strokes_at(&h, control).contains(&theme::LATCH);
-        assert_eq!(latched, view != AlphaView::Fill, "{view:?}");
-        assert!(
-            !strokes_at(&h, control).contains(&theme::ACCENT),
-            "{view:?}"
-        );
-
-        press(&mut h, control.center());
-        assert_eq!(
-            h.state().actions,
-            [Action::SetAlphaView(view.next())],
-            "press on {view:?}"
-        );
-
+    assert_eq!(AlphaView::Key.next(), AlphaView::Split);
+    assert_eq!(AlphaView::Split.next(), AlphaView::Fill);
+    assert_eq!(AlphaView::Split.label(), "SPLIT");
+    // The A key goes round, in every view, and only without a modifier.
+    for view in AlphaView::ALL {
         let mut h = panel(model(true, view));
         h.run();
         h.key_press(Key::A);
@@ -127,12 +121,69 @@ fn alpha_view_cycles_fill_key_split() {
             [Action::SetAlphaView(view.next())],
             "key on {view:?}"
         );
-        // Cmd+A or Ctrl+A is not the alpha view key.
         let mut h = panel(model(true, view));
         h.run();
         h.key_press_modifiers(Modifiers::COMMAND, Key::A);
         h.run();
         assert!(h.state().actions.is_empty(), "{view:?}");
+    }
+}
+
+fn center_of(h: &Harness<Panel>, text: &str) -> Pos2 {
+    text_rects(h)
+        .into_iter()
+        .find(|(t, _)| t == text)
+        .unwrap_or_else(|| panic!("{text}: {:?}", texts(h)))
+        .1
+        .center()
+}
+
+#[test]
+fn alpha_switch_has_three_positions() {
+    let control = alpha_view::control_rect(picture());
+    for view in AlphaView::ALL {
+        let mut h = panel(model(true, view));
+        h.run();
+        // One switch with three positions, in the order FILL, KEY, SPLIT, inside the control.
+        assert_eq!(
+            words_in(&h, control),
+            [labels::FILL, labels::KEY, labels::SPLIT],
+            "{view:?}"
+        );
+        let xs: Vec<f32> = [labels::FILL, labels::KEY, labels::SPLIT]
+            .iter()
+            .map(|l| center_of(&h, l).x)
+            .collect();
+        assert!(xs[0] < xs[1] && xs[1] < xs[2], "{xs:?}");
+        // The chosen position is latched, never accent. FILL is the normal one and stays grey.
+        let chosen = text_color(&h, view.label());
+        assert_eq!(
+            chosen,
+            Some(theme::TEXT_ON_LATCH),
+            "{view:?} is the chosen position"
+        );
+        for other in AlphaView::ALL.into_iter().filter(|o| *o != view) {
+            assert_eq!(
+                text_color(&h, other.label()),
+                Some(theme::TEXT),
+                "{other:?}"
+            );
+        }
+        drop(h);
+
+        // A press on a position goes there. A press on the chosen position changes nothing.
+        for target in AlphaView::ALL {
+            let mut h = panel(model(true, view));
+            h.run();
+            let at = center_of(&h, target.label());
+            press(&mut h, at);
+            let want: Vec<Action> = if target == view {
+                vec![]
+            } else {
+                vec![Action::SetAlphaView(target)]
+            };
+            assert_eq!(h.state().actions, want, "{view:?} to {target:?}");
+        }
     }
 }
 
@@ -145,14 +196,14 @@ fn split_view_rects_letterbox_each_half() {
     assert_eq!(alpha_view::video_rects(area, wide, AlphaView::Key), [full]);
 
     // Each half is 480 wide, so a 16:9 picture is 480 x 270, centred in its half.
-    let split = alpha_view::video_rects(area, wide, AlphaView::FillKey);
+    let split = alpha_view::video_rects(area, wide, AlphaView::Split);
     let left = Rect::from_center_size(pos2(240.0, area.center().y), vec2(480.0, 270.0));
     let right = Rect::from_center_size(pos2(720.0, area.center().y), vec2(480.0, 270.0));
     assert_eq!(split, [left, right]);
 
     // A tall picture fills the height of each half and has bars at its sides.
     let tall = 9.0 / 16.0;
-    let split = alpha_view::video_rects(area, tall, AlphaView::FillKey);
+    let split = alpha_view::video_rects(area, tall, AlphaView::Split);
     assert_eq!(split.len(), 2);
     for (r, half_center) in split.iter().zip([240.0, 720.0]) {
         assert_eq!(r.height(), 700.0);
@@ -163,16 +214,34 @@ fn split_view_rects_letterbox_each_half() {
 
     // An odd width splits with no gap and no overlap between the halves.
     let odd = Rect::from_min_size(pos2(10.0, 0.0), vec2(961.0, 100.0));
-    let split = alpha_view::video_rects(odd, 1.0, AlphaView::FillKey);
+    let split = alpha_view::video_rects(odd, 1.0, AlphaView::Split);
     assert_eq!(split[0].size(), split[1].size());
     assert!(odd.contains_rect(split[0]) && odd.contains_rect(split[1]));
 
     // No aspect yet: each view fills its part of the area.
     assert_eq!(
-        alpha_view::video_rects(area, 0.0, AlphaView::FillKey),
+        alpha_view::video_rects(area, 0.0, AlphaView::Split),
         [
             Rect::from_min_max(area.min, pos2(480.0, area.bottom())),
             Rect::from_min_max(pos2(480.0, area.top()), area.max),
         ]
     );
+}
+
+#[test]
+fn split_equals_the_old_fill_plus_key() {
+    // SPLIT is the old FILL + KEY: two equal halves, fill on the left, key on the right.
+    let area = Rect::from_min_size(pos2(0.0, 56.0), vec2(960.0, 700.0));
+    let rects = alpha_view::video_rects(area, 16.0 / 9.0, AlphaView::Split);
+    let mid = area.center().x;
+    let half = |l: f32, r: f32| {
+        Rect::from_center_size(
+            pos2((l + r) / 2.0, area.center().y),
+            vec2(r - l, (r - l) * 9.0 / 16.0),
+        )
+    };
+    assert_eq!(rects, [half(0.0, mid), half(mid, 960.0)]);
+    // The fill half, then the key half: the same order as the old view.
+    assert_eq!(AlphaView::ALL.len(), 3);
+    assert_eq!(AlphaView::Split.label(), "SPLIT");
 }

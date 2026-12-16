@@ -6,7 +6,7 @@ use crate::session::{Factory, Player};
 use anyplay_player::{Core, Options};
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
-use anyplay_ui::model::{AlphaBackground, Selector, Settings as UiSettings};
+use anyplay_ui::model::{AlphaBackground, AlphaView, Selector, Settings as UiSettings};
 use serde_json::{Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,6 +24,8 @@ pub struct Settings {
     pub right_width: Option<u32>,
     /// Applies to the picture at once: the alpha pass draws it, not mpv.
     pub alpha_background: AlphaBackground,
+    /// The KEY / FILL / SPLIT switch of the picture.
+    pub alpha_view: AlphaView,
 }
 
 /// The words of the settings file, so the file stays readable and a label change cannot break it.
@@ -33,6 +35,24 @@ fn alpha_background_word(a: AlphaBackground) -> &'static str {
         AlphaBackground::Black => "black",
         AlphaBackground::White => "white",
         AlphaBackground::Gray => "gray",
+    }
+}
+
+/// The words of the file. SPLIT was FILL + KEY, saved as `fill_key`, so a file from before still loads.
+fn alpha_view_word(v: AlphaView) -> &'static str {
+    match v {
+        AlphaView::Fill => "fill",
+        AlphaView::Key => "key",
+        AlphaView::Split => "split",
+    }
+}
+
+fn alpha_view_from_word(w: &str) -> Option<AlphaView> {
+    match w {
+        "fill" => Some(AlphaView::Fill),
+        "key" => Some(AlphaView::Key),
+        "split" | "fill_key" => Some(AlphaView::Split),
+        _ => None,
     }
 }
 
@@ -71,6 +91,11 @@ impl Settings {
                         .find(|a| alpha_background_word(*a) == w)
                 })
                 .unwrap_or_default(),
+            alpha_view: v
+                .get("alpha_view")
+                .and_then(Value::as_str)
+                .and_then(alpha_view_from_word)
+                .unwrap_or_default(),
         }
     }
 
@@ -91,6 +116,7 @@ impl Settings {
                     .map(|d| d.name.clone());
             }
             Setting::AlphaBackground(a) => self.alpha_background = a,
+            Setting::AlphaView(v) => self.alpha_view = v,
         }
     }
 
@@ -241,6 +267,7 @@ impl Store {
             "audio_output": settings.audio_output,
             "right_width": settings.right_width,
             "alpha_background": alpha_background_word(settings.alpha_background),
+            "alpha_view": alpha_view_word(settings.alpha_view),
             "live": memory.to_json(),
         }))
         .map_err(io::Error::other)?;

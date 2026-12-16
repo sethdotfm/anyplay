@@ -6,7 +6,7 @@ use anyplay_app::settings::{
 use anyplay_capture::{AudioInput, Camera, Devices, Mode, Permission};
 use anyplay_player::Options;
 use anyplay_ui::action::Setting;
-use anyplay_ui::model::AlphaBackground;
+use anyplay_ui::model::{AlphaBackground, AlphaView};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -123,6 +123,7 @@ fn settings_round_trip() {
         audio_output: Some("coreaudio/Built-in \"Out\"\n\u{e9}".into()),
         right_width: Some(612),
         alpha_background: AlphaBackground::Gray,
+        alpha_view: AlphaView::Split,
     };
     let dv = devices();
     let mut m = Memory::default();
@@ -526,4 +527,50 @@ fn settings_still_saved() {
     std::fs::remove_file(&path).unwrap();
     anyplay_app::app::change_setting(&mut p, Setting::HardwareDecode(true), &list, &memory);
     assert!(!path.exists());
+}
+
+#[test]
+fn old_alpha_view_settings_still_load() {
+    let d = dir("alpha-view");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    let store = Store::new(path.clone());
+    let load = |text: &str| {
+        std::fs::write(&path, text).unwrap();
+        store.load().0
+    };
+    // No saved view, or a file from before the switch: FILL.
+    assert_eq!(Settings::default().alpha_view, AlphaView::Fill);
+    assert_eq!(
+        load(r#"{"play_on_open": true}"#).alpha_view,
+        AlphaView::Fill
+    );
+    // The old names map to the new ones. FILL + KEY is now SPLIT.
+    assert_eq!(
+        load(r#"{"alpha_view": "fill"}"#).alpha_view,
+        AlphaView::Fill
+    );
+    assert_eq!(load(r#"{"alpha_view": "key"}"#).alpha_view, AlphaView::Key);
+    assert_eq!(
+        load(r#"{"alpha_view": "fill_key"}"#).alpha_view,
+        AlphaView::Split
+    );
+    assert_eq!(
+        load(r#"{"alpha_view": "split"}"#).alpha_view,
+        AlphaView::Split
+    );
+    // A bad word or the wrong type keeps the default, and the other values still load.
+    for bad in [r#""purple""#, "3", "null", r#""SPLIT""#] {
+        let s = load(&format!(r#"{{"play_on_open": true, "alpha_view": {bad}}}"#));
+        assert_eq!(s.alpha_view, AlphaView::Fill, "{bad}");
+        assert!(s.play_on_open, "{bad}");
+    }
+    // The switch saves at once, as the new word, and loads back.
+    let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
+    anyplay_app::app::change_setting(&mut p, Setting::AlphaView(AlphaView::Split), &[], &memory);
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(v["alpha_view"], "split");
+    assert_eq!(store.load().0.alpha_view, AlphaView::Split);
+    let _ = std::fs::remove_dir_all(&d);
 }

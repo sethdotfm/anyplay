@@ -1,11 +1,12 @@
 //! Input on the picture: click to pause, wheel to zoom, drag to pan, and the minimap (SPEC 7.1).
 
 use crate::action::Action;
+use crate::labels;
 use crate::model::{AlphaView, Session};
 use crate::panels::alpha_view;
 use crate::shell::Cx;
 use crate::theme;
-use crate::widgets::border;
+use crate::widgets::{border, font};
 use egui::{Area, CursorIcon, Key, Modifiers, Order, Pos2, Rect, Sense, Stroke, Ui, Vec2, vec2};
 
 /// Zoom limits and steps. Zoom 1 is fit.
@@ -137,7 +138,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
         cx.view.picture_press = None;
         return;
     }
-    // FILL + KEY puts the picture twice. Each half is a video rect that zooms by itself.
+    // SPLIT puts the picture twice. Each half is a video rect that zooms by itself.
     let videos = alpha_view::video_rects(
         picture,
         p.aspect,
@@ -155,6 +156,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
             .unwrap_or(videos[0])
     };
     let pause_works = cx.vm.session == Session::File;
+    if p.alpha {
+        badge(ui, picture);
+    }
 
     let response = ui.interact(
         picture,
@@ -249,4 +253,32 @@ fn minimap(ui: &mut Ui, cx: &mut Cx, video: Rect) {
         cx.view.framing =
             framing.centered_on(anchor_in(map, pos).clamp(Vec2::ZERO, Vec2::splat(1.0)));
     }
+}
+
+/// The ALPHA badge, inset from the top left corner of the picture area. The word is the BUTTON
+/// token (16 px), larger than the 11 px tag of the fact strip.
+pub fn badge_rect(picture: Rect) -> Rect {
+    Rect::from_min_size(
+        picture.left_top() + Vec2::splat(theme::SPACE_5),
+        vec2(theme::ALPHA_BADGE_WIDTH, theme::ALPHA_BADGE_HEIGHT),
+    )
+}
+
+/// The one badge on the picture. It has its own foreground area because the picture is painted in
+/// a layer over the shell, and it takes no input.
+fn badge(ui: &mut Ui, picture: Rect) {
+    let rect = badge_rect(picture);
+    Area::new(ui.scope_id().with("alpha_badge"))
+        .order(Order::Foreground)
+        .fixed_pos(rect.min)
+        .interactable(false)
+        .show(ui.ctx(), |ui| {
+            // Painted at `rect` itself: the area snaps its own origin to whole pixels.
+            let painter = ui.painter();
+            painter.rect_filled(rect, theme::RADIUS_CONTROL, theme::SURFACE_OVERLAY);
+            border(painter, rect, theme::RADIUS_CONTROL as u8, theme::EDGE);
+            let galley =
+                painter.layout_no_wrap(labels::ALPHA.to_owned(), font(&theme::BUTTON), theme::TEXT);
+            painter.galley(rect.center() - galley.size() / 2.0, galley, theme::TEXT);
+        });
 }

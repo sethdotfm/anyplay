@@ -88,4 +88,6 @@ pub enum Setting {
     /// Index into the audio output options.
     AudioOutput(usize),
     AlphaBackground(AlphaBackground),
+    /// The KEY / FILL / SPLIT switch. It is saved, so the next window opens in it.
+    AlphaView(AlphaView),
 }

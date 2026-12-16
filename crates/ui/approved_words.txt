@@ -207,6 +207,7 @@ white
 gray
 fill
 key
+split
 view
 # Start error box (Windows package)
 folder

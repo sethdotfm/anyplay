@@ -385,8 +385,11 @@ pub const COLUMN_HANDLE_WIDTH: f32 = 8.0;
 pub const COLUMN_HANDLE_HOVER: Color32 = TEXT_MUTED;
 pub const METER_BAR_MIN_HEIGHT: f32 = 120.0;
 pub const METER_BAR_MAX_WIDTH: f32 = 40.0;
-/// Fits the widest alpha view, FILL + KEY, so the control keeps its size on each press.
+/// The KEY / FILL / SPLIT switch: three segments of about a third each.
 pub const ALPHA_VIEW_WIDTH: f32 = 152.0;
+/// The ALPHA badge at the top left of the picture, in points.
+pub const ALPHA_BADGE_WIDTH: f32 = 88.0;
+pub const ALPHA_BADGE_HEIGHT: f32 = 36.0;
 /// Width of the zoom minimap in the lower right corner of the picture, in points.
 pub const MINIMAP_WIDTH: f32 = 160.0;
 /// One square of the checkerboard, in points.

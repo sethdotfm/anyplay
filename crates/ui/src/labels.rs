@@ -51,7 +51,7 @@ labels! {
         GRAY = "GRAY";
         FILL = "FILL";
         KEY = "KEY";
-        FILL_KEY = "FILL + KEY";
+        SPLIT = "SPLIT";
         IN = "IN";
         OUT = "OUT";
         LOOP = "LOOP";

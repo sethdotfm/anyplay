@@ -109,7 +109,7 @@ pub fn alpha_parts(
     let looks: &[Look] = match view {
         AlphaView::Fill => &[fill],
         AlphaView::Key => &[Look::Key],
-        AlphaView::FillKey => &[fill, Look::Key],
+        AlphaView::Split => &[fill, Look::Key],
     };
     alpha_view::video_rects(area, aspect, view)
         .into_iter()
@@ -581,11 +581,11 @@ mod tests {
         let split = alpha_parts(
             area,
             16.0 / 9.0,
-            AlphaView::FillKey,
+            AlphaView::Split,
             AlphaBackground::Black,
             1.0,
         );
-        let rects = alpha_view::video_rects(area, 16.0 / 9.0, AlphaView::FillKey);
+        let rects = alpha_view::video_rects(area, 16.0 / 9.0, AlphaView::Split);
         assert_eq!(
             split,
             [

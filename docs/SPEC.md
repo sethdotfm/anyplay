@@ -77,7 +77,7 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | OUT | O | Set the OUT point at the playhead |
 | Clear the range | X | Send both points back to the ends of the file |
 | LOOP | Shift+L, press | Turn the loop on or off. With a range set, PLAY loops from IN to OUT (7.7) |
-| ALPHA VIEW | A | Go to the next alpha view: FILL, KEY, FILL + KEY. Only for a track with alpha (7.15) |
+| ALPHA VIEW | A | Go to the next alpha view: FILL, KEY, SPLIT. Only for a track with alpha (7.15) |
 
 The range (IN and OUT) lives in the session and lasts until the file closes. It is not saved with the file, and the same file opens again with no range. If a new IN would be at or after OUT, OUT goes back to the end of the file. If a new OUT would be at or before IN, IN goes back to the start. With a range set the loop is on, and each new range starts with it on. PLAY then starts at IN when the playhead is outside the range, and at OUT the play goes back to IN (mpv `ab-loop-a` and `ab-loop-b`; an OUT at the end of the file loops at the end). With the loop off the play runs through OUT to the end of the file.
 
@@ -415,15 +415,16 @@ The design owner must settle these. Until then the build follows the "build as" 
 A video track has alpha when the header probe gives a pixel format with an alpha plane (for example `yuva444p12le` from ProRes 4444). Then:
 
 - The CODEC cell of the fact strip shows the tag "ALPHA" (7.9).
-- The control ALPHA VIEW shows at the top right of the picture. Its text is the current view. A press, or the A key, goes to the next view. It is hidden for a track without alpha, for a picture with error text, and while the drop overlay or the fault list is open.
+- A badge with the word ALPHA shows at the top left of the picture. It is the only badge on the picture, and its word is larger than the tag in the fact strip. It is hidden for a track without alpha and for a picture with error text.
+- The ALPHA VIEW switch shows at the top right of the picture. It has three positions, FILL, KEY and SPLIT, and the chosen one is latched. A press on a position goes there. The A key goes to the next position. It is hidden for a track without alpha, for a picture with error text, and while the drop overlay or the fault list is open.
 
 | View | Picture |
 | --- | --- |
 | FILL | The picture over the alpha background (7.12). The default |
 | KEY | The alpha as grey: white where the pixel is opaque, black where it is transparent |
-| FILL + KEY | The picture area splits into two equal halves. Fill on the left, key on the right, each letterboxed in its half |
+| SPLIT | The picture area splits into two equal halves. Fill on the left, key on the right, each letterboxed in its half |
 
-The view stays until the window closes. It is not saved.
+The view is saved. A settings file from before has `fill`, `key` or `fill_key`: they load as FILL, KEY and SPLIT.
 
 mpv draws a track with alpha with the alpha kept (`background=none`, premultiplied). The app's own GL pass draws the backdrop or the key, so a change of view or background needs no new open and no FFmpeg filter. Hardware decode can drop the alpha plane (VideoToolbox with ProRes 4444), so a track with alpha always decodes in software, whatever the hardware decode setting is.
 

@@ -475,16 +475,19 @@ pub enum AlphaView {
     /// Alpha as grey: white is opaque, black is transparent.
     Key,
     /// Fill on the left half, key on the right half.
-    FillKey,
+    Split,
 }
 
 impl AlphaView {
-    /// The order of a press on ALPHA VIEW.
+    /// The positions of the switch, left to right.
+    pub const ALL: [AlphaView; 3] = [AlphaView::Fill, AlphaView::Key, AlphaView::Split];
+
+    /// The order of the A key.
     pub fn next(self) -> Self {
         match self {
             AlphaView::Fill => AlphaView::Key,
-            AlphaView::Key => AlphaView::FillKey,
-            AlphaView::FillKey => AlphaView::Fill,
+            AlphaView::Key => AlphaView::Split,
+            AlphaView::Split => AlphaView::Fill,
         }
     }
 
@@ -492,7 +495,7 @@ impl AlphaView {
         match self {
             AlphaView::Fill => labels::FILL,
             AlphaView::Key => labels::KEY,
-            AlphaView::FillKey => labels::FILL_KEY,
+            AlphaView::Split => labels::SPLIT,
         }
     }
 }
