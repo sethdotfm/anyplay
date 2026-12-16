@@ -164,6 +164,11 @@ pub struct VideoExpect {
     pub mastering_display: Option<bool>,
     /// Fewer frames can be read than the container declares.
     pub truncated: Option<bool>,
+    /// ffprobe's profile name, such as `HQ` or `4444`.
+    pub profile: Option<String>,
+    pub pix_fmt: Option<String>,
+    /// The stream is stored as fields. The field order name varies with the FFmpeg version.
+    pub interlaced: Option<bool>,
 }
 
 /// What ffprobe reports. `None` is absent, `unknown` or `N/A`.
@@ -190,6 +195,10 @@ pub struct VideoInfo {
     pub color_primaries: Option<String>,
     pub timecode: Option<String>,
     pub reel_name: Option<String>,
+    #[serde(default)]
+    pub profile: Option<String>,
+    #[serde(default)]
+    pub field_order: Option<String>,
     /// Frame side data from the first frame, without unregistered SEI messages.
     pub side_data: Vec<Value>,
 }
@@ -279,7 +288,7 @@ pub fn measure_video(ffprobe: &Path, file: &Path, lenient: bool) -> Result<Video
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=codec_name,width,height,pix_fmt,r_frame_rate,avg_frame_rate,nb_frames,\
+            "stream=codec_name,profile,field_order,width,height,pix_fmt,r_frame_rate,avg_frame_rate,nb_frames,\
              nb_read_frames,color_range,color_space,color_transfer,color_primaries:\
              stream_tags=timecode,reel_name:format_tags=timecode,reel_name",
         ],
@@ -347,6 +356,8 @@ pub fn measure_video(ffprobe: &Path, file: &Path, lenient: bool) -> Result<Video
         color_primaries: text(s, "color_primaries"),
         timecode: tag("timecode"),
         reel_name: tag("reel_name"),
+        profile: text(s, "profile"),
+        field_order: text(s, "field_order"),
         side_data,
     })
 }
@@ -427,6 +438,34 @@ pub fn compare(want: &VideoExpect, got: &VideoInfo) -> Vec<String> {
             cut == w,
             w.to_string(),
             format!("{:?} of {:?}", got.frame_count, got.declared_frame_count),
+        );
+    }
+    if let Some(w) = &want.profile {
+        check(
+            "profile",
+            got.profile.as_ref() == Some(w),
+            w.clone(),
+            format!("{:?}", got.profile),
+        );
+    }
+    if let Some(w) = &want.pix_fmt {
+        check(
+            "pix_fmt",
+            got.pix_fmt.as_ref() == Some(w),
+            w.clone(),
+            format!("{:?}", got.pix_fmt),
+        );
+    }
+    if let Some(w) = want.interlaced {
+        let fields = got
+            .field_order
+            .as_deref()
+            .is_some_and(|f| f != "progressive");
+        check(
+            "interlaced",
+            fields == w,
+            w.to_string(),
+            format!("{:?}", got.field_order),
         );
     }
     if let Some(w) = want.mastering_display {
@@ -629,6 +668,33 @@ mod tests {
         got.frame_count = Some(50);
         let bad = compare(&want, &got);
         assert_eq!(bad.len(), 3, "{bad:?}");
+    }
+
+    #[test]
+    fn compare_checks_profile_pix_fmt_and_fields() {
+        let want = VideoExpect {
+            profile: Some("4444".into()),
+            pix_fmt: Some("yuva444p12le".into()),
+            interlaced: Some(true),
+            ..Default::default()
+        };
+        let mut got = VideoInfo {
+            profile: Some("4444".into()),
+            pix_fmt: Some("yuva444p12le".into()),
+            field_order: Some("tb".into()),
+            ..Default::default()
+        };
+        assert!(compare(&want, &got).is_empty());
+        got.field_order = Some("progressive".into());
+        got.profile = Some("HQ".into());
+        let bad = compare(&want, &got);
+        assert_eq!(bad.len(), 2, "{bad:?}");
+        got.field_order = None;
+        let progressive = VideoExpect {
+            interlaced: Some(false),
+            ..Default::default()
+        };
+        assert!(compare(&progressive, &got).is_empty());
     }
 
     #[test]

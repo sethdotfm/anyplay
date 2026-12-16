@@ -9,6 +9,7 @@ use video::{BurnIn, VideoExpect, VideoInfo};
 const SETS: &[(&str, &str)] = &[
     ("audio", include_str!("../media/audio.toml")),
     ("video", include_str!("../media/video.toml")),
+    ("prores", include_str!("../media/prores.toml")),
 ];
 
 const SAMPLE_RATE: f64 = 48_000.0;
@@ -58,6 +59,10 @@ struct Entry {
     /// Burn the frame number into a pixel block and as digits.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     burn_in: bool,
+    /// Add an alpha plane: opaque on the left half, a quarter on the right, so the burn-in at
+    /// the top left reads the same with or without alpha.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    alpha: bool,
     /// Write this text as the file and run no ffmpeg.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     content: Option<String>,
@@ -88,7 +93,7 @@ impl Entry {
 
     /// A picture that needs a filter graph instead of a plain lavfi input.
     fn graph_video(&self) -> bool {
-        self.video_filter.is_some() || self.burn_in
+        self.video_filter.is_some() || self.burn_in || self.alpha
     }
 }
 
@@ -362,11 +367,25 @@ fn build_command(entry: &Entry, out: &Path) -> Vec<String> {
             if let Some(f) = &entry.video_filter {
                 base = format!("{base},{f}");
             }
+            let pic = if entry.alpha { "vpic" } else { "vout" };
             if entry.burn_in {
                 graph.push(format!("{base},format=yuv420p[vbase]"));
-                graph.extend(video::burn_graph("vbase", entry.rate(), entry.duration_s));
+                let mut burn = video::burn_graph("vbase", entry.rate(), entry.duration_s);
+                if let Some(last) = burn.last_mut() {
+                    *last = last.replace("[vout]", &format!("[{pic}]"));
+                }
+                graph.extend(burn);
             } else {
-                graph.push(format!("{base}[vout]"));
+                graph.push(format!("{base}[{pic}]"));
+            }
+            if entry.alpha {
+                graph.push(format!(
+                    "color=c=0x404040:s={w}x{h}:r={}:d={},\
+                     drawbox=x=0:y=0:w=iw/2:h=ih:color=white:t=fill,format=gray[vmask]",
+                    entry.rate(),
+                    entry.duration_s
+                ));
+                graph.push("[vpic]format=yuv444p[vrgb];[vrgb][vmask]alphamerge[vout]".into());
             }
             maps.push("[vout]".to_string());
         } else {
@@ -1197,6 +1216,139 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
             "picture options",
         );
         rejects(&format!("{head}[file.expect]\nbogus = 1\n"), "bogus");
+    }
+
+    #[test]
+    fn gen_media_makes_prores_set() {
+        let set = parse_set(SETS[2].1).unwrap();
+        assert_eq!(SETS[2].0, "prores");
+        let by = |n: &str| {
+            set.iter()
+                .find(|e| e.name == n)
+                .unwrap_or_else(|| panic!("{n} is not in the ProRes set"))
+        };
+        // (file, prores_ks profile, decoded profile, decoded pix_fmt, size, interlaced, alpha)
+        let flavours = [
+            (
+                "prores_proxy.mov",
+                "0",
+                "Proxy",
+                "yuv422p10le",
+                "1920x1080",
+                false,
+                false,
+            ),
+            (
+                "prores_lt.mov",
+                "1",
+                "LT",
+                "yuv422p10le",
+                "1920x1080",
+                false,
+                false,
+            ),
+            (
+                "prores_422.mov",
+                "2",
+                "Standard",
+                "yuv422p10le",
+                "1920x1080",
+                false,
+                false,
+            ),
+            (
+                "prores_hq.mov",
+                "3",
+                "HQ",
+                "yuv422p10le",
+                "1920x1080",
+                false,
+                false,
+            ),
+            (
+                "prores_4444.mov",
+                "4",
+                "4444",
+                "yuv444p12le",
+                "1920x1080",
+                false,
+                false,
+            ),
+            (
+                "prores_4444_alpha.mov",
+                "4",
+                "4444",
+                "yuva444p12le",
+                "1920x1080",
+                false,
+                true,
+            ),
+            (
+                "prores_4444xq.mov",
+                "5",
+                "XQ",
+                "yuv444p12le",
+                "1920x1080",
+                false,
+                false,
+            ),
+            (
+                "prores_hq_interlaced.mov",
+                "3",
+                "HQ",
+                "yuv422p10le",
+                "1920x1080",
+                true,
+                false,
+            ),
+            (
+                "prores_hq_1998x1080.mov",
+                "3",
+                "HQ",
+                "yuv422p10le",
+                "1998x1080",
+                false,
+                false,
+            ),
+        ];
+        assert_eq!(set.len(), flavours.len());
+        for (name, ks, profile, pix_fmt, size, fields, alpha) in flavours {
+            let e = by(name);
+            let x = e.expect.clone().unwrap();
+            assert_eq!(x.profile.as_deref(), Some(profile), "{name}");
+            assert_eq!(x.pix_fmt.as_deref(), Some(pix_fmt), "{name}");
+            assert_eq!(x.interlaced, Some(fields), "{name}");
+            assert_eq!(x.frame_count, Some(75), "{name}");
+            assert_eq!(e.video_size.as_deref(), Some(size), "{name}");
+            assert_eq!(e.alpha, alpha, "{name}");
+            assert!(e.burn_in, "{name}: the long test reads the frame number");
+            assert!(e.duration_s > 2.0, "{name}: the long test plays 2 s");
+            let a = build_command(e, Path::new(name));
+            let arg = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].as_str());
+            assert_eq!(arg("-c:v"), Some("prores_ks"), "{name}");
+            assert_eq!(arg("-profile:v"), Some(ks), "{name}");
+            assert_eq!(
+                arg("-pix_fmt").unwrap().starts_with("yuva"),
+                alpha,
+                "{name}"
+            );
+            let graph = arg("-filter_complex").unwrap();
+            assert_eq!(graph.contains("alphamerge"), alpha, "{name}");
+            assert!(graph.ends_with("[vout]"), "{name}: {graph}");
+            assert_eq!(graph.matches("[vout]").count(), 1, "{name}: {graph}");
+            if fields {
+                assert!(a.iter().any(|x| x == "+ildct+ilme"), "{name}");
+                assert!(graph.contains("setfield=tff"), "{name}");
+            }
+        }
+        // The odd width is the point of that file: its last 16-pixel column is partial.
+        assert_ne!(by("prores_hq_1998x1080.mov").size().0 % 16, 0);
+        // One output directory: no name may clash with the other sets.
+        let all: Vec<Entry> = SETS
+            .iter()
+            .flat_map(|(_, t)| parse_set(t).unwrap())
+            .collect();
+        validate(&all).unwrap();
     }
 
     #[test]
