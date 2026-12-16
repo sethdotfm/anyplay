@@ -1,13 +1,15 @@
 //! The playhead tag, hover readout, minor ticks and elapsed/remaining of the timeline band.
 mod common;
 
+use anyplay_ui::action::Action;
 use anyplay_ui::model::*;
+use anyplay_ui::panels::alarm_sidebar;
 use anyplay_ui::panels::timeline;
-use anyplay_ui::shell::Regions;
+use anyplay_ui::shell::{EventKey, Regions};
 use anyplay_ui::{labels, testing, theme};
 use common::*;
 use egui::{Color32, Pos2, Rect, Shape, vec2};
-use egui_kittest::Harness;
+use egui_kittest::{Harness, kittest::Queryable};
 
 const W1440: [f32; 2] = [1440.0, 900.0];
 const W1280: [f32; 2] = [1280.0, 720.0];
@@ -31,6 +33,18 @@ fn at_fraction(size: [f32; 2], f: f32) -> Pos2 {
     Pos2::new(t.left() + f * t.width(), t.center().y)
 }
 
+/// Presses at `fraction` of the track and holds, so the view is in a scrub.
+fn scrubbing<'a>(vm: ViewModel, size: [f32; 2], fraction: f32) -> Harness<'a, Panel> {
+    let mut h = line(vm, size);
+    let p = at_fraction(size, fraction);
+    h.hover_at(p);
+    h.run();
+    h.drag_at(p);
+    h.run();
+    h.run();
+    h
+}
+
 fn rect_of(h: &Harness<Panel>, text: &str) -> Option<Rect> {
     text_rects(h)
         .into_iter()
@@ -42,7 +56,7 @@ fn rect_of(h: &Harness<Panel>, text: &str) -> Option<Rect> {
 fn tag_behind(h: &Harness<Panel>, text: &str) -> Option<(Rect, Color32)> {
     let r = rect_of(h, text)?;
     shapes(h).into_iter().find_map(|s| match s {
-        Shape::Rect(b) if b.fill != Color32::TRANSPARENT && b.rect.contains_rect(r) => {
+        Shape::Rect(b) if b.fill != Color32::TRANSPARENT && b.rect.contains(r.center()) => {
             let small = b.rect.height() <= theme::TIMELINE_TAG_HEIGHT;
             small.then_some((b.rect, b.fill))
         }
@@ -78,42 +92,65 @@ fn playhead_tag_shows_timecode() {
     for size in [W1440, W1280] {
         let mut vm = testing::normal_file();
         vm.transport.frame_number = None;
-        let h = line(vm, size);
+        let h = scrubbing(vm, size, 0.1);
         let (tag, fill) = tag_behind(&h, "01:00:12:05").expect("no playhead tag");
         assert_eq!(fill, theme::TEXT);
         assert_eq!(text_color(&h, "01:00:12:05"), Some(theme::SURFACE_BASE));
         assert_eq!(tag.height(), theme::TIMELINE_TAG_HEIGHT);
-        // Above the track, centered on the playhead.
+        // In the strip above the track, centered on the playhead.
         let t = track(size);
-        assert!(tag.top() < t.top(), "{tag:?} is not above {t:?}");
+        assert!(tag.bottom() <= t.top(), "{tag:?} is not above {t:?}");
         let x = playhead_x(size, 12.0, 120.0);
         assert!((tag.center().x - x).abs() < 0.5, "{tag:?} not on {x}");
-        // The 2 px line runs from the tag down past the track.
+        // The 2 px line runs from 6 px above the track to 4 px below it.
         let heads = lines_in(&h, theme::TEXT, theme::TIMELINE_PLAYHEAD_WIDTH);
         assert!(
             heads.iter().any(|r| (r.center().x - x).abs() < 0.01
-                && r.top() <= tag.bottom() + 0.5
-                && r.bottom() > t.bottom()),
+                && r.top() == t.top() - 6.0
+                && r.bottom() == t.bottom() + 4.0),
             "{heads:?}"
         );
     }
 }
 
 #[test]
+fn playhead_tag_shows_only_during_scrub() {
+    let size = W1440;
+    let has_tag = |h: &Harness<Panel>| texts(h).iter().any(|t| t.contains(labels::SEPARATOR));
+    let mut h = line(testing::normal_file(), size);
+    assert!(!has_tag(&h), "{:?}", texts(&h));
+    // The 2 px line stays at rest.
+    let x = playhead_x(size, 12.0, 120.0);
+    let heads = lines_in(&h, theme::TEXT, theme::TIMELINE_PLAYHEAD_WIDTH);
+    assert!(heads.iter().any(|r| (r.center().x - x).abs() < 0.01));
+    let p = at_fraction(size, 0.5);
+    h.hover_at(p);
+    h.run();
+    h.drag_at(p);
+    h.run();
+    h.run();
+    assert!(has_tag(&h), "{:?}", texts(&h));
+    h.drop_at(p);
+    h.run();
+    h.run();
+    assert!(!has_tag(&h), "{:?}", texts(&h));
+}
+
+#[test]
 fn playhead_tag_shows_frame_number_when_known() {
-    let h = line(testing::normal_file(), W1440);
+    let h = scrubbing(testing::normal_file(), W1440, 0.1);
     let full = format!("01:00:12:05{}300", labels::SEPARATOR);
     assert!(tag_behind(&h, &full).is_some(), "{:?}", texts(&h));
 
     let mut vm = testing::normal_file();
     vm.transport.frame_approximate = true;
-    let h = line(vm, W1440);
+    let h = scrubbing(vm, W1440, 0.1);
     let approx = format!("01:00:12:05{}~300", labels::SEPARATOR);
     assert!(tag_behind(&h, &approx).is_some(), "{:?}", texts(&h));
 
     let mut vm = testing::normal_file();
     vm.transport.frame_number = None;
-    let h = line(vm, W1440);
+    let h = scrubbing(vm, W1440, 0.1);
     assert!(tag_behind(&h, "01:00:12:05").is_some(), "{:?}", texts(&h));
     assert!(!texts(&h).iter().any(|t| t.contains("300")));
 }
@@ -121,28 +158,29 @@ fn playhead_tag_shows_frame_number_when_known() {
 #[test]
 fn playhead_tag_stays_inside_band_at_start_and_end() {
     for size in [W1440, W1280] {
-        for position in [0.0, 120.0] {
-            let mut vm = testing::normal_file();
-            vm.transport.position = position;
-            let h = line(vm, size);
-            let text = format!("01:00:12:05{}300", labels::SEPARATOR);
+        for fraction in [0.0, 1.0] {
+            let h = scrubbing(testing::normal_file(), size, fraction);
+            let text = texts(&h)
+                .into_iter()
+                .find(|t| t.contains(labels::SEPARATOR))
+                .expect("no playhead tag");
             let (tag, _) = tag_behind(&h, &text).expect("no playhead tag");
             let band = band_rect(size);
             assert!(
                 band.contains_rect(tag),
-                "{position}: {tag:?} leaves {band:?}"
+                "{fraction}: {tag:?} leaves {band:?}"
             );
             let t = track(size);
             assert!(
                 tag.left() >= t.left() && tag.right() <= t.right(),
-                "{position}: {tag:?} leaves the track ends {t:?}"
+                "{fraction}: {tag:?} leaves the track ends {t:?}"
             );
             // The line itself stays at the true time.
-            let x = playhead_x(size, position, 120.0);
+            let x = playhead_x(size, f64::from(fraction) * 120.0, 120.0);
             let heads = lines_in(&h, theme::TEXT, theme::TIMELINE_PLAYHEAD_WIDTH);
             assert!(
                 heads.iter().any(|r| (r.center().x - x).abs() < 0.01),
-                "{position}: {heads:?}"
+                "{fraction}: {heads:?}"
             );
         }
     }
@@ -154,27 +192,27 @@ fn hover_tag_shows_time_under_pointer() {
     let mut h = line(testing::normal_file(), size);
     assert!(hover_lines(&h).is_empty(), "a hover line with no pointer");
     // Half of 120 s is 60 s: 48 s after 01:00:12:05 at 25 fps.
-    let p = at_fraction(size, 0.5);
+    let p = at_fraction(size, 0.55);
     h.hover_at(p);
     h.run();
     h.run();
-    let (tag, fill) = tag_behind(&h, "01:01:00:05").expect("no hover tag");
+    let (tag, fill) = tag_behind(&h, "01:01:06:05").expect("no hover tag");
     assert_eq!(fill, theme::SURFACE_BASE);
-    assert_eq!(text_color(&h, "01:01:00:05"), Some(theme::TEXT));
+    assert_eq!(text_color(&h, "01:01:06:05"), Some(theme::TEXT));
     assert!((tag.center().x - p.x).abs() < 0.5);
     let hover = hover_lines(&h);
     assert!(
         hover.iter().any(|r| (r.center().x - p.x).abs() < 0.01),
         "{hover:?}"
     );
-    // The playhead tag still shows the play position.
-    assert!(tag_behind(&h, &format!("01:00:12:05{}300", labels::SEPARATOR)).is_some());
+    // The playhead tag stays away outside a scrub.
+    assert!(rect_of(&h, &format!("01:00:12:05{}300", labels::SEPARATOR)).is_none());
 
     // Off the track: no hover tag.
     h.hover_at(Pos2::new(p.x, band_rect(size).top() - 40.0));
     h.run();
     h.run();
-    assert!(rect_of(&h, "01:01:00:05").is_none());
+    assert!(rect_of(&h, "01:01:06:05").is_none());
 }
 
 #[test]
@@ -231,12 +269,12 @@ fn scrub_tag_shows_scrub_time() {
     // No second, hover tag under the same pointer.
     assert!(rect_of(&h, "01:01:12:05").is_none());
     assert!(hover_lines(&h).is_empty());
-    // Elapsed follows the scrub too.
-    assert!(rect_of(&h, "01:12").is_some(), "{:?}", texts(&h));
+    // The to-end readout follows the scrub too.
+    assert!(rect_of(&h, &format!("{}00:00:48:00", labels::MINUS)).is_some());
     h.drop_at(end);
     h.run();
     h.run();
-    assert!(rect_of(&h, &format!("01:00:12:05{}300", labels::SEPARATOR)).is_some());
+    assert!(rect_of(&h, &format!("01:00:12:05{}300", labels::SEPARATOR)).is_none());
 }
 
 #[test]
@@ -293,44 +331,318 @@ fn minor_ticks_between_major_ticks() {
 }
 
 #[test]
-fn elapsed_and_remaining_at_band_ends() {
+fn to_end_readout_has_minus_sign() {
     for size in [W1440, W1280] {
         let h = line(testing::normal_file(), size);
-        let t = track(size);
-        let elapsed = rect_of(&h, "00:12").unwrap_or_else(|| panic!("{:?}", texts(&h)));
-        let remaining_text = format!("{}01:48", labels::MINUS);
-        let remaining = rect_of(&h, &remaining_text).unwrap_or_else(|| panic!("{:?}", texts(&h)));
-        assert_eq!(text_color(&h, "00:12"), Some(theme::TEXT_MUTED));
-        assert_eq!(text_color(&h, &remaining_text), Some(theme::TEXT_MUTED));
-        assert!(t.contains_rect(elapsed) && t.contains_rect(remaining));
-        assert!(
-            elapsed.left() - t.left() <= theme::SPACE_4 + 1.0,
-            "{elapsed:?}"
+        let band = band_rect(size);
+        let value = format!("{}00:01:48:00", labels::MINUS);
+        let v = rect_of(&h, &value).unwrap_or_else(|| panic!("{:?}", texts(&h)));
+        let c = rect_of(&h, labels::TO_END).expect("no caption");
+        assert_eq!(text_color(&h, &value), Some(theme::TEXT_MUTED));
+        // The caption sits over the value, in the cell at the right end, clear of the track.
+        assert!(c.bottom() <= v.top() + 1.0, "{c:?} {v:?}");
+        let cell = Rect::from_min_max(
+            Pos2::new(
+                band.right() - theme::SPACE_5 - theme::TIMELINE_TO_END_WIDTH,
+                band.top(),
+            ),
+            Pos2::new(band.right() - theme::SPACE_5, band.bottom()),
         );
+        // Twelve Mono characters at 14 px are a little wider than the cell.
         assert!(
-            t.right() - remaining.right() <= theme::SPACE_4 + 1.0,
-            "{remaining:?}"
+            cell.expand(3.0).contains_rect(v) && cell.expand(3.0).contains_rect(c),
+            "{cell:?} {v:?}"
         );
-        // Under the tags, clear of the tick labels.
-        let tag = tag_behind(&h, &format!("01:00:12:05{}300", labels::SEPARATOR))
-            .unwrap()
-            .0;
-        assert!(elapsed.top() >= tag.bottom());
-        for (text, r) in text_rects(&h) {
-            if text.len() == 5 && text != "00:12" && text.contains(':') {
-                assert!(!r.intersects(elapsed), "{text} {r:?} over elapsed");
-                assert!(!r.intersects(remaining), "{text} {r:?} over remaining");
-            }
-        }
+        assert!(track(size).right() < cell.left());
+        // The elapsed time left the band.
+        assert!(!texts(&h).iter().any(|t| t == "00:12"));
     }
-    // An hour or more shows hours, like the tick labels.
+    // It follows the position, and without a frame rate counts whole seconds up.
     let mut vm = testing::normal_file();
-    vm.transport.duration = 7200.0;
-    vm.transport.position = 3725.0;
+    vm.transport.frame_rate = None;
+    vm.transport.position = 3.5;
     let h = line(vm, W1440);
-    assert!(rect_of(&h, "1:02:05").is_some(), "{:?}", texts(&h));
-    assert!(rect_of(&h, &format!("{}0:57:55", labels::MINUS)).is_some());
+    assert!(
+        rect_of(&h, &format!("{}00:01:57", labels::MINUS)).is_some(),
+        "{:?}",
+        texts(&h)
+    );
     // No duration: nothing to count (the Empty state).
     let h = line(testing::empty(), W1440);
     assert!(texts(&h).is_empty(), "{:?}", texts(&h));
+}
+
+#[test]
+fn ruler_labels_use_file_timecode() {
+    let h = line(testing::normal_file(), W1440);
+    let shown = texts(&h);
+    // Whole-second ticks, 30 s apart, from the start timecode of the file.
+    for l in ["01:00:00:05", "01:00:30:05", "01:02:00:05"] {
+        assert!(shown.iter().any(|t| t == l), "{l} in {shown:?}");
+        assert_eq!(text_color(&h, l), Some(theme::TEXT_MUTED), "{l}");
+    }
+    // Without a timecode the labels are the time in the file.
+    let mut vm = testing::normal_file();
+    vm.transport.timecode.clear();
+    let h = line(vm, W1440);
+    let shown = texts(&h);
+    for l in ["00:00:00", "00:00:30", "00:02:00"] {
+        assert!(shown.iter().any(|t| t == l), "{l} in {shown:?}");
+    }
+    // The widest label never touches the next one at the narrowest window.
+    let h = line(testing::normal_file(), W1280);
+    let mut rects: Vec<Rect> = text_rects(&h)
+        .into_iter()
+        .filter(|(t, _)| t.starts_with("01:0") && !t.contains(labels::SEPARATOR))
+        .map(|(_, r)| r)
+        .collect();
+    rects.sort_by(|a, b| a.left().total_cmp(&b.left()));
+    assert!(rects.len() >= 3);
+    for w in rects.windows(2) {
+        assert!(w[0].right() < w[1].left(), "{w:?}");
+    }
+}
+
+fn event(kind: EventKind, channels: &[usize], start: f64, end: Option<f64>) -> FaultEvent {
+    FaultEvent {
+        kind,
+        data: EventData {
+            channels: channels.to_vec(),
+            peak_db: Some(-0.04),
+            frames: Some(12),
+        },
+        start,
+        end,
+    }
+}
+
+fn with_events(events: Vec<FaultEvent>) -> ViewModel {
+    let mut vm = testing::normal_file();
+    vm.occurrences = group_occurrences(&events);
+    vm.events = events;
+    vm
+}
+
+/// Rectangles painted in `color` on the top edge of the track, 12 px high.
+fn mark_rects(h: &Harness<Panel>, size: [f32; 2], color: Color32) -> Vec<Rect> {
+    let t = track(size);
+    shapes(h)
+        .into_iter()
+        .filter_map(|s| match s {
+            Shape::Rect(r)
+                if r.fill == color
+                    && r.rect.top() == t.top()
+                    && r.rect.height() == theme::TIMELINE_MARK_HEIGHT =>
+            {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn fault_range_is_drawn_from_start_to_end() {
+    let size = W1440;
+    let vm = with_events(vec![
+        event(EventKind::Clip, &[2], 30.0, Some(60.0)),
+        event(EventKind::DroppedFrames, &[], 40.0, Some(50.0)),
+    ]);
+    let h = line(vm, size);
+    let t = track(size);
+    let red = mark_rects(&h, size, theme::LAMP_ERROR);
+    assert_eq!(red.len(), 1, "{red:?}");
+    assert!((red[0].left() - timeline::x_at(t, 30.0, 120.0)).abs() < 0.01);
+    assert!((red[0].right() - timeline::x_at(t, 60.0, 120.0)).abs() < 0.01);
+    let amber = mark_rects(&h, size, theme::LAMP_WARN);
+    assert_eq!(amber.len(), 1, "{amber:?}");
+    assert!((amber[0].left() - timeline::x_at(t, 40.0, 120.0)).abs() < 0.01);
+    // Red draws over amber.
+    let order = |color| {
+        shapes(&h).into_iter().position(|s| matches!(s, Shape::Rect(r) if r.fill == color && r.rect.height() == theme::TIMELINE_MARK_HEIGHT))
+    };
+    assert!(order(theme::LAMP_ERROR) > order(theme::LAMP_WARN));
+}
+
+#[test]
+fn fault_mark_is_at_least_4_px_wide() {
+    let size = W1440;
+    let vm = with_events(vec![
+        event(EventKind::Clip, &[2], 30.0, Some(30.04)),
+        event(EventKind::DecodeError, &[], 90.0, None),
+    ]);
+    let h = line(vm, size);
+    let t = track(size);
+    let marks = mark_rects(&h, size, theme::LAMP_ERROR);
+    assert_eq!(marks.len(), 2, "{marks:?}");
+    for r in &marks {
+        assert_eq!(r.width(), theme::TIMELINE_MARK_MIN_WIDTH, "{r:?}");
+    }
+    // A fault of one frame is centered on its time.
+    let x = timeline::x_at(t, 30.0, 120.0);
+    assert!(marks.iter().any(|r| (r.center().x - x).abs() < 0.01));
+    // A mark at the end of the file stays on the track.
+    let vm = with_events(vec![event(EventKind::Clip, &[2], 120.0, Some(120.0))]);
+    let h = line(vm, size);
+    let marks = mark_rects(&h, size, theme::LAMP_ERROR);
+    assert!(marks[0].right() <= t.right());
+    // A bare mark of the older model has the same minimum.
+    let mut vm = testing::normal_file();
+    vm.marks = vec![Mark {
+        seconds: 30.0,
+        level: Level::Warning,
+    }];
+    let h = line(vm, size);
+    assert_eq!(mark_rects(&h, size, theme::LAMP_ERROR)[0].width(), 4.0);
+}
+
+fn over_mark(size: [f32; 2], seconds: f64) -> Pos2 {
+    let t = track(size);
+    Pos2::new(timeline::x_at(t, seconds, 120.0), t.top() + 6.0)
+}
+
+#[test]
+fn mark_hover_shows_kind_data_and_time() {
+    let size = W1440;
+    let vm = with_events(vec![
+        event(EventKind::Clip, &[2], 30.0, Some(31.0)),
+        event(EventKind::DroppedFrames, &[], 30.5, Some(30.6)),
+    ]);
+    let mut h = line(vm, size);
+    assert!(!texts(&h).iter().any(|t| t == "CLIP"));
+    h.hover_at(over_mark(size, 30.5));
+    h.run();
+    h.run();
+    let shown = texts(&h);
+    let want = [
+        "CLIP",
+        "CH 2 \u{b7} \u{2212}0.0 dBFS \u{b7} 12 FRAMES",
+        "01:00:30:05 TO 01:00:31:05",
+        "DROPPED FRAMES",
+        "12 FRAMES",
+    ];
+    for w in want {
+        assert!(shown.iter().any(|t| t == w), "{w} missing in {shown:?}");
+    }
+    // Warnings first, over the band.
+    let at = |w: &str| rect_of(&h, w).unwrap();
+    assert!(at("CLIP").top() < at("DROPPED FRAMES").top());
+    assert!(at("CLIP").bottom() <= band_rect(size).top());
+    // Off the marks the box closes.
+    h.hover_at(over_mark(size, 80.0));
+    h.run();
+    h.run();
+    assert!(!texts(&h).iter().any(|t| t == "CLIP"));
+}
+
+#[test]
+fn mark_press_goes_to_its_start() {
+    let size = W1440;
+    let vm = with_events(vec![event(EventKind::Clip, &[2], 30.0, Some(60.0))]);
+    let mut h = line(vm, size);
+    let p = over_mark(size, 45.0);
+    h.hover_at(p);
+    h.run();
+    h.drag_at(p);
+    h.run();
+    assert!(
+        h.state().actions.contains(&Action::SeekTo(30.0)),
+        "{:?}",
+        h.state().actions
+    );
+    // On the bare track the press seeks to the pointer.
+    let mut h = line(
+        with_events(vec![event(EventKind::Clip, &[2], 30.0, Some(60.0))]),
+        size,
+    );
+    let t = track(size);
+    let q = Pos2::new(timeline::x_at(t, 90.0, 120.0), t.center().y);
+    h.hover_at(q);
+    h.run();
+    h.drag_at(q);
+    h.run();
+    assert!(
+        matches!(h.state().actions.first(), Some(Action::SeekTo(s)) if (*s - 90.0).abs() < 0.01)
+    );
+}
+
+fn clip_key() -> EventKey {
+    EventKey {
+        kind: EventKind::Clip,
+        channels: vec![2],
+    }
+}
+
+#[test]
+fn mark_hover_highlights_sidebar_entry() {
+    let size = W1440;
+    let vm = with_events(vec![event(EventKind::Clip, &[2], 30.0, Some(31.0))]);
+    let mut h = line(vm.clone(), size);
+    assert_eq!(h.state().view.hovering_event, None);
+    h.hover_at(over_mark(size, 30.5));
+    h.run();
+    assert_eq!(h.state().view.hovering_event, Some(clip_key()));
+
+    // The sidebar draws the hovered entry with the hover fill and a 1 px outline.
+    let region = Regions::of(Rect::from_min_size(Pos2::ZERO, vec2(size[0], size[1]))).alarms;
+    let mut side = harness(vm, size, |r| r.alarms, alarm_sidebar::show);
+    side.run();
+    let entry = side.get_by_label_contains("CLIP").rect();
+    assert!(region.contains_rect(entry));
+    assert!(!strokes_at(&side, entry).contains(&theme::TEXT));
+    side.state_mut().view.hovered_event = Some(clip_key());
+    side.run();
+    assert!(fills_at(&side, entry).contains(&theme::SURFACE_HOVER));
+    assert!(strokes_at(&side, entry).contains(&theme::TEXT));
+}
+
+#[test]
+fn entry_hover_highlights_its_marks() {
+    let size = W1440;
+    let vm = with_events(vec![
+        event(EventKind::Clip, &[2], 30.0, Some(31.0)),
+        event(EventKind::Clip, &[2], 90.0, Some(91.0)),
+        event(EventKind::Clip, &[3], 60.0, Some(61.0)),
+    ]);
+    let mut h = line(vm.clone(), size);
+    let outlined = |h: &Harness<Panel>| -> Vec<Rect> {
+        shapes(h)
+            .into_iter()
+            .filter_map(|s| match s {
+                Shape::Rect(r)
+                    if r.stroke.color == theme::TEXT
+                        && r.stroke.width == 1.0
+                        && r.rect.height() == theme::TIMELINE_MARK_HEIGHT =>
+                {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(outlined(&h).is_empty());
+    h.state_mut().view.hovered_event = Some(clip_key());
+    h.run();
+    let marks = outlined(&h);
+    assert_eq!(marks.len(), 2, "{marks:?}");
+    let t = track(size);
+    for s in [30.0, 90.0] {
+        let x = timeline::x_at(t, s, 120.0);
+        assert!(
+            marks.iter().any(|r| (r.left() - x).abs() < 0.01),
+            "{s}: {marks:?}"
+        );
+    }
+
+    // The pointer on the sidebar entry names the event for the timeline.
+    let mut side = harness(vm, size, |r| r.alarms, alarm_sidebar::show);
+    side.run();
+    let entry = side.get_by_label_contains("CH 2").rect();
+    side.hover_at(entry.center());
+    side.run();
+    side.run();
+    assert!(
+        side.state().view.hovering_event.is_some(),
+        "hover on an entry sets the shared value"
+    );
 }

@@ -4,7 +4,7 @@ use crate::action::Action;
 use crate::labels;
 use crate::model::{EventKind, Evidence, Fault, FaultKind, Level, Occurrence, ViewModel};
 use crate::panels::timeline::timecode_at;
-use crate::shell::Cx;
+use crate::shell::{Cx, EventKey};
 use crate::theme::{self, TextToken};
 use crate::widgets::{focus_ring, font};
 use egui::text::{LayoutJob, TextFormat};
@@ -28,6 +28,8 @@ pub struct Entry {
     /// Seconds of the first start. `None` for a state of the whole file.
     pub first: Option<f64>,
     pub evidence: Evidence,
+    /// Links the entry to its marks on the timeline. `None` for a state of the whole file.
+    pub key: Option<EventKey>,
 }
 
 impl Entry {
@@ -101,7 +103,7 @@ fn channels_text(channels: &[usize]) -> Option<String> {
     Some(labels::CH.replace("{n}", &list))
 }
 
-fn occurrence_entry(vm: &ViewModel, o: &Occurrence) -> Entry {
+pub fn occurrence_entry(vm: &ViewModel, o: &Occurrence) -> Entry {
     let kind = match o.kind {
         EventKind::Clip => labels::CLIP,
         EventKind::TruePeak => labels::TRUE_PEAK_WARNING,
@@ -147,6 +149,10 @@ fn occurrence_entry(vm: &ViewModel, o: &Occurrence) -> Entry {
         to,
         first: Some(o.first_start),
         evidence: Evidence::Time(o.first_start),
+        key: Some(EventKey {
+            kind: o.kind,
+            channels: o.channels.clone(),
+        }),
     }
 }
 
@@ -160,6 +166,7 @@ fn fault_entry(vm: &ViewModel, f: &Fault) -> Entry {
         to: None,
         first: f.first_time,
         evidence: f.evidence(),
+        key: None,
     }
 }
 
@@ -231,8 +238,14 @@ fn no_alarm(ui: &mut Ui, width: f32) {
     painter.galley(row.center() - g.size() / 2.0, g, theme::TEXT_DISABLED);
 }
 
-/// One entry. Returns true on the frame it is pressed.
-fn row(ui: &mut Ui, entry: &Entry, width: f32) -> bool {
+/// What a row reports for one frame.
+struct RowResult {
+    pressed: bool,
+    hovered: bool,
+}
+
+/// One entry. `linked` is true while a mark of the entry is hovered on the timeline.
+fn row(ui: &mut Ui, entry: &Entry, width: f32, linked: bool) -> RowResult {
     let label = entry.label();
     let pad = theme::SPACE_4;
     let text_left = theme::ALARM_LEVEL_BAR_WIDTH + pad;
@@ -255,7 +268,8 @@ fn row(ui: &mut Ui, entry: &Entry, width: f32) -> bool {
     let response = ui.interact(rect, ui.scope_id().with(("alarm", &label)), sense);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &label));
 
-    let fill = if enabled && response.hovered() {
+    let hovered = enabled && response.hovered();
+    let fill = if hovered || linked {
         theme::SURFACE_HOVER
     } else {
         theme::SURFACE_CONTROL
@@ -274,6 +288,14 @@ fn row(ui: &mut Ui, entry: &Entry, width: f32) -> bool {
         se: 0,
     };
     painter.rect_filled(bar, bar_radius, level_color(entry.level));
+    if linked {
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(r),
+            Stroke::new(1.0, theme::TEXT),
+            StrokeKind::Inside,
+        );
+    }
     let mut y = rect.top() + theme::ALARM_ENTRY_PAD_Y;
     let x = rect.left() + text_left;
     for (galley, color) in lines {
@@ -282,8 +304,15 @@ fn row(ui: &mut Ui, entry: &Entry, width: f32) -> bool {
         y += h;
     }
 
+    // A hover on a mark brings its entry into view; the pointer on the entry itself needs no scroll.
+    if linked && !hovered {
+        ui.scroll_to_rect(rect, None);
+    }
     if !enabled {
-        return false;
+        return RowResult {
+            pressed: false,
+            hovered: false,
+        };
     }
     if response.has_focus() {
         focus_ring(ui, rect);
@@ -295,7 +324,10 @@ fn row(ui: &mut Ui, entry: &Entry, width: f32) -> bool {
         && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
     let pointer =
         response.hovered() && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
-    pointer || key
+    RowResult {
+        pressed: pointer || key,
+        hovered,
+    }
 }
 
 /// Draws the sidebar inside `rect`. The column scrolls when the rows do not fit.
@@ -321,7 +353,12 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                         if i > 0 {
                             ui.add_space(theme::ALARM_ENTRY_GAP);
                         }
-                        if row(ui, entry, width) {
+                        let linked = entry.key.is_some() && entry.key == cx.view.hovered_event;
+                        let result = row(ui, entry, width, linked);
+                        if result.hovered && entry.key.is_some() {
+                            cx.view.hovering_event = entry.key.clone();
+                        }
+                        if result.pressed {
                             go_to_evidence(cx, entry);
                         }
                     }

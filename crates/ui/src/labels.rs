@@ -61,6 +61,7 @@ labels! {
         TIMES_FIRST = "{n} TIMES, FIRST";
         FROM_TIME = "FROM {t}";
         TO_TIME = "TO {t}";
+        TO_END = "TO END";
         FRAMES_COUNT = "{n} FRAMES";
         FRAME_ONE = "1 FRAME";
         CH_NO_SIGNAL = "CH {n} NO SIGNAL";
