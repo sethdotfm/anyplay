@@ -214,7 +214,7 @@ The right column has a drag handle on its left edge. The operator drags it to se
 | ANALYZE | The first control of the FILE tab (the drawer in the right column), in file mode only. The button has a caret and its label is centered in the part left of the caret. It opens a menu with two rows: ANALYZE FILE with the file length at the right (timecode from zero, "00:02:00:00"), which starts the jobs of section 8, and ANALYZE RANGE with the length of IN to OUT at the right (the same format), which starts the same jobs over the range (section 8). The row is off with no range. Hover on ANALYZE FILE gives the help line "Reads the whole file. This can take a long time." Hover on ANALYZE RANGE gives "Reads the file from IN to OUT." The ANALYZE button uses the warning color on hover. During the jobs the row shows a spinner, ANALYZE FILE or ANALYZE RANGE, the percentage and CANCEL, and keeps its height. The row is absent in live mode and in the Empty state. |
 | Notice | After the summary, a 12 px label in the caution color for 10 s. It says ONE FILE ONLY after a drop of several files. It is a notice about the drop and has no entry in the sidebar |
 | SETTINGS | Opens the settings panel of section 7.12 under the button. A second press closes it. The button is latched while the panel is open |
-| CLOSE (Cmd/Ctrl+W) | Next to OPEN. With a session open it reads CLOSE, uses the warning color on hover, and closes the session. The window stays open in the Empty state. With nothing open it reads EXIT, uses the error color on hover, and closes this window |
+| CLOSE | Next to OPEN. With a session open it reads CLOSE, uses the warning color on hover, and closes the session. The window stays open in the Empty state. With nothing open it reads EXIT (Cmd/Ctrl+W), uses the error color on hover, and closes this window |
 
 ### 7.4 Alarm sidebar
 
@@ -344,7 +344,9 @@ In live mode the timeline band holds the LIVE tag and three selectors: VIDEO IN 
 
 ### 7.12 Settings
 
-One SETTINGS button in the top bar (section 7.3) opens one panel under it, 560 px wide and right-aligned to the button. The panel is the same at every window size. Esc, a press outside the panel, or a press on SETTINGS closes it. There is no settings sheet and no settings key.
+One SETTINGS button in the top bar (section 7.3) opens one panel under it, 560 px wide and right-aligned to the button. The panel is the same at every window size. Esc, a press outside the panel, or a press on SETTINGS closes it. There is no settings sheet. Cmd/Ctrl+, opens the panel.
+
+**Windows and keys.** Cmd on macOS, Ctrl on Windows. Cmd+W closes this window, and the open file with it. Cmd+N starts a new, empty window as a separate process (ADR 0007). Cmd+, opens the settings panel. Cmd+/ shows the shortcuts panel: one row for each bound key, with what it does, built from the key table of the app, so the list cannot drift from the handlers. Cmd+Q closes every AnyPlay window of this user: each window registers in a small local registry (a socket in a private per-user folder on macOS, a named pipe on Windows), and Cmd+Q sends QUIT to the others and then closes its own window. A window that gets QUIT closes the same way as with its close button, so the release steps of section 10.2 run.
 
 **Escape.** One rule in the shell: each press of Esc closes the topmost open layer and no other. From top to bottom the layers are the shortcuts panel, the speed menu, the ANALYZE menu, the OPEN menu, the AUDIO OUTPUT list and the settings panel.
 

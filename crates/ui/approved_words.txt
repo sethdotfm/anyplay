@@ -4,6 +4,7 @@
 a
 access
 alarm
+all
 allow
 analysis
 analyze
@@ -22,6 +23,7 @@ cancel
 cannot
 cfr
 ch
+channel
 channels
 chroma
 clip
@@ -139,6 +141,7 @@ set
 settings
 shift
 short
+shortcuts
 signal
 since
 size
@@ -173,7 +176,11 @@ video
 w
 whole
 window
+windows
 x
+i
+n
+q
 speed
 r
 forward

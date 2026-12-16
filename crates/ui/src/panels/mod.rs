@@ -13,6 +13,7 @@ pub mod loudness;
 pub mod metadata_tab;
 pub mod meters;
 pub mod settings_panel;
+pub mod shortcuts;
 pub mod tabs;
 pub mod timeline;
 pub mod top_bar;

@@ -42,6 +42,15 @@ labels! {
         TAB_METADATA = "METADATA";
         PLAY_IN_THIS_WINDOW = "PLAY IN THIS WINDOW";
         OPEN_NEW_WINDOW = "OPEN NEW WINDOW";
+        NEW_WINDOW = "NEW WINDOW";
+        CLOSE_WINDOW = "CLOSE WINDOW";
+        CLOSE_ALL_WINDOWS = "CLOSE ALL WINDOWS";
+        SHORTCUTS = "SHORTCUTS";
+        PLAY_OR_STOP = "PLAY OR STOP";
+        SET_IN = "SET IN";
+        SET_OUT = "SET OUT";
+        RESET_RANGE = "RESET RANGE";
+        CHANNEL_KEY = "CHANNEL {n}";
         SETTINGS = "SETTINGS";
         ON = "ON";
         OFF = "OFF";
@@ -259,6 +268,12 @@ labels! {
         KEY_O = "O";
         KEY_W = "W";
         KEY_A = "A";
+        KEY_I = "I";
+        KEY_X = "X";
+        KEY_N = "N";
+        KEY_Q = "Q";
+        KEY_COMMA = ",";
+        KEY_SLASH = "/";
     }
 }
 
@@ -292,6 +307,11 @@ pub fn with_unit(value: impl std::fmt::Display, unit: &str) -> String {
 /// "16 CH".
 pub fn channel_count(channels: u32) -> String {
     CHANNEL_COUNT.replace("{n}", &channels.to_string())
+}
+
+/// "CHANNEL 3", the shortcuts list entry for the number keys.
+pub fn channel_key(channel: usize) -> String {
+    CHANNEL_KEY.replace("{n}", &channel.to_string())
 }
 
 pub fn ch(channel: usize) -> String {

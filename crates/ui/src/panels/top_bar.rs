@@ -52,10 +52,11 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     };
     let close_w = compact_width(ui, word);
     let close = row(open.right() + theme::SPACE_4, close_w);
-    let key_close = labels::shortcut(&[labels::modifier(), labels::KEY_W]);
+    // Cmd+W closes the window, so only EXIT carries it.
+    let key_exit = labels::shortcut(&[labels::modifier(), labels::KEY_W]);
     let mut button = Button::new(word).size(Size::Compact).hover_color(hover);
-    if !empty {
-        button = button.key_hint(&key_close);
+    if empty {
+        button = button.key_hint(&key_exit);
     }
     if at(ui, close, |ui| button.show(ui).pressed) {
         cx.actions.push(action);

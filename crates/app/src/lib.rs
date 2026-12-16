@@ -9,6 +9,7 @@ pub mod dialog;
 pub mod drop;
 pub mod faults;
 pub mod info;
+pub mod ipc;
 pub mod keys;
 pub mod live;
 pub mod measure;

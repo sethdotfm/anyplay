@@ -8,8 +8,16 @@ pub enum Action {
     OpenFileDialog,
     OpenCamera,
     Close,
-    /// EXIT with nothing open: close this window.
+    /// EXIT with nothing open, and Cmd+W: close this window. Any open file closes with it.
     Exit,
+    /// Cmd+N: start an empty window as a separate process.
+    NewWindow,
+    /// Cmd+Q: tell every other AnyPlay window to close, then close this one.
+    QuitAll,
+    /// Cmd+, : open the settings panel.
+    OpenSettings,
+    /// Cmd+/ : show or hide the shortcuts panel.
+    ToggleShortcuts,
     Play,
     Stop,
     PlayBackward,

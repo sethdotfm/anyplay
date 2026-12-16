@@ -261,6 +261,7 @@ fn view_model_covers_spec() {
         drop,           // 7.10
         settings,       // 7.12
         settings_open,  // 7.12
+        shortcuts,      // 7.12: the rows of the shortcuts panel
     } = testing::faulty_file();
     let _ = (
         session,
@@ -285,6 +286,7 @@ fn view_model_covers_spec() {
         drop,
         settings,
         settings_open,
+        shortcuts,
     );
 
     let Tabs {
