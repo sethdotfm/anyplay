@@ -332,10 +332,9 @@ fn view_model_covers_spec() {
         FaultKind::NoAudioInputPermission,
         FaultKind::NoAudioOutput,
         FaultKind::MoreThan32Channels,
-        FaultKind::NoAudioInFile,
         FaultKind::OneFileOnly,
     ];
-    assert_eq!(kinds.len(), 18, "SPEC 9 lists 18 rows with an annunciator");
+    assert_eq!(kinds.len(), 17, "SPEC 9 lists 17 rows with an annunciator");
     for kind in kinds {
         match kind {
             FaultKind::ChNoSignal(_)
@@ -354,7 +353,6 @@ fn view_model_covers_spec() {
             | FaultKind::NoAudioInputPermission
             | FaultKind::NoAudioOutput
             | FaultKind::MoreThan32Channels
-            | FaultKind::NoAudioInFile
             | FaultKind::OneFileOnly => {}
         }
         let fault = Fault::new(kind);
@@ -385,7 +383,6 @@ fn fault_levels_and_evidence_follow_spec_9_and_7_4() {
         StatsNotAvailable,
         NoAudioOutput,
         MoreThan32Channels,
-        NoAudioInFile,
         OneFileOnly,
     ];
     for k in warnings {
@@ -428,4 +425,35 @@ fn disabled_region_disables_its_buttons() {
     h.get_by_label(labels::PLAY).click();
     h.run();
     assert_eq!(*h.state(), 0);
+}
+
+/// A file without audio is a normal file, so no state of SPEC 9 names it. No wildcard: the match
+/// stops compiling if the variant comes back.
+#[test]
+fn no_audio_is_not_a_fault_kind() {
+    fn is_audio_alarm(kind: &FaultKind) -> bool {
+        match kind {
+            FaultKind::ChNoSignal(_)
+            | FaultKind::ChClip(_)
+            | FaultKind::TruePeak
+            | FaultKind::NoAudioOutput
+            | FaultKind::MoreThan32Channels => true,
+            FaultKind::ColorAssumed
+            | FaultKind::DroppedFrames
+            | FaultKind::DecodeError
+            | FaultKind::CannotPlayThisFile
+            | FaultKind::FileNotFound
+            | FaultKind::CannotReadFile
+            | FaultKind::StatsNotAvailable
+            | FaultKind::MeasurementFailed
+            | FaultKind::CameraDisconnected
+            | FaultKind::NoCameraPermission
+            | FaultKind::NoAudioInputPermission
+            | FaultKind::OneFileOnly => false,
+        }
+    }
+    assert!(!is_audio_alarm(&FaultKind::OneFileOnly));
+    let vm = testing::no_audio_file();
+    assert!(vm.faults.is_empty(), "no audio raises no alarm");
+    assert!(!format!("{:?}", vm.faults).contains("NoAudio"));
 }

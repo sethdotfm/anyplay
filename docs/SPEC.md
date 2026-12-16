@@ -219,6 +219,8 @@ Number keys 1 to 9 and 0 do the mode action on channels 1 to 10.
 
 Each channel shows the items that DESIGN.md lists for a meter channel. Brackets group the channels of one track and name it, for example "TRACK 2 · 5.1". Mono tracks that are next to each other share one bracket, for example "TRACKS 1-16 · MONO".
 
+When the file or the live input has no audio, the meter area shows "NO AUDIO" in grey secondary text, centred, with no bars. The mode row is disabled, the loudness cells show no value, and the fault strip shows nothing for it.
+
 ### 7.6 Loudness cells
 
 Four cells show momentary, short-term and integrated loudness and true peak for one source. The caption names the source. The source follows the monitor pair (section 6.2).
@@ -372,10 +374,11 @@ Normal is grey. This table is the complete list of states that have amber or red
 | NO CAMERA PERMISSION, NO AUDIO INPUT PERMISSION | Warning | Yes | Picture area | System denied access | Next open |
 | NO AUDIO OUTPUT | Caution | Yes | | No output device | Device returns |
 | MORE THAN 32 CHANNELS | Caution | Yes | Meters | Channel count above 32 | Never |
-| NO AUDIO IN FILE | Caution | Yes | Meters | No audio track | Never |
 | ONE FILE ONLY | Caution | Yes | | A drop had more than one file | Next open or 10 s |
 
 The "~" mark on an approximate frame number is grey. It is not a fault.
+
+A file or live input with no audio is not a fault. The meter area shows the grey note "NO AUDIO" (section 7.5).
 
 A read error during playback puts the session in Failed and runs the release steps, so the file handle is free even after an error.
 

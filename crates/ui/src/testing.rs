@@ -144,11 +144,10 @@ pub fn live() -> ViewModel {
     }
 }
 
-/// A file with no audio track.
+/// A file with no audio track. It is not a fault.
 pub fn no_audio_file() -> ViewModel {
     let mut vm = normal_file();
     vm.audio = Audio::default();
     vm.loudness = Loudness::default();
-    vm.faults = vec![Fault::new(FaultKind::NoAudioInFile)];
     vm
 }

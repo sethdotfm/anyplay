@@ -2,7 +2,7 @@
 
 use crate::action::Action;
 use crate::labels;
-use crate::model::{Channel, Mode, Session, Side, Track};
+use crate::model::{Channel, Mode, Side, Track};
 use crate::shell::Cx;
 use crate::theme::{self, TextToken};
 use crate::widgets::button::{Button, Size};
@@ -413,17 +413,12 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     mode_row(ui, cx, &l.modes, has_audio && ui.is_enabled());
 
     if !has_audio {
-        let caption = if cx.vm.session == Session::Live {
-            labels::NO_AUDIO
-        } else {
-            labels::NO_AUDIO_IN_FILE
-        };
         let area = Rect::from_min_max(
             l.scale.left_top(),
             pos2(rect.right() - theme::S3, l.scale.bottom()),
         );
         let g = ui.painter().layout_no_wrap(
-            caption.to_owned(),
+            labels::NO_AUDIO.to_owned(),
             crate::widgets::font(&theme::LABEL),
             theme::TEXT_SECONDARY,
         );

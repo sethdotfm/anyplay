@@ -188,12 +188,6 @@ fn view_names_the_loudness_source_and_flags_odd_files() {
         "TRACK 1 · 5.1"
     );
 
-    let mut none = snapshot(0);
-    none.tracks.clear();
-    let v = AudioState::default().view(&none, -1.0, 0.0);
-    assert_eq!(v.faults, vec![Fault::new(FaultKind::NoAudioInFile)]);
-    assert!(v.audio.channels.is_empty());
-
     let mut many = snapshot(32);
     many.tracks.push(TrackInfo {
         channels: 2,
@@ -475,4 +469,18 @@ fn caption_follows_the_monitor_pair_and_hides_internal_layout_names() {
             .source,
         "TRACK 1 · STEREO"
     );
+}
+
+#[test]
+fn no_audio_file_raises_no_fault() {
+    let mut none = snapshot(0);
+    none.tracks.clear();
+    let mut st = AudioState::default();
+    for position in [0.0, 1.0, 5.0] {
+        let v = st.view(&none, -1.0, position);
+        assert!(v.faults.is_empty(), "{:?}", v.faults);
+        assert!(v.audio.channels.is_empty());
+        assert!(v.audio.tracks.is_empty());
+        assert_eq!(v.loudness.integrated_lufs, None);
+    }
 }

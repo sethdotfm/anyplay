@@ -130,14 +130,11 @@ impl AudioState {
         let total: u32 = snap.tracks.iter().map(|t| t.channels).sum();
         let shown = snap.channels.len() as u32;
         self.ensure(shown);
-        let mut faults = Vec::new();
+        // No audio is a normal state: the meters show a grey note, not an alarm.
         if snap.tracks.is_empty() {
-            faults.push(Fault::new(FaultKind::NoAudioInFile));
-            return AudioView {
-                faults,
-                ..AudioView::none()
-            };
+            return AudioView::none();
         }
+        let mut faults = Vec::new();
         if snap.channels_not_shown > 0 || total > shown {
             faults.push(Fault::new(FaultKind::MoreThan32Channels));
         }
