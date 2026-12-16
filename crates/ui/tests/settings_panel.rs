@@ -214,6 +214,28 @@ fn switch_shows_off_and_on() {
 }
 
 #[test]
+fn ballistics_select_sends_the_choice() {
+    let mut h = open(model(), W1440);
+    let words = [
+        labels::DIGITAL_PEAK,
+        labels::VU,
+        labels::PPM_I,
+        labels::PPM_II,
+    ];
+    let widths: Vec<f32> = words
+        .iter()
+        .map(|l| h.get_by_label(l).rect().width())
+        .collect();
+    assert_eq!(widths, [128.0, 48.0, 72.0, 72.0]);
+    let p = h.get_by_label(labels::PPM_II).rect().center();
+    press_at(&mut h, p);
+    assert_eq!(
+        h.state().actions,
+        [Action::SetSetting(Setting::Ballistics(Ballistics::PpmII))]
+    );
+}
+
+#[test]
 fn selected_segment_uses_latch() {
     let h = open(model(), W1440);
     // PLAY ON OPEN is off, HARDWARE DECODE is on, COLOR CORRECTION is off.

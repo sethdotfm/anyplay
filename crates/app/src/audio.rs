@@ -3,7 +3,7 @@
 //! holds the parts that need no libmpv.
 
 use anyplay_meters::graph::{Monitor, Route};
-use anyplay_meters::model::{ChannelMeter, MeterEvent, MeterEventKind};
+use anyplay_meters::model::{Ballistics, ChannelMeter, MeterEvent, MeterEventKind};
 use anyplay_meters::parse::{
     Loudness as TapLoudness, LoudnessSource, integrated_reading, window_reading,
 };
@@ -39,6 +39,8 @@ pub struct AudioSnapshot {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AudioCmd {
     SetMonitor(Monitor),
+    /// How the bars move. The player keeps it for the next file too.
+    SetBallistics(Ballistics),
     /// RESET: peaks, clips and fault times.
     Reset,
     /// Restart the loudness stages so INTEGRATED and TRUE PEAK count from here. A seek does it

@@ -301,6 +301,7 @@ fn view_model_covers_spec() {
         display_color_correction,
         audio_output,
         alpha_background, // 7.12
+        ballistics,       // 6.2
     } = Settings::default();
     let _ = (
         play_on_open,
@@ -308,6 +309,7 @@ fn view_model_covers_spec() {
         display_color_correction,
         audio_output,
         alpha_background,
+        ballistics,
     );
     let Transport {
         playing,
@@ -757,4 +759,130 @@ fn no_settings_sheet() {
         h.run();
         assert_eq!(h.state().actions, [Action::Play], "{size:?}");
     }
+}
+
+fn meter_handle_point(h: &Harness<App>) -> egui::Pos2 {
+    let r = regions(h);
+    // Over the loudness caption side of the divider, in the middle of the column.
+    egui::pos2(r.right.center().x, r.meters.bottom())
+}
+
+fn meter_actions(h: &Harness<App>) -> Vec<Option<f32>> {
+    h.state()
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::SetMeterHeight(v) => Some(*v),
+            _ => None,
+        })
+        .collect()
+}
+
+fn tab_content(r: &Regions) -> f32 {
+    r.tabs.height() - theme::TAB_H - 2.0 * theme::SPACE_2
+}
+
+#[test]
+fn meter_split_drag_changes_height() {
+    let mut h = harness(testing::normal_file(), [1440.0, 900.0]);
+    h.run();
+    let before = regions(&h);
+    assert_eq!(anyplay_ui::shell::ViewState::default().meter_height, None);
+    let start = meter_handle_point(&h);
+    drag(&mut h, start, start + egui::vec2(0.0, 40.0));
+    h.run();
+    let after = regions(&h);
+    assert_eq!(after.meters.height(), before.meters.height() + 40.0);
+    // The tabs give the height back, and the loudness band keeps its size.
+    assert_eq!(after.tabs.height(), before.tabs.height() - 40.0);
+    assert_eq!(after.loudness.height(), before.loudness.height());
+    assert_eq!(meter_actions(&h), [Some(after.meters.height())]);
+    // A drag up gives the meters less.
+    h.state_mut().actions.clear();
+    let start = meter_handle_point(&h);
+    drag(&mut h, start, start - egui::vec2(0.0, 25.0));
+    h.run();
+    assert_eq!(regions(&h).meters.height(), after.meters.height() - 25.0);
+    // A press away from the handle does not move the split.
+    h.state_mut().actions.clear();
+    let away = meter_handle_point(&h) + egui::vec2(0.0, 6.0 * theme::METER_HANDLE_HEIGHT);
+    let kept = regions(&h).meters.height();
+    drag(&mut h, away, away + egui::vec2(0.0, 30.0));
+    h.run();
+    assert_eq!(regions(&h).meters.height(), kept);
+    assert!(meter_actions(&h).is_empty());
+}
+
+#[test]
+fn meter_height_respects_both_minimums() {
+    use anyplay_ui::panels::meters::section_height;
+    for size in SIZES {
+        let mut h = harness(testing::normal_file(), size);
+        h.run();
+        let start = meter_handle_point(&h);
+        // Far up: the bars keep 120 px.
+        drag(&mut h, start, egui::pos2(start.x, 0.0));
+        h.run();
+        let r = regions(&h);
+        assert_eq!(
+            r.meters.height(),
+            section_height(theme::METER_BAR_MIN_HEIGHT)
+        );
+        // Far down: the tab content keeps 160 px.
+        let start = meter_handle_point(&h);
+        drag(&mut h, start, egui::pos2(start.x, size[1]));
+        h.run();
+        let r = regions(&h);
+        assert_eq!(
+            tab_content(&r),
+            theme::TABS_CONTENT_DRAG_MIN_HEIGHT,
+            "{size:?}"
+        );
+        assert_eq!(r.loudness.height(), theme::LOUDNESS_SECTION_HEIGHT);
+        assert_eq!(r.tabs.bottom(), r.right.bottom());
+    }
+    assert_eq!(theme::METER_BAR_MIN_HEIGHT, 120.0);
+    assert_eq!(theme::TABS_CONTENT_DRAG_MIN_HEIGHT, 160.0);
+    // A saved height that no longer fits the window is clamped, and a bad one is the minimum.
+    let right = 700.0;
+    let max = right
+        - theme::LOUDNESS_SECTION_HEIGHT
+        - (theme::TAB_H + theme::TABS_CONTENT_DRAG_MIN_HEIGHT + 2.0 * theme::SPACE_2);
+    use anyplay_ui::shell::clamp_meter_height;
+    assert_eq!(clamp_meter_height(10_000.0, right), max);
+    assert_eq!(
+        clamp_meter_height(f32::NAN, right),
+        section_height(theme::METER_BAR_MIN_HEIGHT)
+    );
+    // A window too short for both minimums keeps the meters' minimum.
+    assert_eq!(
+        clamp_meter_height(300.0, 200.0),
+        section_height(theme::METER_BAR_MIN_HEIGHT)
+    );
+}
+
+#[test]
+fn meter_split_double_click_resets() {
+    let mut h = harness_stepped(testing::normal_file(), [1440.0, 900.0], 0.02);
+    h.run();
+    let default = regions(&h).meters.height();
+    let start = meter_handle_point(&h);
+    drag(&mut h, start, start + egui::vec2(0.0, 50.0));
+    h.run();
+    assert_ne!(regions(&h).meters.height(), default);
+    h.state_mut().actions.clear();
+    let p = meter_handle_point(&h);
+    h.hover_at(p);
+    h.run();
+    // One frame for each press and release, inside egui's double click limit.
+    for _ in 0..2 {
+        h.drag_at(p);
+        h.step();
+        h.drop_at(p);
+        h.step();
+    }
+    h.run();
+    assert_eq!(regions(&h).meters.height(), default);
+    assert_eq!(h.state().shell.view.meter_height, None);
+    assert_eq!(meter_actions(&h), [None]);
 }

@@ -383,6 +383,11 @@ pub const LEFT_COLUMN_MIN_WIDTH: f32 = 800.0;
 /// The hit area of the handle, centered on the column's left divider.
 pub const COLUMN_HANDLE_WIDTH: f32 = 8.0;
 pub const COLUMN_HANDLE_HOVER: Color32 = TEXT_MUTED;
+/// The hit area of the handle between the meters and the tabs, centered on the divider under the meters.
+pub const METER_HANDLE_HEIGHT: f32 = 8.0;
+pub const METER_HANDLE_HOVER: Color32 = TEXT_MUTED;
+/// The tab content never gets less than this when the operator drags the meter split.
+pub const TABS_CONTENT_DRAG_MIN_HEIGHT: f32 = 160.0;
 pub const METER_BAR_MIN_HEIGHT: f32 = 120.0;
 pub const METER_BAR_MAX_WIDTH: f32 = 40.0;
 /// Fits the widest alpha view, FILL + KEY, so the control keeps its size on each press.
@@ -474,6 +479,7 @@ pub const SIZES: &[(&str, f32)] = &[
     ("transport-band-height", TRANSPORT_BAND_HEIGHT),
     ("loudness-section-height", LOUDNESS_SECTION_HEIGHT),
     ("tabs-content-min-height", TABS_CONTENT_MIN_HEIGHT),
+    ("tabs-content-drag-min-height", TABS_CONTENT_DRAG_MIN_HEIGHT),
     ("drop-border-width", DROP_BORDER_WIDTH),
 ];
 
@@ -909,6 +915,20 @@ pub const COMPONENTS: &[(&str, Component)] = &[
         "column-handle-hover",
         Component {
             background: Some(COLUMN_HANDLE_HOVER),
+            ..NONE
+        },
+    ),
+    (
+        "meter-handle",
+        Component {
+            height: Some(METER_HANDLE_HEIGHT),
+            ..NONE
+        },
+    ),
+    (
+        "meter-handle-hover",
+        Component {
+            background: Some(METER_HANDLE_HOVER),
             ..NONE
         },
     ),

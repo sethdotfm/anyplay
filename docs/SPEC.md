@@ -143,7 +143,12 @@ Both layouts are first-class: many mono tracks (MXF) and one multichannel track 
 
 For each channel:
 
-- a sample peak bar with peak hold (2 seconds), fall rate 20 dB per second
+- a sample peak bar with peak hold (2 seconds), fall rate 20 dB per second. The BALLISTICS setting (section 7.12) changes how the bar moves:
+  - DIGITAL PEAK (default): instant rise, 20 dB per second fall.
+  - VU (IEC 60268-17): reaches 99% of a steady level in 300 ms, and returns at the same rate.
+  - PPM I (DIN 45406, IEC 60268-10 Type I): 10 ms integration time, falls 20 dB in 1.5 s.
+  - PPM II (BBC and EBU, IEC 60268-10 Type IIb): 10 ms integration time, falls 24 dB in 2.8 s.
+  - The ballistics shape the bar only. Peak hold, CLIP, TRUE PEAK and the highest peak stay sample-true, and the values that the analysis records do not change.
 - an RMS bar inside the peak bar (300 ms window)
 - the highest sample peak since the last reset, as a number
 - the NO SIGNAL and CLIP states (section 9)
@@ -159,7 +164,7 @@ The scale goes from 0 to -60 dBFS with marks at 0, -6, -12, -20, -30, -40 and -6
 
 ### 6.3 Monitor, solo and mute
 
-- Each channel has one route: L (left output), R (right output), M (both outputs at equal gain) or X (off). The default is channel 1 on L and channel 2 on R, or channel 1 on M if there is one channel. Several channels can share a side, and they sum at equal gain. A marker under each meter shows the route, and a press on it moves it in the order L, R, M, X. The marker always shows the route that the audio uses. A plain pair (one channel on L and one on R, or one channel on M) is the monitor pair of the loudness source; any other mix is the "MONITOR MIX".
+- Each channel has one route: L (left output), R (right output), M (both outputs at equal gain) or X (off). The default is channel 1 on L and channel 2 on R, or channel 1 on M if there is one channel. Several channels can share a side, and they sum at equal gain. A marker under each meter shows the route, and a press on it moves it in the order L, R, M, X. The marker always shows the route that the audio uses, and it changes on the next frame even when the file is paused. In MONITOR mode a press on the meter or a number key does the same as a press on the marker. A plain pair (one channel on L and one on R, or one channel on M) is the monitor pair of the loudness source; any other mix is the "MONITOR MIX". One channel on M reads "CH 1 MONO", never "CH 1+1".
 - Soloed channels play on both outputs at equal level and replace the monitor pair until the solo set is empty.
 - Mute removes a channel from the outputs and does not change the meters.
 - The operator does all three with the mode row (section 7.5).
@@ -203,6 +208,8 @@ This section says what each region does. It does not repeat the values in DESIGN
 In the Empty state the picture area shows OPEN FILE, OPEN CAMERA and one line of help. The other regions keep their place and show as disabled, so that the layout does not move on open.
 
 The right column has a drag handle on its left edge. The operator drags it to set the column width, from 440 px to half the window, and the left column always keeps 800 px so the transport stays on one row. The default is 560 px (480 px at the 1280 px minimum window). A double click on the handle resets the default. The width saves to the settings file at the end of the drag and comes back at the next start. In the right column the loudness section stays one row; the tab area and the meter bars each have a minimum height (180 px of tab content, 120 px of bar), and the height left over is shared in equal parts between them.
+
+A second drag handle sits on the divider under the meters. The operator drags it to give the meters more or less height. The bars keep at least 120 px and the tab content keeps at least 160 px when the operator drags. A double click on the handle returns to the equal share. The height saves to the settings file at the end of the drag and comes back at the next start. When the window changes size the saved height is clamped to the two minimums, and with no saved height the spare height is shared equally as before.
 
 ### 7.3 Top bar
 
@@ -355,6 +362,7 @@ The panel has one row for each setting. The name is at the left and its state is
 | Color correction | OFF and ON | Off | Uses the display ICC profile. When on, the COLOR tab says so |
 | Audio output | A button with the device name and a caret | System device | Selects the output device |
 | Alpha background | CHECKERBOARD, BLACK, WHITE and GRAY, four joined segments | Checkerboard | What shows behind transparent pixels. Applies to the picture at once |
+| Ballistics | DIGITAL PEAK, VU, PPM I and PPM II, four joined segments | Digital peak | How the meter bars move (section 6.2). Applies at once |
 
 - The chosen segment is latched (neutral fill, never the accent). A press on the other segment changes the setting and saves it at once. A press on the chosen segment does nothing. No setting waits for a device.
 - A press on the AUDIO OUTPUT button reads the devices again and shows them in a list under the button. SYSTEM DEVICE is always the first row, so the list never opens empty. A long device name wraps to a second line, on the button and in the list, and the row grows. The name is not cut. A press on a row selects it and closes the list. Esc closes the list first, then the panel.

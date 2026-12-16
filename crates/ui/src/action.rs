@@ -1,6 +1,6 @@
 //! What the UI asks `app` to do. The UI never changes the session itself.
 
-use crate::model::{AlphaBackground, AlphaView, FaultKind, Tab};
+use crate::model::{AlphaBackground, AlphaView, Ballistics, FaultKind, Tab};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -71,6 +71,8 @@ pub enum Action {
     SetSetting(Setting),
     /// Pixels. Sent when a drag of the right column handle ends, and on the reset by double click.
     SetRightWidth(f32),
+    /// The meter section's height in pixels, once at the end of a drag. `None` is the shared default.
+    SetMeterHeight(Option<f32>),
     /// A press on ALPHA VIEW or its key: the view to show next (SPEC 7.15).
     SetAlphaView(AlphaView),
     /// The AUDIO OUTPUT list opened, so `app` reads the output devices again.
@@ -86,4 +88,5 @@ pub enum Setting {
     /// Index into the audio output options.
     AudioOutput(usize),
     AlphaBackground(AlphaBackground),
+    Ballistics(Ballistics),
 }

@@ -216,6 +216,11 @@ labels! {
         ALPHA_BACKGROUND = "ALPHA BACKGROUND";
         ALPHA_VIEW = "ALPHA VIEW";
         ALPHA = "ALPHA";
+        BALLISTICS = "BALLISTICS";
+        DIGITAL_PEAK = "DIGITAL PEAK";
+        VU = "VU";
+        PPM_I = "PPM I";
+        PPM_II = "PPM II";
     }
 
     // Lines of help and error reasons. One sentence each, STE style.

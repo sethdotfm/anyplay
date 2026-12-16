@@ -16,6 +16,10 @@ use egui::{Align, Color32, CursorIcon, Layout, Pos2, Rect, Sense, Stroke, Ui, Ui
 pub const TABS_MIN_HEIGHT: f32 =
     theme::TAB_H + theme::TABS_CONTENT_MIN_HEIGHT + 2.0 * theme::SPACE_2;
 
+/// The tab strip with the tab content at its drag minimum. The operator can pull the split down to here.
+pub const TABS_DRAG_MIN_HEIGHT: f32 =
+    theme::TAB_H + theme::TABS_CONTENT_DRAG_MIN_HEIGHT + 2.0 * theme::SPACE_2;
+
 /// Names the events of one sidebar entry: the same kind and channel set. A timeline mark and a
 /// sidebar entry link through it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +61,22 @@ pub struct ViewState {
     pub speed_click: Option<f64>,
     /// Pixels, as the operator dragged it. `None` is the default width. The window clamps it.
     pub right_width: Option<f32>,
+    /// The meter section's height in pixels, as the operator dragged it. `None` shares the spare
+    /// height equally. The window clamps it.
+    pub meter_height: Option<f32>,
+}
+
+/// The meter section height for a right column `right_height` tall: the bars keep their minimum
+/// and the tab content keeps its drag minimum. A value that is not finite gives the minimum, and
+/// a column too short for both keeps the meters' minimum.
+pub fn clamp_meter_height(height: f32, right_height: f32) -> f32 {
+    let min = meters::section_height(theme::METER_BAR_MIN_HEIGHT);
+    let max = (right_height - theme::LOUDNESS_SECTION_HEIGHT - TABS_DRAG_MIN_HEIGHT).max(min);
+    if height.is_finite() {
+        height.clamp(min, max)
+    } else {
+        min
+    }
 }
 
 /// The right column width for a window: from the minimum token to half the window, less if the
@@ -149,6 +169,11 @@ impl Regions {
 
     /// The regions with the right column `right_width` wide, clamped to the window.
     pub fn layout(window: Rect, right_width: f32) -> Self {
+        Self::layout_with(window, right_width, None)
+    }
+
+    /// As `layout`, with the meter section at `meter_height` pixels when the operator set one.
+    pub fn layout_with(window: Rect, right_width: f32, meter_height: Option<f32>) -> Self {
         let top_bar = Rect::from_min_size(window.min, vec2(window.width(), theme::TOP_BAR_HEIGHT));
         let fact_strip = Rect::from_min_size(
             top_bar.left_bottom(),
@@ -186,7 +211,11 @@ impl Regions {
         let spare =
             (right.height() - theme::LOUDNESS_SECTION_HEIGHT - meters_min - TABS_MIN_HEIGHT)
                 .max(0.0);
-        let meters_height = (meters_min + spare / 2.0).min(right.height());
+        let meters_height = match meter_height {
+            Some(h) => clamp_meter_height(h, right.height()),
+            None => meters_min + spare / 2.0,
+        }
+        .min(right.height());
         let meters = Rect::from_min_size(right.min, vec2(right.width(), meters_height));
         let loudness = Rect::from_min_size(
             meters.left_bottom(),
@@ -299,13 +328,51 @@ fn column_handle(ui: &Ui, cx: &mut Cx, regions: &Regions, window: Rect) {
     }
 }
 
+/// The drag handle under the meters. It only moves the layout, so it works in every state.
+fn meter_handle(ui: &Ui, cx: &mut Cx, regions: &Regions) {
+    let y = regions.meters.bottom();
+    let half = theme::METER_HANDLE_HEIGHT / 2.0;
+    let rect = Rect::from_min_max(
+        Pos2::new(regions.right.left(), y - half),
+        Pos2::new(regions.right.right(), y + half),
+    );
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with("meter_handle"),
+        Sense::click_and_drag(),
+    );
+    if response.double_clicked() {
+        cx.view.meter_height = None;
+        cx.actions.push(Action::SetMeterHeight(None));
+    } else if response.dragged() {
+        let height = regions.meters.height() + response.drag_delta().y;
+        cx.view.meter_height = Some(clamp_meter_height(height, regions.right.height()));
+    }
+    if response.drag_stopped()
+        && let Some(height) = cx.view.meter_height
+    {
+        cx.actions.push(Action::SetMeterHeight(Some(height)));
+    }
+    if response.hovered() || response.dragged() {
+        ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
+        ui.painter().line_segment(
+            [
+                Pos2::new(regions.right.left(), y),
+                Pos2::new(regions.right.right(), y),
+            ],
+            Stroke::new(theme::STROKE_THICK, theme::METER_HANDLE_HOVER),
+        );
+    }
+}
+
 impl Shell {
     pub fn show(&mut self, ui: &mut Ui, vm: &ViewModel) -> Output {
         // The whole window, not the margin that a parent frame may leave around `ui`.
         let window = ui.ctx().content_rect();
-        let regions = Regions::layout(
+        let regions = Regions::layout_with(
             window,
             self.view.right_width.unwrap_or(theme::RIGHT_COLUMN_WIDTH),
+            self.view.meter_height,
         );
         let mut actions = Vec::new();
         let empty_state = vm.session == Session::Empty;
@@ -403,6 +470,7 @@ impl Shell {
         divider(ui, regions.right.left_top(), regions.right.left_bottom());
         // Over the regions it borders, under the overlays.
         column_handle(ui, &mut cx, &regions, window);
+        meter_handle(ui, &mut cx, &regions);
 
         // PANEL: drop_overlay
         drop_overlay::show(ui, &mut cx, window);

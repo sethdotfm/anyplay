@@ -3,10 +3,11 @@
 
 use crate::live::Memory;
 use crate::session::{Factory, Player};
+use anyplay_meters::model::Ballistics as MeterBallistics;
 use anyplay_player::{Core, Options};
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
-use anyplay_ui::model::{AlphaBackground, Selector, Settings as UiSettings};
+use anyplay_ui::model::{AlphaBackground, Ballistics, Selector, Settings as UiSettings};
 use serde_json::{Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,6 +25,19 @@ pub struct Settings {
     pub right_width: Option<u32>,
     /// Applies to the picture at once: the alpha pass draws it, not mpv.
     pub alpha_background: AlphaBackground,
+    /// How the meter bars move. Applies at once.
+    pub ballistics: Ballistics,
+    /// The meter section height in whole pixels. `None` is the shared default; the window clamps it.
+    pub meter_height: Option<u32>,
+}
+
+fn ballistics_word(b: Ballistics) -> &'static str {
+    match b {
+        Ballistics::DigitalPeak => "digital_peak",
+        Ballistics::Vu => "vu",
+        Ballistics::PpmI => "ppm_type_1",
+        Ballistics::PpmII => "ppm_type_2",
+    }
 }
 
 /// The words of the settings file, so the file stays readable and a label change cannot break it.
@@ -71,6 +85,34 @@ impl Settings {
                         .find(|a| alpha_background_word(*a) == w)
                 })
                 .unwrap_or_default(),
+            ballistics: v
+                .get("ballistics")
+                .and_then(Value::as_str)
+                .and_then(|w| {
+                    Ballistics::ALL
+                        .into_iter()
+                        .find(|b| ballistics_word(*b) == w)
+                })
+                .unwrap_or_default(),
+            meter_height: v
+                .get("meter_height")
+                .and_then(Value::as_u64)
+                .filter(|h| (1..=RIGHT_WIDTH_LIMIT).contains(h))
+                .map(|h| h as u32),
+        }
+    }
+
+    pub fn meter_height(&self) -> Option<f32> {
+        self.meter_height.map(|h| h as f32)
+    }
+
+    /// The rules for the meter model: the UI crate holds the choice, the meters crate the maths.
+    pub fn meter_ballistics(&self) -> MeterBallistics {
+        match self.ballistics {
+            Ballistics::DigitalPeak => MeterBallistics::DigitalPeak,
+            Ballistics::Vu => MeterBallistics::Vu,
+            Ballistics::PpmI => MeterBallistics::PpmTypeI,
+            Ballistics::PpmII => MeterBallistics::PpmTypeII,
         }
     }
 
@@ -91,6 +133,7 @@ impl Settings {
                     .map(|d| d.name.clone());
             }
             Setting::AlphaBackground(a) => self.alpha_background = a,
+            Setting::Ballistics(b) => self.ballistics = b,
         }
     }
 
@@ -129,6 +172,7 @@ impl Settings {
                 selected: Some(selected),
             },
             alpha_background: self.alpha_background,
+            ballistics: self.ballistics,
         }
     }
 }
@@ -241,6 +285,8 @@ impl Store {
             "audio_output": settings.audio_output,
             "right_width": settings.right_width,
             "alpha_background": alpha_background_word(settings.alpha_background),
+            "ballistics": ballistics_word(settings.ballistics),
+            "meter_height": settings.meter_height,
             "live": memory.to_json(),
         }))
         .map_err(io::Error::other)?;
@@ -299,6 +345,21 @@ impl Persist {
         let width = Some((width.round() as u64).min(RIGHT_WIDTH_LIMIT) as u32);
         if self.settings.right_width != width {
             self.settings.right_width = width;
+            self.save(memory);
+        }
+    }
+
+    /// The UI sends this once, at the end of a drag or on the reset (`None`), so it writes at once.
+    pub fn set_meter_height(&mut self, height: Option<f32>, memory: &Memory) {
+        let height = match height {
+            Some(h) if h.is_finite() && h >= 1.0 => {
+                Some((h.round() as u64).min(RIGHT_WIDTH_LIMIT) as u32)
+            }
+            Some(_) => return,
+            None => None,
+        };
+        if self.settings.meter_height != height {
+            self.settings.meter_height = height;
             self.save(memory);
         }
     }

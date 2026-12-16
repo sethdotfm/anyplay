@@ -149,6 +149,7 @@ sizes:
   transport-band-height: "80px"
   loudness-section-height: "128px"
   tabs-content-min-height: "180px"
+  tabs-content-drag-min-height: "160px"
   drop-border-width: "3px"
 components:
   button:
@@ -331,6 +332,10 @@ components:
     width: "8px"
   column-handle-hover:
     backgroundColor: "{colors.text-muted}"
+  meter-handle:
+    height: "8px"
+  meter-handle-hover:
+    backgroundColor: "{colors.text-muted}"
   meter-bar-min:
     height: "120px"
   meter-bar-max:
@@ -463,6 +468,7 @@ Radius 8px (`control`) on buttons, cells and inputs, 10px (`panel`) on menus and
 - **Meter channel**: clip light, bar (peak, RMS, hold, −20 dBFS reference line), channel number, monitor marker (L/R). Silent channel: number in `status-warn`. Muted: bar at 35% and number struck through. Soloed: number on the `latch` fill. The monitor markers L and R are `current`.
 - **Mode row**: SOLO, MUTE, MONITOR, RESET. The selected mode decides what a press on a channel does.
 - **Column handle**: no mark in the normal state, only the 1px divider. Hover and drag show a 2px `text-muted` line and the horizontal resize pointer.
+- **Meter handle**: sits on the divider under the meters, 8px tall. No mark in the normal state. Hover and drag show a 2px `text-muted` line and the vertical resize pointer. A double click resets the height. The bars keep at least 120px and the tab content at least 160px.
 - **Loudness cell**: caption, Mono value, unit. True peak turns yellow above the limit and red at clip.
 - **Readout table**: field name in secondary text, value right-aligned in Mono. A caution tag ("ASSUMED") sits after the value in `status-warn`.
 - **Timeline**: 36px track in the 52px band (12px above the track for tags and the IN and OUT caps, 4px below), played part in `surface-hover`. The to-end readout (`timeline-to-end`, 108px) sits at the right end of the band.
