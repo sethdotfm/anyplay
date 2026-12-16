@@ -458,10 +458,11 @@ impl AnyPlay {
             }
             Action::OpenFile(path) => self.session.open(&path),
             Action::Close => self.session.close(),
-            Action::Play => self.send(Cmd::Play),
-            Action::Stop => self.send(Cmd::Stop),
-            Action::PlayBackward => self.send(Cmd::PlayBackward),
-            Action::ShuttleForward => self.send(Cmd::ShuttleForward),
+            a @ (Action::Pause | Action::PlayBackward | Action::ShuttleForward) => {
+                if let Some(cmd) = crate::transport::cmd_for(&a) {
+                    self.send(cmd);
+                }
+            }
             Action::SetSpeed(s) => self.send(Cmd::SetSpeed(s)),
             Action::StepForward => self.send(Cmd::StepForward),
             Action::StepBack => self.send(Cmd::StepBack),

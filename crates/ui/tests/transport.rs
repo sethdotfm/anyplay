@@ -31,7 +31,8 @@ fn transport_buttons_return_actions() {
         (labels::GO_TO_START, Action::GoToStart),
         (labels::STEP_BACK, Action::StepBack),
         (labels::PLAY_BACKWARD, Action::PlayBackward),
-        (labels::PLAY, Action::Play),
+        (labels::PAUSE, Action::Pause),
+        (labels::PLAY_FORWARD, Action::ShuttleForward),
         (labels::STEP_FORWARD, Action::StepForward),
         (labels::GO_TO_END, Action::GoToEnd),
     ];
@@ -41,26 +42,27 @@ fn transport_buttons_return_actions() {
         assert_eq!(h.state().actions.len(), n + 1, "{label}");
         assert_eq!(h.state().actions.last(), Some(action), "{label}");
     }
-    // While playing, the 96 px button is STOP and returns Stop.
+    // PAUSE keeps its label and action while a play runs.
     let mut h = band(playing(), W1440);
-    assert!(h.query_by_label(labels::PLAY).is_none());
-    h.get_by_label(labels::STOP).click();
+    h.get_by_label(labels::PAUSE).click();
     h.run();
-    assert_eq!(h.state().actions, [Action::Stop]);
+    assert_eq!(h.state().actions, [Action::Pause]);
 }
 
+const SEVEN: [&str; 7] = [
+    labels::GO_TO_START,
+    labels::STEP_BACK,
+    labels::PLAY_BACKWARD,
+    labels::PAUSE,
+    labels::PLAY_FORWARD,
+    labels::STEP_FORWARD,
+    labels::GO_TO_END,
+];
+
 #[test]
-fn transport_has_the_six_buttons_of_the_mock() {
+fn transport_has_seven_buttons_in_order() {
     let h = band(testing::normal_file(), W1440);
-    let order = [
-        labels::GO_TO_START,
-        labels::STEP_BACK,
-        labels::PLAY_BACKWARD,
-        labels::PLAY,
-        labels::STEP_FORWARD,
-        labels::GO_TO_END,
-    ];
-    let rects: Vec<Rect> = order.iter().map(|l| h.get_by_label(l).rect()).collect();
+    let rects: Vec<Rect> = SEVEN.iter().map(|l| h.get_by_label(l).rect()).collect();
     for pair in rects.windows(2) {
         assert_eq!(
             pair[1].left() - pair[0].right(),
@@ -68,26 +70,62 @@ fn transport_has_the_six_buttons_of_the_mock() {
             "gap between buttons"
         );
     }
-    assert!(
-        h.query_by_label(labels::PLAY_FORWARD).is_none(),
-        "L is a key, not a button"
-    );
-    assert!(
-        h.query_by_label(labels::STOP).is_none(),
-        "no separate STOP button"
-    );
+    // PAUSE is one button for the whole play: no PLAY or STOP button comes and goes.
+    for state in [testing::normal_file(), playing()] {
+        let h = band(state, W1440);
+        for gone in [labels::PLAY, labels::STOP] {
+            assert!(h.query_by_label(gone).is_none(), "{gone}");
+        }
+        assert_eq!(h.query_all_by_label(labels::PAUSE).count(), 1);
+    }
+}
+
+#[test]
+fn seven_buttons_fit_at_1280() {
+    let mut vm = drop_frame();
+    vm.transport.timecode = "~10:04:41;13".into();
+    vm.transport.frame_approximate = true;
+    let mut h = band(vm, W1280);
+    h.run();
+    let r = region(W1280).transport;
+    let rects: Vec<Rect> = SEVEN.iter().map(|l| h.get_by_label(l).rect()).collect();
+    for (label, rect) in SEVEN.iter().zip(&rects) {
+        assert!(r.contains_rect(*rect), "{label}: {rect:?}");
+    }
+    let speed = speed_button(&h);
+    let end = rects[6].right();
+    for (text, rect) in text_rects(&h) {
+        if rect.right() > end && !rect.intersects(speed) {
+            assert!(
+                rect.left() >= end,
+                "{text:?} overlaps the buttons: {rect:?}"
+            );
+            assert!(rect.right() <= speed.left(), "{text:?} under SPEED");
+        }
+    }
+    // The labels fit their buttons (the fit rule of ticket 075): no caption is cut.
+    for (label, caption) in [
+        (labels::PLAY_BACKWARD, "BACKWARD"),
+        (labels::PAUSE, "PAUSE"),
+        (labels::PLAY_FORWARD, "FORWARD"),
+    ] {
+        let button = h.get_by_label(label).rect();
+        let cap = text_rect(&h, caption);
+        assert!(cap.width() <= button.width() - 8.0, "{label}: {cap:?}");
+    }
 }
 
 #[test]
 fn transport_button_sizes() {
     let h = band(testing::normal_file(), W1440);
     let expected = [
-        (labels::GO_TO_START, 56.0),
-        (labels::STEP_BACK, 56.0),
-        (labels::PLAY_BACKWARD, 72.0),
-        (labels::PLAY, 96.0),
-        (labels::STEP_FORWARD, 56.0),
-        (labels::GO_TO_END, 56.0),
+        (labels::GO_TO_START, 48.0),
+        (labels::STEP_BACK, 48.0),
+        (labels::PLAY_BACKWARD, 68.0),
+        (labels::PAUSE, 48.0),
+        (labels::PLAY_FORWARD, 68.0),
+        (labels::STEP_FORWARD, 48.0),
+        (labels::GO_TO_END, 48.0),
     ];
     for (label, width) in expected {
         let r = h.get_by_label(label).rect();
@@ -121,32 +159,35 @@ fn transport_active_button_is_selected() {
     let mut h = band(playing(), W1440);
     h.run();
     assert!(
-        is_selected(&h, labels::STOP),
-        "the toggle is selected while playing"
+        is_selected(&h, labels::PLAY_FORWARD),
+        "FORWARD is selected while a forward play runs"
     );
     assert!(!is_selected(&h, labels::PLAY_BACKWARD));
+    assert!(!is_selected(&h, labels::PAUSE));
 
     let mut h = band(testing::normal_file(), W1440);
     h.run();
-    assert!(
-        !is_selected(&h, labels::PLAY),
-        "nothing is selected on a held frame"
-    );
+    for label in SEVEN {
+        assert!(
+            !is_selected(&h, label),
+            "{label}: nothing is selected on a held frame"
+        );
+    }
 
     let mut vm = playing();
     vm.transport.speed = -2.0;
     let mut h = band(vm, W1440);
     h.run();
     assert!(is_selected(&h, labels::PLAY_BACKWARD));
-    assert!(!is_selected(&h, labels::STOP));
+    assert!(!is_selected(&h, labels::PLAY_FORWARD));
 
     let mut vm = playing();
     vm.transport.speed = 4.0;
     let mut h = band(vm, W1440);
     h.run();
     assert!(
-        is_selected(&h, labels::STOP),
-        "a forward shuttle shows STOP, selected"
+        is_selected(&h, labels::PLAY_FORWARD),
+        "a forward shuttle selects FORWARD"
     );
 }
 
@@ -418,7 +459,8 @@ fn live_mode_draws_no_transport_buttons() {
         labels::GO_TO_START,
         labels::STEP_BACK,
         labels::PLAY_BACKWARD,
-        labels::PLAY,
+        labels::PAUSE,
+        labels::PLAY_FORWARD,
         labels::STEP_FORWARD,
         labels::GO_TO_END,
         labels::SPEED,
@@ -1042,7 +1084,8 @@ fn transport_buttons_have_captions() {
             (labels::GO_TO_START, "START", None),
             (labels::STEP_BACK, "FRAME", Some("\u{2212}1")),
             (labels::PLAY_BACKWARD, "BACKWARD", None),
-            (labels::PLAY, "PLAY", None),
+            (labels::PAUSE, "PAUSE", None),
+            (labels::PLAY_FORWARD, "FORWARD", None),
             (labels::STEP_FORWARD, "FRAME", Some("+1")),
             (labels::GO_TO_END, "END", None),
         ];
@@ -1101,26 +1144,20 @@ fn text_color_in<S>(h: &Harness<S>, region: Rect, text: &str) -> Option<egui::Co
 }
 
 #[test]
-fn play_button_reads_stop_during_a_play() {
-    let mut h = band(testing::normal_file(), W1440);
-    h.run();
-    let play = h.get_by_label(labels::PLAY).rect();
-    assert!(texts(&h).iter().any(|t| t == "PLAY"));
-    assert!(!texts(&h).iter().any(|t| t == "STOP"));
-    let flat = polygon_fills_in(&h, play).len();
-    assert_eq!(flat, 1, "a triangle");
-
-    let mut h = band(playing(), W1440);
-    h.run();
-    let stop = h.get_by_label(labels::STOP).rect();
-    assert_eq!(stop.width(), 96.0, "same box as PLAY");
-    let all = texts(&h);
-    assert!(all.iter().any(|t| t == "STOP"), "{all:?}");
-    assert!(!all.iter().any(|t| t == "PLAY"), "{all:?}");
-    assert_eq!(polygon_fills_in(&h, stop).len(), 1, "one square");
-    h.get_by_label(labels::STOP).click();
-    h.run();
-    assert_eq!(h.state().actions, [Action::Stop]);
+fn pause_button_keeps_its_label_during_a_play() {
+    for vm in [testing::normal_file(), playing()] {
+        let mut h = band(vm, W1440);
+        h.run();
+        let pause = h.get_by_label(labels::PAUSE).rect();
+        assert_eq!(pause.width(), 48.0);
+        let all = texts(&h);
+        assert!(all.iter().any(|t| t == "PAUSE"), "{all:?}");
+        for gone in ["PLAY", "STOP"] {
+            assert!(!all.iter().any(|t| t == gone), "{gone}: {all:?}");
+        }
+        // Two bars.
+        assert_eq!(polygon_fills_in(&h, pause).len(), 2);
+    }
 }
 
 fn caption_of(h: &Harness<Panel>) -> (String, egui::Color32) {
@@ -1188,7 +1225,8 @@ fn transport_fits_at_1280_with_no_shrink() {
             labels::GO_TO_START,
             labels::STEP_BACK,
             labels::PLAY_BACKWARD,
-            labels::PLAY,
+            labels::PAUSE,
+            labels::PLAY_FORWARD,
             labels::STEP_FORWARD,
             labels::GO_TO_END,
         ];
@@ -1200,7 +1238,7 @@ fn transport_fits_at_1280_with_no_shrink() {
         let r = region(size).transport;
         assert_eq!(r.height(), 80.0);
         let speed = speed_button(&h);
-        let readout_left = rects[5].right() + theme::SPACE_6;
+        let readout_left = rects[6].right() + theme::SPACE_6;
         let line = text_rect(&h, "FRAME ~300");
         let tc = text_rect(&h, "~10:04:41;13");
         for rect in [line, tc] {
@@ -1214,26 +1252,4 @@ fn transport_fits_at_1280_with_no_shrink() {
         gaps.push((between, readout_left - r.left()));
     }
     assert_eq!(gaps[0], gaps[1], "no gap shrinks at 1280");
-}
-
-#[test]
-fn stop_glyph_is_one_square() {
-    let h = band(playing(), W1440);
-    let stop = h.get_by_label(labels::STOP).rect();
-    let glyphs: Vec<Rect> = shapes(&h)
-        .into_iter()
-        .filter_map(|s| match s {
-            egui::Shape::Path(p) if p.fill != egui::Color32::TRANSPARENT => {
-                let r = Rect::from_points(&p.points);
-                stop.contains_rect(r).then_some(r)
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(glyphs.len(), 1, "{glyphs:?}");
-    assert!(
-        (glyphs[0].width() - glyphs[0].height()).abs() < 0.01,
-        "{:?}",
-        glyphs[0]
-    );
 }

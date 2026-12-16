@@ -178,10 +178,10 @@ components:
     typography: "{typography.transport-caption}"
     rounded: "{rounded.control}"
     height: "64px"
-    width: "56px"
+    width: "48px"
   button-transport-wide:
     height: "64px"
-    width: "72px"
+    width: "68px"
   button-transport-play:
     height: "64px"
     width: "96px"
@@ -457,7 +457,7 @@ Radius 8px (`control`) on buttons, cells and inputs, 10px (`panel`) on menus and
 - **Menu**: the list under OPEN, the live input selectors and AUDIO OUTPUT. An overlay box (`surface-overlay`) with a 1px `edge-hard` rim, 10px radius, the kit shadow and 9px padding around rows of buttons. It opens below its control, or above when there is more room there, and keeps 9px from every window edge. Width: at least the control's width, at most 480px. When the rows do not fit, the menu scrolls with a visible scroll bar and opens with the selected row in view.
 - **Scroll bar**: 10px wide with a 3px inset, a `surface-base` track and an `edge` handle with radius 4px; the handle is `text-muted` while hovered or dragged. Always visible when the content does not fit, never floating over it.
 - **Long labels**: no label that AnyPlay writes is cut. A control is as wide as its longest label, and a menu is as wide as its widest row, up to 480px. A name from outside AnyPlay (a device name) that is wider wraps to a second line and its menu row grows. The one cut is the file name in the top bar, which keeps its start and its end and drops the middle with an ellipsis ("…").
-- **Transport button**: 64px high, a 24px glyph over a caption (`transport-caption`, text-muted), centered together. Widths: 56px (START, −1 FRAME, +1 FRAME, END), 72px (BACKWARD), 96px (PLAY, which reads STOP with a square glyph during a play). The −1 and +1 glyphs are Mono 20px text. Hover text keeps the full label and the key. Button states apply; the toggle is latched during a play.
+- **Transport button**: 64px high, a 24px glyph over a caption (`transport-caption`, text-muted), centered together. Seven buttons: START, −1 FRAME, BACKWARD, PAUSE, FORWARD, +1 FRAME, END. Widths: 48px (START, −1 FRAME, PAUSE, +1 FRAME, END) and 68px (BACKWARD, FORWARD), so that all seven and SPEED fit the 800px left column at a 1280px window. The −1 and +1 glyphs are Mono 20px text. Hover text keeps the full label and the key. Button states apply; BACKWARD or FORWARD is latched during a play in its direction, and PAUSE keeps its label.
 - **Timecode readout**: 200px wide, three lines after the last button: a caption (`label`, text-muted) that reads TIMECODE, TIMECODE · DF, or TIMECODE NOT SET in `status-warn`; the timecode; the frame line (FRAME with the number, no frame rate). Live mode reads TIME SINCE OPEN.
 - **Speed button**: 104 × 64px at the right end of the transport band. The SPEED caption (label, text-muted) sits over the value in the readout style for every value. The value has one format: a reserved sign column, one digit, a point, two decimals and ×, for example " 1.00×" and "−2.00×". Button states apply; it shows the latched state while its menu is open, and the cursor is a horizontal resize arrow during a drag. Drag changes the speed in 0.25× steps, click opens the speed menu above the button, double click sets 1.00×. The menu is as wide as the button (104px) and has six 40px rows, 0.25× to 4.00× in Mono 16px.
 - **Meter channel**: clip light, bar (peak, RMS, hold, −20 dBFS reference line), channel number, monitor marker (L/R). Silent channel: number in `status-warn`. Muted: bar at 35% and number struck through. Soloed: number on the `latch` fill. The monitor markers L and R are `current`.

@@ -13,7 +13,7 @@ use egui::{
     Role, Sense, Stroke, Ui, Vec2, WidgetInfo,
 };
 
-const BUTTON_COUNT: usize = 6;
+const BUTTON_COUNT: usize = 7;
 
 /// (label, icon or glyph text, caption, width, selected, key hint, action)
 type Spec<'a> = (
@@ -26,7 +26,7 @@ type Spec<'a> = (
     Action,
 );
 
-/// Gap between buttons. The six buttons, the readout and SPEED fit 800 px with no shrink rule.
+/// Gap between buttons. The seven buttons, the readout and SPEED fit 1280 px with no shrink rule.
 const GAP: f32 = theme::SPACE_4;
 /// Gap from the last button to the readout block.
 const READOUT_GAP: f32 = theme::SPACE_6;
@@ -102,17 +102,11 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     );
 
     let playing_backward = t.playing && t.speed < 0.0;
+    let playing_forward = t.playing && !playing_backward;
     let empty = cx.vm.session == Session::Empty;
     let enabled = !empty && ui.is_enabled();
     let small = Size::Transport;
     let space = labels::KEY_SPACE;
-    // Play and stop share one toggle: Space and K stop, L and Space play. L keeps its key; the
-    // forward shuttle has no button.
-    let (toggle_label, toggle_icon, toggle_caption, toggle_action) = if t.playing {
-        (labels::STOP, Icon::Stop, labels::STOP, Action::Stop)
-    } else {
-        (labels::PLAY, Icon::Play, labels::PLAY, Action::Play)
-    };
     let step_back_glyph = format!("{}1", labels::MINUS);
     let buttons: [Spec; BUTTON_COUNT] = [
         (
@@ -142,21 +136,24 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             labels::KEY_J.into(),
             Action::PlayBackward,
         ),
+        // One button for the whole play, so the label never changes under the pointer.
         (
-            toggle_label,
-            Ok(toggle_icon),
-            toggle_caption,
-            theme::BUTTON_TRANSPORT_PLAY_WIDTH,
-            t.playing && !playing_backward,
-            format!(
-                "{space}, {}",
-                if t.playing {
-                    labels::KEY_K
-                } else {
-                    labels::KEY_L
-                }
-            ),
-            toggle_action,
+            labels::PAUSE,
+            Ok(Icon::Pause),
+            labels::PAUSE,
+            theme::BUTTON_TRANSPORT_WIDTH,
+            false,
+            format!("{space}, {}", labels::KEY_K),
+            Action::Pause,
+        ),
+        (
+            labels::PLAY_FORWARD,
+            Ok(Icon::Forward),
+            labels::CAPTION_FORWARD,
+            theme::BUTTON_TRANSPORT_WIDE_WIDTH,
+            playing_forward,
+            labels::KEY_L.into(),
+            Action::ShuttleForward,
         ),
         (
             labels::STEP_FORWARD,

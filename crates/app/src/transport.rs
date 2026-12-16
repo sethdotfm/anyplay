@@ -3,6 +3,7 @@
 
 use anyplay_player::{Backend, Error, Transport};
 use anyplay_probe::{Rational, Timecode, TimecodeRate, frame_number_at, frame_number_from_time};
+use anyplay_ui::action::Action;
 use std::sync::Arc;
 
 /// What the operator asked for, from a button, a key or the timeline.
@@ -29,6 +30,21 @@ pub enum Cmd {
     SetSpeed(f32),
     /// Seconds, IN and OUT. `None` plays through OUT with no loop.
     SetLoop(Option<(f64, f64)>),
+}
+
+/// The command that a transport button sends. A key sends the same command, so the buttons and
+/// the keys cannot differ in the speed rule.
+pub fn cmd_for(action: &Action) -> Option<Cmd> {
+    Some(match action {
+        Action::Pause => Cmd::Toggle,
+        Action::PlayBackward => Cmd::PlayBackward,
+        Action::ShuttleForward => Cmd::ShuttleForward,
+        Action::StepForward => Cmd::StepForward,
+        Action::StepBack => Cmd::StepBack,
+        Action::GoToStart => Cmd::GoToStart,
+        Action::GoToEnd => Cmd::GoToEnd,
+        _ => return None,
+    })
 }
 
 /// Sends one command to the transport of a file. A camera takes none: the caller checks.

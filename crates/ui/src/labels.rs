@@ -24,6 +24,7 @@ labels! {
         RESET = "RESET";
         PLAY = "PLAY";
         STOP = "STOP";
+        PAUSE = "PAUSE";
         PLAY_BACKWARD = "PLAY BACKWARD";
         PLAY_FORWARD = "PLAY FORWARD";
         STEP_FORWARD = "+1 FRAME";
@@ -105,6 +106,7 @@ labels! {
         CAPTION_START = "START";
         CAPTION_END = "END";
         CAPTION_BACKWARD = "BACKWARD";
+        CAPTION_FORWARD = "FORWARD";
         ASSUMED = "ASSUMED";
         ANALYZED = "ANALYZED";
         NONE = "NONE";

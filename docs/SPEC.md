@@ -64,9 +64,9 @@ Open never reads the whole file, never builds an index, never measures loudness,
 
 | Control | Key | Action |
 | --- | --- | --- |
-| PLAY | Space, L | Play forward at 1x. Each more L press goes to 2x, 4x, 8x |
-| STOP | Space, K | Stop on the current frame |
-| PLAY BACKWARD | J | Shuttle backward by repeated seeks, with no audio. Each more J press goes to 2x, 4x, 8x |
+| FORWARD | L | Play forward at 1x. Each more press goes to 2x, 4x, 8x. During a backward play a press slows it (the J, K, L rule below) |
+| PAUSE | Space, K | Hold on the current frame. A press while paused plays forward at 1x. K only pauses |
+| PLAY BACKWARD | J | Shuttle backward by repeated seeks, with no audio. Each more press goes to 2x, 4x, 8x. During a forward play a press slows it |
 | +1 FRAME | Right arrow | Frame step forward, with no audio |
 | -1 FRAME | Left arrow | Frame step backward, with no audio |
 | GO TO START | Home | Move the playhead to the first frame |
@@ -81,13 +81,15 @@ Open never reads the whole file, never builds an index, never measures loudness,
 
 The range (IN and OUT) lives in the session and lasts until the file closes. It is not saved with the file, and the same file opens again with no range. If a new IN would be at or after OUT, OUT goes back to the end of the file. If a new OUT would be at or before IN, IN goes back to the start. With a range set the loop is on, and each new range starts with it on. PLAY then starts at IN when the playhead is outside the range, and at OUT the play goes back to IN (mpv `ab-loop-a` and `ab-loop-b`; an OUT at the end of the file loops at the end). With the loop off the play runs through OUT to the end of the file.
 
-The transport band has six buttons, each a glyph over a caption: START (GO TO START), -1 FRAME, BACKWARD (PLAY BACKWARD), PLAY, +1 FRAME and END (GO TO END). PLAY reads STOP with a square glyph during a forward play, in the same box. L has a key and no button. The hover text of a button has its full label and its key.
+The transport band has seven buttons, each a glyph over a caption: START (GO TO START), -1 FRAME, BACKWARD (PLAY BACKWARD), PAUSE, FORWARD (PLAY FORWARD), +1 FRAME and END (GO TO END). PAUSE keeps its label during a play. BACKWARD is selected during a backward play and FORWARD during a forward play. The hover text of a button has its full label and its key. All seven fit at 1280 px beside SPEED.
 
-Space toggles between PLAY and STOP. Slow shuttle (K held with J or L) is out of scope.
+The J, K, L rule: a press of the key for the direction of the play goes one step faster (1x, 2x, 4x, 8x). A press of the other key goes one step slower (4x, 2x, 1x), then stops, then the next press plays in its own direction at 1x. The buttons BACKWARD and FORWARD follow the same rule as J and L.
+
+Space toggles between PAUSE and play forward at 1x. Slow shuttle (K held with J or L) is out of scope.
 
 Forward shuttle above 1x keeps audio with pitch correction at 2x and has no audio at 4x and 8x. The meters show no level when audio is off.
 
-A speed set with SPEED follows the same audio rule: audio up to 2x, no audio above 2x. During a play it changes the speed of that play; a negative speed (a drag that started during a backward play) keeps the play backward. While stopped it waits for the next PLAY or Space, and STOP keeps it. J and L keep their own steps: L goes to the next step above the set speed (0.5x to 1x, 1.5x to 2x), and from a stop L plays at 1x as the table says. A new file starts at 1x.
+A speed set with SPEED follows the same audio rule: audio up to 2x, no audio above 2x. During a play it changes the speed of that play; a negative speed (a drag that started during a backward play) keeps the play backward. While stopped it waits for the next FORWARD or Space, and PAUSE keeps it. J and L keep their own steps: L goes to the next step above the set speed (0.5x to 1x, 1.5x to 2x), and from a stop L plays at 1x as the table says. The other key goes to the next step below the set speed. A new file starts at 1x.
 
 ### 4.4 Timecode and frame number
 
@@ -370,7 +372,7 @@ Every label comes from this table, from the field names in section 7.8, or from 
 | OPEN | Start a session from a source | Load, import |
 | CLOSE | End the session | Eject, unload, exit |
 | PLAY | Move forward in time at a speed | Run, start |
-| STOP | Hold on the current frame | Pause, halt |
+| PAUSE | Hold on the current frame | Stop, halt |
 | GO TO | Move the playhead to a named place. On a transport button the caption is the short form: START, END | Jump, skip, seek |
 | ANALYZE | Start the jobs. ANALYZE FILE reads the whole file | Scan, measure, calculate |
 | CANCEL | End the jobs or a sheet with no result | Stop, abort |

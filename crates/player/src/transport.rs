@@ -40,6 +40,11 @@ fn faster_than(speed: f32) -> u32 {
         .unwrap_or(*SPEEDS.last().unwrap())
 }
 
+/// The next shuttle step below a speed, or `None` when nothing is slower.
+fn slower_than(speed: f32) -> Option<u32> {
+    SPEEDS.iter().copied().rfind(|&s| (s as f32) < speed)
+}
+
 /// The shuttle step at or below a set speed. Only bookkeeping: mpv gets the set speed.
 fn step_at(speed: f32) -> u32 {
     SPEEDS
@@ -49,20 +54,28 @@ fn step_at(speed: f32) -> u32 {
         .unwrap_or(SPEEDS[0])
 }
 
+/// One step slower in the same direction, or a stop when nothing is slower.
+fn slowed(speed: f32, direction: fn(u32) -> Shuttle) -> Shuttle {
+    slower_than(speed).map_or(Shuttle::Stopped, direction)
+}
+
 impl Shuttle {
-    /// L: forward at 1x, then each press doubles up to 8x. From backward it starts at 1x.
+    /// L: forward at 1x, then each press doubles up to 8x. During a backward play it slows
+    /// that play, stops it at 1x, and the press after the stop plays forward.
     pub fn press_l(self) -> Shuttle {
         match self {
+            Shuttle::Stopped => Shuttle::Forward(1),
             Shuttle::Forward(s) => Shuttle::Forward(faster(s)),
-            _ => Shuttle::Forward(1),
+            Shuttle::Backward(s) => slowed(s as f32, Shuttle::Backward),
         }
     }
 
     /// J: the same, backward.
     pub fn press_j(self) -> Shuttle {
         match self {
+            Shuttle::Stopped => Shuttle::Backward(1),
             Shuttle::Backward(s) => Shuttle::Backward(faster(s)),
-            _ => Shuttle::Backward(1),
+            Shuttle::Forward(s) => slowed(s as f32, Shuttle::Forward),
         }
     }
 
@@ -270,6 +283,7 @@ impl Transport {
     pub fn press_l(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
         let new = match (self.shuttle, self.set_speed) {
             (Shuttle::Forward(_), Some(m)) => Shuttle::Forward(faster_than(m)),
+            (Shuttle::Backward(_), Some(m)) => slowed(m, Shuttle::Backward),
             (s, _) => s.press_l(),
         };
         self.set_speed = None;
@@ -279,6 +293,7 @@ impl Transport {
     pub fn press_j(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
         let new = match (self.shuttle, self.set_speed) {
             (Shuttle::Backward(_), Some(m)) => Shuttle::Backward(faster_than(m)),
+            (Shuttle::Forward(_), Some(m)) => slowed(m, Shuttle::Forward),
             (s, _) => s.press_j(),
         };
         self.set_speed = None;
@@ -555,9 +570,105 @@ mod tests {
     }
 
     #[test]
-    fn shuttle_direction_change_restarts_at_1x() {
-        assert_eq!(Shuttle::Forward(8).press_j(), Shuttle::Backward(1));
-        assert_eq!(Shuttle::Backward(4).press_l(), Shuttle::Forward(1));
+    fn forward_press_steps_1_2_4() {
+        let m = mock();
+        let mut t = Transport::new();
+        let mut seen = Vec::new();
+        for i in 0..4 {
+            t.press_l(&m, f64::from(i)).unwrap();
+            seen.push(t.speed());
+        }
+        assert_eq!(seen, [1.0, 2.0, 4.0, 8.0]);
+        assert_eq!(m.last_set("speed").as_deref(), Some("8"));
+    }
+
+    #[test]
+    fn backward_press_steps_in_reverse() {
+        let m = mock();
+        let mut t = Transport::new();
+        let mut seen = Vec::new();
+        for i in 0..4 {
+            t.press_j(&m, f64::from(i)).unwrap();
+            seen.push(t.speed());
+        }
+        assert_eq!(seen, [-1.0, -2.0, -4.0, -8.0]);
+    }
+
+    #[test]
+    fn opposite_press_slows_then_stops_then_reverses() {
+        // Forward at 4x, then J: 2x, 1x, stopped, and only then backward at 1x.
+        let m = mock();
+        let mut t = Transport::new();
+        for i in 0..3 {
+            t.press_l(&m, f64::from(i)).unwrap();
+        }
+        assert_eq!(t.shuttle(), Shuttle::Forward(4));
+        let mut seen = Vec::new();
+        for i in 0..4 {
+            t.press_j(&m, 3.0 + f64::from(i)).unwrap();
+            seen.push(t.shuttle());
+        }
+        assert_eq!(
+            seen,
+            [
+                Shuttle::Forward(2),
+                Shuttle::Forward(1),
+                Shuttle::Stopped,
+                Shuttle::Backward(1)
+            ]
+        );
+        // The same rule the other way.
+        t.press_j(&m, 8.0).unwrap();
+        t.press_j(&m, 9.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Backward(4));
+        let mut seen = Vec::new();
+        for i in 0..4 {
+            t.press_l(&m, 10.0 + f64::from(i)).unwrap();
+            seen.push(t.shuttle());
+        }
+        assert_eq!(
+            seen,
+            [
+                Shuttle::Backward(2),
+                Shuttle::Backward(1),
+                Shuttle::Stopped,
+                Shuttle::Forward(1)
+            ]
+        );
+    }
+
+    #[test]
+    fn opposite_press_from_a_set_speed_slows_below_it() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.press_l(&m, 0.0).unwrap();
+        t.set_speed(&m, 2.5, 0.0).unwrap();
+        t.press_j(&m, 1.0).unwrap();
+        assert_eq!(t.speed(), 2.0);
+        t.set_speed(&m, 0.5, 2.0).unwrap();
+        t.press_j(&m, 3.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped, "nothing is slower than 0.5x");
+        assert_eq!(t.speed(), 1.0, "a stop clears the set speed");
+    }
+
+    #[test]
+    fn pause_press_while_paused_plays_forward() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.toggle(&m, 0.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Forward(1));
+        t.toggle(&m, 1.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        assert_eq!(m.last_set("pause").as_deref(), Some("yes"));
+        t.toggle(&m, 2.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Forward(1));
+        // A backward play pauses too, and the next press goes forward.
+        t.press_j(&m, 3.0).unwrap();
+        t.press_j(&m, 3.5).unwrap();
+        t.toggle(&m, 4.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        t.toggle(&m, 5.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Forward(1));
     }
 
     #[test]
@@ -835,8 +946,13 @@ mod tests {
         t.set_speed(&m, 1.5, 5.0).unwrap();
         t.press_l(&m, 6.0).unwrap();
         assert_eq!(t.speed(), 2.0);
-        // J restarts backward at 1x, K stops, and the readout follows each.
+        // J slows the forward play to 1x, stops it, then goes backward. The readout follows each.
         t.press_j(&m, 7.0).unwrap();
+        assert_eq!(t.speed(), 1.0);
+        assert!(t.shuttle().is_playing());
+        t.press_j(&m, 7.5).unwrap();
+        assert!(!t.shuttle().is_playing());
+        t.press_j(&m, 7.8).unwrap();
         assert_eq!(t.speed(), -1.0);
         t.press_j(&m, 8.0).unwrap();
         assert_eq!(t.speed(), -2.0);

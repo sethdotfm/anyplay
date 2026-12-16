@@ -299,9 +299,10 @@ pub const BUTTON_HEIGHT: f32 = 48.0;
 pub const BUTTON_PAD_X: f32 = SPACE_6;
 /// The kit has no control this tall: transport, SPEED and the empty-state buttons.
 pub const AP_TRANSPORT_H: f32 = 64.0;
-pub const BUTTON_TRANSPORT_WIDTH: f32 = 56.0;
-/// PLAY BACKWARD: its caption is the widest.
-pub const BUTTON_TRANSPORT_WIDE_WIDTH: f32 = 72.0;
+/// The width of the widest short caption (FRAME) and 5 px each side. Seven buttons share 800 px.
+pub const BUTTON_TRANSPORT_WIDTH: f32 = 48.0;
+/// BACKWARD and FORWARD: BACKWARD is the widest caption, with 4 px each side.
+pub const BUTTON_TRANSPORT_WIDE_WIDTH: f32 = 68.0;
 pub const BUTTON_TRANSPORT_PLAY_WIDTH: f32 = 96.0;
 pub const CONTROL_H: f32 = 36.0;
 pub const CONTROL_H_SM: f32 = 30.0;

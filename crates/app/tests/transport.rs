@@ -447,3 +447,79 @@ fn set_speed_action_sets_core_speed() {
     assert_eq!(core.last("speed").as_deref(), Some("0.25"));
     assert_eq!(core.last("pause").as_deref(), Some("no"));
 }
+
+/// Presses a key through the key table, as `keys::poll` would, and sends what it is bound to.
+fn key_cmd(key: Key) -> Cmd {
+    keys::table()
+        .into_iter()
+        .find_map(|(k, m, b)| match b {
+            Binding::Transport(cmd) if k == key && m == NONE => Some(cmd),
+            _ => None,
+        })
+        .expect("a transport key")
+}
+
+#[test]
+fn keys_follow_the_same_speed_ladder() {
+    // The same press script by key and by button gives the same speed after every press.
+    let by_key = [
+        Key::L,
+        Key::L,
+        Key::L,
+        Key::J,
+        Key::J,
+        Key::J,
+        Key::J,
+        Key::J,
+        Key::J,
+    ];
+    let by_button = [
+        Action::ShuttleForward,
+        Action::ShuttleForward,
+        Action::ShuttleForward,
+        Action::PlayBackward,
+        Action::PlayBackward,
+        Action::PlayBackward,
+        Action::PlayBackward,
+        Action::PlayBackward,
+        Action::PlayBackward,
+    ];
+    let run = |cmds: Vec<Cmd>| {
+        let core = FakeCore::default();
+        let mut t = Transport::new();
+        t.file_loaded(&core);
+        cmds.into_iter()
+            .enumerate()
+            .map(|(i, cmd)| {
+                transport::apply(&mut t, &core, cmd, i as f64).unwrap();
+                let st = transport::state_of(&t, 0.0, 0.0);
+                (st.playing, st.speed)
+            })
+            .collect::<Vec<_>>()
+    };
+    let keys = run(by_key.iter().map(|k| key_cmd(*k)).collect());
+    let buttons = run(by_button
+        .iter()
+        .map(|a| transport::cmd_for(a).expect("a transport button"))
+        .collect());
+    assert_eq!(keys, buttons);
+    // 1x, 2x, 4x forward; then slower, stop, and the next press goes backward at 1x.
+    let want = [
+        (true, 1.0),
+        (true, 2.0),
+        (true, 4.0),
+        (true, 2.0),
+        (true, 1.0),
+        (false, 1.0),
+        (true, -1.0),
+        (true, -2.0),
+        (true, -4.0),
+    ];
+    assert_eq!(keys, want);
+    // Space and the PAUSE button are one command, and K only pauses.
+    assert_eq!(
+        key_cmd(Key::Space),
+        transport::cmd_for(&Action::Pause).unwrap()
+    );
+    assert_eq!(key_cmd(Key::K), Cmd::Stop);
+}

@@ -118,6 +118,7 @@ peak
 permission
 pixel
 play
+pause
 player
 press
 primaries
