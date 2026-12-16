@@ -197,7 +197,7 @@ pub fn show_rows(ui: &mut Ui, rows: &[Row]) -> Vec<Rect> {
     show(ui, &lines)
 }
 
-/// A label-style caption such as MEASURED, with room above it.
+/// A label-style caption such as ANALYZED, with room above it.
 pub fn caption(ui: &mut Ui, text: &str) -> Rect {
     ui.add_space(theme::SPACE_5);
     let galley =

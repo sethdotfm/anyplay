@@ -108,7 +108,7 @@ A camera usually has no audio of its own, and its sound arrives on a separate au
 | --- | --- |
 | Timeline, scrub, J/K/L, frame step | Not shown. The timeline band holds the live input bar |
 | Transport band | The timecode readout shows the time since open. The transport buttons are disabled |
-| Jobs | Not available. MEASURE FILE is hidden |
+| Jobs | Not available. The analyze slot of the top bar is empty |
 | FILE, VIDEO and AUDIO tabs | Device names, mode, measured frame rate, pixel format, dropped frames |
 | COLOR tab | Same readout. Cameras rarely set colour tags, so ASSUMED is common here and still shows |
 | Meters | Same as file mode. Integrated loudness counts from open or from RESET |
@@ -200,6 +200,8 @@ The right column has a drag handle on its left edge. The operator drags it to se
 | OPEN | Shows two choices, FILE (Cmd/Ctrl+O, the system file dialog) and CAMERA (Cmd/Ctrl+Shift+O) |
 | Name | File name or camera name. Hover shows the full path. No action |
 | Summary | Container, duration and file size from the header probe. Empty until the probe returns |
+| ANALYZE | A 280 px slot left of SETTINGS, in file mode only. The button has a caret and opens a menu with two rows: ANALYZE FILE with the file length at the right (timecode from zero, "00:02:00:00"), which starts the jobs of section 8, and ANALYZE RANGE, which is off until a range exists (ticket 087). Hover on ANALYZE FILE gives the help line "Reads the whole file. This can take a long time." During the jobs the slot shows ANALYZE FILE, the percentage and CANCEL, and keeps its width, so SETTINGS and CLOSE do not move. The slot is empty in live mode and in the Empty state |
+| Notice | After the summary, a 12 px label in the caution color for 10 s. It says ONE FILE ONLY after a drop of several files. It is a notice about the drop and has no entry in the sidebar |
 | SETTINGS | Opens the settings panel of section 7.12 under the button. A second press closes it. The button is latched while the panel is open |
 | CLOSE (Cmd/Ctrl+W) | Closes the session. The window stays open in the Empty state |
 
@@ -256,9 +258,9 @@ Four cells show momentary, short-term and integrated loudness and true peak for 
 
 ### 7.8 Tabs
 
-Five tabs: FILE, VIDEO, AUDIO, COLOR, METADATA. They are a strip 40 px high with a 1 px divider under it. Each tab is as wide as its label plus 10 px each side, and the spare width is shared equally, so all five labels show in full down to the minimum right column of 440 px. The selected tab has white text and a 2 px white line on its bottom edge. In live mode FILE is disabled and the VIDEO tab shows. A value that the header probe cannot give shows "NOT IN HEADER". Values from MEASURE FILE have the caption "MEASURED".
+Five tabs: FILE, VIDEO, AUDIO, COLOR, METADATA. They are a strip 40 px high with a 1 px divider under it. Each tab is as wide as its label plus 10 px each side, and the spare width is shared equally, so all five labels show in full down to the minimum right column of 440 px. The selected tab has white text and a 2 px white line on its bottom edge. In live mode FILE is disabled and the VIDEO tab shows. A value that the header probe cannot give shows "NOT IN HEADER". Values from ANALYZE FILE have the caption "ANALYZED".
 
-**FILE.** NAME (the full file name, wrapped and right-aligned when it is long), container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. Then the MEASURE FILE button with its one line of help. While the jobs run, the button's place shows progress as a percentage and CANCEL. After the packet scan: the bit rate graph (one value for each second, for each track), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
+**FILE.** NAME (the full file name, wrapped and right-aligned when it is long), container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. The ANALYZE FILE button is not in this tab (section 7.3). After the packet scan: the bit rate graph (one value for each second, for each track), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
 
 **VIDEO.** For each video track: codec, profile, level, frame size, display aspect, frame rate, frame rate type (CFR, or "VFR LIKELY" when the two header rates differ, or the measured fact after a packet scan), scan (progressive, or interlaced with field order), bit rate of the track, pixel format. Then decode (SOFTWARE, or HARDWARE with the decoder name) and dropped frames.
 
@@ -296,7 +298,7 @@ While a file hovers over the window, an opaque overlay covers the window.
 
 "OPEN NEW WINDOW" starts a second AnyPlay process with the path. The two windows share nothing (ADR 0007).
 
-If the drop has more than one file, AnyPlay uses the first and the fault strip shows the caution "ONE FILE ONLY". There is no playlist and AnyPlay registers no file associations.
+If the drop has more than one file, AnyPlay uses the first and the top bar shows the caution notice "ONE FILE ONLY" for 10 s. There is no playlist and AnyPlay registers no file associations.
 
 ### 7.11 Live input bar
 
@@ -332,7 +334,7 @@ Every label comes from this table, from the field names in section 7.8, or from 
 | PLAY | Move forward in time at a speed | Run, start |
 | STOP | Hold on the current frame | Pause, halt |
 | GO TO | Move the playhead to a named place | Jump, skip, seek |
-| MEASURE | Start the jobs | Scan, analyse, calculate |
+| ANALYZE | Start the jobs. ANALYZE FILE reads the whole file | Scan, measure, calculate |
 | CANCEL | End the jobs or a sheet with no result | Stop, abort |
 | RESET | Clear held values | Clear, zero |
 | FIND | Filter by typed text | Search, filter |
@@ -346,7 +348,7 @@ Every label comes from this table, from the field names in section 7.8, or from 
 | NOT SET | The file has no value | Unknown, N/A |
 | NOT IN HEADER | The header probe cannot give the value | N/A, unknown |
 | ASSUMED | The player selected the value | Guessed, default |
-| MEASURED | The value comes from MEASURE FILE | Exact, scanned |
+| ANALYZED | The value comes from ANALYZE FILE | Exact, scanned, measured |
 | ALPHA | The channel that gives the opacity of each pixel | Matte, transparency |
 | FILL | The picture of a track with alpha, over the alpha background | Color, foreground |
 | KEY | The alpha shown as grey: white is opaque, black is transparent | Matte, mask |
@@ -361,7 +363,7 @@ The design owner must settle these. Until then the build follows the "build as" 
 | --- | --- | --- |
 | OPEN with a session open | The mock shows one OPEN button | A two-choice menu, FILE and CAMERA |
 | MODE selector | Not in the live input bar of the mock | A third selector between VIDEO IN and AUDIO IN |
-| MEASURE FILE in progress | No progress, CANCEL or result layout | Progress and CANCEL replace the button. Results are readout rows and one graph in the FILE tab |
+| ANALYZE FILE in progress | No progress, CANCEL or result layout | Progress and CANCEL replace the ANALYZE button in the top bar slot. Results are readout rows and one graph in the FILE tab |
 | Error text in the picture area | Not in the mock | Label style, centered, with the warning color and one line of reason |
 
 ### 7.15 Alpha view
@@ -383,7 +385,7 @@ mpv draws a track with alpha with the alpha kept (`background=none`, premultipli
 
 ## 8. Jobs
 
-A job reads the whole file. MEASURE FILE in the FILE tab starts both jobs. They show one progress value as a percentage of file duration, CANCEL ends both, and close kills both. A job runs as a child process at low priority. Its results stay until close.
+A job reads the whole file. ANALYZE FILE in the top bar starts both jobs. They show one progress value as a percentage of file duration, CANCEL ends both, and close kills both. A job runs as a child process at low priority. Its results stay until close.
 
 | Job | Tool | Gives |
 | --- | --- | --- |
@@ -396,9 +398,9 @@ Rules:
 - The loudness scan does not start if the file has no audio.
 - The graph draws as results arrive. Clips that the loudness scan finds become fault marks on the timeline.
 - Playback continues during a job. If the file is on a slow share, playback can stutter, and the operator can cancel.
-- A job that fails shows "MEASUREMENT FAILED" with the tool's last error line.
+- A job that fails shows "ANALYSIS FAILED" in the FILE tab with the tool's last error line.
 - Jobs are not available in live mode.
-- MEASURE FILE on a file that already has results runs the jobs again and replaces the results.
+- ANALYZE FILE on a file that already has results runs the jobs again and replaces the results.
 
 ## 9. Abnormal states
 
@@ -418,12 +420,12 @@ Normal is grey. This table is the complete list of states that have amber or red
 | CANNOT PLAY THIS FILE | Warning | Yes | Picture area, with the reason | mpv cannot load the file | Next open or close |
 | FILE NOT FOUND, CANNOT READ FILE | Warning | Yes | Picture area | Open fails, or a read fails during playback (the share went away) | Next open or close |
 | STATS NOT AVAILABLE | Caution | Yes | Tabs | Header probe failed or timed out | Next open |
-| MEASUREMENT FAILED | Warning | Yes | FILE tab, with the tool's last error line | A job exited with an error | Next MEASURE FILE |
+| ANALYSIS FAILED | Warning | Yes | FILE tab, with the tool's last error line | A job exited with an error | Next ANALYZE FILE |
 | CAMERA DISCONNECTED | Warning | Yes | Picture area | Device stops | Next open |
 | NO CAMERA PERMISSION, NO AUDIO INPUT PERMISSION | Warning | Yes | Picture area | System denied access | Next open |
 | NO AUDIO OUTPUT | Caution | Yes | | No output device | Device returns |
 | MORE THAN 32 CHANNELS | Caution | Yes | Meters | Channel count above 32 | Never |
-| ONE FILE ONLY | Caution | Yes | | A drop had more than one file | Next open or 10 s |
+| ONE FILE ONLY | Caution | No | Top bar notice after the summary | A drop had more than one file | Next open or 10 s |
 
 The "~" mark on an approximate frame number is grey. It is not a fault.
 

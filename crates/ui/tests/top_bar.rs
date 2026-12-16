@@ -120,6 +120,7 @@ fn top_bar_summary_waits_for_probe() {
     let mut expected = vec![
         labels::OPEN.to_string(),
         "sample.mov".into(),
+        labels::ANALYZE.into(),
         labels::SETTINGS.into(),
         labels::CLOSE.into(),
     ];

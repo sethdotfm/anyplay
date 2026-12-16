@@ -417,11 +417,7 @@ fn measure_one_fails_other_continues() {
         panic!("{:?}", v.job)
     };
     assert_eq!(reason, "Invalid data found when processing input");
-    assert!(
-        v.faults
-            .iter()
-            .any(|f| f.kind == FaultKind::MeasurementFailed)
-    );
+    assert!(v.faults.iter().any(|f| f.kind == FaultKind::AnalysisFailed));
     // The packet results arrived.
     assert!(v.tabs.file.measured.is_some());
     assert!(v.tabs.audio.channel_peaks.is_empty());
@@ -429,11 +425,7 @@ fn measure_one_fails_other_continues() {
     s.cancel_measure();
     let v = s.file_view(false);
     assert_eq!(v.job, Job::Idle);
-    assert!(
-        !v.faults
-            .iter()
-            .any(|f| f.kind == FaultKind::MeasurementFailed)
-    );
+    assert!(!v.faults.iter().any(|f| f.kind == FaultKind::AnalysisFailed));
 }
 
 #[test]
@@ -553,7 +545,7 @@ fn fault_list_complete() {
         // The first decode error time.
         (Fault::at(FaultKind::DecodeError, 3.0), Level::Warning),
         (Fault::new(FaultKind::CannotReadFile), Level::Warning),
-        (Fault::new(FaultKind::MeasurementFailed), Level::Warning),
+        (Fault::new(FaultKind::AnalysisFailed), Level::Warning),
     ];
     for (fault, level) in &expected {
         assert!(list.contains(fault), "{fault:?} missing from {list:?}");

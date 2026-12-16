@@ -314,6 +314,8 @@ pub const TIMELINE_TICK_MINOR_HEIGHT: f32 = 3.0;
 pub const READOUT_CELL_PAD: f32 = SPACE_4;
 /// Side padding of a segment. The width is the label's or the fixed width, whichever is more.
 pub const SEGMENT_PAD_X: f32 = SPACE_4;
+/// The top bar slot for ANALYZE. It keeps this width while the jobs run, so SETTINGS and CLOSE stay put.
+pub const ANALYZE_SLOT_WIDTH: f32 = 280.0;
 /// The SETTINGS panel, under the SETTINGS button.
 pub const SETTINGS_PANEL_WIDTH: f32 = 560.0;
 /// The column at the right of each settings row: the segments or the AUDIO OUTPUT button.

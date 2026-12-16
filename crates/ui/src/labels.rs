@@ -30,7 +30,9 @@ labels! {
         STEP_BACK = "-1 FRAME";
         GO_TO_START = "GO TO START";
         GO_TO_END = "GO TO END";
-        MEASURE_FILE = "MEASURE FILE";
+        ANALYZE = "ANALYZE";
+        ANALYZE_FILE = "ANALYZE FILE";
+        ANALYZE_RANGE = "ANALYZE RANGE";
         CANCEL = "CANCEL";
         COPY_AS_JSON = "COPY AS JSON";
         TAB_VIDEO = "VIDEO";
@@ -77,7 +79,7 @@ labels! {
         FILE_NOT_FOUND = "FILE NOT FOUND";
         CANNOT_READ_FILE = "CANNOT READ FILE";
         STATS_NOT_AVAILABLE = "STATS NOT AVAILABLE";
-        MEASUREMENT_FAILED = "MEASUREMENT FAILED";
+        ANALYSIS_FAILED = "ANALYSIS FAILED";
         CAMERA_DISCONNECTED = "CAMERA DISCONNECTED";
         NO_CAMERA_PERMISSION = "NO CAMERA PERMISSION";
         NO_AUDIO_INPUT_PERMISSION = "NO AUDIO INPUT PERMISSION";
@@ -93,7 +95,7 @@ labels! {
         NOT_SET = "NOT SET";
         NOT_IN_HEADER = "NOT IN HEADER";
         ASSUMED = "ASSUMED";
-        MEASURED = "MEASURED";
+        ANALYZED = "ANALYZED";
         NONE = "NONE";
         NO_TAG_FOUND = "NO TAG FOUND";
         TONE_MAPPED_TO_SDR = "TONE-MAPPED TO SDR";
@@ -194,7 +196,7 @@ labels! {
     // Lines of help and error reasons. One sentence each, STE style.
     LINES {
         HELP_EMPTY = "Drop a file on this window, or press OPEN FILE.";
-        HELP_MEASURE = "Reads the whole file. This can take a long time.";
+        HELP_ANALYZE = "Reads the whole file. This can take a long time.";
         ZONE_CLOSES_FILE = "Closes the current file.";
         ZONE_KEEPS_FILE = "Keeps the current file open.";
         ANYPLAY = "AnyPlay";

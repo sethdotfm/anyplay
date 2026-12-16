@@ -377,7 +377,7 @@ fn view_model_covers_spec() {
         FaultKind::FileNotFound,
         FaultKind::CannotReadFile,
         FaultKind::StatsNotAvailable,
-        FaultKind::MeasurementFailed,
+        FaultKind::AnalysisFailed,
         FaultKind::CameraDisconnected,
         FaultKind::NoCameraPermission,
         FaultKind::NoAudioInputPermission,
@@ -398,7 +398,7 @@ fn view_model_covers_spec() {
             | FaultKind::FileNotFound
             | FaultKind::CannotReadFile
             | FaultKind::StatsNotAvailable
-            | FaultKind::MeasurementFailed
+            | FaultKind::AnalysisFailed
             | FaultKind::CameraDisconnected
             | FaultKind::NoCameraPermission
             | FaultKind::NoAudioInputPermission
@@ -422,7 +422,7 @@ fn fault_levels_and_evidence_follow_spec_9_and_7_4() {
         CannotPlayThisFile,
         FileNotFound,
         CannotReadFile,
-        MeasurementFailed,
+        AnalysisFailed,
         CameraDisconnected,
         NoCameraPermission,
         NoAudioInputPermission,
@@ -496,7 +496,7 @@ fn no_audio_is_not_a_fault_kind() {
             | FaultKind::FileNotFound
             | FaultKind::CannotReadFile
             | FaultKind::StatsNotAvailable
-            | FaultKind::MeasurementFailed
+            | FaultKind::AnalysisFailed
             | FaultKind::CameraDisconnected
             | FaultKind::NoCameraPermission
             | FaultKind::NoAudioInputPermission

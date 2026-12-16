@@ -36,6 +36,8 @@ pub struct ViewState {
     /// First press of the MONITOR mode, waiting for the second.
     pub monitor_first: Option<usize>,
     pub open_menu: bool,
+    /// The ANALYZE menu in the top bar.
+    pub analyze_menu: bool,
     /// The event that the panels outline and fill this frame. It is last frame's `hovering_event`,
     /// so a panel drawn before the hovered one still agrees with it.
     pub hovered_event: Option<EventKey>,

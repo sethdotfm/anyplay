@@ -59,7 +59,7 @@ The read of container and track headers that gives the stats, the colour tags an
 _Avoid_: Scan, analysis
 
 **Job**:
-Work that reads the whole file, or the range from IN to OUT. The operator starts the jobs with MEASURE FILE (ANALYZE FILE and ANALYZE RANGE after ticket 079) and can cancel them.
+Work that reads the whole file, or the range from IN to OUT. The operator starts the jobs with ANALYZE FILE (and ANALYZE RANGE after ticket 087) and can cancel them.
 _Avoid_: Task, background process
 
 **Packet scan**:

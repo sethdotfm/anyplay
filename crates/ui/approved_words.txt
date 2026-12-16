@@ -5,6 +5,9 @@ a
 access
 alarm
 allow
+analysis
+analyze
+analyzed
 arrow
 as
 aspect
@@ -85,9 +88,6 @@ max
 maxcll
 maxfall
 mean
-measure
-measured
-measurement
 metadata
 min
 mode

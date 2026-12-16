@@ -86,7 +86,7 @@ fn tabs_switch() {
     let mut view = anyplay_ui::shell::ViewState::default();
     tabs::apply(&mut view, &Action::ShowTab(Tab::Color));
     assert_eq!(view.tab, Tab::Color);
-    tabs::apply(&mut view, &Action::MeasureFile);
+    tabs::apply(&mut view, &Action::AnalyzeFile);
     assert_eq!(view.tab, Tab::Color);
 }
 
@@ -206,13 +206,9 @@ fn file_tab_fields() {
     for unit in ["1.2 GB", "81.3 Mb/s", "00:02:00"] {
         assert!(shown.iter().any(|t| t == unit), "{unit} missing");
     }
-    h.get_by_label(labels::MEASURE_FILE);
-    assert!(shown.iter().any(|t| t == labels::HELP_MEASURE));
-    assert!(
-        !fill_colors_in(&h, h.get_by_label(labels::MEASURE_FILE).rect())
-            .into_iter()
-            .any(is_state_color)
-    );
+    // The job button is in the top bar.
+    assert!(h.query_by_label(labels::ANALYZE_FILE).is_none());
+    assert!(!shown.iter().any(|t| t == labels::HELP_ANALYZE));
 }
 
 #[test]
@@ -233,25 +229,13 @@ fn file_tab_not_in_header() {
 }
 
 #[test]
-fn measure_button_starts() {
-    let mut h = panel(full_file());
-    h.run();
-    h.get_by_label(labels::MEASURE_FILE).click();
-    h.run();
-    assert_eq!(h.state().actions, [Action::MeasureFile]);
-}
-
-#[test]
-fn measure_progress_and_cancel() {
+fn file_tab_shows_no_progress_or_cancel() {
     let mut vm = full_file();
     vm.job = Job::Running { percent: 40.0 };
     let mut h = panel(vm);
     h.run();
-    assert!(texts(&h).iter().any(|t| t == "40 %"));
-    assert!(h.query_by_label(labels::MEASURE_FILE).is_none());
-    h.get_by_label(labels::CANCEL).click();
-    h.run();
-    assert_eq!(h.state().actions, [Action::CancelJob]);
+    assert!(!texts(&h).iter().any(|t| t == "40 %"));
+    assert!(h.query_by_label(labels::CANCEL).is_none());
 }
 
 #[test]
@@ -264,8 +248,8 @@ fn measure_results_labelled() {
     let rects = text_rects(&h);
     let caption = rects
         .iter()
-        .find(|(t, _)| t == labels::MEASURED)
-        .expect("MEASURED")
+        .find(|(t, _)| t == labels::ANALYZED)
+        .expect("ANALYZED")
         .1;
     for unit in ["60.1 Mb/s", "80.9 Mb/s", "99.9 Mb/s"] {
         let r = rects.iter().find(|(t, _)| t == unit).expect(unit).1;
@@ -282,9 +266,9 @@ fn measure_results_labelled() {
         assert!(r.top() > caption.bottom());
     }
     // The header fields stay above, and the button is gone after the scan.
-    assert!(h.query_by_label(labels::MEASURE_FILE).is_none());
+    assert!(h.query_by_label(labels::ANALYZE_FILE).is_none());
     assert_eq!(
-        rects.iter().filter(|(t, _)| t == labels::MEASURED).count(),
+        rects.iter().filter(|(t, _)| t == labels::ANALYZED).count(),
         1
     );
 }
@@ -298,25 +282,21 @@ fn measure_failed() {
     let mut h = tall(vm);
     h.run();
     assert_eq!(
-        text_color(&h, labels::MEASUREMENT_FAILED),
+        text_color(&h, labels::ANALYSIS_FAILED),
         Some(theme::STATUS_ERROR)
     );
     assert_eq!(
         text_color(&h, "ffprobe stopped with code 1"),
         Some(theme::STATUS_ERROR)
     );
-    // The operator can try again.
-    h.get_by_label(labels::MEASURE_FILE).click();
-    h.run();
-    assert_eq!(h.state().actions, [Action::MeasureFile]);
 }
 
 #[test]
 fn measure_hidden_in_live() {
     let mut h = panel(testing::live());
     h.run();
-    assert!(h.query_by_label(labels::MEASURE_FILE).is_none());
-    assert!(!texts(&h).iter().any(|t| t == labels::HELP_MEASURE));
+    assert!(h.query_by_label(labels::ANALYZE_FILE).is_none());
+    assert!(!texts(&h).iter().any(|t| t == labels::HELP_ANALYZE));
 }
 
 fn graph_lines(h: &Harness<'_, Panel>) -> Vec<(Vec<Pos2>, Color32)> {
