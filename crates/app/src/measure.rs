@@ -4,9 +4,7 @@
 use anyplay_jobs::CancelToken;
 use anyplay_meters::graph::AudioTrack;
 use anyplay_meters::scan::{LoudnessScan, ScanError, ScanOutcome, ScanRequest, run_loudness_scan};
-use anyplay_probe::{
-    CropRect, MediaInfo, PacketScan, ProbeError, parse_cropdetect, scan_packets_range,
-};
+use anyplay_probe::{CropRect, MediaInfo, PacketScan, ProbeError, parse_bbox, scan_packets_range};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
@@ -54,7 +52,7 @@ pub trait Tools: Send + Sync {
     }
 }
 
-/// Frames that `cropdetect` reads. A few are enough: bars do not change.
+/// Frames that `bbox` reads. A few are enough: bars do not change.
 const CROP_FRAMES: &str = "30";
 /// The step is a side check, so it never holds ANALYZE for long.
 const CROP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -158,7 +156,7 @@ impl Tools for RealTools {
                 stderr: result.last_stderr,
             });
         }
-        Ok(parse_cropdetect(&text))
+        Ok(parse_bbox(&text))
     }
 }
 
@@ -179,7 +177,8 @@ impl RealTools {
                 "-frames:v",
                 CROP_FRAMES,
                 "-vf",
-                "cropdetect=limit=24:round=2:reset=0,metadata=mode=print:file=-",
+                // Gray first, so the limit is 8-bit luma at any input depth.
+                "format=gray,bbox=min_val=24,metadata=mode=print:file=-",
                 "-f",
                 "null",
                 "-",

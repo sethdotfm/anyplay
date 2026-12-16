@@ -1,6 +1,6 @@
 use anyplay_probe::{
     CropRect, FieldOrder, Rational, aspect_conflict, bars, display_aspect, field_order_conflict,
-    geometry, parse_cropdetect, parse_ffprobe,
+    geometry, parse_bbox, parse_cropdetect, parse_ffprobe,
 };
 
 fn video(name: &str) -> anyplay_probe::VideoInfo {
@@ -98,4 +98,29 @@ fn cropdetect_output_parses_to_a_rectangle() {
     let log = "[Parsed_cropdetect_0 @ 0x1] x1:0 crop=1920:808:0:136\n[Parsed_cropdetect_0 @ 0x1] crop=1920:800:0:140\n";
     assert_eq!(parse_cropdetect(log), Some(r));
     assert_eq!(parse_cropdetect("no crop here"), None);
+}
+
+#[test]
+fn bbox_output_unions_to_the_active_picture() {
+    // Two frames: the second has a bright pixel lower down, so the union grows to it.
+    let text = "frame:0    pts:0       pts_time:0\n\
+        lavfi.bbox.x1=0\nlavfi.bbox.x2=1919\nlavfi.bbox.y1=140\nlavfi.bbox.y2=930\n\
+        lavfi.bbox.w=1920\nlavfi.bbox.h=791\n\
+        frame:1    pts:1       pts_time:0.04\n\
+        lavfi.bbox.x1=4\nlavfi.bbox.x2=1900\nlavfi.bbox.y1=150\nlavfi.bbox.y2=939\n\
+        lavfi.bbox.w=1897\nlavfi.bbox.h=790\n";
+    let r = parse_bbox(text).unwrap();
+    assert_eq!(
+        r,
+        CropRect {
+            width: 1920,
+            height: 800,
+            x: 0,
+            y: 140
+        }
+    );
+    let b = bars(1920, 1080, r);
+    assert_eq!((b.left, b.right, b.top, b.bottom), (0, 0, 140, 140));
+    // A black frame gives no bbox keys, and all black gives no rectangle.
+    assert_eq!(parse_bbox("frame:0    pts:0       pts_time:0\n"), None);
 }

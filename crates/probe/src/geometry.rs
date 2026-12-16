@@ -106,6 +106,47 @@ pub fn bars(frame_w: u32, frame_h: u32, r: CropRect) -> Bars {
     }
 }
 
+/// The union of the `bbox` boxes in `metadata=print` output: each frame gives the box of its
+/// pixels above the limit, so the union is the widest picture over the frames. `None` when every
+/// frame was black.
+pub fn parse_bbox(text: &str) -> Option<CropRect> {
+    // x1, x2, y1, y2: inclusive pixel edges.
+    let mut union: Option<[u32; 4]> = None;
+    let mut frame = [None; 4];
+    for line in text.lines() {
+        let Some((key, val)) = line
+            .trim()
+            .strip_prefix("lavfi.bbox.")
+            .and_then(|v| v.split_once('='))
+        else {
+            continue;
+        };
+        let Ok(val) = val.trim().parse::<u32>() else {
+            continue;
+        };
+        let i = match key {
+            "x1" => 0,
+            "x2" => 1,
+            "y1" => 2,
+            "y2" => 3,
+            _ => continue,
+        };
+        frame[i] = Some(val);
+        if let [Some(x1), Some(x2), Some(y1), Some(y2)] = frame {
+            union = Some(union.map_or([x1, x2, y1, y2], |u| {
+                [u[0].min(x1), u[1].max(x2), u[2].min(y1), u[3].max(y2)]
+            }));
+            frame = [None; 4];
+        }
+    }
+    union.map(|[x1, x2, y1, y2]| CropRect {
+        width: x2.saturating_sub(x1) + 1,
+        height: y2.saturating_sub(y1) + 1,
+        x: x1,
+        y: y1,
+    })
+}
+
 /// The last rectangle in `cropdetect` output: the `metadata=print` keys or the log line
 /// `crop=W:H:X:Y`. The filter keeps the widest box over the frames, so the last one is the result.
 pub fn parse_cropdetect(text: &str) -> Option<CropRect> {
