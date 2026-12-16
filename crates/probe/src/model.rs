@@ -76,6 +76,21 @@ pub enum SideData {
     Other(String),
 }
 
+/// One entry of a stream's `side_data_list`: its ffprobe name and every field as text, in file
+/// order. The typed values above are read from the same entries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideDataEntry {
+    pub name: String,
+    pub fields: Vec<(String, String)>,
+}
+
+/// A timecode track and its first timecode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimecodeTrack {
+    pub track_index: u32,
+    pub timecode: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct VideoInfo {
     pub width: Option<u32>,
@@ -137,6 +152,12 @@ pub struct Track {
     pub duration_secs: Option<f64>,
     pub nb_frames: Option<u64>,
     pub tags: Tags,
+    /// Every flag of the stream's `disposition`, set or not, in file order.
+    pub disposition: Vec<(String, bool)>,
+    pub side_data: Vec<SideDataEntry>,
+    /// Every plain field of the stream that ffprobe wrote (not tags, disposition or side data),
+    /// as text, in file order.
+    pub fields: Vec<(String, String)>,
     pub detail: TrackDetail,
 }
 
@@ -171,6 +192,8 @@ pub struct Container {
     pub size_bytes: Option<u64>,
     pub bit_rate: Option<u64>,
     pub tags: Tags,
+    /// Every plain field of `format` as text, in file order.
+    pub fields: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -179,6 +202,8 @@ pub struct Chapter {
     pub start_secs: Option<f64>,
     pub end_secs: Option<f64>,
     pub tags: Tags,
+    /// Every plain field of the chapter as text, in file order.
+    pub fields: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -197,6 +222,18 @@ impl MediaInfo {
 
     pub fn audio_tracks(&self) -> impl Iterator<Item = &Track> {
         self.tracks.iter().filter(|t| t.kind == TrackKind::Audio)
+    }
+
+    /// The timecode tracks, in track order.
+    pub fn timecode_tracks(&self) -> Vec<TimecodeTrack> {
+        self.tracks
+            .iter()
+            .filter(|t| t.is_timecode_track())
+            .map(|t| TimecodeTrack {
+                track_index: t.index,
+                timecode: t.tags.get("timecode").map(str::to_owned),
+            })
+            .collect()
     }
 
     /// Channels across all audio tracks.

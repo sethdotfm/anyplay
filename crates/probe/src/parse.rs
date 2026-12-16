@@ -2,7 +2,7 @@ use serde_json::{Map, Value};
 
 use crate::model::{
     AudioInfo, Chapter, Container, ContentLightLevel, MasteringDisplay, MediaInfo, Rational,
-    SideData, Tags, Track, TrackDetail, TrackKind, VideoInfo,
+    SideData, SideDataEntry, Tags, Track, TrackDetail, TrackKind, VideoInfo,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +69,7 @@ fn empty_container() -> Container {
         size_bytes: None,
         bit_rate: None,
         tags: Tags::default(),
+        fields: Vec::new(),
     }
 }
 
@@ -81,6 +82,7 @@ fn parse_container(f: &Map<String, Value>) -> Container {
         size_bytes: uint(f, "size"),
         bit_rate: uint(f, "bit_rate"),
         tags: tags(f),
+        fields: fields(f),
     }
 }
 
@@ -90,6 +92,7 @@ fn parse_chapter(c: &Map<String, Value>) -> Chapter {
         start_secs: float(c, "start_time"),
         end_secs: float(c, "end_time"),
         tags: tags(c),
+        fields: fields(c),
     }
 }
 
@@ -146,6 +149,9 @@ fn parse_track(s: &Map<String, Value>, next_channel: &mut u32) -> Track {
         duration_secs: float(s, "duration"),
         nb_frames: uint(s, "nb_frames"),
         tags: tags(s),
+        disposition: disposition(s),
+        side_data: side_data_entries(s),
+        fields: fields(s),
         detail,
     }
 }
@@ -231,6 +237,47 @@ fn fraction(m: &Map<String, Value>, key: &str) -> Option<f64> {
         Value::Number(n) => n.as_f64(),
         _ => None,
     }
+}
+
+/// Every field that is not an object or a list, as text, in file order. Tags, disposition and
+/// side data have their own readers.
+fn fields(m: &Map<String, Value>) -> Vec<(String, String)> {
+    m.iter()
+        .filter(|(_, v)| !v.is_object() && !v.is_array() && !v.is_null())
+        .map(|(k, v)| (k.clone(), scalar_text(v)))
+        .collect()
+}
+
+fn scalar_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn disposition(s: &Map<String, Value>) -> Vec<(String, bool)> {
+    s.get("disposition")
+        .and_then(Value::as_object)
+        .map(|d| {
+            d.iter()
+                .map(|(k, v)| (k.clone(), v.as_i64().is_some_and(|n| n != 0)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn side_data_entries(s: &Map<String, Value>) -> Vec<SideDataEntry> {
+    array(s, "side_data_list")
+        .filter_map(Value::as_object)
+        .map(|sd| SideDataEntry {
+            name: string(sd, "side_data_type").unwrap_or_default(),
+            fields: sd
+                .iter()
+                .filter(|(k, v)| k.as_str() != "side_data_type" && !v.is_object() && !v.is_array())
+                .map(|(k, v)| (k.clone(), scalar_text(v)))
+                .collect(),
+        })
+        .collect()
 }
 
 fn tags(m: &Map<String, Value>) -> Tags {

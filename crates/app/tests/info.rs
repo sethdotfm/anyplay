@@ -858,3 +858,46 @@ fn normal_file_has_no_faults() {
     let _ = std::fs::remove_file(&file);
     assert!(f.is_empty(), "{f:?}");
 }
+
+#[test]
+fn metadata_tab_lists_everything_the_probe_reads() {
+    let json = include_str!("../../probe/tests/fixtures/rotated_chapters.json");
+    let media = parse_ffprobe(json).unwrap();
+    let tab = info::metadata_tab(&media);
+    let rows = |section: &str, group: &str| -> Vec<(String, String)> {
+        tab.groups
+            .iter()
+            .filter(|g| g.section == section && g.name == group)
+            .flat_map(|g| g.tags.clone())
+            .collect()
+    };
+    let has = |rows: &[(String, String)], key: &str, value: &str| {
+        rows.iter().any(|(k, v)| k == key && v == value)
+    };
+    // The format: its plain fields and its tags.
+    assert!(has(&rows("FORMAT", ""), "probe_score", "100"));
+    assert!(has(
+        &rows("FORMAT", "TAGS"),
+        "com.apple.quicktime.model",
+        "Camera A"
+    ));
+    // A track: fields, tags, every disposition flag and the side data.
+    let video = anyplay_ui::labels::track(1, anyplay_ui::labels::TAB_VIDEO);
+    assert!(has(&rows(&video, ""), "time_base", "1/15360"));
+    assert!(has(&rows(&video, "TAGS"), "handler_name", "VideoHandler"));
+    assert!(has(&rows(&video, "DISPOSITION"), "default", "1"));
+    assert!(has(&rows(&video, "DISPOSITION"), "forced", "0"));
+    let side = rows(&video, "SIDE DATA");
+    let keys: Vec<_> = side.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(keys, ["display_matrix", "content_light_level_metadata"]);
+    assert!(side[0].1.contains("rotation=-90"));
+    assert!(side[1].1.contains("max_content=900"));
+    // The timecode track and the chapters.
+    assert!(has(&rows("TIMECODE", ""), "track 2", "10:00:00;00"));
+    assert!(has(&rows("CHAPTER 1", "TAGS"), "title", "Cold open"));
+    assert!(has(&rows("CHAPTER 1", ""), "time_base", "1/1000"));
+    assert!(has(&rows("CHAPTER 2", ""), "end_time", "9.000000"));
+    // A chapter with no tags has no empty TAGS group.
+    assert!(rows("CHAPTER 2", "TAGS").is_empty());
+    assert_eq!(tab.raw_json, json);
+}

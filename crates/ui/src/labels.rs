@@ -46,6 +46,11 @@ labels! {
         CLOSE_WINDOW = "CLOSE WINDOW";
         CLOSE_ALL_WINDOWS = "CLOSE ALL WINDOWS";
         SHORTCUTS = "SHORTCUTS";
+        META_FORMAT = "FORMAT";
+        META_TAGS = "TAGS";
+        META_DISPOSITION = "DISPOSITION";
+        META_SIDE_DATA = "SIDE DATA";
+        META_CHAPTER = "CHAPTER {n}";
         PLAY_OR_STOP = "PLAY OR STOP";
         SET_IN = "SET IN";
         SET_OUT = "SET OUT";
@@ -307,6 +312,11 @@ pub fn with_unit(value: impl std::fmt::Display, unit: &str) -> String {
 /// "16 CH".
 pub fn channel_count(channels: u32) -> String {
     CHANNEL_COUNT.replace("{n}", &channels.to_string())
+}
+
+/// "CHAPTER 2", the section of a chapter in the METADATA tab.
+pub fn chapter(n: usize) -> String {
+    META_CHAPTER.replace("{n}", &n.to_string())
 }
 
 /// "CHANNEL 3", the shortcuts list entry for the number keys.

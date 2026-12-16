@@ -305,7 +305,7 @@ Five tabs: FILE, VIDEO, AUDIO, COLOR, METADATA. They are a strip 40 px high with
 
 The file values come from the header probe. The player values come from mpv after the first frame, which the player decodes anyway. No extra decode runs for this tab.
 
-**METADATA.** Every tag that ffprobe reports, as a tree grouped by container, track and chapter. A FIND field filters the tree by key or value as the operator types. COPY AS JSON puts the full ffprobe JSON on the clipboard. When FIND matches no tag, the tab shows "NO TAG FOUND". The fixed summary of the file is the FILE, VIDEO and AUDIO tabs, so this tab does not repeat it. Vendor binary metadata (camera maker blobs) is out of scope.
+**METADATA.** Everything that ffprobe reports, in sections: FORMAT, then each track, then the timecode tracks, then each chapter. A section name is a heading row, and a section has groups of rows: its plain fields (no heading), TAGS, and for a track also DISPOSITION (every flag, 1 or 0) and SIDE DATA (one row for each entry, named as ffprobe names it in snake case, for example `mastering_display_metadata` and `display_matrix`, with every field in the value). A long value wraps, and a press on a value copies it. FIND is a fuzzy match on the key or the value: the typed letters must be in the text in order, with other letters between them (`mdsp` finds `mastering_display`), and case does not matter. A match ranks higher for letters that are next to each other and for letters at the start of a word. Rows go best first inside a group, groups best first inside a section, and sections best first. The matched letters show in the accent color. A group stays only with a matching row, and a section only with a matching group. COPY AS JSON puts the full ffprobe JSON on the clipboard. When FIND matches no row, the tab shows "NO TAG FOUND". The fixed summary of the file is the FILE, VIDEO and AUDIO tabs, so this tab does not repeat it. Vendor binary metadata (camera maker blobs) is out of scope.
 
 ### 7.9 Fact strip
 
@@ -382,7 +382,7 @@ Every label comes from this table, from the field names in section 7.8, or from 
 | RESET | Clear held values, or send a range point back to its end | Clear, zero |
 | IN, OUT | The start and the end of the range | Start, end, A, B |
 | LOOP | Play the range again and again | Repeat, cycle |
-| FIND | Filter by typed text | Search, filter |
+| FIND | Show the rows that match the typed letters | Search, filter |
 | SETTINGS | The panel that holds the settings | Options, preferences |
 | ON, OFF | The two states of a switch | Enabled, disabled, yes, no |
 | COPY | Put on the clipboard | Export |

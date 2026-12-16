@@ -25,6 +25,7 @@ cfr
 ch
 channel
 channels
+chapter
 chroma
 clip
 close
@@ -39,12 +40,14 @@ count
 creation
 ctrl
 current
+data
 decode
 depth
 device
 df
 disconnected
 display
+disposition
 drop
 dropped
 duration
@@ -142,6 +145,7 @@ settings
 shift
 short
 shortcuts
+side
 signal
 since
 size
@@ -155,6 +159,7 @@ stop
 subsampling
 system
 tag
+tags
 take
 term
 tff

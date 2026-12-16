@@ -86,6 +86,9 @@ mod tests {
             duration_secs: None,
             nb_frames: None,
             tags: Tags::default(),
+            disposition: Vec::new(),
+            side_data: Vec::new(),
+            fields: Vec::new(),
             detail: TrackDetail::Other,
         }
     }

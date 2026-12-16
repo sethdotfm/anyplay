@@ -805,6 +805,9 @@ pub struct ColorTab {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MetaGroup {
+    /// The heading row above the groups of one source: FORMAT, a track, a chapter.
+    pub section: String,
+    /// A smaller heading inside the section. Empty for the plain fields, which have none.
     pub name: String,
     pub tags: Vec<(String, String)>,
 }
