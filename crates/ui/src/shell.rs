@@ -466,7 +466,7 @@ impl Shell {
             self.view.meter_height,
         );
         let fullscreen = vm.fullscreen && vm.session != Session::Empty;
-        let enter = menu::presence(ui.ctx(), motion_id("enter"), fullscreen);
+        let enter = menu::presence(ui.ctx(), motion_id(Motion::Enter), fullscreen);
         if fullscreen {
             return self.show_fullscreen(ui, vm, enter);
         }
@@ -705,15 +705,22 @@ pub struct FullscreenMotion {
     pub overlay: f32,
 }
 
-fn motion_id(name: &str) -> egui::Id {
-    egui::Id::NULL.with("anyplay_fullscreen").with(name)
+#[derive(Hash, Clone, Copy, Debug)]
+enum Motion {
+    Enter,
+    Band,
+    Overlay,
+}
+
+fn motion_id(motion: Motion) -> egui::Id {
+    egui::Id::NULL.with(motion)
 }
 
 pub fn fullscreen_motion(ctx: &egui::Context) -> FullscreenMotion {
     FullscreenMotion {
-        enter: menu::presence_value(ctx, motion_id("enter")),
-        band: menu::presence_value(ctx, motion_id("band")),
-        overlay: menu::presence_value(ctx, motion_id("overlay")),
+        enter: menu::presence_value(ctx, motion_id(Motion::Enter)),
+        band: menu::presence_value(ctx, motion_id(Motion::Band)),
+        overlay: menu::presence_value(ctx, motion_id(Motion::Overlay)),
     }
 }
 
@@ -894,13 +901,13 @@ impl Shell {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(left.max(0.0)));
         }
-        let band_p = menu::presence(ui.ctx(), motion_id("band"), band_on);
+        let band_p = menu::presence(ui.ctx(), motion_id(Motion::Band), band_on);
         if band_p > 0.0 {
             band(ui, &mut cx, regions.transport, band_p, band_on);
         }
 
         let overlay_on = !cx.view.overlay_hidden;
-        let overlay_p = menu::presence(ui.ctx(), motion_id("overlay"), overlay_on);
+        let overlay_p = menu::presence(ui.ctx(), motion_id(Motion::Overlay), overlay_on);
         let overlay =
             (overlay_p > 0.0).then(|| meter_overlay(ui, &mut cx, window, overlay_p, overlay_on));
         Output {
