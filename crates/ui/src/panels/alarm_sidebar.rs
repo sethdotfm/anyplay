@@ -328,7 +328,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     ScrollArea::vertical()
         .id_salt("alarm_sidebar")
         .auto_shrink([false, false])
-        .max_height(rect.height())
+        .max_height((rect.height() - crate::panels::picture::minimap_reserved(cx, rect)).max(0.0))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             ui.add_space(pad);

@@ -1,4 +1,4 @@
-//! Input on the picture: click to pause, wheel to zoom, drag to pan, and the minimap (SPEC 7.1).
+//! Input on the picture: click to pause, wheel and pinch to zoom, drag to pan, and the minimap (SPEC 7.1).
 
 use crate::action::Action;
 use crate::labels;
@@ -7,7 +7,10 @@ use crate::panels::alpha_view;
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::{border, font};
-use egui::{Area, CursorIcon, Key, Modifiers, Order, Pos2, Rect, Sense, Stroke, Ui, Vec2, vec2};
+use egui::{
+    Align2, Area, CursorIcon, Key, Modifiers, Order, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2,
+    vec2,
+};
 
 /// Zoom limits and steps. Zoom 1 is fit.
 pub const ZOOM_MAX: f32 = 16.0;
@@ -94,16 +97,53 @@ pub struct Press {
     pub dragging: bool,
 }
 
-/// The minimap, in the lower right corner of `video`.
-pub fn minimap_rect(video: Rect) -> Rect {
-    let size = vec2(
-        theme::MINIMAP_WIDTH,
-        theme::MINIMAP_WIDTH * video.height() / video.width().max(1.0),
-    );
-    Rect::from_min_size(
-        video.right_bottom() - size - Vec2::splat(theme::SPACE_5),
-        size,
-    )
+fn minimap_size(alarms: Rect, aspect: f32) -> Vec2 {
+    let aspect = if aspect > 0.0 { aspect } else { 16.0 / 9.0 };
+    let width =
+        theme::MINIMAP_WIDTH.min((alarms.width() - 2.0 * theme::ALARM_SIDEBAR_PAD).max(1.0));
+    // A tall picture is limited by height, so the map never outgrows its slot.
+    if aspect >= 1.0 {
+        vec2(width, width / aspect)
+    } else {
+        vec2(width * aspect, width)
+    }
+}
+
+/// The slot under the alarm list, only when the column keeps a list's height of room above it.
+fn column_slot(alarms: Rect, aspect: f32) -> Option<Rect> {
+    let pad = theme::ALARM_SIDEBAR_PAD;
+    let size = minimap_size(alarms, aspect);
+    (alarms.height() >= size.y + 2.0 * pad + theme::MINIMAP_WIDTH).then(|| {
+        Rect::from_min_size(
+            pos2(alarms.left() + pad, alarms.bottom() - pad - size.y),
+            size,
+        )
+    })
+}
+
+/// The minimap. It is under the alarm list in the left column, off the picture. With no column
+/// (fullscreen) or no room in it, it takes the lower right corner of the picture area instead.
+pub fn minimap_rect(alarms: Rect, picture: Rect, aspect: f32, column: bool) -> Rect {
+    let slot = if column {
+        column_slot(alarms, aspect)
+    } else {
+        None
+    };
+    slot.unwrap_or_else(|| {
+        let size = minimap_size(alarms, aspect);
+        Rect::from_min_size(
+            picture.right_bottom() - size - Vec2::splat(theme::SPACE_5),
+            size,
+        )
+    })
+}
+
+/// Height at the bottom of the alarm list that the minimap covers, zero at fit.
+pub fn minimap_reserved(cx: &Cx, alarms: Rect) -> f32 {
+    if cx.view.framing.is_fit() || cx.vm.fullscreen || cx.vm.session == Session::Empty {
+        return 0.0;
+    }
+    column_slot(alarms, cx.vm.picture.aspect).map_or(0.0, |map| alarms.bottom() - map.top())
 }
 
 /// The visible part as a rect inside `minimap`.
@@ -174,6 +214,12 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
             let anchor = anchor_in(video_at(pos), pos);
             cx.view.framing = cx.view.framing.zoom_at(anchor, factor);
         }
+        // A trackpad pinch is a zoom event, not a scroll, so it cannot also move the wheel zoom.
+        let pinch = ui.input(|i| i.zoom_delta());
+        if pinch != 1.0 && response.hovered() {
+            let anchor = anchor_in(video_at(pos), pos);
+            cx.view.framing = cx.view.framing.zoom_at(anchor, pinch);
+        }
         if !cx.view.framing.is_fit() && response.hovered() {
             ui.ctx().set_cursor_icon(if response.dragged() {
                 CursorIcon::Grabbing
@@ -225,12 +271,23 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
     }
 
     if !cx.view.framing.is_fit() {
-        minimap(ui, cx, *videos.last().unwrap_or(&picture));
+        // The alarm column is the strip left of the picture, as `Regions` lays it out.
+        let alarms = Rect::from_min_max(
+            pos2(picture.left() - theme::ALARM_SIDEBAR_WIDTH, picture.top()),
+            picture.left_bottom(),
+        );
+        let column = !cx.vm.fullscreen && picture.left() >= theme::ALARM_SIDEBAR_WIDTH - 0.5;
+        let map = minimap_rect(alarms, picture, p.aspect, column);
+        minimap(ui, cx, map);
     }
 }
 
-fn minimap(ui: &mut Ui, cx: &mut Cx, video: Rect) {
-    let map = minimap_rect(video);
+/// The zoom factor as the minimap shows it, such as `4.0×`.
+pub fn zoom_text(zoom: f32) -> String {
+    format!("{zoom:.1}{}", labels::TIMES)
+}
+
+fn minimap(ui: &mut Ui, cx: &mut Cx, map: Rect) {
     let framing = cx.view.framing;
     let response = Area::new(ui.scope_id().with("minimap"))
         .order(Order::Foreground)
@@ -247,9 +304,37 @@ fn minimap(ui: &mut Ui, cx: &mut Cx, video: Rect) {
                 Stroke::new(theme::STROKE_THICK, theme::now().text),
                 egui::StrokeKind::Inside,
             );
+            ui.painter().text(
+                map.left_top() + Vec2::splat(theme::SPACE_2),
+                Align2::LEFT_TOP,
+                zoom_text(framing.zoom),
+                font(&theme::DATA),
+                theme::now().text_muted,
+            );
             response
         })
         .inner;
+    if response.double_clicked() {
+        cx.view.framing = Framing::default();
+        return;
+    }
+    if response.hovered() {
+        // Zoom about the video point under the pointer, as a point of the picture.
+        let (scroll, pinch, pos) = ui.input(|i| {
+            (
+                i.smooth_scroll_delta.y,
+                i.zoom_delta(),
+                i.pointer.latest_pos(),
+            )
+        });
+        let factor = WHEEL_STEP.powf(scroll / WHEEL_NOTCH_POINTS) * pinch;
+        if let (true, Some(pos)) = (factor != 1.0, pos) {
+            let point = anchor_in(map, pos).clamp(Vec2::ZERO, Vec2::splat(1.0));
+            let anchor = Vec2::splat(0.5) + (point - framing.center) * framing.zoom;
+            cx.view.framing = framing.zoom_at(anchor, factor);
+            return;
+        }
+    }
     if let Some(pos) = response.interact_pointer_pos() {
         cx.view.framing =
             framing.centered_on(anchor_in(map, pos).clamp(Vec2::ZERO, Vec2::splat(1.0)));

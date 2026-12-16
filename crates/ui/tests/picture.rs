@@ -23,6 +23,27 @@ fn video() -> Rect {
     anyplay_ui::panels::alpha_view::video_rects(area(), 16.0 / 9.0, AlphaView::Fill)[0]
 }
 
+/// The alarm column, where the minimap sits.
+fn alarms() -> Rect {
+    Regions::of(Rect::from_min_size(Pos2::ZERO, vec2(SIZE[0], SIZE[1]))).alarms
+}
+
+fn map() -> Rect {
+    picture::minimap_rect(alarms(), area(), 16.0 / 9.0, true)
+}
+
+fn zoomed(h: &mut Harness<Panel>, zoom: f32) {
+    h.state_mut().view.framing = Framing::default().zoom_at(Vec2::splat(0.5), zoom);
+    h.run();
+}
+
+fn pinch(h: &mut Harness<Panel>, at: Pos2, factor: f32) {
+    h.hover_at(at);
+    h.run();
+    h.event(Event::Zoom(factor));
+    h.run();
+}
+
 fn panel<'a>() -> Harness<'a, Panel> {
     harness(
         testing::normal_file(),
@@ -213,10 +234,7 @@ fn zoomed_drag_pans_inside_the_picture() {
 fn minimap_shows_only_when_zoomed() {
     let mut h = panel();
     h.run();
-    let map = picture::minimap_rect(video());
-    assert!(video().contains_rect(map), "{map:?}");
-    assert!(map.right() <= video().right() - theme::SPACE_5 + 0.01);
-    assert!(map.bottom() <= video().bottom() - theme::SPACE_5 + 0.01);
+    let map = map();
     assert!((map.width() / map.height() - 16.0 / 9.0).abs() < 0.02);
     assert!(fills_at(&h, map).is_empty());
     wheel(&mut h, video().center(), 5.0);
@@ -231,7 +249,7 @@ fn minimap_rectangle_matches_the_framing() {
     h.run();
     wheel(&mut h, video().left_top() + vec2(100.0, 80.0), 12.0);
     let f = framing(&h);
-    let map = picture::minimap_rect(video());
+    let map = map();
     let view = picture::minimap_view(&f, map);
     assert!(map.contains_rect(view), "{map:?} {view:?}");
     assert!((view.width() / map.width() - 1.0 / f.zoom).abs() < 1e-3);
@@ -253,7 +271,7 @@ fn minimap_drag_moves_the_frame() {
     let mut h = panel();
     h.run();
     wheel(&mut h, video().center(), 20.0);
-    let map = picture::minimap_rect(video());
+    let map = map();
     let target = map.left_top() + vec2(map.width() * 0.25, map.height() * 0.75);
     press(&mut h, target);
     let f = framing(&h);
@@ -315,4 +333,149 @@ fn zoom_resets_when_a_file_opens() {
     h.state_mut().vm = testing::empty();
     h.run();
     assert_eq!(framing(&h), Framing::default());
+}
+
+#[test]
+fn minimap_is_outside_the_video_rect() {
+    let mut h = panel();
+    h.run();
+    let map = map();
+    assert!(!map.intersects(video()), "{map:?} {:?}", video());
+    assert!(alarms().contains_rect(map), "{map:?} {:?}", alarms());
+    zoomed(&mut h, 4.0);
+    assert!(!fills_at(&h, map).is_empty(), "the minimap is not drawn");
+    // The smallest window still keeps it in the column, under the list.
+    let small = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+    let r = Regions::of(small);
+    let m = picture::minimap_rect(r.alarms, r.picture, 16.0 / 9.0, true);
+    assert!(r.alarms.contains_rect(m), "{m:?} {:?}", r.alarms);
+    assert!(!m.intersects(r.picture));
+    // A tall picture still fits the slot.
+    let tall = picture::minimap_rect(r.alarms, r.picture, 9.0 / 16.0, true);
+    assert!(r.alarms.contains_rect(tall), "{tall:?}");
+    // With no column (fullscreen) it takes the picture area's corner.
+    let fs = picture::minimap_rect(r.alarms, r.picture, 16.0 / 9.0, false);
+    assert!(r.picture.contains_rect(fs));
+}
+
+#[test]
+fn minimap_shows_the_zoom_factor() {
+    let mut h = panel();
+    h.run();
+    assert!(!texts(&h).iter().any(|t| t.ends_with('\u{d7}')));
+    zoomed(&mut h, 4.0);
+    assert!(
+        texts(&h).contains(&"4.0\u{d7}".to_string()),
+        "{:?}",
+        texts(&h)
+    );
+    assert_eq!(
+        text_color(&h, "4.0\u{d7}"),
+        Some(theme::now().text_muted),
+        "the factor is neutral"
+    );
+    let (_, at) = text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t == "4.0\u{d7}")
+        .unwrap();
+    assert!(map().contains_rect(at), "{at:?}");
+    assert_eq!(picture::zoom_text(16.0), "16.0\u{d7}");
+}
+
+#[test]
+fn minimap_wheel_zooms_about_the_pointer() {
+    let mut h = panel();
+    h.run();
+    zoomed(&mut h, 4.0);
+    let before = framing(&h);
+    let m = map();
+    // A point of the picture inside the visible part.
+    let q = vec2(0.58, 0.54);
+    let at = m.min + q * m.size();
+    wheel(&mut h, at, 5.0);
+    let after = framing(&h);
+    assert!(after.zoom > before.zoom * 1.5, "{after:?}");
+    let place = |f: &Framing| (q - f.visible().min.to_vec2()) / Vec2::splat(1.0 / f.zoom);
+    assert!((place(&before) - place(&after)).length() < 1e-3);
+    // The wheel on the minimap does not zoom the picture twice.
+    wheel(&mut h, at, -50.0);
+    assert!(framing(&h).is_fit());
+}
+
+#[test]
+fn minimap_pinch_zooms() {
+    let mut h = panel();
+    h.run();
+    zoomed(&mut h, 4.0);
+    let m = map();
+    let q = vec2(0.45, 0.5);
+    let at = m.min + q * m.size();
+    let before = framing(&h);
+    pinch(&mut h, at, 2.0);
+    let after = framing(&h);
+    assert!((after.zoom - 8.0).abs() < 1e-3, "{after:?}");
+    let place = |f: &Framing| (q - f.visible().min.to_vec2()) / Vec2::splat(1.0 / f.zoom);
+    assert!((place(&before) - place(&after)).length() < 1e-3);
+    pinch(&mut h, at, 0.01);
+    assert!(framing(&h).is_fit());
+    assert_eq!(toggles(&h), 0);
+}
+
+#[test]
+fn minimap_double_click_goes_back_to_fit() {
+    let mut h = quick_panel();
+    h.run();
+    zoomed(&mut h, 6.0);
+    let p = map().center() + vec2(10.0, 5.0);
+    h.hover_at(p);
+    h.run();
+    h.drag_at(p);
+    h.drop_at(p);
+    h.drag_at(p);
+    h.drop_at(p);
+    h.run();
+    assert!(framing(&h).is_fit(), "{:?}", framing(&h));
+    assert_eq!(toggles(&h), 0);
+}
+
+#[test]
+fn pinch_zooms_the_picture_about_the_pointer() {
+    let mut h = panel();
+    h.run();
+    let at = video().left_top() + vec2(120.0, 90.0);
+    let point = Framing::default().point_at(anchor_of(at));
+    pinch(&mut h, at, 2.0);
+    let f = framing(&h);
+    assert!((f.zoom - 2.0).abs() < 1e-3, "{f:?}");
+    let now = f.point_at(anchor_of(at));
+    assert!((now - point).length() < 1e-3, "{now:?} {point:?}");
+    // Pinching in again from the same spot keeps the point fixed.
+    pinch(&mut h, at, 1.5);
+    let g = framing(&h);
+    assert!((g.zoom - 3.0).abs() < 1e-3, "{g:?}");
+    assert!((g.point_at(anchor_of(at)) - point).length() < 1e-3);
+    // A pinch is not a wheel step and not a click.
+    assert_eq!(toggles(&h), 0);
+}
+
+#[test]
+fn pinch_respects_the_zoom_limits() {
+    let mut h = panel();
+    h.run();
+    let c = video().center();
+    pinch(&mut h, c, 100.0);
+    assert_eq!(framing(&h).zoom, picture::ZOOM_MAX);
+    pinch(&mut h, c, 2.0);
+    assert_eq!(framing(&h).zoom, picture::ZOOM_MAX);
+    pinch(&mut h, c, 0.001);
+    assert_eq!(framing(&h), Framing::default());
+    // Out from fit stays at fit.
+    pinch(&mut h, c, 0.5);
+    assert!(framing(&h).is_fit());
+    // A pinch over the black surround is not on the picture.
+    let beside = pos2(area().left() + 2.0, area().center().y);
+    if !video().contains(beside) {
+        pinch(&mut h, beside, 2.0);
+        assert!(framing(&h).is_fit());
+    }
 }
