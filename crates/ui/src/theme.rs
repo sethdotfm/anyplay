@@ -157,6 +157,46 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// Each color `t` of the way from `self` to `other`; exactly `self` at 0 and `other` at 1.
+    pub fn lerp(&self, other: &Palette, t: f32) -> Palette {
+        if t <= 0.0 {
+            return *self;
+        }
+        if t >= 1.0 {
+            return *other;
+        }
+        let mix = |a: Color32, b: Color32| a.lerp_to_gamma(b, t);
+        Palette {
+            surface_base: mix(self.surface_base, other.surface_base),
+            surface_sunken: mix(self.surface_sunken, other.surface_sunken),
+            surface_raised: mix(self.surface_raised, other.surface_raised),
+            surface_overlay: mix(self.surface_overlay, other.surface_overlay),
+            surface_control: mix(self.surface_control, other.surface_control),
+            surface_hover: mix(self.surface_hover, other.surface_hover),
+            edge_soft: mix(self.edge_soft, other.edge_soft),
+            edge: mix(self.edge, other.edge),
+            edge_hard: mix(self.edge_hard, other.edge_hard),
+            text: mix(self.text, other.text),
+            text_muted: mix(self.text_muted, other.text_muted),
+            text_disabled: mix(self.text_disabled, other.text_disabled),
+            accent: mix(self.accent, other.accent),
+            accent_hover: mix(self.accent_hover, other.accent_hover),
+            current: mix(self.current, other.current),
+            latch: mix(self.latch, other.latch),
+            text_on_latch: mix(self.text_on_latch, other.text_on_latch),
+            text_on_accent: mix(self.text_on_accent, other.text_on_accent),
+            status_warn: mix(self.status_warn, other.status_warn),
+            status_warn_fill: mix(self.status_warn_fill, other.status_warn_fill),
+            lamp_warn: mix(self.lamp_warn, other.lamp_warn),
+            status_error: mix(self.status_error, other.status_error),
+            lamp_error: mix(self.lamp_error, other.lamp_error),
+            status_idle: mix(self.status_idle, other.status_idle),
+            lamp_idle: mix(self.lamp_idle, other.lamp_idle),
+            status_info: mix(self.status_info, other.status_info),
+            confirm: mix(self.confirm, other.confirm),
+        }
+    }
+
     /// Token name (as in DESIGN.md) and value, for the tokens that change with the theme.
     pub fn colors(&self) -> Vec<(&'static str, Color32)> {
         vec![
@@ -291,18 +331,71 @@ impl ThemeSetting {
 std::thread_local! {
     // egui draws on one thread, and each test harness has its own thread.
     static SHOWING: std::cell::Cell<Theme> = const { std::cell::Cell::new(Theme::Dark) };
+    // The blended palette while a theme change runs, else `None`.
+    static BLENDED: std::cell::Cell<Option<Palette>> = const { std::cell::Cell::new(None) };
+    // The egui style holds blended colors and must be set exact when the fade ends.
+    static STYLE_BLENDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Sets the theme of this frame. The shell calls it first, from `ctx.theme()`, so `System`
 /// follows the OS.
 pub fn set_showing(theme: Theme) {
     SHOWING.with(|s| s.set(theme));
+    BLENDED.with(|b| b.set(None));
 }
 
 /// The palette of the theme on screen. Every color that changes with the theme comes from here;
-/// the constants above are the dark values that DESIGN.md lists.
-pub fn now() -> &'static Palette {
-    palette(SHOWING.with(std::cell::Cell::get))
+/// the constants above are the dark values that DESIGN.md lists. During a theme change it is
+/// the blend of the old and the new palette.
+pub fn now() -> Palette {
+    BLENDED
+        .with(std::cell::Cell::get)
+        .unwrap_or_else(|| *palette(SHOWING.with(std::cell::Cell::get)))
+}
+
+/// Theme change: the chrome cross-fades in this many seconds. The picture does not fade.
+pub const THEME_FADE_S: f32 = 0.150;
+/// A menu or panel fades and slides in over this many seconds.
+pub const MENU_OPEN_S: f32 = 0.120;
+/// It closes over this many seconds. A new press never waits for it.
+pub const MENU_CLOSE_S: f32 = 0.090;
+/// How far a menu or panel slides from its anchor, in px.
+pub const MENU_SLIDE: f32 = 6.0;
+/// Debug name of the end-of-pass hook that draws closing menus; not shown to the operator.
+pub const MENU_GHOST_HOOK: &str = "anyplay_menu_ghosts";
+
+fn blend_id() -> egui::Id {
+    egui::Id::NULL.with("anyplay_theme_blend")
+}
+
+/// Sets the theme of this frame and blends the palette while it changes. The shell calls it
+/// first, so `System` follows the OS. A theme change runs `THEME_FADE_S` long with ease-out and
+/// requests repaints only until it ends; the first frame never fades.
+pub fn begin_frame(ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    let theme = ctx.theme();
+    SHOWING.with(|s| s.set(theme));
+    let target = if theme == Theme::Light { 1.0 } else { 0.0 };
+    let raw = ctx.animate_value_with_time(blend_id(), target, THEME_FADE_S);
+    if raw == target {
+        BLENDED.with(|b| b.set(None));
+        if STYLE_BLENDED.with(|f| f.replace(false)) {
+            ctx.set_style_of(theme, style_for(theme));
+            ui.set_style(ctx.style_of(theme));
+        }
+        return;
+    }
+    // Ease-out along the direction of travel, so a reversal mid-fade also decelerates.
+    let eased = if target == 1.0 {
+        egui::emath::easing::quadratic_out(raw)
+    } else {
+        1.0 - egui::emath::easing::quadratic_out(1.0 - raw)
+    };
+    let blended = DARK.lerp(&LIGHT, eased);
+    BLENDED.with(|b| b.set(Some(blended)));
+    STYLE_BLENDED.with(|f| f.set(true));
+    ctx.set_style_of(theme, style_from(&blended, theme == Theme::Dark));
+    ui.set_style(ctx.style_of(theme));
 }
 
 pub fn palette(theme: Theme) -> &'static Palette {
@@ -1258,7 +1351,11 @@ pub fn style() -> Style {
 
 /// The style of one theme.
 pub fn style_for(theme: Theme) -> Style {
-    let p = palette(theme);
+    style_from(palette(theme), theme == Theme::Dark)
+}
+
+/// The style for a palette, which may be a blend during a theme change.
+fn style_from(p: &Palette, dark: bool) -> Style {
     let text_styles = [
         (TextStyle::Small, METER_SCALE),
         (TextStyle::Body, BODY),
@@ -1288,7 +1385,7 @@ pub fn style_for(theme: Theme) -> Style {
     spacing.indent = SPACE_6;
 
     let v = &mut style.visuals;
-    v.dark_mode = theme == Theme::Dark;
+    v.dark_mode = dark;
     v.override_text_color = None;
     v.weak_text_color = Some(p.text_muted);
     v.hyperlink_color = p.text;

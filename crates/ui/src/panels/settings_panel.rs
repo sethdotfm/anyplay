@@ -12,7 +12,7 @@ use crate::theme::ThemeSetting;
 use crate::widgets::button::{Button, Size, look};
 use crate::widgets::menu::{Item, Menu};
 use crate::widgets::segment::Segments;
-use crate::widgets::{at, font};
+use crate::widgets::{at, font, menu};
 use egui::{
     Align2, Area, Color32, CornerRadius, CursorIcon, Frame, Margin, Order, PointerButton, Pos2,
     Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
@@ -60,20 +60,30 @@ fn switches(cx: &Cx) -> [Switch; 3] {
 
 /// Draws the panel under `button` when it is open, and closes it on a press outside (Esc is in `shell::close_topmost`).
 pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
-    if !cx.view.settings_open {
+    let open = cx.view.settings_open;
+    if !open {
         cx.view.audio_output_open = false;
         cx.view.output_open = false;
         cx.view.loudness_target_open = false;
-        return;
     }
     let ctx = ui.ctx().clone();
+    let v = menu::presence(&ctx, ui.scope_id().with("settings_presence"), open);
+    if v <= 0.0 {
+        return;
+    }
     let mut keep = vec![button];
+    // While it closes the panel is still drawn, but clicks pass through it.
     let area = Area::new(ui.scope_id().with("settings_panel"))
         .order(Order::Foreground)
-        .fixed_pos(Pos2::new(button.right(), button.bottom() + theme::SPACE_2))
+        .fixed_pos(Pos2::new(
+            button.right(),
+            button.bottom() + theme::SPACE_2 - menu::slide(v),
+        ))
         .pivot(Align2::RIGHT_TOP)
         .constrain(false)
+        .interactable(open)
         .show(&ctx, |ui| {
+            ui.multiply_opacity(menu::fade(v));
             Frame::new()
                 .fill(theme::now().surface_overlay)
                 .stroke(Stroke::new(theme::STROKE, theme::now().edge_hard))
@@ -95,12 +105,13 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
         });
     keep.push(area.inner);
 
-    let pressed_outside = ctx.input(|i| {
-        i.pointer.button_pressed(PointerButton::Primary)
-            && i.pointer
-                .interact_pos()
-                .is_some_and(|p| !keep.iter().any(|r| r.contains(p)))
-    });
+    let pressed_outside = open
+        && ctx.input(|i| {
+            i.pointer.button_pressed(PointerButton::Primary)
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|p| !keep.iter().any(|r| r.contains(p)))
+        });
     if pressed_outside {
         cx.view.settings_open = false;
         cx.view.audio_output_open = false;

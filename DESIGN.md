@@ -406,6 +406,7 @@ The rejected look: the consumer media player with full-bleed video, floating tra
 - One accent (cyan) for focus and items selected to act on. Two state colours: warn yellow (caution) and error red (warning). Idle purple and info are kept for later use.
 - Every number in a mono face with a unit.
 - No gradients, no blur, no animation except state change. The only shadow is the hard 6px block under an overlay.
+- Motion shows a state change and is fast (the operator asked for it): a theme change cross-fades the chrome over 150 ms, ease-out, and the picture and the `ap-` tokens do not fade; a menu or panel fades in and slides 6px from its anchor over 120 ms and closes over 90 ms. Input goes to a menu from its first frame and a close never delays the next press. Nothing requests a repaint when nothing moves.
 - Control height 36px; transport controls 64px (`ap-transport-h`).
 
 ## Colors

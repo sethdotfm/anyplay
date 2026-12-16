@@ -2,11 +2,13 @@
 
 use super::button::{Button, Size};
 use crate::theme;
+use egui::emath::easing::quadratic_out;
 use egui::style::{ScrollAnimation, ScrollStyle};
 use egui::{
     Align2, Area, Context, CornerRadius, Frame, Id, LayerId, Order, PointerButton, Rect,
-    ScrollArea, Stroke, Ui, Vec2, pos2, vec2,
+    ScrollArea, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
+use std::sync::Arc;
 
 /// Room the solid scroll bar takes from the rows: the bar and its gap to them.
 const SCROLL_BAR_ROOM: f32 = theme::SCROLL_BAR_WIDTH + theme::SCROLL_BAR_INSET;
@@ -85,6 +87,151 @@ pub fn place(anchor: Rect, content: Vec2, window: Rect) -> Rect {
         .min(window.right() - m - width)
         .max(window.left() + m);
     Rect::from_min_size(pos2(left, top), vec2(width, height))
+}
+
+/// How much of a menu or panel is on screen, 0 to 1. Opening takes `MENU_OPEN_S` and closing
+/// `MENU_CLOSE_S`, from wherever the other motion stopped, so a press during either never waits.
+/// Repaints are requested only while the value moves.
+pub fn presence(ctx: &Context, id: Id, open: bool) -> f32 {
+    let live_key = id.with("live");
+    let live = ctx.data(|d| d.get_temp::<bool>(live_key)).unwrap_or(false);
+    let v = if open {
+        if !live {
+            // The first call of an id would start at the target, so seed the animation at 0.
+            ctx.animate_value_with_time(id, 0.0, theme::MENU_OPEN_S);
+            ctx.data_mut(|d| d.insert_temp(live_key, true));
+        }
+        ctx.animate_value_with_time(id, 1.0, theme::MENU_OPEN_S)
+    } else if live {
+        let v = ctx.animate_value_with_time(id, 0.0, theme::MENU_CLOSE_S);
+        if v <= 0.0 {
+            ctx.data_mut(|d| d.insert_temp(live_key, false));
+        }
+        v
+    } else {
+        0.0
+    };
+    ctx.data_mut(|d| d.insert_temp(id.with("value"), v));
+    v
+}
+
+/// The last value `presence` gave for `id`.
+pub fn presence_value(ctx: &Context, id: Id) -> f32 {
+    ctx.data(|d| d.get_temp(id.with("value"))).unwrap_or(0.0)
+}
+
+/// Opacity for a presence value.
+pub fn fade(presence: f32) -> f32 {
+    quadratic_out(presence)
+}
+
+/// Offset in px away from the anchor for a presence value: full at 0, none at 1.
+pub fn slide(presence: f32) -> f32 {
+    (1.0 - fade(presence)) * theme::MENU_SLIDE
+}
+
+/// A closed menu, kept to draw its fade-out. The caller stops calling `Menu::show` at once, and
+/// this copy draws without taking input.
+#[derive(Clone)]
+struct Ghost {
+    id: Id,
+    pass: u64,
+    rect: Rect,
+    /// +1 when the menu is below its anchor, so it slides up on close.
+    below: f32,
+    pad_x: f32,
+    rows: Vec<GhostRow>,
+}
+
+#[derive(Clone)]
+struct GhostRow {
+    rect: Rect,
+    label: String,
+    detail: Option<String>,
+    selected: bool,
+    enabled: bool,
+}
+
+fn ghosts_id() -> Id {
+    Id::NULL.with("anyplay_menu_ghosts")
+}
+
+/// Registers, once for `ctx`, the end-of-pass drawing of menus that closed.
+fn watch_closing(ctx: &Context) {
+    let key = Id::NULL.with("anyplay_menu_ghosts_watched");
+    if ctx.data(|d| d.get_temp::<bool>(key)).unwrap_or(false) {
+        return;
+    }
+    ctx.data_mut(|d| d.insert_temp(key, true));
+    ctx.on_end_pass(
+        theme::MENU_GHOST_HOOK,
+        Arc::new(|ui: &mut Ui| paint_closing(ui.ctx())),
+    );
+}
+
+fn paint_closing(ctx: &Context) {
+    let pass = ctx.cumulative_pass_nr();
+    let mut ghosts: Vec<Ghost> = ctx.data(|d| d.get_temp(ghosts_id())).unwrap_or_default();
+    ghosts.retain(|g| {
+        if g.pass == pass {
+            return true;
+        }
+        let v = presence(ctx, g.id.with("presence"), false);
+        if v <= 0.0 {
+            return false;
+        }
+        paint_ghost(ctx, g, v);
+        true
+    });
+    ctx.data_mut(|d| d.insert_temp(ghosts_id(), ghosts));
+}
+
+fn paint_ghost(ctx: &Context, g: &Ghost, v: f32) {
+    let shift = vec2(0.0, -g.below * slide(v));
+    let rect = g.rect.translate(shift);
+    let mut painter = ctx.layer_painter(LayerId::new(Order::Foreground, g.id));
+    painter.set_opacity(fade(v));
+    let radius = CornerRadius::same(theme::RADIUS_PANEL as u8);
+    painter.add(theme::OVERLAY_SHADOW.as_shape(rect, radius));
+    painter.rect(
+        rect,
+        radius,
+        theme::now().surface_overlay,
+        Stroke::new(theme::STROKE, theme::now().edge_hard),
+        StrokeKind::Inside,
+    );
+    let painter = painter.with_clip_rect(rect);
+    for row in &g.rows {
+        let row_rect = row.rect.translate(shift);
+        let ink = match (row.selected, row.enabled) {
+            (true, _) => theme::now().text_on_latch,
+            (false, true) => theme::now().text,
+            (false, false) => theme::now().text_disabled,
+        };
+        if row.selected {
+            painter.rect_filled(
+                row_rect,
+                CornerRadius::same(theme::RADIUS_CONTROL as u8),
+                theme::now().latch,
+            );
+        }
+        painter.text(
+            pos2(row_rect.left() + g.pad_x, row_rect.center().y),
+            Align2::LEFT_CENTER,
+            &row.label,
+            super::font(&theme::BUTTON),
+            ink,
+        );
+        if let Some(detail) = &row.detail {
+            painter.text(
+                pos2(row_rect.right() - g.pad_x, row_rect.center().y),
+                Align2::RIGHT_CENTER,
+                detail,
+                super::font(&theme::DATA),
+                ink,
+            );
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -226,13 +373,24 @@ impl<'a> Menu<'a> {
             ctx.set_sublayer(ui.layer_id(), layer);
         }
 
+        watch_closing(&ctx);
+        let presence_id = self.id.with("presence");
+        let v = presence(&ctx, presence_id, true);
+        // Opens from the anchor: below it the menu starts higher, above it lower.
+        let below = if rect.center().y >= self.anchor.center().y {
+            1.0
+        } else {
+            -1.0
+        };
         let mut chosen = None;
+        let mut scroll_y = 0.0;
         Area::new(self.id)
             .order(Order::Foreground)
-            .fixed_pos(rect.min)
+            .fixed_pos(rect.min + vec2(0.0, -below * slide(v)))
             .pivot(Align2::LEFT_TOP)
             .constrain(false)
             .show(&ctx, |ui| {
+                ui.multiply_opacity(fade(v));
                 Frame::new()
                     .fill(theme::now().surface_overlay)
                     .stroke(Stroke::new(theme::STROKE, theme::now().edge_hard))
@@ -247,7 +405,7 @@ impl<'a> Menu<'a> {
                         ui.set_min_size(size);
                         style_scroll_bar(ui);
                         ui.spacing_mut().item_spacing = vec2(gap, gap);
-                        scroll.show(ui, |ui| {
+                        let shown = scroll.show(ui, |ui| {
                             ui.spacing_mut().item_spacing = vec2(gap, gap);
                             for (i, item) in self.items.iter().enumerate() {
                                 let mut button = Button::new(item.label)
@@ -267,8 +425,43 @@ impl<'a> Menu<'a> {
                                 }
                             }
                         });
+                        scroll_y = shown.state.clamped_offset().y;
                     });
             });
+
+        let mut top = rect.top() + edge - scroll_y;
+        let rows = self
+            .items
+            .iter()
+            .zip(&row_heights)
+            .enumerate()
+            .map(|(i, (item, h))| {
+                let row = Rect::from_min_size(pos2(rect.left() + edge, top), vec2(row_width, *h));
+                top += h + gap;
+                GhostRow {
+                    rect: row,
+                    label: item.label.to_owned(),
+                    detail: item.detail.map(str::to_owned),
+                    selected: self.selected == Some(i),
+                    enabled: item.enabled,
+                }
+            })
+            .collect();
+        let ghost = Ghost {
+            id: self.id,
+            pass,
+            rect,
+            below,
+            pad_x,
+            rows,
+        };
+        ctx.data_mut(|d| {
+            let list: &mut Vec<Ghost> = d.get_temp_mut_or_default(ghosts_id());
+            match list.iter_mut().find(|g| g.id == ghost.id) {
+                Some(slot) => *slot = ghost,
+                None => list.push(ghost),
+            }
+        });
 
         ctx.data_mut(|d| {
             let s: &mut Shown = d.get_temp_mut_or_default(shown_id());
