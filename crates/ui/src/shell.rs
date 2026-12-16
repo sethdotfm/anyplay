@@ -449,7 +449,7 @@ pub fn close_topmost(view: &mut ViewState) -> bool {
 
 impl Shell {
     pub fn show(&mut self, ui: &mut Ui, vm: &ViewModel) -> Output {
-        theme::set_showing(ui.ctx().theme());
+        theme::begin_frame(ui);
         // The whole window, not the margin that a parent frame may leave around `ui`.
         let window = ui.ctx().content_rect();
         let regions = Regions::layout_with(

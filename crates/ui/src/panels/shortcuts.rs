@@ -4,7 +4,7 @@
 use crate::labels;
 use crate::shell::Cx;
 use crate::theme;
-use crate::widgets::font;
+use crate::widgets::{font, menu};
 use egui::{
     Align2, Area, CornerRadius, Frame, Margin, Order, PointerButton, Rect, Sense, Stroke, Ui, pos2,
     vec2,
@@ -15,18 +15,22 @@ const COLUMN_WIDTH: f32 = 340.0;
 const ROW_HEIGHT: f32 = 28.0;
 
 pub fn show(ui: &mut Ui, cx: &mut Cx, window: Rect) {
-    if !cx.view.shortcuts_open {
+    let open = cx.view.shortcuts_open;
+    let ctx = ui.ctx().clone();
+    let v = menu::presence(&ctx, ui.scope_id().with("shortcuts_presence"), open);
+    if v <= 0.0 {
         return;
     }
-    let ctx = ui.ctx().clone();
     let rows = &cx.vm.shortcuts;
     let per_column = rows.len().div_ceil(2).max(1);
     let area = Area::new(ui.scope_id().with("shortcuts_panel"))
         .order(Order::Foreground)
-        .fixed_pos(window.center())
+        .fixed_pos(window.center() + vec2(0.0, menu::slide(v)))
         .pivot(Align2::CENTER_CENTER)
         .constrain(false)
+        .interactable(open)
         .show(&ctx, |ui| {
+            ui.multiply_opacity(menu::fade(v));
             Frame::new()
                 .fill(theme::now().surface_overlay)
                 .stroke(Stroke::new(theme::STROKE, theme::now().edge_hard))
@@ -90,12 +94,13 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, window: Rect) {
                 .rect
         });
     // A press outside the panel closes it, like the settings panel.
-    let pressed_outside = ctx.input(|i| {
-        i.pointer.button_pressed(PointerButton::Primary)
-            && i.pointer
-                .interact_pos()
-                .is_some_and(|p| !area.inner.contains(p))
-    });
+    let pressed_outside = open
+        && ctx.input(|i| {
+            i.pointer.button_pressed(PointerButton::Primary)
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|p| !area.inner.contains(p))
+        });
     if pressed_outside {
         cx.view.shortcuts_open = false;
     }
