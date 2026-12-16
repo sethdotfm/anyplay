@@ -1180,6 +1180,35 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         args.get(i + 1).map(String::as_str)
     }
 
+    /// A fixture whose video the pinned FFmpeg cannot decode plays sound over a blank picture,
+    /// and the app now fails it with CANNOT PLAY THIS FILE.
+    #[test]
+    fn every_fixture_video_has_a_pinned_decoder() {
+        let toml = include_str!("../../deps/versions.toml");
+        let line = toml
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("\"--enable-decoder="))
+            .expect("an --enable-decoder line");
+        let decoders: Vec<&str> = line.trim_end_matches(['"', ',']).split(',').collect();
+        for (set, text) in SETS {
+            for e in parse_set(text).unwrap().iter().filter(|e| e.video) {
+                let encoder = arg_after(&e.args, "-c:v")
+                    .unwrap_or_else(|| panic!("{set}/{}: name the video codec", e.name));
+                let decoder = match encoder {
+                    "libx264" => "h264",
+                    "libx265" => "hevc",
+                    "prores_ks" => "prores",
+                    other => other,
+                };
+                assert!(
+                    decoders.contains(&decoder),
+                    "{set}/{}: no pinned decoder for {decoder}",
+                    e.name
+                );
+            }
+        }
+    }
+
     #[test]
     fn gen_media_makes_avi_set() {
         let (name, text) = SETS.iter().find(|(n, _)| *n == "avi").expect("an avi set");
