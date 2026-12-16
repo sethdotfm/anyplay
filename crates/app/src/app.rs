@@ -143,16 +143,18 @@ pub fn view_model_for(
         top_bar: TopBar {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             build: build(option_env!("ANYPLAY_COMMIT")),
+            // ONE FILE ONLY is a notice about the drop, so it is not a fault of the sidebar.
+            notice: session
+                .transient_faults(std::time::Instant::now())
+                .first()
+                .map(|f| f.label().to_string()),
             ..TopBar::default()
         },
         ..ViewModel::default()
     };
     let correction = settings.display_color_correction;
     let (path, failure) = match session.state() {
-        State::Empty => {
-            vm.faults = session.transient_faults(std::time::Instant::now());
-            return vm;
-        }
+        State::Empty => return vm,
         State::Live(phase) => {
             let phase = phase.clone();
             return live_view_model(session, vm, &phase, correction);
@@ -168,6 +170,7 @@ pub fn view_model_for(
     vm.top_bar.path = path.display().to_string();
     let file = session.file_view(correction);
     vm.top_bar.summary = file.summary;
+    vm.top_bar.file_length = file_length(session);
     vm.tabs = file.tabs;
     vm.job = file.job;
     let mut picture = Picture::default();
@@ -197,6 +200,19 @@ pub fn view_model_for(
     vm.events = file.events;
     fill_playback(session, &mut vm);
     vm
+}
+
+/// The file length as timecode from zero, for the ANALYZE FILE row. Without a frame rate it is
+/// unknown, and the row shows no length.
+fn file_length(session: &Session) -> Option<String> {
+    let rate = session.time.rate?;
+    let duration = session.transport().duration;
+    let tcr = anyplay_probe::TimecodeRate::new(rate)?;
+    if !duration.is_finite() || duration <= 0.0 {
+        return None;
+    }
+    let frames = (duration * f64::from(rate.num) / f64::from(rate.den)).round() as u64;
+    Some(tcr.frame_to_timecode(frames, false).to_string())
 }
 
 /// The meters and the timecode readout, which a file and a camera show the same way.
@@ -443,7 +459,7 @@ impl AnyPlay {
             Action::ToggleMute(n) => self.session.toggle_mute(n),
             Action::SetMonitorPair(l, r) => self.session.set_monitor_pair(l, r),
             Action::ResetMeters => self.session.reset_meters(),
-            Action::MeasureFile => self.session.measure_file(),
+            Action::AnalyzeFile => self.session.measure_file(),
             Action::CancelJob => self.session.cancel_measure(),
             Action::CopyText(text) => copy_text(ctx, &text),
             Action::OpenInNewWindow(path) => {

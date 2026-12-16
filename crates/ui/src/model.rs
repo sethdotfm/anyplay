@@ -80,7 +80,7 @@ pub enum FaultKind {
     FileNotFound,
     CannotReadFile,
     StatsNotAvailable,
-    MeasurementFailed,
+    AnalysisFailed,
     CameraDisconnected,
     NoCameraPermission,
     NoAudioInputPermission,
@@ -128,7 +128,7 @@ impl Fault {
             | CannotPlayThisFile
             | FileNotFound
             | CannotReadFile
-            | MeasurementFailed
+            | AnalysisFailed
             | CameraDisconnected
             | NoCameraPermission
             | NoAudioInputPermission => Level::Warning,
@@ -150,7 +150,7 @@ impl Fault {
             FileNotFound => labels::FILE_NOT_FOUND.into(),
             CannotReadFile => labels::CANNOT_READ_FILE.into(),
             StatsNotAvailable => labels::STATS_NOT_AVAILABLE.into(),
-            MeasurementFailed => labels::MEASUREMENT_FAILED.into(),
+            AnalysisFailed => labels::ANALYSIS_FAILED.into(),
             CameraDisconnected => labels::CAMERA_DISCONNECTED.into(),
             NoCameraPermission => labels::NO_CAMERA_PERMISSION.into(),
             NoAudioInputPermission => labels::NO_AUDIO_INPUT_PERMISSION.into(),
@@ -166,7 +166,7 @@ impl Fault {
         match (&self.kind, self.first_time) {
             (ChClip(_) | TruePeak | DecodeError | DroppedFrames, Some(t)) => Evidence::Time(t),
             (DroppedFrames, None) => Evidence::Tab(Tab::Video),
-            (ColorAssumed | StatsNotAvailable | MeasurementFailed, _) => {
+            (ColorAssumed | StatsNotAvailable | AnalysisFailed, _) => {
                 Evidence::Tab(if self.kind == ColorAssumed {
                     Tab::Color
                 } else {
@@ -296,6 +296,10 @@ pub struct TopBar {
     pub path: String,
     /// Container, duration and file size. `None` until the header probe returns.
     pub summary: Option<String>,
+    /// File length as timecode from zero, for the ANALYZE FILE row. `None` until the rate is known.
+    pub file_length: Option<String>,
+    /// A notice about the last action, such as ONE FILE ONLY. Not a fault in the file.
+    pub notice: Option<String>,
     /// The AnyPlay version at the right end, so that a report names the build. Empty shows nothing.
     pub version: String,
     /// Shown on hover over the version. `None` for a build with no git, such as a source zip.
@@ -626,7 +630,7 @@ pub struct Tabs {
     pub metadata: MetadataTab,
 }
 
-/// MEASURE FILE (SPEC 7.8, 8).
+/// ANALYZE FILE (SPEC 7.8, 8).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Job {
     #[default]
@@ -635,7 +639,7 @@ pub enum Job {
         percent: f32,
     },
     Done,
-    /// One line of reason for the FILE tab, under MEASUREMENT FAILED.
+    /// One line of reason for the FILE tab, under ANALYSIS FAILED.
     Failed {
         reason: String,
     },

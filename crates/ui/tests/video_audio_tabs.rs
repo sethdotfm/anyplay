@@ -246,7 +246,7 @@ fn scanned_vm() -> ViewModel {
 fn audio_tab_measured_values() {
     let h = show(scanned_vm(), Tab::Audio, TALL);
     let rects = text_rects(&h);
-    let measured = rect_of(&h, labels::MEASURED);
+    let measured = rect_of(&h, labels::ANALYZED);
     let header_row = rect_of(&h, "48000 Hz");
     assert!(measured.top() > header_row.bottom());
     for value in [
@@ -267,7 +267,7 @@ fn audio_tab_measured_values() {
     assert!(texts(&h).iter().any(|t| t == "SAMPLE PEAK CH 2"));
     // Before the scan there is no MEASURED caption.
     let h = show(audio_vm(2), Tab::Audio, TALL);
-    assert!(!texts(&h).iter().any(|t| t == labels::MEASURED));
+    assert!(!texts(&h).iter().any(|t| t == labels::ANALYZED));
 }
 
 #[test]

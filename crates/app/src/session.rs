@@ -568,7 +568,7 @@ impl Session {
         changed
     }
 
-    /// MEASURE FILE. Runs the jobs again if there are results. Needs the header probe's answer:
+    /// ANALYZE FILE. Runs the jobs again if there are results. Needs the header probe's answer:
     /// its duration and audio tracks.
     pub fn measure_file(&mut self) {
         let (Some(media), Some(path)) = (self.media.as_ref(), self.path().map(Path::to_path_buf))
@@ -596,7 +596,7 @@ impl Session {
         self.scan_applied = false;
     }
 
-    /// The jobs of the last MEASURE FILE: how many started.
+    /// The jobs of the last ANALYZE FILE: how many started.
     pub fn measure_job_count(&self) -> usize {
         self.measure.as_ref().map_or(0, Measure::job_count)
     }
@@ -655,7 +655,6 @@ impl Session {
         let m = self.measure.as_ref().map(Measure::view);
         let packets = m.as_ref().and_then(|m| m.packets.clone());
         let loudness = m.as_ref().and_then(|m| m.loudness.clone());
-        let transient = self.transient_faults(Instant::now());
         let facts = Facts {
             media: self.media.as_ref(),
             probe_failed: self.probe_failed,
@@ -689,7 +688,6 @@ impl Session {
             },
             Some(_) => Job::Done,
         };
-        let all_faults = faults.iter().cloned().chain(transient).collect();
         FileView {
             summary: self
                 .media
@@ -707,7 +705,7 @@ impl Session {
                 e
             },
             marks: faults::marks(&faults, loudness.as_deref()),
-            faults: all_faults,
+            faults,
             job,
         }
     }

@@ -122,7 +122,7 @@ pub fn build(i: &FaultInputs) -> Vec<Fault> {
         out.push(Fault::new(FaultKind::CannotReadFile));
     }
     if i.measurement_failed {
-        out.push(Fault::new(FaultKind::MeasurementFailed));
+        out.push(Fault::new(FaultKind::AnalysisFailed));
     }
     out
 }

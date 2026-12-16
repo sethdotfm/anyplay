@@ -28,6 +28,8 @@ pub struct ViewState {
     /// First press of the MONITOR mode, waiting for the second.
     pub monitor_first: Option<usize>,
     pub open_menu: bool,
+    /// The ANALYZE menu in the top bar.
+    pub analyze_menu: bool,
     /// A press on the timeline is held. The pointer drags the playhead until it lifts.
     pub scrub: Option<Scrub>,
     /// Last pointer position the model gave during a drag, kept because the hover has ended when the drop arrives.

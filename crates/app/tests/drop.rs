@@ -547,3 +547,19 @@ fn spawn_does_not_inherit_handles() {
     let _ = std::fs::remove_file(&moved);
     renamed.expect("the new process holds the file open");
 }
+
+#[test]
+fn one_file_only_is_a_top_bar_notice_and_not_a_fault() {
+    let mut s = Session::new(Box::new(|| Ok(Box::new(Quiet) as Box<dyn Player>)));
+    assert_eq!(
+        anyplay_app::app::view_model(&mut s, false).top_bar.notice,
+        None
+    );
+    s.note_fault(FaultKind::OneFileOnly, Instant::now());
+    let vm = anyplay_app::app::view_model(&mut s, false);
+    assert_eq!(
+        vm.top_bar.notice.as_deref(),
+        Some(anyplay_ui::labels::ONE_FILE_ONLY)
+    );
+    assert!(vm.faults.is_empty() && vm.occurrences.is_empty());
+}
