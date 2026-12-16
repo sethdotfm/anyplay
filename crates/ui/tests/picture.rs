@@ -367,6 +367,11 @@ fn minimap_shows_the_zoom_factor() {
         "{:?}",
         texts(&h)
     );
+    assert_eq!(
+        text_color(&h, "1.0\u{d7}"),
+        Some(theme::now().text_muted),
+        "fit is normal"
+    );
     zoomed(&mut h, 4.0);
     assert!(
         texts(&h).contains(&"4.0\u{d7}".to_string()),
@@ -375,14 +380,20 @@ fn minimap_shows_the_zoom_factor() {
     );
     assert_eq!(
         text_color(&h, "4.0\u{d7}"),
-        Some(theme::now().text_muted),
-        "the factor is neutral"
+        Some(theme::now().status_warn),
+        "a zoomed factor is a caution"
     );
     let (_, at) = text_rects(&h)
         .into_iter()
         .find(|(t, _)| t == "4.0\u{d7}")
         .unwrap();
     assert!(map().contains_rect(at), "{at:?}");
+    // It sits on the reticle's top left corner.
+    let view = picture::minimap_view(&framing(&h), map());
+    assert!(
+        (at.left() - view.left()).abs() < 12.0 && (at.top() - view.top()).abs() < 12.0,
+        "{at:?} {view:?}"
+    );
     assert_eq!(picture::zoom_text(16.0), "16.0\u{d7}");
 }
 

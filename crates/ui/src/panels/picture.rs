@@ -8,8 +8,7 @@ use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::{border, font};
 use egui::{
-    Align2, Area, CursorIcon, Key, Modifiers, Order, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2,
-    vec2,
+    Area, CursorIcon, Key, Modifiers, Order, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2,
 };
 
 /// Zoom limits and steps. Zoom 1 is fit.
@@ -300,19 +299,32 @@ fn minimap(ui: &mut Ui, cx: &mut Cx, map: Rect) {
             ui.painter()
                 .rect_filled(map, 0.0, theme::now().surface_overlay);
             border(ui.painter(), map, 0.0, theme::now().edge);
+            let view = minimap_view(&framing, map);
             ui.painter().rect_stroke(
-                minimap_view(&framing, map),
+                view,
                 0.0,
                 Stroke::new(theme::STROKE_THICK, theme::now().text),
                 egui::StrokeKind::Inside,
             );
-            ui.painter().text(
-                map.left_top() + Vec2::splat(theme::SPACE_2),
-                Align2::LEFT_TOP,
-                zoom_text(framing.zoom),
-                font(&theme::DATA),
-                theme::now().text_muted,
-            );
+            // A zoomed picture is not 1:1 with the file, so the factor is a caution.
+            let ink = if framing.is_fit() {
+                theme::now().text_muted
+            } else {
+                theme::now().status_warn
+            };
+            let galley =
+                ui.painter()
+                    .layout_no_wrap(zoom_text(framing.zoom), font(&theme::DATA), ink);
+            // Rides on the reticle's top left corner, inside the map, over the reticle's stroke.
+            let pad = Vec2::splat(theme::SPACE_1);
+            let size = galley.size() + 2.0 * pad;
+            let min = (view.left_top() + Vec2::splat(theme::STROKE_THICK))
+                .min(map.right_bottom() - size)
+                .max(map.left_top());
+            let chip = Rect::from_min_size(min, size);
+            ui.painter()
+                .rect_filled(chip, 0.0, theme::now().surface_overlay);
+            ui.painter().galley(chip.min + pad, galley, ink);
             response
         })
         .inner;
