@@ -665,7 +665,18 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             && response.hovered()
             && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
         if pressed {
-            press_channel(cx, ch.number);
+            let shift = ui.input(|i| i.modifiers.shift);
+            if shift {
+                cx.actions.push(Action::ClearClip(None));
+            } else if ch.clipped {
+                // A latched channel only clears. The next press does the mode action.
+                cx.actions.push(Action::ClearClip(Some(ch.number)));
+            } else {
+                press_channel(cx, ch.number);
+            }
+        }
+        if enabled && ch.clipped {
+            response.on_hover_text(labels::reset_ch_hover(ch.number));
         }
 
         // The marker cycles the route in every mode. Registered after the column, so it wins.

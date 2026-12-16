@@ -1250,3 +1250,54 @@ fn volume_caption_and_value_never_overlap() {
         }
     }
 }
+
+fn clipped_model(n: usize, clipped: &[usize]) -> ViewModel {
+    let mut vm = model(n);
+    for &c in clipped {
+        vm.audio.channels[c - 1].clipped = true;
+    }
+    vm
+}
+
+fn shift_press(h: &mut Harness<Panel>, p: Pos2) {
+    h.event(egui::Event::ModifiersChanged(Modifiers::SHIFT));
+    h.run();
+    press(h, p);
+    h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+    h.run();
+}
+
+#[test]
+fn click_on_a_clipped_channel_clears_only_its_latch() {
+    let mut h = panel(clipped_model(4, &[2, 3]), SIZE);
+    h.run();
+    press(&mut h, layout(4).channels[1].column.center());
+    assert_eq!(h.state().actions, [Action::ClearClip(Some(2))]);
+}
+
+#[test]
+fn shift_click_clears_every_clip_latch() {
+    let mut h = panel(clipped_model(4, &[2, 3]), SIZE);
+    h.run();
+    shift_press(&mut h, layout(4).channels[0].column.center());
+    assert_eq!(h.state().actions, [Action::ClearClip(None)]);
+}
+
+#[test]
+fn click_on_an_unlatched_channel_keeps_the_mode_action() {
+    let mut h = panel(clipped_model(4, &[2]), SIZE);
+    h.run();
+    press(&mut h, layout(4).channels[0].column.center());
+    assert_eq!(h.state().actions, [Action::ToggleSolo(1)]);
+}
+
+#[test]
+fn a_latched_channel_hover_text_names_the_click() {
+    let mut h = panel(clipped_model(4, &[2]), SIZE);
+    h.run();
+    h.hover_at(layout(4).channels[1].column.center());
+    h.run();
+    h.run();
+    h.get_by_label_contains("RESET CH 2");
+    h.get_by_label_contains("SHIFT TO RESET ALL");
+}

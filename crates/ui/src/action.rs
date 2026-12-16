@@ -59,6 +59,8 @@ pub enum Action {
     /// A press on a channel's route tag: the next of L, R, M and X.
     CycleRoute(usize),
     ResetMeters,
+    /// A press on a latched channel clears its clip (`Some(n)`). Shift clears every channel (`None`).
+    ClearClip(Option<usize>),
     /// The volume fader, in dB from the OFF floor up to 0. Listening only: the meters never move with it.
     SetVolume(f32),
     /// The UI also switches its own tab.

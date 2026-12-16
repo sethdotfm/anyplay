@@ -190,6 +190,8 @@ labels! {
         ROUTE_MONO = "M";
         ROUTE_OFF = "X";
         CH_OUTPUT = "CH {n} OUTPUT";
+        // Hover text of a channel that shows a latched clip. RESET is the one verb for clear.
+        RESET_CH_HOVER = "RESET CH {n}\nSHIFT TO RESET ALL";
         CH_PAIR = "CH {a}+{b}";
         CH_MONO = "CH {n} MONO";
         MONITOR_MIX = "MONITOR MIX";
@@ -471,6 +473,10 @@ pub fn jump_key(percent: usize) -> String {
 
 pub fn ch(channel: usize) -> String {
     CH.replace("{n}", &channel.to_string())
+}
+
+pub fn reset_ch_hover(channel: usize) -> String {
+    RESET_CH_HOVER.replace("{n}", &channel.to_string())
 }
 
 pub fn ch_output(channel: usize) -> String {
