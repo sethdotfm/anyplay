@@ -35,6 +35,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace        # fast group: unit tests and egui_kittest tests, no media, under 60 s
 cargo xtask gen-media         # generate test media into target/test-media
+cargo xtask gen-samples       # codec sample matrix and MANIFEST.md into target/samples (needs full ffmpeg)
 cargo xtask test-long         # long group: media, libmpv, release loop
 cargo xtask bench             # performance budgets from SPEC.md
 cargo xtask package           # .app on macOS, zip on Windows
