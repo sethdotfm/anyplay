@@ -582,10 +582,10 @@ fn color_cell(media: &MediaInfo, report: Option<&VideoReport>) -> FactCell {
     });
     let mut tags = Vec::new();
     if c.any_assumed() {
-        tags.push(FactTag::new(labels::ASSUMED, true));
+        tags.push(FactTag::new(labels::ASSUMED));
     }
     if c.tone_mapped {
-        tags.push(FactTag::new(labels::HDR_TONE_MAPPED, true));
+        tags.push(FactTag::new(labels::HDR_TONE_MAPPED));
     }
     fact(FactId::Color, value, tags)
 }
@@ -675,9 +675,9 @@ pub fn fact_strip(f: &Facts) -> FactStrip {
         .and_then(|s| s.video.as_ref())
         .and_then(|v| v.frame_rate_type);
     let rate_tags = match measured_type {
-        Some(FrameRateType::Variable) => vec![FactTag::new(labels::VFR, true)],
+        Some(FrameRateType::Variable) => vec![FactTag::new(labels::VFR)],
         Some(FrameRateType::Constant) => Vec::new(),
-        None if video.is_some_and(|v| v.vfr_likely) => vec![FactTag::new(labels::VFR_LIKELY, true)],
+        None if video.is_some_and(|v| v.vfr_likely) => vec![FactTag::new(labels::VFR_LIKELY)],
         None => Vec::new(),
     };
     // The header's rate, or the mean of the packet scan when the header gives none.

@@ -354,7 +354,7 @@ What shows behind the transparent pixels of a picture with alpha. These are part
 - **Black** (#000000), **White** (#ffffff, pure white so an edge can be checked against it), **Gray** (#808080, half code value).
 
 ### Named rules
-**The dark cockpit rule.** In the normal state no colour other than grey is on screen, except the accent on focus and on items the operator selected to act on. If a screenshot of a good file shows yellow or red, it is a bug.
+**The dark cockpit rule.** With a normal file no red is on screen, and no warn control or mark is on screen. Colored value text appears only where the file gives no value or the player supplied it (a caution value, in `status-warn`). The accent shows focus and items the operator selected to act on. If a screenshot of a good file shows red, a warn control or a warn mark, it is a bug.
 
 **The two-signal rule.** Colour never works alone. Every yellow or red state also shows a text label ("CH 7 NO SIGNAL", "CLIP", "ASSUMED").
 

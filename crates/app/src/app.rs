@@ -182,7 +182,7 @@ pub fn view_model_for(
             .iter_mut()
             .find(|c| c.id == FactId::Codec)
     {
-        codec.tags.push(FactTag::new(labels::ALPHA, false));
+        codec.tags.push(FactTag::new(labels::ALPHA));
     }
     vm.picture = picture;
     vm.faults.extend(file.faults);

@@ -1,19 +1,11 @@
 //! The VIDEO tab: one block of rows for each video track, then decode and dropped frames.
 
 use crate::labels;
-use crate::model::{Field, VideoTrack};
+use crate::model::VideoTrack;
 use crate::panels::tabs::scrolled;
 use crate::shell::Cx;
 use crate::widgets::readout_table::{self, Cell, Line, Tone};
 use egui::{Rect, Ui};
-
-/// "VFR LIKELY" is the header's guess and carries the caution style. A scan result is a fact.
-fn frame_rate_type(field: &Field) -> Cell {
-    match field {
-        Field::Header(v) if v == labels::VFR_LIKELY => Cell::new(v.clone(), Tone::Caution),
-        other => Cell::from_field(other),
-    }
-}
 
 /// The rows of one track, with the frame rate type after the frame rate.
 pub fn track_lines(track: &VideoTrack) -> Vec<Line> {
@@ -24,7 +16,7 @@ pub fn track_lines(track: &VideoTrack) -> Vec<Line> {
         if row.name == labels::FRAME_RATE {
             lines.push(Line::new(
                 labels::FRAME_RATE_TYPE,
-                vec![frame_rate_type(&track.frame_rate_type)],
+                vec![Cell::from_field(&track.frame_rate_type)],
             ));
             placed = true;
         }
@@ -32,7 +24,7 @@ pub fn track_lines(track: &VideoTrack) -> Vec<Line> {
     if !placed {
         lines.push(Line::new(
             labels::FRAME_RATE_TYPE,
-            vec![frame_rate_type(&track.frame_rate_type)],
+            vec![Cell::from_field(&track.frame_rate_type)],
         ));
     }
     lines

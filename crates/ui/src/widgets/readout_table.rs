@@ -1,6 +1,7 @@
 //! The readout table of DESIGN.md: field names in secondary text, values right-aligned in Mono,
 //! and a caution tag after a value that the player assumed. The tabs share it.
 
+use crate::caution;
 use crate::labels;
 use crate::model::{Field, Row};
 use crate::theme;
@@ -57,6 +58,21 @@ impl Cell {
         self
     }
 
+    /// A value word: a caution word is `Tone::Caution`, any other word is `tone`.
+    pub fn word(text: impl Into<String>, tone: Tone) -> Self {
+        let text = text.into();
+        let tone = if caution::is_caution_value(&text) {
+            Tone::Caution
+        } else {
+            tone
+        };
+        Self {
+            text,
+            tone,
+            tag: None,
+        }
+    }
+
     pub fn empty() -> Self {
         Self::new("", Tone::Normal)
     }
@@ -64,11 +80,10 @@ impl Cell {
     /// A value from the header probe or from a job. The caption of the group says which.
     pub fn from_field(field: &Field) -> Self {
         match field {
-            Field::NotInHeader => Self::new(labels::NOT_IN_HEADER, Tone::Secondary),
-            // Missing optional metadata is normal. Only an assumed color tag is a caution (see the COLOR tab).
-            Field::NotSet => Self::new(labels::NOT_SET, Tone::Secondary),
-            Field::None => Self::new(labels::NONE, Tone::Secondary),
-            Field::Header(v) | Field::Measured(v) => Self::new(v.clone(), Tone::Normal),
+            Field::NotInHeader => Self::word(labels::NOT_IN_HEADER, Tone::Secondary),
+            Field::NotSet => Self::word(labels::NOT_SET, Tone::Secondary),
+            Field::None => Self::word(labels::NONE, Tone::Secondary),
+            Field::Header(v) | Field::Measured(v) => Self::word(v.clone(), Tone::Normal),
         }
     }
 }

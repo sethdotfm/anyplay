@@ -1,6 +1,7 @@
 //! The fact strip under the top bar (SPEC 7.9): eight header facts, each a press to its tab.
 
 use crate::action::Action;
+use crate::caution;
 use crate::model::{FactId, FactValue, Session};
 use crate::shell::Cx;
 use crate::theme;
@@ -80,10 +81,10 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         // Tags stack from the right end of the caption row.
         let mut tag_right = right;
         for tag in cell.tags.iter().rev() {
-            let color = match (enabled, tag.caution) {
-                (false, _) => theme::TEXT_DISABLED,
-                (true, true) => theme::STATUS_WARN,
-                (true, false) => theme::TEXT_MUTED,
+            let color = if enabled {
+                caution::color(&tag.text).unwrap_or(theme::TEXT_MUTED)
+            } else {
+                theme::TEXT_DISABLED
             };
             let galley = ui
                 .painter()
