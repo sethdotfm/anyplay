@@ -1,6 +1,6 @@
 # Manual verification
 
-Until a named person runs the Windows table below on a Windows PC and signs it, the Windows GUI is unverified. CI builds and tests the Windows logic, the player without a window and the release loop, but CI runners have no GPU, no camera and no audio device (SPEC section 14).
+Until a named person runs the Windows tables below on a Windows PC and signs them, the Windows GUI is unverified. CI builds and tests the Windows logic, the player without a window and the release loop, but CI runners have no GPU, no camera and no audio device (SPEC section 14).
 
 This file covers what no automated test covers: the packaged Mac app, everything on a real Windows PC, and the STE review of the label words. Write the result of each step in its row: PASS, FAIL with a short note, or NOT RUN with the reason.
 
@@ -47,22 +47,24 @@ Take `AnyPlay-windows-x64` from the CI run. Copy the zip to the PC through the f
 | 10 | Open a file, press MEASURE FILE, then press CLOSE while the jobs run. In Task Manager, Details, look for `ffprobe.exe` and `ffmpeg.exe`. | Neither is in the list. | |
 | 11 | Open the large file on the SMB share. Measure the time to the first frame with a stopwatch. | Less than 2 s (SPEC section 11). Write the time. | |
 | 12 | Close AnyPlay. Rename `runtime` to `runtime-old` and start `AnyPlay.exe`. Then rename it back. | A box names `runtime\libmpv-2.dll` and AnyPlay stops. No Windows loader error. | |
+| 13 | Start `AnyPlay.exe`, open a file, press CLOSE and close the window. Open `%LOCALAPPDATA%\AnyPlay\crash`. | No `mpv-<pid>.log` file is left from this run (SPEC section 9.1). The folder is empty or holds only the files of earlier crashes. | |
 
 Tested by: ______________________  Date: __________  Windows version: __________  GPU: __________
 
 ## Windows installer
 
-Take the `.msi` from the same `AnyPlay-windows-x64` artifact. Use a standard user account for steps 1 to 6. The MSI is not signed, so Windows can warn before it starts: SmartScreen shows "Windows protected your PC" (select More info, then Run anyway), or the file shows "Unknown publisher".
+Take the `.msi` from the same `AnyPlay-windows-x64` artifact. Use a standard user account for steps 1 to 7. The MSI is not signed, so Windows can warn before it starts: SmartScreen shows "Windows protected your PC" (select More info, then Run anyway), or the file shows "Unknown publisher".
 
 | Step | Do this | Expected result | Result |
 | --- | --- | --- | --- |
 | 1 | Double-click the MSI. Accept the license and select Install. | No admin prompt. AnyPlay is in `%LOCALAPPDATA%\Programs\AnyPlay` with the same files as the zip. | |
 | 2 | Open the Start menu and type AnyPlay. | The AnyPlay entry has the cyan icon and starts the Empty state. There is no desktop shortcut. | |
 | 3 | Open Settings > Apps > Installed apps. | One AnyPlay entry with the version from the top bar. | |
-| 4 | Install an MSI with a higher version from a later CI run. | Still one AnyPlay entry, with the new version. | |
-| 5 | Start the MSI again and select Remove. | The remove page names `%APPDATA%\AnyPlay` (settings) and `%LOCALAPPDATA%\AnyPlay\crash` (crash logs) as the folders that stay. | |
-| 6 | Uninstall AnyPlay from Settings > Apps. | The install folder and the Start menu entry are gone. The settings file and the crash logs stay. | |
-| 7 | As an admin, start the MSI, select Advanced, then "Install for all users of this machine", and tick "Desktop shortcut" on the features page. | A UAC prompt shows. AnyPlay is in `C:\Program Files\AnyPlay`, with a desktop shortcut. Uninstall removes both. | |
+| 4 | Start AnyPlay from the Start menu and open `h264_709.mp4`. | The picture shows. Same as step 3 of the Windows table, from the installed copy. | |
+| 5 | Install an MSI with a higher version from a later CI run. | Still one AnyPlay entry, with the new version. | |
+| 6 | Start the MSI again and select Remove. | The remove page names `%APPDATA%\AnyPlay` (settings) and `%LOCALAPPDATA%\AnyPlay\crash` (crash logs) as the folders that stay. | |
+| 7 | Uninstall AnyPlay from Settings > Apps. | The install folder and the Start menu entry are gone. The settings file and the crash logs stay. | |
+| 8 | As an admin, start the MSI, select Advanced, then "Install for all users of this machine", and tick "Desktop shortcut" on the features page. | A UAC prompt shows. AnyPlay is in `C:\Program Files\AnyPlay`, with a desktop shortcut. Uninstall removes both. | |
 
 Tested by: ______________________  Date: __________  Windows version: __________
 
