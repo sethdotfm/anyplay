@@ -5,7 +5,8 @@ use crate::empty;
 use crate::labels;
 use crate::model::{Mode, Session, Tab, ViewModel};
 use crate::panels::{
-    drop_overlay, error_text, loudness, meters, settings, tabs, timeline, top_bar, transport,
+    alarm_sidebar, drop_overlay, error_text, loudness, meters, settings, tabs, timeline, top_bar,
+    transport,
 };
 use crate::theme;
 use egui::{Align, Color32, Layout, Pos2, Rect, Stroke, Ui, UiBuilder, vec2};
@@ -28,8 +29,6 @@ pub struct ViewState {
     /// First press of the MONITOR mode, waiting for the second.
     pub monitor_first: Option<usize>,
     pub open_menu: bool,
-    /// The full fault list that "+n MORE" opens.
-    pub fault_list_open: bool,
     /// A press on the timeline is held. The pointer drags the playhead until it lifts.
     pub scrub: Option<Scrub>,
     /// Last pointer position the model gave during a drag, kept because the hover has ended when the drop arrives.
@@ -78,6 +77,8 @@ impl<'a> Cx<'a> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Regions {
     pub top_bar: Rect,
+    /// Left of the picture, from the top bar down to the timeline band.
+    pub alarms: Rect,
     pub picture: Rect,
     pub timeline: Rect,
     pub transport: Rect,
@@ -109,7 +110,15 @@ impl Regions {
             ),
             Pos2::new(left.right(), transport.top()),
         );
-        let picture = Rect::from_min_max(left.min, Pos2::new(left.right(), timeline.top()));
+        let alarms = Rect::from_min_max(
+            left.min,
+            Pos2::new(
+                (left.left() + theme::ALARM_SIDEBAR_WIDTH).min(left.right()),
+                timeline.top(),
+            ),
+        );
+        let picture =
+            Rect::from_min_max(alarms.right_top(), Pos2::new(left.right(), timeline.top()));
         let meters = Rect::from_min_size(
             right.min,
             vec2(right.width(), METERS_SECTION_HEIGHT.min(right.height())),
@@ -124,6 +133,7 @@ impl Regions {
         let tabs = Rect::from_min_max(loudness.left_bottom(), right.max);
         Self {
             top_bar,
+            alarms,
             picture,
             timeline,
             transport,
@@ -223,6 +233,16 @@ impl Shell {
         }
 
         // The other regions are disabled in the Empty state and keep their place.
+        fill(ui, regions.alarms, theme::PANEL);
+        // PANEL: alarm_sidebar
+        let mut alarms = child_ui(ui, regions.alarms, !empty_state);
+        alarm_sidebar::show(&mut alarms, &mut cx, regions.alarms);
+        divider(
+            ui,
+            regions.alarms.right_top(),
+            regions.alarms.right_bottom(),
+        );
+
         fill(ui, regions.timeline, theme::PANEL);
         // PANEL: timeline
         let mut band = child_ui(ui, regions.timeline, !empty_state);

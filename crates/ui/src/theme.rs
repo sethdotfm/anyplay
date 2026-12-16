@@ -185,7 +185,11 @@ pub const BUTTON_TRANSPORT_WIDTH: f32 = 72.0;
 pub const BUTTON_TRANSPORT_PLAY_WIDTH: f32 = 112.0;
 pub const BUTTON_COMPACT_HEIGHT: f32 = 40.0;
 pub const BUTTON_COMPACT_PAD_X: f32 = 12.0;
+/// Minimum height of an annunciator row. A long label wraps and makes its row taller.
 pub const ANNUNCIATOR_HEIGHT: f32 = 40.0;
+pub const ALARM_SIDEBAR_WIDTH: f32 = 168.0;
+pub const ALARM_SIDEBAR_PAD: f32 = 8.0;
+pub const ALARM_LEVEL_BAR_WIDTH: f32 = 4.0;
 pub const TIMELINE_HEIGHT: f32 = 40.0;
 pub const READOUT_CELL_PAD: f32 = 8.0;
 
@@ -278,22 +282,37 @@ pub const COMPONENTS: &[(&str, Component)] = &[
         },
     ),
     (
-        "annunciator-caution",
+        "annunciator",
         Component {
-            background: Some(CAUTION_AMBER),
-            text: Some(ON_CAUTION),
+            background: Some(CONTROL),
+            text: Some(TEXT_PRIMARY),
             rounded: Some(RADIUS_MD),
             height: Some(ANNUNCIATOR_HEIGHT),
             ..NONE
         },
     ),
     (
-        "annunciator-warning",
+        "alarm-bar-caution",
+        Component {
+            background: Some(CAUTION_AMBER),
+            width: Some(ALARM_LEVEL_BAR_WIDTH),
+            ..NONE
+        },
+    ),
+    (
+        "alarm-bar-warning",
         Component {
             background: Some(WARNING_RED),
-            text: Some(ON_WARNING),
-            rounded: Some(RADIUS_MD),
-            height: Some(ANNUNCIATOR_HEIGHT),
+            width: Some(ALARM_LEVEL_BAR_WIDTH),
+            ..NONE
+        },
+    ),
+    (
+        "alarm-sidebar",
+        Component {
+            background: Some(PANEL),
+            width: Some(ALARM_SIDEBAR_WIDTH),
+            padding: Some((ALARM_SIDEBAR_PAD, ALARM_SIDEBAR_PAD)),
             ..NONE
         },
     ),

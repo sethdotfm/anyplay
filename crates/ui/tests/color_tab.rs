@@ -213,7 +213,12 @@ fn badges_normal() {
     let b = tag_rect(&h, "LIMITED");
     let c = tag_rect(&h, labels::SDR);
     assert!(a.right() <= b.left() && b.right() <= c.left());
-    assert!(a.left() < 40.0 && a.top() < 80.0);
+    let picture = anyplay_ui::shell::Regions::of(Rect::from_min_size(
+        egui::Pos2::ZERO,
+        egui::vec2(1440.0, 900.0),
+    ))
+    .picture;
+    assert!(a.left() - picture.left() < 40.0 && a.top() - picture.top() < 24.0);
 }
 
 #[test]

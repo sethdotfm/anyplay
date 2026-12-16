@@ -62,15 +62,53 @@ fn shell_regions_present() {
         assert_eq!(r.timeline.bottom(), r.transport.top());
         assert_eq!(r.picture.bottom(), r.timeline.top());
         assert_eq!(r.picture.top(), 56.0);
-        for left in [r.picture, r.timeline, r.transport] {
+        for left in [r.timeline, r.transport] {
             assert_eq!(left.left(), 0.0);
             assert_eq!(left.right(), w - 480.0);
         }
+        assert_eq!(r.picture.left(), theme::ALARM_SIDEBAR_WIDTH);
+        assert_eq!(r.picture.right(), w - 480.0);
         // The picture keeps room for a 16:9 picture at the smallest window.
         assert!(
             r.picture.height() >= 500.0,
             "{size:?}: picture {:?}",
             r.picture
+        );
+    }
+}
+
+#[test]
+fn regions_have_alarm_sidebar_left_of_picture() {
+    for size in SIZES {
+        let h = harness(testing::faulty_file(), size);
+        let r = regions(&h);
+        assert_eq!(r.alarms.left(), 0.0, "{size:?}");
+        assert_eq!(r.alarms.width(), theme::ALARM_SIDEBAR_WIDTH, "{size:?}");
+        assert_eq!(r.alarms.top(), r.top_bar.bottom(), "{size:?}");
+        assert_eq!(r.alarms.bottom(), r.timeline.top(), "{size:?}");
+        // The picture is narrower; the timeline and transport keep the full left width.
+        assert_eq!(r.picture.left(), r.alarms.right(), "{size:?}");
+        assert_eq!(r.picture.top(), r.alarms.top());
+        assert_eq!(r.picture.bottom(), r.alarms.bottom());
+        assert_eq!(r.timeline.left(), r.alarms.left());
+        assert_eq!(r.transport.left(), r.alarms.left());
+        assert_eq!(r.timeline.right(), r.picture.right());
+        assert!(!r.alarms.intersects(r.picture.shrink(0.5)));
+        assert!(!r.alarms.intersects(r.right));
+
+        // The sidebar keeps its width with no alarm, so the picture does not move.
+        assert_eq!(regions(&harness(testing::normal_file(), size)), r);
+        assert_eq!(regions(&harness(testing::empty(), size)), r);
+
+        // The shell draws the alarms in the sidebar, not in the top bar.
+        for label in ["CH 2 CLIP", "CH 7 NO SIGNAL"] {
+            let row = h.get_by_label(label).rect();
+            assert!(r.alarms.contains_rect(row), "{size:?}: {label} at {row:?}");
+        }
+        let h = harness(testing::normal_file(), size);
+        assert!(
+            r.alarms
+                .contains_rect(h.get_by_label(labels::NO_ALARM).rect())
         );
     }
 }
@@ -139,19 +177,19 @@ fn shell_picture_rect_reported() {
     assert_eq!(out.picture_rect, out.regions.picture);
     assert_eq!(
         out.picture_rect,
-        Rect::from_min_max(egui::pos2(0.0, 56.0), egui::pos2(960.0, 756.0))
+        Rect::from_min_max(egui::pos2(168.0, 56.0), egui::pos2(960.0, 756.0))
     );
-    // 16:9 in a 960 x 700 area: full width, letterboxed in height.
-    assert_eq!(out.video_rect.width(), 960.0);
-    assert!((out.video_rect.height() - 540.0).abs() < 0.01);
+    // 16:9 in a 792 x 700 area: full width, letterboxed in height.
+    assert_eq!(out.video_rect.width(), 792.0);
+    assert!((out.video_rect.height() - 445.5).abs() < 0.01);
     assert_eq!(out.video_rect.center(), out.picture_rect.center());
     assert!(out.picture_rect.contains_rect(out.video_rect));
 
     let h = harness(testing::normal_file(), SIZES[1]);
     let out = h.state().last.as_ref().unwrap();
-    // 800 x 520: the width decides.
-    assert_eq!(out.video_rect.width(), 800.0);
-    assert!((out.video_rect.height() - 450.0).abs() < 0.01);
+    // 632 x 520: the width decides.
+    assert_eq!(out.video_rect.width(), 632.0);
+    assert!((out.video_rect.height() - 355.5).abs() < 0.01);
 }
 
 #[test]
@@ -194,7 +232,7 @@ fn view_model_covers_spec() {
     let ViewModel {
         session,       // 3, 5.3: Empty, File, Live
         top_bar,       // 7.3: name, path on hover, summary
-        faults,        // 7.4, 9: the fault strip
+        faults,        // 7.4, 9: the alarm sidebar
         picture,       // 7.9 badges, 7.14 picture error, aspect
         transport,     // 4.3, 4.4, 7.7: buttons, timecode, speed
         marks,         // 7.7: fault marks on the timeline
