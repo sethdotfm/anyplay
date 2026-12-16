@@ -202,7 +202,9 @@ components:
 
 # Design System: AnyPlay
 
-Reference render: `docs/design/mock.html` (serve `docs/design/` over HTTP; states `#main`, `#normal`, `#empty`, `#drop`, `#live`, `#speed`, `#alpha`, `#options`). All values in it are synthetic. Egui code keeps these tokens in `crates/ui/src/theme.rs`; that file and this one change together.
+Target design: `docs/design/ux-revision.md` (revision 2, adopted 2026-12-15) with its render `docs/design/mock-revised.html`. Tickets 075 to 089 build it and move each part into this file, with its tokens, as they land. Until a part lands, this file describes the build and the revision describes the target.
+
+Reference render of the build: `docs/design/mock.html` (serve `docs/design/` over HTTP; states `#main`, `#normal`, `#empty`, `#drop`, `#live`, `#speed`, `#alpha`, `#options`). All values in it are synthetic. Egui code keeps these tokens in `crates/ui/src/theme.rs`; that file and this one change together.
 
 ## Overview
 
