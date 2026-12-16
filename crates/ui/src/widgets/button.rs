@@ -18,6 +18,10 @@ pub enum Icon {
     ToStart,
     ToEnd,
     Loop,
+    /// Four corner brackets that open outward: go to fullscreen.
+    Fullscreen,
+    /// The same brackets pointing inward: leave fullscreen.
+    FullscreenLeave,
 }
 
 impl Icon {
@@ -37,8 +41,36 @@ impl Icon {
             Icon::ToStart => vec![bar(-9.0), tri_l(8.0, 13.0)],
             Icon::ToEnd => vec![bar(7.0), tri_r(-8.0, 13.0)],
             Icon::Loop => loop_polygons(),
+            Icon::Fullscreen => bracket_polygons(8.0),
+            Icon::FullscreenLeave => bracket_polygons(3.0),
         }
     }
+}
+
+/// Four L-shaped brackets with their corners at (+-`corner`, +-`corner`) and their arms running
+/// away from the center, so a small `corner` reads as pointing inward.
+fn bracket_polygons(corner: f32) -> Vec<Vec<(f32, f32)>> {
+    const ARM: f32 = 5.0;
+    const THICK: f32 = 2.0;
+    let mut out = Vec::new();
+    for (sx, sy) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let (cx, cy) = (sx * corner, sy * corner);
+        // Arms point to the outside for the leave glyph and to the inside for the enter glyph.
+        let dir = if corner > 5.0 { -1.0 } else { 1.0 };
+        let (ax, ay) = (dir * sx, dir * sy);
+        let rect = |x0: f32, y0: f32, x1: f32, y1: f32| {
+            vec![
+                (x0.min(x1), y0.min(y1)),
+                (x0.max(x1), y0.min(y1)),
+                (x0.max(x1), y0.max(y1)),
+                (x0.min(x1), y0.max(y1)),
+            ]
+        };
+        // Horizontal arm and vertical arm, each THICK wide on the inner side of the corner.
+        out.push(rect(cx, cy, cx + ax * ARM, cy + ay * THICK));
+        out.push(rect(cx, cy, cx + ax * THICK, cy + ay * ARM));
+    }
+    out
 }
 
 /// A closed circular arrow: a ring of quads open at the top left, with a head at its end.

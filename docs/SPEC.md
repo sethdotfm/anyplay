@@ -79,8 +79,8 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | OUT | O | Set the OUT point at the playhead |
 | Clear the range | X | Send both points back to the ends of the file |
 | LOOP | Shift+L, press | Turn the loop on or off. With a range set, PLAY loops from IN to OUT. With no range it loops the whole file (7.7) |
-| FULLSCREEN | F, F11, Cmd+Ctrl+F (macOS) | Go to fullscreen, or leave it. Escape also leaves it (7.1) |
-| METERS | M | Hide or show the meter overlay in fullscreen (7.1) |
+| FULLSCREEN | F, F11, Cmd+Ctrl+F (macOS), button | Go to fullscreen, or leave it. Escape also leaves it. The button is a fullscreen icon in the top bar next to SETTINGS, and in the fullscreen transport band to leave (7.1) |
+| METERS | M, band button | Hide or show the meter overlay in fullscreen. In fullscreen the transport band has a METERS button (7.1) |
 | ALPHA VIEW | A | Go to the next alpha view: FILL, KEY, SPLIT. Only for a track with alpha (7.15) |
 | SAFE FRAMES | G | Show or hide the safe-area guides (7.17) |
 | SCOPES OVERLAY | S | Show or hide the scope overlay on the picture (7.16) |
@@ -238,8 +238,8 @@ This section says what each region does. It does not repeat the values in DESIGN
 - A click on the picture pauses a file, or plays it when it is paused. A press that moves 8 px or more is a drag and does not pause. A camera has nothing to pause. A double click pauses and plays again, so the state stays as it was.
 - The wheel zooms around the pointer from fit (1x) to 16x, about 10% for each notch. On a trackpad, a pinch zooms the same way, around the pointer and inside the same limits. While zoomed, a drag pans and stops at the edge of the picture. A double click, or Shift+0, goes back to fit.
 - A minimap shows in the left column, at fit and while zoomed, under the alarm list, and never over the picture. The list gets shorter by the height of the minimap. The minimap shows the outline of the picture, a rectangle for the part that shows, and the zoom factor as text (for example 4.0×). A press or drag on the minimap moves the frame. The wheel and a pinch on the minimap zoom around the point of the picture under the pointer. A double click on it goes back to fit. If the column is too short to keep a list's height above the minimap, or in fullscreen (which has no column), the minimap shows only while zoomed, in the lower right corner of the picture area.
-- Fullscreen shows the picture and the transport band only. The band hides 2 s after the last pointer move and shows again on a move. PIN keeps it. The window minimum of 1280x720 does not apply in fullscreen.
-- In fullscreen the meters float over the picture with no tabs and no loudness band. The overlay starts at the top left. The operator moves it by its top strip, and it snaps into the nearest corner when it is let go within 48 px of it. HIDE hides it and M brings it back.
+- Fullscreen shows the picture and the transport band only. The band hides 2 s after the last pointer move and shows again on a move. PIN keeps it. Over the band's right end hang METERS, FULLSCREEN (the leave icon) and PIN. The motion uses the menu tokens: on entry the surround goes from the window color to black while the band and the overlay fade and slide in from their edges, on leave the chrome fades back in, and the band and the overlay fade out and in instead of popping. A band that is fading out takes no input. The window minimum of 1280x720 does not apply in fullscreen.
+- In fullscreen the meters float over the picture with no tabs and no loudness band. The overlay starts at the top left. The operator moves it by its top strip, which shows grip dots. The overlay follows the pointer in the same frame, and when it is let go within 48 px of a corner it glides the last pixels into that corner. It stays above the transport band and the buttons that hang over it, so no corner is under the band. HIDE fades it out. M or the METERS button in the band brings it back.
 - The area around the video in the windowed picture region is a mid-dark grey, and a 1 px outline marks the edge of the video (not while zoomed). Fullscreen keeps a black surround and no outline.
 - The zoom applies to the plain picture and to each alpha view. It goes back to fit when a file opens or closes. It is not saved.
 
