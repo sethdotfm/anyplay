@@ -144,3 +144,27 @@ The app track (042 to 049) starts when 020 and 031 are done and takes one builde
 ## Critical path
 
 001, 003, 019, 022, 044, 045, 049, 051, 053. The spike and the native deps build decide the date. Start 003 the day the spike gives its configure flags, and start 004 as soon as 003 builds, because Windows CI rounds are slow.
+
+## Wave 9: operator feedback (December 2026)
+
+Tickets 056 to 066 come from operator feedback after the first builds. They run in parallel, one cloud session and one pull request each. The design owner asked for the UI changes, so these tickets may edit `DESIGN.md`, `docs/design/mock.html` and `theme.rs` for their own section.
+
+| Ticket | Area | Shares files with |
+| --- | --- | --- |
+| 056 DNxHD and DNxHR | deps, gen-media, probe | 057 |
+| 057 AVI video | deps, gen-media, app | 056 |
+| 058 Crash log | app | none |
+| 059 ProRes on Windows | player, gen-media | 058 for data |
+| 060 Drop overlay on Windows | app | none |
+| 061 Alarm sidebar | ui | 062 |
+| 062 No audio note | ui, app | 061, 066 |
+| 063 Playhead | ui | none |
+| 064 Alpha background, key/fill | ui, app, player | 059 (gen-media) |
+| 065 Speed control | ui, app | none |
+| 066 L, R, M, X routes | meters, ui, app | 062 |
+
+Rules for this wave:
+
+- Additive edits to `labels.rs`, `approved_words.txt`, `action.rs`, `model.rs`, `theme.rs`, `DESIGN.md` and `SPEC.md` are allowed in any of these tickets. Keep each change inside your own section or a new block so merges stay simple.
+- Before you open the PR, and whenever it has a conflict, rebase on `main` and run the fast group again.
+- Work test first: write the acceptance tests, see them fail for the right reason, then make them pass.
