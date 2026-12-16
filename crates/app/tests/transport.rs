@@ -73,10 +73,13 @@ fn keymap_complete() {
     for (i, k) in numbers.into_iter().enumerate() {
         assert_eq!(find(k, NONE), Binding::Channel(i + 1));
     }
-    // One key, one action: no two entries share a binding either.
+    // One key, one action: no two entries share a binding either. Fullscreen is the one action
+    // with three keys (F, F11 and Cmd+Ctrl+F), because each platform has its own habit.
     for (i, (_, _, a)) in t.iter().enumerate() {
         for (_, _, b) in &t[i + 1..] {
-            assert_ne!(a, b);
+            if *a != Binding::Fullscreen {
+                assert_ne!(a, b);
+            }
         }
     }
 }
