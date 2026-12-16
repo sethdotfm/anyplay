@@ -112,6 +112,21 @@ components:
     backgroundColor: "{colors.window}"
     rounded: "{rounded.md}"
     padding: "8px"
+  menu:
+    backgroundColor: "{colors.panel}"
+    rounded: "{rounded.md}"
+    padding: "8px"
+    maxWidth: "480px"
+    margin: "8px"
+  scroll-bar:
+    backgroundColor: "{colors.window}"
+    rounded: "{rounded.sm}"
+    width: "8px"
+  scroll-bar-handle:
+    backgroundColor: "{colors.text-secondary}"
+    rounded: "{rounded.sm}"
+  scroll-bar-handle-hover:
+    backgroundColor: "{colors.text-primary}"
   channel-label-solo:
     backgroundColor: "{colors.select-cyan}"
     textColor: "{colors.on-select}"
@@ -209,6 +224,9 @@ Radius 4px on controls and cells, 2px on small tags and channel labels, 8px on d
 ## Components
 
 - **Button**: 48px default, 40px compact (top bar, tabs, mode row), 64px transport. States: default, hover (lighter control), pressed (control-hover plus 1px text-primary border), selected (cyan text and border), focus (2px cyan ring, 2px offset), disabled (disabled text, no hover).
+- **Menu**: the list under OPEN, the live input selectors and AUDIO OUTPUT. A panel-colored box with a 1px divider border and 8px padding around rows of buttons. It opens below its control, or above when there is more room there, and keeps 8px from every window edge. Width: at least the control's width, at most 480px. When the rows do not fit, the menu scrolls with a visible scroll bar and opens with the selected row in view.
+- **Scroll bar**: 8px wide, a window-colored track and a text-secondary handle with radius 2px; the handle is text-primary while hovered or dragged. Always visible when the content does not fit, never floating over it.
+- **Long labels**: a label that does not fit its button ends with an ellipsis ("…") and hover shows the full text. File and device names cut in the middle instead, so the distinguishing end stays visible.
 - **Fault strip (annunciators)**: in a normal state one dark "NO FAULTS" annunciator. Each fault is a 40px amber or red annunciator with a STE label; pressing it opens the panel or seeks to the time of the fault.
 - **Meter channel**: clip light, bar (peak, RMS, hold, −20 dBFS reference line), channel number, monitor marker (L/R). Silent channel: number in amber. Muted: bar at 35% and number struck through. Soloed: number on cyan.
 - **Mode row**: SOLO, MUTE, MONITOR, RESET. The selected mode decides what a press on a channel does.

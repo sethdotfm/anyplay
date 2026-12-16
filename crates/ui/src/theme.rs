@@ -188,6 +188,13 @@ pub const BUTTON_COMPACT_PAD_X: f32 = 12.0;
 pub const ANNUNCIATOR_HEIGHT: f32 = 40.0;
 pub const TIMELINE_HEIGHT: f32 = 40.0;
 pub const READOUT_CELL_PAD: f32 = 8.0;
+/// A menu is never wider than this, however long its items are.
+pub const MENU_MAX_WIDTH: f32 = 480.0;
+/// Inner padding of a menu, around its items.
+pub const MENU_PAD: f32 = S2;
+/// Smallest gap between a menu and the window edge.
+pub const MENU_EDGE_MARGIN: f32 = S2;
+pub const SCROLL_BAR_WIDTH: f32 = 8.0;
 
 /// One entry of the DESIGN.md `components` map. `None` means the component does not set it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -200,6 +207,9 @@ pub struct Component {
     pub width: Option<f32>,
     /// (vertical, horizontal)
     pub padding: Option<(f32, f32)>,
+    pub max_width: Option<f32>,
+    /// Smallest gap to the window edge.
+    pub margin: Option<f32>,
 }
 
 const NONE: Component = Component {
@@ -210,6 +220,8 @@ const NONE: Component = Component {
     height: None,
     width: None,
     padding: None,
+    max_width: None,
+    margin: None,
 };
 
 pub const COMPONENTS: &[(&str, Component)] = &[
@@ -312,6 +324,41 @@ pub const COMPONENTS: &[(&str, Component)] = &[
             background: Some(WINDOW),
             rounded: Some(RADIUS_MD),
             padding: Some((READOUT_CELL_PAD, READOUT_CELL_PAD)),
+            ..NONE
+        },
+    ),
+    (
+        "menu",
+        Component {
+            background: Some(PANEL),
+            rounded: Some(RADIUS_MD),
+            padding: Some((MENU_PAD, MENU_PAD)),
+            max_width: Some(MENU_MAX_WIDTH),
+            margin: Some(MENU_EDGE_MARGIN),
+            ..NONE
+        },
+    ),
+    (
+        "scroll-bar",
+        Component {
+            background: Some(WINDOW),
+            rounded: Some(RADIUS_SM),
+            width: Some(SCROLL_BAR_WIDTH),
+            ..NONE
+        },
+    ),
+    (
+        "scroll-bar-handle",
+        Component {
+            background: Some(TEXT_SECONDARY),
+            rounded: Some(RADIUS_SM),
+            ..NONE
+        },
+    ),
+    (
+        "scroll-bar-handle-hover",
+        Component {
+            background: Some(TEXT_PRIMARY),
             ..NONE
         },
     ),

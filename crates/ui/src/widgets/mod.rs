@@ -1,5 +1,6 @@
 pub mod button;
 pub mod graph;
+pub mod menu;
 pub mod readout_table;
 
 use crate::{fonts, theme::TextToken};
@@ -47,4 +48,64 @@ pub fn text(
     let rect = egui::Rect::from_min_size(pos, galley.size());
     ui.painter().galley(pos, galley, color);
     rect
+}
+
+/// Where a label that does not fit is cut.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Elide {
+    #[default]
+    End,
+    /// For file and device names: the end usually tells two of them apart.
+    Middle,
+}
+
+/// Marks the cut in an elided label. A character, not a word.
+pub const ELLIPSIS: char = '\u{2026}';
+
+/// Characters kept after the cut of a middle elision, enough for an extension or "1-2".
+const MIDDLE_TAIL: usize = 6;
+
+/// One line of `text`, cut with an ellipsis so that it is no wider than `width`.
+/// The galley text is the cut text, so a reader of the painted shapes sees what the operator sees.
+pub fn elide(
+    ui: &egui::Ui,
+    text: &str,
+    token: &TextToken,
+    color: egui::Color32,
+    width: f32,
+    how: Elide,
+) -> std::sync::Arc<egui::Galley> {
+    let layout = |s: String| ui.painter().layout_no_wrap(s, font(token), color);
+    let full = layout(text.to_owned());
+    if full.size().x <= width {
+        return full;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let tail = match how {
+        Elide::End => 0,
+        Elide::Middle => MIDDLE_TAIL.min(chars.len() / 2),
+    };
+    let candidate = |head: usize| -> String {
+        chars[..head]
+            .iter()
+            .chain(std::iter::once(&ELLIPSIS))
+            .chain(&chars[chars.len() - tail..])
+            .collect()
+    };
+    // Width grows with the head, so the longest head that fits is found by bisection.
+    let (mut lo, mut hi) = (0, chars.len() - tail);
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if layout(candidate(mid)).size().x <= width {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let best = layout(candidate(lo));
+    if best.size().x <= width {
+        best
+    } else {
+        layout(ELLIPSIS.to_string())
+    }
 }

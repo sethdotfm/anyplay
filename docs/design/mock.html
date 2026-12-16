@@ -15,6 +15,7 @@
   --m-peak: #6e6e6e; --m-rms: #a8a8a8; --m-hold: #d6d6d6; --m-track: #1f1f1f;
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px;
   --r: 4px; --h-btn: 48px; --h-transport: 64px;
+  --menu-max: 480px; --menu-edge: 8px; --scroll-bar: 8px;
 }
 * { box-sizing: border-box; margin: 0; }
 body { background: #000; font-family: "AHN", system-ui, sans-serif; color: var(--tx-1); }
@@ -134,6 +135,14 @@ td .caution { color: var(--caution); font-weight: 600; font-family: "AHN"; font-
 .sel { height: 40px; min-width: 260px; padding: 0 var(--s3); display: flex; align-items: center; justify-content: space-between; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r); font-size: 14px; }
 .sel svg { width: 12px; height: 12px; fill: var(--tx-2); }
 .livetag { font: 600 14px/32px "AHN"; letter-spacing: .08em; padding: 0 var(--s3); border: 1px solid var(--tx-2); border-radius: var(--r); color: var(--tx-1); }
+.sel span { min-width: 0; white-space: nowrap; overflow: hidden; }
+
+/* menu: one look for every menu. Opens above or below its control, keeps --menu-edge from the window edge, scrolls when it does not fit */
+.state-live .livebar { position: relative; }
+.menu { position: absolute; display: none; flex-direction: column; gap: var(--s2); padding: var(--s2); max-width: var(--menu-max); background: var(--bg-1); border: 1px solid var(--line); border-radius: var(--r); overflow-y: scroll; scrollbar-gutter: stable; }
+.state-live .menu { display: flex; }
+.menu .btn { flex: none; justify-content: flex-start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; line-height: var(--h-btn); text-align: left; }
+.menu { scrollbar-width: thin; scrollbar-color: var(--tx-2) var(--bg-0); } /* thin is about --scroll-bar wide; hover handle is --tx-1 in egui */
 
 .note { color: #888; font: 13px system-ui; padding: 12px; }
 </style>
@@ -172,7 +181,18 @@ td .caution { color: var(--caution); font-weight: 600; font-family: "AHN"; font-
         <span class="lbl">VIDEO IN</span>
         <div class="sel">FaceTime HD Camera <svg viewBox="0 0 12 12"><path d="M1 3h10L6 9z"/></svg></div>
         <span class="lbl">AUDIO IN</span>
-        <div class="sel">USB Audio Interface 1-2 <svg viewBox="0 0 12 12"><path d="M1 3h10L6 9z"/></svg></div>
+        <div class="sel" title="USB Audio Interface With Long Product Name, Channels 1-2"><span>USB Audio Interface With Lo…nels 1-2</span> <svg viewBox="0 0 12 12"><path d="M1 3h10L6 9z"/></svg></div>
+        <!-- AUDIO IN menu, open above its selector (no room below). Device names cut in the middle; hover shows the full name. -->
+        <div class="menu" style="left: 496px; bottom: 52px; width: 300px; max-height: 360px;">
+          <button class="btn" title="Built-in Microphone">Built-in Microphone</button>
+          <button class="btn on" title="USB Audio Interface With Long Product Name, Channels 1-2">USB Audio In…nels 1-2</button>
+          <button class="btn" title="USB Audio Interface With Long Product Name, Channels 3-4">USB Audio In…nels 3-4</button>
+          <button class="btn" title="USB Audio Interface With Long Product Name, Channels 5-6">USB Audio In…nels 5-6</button>
+          <button class="btn" title="USB Audio Interface With Long Product Name, Channels 7-8">USB Audio In…nels 7-8</button>
+          <button class="btn" title="Virtual Loopback Device">Virtual Loopback Device</button>
+          <button class="btn" title="Wireless Headset Microphone">Wireless Headset Mi…</button>
+          <button class="btn">NO AUDIO</button>
+        </div>
       </div>
       <div class="transport">
         <button class="btn seekbtn" title="Go to start (Home)"><svg viewBox="0 0 24 24"><path d="M5 5h2v14H5zM19 5v14L8 12z"/></svg></button>
