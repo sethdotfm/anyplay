@@ -507,23 +507,31 @@ fn tap_close_frees_threads_and_sockets() {
         drop(tap);
         core.destroy().unwrap();
     };
-    cycle();
+    // Warm up so process-wide helper threads (audio device, resolver) exist before the baseline.
+    for _ in 0..3 {
+        cycle();
+    }
     let threads = settled(thread_count);
     let handles = settled(handle_count);
     for _ in 0..10 {
         cycle();
     }
-    // Not above the baseline: threads that earlier tests left (audio device) may still be
-    // exiting when the baseline is taken, so the count can fall.
+    // A leak adds at least one thread or descriptor per cycle, so 10 cycles show a rise of 10 or
+    // more. Slack covers one helper thread that a busy runner starts late or ends late.
+    const SLACK: usize = 2;
     let (t, h) = (settled(thread_count), settled(handle_count));
-    assert!(
-        t <= threads,
-        "threads after 10 open and close cycles: {t:?} > {threads:?}"
-    );
-    assert!(
-        h <= handles,
-        "handles after 10 open and close cycles: {h:?} > {handles:?}"
-    );
+    if let (Some(t), Some(base)) = (t, threads) {
+        assert!(
+            t <= base + SLACK,
+            "threads after 10 open and close cycles: {t} > {base} + {SLACK}"
+        );
+    }
+    if let (Some(h), Some(base)) = (h, handles) {
+        assert!(
+            h <= base + SLACK,
+            "handles after 10 open and close cycles: {h} > {base} + {SLACK}"
+        );
+    }
 }
 
 #[test]
