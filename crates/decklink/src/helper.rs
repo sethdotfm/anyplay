@@ -245,10 +245,10 @@ fn keep_last_line(stderr: impl Read + Send + 'static, tail: Arc<Mutex<String>>) 
         .name("decklink-log".into())
         .spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                if !line.trim().is_empty() {
-                    if let Ok(mut t) = tail.lock() {
-                        *t = line;
-                    }
+                if !line.trim().is_empty()
+                    && let Ok(mut t) = tail.lock()
+                {
+                    *t = line;
                 }
             }
         });
