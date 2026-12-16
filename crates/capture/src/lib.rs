@@ -5,6 +5,7 @@ use std::time::Duration;
 mod access;
 #[cfg(target_os = "macos")]
 mod macos;
+mod modes;
 pub mod pairing;
 pub mod url;
 mod windows;
@@ -120,17 +121,9 @@ fn platform_list() -> Result<Devices, ListError> {
     Err(ListError::Unsupported)
 }
 
-/// Sorts largest picture first, then highest rate, and drops repeats.
-pub(crate) fn normalize_modes(mut modes: Vec<Mode>) -> Vec<Mode> {
-    let key = |m: &Mode| {
-        (
-            u64::from(m.width) * u64::from(m.height),
-            (m.fps * 1000.0).round() as i64,
-        )
-    };
-    modes.sort_by(|a, b| key(b).cmp(&key(a)).then(b.width.cmp(&a.width)));
-    modes.dedup_by(|a, b| a.width == b.width && a.height == b.height && key(a).1 == key(b).1);
-    modes
+/// Groups by aspect ratio, largest picture first, highest rate first, no repeats.
+pub(crate) fn normalize_modes(modes: Vec<Mode>) -> Vec<Mode> {
+    modes::normalize(modes)
 }
 
 #[cfg(test)]

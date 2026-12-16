@@ -171,6 +171,8 @@ struct LiveCtx {
     devices: Devices,
     current: Option<Current>,
     memory: Memory,
+    /// The video input failed to open and the audio input runs alone.
+    video_fault: Option<LiveError>,
 }
 
 pub struct Session {
@@ -273,6 +275,7 @@ impl Session {
                 devices: live::empty_devices(),
                 current: None,
                 memory: Memory::default(),
+                video_fault: None,
             },
         }
     }
@@ -451,6 +454,7 @@ impl Session {
     pub fn close(&mut self) {
         self.release();
         self.live.current = None;
+        self.live.video_fault = None;
         self.state = State::Empty;
     }
 
@@ -498,6 +502,7 @@ impl Session {
         self.forget_file();
         self.transient.clear();
         self.live.current = None;
+        self.live.video_fault = None;
         let path = path.to_path_buf();
         // Nothing runs for a path that cannot open: no core, so no handle to free.
         if let Some(failure) = classify(&path) {
@@ -553,6 +558,13 @@ impl Session {
                         self.first_frame = self.opened_at.map(|t| t.elapsed());
                         self.state = State::Live(LiveState::Ready);
                         changed = true;
+                    }
+                    (PlayerEvent::LiveFailed(e), LiveState::Opening)
+                        if self.audio_can_run_alone(&e) =>
+                    {
+                        self.fall_back_to_audio(e);
+                        changed = true;
+                        break;
                     }
                     (PlayerEvent::LiveFailed(e), LiveState::Opening | LiveState::Ready) => {
                         self.fail_live(e);
@@ -921,8 +933,55 @@ impl Session {
         self.transient.clear();
     }
 
+    /// A mode that does not open says nothing about the audio input, so the audio can still
+    /// run. Permission and device loss are other states with their own text (SPEC 5.4).
+    fn audio_can_run_alone(&self, e: &LiveError) -> bool {
+        matches!(e, LiveError::Other(_))
+            && self.live.video_fault.is_none()
+            && self
+                .live
+                .current
+                .as_ref()
+                .is_some_and(|c| c.audio.is_some() && c.mode.is_some())
+    }
+
+    /// Opens the audio input alone after the video input failed. The picture area keeps the
+    /// failure, and the meters and the loudness run on the audio.
+    fn fall_back_to_audio(&mut self, video_error: LiveError) {
+        let Some(audio) = self.live.current.as_ref().and_then(|c| c.audio.clone()) else {
+            return self.fail_live(video_error);
+        };
+        self.release();
+        let Ok(request) = live::audio_only_request(&self.live.devices, &audio) else {
+            return self.fail_live(video_error);
+        };
+        let perms = live::permissions(&self.live.devices);
+        let made = match self.live.factory.as_mut() {
+            Some(make) => make(&request, perms),
+            None => Err("no capture".to_owned()),
+        };
+        let loaded =
+            made.and_then(|mut player| player.load(Path::new(&request.url)).map(|()| player));
+        match loaded {
+            Ok(player) => {
+                self.player = Some(player);
+                self.opened_at = Some(Instant::now());
+                self.live.video_fault = Some(video_error);
+                self.state = State::Live(LiveState::Opening);
+            }
+            // The audio fails as well, so the first failure is the one to show.
+            Err(_) => self.fail_live(video_error),
+        }
+    }
+
+    /// The video failure that the audio-only session shows in the picture area.
+    pub fn live_video_fault(&self) -> Option<&LiveError> {
+        self.live.video_fault.as_ref()
+    }
+
     fn start_live(&mut self, sel: Selection) {
         self.reset_for_open();
+        self.live.video_fault = None;
         let devices = &self.live.devices;
         let camera = devices.cameras[sel.camera].clone();
         let mode = camera.modes.get(sel.mode).copied();

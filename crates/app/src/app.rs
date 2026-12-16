@@ -266,6 +266,7 @@ fn live_view_model(
     vm.mode = mode;
     vm.audio_in = audio;
     let names = session.live_names();
+    let failed_names = names.clone();
     if let Some((camera, mode, _)) = &names {
         vm.top_bar.name = camera.clone();
         vm.top_bar.summary = mode.clone();
@@ -291,8 +292,18 @@ fn live_view_model(
         anyplay_capture::Media::Camera => AccessWait::Camera,
         anyplay_capture::Media::Microphone => AccessWait::Microphone,
     });
-    if let LiveState::Failed(e) = phase {
-        let (kind, reason) = crate::live::fault(e);
+    let shown = match phase {
+        LiveState::Failed(e) => Some(e),
+        _ => session.live_video_fault(),
+    };
+    if let Some(e) = shown {
+        let camera = failed_names
+            .as_ref()
+            .map_or("", |(camera, _, _)| camera.as_str());
+        let mode = failed_names
+            .as_ref()
+            .and_then(|(_, mode, _)| mode.as_deref());
+        let (kind, reason) = crate::live::fault(e, camera, mode);
         picture.error = Some((Fault::new(kind.clone()), reason));
         vm.faults.push(Fault::new(kind));
     }

@@ -81,6 +81,7 @@ labels! {
         CANNOT_PLAY_THIS_FILE = "CANNOT PLAY THIS FILE";
         FILE_NOT_FOUND = "FILE NOT FOUND";
         CANNOT_READ_FILE = "CANNOT READ FILE";
+        CANNOT_OPEN_MODE = "CANNOT OPEN {mode}";
         STATS_NOT_AVAILABLE = "STATS NOT AVAILABLE";
         ANALYSIS_FAILED = "ANALYSIS FAILED";
         CAMERA_DISCONNECTED = "CAMERA DISCONNECTED";
@@ -311,6 +312,11 @@ pub fn ch_pair(left: usize, right: usize) -> String {
 /// The loudness caption for one channel on both outputs.
 pub fn ch_mono(channel: usize) -> String {
     CH_MONO.replace("{n}", &channel.to_string())
+}
+
+/// "CANNOT OPEN 1920x1080 30 FPS": a live mode that failed. It names the mode, never a file.
+pub fn cannot_open_mode(mode: &str) -> String {
+    CANNOT_OPEN_MODE.replace("{mode}", mode)
 }
 
 pub fn ch_no_signal(channel: usize) -> String {

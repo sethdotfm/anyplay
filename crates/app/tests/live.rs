@@ -898,3 +898,113 @@ fn a_session_without_a_requester_never_prompts() {
         State::Live(LiveState::Failed(LiveError::NoCameraPermission))
     );
 }
+
+fn failed_open(r: &mut Rig) {
+    r.events
+        .borrow_mut()
+        .push(PlayerEvent::LiveFailed(LiveError::Other(
+            "Unrecognized file format".into(),
+        )));
+    assert!(r.session.poll());
+}
+
+#[test]
+fn failed_video_leaves_audio_running() {
+    // The input has the camera's name, so the pairing picks it.
+    let d = devices(&["Alpha"], &["Alpha"]);
+    let mut r = rig(d);
+    r.session.open_camera();
+    assert_eq!(
+        r.requests.borrow()[0].wanted,
+        Wanted {
+            video: true,
+            audio: true
+        }
+    );
+    failed_open(&mut r);
+
+    // The first player is gone and a second one runs the audio input alone.
+    let requests = r.requests.borrow().clone();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        requests[1].wanted,
+        Wanted {
+            video: false,
+            audio: true
+        }
+    );
+    assert!(requests[1].url.contains("Alpha"), "{}", requests[1].url);
+    assert!(r.log.borrow().contains(&"release#1".to_owned()));
+    assert!(!matches!(
+        r.session.state(),
+        State::Live(LiveState::Failed(_))
+    ));
+    assert_eq!(*r.session.state(), State::Live(LiveState::Opening));
+
+    // The audio runs. The picture area names the camera and the mode.
+    r.events.borrow_mut().push(PlayerEvent::FirstFrame);
+    r.session.poll();
+    assert_eq!(*r.session.state(), State::Live(LiveState::Ready));
+    let vm = view_model(&mut r.session, false);
+    let (fault, reason) = vm.picture.error.as_ref().unwrap();
+    assert_eq!(
+        fault.kind,
+        FaultKind::CannotOpenMode("1920X1080 30 FPS".into())
+    );
+    assert_eq!(reason, "Alpha");
+    assert!(!fault.label().to_lowercase().contains("file"));
+    assert!(vm.faults.iter().any(|f| f.kind == fault.kind));
+}
+
+#[test]
+fn failed_audio_after_failed_video_fails_the_session() {
+    let mut r = rig(devices(&["Alpha"], &["Alpha"]));
+    r.session.open_camera();
+    failed_open(&mut r);
+    r.events
+        .borrow_mut()
+        .push(PlayerEvent::LiveFailed(LiveError::Other("audio".into())));
+    r.session.poll();
+    assert!(matches!(
+        r.session.state(),
+        State::Live(LiveState::Failed(LiveError::Other(_)))
+    ));
+    // One fallback only: no third player.
+    assert_eq!(r.requests.borrow().len(), 2);
+}
+
+#[test]
+fn failed_mode_without_audio_fails_with_live_wording() {
+    let mut r = rig(devices(&["Alpha"], &[]));
+    r.session.open_camera();
+    failed_open(&mut r);
+    assert!(matches!(
+        r.session.state(),
+        State::Live(LiveState::Failed(LiveError::Other(_)))
+    ));
+    assert_eq!(r.requests.borrow().len(), 1);
+    let vm = view_model(&mut r.session, false);
+    let (fault, reason) = vm.picture.error.as_ref().unwrap();
+    assert_eq!(
+        fault.kind,
+        FaultKind::CannotOpenMode("1920X1080 30 FPS".into())
+    );
+    assert_eq!(reason, "Alpha");
+    assert!(!reason.to_lowercase().contains("unrecognized"));
+}
+
+#[test]
+fn a_lost_camera_still_fails_the_whole_session() {
+    // A camera that stops while it runs ends the session, whatever the audio does (SPEC 5.4).
+    let mut r = rig(devices(&["Alpha"], &["Alpha"]));
+    open_and_show(&mut r);
+    r.events
+        .borrow_mut()
+        .push(PlayerEvent::LiveFailed(LiveError::Other("odd".into())));
+    r.session.poll();
+    assert!(matches!(
+        r.session.state(),
+        State::Live(LiveState::Failed(_))
+    ));
+    assert_eq!(r.requests.borrow().len(), 1);
+}
