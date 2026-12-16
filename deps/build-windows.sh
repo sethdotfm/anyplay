@@ -150,13 +150,14 @@ build_srt() {
     -DSSL_INCLUDE_DIRS="$PREFIX/include" -DSSL_LIBRARY_DIRS="$PREFIX/lib" \
     -DSSL_LIBRARIES="$PREFIX/lib/libmbedcrypto.a"
   drop_private_libs srt
-  # Under LDFLAGS=-static, ld maps -lsrt to libsrt.a only and never to the import library.
+  # Under LDFLAGS=-static, ld maps -lsrt to libsrt.a only; -l: names the import library and
+  # keeps it a library flag, which FFmpeg's configure puts after the test object.
   python3 -I - "$PREFIX/lib/pkgconfig/srt.pc" <<'PY'
 import sys
 p = sys.argv[1]
 text = open(p).read()
 assert " -lsrt" in text, "srt.pc has no -lsrt"
-open(p, "w").write(text.replace(" -lsrt", " ${libdir}/libsrt.dll.a"))
+open(p, "w").write(text.replace(" -lsrt", " -l:libsrt.dll.a"))
 PY
 }
 build_libplacebo() {
