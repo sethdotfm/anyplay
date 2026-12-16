@@ -248,11 +248,11 @@ Four cells show momentary, short-term and integrated loudness and true peak for 
 - Fault marks on the timeline show the times of clips, decode errors and dropped frames that AnyPlay has seen during playback or that MEASURE FILE found.
 - The readout shows the timecode, the frame number, the frame rate and "DF" for drop-frame. An approximate frame number has "~" before it (section 4.4).
 - The transport buttons and keys are in section 4.3. The speed readout shows the shuttle speed.
-- The speed readout is a button (SPEED) at the right end of the transport band, with the caption over the value. Live mode has no SPEED button.
+- The speed readout is a button (SPEED, 104 x 64 px) at the right end of the transport band, with the caption over the value. The value has one format and one type size (Mono 20 px): a reserved sign column, one digit, a point, two decimals and the times sign, for example " 1.00x" and "-2.00x". Live mode has no SPEED button.
   - Press and drag left or right: the speed changes by 0.25x for each 12 px of travel, from 0.25x to 4x. The drag starts after 4 px of travel, so a press with less travel is a click. A drag that starts during a backward play keeps the sign, and right is faster.
-  - Click: when the double-click time passes with no second press, a menu opens above the button with 0.25x, 0.5x, 1x, 1.5x, 2x and 4x. The current speed is selected. A pick sets that speed; a press outside the menu, a press on SPEED or Esc closes it.
-  - Double click: the speed goes to 1x and the menu does not open. egui reports the first click of a double click as a click, so the menu waits out the double-click time.
-  - Hover text: "Drag to set the speed. Press two times to set 1x."
+  - Click: when the double-click time passes with no second press, a menu opens above the button as wide as the button, with six 40 px rows: 0.25x, 0.50x, 1.00x, 1.50x, 2.00x and 4.00x. The current speed is selected. A pick sets that speed; a press outside the menu, a press on SPEED or Esc closes it.
+  - Double click: the speed goes to 1.00x and the menu does not open. egui reports the first click of a double click as a click, so the menu waits out the double-click time.
+  - Hover text: "Drag to set the speed. Press two times to set 1.00x."
   - When the band is narrow, the gaps between the transport buttons shrink to 4 px, then the gaps around the readout, and FRAME leaves the detail line, so that the timecode and SPEED both fit at 1280 px.
 
 ### 7.8 Tabs

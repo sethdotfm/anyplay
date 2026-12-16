@@ -256,7 +256,17 @@ pub const CONTROL_H: f32 = 36.0;
 pub const CONTROL_H_SM: f32 = 30.0;
 pub const CONTROL_H_LG: f32 = 44.0;
 pub const BUTTON_COMPACT_PAD_X: f32 = SPACE_5;
-pub const BUTTON_SPEED_WIDTH: f32 = 64.0;
+/// Wide enough for " 1.00×" in the readout style, and the width of the speed menu.
+pub const BUTTON_SPEED_WIDTH: f32 = 104.0;
+pub const SPEED_MENU_ROW_H: f32 = 40.0;
+/// Mono 16 px for the speed menu rows. Not a DESIGN.md token: the table lists it under the speed menu.
+pub const SPEED_MENU_TEXT: TextToken = TextToken {
+    face: Face::Mono,
+    size: 16.0,
+    weight: 400,
+    letter_spacing: 0.0,
+    line_height: None,
+};
 /// Minimum height of an annunciator row. A long label wraps and makes its row taller.
 pub const ANNUNCIATOR_HEIGHT: f32 = 40.0;
 pub const ALARM_SIDEBAR_WIDTH: f32 = 168.0;
