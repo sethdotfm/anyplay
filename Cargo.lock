@@ -84,9 +84,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "anyplay-aja"
+version = "0.1.0"
+dependencies = [
+ "anyplay-probe",
+ "libloading",
+ "toml",
+]
+
+[[package]]
 name = "anyplay-capture"
 version = "0.1.0"
 dependencies = [
+ "anyplay-aja",
  "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-av-foundation",

@@ -148,11 +148,41 @@ build_mpv() {
   ninja -C "$bld" install
 }
 
+# libajantv2 static, then the shim and the library in one dylib that exports only the C ABI.
+build_ajantv2() {
+  command -v cmake >/dev/null || { echo "missing build tool: cmake (brew install cmake)"; exit 1; }
+  fetch_git ajantv2
+  local bld="$WORK/build/ajantv2" sdk ver sysroot
+  rm -rf "$bld"
+  # The SDK's CMake reads the macOS SDK version from the sysroot's folder name
+  # (MacOSX<major>.<minor>.sdk). Recent CMake sets no sysroot, so give it a link with that name.
+  sdk="$(xcrun --sdk macosx --show-sdk-path)"
+  ver="$(xcrun --sdk macosx --show-sdk-version)"
+  case "$ver" in *.*) ;; *) ver="$ver.0" ;; esac
+  sysroot="$WORK/build/MacOSX$ver.sdk"
+  ln -sfn "$sdk" "$sysroot"
+  # shellcheck disable=SC2046
+  cmake -S "$WORK/src/ajantv2" -B "$bld" -G Ninja $(toml ajantv2.cmake) \
+    -DCMAKE_OSX_SYSROOT="$sysroot" \
+    -DCMAKE_OSX_ARCHITECTURES="$ARCH" -DCMAKE_OSX_DEPLOYMENT_TARGET="$DEPLOY" \
+    -DCMAKE_INSTALL_PREFIX="$PREFIX"
+  cmake --build "$bld"
+  cmake --install "$bld"
+  local inc="$PREFIX/include/libajantv2"
+  # shellcheck disable=SC2086
+  clang++ $CXXFLAGS -std=c++11 -DAJA_MAC -DAJAMac -D__STDC_CONSTANT_MACROS -DNTV2_USE_CPLUSPLUS11 -fvisibility=hidden \
+    -I"$inc" -I"$inc/ajantv2/includes" -I"$inc/ajabase" -I"$ROOT/crates/aja/shim" -dynamiclib -install_name @rpath/libanyplay_aja.dylib \
+    "$ROOT/crates/aja/shim/anyplay_aja.cpp" "$PREFIX/lib/libajantv2.a" \
+    -framework CoreFoundation -framework Foundation -framework IOKit \
+    -o "$PREFIX/lib/libanyplay_aja.dylib"
+}
+
 install_output() {
   log "install to $OUT"
   rm -rf "$OUT"; mkdir -p "$OUT/bin" "$OUT/lib"
   # cp -a keeps the version symlinks. Only runtime files go in: no headers, no .a.
-  for lib in "$PREFIX"/lib/libav*.dylib "$PREFIX"/lib/libsw*.dylib "$PREFIX"/lib/libmpv*.dylib; do
+  for lib in "$PREFIX"/lib/libav*.dylib "$PREFIX"/lib/libsw*.dylib "$PREFIX"/lib/libmpv*.dylib \
+    "$PREFIX/lib/libanyplay_aja.dylib"; do
     cp -a "$lib" "$OUT/lib/"
   done
   cp "$PREFIX/bin/ffmpeg" "$PREFIX/bin/ffprobe" "$OUT/bin/"
@@ -189,6 +219,7 @@ stamped lcms2 build_lcms2
 stamped libplacebo build_libplacebo
 stamped ffmpeg build_ffmpeg
 stamped mpv build_mpv
+stamped ajantv2 build_ajantv2
 install_output
 pack_archive
 log "done"

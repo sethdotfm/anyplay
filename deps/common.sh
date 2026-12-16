@@ -57,3 +57,14 @@ stamped() { # name command... : skip when the stamp for the pinned version exist
   "$@"
   touch "$stamp"
 }
+
+fetch_git() { # name -> clones the pinned tag into $WORK/src/<name> and checks the commit
+  local name="$1" src="$WORK/src/$1" want
+  want="$(toml "$name.commit")"
+  if [ ! -d "$src/.git" ] || [ "$(git -C "$src" rev-parse HEAD)" != "$want" ]; then
+    rm -rf "$src"
+    log "clone $name"
+    git clone --quiet --branch "$(toml "$name.tag")" --depth 1 "$(toml "$name.git")" "$src"
+  fi
+  [ "$(git -C "$src" rev-parse HEAD)" = "$want" ] || { echo "$name commit mismatch"; exit 1; }
+}

@@ -199,6 +199,7 @@ pub fn sources_text(
         ("harfbuzz", "HarfBuzz"),
         ("fribidi", "FriBidi"),
         ("zlib", "zlib"),
+        ("ajantv2", "libajantv2 (AJA NTV2 SDK)"),
     ] {
         let Some(c) = t.get(key) else { continue };
         let version = c.get("version").and_then(|v| v.as_str()).unwrap_or("?");
@@ -377,6 +378,8 @@ mod tests {
             "HarfBuzz",
             "FriBidi",
             "zlib",
+            "libajantv2 (AJA NTV2 SDK) 18.0.0",
+            "https://github.com/aja-video/libajantv2.git",
             "https://github.com/meyerproinc/anyplay\n",
             "revision abc123",
             "ffmpeg-9.1.tar.xz",

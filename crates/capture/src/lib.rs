@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 mod access;
+pub mod aja;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod pairing;

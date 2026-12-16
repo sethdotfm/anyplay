@@ -36,6 +36,11 @@ FriBidi
 zlib
   License: zlib license. Windows package only. macOS uses the system zlib.
 
+libajantv2 (AJA NTV2 SDK)
+  Copyright (c) 2023 AJA Video Systems, Inc.
+  License: MIT. Linked with AnyPlay's C shim into the anyplay_aja library, which
+  reads AJA cards. AnyPlay does not ship the AJA driver.
+
 Atkinson Hyperlegible Next and Atkinson Hyperlegible Mono
   Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors.
   License: SIL Open Font License 1.1 (OFL.txt for Next, OFL-Mono.txt for

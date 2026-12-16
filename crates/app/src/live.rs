@@ -27,7 +27,7 @@ pub struct SystemCapture;
 
 impl Capture for SystemCapture {
     fn devices(&self) -> Result<Devices, ListError> {
-        anyplay_capture::list_devices()
+        anyplay_capture::aja::list_devices_with_cards()
     }
 }
 
