@@ -362,6 +362,112 @@ fn build_release(res: &Path) -> Result<PathBuf, String> {
     }
 }
 
+/// The one source for the .ico, the .icns and the window icon.
+#[cfg(test)]
+pub(crate) const MASTER_ICON: &str = "packaging/brand/anyplay.png";
+
+/// A PNG as (width, height, RGBA8).
+#[cfg(test)]
+pub(crate) fn decode_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+    let mut buf = vec![0; reader.output_buffer_size().ok_or("PNG too large")?];
+    let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    buf.truncate(info.buffer_size());
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => buf,
+        png::ColorType::Rgb => buf
+            .chunks(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        png::ColorType::GrayscaleAlpha => buf
+            .chunks(2)
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
+        png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        png::ColorType::Indexed => return Err("indexed PNG was not expanded".into()),
+    };
+    Ok((info.width, info.height, rgba))
+}
+
+/// Each image in an .ico as (side, RGBA). Only PNG entries are read: our .ico has no BMP ones.
+#[cfg(test)]
+pub(crate) fn ico_images(bytes: &[u8]) -> Result<Vec<(u32, Vec<u8>)>, String> {
+    let word = |at: usize| {
+        bytes
+            .get(at..at + 2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+    };
+    let dword = |at: usize| {
+        bytes
+            .get(at..at + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+    };
+    if word(0) != Some(0) || word(2) != Some(1) {
+        return Err("not an ico file".into());
+    }
+    let count = word(4).ok_or("truncated header")? as usize;
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let entry = 6 + 16 * i;
+        let len = dword(entry + 8).ok_or("truncated directory")?;
+        let at = dword(entry + 12).ok_or("truncated directory")?;
+        let data = bytes.get(at..at + len).ok_or("entry runs past the end")?;
+        if !data.starts_with(b"\x89PNG") {
+            return Err(format!("entry {i} is not PNG"));
+        }
+        let (w, h, rgba) = decode_png(data)?;
+        // The directory stores 256 as 0.
+        let listed = |b: u8| if b == 0 { 256 } else { u32::from(b) };
+        if w != h || listed(bytes[entry]) != w || listed(bytes[entry + 1]) != h {
+            return Err(format!(
+                "entry {i}: directory and PNG sizes differ ({w}x{h})"
+            ));
+        }
+        out.push((w, rgba));
+    }
+    Ok(out)
+}
+
+/// Root mean square difference per channel (0..255) between `image` and the square master
+/// reduced to `side` by area average. RMS, not the mean: the icon is mostly flat background,
+/// which would dilute a wrong shape.
+#[cfg(test)]
+pub(crate) fn distance_from_master(
+    master: &[u8],
+    master_side: u32,
+    image: &[u8],
+    side: u32,
+) -> f64 {
+    let (m, s) = (master_side as usize, side as usize);
+    assert_eq!(master.len(), 4 * m * m, "master is not square RGBA");
+    assert_eq!(image.len(), 4 * s * s, "image is not square RGBA");
+    let span = |i: usize| (i * m / s)..((i + 1) * m / s).max(i * m / s + 1);
+    let mut total = 0.0;
+    for y in 0..s {
+        for x in 0..s {
+            let mut sum = [0u64; 4];
+            let mut n = 0;
+            for my in span(y) {
+                for mx in span(x) {
+                    let p = 4 * (my * m + mx);
+                    for c in 0..4 {
+                        sum[c] += u64::from(master[p + c]);
+                    }
+                    n += 1;
+                }
+            }
+            for c in 0..4 {
+                let want = sum[c] as f64 / f64::from(n);
+                let e = want - f64::from(image[4 * (y * s + x) + c]);
+                total += e * e;
+            }
+        }
+    }
+    (total / (4 * s * s) as f64).sqrt()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -512,6 +618,87 @@ mod tests {
         assert!(dir.join("anyplay.ico").is_file());
         let manifest = std::fs::read_to_string(dir.join("anyplay.manifest")).unwrap();
         assert!(manifest.contains("PerMonitorV2"));
+    }
+
+    /// The shipped sizes sit under 4; the triangle mirrored is over 20.
+    const ICON_TOLERANCE: f64 = 8.0;
+
+    fn master() -> (u32, Vec<u8>) {
+        let bytes = std::fs::read(workspace_root().join(MASTER_ICON)).unwrap();
+        let (w, h, rgba) = decode_png(&bytes).unwrap();
+        assert_eq!((w, h), (1024, 1024), "the master is 1024 px square");
+        (w, rgba)
+    }
+
+    #[test]
+    fn ico_and_icns_match_master() {
+        let (side, master) = master();
+        let root = workspace_root();
+        let ico = ico_images(&std::fs::read(root.join("packaging/windows/anyplay.ico")).unwrap())
+            .unwrap();
+        let icns = crate::package_macos::icns_images(
+            &std::fs::read(root.join("packaging/macos/AnyPlay.icns")).unwrap(),
+        )
+        .unwrap();
+        let window = std::fs::read(root.join("packaging/brand/anyplay-256.png")).unwrap();
+        let (w, _, window) = decode_png(&window).unwrap();
+
+        let mut images: Vec<(String, u32, Vec<u8>)> = ico
+            .into_iter()
+            .map(|(s, rgba)| (format!("ico {s}"), s, rgba))
+            .collect();
+        images.extend(
+            icns.into_iter()
+                .map(|(k, s, rgba)| (format!("icns {k}"), s, rgba)),
+        );
+        images.push(("window".into(), w, window));
+
+        let sizes = |prefix: &str| {
+            let mut s: Vec<u32> = images
+                .iter()
+                .filter(|(n, ..)| n.starts_with(prefix))
+                .map(|(_, s, _)| *s)
+                .collect();
+            s.sort_unstable();
+            s.dedup();
+            s
+        };
+        assert_eq!(sizes("ico"), [16, 32, 48, 64, 128, 256]);
+        assert_eq!(sizes("icns"), [16, 32, 64, 128, 256, 512, 1024]);
+        for (name, s, rgba) in &images {
+            let d = distance_from_master(&master, side, rgba, *s);
+            eprintln!("{name} {d:.2}");
+            assert!(
+                d <= ICON_TOLERANCE,
+                "{name} ({s} px) is {d:.2} from the master"
+            );
+        }
+    }
+
+    #[test]
+    fn icon_check_refuses_a_different_picture() {
+        let (side, master) = master();
+        assert_eq!(distance_from_master(&master, side, &master, side), 0.0);
+        // The play triangle mirrored to point left, and an opaque white square (the egui logo
+        // is white).
+        let mirrored: Vec<u8> = master
+            .chunks(4 * side as usize)
+            .flat_map(|row| row.chunks(4).rev().flatten().copied())
+            .collect();
+        let d = distance_from_master(&master, side, &mirrored, side);
+        assert!(d > ICON_TOLERANCE, "mirrored is only {d:.2} away");
+        let white = vec![255; 4 * 16 * 16];
+        assert!(distance_from_master(&master, side, &white, 16) > ICON_TOLERANCE);
+    }
+
+    #[test]
+    fn ico_reader_refuses_other_files() {
+        assert!(ico_images(b"icns").is_err());
+        // One entry whose data runs past the end.
+        let mut bad = vec![0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 1, 0, 32, 0];
+        bad.extend_from_slice(&100u32.to_le_bytes());
+        bad.extend_from_slice(&22u32.to_le_bytes());
+        assert!(ico_images(&bad).is_err());
     }
 
     #[test]
