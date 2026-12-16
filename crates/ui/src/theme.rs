@@ -203,8 +203,8 @@ pub const SCROLL_BAR_WIDTH: f32 = 8.0;
 /// The default; the operator drags it from the minimum to half the window.
 pub const RIGHT_COLUMN_WIDTH: f32 = 560.0;
 pub const RIGHT_COLUMN_MIN_WIDTH: f32 = 400.0;
-/// The transport buttons and the timecode readout in one row.
-pub const LEFT_COLUMN_MIN_WIDTH: f32 = 760.0;
+/// The transport buttons, the timecode readout and the speed button in one row.
+pub const LEFT_COLUMN_MIN_WIDTH: f32 = 800.0;
 /// The hit area of the handle, centered on the column's left divider.
 pub const COLUMN_HANDLE_WIDTH: f32 = 8.0;
 pub const COLUMN_HANDLE_HOVER: Color32 = TEXT_SECONDARY;

@@ -148,7 +148,7 @@ components:
   right-column-min:
     width: "400px"
   left-column-min:
-    width: "760px"
+    width: "800px"
   column-handle:
     width: "8px"
   column-handle-hover:
@@ -230,7 +230,7 @@ Reference window 1440 × 900; minimum 1280 × 720.
 
 - **Top bar** (56px): OPEN, file name, file summary, the version in body secondary text left of SETTINGS, and CLOSE at the right. Hover on the version shows version, commit and build date. The empty state repeats the version under its help line.
 - **Left column** (fills): alarm sidebar (168px, left of the video, from the top bar down to the timeline band), video (16:9, letterboxed in black), timeline (56px band, 40px track), transport (88px band, 64px buttons, timecode, speed). The timeline and transport keep the full width of the left column.
-- **Right column** (560px default): audio meters (mode buttons, all channels, track brackets), loudness readouts (4 cells), tabbed readouts FILE, VIDEO, AUDIO, COLOR, METADATA. A handle on its left edge (8px hit area over the divider) drags the width from 400px to half the window; a double click resets it to 560px. The left column keeps at least 760px (`left-column-min`), so the transport buttons and the timecode stay on one row: at the minimum window the column is 520px. The width saves to the settings file.
+- **Right column** (560px default): audio meters (mode buttons, all channels, track brackets), loudness readouts (4 cells), tabbed readouts FILE, VIDEO, AUDIO, COLOR, METADATA. A handle on its left edge (8px hit area over the divider) drags the width from 400px to half the window; a double click resets it to 560px. The left column keeps at least 800px (`left-column-min`), so the transport buttons, the timecode and the speed button stay on one row: at the minimum window the column is 480px. The width saves to the settings file.
 - **Right column heights**: the loudness section stays one row (106px). The tab area takes half the column; the meter bars take the room left, down to 120px (`meter-bar-min`). Below that the tab area gives up room. At 1440 × 900 the tab area is half the column.
 - **Live mode**: the timeline band becomes the input bar (LIVE tag, VIDEO IN, AUDIO IN selectors); timecode shows time since open; MEASURE is hidden.
 - **Drop overlay**: the whole window splits into two equal zones, PLAY IN THIS WINDOW and OPEN NEW WINDOW.
