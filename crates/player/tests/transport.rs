@@ -427,16 +427,19 @@ fn long_gop(name: &str, size: &str, secs: u32) -> String {
     let path = common::root().join("target/test-media").join(name);
     if !path.exists() {
         let tmp = path.with_extension("part.mp4");
-        let status = std::process::Command::new("/opt/homebrew/bin/ffmpeg")
-            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
-            .arg(format!("testsrc2=size={size}:rate=25"))
-            .args(["-t", &secs.to_string()])
-            .args(["-c:v", "libx264", "-preset", "veryfast", "-g", "250"])
-            .args(["-keyint_min", "250", "-sc_threshold", "0", "-bf", "2"])
-            .args(["-pix_fmt", "yuv420p", "-an"])
-            .arg(&tmp)
-            .status()
-            .expect("ffmpeg");
+        let status = std::process::Command::new(
+            // CI sets the full FFmpeg here; the shipped one has no libx264.
+            std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+        )
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg(format!("testsrc2=size={size}:rate=25"))
+        .args(["-t", &secs.to_string()])
+        .args(["-c:v", "libx264", "-preset", "veryfast", "-g", "250"])
+        .args(["-keyint_min", "250", "-sc_threshold", "0", "-bf", "2"])
+        .args(["-pix_fmt", "yuv420p", "-an"])
+        .arg(&tmp)
+        .status()
+        .expect("ffmpeg");
         assert!(status.success(), "ffmpeg failed");
         std::fs::rename(&tmp, &path).unwrap();
     }
