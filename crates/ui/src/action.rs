@@ -1,6 +1,9 @@
 //! What the UI asks `app` to do. The UI never changes the session itself.
 
-use crate::model::{AlphaBackground, AlphaView, Ballistics, FaultKind, ScrubMode, Tab};
+use crate::model::{
+    AlphaBackground, AlphaView, Ballistics, CustomTarget, FaultKind, LoudnessTargetKind, ScrubMode,
+    Tab,
+};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -121,4 +124,7 @@ pub enum Setting {
     Output(usize),
     /// The INSTALL NDI PLUGIN box.
     InstallNdi(bool),
+    LoudnessTarget(LoudnessTargetKind),
+    /// The values of the CUSTOM target. Sent with the whole set, as a press on - or + changes one.
+    CustomTarget(CustomTarget),
 }

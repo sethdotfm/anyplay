@@ -2,7 +2,7 @@
 
 use crate::action::Action;
 use crate::labels;
-use crate::model::{Channel, Mode, Session, Side, Track};
+use crate::model::{Channel, LoudnessTargetView, Mode, Session, Side, Track};
 use crate::shell::Cx;
 use crate::theme::{self, TextToken};
 use crate::widgets::button::{Button, Size};
@@ -25,6 +25,8 @@ const SCALE_DB: [f32; 7] = [0.0, -6.0, -12.0, -20.0, -30.0, -40.0, -60.0];
 /// Reference line of DESIGN.md.
 const REFERENCE_DB: f32 = -20.0;
 const MUTED_OPACITY: f32 = 0.35;
+/// Length of the tick that a loudness mark has in the scale column.
+const TARGET_TICK: f32 = 8.0;
 
 const SCALE_TEXT: TextToken = theme::METER_SCALE;
 const NUMBER_TEXT_STRONG: TextToken = TextToken {
@@ -272,6 +274,31 @@ fn paint_bar(ui: &Ui, bar: Rect, ch: &Channel, limit_dbtp: f32) {
     }
 }
 
+/// The loudness target and the true peak limit as lines across a bar. The scale column gets a
+/// short tick for each, so the mark reads against the numbers. A mark outside the scale is not drawn.
+fn paint_target_marks(ui: &Ui, scale: Rect, bar: Rect, t: &LoudnessTargetView, with_tick: bool) {
+    let p = ui.painter();
+    for (db, color) in [
+        (t.integrated_lufs, theme::EDGE),
+        (t.true_peak_dbtp, theme::TEXT_MUTED),
+    ] {
+        if !(FLOOR_DB..=0.0).contains(&db) {
+            continue;
+        }
+        let y = db_to_y(bar, db);
+        p.line_segment(
+            [pos2(bar.left(), y), pos2(bar.right(), y)],
+            Stroke::new(theme::STROKE, color),
+        );
+        if with_tick {
+            p.line_segment(
+                [pos2(scale.right() - TARGET_TICK, y), pos2(scale.right(), y)],
+                Stroke::new(theme::STROKE_THICK, color),
+            );
+        }
+    }
+}
+
 fn paint_channel(ui: &Ui, r: &ChannelRects, ch: &Channel, limit_dbtp: f32) {
     let p = ui.painter();
     let clip_color = if ch.clipped {
@@ -470,8 +497,12 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     } else {
         Sense::hover()
     };
-    for (ch, r) in channels.iter().zip(&l.channels) {
+    let target = cx.vm.loudness_target.clone();
+    for (i, (ch, r)) in channels.iter().zip(&l.channels).enumerate() {
         paint_channel(ui, r, ch, limit);
+        if let Some(t) = &target {
+            paint_target_marks(ui, l.scale, r.bar, t, i == 0);
+        }
         // The whole column is the click target.
         let id = ui.scope_id().with(("channel", ch.number));
         let response = ui.interact(r.column, id, sense);

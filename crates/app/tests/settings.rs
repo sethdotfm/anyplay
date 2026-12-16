@@ -7,7 +7,9 @@ use anyplay_capture::{AudioInput, Camera, Devices, Mode, Permission};
 use anyplay_player::Options;
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
-use anyplay_ui::model::{AlphaBackground, AlphaView, Ballistics, Decklink, ScrubMode};
+use anyplay_ui::model::{
+    AlphaBackground, AlphaView, Ballistics, CustomTarget, Decklink, LoudnessTargetKind, ScrubMode,
+};
 use anyplay_ui::theme::ThemeSetting;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -133,6 +135,12 @@ fn settings_round_trip() {
         decklink: true,
         output: Some("card0/HD1080p2997".into()),
         ndi: true,
+        loudness_target: LoudnessTargetKind::Custom,
+        custom_target: CustomTarget {
+            integrated_tenths: -180,
+            tolerance_tenths: 5,
+            true_peak_tenths: -30,
+        },
     };
     let dv = devices();
     let mut m = Memory::default();
@@ -840,4 +848,93 @@ fn ndi_box_defaults_off_survives_damage_and_follows_the_setting() {
     assert!(s.ndi && !s.decklink, "one box does not set the other");
     s.apply(Setting::InstallNdi(false), &[]);
     assert!(!s.ndi);
+}
+
+#[test]
+fn loudness_target_is_saved_and_loaded() {
+    // NONE is the default, also for a file from before the setting.
+    assert_eq!(
+        Settings::default().loudness_target,
+        LoudnessTargetKind::None
+    );
+    assert!(Settings::default().target().is_none());
+    let d = dir("target");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(&path, r#"{"settings_version": 1, "play_on_open": true}"#).unwrap();
+    let store = Store::new(path.clone());
+    assert_eq!(store.load().0.loudness_target, LoudnessTargetKind::None);
+
+    for kind in LoudnessTargetKind::ALL {
+        let s = Settings {
+            loudness_target: kind,
+            custom_target: CustomTarget {
+                integrated_tenths: -160,
+                tolerance_tenths: 15,
+                true_peak_tenths: -20,
+            },
+            ..Settings::default()
+        };
+        store.save(&s, &Memory::default()).unwrap();
+        assert_eq!(store.load().0, s, "{kind:?}");
+    }
+    // Saved as words and numbers, so a person can read the file.
+    let text = std::fs::read_to_string(&path).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["loudness_target"], "custom");
+    assert_eq!(v["custom_target"]["integrated_tenths"], -160);
+
+    // An unknown word or the wrong type keeps NONE, a bad number keeps the R128 default, and the
+    // other values still load.
+    for bad in [r#""purple""#, "3", "null", r#""R128""#] {
+        std::fs::write(
+            &path,
+            format!(r#"{{"play_on_open": true, "loudness_target": {bad}}}"#),
+        )
+        .unwrap();
+        let s = store.load().0;
+        assert_eq!(s.loudness_target, LoudnessTargetKind::None, "{bad}");
+        assert!(s.play_on_open, "{bad}");
+    }
+    std::fs::write(
+        &path,
+        r#"{"loudness_target": "custom", "custom_target": {"integrated_tenths": 900, "tolerance_tenths": "x", "true_peak_tenths": -25}}"#,
+    )
+    .unwrap();
+    let s = store.load().0;
+    assert_eq!(s.loudness_target, LoudnessTargetKind::Custom);
+    assert_eq!(s.custom_target.integrated_tenths, -230);
+    assert_eq!(s.custom_target.tolerance_tenths, 10);
+    assert_eq!(s.custom_target.true_peak_tenths, -25);
+
+    // The preset values reach the check, and the choice reaches the view and the file at once.
+    let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
+    anyplay_app::app::change_setting(
+        &mut p,
+        Setting::LoudnessTarget(LoudnessTargetKind::Atsc),
+        &[],
+        &memory,
+    );
+    let t = p.settings.target().unwrap();
+    assert_eq!(
+        (t.integrated_lufs, t.tolerance_lu, t.true_peak_dbtp),
+        (-24.0, 2.0, -2.0)
+    );
+    assert_eq!(
+        p.settings.view(&[]).loudness_target,
+        LoudnessTargetKind::Atsc
+    );
+    assert_eq!(
+        Store::new(path).load().0.loudness_target,
+        LoudnessTargetKind::Atsc
+    );
+    // It is not a core option: no new open is needed.
+    let atsc = Settings {
+        loudness_target: LoudnessTargetKind::Atsc,
+        ..Settings::default()
+    };
+    assert_eq!(
+        atsc.options(&[]).extra,
+        Settings::default().options(&[]).extra
+    );
 }

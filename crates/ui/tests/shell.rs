@@ -240,31 +240,32 @@ fn shell_error_in_picture_area() {
 #[test]
 fn view_model_covers_spec() {
     let ViewModel {
-        session,        // 3, 5.3: Empty, File, Live
-        fullscreen,     // 7.1: the picture, the transport band and the meter overlay
-        top_bar,        // 7.3: name, path on hover, summary
-        faults,         // 7.4, 9: the alarm sidebar
-        events,         // 9: faults with a start and an optional end
-        occurrences,    // 9: events grouped by kind and channel set
-        fact_strip,     // 7.9: the eight header facts
-        picture,        // 7.14 picture error, aspect, alpha
-        transport,      // 4.3, 4.4, 7.7: buttons, timecode, speed
-        range,          // 4.3, 7.7: IN and OUT points and the loop
-        marks,          // 7.7: fault marks on the timeline
-        video_in,       // 7.11
-        mode,           // 7.11
-        audio_in,       // 7.11
-        live_wait,      // 5.4: waiting for the system prompt
-        audio,          // 6, 7.5: channels, tracks, true-peak limit
-        loudness,       // 7.6
-        tabs,           // 7.8
-        job,            // 7.8, 8: ANALYZE FILE progress
-        analyzed_range, // 7.8: IN and OUT of the run that the tabs show
-        drop,           // 7.10
-        settings,       // 7.12
-        settings_open,  // 7.12
-        shortcuts,      // 7.12: the rows of the shortcuts panel
-        scopes,         // 7.16: the scope of the displayed picture
+        session,         // 3, 5.3: Empty, File, Live
+        fullscreen,      // 7.1: the picture, the transport band and the meter overlay
+        top_bar,         // 7.3: name, path on hover, summary
+        faults,          // 7.4, 9: the alarm sidebar
+        events,          // 9: faults with a start and an optional end
+        occurrences,     // 9: events grouped by kind and channel set
+        fact_strip,      // 7.9: the eight header facts
+        picture,         // 7.14 picture error, aspect, alpha
+        transport,       // 4.3, 4.4, 7.7: buttons, timecode, speed
+        range,           // 4.3, 7.7: IN and OUT points and the loop
+        marks,           // 7.7: fault marks on the timeline
+        video_in,        // 7.11
+        mode,            // 7.11
+        audio_in,        // 7.11
+        live_wait,       // 5.4: waiting for the system prompt
+        audio,           // 6, 7.5: channels, tracks, true-peak limit
+        loudness,        // 7.6
+        tabs,            // 7.8
+        job,             // 7.8, 8: ANALYZE FILE progress
+        analyzed_range,  // 7.8: IN and OUT of the run that the tabs show
+        drop,            // 7.10
+        settings,        // 7.12
+        settings_open,   // 7.12
+        shortcuts,       // 7.12: the rows of the shortcuts panel
+        scopes,          // 7.16: the scope of the displayed picture
+        loudness_target, // 6.2: the target in use, with its cautions
     } = testing::faulty_file();
     let _ = (
         session,
@@ -292,6 +293,7 @@ fn view_model_covers_spec() {
         settings_open,
         shortcuts,
         scopes,
+        loudness_target,
     );
 
     let Tabs {
@@ -315,6 +317,8 @@ fn view_model_covers_spec() {
         decklink,
         output,
         ndi,
+        loudness_target, // 6.2, 7.12: NONE is the default
+        custom_target,   // 6.2, 7.12: the values of CUSTOM
     } = Settings::default();
     let _ = (
         play_on_open,
@@ -329,6 +333,8 @@ fn view_model_covers_spec() {
         decklink,
         output,
         ndi,
+        loudness_target,
+        custom_target,
     );
     let Transport {
         playing,

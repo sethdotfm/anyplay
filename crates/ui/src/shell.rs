@@ -56,6 +56,8 @@ pub struct ViewState {
     pub audio_output_open: bool,
     /// The OUTPUT list in the SETTINGS panel.
     pub output_open: bool,
+    /// The LOUDNESS TARGET list in the SETTINGS panel.
+    pub loudness_target_open: bool,
     /// The speed button's list of speeds.
     pub speed_menu: bool,
     /// The shortcuts panel.
@@ -407,6 +409,7 @@ pub fn close_topmost(view: &mut ViewState) -> bool {
         &mut view.open_menu,
         &mut view.audio_output_open,
         &mut view.output_open,
+        &mut view.loudness_target_open,
         &mut view.settings_open,
     ];
     layers

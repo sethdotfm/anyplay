@@ -186,6 +186,21 @@ For loudness (EBU R 128): momentary, short-term and integrated loudness in LUFS,
 
 The scale goes from 0 to -60 dBFS with marks at 0, -6, -12, -20, -30, -40 and -60, as in the design mock.
 
+**Loudness target.** The operator can pick a delivery target in SETTINGS (7.12). The default is NONE, and with NONE nothing in this section or in 7.6 changes.
+
+| Target | Integrated | Tolerance | True peak limit |
+| --- | --- | --- | --- |
+| EBU R128 | -23 LUFS | 1 LU | -1 dBTP |
+| ATSC A/85 | -24 LKFS | 2 LU | -2 dBTP |
+| STREAMING -14 LUFS | -14 LUFS | 1 LU | -1 dBTP |
+| STREAMING -16 LUFS | -16 LUFS | 1 LU | -1 dBTP |
+| CUSTOM | set by the operator | set by the operator | set by the operator |
+
+- A reading is compared as the cell shows it, with one decimal. An integrated value is in tolerance when it is within the tolerance of the target, edges included. A true peak is a caution only when it is above the limit.
+- The meters draw the target and the limit as two lines across each bar, and as a tick of each in the scale column. A mark below -60 dBFS is not drawn. The limit of the target is the true peak limit of the meters, so the true peak events of section 9.1 use it.
+- An integrated value outside the tolerance shows the caution NOT IN TARGET, and a true peak above the limit shows PEAK ABOVE LIMIT, both in amber with the value (7.6). For a file, NOT IN TARGET is also an event (9.1) from the start of the counted stretch to the end of the file, so it has a sidebar entry and a timeline mark.
+- The audio-over-time plot of the analyze graphs draws the target, its two tolerance edges and the limit as reference lines.
+
 ### 6.3 Monitor, solo and mute
 
 - Each channel has one route: L (left output), R (right output), M (both outputs at equal gain) or X (off). The default is channel 1 on L and channel 2 on R, or channel 1 on M if there is one channel. Several channels can share a side, and they sum at equal gain. A marker under each meter shows the route, and a press on it moves it in the order L, R, M, X. The marker always shows the route that the audio uses, and it changes on the next frame even when the file is paused. In MONITOR mode a press on the meter or a number key does the same as a press on the marker. A plain pair (one channel on L and one on R, or one channel on M) is the monitor pair of the loudness source; any other mix is the "MONITOR MIX". One channel on M reads "CH 1 MONO", never "CH 1+1".
@@ -290,6 +305,8 @@ Four cells in a 2 x 2 grid show momentary and short-term loudness (first row) an
 
 - Line 1 names the source: "LOUDNESS · CH 1+2" or "LOUDNESS · TRACK 2". The source follows the monitor pair (section 6.2).
 - Line 2 names the span of INTEGRATED and TRUE PEAK: "INTEGRATED · FROM {t}" with no range, where {t} is the timecode of the last seek, reset or open, and "INTEGRATED · IN {a} TO OUT {b}" with a range. The times are Mono. With no audio, line 1 reads "LOUDNESS", line 2 is empty, and the cells show no value.
+
+With a loudness target (6.2), the right end of line 1 shows the target name and its integrated value (for example "EBU R128 · −23.0 LUFS") in muted text. When a reading is outside the target it shows the caution words in amber in place of the name, and the value of that cell is amber. The words stay clear of the source text down to the minimum column.
 
 The loudness section is 128 px high. At the 440 px minimum column the longest line and the cells fit.
 
@@ -413,6 +430,7 @@ The panel has one row for each setting. The name is at the left and its state is
 | Theme | SYSTEM, DARK and LIGHT, three joined segments | System | SYSTEM follows the OS and changes with it, with no restart. The picture surround and the alpha backgrounds stay dark in LIGHT. Applies at once |
 | Install DeckLink plugin | OFF and ON, with the state at the right | Off | ON downloads the DeckLink helper and installs it. OFF removes it. See section 5.5 |
 | Output | A button with the output and mode, and a caret | NO OUTPUT | Sends playback to a DeckLink card. Shows only while the plugin is installed |
+| Loudness target | A button with the choice and a caret: NONE, EBU R128, ATSC A/85, STREAMING -14 LUFS, STREAMING -16 LUFS, CUSTOM | NONE | The target of section 6.2. CUSTOM adds three rows, INTEGRATED, TOLERANCE and TRUE PEAK LIMIT, each with - and + around its value. A press changes it by 0.5. INTEGRATED goes from -70 to 0 LUFS, TOLERANCE from 0 to 10 LU, TRUE PEAK LIMIT from -20 to 0 dBTP |
 
 - The chosen segment is latched (neutral fill, never the accent). A press on the other segment changes the setting and saves it at once. A press on the chosen segment does nothing. No setting waits for a device.
 - A press on the AUDIO OUTPUT button reads the devices again and shows them in a list under the button. SYSTEM DEVICE is always the first row, so the list never opens empty. A long device name wraps to a second line, on the button and in the list, and the row grows. The name is not cut. A press on a row selects it and closes the list. Esc closes the list first, then the panel.
@@ -554,7 +572,7 @@ A word that stands in place of a value, or that says the player supplied or doub
 
 ### 9.1 Fault events
 
-Five faults have a place in time: CH n CLIP, TRUE PEAK, CH n NO SIGNAL, DROPPED FRAMES and DECODE ERROR. Each one is an event with a kind, a level, its data, a start and an optional end. The sidebar and the timeline draw the same events.
+Five faults have a place in time: CH n CLIP, TRUE PEAK, CH n NO SIGNAL, DROPPED FRAMES and DECODE ERROR. A sixth event, NOT IN TARGET, is a caution of the loudness target (6.2), not a fault of the file. Each one is an event with a kind, a level, its data, a start and an optional end. The sidebar and the timeline draw the same events.
 
 - **Data.** The channels, the highest peak (dBFS for a clip, dBTP for a true peak) and a frame count. A true peak names the loudness source: the track, or the monitor pair.
 - **Range.** Adjacent frames of one fault join into one event. A clip joins while each frame follows the last (the tap's frame counter) and ends at the first frame below -0.1 dBFS. A lost frame ends a range. NO SIGNAL starts where the silence began and ends at the first frame above -90 dBFS. Decode errors less than 0.5 s apart join. Dropped frames join until 1 s of playback passes with no new drop. A seek ends the open ranges of the meters.

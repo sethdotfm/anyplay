@@ -4,10 +4,12 @@
 
 use anyplay_meters::model::{MeterEvent, MeterEventKind};
 use anyplay_meters::scan::LoudnessScan;
+use anyplay_meters::targets::{Status, Target};
 use anyplay_player::SeekGate;
 use anyplay_probe::{MediaInfo, TrackKind};
 use anyplay_ui::model::{
-    EventData, EventKind, Fault, FaultEvent, FaultKind, Level, Mark, Occurrence,
+    EventData, EventKind, Fault, FaultEvent, FaultKind, Level, LoudnessTargetKind,
+    LoudnessTargetView, Mark, Occurrence, Session, ViewModel, group_occurrences,
 };
 
 /// Video codecs that the pinned FFmpeg decodes: the video part of `--enable-decoder` in
@@ -300,6 +302,63 @@ pub fn count_uncounted(occurrences: &mut [Occurrence], uncounted: &[(EventKind, 
     }
 }
 
+/// The target of the setting in use, as the view shows it, before any reading is checked.
+fn target_view(kind: LoudnessTargetKind, t: &Target) -> LoudnessTargetView {
+    LoudnessTargetView {
+        name: kind.label().to_owned(),
+        integrated_lufs: t.integrated_lufs as f32,
+        tolerance_lu: t.tolerance_lu as f32,
+        true_peak_dbtp: t.true_peak_dbtp as f32,
+        integrated_caution: false,
+        true_peak_caution: false,
+    }
+}
+
+/// Puts the loudness target in the view: the marks, the cautions of the readout and, for an
+/// integrated value outside the tolerance, one event over the counted stretch of a file. A
+/// true peak above the limit is already an event of the meters, because the limit of the meters
+/// is the limit of the target. With no target the view is not touched.
+pub fn apply_target(vm: &mut ViewModel, kind: LoudnessTargetKind, target: Option<Target>) {
+    let Some(target) = target else { return };
+    vm.audio.true_peak_limit_dbtp = target.true_peak_dbtp as f32;
+    let has_audio = !vm.audio.channels.is_empty();
+    let l = &vm.loudness;
+    let check = if has_audio {
+        target.check(
+            l.integrated_lufs.map(f64::from),
+            l.true_peak_dbtp.map(f64::from),
+        )
+    } else {
+        target.check(None, None)
+    };
+    let mut view = target_view(kind, &target);
+    view.integrated_caution = check.integrated == Some(Status::Caution);
+    view.true_peak_caution = check.true_peak == Some(Status::Caution);
+    let caution = view.integrated_caution;
+    vm.loudness_target = Some(view);
+    if !caution || vm.session != Session::File {
+        return;
+    }
+    let from = vm.loudness.counted_from.unwrap_or(0.0);
+    let to = vm.transport.duration;
+    let event = FaultEvent {
+        kind: EventKind::OutOfTarget,
+        data: EventData::default(),
+        start: from,
+        end: (to > from).then_some(to),
+    };
+    vm.marks.push(Mark {
+        seconds: from,
+        level: event.level(),
+    });
+    let mut entries = group_occurrences(std::slice::from_ref(&event));
+    vm.events.push(event);
+    vm.events.sort_by(|a, b| a.start.total_cmp(&b.start));
+    vm.occurrences.append(&mut entries);
+    vm.occurrences
+        .sort_by(|a, b| a.first_start.total_cmp(&b.first_start));
+}
+
 /// Timeline marks (SPEC 7.7): every fault that has a time, and each clip run of the loudness scan.
 pub fn marks(faults: &[Fault], scan: Option<&LoudnessScan>) -> Vec<Mark> {
     let mut marks: Vec<Mark> = faults
@@ -532,6 +591,64 @@ mod tests {
             .map(|e| (e.data.channels[0], e.start))
             .collect();
         assert_eq!(starts, [(1, 10.0), (2, 10.1), (1, 30.0)]);
+    }
+
+    fn file_with_loudness(integrated: f32) -> ViewModel {
+        let mut vm = anyplay_ui::testing::normal_file();
+        vm.loudness.integrated_lufs = Some(integrated);
+        vm.loudness.counted_from = Some(0.0);
+        vm.transport.duration = 120.0;
+        vm
+    }
+
+    #[test]
+    fn out_of_target_adds_a_timeline_event() {
+        use anyplay_meters::targets::Preset;
+        let target = Some(Target::preset(Preset::R128));
+        let mut vm = file_with_loudness(-30.0);
+        apply_target(&mut vm, LoudnessTargetKind::R128, target);
+        let e: Vec<_> = vm
+            .events
+            .iter()
+            .filter(|e| e.kind == EventKind::OutOfTarget)
+            .collect();
+        assert_eq!(e.len(), 1);
+        assert_eq!((e[0].start, e[0].end), (0.0, Some(120.0)));
+        assert_eq!(e[0].level(), Level::Caution);
+        assert!(
+            vm.occurrences
+                .iter()
+                .any(|o| o.kind == EventKind::OutOfTarget)
+        );
+        assert!(vm.marks.iter().any(|m| m.level == Level::Caution));
+        let t = vm.loudness_target.as_ref().unwrap();
+        assert!(t.integrated_caution && !t.true_peak_caution);
+
+        // A reading in tolerance has marks and no event.
+        let mut vm = file_with_loudness(-23.4);
+        apply_target(&mut vm, LoudnessTargetKind::R128, target);
+        assert!(vm.events.is_empty());
+        assert!(!vm.loudness_target.as_ref().unwrap().integrated_caution);
+    }
+
+    #[test]
+    fn target_limit_becomes_the_true_peak_limit_of_the_meters() {
+        use anyplay_meters::targets::Preset;
+        let mut vm = file_with_loudness(-24.0);
+        apply_target(
+            &mut vm,
+            LoudnessTargetKind::Atsc,
+            Some(Target::preset(Preset::Atsc)),
+        );
+        assert_eq!(vm.audio.true_peak_limit_dbtp, -2.0);
+    }
+
+    #[test]
+    fn no_target_changes_nothing() {
+        let mut vm = file_with_loudness(-30.0);
+        let before = vm.clone();
+        apply_target(&mut vm, LoudnessTargetKind::None, None);
+        assert_eq!(vm, before);
     }
 
     /// The list above and the pinned build cannot drift apart.
