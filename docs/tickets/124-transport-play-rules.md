@@ -12,6 +12,8 @@ The transport does what an operator expects at the ends of the file and when sto
 - The LOOP glyph is a loop (a closed circular arrow), drawn with the painter like the other glyphs. The label stays LOOP.
 - Hover text and the shortcuts list use the new words. Keep `labels_use_approved_words` green.
 
+- Return goes to the first frame of the file (not IN) and keeps the play state and speed. Forward at 2x goes on at 2x from frame 1. A backward play reaches the start at once and holds there. A pause stays paused. Return does nothing while the FIND field has the keyboard. Added to the scope after the first brief, with the key row `GO TO FIRST FRAME` in the shortcuts list.
+
 Source: operator feedback of 2026-12-16 (batch 2). Follow `AGENTS.md` and `docs/tickets/BUILDER-BRIEF.md`.
 
 ## Owns
@@ -19,6 +21,7 @@ Source: operator feedback of 2026-12-16 (batch 2). Follow `AGENTS.md` and `docs/
 - `crates/player/src/transport.rs` (play, toggle and stop rules only; the seek path belongs to 127)
 - `crates/app/src/transport.rs`, `crates/app/src/keys.rs`
 - `crates/ui/src/panels/transport.rs` (buttons and glyphs; not the speed control)
+- `crates/ui/src/widgets/button.rs` (the play and loop glyphs only)
 - `crates/ui/src/labels.rs`, `crates/ui/approved_words.txt` (append only)
 - `docs/SPEC.md` 4.3
 
@@ -40,3 +43,4 @@ Nothing. 127 starts after this one lands.
 - `pause_while_paused_with_a_range_stops_at_in`
 - `space_still_toggles_pause_and_play`
 - `loop_button_draws_a_loop_glyph`
+- `return_goes_to_the_first_frame_and_keeps_the_play_state`

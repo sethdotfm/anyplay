@@ -68,6 +68,8 @@ labels! {
         META_SIDE_DATA = "SIDE DATA";
         META_CHAPTER = "CHAPTER {n}";
         PAUSE_OR_PLAY = "PAUSE OR PLAY";
+        PAUSE_OR_STOP = "PAUSE OR STOP";
+        GO_TO_FIRST_FRAME = "GO TO FIRST FRAME";
         SAFE_FRAMES = "SAFE FRAMES";
         SCOPES_OVERLAY = "SCOPES OVERLAY";
         // 0 resets the zoom while zoomed, otherwise it acts on channel 10 (SPEC 7.8).
@@ -372,6 +374,7 @@ labels! {
         KEY_RIGHT = "Right arrow";
         KEY_LEFT = "Left arrow";
         KEY_HOME = "Home";
+        KEY_RETURN = "Return";
         KEY_END = "End";
         KEY_CMD = "Cmd";
         KEY_CTRL = "Ctrl";

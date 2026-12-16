@@ -63,6 +63,7 @@ pub fn table() -> Vec<(Key, Modifiers, Binding)> {
         (Key::ArrowLeft, NONE, T(Cmd::StepBack)),
         (Key::Home, NONE, T(Cmd::GoToStart)),
         (Key::End, NONE, T(Cmd::GoToEnd)),
+        (Key::Enter, NONE, T(Cmd::Restart)),
         (Key::O, CMD, A(Action::OpenFileDialog)),
         (Key::O, CMD_SHIFT, A(Action::OpenCamera)),
         // Cmd+W closes the window. CLOSE on the top bar closes only the file.
@@ -121,6 +122,7 @@ fn key_name(key: Key) -> String {
         Key::ArrowLeft => l::KEY_LEFT,
         Key::Home => l::KEY_HOME,
         Key::End => l::KEY_END,
+        Key::Enter => l::KEY_RETURN,
         Key::O => l::KEY_O,
         Key::W => l::KEY_W,
         Key::A => l::KEY_A,
@@ -185,13 +187,13 @@ fn what(binding: &Binding) -> String {
         Binding::Transport(cmd) => match cmd {
             Cmd::Toggle => l::PAUSE_OR_PLAY,
             Cmd::ShuttleForward => l::PLAY_FORWARD,
-            // K only pauses (SPEC 4.3).
-            Cmd::Stop => l::PAUSE,
+            Cmd::Stop => l::PAUSE_OR_STOP,
             Cmd::PlayBackward => l::PLAY_BACKWARD,
             Cmd::StepForward => l::STEP_FORWARD,
             Cmd::StepBack => l::STEP_BACK,
             Cmd::GoToStart => l::GO_TO_START,
             Cmd::GoToEnd => l::GO_TO_END,
+            Cmd::Restart => l::GO_TO_FIRST_FRAME,
             _ => "",
         },
         Binding::Action(action) => match action {

@@ -33,7 +33,7 @@ fn transport_buttons_return_actions() {
         (labels::STEP_BACK, Action::StepBack),
         (labels::PLAY_BACKWARD, Action::PlayBackward),
         (labels::PAUSE, Action::Pause),
-        (labels::PLAY_FORWARD, Action::ShuttleForward),
+        (labels::PLAY, Action::ShuttleForward),
         (labels::STEP_FORWARD, Action::StepForward),
         (labels::GO_TO_END, Action::GoToEnd),
     ];
@@ -55,7 +55,7 @@ const SEVEN: [&str; 7] = [
     labels::STEP_BACK,
     labels::PLAY_BACKWARD,
     labels::PAUSE,
-    labels::PLAY_FORWARD,
+    labels::PLAY,
     labels::STEP_FORWARD,
     labels::GO_TO_END,
 ];
@@ -71,12 +71,15 @@ fn transport_has_seven_buttons_in_order() {
             "gap between buttons"
         );
     }
-    // PAUSE is one button for the whole play: no PLAY or STOP button comes and goes.
-    for state in [testing::normal_file(), playing()] {
+    // PAUSE is one button for the whole play. The forward button is PLAY or FORWARD, never both.
+    for (state, here, gone) in [
+        (testing::normal_file(), labels::PLAY, labels::PLAY_FORWARD),
+        (playing(), labels::PLAY_FORWARD, labels::PLAY),
+    ] {
         let h = band(state, W1440);
-        for gone in [labels::PLAY, labels::STOP] {
-            assert!(h.query_by_label(gone).is_none(), "{gone}");
-        }
+        assert!(h.query_by_label(labels::STOP).is_none());
+        assert!(h.query_by_label(gone).is_none(), "{gone}");
+        assert_eq!(h.query_all_by_label(here).count(), 1, "{here}");
         assert_eq!(h.query_all_by_label(labels::PAUSE).count(), 1);
     }
 }
@@ -109,7 +112,7 @@ fn seven_buttons_fit_at_1280() {
     for (label, caption) in [
         (labels::PLAY_BACKWARD, "BACKWARD"),
         (labels::PAUSE, "PAUSE"),
-        (labels::PLAY_FORWARD, "FORWARD"),
+        (labels::PLAY, "PLAY"),
     ] {
         let button = h.get_by_label(label).rect();
         let cap = text_rect(&h, caption);
@@ -125,7 +128,7 @@ fn transport_button_sizes() {
         (labels::STEP_BACK, 44.0),
         (labels::PLAY_BACKWARD, 66.0),
         (labels::PAUSE, 44.0),
-        (labels::PLAY_FORWARD, 66.0),
+        (labels::PLAY, 66.0),
         (labels::STEP_FORWARD, 44.0),
         (labels::GO_TO_END, 44.0),
     ];
@@ -181,7 +184,7 @@ fn transport_active_button_is_selected() {
     let mut h = band(vm, W1440);
     h.run();
     assert!(is_selected(&h, labels::PLAY_BACKWARD));
-    assert!(!is_selected(&h, labels::PLAY_FORWARD));
+    assert!(!is_selected(&h, labels::PLAY));
 
     let mut vm = playing();
     vm.transport.speed = 4.0;
@@ -463,6 +466,7 @@ fn live_mode_draws_no_transport_buttons() {
         labels::PLAY_BACKWARD,
         labels::PAUSE,
         labels::PLAY_FORWARD,
+        labels::PLAY,
         labels::STEP_FORWARD,
         labels::GO_TO_END,
         labels::SPEED,
@@ -1054,7 +1058,7 @@ fn transport_buttons_have_captions() {
             (labels::STEP_BACK, "FRAME", Some("\u{2212}1")),
             (labels::PLAY_BACKWARD, "BACKWARD", None),
             (labels::PAUSE, "PAUSE", None),
-            (labels::PLAY_FORWARD, "FORWARD", None),
+            (labels::PLAY, "PLAY", None),
             (labels::STEP_FORWARD, "FRAME", Some("+1")),
             (labels::GO_TO_END, "END", None),
         ];
@@ -1114,14 +1118,15 @@ fn text_color_in<S>(h: &Harness<S>, region: Rect, text: &str) -> Option<egui::Co
 
 #[test]
 fn pause_button_keeps_its_label_during_a_play() {
-    for vm in [testing::normal_file(), playing()] {
+    // The forward button reads PLAY while nothing plays forward, so only STOP is absent always.
+    for (vm, gone) in [(testing::normal_file(), "FORWARD"), (playing(), "PLAY")] {
         let mut h = band(vm, W1440);
         h.run();
         let pause = h.get_by_label(labels::PAUSE).rect();
         assert_eq!(pause.width(), 44.0);
         let all = texts(&h);
         assert!(all.iter().any(|t| t == "PAUSE"), "{all:?}");
-        for gone in ["PLAY", "STOP"] {
+        for gone in [gone, "STOP"] {
             assert!(!all.iter().any(|t| t == gone), "{gone}: {all:?}");
         }
         // Two bars.
@@ -1195,7 +1200,7 @@ fn transport_fits_at_1280_with_no_shrink() {
             labels::STEP_BACK,
             labels::PLAY_BACKWARD,
             labels::PAUSE,
-            labels::PLAY_FORWARD,
+            labels::PLAY,
             labels::STEP_FORWARD,
             labels::GO_TO_END,
             labels::SPEED,
@@ -1221,4 +1226,91 @@ fn transport_fits_at_1280_with_no_shrink() {
         gaps.push((between, readout_left - r.left()));
     }
     assert_eq!(gaps[0], gaps[1], "no gap shrinks at 1280");
+}
+
+#[test]
+fn forward_button_reads_play_when_not_playing() {
+    let mut vm = testing::normal_file();
+    // Paused, and a backward play: nothing plays forward.
+    for (playing, speed) in [(false, 1.0), (true, -2.0)] {
+        vm.transport.playing = playing;
+        vm.transport.speed = speed;
+        let mut h = band(vm.clone(), W1440);
+        h.run();
+        assert!(h.query_by_label(labels::PLAY_FORWARD).is_none());
+        let r = h.get_by_label(labels::PLAY).rect();
+        assert!(
+            text_rects(&h)
+                .iter()
+                .any(|(t, c)| t == labels::PLAY && r.contains_rect(*c)),
+            "the caption reads PLAY"
+        );
+        // The play glyph is one triangle, the forward glyph two.
+        assert_eq!(polygon_fills_in(&h, r).len(), 1);
+        h.get_by_label(labels::PLAY).click();
+        h.run();
+        assert_eq!(h.state().actions, [Action::ShuttleForward]);
+    }
+}
+
+#[test]
+fn forward_button_reads_forward_during_a_forward_play() {
+    for speed in [1.0, 2.0, 8.0] {
+        let mut vm = playing();
+        vm.transport.speed = speed;
+        let mut h = band(vm, W1440);
+        h.run();
+        assert!(h.query_by_label(labels::PLAY).is_none());
+        let r = h.get_by_label(labels::PLAY_FORWARD).rect();
+        assert!(
+            text_rects(&h)
+                .iter()
+                .any(|(t, c)| t == "FORWARD" && r.contains_rect(*c)),
+            "the caption reads FORWARD at {speed}x"
+        );
+        assert_eq!(polygon_fills_in(&h, r).len(), 2);
+        h.get_by_label(labels::PLAY_FORWARD).click();
+        h.run();
+        assert_eq!(h.state().actions, [Action::ShuttleForward]);
+    }
+}
+
+fn shapes_of_polygons(h: &Harness<Panel>, region: Rect) -> Vec<Vec<Pos2>> {
+    shapes(h)
+        .into_iter()
+        .filter_map(|s| match s {
+            egui::Shape::Path(p)
+                if p.fill != egui::Color32::TRANSPARENT
+                    && p.points.iter().all(|pt| region.contains(*pt)) =>
+            {
+                Some(p.points.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn loop_button_draws_a_loop_glyph() {
+    let h = band(testing::normal_file(), W1440);
+    let r = h.get_by_label(labels::LOOP).rect();
+    let glyph: Vec<Vec<Pos2>> = shapes_of_polygons(&h, r);
+    // A ring is many small pieces. The old glyph was five rectangles.
+    assert!(glyph.len() >= 10, "{} polygons", glyph.len());
+    let points: Vec<Pos2> = glyph.iter().flatten().copied().collect();
+    let bounds = Rect::from_points(&points);
+    let c = bounds.center();
+    let (inner, outer) = points.iter().fold((f32::MAX, 0f32), |(lo, hi), p| {
+        let d = p.distance(c);
+        (lo.min(d), hi.max(d))
+    });
+    assert!(outer > 7.0 && outer < 12.0, "outer radius {outer}");
+    assert!(inner > 1.0 && inner < outer - 2.0, "the middle is open");
+    // The ring points sit near one circle: the width and height of the glyph match.
+    assert!((bounds.width() - bounds.height()).abs() < 4.0, "{bounds:?}");
+    assert_eq!(
+        h.get_by_label(labels::LOOP).rect(),
+        r,
+        "the label stays LOOP"
+    );
 }

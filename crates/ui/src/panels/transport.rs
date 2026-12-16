@@ -79,6 +79,12 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
 
     let playing_backward = t.playing && t.speed < 0.0;
     let playing_forward = t.playing && !playing_backward;
+    // One button: PLAY when nothing plays forward, FORWARD while it does (J, K, L rule).
+    let (forward_label, forward_icon, forward_caption) = if playing_forward {
+        (labels::PLAY_FORWARD, Icon::Forward, labels::CAPTION_FORWARD)
+    } else {
+        (labels::PLAY, Icon::Play, labels::PLAY)
+    };
     let empty = cx.vm.session == Session::Empty;
     let enabled = !empty && ui.is_enabled();
     let small = Size::Transport;
@@ -123,9 +129,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             Action::Pause,
         ),
         (
-            labels::PLAY_FORWARD,
-            Ok(Icon::Forward),
-            labels::CAPTION_FORWARD,
+            forward_label,
+            Ok(forward_icon),
+            forward_caption,
             theme::BUTTON_TRANSPORT_WIDE_WIDTH,
             playing_forward,
             labels::KEY_L.into(),

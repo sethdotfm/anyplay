@@ -64,8 +64,9 @@ Open never reads the whole file, never builds an index, never measures loudness,
 
 | Control | Key | Action |
 | --- | --- | --- |
-| FORWARD | L | Play forward at 1x. Each more press goes to 2x, 4x, 8x. During a backward play a press slows it (the J, K, L rule below) |
-| PAUSE | Space, K | Hold on the current frame. A press while paused plays forward at 1x. K only pauses |
+| FORWARD | L | Play forward at 1x. Each more press goes to 2x, 4x, 8x. During a backward play a press slows it (the J, K, L rule below). The button reads PLAY, with a play glyph, when nothing plays forward, and FORWARD during a forward play |
+| PAUSE | Space, K | Hold on the current frame. Space while paused plays forward at 1x. The PAUSE button and K while paused are STOP: they go to the first frame (IN when the loop is on) and stay paused |
+| GO TO FIRST FRAME | Return | Go to the first frame of the file, not IN. The play state and the speed stay: a forward play goes on from frame 1, a backward play reaches the start at once and holds there, and a pause stays paused. Return does nothing while a text field has the keyboard |
 | PLAY BACKWARD | J | Shuttle backward by repeated seeks, with no audio. Each more press goes to 2x, 4x, 8x. During a forward play a press slows it |
 | +1 FRAME | Right arrow | Frame step forward, with no audio |
 | -1 FRAME | Left arrow | Frame step backward, with no audio |
@@ -89,7 +90,7 @@ The transport band has seven buttons, each a glyph over a caption: START (GO TO 
 
 The J, K, L rule: a press of the key for the direction of the play goes one step faster (1x, 2x, 4x, 8x). A press of the other key goes one step slower (4x, 2x, 1x), then stops, then the next press plays in its own direction at 1x. The buttons BACKWARD and FORWARD follow the same rule as J and L.
 
-Space toggles between PAUSE and play forward at 1x. Slow shuttle (K held with J or L) is out of scope.
+PLAY, or FORWARD, on the last frame while stopped goes to the first frame and plays (to IN when the loop is on). Space toggles between PAUSE and play forward at 1x. Slow shuttle (K held with J or L) is out of scope.
 
 Forward shuttle above 1x keeps audio with pitch correction at 2x and has no audio at 4x and 8x. The meters show no level when audio is off.
 

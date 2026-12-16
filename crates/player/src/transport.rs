@@ -349,8 +349,34 @@ impl Transport {
         self.set(b, new, now)
     }
 
+    /// PAUSE and K. A press while already stopped goes to the first frame (IN with a range)
+    /// and stays paused.
     pub fn stop(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
-        self.set(b, self.shuttle.stop(), now)
+        let was_stopped = self.shuttle == Shuttle::Stopped;
+        self.set(b, self.shuttle.stop(), now)?;
+        if was_stopped {
+            self.seeks_sent += 1;
+            b.command(&["seek", &self.home(), "absolute+exact"])?;
+        }
+        Ok(())
+    }
+
+    /// Where a stop or a restart goes: IN while the loop is on, else the first frame.
+    fn home(&self) -> String {
+        match self.loop_range {
+            Some((a, _)) => format!("{a:.6}"),
+            None => "0".to_owned(),
+        }
+    }
+
+    /// The playhead is on the last frame. A frame and a half of slack covers the early aim of
+    /// a seek and a time-pos that rests on the end.
+    fn at_end(&self, b: &impl Backend) -> bool {
+        let (Some(pos), Some(duration)) = (b.property_f64("time-pos"), b.property_f64("duration"))
+        else {
+            return false;
+        };
+        duration > 0.0 && pos >= duration - 1.5 * self.frame_s.unwrap_or(0.04)
     }
 
     pub fn toggle(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
@@ -371,13 +397,17 @@ impl Transport {
                 b.set_property("mute", "no")?;
             }
             Shuttle::Forward(_) => {
-                if !matches!(old, Shuttle::Forward(_))
-                    && let Some((a, o)) = self.loop_range
-                {
-                    let at = b.property_f64("time-pos").unwrap_or(a);
-                    if at < a || at >= o {
+                if !matches!(old, Shuttle::Forward(_)) {
+                    let restart = match self.loop_range {
+                        Some((a, o)) => {
+                            let at = b.property_f64("time-pos").unwrap_or(a);
+                            at < a || at >= o || self.at_end(b)
+                        }
+                        None => self.at_end(b),
+                    };
+                    if restart {
                         self.seeks_sent += 1;
-                        b.command(&["seek", &format!("{a:.6}"), "absolute+exact"])?;
+                        b.command(&["seek", &self.home(), "absolute+exact"])?;
                     }
                 }
                 b.set_property("speed", &self.magnitude().to_string())?;
@@ -525,6 +555,15 @@ impl Transport {
         b.command(&["seek", "0", "absolute+exact"])
     }
 
+    /// Return: the first frame of the file (not IN), and the play state and speed stay. A backward
+    /// play is at the start at once, so its next tick stops there.
+    pub fn restart(&mut self, b: &impl Backend, _now: f64) -> Result<(), Error> {
+        self.seeks.clear();
+        self.back_pos = 0.0;
+        self.seeks_sent += 1;
+        b.command(&["seek", "0", "absolute+exact"])
+    }
+
     /// Stops on the last frame. The file stays open (`keep-open`).
     pub fn go_to_end(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
         self.set(b, Shuttle::Stopped, now)?;
@@ -543,6 +582,7 @@ mod tests {
         log: RefCell<Vec<String>>,
         time_pos: f64,
         fps: f64,
+        duration: Option<f64>,
     }
 
     impl Backend for Mock {
@@ -558,6 +598,7 @@ mod tests {
             match name {
                 "time-pos" => Some(self.time_pos),
                 "container-fps" => Some(self.fps),
+                "duration" => self.duration,
                 _ => None,
             }
         }
@@ -1159,5 +1200,149 @@ mod tests {
         t.set_loop(&m, None).unwrap();
         t.toggle(&m, 0.0).unwrap();
         assert!(m.seeks().is_empty());
+    }
+
+    fn at_last_frame() -> (Mock, Transport) {
+        let m = Mock {
+            time_pos: 9.96,
+            duration: Some(10.0),
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.file_loaded(&m);
+        (m, t)
+    }
+
+    #[test]
+    fn play_on_the_last_frame_restarts_from_the_first() {
+        for press in ["play", "toggle", "press_l"] {
+            let (m, mut t) = at_last_frame();
+            match press {
+                "play" => t.play(&m, 0.0),
+                "toggle" => t.toggle(&m, 0.0),
+                _ => t.press_l(&m, 0.0),
+            }
+            .unwrap();
+            assert_eq!(m.seeks(), ["seek 0 absolute+exact"], "{press}");
+            assert_eq!(t.shuttle(), Shuttle::Forward(1), "{press}");
+            assert_eq!(m.last_set("pause").as_deref(), Some("no"), "{press}");
+        }
+        // Two frames before the end is not the last frame.
+        let m = Mock {
+            time_pos: 9.9,
+            duration: Some(10.0),
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.file_loaded(&m);
+        t.play(&m, 0.0).unwrap();
+        assert!(m.seeks().is_empty());
+        // A play that already runs does not restart.
+        let (m, mut t) = at_last_frame();
+        t.play(&m, 0.0).unwrap();
+        t.press_l(&m, 1.0).unwrap();
+        assert_eq!(m.seeks().len(), 1);
+    }
+
+    #[test]
+    fn play_on_the_last_frame_with_a_loop_restarts_from_in() {
+        let (m, mut t) = at_last_frame();
+        // OUT is the end of the file, so the play position is inside the range.
+        t.set_loop(&m, Some((2.0, 10.0))).unwrap();
+        t.play(&m, 0.0).unwrap();
+        assert_eq!(m.seeks(), ["seek 2.000000 absolute+exact"]);
+        assert_eq!(t.shuttle(), Shuttle::Forward(1));
+    }
+
+    #[test]
+    fn pause_while_paused_stops_at_the_first_frame() {
+        let m = Mock {
+            time_pos: 5.0,
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.play(&m, 0.0).unwrap();
+        t.stop(&m, 1.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        assert!(m.seeks().is_empty(), "the first press only pauses");
+        t.stop(&m, 2.0).unwrap();
+        assert_eq!(m.seeks(), ["seek 0 absolute+exact"]);
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        assert_eq!(m.last_set("pause").as_deref(), Some("yes"));
+        // A backward play pauses on the first press as well.
+        t.press_j(&m, 3.0).unwrap();
+        t.stop(&m, 4.0).unwrap();
+        assert_eq!(m.seeks().len(), 1);
+    }
+
+    #[test]
+    fn pause_while_paused_with_a_range_stops_at_in() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.set_loop(&m, Some((12.5, 20.0))).unwrap();
+        t.stop(&m, 0.0).unwrap();
+        assert_eq!(m.seeks(), ["seek 12.500000 absolute+exact"]);
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        assert_eq!(m.last_set("pause").as_deref(), Some("yes"));
+    }
+
+    #[test]
+    fn space_still_toggles_pause_and_play() {
+        let m = mock();
+        let mut t = Transport::new();
+        for n in 0..3 {
+            t.toggle(&m, f64::from(n) * 2.0).unwrap();
+            assert_eq!(t.shuttle(), Shuttle::Forward(1));
+            t.toggle(&m, f64::from(n) * 2.0 + 1.0).unwrap();
+            assert_eq!(t.shuttle(), Shuttle::Stopped);
+        }
+        assert!(m.seeks().is_empty(), "Space never goes to the first frame");
+    }
+
+    #[test]
+    fn return_goes_to_the_first_frame_and_keeps_the_play_state() {
+        // Forward at 2x keeps playing at 2x.
+        let m = Mock {
+            time_pos: 7.0,
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.press_l(&m, 0.0).unwrap();
+        t.press_l(&m, 0.5).unwrap();
+        t.restart(&m, 1.0).unwrap();
+        assert_eq!(m.seeks(), ["seek 0 absolute+exact"]);
+        assert_eq!(t.shuttle(), Shuttle::Forward(2));
+        assert_eq!(m.last_set("pause").as_deref(), Some("no"));
+        assert_eq!(m.last_set("speed").as_deref(), Some("2"));
+
+        // Paused stays paused, and a range does not matter: it is frame 1, not IN.
+        let m = mock();
+        let mut t = Transport::new();
+        t.set_loop(&m, Some((12.5, 20.0))).unwrap();
+        t.restart(&m, 0.0).unwrap();
+        assert_eq!(m.seeks(), ["seek 0 absolute+exact"]);
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        assert_eq!(m.last_set("pause"), None);
+
+        // Backward holds at the start on the next tick, by the rule for a backward play.
+        let m = Mock {
+            time_pos: 30.0,
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.press_j(&m, 0.0).unwrap();
+        t.tick(&m, 0.1).unwrap();
+        t.restart(&m, 0.2).unwrap();
+        assert_eq!(
+            t.shuttle(),
+            Shuttle::Backward(1),
+            "still backward until the tick"
+        );
+        t.tick(&m, 0.3).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        assert_eq!(
+            m.seeks().last().map(String::as_str),
+            Some("seek 0.000000 absolute+exact")
+        );
     }
 }
