@@ -254,14 +254,6 @@ fn release_loop_rss_flat() {
     let s = loop_stats().as_ref().unwrap_or_else(|e| panic!("{e}"));
     let at = |n: u32| s.rss_kb.iter().find(|(i, _)| *i == n).unwrap().1 as f64 / 1024.0;
     let growth = at(50) - at(10);
-    // TEMPORARY diagnostic: the RSS after each cycle and the file that cycle opened.
-    for (i, kb) in &s.rss_kb {
-        let file = FILES[(*i as usize - 1) % FILES.len()];
-        metric(&format!(
-            "release_loop_diag cycle={i} file={file} rss_mb={:.2}",
-            *kb as f64 / 1024.0
-        ));
-    }
     metric(&format!(
         "release_loop rss_mb_after_10={:.1} rss_mb_after_50={:.1}",
         at(10),
