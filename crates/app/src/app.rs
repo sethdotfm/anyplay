@@ -137,6 +137,7 @@ pub fn view_model_for(
                 .map(|f| f.label().to_string()),
             ..TopBar::default()
         },
+        recent_streams: settings.recent_streams.clone(),
         ..ViewModel::default()
     };
     let correction = settings.display_color_correction;
@@ -330,6 +331,16 @@ fn live_view_model(
     vm.faults.extend(file.faults);
     vm.marks = file.marks;
     vm.events = file.events;
+    if let Some(stream) = session.stream() {
+        let clock = session.live_clock_now();
+        vm.stream = Some(stream.view(std::time::Instant::now()));
+        vm.top_bar.name = stream.spec().display_url();
+        vm.top_bar.summary = None;
+        vm.tabs.file.rows = stream.rows(clock);
+        vm.fact_strip.cells.push(stream.fact_cell(clock));
+        vm.events.extend(stream.events());
+        vm.events.sort_by(|a, b| a.start.total_cmp(&b.start));
+    }
     fill_playback(session, &mut vm);
     vm
 }
@@ -368,6 +379,7 @@ impl AnyPlay {
         let (s, ctx) = (surface.clone(), cc.egui_ctx.clone());
         let wake_ctx = cc.egui_ctx.clone();
         let (ls, lctx) = (surface.clone(), cc.egui_ctx.clone());
+        let (ss, sctx) = (surface.clone(), cc.egui_ctx.clone());
         // The test flags run on the defaults and leave the user's file alone.
         let testing = cli.exit_after_first_frame
             || cli.exit_after_ms.is_some()
@@ -406,7 +418,15 @@ impl AnyPlay {
                 MpvPlayer::windowed_live(request, perms, &ls, &lctx)
                     .map(|p| Box::new(p) as Box<dyn Player>)
             }),
-        );
+        )
+        .with_streams({
+            let options = options.clone();
+            Box::new(move |spec| {
+                let base = options.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                MpvPlayer::windowed_stream(spec, &base, &ss, &sctx)
+                    .map(|p| Box::new(p) as Box<dyn Player>)
+            })
+        });
         *session.memory_mut() = memory;
         let mut shell = Shell::default();
         shell.view.right_width = persist.settings.right_width();
@@ -523,6 +543,10 @@ impl AnyPlay {
             }
             Action::Fault(kind) => self.session.note_fault(kind, std::time::Instant::now()),
             Action::OpenCamera => self.session.open_camera(),
+            Action::OpenStream(spec) => {
+                self.persist.stream_opened(&spec, self.session.memory());
+                self.session.open_stream(spec);
+            }
             Action::OpenCameraWith {
                 camera,
                 mode,
@@ -798,6 +822,7 @@ impl eframe::App for AnyPlay {
         }
         let was_opening = matches!(self.session.state(), State::Opening { .. });
         self.session.poll();
+        self.session.poll_stream(Instant::now());
         self.session.reap();
         if was_opening
             && matches!(self.session.state(), State::Ready { .. })

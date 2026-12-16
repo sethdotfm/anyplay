@@ -190,12 +190,17 @@ pub enum EventKind {
     NoSignal,
     DroppedFrames,
     DecodeError,
+    /// A network stream stopped (SPEC 5.5). The range is from the stop to the first new frame.
+    StreamNoSignal,
 }
 
 impl EventKind {
     pub fn level(self) -> Level {
         match self {
-            EventKind::Clip | EventKind::TruePeak | EventKind::DecodeError => Level::Warning,
+            EventKind::Clip
+            | EventKind::TruePeak
+            | EventKind::DecodeError
+            | EventKind::StreamNoSignal => Level::Warning,
             EventKind::NoSignal | EventKind::DroppedFrames => Level::Caution,
         }
     }
@@ -899,6 +904,32 @@ pub struct ViewModel {
     pub drop: Option<DropHover>,
     pub settings: Settings,
     pub settings_open: bool,
+    /// A network stream is open (SPEC 5.5). `None` for a file and a camera.
+    pub stream: Option<StreamView>,
+    /// OPEN STREAM's list, newest first, never with a passphrase.
+    pub recent_streams: Vec<String>,
+}
+
+/// Where a stream is: the live bar says it in place of the camera selectors.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StreamStatus {
+    #[default]
+    Connecting,
+    /// A listener with no sender yet. No deadline.
+    WaitingForSender,
+    Playing,
+    /// The stream stopped; the next connect try is in this many seconds.
+    NoSignal {
+        next_try_s: u64,
+    },
+}
+
+/// The stream part of live mode. The facts go into the FILE tab rows and the BIT RATE cell.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StreamView {
+    /// The URL with no secret.
+    pub url: String,
+    pub status: StreamStatus,
 }
 
 #[cfg(test)]

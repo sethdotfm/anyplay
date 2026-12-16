@@ -31,7 +31,7 @@ export PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 mkdir -p "$SRC_CACHE" "$WORK/src" "$PREFIX/lib/pkgconfig"
 
-for tool in meson ninja pkg-config python3 curl; do
+for tool in meson ninja cmake pkg-config python3 curl git; do
   command -v "$tool" >/dev/null || { echo "missing build tool: $tool (brew install $tool)"; exit 1; }
 done
 if [ "$ARCH" = x86_64 ]; then
@@ -112,6 +112,32 @@ build_dav1d() {
   # shellcheck disable=SC2046
   meson_static dav1d $(toml dav1d.meson | tr '\n' ' ')
 }
+cmake_build() { # name extra-args...
+  local name="$1"; shift
+  local src="$WORK/src/$name" bld="$WORK/build/$name"
+  rm -rf "$bld"
+  cmake -S "$src" -B "$bld" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+    -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_OSX_ARCHITECTURES="$ARCH" \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET="$DEPLOY" -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+    -DCMAKE_PREFIX_PATH="$PREFIX" -DCMAKE_INSTALL_NAME_DIR=@rpath "$@"
+  cmake --build "$bld" -j "$JOBS"
+  cmake --install "$bld"
+}
+build_mbedtls() {
+  fetch_git mbedtls
+  # shellcheck disable=SC2046
+  cmake_build mbedtls $(toml mbedtls.cmake | tr '\n' ' ')
+}
+build_srt() {
+  fetch_git srt
+  # The library by its path, so no other mbedTLS can be found instead. SRT needs only the
+  # crypto part; on Windows its CMake adds bcrypt for the entropy source.
+  # shellcheck disable=SC2046
+  cmake_build srt $(toml srt.cmake | tr '\n' ' ') \
+    -DSSL_INCLUDE_DIRS="$PREFIX/include" -DSSL_LIBRARY_DIRS="$PREFIX/lib" \
+    -DSSL_LIBRARIES="$PREFIX/lib/libmbedcrypto.a"
+  drop_private_libs srt
+}
 build_libplacebo() {
   local src="$WORK/src/libplacebo" want
   want="$(toml libplacebo.commit)"
@@ -157,7 +183,8 @@ install_output() {
   log "install to $OUT"
   rm -rf "$OUT"; mkdir -p "$OUT/bin" "$OUT/lib"
   # cp -a keeps the version symlinks. Only runtime files go in: no headers, no .a.
-  for lib in "$PREFIX"/lib/libav*.dylib "$PREFIX"/lib/libsw*.dylib "$PREFIX"/lib/libmpv*.dylib; do
+  for lib in "$PREFIX"/lib/libav*.dylib "$PREFIX"/lib/libsw*.dylib "$PREFIX"/lib/libmpv*.dylib \
+    "$PREFIX"/lib/libsrt*.dylib; do
     cp -a "$lib" "$OUT/lib/"
   done
   cp "$PREFIX/bin/ffmpeg" "$PREFIX/bin/ffprobe" "$OUT/bin/"
@@ -193,6 +220,8 @@ stamped libass build_libass
 stamped lcms2 build_lcms2
 stamped libplacebo build_libplacebo
 stamped dav1d build_dav1d
+stamped mbedtls build_mbedtls
+stamped srt build_srt
 stamped ffmpeg build_ffmpeg
 stamped mpv build_mpv
 install_output

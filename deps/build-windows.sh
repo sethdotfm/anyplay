@@ -26,7 +26,7 @@ case "$(uname -s)" in
 esac
 
 for tool in "$TRIPLE-gcc" "$TRIPLE-g++" "$TRIPLE-ar" "$TRIPLE-strip" "$TRIPLE-windres" \
-  "$TRIPLE-dlltool" "$TRIPLE-objdump" meson ninja pkg-config python3 curl make git nasm; do
+  "$TRIPLE-dlltool" "$TRIPLE-objdump" meson ninja cmake pkg-config python3 curl make git nasm; do
   command -v "$tool" >/dev/null || { echo "missing build tool: $tool"; exit 1; }
 done
 
@@ -123,6 +123,34 @@ build_dav1d() {
   # shellcheck disable=SC2046
   meson_static dav1d $(toml dav1d.meson | tr '\n' ' ')
 }
+cmake_build() { # name extra-args...
+  local name="$1"; shift
+  local src="$WORK/src/$name" bld="$WORK/build/$name"
+  rm -rf "$bld"
+  cmake -S "$src" -B "$bld" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+    -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 \
+    -DCMAKE_C_COMPILER="$TRIPLE-gcc" -DCMAKE_CXX_COMPILER="$TRIPLE-g++" \
+    -DCMAKE_RC_COMPILER="$TRIPLE-windres" -DCMAKE_FIND_ROOT_PATH="$PREFIX" \
+    -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \
+    -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY "$@"
+  cmake --build "$bld" -j "$JOBS"
+  cmake --install "$bld"
+}
+build_mbedtls() {
+  fetch_git mbedtls
+  # shellcheck disable=SC2046
+  cmake_build mbedtls $(toml mbedtls.cmake | tr '\n' ' ')
+}
+build_srt() {
+  fetch_git srt
+  # The library by its path, so no other mbedTLS can be found instead. SRT needs only the
+  # crypto part; on Windows its CMake adds bcrypt for the entropy source.
+  # shellcheck disable=SC2046
+  cmake_build srt $(toml srt.cmake | tr '\n' ' ') \
+    -DSSL_INCLUDE_DIRS="$PREFIX/include" -DSSL_LIBRARY_DIRS="$PREFIX/lib" \
+    -DSSL_LIBRARIES="$PREFIX/lib/libmbedcrypto.a"
+  drop_private_libs srt
+}
 build_libplacebo() {
   local src="$WORK/src/libplacebo" want
   want="$(toml libplacebo.commit)"
@@ -175,15 +203,15 @@ build_mpv() {
   ninja -C "$bld" install
 }
 
-# Writes lib/mpv.lib from the DLL's export table. The MSVC linker reads this import library
-# (dlltool writes the standard COFF import format).
-make_import_lib() {
-  local dll="$1" lib_dir="$2" name
+# Writes lib/<base>.lib from the DLL's export table. The MSVC linker reads this import library
+# (dlltool writes the standard COFF import format). `symbol` must be among the exports.
+make_import_lib() { # dll lib_dir base symbol
+  local dll="$1" lib_dir="$2" base="$3" symbol="$4" name
   name="$(basename "$dll")"
   # Reads the PE export table itself: objdump's text layout differs between binutils builds.
-  python3 -I - "$dll" "$lib_dir/mpv.def" <<'PY'
+  python3 -I - "$dll" "$lib_dir/$base.def" "$symbol" <<'PY'
 import struct, sys
-dll, out = sys.argv[1:]
+dll, out, symbol = sys.argv[1:]
 data = open(dll, "rb").read()
 pe = struct.unpack_from("<I", data, 0x3C)[0]
 assert data[pe:pe + 4] == b"PE\0\0", "not a PE file"
@@ -203,13 +231,13 @@ names = []
 for i in range(count):
     n = off(struct.unpack_from("<I", data, off(names_rva) + 4 * i)[0])
     names.append(data[n:data.index(b"\0", n)].decode())
-assert "mpv_client_api_version" in names, "no mpv exports found"
+assert symbol in names, "%s is not exported by %s" % (symbol, dll)
 with open(out, "w") as f:
     f.write("LIBRARY %s\nEXPORTS\n" % dll.rsplit("/", 1)[-1])
     f.write("\n".join(names) + "\n")
 PY
   # Relative paths keep the build directory out of the member names inside mpv.lib.
-  (cd "$lib_dir" && "$WORK/tools/dlltool" -m i386:x86-64 -d mpv.def -D "$name" -l mpv.lib)
+  (cd "$lib_dir" && "$WORK/tools/dlltool" -m i386:x86-64 -d "$base.def" -D "$name" -l "$base.lib")
 }
 
 install_output() {
@@ -221,7 +249,11 @@ install_output() {
   [ -n "$mpv_dll" ] || { echo "libmpv DLL not found under $PREFIX"; exit 1; }
   cp "$mpv_dll" "$OUT/bin/"
   for f in "$OUT"/bin/*; do "$TRIPLE-strip" --strip-unneeded "$f"; done
-  make_import_lib "$OUT/bin/$(basename "$mpv_dll")" "$OUT/lib"
+  make_import_lib "$OUT/bin/$(basename "$mpv_dll")" "$OUT/lib" mpv mpv_client_api_version
+  # The player links libsrt for its own SRT receiver (crates/player/build.rs looks for srt.lib).
+  cp "$PREFIX/bin/libsrt.dll" "$OUT/bin/"
+  "$TRIPLE-strip" --strip-unneeded "$OUT/bin/libsrt.dll"
+  make_import_lib "$OUT/bin/libsrt.dll" "$OUT/lib" srt srt_startup
   python3 -I - "$OUT" "$TARGET/deps/anyplay-deps-windows-x64.zip" <<'PY'
 import os, sys, zipfile
 root, archive = sys.argv[1:]
@@ -241,6 +273,8 @@ stamped libass build_libass
 stamped lcms2 build_lcms2
 stamped libplacebo build_libplacebo
 stamped dav1d build_dav1d
+stamped mbedtls build_mbedtls
+stamped srt build_srt
 stamped ffmpeg build_ffmpeg
 stamped mpv build_mpv
 install_output

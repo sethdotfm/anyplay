@@ -109,6 +109,7 @@ pub fn occurrence_entry(vm: &ViewModel, o: &Occurrence) -> Entry {
         EventKind::NoSignal => labels::NO_SIGNAL,
         EventKind::DroppedFrames => labels::DROPPED_FRAMES,
         EventKind::DecodeError => labels::DECODE_ERROR,
+        EventKind::StreamNoSignal => labels::NO_SIGNAL,
     };
     let peak = o.peak_db.map(|p| {
         let unit = if o.kind == EventKind::TruePeak {
@@ -126,6 +127,7 @@ pub fn occurrence_entry(vm: &ViewModel, o: &Occurrence) -> Entry {
             .collect::<Vec<_>>()
             .join(labels::SEPARATOR),
         EventKind::NoSignal => channels_text(&o.channels).unwrap_or_default(),
+        EventKind::StreamNoSignal => String::new(),
         EventKind::DroppedFrames | EventKind::DecodeError => frames.unwrap_or_default(),
     };
     let start = timecode_at(&vm.transport, o.first_start);

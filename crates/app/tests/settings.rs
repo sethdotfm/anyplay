@@ -123,6 +123,10 @@ fn settings_round_trip() {
         audio_output: Some("coreaudio/Built-in \"Out\"\n\u{e9}".into()),
         right_width: Some(612),
         alpha_background: AlphaBackground::Gray,
+        recent_streams: vec![
+            "srt://10.0.0.2:9000".into(),
+            "rtsp://10.0.0.3:554/live".into(),
+        ],
     };
     let dv = devices();
     let mut m = Memory::default();

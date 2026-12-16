@@ -199,6 +199,8 @@ pub fn sources_text(
         ("harfbuzz", "HarfBuzz"),
         ("fribidi", "FriBidi"),
         ("zlib", "zlib"),
+        ("srt", "SRT"),
+        ("mbedtls", "Mbed TLS"),
     ] {
         let Some(c) = t.get(key) else { continue };
         let version = c.get("version").and_then(|v| v.as_str()).unwrap_or("?");

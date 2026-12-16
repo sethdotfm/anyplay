@@ -75,6 +75,8 @@ pub enum Action {
     SetAlphaView(AlphaView),
     /// The AUDIO OUTPUT list opened, so `app` reads the output devices again.
     RefreshAudioOutputs,
+    /// OPEN in the OPEN STREAM panel. `Debug` masks the passphrase.
+    OpenStream(anyplay_stream::StreamSpec),
 }
 
 /// One change from the settings in the top bar (SPEC 7.3, 7.12).

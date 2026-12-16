@@ -137,6 +137,22 @@ On macOS, when the system has not yet decided on camera or microphone access, OP
 
 On macOS, if the system denies camera or microphone access, the session goes to Failed with "NO CAMERA PERMISSION" or "NO AUDIO INPUT PERMISSION" and one line that says where the system setting is.
 
+### 5.5 Network streams
+
+OPEN STREAM, the third choice under OPEN, shows a panel under the button: a URL field, the choices of the URL's protocol, the RECENT list, and an OPEN STREAM button. Esc or a press outside closes it. A URL that cannot open keeps the panel open with one line in the warning color that says why, for example "USE SRT, RTSP, RTMP OR RTMPS.".
+
+| Protocol | URL | Choices in the panel |
+| --- | --- | --- |
+| SRT | `srt://host:port` calls a sender. `srt://:port` or `srt://0.0.0.0:port` listens for one. Query keys `mode`, `latency` (ms, default 120, at most 60000), `streamid`, `passphrase` | CALLER or LISTENER, LATENCY, STREAM ID, PASSPHRASE |
+| RTSP | `rtsp://[user[:password]@]host[:port]/path`, port 554 | TCP (default) or UDP |
+| RTMP, RTMPS | `rtmp://host[:port]/app/key` pulls from a server, port 1935 (RTMPS 443). `rtmp://0.0.0.0:port/app` or `?listen=1` waits for one publisher. RTMPS does not listen | PULL or LISTEN |
+
+A stream is live mode (section 5.3), with these differences. The live input bar shows the URL and, at the right, CONNECTING, WAITING FOR SENDER (a listener with no sender: no deadline), or "NO SIGNAL · NEXT TRY IN n s" in the warning color. The FILE tab shows PROTOCOL, REMOTE ADDRESS and BIT RATE, and for SRT also ROUND TRIP, PACKET LOSS and RETRANSMITTED. The BIT RATE cell of the fact strip shows the rate with the protocol as its tag, and the caution tag LOSS while SRT lost packets in the last 10 s. No panel or bar is added for streams.
+
+When the stream stops (the sender ends, the network drops, or no data comes for 5 s), the player is released as at close (section 10.2), a NO SIGNAL event opens in the alarm sidebar at the time of day, and AnyPlay connects again after 1 s, 2 s, 4 s, then every 8 s. The first new frame closes the event, so the sidebar and the timeline show the range of the dropout. A caller that cannot connect at all shows the same NO SIGNAL line and tries on the same steps. CLOSE stops the tries.
+
+The SRT passphrase is never written to the settings file, a log or a crash report, and the panel masks it. The RECENT list (10 URLs, newest first) keeps each URL without its passphrase and without an RTSP or RTMP password. AnyPlay receives SRT itself through libsrt and hands mpv the transport stream through a stream callback, so mpv never sees the passphrase; the same receiver reads round trip, loss and retransmits. RTSP and RTMP open in mpv through FFmpeg, with TLS for RTMPS from the system (Secure Transport on macOS, Schannel on Windows). libsrt and the mbedTLS inside it add about 2.6 MB to the Windows package (libsrt.dll 2.2 MB, the stream parts of libavformat 0.4 MB).
+
 ## 6. Audio and meters
 
 ### 6.1 Channels
@@ -214,8 +230,8 @@ The right column has a drag handle on its left edge. The operator drags it to se
 
 | Control | Action |
 | --- | --- |
-| OPEN | The button has a caret. It shows two choices, OPEN FILE (Cmd/Ctrl+O, the system file dialog) and OPEN CAMERA (Cmd/Ctrl+Shift+O) |
-| Name | File name or camera name. Hover shows the full path. No action |
+| OPEN | The button has a caret. It shows three choices, OPEN FILE (Cmd/Ctrl+O, the system file dialog), OPEN CAMERA (Cmd/Ctrl+Shift+O) and OPEN STREAM (section 5.5) |
+| Name | File name, camera name, or the stream URL without its secrets. Hover shows the full path. No action |
 | Summary | Container, duration and file size from the header probe. Empty until the probe returns |
 | ANALYZE | A 280 px slot left of SETTINGS, in file mode only. The button has a caret and opens a menu with two rows: ANALYZE FILE with the file length at the right (timecode from zero, "00:02:00:00"), which starts the jobs of section 8, and ANALYZE RANGE with the length of IN to OUT at the right (the same format), which starts the same jobs over the range (section 8). The row is off with no range. Hover on ANALYZE FILE gives the help line "Reads the whole file. This can take a long time." Hover on ANALYZE RANGE gives "Reads the file from IN to OUT." During the jobs the slot shows a spinner, ANALYZE FILE or ANALYZE RANGE, the percentage and CANCEL, and keeps its width, so SETTINGS and CLOSE do not move. The slot is empty in live mode and in the Empty state |
 | Notice | After the summary, a 12 px label in the caution color for 10 s. It says ONE FILE ONLY after a drop of several files. It is a notice about the drop and has no entry in the sidebar |
@@ -396,7 +412,11 @@ Every label comes from this table, from the field names in section 7.8, or from 
 | COPY | Put on the clipboard | Export |
 | FILE | The source on disk | Clip, media |
 | SOLO, MUTE, MONITOR | As in the glossary | |
-| NO SIGNAL | A silent channel | Silent, dead |
+| NO SIGNAL | A silent channel, or a network stream that stopped | Silent, dead, dropout |
+| STREAM | A source that comes over the network (SRT, RTSP, RTMP) | Feed, link |
+| CALLER, LISTENER | The SRT side that connects, and the side that waits | Client, server |
+| PULL, LISTEN | RTMP: get from a server, or wait for one publisher | Play, push |
+| PASSPHRASE | The SRT key text. Always masked | Password, key |
 | CLIP | A sample peak at the clip level | Over. Never a file |
 | NOT SET | The file has no value | Unknown, N/A |
 | NOT IN HEADER | The header probe cannot give the value | N/A, unknown |

@@ -33,6 +33,14 @@ HarfBuzz
 FriBidi
   License: LGPL 2.1 or later (LGPL-2.1.txt). Linked into libmpv through libass.
 
+SRT (libsrt)
+  License: MPL 2.0. A shared library, used by the player for SRT streams and
+  by FFmpeg's libsrt protocol. Its source is at the place named in SOURCES.txt.
+
+Mbed TLS
+  License: Apache 2.0 or GPL 2 or later, at the licensee's choice. Used under
+  Apache 2.0. Linked into libsrt for the SRT passphrase encryption.
+
 zlib
   License: zlib license. Windows package only. macOS uses the system zlib.
 
@@ -47,6 +55,6 @@ Rust crates
   licenses. The full list comes from `cargo metadata` at the source revision
   named in SOURCES.txt.
 
-The MIT, ISC and zlib licenses require that their notices stay with copies of
+The MIT, ISC, zlib and Apache 2.0 licenses require that their notices stay with copies of
 the software. The upstream license files in the source archives named in
 SOURCES.txt carry the full copyright lines.

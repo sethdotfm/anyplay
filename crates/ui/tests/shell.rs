@@ -261,6 +261,8 @@ fn view_model_covers_spec() {
         drop,           // 7.10
         settings,       // 7.12
         settings_open,  // 7.12
+        stream,         // 5.5: a network stream and its status
+        recent_streams, // 5.5: OPEN STREAM's recent URLs
     } = testing::faulty_file();
     let _ = (
         session,
@@ -285,6 +287,8 @@ fn view_model_covers_spec() {
         drop,
         settings,
         settings_open,
+        stream,
+        recent_streams,
     );
 
     let Tabs {

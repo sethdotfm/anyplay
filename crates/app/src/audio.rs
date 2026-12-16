@@ -406,6 +406,11 @@ impl LiveClock {
         self.origin.is_some()
     }
 
+    /// The time of day with no first frame, as when a stream has stopped.
+    pub fn time_of_day(&self) -> f64 {
+        self.day.seconds()
+    }
+
     /// A time since the first frame (the player position) on the clock.
     pub fn at_position(&self, since_open: f64) -> f64 {
         self.origin.unwrap_or(0.0) + since_open

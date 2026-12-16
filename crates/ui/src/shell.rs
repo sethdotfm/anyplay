@@ -57,6 +57,8 @@ pub struct ViewState {
     pub speed_click: Option<f64>,
     /// Pixels, as the operator dragged it. `None` is the default width. The window clamps it.
     pub right_width: Option<f32>,
+    /// The OPEN STREAM panel under OPEN.
+    pub stream_form: crate::panels::stream_panel::StreamForm,
 }
 
 /// The right column width for a window: from the minimum token to half the window, less if the

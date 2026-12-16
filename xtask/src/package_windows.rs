@@ -60,6 +60,9 @@ const SYSTEM_DLLS: &[&str] = &[
     "dwrite.dll",
     "secur32.dll",
     "crypt32.dll",
+    // Schannel (TLS for RTMPS) and libsrt.
+    "ncrypt.dll",
+    "wsock32.dll",
     "setupapi.dll",
     "version.dll",
     "imm32.dll",

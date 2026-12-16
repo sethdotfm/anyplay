@@ -244,6 +244,47 @@ labels! {
         RUNTIME_LOAD_FAILED = "ANYPLAY CANNOT OPEN THE WINDOW. FILE ERROR: {file}. COPY THE WHOLE ANYPLAY FOLDER AGAIN.";
     }
 
+    // OPEN STREAM and the stream facts (SPEC 5.5).
+    STREAMS {
+        OPEN_STREAM = "OPEN STREAM";
+        STREAM = "STREAM";
+        URL = "URL";
+        RECENT = "RECENT";
+        CALLER = "CALLER";
+        LISTENER = "LISTENER";
+        PULL = "PULL";
+        LISTEN = "LISTEN";
+        UDP = "UDP";
+        TCP = "TCP";
+        LATENCY = "LATENCY";
+        MS = "ms";
+        STREAM_ID = "STREAM ID";
+        PASSPHRASE = "PASSPHRASE";
+        TRANSPORT = "TRANSPORT";
+        PROTOCOL = "PROTOCOL";
+        REMOTE_ADDRESS = "REMOTE ADDRESS";
+        ROUND_TRIP = "ROUND TRIP";
+        PACKET_LOSS = "PACKET LOSS";
+        RETRANSMITTED = "RETRANSMITTED";
+        LOSS = "LOSS";
+        SRT = "SRT";
+        RTSP = "RTSP";
+        RTMP = "RTMP";
+        RTMPS = "RTMPS";
+        WAITING_FOR_SENDER = "WAITING FOR SENDER";
+        CONNECTING = "CONNECTING";
+        NEXT_TRY_IN = "NO SIGNAL · NEXT TRY IN {n} s";
+        STREAM_ERR_EMPTY = "TYPE A URL.";
+        STREAM_ERR_PROTOCOL = "USE SRT, RTSP, RTMP OR RTMPS.";
+        STREAM_ERR_HOST = "THE URL HAS NO HOST.";
+        STREAM_ERR_PORT = "THE URL HAS NO PORT.";
+        STREAM_ERR_BAD_PORT = "USE A PORT FROM 1 TO 65535.";
+        STREAM_ERR_PATH = "THE URL HAS NO APP NAME.";
+        STREAM_ERR_PASSPHRASE = "USE A PASSPHRASE OF 10 TO 79 CHARACTERS.";
+        STREAM_ERR_VALUE = "THE VALUE OF {key} IS NOT CORRECT.";
+        STREAM_ERR_REPEATED = "{key} IS IN THE URL MORE THAN ONE TIME.";
+    }
+
     // Key names for hover text (SPEC 4.3, 7.1).
     KEYS {
         KEY_SPACE = "Space";
@@ -274,7 +315,7 @@ pub const fn modifier() -> &'static str {
 
 /// Every label, for the tests.
 pub fn all() -> impl Iterator<Item = (&'static str, &'static str)> {
-    [BUTTONS, STATES, CAPTIONS, LINES, KEYS]
+    [BUTTONS, STATES, CAPTIONS, LINES, STREAMS, KEYS]
         .into_iter()
         .flatten()
         .copied()
@@ -417,4 +458,9 @@ pub fn runtime_file_missing(file: &str) -> String {
 
 pub fn runtime_load_failed(file: &str) -> String {
     RUNTIME_LOAD_FAILED.replace("{file}", file)
+}
+
+/// "NO SIGNAL · NEXT TRY IN 4 s".
+pub fn next_try_in(seconds: u64) -> String {
+    NEXT_TRY_IN.replace("{n}", &seconds.to_string())
 }

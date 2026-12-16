@@ -4,6 +4,7 @@
 use crate::live::Memory;
 use crate::session::{Factory, Player};
 use anyplay_player::{Core, Options};
+use anyplay_stream::{RecentUrls, StreamSpec};
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
 use anyplay_ui::model::{AlphaBackground, Selector, Settings as UiSettings};
@@ -24,6 +25,9 @@ pub struct Settings {
     pub right_width: Option<u32>,
     /// Applies to the picture at once: the alpha pass draws it, not mpv.
     pub alpha_background: AlphaBackground,
+    /// OPEN STREAM's list, newest first. Never a passphrase or a password: each URL is the
+    /// stream's `recent_url`, and a loaded entry is cleaned again.
+    pub recent_streams: Vec<String>,
 }
 
 /// The words of the settings file, so the file stays readable and a label change cannot break it.
@@ -71,6 +75,19 @@ impl Settings {
                         .find(|a| alpha_background_word(*a) == w)
                 })
                 .unwrap_or_default(),
+            recent_streams: RecentUrls::from_saved(
+                v.get("recent_streams")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            )
+            .urls()
+            .to_vec(),
         }
     }
 
@@ -241,6 +258,7 @@ impl Store {
             "audio_output": settings.audio_output,
             "right_width": settings.right_width,
             "alpha_background": alpha_background_word(settings.alpha_background),
+            "recent_streams": settings.recent_streams,
             "live": memory.to_json(),
         }))
         .map_err(io::Error::other)?;
@@ -299,6 +317,17 @@ impl Persist {
         let width = Some((width.round() as u64).min(RIGHT_WIDTH_LIMIT) as u32);
         if self.settings.right_width != width {
             self.settings.right_width = width;
+            self.save(memory);
+        }
+    }
+
+    /// OPEN STREAM ran: the URL goes to the top of the list, without its secrets.
+    pub fn stream_opened(&mut self, spec: &StreamSpec, memory: &Memory) {
+        let mut recent = RecentUrls::from_saved(self.settings.recent_streams.clone());
+        recent.push(spec);
+        let urls = recent.urls().to_vec();
+        if urls != self.settings.recent_streams {
+            self.settings.recent_streams = urls;
             self.save(memory);
         }
     }

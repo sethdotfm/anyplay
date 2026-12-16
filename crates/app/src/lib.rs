@@ -20,5 +20,6 @@ pub mod release;
 pub mod session;
 pub mod settings;
 pub mod spawn;
+pub mod stream;
 pub mod transport;
 pub mod video;

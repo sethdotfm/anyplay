@@ -1,0 +1,340 @@
+//! Streams in the session and the settings file (SPEC 5.5), with a fake player: no network.
+
+use anyplay_app::app::view_model;
+use anyplay_app::audio::{LiveClock, TimeOfDay};
+use anyplay_app::session::{LiveState, PictureInfo, Player, PlayerEvent, Session, State};
+use anyplay_app::settings::{Persist, Store};
+use anyplay_app::stream::StreamStats;
+use anyplay_player::live::LiveError;
+use anyplay_player::srt::SrtStats;
+use anyplay_stream::StreamSpec;
+use anyplay_ui::labels;
+use anyplay_ui::model::{EventKind, FactId, Field, StreamStatus};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+const PASS: &str = "correcthorsebattery";
+
+fn dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("anyplay-stream-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+fn srt_with_passphrase() -> StreamSpec {
+    StreamSpec::parse(&format!(
+        "srt://10.0.0.2:9000?passphrase={PASS}&streamid=cam1"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn settings_file_never_holds_a_passphrase() {
+    let d = dir("passphrase");
+    let path = d.join("settings.json");
+    let (mut persist, memory) = Persist::new(Some(Store::new(path.clone())));
+    persist.stream_opened(&srt_with_passphrase(), &memory);
+    let rtsp = StreamSpec::parse("rtsp://op:secretpw@10.0.0.3/live").unwrap();
+    persist.stream_opened(&rtsp, &memory);
+
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains(PASS), "passphrase in the file: {text}");
+    assert!(!text.contains("secretpw"), "password in the file: {text}");
+    assert!(text.contains("srt://10.0.0.2:9000"), "{text}");
+
+    // The list comes back newest first, and a damaged entry with a secret is cleaned on load.
+    std::fs::write(
+        &path,
+        format!(r#"{{"recent_streams": ["rtsp://10.0.0.3/live", "srt://10.0.0.2:9000?passphrase={PASS}", 7, "bad"]}}"#),
+    )
+    .unwrap();
+    let (persist, _) = Persist::new(Some(Store::new(path)));
+    assert_eq!(
+        persist.settings.recent_streams,
+        ["rtsp://10.0.0.3:554/live", "srt://10.0.0.2:9000"]
+    );
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// A clock the test moves.
+#[derive(Clone)]
+struct Day(Arc<Mutex<f64>>);
+
+impl TimeOfDay for Day {
+    fn seconds(&self) -> f64 {
+        *self.0.lock().unwrap()
+    }
+}
+
+type Events = Rc<RefCell<Vec<PlayerEvent>>>;
+
+struct Fake {
+    events: Events,
+    stats: Option<StreamStats>,
+}
+
+impl Player for Fake {
+    fn load(&mut self, _: &Path) -> Result<(), String> {
+        Ok(())
+    }
+    fn poll(&mut self) -> Vec<PlayerEvent> {
+        std::mem::take(&mut *self.events.borrow_mut())
+    }
+    fn picture(&self) -> Option<PictureInfo> {
+        None
+    }
+    fn stream_stats(&self) -> Option<StreamStats> {
+        self.stats.clone()
+    }
+    fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
+        None
+    }
+}
+
+struct Rig {
+    session: Session,
+    day: Day,
+    events: Events,
+    made: Rc<RefCell<Vec<String>>>,
+    /// The factory fails while this is set, as a connect to a stopped sender does.
+    refuse: Rc<RefCell<bool>>,
+}
+
+fn rig(stats: Option<StreamStats>) -> Rig {
+    let day = Day(Arc::new(Mutex::new(36_000.0)));
+    let events: Events = Rc::default();
+    let made: Rc<RefCell<Vec<String>>> = Rc::default();
+    let refuse = Rc::new(RefCell::new(false));
+    let (e, m, r) = (events.clone(), made.clone(), refuse.clone());
+    let session = Session::new(Box::new(|| Err("no file player".into())))
+        .with_live_clock(LiveClock::new(Box::new(day.clone())))
+        .with_streams(Box::new(move |spec: &StreamSpec| {
+            m.borrow_mut().push(spec.display_url());
+            if *r.borrow() {
+                return Err("connection refused".into());
+            }
+            Ok(Box::new(Fake {
+                events: e.clone(),
+                stats: stats.clone(),
+            }) as Box<dyn Player>)
+        }));
+    Rig {
+        session,
+        day,
+        events,
+        made,
+        refuse,
+    }
+}
+
+impl Rig {
+    fn send(&mut self, ev: PlayerEvent) {
+        self.events.borrow_mut().push(ev);
+        self.session.poll();
+    }
+    fn at(&self, seconds: f64) {
+        *self.day.0.lock().unwrap() = seconds;
+    }
+}
+
+#[test]
+fn dropout_raises_no_signal_with_its_time_range() {
+    let mut r = rig(None);
+    let t0 = Instant::now();
+    r.session.open_stream(srt_with_passphrase());
+    assert_eq!(r.session.state(), &State::Live(LiveState::Opening));
+    r.send(PlayerEvent::FirstFrame);
+    assert_eq!(r.session.state(), &State::Live(LiveState::Ready));
+
+    // The sender stops at 10:00:05 of the clock.
+    r.at(36_005.0);
+    r.send(PlayerEvent::LiveFailed(LiveError::CameraDisconnected));
+    let vm = view_model(&mut r.session, false);
+    let stream = vm.stream.clone().expect("stream view");
+    assert!(
+        matches!(stream.status, StreamStatus::NoSignal { next_try_s: 1 }),
+        "{stream:?}"
+    );
+    let no_signal: Vec<_> = vm
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::StreamNoSignal)
+        .collect();
+    assert_eq!(no_signal.len(), 1);
+    assert_eq!(no_signal[0].end, None, "open while the stream is down");
+
+    // The first try is 1 s later, and the sender is still gone.
+    *r.refuse.borrow_mut() = true;
+    r.session.poll_stream(t0);
+    assert_eq!(r.made.borrow().len(), 1, "tried at once");
+    r.session.poll_stream(t0 + Duration::from_millis(1100));
+    assert_eq!(r.made.borrow().len(), 2);
+    // Then 2 s.
+    r.session.poll_stream(t0 + Duration::from_millis(2500));
+    assert_eq!(r.made.borrow().len(), 2, "tried before 2 s passed");
+    r.session.poll_stream(t0 + Duration::from_millis(3300));
+    assert_eq!(r.made.borrow().len(), 3);
+
+    // The sender is back at 10:00:12.
+    *r.refuse.borrow_mut() = false;
+    r.session.poll_stream(t0 + Duration::from_secs(8));
+    assert_eq!(r.made.borrow().len(), 4);
+    r.at(36_012.0);
+    r.send(PlayerEvent::FirstFrame);
+    let vm = view_model(&mut r.session, false);
+    assert_eq!(vm.stream.unwrap().status, StreamStatus::Playing);
+    let no_signal: Vec<_> = vm
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::StreamNoSignal)
+        .collect();
+    assert_eq!(no_signal.len(), 1);
+    assert_eq!(no_signal[0].start, 36_005.0);
+    assert_eq!(no_signal[0].end, Some(36_012.0));
+    // The URL never holds the passphrase, in the view or the factory's list.
+    assert!(r.made.borrow().iter().all(|u| !u.contains(PASS)));
+    assert!(!format!("{:?}", vm.top_bar).contains(PASS));
+
+    r.session.close();
+    assert!(view_model(&mut r.session, false).stream.is_none());
+}
+
+#[test]
+fn no_signal_uses_the_live_clock() {
+    let mut r = rig(None);
+    r.at(50_000.0);
+    r.session
+        .open_stream(StreamSpec::parse("rtsp://10.0.0.3/live").unwrap());
+    r.send(PlayerEvent::FirstFrame);
+    r.at(50_030.5);
+    r.send(PlayerEvent::LiveFailed(LiveError::CameraDisconnected));
+    let vm = view_model(&mut r.session, false);
+    assert!(vm.transport.clock_time);
+    let e = vm
+        .events
+        .iter()
+        .find(|e| e.kind == EventKind::StreamNoSignal)
+        .expect("NO SIGNAL");
+    assert_eq!(e.start, 50_030.5);
+    assert_eq!(e.kind.level(), anyplay_ui::model::Level::Warning);
+}
+
+#[test]
+fn a_listener_waits_for_its_sender() {
+    let mut r = rig(None);
+    r.session
+        .open_stream(StreamSpec::parse("srt://:9000").unwrap());
+    let vm = view_model(&mut r.session, false);
+    assert_eq!(vm.stream.unwrap().status, StreamStatus::WaitingForSender);
+}
+
+#[test]
+fn stream_view_fills_the_file_tab_and_the_bit_rate_cell() {
+    let stats = StreamStats {
+        bit_rate: None,
+        srt: Some(SrtStats {
+            rtt_ms: Some(12.4),
+            lost: 3,
+            retransmitted: 5,
+            bytes: 0,
+            peer: Some("10.0.0.2:9000".into()),
+        }),
+    };
+    let mut r = rig(Some(stats));
+    r.session.open_stream(srt_with_passphrase());
+    r.send(PlayerEvent::FirstFrame);
+    r.session.poll_stream(Instant::now());
+    let vm = view_model(&mut r.session, false);
+    assert_eq!(vm.top_bar.name, "srt://10.0.0.2:9000?streamid=cam1");
+    let row = |name: &str| {
+        vm.tabs
+            .file
+            .rows
+            .iter()
+            .find(|r| r.name == name)
+            .unwrap_or_else(|| panic!("{name} row"))
+            .value
+            .clone()
+    };
+    assert_eq!(row(labels::PROTOCOL), Field::Header(labels::SRT.into()));
+    assert_eq!(
+        row(labels::REMOTE_ADDRESS),
+        Field::Header("10.0.0.2:9000".into())
+    );
+    assert_eq!(row(labels::ROUND_TRIP), Field::Measured("12 ms".into()));
+    assert_eq!(row(labels::PACKET_LOSS), Field::Measured("3".into()));
+    assert_eq!(row(labels::RETRANSMITTED), Field::Measured("5".into()));
+    let cell = vm.fact_strip.cell(FactId::BitRate);
+    assert!(cell.tags.iter().any(|t| t.text == labels::SRT));
+    // Loss counted from the first sample is in the last ten seconds.
+    assert!(cell.tags.iter().any(|t| t.text == labels::LOSS), "{cell:?}");
+}
+
+#[path = "../../player/tests/stream_support/mod.rs"]
+mod stream_support;
+
+/// The real player against a local SRT sender: it stops, NO SIGNAL shows, it comes back, and
+/// the session reconnects on its own and closes the NO SIGNAL range.
+#[test]
+#[ignore = "long"]
+fn stream_reconnects_after_the_sender_stops() {
+    use anyplay_app::mpv_player::MpvPlayer;
+    use stream_support::{free_port, send};
+    let port = free_port();
+    let sender = |seconds| {
+        send(
+            &[
+                "-f",
+                "mpegts",
+                &format!("srt://127.0.0.1:{port}?mode=listener"),
+            ],
+            seconds,
+        )
+    };
+    let tx = sender(30);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut session = Session::new(Box::new(|| Err("no file player".into()))).with_streams(
+        Box::new(|spec: &StreamSpec| {
+            MpvPlayer::headless_stream(spec, &anyplay_player::Options::headless())
+                .map(|p| Box::new(p) as Box<dyn Player>)
+        }),
+    );
+    session.open_stream(StreamSpec::parse(&format!("srt://127.0.0.1:{port}")).unwrap());
+
+    let wait = |session: &mut Session, what: &str, done: &dyn Fn(&mut Session) -> bool| {
+        let until = Instant::now() + Duration::from_secs(20);
+        while !done(session) {
+            assert!(Instant::now() < until, "timed out waiting for {what}");
+            session.poll();
+            session.poll_stream(Instant::now());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let status = |s: &mut Session| view_model(s, false).stream.unwrap().status;
+    wait(&mut session, "the first frame", &|s| {
+        status(s) == StreamStatus::Playing
+    });
+    tx.stop();
+    wait(&mut session, "NO SIGNAL", &|s| {
+        matches!(status(s), StreamStatus::NoSignal { .. })
+    });
+    let _tx = sender(30);
+    wait(&mut session, "the reconnect", &|s| {
+        status(s) == StreamStatus::Playing
+    });
+    let vm = view_model(&mut session, false);
+    let no_signal: Vec<_> = vm
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::StreamNoSignal)
+        .collect();
+    assert_eq!(no_signal.len(), 1);
+    let (start, end) = (no_signal[0].start, no_signal[0].end.expect("closed"));
+    assert!(end > start, "{start} .. {end}");
+    session.close();
+    session.wait_released(Duration::from_secs(5));
+}

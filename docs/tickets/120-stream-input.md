@@ -27,11 +27,11 @@ Source: operator request of 2026-12-16 (wave 11, area S11). Follow `AGENTS.md` a
 
 ## Owns
 
-- `crates/stream/` (new package `anyplay-stream`: URL model, parser, passphrase masking, SRT receiver, statistics, reconnect policy)
-- `crates/player/src/stream.rs` (open a stream in mpv, the stream callback)
-- `crates/app/src/stream.rs` (stream session, reconnect, NO SIGNAL alarm), the stream hooks in `crates/app/src/session.rs` and `crates/app/src/settings.rs` (recent URLs)
-- `crates/ui/src/panels/stream_panel.rs` (the OPEN STREAM overlay), the stream group in `crates/ui/src/panels/file_tab.rs`, the BIT RATE cell rule in `crates/ui/src/panels/fact_strip.rs`, the OPEN menu item in `crates/ui/src/panels/top_bar.rs`
-- `deps/versions.toml` (the stream lines and the `[srt]` and `[mbedtls]` tables), the libsrt and mbedTLS steps in `deps/build-*.sh`
+- `crates/stream/` (new package `anyplay-stream`: URL model, parser, passphrase masking, recent URLs, reconnect and statistics windows)
+- `crates/player/src/srt.rs` (the libsrt receiver and its statistics), `crates/player/src/stream_cb.rs` (the mpv stream callback), `crates/player/src/stream.rs` (open a stream in mpv), the libsrt link in `crates/player/build.rs`, `crates/player/tests/stream.rs` and `stream_support/`
+- `crates/app/src/stream.rs` (reconnect, NO SIGNAL events, the stream facts), the stream hooks in `crates/app/src/session.rs`, `mpv_player.rs`, `app.rs` and `settings.rs` (recent URLs), `crates/app/tests/stream.rs`
+- `crates/ui/src/panels/stream_panel.rs` (the OPEN STREAM panel), the OPEN menu item in `top_bar.rs`, the stream status in `live_bar.rs`, the FILE tab rule in `tabs.rs`, LOSS in `caution.rs`
+- `deps/versions.toml` (the stream lines and the `[srt]` and `[mbedtls]` tables), the libsrt and mbedTLS steps in `deps/*.sh`, the protocol and DLL checks in `xtask/src/deps.rs` and `package_windows.rs`, the SRT and Mbed TLS notices
 - `docs/SPEC.md` (a new section 5.5 for streams), `crates/ui/src/labels.rs`, `approved_words.txt`
 
 ## Depends on
