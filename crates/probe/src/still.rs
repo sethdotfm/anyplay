@@ -15,7 +15,7 @@ pub struct StillImage {
 
 /// ffprobe `codec_name` of the still formats. The format table of this crate lists them as the
 /// still image family.
-const STILL_CODECS: &[&str] = &["png", "apng", "mjpeg", "tiff"];
+const STILL_CODECS: &[&str] = &["png", "apng", "mjpeg", "tiff", "dpx", "exr"];
 
 /// The image demuxers. The pinned build has `image2` and `apng`; a full FFmpeg names a PNG
 /// `png_pipe` and a JPEG `jpeg_pipe`. MJPEG in a movie has a container of its own, so it is

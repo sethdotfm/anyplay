@@ -18,17 +18,18 @@ Three constraints shape every section.
 | --- | --- |
 | macOS | 13 or later, Apple Silicon. Intel is built if the deps build allows it, and is not a release gate |
 | Windows | 10 and 11, x64. CI builds and tests it. The GUI is unverified until a person runs it (section 14). AnyPlay needs an OpenGL 2 driver; a PC without one shows the message "ANYPLAY CANNOT OPEN THE WINDOW. THIS PC HAS NO OPENGL 2 DRIVER. INSTALL THE GRAPHICS DRIVER." |
-| Video codecs | H.264, HEVC, ProRes, DNxHD, DNxHR, MPEG-2, VP8, VP9, AV1, MPEG-4 Part 2 (Xvid, DivX), MS-MPEG4 v1 to v3, H.263, MJPEG, DV, uncompressed (rawvideo, v210, v210x, r210) |
-| Still images | PNG, APNG, JPEG, TIFF |
-| Containers | MOV, MP4, MKV, WebM, MXF, AVI, IVF, MPEG-TS, MPEG-PS, Ogg, and the audio files WAV, MP3, FLAC, AAC, AC-3, E-AC-3 |
-| Audio codecs | PCM, AAC, AC-3, E-AC-3, DTS, MP2, MP3, ALAC, FLAC, Opus, Vorbis, ADPCM (MS and IMA WAV) |
+| Decoders and demuxers | Every decoder, demuxer and parser that FFmpeg has built in, in software. Left out: hardware-only decoders, network protocols (only `file`, `pipe` and `udp` stay), devices (except the camera inputs below), encoders and muxers (only those for null, raw and PCM output), and anything that needs `--enable-nonfree`. AV1 decodes through dav1d, the one external library, because FFmpeg's own AV1 decoder needs a hardware decoder. `crates/probe/src/decoders.txt` and `demuxers.txt` list the build and a long test checks them against it |
+| Common video | H.264, HEVC (8 and 10 bit), ProRes (all flavors), DNxHD, DNxHR, MPEG-2, MPEG-1, VP8, VP9, AV1, FFV1, HAP, CineForm, QuickTime Animation, JPEG 2000, Theora, Ut Video, HuffYUV, WMV, MPEG-4 Part 2 (Xvid, DivX), MS-MPEG4 v1 to v3, H.263, MJPEG, DV, uncompressed (rawvideo, v210, v210x, r210) |
+| Common audio | PCM (WAV and BWF too), AAC, AC-3, E-AC-3, DTS, TrueHD, MLP, MP2, MP3, ALAC, FLAC, Opus, Vorbis, WMA, AMR, ADPCM |
+| Still images | PNG, APNG, JPEG, TIFF, DPX, OpenEXR |
+| Containers | MOV, MP4, MKV, WebM, MXF, AVI, ASF, IVF, MPEG-TS, MPEG-PS, Ogg, and the audio files WAV, MP3, FLAC, AAC, AC-3, E-AC-3 |
 | Camera formats | Raw YUV and MJPEG from UVC devices |
 | Signing | None. The Mac bundle is ad-hoc signed at build time |
 | Distribution | A zip on the internal file share |
 
 A file with a codec outside this list shows the error "CANNOT PLAY THIS FILE" with the codec name. The tabs still show the header probe. A video track that the build cannot decode gives this error when the header probe answers, even when the audio plays, so the file never plays sound over a blank picture. An audio track that the build cannot decode gives the same error, so the file never plays a picture with no sound and no fault. Cover art does not count.
 
-The tables above, the OPEN FILE dialog filters and the decoder checks all read one format table in `crates/probe/src/formats.rs`. The groups are video, audio, container and still image, and the table lists only what `deps/versions.toml` builds. Tests keep the table and the toml in step. Change this section when the table changes. AV1 decodes in software through dav1d, because FFmpeg's own AV1 decoder needs a hardware decoder. dav1d adds about 2 MB to the package.
+The CANNOT PLAY THIS FILE check reads the decoder list of the build (`decoders.txt`), so it never refuses a codec that the build has. The OPEN FILE dialog filters come from the short format table in `crates/probe/src/formats.rs`, grouped as video, audio, container and still image; a test keeps the table inside the build lists. The wide build adds about 9.5 MB to the libraries (libavcodec 10.0 to 18.3 MB and libavformat 0.8 to 1.9 MB, Linux x86_64) and stays below the 45 MB limit of the deps. Nothing was dropped. Not tested for lack of a sample: image sequences, and decode-only formats that the reference ffmpeg cannot encode.
 
 ## 3. Session model
 
