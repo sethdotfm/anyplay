@@ -568,4 +568,6 @@ fn keys_follow_the_same_speed_ladder() {
     assert_eq!(transport::cmd_for(&Action::Pause), Some(Cmd::Stop));
     assert_eq!(key_cmd(Key::K), Cmd::Pause);
     assert_eq!(key_cmd(Key::Space), Cmd::Toggle);
+    // A click on the picture pauses and plays as Space does.
+    assert_eq!(transport::cmd_for(&Action::PlayPause), Some(Cmd::Toggle));
 }

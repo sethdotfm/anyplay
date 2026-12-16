@@ -437,7 +437,7 @@ Restrained, by function: neutrals carry the whole window, a few state colours ca
 - **Text** (#ffffff): values and button labels.
 - **Text muted** (#a9b0ba): field names, units, scales. 8.7:1 on surface base.
 - **Text disabled** (white at 36%): disabled controls, the dark annunciator and the minor ticks of the timeline only. Never for information the operator must read.
-- **Video surround** (`ap-video-surround`, #2a2c30): the area of the picture region around the video. It is a mid-dark grey and not black, because black on black hid the edge of the picture: a file with black bars blended into the surround. A 1 px `edge` line outlines the video rect on the outside, so it covers no picture pixel. It is not drawn while the picture is zoomed, and not at all in fullscreen, where the surround stays black (`#000000`) so the operator sees only the picture.
+- **Video surround** (`ap-video-surround`, #2a2c30): the area of the picture region around the video. It is a mid-dark grey and not black, because black on black hid the edge of the picture: a file with black bars blended into the surround. The video sits on it bare, with no outline. Fullscreen keeps the surround black (`#000000`) so the operator sees only the picture.
 
 ### Meters
 App tokens, because the kit has no meter colours. **Track** (`ap-meter-track` #1f1f1f), **Peak** (`ap-meter-peak` #6e6e6e), **RMS** (`ap-meter-rms` #a8a8a8, inner half-width bar), **Peak hold** (`ap-meter-hold` #d6d6d6, 2px line). The bar stays grey for any healthy level, so a good file peaking at −3 dBFS shows no colour. The part of the bar above the true-peak limit is yellow; a clipped channel's top segment and clip light are red.

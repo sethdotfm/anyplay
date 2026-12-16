@@ -52,6 +52,7 @@ pub fn scrub_mode(m: anyplay_ui::model::ScrubMode) -> ScrubMode {
 pub fn cmd_for(action: &Action) -> Option<Cmd> {
     Some(match action {
         Action::Pause => Cmd::Stop,
+        Action::PlayPause => Cmd::Toggle,
         Action::PlayBackward => Cmd::PlayBackward,
         Action::ShuttleForward => Cmd::ShuttleForward,
         Action::StepForward => Cmd::StepForward,

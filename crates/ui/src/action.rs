@@ -21,8 +21,10 @@ pub enum Action {
     OpenSettings,
     /// Cmd+/ : show or hide the shortcuts panel.
     ToggleShortcuts,
-    /// PAUSE and Space: hold the picture, or play forward at 1x when paused.
+    /// The PAUSE button: hold the picture while playing; while paused, STOP to the first frame.
     Pause,
+    /// A click on the picture, as Space: pause while playing, play while paused. Never moves the playhead.
+    PlayPause,
     /// BACKWARD and J: backward at 1x, then 2x, 4x and 8x. During a forward play it slows the play.
     PlayBackward,
     /// FORWARD and L: forward at 1x, then 2x, 4x and 8x. During a backward play it slows the play.

@@ -264,7 +264,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
             .is_some_and(|pos| videos.iter().any(|v| v.contains(pos)));
     }
     if click && pause_works {
-        cx.actions.push(Action::Pause);
+        cx.actions.push(Action::PlayPause);
     }
 
     // The alarm column is the strip left of the picture, as `Regions` lays it out.

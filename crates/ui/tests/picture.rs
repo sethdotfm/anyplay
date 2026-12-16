@@ -132,7 +132,7 @@ fn toggles(h: &Harness<Panel>) -> usize {
     h.state()
         .actions
         .iter()
-        .filter(|a| **a == Action::Pause)
+        .filter(|a| **a == Action::PlayPause)
         .count()
 }
 
@@ -141,7 +141,8 @@ fn picture_click_toggles_pause() {
     let mut h = panel();
     h.run();
     press(&mut h, video().center());
-    assert_eq!(h.state().actions, [Action::Pause]);
+    // As Space, never PAUSE: a click while paused plays and does not go to the first frame.
+    assert_eq!(h.state().actions, [Action::PlayPause]);
     // A camera has nothing to pause, and the bars beside the video are not the picture.
     let mut live = panel();
     live.state_mut().vm = testing::live();

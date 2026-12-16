@@ -273,6 +273,9 @@ fn release_loop_rss_flat() {
     let slope = pts.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum::<f64>()
         / pts.iter().map(|p| (p.0 - mx).powi(2)).sum::<f64>();
     metric(&format!("release_loop rss_slope_mb_per_cycle={slope:.3}"));
+    // Every sample, so a slope can be traced to the cycles that measure (even) or play (each third).
+    let samples: Vec<String> = s.rss_kb.iter().map(|(i, kb)| format!("{i}:{kb}")).collect();
+    metric(&format!("release_loop rss_kb {}", samples.join(" ")));
     assert!(slope < 0.1, "RSS slope {slope:.3} MB for each cycle");
 }
 
