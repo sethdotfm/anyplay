@@ -297,3 +297,31 @@ fn live_bar_waiting_closes_an_open_list() {
     h.run();
     assert_eq!(h.state().view.live_open, None);
 }
+
+#[test]
+fn live_list_opens_above_the_band() {
+    let mut h = band(two_of_each());
+    let band_top = region().timeline.top();
+    for caption in [labels::VIDEO_IN, labels::MODE, labels::AUDIO_IN] {
+        open(&mut h, caption);
+        let mut found = 0;
+        for name in [
+            "Camera A",
+            "Camera B",
+            "Input A",
+            "1080p 30",
+            labels::NO_AUDIO,
+        ] {
+            if let Some(n) = h.query_by_label(name) {
+                found += 1;
+                assert!(
+                    n.rect().bottom() <= band_top,
+                    "{caption}: {name} covers the band"
+                );
+            }
+        }
+        assert!(found > 0, "{caption}: no row found");
+        h.key_press(egui::Key::Escape);
+        h.run();
+    }
+}

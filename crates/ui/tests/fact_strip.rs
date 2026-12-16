@@ -248,3 +248,22 @@ fn picture_has_no_badges() {
     }
     assert!(!painted.iter().any(|t| t == labels::ALPHA), "{painted:?}");
 }
+
+#[test]
+fn empty_fact_cells_show_no_value() {
+    let h = strip(testing::empty(), W1440);
+    let all = texts(&h);
+    for id in FactId::ALL {
+        assert!(all.iter().any(|t| t == id.label()), "{}", id.label());
+    }
+    assert_eq!(all.iter().filter(|t| *t == "--").count(), FactId::ALL.len());
+    for (t, c) in shapes(&h).into_iter().filter_map(|s| match s {
+        egui::Shape::Text(t) => Some((
+            t.galley.text().to_owned(),
+            t.galley.job.sections[0].format.color,
+        )),
+        _ => None,
+    }) {
+        assert_eq!(c, theme::TEXT_DISABLED, "{t} is not disabled text");
+    }
+}

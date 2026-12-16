@@ -101,6 +101,7 @@ labels! {
         TIMECODE = "TIMECODE";
         TIMECODE_DF = "TIMECODE \u{00b7} DF";
         TIME_SINCE_OPEN = "TIME SINCE OPEN";
+        NO_TIMECODE = "--:--:--:--";
         CAPTION_START = "START";
         CAPTION_END = "END";
         CAPTION_BACKWARD = "BACKWARD";

@@ -116,7 +116,7 @@ A camera usually has no audio of its own, and its sound arrives on a separate au
 | --- | --- |
 | Timeline, scrub, J/K/L, frame step | Not shown. The timeline band holds the live input bar |
 | IN and OUT, LOOP | None. No range, no caps and no LOOP |
-| Transport band | The timecode readout shows the time since open. The transport buttons are disabled |
+| Transport band | No transport buttons and no SPEED box. The readout block sits at the left: the caption TIME SINCE OPEN over the time since open as `HH:MM:SS`, with no frame field and no frame line |
 | Jobs | Not available. The analyze slot of the top bar is empty |
 | FILE, VIDEO and AUDIO tabs | Device names, mode, measured frame rate, pixel format, dropped frames |
 | COLOR tab | Same readout. Cameras rarely set colour tags, so ASSUMED is common here and still shows |
@@ -173,7 +173,7 @@ If mpv has no audio output device, playback continues with a null output, the me
 
 ## 7. Screens and controls
 
-`DESIGN.md` owns how the UI looks: colours, type, sizes, spacing and component states. `docs/design/mock.html` is the reference render, with the states `#main`, `#normal`, `#empty`, `#drop` and `#live`. `crates/ui/src/theme.rs` mirrors the DESIGN.md tokens, and the two files change together.
+`DESIGN.md` owns how the UI looks: colours, type, sizes, spacing and component states. `docs/design/mock.html` is the reference render, with the states `#main`, `#faulty`, `#range`, `#analyze`, `#progress`, `#live`, `#empty`, `#open`, `#speed`, `#settings`, `#output` and `#ch32`. `crates/ui/src/theme.rs` mirrors the DESIGN.md tokens, and the two files change together.
 
 Revision 2 of the UI (`docs/design/ux-revision.md`, adopted 2026-12-15) is the target for this section and for 4.3, 4.4, 5.3, 6.2, 8 and 9. Tickets 075 to 089 change these sections one part at a time. Until a part lands, this section describes the build.
 

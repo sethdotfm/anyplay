@@ -2,7 +2,7 @@
 
 use crate::action::Action;
 use crate::labels;
-use crate::model::{Channel, Mode, Side, Track};
+use crate::model::{Channel, Mode, Session, Side, Track};
 use crate::shell::Cx;
 use crate::theme::{self, TextToken};
 use crate::widgets::button::{Button, Size};
@@ -453,6 +453,10 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     mode_row(ui, cx, &l, has_audio && ui.is_enabled());
 
     if !has_audio {
+        // No file, no note: NO AUDIO is a fact about an open file.
+        if cx.vm.session == Session::Empty {
+            return;
+        }
         let area = Rect::from_min_max(
             l.scale.left_top(),
             pos2(rect.right() - theme::SPACE_5, l.scale.bottom()),
