@@ -298,6 +298,8 @@ pub struct TopBar {
     pub summary: Option<String>,
     /// File length as timecode from zero, for the ANALYZE FILE row. `None` until the rate is known.
     pub file_length: Option<String>,
+    /// Length of IN to OUT as timecode from zero, for the ANALYZE RANGE row. `None` with no range.
+    pub range_length: Option<String>,
     /// A notice about the last action, such as ONE FILE ONLY. Not a fault in the file.
     pub notice: Option<String>,
     /// The AnyPlay version at the right end, so that a report names the build. Empty shows nothing.
@@ -872,6 +874,8 @@ pub struct ViewModel {
     pub loudness: Loudness,
     pub tabs: Tabs,
     pub job: Job,
+    /// IN and OUT in seconds of the run that the tabs show. `None` for a run over the whole file.
+    pub analyzed_range: Option<(f64, f64)>,
     /// A file hovers over the window (SPEC 7.10).
     pub drop: Option<DropHover>,
     pub settings: Settings,

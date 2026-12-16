@@ -50,7 +50,6 @@ fn analyze_menu_shows_file_length() {
     h.run();
     h.get_by_label(labels::ANALYZE_FILE);
     assert!(texts(&h).contains(&"00:02:00:00".to_owned()));
-    // The range row exists and stays off until a range can be set.
     h.get_by_label(labels::ANALYZE_RANGE);
     h.get_by_label(labels::ANALYZE_FILE).click();
     h.run();
@@ -142,4 +141,57 @@ fn one_file_only_shows_in_top_bar() {
             .query_by_label(labels::ONE_FILE_ONLY)
             .is_none()
     );
+}
+
+fn with_range() -> ViewModel {
+    let mut vm = file_with_length();
+    vm.top_bar.range_length = Some("00:00:30:00".into());
+    vm
+}
+
+#[test]
+fn analyze_range_row_is_disabled_with_no_range() {
+    let mut h = bar(file_with_length(), W1440);
+    h.get_by_label(labels::ANALYZE).click();
+    h.run();
+    h.run();
+    h.get_by_label(labels::ANALYZE_RANGE).click();
+    h.run();
+    assert!(h.state().actions.is_empty());
+    assert!(
+        h.query_by_label(labels::ANALYZE_RANGE).is_some(),
+        "a disabled row keeps the menu open"
+    );
+}
+
+#[test]
+fn analyze_menu_shows_range_length() {
+    let mut h = bar(with_range(), W1440);
+    h.get_by_label(labels::ANALYZE).click();
+    h.run();
+    h.run();
+    let texts = texts(&h);
+    assert!(texts.contains(&"00:00:30:00".to_owned()), "{texts:?}");
+    assert!(texts.contains(&"00:02:00:00".to_owned()));
+    h.get_by_label(labels::ANALYZE_RANGE).click();
+    h.run();
+    assert_eq!(h.state().actions, vec![Action::AnalyzeRange]);
+    assert!(
+        h.query_by_label(labels::ANALYZE_RANGE).is_none(),
+        "menu closes"
+    );
+}
+
+#[test]
+fn range_job_names_itself_in_the_slot() {
+    let mut vm = with_range();
+    vm.job = Job::Running { percent: 10.0 };
+    vm.analyzed_range = Some((10.0, 40.0));
+    let h = bar(vm, W1440);
+    let shown = texts(&h);
+    assert!(
+        shown.contains(&labels::ANALYZE_RANGE.to_owned()),
+        "{shown:?}"
+    );
+    assert!(!shown.contains(&labels::ANALYZE_FILE.to_owned()));
 }

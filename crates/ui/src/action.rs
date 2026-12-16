@@ -48,6 +48,8 @@ pub enum Action {
     /// The UI also switches its own tab.
     ShowTab(Tab),
     AnalyzeFile,
+    /// Only IN to OUT. The row is off with no range.
+    AnalyzeRange,
     CancelJob,
     /// Text for the clipboard. COPY AS JSON sends the full ffprobe JSON.
     CopyText(String),

@@ -210,7 +210,7 @@ The right column has a drag handle on its left edge. The operator drags it to se
 | OPEN | Shows two choices, FILE (Cmd/Ctrl+O, the system file dialog) and CAMERA (Cmd/Ctrl+Shift+O) |
 | Name | File name or camera name. Hover shows the full path. No action |
 | Summary | Container, duration and file size from the header probe. Empty until the probe returns |
-| ANALYZE | A 280 px slot left of SETTINGS, in file mode only. The button has a caret and opens a menu with two rows: ANALYZE FILE with the file length at the right (timecode from zero, "00:02:00:00"), which starts the jobs of section 8, and ANALYZE RANGE, which is off until a range exists (ticket 087). Hover on ANALYZE FILE gives the help line "Reads the whole file. This can take a long time." During the jobs the slot shows ANALYZE FILE, the percentage and CANCEL, and keeps its width, so SETTINGS and CLOSE do not move. The slot is empty in live mode and in the Empty state |
+| ANALYZE | A 280 px slot left of SETTINGS, in file mode only. The button has a caret and opens a menu with two rows: ANALYZE FILE with the file length at the right (timecode from zero, "00:02:00:00"), which starts the jobs of section 8, and ANALYZE RANGE with the length of IN to OUT at the right (the same format), which starts the same jobs over the range (section 8). The row is off with no range. Hover on ANALYZE FILE gives the help line "Reads the whole file. This can take a long time." Hover on ANALYZE RANGE gives "Reads the file from IN to OUT." During the jobs the slot shows ANALYZE FILE or ANALYZE RANGE, the percentage and CANCEL, and keeps its width, so SETTINGS and CLOSE do not move. The slot is empty in live mode and in the Empty state |
 | Notice | After the summary, a 12 px label in the caution color for 10 s. It says ONE FILE ONLY after a drop of several files. It is a notice about the drop and has no entry in the sidebar |
 | SETTINGS | Opens the settings panel of section 7.12 under the button. A second press closes it. The button is latched while the panel is open |
 | CLOSE (Cmd/Ctrl+W) | Closes the session. The window stays open in the Empty state |
@@ -272,7 +272,7 @@ Four cells show momentary, short-term and integrated loudness and true peak for 
 
 ### 7.8 Tabs
 
-Five tabs: FILE, VIDEO, AUDIO, COLOR, METADATA. They are a strip 40 px high with a 1 px divider under it. Each tab is as wide as its label plus 10 px each side, and the spare width is shared equally, so all five labels show in full down to the minimum right column of 440 px. The selected tab has white text and a 2 px white line on its bottom edge. In live mode FILE is disabled and the VIDEO tab shows. A value that the header probe cannot give shows "NOT IN HEADER". Values from ANALYZE FILE have the caption "ANALYZED".
+Five tabs: FILE, VIDEO, AUDIO, COLOR, METADATA. They are a strip 40 px high with a 1 px divider under it. Each tab is as wide as its label plus 10 px each side, and the spare width is shared equally, so all five labels show in full down to the minimum right column of 440 px. The selected tab has white text and a 2 px white line on its bottom edge. In live mode FILE is disabled and the VIDEO tab shows. A value that the header probe cannot give shows "NOT IN HEADER". Values from ANALYZE FILE have the caption "ANALYZED". Values from ANALYZE RANGE have the caption "ANALYZED · IN 01:10:00:00 TO OUT 01:20:00:00", with the two file timecodes of the range that was read.
 
 **FILE.** NAME (the full file name, wrapped and right-aligned when it is long), container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. The ANALYZE FILE button is not in this tab (section 7.3). After the packet scan: the bit rate graph (one value for each second, for each track), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
 
@@ -417,7 +417,7 @@ mpv draws a track with alpha with the alpha kept (`background=none`, premultipli
 
 ## 8. Jobs
 
-A job reads the whole file. ANALYZE FILE in the top bar starts both jobs. They show one progress value as a percentage of file duration, CANCEL ends both, and close kills both. A job runs as a child process at low priority. Its results stay until close.
+A job reads the whole file, or with ANALYZE RANGE only IN to OUT. ANALYZE FILE or ANALYZE RANGE in the top bar starts both jobs. They show one progress value as a percentage of file duration, CANCEL ends both, and close kills both. A job runs as a child process at low priority. Its results stay until close.
 
 | Job | Tool | Gives |
 | --- | --- | --- |
@@ -433,6 +433,8 @@ Rules:
 - A job that fails shows "ANALYSIS FAILED" in the FILE tab with the tool's last error line.
 - Jobs are not available in live mode.
 - ANALYZE FILE on a file that already has results runs the jobs again and replaces the results.
+- ANALYZE RANGE passes IN and OUT to the tools: `ffprobe -read_intervals START%END` for the packet scan and the input options `-ss START -t LENGTH` for ffmpeg, so only the range is read. A packet outside the range is not counted. IN is in file time. The packet scan adds the container start time, because ffprobe seeks in container time. The progress counts over the range length. A range has IN, OUT or both. A missing point is the start or the end of the file. The jobs do not start with no range.
+- A range result gives the tabs the caption of section 7.8 and gives the timeline marks and the sidebar the faults that it found, in file time. It does not change the fact strip, and it does not give the exact frame times, so the "~" mark and the VFR fact stay as the header and the last ANALYZE FILE left them: one range cannot give the frame numbers of the whole file.
 
 ## 9. Abnormal states
 

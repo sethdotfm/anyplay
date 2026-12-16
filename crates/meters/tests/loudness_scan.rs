@@ -75,6 +75,7 @@ fn request(file: PathBuf, tracks: Vec<AudioTrack>, duration_s: f64) -> ScanReque
         duration_s,
         pair: None,
         input_args: vec![],
+        range: None,
     }
 }
 
@@ -334,4 +335,13 @@ fn scan_cancel() {
     assert!(ended < Duration::from_millis(200), "{ended:?}");
     assert!(t.elapsed() < Duration::from_secs(5));
     assert_eq!(live_children(), 0);
+}
+
+#[test]
+fn range_input_args_seek_then_limit() {
+    let args: Vec<String> = anyplay_meters::scan::range_input_args((70.0, 80.5))
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(args, ["-ss", "70.000000", "-t", "10.500000"]);
 }

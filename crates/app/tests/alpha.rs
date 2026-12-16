@@ -32,10 +32,11 @@ impl Tools for Probe {
         &self,
         f: &Path,
         d: Option<f64>,
+        r: Option<(f64, f64)>,
         c: &CancelToken,
         p: &mut dyn FnMut(u8),
     ) -> Result<PacketScan, ProbeError> {
-        NoTools.packets(f, d, c, p)
+        NoTools.packets(f, d, r, c, p)
     }
     fn loudness(
         &self,

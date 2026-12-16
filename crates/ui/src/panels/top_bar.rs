@@ -162,9 +162,14 @@ fn analyze_slot(ui: &mut Ui, cx: &mut Cx, slot: Rect) {
             pct,
             theme::TEXT,
         );
+        let job_name = if cx.vm.analyzed_range.is_some() {
+            labels::ANALYZE_RANGE
+        } else {
+            labels::ANALYZE_FILE
+        };
         let name = line(
             ui,
-            labels::ANALYZE_FILE,
+            job_name,
             &theme::BODY,
             theme::TEXT,
             (x - theme::SPACE_4 - slot.left()).max(0.0),
@@ -221,16 +226,25 @@ fn analyze_slot(ui: &mut Ui, cx: &mut Cx, slot: Rect) {
 /// until a range exists.
 fn analyze_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
     let length = cx.vm.top_bar.file_length.clone();
+    let range_length = cx.vm.top_bar.range_length.clone();
     let mut file = Item::new(labels::ANALYZE_FILE).key_hint(labels::HELP_ANALYZE);
     if let Some(l) = &length {
         file = file.detail(l);
     }
+    let mut range = Item::new(labels::ANALYZE_RANGE)
+        .key_hint(labels::HELP_ANALYZE_RANGE)
+        .enabled(range_length.is_some());
+    if let Some(l) = &range_length {
+        range = range.detail(l);
+    }
     let out = Menu::new(ui.scope_id().with("analyze_menu"), anchor)
         .size(Size::Compact)
-        .items(vec![file, Item::new(labels::ANALYZE_RANGE).enabled(false)])
+        .items(vec![file, range])
         .show(ui);
-    if out.chosen == Some(0) {
-        cx.actions.push(Action::AnalyzeFile);
+    match out.chosen {
+        Some(0) => cx.actions.push(Action::AnalyzeFile),
+        Some(1) => cx.actions.push(Action::AnalyzeRange),
+        _ => {}
     }
     if out.chosen.is_some() || out.dismissed {
         cx.view.analyze_menu = false;

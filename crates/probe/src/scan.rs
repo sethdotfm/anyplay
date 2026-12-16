@@ -20,6 +20,8 @@ const CFR_TOLERANCE_SECS: f64 = 0.0015;
 const CFR_TOLERANCE_FRACTION: f64 = 0.01;
 /// A frame time lookup treats a time this close below a frame as that frame.
 const LOOKUP_EPSILON_SECS: f64 = 1e-6;
+/// A packet this close before the range start still belongs to it (timestamp rounding).
+const RANGE_EPSILON_SECS: f64 = 1e-6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScanKind {
@@ -163,6 +165,9 @@ pub struct PacketScanner {
     furthest_pos: u64,
     furthest_secs: f64,
     duration_secs: Option<f64>,
+    /// Seconds, in the container's own times. A scan of a range counts progress from its start
+    /// and drops packets outside it: ffprobe seeks to the key frame before the start.
+    range: Option<(f64, f64)>,
 }
 
 impl PacketScanner {
@@ -175,7 +180,15 @@ impl PacketScanner {
             furthest_pos: 0,
             furthest_secs: 0.0,
             duration_secs,
+            range: None,
         }
+    }
+
+    /// A scanner of IN to OUT only. Progress runs by time over the range length.
+    pub fn for_range(start_secs: f64, end_secs: f64) -> Self {
+        let mut s = Self::new(0, Some(end_secs - start_secs));
+        s.range = Some((start_secs, end_secs));
+        s
     }
 
     pub fn push_line(&mut self, line: &str) {
@@ -189,6 +202,12 @@ impl PacketScanner {
     }
 
     fn push(&mut self, p: &PacketLine) {
+        if let Some((start, end)) = self.range
+            && let Some(t) = p.pts_secs.or(p.dts_secs)
+            && (t < start - RANGE_EPSILON_SECS || t >= end)
+        {
+            return;
+        }
         if let Some(pos) = p.pos {
             self.furthest_pos = self.furthest_pos.max(pos);
         }
@@ -246,10 +265,11 @@ impl PacketScanner {
     pub fn progress(&self) -> u8 {
         let by_pos = (self.file_len > 0 && self.furthest_pos > 0)
             .then(|| self.furthest_pos as f64 / self.file_len as f64);
+        let from = self.range.map_or(0.0, |(start, _)| start);
         let by_time = self
             .duration_secs
             .filter(|d| *d > 0.0)
-            .map(|d| self.furthest_secs / d);
+            .map(|d| (self.furthest_secs - from) / d);
         let f = by_pos.or(by_time).unwrap_or(0.0);
         (f * 100.0).clamp(0.0, 99.0) as u8
     }
@@ -353,24 +373,46 @@ pub fn scan_packets(
     file: &Path,
     duration_secs: Option<f64>,
     cancel: &CancelToken,
+    on_progress: impl FnMut(u8),
+) -> Result<PacketScan, ProbeError> {
+    scan_packets_range(ffprobe, file, duration_secs, None, cancel, on_progress)
+}
+
+/// The `-read_intervals` value for a range: `START%END`, in the container's own times.
+pub fn read_interval(start_secs: f64, end_secs: f64) -> String {
+    format!("{start_secs:.6}%{end_secs:.6}")
+}
+
+/// The ffprobe arguments of a packet scan.
+pub fn packet_args(file: &Path, range: Option<(f64, f64)>) -> Vec<OsString> {
+    let mut args: Vec<OsString> = ["-v", "error", "-show_entries"].map(OsString::from).into();
+    args.push(format!("packet={PACKET_FIELDS}").into());
+    args.extend(["-of", "csv=p=0"].map(OsString::from));
+    if let Some((start, end)) = range {
+        args.extend(["-read_intervals".into(), read_interval(start, end).into()]);
+    }
+    args.push("-i".into());
+    args.push(file.as_os_str().to_owned());
+    args
+}
+
+/// As `scan_packets`, but with `range` (start and end in the container's times) ffprobe reads
+/// only that interval and the progress counts over its length.
+pub fn scan_packets_range(
+    ffprobe: &Path,
+    file: &Path,
+    duration_secs: Option<f64>,
+    range: Option<(f64, f64)>,
+    cancel: &CancelToken,
     mut on_progress: impl FnMut(u8),
 ) -> Result<PacketScan, ProbeError> {
     let meta = std::fs::metadata(file).map_err(|_| ProbeError::FileNotFound(file.to_path_buf()))?;
-    let mut args: Vec<OsString> = [
-        "-v",
-        "error",
-        "-show_entries",
-        &format!("packet={PACKET_FIELDS}"),
-        "-of",
-        "csv=p=0",
-        "-i",
-    ]
-    .map(OsString::from)
-    .into();
-    args.push(file.as_os_str().to_owned());
-    let spec = JobSpec::new(ffprobe, args);
+    let spec = JobSpec::new(ffprobe, packet_args(file, range));
 
-    let mut scanner = PacketScanner::new(meta.len(), duration_secs);
+    let mut scanner = match range {
+        Some((start, end)) => PacketScanner::for_range(start, end),
+        None => PacketScanner::new(meta.len(), duration_secs),
+    };
     let mut shown = 0u8;
     on_progress(0);
     let result = run_job(&spec, cancel, |line| {

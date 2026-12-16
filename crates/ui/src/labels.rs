@@ -209,6 +209,8 @@ labels! {
     LINES {
         HELP_EMPTY = "Drop a file on this window, or press OPEN FILE.";
         HELP_ANALYZE = "Reads the whole file. This can take a long time.";
+        HELP_ANALYZE_RANGE = "Reads the file from IN to OUT.";
+        ANALYZED_RANGE = "ANALYZED \u{00b7} IN {a} TO OUT {b}";
         ZONE_CLOSES_FILE = "Closes the current file.";
         ZONE_KEEPS_FILE = "Keeps the current file open.";
         ANYPLAY = "AnyPlay";
@@ -281,6 +283,10 @@ pub fn times_first(count: usize) -> String {
 
 pub fn from_time(time: &str) -> String {
     FROM_TIME.replace("{t}", time)
+}
+
+pub fn analyzed_range(a: &str, b: &str) -> String {
+    ANALYZED_RANGE.replace("{a}", a).replace("{b}", b)
 }
 
 pub fn to_time(time: &str) -> String {
