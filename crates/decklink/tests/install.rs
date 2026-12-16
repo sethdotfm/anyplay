@@ -180,9 +180,7 @@ fn install_refuses_a_download_that_is_not_https() {
             .asset_url()
             .starts_with("https://github.com/")
     );
-    let err = HttpsFetch::default()
-        .get("http://example.com/x", 10)
-        .unwrap_err();
+    let err = HttpsFetch.get("http://example.com/x", 10).unwrap_err();
     assert!(err.0.contains("HTTPS"), "{}", err.0);
 }
 
