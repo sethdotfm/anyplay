@@ -1385,6 +1385,7 @@ fn style_from(p: &Palette, dark: bool) -> Style {
     spacing.button_padding = Vec2::new(BUTTON_PAD_X, SPACE_4);
     spacing.interact_size = Vec2::new(CONTROL_H, CONTROL_H);
     spacing.indent = SPACE_6;
+    spacing.scroll = scroll_style();
 
     let v = &mut style.visuals;
     v.dark_mode = dark;
@@ -1442,4 +1443,15 @@ fn style_from(p: &Palette, dark: bool) -> Style {
     }
 
     style
+}
+
+/// The DESIGN.md scroll bar: solid, so it takes its own width and never floats over text.
+pub fn scroll_style() -> egui::style::ScrollStyle {
+    egui::style::ScrollStyle {
+        bar_width: SCROLL_BAR_WIDTH,
+        bar_inner_margin: SCROLL_BAR_INSET,
+        bar_outer_margin: 0.0,
+        handle_min_length: SPACE_8,
+        ..egui::style::ScrollStyle::solid()
+    }
 }

@@ -198,7 +198,13 @@ fn file_tab_shows_full_name() {
     );
     // It wraps to a second line and stays right-aligned.
     assert!(shown.1.height() > 20.0);
-    assert!((shown.1.right() - content.right()).abs() < 1.0);
+    // The tab scrolls here, so the value stops at the solid scroll bar's left edge.
+    let bar = theme::SCROLL_BAR_WIDTH + theme::SCROLL_BAR_INSET;
+    assert!(
+        (shown.1.right() - (content.right() - bar)).abs() < 1.0,
+        "{:?} {content:?}",
+        shown.1
+    );
 }
 
 #[test]
@@ -400,8 +406,9 @@ fn readout_table_layout() {
             fonts::family(theme::DATA.face, theme::DATA.weight)
         );
         assert_eq!(vf.color, theme::TEXT);
-        // Values end at the same right edge, left of which the names start.
-        assert!((v.visual_bounding_rect().right() - content.right()).abs() < 1.5);
+        // Values end at the same right edge, the scroll bar's left edge, as the tab scrolls.
+        let bar = theme::SCROLL_BAR_WIDTH + theme::SCROLL_BAR_INSET;
+        assert!((v.visual_bounding_rect().right() - (content.right() - bar)).abs() < 1.5);
         assert!((n.visual_bounding_rect().left() - content.left()).abs() < 1.5);
         checked += 1;
     }

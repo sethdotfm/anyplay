@@ -267,8 +267,10 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         );
         return;
     }
-    let key_w = list.width() * KEY_FRACTION;
-    let value_w = list.width() - key_w - theme::SPACE_4;
+    // Rows always leave the solid scroll bar's width, so the bar never covers a value.
+    let rows_w = (list.width() - theme::SCROLL_BAR_WIDTH - theme::SCROLL_BAR_INSET).max(1.0);
+    let key_w = rows_w * KEY_FRACTION;
+    let value_w = rows_w - key_w - theme::SPACE_4;
     let char_w = ui
         .painter()
         .layout_no_wrap("0".to_owned(), font(&theme::DATA), theme::now().text)
@@ -294,8 +296,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     ScrollArea::vertical()
         .auto_shrink([false, false])
         .show_viewport(&mut child, |ui, viewport| {
-            ui.set_width(list.width());
-            let (area, _) = ui.allocate_exact_size(vec2(list.width(), total), Sense::hover());
+            ui.set_width(rows_w);
+            let (area, _) = ui.allocate_exact_size(vec2(rows_w, total), Sense::hover());
             let mut y = 0.0;
             for (n, item) in items.iter().enumerate() {
                 let h = height(item);

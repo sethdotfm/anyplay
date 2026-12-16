@@ -68,7 +68,8 @@ pub fn scrolled(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui)) {
     ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(&mut child, |ui| {
-            ui.set_width(rect.width());
+            // The solid bar takes its width from the rows, so they stop at its left edge.
+            ui.set_width(ui.available_width());
             add(ui);
         });
 }
