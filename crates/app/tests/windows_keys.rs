@@ -98,7 +98,9 @@ fn shortcuts_panel_lists_every_bound_key() {
         // Keys that a panel reads are listed too.
         (anyplay_ui::labels::SAFE_FRAMES, "G".to_owned()),
         (anyplay_ui::labels::SCOPES_OVERLAY, "S".to_owned()),
-        (anyplay_ui::labels::CHANNEL_10_OR_RESET_ZOOM, "0".to_owned()),
+        (anyplay_ui::labels::GO_TO_FIRST_FRAME, "0".to_owned()),
+        (anyplay_ui::labels::RESET_ZOOM, "Shift+0".to_owned()),
+        (anyplay_ui::labels::jump_key(30).as_str(), "3".to_owned()),
     ] {
         assert!(
             rows.iter().any(|r| r.what == what && r.keys == keys_text),

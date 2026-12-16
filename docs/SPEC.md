@@ -67,6 +67,7 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | FORWARD | L | Play forward at 1x. Each more press goes to 2x, 4x, 8x. During a backward play a press slows it (the J, K, L rule below). The button reads PLAY, with a play glyph, when nothing plays forward, and FORWARD during a forward play |
 | PAUSE | Space, K | Hold on the current frame. Space while paused plays forward at 1x. K only pauses. The PAUSE button while paused reads STOP: it goes to the first frame (IN when the loop is on) and stays paused |
 | GO TO FIRST FRAME | Return | Go to the first frame of the file, not IN. The play state and the speed stay: a forward play goes on from frame 1, a backward play reaches the start at once and holds there, and a pause stays paused. Return does nothing while a text field has the keyboard |
+| GO TO 10% to 90% | 1 to 9 | Go to that tenth of the duration, to the nearest frame. 0 goes to the first frame, as Return does. The play state and the speed stay as they are. Live input does nothing. The keys do nothing while a text field has the keyboard |
 | PLAY BACKWARD | J | Shuttle backward by repeated seeks, with no audio. Each more press goes to 2x, 4x, 8x. During a forward play a press slows it |
 | +1 FRAME | Right arrow | Frame step forward, with no audio |
 | -1 FRAME | Left arrow | Frame step backward, with no audio |
@@ -206,7 +207,7 @@ The scale goes from 0 to -60 dBFS with marks at 0, -6, -12, -20, -30, -40 and -6
 
 ### 6.3 Monitor, solo and mute
 
-- Each channel has one route: L (left output), R (right output), M (both outputs at equal gain) or X (off). The default is channel 1 on L and channel 2 on R, or channel 1 on M if there is one channel. Several channels can share a side, and they sum at equal gain. A marker under each meter shows the route, and a press on it moves it in the order L, R, M, X. The marker always shows the route that the audio uses, and it changes on the next frame even when the file is paused. In MONITOR mode a press on the meter or a number key does the same as a press on the marker. A plain pair (one channel on L and one on R, or one channel on M) is the monitor pair of the loudness source; any other mix is the "MONITOR MIX". One channel on M reads "CH 1 MONO", never "CH 1+1".
+- Each channel has one route: L (left output), R (right output), M (both outputs at equal gain) or X (off). The default is channel 1 on L and channel 2 on R, or channel 1 on M if there is one channel. Several channels can share a side, and they sum at equal gain. A marker under each meter shows the route, and a press on it moves it in the order L, R, M, X. The marker always shows the route that the audio uses, and it changes on the next frame even when the file is paused. In MONITOR mode a press on the meter or an Alt number key does the same as a press on the marker. A plain pair (one channel on L and one on R, or one channel on M) is the monitor pair of the loudness source; any other mix is the "MONITOR MIX". One channel on M reads "CH 1 MONO", never "CH 1+1".
 - Soloed channels play on both outputs at equal level and replace the monitor pair until the solo set is empty.
 - Mute removes a channel from the outputs and does not change the meters.
 - The operator does all three with the mode row (section 7.5).
@@ -235,7 +236,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 - Every number has a unit.
 - The window repaints only on input or on a state change, so that the idle budget of section 11 holds.
 - A click on the picture pauses a file, or plays it when it is paused. A press that moves 8 px or more is a drag and does not pause. A camera has nothing to pause. A double click pauses and plays again, so the state stays as it was.
-- The wheel zooms around the pointer from fit (1x) to 16x, about 10% for each notch. On a trackpad, a pinch zooms the same way, around the pointer and inside the same limits. While zoomed, a drag pans and stops at the edge of the picture. A double click, or the key 0, goes back to fit. While the picture is at fit, 0 stays the key for channel 10.
+- The wheel zooms around the pointer from fit (1x) to 16x, about 10% for each notch. On a trackpad, a pinch zooms the same way, around the pointer and inside the same limits. While zoomed, a drag pans and stops at the edge of the picture. A double click, or Shift+0, goes back to fit.
 - A minimap shows in the left column, at fit and while zoomed, under the alarm list, and never over the picture. The list gets shorter by the height of the minimap. The minimap shows the outline of the picture, a rectangle for the part that shows, and the zoom factor as text (for example 4.0×). A press or drag on the minimap moves the frame. The wheel and a pinch on the minimap zoom around the point of the picture under the pointer. A double click on it goes back to fit. If the column is too short to keep a list's height above the minimap, or in fullscreen (which has no column), the minimap shows only while zoomed, in the lower right corner of the picture area.
 - Fullscreen shows the picture and the transport band only. The band hides 2 s after the last pointer move and shows again on a move. PIN keeps it. The window minimum of 1280x720 does not apply in fullscreen.
 - In fullscreen the meters float over the picture with no tabs and no loudness band. The overlay starts at the top left. The operator moves it by its top strip, and it snaps into the nearest corner when it is let go within 48 px of it. HIDE hides it and M brings it back.
@@ -297,7 +298,7 @@ RESET is an action, not a mode. It clears the peak numbers, the clip lights, the
 
 A volume fader sits in the mode row between the mode control and RESET. Its range is OFF to 0 dB in whole dB, with no gain above 0 dB. It sets the volume of the player after the meter tap, so the meters and the loudness cells read the same at any fader value. It is for listening only: it starts at 0 dB at every launch, it is not saved, and live input uses the same fader. The value shows in dB (`-12 dB`, or OFF at the left end). A double click on the fader goes back to 0 dB.
 
-Number keys 1 to 9 and 0 do the mode action on channels 1 to 10.
+Alt+1 to Alt+9 and Alt+0 (Option on macOS) do the mode action on channels 1 to 10. The plain number keys jump through the file (section 4.3).
 
 Each bar is at most 40 px wide (`meter-bar-max`) and 2 px from the next, so two channels do not become two wide slabs. The scale column has "dBFS" under it, level with the channel numbers, and its labels do not touch at the 120 px minimum bar height. With more than 16 channels the numbers alternate between two lines. The track bracket sits 4 px under the numbers.
 

@@ -969,7 +969,14 @@ impl eframe::App for AnyPlay {
             match b {
                 Binding::Action(a) => self.act(&ctx, a),
                 Binding::Transport(c) => self.send(c),
+                Binding::Jump(n) => {
+                    let duration = self.session.transport().duration;
+                    if let Some(c) = keys::jump_cmd(n, duration, self.session.is_live()) {
+                        self.send(c);
+                    }
+                }
                 Binding::Channel(_)
+                | Binding::ResetZoom
                 | Binding::AlphaView
                 | Binding::Fullscreen
                 | Binding::MeterOverlay
@@ -1234,7 +1241,7 @@ mod tests {
             physical_key: None,
             pressed,
             repeat: false,
-            modifiers: Default::default(),
+            modifiers: egui::Modifiers::ALT,
         };
         // Settle: the first passes lay out fonts and ask for repaints.
         for _ in 0..10 {

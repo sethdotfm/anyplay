@@ -8,7 +8,9 @@ use crate::theme::{self, TextToken};
 use crate::widgets::button::{Button, Size};
 use crate::widgets::segment::Segments;
 use crate::widgets::{at, focus_ring};
-use egui::{Color32, CornerRadius, Key, Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
+use egui::{
+    Color32, CornerRadius, Key, Modifiers, Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
+};
 
 const NUMBERS_HEIGHT: f32 = 2.0 * theme::METER_NUMBER_LINE;
 /// Everything under the mode row except the bars. With 120 px bars it is the 186 px that the section needs.
@@ -665,10 +667,11 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         }
     }
 
-    // Keys 1 to 9 and 0 act on channels 1 to 10, unless the operator is typing.
+    // Alt+1 to Alt+9 and Alt+0 act on channels 1 to 10, unless the operator is typing. Plain
+    // number keys jump through the file and the app takes them first.
     if enabled && !ui.ctx().egui_wants_keyboard_input() {
         for (i, key) in NUMBER_KEYS.iter().enumerate() {
-            if i < count && ui.input(|input| input.key_pressed(*key)) {
+            if i < count && ui.input_mut(|input| input.consume_key(Modifiers::ALT, *key)) {
                 press_channel(cx, i + 1);
             }
         }

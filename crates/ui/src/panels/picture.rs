@@ -228,10 +228,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
         }
     }
 
-    // 0 resets the zoom while it is zoomed, and is taken before the meters read it as channel 10.
-    if !cx.view.framing.is_fit()
-        && !ui.ctx().egui_wants_keyboard_input()
-        && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Num0))
+    if !ui.ctx().egui_wants_keyboard_input()
+        && ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Num0))
     {
         cx.view.framing = Framing::default();
     }

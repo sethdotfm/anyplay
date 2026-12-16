@@ -675,7 +675,7 @@ fn drawn_marks(
                 physical_key: None,
                 pressed,
                 repeat: false,
-                modifiers: Modifiers::NONE,
+                modifiers: Modifiers::ALT,
             };
             frame(vec![ev], s);
         }
@@ -766,7 +766,7 @@ fn monitor_marks_follow_pair() {
     assert_eq!(drawn, ["X", "M", "X", "X"]);
     assert_eq!(s.audio_view(-1.0).loudness.source, "CH 2 MONO");
 
-    // Number keys keep their mode action and leave the routes alone.
+    // Alt number keys keep their mode action and leave the routes alone.
     let drawn = drawn_marks(&ctx, &mut shell, &mut s, &[eframe::egui::Key::Num1], &[]);
     assert!(
         matches!(commands.borrow().last(), Some(AudioCmd::SetMonitor(m)) if m.solo.contains(&1))
