@@ -3,7 +3,7 @@
 //! its own foreground area, as the ALPHA VIEW control has.
 
 use crate::action::Action;
-use crate::model::Session;
+use crate::model::{Session, ViewModel};
 use crate::panels::scopes_tab;
 use crate::shell::Cx;
 use crate::theme;
@@ -27,10 +27,19 @@ pub fn overlay_rect(picture: Rect) -> Rect {
     )
 }
 
+/// A picture is there to scope: not the empty state, and no error in the picture area.
+pub fn has_picture(vm: &ViewModel) -> bool {
+    vm.session != Session::Empty && vm.picture.error.is_none()
+}
+
+/// The overlay is on and nothing covers it (SPEC 7.16).
+pub fn overlay_shows(vm: &ViewModel) -> bool {
+    has_picture(vm) && vm.scopes.overlay && !vm.settings_open && vm.drop.is_none()
+}
+
 pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
     let vm = cx.vm;
-    // No picture, no scope: the empty state and an error in the picture area show none.
-    if vm.session == Session::Empty || vm.picture.error.is_some() {
+    if !has_picture(vm) {
         return;
     }
     let key = !ui.ctx().egui_wants_keyboard_input()
@@ -38,8 +47,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
     if key {
         cx.actions.push(Action::SetScopeOverlay(!vm.scopes.overlay));
     }
-    let covered = vm.settings_open || vm.drop.is_some();
-    if !vm.scopes.overlay || covered {
+    if !overlay_shows(vm) {
         return;
     }
     let rect = overlay_rect(picture);

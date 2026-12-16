@@ -251,6 +251,21 @@ fn scopes_do_no_work_while_hidden() {
     let mut vm = vm;
     vm.scopes.overlay = true;
     assert!(scopes_wanted(&vm, &shell.view), "the overlay shows it");
+    // A covered overlay is hidden, so it reads no frame.
+    vm.settings_open = true;
+    assert!(!scopes_wanted(&vm, &shell.view), "under the settings panel");
+    vm.settings_open = false;
+    vm.picture.error = Some((
+        anyplay_ui::model::Fault::new(anyplay_ui::model::FaultKind::CannotPlayThisFile),
+        String::new(),
+    ));
+    assert!(!scopes_wanted(&vm, &shell.view), "over an error");
+    shell.view.tab = Tab::Scopes;
+    assert!(
+        !scopes_wanted(&vm, &shell.view),
+        "no picture for the tab either"
+    );
+    vm.picture.error = None;
     // The empty state has no picture, so no scope.
     vm.session = Session::Empty;
     assert!(!scopes_wanted(&vm, &shell.view));

@@ -13,8 +13,52 @@ use std::ffi::{CStr, c_void};
 use std::num::NonZeroU32;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
 
 pub type Loader = Arc<dyn Fn(&CStr) -> *const c_void + Send + Sync>;
+
+/// The largest frame the scopes bin (SPEC 7.16), so the cost is the same at HD and at 4K.
+const SCOPE_MAX: (i32, i32) = (480, 270);
+/// `read_pixels` waits for the GPU, so the scope read is capped at 20 a second to keep the frame
+/// rate of 4K playback.
+const SCOPE_READ_INTERVAL: Duration = Duration::from_millis(50);
+
+/// The displayed frame for the scopes, reduced to at most `SCOPE_MAX`. RGB8, top row first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopeFrame {
+    pub width: usize,
+    pub height: usize,
+    pub rgb: Vec<u8>,
+}
+
+/// The size that fits `SCOPE_MAX` with the picture's aspect, at least 1 by 1.
+pub fn scope_size(w: i32, h: i32) -> (i32, i32) {
+    let (w, h) = (w.max(1), h.max(1));
+    let (mw, mh) = SCOPE_MAX;
+    if w <= mw && h <= mh {
+        return (w, h);
+    }
+    let s = f64::min(f64::from(mw) / f64::from(w), f64::from(mh) / f64::from(h));
+    (
+        ((f64::from(w) * s).round() as i32).clamp(1, mw),
+        ((f64::from(h) * s).round() as i32).clamp(1, mh),
+    )
+}
+
+/// GL rows run bottom up: the scope frame runs top down, as a picture does.
+pub fn rgb_from_gl_rgba(buf: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 || buf.len() < width * height * 4 {
+        return None;
+    }
+    let mut rgb = Vec::with_capacity(width * height * 3);
+    for row in (0..height).rev() {
+        let line = &buf[row * width * 4..(row + 1) * width * 4];
+        for px in line.as_chunks::<4>().0 {
+            rgb.extend_from_slice(&px[..3]);
+        }
+    }
+    Some(rgb)
+}
 
 enum Cmd {
     /// Weak, so a core that was released before the next paint is not kept alive for it.
@@ -47,6 +91,14 @@ struct Gpu {
     pass: Option<AlphaPass>,
     /// The pass did not compile: the picture falls back to the plain blit, without asking again.
     pass_failed: bool,
+    /// A scope is on screen. False means no frame is read (SPEC 7.16).
+    scope_wanted: bool,
+    scope_fbo: Option<Fbo>,
+    /// The last frame read, until `app` takes it.
+    scope_frame: Option<ScopeFrame>,
+    scope_read_at: Option<Instant>,
+    /// A read was held back by the interval.
+    scope_deferred: bool,
 }
 
 /// True for an ffmpeg pixel format with an alpha plane, such as yuva444p12le from ProRes 4444.
@@ -259,6 +311,9 @@ impl Gpu {
                     if let Some(pass) = self.pass.take() {
                         pass.free(gl);
                     }
+                    free_fbo(gl, &mut self.scope_fbo);
+                    self.scope_frame = None;
+                    self.scope_read_at = None;
                     let _ = ack.send(());
                 }
             }
@@ -278,6 +333,7 @@ impl Gpu {
             let (vw, vh) = (vp.width_px.max(1), vp.height_px.max(1));
             let f = ensure_fbo(gl, &mut self.fbo, vw, vh);
             let _ = rc.render_gl(f.0.get() as i32, vw, vh);
+            self.read_scope(gl, f, vw, vh);
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(f));
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, fbo_of(prev_draw));
             // mpv leaves its own scissor box (the FBO size) behind, which would cut the blit.
@@ -312,6 +368,66 @@ impl Gpu {
 }
 
 impl Gpu {
+    /// Reduces the frame that mpv just drew into `src` and reads it back for the scopes. Leaves
+    /// the read and draw bindings for the caller to set.
+    fn read_scope(&mut self, gl: &glow::Context, src: glow::NativeFramebuffer, w: i32, h: i32) {
+        if !self.scope_wanted {
+            return;
+        }
+        if self
+            .scope_read_at
+            .is_some_and(|t| t.elapsed() < SCOPE_READ_INTERVAL)
+        {
+            // A paused frame may have changed since the last read, so a later paint reads it.
+            self.scope_deferred = true;
+            return;
+        }
+        let (sw, sh) = scope_size(w, h);
+        let dst = ensure_fbo(gl, &mut self.scope_fbo, sw, sh);
+        let mut buf = vec![0u8; sw as usize * sh as usize * 4];
+        // SAFETY: GL calls on the thread that owns the context, with the scissor test off. The
+        // read fills a buffer of exactly `sw * sh` RGBA pixels.
+        unsafe {
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(src));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(dst));
+            gl.blit_framebuffer(
+                0,
+                0,
+                w,
+                h,
+                0,
+                0,
+                sw,
+                sh,
+                glow::COLOR_BUFFER_BIT,
+                glow::LINEAR,
+            );
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(dst));
+            gl.pixel_store_i32(glow::PACK_ALIGNMENT, 4);
+            gl.read_pixels(
+                0,
+                0,
+                sw,
+                sh,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelPackData::Slice(Some(&mut buf)),
+            );
+        }
+        self.scope_read_at = Some(Instant::now());
+        self.scope_frame = rgb_from_gl_rgba(&buf, sw as usize, sh as usize).map(|rgb| ScopeFrame {
+            width: sw as usize,
+            height: sh as usize,
+            rgb,
+        });
+    }
+
+    fn repaint_for_scope(&mut self, ctx: &egui::Context) {
+        if std::mem::take(&mut self.scope_deferred) {
+            ctx.request_repaint_after(SCOPE_READ_INTERVAL);
+        }
+    }
+
     /// A track with alpha: mpv draws once into the FBO at the size of one part, then the pass
     /// draws it into each part, as the fill over the backdrop or as the key.
     fn paint_alpha(
@@ -347,6 +463,7 @@ impl Gpu {
             gl.disable(glow::SCISSOR_TEST);
             let f = ensure_fbo(gl, &mut self.fbo, w, h);
             let _ = rc.render_gl(f.0.get() as i32, w, h);
+            self.read_scope(gl, f, w, h);
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, fbo_of(prev_draw));
             let clip = info.clip_rect_in_pixels();
             gl.scissor(
@@ -445,6 +562,24 @@ impl Surface {
         self.lock().check_read
     }
 
+    /// While false, no paint reads a frame for the scopes, and the last one is dropped.
+    pub fn set_scopes_wanted(&self, wanted: bool) {
+        let mut g = self.lock();
+        if g.scope_wanted != wanted {
+            g.scope_wanted = wanted;
+            g.scope_frame = None;
+            g.scope_read_at = None;
+            if wanted {
+                self.ctx.request_repaint();
+            }
+        }
+    }
+
+    /// The frame read since the last call, if any.
+    pub fn take_scope_frame(&self) -> Option<ScopeFrame> {
+        self.lock().scope_frame.take()
+    }
+
     /// The paint callback for a track with alpha, over the whole picture `area`. `parts` come from
     /// `alpha_parts`.
     pub fn alpha_callback(
@@ -459,6 +594,7 @@ impl Surface {
                 let mut g = this.lock();
                 g.apply_pending(painter.gl(), &this.loader, &this.ctx);
                 g.paint_alpha(painter.gl(), &info, &parts);
+                g.repaint_for_scope(&this.ctx);
             })),
         }
     }
@@ -473,6 +609,7 @@ impl Surface {
                 let mut g = this.lock();
                 g.apply_pending(painter.gl(), &this.loader, &this.ctx);
                 g.paint(painter.gl(), &info);
+                g.repaint_for_scope(&this.ctx);
             })),
         }
     }

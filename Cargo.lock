@@ -75,6 +75,7 @@ dependencies = [
  "anyplay-meters",
  "anyplay-player",
  "anyplay-probe",
+ "anyplay-scopes",
  "anyplay-ui",
  "eframe",
  "libc",

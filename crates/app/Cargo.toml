@@ -23,6 +23,7 @@ anyplay-capture = { path = "../capture" }
 anyplay-jobs = { path = "../jobs" }
 anyplay-meters = { path = "../meters" }
 anyplay-probe = { path = "../probe" }
+anyplay-scopes = { path = "../scopes" }
 anyplay-player = { path = "../player" }
 anyplay-ui = { path = "../ui" }
 eframe = { version = "0.38", default-features = false, features = ["glow"] }

@@ -278,9 +278,9 @@ pub struct Output {
     pub scopes_wanted: bool,
 }
 
-/// Whether the SCOPES tab or the overlay shows a scope. The empty state has no picture.
+/// Whether the SCOPES tab or the overlay shows a scope. A hidden overlay reads no frame.
 pub fn scopes_wanted(vm: &ViewModel, view: &ViewState) -> bool {
-    vm.session != Session::Empty && (view.tab == Tab::Scopes || vm.scopes.overlay)
+    scope_overlay::has_picture(vm) && (view.tab == Tab::Scopes || scope_overlay::overlay_shows(vm))
 }
 
 #[derive(Default)]

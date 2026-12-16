@@ -73,6 +73,8 @@ pub struct AnyPlay {
     /// The zoom and pan that the player was last given.
     framing: anyplay_ui::panels::picture::Framing,
     guides: bool,
+    /// The scope choice, the overlay and the last bins. Not saved (SPEC 7.16).
+    scopes: anyplay_ui::model::ScopesView,
     persist: Persist,
     /// What the next player is made with. Read when a player is made, never by a running one.
     options: Arc<Mutex<Options>>,
@@ -117,6 +119,30 @@ pub fn change_setting(
 ) {
     persist.set(setting, devices);
     persist.sheet_closed(memory);
+}
+
+/// The scope view for this frame. Matrix and range come from the probe; a missing tag gives
+/// BT.709 and limited range, as the player assumes.
+pub fn scopes_view(
+    state: &anyplay_ui::model::ScopesView,
+    matrix: Option<&str>,
+    range: Option<&str>,
+) -> anyplay_ui::model::ScopesView {
+    anyplay_ui::model::ScopesView {
+        matrix: matrix.map_or_else(Default::default, anyplay_scopes::Matrix::from_tag),
+        range: range.map_or_else(Default::default, anyplay_scopes::SignalRange::from_tag),
+        ..state.clone()
+    }
+}
+
+/// The bins of one read frame. One waveform column for each frame column.
+pub fn bin_scope(
+    frame: &crate::video::ScopeFrame,
+    kind: anyplay_scopes::ScopeKind,
+    matrix: anyplay_scopes::Matrix,
+) -> Option<anyplay_scopes::ScopeData> {
+    let f = anyplay_scopes::Frame::new(frame.width, frame.height, &frame.rgb)?;
+    anyplay_scopes::analyze(true, matrix, kind, frame.width, &mut || Some(f))
 }
 
 /// The view model for the session as it is now. Public so that the long tests can read it.
@@ -471,6 +497,7 @@ impl AnyPlay {
             alpha_view: persist.settings.alpha_view,
             framing: anyplay_ui::panels::picture::Framing::default(),
             guides: false,
+            scopes: anyplay_ui::model::ScopesView::default(),
             persist,
             options,
             audio_devices,
@@ -635,6 +662,12 @@ impl AnyPlay {
                 );
             }
             Action::SetGuides(on) => self.guides = on,
+            Action::SetScopeKind(kind) => {
+                // The old bins are of the other scope.
+                self.scopes.kind = kind;
+                self.scopes.data = None;
+            }
+            Action::SetScopeOverlay(on) => self.scopes.overlay = on,
             Action::SetSetting(s) => {
                 if let anyplay_ui::action::Setting::Theme(t) = s {
                     theme::apply_setting(ctx, t);
@@ -955,7 +988,26 @@ impl eframe::App for AnyPlay {
         vm.tabs.color.lut = self.lut.name();
         vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         vm.picture.guides = self.guides;
+        // mpv shows the first video track.
+        let video = self
+            .session
+            .media()
+            .and_then(|m| m.video_tracks().next())
+            .and_then(|t| t.video());
+        vm.scopes = scopes_view(
+            &self.scopes,
+            video.and_then(|v| v.color_space.as_deref()),
+            video.and_then(|v| v.color_range.as_deref()),
+        );
         let out = self.shell.show(ui, &vm);
+        self.surface.set_scopes_wanted(out.scopes_wanted);
+        if !out.scopes_wanted {
+            self.scopes.data = None;
+        } else if let Some(frame) = self.surface.take_scope_frame() {
+            self.scopes.data = bin_scope(&frame, self.scopes.kind, vm.scopes.matrix);
+            // The new bins show on the next frame.
+            ctx.request_repaint();
+        }
         if out.framing != self.framing {
             self.framing = out.framing;
             let c = out.framing.center;
