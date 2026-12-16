@@ -10,8 +10,7 @@ use egui::{
 };
 use std::sync::Arc;
 
-/// Room the solid scroll bar takes from the rows: the bar and its gap to them.
-const SCROLL_BAR_ROOM: f32 = theme::SCROLL_BAR_WIDTH + theme::SCROLL_BAR_INSET;
+use theme::SCROLL_BAR_ROOM;
 
 pub struct Item<'a> {
     label: &'a str,

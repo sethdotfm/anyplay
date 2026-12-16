@@ -694,6 +694,10 @@ pub const MENU_PAD: f32 = SPACE_4;
 pub const MENU_EDGE_MARGIN: f32 = SPACE_4;
 pub const SCROLL_BAR_WIDTH: f32 = 10.0;
 pub const SCROLL_BAR_INSET: f32 = 3.0;
+/// Space between scrolled text and the bar, so the text does not touch it.
+pub const SCROLL_BAR_GAP: f32 = SPACE_4;
+/// Width the bar and its gap take from the rows.
+pub const SCROLL_BAR_ROOM: f32 = SCROLL_BAR_WIDTH + SCROLL_BAR_GAP;
 /// The default; the operator drags it from the minimum to half the window.
 pub const RIGHT_COLUMN_WIDTH: f32 = 560.0;
 pub const RIGHT_COLUMN_MIN_WIDTH: f32 = 440.0;
@@ -1449,7 +1453,7 @@ fn style_from(p: &Palette, dark: bool) -> Style {
 pub fn scroll_style() -> egui::style::ScrollStyle {
     egui::style::ScrollStyle {
         bar_width: SCROLL_BAR_WIDTH,
-        bar_inner_margin: SCROLL_BAR_INSET,
+        bar_inner_margin: SCROLL_BAR_GAP,
         bar_outer_margin: 0.0,
         handle_min_length: SPACE_8,
         ..egui::style::ScrollStyle::solid()

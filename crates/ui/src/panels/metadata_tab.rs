@@ -268,7 +268,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         return;
     }
     // Rows always leave the solid scroll bar's width, so the bar never covers a value.
-    let rows_w = (list.width() - theme::SCROLL_BAR_WIDTH - theme::SCROLL_BAR_INSET).max(1.0);
+    let rows_w = (list.width() - theme::SCROLL_BAR_ROOM).max(1.0);
     let key_w = rows_w * KEY_FRACTION;
     let value_w = rows_w - key_w - theme::SPACE_4;
     let char_w = ui
