@@ -227,6 +227,37 @@ fn out_cap_drags_from_the_right_end() {
     assert!(!actions.iter().any(|a| matches!(a, Action::SetIn(_))));
 }
 
+#[test]
+fn cap_dragged_to_the_end_of_the_file_means_no_point() {
+    let t = track();
+    // OUT dragged to the right end of the track: back to its resting place.
+    let mut h = line(ranged(None, Some(60.0)));
+    let (out_cap, _) = cap(&h, labels::OUT).unwrap();
+    let end = Pos2::new(t.right(), t.center().y);
+    press_and_move(&mut h, out_cap.center(), &[end]);
+    h.drop_at(end);
+    h.run();
+    h.run();
+    let actions = &h.state().actions;
+    assert!(actions.contains(&Action::ClearOut), "{actions:?}");
+    assert!(
+        !actions.iter().any(|a| matches!(a, Action::SetOut(_))),
+        "{actions:?}"
+    );
+
+    // The same for IN at the left end.
+    let mut h = line(ranged(Some(30.0), None));
+    let (in_cap, _) = cap(&h, labels::IN).unwrap();
+    let start = Pos2::new(t.left(), t.center().y);
+    press_and_move(&mut h, in_cap.center(), &[start]);
+    h.drop_at(start);
+    h.run();
+    h.run();
+    let actions = &h.state().actions;
+    assert!(actions.contains(&Action::ClearIn), "{actions:?}");
+    assert!(!actions.iter().any(|a| matches!(a, Action::SetIn(_))));
+}
+
 /// One frame for each press and release, 20 ms apart: inside egui's 0.3 s double click limit.
 fn quick_line(vm: ViewModel) -> Harness<'static, Panel> {
     let mut h = Harness::builder()

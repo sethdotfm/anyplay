@@ -1,15 +1,15 @@
 use super::Elide;
 use crate::theme;
 use egui::{
-    Color32, CornerRadius, CursorIcon, Key, PointerButton, Rect, Response, Role, Sense, Stroke,
-    StrokeKind, Ui, Vec2, WidgetInfo, pos2,
+    Color32, CornerRadius, CursorIcon, Key, PointerButton, Rect, Response, Role, Sense, Stroke, Ui,
+    Vec2, WidgetInfo, pos2,
 };
 
 /// A drawn symbol that replaces the label. The label stays the accessible name and the hover text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Play,
-    Pause,
+    Stop,
     Backward,
     Forward,
     StepForward,
@@ -26,7 +26,7 @@ impl Icon {
         let bar = |x: f32| vec![(x, -7.0), (x + 2.0, -7.0), (x + 2.0, 7.0), (x, 7.0)];
         match self {
             Icon::Play => vec![tri_r(-5.0, 13.0)],
-            Icon::Pause => vec![bar(-6.0), bar(4.0)],
+            Icon::Stop => vec![vec![(-7.0, -7.0), (7.0, -7.0), (7.0, 7.0), (-7.0, 7.0)]],
             Icon::Backward => vec![tri_l(0.0, 9.0), tri_l(9.0, 9.0)],
             Icon::Forward => vec![tri_r(-9.0, 9.0), tri_r(0.0, 9.0)],
             Icon::StepForward => vec![tri_r(-8.0, 12.0), bar(6.0)],
@@ -127,10 +127,6 @@ pub struct Button<'a> {
     caption: Option<&'a str>,
     glyph: Option<&'a str>,
 }
-
-/// Glyph box and its gap to the caption on a transport button.
-const GLYPH_BOX: f32 = 24.0;
-const GLYPH_GAP: f32 = 6.0;
 
 pub struct Outcome {
     pub response: Response,
@@ -297,12 +293,7 @@ impl<'a> Button<'a> {
         let painter = ui.painter();
         let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
         painter.rect_filled(rect, radius, look.fill);
-        painter.rect_stroke(
-            rect,
-            radius,
-            Stroke::new(1.0, look.border),
-            StrokeKind::Inside,
-        );
+        crate::widgets::border(painter, rect, radius, look.border);
         if let Some(caption) = self.caption {
             let caption_color = if look.text == theme::TEXT {
                 theme::TEXT_MUTED
@@ -314,9 +305,9 @@ impl<'a> Button<'a> {
                 super::font(&theme::TRANSPORT_CAPTION),
                 caption_color,
             );
-            let total = GLYPH_BOX + GLYPH_GAP + caption.size().y;
+            let total = theme::BUTTON_GLYPH_BOX + theme::BUTTON_GLYPH_GAP + caption.size().y;
             let top = rect.center().y - total / 2.0;
-            let glyph_center = pos2(rect.center().x, top + GLYPH_BOX / 2.0);
+            let glyph_center = pos2(rect.center().x, top + theme::BUTTON_GLYPH_BOX / 2.0);
             if let Some(icon) = self.icon {
                 for points in icon.polygons() {
                     let points = points
@@ -338,7 +329,7 @@ impl<'a> Button<'a> {
             }
             let at = pos2(
                 rect.center().x - caption.size().x / 2.0,
-                top + GLYPH_BOX + GLYPH_GAP,
+                top + theme::BUTTON_GLYPH_BOX + theme::BUTTON_GLYPH_GAP,
             );
             painter.galley(at, caption, caption_color);
         } else if let (Some(d), None) = (&detail, self.icon) {

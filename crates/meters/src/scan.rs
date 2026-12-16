@@ -73,6 +73,8 @@ pub struct ClipRun {
     pub channel: u32,
     pub start_s: f64,
     pub end_s: f64,
+    /// Highest sample peak of the run in dBFS.
+    pub peak_db: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -333,6 +335,7 @@ struct Open {
     start: f64,
     last_frame: u64,
     last_pts: f64,
+    peak_db: f32,
 }
 
 fn read_levels(path: &Path) -> io::Result<(Vec<ChannelScan>, Vec<ClipRun>, bool)> {
@@ -352,6 +355,7 @@ fn read_levels(path: &Path) -> io::Result<(Vec<ChannelScan>, Vec<ClipRun>, bool)
                 channel: ch as u32 + 1,
                 start_s: o.start,
                 end_s: end,
+                peak_db: o.peak_db,
             });
         }
     };
@@ -379,6 +383,7 @@ fn read_levels(path: &Path) -> io::Result<(Vec<ChannelScan>, Vec<ClipRun>, bool)
                     open[ch] = Some(Open {
                         last_frame: f.frame,
                         last_pts: f.pts_time,
+                        peak_db: o.peak_db.max(l.peak_db),
                         ..o
                     });
                 }
@@ -389,6 +394,7 @@ fn read_levels(path: &Path) -> io::Result<(Vec<ChannelScan>, Vec<ClipRun>, bool)
                         start: f.pts_time,
                         last_frame: f.frame,
                         last_pts: f.pts_time,
+                        peak_db: l.peak_db,
                     });
                 }
                 (Some(o), false) => {
@@ -400,6 +406,7 @@ fn read_levels(path: &Path) -> io::Result<(Vec<ChannelScan>, Vec<ClipRun>, bool)
                         start: f.pts_time,
                         last_frame: f.frame,
                         last_pts: f.pts_time,
+                        peak_db: l.peak_db,
                     });
                 }
                 (None, false) => {}
@@ -591,6 +598,22 @@ mod tests {
         assert!(
             clips[2].channel == 2 && close(clips[2].start_s, 0.7) && close(clips[2].end_s, 0.8)
         );
+    }
+
+    #[test]
+    fn scan_clip_run_keeps_its_highest_peak() {
+        let _lock = serial();
+        let mut t = rec(0, &["-0.05"]);
+        t += &rec(1, &["-0.02"]);
+        t += &rec(2, &["-0.08"]);
+        t += &rec(3, &["-6"]);
+        t += &rec(4, &["-0.09"]);
+        let path = write_levels("levels.txt", &t);
+        let (_, clips, _) = read_levels(&path).unwrap();
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        assert_eq!(clips.len(), 2, "{clips:?}");
+        assert!((clips[0].peak_db + 0.02).abs() < 1e-6, "{clips:?}");
+        assert!((clips[1].peak_db + 0.09).abs() < 1e-6, "{clips:?}");
     }
 
     #[test]

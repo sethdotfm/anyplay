@@ -3,8 +3,8 @@
 use super::font;
 use crate::theme;
 use egui::{
-    Color32, CornerRadius, CursorIcon, Id, PointerButton, Rect, Role, Sense, Stroke, StrokeKind,
-    Ui, Vec2, WidgetInfo, pos2,
+    Color32, CornerRadius, CursorIcon, Id, PointerButton, Rect, Role, Sense, Ui, Vec2, WidgetInfo,
+    pos2,
 };
 
 pub struct Segments<'a> {
@@ -129,7 +129,7 @@ impl<'a> Segments<'a> {
             };
             let painter = ui.painter();
             painter.rect_filled(paint, outer, fill);
-            painter.rect_stroke(paint, outer, Stroke::new(1.0, border), StrokeKind::Inside);
+            crate::widgets::border(painter, paint, outer, border);
             let galley =
                 painter.layout_no_wrap(self.labels[i].to_owned(), font(&theme::SEGMENT), text);
             painter.galley(slot.center() - galley.size() / 2.0, galley, text);

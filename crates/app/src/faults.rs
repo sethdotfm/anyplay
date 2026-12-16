@@ -5,7 +5,9 @@
 use anyplay_meters::model::{MeterEvent, MeterEventKind};
 use anyplay_meters::scan::LoudnessScan;
 use anyplay_probe::{MediaInfo, TrackKind};
-use anyplay_ui::model::{EventData, EventKind, Fault, FaultEvent, FaultKind, Level, Mark};
+use anyplay_ui::model::{
+    EventData, EventKind, Fault, FaultEvent, FaultKind, Level, Mark, Occurrence,
+};
 
 /// Video codecs that the pinned FFmpeg decodes: the video part of `--enable-decoder` in
 /// `deps/versions.toml`. ffprobe names a codec that this build cannot decode, and mpv then plays
@@ -236,7 +238,7 @@ impl DropLog {
     }
 }
 
-/// One event for each clip run of the loudness scan. The scan has no peak for a run.
+/// One event for each clip run of the loudness scan, with the run's highest peak.
 pub fn scan_clip_events(scan: &LoudnessScan) -> Vec<FaultEvent> {
     scan.clips
         .iter()
@@ -244,6 +246,7 @@ pub fn scan_clip_events(scan: &LoudnessScan) -> Vec<FaultEvent> {
             kind: EventKind::Clip,
             data: EventData {
                 channels: vec![c.channel as usize],
+                peak_db: Some(c.peak_db),
                 ..EventData::default()
             },
             start: c.start_s,
@@ -270,6 +273,18 @@ pub fn join_events(file: Vec<FaultEvent>, live: Vec<FaultEvent>) -> Vec<FaultEve
     all.extend(kept);
     all.sort_by(|a, b| a.start.total_cmp(&b.start));
     all
+}
+
+/// Adds the events that the meter model dropped at its cap to the counts of their entries.
+pub fn count_uncounted(occurrences: &mut [Occurrence], uncounted: &[(EventKind, usize, u64)]) {
+    for &(kind, channel, n) in uncounted {
+        if let Some(o) = occurrences
+            .iter_mut()
+            .find(|o| o.kind == kind && o.channels == [channel])
+        {
+            o.count += n as usize;
+        }
+    }
 }
 
 /// Timeline marks (SPEC 7.7): every fault that has a time, and each clip run of the loudness scan.
@@ -311,6 +326,47 @@ mod tests {
             r#"{{"index": {index}, "codec_type": "video", {codec} "codec_tag_string": "{tag}",
             "width": 320, "height": 180, "disposition": {{"attached_pic": 0}}}}"#
         )
+    }
+
+    #[test]
+    fn dropped_events_still_count_in_their_entry() {
+        let clip = |ch, start| FaultEvent {
+            kind: EventKind::Clip,
+            data: EventData {
+                channels: vec![ch],
+                ..EventData::default()
+            },
+            start,
+            end: Some(start + 0.1),
+        };
+        let mut occ =
+            anyplay_ui::model::group_occurrences(&[clip(1, 1.0), clip(1, 2.0), clip(2, 3.0)]);
+        count_uncounted(
+            &mut occ,
+            &[(EventKind::Clip, 1, 5), (EventKind::NoSignal, 1, 9)],
+        );
+        let count = |ch: usize| occ.iter().find(|o| o.channels == [ch]).unwrap().count;
+        assert_eq!((count(1), count(2)), (7, 1));
+    }
+
+    #[test]
+    fn scan_clip_event_keeps_the_peak() {
+        let mut scan = anyplay_meters::scan::LoudnessScan {
+            channels: Vec::new(),
+            sources: Vec::new(),
+            clips: Vec::new(),
+            clips_truncated: false,
+            channels_not_shown: 0,
+        };
+        scan.clips.push(anyplay_meters::scan::ClipRun {
+            channel: 2,
+            start_s: 1.0,
+            end_s: 1.2,
+            peak_db: -0.02,
+        });
+        let events = scan_clip_events(&scan);
+        assert_eq!(events[0].data.peak_db, Some(-0.02));
+        assert_eq!(events[0].data.channels, vec![2]);
     }
 
     #[test]

@@ -165,6 +165,8 @@ fn finished(s: &mut Session) {
     loop {
         s.poll();
         if !matches!(s.file_view(false).job, Job::Running { .. }) {
+            // The job can end between the poll and this check. One poll more applies its results.
+            s.poll();
             return;
         }
         assert!(Instant::now() < end, "timed out waiting for the jobs");

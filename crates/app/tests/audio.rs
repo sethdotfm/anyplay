@@ -32,6 +32,7 @@ fn snapshot(channels: usize) -> AudioSnapshot {
         channels: vec![quiet(); channels],
         channels_not_shown: 0,
         events: Vec::new(),
+        uncounted_events: Vec::new(),
         loudness: None,
         source: LoudnessSource::Pair,
     }
@@ -534,4 +535,20 @@ fn audio_view_has_events_with_channel_peak_and_range() {
     snap.loudness = None;
     snap.events.clear();
     assert!(st.view(&snap, -1.0, 41.0).events.is_empty());
+}
+
+#[test]
+fn view_carries_the_events_that_the_cap_dropped() {
+    use anyplay_meters::model::MeterEventKind;
+    use anyplay_ui::model::EventKind;
+    let mut snap = snapshot(2);
+    snap.uncounted_events = vec![
+        (MeterEventKind::Clip, 2, 5),
+        (MeterEventKind::NoSignal, 1, 3),
+    ];
+    let v = AudioState::default().view(&snap, -1.0, 0.0);
+    assert_eq!(
+        v.uncounted,
+        vec![(EventKind::Clip, 2, 5), (EventKind::NoSignal, 1, 3)]
+    );
 }

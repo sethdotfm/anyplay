@@ -342,7 +342,7 @@ fn assert_middle_cut(text: &str) {
 }
 
 #[test]
-fn device_value_cuts_in_the_middle_and_the_menu_row_is_whole() {
+fn device_value_wraps_and_the_menu_row_is_whole() {
     // The shared helper.
     let ctx = egui::Context::default();
     fonts::install(&ctx);
@@ -367,18 +367,13 @@ fn device_value_cuts_in_the_middle_and_the_menu_row_is_whole() {
     };
     let mut h = band(vm);
     h.run();
-    let value = texts(&h)
+    let field = h.get_by_label(labels::AUDIO_IN).rect();
+    let (_, value) = text_rects(&h)
         .into_iter()
-        .find(|t| t.starts_with("USB"))
-        .expect("selector value");
-    assert_middle_cut(&value);
-    let row = h.get_by_label(labels::AUDIO_IN).rect();
-    h.hover_at(row.center());
-    h.run();
-    assert!(
-        texts(&h).contains(&DEVICE.to_string()),
-        "no full name on hover"
-    );
+        .find(|(t, _)| t == DEVICE)
+        .expect("the selector shows the whole name");
+    assert!(field.contains_rect(value), "{value:?} outside {field:?}");
+    assert!(!texts(&h).iter().any(|t| t.contains(ELLIPSIS)));
 
     h.get_by_label(labels::AUDIO_IN).click();
     h.run();
@@ -514,7 +509,7 @@ fn open_menu_uses_menu_widget() {
     let open = h.get_by_label(labels::OPEN).rect();
     assert!(shown[0].width() >= open.width());
     assert!(shown[0].top() >= open.bottom());
-    for item in [labels::FILE, labels::CAMERA] {
+    for item in [labels::OPEN_FILE, labels::OPEN_CAMERA] {
         assert!(
             shown[0].contains_rect(h.get_by_label(item).rect()),
             "{item}"

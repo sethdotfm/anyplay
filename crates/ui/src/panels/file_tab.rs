@@ -44,7 +44,7 @@ fn name_row(ui: &mut Ui, name: &str) {
     );
     ui.painter().line_segment(
         [row.left_bottom(), row.right_bottom()],
-        egui::Stroke::new(1.0, theme::AP_METER_TRACK),
+        egui::Stroke::new(theme::STROKE, theme::AP_METER_TRACK),
     );
 }
 

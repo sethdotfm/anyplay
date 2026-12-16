@@ -4,7 +4,7 @@
 use crate::labels;
 use crate::theme;
 use crate::widgets::font;
-use egui::{CornerRadius, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, vec2};
+use egui::{CornerRadius, Pos2, Rect, Sense, Shape, Stroke, Ui, vec2};
 
 pub const HEIGHT: f32 = 96.0;
 const LINE_WIDTH: f32 = 1.5;
@@ -43,16 +43,11 @@ pub fn show(ui: &mut Ui, tracks: &[Vec<f32>], duration: f64) -> Rect {
     let painter = ui.painter();
     let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     painter.rect_filled(rect, radius, theme::SURFACE_BASE);
-    painter.rect_stroke(
-        rect,
-        radius,
-        Stroke::new(1.0, theme::EDGE_SOFT),
-        StrokeKind::Inside,
-    );
+    crate::widgets::border(painter, rect, radius, theme::EDGE_SOFT);
     let plot = rect.shrink2(vec2(theme::SPACE_4, theme::SPACE_4));
     painter.line_segment(
         [plot.left_bottom(), plot.right_bottom()],
-        Stroke::new(1.0, theme::EDGE_SOFT),
+        Stroke::new(theme::STROKE, theme::EDGE_SOFT),
     );
     let top = axis_max(tracks);
     let seconds = axis_seconds(tracks, duration);

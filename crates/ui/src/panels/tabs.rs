@@ -101,7 +101,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             pos2(bar.left(), bar.bottom() - 0.5),
             pos2(bar.right(), bar.bottom() - 0.5),
         ],
-        Stroke::new(1.0, theme::EDGE_SOFT),
+        Stroke::new(theme::STROKE, theme::EDGE_SOFT),
     );
     let mut x = bar.left();
     for (tab, width) in Tab::ALL.into_iter().zip(widths(ui, bar.width())) {

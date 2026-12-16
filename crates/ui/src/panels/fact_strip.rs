@@ -11,8 +11,6 @@ use egui::{
     WidgetInfo, pos2, vec2,
 };
 
-const CAPTION_HEIGHT: f32 = 14.0;
-const VALUE_HEIGHT: f32 = 18.0;
 const ROW_GAP: f32 = theme::SPACE_2;
 /// Between the caption and its tag, so two long words never touch.
 const TAG_GAP: f32 = theme::SPACE_2;
@@ -41,7 +39,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let empty = cx.vm.session == Session::Empty;
     let enabled = ui.is_enabled() && !empty;
     let pad = theme::FACT_CELL_PAD_X;
-    let top = rect.center().y - (CAPTION_HEIGHT + ROW_GAP + VALUE_HEIGHT) / 2.0;
+    let top =
+        rect.center().y - (theme::FACT_CAPTION_HEIGHT + ROW_GAP + theme::FACT_VALUE_HEIGHT) / 2.0;
     for (i, (id, cell_rect)) in FactId::ALL.into_iter().zip(cell_rects(rect)).enumerate() {
         let cell = cx.vm.fact_strip.cell(id);
         let response = ui.interact(
@@ -90,7 +89,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 .painter()
                 .layout_no_wrap(tag.text.clone(), font(&theme::TAG), color);
             let x = tag_right - galley.size().x;
-            let y = top + (CAPTION_HEIGHT - galley.size().y) / 2.0;
+            let y = top + (theme::FACT_CAPTION_HEIGHT - galley.size().y) / 2.0;
             ui.painter().galley(pos2(x, y), galley, color);
             tag_right = x - TAG_GAP;
         }
@@ -104,7 +103,10 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         let value = ui
             .painter()
             .layout_no_wrap(text.to_owned(), font(&theme::DATA), color);
-        let y = top + CAPTION_HEIGHT + ROW_GAP + (VALUE_HEIGHT - value.size().y) / 2.0;
+        let y = top
+            + theme::FACT_CAPTION_HEIGHT
+            + ROW_GAP
+            + (theme::FACT_VALUE_HEIGHT - value.size().y) / 2.0;
         ui.painter().galley(pos2(left, y), value, color);
 
         if i + 1 < FactId::ALL.len() {
@@ -113,7 +115,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                     pos2(cell_rect.right() - 0.5, rect.top() + theme::SPACE_3),
                     pos2(cell_rect.right() - 0.5, rect.bottom() - theme::SPACE_3),
                 ],
-                Stroke::new(1.0, theme::EDGE_SOFT),
+                Stroke::new(theme::STROKE, theme::EDGE_SOFT),
             );
         }
         if enabled && response.has_focus() {

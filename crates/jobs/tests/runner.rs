@@ -170,12 +170,19 @@ fn timeout_kills_a_silent_child() {
 fn timeout_applies_while_the_child_keeps_writing() {
     let mut count = 0;
     let start = Instant::now();
-    let job = spec(&["write"]).timeout(Duration::from_millis(250));
+    // The child writes every 20 ms. The timeout leaves room for a slow start, and the upper bound
+    // is far under any run that the timeout did not stop.
+    let timeout = Duration::from_millis(400);
+    let job = spec(&["write"]).timeout(timeout);
     let result = run_job(&job, &CancelToken::new(), |_| count += 1).unwrap();
 
     assert!(result.timed_out);
-    assert!(count > 3);
-    assert!(start.elapsed() < Duration::from_millis(700));
+    assert!(count > 3, "{count} lines");
+    let took = start.elapsed();
+    assert!(
+        took >= timeout - Duration::from_millis(10) && took < timeout + Duration::from_millis(1500),
+        "{took:?}"
+    );
 }
 
 #[test]

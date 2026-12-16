@@ -11,17 +11,11 @@ use crate::widgets::segment::Segments;
 use crate::widgets::{at, font};
 use egui::{
     Align2, Area, CornerRadius, CursorIcon, Frame, Key, Margin, Modifiers, Order, PointerButton,
-    Pos2, Rect, Role, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
+    Pos2, Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
 };
 
-/// The panel border. The frame adds it to the margin, so the outer width stays at the token.
-const BORDER: f32 = 1.0;
-/// Width of one OFF or ON segment.
-const SWITCH_SEGMENT_WIDTH: f32 = 72.0;
 /// ALPHA BACKGROUND: CHECKERBOARD is wider than the other three, which share the rest.
 const ALPHA_WIDTHS: [f32; 4] = [128.0, 64.0, 64.0, 64.0];
-const CARET_WIDTH: f32 = 9.0;
-const CARET_HEIGHT: f32 = 5.0;
 
 struct Switch {
     name: &'static str,
@@ -81,7 +75,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
         .show(&ctx, |ui| {
             Frame::new()
                 .fill(theme::SURFACE_OVERLAY)
-                .stroke(Stroke::new(BORDER, theme::EDGE_HARD))
+                .stroke(Stroke::new(theme::STROKE, theme::EDGE_HARD))
                 .shadow(theme::OVERLAY_SHADOW)
                 .corner_radius(CornerRadius::same(theme::RADIUS_PANEL as u8))
                 .inner_margin(Margin::symmetric(
@@ -89,7 +83,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
                     theme::SPACE_4 as i8,
                 ))
                 .show(ui, |ui| {
-                    let inner = theme::SETTINGS_PANEL_WIDTH - 2.0 * (theme::SPACE_6 + BORDER);
+                    let inner =
+                        theme::SETTINGS_PANEL_WIDTH - 2.0 * (theme::SPACE_6 + theme::STROKE);
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     ui.set_width(inner);
                     rows(ui, cx, inner, &mut keep);
@@ -116,7 +111,7 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         row(ui, width, sw.name, sw.line, theme::CONTROL_H, |ui| {
             let pressed = Segments::new(ui.scope_id().with(sw.name), &[labels::OFF, labels::ON])
                 .chosen(Some(sw.on as usize))
-                .widths(&[SWITCH_SEGMENT_WIDTH; 2])
+                .widths(&[theme::SETTINGS_SWITCH_SEGMENT_WIDTH; 2])
                 .show(ui);
             if let Some(i) = pressed {
                 cx.actions.push(Action::SetSetting((sw.set)(i == 1)));
@@ -195,7 +190,7 @@ fn divider(ui: &Ui, row: Rect) {
     ui.painter().hline(
         row.x_range(),
         row.bottom() - 0.5,
-        Stroke::new(1.0, theme::EDGE_SOFT),
+        Stroke::new(theme::STROKE, theme::EDGE_SOFT),
     );
 }
 
@@ -238,7 +233,7 @@ fn audio_output_row(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) 
         .filter(|i| *i < rows.len());
     let name = rows[chosen.unwrap_or(0)].clone();
     let pad = theme::SPACE_5;
-    let text_width = theme::SETTINGS_CONTROL_WIDTH - 3.0 * pad - CARET_WIDTH;
+    let text_width = theme::SETTINGS_CONTROL_WIDTH - 3.0 * pad - theme::CARET_WIDTH;
     let galley = ui
         .painter()
         .layout(name.clone(), font(&theme::SEGMENT), theme::TEXT, text_width);
@@ -261,28 +256,18 @@ fn audio_output_row(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) 
         let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
         let painter = ui.painter();
         painter.rect_filled(rect, radius, look.fill);
-        painter.rect_stroke(
-            rect,
-            radius,
-            Stroke::new(1.0, look.border),
-            StrokeKind::Inside,
-        );
+        crate::widgets::border(painter, rect, radius, look.border);
         let galley = painter.layout(name.clone(), font(&theme::SEGMENT), look.text, text_width);
         painter.galley(
             pos2(rect.left() + pad, rect.center().y - galley.size().y / 2.0),
             galley,
             look.text,
         );
-        let c = pos2(rect.right() - pad - CARET_WIDTH / 2.0, rect.center().y);
-        painter.add(Shape::convex_polygon(
-            vec![
-                pos2(c.x - CARET_WIDTH / 2.0, c.y - CARET_HEIGHT / 2.0),
-                pos2(c.x + CARET_WIDTH / 2.0, c.y - CARET_HEIGHT / 2.0),
-                pos2(c.x, c.y + CARET_HEIGHT / 2.0),
-            ],
-            look.text,
-            Stroke::NONE,
-        ));
+        let c = pos2(
+            rect.right() - pad - theme::CARET_WIDTH / 2.0,
+            rect.center().y,
+        );
+        crate::widgets::caret(painter, c, look.text);
         if response.has_focus() {
             crate::widgets::focus_ring(ui, rect);
         }

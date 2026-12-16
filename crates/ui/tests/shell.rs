@@ -726,7 +726,7 @@ fn spare_height_is_shared_between_bars_and_tabs() {
         // The loudness section stays one row.
         assert_eq!(
             r.loudness.height(),
-            anyplay_ui::shell::LOUDNESS_SECTION_HEIGHT
+            anyplay_ui::theme::LOUDNESS_SECTION_HEIGHT
         );
     }
 }

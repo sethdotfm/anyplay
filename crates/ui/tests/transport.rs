@@ -537,7 +537,8 @@ fn timeline_draws_the_tick_labels_in_text_secondary() {
     vm.transport.duration = 720.0;
     let h = line(vm, W1440);
     let shown = texts(&h);
-    for l in ["01:00:00:05", "01:06:00:05", "01:10:00:05"] {
+    // The label at the end of the file stays and takes the place of 01:10:00:05, which it would touch.
+    for l in ["01:00:00:05", "01:06:00:05", "01:12:00:05"] {
         assert!(shown.iter().any(|t| t == l), "{l} in {shown:?}");
         assert_eq!(text_color(&h, l), Some(theme::TEXT_MUTED), "{l}");
     }
@@ -546,9 +547,9 @@ fn timeline_draws_the_tick_labels_in_text_secondary() {
     let track = timeline::track_rect(r);
     let rects = text_rects(&h);
     let at = |l: &str| rects.iter().find(|(t, _)| t == l).map(|(_, r)| *r).unwrap();
-    assert!(track.contains_rect(at("01:00:00:05")) && track.contains_rect(at("01:10:00:05")));
+    assert!(track.contains_rect(at("01:00:00:05")) && track.contains_rect(at("01:12:00:05")));
     assert!(at("01:00:00:05").right() < at("01:06:00:05").left());
-    assert!(at("01:06:00:05").right() < at("01:10:00:05").left());
+    assert!(at("01:06:00:05").right() < at("01:12:00:05").left());
     // No duration, no labels (the Empty state).
     let h = line(testing::empty(), W1440);
     assert!(!texts(&h).iter().any(|t| t.contains(':')));
@@ -1116,7 +1117,7 @@ fn play_button_reads_stop_during_a_play() {
     let all = texts(&h);
     assert!(all.iter().any(|t| t == "STOP"), "{all:?}");
     assert!(!all.iter().any(|t| t == "PLAY"), "{all:?}");
-    assert_eq!(polygon_fills_in(&h, stop).len(), 2, "two bars");
+    assert_eq!(polygon_fills_in(&h, stop).len(), 1, "one square");
     h.get_by_label(labels::STOP).click();
     h.run();
     assert_eq!(h.state().actions, [Action::Stop]);
@@ -1213,4 +1214,26 @@ fn transport_fits_at_1280_with_no_shrink() {
         gaps.push((between, readout_left - r.left()));
     }
     assert_eq!(gaps[0], gaps[1], "no gap shrinks at 1280");
+}
+
+#[test]
+fn stop_glyph_is_one_square() {
+    let h = band(playing(), W1440);
+    let stop = h.get_by_label(labels::STOP).rect();
+    let glyphs: Vec<Rect> = shapes(&h)
+        .into_iter()
+        .filter_map(|s| match s {
+            egui::Shape::Path(p) if p.fill != egui::Color32::TRANSPARENT => {
+                let r = Rect::from_points(&p.points);
+                stop.contains_rect(r).then_some(r)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(glyphs.len(), 1, "{glyphs:?}");
+    assert!(
+        (glyphs[0].width() - glyphs[0].height()).abs() < 0.01,
+        "{:?}",
+        glyphs[0]
+    );
 }

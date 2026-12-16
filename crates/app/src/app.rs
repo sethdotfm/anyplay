@@ -210,14 +210,8 @@ fn range_length(session: &Session) -> Option<String> {
     }
     // With no frame rate the row still works, and shows the length in seconds.
     length_text(session, length).or_else(|| {
-        let ms = (length * 1000.0).round() as u64;
-        let s = ms / 1000;
-        Some(format!(
-            "{:02}:{:02}:{:02}.{:03}",
-            s / 3600,
-            s / 60 % 60,
-            s % 60,
-            ms % 1000
+        Some(anyplay_ui::clock::hms_millis(
+            (length * 1000.0).round() as u64
         ))
     })
 }
@@ -241,6 +235,7 @@ fn fill_playback(session: &mut Session, vm: &mut ViewModel) {
     let file_events = std::mem::take(&mut vm.events);
     vm.events = faults::join_events(file_events, av.events);
     vm.occurrences = anyplay_ui::model::group_occurrences(&vm.events);
+    faults::count_uncounted(&mut vm.occurrences, &av.uncounted);
     let st = session.transport();
     let r = readout(&session.time, st.position);
     vm.range = session.range();

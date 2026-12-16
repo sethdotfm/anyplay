@@ -8,12 +8,36 @@ use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::button::{Button, Size};
 use crate::widgets::menu::{Item, Menu};
-use crate::widgets::{Elide, at, elide, font};
+use crate::widgets::{Elide, at, caret, elide, font, spinner};
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
+use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2};
 
-const CARET_WIDTH: f32 = 9.0;
-const CARET_HEIGHT: f32 = 5.0;
+/// A compact button with a caret at the right end, for a control that opens a menu.
+fn caret_button(ui: &mut Ui, rect: Rect, label: &str, open: bool) -> bool {
+    let pressed = at(ui, rect, |ui| {
+        Button::new(label)
+            .size(Size::Compact)
+            .width(rect.width())
+            .selected(open)
+            .show(ui)
+            .pressed
+    });
+    let color = if open {
+        theme::TEXT_ON_LATCH
+    } else {
+        theme::TEXT
+    };
+    let c = Pos2::new(
+        rect.right() - theme::SPACE_4 - theme::CARET_WIDTH / 2.0,
+        rect.center().y,
+    );
+    caret(ui.painter(), c, color);
+    pressed
+}
+
+fn caret_width(ui: &Ui, label: &str) -> f32 {
+    compact_width(ui, label) + theme::CARET_WIDTH + theme::SPACE_3
+}
 
 fn compact_width(ui: &Ui, label: &str) -> f32 {
     let g = ui
@@ -61,16 +85,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     }
 
     // Left end: OPEN.
-    let open_w = compact_width(ui, labels::OPEN);
+    let open_w = caret_width(ui, labels::OPEN);
     let open = row(rect.left() + pad, open_w);
-    let open_pressed = at(ui, open, |ui| {
-        Button::new(labels::OPEN)
-            .size(Size::Compact)
-            .selected(cx.view.open_menu)
-            .show(ui)
-            .pressed
-    });
-    if open_pressed {
+    if caret_button(ui, open, labels::OPEN, cx.view.open_menu) {
         cx.view.open_menu = !cx.view.open_menu;
     }
     if cx.view.open_menu {
@@ -180,40 +197,20 @@ fn analyze_slot(ui: &mut Ui, cx: &mut Cx, slot: Rect) {
             name,
             theme::TEXT,
         );
+        let spin = Pos2::new(
+            nx - theme::SPACE_4 - theme::SPINNER_SIZE / 2.0,
+            slot.center().y,
+        );
+        spinner(ui, spin, theme::TEXT);
         return;
     }
-    let w = compact_width(ui, labels::ANALYZE) + CARET_WIDTH + theme::SPACE_3;
+    let w = caret_width(ui, labels::ANALYZE);
     let button = Rect::from_min_size(
         Pos2::new(slot.right() - w, slot.top()),
         Vec2::new(w, slot.height()),
     );
     let open = cx.view.analyze_menu;
-    let pressed = at(ui, button, |ui| {
-        Button::new(labels::ANALYZE)
-            .size(Size::Compact)
-            .width(w)
-            .selected(open)
-            .show(ui)
-            .pressed
-    });
-    let color = if open {
-        theme::TEXT_ON_LATCH
-    } else {
-        theme::TEXT
-    };
-    let c = Pos2::new(
-        button.right() - theme::SPACE_4 - CARET_WIDTH / 2.0,
-        button.center().y,
-    );
-    ui.painter().add(Shape::convex_polygon(
-        vec![
-            Pos2::new(c.x - CARET_WIDTH / 2.0, c.y - CARET_HEIGHT / 2.0),
-            Pos2::new(c.x + CARET_WIDTH / 2.0, c.y - CARET_HEIGHT / 2.0),
-            Pos2::new(c.x, c.y + CARET_HEIGHT / 2.0),
-        ],
-        color,
-        Stroke::NONE,
-    ));
+    let pressed = caret_button(ui, button, labels::ANALYZE, open);
     if pressed {
         cx.view.analyze_menu = !open;
     }
@@ -309,13 +306,13 @@ fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) ->
     Some(end)
 }
 
-/// FILE and CAMERA under OPEN (SPEC 7.3).
+/// OPEN FILE and OPEN CAMERA under OPEN (SPEC 7.3).
 fn open_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
     let out = Menu::new(ui.scope_id().with("open_menu"), anchor)
         .size(Size::Compact)
         .items(vec![
-            Item::new(labels::FILE).key_hint(&cx.key_open_file),
-            Item::new(labels::CAMERA).key_hint(&cx.key_open_camera),
+            Item::new(labels::OPEN_FILE).key_hint(&cx.key_open_file),
+            Item::new(labels::OPEN_CAMERA).key_hint(&cx.key_open_camera),
         ])
         .show(ui);
     match out.chosen {

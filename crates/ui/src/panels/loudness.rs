@@ -7,15 +7,9 @@ use crate::shell::Cx;
 use crate::theme::{self, TextToken};
 use crate::widgets::font;
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Color32, CornerRadius, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Color32, CornerRadius, Rect, Ui, pos2, vec2};
 
-/// Height of each of the two caption lines.
-const CAPTION_HEIGHT: f32 = 18.0;
-const CELL_HEIGHT: f32 = 36.0;
 const GRID_GAP: f32 = theme::SPACE_2;
-const PAD_TOP: f32 = 8.0;
-/// The unit has its own slot, so every value ends at the same x and "dBTP" never touches the edge.
-const UNIT_SLOT: f32 = 32.0;
 /// Times in the span line are Mono, as in the fact strip.
 const TIME_TEXT: TextToken = theme::METER_SCALE;
 
@@ -23,15 +17,16 @@ const TIME_TEXT: TextToken = theme::METER_SCALE;
 pub fn cells(section: Rect) -> [Rect; 4] {
     let inner = section.shrink2(vec2(theme::SPACE_5, 0.0));
     let width = (inner.width() - GRID_GAP) / 2.0;
-    let top = section.top() + PAD_TOP + 2.0 * CAPTION_HEIGHT + GRID_GAP;
+    let top =
+        section.top() + theme::LOUDNESS_PAD_TOP + 2.0 * theme::LOUDNESS_CAPTION_HEIGHT + GRID_GAP;
     std::array::from_fn(|i| {
         let (col, row) = ((i % 2) as f32, (i / 2) as f32);
         Rect::from_min_size(
             pos2(
                 inner.left() + col * (width + GRID_GAP),
-                top + row * (CELL_HEIGHT + GRID_GAP),
+                top + row * (theme::LOUDNESS_CELL_HEIGHT + GRID_GAP),
             ),
-            vec2(width, CELL_HEIGHT),
+            vec2(width, theme::LOUDNESS_CELL_HEIGHT),
         )
     })
 }
@@ -86,8 +81,7 @@ fn span_line(cx: &Cx) -> Option<(String, Vec<String>)> {
     let at = cx.vm.loudness.counted_from?;
     let from = if cx.vm.session == Session::Live {
         // A camera counts time since open, with no frame field.
-        let s = at.max(0.0) as u64;
-        format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+        crate::clock::hms(at.max(0.0) as u64)
     } else {
         timecode_at(t, at)
     };
@@ -105,7 +99,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let limit = cx.vm.audio.true_peak_limit_dbtp;
     let has_audio = !cx.vm.audio.channels.is_empty();
     let left = rect.left() + theme::SPACE_5;
-    let line_y = |i: f32| rect.top() + PAD_TOP + (i + 0.5) * CAPTION_HEIGHT;
+    let line_y =
+        |i: f32| rect.top() + theme::LOUDNESS_PAD_TOP + (i + 0.5) * theme::LOUDNESS_CAPTION_HEIGHT;
     let source = if l.source.is_empty() {
         labels::LOUDNESS.to_owned()
     } else {
@@ -133,12 +128,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     for (cell, (caption, value, unit, is_peak)) in cells(rect).iter().zip(entries) {
         let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
         ui.painter().rect_filled(*cell, radius, theme::SURFACE_BASE);
-        ui.painter().rect_stroke(
-            *cell,
-            radius,
-            Stroke::new(1.0, theme::EDGE_SOFT),
-            StrokeKind::Inside,
-        );
+        crate::widgets::border(ui.painter(), *cell, radius, theme::EDGE_SOFT);
         let pad = theme::READOUT_CELL_PAD;
         let cy = cell.center().y;
         let paint = |x: f32, align_right: bool, t: &str, token: &TextToken, color: Color32| {
@@ -167,7 +157,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             ),
             None => (labels::NO_VALUE.to_owned(), theme::TEXT_MUTED),
         };
-        let slot_left = cell.right() - pad - UNIT_SLOT;
+        let slot_left = cell.right() - pad - theme::LOUDNESS_UNIT_SLOT;
         paint(slot_left - 4.0, true, &shown, &theme::READOUT, color);
         paint(slot_left, false, unit, &theme::LABEL, theme::TEXT_MUTED);
     }

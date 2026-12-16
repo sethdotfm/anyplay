@@ -3,7 +3,7 @@
 //! holds the parts that need no libmpv.
 
 use anyplay_meters::graph::Monitor;
-use anyplay_meters::model::{ChannelMeter, MeterEvent};
+use anyplay_meters::model::{ChannelMeter, MeterEvent, MeterEventKind};
 use anyplay_meters::parse::{
     Loudness as TapLoudness, LoudnessSource, integrated_reading, window_reading,
 };
@@ -30,6 +30,8 @@ pub struct AudioSnapshot {
     pub channels_not_shown: u32,
     /// Clip and no-signal ranges of the meters since the last reset.
     pub events: Vec<MeterEvent>,
+    /// Events past the model's cap, as (kind, channel from 1, count). The count goes on.
+    pub uncounted_events: Vec<(MeterEventKind, u32, u64)>,
     pub loudness: Option<TapLoudness>,
     pub source: LoudnessSource,
 }
@@ -53,6 +55,8 @@ pub struct AudioView {
     pub faults: Vec<Fault>,
     /// The same faults with their ranges, and the true peak.
     pub events: Vec<FaultEvent>,
+    /// Events that the meter model did not keep: (kind, channel, count), for the count of an entry.
+    pub uncounted: Vec<(EventKind, usize, u64)>,
 }
 
 impl AudioView {
@@ -62,6 +66,7 @@ impl AudioView {
             loudness: Loudness::default(),
             faults: Vec::new(),
             events: Vec::new(),
+            uncounted: Vec::new(),
         }
     }
 }
@@ -259,6 +264,17 @@ impl AudioState {
             loudness,
             faults,
             events,
+            uncounted: snap
+                .uncounted_events
+                .iter()
+                .map(|&(kind, channel, n)| {
+                    let kind = match kind {
+                        MeterEventKind::Clip => EventKind::Clip,
+                        MeterEventKind::NoSignal => EventKind::NoSignal,
+                    };
+                    (kind, channel as usize, n)
+                })
+                .collect(),
         }
     }
 }

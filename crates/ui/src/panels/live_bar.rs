@@ -6,13 +6,9 @@ use crate::model::Selector;
 use crate::shell::{Cx, LiveSelector};
 use crate::theme;
 use crate::widgets::menu::{Item, Menu};
-use crate::widgets::{Elide, elide, focus_ring, font, text};
-use egui::{
-    CornerRadius, PointerButton, Rect, Role, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo,
-    pos2, vec2,
-};
-
-const TAG_HEIGHT: f32 = 24.0;
+use crate::widgets::{caret, focus_ring, font, text};
+use egui::text::{LayoutJob, TextFormat};
+use egui::{CornerRadius, PointerButton, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 
 #[derive(Clone, Copy, Debug)]
 pub struct BarLayout {
@@ -26,8 +22,8 @@ pub fn layout(band: Rect, tag_width: f32) -> BarLayout {
     let left = band.left() + theme::SPACE_5;
     let cy = band.center().y;
     let tag = Rect::from_min_size(
-        pos2(left, cy - TAG_HEIGHT / 2.0),
-        vec2(tag_width, TAG_HEIGHT),
+        pos2(left, cy - theme::LIVE_TAG_HEIGHT / 2.0),
+        vec2(tag_width, theme::LIVE_TAG_HEIGHT),
     );
     let first = tag.right() + theme::SPACE_5;
     let width = (band.right() - theme::SPACE_5 - first - 2.0 * theme::SPACE_4) / 3.0;
@@ -82,45 +78,52 @@ fn selector_row(
     let p = ui.painter();
     let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     p.rect_filled(rect, radius, fill);
-    p.rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
+    crate::widgets::border(p, rect, radius, border);
     let value_color = if enabled {
         theme::TEXT
     } else {
         theme::TEXT_DISABLED
     };
-    text(
-        ui,
-        rect.min + vec2(theme::SPACE_5, 6.0),
-        caption,
-        &theme::LABEL,
-        theme::TEXT_MUTED,
-    );
-    // The value is cut in the middle so that it stays clear of the arrow and the end of a device
-    // name, which often tells two devices apart, stays visible.
+    // A device name from outside wraps (SPEC 7.11). The row keeps its height, so a name that
+    // does not fit under its caption moves the caption to the left and takes two lines.
     let room = rect.width() - 2.0 * theme::SPACE_5 - theme::SPACE_6;
-    let galley = elide(ui, value, &theme::BODY, value_color, room, Elide::Middle);
-    let cut = galley.text() != value;
-    ui.painter()
-        .galley(rect.min + vec2(theme::SPACE_5, 24.0), galley, value_color);
-    let c = pos2(rect.right() - theme::SPACE_5 - 4.0, rect.center().y);
-    ui.painter().add(Shape::convex_polygon(
-        vec![
-            c + vec2(-5.0, -3.0),
-            c + vec2(5.0, -3.0),
-            c + vec2(0.0, 4.0),
-        ],
-        theme::TEXT_MUTED,
-        Stroke::NONE,
-    ));
+    let one = ui
+        .painter()
+        .layout_no_wrap(value.to_owned(), font(&theme::BODY), value_color);
+    let cap =
+        ui.painter()
+            .layout_no_wrap(caption.to_owned(), font(&theme::LABEL), theme::TEXT_MUTED);
+    if one.size().x <= room {
+        let x = rect.left() + theme::SPACE_5;
+        ui.painter()
+            .galley(pos2(x, rect.top() + 6.0), cap, theme::TEXT_MUTED);
+        ui.painter()
+            .galley(pos2(x, rect.top() + 24.0), one, value_color);
+    } else {
+        let x = rect.left() + theme::SPACE_5;
+        let value_x = x + cap.size().x + theme::SPACE_4;
+        let mut job = LayoutJob::single_section(
+            value.to_owned(),
+            TextFormat::simple(font(&theme::BODY), value_color),
+        );
+        job.wrap.max_width = rect.right() - theme::SPACE_5 - theme::SPACE_6 - value_x;
+        job.wrap.break_anywhere = true;
+        job.wrap.max_rows = 2;
+        let galley = ui.painter().layout_job(job);
+        let cap_y = rect.center().y - cap.size().y / 2.0;
+        ui.painter().galley(pos2(x, cap_y), cap, theme::TEXT_MUTED);
+        let y = rect.center().y - galley.size().y / 2.0;
+        ui.painter().galley(pos2(value_x, y), galley, value_color);
+    }
+    let c = pos2(
+        rect.right() - theme::SPACE_5 - theme::CARET_WIDTH / 2.0,
+        rect.center().y,
+    );
+    caret(ui.painter(), c, theme::TEXT_MUTED);
     if enabled && response.has_focus() {
         focus_ring(ui, rect);
     }
-    let pressed =
-        enabled && hovered && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary));
-    if cut {
-        response.on_hover_text(value);
-    }
-    pressed
+    enabled && hovered && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary))
 }
 
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
@@ -137,11 +140,11 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         CornerRadius::same(theme::RADIUS_MARK as u8),
         theme::SURFACE_BASE,
     );
-    ui.painter().rect_stroke(
+    crate::widgets::border(
+        ui.painter(),
         l.tag,
         CornerRadius::same(theme::RADIUS_MARK as u8),
-        Stroke::new(1.0, theme::EDGE_SOFT),
-        StrokeKind::Inside,
+        theme::EDGE_SOFT,
     );
     let g = ui
         .painter()

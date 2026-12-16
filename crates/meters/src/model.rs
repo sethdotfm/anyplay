@@ -100,6 +100,8 @@ struct Channel {
     silent_s: f64,
     silent_start_pts: Option<f64>,
     closed: Vec<MeterEvent>,
+    /// Closed events that the cap did not keep, as (clips, silences).
+    uncounted: (u64, u64),
     open_clip: Option<MeterEvent>,
     open_silence: Option<MeterEvent>,
     /// Frame counter and pts of the last applied frame, for joining and for closing at a seek.
@@ -115,6 +117,7 @@ impl Channel {
             silent_s: 0.0,
             silent_start_pts: None,
             closed: Vec::new(),
+            uncounted: (0, 0),
             open_clip: None,
             open_silence: None,
             last_frame: None,
@@ -124,8 +127,8 @@ impl Channel {
     /// Ends both open ranges at `end`.
     fn close_all(&mut self, end: f64) {
         let (clip, silence) = (self.open_clip.take(), self.open_silence.take());
-        close(&mut self.closed, clip, end);
-        close(&mut self.closed, silence, end);
+        close(&mut self.closed, &mut self.uncounted, clip, end);
+        close(&mut self.closed, &mut self.uncounted, silence, end);
     }
 }
 
@@ -224,7 +227,7 @@ impl MeterModel {
                         // its last frame ended.
                         let old = c.open_clip.take();
                         let end = c.last_frame.map_or(pts, |(_, p)| p + dur);
-                        close(&mut c.closed, old, end);
+                        close(&mut c.closed, &mut c.uncounted, old, end);
                         c.open_clip = Some(MeterEvent {
                             kind: MeterEventKind::Clip,
                             channel: i as u32 + 1,
@@ -237,7 +240,7 @@ impl MeterModel {
                 }
             } else {
                 let old = c.open_clip.take();
-                close(&mut c.closed, old, pts);
+                close(&mut c.closed, &mut c.uncounted, old, pts);
             }
 
             if peak < NO_SIGNAL_DB {
@@ -260,7 +263,7 @@ impl MeterModel {
                 c.silent_start_pts = None;
                 m.no_signal = false;
                 let old = c.open_silence.take();
-                close(&mut c.closed, old, pts);
+                close(&mut c.closed, &mut c.uncounted, old, pts);
             }
             c.last_frame = Some((frame.frame, pts));
 
@@ -312,6 +315,22 @@ impl MeterModel {
         out
     }
 
+    /// Closed events that the `MAX_EVENTS` cap did not keep, as (kind, channel from 1, count), so a
+    /// count of occurrences keeps counting past the cap.
+    pub fn uncounted_events(&self) -> Vec<(MeterEventKind, u32, u64)> {
+        let mut out = Vec::new();
+        for (i, c) in self.channels.iter().enumerate() {
+            let channel = i as u32 + 1;
+            if c.uncounted.0 > 0 {
+                out.push((MeterEventKind::Clip, channel, c.uncounted.0));
+            }
+            if c.uncounted.1 > 0 {
+                out.push((MeterEventKind::NoSignal, channel, c.uncounted.1));
+            }
+        }
+        out
+    }
+
     /// RESET: clears highest peaks, clips and fault times. Bars and holds keep following the
     /// signal.
     pub fn reset(&mut self) {
@@ -323,6 +342,7 @@ impl MeterModel {
             c.silent_s = 0.0;
             c.silent_start_pts = None;
             c.closed.clear();
+            c.uncounted = (0, 0);
             c.open_clip = None;
             c.open_silence = None;
         }
@@ -330,11 +350,20 @@ impl MeterModel {
 }
 
 /// A free function so a caller can hold `&mut c.meter` while it closes a range.
-fn close(closed: &mut Vec<MeterEvent>, open: Option<MeterEvent>, end: f64) {
+fn close(
+    closed: &mut Vec<MeterEvent>,
+    uncounted: &mut (u64, u64),
+    open: Option<MeterEvent>,
+    end: f64,
+) {
     if let Some(mut e) = open {
         e.end = Some(end);
         if closed.len() < MAX_EVENTS {
             closed.push(e);
+        } else if e.kind == MeterEventKind::Clip {
+            uncounted.0 += 1;
+        } else {
+            uncounted.1 += 1;
         }
     }
 }
@@ -380,6 +409,22 @@ mod tests {
 
     fn silent() -> ChannelLevel {
         level(f32::NEG_INFINITY, f32::NEG_INFINITY)
+    }
+
+    #[test]
+    fn events_past_the_cap_are_still_counted() {
+        let mut m = MeterModel::new(1);
+        let runs = MAX_EVENTS as u64 + 5;
+        for k in 0..runs {
+            m.push_frame(frame(2 * k, &[level(0.0, -3.0)]));
+            m.push_frame(frame(2 * k + 1, &[level(-20.0, -23.0)]));
+            // The queue holds about a second of frames, so apply them as they come.
+            m.update(k as f64, f64::MAX);
+        }
+        assert_eq!(m.events().len(), MAX_EVENTS);
+        assert_eq!(m.uncounted_events(), vec![(MeterEventKind::Clip, 1, 5)]);
+        m.reset();
+        assert!(m.uncounted_events().is_empty());
     }
 
     #[test]

@@ -127,6 +127,8 @@ labels! {
         LUFS = "LUFS";
         MBPS = "Mb/s";
         HZ = "Hz";
+        KHZ = "kHz";
+        KBPS = "kb/s";
         BIT = "bit";
         LU = "LU";
         CD_M2 = "cd/m2";
@@ -244,9 +246,7 @@ labels! {
         KEY_CMD = "Cmd";
         KEY_CTRL = "Ctrl";
         KEY_SHIFT = "Shift";
-        KEY_I = "I";
         KEY_O = "O";
-        KEY_X = "X";
         KEY_W = "W";
         KEY_A = "A";
     }
@@ -272,6 +272,16 @@ pub fn all() -> impl Iterator<Item = (&'static str, &'static str)> {
 /// Joins key names with "+", for example `shortcut(&[modifier(), KEY_O])`.
 pub fn shortcut(keys: &[&str]) -> String {
     keys.join("+")
+}
+
+/// A number and its unit, for example "48 kHz".
+pub fn with_unit(value: impl std::fmt::Display, unit: &str) -> String {
+    format!("{value} {unit}")
+}
+
+/// "16 CH".
+pub fn channel_count(channels: u32) -> String {
+    CHANNEL_COUNT.replace("{n}", &channels.to_string())
 }
 
 pub fn ch(channel: usize) -> String {
