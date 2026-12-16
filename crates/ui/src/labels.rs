@@ -39,7 +39,9 @@ labels! {
         TAB_METADATA = "METADATA";
         PLAY_IN_THIS_WINDOW = "PLAY IN THIS WINDOW";
         OPEN_NEW_WINDOW = "OPEN NEW WINDOW";
-        OPTIONS = "OPTIONS";
+        SETTINGS = "SETTINGS";
+        ON = "ON";
+        OFF = "OFF";
         COLOR_CORRECTION = "COLOR CORRECTION";
         CHECKERBOARD = "CHECKERBOARD";
         BLACK = "BLACK";
@@ -194,7 +196,9 @@ labels! {
         HELP_MEASURE = "Reads the whole file. This can take a long time.";
         ZONE_CLOSES_FILE = "Closes the current file.";
         ZONE_KEEPS_FILE = "Keeps the current file open.";
+        ANYPLAY = "AnyPlay";
         HWDEC_NOTE = "Applies at the next open.";
+        COLOR_NOTE = "Uses the display profile.";
         HELP_SPEED = "Drag to set the speed. Press two times to set 1.00\u{00d7}.";
         HELP_CAMERA_MAC = "Open System Settings, then Privacy and Security, then Camera.";
         HELP_CAMERA_WINDOWS = "Open Settings, then Privacy and security, then Camera.";
@@ -304,14 +308,19 @@ pub fn mono_tracks(first: usize, last: usize) -> String {
         .replace("{b}", &last.to_string())
 }
 
-/// The hover text of the version: version, commit and date, or UNKNOWN BUILD with no git.
+/// The last line of the settings panel: product and version, then commit and date, or UNKNOWN BUILD with no git.
 pub fn build(version: &str, commit_and_date: Option<(&str, &str)>) -> String {
+    let name = [ANYPLAY, version]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
     match commit_and_date {
-        Some((commit, date)) => [version, commit, date]
+        Some((commit, date)) => [name.as_str(), commit, date]
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join(SEPARATOR),
-        None => [version, UNKNOWN_BUILD].join(SEPARATOR),
+        None => [name.as_str(), UNKNOWN_BUILD].join(SEPARATOR),
     }
 }

@@ -714,15 +714,21 @@ fn tabs_area_taller_than_before() {
 
 #[test]
 fn no_settings_sheet() {
-    // The settings live in the top bar. No label names a sheet, and Cmd/Ctrl+, does nothing.
-    assert!(labels::all().all(|(_, text)| text != "SETTINGS"));
+    // SETTINGS is one button that opens a panel under it, never a sheet over the window, and
+    // Cmd/Ctrl+, does nothing.
+    assert_eq!(
+        labels::all()
+            .filter(|(_, text)| *text == "SETTINGS")
+            .count(),
+        1
+    );
     for size in SIZES {
         let mut vm = testing::normal_file();
         vm.settings_open = true;
         let mut h = harness(vm, size);
         h.run();
         let r = regions(&h);
-        assert!(h.query_by_label("SETTINGS").is_none());
+        assert_eq!(h.query_all_by_label("SETTINGS").count(), 1);
         // Nothing covers the window: the regions under a sheet still take presses.
         h.get_by_label(labels::PLAY).click();
         h.run();

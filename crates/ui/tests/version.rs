@@ -35,7 +35,7 @@ fn painted(h: &Harness<'_, Panel>, text: &str) -> egui::Rect {
 }
 
 #[test]
-fn top_bar_shows_version() {
+fn version_is_the_last_line_of_the_settings_panel() {
     for (vm, size) in [
         (testing::normal_file(), W1440),
         (testing::faulty_file(), W1280),
@@ -43,54 +43,46 @@ fn top_bar_shows_version() {
     ] {
         let mut h = bar(built(vm, known()), size);
         h.run();
-        let version = painted(&h, "0.1.0");
-        assert_eq!(text_color(&h, "0.1.0"), Some(theme::TEXT_MUTED));
-        // At the right end: right of the name and summary, left of the settings (or OPTIONS).
-        let settings = h
-            .query_by_label(labels::PLAY_ON_OPEN)
-            .or_else(|| h.query_by_label(labels::OPTIONS))
-            .expect("settings in the bar")
-            .rect();
+        // Not in the bar while the panel is closed.
         assert!(
-            version.right() <= settings.left(),
-            "{version:?} {settings:?}"
+            !texts(&h).iter().any(|t| t.contains("0.1.0")),
+            "{:?}",
+            texts(&h)
         );
-        assert!(version.top() >= 0.0 && version.bottom() <= anyplay_ui::shell::TOP_BAR_HEIGHT);
+        h.get_by_label(labels::SETTINGS).click();
+        h.run();
+        h.run();
+        let full = "AnyPlay 0.1.0 \u{b7} a1b2c3d \u{b7} 2026-12-16";
+        let line = painted(&h, full);
+        assert_eq!(text_color(&h, full), Some(theme::TEXT_MUTED));
         for (text, r) in text_rects(&h) {
-            if r.left() < settings.left() && text != "0.1.0" {
+            if text != full {
                 assert!(
-                    r.right() <= version.left(),
-                    "{text} at {r:?} runs under the version"
+                    r.bottom() <= line.top() + 1.0,
+                    "{text} at {r:?} is under the build"
                 );
             }
         }
     }
-    // No version in the model, no text.
-    let mut h = bar(testing::normal_file(), W1440);
-    h.run();
-    assert!(!texts(&h).iter().any(|t| t.is_empty()));
-}
-
-#[test]
-fn version_hover_shows_commit_and_date() {
-    let mut h = bar(built(testing::normal_file(), known()), W1440);
-    h.run();
-    let full = "0.1.0 \u{b7} a1b2c3d \u{b7} 2026-12-16";
-    assert!(h.query_by_label(full).is_none(), "hover text before hover");
-    h.hover_at(painted(&h, "0.1.0").center());
-    h.run_steps(15);
-    assert!(h.query_by_label(full).is_some(), "no build on hover");
-
-    // A build with no git names the version and says the build is unknown.
+    // A build with no git says so.
     let mut h = bar(built(testing::normal_file(), None), W1440);
     h.run();
-    h.hover_at(painted(&h, "0.1.0").center());
-    h.run_steps(15);
-    let unknown = format!("0.1.0{}{}", labels::SEPARATOR, labels::UNKNOWN_BUILD);
-    assert!(
-        h.query_by_label(&unknown).is_some(),
-        "no UNKNOWN BUILD on hover"
+    h.get_by_label(labels::SETTINGS).click();
+    h.run();
+    h.run();
+    let unknown = format!(
+        "AnyPlay 0.1.0{}{}",
+        labels::SEPARATOR,
+        labels::UNKNOWN_BUILD
     );
+    assert!(texts(&h).contains(&unknown), "{:?}", texts(&h));
+    // No version in the model, no line.
+    let mut h = bar(testing::normal_file(), W1440);
+    h.run();
+    h.get_by_label(labels::SETTINGS).click();
+    h.run();
+    h.run();
+    assert!(!texts(&h).iter().any(|t| t.starts_with("AnyPlay")));
 }
 
 #[test]
