@@ -2,6 +2,7 @@ pub mod button;
 pub mod graph;
 pub mod menu;
 pub mod readout_table;
+pub mod segment;
 
 use crate::{fonts, theme::TextToken};
 

@@ -34,12 +34,10 @@ pub struct ViewState {
     pub drop_pointer: Option<Pos2>,
     /// The open selector of the live input bar.
     pub live_open: Option<LiveSelector>,
-    /// The OPTIONS menu of a narrow top bar.
-    pub options_open: bool,
-    /// The AUDIO OUTPUT list, in the top bar or in OPTIONS.
+    /// The SETTINGS panel under the top bar.
+    pub settings_open: bool,
+    /// The AUDIO OUTPUT list in the SETTINGS panel.
     pub audio_output_open: bool,
-    /// The ALPHA BACKGROUND list, in the top bar or in OPTIONS.
-    pub alpha_background_open: bool,
     /// The speed button's list of speeds.
     pub speed_menu: bool,
     /// A press on the speed button is held.
