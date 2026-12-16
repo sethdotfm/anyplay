@@ -279,6 +279,8 @@ pub const ANNUNCIATOR_HEIGHT: f32 = 40.0;
 pub const ALARM_SIDEBAR_WIDTH: f32 = 168.0;
 pub const ALARM_SIDEBAR_PAD: f32 = SPACE_4;
 pub const ALARM_LEVEL_BAR_WIDTH: f32 = 4.0;
+pub const ALARM_ENTRY_PAD_Y: f32 = SPACE_3;
+pub const ALARM_ENTRY_GAP: f32 = SPACE_4;
 /// The line under the selected tab.
 pub const TAB_LINE_HEIGHT: f32 = 2.0;
 /// The tab strip, divider included.

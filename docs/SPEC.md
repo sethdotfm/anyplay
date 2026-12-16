@@ -205,12 +205,14 @@ The right column has a drag handle on its left edge. The operator drags it to se
 
 ### 7.4 Alarm sidebar
 
-The alarm sidebar is the one place that lists every active caution and warning. Section 9 says which states have an annunciator. Where other sections say "fault strip" or "Strip", they mean this sidebar.
+The alarm sidebar is a record of the cautions and warnings that happened in this session. Section 9 says which states have an entry. Where other sections say "fault strip" or "Strip", they mean this sidebar.
 
-- The sidebar always holds its width, so the picture does not move when an alarm comes or goes. With no active state it shows one dark annunciator, "NO ALARM".
-- One annunciator per row, newest at the top, in reverse order of first occurrence. Every active alarm has a row: there is no "+n MORE". When the rows do not fit, the column scrolls.
-- A row has the level color bar on its left edge (yellow for a caution, red for a warning), the label, and the time of the first occurrence when the state has one. The label is the text that goes with the color.
-- A press on a row goes to the evidence. For a state with a time (clip, decode error, dropped frames) the playhead moves to the first occurrence. For a state with a value (assumed color tag, stats not available) the related tab opens.
+- The sidebar always holds its width, so the picture does not move when an alarm comes. With no alarm it shows one dark box, "NO ALARM".
+- One entry for each kind and channel set (for example CLIP on CH 2). A repeat adds to the count and keeps the time of the first occurrence. Each occurrence keeps its own timeline mark. There is no "+n MORE". When the entries do not fit, the column scrolls.
+- Order: warnings, then cautions. In a level, states of the whole file come first, then entries by the time of the first occurrence, earliest first.
+- An entry has the level color bar on its left edge and up to five lines: the kind, the data (channel and highest peak, a source, or a frame count), the count ("3 TIMES, FIRST", only above one), the time of the first occurrence, and "TO" with the end of a range. A fault that is still active reads "FROM" with its start. Times are file timecode, or `HH:MM:SS.mmm` from zero when the file has none. A state of the whole file has no time line.
+- A press on an entry with a time moves the playhead to the start of the first occurrence. A press on a state of the whole file opens the related tab.
+- An entry stays until RESET or the next open. The meters show the present state, and the sidebar shows what happened.
 
 ### 7.5 Meters and the mode row
 
@@ -403,7 +405,7 @@ Normal is grey. This table is the complete list of states that have amber or red
 
 | State and label | Level | Strip | Also shown | Trigger | Clears |
 | --- | --- | --- | --- | --- | --- |
-| CH n NO SIGNAL | Caution | Yes | Channel number | Sample peak below -90 dBFS for 2 s of playback | When level returns |
+| CH n NO SIGNAL | Caution | Yes | Channel number | Sample peak below -90 dBFS for 2 s of playback | RESET (the meter shows the present level) |
 | CH n CLIP | Warning | Yes | Clip light, fault mark | Sample peak at or above -0.1 dBFS | RESET |
 | Level above true-peak limit | Caution | No | Amber bar segment, true peak cell | True peak above -1 dBTP (setting) | When level falls |
 | TRUE PEAK | Warning | Yes | True peak cell | True peak above 0.0 dBTP | RESET |
@@ -434,7 +436,7 @@ Five faults have a place in time: CH n CLIP, TRUE PEAK, CH n NO SIGNAL, DROPPED 
 - **Time.** Seconds in the file's time base, the same value as the playhead. A panel prints it as file timecode, or as time from zero when the file has none.
 - **Occurrences.** The view model also holds the events grouped by kind and channel set. Each group has a count, the first start and end, the highest peak and the total frames, in order of first start. The clips of ANALYZE FILE replace the live clips that overlap them (within 0.25 s on the same channel). RESET and the next open clear the events.
 
-The events are the model only. The ranked sidebar and the timeline ranges that draw them are separate work.
+The sidebar (section 7.4) draws the occurrences. The timeline ranges that draw the events are separate work.
 
 A file or live input with no audio is not a fault. The meter area shows the grey note "NO AUDIO" (section 7.5).
 

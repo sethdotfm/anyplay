@@ -55,6 +55,12 @@ labels! {
     // Alarm sidebar and picture area states (SPEC 9) and the sidebar itself (SPEC 7.4).
     STATES {
         NO_ALARM = "NO ALARM";
+        CLIP = "CLIP";
+        TIMES_FIRST = "{n} TIMES, FIRST";
+        FROM_TIME = "FROM {t}";
+        TO_TIME = "TO {t}";
+        FRAMES_COUNT = "{n} FRAMES";
+        FRAME_ONE = "1 FRAME";
         CH_NO_SIGNAL = "CH {n} NO SIGNAL";
         NO_SIGNAL = "NO SIGNAL";
         CH_CLIP = "CH {n} CLIP";
@@ -248,6 +254,25 @@ pub fn ch(channel: usize) -> String {
 
 pub fn ch_no_signal(channel: usize) -> String {
     CH_NO_SIGNAL.replace("{n}", &channel.to_string())
+}
+
+pub fn times_first(count: usize) -> String {
+    TIMES_FIRST.replace("{n}", &count.to_string())
+}
+
+pub fn from_time(time: &str) -> String {
+    FROM_TIME.replace("{t}", time)
+}
+
+pub fn to_time(time: &str) -> String {
+    TO_TIME.replace("{t}", time)
+}
+
+pub fn frames_count(frames: u64) -> String {
+    match frames {
+        1 => FRAME_ONE.to_owned(),
+        n => FRAMES_COUNT.replace("{n}", &n.to_string()),
+    }
 }
 
 pub fn ch_clip(channel: usize) -> String {
