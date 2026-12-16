@@ -6,7 +6,7 @@ use crate::session::{Factory, Player};
 use anyplay_player::{Core, Options};
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
-use anyplay_ui::model::{Selector, Settings as UiSettings};
+use anyplay_ui::model::{AlphaBackground, Selector, Settings as UiSettings};
 use serde_json::{Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -20,6 +20,18 @@ pub struct Settings {
     pub display_color_correction: bool,
     /// An mpv device name. `None` is the system default.
     pub audio_output: Option<String>,
+    /// Applies to the picture at once: the alpha pass draws it, not mpv.
+    pub alpha_background: AlphaBackground,
+}
+
+/// The words of the settings file, so the file stays readable and a label change cannot break it.
+fn alpha_background_word(a: AlphaBackground) -> &'static str {
+    match a {
+        AlphaBackground::Checkerboard => "checkerboard",
+        AlphaBackground::Black => "black",
+        AlphaBackground::White => "white",
+        AlphaBackground::Gray => "gray",
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +52,15 @@ impl Settings {
                 .get("audio_output")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            alpha_background: v
+                .get("alpha_background")
+                .and_then(Value::as_str)
+                .and_then(|w| {
+                    AlphaBackground::ALL
+                        .into_iter()
+                        .find(|a| alpha_background_word(*a) == w)
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -55,6 +76,7 @@ impl Settings {
                     .and_then(|i| devices.get(i))
                     .map(|d| d.name.clone());
             }
+            Setting::AlphaBackground(a) => self.alpha_background = a,
         }
     }
 
@@ -92,6 +114,7 @@ impl Settings {
                 options,
                 selected: Some(selected),
             },
+            alpha_background: self.alpha_background,
         }
     }
 }
@@ -202,6 +225,7 @@ impl Store {
             "hardware_decode": settings.hardware_decode,
             "display_color_correction": settings.display_color_correction,
             "audio_output": settings.audio_output,
+            "alpha_background": alpha_background_word(settings.alpha_background),
             "live": memory.to_json(),
         }))
         .map_err(io::Error::other)?;

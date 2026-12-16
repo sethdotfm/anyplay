@@ -1,7 +1,8 @@
-//! The settings sheet of SPEC 7.12: a modal panel with the four settings.
+//! The settings sheet of SPEC 7.12: a modal panel with the five settings.
 
 use crate::action::{Action, Setting};
 use crate::labels;
+use crate::model::AlphaBackground;
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::button::{Button, Size};
@@ -19,32 +20,33 @@ const NOTE_HEIGHT: f32 = 20.0;
 pub struct SheetLayout {
     pub sheet: Rect,
     pub close: Rect,
-    /// Rows for PLAY ON OPEN, HARDWARE DECODE, DISPLAY COLOR CORRECTION and AUDIO OUTPUT.
-    pub rows: [Rect; 4],
+    /// Rows for PLAY ON OPEN, HARDWARE DECODE, DISPLAY COLOR CORRECTION, AUDIO OUTPUT and
+    /// ALPHA BACKGROUND.
+    pub rows: [Rect; 5],
     /// The controls at the right end of each row.
-    pub controls: [Rect; 4],
+    pub controls: [Rect; 5],
     pub note: Rect,
 }
 
 pub fn layout(window: Rect) -> SheetLayout {
     let pad = theme::S5;
     let row_h = theme::BUTTON_HEIGHT;
-    let height = pad + row_h + theme::S3 + 4.0 * row_h + 3.0 * theme::S3 + NOTE_HEIGHT + pad;
+    let height = pad + row_h + theme::S3 + 5.0 * row_h + 4.0 * theme::S3 + NOTE_HEIGHT + pad;
     let sheet = Rect::from_center_size(window.center(), vec2(SHEET_WIDTH, height));
     let close = Rect::from_min_size(
         pos2(sheet.right() - pad - 112.0, sheet.top() + pad),
         vec2(112.0, theme::BUTTON_COMPACT_HEIGHT),
     );
     let mut y = sheet.top() + pad + row_h + theme::S3;
-    let mut rows = [Rect::NOTHING; 4];
-    let mut controls = [Rect::NOTHING; 4];
+    let mut rows = [Rect::NOTHING; 5];
+    let mut controls = [Rect::NOTHING; 5];
     let mut note = Rect::NOTHING;
-    for i in 0..4 {
+    for i in 0..5 {
         rows[i] = Rect::from_min_size(
             pos2(sheet.left() + pad, y),
             vec2(sheet.width() - 2.0 * pad, row_h),
         );
-        let w = if i == 3 { SELECT_WIDTH } else { TOGGLE_WIDTH };
+        let w = if i >= 3 { SELECT_WIDTH } else { TOGGLE_WIDTH };
         controls[i] = Rect::from_min_size(pos2(rows[i].right() - w, y), vec2(w, row_h));
         y += row_h;
         if i == 1 {
@@ -68,10 +70,12 @@ pub fn layout(window: Rect) -> SheetLayout {
 pub fn show(ui: &mut Ui, cx: &mut Cx, window: Rect) {
     if !cx.vm.settings_open {
         cx.view.settings_audio_open = false;
+        cx.view.settings_alpha_open = false;
         return;
     }
     if ui.input(|i| i.key_pressed(Key::Escape)) {
         cx.view.settings_audio_open = false;
+        cx.view.settings_alpha_open = false;
         cx.actions.push(Action::HideSettings);
         return;
     }
@@ -112,6 +116,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, window: Rect) {
                     .pressed
             }) {
                 cx.view.settings_audio_open = false;
+                cx.view.settings_alpha_open = false;
                 cx.actions.push(Action::HideSettings);
             }
 
@@ -120,6 +125,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, window: Rect) {
                 labels::HARDWARE_DECODE,
                 labels::DISPLAY_COLOR_CORRECTION,
                 labels::AUDIO_OUTPUT,
+                labels::ALPHA_BACKGROUND,
             ];
             for (row, name) in l.rows.iter().zip(names) {
                 text(
@@ -176,15 +182,37 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, window: Rect) {
                     .pressed
             }) {
                 cx.view.settings_audio_open = !open;
+                cx.view.settings_alpha_open = false;
             }
+
+            let open = cx.view.settings_alpha_open;
+            if at(ui, l.controls[4], |ui| {
+                Button::new(s.alpha_background.label())
+                    .width(SELECT_WIDTH)
+                    .selected(open)
+                    .show(ui)
+                    .pressed
+            }) {
+                cx.view.settings_alpha_open = !open;
+                cx.view.settings_audio_open = false;
+            }
+            // Drawn last, so an open list covers the rows under it.
             if cx.view.settings_audio_open {
                 audio_list(ui, cx, l.controls[3]);
+            }
+            if cx.view.settings_alpha_open {
+                alpha_list(ui, cx, l.controls[4]);
             }
         });
 }
 
-fn audio_list(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
-    let s = &cx.vm.settings.audio_output;
+/// A list of choices under `anchor`. Returns the index of the pressed one.
+fn list<'a>(
+    ui: &mut Ui,
+    anchor: Rect,
+    names: impl Iterator<Item = &'a str>,
+    selected: Option<usize>,
+) -> Option<usize> {
     let mut chosen = None;
     egui::Frame::new()
         .fill(theme::PANEL)
@@ -198,10 +226,10 @@ fn audio_list(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
             ))),
             |ui| {
                 ui.spacing_mut().item_spacing = vec2(theme::S2, theme::S2);
-                for (i, name) in s.options.iter().enumerate() {
+                for (i, name) in names.enumerate() {
                     if Button::new(name)
                         .width(anchor.width())
-                        .selected(s.selected == Some(i))
+                        .selected(selected == Some(i))
                         .show(ui)
                         .pressed
                     {
@@ -210,8 +238,25 @@ fn audio_list(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
                 }
             },
         );
-    if let Some(i) = chosen {
+    chosen
+}
+
+fn audio_list(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
+    let s = &cx.vm.settings.audio_output;
+    if let Some(i) = list(ui, anchor, s.options.iter().map(String::as_str), s.selected) {
         cx.view.settings_audio_open = false;
         cx.actions.push(Action::SetSetting(Setting::AudioOutput(i)));
+    }
+}
+
+fn alpha_list(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
+    let current = cx.vm.settings.alpha_background;
+    let names = AlphaBackground::ALL.iter().map(|a| a.label());
+    let selected = AlphaBackground::ALL.iter().position(|a| *a == current);
+    if let Some(i) = list(ui, anchor, names, selected) {
+        cx.view.settings_alpha_open = false;
+        let choice = AlphaBackground::ALL[i];
+        cx.actions
+            .push(Action::SetSetting(Setting::AlphaBackground(choice)));
     }
 }

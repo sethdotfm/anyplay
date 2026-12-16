@@ -1,5 +1,6 @@
 //! One file per region. `shell.rs` calls each at its marked place with the region's rect.
 
+pub mod alpha_view;
 pub mod audio_tab;
 pub mod color_tab;
 pub mod drop_overlay;

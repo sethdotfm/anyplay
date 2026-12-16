@@ -6,6 +6,7 @@ use anyplay_app::settings::{
 use anyplay_capture::{AudioInput, Camera, Devices, Mode, Permission};
 use anyplay_player::Options;
 use anyplay_ui::action::Setting;
+use anyplay_ui::model::AlphaBackground;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -120,6 +121,7 @@ fn settings_round_trip() {
         hardware_decode: true,
         display_color_correction: true,
         audio_output: Some("coreaudio/Built-in \"Out\"\n\u{e9}".into()),
+        alpha_background: AlphaBackground::Gray,
     };
     let dv = devices();
     let mut m = Memory::default();
@@ -373,4 +375,69 @@ fn audio_devices_come_from_mpv() {
     for d in anyplay_app::settings::audio_devices() {
         assert!(!d.name.is_empty() && d.name != "auto" && !d.description.is_empty());
     }
+}
+
+#[test]
+fn settings_alpha_background_round_trips() {
+    // SPEC 7.12: the checkerboard is the default, also for a file from before the setting.
+    assert_eq!(
+        Settings::default().alpha_background,
+        AlphaBackground::Checkerboard
+    );
+    let d = dir("alpha");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(&path, r#"{"settings_version": 1, "play_on_open": true}"#).unwrap();
+    let store = Store::new(path.clone());
+    assert_eq!(
+        store.load().0.alpha_background,
+        AlphaBackground::Checkerboard
+    );
+
+    for choice in AlphaBackground::ALL {
+        let s = Settings {
+            alpha_background: choice,
+            ..Settings::default()
+        };
+        store.save(&s, &Memory::default()).unwrap();
+        assert_eq!(store.load().0, s, "{choice:?}");
+    }
+    // Saved as a word, so the file stays readable by a person.
+    let text = std::fs::read_to_string(&path).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["alpha_background"], "gray");
+
+    // An unknown word or the wrong type keeps the default, and the other values still load.
+    for bad in [r#""purple""#, "3", "null", r#""GRAY""#] {
+        std::fs::write(
+            &path,
+            format!(r#"{{"play_on_open": true, "alpha_background": {bad}}}"#),
+        )
+        .unwrap();
+        let s = store.load().0;
+        assert_eq!(s.alpha_background, AlphaBackground::Checkerboard, "{bad}");
+        assert!(s.play_on_open, "{bad}");
+    }
+
+    // The sheet's choice reaches the settings, the sheet's view, and the file at sheet close.
+    let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
+    p.set(Setting::AlphaBackground(AlphaBackground::White), &[]);
+    assert_eq!(
+        p.settings.view(&[]).alpha_background,
+        AlphaBackground::White
+    );
+    p.sheet_closed(&memory);
+    assert_eq!(
+        Store::new(path).load().0.alpha_background,
+        AlphaBackground::White
+    );
+    // It is not a core option: a change shows on the running picture, with no new open.
+    let white = Settings {
+        alpha_background: AlphaBackground::White,
+        ..Settings::default()
+    };
+    assert_eq!(
+        white.options(&[]).pairs(),
+        Settings::default().options(&[]).pairs()
+    );
 }

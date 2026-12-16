@@ -183,3 +183,12 @@ opengl
 driver
 install
 graphics
+alpha
+background
+checkerboard
+black
+white
+gray
+fill
+key
+view

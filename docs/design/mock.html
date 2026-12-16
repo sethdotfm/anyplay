@@ -13,6 +13,7 @@
   --tx-1: #d6d6d6; --tx-2: #9a9a9a; --tx-3: #6b6b6b;
   --sel: #4cc2d9; --caution: #e8a33a; --warning: #ef5350;
   --m-peak: #6e6e6e; --m-rms: #a8a8a8; --m-hold: #d6d6d6; --m-track: #1f1f1f;
+  --a-black: #000000; --a-white: #ffffff; --a-gray: #808080; --a-tile-l: #8c8c8c; --a-tile-d: #595959;
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px;
   --r: 4px; --h-btn: 48px; --h-transport: 64px;
 }
@@ -135,11 +136,24 @@ td .caution { color: var(--caution); font-weight: 600; font-family: "AHN"; font-
 .sel svg { width: 12px; height: 12px; fill: var(--tx-2); }
 .livetag { font: 600 14px/32px "AHN"; letter-spacing: .08em; padding: 0 var(--s3); border: 1px solid var(--tx-2); border-radius: var(--r); color: var(--tx-1); }
 
+/* alpha view: a track with alpha, here in FILL + KEY */
+.alphaview, .split { display: none; }
+.state-alpha .video img { display: none; }
+.state-alpha .alphaview { display: inline-flex; position: absolute; right: var(--s3); top: var(--s3); height: 40px; width: 152px; min-width: 0; padding: 0 var(--s3); }
+.state-alpha .split { display: grid; grid-template-columns: 1fr 1fr; position: absolute; inset: 0; }
+.half { display: flex; align-items: center; justify-content: center; min-width: 0; }
+.half .pic { width: 100%; aspect-ratio: 16 / 9; position: relative; }
+.pic.fill { background-color: var(--a-tile-d); background-image: conic-gradient(var(--a-tile-l) 25%, var(--a-tile-d) 0 50%, var(--a-tile-l) 0 75%, var(--a-tile-d) 0); background-size: 32px 32px; }
+.pic.key { background: var(--a-black); }
+.pic .l3 { position: absolute; left: 8%; bottom: 14%; width: 56%; height: 16%; border-radius: 4px; display: flex; align-items: center; padding-left: 4%; font: 600 15px/1 "AHN"; letter-spacing: .04em; }
+.pic.fill .l3 { background: #2b4f8c; color: #f0f0f0; }
+.pic.key .l3 { background: var(--a-white); color: transparent; }
+
 .note { color: #888; font: 13px system-ui; padding: 12px; }
 </style>
 </head>
 <body>
-<p class="note">Reference mock for the egui build. All values are synthetic. States: <a href="#main" style="color:#aaa">main</a> · <a href="#normal" style="color:#aaa">normal</a> · <a href="#empty" style="color:#aaa">empty</a> · <a href="#drop" style="color:#aaa">drop</a> · <a href="#live" style="color:#aaa">live</a></p>
+<p class="note">Reference mock for the egui build. All values are synthetic. States: <a href="#main" style="color:#aaa">main</a> · <a href="#normal" style="color:#aaa">normal</a> · <a href="#empty" style="color:#aaa">empty</a> · <a href="#drop" style="color:#aaa">drop</a> · <a href="#live" style="color:#aaa">live</a> · <a href="#alpha" style="color:#aaa">alpha</a></p>
 <div class="win" id="win">
   <header class="top">
     <button class="btn">OPEN</button>
@@ -157,7 +171,12 @@ td .caution { color: var(--caution); font-weight: 600; font-family: "AHN"; font-
     <section class="left">
       <div class="video">
         <img src="frame.jpg" alt="Video frame (synthetic test pattern)">
-        <div class="badges"><span class="badge">BT.709 · LIMITED</span><span class="badge">SDR</span></div>
+        <div class="split" aria-label="Synthetic lower third with alpha: fill left, key right">
+          <div class="half"><div class="pic fill"><div class="l3">SYNTHETIC LOWER THIRD</div></div></div>
+          <div class="half"><div class="pic key"><div class="l3">SYNTHETIC LOWER THIRD</div></div></div>
+        </div>
+        <div class="badges"><span class="badge">BT.709 · LIMITED</span><span class="badge">SDR</span><span class="badge alphabadge" style="display:none">ALPHA</span></div>
+        <button class="btn on alphaview" title="Alpha view (A)">FILL + KEY</button>
       </div>
       <div class="timeline">
         <div class="track">
@@ -214,12 +233,12 @@ td .caution { color: var(--caution); font-weight: 600; font-family: "AHN"; font-
         <nav class="tabs"><button class="btn">FILE</button><button class="btn on">VIDEO</button><button class="btn">AUDIO</button><button class="btn">COLOR</button><button class="btn">METADATA</button></nav>
         <div class="panel">
           <table class="num">
-            <tr><td>Codec</td><td class="num">ProRes 422 HQ</td></tr>
+            <tr><td>Codec</td><td class="num" id="codec">ProRes 422 HQ</td></tr>
             <tr><td>Frame size</td><td class="num">3840 × 2160</td></tr>
             <tr><td>Frame rate</td><td class="num">29.97 fps · CFR</td></tr>
             <tr><td>Bit rate, stream</td><td class="num">707.3 Mb/s</td></tr>
             <tr><td>Bit rate, file</td><td class="num">731.9 Mb/s</td></tr>
-            <tr><td>Pixel format</td><td class="num">yuv422p10le</td></tr>
+            <tr><td>Pixel format</td><td class="num" id="pixfmt">yuv422p10le</td></tr>
             <tr><td>Scan</td><td class="num">Progressive</td></tr>
             <tr><td>Start timecode</td><td class="num">10:00:00;00</td></tr>
           </table>
@@ -266,12 +285,16 @@ const apply = () => {
   const s = location.hash.slice(1) || 'main';
   document.getElementById('win').className = 'win state-' + s;
   const live = s === 'live';
-  faults.innerHTML = s === 'normal' || live ? '<div class="ann">NO FAULTS</div>' : s === 'empty' ? '' : faultHTML;
-  q('.fname').textContent = live ? 'FaceTime HD Camera' : 'A003C012_261214_R1KQ.mxf';
-  q('.fsub').textContent = live ? 'LIVE · 1920 × 1080 · 30 fps · 2 CH' : 'MXF OP1a · 00:12:41:07 · 18.4 GB';
+  faults.innerHTML = s === 'normal' || live || s === 'alpha' ? '<div class="ann">NO FAULTS</div>' : s === 'empty' ? '' : faultHTML;
+  q('.alphabadge').style.display = s === 'alpha' ? '' : 'none';
+  const alpha = s === 'alpha';
+  q('.fname').textContent = live ? 'FaceTime HD Camera' : alpha ? 'GFX_LOWER_THIRD_v3.mov' : 'A003C012_261214_R1KQ.mxf';
+  q('.fsub').textContent = live ? 'LIVE · 1920 × 1080 · 30 fps · 2 CH' : alpha ? 'QuickTime · 00:00:10:00 · 412 MB' : 'MXF OP1a · 00:12:41:07 · 18.4 GB';
   q('.tc .big').textContent = live ? '00:03:12' : '10:04:41:13';
   q('.tc .small').textContent = live ? 'TIME SINCE OPEN' : 'FRAME ~ 6,977 · 29.97 DF';
   q('.measure').style.display = live ? 'none' : '';
+  q('#codec').textContent = alpha ? 'ProRes 4444' : 'ProRes 422 HQ';
+  q('#pixfmt').textContent = alpha ? 'yuva444p12le' : 'yuv422p10le';
 };
 addEventListener('hashchange', apply); apply();
 </script>

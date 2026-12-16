@@ -1091,7 +1091,7 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         assert!(clipped > -0.5, "clipped true peak {clipped}");
     }
 
-    const VIDEO_FILES: [&str; 16] = [
+    const VIDEO_FILES: [&str; 17] = [
         "h264_709.mp4",
         "h264_untagged.mp4",
         "h264_wrong_tags.mov",
@@ -1100,6 +1100,7 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         "hevc_hlg.mov",
         "prores422hq.mov",
         "prores_uhd.mov",
+        "prores4444_alpha.mov",
         "h264.avi",
         "h264.mxf",
         "vfr.mkv",
@@ -1147,6 +1148,15 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         assert_eq!(ex("vfr.mkv").vfr, Some(true));
         assert_eq!(ex("truncated.mp4").truncated, Some(true));
         assert!(by("h264_709.mp4").burn_in && by("prores422hq.mov").burn_in);
+        let alpha = by("prores4444_alpha.mov");
+        assert!(alpha.args.windows(2).any(|w| w == ["-profile:v", "4444"]));
+        assert!(
+            alpha
+                .args
+                .windows(2)
+                .any(|w| w == ["-pix_fmt", "yuva444p10le"])
+        );
+        assert!(alpha.video_filter.as_deref().unwrap().contains(":a='"));
         assert_eq!(
             by("not_media.txt").content.as_deref().map(|t| t.is_empty()),
             Some(false)
@@ -1274,6 +1284,15 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         assert_eq!(v("prores_uhd.mov").width, Some(3840));
         assert_eq!(v("prores_uhd.mov").height, Some(2160));
         assert_eq!(v("prores422hq.mov").codec.as_deref(), Some("prores"));
+        let alpha = v("prores4444_alpha.mov");
+        assert_eq!(alpha.codec.as_deref(), Some("prores"));
+        assert!(
+            alpha
+                .pix_fmt
+                .as_deref()
+                .is_some_and(|p| p.starts_with("yuva444p")),
+            "{alpha:?}"
+        );
         assert_eq!(v("h264.avi").codec.as_deref(), Some("h264"));
         assert_eq!(v("h264.mxf").codec.as_deref(), Some("h264"));
         for n in ["hevc10_hdr10.mkv", "hevc10_hdr10.mp4", "hevc_hlg.mov"] {
@@ -1284,6 +1303,44 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         assert!(cut.frame_count < cut.declared_frame_count, "{cut:?}");
         assert!(cut.frame_count.unwrap() > 0, "the cut leaves some frames");
         assert!(manifest.files["not_media.txt"].video.is_none());
+    }
+
+    /// The matte of the alpha clip: opaque left of x = 160 + n on frame n, clear right of it.
+    #[test]
+    #[ignore = "long"]
+    fn gen_media_alpha_matte_moves() {
+        let (dir, _) = media_set();
+        let file = dir.join("prores4444_alpha.mov");
+        for n in [0u32, 10, 49] {
+            let out = Command::new(ffmpeg_program())
+                .args(["-nostdin", "-v", "error", "-i"])
+                .arg(&file)
+                .args(["-vf", &format!("select=eq(n\\,{n}),alphaextract")])
+                .args(["-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "-"])
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let a = out.stdout;
+            assert_eq!(a.len(), 320 * 180);
+            let edge = 160 + n as usize;
+            for y in [0, 90, 179] {
+                assert_eq!(
+                    a[y * 320 + edge - 1],
+                    255,
+                    "frame {n}, row {y}, left of the edge"
+                );
+                assert_eq!(
+                    a[y * 320 + edge],
+                    0,
+                    "frame {n}, row {y}, right of the edge"
+                );
+            }
+        }
     }
 
     /// Decoded luma of frame `n`, as ffmpeg's gray format.

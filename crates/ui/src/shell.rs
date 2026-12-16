@@ -5,7 +5,8 @@ use crate::empty;
 use crate::labels;
 use crate::model::{Mode, Session, Tab, ViewModel};
 use crate::panels::{
-    drop_overlay, error_text, loudness, meters, settings, tabs, timeline, top_bar, transport,
+    alpha_view, drop_overlay, error_text, loudness, meters, settings, tabs, timeline, top_bar,
+    transport,
 };
 use crate::theme;
 use egui::{Align, Color32, Layout, Pos2, Rect, Stroke, Ui, UiBuilder, vec2};
@@ -38,6 +39,8 @@ pub struct ViewState {
     pub live_open: Option<LiveSelector>,
     /// The audio output list of the settings sheet.
     pub settings_audio_open: bool,
+    /// The ALPHA BACKGROUND list of the settings sheet.
+    pub settings_alpha_open: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,6 +221,7 @@ impl Shell {
             empty::show(&mut picture, &mut cx, regions.picture);
         } else {
             error_text::show(&mut picture, &mut cx, regions.picture);
+            alpha_view::show(&mut picture, &mut cx, regions.picture);
             // The badges are not drawn here: this layer is under the picture. The app draws them
             // with `video_badges::paint` on the painter that draws the picture.
         }

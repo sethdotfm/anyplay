@@ -12,6 +12,9 @@ pub enum Binding {
     /// Keys 1 to 9 and 0 act on channels 1 to 10. The meters panel reads them itself, because
     /// the action depends on the selected mode, which is view state.
     Channel(usize),
+    /// A: the next alpha view. The picture control reads it, because it shows only for a track
+    /// with alpha and knows the current view.
+    AlphaView,
 }
 
 pub const NONE: Modifiers = Modifiers::NONE;
@@ -38,6 +41,7 @@ pub fn table() -> Vec<(Key, Modifiers, Binding)> {
         (Key::O, CMD_SHIFT, A(Action::OpenCamera)),
         (Key::Comma, CMD, A(Action::ShowSettings)),
         (Key::W, CMD, A(Action::Close)),
+        (Key::A, NONE, Binding::AlphaView),
     ];
     let numbers = [
         Key::Num1,
@@ -93,7 +97,7 @@ pub fn poll(ctx: &egui::Context) -> Vec<Binding> {
             else {
                 continue;
             };
-            if matches!(b, Binding::Channel(_)) {
+            if matches!(b, Binding::Channel(_) | Binding::AlphaView) {
                 continue;
             }
             if typing && !m.command {

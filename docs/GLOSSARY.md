@@ -142,6 +142,22 @@ An HDR picture that AnyPlay shows compressed to the SDR range of the display.
 **Dropped frame**:
 A video frame that the player did not show because decode or display was late.
 
+**Alpha**:
+The plane of a video track that gives the opacity of each pixel.
+_Avoid_: Matte, transparency channel
+
+**Fill**:
+The picture of a track with alpha, shown over the alpha background.
+_Avoid_: Foreground, colour pass
+
+**Key**:
+The alpha shown as grey: white where opaque, black where transparent.
+_Avoid_: Matte, mask
+
+**Alpha background**:
+What shows behind the transparent pixels of the fill: checkerboard, black, white or grey.
+_Avoid_: Backdrop (in UI text), canvas
+
 ## Time and transport
 
 **Timecode**:

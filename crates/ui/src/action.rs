@@ -1,6 +1,6 @@
 //! What the UI asks `app` to do. The UI never changes the session itself.
 
-use crate::model::{FaultKind, Tab};
+use crate::model::{AlphaBackground, AlphaView, FaultKind, Tab};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +50,8 @@ pub enum Action {
     /// A state that the UI saw and `app` must add to the fault strip.
     Fault(FaultKind),
     SetSetting(Setting),
+    /// A press on ALPHA VIEW or its key: the view to show next (SPEC 7.15).
+    SetAlphaView(AlphaView),
 }
 
 /// One change in the settings sheet (SPEC 7.12).
@@ -60,4 +62,5 @@ pub enum Setting {
     DisplayColorCorrection(bool),
     /// Index into the audio output options.
     AudioOutput(usize),
+    AlphaBackground(AlphaBackground),
 }

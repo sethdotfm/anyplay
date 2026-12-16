@@ -1,5 +1,6 @@
 //! libmpv wrapper for AnyPlay: core lifecycle, render context, transport, live open.
 
+pub mod alpha;
 pub mod core;
 pub mod events;
 pub mod live;
@@ -10,6 +11,7 @@ pub mod tap;
 pub mod transport;
 pub mod video_info;
 
+pub use alpha::{AlphaPass, Backdrop, Look};
 pub use core::{Core, Error, ObserveFormat, Track, TrackKind};
 pub use events::{EndReason, Event, LogLevel, LogLine, PropValue};
 pub use live::{Closed, LiveError, LiveEvent, LiveRequest, LiveSession, Permissions, Wanted};

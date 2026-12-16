@@ -210,6 +210,9 @@ pub struct Picture {
     pub badges: Vec<Badge>,
     /// Error text in the picture area: a fault and one line of reason (SPEC 7.14).
     pub error: Option<(Fault, String)>,
+    /// The video track has an alpha channel (SPEC 7.15). The ALPHA VIEW control shows only then.
+    pub alpha: bool,
+    pub alpha_view: AlphaView,
 }
 
 impl Default for Picture {
@@ -218,6 +221,67 @@ impl Default for Picture {
             aspect: 16.0 / 9.0,
             badges: Vec::new(),
             error: None,
+            alpha: false,
+            alpha_view: AlphaView::Fill,
+        }
+    }
+}
+
+/// What shows behind transparent pixels (SPEC 7.12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum AlphaBackground {
+    #[default]
+    Checkerboard,
+    Black,
+    White,
+    Gray,
+}
+
+impl AlphaBackground {
+    pub const ALL: [AlphaBackground; 4] = [
+        AlphaBackground::Checkerboard,
+        AlphaBackground::Black,
+        AlphaBackground::White,
+        AlphaBackground::Gray,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AlphaBackground::Checkerboard => labels::CHECKERBOARD,
+            AlphaBackground::Black => labels::BLACK,
+            AlphaBackground::White => labels::WHITE,
+            AlphaBackground::Gray => labels::GRAY,
+        }
+    }
+}
+
+/// How the picture shows a track with alpha (SPEC 7.15).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum AlphaView {
+    /// The picture over the alpha background.
+    #[default]
+    Fill,
+    /// Alpha as grey: white is opaque, black is transparent.
+    Key,
+    /// Fill on the left half, key on the right half.
+    FillKey,
+}
+
+impl AlphaView {
+    /// The order of a press on ALPHA VIEW.
+    pub fn next(self) -> Self {
+        match self {
+            AlphaView::Fill => AlphaView::Key,
+            AlphaView::Key => AlphaView::FillKey,
+            AlphaView::FillKey => AlphaView::Fill,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AlphaView::Fill => labels::FILL,
+            AlphaView::Key => labels::KEY,
+            AlphaView::FillKey => labels::FILL_KEY,
         }
     }
 }
@@ -467,6 +531,7 @@ pub struct Settings {
     pub hardware_decode: bool,
     pub display_color_correction: bool,
     pub audio_output: Selector,
+    pub alpha_background: AlphaBackground,
 }
 
 /// A file hovers over the window. winit does not report the pointer during a drag, so `app`

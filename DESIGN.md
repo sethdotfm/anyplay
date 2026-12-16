@@ -21,6 +21,11 @@ colors:
   meter-peak: "#6e6e6e"
   meter-rms: "#a8a8a8"
   meter-hold: "#d6d6d6"
+  alpha-black: "#000000"
+  alpha-white: "#ffffff"
+  alpha-gray: "#808080"
+  alpha-tile-light: "#8c8c8c"
+  alpha-tile-dark: "#595959"
 typography:
   timecode:
     fontFamily: "Atkinson Hyperlegible Mono"
@@ -116,11 +121,18 @@ components:
     backgroundColor: "{colors.select-cyan}"
     textColor: "{colors.on-select}"
     rounded: "{rounded.sm}"
+  button-alpha-view:
+    height: "40px"
+    width: "152px"
+  alpha-tile:
+    backgroundColor: "{colors.alpha-tile-light}"
+    height: "16px"
+    width: "16px"
 ---
 
 # Design System: AnyPlay
 
-Reference render: `docs/design/mock.html` (serve `docs/design/` over HTTP; states `#main`, `#normal`, `#empty`, `#drop`, `#live`). All values in it are synthetic. Egui code keeps these tokens in `crates/ui/src/theme.rs`; that file and this one change together.
+Reference render: `docs/design/mock.html` (serve `docs/design/` over HTTP; states `#main`, `#normal`, `#empty`, `#drop`, `#live`, `#alpha`). All values in it are synthetic. Egui code keeps these tokens in `crates/ui/src/theme.rs`; that file and this one change together.
 
 ## Overview
 
@@ -160,6 +172,11 @@ Restrained, by function: neutrals carry the whole window, three state colours ca
 
 ### Meters
 - **Track** (#1f1f1f), **Peak** (#6e6e6e), **RMS** (#a8a8a8, inner half-width bar), **Peak hold** (#d6d6d6, 2px line). The bar stays grey for any healthy level, so a good file peaking at −3 dBFS shows no colour. The part of the bar above the true-peak limit is amber; a clipped channel's top segment and clip light are red.
+
+### Alpha backdrops
+What shows behind the transparent pixels of a picture with alpha. These are part of the picture, not the chrome, so they may be lighter than any chrome grey.
+- **Checkerboard** (default): 16px squares of **tile light** (#8c8c8c) and **tile dark** (#595959). Mid greys, so neither a light nor a dark edge hides in it, and the dim room stays dim.
+- **Black** (#000000), **White** (#ffffff, pure white so an edge can be checked against it), **Gray** (#808080, half code value).
 
 ### Named rules
 **The dark cockpit rule.** In the normal state no colour other than grey is on screen, except the operator's own selections in cyan. If a screenshot of a good file shows amber or red, it is a bug.
@@ -215,7 +232,9 @@ Radius 4px on controls and cells, 2px on small tags and channel labels, 8px on d
 - **Loudness cell**: caption, Mono value, unit. True peak turns amber above the limit and red at clip.
 - **Readout table**: field name in secondary text, value right-aligned in Mono. A caution tag ("ASSUMED") sits after the value in amber.
 - **Timeline**: 40px track, played part in control-hover, 3px playhead, fault marks as 3px coloured ticks on the top edge.
-- **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; amber outline when a value is assumed.
+- **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; amber outline when a value is assumed. A track with alpha adds a grey "ALPHA" tag.
+- **Alpha view**: a compact button (152 × 40px) at the top right of the picture, 12px in from both edges, shown only for a track with alpha. Its text is the current view: FILL (default, grey), KEY or FILL + KEY (selected, cyan). A press or the A key goes to the next view. FILL + KEY splits the picture area into two equal halves, fill left and key right, each letterboxed in black. The key is the alpha as grey: white is opaque, black is transparent.
+- **Settings sheet**: rows PLAY ON OPEN, HARDWARE DECODE, DISPLAY COLOR CORRECTION (ON/OFF toggles), AUDIO OUTPUT and ALPHA BACKGROUND (288px selects that open a list under them). One list is open at a time.
 
 ## Do's and Don'ts
 
