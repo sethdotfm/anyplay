@@ -120,6 +120,7 @@ fn settings_round_trip() {
         hardware_decode: true,
         display_color_correction: true,
         audio_output: Some("coreaudio/Built-in \"Out\"\n\u{e9}".into()),
+        right_width: Some(612),
     };
     let dv = devices();
     let mut m = Memory::default();
@@ -373,4 +374,63 @@ fn audio_devices_come_from_mpv() {
     for d in anyplay_app::settings::audio_devices() {
         assert!(!d.name.is_empty() && d.name != "auto" && !d.description.is_empty());
     }
+}
+
+#[test]
+fn right_width_saved_and_restored() {
+    let d = dir("right-width");
+    let path = d.join(FILE_NAME);
+    let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
+    // No saved width: the shell uses its default.
+    assert_eq!(p.settings.right_width, None);
+    assert_eq!(p.settings.right_width(), None);
+
+    // The end of a drag writes at once, in whole pixels.
+    p.set_right_width(660.4, &memory);
+    assert_eq!(Store::new(path.clone()).load().0.right_width, Some(660));
+
+    // The next start reads it back as the shell's width.
+    let (restored, _) = Persist::new(Some(Store::new(path.clone())));
+    assert_eq!(restored.settings.right_width(), Some(660.0));
+    let mut shell = anyplay_ui::shell::Shell::default();
+    shell.view.right_width = restored.settings.right_width();
+    assert_eq!(shell.view.right_width, Some(660.0));
+
+    // The same width again is no change and writes nothing.
+    std::fs::remove_file(&path).unwrap();
+    p.set_right_width(660.0, &memory);
+    assert!(!path.exists());
+
+    // A sheet change keeps the width in the file.
+    p.set(Setting::PlayOnOpen(true), &[]);
+    p.sheet_closed(&memory);
+    let (s, _) = Store::new(path.clone()).load();
+    assert!(s.play_on_open);
+    assert_eq!(s.right_width, Some(660));
+
+    // The reset by double click saves the default like any width.
+    p.set_right_width(560.0, &memory);
+    assert_eq!(Store::new(path.clone()).load().0.right_width, Some(560));
+
+    // A value that is not a width is no width, and the other settings stay.
+    for bad in ["-5", "0", "\"wide\"", "1e12", "null", "12.5"] {
+        std::fs::write(
+            &path,
+            format!(r#"{{"play_on_open":true,"right_width":{bad}}}"#),
+        )
+        .unwrap();
+        let (s, _) = Store::new(path.clone()).load();
+        assert_eq!(s.right_width, None, "{bad}");
+        assert!(s.play_on_open, "{bad}");
+    }
+    // Widths that are not finite never reach the file.
+    p.set_right_width(f32::NAN, &memory);
+    p.set_right_width(-1.0, &memory);
+    assert_eq!(p.settings.right_width, Some(560));
+
+    // With no file store, nothing is written anywhere.
+    let (mut none, memory) = Persist::new(None);
+    none.set_right_width(700.0, &memory);
+    assert_eq!(none.settings.right_width(), Some(700.0));
+    let _ = std::fs::remove_dir_all(&d);
 }

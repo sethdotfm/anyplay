@@ -188,6 +188,15 @@ pub const BUTTON_COMPACT_PAD_X: f32 = 12.0;
 pub const ANNUNCIATOR_HEIGHT: f32 = 40.0;
 pub const TIMELINE_HEIGHT: f32 = 40.0;
 pub const READOUT_CELL_PAD: f32 = 8.0;
+/// The default; the operator drags it from the minimum to half the window.
+pub const RIGHT_COLUMN_WIDTH: f32 = 560.0;
+pub const RIGHT_COLUMN_MIN_WIDTH: f32 = 400.0;
+/// The transport buttons and the timecode readout in one row.
+pub const LEFT_COLUMN_MIN_WIDTH: f32 = 760.0;
+/// The hit area of the handle, centered on the column's left divider.
+pub const COLUMN_HANDLE_WIDTH: f32 = 8.0;
+pub const COLUMN_HANDLE_HOVER: Color32 = TEXT_SECONDARY;
+pub const METER_BAR_MIN_HEIGHT: f32 = 120.0;
 
 /// One entry of the DESIGN.md `components` map. `None` means the component does not set it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -312,6 +321,48 @@ pub const COMPONENTS: &[(&str, Component)] = &[
             background: Some(WINDOW),
             rounded: Some(RADIUS_MD),
             padding: Some((READOUT_CELL_PAD, READOUT_CELL_PAD)),
+            ..NONE
+        },
+    ),
+    (
+        "right-column",
+        Component {
+            width: Some(RIGHT_COLUMN_WIDTH),
+            ..NONE
+        },
+    ),
+    (
+        "right-column-min",
+        Component {
+            width: Some(RIGHT_COLUMN_MIN_WIDTH),
+            ..NONE
+        },
+    ),
+    (
+        "left-column-min",
+        Component {
+            width: Some(LEFT_COLUMN_MIN_WIDTH),
+            ..NONE
+        },
+    ),
+    (
+        "column-handle",
+        Component {
+            width: Some(COLUMN_HANDLE_WIDTH),
+            ..NONE
+        },
+    ),
+    (
+        "column-handle-hover",
+        Component {
+            background: Some(COLUMN_HANDLE_HOVER),
+            ..NONE
+        },
+    ),
+    (
+        "meter-bar-min",
+        Component {
+            height: Some(METER_BAR_MIN_HEIGHT),
             ..NONE
         },
     ),

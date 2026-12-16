@@ -20,7 +20,12 @@ pub struct Settings {
     pub display_color_correction: bool,
     /// An mpv device name. `None` is the system default.
     pub audio_output: Option<String>,
+    /// The right column, in whole pixels. `None` is the UI's default; the window clamps it.
+    pub right_width: Option<u32>,
 }
+
+/// Wider than any screen: a larger number in the file is damage, not a width.
+const RIGHT_WIDTH_LIMIT: u64 = 16_384;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudioDevice {
@@ -40,7 +45,16 @@ impl Settings {
                 .get("audio_output")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            right_width: v
+                .get("right_width")
+                .and_then(Value::as_u64)
+                .filter(|w| (1..=RIGHT_WIDTH_LIMIT).contains(w))
+                .map(|w| w as u32),
         }
+    }
+
+    pub fn right_width(&self) -> Option<f32> {
+        self.right_width.map(|w| w as f32)
     }
 
     /// The sheet's index 0 is the system device, then the listed devices.
@@ -202,6 +216,7 @@ impl Store {
             "hardware_decode": settings.hardware_decode,
             "display_color_correction": settings.display_color_correction,
             "audio_output": settings.audio_output,
+            "right_width": settings.right_width,
             "live": memory.to_json(),
         }))
         .map_err(io::Error::other)?;
@@ -218,7 +233,8 @@ impl Store {
 }
 
 /// The settings in use, and the one rule for the file: it is written when the sheet closes after
-/// a change, and when a camera pairing changes. Nothing else writes it.
+/// a change, when a camera pairing changes, and when a drag of the right column ends with a new
+/// width. Nothing else writes it.
 pub struct Persist {
     store: Option<Store>,
     pub settings: Settings,
@@ -247,6 +263,18 @@ impl Persist {
 
     pub fn sheet_closed(&mut self, memory: &Memory) {
         if self.dirty {
+            self.save(memory);
+        }
+    }
+
+    /// The UI sends this once, at the end of a drag or on the reset, so it writes at once.
+    pub fn set_right_width(&mut self, width: f32, memory: &Memory) {
+        if !(width.is_finite() && width >= 1.0) {
+            return;
+        }
+        let width = Some((width.round() as u64).min(RIGHT_WIDTH_LIMIT) as u32);
+        if self.settings.right_width != width {
+            self.settings.right_width = width;
             self.save(memory);
         }
     }

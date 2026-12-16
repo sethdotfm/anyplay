@@ -13,8 +13,14 @@ pub struct App {
 }
 
 pub fn harness<'a>(vm: ViewModel, size: [f32; 2]) -> Harness<'a, App> {
+    harness_stepped(vm, size, 0.25)
+}
+
+/// `step_dt` in seconds, for tests that depend on time between presses.
+pub fn harness_stepped<'a>(vm: ViewModel, size: [f32; 2], step_dt: f32) -> Harness<'a, App> {
     Harness::builder()
         .with_size(size)
+        .with_step_dt(step_dt)
         .with_accessibility_check(false)
         .with_context_setup(|ctx| {
             theme::apply(ctx);
@@ -52,7 +58,8 @@ fn shell_regions_present() {
             Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 56.0)),
             "{size:?}"
         );
-        assert_eq!(r.right.width(), 480.0, "{size:?}");
+        let right = if w >= 1440.0 { 560.0 } else { 520.0 };
+        assert_eq!(r.right.width(), right, "{size:?}");
         assert_eq!(r.right.top(), 56.0);
         assert_eq!(r.right.bottom(), ht);
         assert_eq!(r.right.right(), w);
@@ -64,7 +71,7 @@ fn shell_regions_present() {
         assert_eq!(r.picture.top(), 56.0);
         for left in [r.picture, r.timeline, r.transport] {
             assert_eq!(left.left(), 0.0);
-            assert_eq!(left.right(), w - 480.0);
+            assert_eq!(left.right(), w - right);
         }
         // The picture keeps room for a 16:9 picture at the smallest window.
         assert!(
@@ -139,19 +146,19 @@ fn shell_picture_rect_reported() {
     assert_eq!(out.picture_rect, out.regions.picture);
     assert_eq!(
         out.picture_rect,
-        Rect::from_min_max(egui::pos2(0.0, 56.0), egui::pos2(960.0, 756.0))
+        Rect::from_min_max(egui::pos2(0.0, 56.0), egui::pos2(880.0, 756.0))
     );
-    // 16:9 in a 960 x 700 area: full width, letterboxed in height.
-    assert_eq!(out.video_rect.width(), 960.0);
-    assert!((out.video_rect.height() - 540.0).abs() < 0.01);
+    // 16:9 in a 880 x 700 area: full width, letterboxed in height.
+    assert_eq!(out.video_rect.width(), 880.0);
+    assert!((out.video_rect.height() - 495.0).abs() < 0.01);
     assert_eq!(out.video_rect.center(), out.picture_rect.center());
     assert!(out.picture_rect.contains_rect(out.video_rect));
 
     let h = harness(testing::normal_file(), SIZES[1]);
     let out = h.state().last.as_ref().unwrap();
-    // 800 x 520: the width decides.
-    assert_eq!(out.video_rect.width(), 800.0);
-    assert!((out.video_rect.height() - 450.0).abs() < 0.01);
+    // 760 x 520: the width decides.
+    assert_eq!(out.video_rect.width(), 760.0);
+    assert!((out.video_rect.height() - 427.5).abs() < 0.01);
 }
 
 #[test]
@@ -428,4 +435,207 @@ fn disabled_region_disables_its_buttons() {
     h.get_by_label(labels::PLAY).click();
     h.run();
     assert_eq!(*h.state(), 0);
+}
+
+/// A press on `from`, a move to `to` with the button held, and the release there.
+fn drag(h: &mut Harness<App>, from: egui::Pos2, to: egui::Pos2) {
+    h.hover_at(from);
+    h.run();
+    h.drag_at(from);
+    h.run();
+    h.hover_at(to);
+    h.run();
+    h.drop_at(to);
+    h.run();
+}
+
+fn handle_point(h: &Harness<App>) -> egui::Pos2 {
+    // In the picture's band, away from the timeline and transport controls.
+    egui::pos2(regions(h).right.left(), 300.0)
+}
+
+fn width_actions(h: &Harness<App>) -> Vec<f32> {
+    h.state()
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::SetRightWidth(w) => Some(*w),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn right_column_default_width() {
+    assert_eq!(theme::RIGHT_COLUMN_WIDTH, 560.0);
+    assert_eq!(anyplay_ui::shell::ViewState::default().right_width, None);
+    // At the minimum window the left column's minimum holds the column at 520 px.
+    for (size, width) in SIZES.into_iter().zip([theme::RIGHT_COLUMN_WIDTH, 520.0]) {
+        let mut h = harness(testing::normal_file(), size);
+        h.run();
+        let r = regions(&h);
+        assert_eq!(r.right.width(), width, "{size:?}");
+        assert_eq!(r.picture.right(), r.right.left(), "{size:?}");
+        assert!(
+            r.picture.width() >= theme::LEFT_COLUMN_MIN_WIDTH,
+            "{size:?}"
+        );
+        assert!(
+            width_actions(&h).is_empty(),
+            "nothing to save before a drag"
+        );
+    }
+    // The same in the Empty state, so open does not move the layout.
+    let h = harness(testing::empty(), SIZES[0]);
+    assert_eq!(regions(&h).right.width(), theme::RIGHT_COLUMN_WIDTH);
+}
+
+#[test]
+fn right_column_drag_changes_width_within_limits() {
+    let [w, _] = SIZES[0];
+    let mut h = harness(testing::normal_file(), SIZES[0]);
+    h.run();
+
+    // 100 px to the left gives 100 px more.
+    let start = handle_point(&h);
+    h.hover_at(start);
+    h.run();
+    h.drag_at(start);
+    h.run();
+    h.hover_at(start - egui::vec2(100.0, 0.0));
+    h.run();
+    h.run();
+    assert_eq!(
+        regions(&h).right.width(),
+        660.0,
+        "the column follows the drag"
+    );
+    assert!(
+        width_actions(&h).is_empty(),
+        "the file is written at the end of the drag, not on each frame"
+    );
+    h.drop_at(start - egui::vec2(100.0, 0.0));
+    h.run();
+    h.run();
+    assert_eq!(width_actions(&h), [660.0]);
+    let r = regions(&h);
+    assert_eq!(r.right.width(), 660.0);
+    for left in [r.picture, r.timeline, r.transport] {
+        assert_eq!(left.right(), w - 660.0);
+    }
+    assert!(
+        !h.state()
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::SeekTo(_) | Action::Scrub(_))),
+        "the drag reached the regions under the handle: {:?}",
+        h.state().actions
+    );
+
+    // Far to the left stops where the left column keeps its minimum: 680 px, under half of 1440.
+    h.state_mut().actions.clear();
+    let start = handle_point(&h);
+    drag(&mut h, start, egui::pos2(50.0, 300.0));
+    h.run();
+    let max = w - theme::LEFT_COLUMN_MIN_WIDTH;
+    assert!(max <= w / 2.0);
+    assert_eq!(regions(&h).right.width(), max);
+    assert_eq!(width_actions(&h), [max]);
+
+    // Far to the right stops at the minimum.
+    h.state_mut().actions.clear();
+    let start = handle_point(&h);
+    drag(&mut h, start, egui::pos2(w - 10.0, 300.0));
+    h.run();
+    assert_eq!(regions(&h).right.width(), theme::RIGHT_COLUMN_MIN_WIDTH);
+    assert_eq!(theme::RIGHT_COLUMN_MIN_WIDTH, 400.0);
+    assert_eq!(width_actions(&h), [400.0]);
+
+    // A press away from the handle does not resize.
+    h.state_mut().actions.clear();
+    // egui gives a press to the nearest widget within a few pixels, so go well clear.
+    let away = handle_point(&h) - egui::vec2(3.0 * theme::COLUMN_HANDLE_WIDTH, 0.0);
+    drag(&mut h, away, away - egui::vec2(200.0, 0.0));
+    h.run();
+    assert_eq!(regions(&h).right.width(), 400.0);
+    assert!(width_actions(&h).is_empty());
+}
+
+#[test]
+fn right_column_width_limits_follow_the_window() {
+    use anyplay_ui::shell::clamp_right_width;
+    // The saved width can come from a wider window: a smaller window holds it in its limits.
+    assert_eq!(clamp_right_width(700.0, 1280.0), 520.0);
+    assert_eq!(clamp_right_width(700.0, 1920.0), 700.0);
+    // Half the window is the limit when the window is wide.
+    assert_eq!(clamp_right_width(1500.0, 2560.0), 1280.0);
+    assert_eq!(clamp_right_width(10.0, 1920.0), 400.0);
+    // The minimum wins over the left column's minimum in a window under 1160 px.
+    assert_eq!(clamp_right_width(560.0, 1000.0), 400.0);
+    // A damaged value is the default.
+    assert_eq!(clamp_right_width(f32::NAN, 1440.0), 560.0);
+    assert_eq!(clamp_right_width(f32::INFINITY, 1440.0), 560.0);
+    // Below the minimum window the column never passes the window.
+    assert_eq!(clamp_right_width(560.0, 300.0), 300.0);
+
+    let window = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+    assert_eq!(Regions::layout(window, 900.0).right.width(), 520.0);
+
+    let mut h = harness(testing::normal_file(), SIZES[1]);
+    h.state_mut().shell.view.right_width = Some(700.0);
+    h.run();
+    assert_eq!(regions(&h).right.width(), 520.0);
+}
+
+#[test]
+fn right_column_double_click_resets_width() {
+    let mut h = harness_stepped(testing::normal_file(), SIZES[0], 0.02);
+    h.run();
+    let start = handle_point(&h);
+    drag(&mut h, start, start - egui::vec2(120.0, 0.0));
+    h.run();
+    assert_eq!(regions(&h).right.width(), 680.0);
+    h.state_mut().actions.clear();
+
+    let p = handle_point(&h);
+    h.hover_at(p);
+    h.run();
+    // One frame for each press and release: 80 ms in all, inside egui's 0.3 s double click limit.
+    for _ in 0..2 {
+        h.drag_at(p);
+        h.step();
+        h.drop_at(p);
+        h.step();
+    }
+    h.run();
+    assert_eq!(regions(&h).right.width(), theme::RIGHT_COLUMN_WIDTH);
+    assert_eq!(h.state().shell.view.right_width, None);
+    assert_eq!(width_actions(&h), [theme::RIGHT_COLUMN_WIDTH]);
+}
+
+#[test]
+fn tabs_area_taller_than_before() {
+    // The tab area of the 480 px column with its fixed 364 px meters section.
+    let before = [374.0, 194.0];
+    for (size, before) in SIZES.into_iter().zip(before) {
+        let h = harness(testing::normal_file(), size);
+        let r = regions(&h);
+        assert!(
+            r.tabs.height() >= 0.4 * r.right.height(),
+            "{size:?}: tabs {} of {}",
+            r.tabs.height(),
+            r.right.height()
+        );
+        assert!(r.tabs.height() > before, "{size:?}: {}", r.tabs.height());
+        // The three sections tile the column, top to bottom.
+        assert_eq!(r.meters.top(), r.right.top());
+        assert_eq!(r.loudness.top(), r.meters.bottom());
+        assert_eq!(r.tabs.top(), r.loudness.bottom());
+        assert_eq!(r.tabs.bottom(), r.right.bottom());
+        // The loudness section stays one row.
+        assert_eq!(
+            r.loudness.height(),
+            anyplay_ui::shell::LOUDNESS_SECTION_HEIGHT
+        );
+    }
 }

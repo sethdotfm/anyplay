@@ -183,6 +183,8 @@ This section says what each region does. It does not repeat the values in DESIGN
 
 In the Empty state the picture area shows OPEN FILE, OPEN CAMERA and one line of help. The other regions keep their place and show as disabled, so that the layout does not move on open.
 
+The right column has a drag handle on its left edge. The operator drags it to set the column width, from 400 px to half the window, and the left column always keeps 760 px so the transport stays on one row. The default is 560 px (520 px at the 1280 px minimum window). A double click on the handle resets the default. The width saves to the settings file at the end of the drag and comes back at the next start. In the right column the loudness section stays one row; the tab area gets half the column, and the meter bars take the room left, down to a 120 px minimum.
+
 ### 7.3 Top bar
 
 | Control | Action |

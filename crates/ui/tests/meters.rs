@@ -67,12 +67,12 @@ fn meters_16_and_32_fit() {
             l.brackets.bottom() <= section.bottom(),
             "brackets leave the section"
         );
-        // About 25 px at 16 channels, about 11 px at 32 (DESIGN.md).
+        // About 29 px at 16 channels, about 13 px at 32, at the default width (DESIGN.md).
         let w = first.width();
         if n == 16 {
-            assert!((22.0..=26.0).contains(&w), "{w}");
+            assert!((27.0..=30.0).contains(&w), "{w}");
         } else {
-            assert!((9.0..=12.0).contains(&w), "{w}");
+            assert!((12.0..=14.0).contains(&w), "{w}");
         }
         // Every bar is a click target over its full height, at the first, middle and last channel.
         let mut h = panel(model(n), SIZE);
@@ -657,4 +657,53 @@ fn scale_marks_match_the_mock() {
     for m in ["18", "24"] {
         assert!(!all.contains(&format!("{}{m}", labels::MINUS)));
     }
+}
+
+#[test]
+fn meters_scale_to_min_bar_height() {
+    let bar_height = |section: Rect| meters::layout(section, 16).channels[0].bar.height();
+    assert_eq!(theme::METER_BAR_MIN_HEIGHT, 120.0);
+
+    // The bars take the room that the section gives them, one pixel for one pixel.
+    let at = |height: f32| Rect::from_min_size(Pos2::new(880.0, 56.0), vec2(560.0, height));
+    let small = meters::section_height(theme::METER_BAR_MIN_HEIGHT);
+    assert_eq!(bar_height(at(small)), theme::METER_BAR_MIN_HEIGHT);
+    assert_eq!(
+        bar_height(at(small + 50.0)),
+        theme::METER_BAR_MIN_HEIGHT + 50.0
+    );
+    // Never shorter than the token, even in a section that is too small.
+    assert_eq!(bar_height(at(small - 40.0)), theme::METER_BAR_MIN_HEIGHT);
+    // The fixed parts are smaller than the old 364 px section with its 212 px bars.
+    assert!(meters::section_height(212.0) < 364.0);
+    for n in [1, 16, 32] {
+        let l = meters::layout(at(small), n);
+        assert!(l.brackets.bottom() <= at(small).bottom() + 0.01, "{n}");
+        for c in &l.channels {
+            assert_eq!(c.bar.height(), theme::METER_BAR_MIN_HEIGHT);
+            assert!(c.column.bottom() <= l.brackets.top());
+        }
+    }
+
+    // In the shell: a taller window gives taller bars; a short one stops at the token.
+    let bars: Vec<f32> = [
+        [1280.0, 600.0],
+        [1280.0, 720.0],
+        [1440.0, 900.0],
+        [1440.0, 1200.0],
+    ]
+    .into_iter()
+    .map(|size| {
+        let r = regions(size);
+        assert_eq!(
+            r.meters.height(),
+            meters::section_height(bar_height(r.meters))
+        );
+        bar_height(r.meters)
+    })
+    .collect();
+    assert_eq!(bars[0], theme::METER_BAR_MIN_HEIGHT);
+    assert_eq!(bars[1], theme::METER_BAR_MIN_HEIGHT);
+    assert!(bars[2] > bars[1], "{bars:?}");
+    assert!(bars[3] > bars[2], "{bars:?}");
 }

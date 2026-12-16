@@ -36,7 +36,7 @@ body { background: #000; font-family: "AHN", system-ui, sans-serif; color: var(-
 .ann.warning { color: #1c0505; background: var(--warning); border-color: var(--warning); }
 
 /* body */
-.body { display: grid; grid-template-columns: 1fr 480px; min-height: 0; }
+.body { display: grid; grid-template-columns: 1fr 560px; min-height: 0; }
 .left { display: grid; grid-template-rows: 1fr auto auto; min-width: 0; border-right: 1px solid var(--line); }
 .video { background: #000; display: flex; align-items: center; justify-content: center; min-height: 0; position: relative; }
 .video img { width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -63,13 +63,17 @@ body { background: #000; font-family: "AHN", system-ui, sans-serif; color: var(-
 .rate .lbl, .lbl { font-size: 12px; color: var(--tx-2); letter-spacing: 0.06em; }
 .rate .val { font-size: 20px; }
 
-/* right column */
-.right { display: grid; grid-template-rows: auto auto 1fr; min-height: 0; background: var(--bg-1); }
+/* right column: 560px default, 400px to half the window by the handle; the tab area gets half the column */
+.right { display: grid; grid-template-rows: auto auto 1fr; min-height: 0; background: var(--bg-1); position: relative; }
+.handle { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 1; }
+.handle:hover::after { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: var(--tx-2); }
 .sect { padding: var(--s3); border-bottom: 1px solid var(--line); }
+.sect.meter-sect { padding: var(--s2) var(--s3); }
 .sect h2 { font-size: 12px; font-weight: 600; color: var(--tx-2); letter-spacing: 0.08em; margin-bottom: var(--s2); display: flex; justify-content: space-between; }
-.modes { display: flex; gap: var(--s2); margin-bottom: var(--s3); }
+.modes { display: flex; gap: var(--s2); margin-bottom: var(--s2); }
 .modes .btn { flex: 1; height: 40px; min-width: 0; font-size: 14px; }
-.meters { display: grid; grid-template-columns: 28px 1fr; gap: var(--s1); height: 264px; }
+/* Clip light, number and marker (52px) plus the bars: 180px bars at 1440 x 900, never under 120px */
+.meters { display: grid; grid-template-columns: 28px 1fr; gap: var(--s1); height: 232px; }
 .scale { display: grid; grid-template-rows: 10px 1fr 22px 14px; gap: 2px; }
 .scale .in { position: relative; }
 .scale span { position: absolute; right: 2px; font-size: 11px; color: var(--tx-2); transform: translateY(-50%); }
@@ -89,7 +93,7 @@ body { background: #000; font-family: "AHN", system-ui, sans-serif; color: var(-
 .ch.mute .n { text-decoration: line-through; color: var(--tx-3); }
 .ch.silent .n { color: var(--caution); font-weight: 600; }
 .ch .mon { font-size: 10px; text-align: center; color: var(--sel); letter-spacing: 0.04em; }
-.trk { display: flex; gap: 3px; margin-left: 32px; margin-top: var(--s1); }
+.trk { display: flex; gap: 3px; margin-left: 32px; margin-top: var(--s1); height: 16px; }
 .trk div { flex: 1; border-top: 1px solid var(--tx-3); font-size: 11px; color: var(--tx-2); padding-top: 2px; text-align: center; }
 
 .loud { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s2); }
@@ -190,7 +194,8 @@ td .caution { color: var(--caution); font-weight: 600; font-family: "AHN"; font-
     </section>
 
     <aside class="right">
-      <section class="sect">
+      <div class="handle" title="Drag to set the width. Double click to reset."></div>
+      <section class="sect meter-sect">
         <h2><span>AUDIO · 16 CH · 2 TRACKS</span><span class="num">REF −20 dBFS</span></h2>
         <div class="modes">
           <button class="btn on">SOLO</button><button class="btn">MUTE</button><button class="btn">MONITOR</button><button class="btn">RESET</button>

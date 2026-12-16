@@ -116,6 +116,18 @@ components:
     backgroundColor: "{colors.select-cyan}"
     textColor: "{colors.on-select}"
     rounded: "{rounded.sm}"
+  right-column:
+    width: "560px"
+  right-column-min:
+    width: "400px"
+  left-column-min:
+    width: "760px"
+  column-handle:
+    width: "8px"
+  column-handle-hover:
+    backgroundColor: "{colors.text-secondary}"
+  meter-bar-min:
+    height: "120px"
 ---
 
 # Design System: AnyPlay
@@ -191,12 +203,13 @@ Reference window 1440 × 900; minimum 1280 × 720.
 
 - **Top bar** (56px): OPEN, file name, file summary, fault strip at the right.
 - **Left column** (fills): video (16:9, letterboxed in black), timeline (56px band, 40px track), transport (88px band, 64px buttons, timecode, speed).
-- **Right column** (480px fixed): audio meters (mode buttons, all channels, track brackets), loudness readouts (4 cells), tabbed readouts FILE, VIDEO, AUDIO, COLOR, METADATA.
+- **Right column** (560px default): audio meters (mode buttons, all channels, track brackets), loudness readouts (4 cells), tabbed readouts FILE, VIDEO, AUDIO, COLOR, METADATA. A handle on its left edge (8px hit area over the divider) drags the width from 400px to half the window; a double click resets it to 560px. The left column keeps at least 760px (`left-column-min`), so the transport buttons and the timecode stay on one row: at the minimum window the column is 520px. The width saves to the settings file.
+- **Right column heights**: the loudness section stays one row (106px). The tab area takes half the column; the meter bars take the room left, down to 120px (`meter-bar-min`). Below that the tab area gives up room. At 1440 × 900 the tab area is half the column.
 - **Live mode**: the timeline band becomes the input bar (LIVE tag, VIDEO IN, AUDIO IN selectors); timecode shows time since open; MEASURE is hidden.
 - **Drop overlay**: the whole window splits into two equal zones, PLAY IN THIS WINDOW and OPEN NEW WINDOW.
 - **Empty state**: OPEN FILE and OPEN CAMERA buttons (64px), one line of help.
 
-Spacing is a 4px grid: 4, 8, 12, 16, 24. Meter bars share the column width: 16 channels at about 25px each, 32 channels at about 11px each; the full bar is the click target.
+Spacing is a 4px grid: 4, 8, 12, 16, 24. Meter bars share the column width: 16 channels at about 29px each, 32 channels at about 13px each at the default width; the full bar is the click target.
 
 ## Elevation & Depth
 
@@ -212,6 +225,7 @@ Radius 4px on controls and cells, 2px on small tags and channel labels, 8px on d
 - **Fault strip (annunciators)**: in a normal state one dark "NO FAULTS" annunciator. Each fault is a 40px amber or red annunciator with a STE label; pressing it opens the panel or seeks to the time of the fault.
 - **Meter channel**: clip light, bar (peak, RMS, hold, −20 dBFS reference line), channel number, monitor marker (L/R). Silent channel: number in amber. Muted: bar at 35% and number struck through. Soloed: number on cyan.
 - **Mode row**: SOLO, MUTE, MONITOR, RESET. The selected mode decides what a press on a channel does.
+- **Column handle**: no mark in the normal state, only the 1px divider. Hover and drag show a 2px text-secondary line and the horizontal resize pointer.
 - **Loudness cell**: caption, Mono value, unit. True peak turns amber above the limit and red at clip.
 - **Readout table**: field name in secondary text, value right-aligned in Mono. A caution tag ("ASSUMED") sits after the value in amber.
 - **Timeline**: 40px track, played part in control-hover, 3px playhead, fault marks as 3px coloured ticks on the top edge.
