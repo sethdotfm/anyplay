@@ -45,6 +45,8 @@ pub enum AudioCmd {
     SetBallistics(Ballistics),
     /// RESET: peaks, clips and fault times.
     Reset,
+    /// Clears the clip latch of one channel from 1, or of all for `None`. Nothing else resets.
+    ClearClip(Option<u32>),
     /// Restart the loudness stages so INTEGRATED and TRUE PEAK count from here. A seek does it
     /// already, so only a point move or a pass through IN by play asks for it.
     RestartLoudness,
@@ -70,6 +72,8 @@ pub struct AudioView {
     pub events: Vec<FaultEvent>,
     /// Events that the meter model did not keep: (kind, channel, count), for the count of an entry.
     pub uncounted: Vec<(EventKind, usize, u64)>,
+    /// Times of clips that the operator cleared by a click. Their timeline marks stay until RESET.
+    pub cleared_clips: Vec<f64>,
 }
 
 impl AudioView {
@@ -80,6 +84,7 @@ impl AudioView {
             faults: Vec::new(),
             events: Vec::new(),
             uncounted: Vec::new(),
+            cleared_clips: Vec::new(),
         }
     }
 }
@@ -95,6 +100,9 @@ pub struct AudioState {
     /// Highest true peak since that time. The tool reports a running maximum, so the range stays
     /// open until RESET.
     true_peak_max: f32,
+    /// The clip time of each channel in the last view, so a clear can keep its timeline mark.
+    clip_times: Vec<Option<f64>>,
+    cleared_clips: Vec<f64>,
 }
 
 impl AudioState {
@@ -150,6 +158,20 @@ impl AudioState {
     pub fn reset(&mut self) {
         self.true_peak_at = None;
         self.true_peak_max = 0.0;
+        self.cleared_clips.clear();
+    }
+
+    /// A click on a latched channel (`Some(n)` from 1), or Shift+click (`None`). The latch and
+    /// the alarm go, the timeline mark of the clip stays, and no other state moves.
+    pub fn clear_clip(&mut self, channel: Option<usize>) {
+        for (i, t) in self.clip_times.iter().enumerate() {
+            if channel.is_none_or(|n| n == i + 1)
+                && let Some(t) = t
+                && !self.cleared_clips.contains(t)
+            {
+                self.cleared_clips.push(*t);
+            }
+        }
     }
 
     /// RESET also puts the monitor patching back to the state at open: no solo, no mute and the
@@ -174,6 +196,7 @@ impl AudioState {
         if snap.tracks.is_empty() {
             return AudioView::none();
         }
+        self.clip_times = snap.channels.iter().map(|m| m.clip_pts).collect();
         let mut faults = Vec::new();
         if snap.channels_not_shown > 0 || total > shown {
             faults.push(Fault::new(FaultKind::MoreThan32Channels));
@@ -294,6 +317,7 @@ impl AudioState {
                     (kind, channel as usize, n)
                 })
                 .collect(),
+            cleared_clips: self.cleared_clips.clone(),
         }
     }
 }

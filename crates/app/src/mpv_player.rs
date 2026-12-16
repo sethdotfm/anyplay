@@ -498,6 +498,7 @@ impl Player for MpvPlayer {
             AudioCmd::SetVolume(_) => {}
             AudioCmd::SetBallistics(b) => tap.set_ballistics(b),
             AudioCmd::Reset => tap.reset(),
+            AudioCmd::ClearClip(ch) => tap.clear_clip(ch),
             AudioCmd::RestartLoudness => {
                 let pts = watched_audio_position(&self.core).unwrap_or(0.0);
                 if let Err(e) = tap.restart_loudness(&self.core, pts) {

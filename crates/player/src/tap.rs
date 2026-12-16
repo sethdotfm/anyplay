@@ -371,6 +371,11 @@ impl TapSession {
         self.model.reset();
     }
 
+    /// Clears the clip latch of one channel from 1, or of all for `None`.
+    pub fn clear_clip(&mut self, channel: Option<u32>) {
+        self.model.clear_clip(channel);
+    }
+
     /// Moves the meters to `now` (monotonic seconds) and the audio position. Call it on each
     /// UI update.
     pub fn update(&mut self, now: f64, audio_pts: Option<f64>) {

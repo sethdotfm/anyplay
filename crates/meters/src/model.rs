@@ -432,6 +432,20 @@ impl MeterModel {
         out
     }
 
+    /// Clears the clip latch, and the clip events, of one channel from 1, or of every channel for
+    /// `None`. A clip that still goes on latches again with the next frame.
+    pub fn clear_clip(&mut self, channel: Option<u32>) {
+        for (i, c) in self.channels.iter_mut().enumerate() {
+            if channel.is_some_and(|n| n as usize != i + 1) {
+                continue;
+            }
+            c.meter.clip_pts = None;
+            c.closed.retain(|e| e.kind != MeterEventKind::Clip);
+            c.uncounted.0 = 0;
+            c.open_clip = None;
+        }
+    }
+
     /// RESET: clears highest peaks, clips and fault times. Bars and holds keep following the
     /// signal.
     pub fn reset(&mut self) {
@@ -888,6 +902,20 @@ mod tests {
         m.push_frame(frame(120, &[level(-6.0, -9.0), level(-20.0, -23.0)]));
         m.update(1.1, 100.0);
         assert!(m.events().iter().all(|e| e.end == Some(120.0 * FRAME_S)));
+    }
+
+    #[test]
+    fn clear_clip_clears_one_channel_and_keeps_the_rest() {
+        let mut m = MeterModel::new(2);
+        let hot = level(0.0, -10.0);
+        push(&mut m, 1, 2, &[hot, hot]);
+        m.update(1.0, 1.0);
+        assert!(m.channel(0).unwrap().clip() && m.channel(1).unwrap().clip());
+        m.clear_clip(Some(1));
+        assert!(!m.channel(0).unwrap().clip() && m.channel(1).unwrap().clip());
+        assert!(m.events().iter().all(|e| e.channel == 2));
+        m.clear_clip(None);
+        assert!(!m.channel(1).unwrap().clip() && m.events().is_empty());
     }
 
     #[test]

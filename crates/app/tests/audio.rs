@@ -1,7 +1,7 @@
 use anyplay_app::audio::{AudioCmd, AudioSnapshot, AudioState, MeterSink, TrackInfo, step_meters};
 use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session};
 use anyplay_meters::graph::{Monitor, Route, af_string};
-use anyplay_meters::model::ChannelMeter;
+use anyplay_meters::model::{ChannelMeter, MeterEvent, MeterEventKind};
 use anyplay_meters::parse::{Loudness, LoudnessSource};
 use anyplay_ui::model::{Fault, FaultKind, Side};
 use std::cell::RefCell;
@@ -233,6 +233,16 @@ impl Player for Fake {
                 c.no_signal_pts = None;
                 c.no_signal = false;
             }
+        }
+        if let AudioCmd::ClearClip(ch) = cmd {
+            let mut snap = self.snap.borrow_mut();
+            for (i, c) in snap.channels.iter_mut().enumerate() {
+                if ch.is_none_or(|n| n as usize == i + 1) {
+                    c.clip_pts = None;
+                }
+            }
+            snap.events
+                .retain(|e| e.kind != MeterEventKind::Clip || ch.is_some_and(|n| n != e.channel));
         }
         self.commands.borrow_mut().push(cmd);
     }
@@ -578,7 +588,6 @@ fn no_audio_file_raises_no_fault() {
 
 #[test]
 fn audio_view_has_events_with_channel_peak_and_range() {
-    use anyplay_meters::model::{MeterEvent, MeterEventKind};
     use anyplay_ui::model::EventKind;
     let mut snap = snapshot(2);
     snap.events = vec![MeterEvent {
@@ -912,7 +921,6 @@ fn sidebar_names_a_mono_source_once() {
 // Live clock: one clock for every live time.
 
 use anyplay_app::audio::{LiveClock, TimeOfDay};
-use anyplay_meters::model::{MeterEvent, MeterEventKind};
 
 /// A fixed time of day, 14:32:05.
 struct Fixed(f64);
@@ -1164,4 +1172,114 @@ fn reset_keeps_the_volume() {
         .filter(|c| matches!(c, AudioCmd::SetVolume(_)))
         .count();
     assert_eq!(n, 1, "RESET sent a volume command");
+}
+
+fn clip_at(snap: &Rc<RefCell<AudioSnapshot>>, channel: u32, t: f64) {
+    let mut snap = snap.borrow_mut();
+    snap.channels[channel as usize - 1].clip_pts = Some(t);
+    snap.events.push(MeterEvent {
+        kind: MeterEventKind::Clip,
+        channel,
+        start: t,
+        end: Some(t + 0.1),
+        peak_db: 0.0,
+        frames: 3,
+    });
+}
+
+fn clip_alarms(s: &mut Session) -> Vec<FaultKind> {
+    s.audio_view(-1.0)
+        .faults
+        .into_iter()
+        .map(|f| f.kind)
+        .filter(|k| matches!(k, FaultKind::ChClip(_)))
+        .collect()
+}
+
+#[test]
+fn clear_clip_of_one_channel_clears_its_latch_and_alarm() {
+    let (mut s, snap, commands) = open_fake(3);
+    clip_at(&snap, 1, 1.0);
+    clip_at(&snap, 3, 2.0);
+    assert_eq!(
+        clip_alarms(&mut s),
+        [FaultKind::ChClip(1), FaultKind::ChClip(3)]
+    );
+    s.clear_clip(Some(1));
+    let v = s.audio_view(-1.0);
+    assert!(!v.audio.channels[0].clipped && v.audio.channels[2].clipped);
+    assert_eq!(clip_alarms(&mut s), [FaultKind::ChClip(3)]);
+    assert_eq!(
+        commands.borrow().last(),
+        Some(&AudioCmd::ClearClip(Some(1)))
+    );
+}
+
+#[test]
+fn clear_clip_with_no_channel_clears_every_latch() {
+    let (mut s, snap, commands) = open_fake(3);
+    clip_at(&snap, 1, 1.0);
+    clip_at(&snap, 2, 2.0);
+    let _ = s.audio_view(-1.0);
+    s.clear_clip(None);
+    assert!(clip_alarms(&mut s).is_empty());
+    assert!(s.audio_view(-1.0).audio.channels.iter().all(|c| !c.clipped));
+    assert_eq!(commands.borrow().last(), Some(&AudioCmd::ClearClip(None)));
+}
+
+#[test]
+fn clear_clip_keeps_solo_mute_and_routes() {
+    let (mut s, snap, commands) = open_fake(4);
+    s.toggle_solo(1);
+    s.toggle_mute(2);
+    s.cycle_route(3);
+    s.set_volume(-12.0);
+    clip_at(&snap, 1, 1.0);
+    let before = s.audio_view(-1.0).audio.channels;
+    s.clear_clip(Some(1));
+    s.clear_clip(None);
+    let after = s.audio_view(-1.0);
+    for (b, a) in before.iter().zip(&after.audio.channels) {
+        assert_eq!((b.soloed, b.muted, b.route), (a.soloed, a.muted, a.route));
+    }
+    assert_eq!(after.audio.volume_db, -12.0);
+    // No monitor, reset or volume command goes out after the clears.
+    let sent = commands.borrow();
+    assert!(
+        sent[sent.len() - 2..]
+            .iter()
+            .all(|c| matches!(c, AudioCmd::ClearClip(_)))
+    );
+}
+
+#[test]
+fn cleared_channel_alarm_leaves_the_sidebar() {
+    let (mut s, snap, _) = open_fake(2);
+    clip_at(&snap, 1, 1.0);
+    clip_at(&snap, 2, 2.0);
+    let _ = s.audio_view(-1.0);
+    s.clear_clip(Some(2));
+    let v = s.audio_view(-1.0);
+    // The sidebar lists the faults and the grouped events, so both lose CH 2.
+    assert_eq!(
+        v.faults.iter().map(|f| f.kind.clone()).collect::<Vec<_>>(),
+        [FaultKind::ChClip(1)]
+    );
+    assert!(v.events.iter().all(|e| e.data.channels != [2]));
+    assert!(v.events.iter().any(|e| e.data.channels == [1]));
+}
+
+#[test]
+fn clip_marks_on_the_timeline_stay_after_a_clear() {
+    let (mut s, snap, _) = open_fake(2);
+    clip_at(&snap, 1, 1.5);
+    clip_at(&snap, 2, 2.5);
+    assert!(s.audio_view(-1.0).cleared_clips.is_empty());
+    s.clear_clip(Some(1));
+    assert_eq!(s.audio_view(-1.0).cleared_clips, [1.5]);
+    s.clear_clip(None);
+    assert_eq!(s.audio_view(-1.0).cleared_clips, [1.5, 2.5]);
+    // RESET clears the audio marks as it always did.
+    s.reset_meters();
+    assert!(s.audio_view(-1.0).cleared_clips.is_empty());
 }

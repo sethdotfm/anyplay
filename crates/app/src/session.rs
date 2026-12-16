@@ -497,6 +497,15 @@ impl Session {
         }
     }
 
+    /// A click on a latched channel (`Some(n)` from 1), or Shift+click (`None`): clears the clip
+    /// latch and the CH n CLIP alarm only. Solo, mute, routes, loudness and volume stay.
+    pub fn clear_clip(&mut self, channel: Option<usize>) {
+        self.audio.clear_clip(channel);
+        if let Some(p) = self.player.as_mut() {
+            p.audio_command(AudioCmd::ClearClip(channel.map(|n| n as u32)));
+        }
+    }
+
     /// The meters, the loudness cells and the audio faults for the view model.
     pub fn audio_view(&mut self, limit_dbtp: f32) -> AudioView {
         let t = self.transport();

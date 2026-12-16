@@ -16,8 +16,8 @@ use anyplay_ui::action::{Action, Setting};
 use anyplay_ui::fonts;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AccessWait, AlphaView, Build, FactId, FactTag, Fault, FaultKind, Field, Picture, Row,
-    Session as UiSession, TopBar, Transport as UiTransport, ViewModel,
+    AccessWait, AlphaView, Build, FactId, FactTag, Fault, FaultKind, Field, Level, Mark, Picture,
+    Row, Session as UiSession, TopBar, Transport as UiTransport, ViewModel,
 };
 use anyplay_ui::shell::Shell;
 use anyplay_ui::theme;
@@ -285,6 +285,14 @@ fn fill_playback(session: &mut Session, vm: &mut ViewModel) {
     vm.audio = av.audio;
     vm.loudness = av.loudness;
     vm.faults.extend(av.faults);
+    vm.marks
+        .extend(av.cleared_clips.iter().map(|&seconds| Mark {
+            seconds,
+            level: Level::Warning,
+        }));
+    vm.marks.sort_by(|a, b| a.seconds.total_cmp(&b.seconds));
+    vm.marks
+        .dedup_by(|a, b| a.seconds == b.seconds && a.level == b.level);
     let file_events = std::mem::take(&mut vm.events);
     vm.events = faults::join_events(file_events, av.events);
     vm.occurrences = anyplay_ui::model::group_occurrences(&vm.events);
@@ -633,6 +641,7 @@ impl AnyPlay {
             Action::ToggleMute(n) => self.session.toggle_mute(n),
             Action::CycleRoute(n) => self.session.cycle_route(n),
             Action::ResetMeters => self.session.reset_meters(),
+            Action::ClearClip(ch) => self.session.clear_clip(ch),
             Action::SetVolume(db) => self.session.set_volume(db),
             Action::AnalyzeFile => self.session.measure_file(),
             Action::AnalyzeRange => self.session.measure_range(),

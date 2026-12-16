@@ -296,6 +296,8 @@ The mode row has SOLO, MUTE and MONITOR as one joined control at the left, and R
 
 RESET is an action, not a mode. It clears the peak numbers, the clip lights, the fault marks for audio and the integrated loudness. It also puts the monitor patching back to the state at open: SOLO is the selected mode, no channel is in the solo set or the mute set, and every route is at its default. It does not move the volume fader.
 
+A press on a channel that shows a clip light resets that clip only: the light and its CH n CLIP alarm go, and the press does not solo, mute or patch. The next press does the mode action. Shift with the press resets the clip light and the alarm of every channel, on any channel: it is the clip part of RESET, and it does not touch solo, mute, the routes, the loudness or the volume. The fault marks of the clips on the timeline stay until RESET. A channel with a clip light has hover text that says what the press does and that Shift does all.
+
 A volume fader sits in the mode row between the mode control and RESET. Its range is OFF to 0 dB in whole dB, with no gain above 0 dB. It sets the volume of the player after the meter tap, so the meters and the loudness cells read the same at any fader value. It is for listening only: it starts at 0 dB at every launch, it is not saved, and live input uses the same fader. The value shows in dB (`-12 dB`, or OFF at the left end). A double click on the fader goes back to 0 dB.
 
 Alt+1 to Alt+9 and Alt+0 (Option on macOS) do the mode action on channels 1 to 10. The plain number keys jump through the file (section 4.3).
@@ -566,7 +568,7 @@ Normal is grey. This table is the complete list of states that have amber or red
 | State and label | Level | Strip | Also shown | Trigger | Clears |
 | --- | --- | --- | --- | --- | --- |
 | CH n NO SIGNAL | Caution | Yes | Channel number | Sample peak below -90 dBFS for 2 s of playback | RESET (the meter shows the present level) |
-| CH n CLIP | Warning | Yes | Clip light, fault mark | Sample peak at or above -0.1 dBFS | RESET |
+| CH n CLIP | Warning | Yes | Clip light, fault mark | Sample peak at or above -0.1 dBFS | RESET, or a press on its channel (7.5) |
 | Level above true-peak limit | Caution | No | Amber bar segment, true peak cell | True peak above -1 dBTP (setting) | When level falls |
 | TRUE PEAK | Warning | Yes | True peak cell | True peak above 0.0 dBTP | RESET |
 | COLOR ASSUMED | Caution | Yes | NOT SET and ASSUMED in the COLOR tab, ASSUMED tag in the fact strip | A color tag is absent or "unspecified" | Never |
