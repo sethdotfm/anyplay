@@ -3,15 +3,14 @@
 use super::button::{Button, Size};
 use crate::theme;
 use egui::emath::easing::quadratic_out;
-use egui::style::{ScrollAnimation, ScrollStyle};
+use egui::style::ScrollAnimation;
 use egui::{
     Align2, Area, Context, CornerRadius, Frame, Id, LayerId, Order, PointerButton, Rect,
     ScrollArea, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 use std::sync::Arc;
 
-/// Room the solid scroll bar takes from the rows: the bar and its gap to them.
-const SCROLL_BAR_ROOM: f32 = theme::SCROLL_BAR_WIDTH + theme::SCROLL_BAR_INSET;
+use theme::SCROLL_BAR_ROOM;
 
 pub struct Item<'a> {
     label: &'a str,
@@ -491,13 +490,7 @@ impl<'a> Menu<'a> {
 
 /// The DESIGN.md scroll bar: solid, never floating over the rows, with a grey handle.
 fn style_scroll_bar(ui: &mut Ui) {
-    ui.spacing_mut().scroll = ScrollStyle {
-        bar_width: theme::SCROLL_BAR_WIDTH,
-        bar_inner_margin: theme::SCROLL_BAR_INSET,
-        bar_outer_margin: 0.0,
-        handle_min_length: theme::SPACE_8,
-        ..ScrollStyle::solid()
-    };
+    ui.spacing_mut().scroll = theme::scroll_style();
     // DESIGN.md allows no animation but state change.
     ui.style_mut().scroll_animation = ScrollAnimation::none();
     let v = ui.visuals_mut();

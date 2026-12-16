@@ -8,8 +8,7 @@ use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::{border, font};
 use egui::{
-    Align2, Area, CursorIcon, Key, Modifiers, Order, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2,
-    vec2,
+    Area, CursorIcon, Key, Modifiers, Order, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2,
 };
 
 /// Zoom limits and steps. Zoom 1 is fit.
@@ -138,9 +137,9 @@ pub fn minimap_rect(alarms: Rect, picture: Rect, aspect: f32, column: bool) -> R
     })
 }
 
-/// Height at the bottom of the alarm list that the minimap covers, zero at fit.
+/// Height at the bottom of the alarm list that the minimap covers.
 pub fn minimap_reserved(cx: &Cx, alarms: Rect) -> f32 {
-    if cx.view.framing.is_fit() || cx.vm.fullscreen || cx.vm.session == Session::Empty {
+    if cx.vm.fullscreen || cx.vm.session == Session::Empty {
         return 0.0;
     }
     column_slot(alarms, cx.vm.picture.aspect).map_or(0.0, |map| alarms.bottom() - map.top())
@@ -270,13 +269,15 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
         cx.actions.push(Action::Pause);
     }
 
-    if !cx.view.framing.is_fit() {
-        // The alarm column is the strip left of the picture, as `Regions` lays it out.
-        let alarms = Rect::from_min_max(
-            pos2(picture.left() - theme::ALARM_SIDEBAR_WIDTH, picture.top()),
-            picture.left_bottom(),
-        );
-        let column = !cx.vm.fullscreen && picture.left() >= theme::ALARM_SIDEBAR_WIDTH - 0.5;
+    // The alarm column is the strip left of the picture, as `Regions` lays it out.
+    let alarms = Rect::from_min_max(
+        pos2(picture.left() - theme::ALARM_SIDEBAR_WIDTH, picture.top()),
+        picture.left_bottom(),
+    );
+    let column = !cx.vm.fullscreen && picture.left() >= theme::ALARM_SIDEBAR_WIDTH - 0.5;
+    // At fit the map shows only in its column slot: over the picture it would hide pixels.
+    let in_slot = column && column_slot(alarms, p.aspect).is_some();
+    if !cx.view.framing.is_fit() || in_slot {
         let map = minimap_rect(alarms, picture, p.aspect, column);
         minimap(ui, cx, map);
     }
@@ -298,19 +299,32 @@ fn minimap(ui: &mut Ui, cx: &mut Cx, map: Rect) {
             ui.painter()
                 .rect_filled(map, 0.0, theme::now().surface_overlay);
             border(ui.painter(), map, 0.0, theme::now().edge);
+            let view = minimap_view(&framing, map);
             ui.painter().rect_stroke(
-                minimap_view(&framing, map),
+                view,
                 0.0,
                 Stroke::new(theme::STROKE_THICK, theme::now().text),
                 egui::StrokeKind::Inside,
             );
-            ui.painter().text(
-                map.left_top() + Vec2::splat(theme::SPACE_2),
-                Align2::LEFT_TOP,
-                zoom_text(framing.zoom),
-                font(&theme::DATA),
-                theme::now().text_muted,
-            );
+            // A zoomed picture is not 1:1 with the file, so the factor is a caution.
+            let ink = if framing.is_fit() {
+                theme::now().text_muted
+            } else {
+                theme::now().status_warn
+            };
+            let galley =
+                ui.painter()
+                    .layout_no_wrap(zoom_text(framing.zoom), font(&theme::DATA), ink);
+            // Rides on the reticle's top left corner, inside the map, over the reticle's stroke.
+            let pad = Vec2::splat(theme::SPACE_1);
+            let size = galley.size() + 2.0 * pad;
+            let min = (view.left_top() + Vec2::splat(theme::STROKE_THICK))
+                .min(map.right_bottom() - size)
+                .max(map.left_top());
+            let chip = Rect::from_min_size(min, size);
+            ui.painter()
+                .rect_filled(chip, 0.0, theme::now().surface_overlay);
+            ui.painter().galley(chip.min + pad, galley, ink);
             response
         })
         .inner;

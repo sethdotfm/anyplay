@@ -231,16 +231,16 @@ fn zoomed_drag_pans_inside_the_picture() {
 }
 
 #[test]
-fn minimap_shows_only_when_zoomed() {
+fn minimap_shows_at_fit_and_while_zoomed() {
     let mut h = panel();
     h.run();
     let map = map();
     assert!((map.width() / map.height() - 16.0 / 9.0).abs() < 0.02);
-    assert!(fills_at(&h, map).is_empty());
+    assert!(!fills_at(&h, map).is_empty(), "no minimap at 1x");
     wheel(&mut h, video().center(), 5.0);
     assert!(!fills_at(&h, map).is_empty(), "no minimap while zoomed");
     wheel(&mut h, video().center(), -5.0);
-    assert!(fills_at(&h, map).is_empty(), "the minimap stays at 1x");
+    assert!(!fills_at(&h, map).is_empty(), "the minimap left at 1x");
 }
 
 #[test]
@@ -362,7 +362,16 @@ fn minimap_is_outside_the_video_rect() {
 fn minimap_shows_the_zoom_factor() {
     let mut h = panel();
     h.run();
-    assert!(!texts(&h).iter().any(|t| t.ends_with('\u{d7}')));
+    assert!(
+        texts(&h).contains(&"1.0\u{d7}".to_string()),
+        "{:?}",
+        texts(&h)
+    );
+    assert_eq!(
+        text_color(&h, "1.0\u{d7}"),
+        Some(theme::now().text_muted),
+        "fit is normal"
+    );
     zoomed(&mut h, 4.0);
     assert!(
         texts(&h).contains(&"4.0\u{d7}".to_string()),
@@ -371,14 +380,20 @@ fn minimap_shows_the_zoom_factor() {
     );
     assert_eq!(
         text_color(&h, "4.0\u{d7}"),
-        Some(theme::now().text_muted),
-        "the factor is neutral"
+        Some(theme::now().status_warn),
+        "a zoomed factor is a caution"
     );
     let (_, at) = text_rects(&h)
         .into_iter()
         .find(|(t, _)| t == "4.0\u{d7}")
         .unwrap();
     assert!(map().contains_rect(at), "{at:?}");
+    // It sits on the reticle's top left corner.
+    let view = picture::minimap_view(&framing(&h), map());
+    assert!(
+        (at.left() - view.left()).abs() < 12.0 && (at.top() - view.top()).abs() < 12.0,
+        "{at:?} {view:?}"
+    );
     assert_eq!(picture::zoom_text(16.0), "16.0\u{d7}");
 }
 
