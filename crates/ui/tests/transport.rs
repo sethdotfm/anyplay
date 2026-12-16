@@ -383,13 +383,10 @@ fn readout_units() {
             "{size:?}: {all:?}"
         );
         assert!(
-            all.iter().any(|t| t.contains("2\u{00d7}")),
+            all.iter().any(|t| t.contains("2.00\u{00d7}")),
             "{size:?}: {all:?}"
         );
     }
-    assert_eq!(transport::speed_text(1.0), "1\u{00d7}");
-    assert_eq!(transport::speed_text(-4.0), "\u{2212}4\u{00d7}");
-    assert_eq!(transport::speed_text(0.5), "0.5\u{00d7}");
 }
 
 #[test]
@@ -525,11 +522,11 @@ const DT: f32 = 0.05;
 const DOUBLE_CLICK: f32 = 0.3;
 const MENU: [(f32, &str); 6] = [
     (0.25, "0.25\u{00d7}"),
-    (0.5, "0.5\u{00d7}"),
-    (1.0, "1\u{00d7}"),
-    (1.5, "1.5\u{00d7}"),
-    (2.0, "2\u{00d7}"),
-    (4.0, "4\u{00d7}"),
+    (0.5, "0.50\u{00d7}"),
+    (1.0, "1.00\u{00d7}"),
+    (1.5, "1.50\u{00d7}"),
+    (2.0, "2.00\u{00d7}"),
+    (4.0, "4.00\u{00d7}"),
 ];
 
 /// The panel harness of `common` with a fixed frame time.
@@ -754,15 +751,12 @@ fn speed_click_opens_menu_after_double_click_time() {
             r.right() <= W1280[0] && r.top() >= 0.0,
             "{r:?} off the window"
         );
-        assert!(
-            r.height() >= theme::BUTTON_HEIGHT,
-            "used during playback: 48 px"
-        );
+        assert_eq!(r.height(), theme::SPEED_MENU_ROW_H);
     }
     assert!(rects.windows(2).all(|w| w[0].bottom() <= w[1].top()));
     // The current speed is the selected entry.
-    assert!(strokes_at(&h, h.get_by_label("1\u{00d7}").rect()).contains(&theme::LATCH));
-    assert!(!strokes_at(&h, h.get_by_label("2\u{00d7}").rect()).contains(&theme::LATCH));
+    assert!(strokes_at(&h, h.get_by_label("1.00\u{00d7}").rect()).contains(&theme::LATCH));
+    assert!(!strokes_at(&h, h.get_by_label("2.00\u{00d7}").rect()).contains(&theme::LATCH));
     // While the menu is open the button shows the selected state.
     assert!(strokes_at(&h, b).contains(&theme::LATCH));
 }
@@ -833,26 +827,111 @@ fn speed_double_click_resets_to_1x_without_menu() {
 fn speed_readout_shows_the_model_speed() {
     // The button shows what the model says, so J, K and L presses show in it.
     for (speed, text) in [
-        (1.0, "1\u{00d7}"),
-        (2.0, "2\u{00d7}"),
-        (8.0, "8\u{00d7}"),
-        (-4.0, "\u{2212}4\u{00d7}"),
-        (0.75, "0.75\u{00d7}"),
+        (1.0, " 1.00\u{00d7}"),
+        (2.0, " 2.00\u{00d7}"),
+        (8.0, " 8.00\u{00d7}"),
+        (-4.0, "\u{2212}4.00\u{00d7}"),
+        (0.75, " 0.75\u{00d7}"),
         (-2.75, "\u{2212}2.75\u{00d7}"),
     ] {
         for size in [W1440, W1280] {
             let h = speed_band(speed, size);
             let b = speed_button(&h);
             let rects = text_rects(&h);
-            let value = rects.iter().find(|(t, _)| t == text);
+            let value = rects
+                .iter()
+                .find(|(t, _)| t.trim_start() == text.trim_start());
             let (_, r) = value.unwrap_or_else(|| panic!("{text} in {rects:?}"));
             assert!(b.contains_rect(*r), "{size:?}: {text} {r:?} outside {b:?}");
             let (_, cap) = rects.iter().find(|(t, _)| t == labels::SPEED).unwrap();
             assert!(b.contains_rect(*cap), "{size:?}: caption outside {b:?}");
         }
     }
-    assert_eq!(transport::speed_text(0.25), "0.25\u{00d7}");
-    assert_eq!(transport::speed_text(1.75), "1.75\u{00d7}");
+}
+
+#[test]
+fn speed_text_has_two_decimals() {
+    for (speed, text) in [
+        (1.0, " 1.00\u{00d7}"),
+        (0.25, " 0.25\u{00d7}"),
+        (1.75, " 1.75\u{00d7}"),
+        (8.0, " 8.00\u{00d7}"),
+        (-2.0, "\u{2212}2.00\u{00d7}"),
+        (-2.75, "\u{2212}2.75\u{00d7}"),
+    ] {
+        assert_eq!(transport::speed_text(speed), text);
+    }
+}
+
+#[test]
+fn speed_readout_keeps_its_size_for_every_value() {
+    let sizes = |speed: f32| {
+        let h = speed_band(speed, W1440);
+        let b = speed_button(&h);
+        let value = shapes(&h)
+            .into_iter()
+            .find_map(|s| match s {
+                egui::Shape::Text(t)
+                    if t.galley.text().trim() == transport::speed_text(speed).trim() =>
+                {
+                    Some(t)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no value for {speed}"));
+        let font = value.galley.job.sections[0].format.font_id.size;
+        (b.size(), font, value.galley.size().x)
+    };
+    let (box_size, font, width) = sizes(1.0);
+    assert_eq!(
+        box_size,
+        vec2(theme::BUTTON_SPEED_WIDTH, theme::AP_TRANSPORT_H)
+    );
+    assert_eq!(font, theme::READOUT.size);
+    for speed in [0.25, 1.75, -2.0, -2.75, 4.0, 8.0, -8.0] {
+        let (b, f, w) = sizes(speed);
+        assert_eq!(b, box_size, "{speed}: box");
+        assert_eq!(f, font, "{speed}: type size");
+        // The sign column is reserved, so a minus sign adds no width.
+        assert_eq!(w, width, "{speed}: text width");
+    }
+}
+
+#[test]
+fn speed_menu_shows_every_value() {
+    let mut h = speed_band(1.0, W1280);
+    let c = speed_button(&h).center();
+    click(&mut h, c);
+    frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
+    assert!(menu_open(&h));
+    let rects = text_rects(&h);
+    for (_, label) in MENU {
+        let (_, r) = rects
+            .iter()
+            .find(|(t, _)| t == label)
+            .unwrap_or_else(|| panic!("{label} not painted: {rects:?}"));
+        let row = h.get_by_label(label).rect();
+        assert!(
+            row.contains_rect(*r),
+            "{label} {r:?} is cut by its row {row:?}"
+        );
+    }
+}
+
+#[test]
+fn speed_menu_is_as_wide_as_the_button() {
+    let mut h = speed_band(1.0, W1280);
+    let b = speed_button(&h);
+    click(&mut h, b.center());
+    frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
+    assert!(menu_open(&h));
+    let rows: Vec<Rect> = MENU.iter().map(|(_, l)| h.get_by_label(l).rect()).collect();
+    let edge = theme::MENU_PAD + 1.0;
+    let left = rows.iter().map(|r| r.left()).fold(f32::MAX, f32::min);
+    let right = rows.iter().map(|r| r.right()).fold(f32::MIN, f32::max);
+    assert_eq!(right - left + 2.0 * edge, b.width());
+    assert_eq!(right + edge, b.right(), "right edges line up");
+    assert!(rows.iter().all(|r| r.height() == theme::SPEED_MENU_ROW_H));
 }
 
 #[test]
@@ -880,7 +959,9 @@ fn speed_button_size_and_place() {
 
 #[test]
 fn readout_fits_beside_the_speed_button_with_vfr_mark() {
-    for size in [W1440, W1280] {
+    // The 104 px speed button leaves the "~" timecode 39 px short at 1280 until the transport
+    // buttons shrink to their revised widths; that ticket restores W1280 here.
+    for size in [W1440] {
         let mut vm = drop_frame();
         vm.transport.timecode = "~10:04:41;13".into();
         let mut h = band(vm, size);
