@@ -176,3 +176,37 @@ Rules for this wave:
 - Additive edits to `labels.rs`, `approved_words.txt`, `action.rs`, `model.rs`, `theme.rs`, `DESIGN.md` and `SPEC.md` are allowed in any of these tickets. Keep each change inside your own section or a new block so merges stay simple.
 - Before you open the PR, and whenever it has a conflict, rebase on `main` and run the fast group again.
 - Work test first: write the acceptance tests, see them fail for the right reason, then make them pass.
+
+## Wave 10: UX revision 2 (December 2026)
+
+The design owner adopted `docs/design/ux-revision.md` on 2026-12-15. Tickets 075 to 089 build it on top of the integration of wave 9 (`integration/ready-1`). These tickets may edit `DESIGN.md`, `docs/design/mock.html`, `docs/design/mock-revised.html` and `theme.rs` for their own part.
+
+| Ticket | Depends on |
+| --- | --- |
+| 075 Add the fit rule for labels and menus | Nothing. |
+| 076 Fix the speed readout and menu | 075 for the menu width helper. |
+| 077 Draw the tabs as a strip | 075. |
+| 078 Move the settings to one panel | 075. |
+| 079 Rename MEASURE to ANALYZE and move it to the top bar | 078 (both edit `top_bar.rs`). |
+| 080 Add the fact strip | 079 for the shorter top bar layout. |
+| 081 Show caution values in amber | 080. |
+| 082 Record faults as events with ranges | Nothing. |
+| 083 Show the alarm sidebar as a ranked record | 082. |
+| 084 Revise the timeline | 082. 083 for the link test from the sidebar side. |
+| 085 Caption the transport and the readout | 081 for the amber caption. |
+| 086 Add IN and OUT points and the loop | 084 (the band layout). |
+| 087 Analyze the range | 086, 079. |
+| 088 Revise the meters and the loudness cells | 086 for the range part; the rest needs nothing. |
+| 089 Clean live mode and the empty state | 085 and 088 (they change the same regions). |
+
+Order:
+
+- 075 to 079 move no region and answer the operator's four complaints (speed box, hidden speeds, cut labels, settings that show only a value). They can ship together as one early build. 078 lands before 079, because both edit `top_bar.rs`.
+- 080 and 081 add the fact strip and the caution color.
+- 082 lands before 083 and 084. 084 lands before 086. 086 lands before 087 and the range part of 088. 089 is last.
+
+Rules for this wave:
+
+- Branch from `integration/ready-1` until it merges to `main`, then from `main`. Rebase on conflicts and run the fast group again.
+- Work test first: write the acceptance tests, see them fail for the right reason, then make them pass.
+- Where the revision leaves a question open (section G), follow its recommendation and say so in the PR.

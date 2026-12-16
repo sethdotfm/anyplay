@@ -164,6 +164,8 @@ If mpv has no audio output device, playback continues with a null output, the me
 
 `DESIGN.md` owns how the UI looks: colours, type, sizes, spacing and component states. `docs/design/mock.html` is the reference render, with the states `#main`, `#normal`, `#empty`, `#drop` and `#live`. `crates/ui/src/theme.rs` mirrors the DESIGN.md tokens, and the two files change together.
 
+Revision 2 of the UI (`docs/design/ux-revision.md`, adopted 2026-12-15) is the target for this section and for 4.3, 4.4, 5.3, 6.2, 8 and 9. Tickets 075 to 089 change these sections one part at a time. Until a part lands, this section describes the build.
+
 This section says what each region does. It does not repeat the values in DESIGN.md. If the two documents disagree about a look, DESIGN.md is right. If they disagree about behaviour, this section is right. Section 7.14 lists the known gaps.
 
 ### 7.1 Rules for every control

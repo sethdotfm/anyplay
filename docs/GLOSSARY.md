@@ -59,8 +59,8 @@ The read of container and track headers that gives the stats, the colour tags an
 _Avoid_: Scan, analysis
 
 **Job**:
-Work that reads the whole file. The operator starts the jobs with MEASURE FILE and can cancel them.
-_Avoid_: Task, background process, analysis
+Work that reads the whole file, or the range from IN to OUT. The operator starts the jobs with MEASURE FILE (ANALYZE FILE and ANALYZE RANGE after ticket 079) and can cancel them.
+_Avoid_: Task, background process
 
 **Packet scan**:
 The job that reads every packet header to give the bitrate graph, the keyframe interval, the exact frame count and the exact frame numbers.
@@ -208,3 +208,25 @@ A mark on the timeline at the time of a clip, a decode error or a dropped frame.
 
 **Badge**:
 A short tag on the picture or next to a value that names a state.
+
+## Revision 2 of the UI
+
+**Fact strip**:
+The row under the top bar that shows the facts from the header probe that decide accept or reject: codec, frame size, frame rate, scan, color, audio, duration and bit rate.
+_Avoid_: Info bar, badges
+
+**Range**:
+The part of the file between the IN point and the OUT point. The operator sets it on the timeline. It is not written to the file and not read from it.
+_Avoid_: Selection, region, clip
+
+**IN point**, **OUT point**:
+The start and the end of the range, set with the I and O keys or by dragging the caps above the timeline track.
+_Avoid_: Mark in, mark out, in/out metadata
+
+**Occurrence**:
+One time that a fault happens: a frame or a span of frames with a start and an end. One sidebar entry groups the occurrences of one fault kind on one channel set.
+_Avoid_: Instance, hit
+
+**Caution value**:
+A word that stands in place of a value, or that says the player supplied the value, such as NOT IN HEADER or ASSUMED. It shows in caution amber.
+_Avoid_: Warning text, missing value
