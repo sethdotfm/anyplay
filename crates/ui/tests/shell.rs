@@ -63,7 +63,7 @@ fn shell_regions_present() {
         assert_eq!(r.right.top(), 96.0);
         assert_eq!(r.right.bottom(), ht);
         assert_eq!(r.right.right(), w);
-        assert_eq!(r.transport.height(), 88.0);
+        assert_eq!(r.transport.height(), 80.0);
         assert_eq!(r.timeline.height(), 52.0);
         assert_eq!(r.transport.bottom(), ht);
         assert_eq!(r.timeline.bottom(), r.transport.top());
@@ -77,7 +77,7 @@ fn shell_regions_present() {
         assert_eq!(r.picture.right(), w - right);
         // The picture keeps room for a 16:9 picture at the smallest window.
         assert!(
-            r.picture.height() >= 480.0,
+            r.picture.height() >= 492.0,
             "{size:?}: picture {:?}",
             r.picture
         );
@@ -186,9 +186,9 @@ fn shell_picture_rect_reported() {
     assert_eq!(out.picture_rect, out.regions.picture);
     assert_eq!(
         out.picture_rect,
-        Rect::from_min_max(egui::pos2(168.0, 96.0), egui::pos2(880.0, 760.0))
+        Rect::from_min_max(egui::pos2(168.0, 96.0), egui::pos2(880.0, 768.0))
     );
-    // 16:9 in a 712 x 664 area: full width, letterboxed in height.
+    // 16:9 in a 712 x 672 area: full width, letterboxed in height.
     assert_eq!(out.video_rect.width(), 712.0);
     assert!((out.video_rect.height() - 400.5).abs() < 0.01);
     assert_eq!(out.video_rect.center(), out.picture_rect.center());
@@ -196,7 +196,7 @@ fn shell_picture_rect_reported() {
 
     let h = harness(testing::normal_file(), SIZES[1]);
     let out = h.state().last.as_ref().unwrap();
-    // 632 x 484: the width decides.
+    // 632 x 492: the width decides.
     assert_eq!(out.video_rect.width(), 632.0);
     assert!((out.video_rect.height() - 355.5).abs() < 0.01);
 }
@@ -317,6 +317,7 @@ fn view_model_covers_spec() {
         frame_number,
         frame_approximate,
         frame_rate,
+        timecode_not_set,
     } = Transport::default();
     let _ = (
         playing,
@@ -328,6 +329,7 @@ fn view_model_covers_spec() {
         frame_number,
         frame_approximate,
         frame_rate,
+        timecode_not_set,
     );
     let Channel {
         number,

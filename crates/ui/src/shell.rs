@@ -13,7 +13,7 @@ use egui::{Align, Color32, CursorIcon, Layout, Pos2, Rect, Sense, Stroke, Ui, Ui
 
 pub const TOP_BAR_HEIGHT: f32 = theme::TOP_BAR_HEIGHT;
 pub const TIMELINE_BAND_HEIGHT: f32 = 52.0;
-pub const TRANSPORT_BAND_HEIGHT: f32 = 88.0;
+pub const TRANSPORT_BAND_HEIGHT: f32 = 80.0;
 /// Source caption and the four cells with their padding.
 pub const LOUDNESS_SECTION_HEIGHT: f32 = 106.0;
 /// The part of the right column that the tab area gets while the meter bars stay at their minimum or more.

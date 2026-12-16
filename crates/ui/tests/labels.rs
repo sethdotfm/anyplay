@@ -172,6 +172,7 @@ const BANNED: &[&str] = &[
 const EXCEPTIONS: &[(&str, &str)] = &[
     ("start", "START TIMECODE"),
     ("start", "GO TO START"),
+    ("start", "START"),
     ("scan", "SCAN"),
     // CLIP is the label for a sample peak at the clip level.
     ("clip", "CH {n} CLIP"),

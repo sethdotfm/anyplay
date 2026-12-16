@@ -98,6 +98,12 @@ labels! {
         NOT_SET = "NOT SET";
         NOT_IN_HEADER = "NOT IN HEADER";
         TIMECODE_NOT_SET = "TIMECODE NOT SET";
+        TIMECODE = "TIMECODE";
+        TIMECODE_DF = "TIMECODE \u{00b7} DF";
+        TIME_SINCE_OPEN = "TIME SINCE OPEN";
+        CAPTION_START = "START";
+        CAPTION_END = "END";
+        CAPTION_BACKWARD = "BACKWARD";
         ASSUMED = "ASSUMED";
         ANALYZED = "ANALYZED";
         NONE = "NONE";

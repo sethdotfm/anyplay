@@ -89,6 +89,11 @@ typography:
     fontSize: "11px"
     fontWeight: 600
     letterSpacing: "0.06em"
+  transport-caption:
+    fontFamily: "Atkinson Hyperlegible Next"
+    fontSize: "11px"
+    fontWeight: 600
+    letterSpacing: "0.06em"
   meter-scale:
     fontFamily: "Atkinson Hyperlegible Mono"
     fontSize: "11px"
@@ -134,12 +139,16 @@ components:
   button-transport:
     backgroundColor: "{colors.surface-control}"
     textColor: "{colors.text}"
+    typography: "{typography.transport-caption}"
     rounded: "{rounded.control}"
+    height: "64px"
+    width: "56px"
+  button-transport-wide:
     height: "64px"
     width: "72px"
   button-transport-play:
     height: "64px"
-    width: "112px"
+    width: "96px"
   button-speed:
     backgroundColor: "{colors.surface-control}"
     textColor: "{colors.text}"
@@ -382,7 +391,7 @@ Reference window 1440 × 900; minimum 1280 × 720.
 - **Top bar** (48px, `top-bar`): OPEN, file name, file summary, the analyze slot (280px), SETTINGS and CLOSE at the right. The slot holds ANALYZE with a caret and its menu (ANALYZE FILE with the file length at the right in Mono secondary, ANALYZE RANGE); during the jobs it shows the job name, the percentage and CANCEL at the same width, and it is empty in live mode and in the empty state. A notice such as ONE FILE ONLY shows after the summary in `status-warn` for 10 s. The name and summary take the width between OPEN and the slot. SETTINGS opens the settings panel under it at every window size; the settings are not in the bar and nothing folds.
 - **Fact strip** (`fact-strip`, 48px, under the top bar, full width): eight cells on `surface-raised` with 1px `edge-soft` dividers between them and 14px padding at the ends and inside each cell (`fact-cell`). A cell has a caption (`label`, `text-muted`) over a value (`data`, `text`), 4px apart. A tag in the `tag` type sits at the right end of the caption row: `status-warn` for ASSUMED, VFR LIKELY, VFR and HDR · TONE-MAPPED, `text-muted` for ALPHA. Widths at 1280: CODEC fills (188px), then FRAME SIZE 112, FRAME RATE 192, SCAN 144, COLOR 208, AUDIO 184, DURATION 120, BIT RATE 104; at 1440 the spare width goes to CODEC. A value that the header does not give is "--" in `status-warn`; in live mode and in the empty state it is `text-muted` (the cells are disabled there, with `text-disabled` captions). Hover fills a cell with `surface-hover`; a press opens VIDEO (CODEC, FRAME SIZE, FRAME RATE, SCAN), COLOR, AUDIO or FILE (DURATION, BIT RATE). The picture has no badges.
 - **Settings panel** (`settings-panel`, 560px wide, right-aligned to SETTINGS): an overlay with the menu's rim, radius and shadow. Five rows of at least 56px (`settings-row`) with a 1px `edge-soft` divider under each. The name is at the left (`segment` type), with a body-size secondary line under it where the setting has one. The control sits in a 320px column (`settings-control`): OFF and ON as two 72px segments, ALPHA BACKGROUND as four segments (128, 64, 64 and 64px), AUDIO OUTPUT as a 320px button with the device name and a caret. A long device name wraps and the row grows. The last line is the build in body secondary text. Esc, a press outside, or a press on SETTINGS closes it. The empty state repeats the version under its help line.
-- **Left column** (fills): alarm sidebar (168px, left of the video, from the top bar down to the timeline band), video (16:9, letterboxed in black), timeline (52px band, 36px track), transport (88px band, 64px buttons, timecode, speed). The timeline and transport keep the full width of the left column.
+- **Left column** (fills): alarm sidebar (168px, left of the video, from the top bar down to the timeline band), video (16:9, letterboxed in black), timeline (52px band, 36px track), transport (80px band, 64px buttons, timecode, speed). The timeline and transport keep the full width of the left column.
 - **Right column** (560px default): audio meters (mode buttons, all channels, track brackets), loudness readouts (4 cells), tabbed readouts FILE, VIDEO, AUDIO, COLOR, METADATA. A handle on its left edge (8px hit area over the divider) drags the width from 440px to half the window; a double click resets it to 560px. The left column keeps at least 800px (`left-column-min`), so the transport buttons, the timecode and the speed button stay on one row: at the minimum window the column is 480px. The width saves to the settings file.
 - **Right column heights**: the loudness section stays one row (106px). The tab area takes half the column; the meter bars take the room left, down to 120px (`meter-bar-min`). Below that the tab area gives up room. At 1440 × 900 the tab area is half the column.
 - **Live mode**: the timeline band becomes the input bar (LIVE tag, VIDEO IN, AUDIO IN selectors); timecode shows time since open; the analyze slot is empty.
@@ -407,6 +416,8 @@ Radius 8px (`control`) on buttons, cells and inputs, 10px (`panel`) on menus and
 - **Menu**: the list under OPEN, the live input selectors and AUDIO OUTPUT. An overlay box (`surface-overlay`) with a 1px `edge-hard` rim, 10px radius, the kit shadow and 9px padding around rows of buttons. It opens below its control, or above when there is more room there, and keeps 9px from every window edge. Width: at least the control's width, at most 480px. When the rows do not fit, the menu scrolls with a visible scroll bar and opens with the selected row in view.
 - **Scroll bar**: 10px wide with a 3px inset, a `surface-base` track and an `edge` handle with radius 4px; the handle is `text-muted` while hovered or dragged. Always visible when the content does not fit, never floating over it.
 - **Long labels**: no label that AnyPlay writes is cut. A control is as wide as its longest label, and a menu is as wide as its widest row, up to 480px. A name from outside AnyPlay (a device name) that is wider wraps to a second line and its menu row grows. The one cut is the file name in the top bar, which keeps its start and its end and drops the middle with an ellipsis ("…").
+- **Transport button**: 64px high, a 24px glyph over a caption (`transport-caption`, text-muted), centered together. Widths: 56px (START, −1 FRAME, +1 FRAME, END), 72px (BACKWARD), 96px (PLAY, which reads STOP with a square glyph during a play). The −1 and +1 glyphs are Mono 20px text. Hover text keeps the full label and the key. Button states apply; the toggle is latched during a play.
+- **Timecode readout**: 200px wide, three lines after the last button: a caption (`label`, text-muted) that reads TIMECODE, TIMECODE · DF, or TIMECODE NOT SET in `status-warn`; the timecode; the frame line (FRAME with the number, no frame rate). Live mode reads TIME SINCE OPEN.
 - **Speed button**: 104 × 64px at the right end of the transport band. The SPEED caption (label, text-muted) sits over the value in the readout style for every value. The value has one format: a reserved sign column, one digit, a point, two decimals and ×, for example " 1.00×" and "−2.00×". Button states apply; it shows the latched state while its menu is open, and the cursor is a horizontal resize arrow during a drag. Drag changes the speed in 0.25× steps, click opens the speed menu above the button, double click sets 1.00×. The menu is as wide as the button (104px) and has six 40px rows, 0.25× to 4.00× in Mono 16px.
 - **Meter channel**: clip light, bar (peak, RMS, hold, −20 dBFS reference line), channel number, monitor marker (L/R). Silent channel: number in `status-warn`. Muted: bar at 35% and number struck through. Soloed: number on the `latch` fill. The monitor markers L and R are `current`.
 - **Mode row**: SOLO, MUTE, MONITOR, RESET. The selected mode decides what a press on a channel does.

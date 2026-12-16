@@ -1,6 +1,7 @@
 //! The transport band of SPEC 4.3, 4.4 and 7.7: buttons, timecode readout and speed readout.
 
 use crate::action::Action;
+use crate::caution;
 use crate::labels;
 use crate::model::{Session, Transport};
 use crate::shell::{Cx, SpeedDrag};
@@ -8,19 +9,29 @@ use crate::theme::{self, TextToken};
 use crate::widgets::button::{Button, Icon, Look, Size, look};
 use crate::widgets::{at, focus_ring, font};
 use egui::{
-    Align2, Area, CornerRadius, CursorIcon, Frame, Key, Order, PointerButton, Pos2, Rect, Role,
-    Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+    Align2, Area, Color32, CornerRadius, CursorIcon, Frame, Key, Order, PointerButton, Pos2, Rect,
+    Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
 };
 
 const BUTTON_COUNT: usize = 6;
 
-/// (gap between buttons, gap on each side of the readout). The left column is 776 px wide inside
-/// its padding at the smallest window, so the gaps shrink until the timecode fits.
-const GAPS: [(f32, f32); 3] = [
-    (theme::SPACE_4, theme::SPACE_6),
-    (theme::SPACE_2, theme::SPACE_4),
-    (theme::SPACE_2, theme::SPACE_2),
-];
+/// (label, icon or glyph text, caption, width, selected, key hint, action)
+type Spec<'a> = (
+    &'a str,
+    Result<Icon, &'a str>,
+    &'a str,
+    f32,
+    bool,
+    String,
+    Action,
+);
+
+/// Gap between buttons. The six buttons, the readout and SPEED fit 800 px with no shrink rule.
+const GAP: f32 = theme::SPACE_4;
+/// Gap from the last button to the readout block.
+const READOUT_GAP: f32 = theme::SPACE_6;
+/// Readout rows: caption, timecode, frame line.
+const READOUT_ROWS: [f32; 3] = [14.0, 30.0, 16.0];
 
 pub const MIN_SPEED: f32 = 0.25;
 pub const MAX_SPEED: f32 = 4.0;
@@ -50,45 +61,26 @@ fn snap(magnitude: f32) -> f32 {
     ((magnitude / SPEED_STEP).round() * SPEED_STEP).clamp(MIN_SPEED, MAX_SPEED)
 }
 
-fn rate_text(rate: f64) -> String {
-    let text = format!("{rate:.3}");
-    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+/// The frame number with the word FRAME. The rate is in the fact strip and DF is in the caption.
+fn frame_line(t: &Transport) -> String {
+    let mark = if t.frame_approximate { "~" } else { "" };
+    t.frame_number
+        .map(|n| format!("{} {mark}{n}", labels::FRAME))
+        .unwrap_or_default()
 }
 
-/// Frame number, frame rate and DF in one line. `caption` adds the word FRAME.
-fn detail_line(t: &Transport, caption: bool) -> String {
-    let mut parts = Vec::new();
-    if let Some(n) = t.frame_number {
-        let mark = if t.frame_approximate { "~" } else { "" };
-        parts.push(if caption {
-            format!("{} {mark}{n}", labels::FRAME)
-        } else {
-            format!("{mark}{n}")
-        });
+/// The caption and its color, from the state of the timecode (SPEC 4.4).
+fn caption(t: &Transport, live: bool) -> (&'static str, Color32) {
+    if live {
+        (labels::TIME_SINCE_OPEN, theme::TEXT_MUTED)
+    } else if t.timecode_not_set {
+        let color = caution::color(labels::TIMECODE_NOT_SET).unwrap_or(theme::TEXT_MUTED);
+        (labels::TIMECODE_NOT_SET, color)
+    } else if t.drop_frame {
+        (labels::TIMECODE_DF, theme::TEXT_MUTED)
+    } else {
+        (labels::TIMECODE, theme::TEXT_MUTED)
     }
-    if let Some(rate) = t.frame_rate {
-        parts.push(format!("{} {}", rate_text(rate), labels::FPS));
-    }
-    if t.drop_frame {
-        parts.push(labels::DF.to_owned());
-    }
-    parts.join(labels::SEPARATOR)
-}
-
-fn width(ui: &Ui, text: &str, token: &TextToken) -> f32 {
-    ui.painter()
-        .layout_no_wrap(text.to_owned(), font(token), theme::TEXT)
-        .size()
-        .x
-}
-
-fn draw(ui: &Ui, pos: Pos2, text: &str, token: &TextToken, color: egui::Color32) -> Rect {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), font(token), color);
-    let rect = Rect::from_min_size(pos, galley.size());
-    ui.painter().galley(pos, galley, color);
-    rect
 }
 
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
@@ -98,82 +90,58 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let cy = rect.center().y;
     let h = theme::AP_TRANSPORT_H;
     let top = cy - h / 2.0;
-
-    let timecode_w = width(
-        ui,
-        if t.timecode.is_empty() {
-            "00:00:00:00"
-        } else {
-            &t.timecode
-        },
-        &theme::TIMECODE,
-    );
-    let detail = if live {
-        String::new()
-    } else {
-        detail_line(&t, true)
-    };
-    let detail_w = width(ui, &detail, &theme::DATA);
-    let buttons_w = theme::BUTTON_TRANSPORT_WIDTH * (BUTTON_COUNT - 1) as f32
-        + theme::BUTTON_TRANSPORT_PLAY_WIDTH;
     let right = rect.right() - pad;
     let speed_rect = Rect::from_min_size(
         Pos2::new(right - theme::BUTTON_SPEED_WIDTH, top),
         Vec2::new(theme::BUTTON_SPEED_WIDTH, h),
     );
-    // Live has no speed button, so the timecode gets the room.
-    let readout_right = if live { right } else { speed_rect.left() };
-    let fits = |(gap, side): (f32, f32)| {
-        let x = rect.left() + pad + buttons_w + gap * (BUTTON_COUNT - 1) as f32 + side;
-        x + timecode_w + side <= readout_right
-    };
-    let (gap, gap_between) = GAPS
-        .into_iter()
-        .find(|g| fits(*g))
-        .unwrap_or(GAPS[GAPS.len() - 1]);
 
     let playing_backward = t.playing && t.speed < 0.0;
-    let shuttling_forward = t.playing && t.speed > 1.0;
     let enabled = !live;
     let small = Size::Transport;
     let space = labels::KEY_SPACE;
-    // The mock's six buttons. Play and stop share one toggle: Space and K stop, L and Space play.
-    // (label, icon, size, selected, key hint, action)
-    let (toggle_label, toggle_icon, toggle_action) = if t.playing {
-        (labels::STOP, Icon::Pause, Action::Stop)
+    // Play and stop share one toggle: Space and K stop, L and Space play. L keeps its key; the
+    // forward shuttle has no button.
+    let (toggle_label, toggle_icon, toggle_caption, toggle_action) = if t.playing {
+        (labels::STOP, Icon::Pause, labels::STOP, Action::Stop)
     } else {
-        (labels::PLAY, Icon::Play, Action::Play)
+        (labels::PLAY, Icon::Play, labels::PLAY, Action::Play)
     };
-    let buttons: [(&str, Icon, Size, bool, String, Action); BUTTON_COUNT] = [
+    let step_back_glyph = format!("{}1", labels::MINUS);
+    let buttons: [Spec; BUTTON_COUNT] = [
         (
             labels::GO_TO_START,
-            Icon::ToStart,
-            small,
+            Ok(Icon::ToStart),
+            labels::CAPTION_START,
+            theme::BUTTON_TRANSPORT_WIDTH,
             false,
             labels::KEY_HOME.into(),
             Action::GoToStart,
         ),
         (
             labels::STEP_BACK,
-            Icon::StepBack,
-            small,
+            Err(&step_back_glyph),
+            labels::FRAME,
+            theme::BUTTON_TRANSPORT_WIDTH,
             false,
             labels::KEY_LEFT.into(),
             Action::StepBack,
         ),
         (
             labels::PLAY_BACKWARD,
-            Icon::Backward,
-            small,
+            Ok(Icon::Backward),
+            labels::CAPTION_BACKWARD,
+            theme::BUTTON_TRANSPORT_WIDE_WIDTH,
             playing_backward,
             labels::KEY_J.into(),
             Action::PlayBackward,
         ),
         (
             toggle_label,
-            toggle_icon,
-            Size::TransportPlay,
-            t.playing && !playing_backward && !shuttling_forward,
+            Ok(toggle_icon),
+            toggle_caption,
+            theme::BUTTON_TRANSPORT_PLAY_WIDTH,
+            t.playing && !playing_backward,
             format!(
                 "{space}, {}",
                 if t.playing {
@@ -185,66 +153,69 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             toggle_action,
         ),
         (
-            labels::PLAY_FORWARD,
-            Icon::Forward,
-            small,
-            shuttling_forward,
-            labels::KEY_L.into(),
-            Action::ShuttleForward,
-        ),
-        (
             labels::STEP_FORWARD,
-            Icon::StepForward,
-            small,
+            Err("+1"),
+            labels::FRAME,
+            theme::BUTTON_TRANSPORT_WIDTH,
             false,
             labels::KEY_RIGHT.into(),
             Action::StepForward,
         ),
+        (
+            labels::GO_TO_END,
+            Ok(Icon::ToEnd),
+            labels::CAPTION_END,
+            theme::BUTTON_TRANSPORT_WIDTH,
+            false,
+            labels::KEY_END.into(),
+            Action::GoToEnd,
+        ),
     ];
     let mut x = rect.left() + pad;
-    for (label, icon, size, selected, key, action) in buttons {
-        let w = if size == Size::TransportPlay {
-            theme::BUTTON_TRANSPORT_PLAY_WIDTH
-        } else {
-            theme::BUTTON_TRANSPORT_WIDTH
-        };
+    for (label, face, caption, w, selected, key, action) in buttons {
         let r = Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, h));
         let out = at(ui, r, |ui| {
-            Button::new(label)
-                .size(size)
-                .icon(icon)
+            let button = Button::new(label)
+                .size(small)
+                .width(w)
+                .caption(caption)
                 .selected(selected && enabled)
                 .enabled(enabled)
-                .key_hint(&key)
-                .show(ui)
+                .key_hint(&key);
+            match face {
+                Ok(icon) => button.icon(icon),
+                Err(glyph) => button.glyph_text(glyph),
+            }
+            .show(ui)
         });
         if out.pressed {
             cx.actions.push(action);
         }
-        x += w + gap;
+        x += w + GAP;
     }
-    x = x - gap + gap_between;
+    x = x - GAP + READOUT_GAP;
 
-    // Readout: timecode over one detail line, 56 px together. In live mode the timecode is the time since open.
-    let top_y = cy - 28.0;
-    let big = draw(
-        ui,
-        Pos2::new(x, top_y),
-        &t.timecode,
-        &theme::TIMECODE,
-        theme::TEXT,
-    );
+    // Three rows: caption, timecode, frame line. In live mode the timecode is the time since open.
+    let (caption_text, caption_color) = caption(&t, live);
+    let block_top = cy - READOUT_ROWS.iter().sum::<f32>() / 2.0;
+    let rows = [
+        block_top,
+        block_top + READOUT_ROWS[0],
+        block_top + READOUT_ROWS[0] + READOUT_ROWS[1],
+    ];
+    let row = |ui: &Ui, i: usize, text: &str, token: &TextToken, color: Color32| {
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text.to_owned(), font(token), color);
+        let y = rows[i] + (READOUT_ROWS[i] - galley.size().y) / 2.0;
+        ui.painter().galley(Pos2::new(x, y), galley, color);
+    };
+    row(ui, 0, caption_text, &theme::LABEL, caption_color);
+    row(ui, 1, &t.timecode, &theme::TIMECODE, theme::TEXT);
     if live {
         return;
     }
-    let detail_pos = Pos2::new(x, big.bottom() + 2.0);
-    // FRAME gives way when the line does not fit.
-    let line = if x + detail_w + gap_between <= readout_right {
-        detail
-    } else {
-        detail_line(&t, false)
-    };
-    draw(ui, detail_pos, &line, &theme::DATA, theme::TEXT_MUTED);
+    row(ui, 2, &frame_line(&t), &theme::DATA, theme::TEXT_MUTED);
     speed_button(ui, cx, speed_rect, t.speed, enabled);
 }
 
