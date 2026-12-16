@@ -3,7 +3,7 @@
 
 use anyplay_meters::parse::LoudnessSource;
 use anyplay_meters::scan::LoudnessScan;
-use anyplay_player::video_info::VideoReport;
+use anyplay_player::video_info::{LiveRate, VideoReport};
 use anyplay_probe::{
     ColorReport, Container, CropRect, FrameRateType, MediaInfo, PacketScan, Rational, TimecodeRate,
     Track, TrackKind, aspect_conflict, bars, codec_short_name, color_report, start_timecode,
@@ -22,6 +22,8 @@ pub struct Facts<'a> {
     pub probe_failed: bool,
     pub report: Option<&'a VideoReport>,
     pub dropped_frames: u64,
+    /// The measured display rate while the file plays forward.
+    pub live_rate: Option<LiveRate>,
     pub scan: Option<&'a PacketScan>,
     /// The active picture area of ANALYZE, in frame pixels.
     pub crop: Option<CropRect>,
@@ -836,6 +838,12 @@ pub fn fact_strip(f: &Facts) -> FactStrip {
         .and_then(|(s, t)| s.track(t.index))
         .and_then(|s| s.video.as_ref())
         .and_then(measured_frame_rate);
+    let nominal_rate = measured_rate.map(rate_text_f64).or_else(|| {
+        video
+            .and_then(|v| v.avg_frame_rate.or(v.r_frame_rate))
+            .map(rate_text)
+    });
+    let (rate_cell_value, rate_tags) = rate_cell(nominal_rate, f.live_rate, rate_tags);
     FactStrip {
         cells: vec![
             fact(FactId::Codec, track.and_then(codec_short_name), Vec::new()),
@@ -846,15 +854,11 @@ pub fn fact_strip(f: &Facts) -> FactStrip {
                     .map(|(w, h)| format!("{w}\u{d7}{h}")),
                 dar_tag(video),
             ),
-            fact(
-                FactId::FrameRate,
-                measured_rate.map(rate_text_f64).or_else(|| {
-                    video
-                        .and_then(|v| v.avg_frame_rate.or(v.r_frame_rate))
-                        .map(rate_text)
-                }),
-                rate_tags,
-            ),
+            FactCell {
+                id: FactId::FrameRate,
+                value: rate_cell_value,
+                tags: rate_tags,
+            },
             fact(FactId::Scan, scan, Vec::new()),
             color_cell(media, f.report),
             audio_cell(media),
@@ -862,6 +866,29 @@ pub fn fact_strip(f: &Facts) -> FactStrip {
             fact(FactId::BitRate, bit_rate, Vec::new()),
         ],
     }
+}
+
+/// The FRAME RATE value: the nominal rate alone, or with the measured rate and SLOW while playing.
+fn rate_cell(
+    nominal: Option<String>,
+    live: Option<LiveRate>,
+    mut tags: Vec<FactTag>,
+) -> (FactValue, Vec<FactTag>) {
+    let Some(nominal) = nominal else {
+        return (FactValue::NotInHeader, tags);
+    };
+    let Some(live) = live else {
+        return (FactValue::Text(nominal), tags);
+    };
+    if live.slow {
+        tags.push(FactTag::new(labels::SLOW));
+    }
+    let value = FactValue::Rate {
+        nominal,
+        measured: format!("{:.1}", live.measured),
+        slow: live.slow,
+    };
+    (value, tags)
 }
 
 /// "184 Mb/s": whole megabits from 100 up, so the cell keeps its 104 px.

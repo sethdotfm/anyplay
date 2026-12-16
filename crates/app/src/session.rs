@@ -10,7 +10,7 @@ use crate::transport::{Cmd, TimeBase, TransportState, snap_rate};
 use anyplay_capture::{Camera, Devices, Media, Mode, Pending, Permission, Requester};
 use anyplay_meters::range::{Gated, RangeLoudness, Span};
 use anyplay_player::live::{LiveError, LiveRequest, Permissions};
-use anyplay_player::video_info::VideoReport;
+use anyplay_player::video_info::{LiveRate, VideoReport};
 use anyplay_probe::{MediaInfo, start_timecode};
 use anyplay_ui::action::Action;
 use anyplay_ui::model::{
@@ -133,6 +133,10 @@ pub trait Player {
     /// Frames dropped since the last RESET.
     fn dropped_frames(&self) -> u64 {
         0
+    }
+    /// The measured display rate while a file plays forward. `None` when paused or unknown.
+    fn live_rate(&self) -> Option<LiveRate> {
+        None
     }
     /// Faults that mpv logged during playback.
     fn faults(&self) -> Vec<PlayerFault> {
@@ -814,9 +818,14 @@ impl Session {
     /// The file's part of the view model, and the faults that do not come from the meters.
     pub fn file_view(&mut self, display_correction: bool) -> FileView {
         let position = self.transport().position;
-        let (report, dropped, player_faults) = match self.player.as_mut() {
-            Some(p) => (p.video_report(), p.dropped_frames(), p.faults()),
-            None => (None, 0, Vec::new()),
+        let (report, dropped, player_faults, live_rate) = match self.player.as_mut() {
+            Some(p) => (
+                p.video_report(),
+                p.dropped_frames(),
+                p.faults(),
+                p.live_rate(),
+            ),
+            None => (None, 0, Vec::new(), None),
         };
         if report.is_some() {
             self.report = report;
@@ -842,6 +851,7 @@ impl Session {
             probe_failed: self.probe_failed,
             report: self.report.as_ref(),
             dropped_frames: dropped,
+            live_rate,
             scan: packets.as_deref(),
             crop: m.as_ref().and_then(|m| m.active_picture),
             loudness: loudness.as_deref(),

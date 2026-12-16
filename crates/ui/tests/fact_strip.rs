@@ -347,3 +347,80 @@ fn fact_strip_shows_dar() {
     let h = strip(file_with(facts), W1440);
     assert_eq!(text_color(&h, labels::CONFLICT), Some(theme::STATUS_WARN));
 }
+
+fn rate_facts(live: Option<(&str, bool)>) -> FactStrip {
+    let mut facts = header_facts();
+    facts.cells[2] = match live {
+        Some((measured, slow)) => FactCell {
+            id: FactId::FrameRate,
+            value: FactValue::Rate {
+                nominal: "25 fps".into(),
+                measured: measured.into(),
+                slow,
+            },
+            tags: if slow {
+                vec![FactTag::new(labels::SLOW)]
+            } else {
+                Vec::new()
+            },
+        },
+        None => cell(FactId::FrameRate, "25 fps", &[]),
+    };
+    facts
+}
+
+#[test]
+fn frame_rate_cell_shows_the_measured_rate_while_playing() {
+    let h = strip(file_with(rate_facts(Some(("24.9", false)))), W1280);
+    let t = texts(&h);
+    assert!(t.iter().any(|x| x == "25 fps"), "{t:?}");
+    assert!(t.iter().any(|x| x == " \u{b7} 24.9"), "{t:?}");
+}
+
+#[test]
+fn frame_rate_cell_is_neutral_when_the_player_keeps_up() {
+    let h = strip(file_with(rate_facts(Some(("25.0", false)))), W1280);
+    assert_eq!(text_color(&h, " \u{b7} 25.0"), Some(theme::TEXT_MUTED));
+    assert_eq!(text_color(&h, "25 fps"), Some(theme::TEXT));
+    assert!(!texts(&h).iter().any(|x| x == labels::SLOW));
+}
+
+#[test]
+fn frame_rate_cell_is_red_with_slow_when_behind() {
+    let h = strip(file_with(rate_facts(Some(("19.0", true)))), W1280);
+    assert_eq!(text_color(&h, " \u{b7} 19.0"), Some(theme::STATUS_ERROR));
+    assert_eq!(text_color(&h, labels::SLOW), Some(theme::STATUS_ERROR));
+    // The caption and SLOW do not meet in the 192 px cell.
+    let rects = text_rects(&h);
+    let r = |t: &str| rects.iter().find(|(x, _)| x == t).unwrap().1;
+    assert!(r(labels::FRAME_RATE).right() < r(labels::SLOW).left());
+}
+
+#[test]
+fn frame_rate_cell_shows_only_the_nominal_rate_when_paused() {
+    let h = strip(file_with(rate_facts(None)), W1280);
+    let t = texts(&h);
+    assert!(t.iter().any(|x| x == "25 fps"));
+    assert!(!t.iter().any(|x| x.contains('\u{b7}')), "{t:?}");
+    assert!(!t.iter().any(|x| x == labels::SLOW));
+}
+
+#[test]
+fn dar_text_does_not_overlap_the_frame_size_caption() {
+    for dar in ["16:9", "2.39:1", "21:9"] {
+        let mut facts = header_facts();
+        facts.cells[1].tags = vec![FactTag::new(dar)];
+        let h = strip(file_with(facts), W1280);
+        let rects = text_rects(&h);
+        let caption = rects
+            .iter()
+            .find(|(x, _)| x == labels::FRAME_SIZE)
+            .unwrap()
+            .1;
+        if let Some((_, tag)) = rects.iter().find(|(x, _)| x == dar) {
+            assert!(caption.right() < tag.left(), "{dar} meets the caption");
+        }
+        // The value never loses its place.
+        assert!(texts(&h).iter().any(|x| x == "1920\u{d7}1080"));
+    }
+}

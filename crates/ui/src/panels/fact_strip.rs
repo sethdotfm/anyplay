@@ -2,6 +2,7 @@
 
 use crate::action::Action;
 use crate::caution;
+use crate::labels;
 use crate::model::{FactId, FactValue, Session};
 use crate::shell::Cx;
 use crate::theme;
@@ -14,6 +15,8 @@ use egui::{
 const ROW_GAP: f32 = theme::SPACE_2;
 /// Between the caption and its tag, so two long words never touch.
 const TAG_GAP: f32 = theme::SPACE_2;
+/// Closest that a tag goes to the right edge of its cell, in a cell too narrow for the full padding.
+const TAG_EDGE: f32 = 3.0;
 const DASHES: &str = "--";
 
 /// The eight cells in `FactId::ALL` order. CODEC takes the width the others leave.
@@ -75,39 +78,76 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         let caption =
             ui.painter()
                 .layout_no_wrap(id.label().to_owned(), font(&theme::LABEL), caption_color);
+        let caption_width = caption.size().x;
         ui.painter().galley(pos2(left, top), caption, caption_color);
 
-        // Tags stack from the right end of the caption row.
+        let caption_end = left + caption_width;
+        // Tags stack from the right end of the caption row. A tag that would reach the caption
+        // is left out, unless it is a caution or SLOW word, which the operator must see.
         let mut tag_right = right;
         for tag in cell.tags.iter().rev() {
-            let color = if enabled {
-                caution::color(&tag.text).unwrap_or(theme::now().text_muted)
-            } else {
+            let must_show = caution::color(&tag.text).is_some() || tag.text == labels::SLOW;
+            let color = if !enabled {
                 theme::now().text_disabled
+            } else if tag.text == labels::SLOW {
+                theme::now().status_error
+            } else {
+                caution::color(&tag.text).unwrap_or(theme::now().text_muted)
             };
             let galley = ui
                 .painter()
                 .layout_no_wrap(tag.text.clone(), font(&theme::TAG), color);
-            let x = tag_right - galley.size().x;
+            let mut x = tag_right - galley.size().x;
+            // A narrow cell lets the first tag use part of the right padding before it gives up.
+            if x < caption_end + TAG_GAP && tag_right == right {
+                x = cell_rect.right() - TAG_EDGE - galley.size().x;
+            }
+            if x < caption_end + TAG_GAP && !must_show {
+                continue;
+            }
             let y = top + (theme::FACT_CAPTION_HEIGHT - galley.size().y) / 2.0;
             ui.painter().galley(pos2(x, y), galley, color);
             tag_right = x - TAG_GAP;
         }
 
-        let (text, color): (&str, Color32) = match &cell.value {
-            _ if empty => (DASHES, theme::now().text_disabled),
-            FactValue::Text(t) => (t, theme::now().text),
-            FactValue::NotInHeader => (DASHES, theme::now().status_warn),
-            FactValue::NoHeader => (DASHES, theme::now().text_muted),
+        let value_font = font(&theme::DATA);
+        let value_top = top + theme::FACT_CAPTION_HEIGHT + ROW_GAP;
+        let paint_value = |text: &str, color: Color32, x: f32| -> f32 {
+            let value = ui
+                .painter()
+                .layout_no_wrap(text.to_owned(), value_font.clone(), color);
+            let y = value_top + (theme::FACT_VALUE_HEIGHT - value.size().y) / 2.0;
+            let w = value.size().x;
+            ui.painter().galley(pos2(x, y), value, color);
+            w
         };
-        let value = ui
-            .painter()
-            .layout_no_wrap(text.to_owned(), font(&theme::DATA), color);
-        let y = top
-            + theme::FACT_CAPTION_HEIGHT
-            + ROW_GAP
-            + (theme::FACT_VALUE_HEIGHT - value.size().y) / 2.0;
-        ui.painter().galley(pos2(left, y), value, color);
+        match &cell.value {
+            _ if empty => {
+                paint_value(DASHES, theme::now().text_disabled, left);
+            }
+            FactValue::Text(t) => {
+                paint_value(t, theme::now().text, left);
+            }
+            FactValue::Rate {
+                nominal,
+                measured,
+                slow,
+            } => {
+                let w = paint_value(nominal, theme::now().text, left);
+                let color = match (enabled, slow) {
+                    (false, _) => theme::now().text_disabled,
+                    (true, true) => theme::now().status_error,
+                    (true, false) => theme::now().text_muted,
+                };
+                paint_value(&labels::measured_rate_suffix(measured), color, left + w);
+            }
+            FactValue::NotInHeader => {
+                paint_value(DASHES, theme::now().status_warn, left);
+            }
+            FactValue::NoHeader => {
+                paint_value(DASHES, theme::now().text_muted, left);
+            }
+        }
 
         if i + 1 < FactId::ALL.len() {
             ui.painter().line_segment(

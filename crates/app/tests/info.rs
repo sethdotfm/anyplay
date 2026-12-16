@@ -587,6 +587,43 @@ fn fact_strip_frame_rate_shows_the_analyzed_value() {
 }
 
 #[test]
+fn fact_strip_frame_rate_adds_the_live_rate_and_slow() {
+    use anyplay_player::video_info::LiveRate;
+    use anyplay_ui::labels;
+    use anyplay_ui::model::FactId::FrameRate;
+    use anyplay_ui::model::{FactTag, FactValue};
+    let m = media(false, true);
+    let strip = |live| {
+        info::fact_strip(&info::Facts {
+            media: Some(&m),
+            live_rate: live,
+            ..info::Facts::default()
+        })
+    };
+    let cell = |s: &anyplay_ui::model::FactStrip| s.cell(FrameRate);
+    let ok = cell(&strip(Some(LiveRate {
+        measured: 24.96,
+        slow: false,
+    })));
+    assert_eq!(
+        ok.value,
+        FactValue::Rate {
+            nominal: "25 fps".into(),
+            measured: "25.0".into(),
+            slow: false
+        }
+    );
+    assert!(ok.tags.is_empty());
+    let slow = cell(&strip(Some(LiveRate {
+        measured: 19.0,
+        slow: true,
+    })));
+    assert!(matches!(slow.value, FactValue::Rate { slow: true, .. }));
+    assert_eq!(slow.tags, [FactTag::new(labels::SLOW)]);
+    assert_eq!(strip_text(&strip(None), FrameRate), "25 fps");
+}
+
+#[test]
 fn fact_strip_dashes_follow_the_probe() {
     use anyplay_ui::model::{FactId, FactValue};
     // Not back yet: no header to blame. Failed: the header does not give it.

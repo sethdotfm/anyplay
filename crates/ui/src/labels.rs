@@ -112,6 +112,7 @@ labels! {
         VFR_LIKELY = "VFR LIKELY";
         VFR = "VFR";
         CFR = "CFR";
+        SLOW = "SLOW";
         DECODE_ERROR = "DECODE ERROR";
         CANNOT_PLAY_THIS_FILE = "CANNOT PLAY THIS FILE";
         FILE_NOT_FOUND = "FILE NOT FOUND";
@@ -586,4 +587,9 @@ pub fn ndi_format(hx: bool, fps: f64, lowest: bool) -> String {
         if lowest { LOWEST } else { HIGHEST },
     ]
     .join(" \u{b7} ")
+}
+
+/// The measured rate after the nominal one in the FRAME RATE cell: " · 25.0".
+pub fn measured_rate_suffix(measured: &str) -> String {
+    format!(" \u{b7} {measured}")
 }
