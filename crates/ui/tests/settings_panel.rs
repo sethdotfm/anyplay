@@ -340,10 +340,10 @@ fn top_bar_has_no_setting_controls() {
         }
         // The version left the bar.
         assert!(!painted.iter().any(|t| t.contains("0.1.0")), "{painted:?}");
-        // One SETTINGS button, left of CLOSE, at the control height.
+        // One SETTINGS button, right of CLOSE, at the control height.
         let s = h.get_by_label(labels::SETTINGS).rect();
         let c = h.get_by_label(labels::CLOSE).rect();
-        assert!(s.right() < c.left());
+        assert!(c.right() < s.left());
         assert_eq!(s.height(), theme::CONTROL_H);
         // Latched while the panel is open.
         assert_ne!(text_color(&h, labels::SETTINGS), Some(theme::TEXT_ON_LATCH));
@@ -393,7 +393,8 @@ fn settings_panel_is_the_same_at_1280_and_1440() {
 fn settings_panel_closes_on_escape_outside_and_settings_press() {
     let mut h = open(model(), W1440);
     assert!(h.state().view.settings_open);
-    h.key_press(egui::Key::Escape);
+    // Esc is one rule in the shell. `tests/escape.rs` drives it with a key press.
+    assert!(anyplay_ui::shell::close_topmost(&mut h.state_mut().view));
     h.run();
     assert!(!h.state().view.settings_open, "Esc");
     assert!(h.query_by_label(labels::HARDWARE_DECODE).is_none());
@@ -416,7 +417,7 @@ fn settings_panel_closes_on_escape_outside_and_settings_press() {
     let p = h.get_by_label("Speakers").rect().center();
     press_at(&mut h, p);
     assert!(h.state().view.audio_output_open);
-    h.key_press(egui::Key::Escape);
+    assert!(anyplay_ui::shell::close_topmost(&mut h.state_mut().view));
     h.run();
     assert!(!h.state().view.audio_output_open);
     assert!(h.state().view.settings_open);

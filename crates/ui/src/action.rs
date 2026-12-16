@@ -8,6 +8,8 @@ pub enum Action {
     OpenFileDialog,
     OpenCamera,
     Close,
+    /// EXIT with nothing open: close this window.
+    Exit,
     Play,
     Stop,
     PlayBackward,

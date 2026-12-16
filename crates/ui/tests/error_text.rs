@@ -116,3 +116,28 @@ fn error_text_permission_help() {
     h.run();
     assert!(!texts(&h).iter().any(|t| t.contains("Settings")));
 }
+
+#[test]
+fn error_text_is_at_least_twice_the_old_size() {
+    let mut h = error(failed(
+        FaultKind::FileNotFound,
+        "The file is not at this path.",
+    ));
+    h.run();
+    let label = Fault::new(FaultKind::FileNotFound).label();
+    let size = shapes(&h)
+        .into_iter()
+        .find_map(|s| match s {
+            egui::Shape::Text(t) if t.galley.text() == label => {
+                Some(t.galley.job.sections[0].format.font_id.size)
+            }
+            _ => None,
+        })
+        .expect("the label is painted");
+    assert!(size >= 2.0 * theme::LABEL.size, "{size}");
+    // It still fits the picture area.
+    let picture = Regions::of(window()).picture;
+    for (t, r) in text_rects(&h) {
+        assert!(picture.contains_rect(r), "{t}");
+    }
+}

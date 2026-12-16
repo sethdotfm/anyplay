@@ -354,7 +354,10 @@ pub const READOUT_CELL_PAD: f32 = SPACE_4;
 /// Side padding of a segment. The width is the label's or the fixed width, whichever is more.
 pub const SEGMENT_PAD_X: f32 = SPACE_4;
 /// The top bar slot for ANALYZE. It keeps this width while the jobs run, so SETTINGS and CLOSE stay put.
-pub const ANALYZE_SLOT_WIDTH: f32 = 280.0;
+/// The error label in the picture area is this many times the LABEL size, so it reads from across the room.
+pub const ERROR_LABEL_SCALE: f32 = 2.0;
+/// The right end of a caret button that holds the caret, and not the label.
+pub const CARET_ZONE: f32 = CARET_WIDTH + SPACE_3;
 /// The SETTINGS panel, under the SETTINGS button.
 pub const SETTINGS_PANEL_WIDTH: f32 = 560.0;
 /// The column at the right of each settings row: the segments or the AUDIO OUTPUT button.

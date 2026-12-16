@@ -17,7 +17,7 @@ fn panel<'a>(vm: ViewModel) -> Harness<'a, Panel> {
 
 /// A window tall enough that every row shows without a scroll.
 fn tall<'a>(vm: ViewModel) -> Harness<'a, Panel> {
-    harness(vm, [1440.0, 1500.0], |r| r.tabs, tabs::show)
+    harness(vm, [1440.0, 1700.0], |r| r.tabs, tabs::show)
 }
 
 fn is_state_color(c: Color32) -> bool {
@@ -203,7 +203,7 @@ fn file_tab_shows_full_name() {
 
 #[test]
 fn file_tab_fields() {
-    let mut h = panel(full_file());
+    let mut h = tall(full_file());
     h.run();
     let shown = texts(&h);
     for name in [
@@ -221,7 +221,7 @@ fn file_tab_fields() {
     for unit in ["1.2 GB", "81.3 Mb/s", "00:02:00"] {
         assert!(shown.iter().any(|t| t == unit), "{unit} missing");
     }
-    // The job button is in the top bar.
+    // The ANALYZE menu is closed, so its rows are not painted.
     assert!(h.query_by_label(labels::ANALYZE_FILE).is_none());
     assert!(!shown.iter().any(|t| t == labels::HELP_ANALYZE));
 }
@@ -241,16 +241,6 @@ fn file_tab_not_in_header() {
         .1;
     assert!(value.left() > name.right());
     assert!(!texts(&h).iter().any(|t| t == "0" || t.is_empty()));
-}
-
-#[test]
-fn file_tab_shows_no_progress_or_cancel() {
-    let mut vm = full_file();
-    vm.job = Job::Running { percent: 40.0 };
-    let mut h = panel(vm);
-    h.run();
-    assert!(!texts(&h).iter().any(|t| t == "40 %"));
-    assert!(h.query_by_label(labels::CANCEL).is_none());
 }
 
 #[test]
@@ -280,7 +270,7 @@ fn measure_results_labelled() {
         let r = rects.iter().find(|(t, _)| t == name).expect(name).1;
         assert!(r.top() > caption.bottom());
     }
-    // The header fields stay above, and the button is gone after the scan.
+    // The header fields stay above. ANALYZE stays for a new run, and its menu is closed.
     assert!(h.query_by_label(labels::ANALYZE_FILE).is_none());
     assert_eq!(
         rects.iter().filter(|(t, _)| t == labels::ANALYZED).count(),
@@ -308,7 +298,7 @@ fn measure_failed() {
 
 #[test]
 fn measure_hidden_in_live() {
-    let mut h = panel(testing::live());
+    let mut h = tall(testing::live());
     h.run();
     assert!(h.query_by_label(labels::ANALYZE_FILE).is_none());
     assert!(!texts(&h).iter().any(|t| t == labels::HELP_ANALYZE));
@@ -318,8 +308,9 @@ fn graph_lines(h: &Harness<'_, Panel>) -> Vec<(Vec<Pos2>, Color32)> {
     shapes(h)
         .into_iter()
         .filter_map(|s| match s {
+            // The spinner is an open arc in the text color. It is not a graph line.
             Shape::Path(p) if !p.closed => match &p.stroke.color {
-                ColorMode::Solid(c) => Some((p.points.clone(), *c)),
+                ColorMode::Solid(c) if *c != theme::TEXT => Some((p.points.clone(), *c)),
                 _ => None,
             },
             _ => None,
@@ -333,7 +324,7 @@ fn graph_draws_partial_results() {
     let mut vm = full_file();
     vm.job = Job::Running { percent: 50.0 };
     vm.tabs.file.measured = Some(measured(60));
-    let mut h = panel(vm);
+    let mut h = tall(vm);
     h.run();
     let lines = graph_lines(&h);
     assert_eq!(lines.len(), 2, "one line for each track");

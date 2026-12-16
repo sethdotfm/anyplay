@@ -18,6 +18,7 @@ labels! {
         FILE = "FILE";
         CAMERA = "CAMERA";
         CLOSE = "CLOSE";
+        EXIT = "EXIT";
         SOLO = "SOLO";
         MUTE = "MUTE";
         MONITOR = "MONITOR";

@@ -299,3 +299,72 @@ fn button_has_key_hint() {
         "no hover text with the key"
     );
 }
+
+/// Glyph bounds of the text painted for `label`, which is what the operator sees.
+fn ink_of(h: &Harness<State>, label: &str) -> Rect {
+    let mut flat = Vec::new();
+    for clipped in &h.output().shapes {
+        flatten(&clipped.shape, &mut flat);
+    }
+    flat.into_iter()
+        .find_map(|s| match s {
+            Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{label} not painted"))
+}
+
+#[test]
+fn button_text_is_centered_by_ink_bounds() {
+    let mut h = harness(false, true);
+    h.run();
+    for label in [labels::OPEN, labels::CLOSE] {
+        let button = h.get_by_label(label).rect();
+        let ink = ink_of(&h, label);
+        assert!(
+            (ink.center().x - button.center().x).abs() <= 0.5,
+            "{label}: ink {ink:?} in {button:?}"
+        );
+        assert!(
+            (ink.center().y - button.center().y).abs() <= 0.5,
+            "{label}: ink {ink:?} in {button:?}"
+        );
+    }
+}
+
+#[test]
+fn a_trailing_zone_moves_the_text_center_but_not_the_button() {
+    let mut h = Harness::builder()
+        .with_size([300.0, 100.0])
+        .with_accessibility_check(false)
+        .with_context_setup(|ctx| {
+            theme::apply(ctx);
+            fonts::install(ctx);
+        })
+        .build_ui(|ui| {
+            Button::new(labels::ANALYZE)
+                .size(Size::Compact)
+                .width(200.0)
+                .trailing(theme::CARET_ZONE)
+                .show(ui);
+        });
+    h.run();
+    let button = h.get_by_label(labels::ANALYZE).rect();
+    assert_eq!(button.width(), 200.0);
+    let mut flat = Vec::new();
+    for clipped in &h.output().shapes {
+        flatten(&clipped.shape, &mut flat);
+    }
+    let ink = flat
+        .into_iter()
+        .find_map(|s| match s {
+            Shape::Text(t) if t.galley.text() == labels::ANALYZE => Some(t.visual_bounding_rect()),
+            _ => None,
+        })
+        .expect("label painted");
+    let zone_center = (button.left() + button.right() - theme::CARET_ZONE) / 2.0;
+    assert!(
+        (ink.center().x - zone_center).abs() <= 0.5,
+        "{ink:?} {zone_center}"
+    );
+}

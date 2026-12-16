@@ -49,6 +49,7 @@ duration
 encoder
 end
 error
+exit
 failed
 file
 find

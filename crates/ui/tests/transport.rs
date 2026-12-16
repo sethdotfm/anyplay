@@ -833,7 +833,8 @@ fn speed_menu_pick_sets_speed() {
     click(&mut h, c);
     frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
     assert!(menu_open(&h));
-    h.key_press(egui::Key::Escape);
+    // Esc is one rule in the shell. `tests/escape.rs` drives it with a key press.
+    assert!(anyplay_ui::shell::close_topmost(&mut h.state_mut().view));
     h.step();
     assert!(!menu_open(&h));
     assert!(speeds(&h).is_empty());

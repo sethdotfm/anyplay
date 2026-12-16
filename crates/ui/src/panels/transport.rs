@@ -439,16 +439,12 @@ fn speed_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect, speed: f32) {
                 });
             menu_rect = Some(inner.response.rect);
         });
-    let (pressed, pos, escape) = ui.input(|i| {
+    let (pressed, pos) = ui.input(|i| {
         (
             i.pointer.button_pressed(PointerButton::Primary),
             i.pointer.interact_pos(),
-            i.key_pressed(Key::Escape),
         )
     });
-    if escape {
-        cx.view.speed_menu = false;
-    }
     if let (Some(menu), Some(pos)) = (menu_rect, pos)
         && pressed
         && !menu.contains(pos)

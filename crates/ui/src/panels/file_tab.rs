@@ -1,14 +1,120 @@
-//! The FILE tab: the NAME row, header fields, then the results of ANALYZE FILE. The button and the progress are in the top bar.
+//! The FILE tab: the ANALYZE row, the NAME row, header fields, then the results of ANALYZE FILE.
 
+use crate::action::Action;
 use crate::labels;
 use crate::model::{Job, Session};
 use crate::panels::tabs::scrolled;
 use crate::shell::Cx;
 use crate::theme;
+use crate::widgets::button::{Button, Size, caret_button, caret_width, compact_width};
+use crate::widgets::menu::{Item, Menu};
 use crate::widgets::readout_table::{self, caption};
-use crate::widgets::{font, graph};
+use crate::widgets::{Elide, at, elide, font, graph, spinner};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Rect, Sense, Ui, pos2, vec2};
+
+/// ANALYZE with its menu, or the job name, percentage and CANCEL while the jobs run. The row
+/// keeps its height in both states, so the table under it does not move.
+fn analyze_row(ui: &mut Ui, cx: &mut Cx) {
+    let width = ui.available_width();
+    let (row, _) = ui.allocate_exact_size(
+        vec2(width, theme::CONTROL_H + 2.0 * theme::SPACE_2),
+        Sense::hover(),
+    );
+    let slot = row.shrink2(vec2(0.0, theme::SPACE_2));
+    let running = match &cx.vm.job {
+        Job::Running { percent } => Some(*percent),
+        _ => None,
+    };
+    if let Some(percent) = running {
+        cx.view.analyze_menu = false;
+        let cancel_w = compact_width(ui, labels::CANCEL);
+        let cancel = Rect::from_min_size(
+            pos2(slot.right() - cancel_w, slot.top()),
+            vec2(cancel_w, slot.height()),
+        );
+        if at(ui, cancel, |ui| {
+            Button::new(labels::CANCEL)
+                .size(Size::Compact)
+                .show(ui)
+                .pressed
+        }) {
+            cx.actions.push(Action::CancelJob);
+        }
+        let pct = ui.painter().layout_no_wrap(
+            format!("{:.0} %", percent.clamp(0.0, 100.0)),
+            font(&theme::DATA),
+            theme::TEXT,
+        );
+        let x = cancel.left() - theme::SPACE_4 - pct.size().x;
+        ui.painter().galley(
+            pos2(x, slot.center().y - pct.size().y / 2.0),
+            pct,
+            theme::TEXT,
+        );
+        let job_name = if cx.vm.analyzed_range.is_some() {
+            labels::ANALYZE_RANGE
+        } else {
+            labels::ANALYZE_FILE
+        };
+        let spin_w = theme::SPINNER_SIZE + theme::SPACE_4;
+        let room = (x - theme::SPACE_4 - slot.left() - spin_w).max(0.0);
+        let name = elide(ui, job_name, &theme::BODY, theme::TEXT, room, Elide::Middle);
+        let nx = x - theme::SPACE_4 - name.size().x;
+        ui.painter().galley(
+            pos2(nx, slot.center().y - name.size().y / 2.0),
+            name,
+            theme::TEXT,
+        );
+        spinner(
+            ui,
+            pos2(
+                nx - theme::SPACE_4 - theme::SPINNER_SIZE / 2.0,
+                slot.center().y,
+            ),
+            theme::TEXT,
+        );
+        return;
+    }
+    let w = caret_width(ui, labels::ANALYZE);
+    let button = Rect::from_min_size(slot.min, vec2(w, slot.height()));
+    let open = cx.view.analyze_menu;
+    if caret_button(ui, button, labels::ANALYZE, open, Some(theme::STATUS_WARN)) {
+        cx.view.analyze_menu = !open;
+    }
+    if cx.view.analyze_menu {
+        analyze_menu(ui, cx, button);
+    }
+}
+
+/// ANALYZE FILE and ANALYZE RANGE, each with the length of its work. The range row stays off
+/// until a range exists.
+fn analyze_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
+    let length = cx.vm.top_bar.file_length.clone();
+    let range_length = cx.vm.top_bar.range_length.clone();
+    let mut file = Item::new(labels::ANALYZE_FILE).key_hint(labels::HELP_ANALYZE);
+    if let Some(l) = &length {
+        file = file.detail(l);
+    }
+    let mut range = Item::new(labels::ANALYZE_RANGE)
+        .key_hint(labels::HELP_ANALYZE_RANGE)
+        .enabled(range_length.is_some());
+    if let Some(l) = &range_length {
+        range = range.detail(l);
+    }
+    let out = Menu::new(ui.scope_id().with("analyze_menu"), anchor)
+        .size(Size::Compact)
+        .items(vec![file, range])
+        .show(ui);
+    match out.chosen {
+        Some(0) => cx.actions.push(Action::AnalyzeFile),
+        Some(1) => cx.actions.push(Action::AnalyzeRange),
+        _ => {}
+    }
+    if out.chosen.is_some() || out.dismissed {
+        cx.view.analyze_menu = false;
+    }
+}
 
 /// The NAME row. The name comes from outside AnyPlay, so it wraps and shows whole.
 fn name_row(ui: &mut Ui, name: &str) {
@@ -52,6 +158,11 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let live = cx.vm.session == Session::Live;
     let tab = &cx.vm.tabs.file;
     scrolled(ui, rect, |ui| {
+        if cx.vm.session == Session::File {
+            analyze_row(ui, cx);
+        } else {
+            cx.view.analyze_menu = false;
+        }
         name_row(ui, &cx.vm.top_bar.name);
         readout_table::show_rows(ui, &tab.rows);
         if live {

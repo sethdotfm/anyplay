@@ -86,7 +86,8 @@ fn version_is_the_last_line_of_the_settings_panel() {
 }
 
 #[test]
-fn empty_state_shows_version() {
+fn open_area_shows_no_version_number() {
+    // The Empty state keeps its help line and drops the version.
     let mut h = harness(
         built(testing::empty(), known()),
         W1280,
@@ -94,16 +95,19 @@ fn empty_state_shows_version() {
         empty::show,
     );
     h.run();
-    let help = painted(&h, labels::HELP_EMPTY);
-    let version = painted(&h, "0.1.0");
-    assert_eq!(text_color(&h, "0.1.0"), Some(theme::TEXT_MUTED));
+    painted(&h, labels::HELP_EMPTY);
     assert!(
-        version.top() >= help.bottom(),
-        "{version:?} is not under {help:?}"
+        !texts(&h).iter().any(|t| t == "0.1.0"),
+        "version in the Empty state: {:?}",
+        texts(&h)
     );
-    assert!(
-        // Glyph bounds, not layout boxes: side bearings move the center by a pixel or so.
-        (version.center().x - help.center().x).abs() < 2.0,
-        "version {version:?} is not centered under the help {help:?}"
+    // An open file shows none in the top bar either. The settings panel keeps the build line.
+    let mut h = harness(
+        built(testing::normal_file(), known()),
+        W1280,
+        |r| r.top_bar,
+        top_bar::show,
     );
+    h.run();
+    assert!(!texts(&h).iter().any(|t| t.contains("0.1.0")));
 }

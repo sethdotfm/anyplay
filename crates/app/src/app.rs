@@ -458,6 +458,8 @@ impl AnyPlay {
             }
             Action::OpenFile(path) => self.session.open(&path),
             Action::Close => self.session.close(),
+            // EXIT shows only with nothing open, so there is nothing to release first.
+            Action::Exit => self.finish(ctx, 0),
             Action::Play => self.send(Cmd::Play),
             Action::Stop => self.send(Cmd::Stop),
             Action::PlayBackward => self.send(Cmd::PlayBackward),

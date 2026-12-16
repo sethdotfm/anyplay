@@ -10,8 +10,8 @@ use crate::widgets::menu::{Item, Menu};
 use crate::widgets::segment::Segments;
 use crate::widgets::{at, font};
 use egui::{
-    Align2, Area, CornerRadius, CursorIcon, Frame, Key, Margin, Modifiers, Order, PointerButton,
-    Pos2, Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
+    Align2, Area, CornerRadius, CursorIcon, Frame, Margin, Order, PointerButton, Pos2, Rect, Role,
+    Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
 };
 
 /// ALPHA BACKGROUND: CHECKERBOARD is wider than the other three, which share the rest.
@@ -49,23 +49,13 @@ fn switches(cx: &Cx) -> [Switch; 3] {
     ]
 }
 
-/// Draws the panel under `button` when it is open, and closes it on Esc or a press outside.
+/// Draws the panel under `button` when it is open, and closes it on a press outside (Esc is in `shell::close_topmost`).
 pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
     if !cx.view.settings_open {
         cx.view.audio_output_open = false;
         return;
     }
     let ctx = ui.ctx().clone();
-    // Esc closes the open list first, then the panel. The press is taken so no other panel acts on it.
-    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-        if cx.view.audio_output_open {
-            cx.view.audio_output_open = false;
-        } else {
-            cx.view.settings_open = false;
-            return;
-        }
-    }
-
     let mut keep = vec![button];
     let area = Area::new(ui.scope_id().with("settings_panel"))
         .order(Order::Foreground)
