@@ -6,7 +6,7 @@ The operator loads a .cube 3D LUT, or picks a built-in transform for a log or HD
 
 ## Design
 
-- Path decision first (shared with 093): mpv's `--lut` needs the libplacebo renderer (`gpu-next`); FFmpeg's `lut3d` works through `vf`. Write the finding in `docs/adr/0009-lut-path.md`, pick one, and build on it. If you pick `lut3d`, ticket 093 adds the filter.
+- Path decision first (shared with 093): mpv's `--lut` needs the libplacebo renderer (`gpu-next`); FFmpeg's `lut3d` works through `vf`. Write the finding in `docs/adr/0012-lut-path.md`, pick one, and build on it. If you pick `lut3d`, ticket 093 adds the filter.
 - Settings panel: LUT, with LOAD and CLEAR. COLOR tab shows the active LUT name or `NONE`. A LUT is a view aid: the facts, the scans and the meters do not change.
 - Built-in transforms, generated from the published formulas, no vendor files: S-Log3 to Rec.709, LogC3 to Rec.709, V-Log to Rec.709, C-Log3 to Rec.709. PQ and HLG to SDR use mpv's tone mapping.
 - A bad .cube file (wrong size, no `LUT_3D_SIZE`, non-numeric row) shows a fault text and leaves the old LUT in place.
@@ -20,7 +20,7 @@ Source: operator feedback of 2026-12-16 (spec 22 follow-up). Follow `AGENTS.md` 
 - `crates/probe/src/` (cube parser, transforms)
 - `crates/ui/src/panels/settings.rs`, `crates/ui/src/panels/color.rs`
 - `crates/app/src/settings.rs`
-- `docs/adr/0009-lut-path.md`, `docs/SPEC.md` 7.7
+- `docs/adr/0012-lut-path.md`, `docs/SPEC.md` 7.7
 
 ## Depends on
 
