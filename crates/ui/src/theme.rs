@@ -188,6 +188,8 @@ pub const BUTTON_COMPACT_PAD_X: f32 = 12.0;
 pub const ANNUNCIATOR_HEIGHT: f32 = 40.0;
 pub const TIMELINE_HEIGHT: f32 = 40.0;
 pub const READOUT_CELL_PAD: f32 = 8.0;
+/// The AUDIO OUTPUT button in the top bar. The device name is cut to fit.
+pub const BUTTON_AUDIO_OUTPUT_WIDTH: f32 = 200.0;
 
 /// One entry of the DESIGN.md `components` map. `None` means the component does not set it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -264,6 +266,14 @@ pub const COMPONENTS: &[(&str, Component)] = &[
         Component {
             height: Some(BUTTON_COMPACT_HEIGHT),
             padding: Some((0.0, BUTTON_COMPACT_PAD_X)),
+            ..NONE
+        },
+    ),
+    (
+        "button-audio-output",
+        Component {
+            height: Some(BUTTON_COMPACT_HEIGHT),
+            width: Some(BUTTON_AUDIO_OUTPUT_WIDTH),
             ..NONE
         },
     ),

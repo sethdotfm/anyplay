@@ -43,7 +43,8 @@ fn keymap_complete() {
     // SPEC 7.3
     assert_eq!(find(Key::O, CMD), Binding::Action(Action::OpenFileDialog));
     assert_eq!(find(Key::O, CMD_SHIFT), Binding::Action(Action::OpenCamera));
-    assert_eq!(find(Key::Comma, CMD), Binding::Action(Action::ShowSettings));
+    // The settings are in the top bar, so Cmd/Ctrl+, has no meaning.
+    assert!(!keys::table().iter().any(|(k, _, _)| *k == Key::Comma));
     assert_eq!(find(Key::W, CMD), Binding::Action(Action::Close));
     // SPEC 7.5: 1 to 9 are channels 1 to 9, and 0 is channel 10.
     let numbers = [

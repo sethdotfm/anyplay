@@ -5,7 +5,7 @@ use crate::empty;
 use crate::labels;
 use crate::model::{Mode, Session, Tab, ViewModel};
 use crate::panels::{
-    drop_overlay, error_text, loudness, meters, settings, tabs, timeline, top_bar, transport,
+    drop_overlay, error_text, loudness, meters, tabs, timeline, top_bar, transport,
 };
 use crate::theme;
 use egui::{Align, Color32, Layout, Pos2, Rect, Stroke, Ui, UiBuilder, vec2};
@@ -36,8 +36,10 @@ pub struct ViewState {
     pub drop_pointer: Option<Pos2>,
     /// The open selector of the live input bar.
     pub live_open: Option<LiveSelector>,
-    /// The audio output list of the settings sheet.
-    pub settings_audio_open: bool,
+    /// The OPTIONS menu of a narrow top bar.
+    pub options_open: bool,
+    /// The AUDIO OUTPUT menu, in the top bar or in OPTIONS.
+    pub audio_output_open: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,7 +198,7 @@ impl Shell {
 
         ui.painter().rect_filled(window, 0.0, theme::WINDOW);
 
-        // The top bar keeps its own enabled states, because SETTINGS works in the Empty state.
+        // The top bar keeps its own enabled states, because OPEN and the settings work in the Empty state.
         fill(ui, regions.top_bar, theme::PANEL);
         // PANEL: top_bar
         let mut top = child_ui(ui, regions.top_bar, true);
@@ -263,8 +265,6 @@ impl Shell {
 
         // PANEL: drop_overlay
         drop_overlay::show(ui, &mut cx, window);
-        // PANEL: settings_sheet
-        settings::show(ui, &mut cx, window);
 
         Output {
             actions,

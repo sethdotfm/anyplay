@@ -1,6 +1,7 @@
-//! The top bar of SPEC 7.3: OPEN, name, summary, fault strip, SETTINGS, CLOSE.
+//! The top bar of SPEC 7.3: OPEN, name, summary, fault strip, the settings, CLOSE.
+//! The settings fold into one OPTIONS menu when the window is too narrow for them.
 
-use crate::action::Action;
+use crate::action::{Action, Setting};
 use crate::labels;
 use crate::model::Session;
 use crate::panels::fault_strip;
@@ -18,6 +19,8 @@ const ELLIPSIS: char = '\u{2026}';
 
 /// The name and summary need at least this much room before the fault strip takes the rest.
 const NAME_MIN_WIDTH: f32 = 240.0;
+/// Room kept for the fault strip: one annunciator or "+n MORE".
+const STRIP_MIN_WIDTH: f32 = 160.0;
 
 fn compact_width(ui: &Ui, label: &str) -> f32 {
     let g =
@@ -49,22 +52,10 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let row = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, cy - h / 2.0), Vec2::new(w, h));
     let empty = cx.vm.session == Session::Empty;
 
-    // Right end, from the edge inwards: CLOSE, SETTINGS.
+    // Right end, from the edge inwards: CLOSE, then the settings or OPTIONS.
     let close_w = compact_width(ui, labels::CLOSE);
-    let settings_w = compact_width(ui, labels::SETTINGS);
     let close = row(rect.right() - pad - close_w, close_w);
-    let settings = row(close.left() - theme::S2 - settings_w, settings_w);
     let key_close = labels::shortcut(&[labels::modifier(), labels::KEY_W]);
-    let key_settings = labels::shortcut(&[labels::modifier(), labels::KEY_COMMA]);
-    if at(ui, settings, |ui| {
-        Button::new(labels::SETTINGS)
-            .size(Size::Compact)
-            .key_hint(&key_settings)
-            .show(ui)
-            .pressed
-    }) {
-        cx.actions.push(Action::ShowSettings);
-    }
     if at(ui, close, |ui| {
         Button::new(labels::CLOSE)
             .size(Size::Compact)
@@ -93,9 +84,62 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         open_menu(ui, cx, open);
     }
 
+    let toggles = toggles(cx);
+    let widths = toggles.map(|t| compact_width(ui, t.label));
+    let group_w = widths.iter().sum::<f32>() + 3.0 * theme::S2 + theme::BUTTON_AUDIO_OUTPUT_WIDTH;
+    // Fold when the settings leave less than the minimum to the name and the fault strip.
+    let fixed = open.right() + pad + NAME_MIN_WIDTH + pad + STRIP_MIN_WIDTH + pad;
+    let inline = fixed + group_w + theme::S2 <= close.left();
+    let settings_left = if inline {
+        cx.view.options_open = false;
+        let mut x = close.left() - theme::S2 - theme::BUTTON_AUDIO_OUTPUT_WIDTH;
+        let audio = row(x, theme::BUTTON_AUDIO_OUTPUT_WIDTH);
+        let mut rects = [Rect::NOTHING; 3];
+        for i in (0..3).rev() {
+            x -= theme::S2 + widths[i];
+            rects[i] = row(x, widths[i]);
+        }
+        for (t, r) in toggles.iter().zip(rects) {
+            at(ui, r, |ui| toggle(ui, cx, t, r.width()));
+        }
+        at(ui, audio, |ui| audio_button(ui, cx, audio.width()));
+        if cx.view.audio_output_open {
+            let list = audio_menu(ui, cx, audio);
+            dismiss(ui, cx, &[audio, list]);
+        }
+        x
+    } else {
+        let options_w = compact_width(ui, labels::OPTIONS);
+        let options = row(close.left() - theme::S2 - options_w, options_w);
+        let open = cx.view.options_open;
+        if at(ui, options, |ui| {
+            Button::new(labels::OPTIONS)
+                .size(Size::Compact)
+                .selected(open)
+                .show(ui)
+                .pressed
+        }) {
+            cx.view.options_open = !open;
+            cx.view.audio_output_open = false;
+        }
+        if cx.view.options_open {
+            let (menu, audio) = options_menu(ui, cx, options, &toggles, &widths);
+            let mut keep = vec![options, menu];
+            if cx.view.audio_output_open {
+                // Under the OPTIONS menu, so it covers none of it.
+                let anchor = Rect::from_x_y_ranges(audio.x_range(), audio.top()..=menu.bottom());
+                keep.push(audio_menu(ui, cx, anchor));
+            }
+            dismiss(ui, cx, &keep);
+        } else {
+            cx.view.audio_output_open = false;
+        }
+        options.left()
+    };
+
     // The name and summary take what the fault strip does not need, but never less than the minimum.
     let text_left = open.right() + pad;
-    let strip_right = settings.left() - pad;
+    let strip_right = settings_left - pad;
     let strip_left_limit = text_left + NAME_MIN_WIDTH + pad;
     // The strip takes the width its annunciators need, and the name and summary take the rest.
     let needed = fault_strip::needed_width(ui, &cx.vm.faults);
@@ -125,11 +169,21 @@ fn middle_elide(
     color: Color32,
     width: f32,
 ) -> std::sync::Arc<egui::Galley> {
-    let full = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), font(token), color);
-    if full.size().x <= width {
-        return full;
+    let fitted = middle_elide_text(ui, text, token, width);
+    ui.painter().layout_no_wrap(fitted, font(token), color)
+}
+
+/// The text that `middle_elide` draws.
+fn middle_elide_text(ui: &Ui, text: &str, token: &theme::TextToken, width: f32) -> String {
+    let fits = |t: &str| {
+        ui.painter()
+            .layout_no_wrap(t.to_owned(), font(token), theme::TEXT_PRIMARY)
+            .size()
+            .x
+            <= width
+    };
+    if fits(text) {
+        return text.to_owned();
     }
     let chars: Vec<char> = text.chars().collect();
     // Keep the end (extension) and as much of the start as fits, one character at a time.
@@ -141,14 +195,12 @@ fn middle_elide(
             .chain(std::iter::once(&ELLIPSIS))
             .chain(chars[chars.len() - tail..].iter())
             .collect();
-        let g = ui.painter().layout_no_wrap(candidate, font(token), color);
-        if g.size().x <= width {
-            return g;
+        if fits(&candidate) {
+            return candidate;
         }
         head -= 1;
     }
-    ui.painter()
-        .layout_no_wrap(ELLIPSIS.to_string(), font(token), color)
+    ELLIPSIS.to_string()
 }
 
 fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) {
@@ -254,5 +306,168 @@ fn open_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
         && !anchor.contains(pos)
     {
         cx.view.open_menu = false;
+    }
+}
+
+/// One on/off setting of SPEC 7.12.
+#[derive(Clone, Copy)]
+struct Toggle {
+    label: &'static str,
+    on: bool,
+    /// The setting that a press sends: the other state.
+    flip: Setting,
+    hover: Option<&'static str>,
+}
+
+fn toggles(cx: &Cx) -> [Toggle; 3] {
+    let s = &cx.vm.settings;
+    [
+        Toggle {
+            label: labels::PLAY_ON_OPEN,
+            on: s.play_on_open,
+            flip: Setting::PlayOnOpen(!s.play_on_open),
+            hover: None,
+        },
+        Toggle {
+            label: labels::HARDWARE_DECODE,
+            on: s.hardware_decode,
+            flip: Setting::HardwareDecode(!s.hardware_decode),
+            hover: Some(labels::HWDEC_NOTE),
+        },
+        Toggle {
+            label: labels::COLOR_CORRECTION,
+            on: s.display_color_correction,
+            flip: Setting::DisplayColorCorrection(!s.display_color_correction),
+            hover: None,
+        },
+    ]
+}
+
+/// A toggle button: selected (cyan) while the setting is on.
+fn toggle(ui: &mut Ui, cx: &mut Cx, t: &Toggle, width: f32) {
+    let mut b = Button::new(t.label)
+        .size(Size::Compact)
+        .width(width)
+        .selected(t.on);
+    if let Some(hover) = t.hover {
+        b = b.key_hint(hover);
+    }
+    if b.show(ui).pressed {
+        cx.actions.push(Action::SetSetting(t.flip));
+    }
+}
+
+/// The current output device, cut in the middle to fit the button. Returns its rect.
+fn audio_button(ui: &mut Ui, cx: &mut Cx, width: f32) -> Rect {
+    let s = &cx.vm.settings.audio_output;
+    let name = s
+        .selected
+        .and_then(|i| s.options.get(i))
+        .map_or(labels::SYSTEM_DEVICE, String::as_str);
+    let shown = middle_elide_text(
+        ui,
+        name,
+        &theme::BUTTON,
+        width - 2.0 * theme::BUTTON_COMPACT_PAD_X,
+    );
+    let open = cx.view.audio_output_open;
+    let out = Button::new(&shown)
+        .size(Size::Compact)
+        .width(width)
+        .selected(open)
+        .key_hint(labels::AUDIO_OUTPUT)
+        .show(ui);
+    if out.pressed {
+        cx.view.audio_output_open = !open;
+        if !open {
+            cx.actions.push(Action::RefreshAudioOutputs);
+        }
+    }
+    out.response.rect
+}
+
+/// A box of rows under `anchor`, right-aligned with it so that it stays in the window.
+fn menu(ui: &Ui, id: egui::Id, anchor: Rect, add: impl FnOnce(&mut Ui)) -> Rect {
+    Area::new(id)
+        .order(Order::Foreground)
+        .fixed_pos(Pos2::new(anchor.right(), anchor.bottom() + theme::S1))
+        .pivot(Align2::RIGHT_TOP)
+        .show(ui.ctx(), |ui| {
+            Frame::new()
+                .fill(theme::PANEL)
+                .stroke(Stroke::new(1.0, theme::DIVIDER))
+                .corner_radius(CornerRadius::same(theme::RADIUS_MD as u8))
+                .inner_margin(theme::S2 as i8)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(theme::S2);
+                    add(ui);
+                })
+                .response
+                .rect
+        })
+        .inner
+}
+
+/// The settings in one column under OPTIONS. Returns the menu and its AUDIO OUTPUT button.
+fn options_menu(
+    ui: &Ui,
+    cx: &mut Cx,
+    anchor: Rect,
+    toggles: &[Toggle; 3],
+    widths: &[f32; 3],
+) -> (Rect, Rect) {
+    let width = widths
+        .iter()
+        .copied()
+        .fold(theme::BUTTON_AUDIO_OUTPUT_WIDTH, f32::max);
+    let mut audio = Rect::NOTHING;
+    let rect = menu(ui, ui.scope_id().with("options_menu"), anchor, |ui| {
+        for t in toggles {
+            toggle(ui, cx, t, width);
+        }
+        audio = audio_button(ui, cx, width);
+    });
+    (rect, audio)
+}
+
+/// The output devices under `anchor`. A choice sends the setting and closes the menu.
+fn audio_menu(ui: &Ui, cx: &mut Cx, anchor: Rect) -> Rect {
+    let s = &cx.vm.settings.audio_output;
+    let width = anchor.width();
+    let mut chosen = None;
+    let rect = menu(ui, ui.scope_id().with("audio_output_menu"), anchor, |ui| {
+        for (i, name) in s.options.iter().enumerate() {
+            let shown = middle_elide_text(
+                ui,
+                name,
+                &theme::BUTTON,
+                width - 2.0 * theme::BUTTON_COMPACT_PAD_X,
+            );
+            if Button::new(&shown)
+                .size(Size::Compact)
+                .width(width)
+                .selected(s.selected == Some(i))
+                .show(ui)
+                .pressed
+            {
+                chosen = Some(i);
+            }
+        }
+    });
+    if let Some(i) = chosen {
+        cx.view.audio_output_open = false;
+        cx.actions.push(Action::SetSetting(Setting::AudioOutput(i)));
+    }
+    rect
+}
+
+/// A press outside `keep` closes the settings menus.
+fn dismiss(ui: &Ui, cx: &mut Cx, keep: &[Rect]) {
+    if let Some(pos) = ui.input(|i| i.pointer.interact_pos())
+        && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary))
+        && !keep.iter().any(|r| r.contains(pos))
+    {
+        cx.view.options_open = false;
+        cx.view.audio_output_open = false;
     }
 }

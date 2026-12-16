@@ -8,8 +8,6 @@ pub enum Action {
     OpenFileDialog,
     OpenCamera,
     Close,
-    ShowSettings,
-    HideSettings,
     Play,
     Stop,
     PlayBackward,
@@ -50,9 +48,11 @@ pub enum Action {
     /// A state that the UI saw and `app` must add to the fault strip.
     Fault(FaultKind),
     SetSetting(Setting),
+    /// The AUDIO OUTPUT menu opened, so `app` reads the output devices again.
+    RefreshAudioOutputs,
 }
 
-/// One change in the settings sheet (SPEC 7.12).
+/// One change from the settings in the top bar (SPEC 7.3, 7.12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
     PlayOnOpen(bool),

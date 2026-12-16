@@ -175,7 +175,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 
 | Region | Holds |
 | --- | --- |
-| Top bar | OPEN, file or camera name, one-line summary, fault strip, SETTINGS, CLOSE |
+| Top bar | OPEN, file or camera name, one-line summary, fault strip, the settings (or OPTIONS), CLOSE |
 | Picture | The video, letterboxed and never stretched, with the video badges |
 | Timeline band | File mode: the timeline. Live mode: the input bar |
 | Transport band | Transport buttons, timecode readout, speed readout |
@@ -191,7 +191,9 @@ In the Empty state the picture area shows OPEN FILE, OPEN CAMERA and one line of
 | Name | File name or camera name. Hover shows the full path. No action |
 | Summary | Container, duration and file size from the header probe. Empty until the probe returns |
 | Fault strip | Section 7.4 |
-| SETTINGS (Cmd/Ctrl+,) | Shows the settings sheet |
+| PLAY ON OPEN, HARDWARE DECODE, COLOR CORRECTION | Toggle buttons for the settings of section 7.12. A setting that is on is selected (cyan). A press changes it |
+| AUDIO OUTPUT | A button with the name of the output device, cut in the middle when it is long. A press shows the devices; a press on one selects it |
+| OPTIONS | Shown in place of the settings when the window is too narrow for them (the minimum window width of 7.2 is). Shows one menu with the same controls |
 | CLOSE (Cmd/Ctrl+W) | Closes the session. The window stays open in the Empty state |
 
 ### 7.4 Fault strip
@@ -278,16 +280,18 @@ If the drop has more than one file, AnyPlay uses the first and the fault strip s
 
 In live mode the timeline band holds the LIVE tag and three selectors: VIDEO IN (camera), MODE (frame size and frame rate) and AUDIO IN (audio input, with the choice "NO AUDIO"). A change of any selector closes the session and opens it again with the new choice. The device lists are read when a selector opens. If there is no camera, VIDEO IN shows "NO CAMERA FOUND".
 
-### 7.12 Settings sheet
+### 7.12 Settings
+
+The settings are in the top bar (section 7.3). There is no settings sheet and no settings key.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
 | Play on open | Off | A file starts to play when it opens |
 | Hardware decode | Off | Uses `hwdec=auto-copy`. Applies at the next open |
-| Display color correction | Off | Uses the display ICC profile. When on, the COLOR tab says so |
+| Color correction | Off | Uses the display ICC profile. When on, the COLOR tab says so |
 | Audio output | System default | Selects the output device |
 
-Settings live in one small file in the OS config directory. A missing or damaged file gives the defaults.
+Settings live in one small file in the OS config directory. A change saves at once. A missing or damaged file gives the defaults.
 
 ### 7.13 Label vocabulary
 
@@ -322,13 +326,11 @@ The design owner must settle these. Until then the build follows the "build as" 
 
 | Item | Gap | Build as |
 | --- | --- | --- |
-| CLOSE and SETTINGS | Not in the mock | Compact buttons at the right end of the top bar |
 | OPEN with a session open | The mock shows one OPEN button | A two-choice menu, FILE and CAMERA |
 | MODE selector | Not in the live input bar of the mock | A third selector between VIDEO IN and AUDIO IN |
 | MEASURE FILE in progress | No progress, CANCEL or result layout | Progress and CANCEL replace the button. Results are readout rows and one graph in the FILE tab |
 | Fault strip overflow | Not defined | "+n MORE" as in section 7.4 |
 | Error text in the picture area | Not in the mock | Label style, centered, with the warning color and one line of reason |
-| Settings sheet | Not in the mock | A modal panel with readout rows and default buttons |
 
 ## 8. Jobs
 

@@ -34,6 +34,16 @@ body { background: #000; font-family: "AHN", system-ui, sans-serif; color: var(-
 .ann { height: 40px; padding: 0 var(--s3); border-radius: var(--r); font: 600 14px/40px "AHN"; letter-spacing: 0.04em; border: 1px solid var(--line); color: var(--tx-3); background: var(--bg-0); }
 .ann.caution { color: #1a1205; background: var(--caution); border-color: var(--caution); }
 .ann.warning { color: #1c0505; background: var(--warning); border-color: var(--warning); }
+/* settings in the top bar: toggles are selected (cyan) while on; they fold into OPTIONS when narrow */
+.settings { display: flex; gap: var(--s2); }
+.top .btn.set { min-width: 0; padding: 0 var(--s3); }
+.top .btn.out { width: 200px; min-width: 0; padding: 0 var(--s3); white-space: nowrap; overflow: hidden; }
+.options-btn, .menu { display: none; }
+.menu { position: absolute; right: calc(var(--s3) + 88px + var(--s2)); top: 52px; flex-direction: column; gap: var(--s2); padding: var(--s2); background: var(--bg-1); border: 1px solid var(--line); border-radius: var(--r); z-index: 2; }
+.menu .btn { height: 40px; width: 200px; padding: 0 var(--s3); }
+.state-options.win { width: 1280px; height: 720px; }
+.state-options .settings { display: none; }
+.state-options .options-btn, .state-options .menu { display: inline-flex; }
 
 /* body */
 .body { display: grid; grid-template-columns: 1fr 480px; min-height: 0; }
@@ -139,7 +149,7 @@ td .caution { color: var(--caution); font-weight: 600; font-family: "AHN"; font-
 </style>
 </head>
 <body>
-<p class="note">Reference mock for the egui build. All values are synthetic. States: <a href="#main" style="color:#aaa">main</a> · <a href="#normal" style="color:#aaa">normal</a> · <a href="#empty" style="color:#aaa">empty</a> · <a href="#drop" style="color:#aaa">drop</a> · <a href="#live" style="color:#aaa">live</a></p>
+<p class="note">Reference mock for the egui build. All values are synthetic. States: <a href="#main" style="color:#aaa">main</a> · <a href="#normal" style="color:#aaa">normal</a> · <a href="#empty" style="color:#aaa">empty</a> · <a href="#drop" style="color:#aaa">drop</a> · <a href="#live" style="color:#aaa">live</a> · <a href="#options" style="color:#aaa">options</a> (1280 wide, settings folded)</p>
 <div class="win" id="win">
   <header class="top">
     <button class="btn">OPEN</button>
@@ -150,6 +160,20 @@ td .caution { color: var(--caution); font-weight: 600; font-family: "AHN"; font-
     <div class="faults">
       <div class="ann warning">CH 2 CLIP</div>
       <div class="ann caution">CH 7 NO SIGNAL</div>
+    </div>
+    <div class="settings">
+      <button class="btn set">PLAY ON OPEN</button>
+      <button class="btn set on" title="Applies at the next open.">HARDWARE DECODE</button>
+      <button class="btn set">COLOR CORRECTION</button>
+      <button class="btn out" title="AUDIO OUTPUT">MacBook Pro Speakers</button>
+    </div>
+    <button class="btn set options-btn on">OPTIONS</button>
+    <button class="btn set">CLOSE</button>
+    <div class="menu">
+      <button class="btn">PLAY ON OPEN</button>
+      <button class="btn on">HARDWARE DECODE</button>
+      <button class="btn">COLOR CORRECTION</button>
+      <button class="btn" title="AUDIO OUTPUT">MacBook Pro Speakers</button>
     </div>
   </header>
 

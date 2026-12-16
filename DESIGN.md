@@ -89,6 +89,9 @@ components:
   button-compact:
     height: "40px"
     padding: "0 12px"
+  button-audio-output:
+    height: "40px"
+    width: "200px"
   annunciator-off:
     backgroundColor: "{colors.window}"
     textColor: "{colors.text-disabled}"
@@ -120,7 +123,7 @@ components:
 
 # Design System: AnyPlay
 
-Reference render: `docs/design/mock.html` (serve `docs/design/` over HTTP; states `#main`, `#normal`, `#empty`, `#drop`, `#live`). All values in it are synthetic. Egui code keeps these tokens in `crates/ui/src/theme.rs`; that file and this one change together.
+Reference render: `docs/design/mock.html` (serve `docs/design/` over HTTP; states `#main`, `#normal`, `#empty`, `#drop`, `#live`, `#options`). All values in it are synthetic. Egui code keeps these tokens in `crates/ui/src/theme.rs`; that file and this one change together.
 
 ## Overview
 
@@ -189,7 +192,7 @@ Restrained, by function: neutrals carry the whole window, three state colours ca
 
 Reference window 1440 × 900; minimum 1280 × 720.
 
-- **Top bar** (56px): OPEN, file name, file summary, fault strip at the right.
+- **Top bar** (56px): OPEN, file name, file summary, fault strip, the settings, CLOSE at the right. The settings are PLAY ON OPEN, HARDWARE DECODE and COLOR CORRECTION as compact toggle buttons, then AUDIO OUTPUT (200px, the device name cut in the middle). When they would leave the name less than 240px or the fault strip less than 160px, they fold into one OPTIONS button whose menu holds the same controls in one column. At 1440 they show in the bar; at the 1280 minimum they fold.
 - **Left column** (fills): video (16:9, letterboxed in black), timeline (56px band, 40px track), transport (88px band, 64px buttons, timecode, speed).
 - **Right column** (480px fixed): audio meters (mode buttons, all channels, track brackets), loudness readouts (4 cells), tabbed readouts FILE, VIDEO, AUDIO, COLOR, METADATA.
 - **Live mode**: the timeline band becomes the input bar (LIVE tag, VIDEO IN, AUDIO IN selectors); timecode shows time since open; MEASURE is hidden.
@@ -209,6 +212,7 @@ Radius 4px on controls and cells, 2px on small tags and channel labels, 8px on d
 ## Components
 
 - **Button**: 48px default, 40px compact (top bar, tabs, mode row), 64px transport. States: default, hover (lighter control), pressed (control-hover plus 1px text-primary border), selected (cyan text and border), focus (2px cyan ring, 2px offset), disabled (disabled text, no hover).
+- **Setting toggle**: a compact button that is selected (cyan text and border) while its setting is on and default grey while it is off. The label never changes, so ON and OFF words are not needed. A press changes the setting and saves it at once; there is no settings sheet.
 - **Fault strip (annunciators)**: in a normal state one dark "NO FAULTS" annunciator. Each fault is a 40px amber or red annunciator with a STE label; pressing it opens the panel or seeks to the time of the fault.
 - **Meter channel**: clip light, bar (peak, RMS, hold, −20 dBFS reference line), channel number, monitor marker (L/R). Silent channel: number in amber. Muted: bar at 35% and number struck through. Soloed: number on cyan.
 - **Mode row**: SOLO, MUTE, MONITOR, RESET. The selected mode decides what a press on a channel does.

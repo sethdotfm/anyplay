@@ -374,3 +374,26 @@ fn audio_devices_come_from_mpv() {
         assert!(!d.name.is_empty() && d.name != "auto" && !d.description.is_empty());
     }
 }
+
+#[test]
+fn settings_still_saved() {
+    // With no sheet to close, each change from the top bar writes the file at once.
+    let d = dir("top-bar");
+    let path = d.join(FILE_NAME);
+    let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
+    let list = [dev("a"), dev("b")];
+    anyplay_app::app::change_setting(&mut p, Setting::PlayOnOpen(true), &list, &memory);
+    let (s, _) = Store::new(path.clone()).load();
+    assert!(s.play_on_open);
+    anyplay_app::app::change_setting(&mut p, Setting::AudioOutput(2), &list, &memory);
+    anyplay_app::app::change_setting(&mut p, Setting::HardwareDecode(true), &list, &memory);
+    let (s, _) = Store::new(path.clone()).load();
+    assert_eq!(s.audio_output.as_deref(), Some("b"));
+    assert!(s.hardware_decode);
+    assert!(s.play_on_open);
+
+    // A press that changes nothing writes nothing.
+    std::fs::remove_file(&path).unwrap();
+    anyplay_app::app::change_setting(&mut p, Setting::HardwareDecode(true), &list, &memory);
+    assert!(!path.exists());
+}

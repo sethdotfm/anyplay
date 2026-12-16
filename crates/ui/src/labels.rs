@@ -17,7 +17,6 @@ labels! {
         OPEN_CAMERA = "OPEN CAMERA";
         FILE = "FILE";
         CAMERA = "CAMERA";
-        SETTINGS = "SETTINGS";
         CLOSE = "CLOSE";
         SOLO = "SOLO";
         MUTE = "MUTE";
@@ -40,8 +39,8 @@ labels! {
         TAB_METADATA = "METADATA";
         PLAY_IN_THIS_WINDOW = "PLAY IN THIS WINDOW";
         OPEN_NEW_WINDOW = "OPEN NEW WINDOW";
-        ON = "ON";
-        OFF = "OFF";
+        OPTIONS = "OPTIONS";
+        COLOR_CORRECTION = "COLOR CORRECTION";
     }
 
     // Fault strip and picture area states (SPEC 9) and the strip itself (SPEC 7.4).
@@ -169,7 +168,6 @@ labels! {
         DISPLAY = "DISPLAY";
         PLAY_ON_OPEN = "PLAY ON OPEN";
         HARDWARE_DECODE = "HARDWARE DECODE";
-        DISPLAY_COLOR_CORRECTION = "DISPLAY COLOR CORRECTION";
         AUDIO_OUTPUT = "AUDIO OUTPUT";
         SYSTEM_DEVICE = "SYSTEM DEVICE";
     }
@@ -201,8 +199,6 @@ labels! {
         KEY_CMD = "Cmd";
         KEY_CTRL = "Ctrl";
         KEY_SHIFT = "Shift";
-        KEY_COMMA = ",";
-        KEY_ESCAPE = "Esc";
         KEY_O = "O";
         KEY_W = "W";
     }
