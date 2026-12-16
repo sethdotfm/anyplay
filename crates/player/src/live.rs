@@ -194,6 +194,13 @@ pub fn classify_timeout(wanted: Wanted, perms: Permissions) -> LiveError {
     }
 }
 
+/// Set after the low-latency profile, so they win over it. The profile's `video-sync=audio` shows
+/// each frame at its time on a clock that starts with the first frame shown, so the frames that
+/// the device delivered while the window and the audio output started stay as delay, and a paired
+/// audio input holds the picture to its output buffers. `desync` shows a late frame at once.
+/// The live latency test measures each option: none other moved the number.
+const LOW_LATENCY: &[(&str, &str)] = &[("video-sync", "desync")];
+
 /// What mpv needs to open one device.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiveRequest {
@@ -243,8 +250,9 @@ impl LiveRequest {
         })
     }
 
-    /// The core options: no cache, the low-latency profile, starts playing at once, and the
-    /// device options. Seeking is not available, and `LiveSession` refuses seek commands.
+    /// The core options: no cache, the low-latency profile and the options that cut latency
+    /// further, starts playing at once, and the device options. Seeking is not available, and
+    /// `LiveSession` refuses seek commands.
     pub fn options(&self) -> Options {
         let mut extra: Vec<(String, String)> = vec![
             ("profile".into(), "low-latency".into()),
@@ -253,6 +261,11 @@ impl LiveRequest {
             // A lost device ends the stream, and the file must not stay on its last frame.
             ("keep-open".into(), "no".into()),
         ];
+        extra.extend(
+            LOW_LATENCY
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string())),
+        );
         if !self.lavf_options.is_empty() {
             extra.push((
                 "demuxer-lavf-o".into(),
@@ -559,6 +572,65 @@ mod tests {
             assert!(is_seek_command(c));
         }
         assert!(!is_seek_command("set"));
+    }
+
+    fn last<'a>(pairs: &'a [(String, String)], k: &str) -> Option<&'a str> {
+        pairs
+            .iter()
+            .rev()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.as_str())
+    }
+
+    fn pos(pairs: &[(String, String)], k: &str) -> usize {
+        pairs.iter().rposition(|(n, _)| n == k).unwrap()
+    }
+
+    #[test]
+    fn live_options_for_low_latency() {
+        for wanted in [
+            CAM,
+            Wanted {
+                video: true,
+                audio: true,
+            },
+        ] {
+            let r = LiveRequest {
+                url: "av://avfoundation:0".into(),
+                lavf_options: vec![("framerate".into(), "30".into())],
+                wanted,
+            };
+            let pairs = r.options().pairs();
+            // The profile sets `video-sync=audio`: a frame waits for its time on the clock that
+            // started at the first frame shown, and a slow start stays as delay.
+            assert_eq!(last(&pairs, "video-sync"), Some("desync"));
+            for (k, v) in LOW_LATENCY {
+                assert_eq!(last(&pairs, k), Some(*v), "{k}");
+                assert!(
+                    pos(&pairs, "profile") < pos(&pairs, k),
+                    "{k} must come after the profile"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn live_audio_pairing_keeps_video_clock() {
+        let paired = LiveRequest {
+            url: "av://avfoundation:0:1".into(),
+            lavf_options: vec![],
+            wanted: Wanted {
+                video: true,
+                audio: true,
+            },
+        };
+        let pairs = paired.options().pairs();
+        // Video follows its own clock, not the audio output and its buffers.
+        assert_eq!(last(&pairs, "video-sync"), Some("desync"));
+        // Audio still plays, so the meter tap gets every sample.
+        assert_eq!(paired.options().audio_out, AudioOut::Default);
+        assert_ne!(last(&pairs, "aid"), Some("no"));
+        assert_ne!(last(&pairs, "audio"), Some("no"));
     }
 
     #[test]

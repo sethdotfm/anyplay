@@ -527,6 +527,7 @@ impl Ctx {
 
         let r = self.close(&clips.h264_1080)?;
         self.rows.push(r);
+        self.rows.extend(live_latency()?);
         self.rows.extend(sizes(&self.bin)?);
         Ok(())
     }
@@ -681,12 +682,11 @@ fn dir_bytes(dir: &Path) -> Result<u64, String> {
     Ok(total)
 }
 
-fn build_release() -> Result<(), String> {
+/// A cargo command that links the pinned libmpv, as the package build does, when it is there.
+fn cargo_with_pinned_mpv() -> Command {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut cmd = Command::new(cargo);
-    cmd.args(["build", "--release", "-p", "anyplay"])
-        .current_dir(workspace_root());
-    // The pinned libmpv, as the package build uses it.
+    cmd.current_dir(workspace_root());
     let platform = if cfg!(windows) {
         "windows-x64"
     } else {
@@ -697,11 +697,66 @@ fn build_release() -> Result<(), String> {
         cmd.env("MPV_LIB_DIR", lib.join("lib"))
             .env("ANYPLAY_REQUIRE_MPV", "1");
     }
+    cmd
+}
+
+fn build_release() -> Result<(), String> {
+    let mut cmd = cargo_with_pinned_mpv();
+    cmd.args(["build", "--release", "-p", "anyplay"]);
     match cmd.status() {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => Err(format!("release build failed: {s}")),
         Err(e) => Err(format!("cannot run cargo: {e}")),
     }
+}
+
+// ---- live latency ----
+
+/// Reads `live latency, <case>: median <n> ms, ...` from the long test's metrics lines.
+fn live_latency_rows(metrics: &str) -> Vec<Row> {
+    metrics
+        .lines()
+        .filter_map(|l| {
+            let (case, rest) = l.strip_prefix("live latency, ")?.split_once(": median ")?;
+            let ms: f64 = rest.split_once(" ms")?.0.parse().ok()?;
+            Some(
+                Row::new(&format!("Live latency, {case}"), ms, "ms", Some(150.0)).note(&format!(
+                    "median, stand-in camera: {}",
+                    rest.split_once(", ")?.1
+                )),
+            )
+        })
+        .collect()
+}
+
+/// The live latency long test measures it (the app has no camera on CI). Its own assert is
+/// not the verdict here: the rows go through the same gate as the other budgets.
+fn live_latency() -> Result<Vec<Row>, String> {
+    let metrics = std::env::temp_dir().join(format!("anyplay-latency-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&metrics);
+    let mut cmd = cargo_with_pinned_mpv();
+    cmd.args([
+        "test",
+        "--release",
+        "-p",
+        "anyplay-player",
+        "--test",
+        "live_latency",
+        "--",
+        "--ignored",
+        "--exact",
+        "live_latency_under_budget",
+    ])
+    .env("ANYPLAY_METRICS_FILE", &metrics)
+    .stdout(Stdio::null());
+    let status = cmd.status().map_err(|e| format!("cannot run cargo: {e}"))?;
+    let text = std::fs::read_to_string(&metrics).unwrap_or_default();
+    let _ = std::fs::remove_file(&metrics);
+    let rows = live_latency_rows(&text);
+    if rows.is_empty() {
+        return Err(format!("live latency test measured nothing ({status})"));
+    }
+    Ok(rows)
 }
 
 // ---- generated clips ----
@@ -844,6 +899,22 @@ mod tests {
 
     fn at(base: Instant, ms: u64, text: &str) -> (Instant, String) {
         (base + Duration::from_millis(ms), text.to_owned())
+    }
+
+    #[test]
+    fn live_latency_lines_parse() {
+        let text = "live latency, camera only: median 12 ms, p90 13 ms, max 20 ms, 194 frames\n\
+                    live latency, camera with audio input: median 378 ms, p90 379 ms, max 381 ms, 205 frames\n\
+                    something else\n";
+        let rows = live_latency_rows(text);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].item, "Live latency, camera only");
+        assert_eq!(rows[0].value, 12.0);
+        assert_eq!(rows[0].verdict(), Verdict::Pass);
+        assert!(rows[0].note.contains("p90 13 ms"), "{}", rows[0].note);
+        assert_eq!(rows[1].value, 378.0);
+        assert_eq!(rows[1].verdict(), Verdict::Fail);
+        assert!(live_latency_rows("live latency, x: median ? ms").is_empty());
     }
 
     #[test]
