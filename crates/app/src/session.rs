@@ -140,6 +140,8 @@ pub trait Player {
     }
     /// The header probe found an alpha plane. Hardware decode can drop it, so decode in software.
     fn keep_alpha(&mut self) {}
+    /// The LUT file for the picture, or none. The LUT is a view aid: only the picture changes.
+    fn set_lut(&mut self, _path: Option<&std::path::Path>) {}
     /// Zoom (1 is fit) and the video point at the middle of the view, 0 to 1 on each axis.
     fn set_framing(&mut self, _zoom: f64, _center: (f64, f64)) {}
     fn release(self: Box<Self>) -> Option<JoinHandle<()>>;
@@ -316,6 +318,13 @@ impl Session {
             && let Some(p) = self.player.as_mut()
         {
             p.command(cmd, now);
+        }
+    }
+
+    /// Sets or removes the LUT of the picture on the running player.
+    pub fn set_lut(&mut self, path: Option<&std::path::Path>) {
+        if let Some(p) = self.player.as_mut() {
+            p.set_lut(path);
         }
     }
 

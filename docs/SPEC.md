@@ -363,6 +363,7 @@ The panel has one row for each setting. The name is at the left and its state is
 | Color correction | OFF and ON | Off | Uses the display ICC profile. When on, the COLOR tab says so |
 | Audio output | A button with the device name and a caret | System device | Selects the output device |
 | Alpha background | CHECKERBOARD, BLACK, WHITE and GRAY, four joined segments | Checkerboard | What shows behind transparent pixels. Applies to the picture at once |
+| LUT | LOAD and CLEAR buttons, and LOG TO 709 with S-LOG3, LOGC3, V-LOG and C-LOG3 as four joined segments | None | A `.cube` file or a built-in log to Rec.709 curve changes the picture at once (ADR 0012). The row shows the name. A bad file keeps the old LUT and shows BAD LUT FILE with the reason. Only the picture changes: the meters, the scans and the facts do not. It is not saved in the settings file. The COLOR tab shows the name. The built-ins are curves only, with no gamut change |
 
 - The chosen segment is latched (neutral fill, never the accent). A press on the other segment changes the setting and saves it at once. A press on the chosen segment does nothing. No setting waits for a device.
 - A press on the AUDIO OUTPUT button reads the devices again and shows them in a list under the button. SYSTEM DEVICE is always the first row, so the list never opens empty. A long device name wraps to a second line, on the button and in the list, and the row grows. The name is not cut. A press on a row selects it and closes the list. Esc closes the list first, then the panel.
@@ -400,6 +401,7 @@ Every label comes from this table, from the field names in section 7.8, or from 
 | ALPHA | The channel that gives the opacity of each pixel | Matte, transparency |
 | FILL | The picture of a track with alpha, over the alpha background | Color, foreground |
 | KEY | The alpha shown as grey: white is opaque, black is transparent | Matte, mask |
+| LUT, LOAD, CLEAR | LOAD reads a .cube file as the LUT. CLEAR takes the LUT off | Import, reset |
 
 The word list in `crates/ui/approved_words.txt` starts from this table. A person with the ASD-STE100 dictionary reviews it once before release (Open question 8).
 

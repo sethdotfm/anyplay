@@ -86,6 +86,8 @@ pub struct AnyPlay {
     shot_asked: bool,
     shot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
     open_dialog: crate::open_dialog::OpenDialog,
+    lut_dialog: crate::open_dialog::OpenDialog,
+    lut: crate::lut::Lut,
     exit: Arc<Mutex<Option<i32>>>,
 }
 
@@ -406,6 +408,8 @@ impl AnyPlay {
             shot_asked: false,
             shot: Arc::default(),
             open_dialog: Default::default(),
+            lut_dialog: Default::default(),
+            lut: crate::lut::Lut::default(),
             exit,
         };
         if let (Some(total), Some(path)) = (app.cli.release_cycles, app.cli.open.clone()) {
@@ -452,6 +456,19 @@ impl AnyPlay {
             self.seek_at = Some(Instant::now());
         }
         self.session.command(cmd, now);
+    }
+
+    /// The next player starts with the settings and the LUT, so a new file keeps the LUT.
+    fn refresh_options(&mut self) {
+        let mut o = core_options(&self.persist.settings, &self.audio_devices, self.cli.play);
+        o.extra.extend(self.lut.options());
+        *self.options.lock().unwrap_or_else(|e| e.into_inner()) = o;
+    }
+
+    /// The running player takes the LUT now, and the next one at its start.
+    fn lut_changed(&mut self) {
+        self.refresh_options();
+        self.session.set_lut(self.lut.path());
     }
 
     fn act(&mut self, ctx: &egui::Context, action: Action) {
@@ -530,8 +547,16 @@ impl AnyPlay {
                     &self.audio_devices,
                     self.session.memory(),
                 );
-                *self.options.lock().unwrap_or_else(|e| e.into_inner()) =
-                    core_options(&self.persist.settings, &self.audio_devices, self.cli.play);
+                self.refresh_options();
+            }
+            Action::LoadLut => self.lut_dialog.open_with(crate::lut::pick),
+            Action::ClearLut => {
+                self.lut.clear();
+                self.lut_changed();
+            }
+            Action::SetTransform(i) => {
+                self.lut.select_transform(i);
+                self.lut_changed();
             }
             Action::SetRightWidth(w) => self.persist.set_right_width(w, self.session.memory()),
             // Other actions belong to the tickets that wire them.
@@ -825,6 +850,8 @@ impl eframe::App for AnyPlay {
         );
         vm.drop = crate::drop::hover(&ctx, || crate::drop::native_pointer(&ctx));
         vm.picture.alpha_view = self.alpha_view;
+        vm.settings.lut = self.lut.view();
+        vm.tabs.color.lut = self.lut.name();
         vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         let out = self.shell.show(ui, &vm);
         if out.framing != self.framing {
@@ -859,6 +886,10 @@ impl eframe::App for AnyPlay {
         }
         if let Some(path) = self.open_dialog.poll(&ctx) {
             self.session.open(&path);
+        }
+        if let Some(path) = self.lut_dialog.poll(&ctx) {
+            self.lut.load(&path);
+            self.lut_changed();
         }
         self.check_exit(&ctx);
         self.screenshot(&ctx);

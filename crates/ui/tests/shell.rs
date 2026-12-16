@@ -303,6 +303,7 @@ fn view_model_covers_spec() {
         display_color_correction,
         audio_output,
         alpha_background, // 7.12
+        lut,              // 7.7, 7.12: the LUT in use and the last fault
     } = Settings::default();
     let _ = (
         play_on_open,
@@ -310,6 +311,7 @@ fn view_model_covers_spec() {
         display_color_correction,
         audio_output,
         alpha_background,
+        lut,
     );
     let Transport {
         playing,

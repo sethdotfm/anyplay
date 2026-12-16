@@ -1,0 +1,207 @@
+use anyplay_probe::{CubeError, LutSource, LutState, Transform, parse_cube};
+use std::path::Path;
+
+/// A 2x2x2 cube that inverts each channel.
+const INVERT: &str = "# an inverting LUT\nTITLE \"Invert\"\nLUT_3D_SIZE 2\n\
+1 1 1\n0 1 1\n1 0 1\n0 0 1\n1 1 0\n0 1 0\n1 0 0\n0 0 0\n";
+
+#[test]
+fn cube_parser_reads_a_valid_lut() {
+    let c = parse_cube(INVERT).unwrap();
+    assert_eq!(c.size, 2);
+    assert_eq!(c.title.as_deref(), Some("Invert"));
+    assert_eq!(c.table.len(), 8);
+    // Red changes fastest: the second row is red 1 of 2.
+    assert_eq!(c.table[0], [1.0, 1.0, 1.0]);
+    assert_eq!(c.table[1], [0.0, 1.0, 1.0]);
+    assert_eq!(c.table[7], [0.0, 0.0, 0.0]);
+    // Comments, blank lines, DOMAIN lines and Windows line ends are fine.
+    let crlf = INVERT.replace('\n', "\r\n").replace(
+        "LUT_3D_SIZE 2",
+        "DOMAIN_MIN 0 0 0\r\nDOMAIN_MAX 1 1 1\r\n\r\nLUT_3D_SIZE 2",
+    );
+    assert_eq!(parse_cube(&crlf).unwrap().table, c.table);
+    // A built-in table round trips through its own text.
+    let t = Transform::SLog3.cube(5);
+    assert_eq!(parse_cube(&t.to_text()).unwrap().table.len(), 125);
+}
+
+#[test]
+fn cube_parser_rejects_a_missing_size() {
+    assert_eq!(
+        parse_cube("TITLE \"x\"\n0 0 0\n1 1 1\n"),
+        Err(CubeError::MissingSize)
+    );
+    assert_eq!(parse_cube(""), Err(CubeError::MissingSize));
+    // A size that is not a number, too small or too large is a bad size.
+    for bad in [
+        "LUT_3D_SIZE x",
+        "LUT_3D_SIZE 1",
+        "LUT_3D_SIZE 257",
+        "LUT_3D_SIZE 0",
+    ] {
+        assert!(
+            matches!(
+                parse_cube(&format!("{bad}\n0 0 0\n")),
+                Err(CubeError::BadSize(_))
+            ),
+            "{bad}"
+        );
+    }
+    assert_eq!(parse_cube("LUT_1D_SIZE 4\n0 0 0\n"), Err(CubeError::Only1d));
+    assert!(!CubeError::MissingSize.reason().is_empty());
+}
+
+#[test]
+fn cube_parser_rejects_a_short_table() {
+    let short = INVERT.replacen("0 0 0\n", "", 1);
+    assert_eq!(parse_cube(&short), Err(CubeError::WrongRowCount(7, 8)));
+    let long = format!("{INVERT}0 0 0\n");
+    assert_eq!(parse_cube(&long), Err(CubeError::WrongRowCount(9, 8)));
+    assert_eq!(
+        parse_cube("LUT_3D_SIZE 2\n"),
+        Err(CubeError::WrongRowCount(0, 8))
+    );
+    assert!(CubeError::WrongRowCount(7, 8).reason().contains('7'));
+}
+
+#[test]
+fn cube_parser_rejects_a_non_numeric_row() {
+    let bad = INVERT.replace("1 0 1\n", "1 zero 1\n");
+    // The line number counts from 1, comments and the title included.
+    assert_eq!(parse_cube(&bad), Err(CubeError::NotANumber(6)));
+    // A row with two numbers, or a NaN, is not a row either.
+    assert!(matches!(
+        parse_cube(&INVERT.replace("1 0 1\n", "1 0\n")),
+        Err(CubeError::NotANumber(_))
+    ));
+    assert!(matches!(
+        parse_cube(&INVERT.replace("1 0 1\n", "1 NaN 1\n")),
+        Err(CubeError::NotANumber(_))
+    ));
+}
+
+/// Mid grey, 18% reflectance, as each maker publishes it for the log curve (full range, 0 to 1).
+const GREY_CODE: [(Transform, f32); 4] = [
+    (Transform::SLog3, 0.410_557),
+    (Transform::LogC3, 0.391_007),
+    (Transform::VLog, 0.423_311),
+    (Transform::CLog3, 0.330_958),
+];
+/// Rec.709 encodes 18% grey at 0.4090.
+const GREY_709: f32 = 0.409_0;
+
+fn check_grey(t: Transform) {
+    let code = GREY_CODE.iter().find(|(x, _)| *x == t).unwrap().1;
+    assert!(
+        (t.encode(0.18) - code).abs() < 1e-3,
+        "{t:?} encode {}",
+        t.encode(0.18)
+    );
+    assert!(
+        (t.decode(code) - 0.18).abs() < 1e-3,
+        "{t:?} decode {}",
+        t.decode(code)
+    );
+    assert!(
+        (t.apply(code) - GREY_709).abs() < 2e-3,
+        "{t:?} apply {}",
+        t.apply(code)
+    );
+    // Black stays dark, the top code stays in range, and the curve only rises.
+    assert!(t.apply(0.0) <= 0.1, "{t:?}");
+    assert!(t.apply(1.0) <= 1.0 && t.apply(1.0) > 0.95, "{t:?}");
+    let mut last = -1.0;
+    for i in 0..=200 {
+        let v = t.apply(i as f32 / 200.0);
+        assert!(v >= last - 1e-6, "{t:?} falls at {i}");
+        last = v;
+    }
+    // The table matches the curve at a node on the grey axis.
+    let c = t.cube(33);
+    let n = 16; // 16 of 32 is code 0.5
+    let row = c.table[n + 33 * n + 33 * 33 * n];
+    let want = t.apply(0.5);
+    assert!(
+        row.iter().all(|v| (v - want).abs() < 2e-3),
+        "{t:?} {row:?} {want}"
+    );
+}
+
+#[test]
+fn slog3_transform_matches_the_published_value_at_18_percent_grey() {
+    check_grey(Transform::SLog3);
+}
+
+#[test]
+fn logc3_transform_matches_the_published_value_at_18_percent_grey() {
+    check_grey(Transform::LogC3);
+}
+
+#[test]
+fn vlog_transform_matches_the_published_value_at_18_percent_grey() {
+    check_grey(Transform::VLog);
+}
+
+#[test]
+fn clog3_transform_matches_the_published_value_at_18_percent_grey() {
+    check_grey(Transform::CLog3);
+}
+
+#[test]
+fn transform_ids_round_trip() {
+    for t in Transform::ALL {
+        assert_eq!(Transform::from_id(t.id()), Some(t));
+    }
+    assert_eq!(Transform::from_id("nope"), None);
+}
+
+#[test]
+fn bad_lut_keeps_the_old_one_and_shows_a_fault() {
+    let mut s = LutState::default();
+    assert!(s.active().is_none() && s.fault().is_none());
+    s.load_file(Path::new("/luts/Invert.cube"), INVERT).unwrap();
+    let old = s.active().cloned().unwrap();
+    assert_eq!(old.name, "Invert.cube");
+    assert_eq!(old.source, LutSource::File("/luts/Invert.cube".into()));
+    // A bad file: the old LUT stays and the fault names the reason.
+    let err = s
+        .load_file(Path::new("/luts/Bad.cube"), "LUT_3D_SIZE 2\n0 0 0\n")
+        .unwrap_err();
+    assert_eq!(s.active(), Some(&old));
+    assert_eq!(s.fault(), Some(err.reason().as_str()));
+    // A file that cannot be read is the same.
+    s.fail("Cannot read the file.".into());
+    assert_eq!(s.active(), Some(&old));
+    assert_eq!(s.fault(), Some("Cannot read the file."));
+    // A good load clears the fault. A built-in replaces the file. CLEAR leaves none.
+    s.load_file(Path::new("/luts/Other.cube"), INVERT).unwrap();
+    assert!(s.fault().is_none());
+    s.select(Transform::VLog);
+    assert_eq!(
+        s.active().unwrap().source,
+        LutSource::Builtin(Transform::VLog)
+    );
+    s.fail("x".into());
+    s.clear();
+    assert!(s.active().is_none() && s.fault().is_none());
+}
+
+#[test]
+fn transforms_decode_what_they_encode() {
+    // Across the toe, the join of each curve and the highlights.
+    for t in Transform::ALL {
+        for x in [
+            -0.01f32, 0.0, 0.005, 0.01, 0.011, 0.014, 0.02, 0.18, 0.5, 1.0, 4.0, 8.0,
+        ] {
+            if x < 0.0 && t != Transform::CLog3 {
+                continue;
+            }
+            let back = t.decode(t.encode(x));
+            assert!(
+                (back - x).abs() < 2e-3 * x.abs().max(1.0),
+                "{t:?} {x} -> {back}"
+            );
+        }
+    }
+}

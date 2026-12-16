@@ -804,6 +804,8 @@ pub struct ColorTab {
     pub rows: Vec<Row>,
     pub tone_mapped: bool,
     pub display_correction: bool,
+    /// The name of the active LUT. `None` shows NONE.
+    pub lut: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -850,6 +852,19 @@ pub struct Settings {
     pub display_color_correction: bool,
     pub audio_output: Selector,
     pub alpha_background: AlphaBackground,
+    pub lut: LutView,
+}
+
+/// The LUT in use, for the settings sheet. A LUT is a view aid: the facts, the scans and the
+/// meters do not change.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LutView {
+    /// The file name, or the label of the built-in transform. `None` is NONE.
+    pub name: Option<String>,
+    /// The place of the active built-in transform in `labels::TRANSFORMS`.
+    pub builtin: Option<usize>,
+    /// Why the last load failed. The old LUT stays active.
+    pub fault: Option<String>,
 }
 
 /// A file hovers over the window. winit does not report the pointer during a drag, so `app`

@@ -75,6 +75,11 @@ pub enum Action {
     SetRightWidth(f32),
     /// F, F11 or Cmd+Ctrl+F, and Escape to leave: `app` sends the viewport command.
     SetFullscreen(bool),
+    /// LOAD in the settings: `app` opens the file dialog for a .cube file.
+    LoadLut,
+    ClearLut,
+    /// A built-in transform, by its place in `labels::TRANSFORMS`.
+    SetTransform(usize),
     /// A press on ALPHA VIEW or its key: the view to show next (SPEC 7.15).
     SetAlphaView(AlphaView),
     /// The AUDIO OUTPUT list opened, so `app` reads the output devices again.

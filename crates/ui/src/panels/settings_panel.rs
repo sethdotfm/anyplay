@@ -5,13 +5,13 @@ use crate::labels;
 use crate::model::AlphaBackground;
 use crate::shell::Cx;
 use crate::theme;
-use crate::widgets::button::{Size, look};
+use crate::widgets::button::{Button, Size, look};
 use crate::widgets::menu::{Item, Menu};
 use crate::widgets::segment::Segments;
 use crate::widgets::{at, font};
 use egui::{
-    Align2, Area, CornerRadius, CursorIcon, Frame, Key, Margin, Modifiers, Order, PointerButton,
-    Pos2, Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
+    Align2, Area, Color32, CornerRadius, CursorIcon, Frame, Key, Margin, Modifiers, Order,
+    PointerButton, Pos2, Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
 };
 
 /// ALPHA BACKGROUND: CHECKERBOARD is wider than the other three, which share the rest.
@@ -139,6 +139,7 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
             }
         },
     );
+    lut_rows(ui, cx, width);
     // The build is the last line, so a report can name it.
     let top_bar = &cx.vm.top_bar;
     if !top_bar.version.is_empty() {
@@ -171,9 +172,24 @@ fn row(
     control_height: f32,
     control: impl FnOnce(&mut Ui),
 ) {
-    let height = theme::SETTINGS_ROW_MIN_HEIGHT.max(control_height + 2.0 * theme::SPACE_4);
+    let lines: Vec<_> = line.map(|l| (l, theme::TEXT_MUTED)).into_iter().collect();
+    row_colored(ui, width, name, &lines, control_height, control);
+}
+
+/// As `row`, with the color of the line under the name.
+fn row_colored(
+    ui: &mut Ui,
+    width: f32,
+    name: &str,
+    lines: &[(&str, Color32)],
+    control_height: f32,
+    control: impl FnOnce(&mut Ui),
+) {
+    let height = theme::SETTINGS_ROW_MIN_HEIGHT
+        .max(control_height + 2.0 * theme::SPACE_4)
+        .max(block_height(ui, lines.len()) + 2.0 * theme::SPACE_4);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    paint_name(ui, rect, name, line);
+    paint_name(ui, rect, name, lines);
     let column = control_column(rect);
     at(ui, column, control);
     divider(ui, rect);
@@ -194,23 +210,42 @@ fn divider(ui: &Ui, row: Rect) {
     );
 }
 
-fn paint_name(ui: &Ui, row: Rect, name: &str, line: Option<&str>) {
+/// The name and the lines under it, centered on the row. Returns the block height.
+fn paint_name(ui: &Ui, row: Rect, name: &str, lines: &[(&str, Color32)]) {
     let name = ui
         .painter()
         .layout_no_wrap(name.to_owned(), font(&theme::SEGMENT), theme::TEXT);
-    let line = line.map(|l| {
-        ui.painter()
-            .layout_no_wrap(l.to_owned(), font(&theme::BODY), theme::TEXT_MUTED)
-    });
-    let block = name.size().y + line.as_ref().map_or(0.0, |l| l.size().y);
-    let top = row.center().y - block / 2.0;
+    let lines: Vec<_> = lines
+        .iter()
+        .map(|(l, color)| {
+            (
+                ui.painter()
+                    .layout_no_wrap((*l).to_owned(), font(&theme::BODY), *color),
+                *color,
+            )
+        })
+        .collect();
+    let block = name.size().y + lines.iter().map(|(l, _)| l.size().y).sum::<f32>();
+    let mut y = row.center().y - block / 2.0;
     let name_h = name.size().y;
-    ui.painter()
-        .galley(pos2(row.left(), top), name, theme::TEXT);
-    if let Some(line) = line {
-        ui.painter()
-            .galley(pos2(row.left(), top + name_h), line, theme::TEXT_MUTED);
+    ui.painter().galley(pos2(row.left(), y), name, theme::TEXT);
+    y += name_h;
+    for (line, color) in lines {
+        let h = line.size().y;
+        ui.painter().galley(pos2(row.left(), y), line, color);
+        y += h;
     }
+}
+
+/// The height of a name and `lines` lines of body text.
+fn block_height(ui: &Ui, lines: usize) -> f32 {
+    let h = |t: &theme::TextToken| {
+        ui.painter()
+            .layout_no_wrap(labels::LUT.to_owned(), font(t), theme::TEXT)
+            .size()
+            .y
+    };
+    h(&theme::SEGMENT) + lines as f32 * h(&theme::BODY)
 }
 
 /// The device rows: the model's list, or SYSTEM DEVICE alone when it has none, so the list never opens empty.
@@ -293,4 +328,61 @@ fn audio_output_row(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) 
             cx.view.audio_output_open = false;
         }
     }
+}
+
+/// The two buttons of the LUT row.
+const LUT_BUTTON_WIDTH: f32 = 96.0;
+/// Four built-in transforms share the control column.
+const TRANSFORM_WIDTH: f32 = theme::SETTINGS_CONTROL_WIDTH / 4.0;
+
+/// LUT with LOAD and CLEAR, and the built-in transforms. A failed load names its reason in the
+/// warning color under the name, and the old LUT stays in use.
+fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
+    let lut = cx.vm.settings.lut.clone();
+    let fault = lut
+        .fault
+        .as_ref()
+        .map(|reason| format!("{}. {reason}", labels::BAD_LUT_FILE));
+    // The active name stays, and a fault goes under it.
+    let mut lines: Vec<(&str, Color32)> = Vec::new();
+    if let Some(name) = &lut.name {
+        lines.push((name.as_str(), theme::TEXT_MUTED));
+    }
+    if let Some(f) = &fault {
+        lines.push((f.as_str(), theme::STATUS_WARN));
+    }
+    row_colored(ui, width, labels::LUT, &lines, theme::CONTROL_H, |ui| {
+        let has = lut.name.is_some();
+        let load = Button::new(labels::LOAD)
+            .size(Size::Compact)
+            .width(LUT_BUTTON_WIDTH);
+        let clear = Button::new(labels::CLEAR)
+            .size(Size::Compact)
+            .width(LUT_BUTTON_WIDTH)
+            .enabled(has);
+        ui.spacing_mut().item_spacing.x = theme::SPACE_4;
+        if load.show(ui).pressed {
+            cx.actions.push(Action::LoadLut);
+        }
+        if clear.show(ui).pressed {
+            cx.actions.push(Action::ClearLut);
+        }
+    });
+    row(
+        ui,
+        width,
+        labels::LOG_TO_709,
+        None,
+        theme::CONTROL_H,
+        |ui| {
+            let pressed =
+                Segments::new(ui.scope_id().with(labels::LOG_TO_709), &labels::TRANSFORMS)
+                    .chosen(lut.builtin)
+                    .widths(&[TRANSFORM_WIDTH; 4])
+                    .show(ui);
+            if let Some(i) = pressed {
+                cx.actions.push(Action::SetTransform(i));
+            }
+        },
+    );
 }

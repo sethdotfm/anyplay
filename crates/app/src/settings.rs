@@ -155,6 +155,7 @@ impl Settings {
                 selected: Some(selected),
             },
             alpha_background: self.alpha_background,
+            lut: anyplay_ui::model::LutView::default(),
         }
     }
 }
