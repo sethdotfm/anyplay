@@ -17,7 +17,7 @@ fn panel<'a>(vm: ViewModel) -> Harness<'a, Panel> {
 
 /// A window tall enough that every row shows without a scroll.
 fn tall<'a>(vm: ViewModel) -> Harness<'a, Panel> {
-    harness(vm, [1440.0, 1700.0], |r| r.tabs, tabs::show)
+    harness(vm, [1440.0, 2000.0], |r| r.tabs, tabs::show)
 }
 
 fn is_state_color(c: Color32) -> bool {
@@ -345,8 +345,12 @@ fn graph_draws_partial_results() {
     ))
     .tabs;
     let content = tabs::content(tabs_rect);
-    let mid = content.center().x;
-    assert!(left < content.left() + 40.0, "starts at the left edge");
+    // The plot sits between the value labels and the right padding of the graph.
+    let mid = (content.left() + theme::GRAPH_AXIS_Y_WIDTH + content.right() - theme::SPACE_5) / 2.0;
+    assert!(
+        left < content.left() + 100.0,
+        "starts at the left edge of the plot"
+    );
     assert!(
         (right - mid).abs() < 20.0,
         "ends near the middle: {right} vs {mid}"

@@ -200,6 +200,8 @@ labels! {
         TRACK = "TRACK {n} · {layout}";
         MONO_TRACKS = "TRACKS {a}-{b} · MONO";
         MOMENTARY = "MOMENTARY";
+        MOMENTARY_LOUDNESS = "MOMENTARY LOUDNESS";
+        TRACK_SHORT = "TRACK {n}";
         SHORT_TERM = "SHORT-TERM";
         INTEGRATED = "INTEGRATED";
         LOUDNESS = "LOUDNESS";
@@ -443,6 +445,15 @@ pub fn chapter(n: usize) -> String {
 /// "CHANNEL 3", the shortcuts list entry for the number keys.
 pub fn channel_key(channel: usize) -> String {
     CHANNEL_KEY.replace("{n}", &channel.to_string())
+}
+
+/// The stats box of an analyze graph: the time, then the line and its value with the unit.
+pub fn graph_stats(time: &str, name: &str, value: &str, unit: &str) -> String {
+    format!("{time}\n{name}  {value} {unit}")
+}
+
+pub fn track_name(n: usize) -> String {
+    TRACK_SHORT.replace("{n}", &n.to_string())
 }
 
 pub fn ch(channel: usize) -> String {

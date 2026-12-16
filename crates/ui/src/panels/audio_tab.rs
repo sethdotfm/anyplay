@@ -1,10 +1,11 @@
 //! The AUDIO tab: rows for each audio track, then the loudness scan results.
 
 use crate::labels;
-use crate::model::{Channel, Field};
+use crate::model::{Channel, Field, GraphSeries};
 use crate::panels::loudness::value_text;
 use crate::panels::tabs::scrolled;
 use crate::shell::Cx;
+use crate::widgets::graph;
 use crate::widgets::readout_table::{self, Cell, Line, Tone};
 use egui::{Rect, Ui};
 
@@ -126,5 +127,49 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 ],
             );
         }
+        let (position, playing) = (cx.vm.transport.position, cx.vm.transport.playing);
+        let duration = cx.vm.transport.duration;
+        for (caption, series, unit) in [
+            (labels::SAMPLE_PEAK, &tab.peak_series, labels::DBFS),
+            (
+                labels::MOMENTARY_LOUDNESS,
+                &tab.momentary_series,
+                labels::LUFS,
+            ),
+        ] {
+            if series.is_empty() {
+                continue;
+            }
+            readout_table::caption(ui, caption);
+            graph::show(
+                ui,
+                &graph::Graph {
+                    lines: lines_of(series),
+                    axis: graph::Axis {
+                        unit,
+                        min: LEVEL_FLOOR_DB,
+                        max: 0.0,
+                    },
+                    duration,
+                    position: Some(position),
+                    playing,
+                },
+            );
+        }
     });
+}
+
+/// The bottom of the level graphs. A lower value draws on the bottom line.
+const LEVEL_FLOOR_DB: f32 = -60.0;
+
+fn lines_of(series: &[GraphSeries]) -> Vec<graph::Line<'_>> {
+    series
+        .iter()
+        .map(|s| graph::Line {
+            name: s.name.clone(),
+            start_s: s.start_s,
+            step_s: s.step_s,
+            values: &s.values,
+        })
+        .collect()
 }

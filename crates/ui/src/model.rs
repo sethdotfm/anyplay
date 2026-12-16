@@ -899,8 +899,22 @@ pub struct VideoTab {
     pub dropped_frames: u64,
 }
 
+/// One line of an analyze graph: value `i` covers `start_s + i * step_s` and the step after it.
+/// A value that is not finite is a gap.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GraphSeries {
+    pub name: String,
+    pub start_s: f64,
+    pub step_s: f64,
+    pub values: Vec<f32>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioTab {
+    /// After the loudness scan: the sample peak of each channel over time, in dBFS.
+    pub peak_series: Vec<GraphSeries>,
+    /// After the loudness scan: the momentary loudness of each source over time, in LUFS.
+    pub momentary_series: Vec<GraphSeries>,
     pub tracks: Vec<Vec<Row>>,
     /// After the loudness scan: channel number from 1, whole-file sample peak in dBFS, and
     /// whether the channel has signal.

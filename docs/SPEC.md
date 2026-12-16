@@ -348,7 +348,7 @@ Six tabs: FILE, VIDEO, AUDIO, COLOR, METADATA, SCOPES. They are a strip 40 px hi
 
 **VIDEO.** For each video track: codec, profile, level, frame size, pixel aspect (SAR), display aspect (DAR), frame rate, frame rate type (CFR, or "VFR LIKELY" when the two header rates differ, or the measured fact after a packet scan), scan (progressive, or interlaced with field order), bit rate of the track, pixel format. After ANALYZE: the active picture and its bars (section 7.17). A CHECK row with ASPECT CONFLICT shows in amber when the header's DAR and the frame size with the SAR disagree by more than 1%. Then decode (SOFTWARE, or HARDWARE with the decoder name) and dropped frames.
 
-**AUDIO.** For each audio track: codec, sample rate, bit depth, channel count, layout, bit rate of the track. After the loudness scan: for each channel the whole-file sample peak and whether it has signal, and for each loudness source the integrated loudness, loudness range and true peak.
+**AUDIO.** For each audio track: codec, sample rate, bit depth, channel count, layout, bit rate of the track. After the loudness scan: for each channel the whole-file sample peak and whether it has signal, and for each loudness source the integrated loudness, loudness range and true peak. Two graphs follow: the sample peak of each channel over time (dBFS) and the momentary loudness of each source over time (LUFS), one line each (section 8).
 
 **COLOR.** One row for each value. Each row shows what the file says and, if the tag is not set, what the player used.
 
@@ -538,12 +538,15 @@ A job reads the whole file, or with ANALYZE RANGE only IN to OUT. ANALYZE FILE o
 | Job | Tool | Gives |
 | --- | --- | --- |
 | Packet scan | ffprobe packet list, no decode | Bitrate graph (one value for each second, for each track), minimum, mean and maximum bitrate, keyframe interval (minimum, usual, maximum), exact frame count, exact frame numbers, CONSTANT or VARIABLE frame rate as a fact |
-| Loudness scan | ffmpeg audio decode with the same measuring filters as the tap | For each channel: sample peak and whether it is silent for the whole file. For each qualifying track and for the monitor pair: integrated loudness, loudness range, true peak |
+| Loudness scan | ffmpeg audio decode with the same measuring filters as the tap | For each channel: sample peak and whether it is silent for the whole file. For each qualifying track and for the monitor pair: integrated loudness, loudness range, true peak. Also two time series: the sample peak of each channel and the momentary loudness of each source, at one value for each 100 ms and at most 4000 points (a longer series keeps the highest value of each group) |
 
 Rules:
 
 - The two jobs run at the same time as two child processes. If one fails, the other continues.
 - The loudness scan does not start if the file has no audio.
+- The analyze graphs (bit rate, sample peak, momentary loudness) are 220 px high and have labeled axes: the value axis has gridlines with numbers and the unit at the top (Mb/s, dBFS, LUFS); the time axis has five labels as `HH:MM:SS`. The level graphs run from -60 to 0.
+- A graph has two crosshairs. A thin muted line marks the play position. A white line pair follows the pointer and a box shows the time, the line (TRACK n, CH n or the loudness source), the value and the unit at that point. The pointer crosshair draws over the play-position line.
+- While the file plays, the time axis shows a 60 s window that follows the play position (the whole file if it is shorter). It shows the whole file when stopped.
 - The graph draws as results arrive. Clips that the loudness scan finds become fault marks on the timeline.
 - Playback continues during a job. If the file is on a slow share, playback can stutter, and the operator can cancel.
 - A job that fails shows "ANALYSIS FAILED" in the FILE tab with the tool's last error line.
