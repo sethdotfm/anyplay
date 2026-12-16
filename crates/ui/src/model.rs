@@ -86,7 +86,6 @@ pub enum FaultKind {
     NoAudioInputPermission,
     NoAudioOutput,
     MoreThan32Channels,
-    NoAudioInFile,
     OneFileOnly,
 }
 
@@ -134,7 +133,7 @@ impl Fault {
             | NoCameraPermission
             | NoAudioInputPermission => Level::Warning,
             ChNoSignal(_) | ColorAssumed | DroppedFrames | StatsNotAvailable | NoAudioOutput
-            | MoreThan32Channels | NoAudioInFile | OneFileOnly => Level::Caution,
+            | MoreThan32Channels | OneFileOnly => Level::Caution,
         }
     }
 
@@ -157,7 +156,6 @@ impl Fault {
             NoAudioInputPermission => labels::NO_AUDIO_INPUT_PERMISSION.into(),
             NoAudioOutput => labels::NO_AUDIO_OUTPUT.into(),
             MoreThan32Channels => labels::MORE_THAN_32_CHANNELS.into(),
-            NoAudioInFile => labels::NO_AUDIO_IN_FILE.into(),
             OneFileOnly => labels::ONE_FILE_ONLY.into(),
         }
     }
@@ -314,6 +312,7 @@ pub struct Track {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Audio {
+    /// Empty when the file or the live input has no audio: a normal state, not a fault.
     pub channels: Vec<Channel>,
     pub tracks: Vec<Track>,
     /// Setting of SPEC 9. Default -1 dBTP.

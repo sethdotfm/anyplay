@@ -487,13 +487,37 @@ fn track_brackets() {
 }
 
 #[test]
-fn meters_no_audio() {
+fn meters_show_no_audio_note() {
     let mut h = panel(testing::no_audio_file(), SIZE);
     h.run();
-    assert!(texts(&h).contains(&labels::NO_AUDIO_IN_FILE.to_string()));
+    let all = texts(&h);
+    assert!(all.contains(&labels::NO_AUDIO.to_string()), "{all:?}");
+    assert!(!all.iter().any(|t| t.contains("IN FILE")), "{all:?}");
+    // Grey secondary text: a normal state, not a caution.
+    assert_eq!(
+        text_color(&h, labels::NO_AUDIO),
+        Some(theme::TEXT_SECONDARY)
+    );
+    assert_ne!(text_color(&h, labels::NO_AUDIO), Some(theme::CAUTION_AMBER));
+    let section = regions(SIZE).meters;
+    let colors = fill_colors_in(&h, section);
+    assert!(
+        !colors.contains(&theme::CAUTION_AMBER),
+        "amber without audio"
+    );
+    assert!(!colors.contains(&theme::WARNING_RED), "red without audio");
+    // Centred across the meter area, below the mode row.
+    let (_, r) = text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t == labels::NO_AUDIO)
+        .unwrap();
+    assert!(
+        (r.center().x - section.center().x).abs() < 2.0,
+        "{r:?} in {section:?}"
+    );
+    assert!(r.top() > layout(0).modes[0].bottom());
     let l = layout(0);
     assert!(l.channels.is_empty());
-    let colors = fill_colors_in(&h, regions(SIZE).meters);
     assert!(
         !colors.contains(&theme::METER_TRACK),
         "bars drawn without audio"
@@ -502,7 +526,7 @@ fn meters_no_audio() {
     h.get_by_label(labels::MUTE).click();
     h.run();
     assert_eq!(h.state().view.mode, Mode::Solo);
-    // Live without an audio input says so in its own words.
+    // Live without an audio input shows the same note.
     let mut h = panel(
         ViewModel {
             audio: Audio::default(),
@@ -511,7 +535,10 @@ fn meters_no_audio() {
         SIZE,
     );
     h.run();
-    assert!(texts(&h).contains(&labels::NO_AUDIO.to_string()));
+    assert_eq!(
+        text_color(&h, labels::NO_AUDIO),
+        Some(theme::TEXT_SECONDARY)
+    );
 }
 
 fn loud<'a>(vm: ViewModel) -> Harness<'a, Panel> {
@@ -657,4 +684,39 @@ fn scale_marks_match_the_mock() {
     for m in ["18", "24"] {
         assert!(!all.contains(&format!("{}{m}", labels::MINUS)));
     }
+}
+
+#[test]
+fn loudness_cells_blank_without_audio() {
+    // Values left over from an earlier file must not show against a file without audio.
+    let mut h = loud(ViewModel {
+        audio: Audio::default(),
+        ..testing::normal_file()
+    });
+    h.run();
+    let all = texts(&h);
+    assert_eq!(
+        all.iter().filter(|t| *t == labels::NO_VALUE).count(),
+        4,
+        "{all:?}"
+    );
+    assert!(
+        !all.iter().any(|t| t.contains('\u{2212}')),
+        "a number shows: {all:?}"
+    );
+    assert!(
+        !all.contains(&"CH 1+2".to_string()),
+        "a source without audio"
+    );
+    assert_eq!(
+        text_color(&h, labels::NO_VALUE),
+        Some(theme::TEXT_SECONDARY)
+    );
+
+    let mut h = loud(testing::no_audio_file());
+    h.run();
+    assert_eq!(
+        texts(&h).iter().filter(|t| *t == labels::NO_VALUE).count(),
+        4
+    );
 }

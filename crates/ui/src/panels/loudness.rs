@@ -1,6 +1,7 @@
 //! The four loudness cells of SPEC 7.6.
 
 use crate::labels;
+use crate::model::Loudness;
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::text;
@@ -34,7 +35,13 @@ pub fn value_text(value: f32, signed: bool) -> String {
 }
 
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
-    let l = &cx.vm.loudness;
+    // Without audio a stale value would read as a measurement, so every cell is blank.
+    let blank = Loudness::default();
+    let l = if cx.vm.audio.channels.is_empty() {
+        &blank
+    } else {
+        &cx.vm.loudness
+    };
     let limit = cx.vm.audio.true_peak_limit_dbtp;
     if !l.source.is_empty() {
         text(
