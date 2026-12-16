@@ -261,8 +261,9 @@ The operator tested a local build of wave 10 on 2026-12-16 and sent feedback. Ti
 | 129 Add a master volume fader and reset the monitor patching | S13 | Nothing. |
 | 130 Show where the picture ends | S13 | Nothing. Small edit in `shell.rs`, which 126 also edits. |
 | 131 Tell a frame missing from the file from a frame the player dropped | S13 | 128, 129 (drop counters, `reset_meters`). |
+| 132 Animate the theme change and the menus, fast | S13 | Nothing. Small edits in `theme.rs` and `DESIGN.md`, which 130 also edits. |
 
-Areas: S1 deps and codecs (091 to 093), S2 meters (094 to 096), S3 transport, timeline and analyze graphs (097 to 100, 112), S4 picture (101 to 104), S5 app shell (105 to 107, 111), S6 live camera (108 to 110), S8 DeckLink plugin (113), S9 captions and audio tracks (114, 115; 114 first), S10 scopes, loudness targets, picture geometry and display scaling (116 to 119; the GUI is full, so no ticket adds a permanent bar, row or panel), S11 streams and photo RAW (120, 121; also no new permanent panel), S12 AJA and NDI input (122, 123; either first), S13 operator feedback batch 2 (124 to 131; all but 127 and 131 in parallel; 127 after 124, 131 after 128 and 129, 127 after 124), S7 folded-in packaging check (no ticket: watch the first CI run of 058, 073 and 074 on this branch and fix what it shows).
+Areas: S1 deps and codecs (091 to 093), S2 meters (094 to 096), S3 transport, timeline and analyze graphs (097 to 100, 112), S4 picture (101 to 104), S5 app shell (105 to 107, 111), S6 live camera (108 to 110), S8 DeckLink plugin (113), S9 captions and audio tracks (114, 115; 114 first), S10 scopes, loudness targets, picture geometry and display scaling (116 to 119; the GUI is full, so no ticket adds a permanent bar, row or panel), S11 streams and photo RAW (120, 121; also no new permanent panel), S12 AJA and NDI input (122, 123; either first), S13 operator feedback batch 2 (124 to 132; all but 127 and 131 in parallel; 127 after 124, 131 after 128 and 129, 127 after 124), S7 folded-in packaging check (no ticket: watch the first CI run of 058, 073 and 074 on this branch and fix what it shows).
 
 Rules for this wave:
 
