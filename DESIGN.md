@@ -86,6 +86,13 @@ components:
   button-transport-play:
     height: "64px"
     width: "112px"
+  button-speed:
+    backgroundColor: "{colors.control}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.readout}"
+    rounded: "{rounded.md}"
+    height: "64px"
+    width: "64px"
   button-compact:
     height: "40px"
     padding: "0 12px"
@@ -140,7 +147,7 @@ components:
 
 # Design System: AnyPlay
 
-Reference render: `docs/design/mock.html` (serve `docs/design/` over HTTP; states `#main`, `#normal`, `#empty`, `#drop`, `#live`). All values in it are synthetic. Egui code keeps these tokens in `crates/ui/src/theme.rs`; that file and this one change together.
+Reference render: `docs/design/mock.html` (serve `docs/design/` over HTTP; states `#main`, `#normal`, `#empty`, `#drop`, `#live`, `#speed`). All values in it are synthetic. Egui code keeps these tokens in `crates/ui/src/theme.rs`; that file and this one change together.
 
 ## Overview
 
@@ -233,6 +240,7 @@ Radius 4px on controls and cells, 2px on small tags and channel labels, 8px on d
 - **Menu**: the list under OPEN, the live input selectors and AUDIO OUTPUT. A panel-colored box with a 1px divider border and 8px padding around rows of buttons. It opens below its control, or above when there is more room there, and keeps 8px from every window edge. Width: at least the control's width, at most 480px. When the rows do not fit, the menu scrolls with a visible scroll bar and opens with the selected row in view.
 - **Scroll bar**: 8px wide, a window-colored track and a text-secondary handle with radius 2px; the handle is text-primary while hovered or dragged. Always visible when the content does not fit, never floating over it.
 - **Long labels**: a label that does not fit its button ends with an ellipsis ("…") and hover shows the full text. File and device names cut in the middle instead, so the distinguishing end stays visible.
+- **Speed button**: 64 × 64px at the right end of the transport band. The SPEED caption (label, text-secondary) sits over the value (readout, text-primary); a value wider than the button, such as −2.75×, drops to the data size. Button states apply; it shows the selected state while its menu is open, and the cursor is a horizontal resize arrow during a drag. Drag changes the speed in 0.25× steps, click opens the speed menu above the button (48px default buttons in a panel with a 1px divider border), double click sets 1×.
 - **Meter channel**: clip light, bar (peak, RMS, hold, −20 dBFS reference line), channel number, monitor marker (L/R). Silent channel: number in amber. Muted: bar at 35% and number struck through. Soloed: number on cyan.
 - **Mode row**: SOLO, MUTE, MONITOR, RESET. The selected mode decides what a press on a channel does.
 - **Loudness cell**: caption, Mono value, unit. True peak turns amber above the limit and red at clip.

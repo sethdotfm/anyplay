@@ -6,14 +6,14 @@ use crate::audio::{AudioCmd, AudioSnapshot, MeterSink, TrackInfo, step_meters};
 use crate::faults::{PlayerFault, PlayerFaultKind};
 use crate::live::Watch;
 use crate::session::{PictureInfo, Player, PlayerEvent};
-use crate::transport::{Cmd, TransportState};
+use crate::transport::{self, Cmd, TransportState};
 use crate::video::Surface;
 use anyplay_player::live::{LiveRequest, OPEN_TIMEOUT, Permissions};
 use anyplay_player::video_info::{
     DropCounter, Fault as LogFault, FaultTracker, VideoReport, read_video_info,
 };
 use anyplay_player::{
-    Core, Event, Options, Shuttle, TapSession, TrackKind, Transport, Watched, watch_for_display,
+    Core, Event, Options, TapSession, TrackKind, Transport, Watched, watch_for_display,
     watched_audio_position,
 };
 use eframe::egui;
@@ -321,22 +321,7 @@ impl Player for MpvPlayer {
         if self.live.is_some() {
             return;
         }
-        let (t, core) = (&mut self.transport, &*self.core);
-        let _ = match cmd {
-            Cmd::Toggle => t.toggle(core, now),
-            Cmd::Play => match t.shuttle() {
-                Shuttle::Forward(_) => Ok(()),
-                _ => t.press_l(core, now),
-            },
-            Cmd::ShuttleForward => t.press_l(core, now),
-            Cmd::PlayBackward => t.press_j(core, now),
-            Cmd::Stop => t.stop(core, now),
-            Cmd::StepForward => t.step_forward(core, now),
-            Cmd::StepBack => t.step_back(core, now),
-            Cmd::GoToStart => t.go_to_start(core, now),
-            Cmd::GoToEnd => t.go_to_end(core, now),
-            Cmd::SeekTo(s) | Cmd::Scrub(s) => t.seek(core, s, now),
-        };
+        let _ = transport::apply(&mut self.transport, &*self.core, cmd, now);
         self.sync_audio();
     }
 
@@ -363,16 +348,11 @@ impl Player for MpvPlayer {
                 ..TransportState::default()
             };
         }
-        let sh = self.transport.shuttle();
-        TransportState {
-            playing: sh.is_playing(),
-            speed: match sh {
-                Shuttle::Backward(s) => -(s as f32),
-                other => other.speed() as f32,
-            },
-            position: self.core.watched_f64("time-pos").unwrap_or(0.0).max(0.0),
-            duration: self.core.watched_f64("duration").unwrap_or(0.0).max(0.0),
-        }
+        transport::state_of(
+            &self.transport,
+            self.core.watched_f64("time-pos").unwrap_or(0.0).max(0.0),
+            self.core.watched_f64("duration").unwrap_or(0.0).max(0.0),
+        )
     }
 
     fn frame_rate(&self) -> Option<f64> {

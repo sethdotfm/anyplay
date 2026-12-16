@@ -15,6 +15,9 @@ pub enum Action {
     PlayBackward,
     /// L: play forward at 1x, then 2x, 4x and 8x with each more press.
     ShuttleForward,
+    /// From the speed button: the speed of the current play, or of the next PLAY while stopped.
+    /// Negative is backward.
+    SetSpeed(f32),
     StepForward,
     StepBack,
     GoToStart,

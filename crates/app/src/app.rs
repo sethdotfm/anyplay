@@ -397,6 +397,7 @@ impl AnyPlay {
             Action::Stop => self.send(Cmd::Stop),
             Action::PlayBackward => self.send(Cmd::PlayBackward),
             Action::ShuttleForward => self.send(Cmd::ShuttleForward),
+            Action::SetSpeed(s) => self.send(Cmd::SetSpeed(s)),
             Action::StepForward => self.send(Cmd::StepForward),
             Action::StepBack => self.send(Cmd::StepBack),
             Action::GoToStart => self.send(Cmd::GoToStart),

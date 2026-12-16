@@ -185,6 +185,7 @@ pub const BUTTON_TRANSPORT_WIDTH: f32 = 72.0;
 pub const BUTTON_TRANSPORT_PLAY_WIDTH: f32 = 112.0;
 pub const BUTTON_COMPACT_HEIGHT: f32 = 40.0;
 pub const BUTTON_COMPACT_PAD_X: f32 = 12.0;
+pub const BUTTON_SPEED_WIDTH: f32 = 64.0;
 /// Minimum height of an annunciator row. A long label wraps and makes its row taller.
 pub const ANNUNCIATOR_HEIGHT: f32 = 40.0;
 pub const ALARM_SIDEBAR_WIDTH: f32 = 168.0;
@@ -272,6 +273,18 @@ pub const COMPONENTS: &[(&str, Component)] = &[
         Component {
             height: Some(BUTTON_TRANSPORT_HEIGHT),
             width: Some(BUTTON_TRANSPORT_PLAY_WIDTH),
+            ..NONE
+        },
+    ),
+    (
+        "button-speed",
+        Component {
+            background: Some(CONTROL),
+            text: Some(TEXT_PRIMARY),
+            typography: Some("readout"),
+            rounded: Some(RADIUS_MD),
+            height: Some(BUTTON_TRANSPORT_HEIGHT),
+            width: Some(BUTTON_SPEED_WIDTH),
             ..NONE
         },
     ),
