@@ -832,3 +832,84 @@ fn loudness_caption_follows_routes() {
         "TRACK 1 · STEREO"
     );
 }
+
+fn caption_of(st: &mut AudioState, snap: &AudioSnapshot) -> String {
+    st.view(snap, -1.0, 0.0).loudness.source
+}
+
+#[test]
+fn mono_source_caption_never_reads_ch_1_plus_1() {
+    // A mono file starts on M.
+    let mut mono = snapshot(1);
+    mono.source = LoudnessSource::Pair;
+    let mut st = AudioState::default();
+    assert_eq!(caption_of(&mut st, &mono), "CH 1 MONO");
+    // A 2 channel file: channel 1 goes L, R, M and channel 2 goes R, M, X, so channel 1 alone
+    // is on both outputs.
+    let mut two = snapshot(2);
+    two.source = LoudnessSource::Pair;
+    let mut st = AudioState::default();
+    let _ = st.view(&two, -1.0, 0.0);
+    st.cycle_route(1); // R
+    st.cycle_route(1); // M
+    st.cycle_route(2); // M
+    st.cycle_route(2); // X
+    assert_eq!(st.monitor().unwrap().pair(), Some((1, 1)));
+    assert_eq!(caption_of(&mut st, &two), "CH 1 MONO");
+    // Every route state of a 3 channel file: no caption names one channel twice.
+    for a in 0..4 {
+        for b in 0..4 {
+            for c in 0..4 {
+                let mut snap = snapshot(3);
+                snap.source = LoudnessSource::Pair;
+                let mut st = AudioState::default();
+                let _ = st.view(&snap, -1.0, 0.0);
+                for (n, presses) in [(1, a), (2, b), (3, c)] {
+                    for _ in 0..presses {
+                        st.cycle_route(n);
+                    }
+                }
+                let text = caption_of(&mut st, &snap);
+                for n in 1..=3 {
+                    assert_ne!(text, format!("CH {n}+{n}"), "routes {a}{b}{c}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn sidebar_names_a_mono_source_once() {
+    use anyplay_ui::model::{EventKind, Occurrence, ViewModel};
+    use anyplay_ui::panels::alarm_sidebar::occurrence_entry;
+    let mut snap = snapshot(1);
+    snap.source = LoudnessSource::Pair;
+    snap.loudness = Some(Loudness {
+        momentary_lufs: -20.0,
+        short_term_lufs: -20.0,
+        integrated_lufs: -20.0,
+        range_lu: 5.0,
+        true_peak_dbtp: 0.5,
+    });
+    let mut st = AudioState::default();
+    let view = st.view(&snap, -1.0, 3.0);
+    let event = view
+        .events
+        .iter()
+        .find(|e| e.kind == EventKind::TruePeak)
+        .expect("a true peak event");
+    assert_eq!(event.data.channels, [1], "the mono channel is named once");
+    let o = Occurrence {
+        kind: EventKind::TruePeak,
+        channels: event.data.channels.clone(),
+        count: 1,
+        first_start: event.start,
+        first_end: None,
+        peak_db: event.data.peak_db,
+        frames: None,
+    };
+    let entry = occurrence_entry(&ViewModel::default(), &o);
+    let data = entry.data.expect("data");
+    assert!(data.starts_with("CH 1 \u{b7}"), "{data}");
+    assert!(!data.contains("1+1"), "{data}");
+}

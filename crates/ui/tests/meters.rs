@@ -372,6 +372,32 @@ fn number_keys_act_on_channels() {
     assert!(h.state().actions.is_empty());
 }
 
+#[test]
+fn monitor_number_keys_cycle_routes() {
+    let mut h = panel(model(16), SIZE);
+    h.get_by_label(labels::MONITOR).click();
+    h.run();
+    h.key_press(Key::Num3);
+    h.run();
+    assert_eq!(h.state().actions, [Action::CycleRoute(3)]);
+    h.key_press(Key::Num0);
+    h.run();
+    assert_eq!(h.state().actions.last(), Some(&Action::CycleRoute(10)));
+    // No channel 9 in a six channel file.
+    let mut h = panel(
+        ViewModel {
+            audio: testing::mono_audio(6),
+            ..testing::normal_file()
+        },
+        SIZE,
+    );
+    h.get_by_label(labels::MONITOR).click();
+    h.run();
+    h.key_press(Key::Num9);
+    h.run();
+    assert!(h.state().actions.is_empty());
+}
+
 fn states_model() -> ViewModel {
     let mut vm = model(6);
     let ch = &mut vm.audio.channels;

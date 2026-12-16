@@ -159,7 +159,7 @@ The scale goes from 0 to -60 dBFS with marks at 0, -6, -12, -20, -30, -40 and -6
 
 ### 6.3 Monitor, solo and mute
 
-- Each channel has one route: L (left output), R (right output), M (both outputs at equal gain) or X (off). The default is channel 1 on L and channel 2 on R, or channel 1 on M if there is one channel. Several channels can share a side, and they sum at equal gain. A marker under each meter shows the route, and a press on it moves it in the order L, R, M, X. The marker always shows the route that the audio uses. A plain pair (one channel on L and one on R, or one channel on M) is the monitor pair of the loudness source; any other mix is the "MONITOR MIX".
+- Each channel has one route: L (left output), R (right output), M (both outputs at equal gain) or X (off). The default is channel 1 on L and channel 2 on R, or channel 1 on M if there is one channel. Several channels can share a side, and they sum at equal gain. A marker under each meter shows the route, and a press on it moves it in the order L, R, M, X. The marker always shows the route that the audio uses, and it changes on the next frame even when the file is paused. In MONITOR mode a press on the meter or a number key does the same as a press on the marker. A plain pair (one channel on L and one on R, or one channel on M) is the monitor pair of the loudness source; any other mix is the "MONITOR MIX". One channel on M reads "CH 1 MONO", never "CH 1+1".
 - Soloed channels play on both outputs at equal level and replace the monitor pair until the solo set is empty.
 - Mute removes a channel from the outputs and does not change the meters.
 - The operator does all three with the mode row (section 7.5).

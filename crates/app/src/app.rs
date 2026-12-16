@@ -918,6 +918,117 @@ mod tests {
         assert!(ctx.has_requested_repaint(), "a route press while paused");
     }
 
+    /// The text that one frame paints.
+    fn painted_text(out: &egui::FullOutput) -> Vec<String> {
+        fn walk(shape: &egui::Shape, into: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => into.push(t.galley.text().to_owned()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, into)),
+                _ => {}
+            }
+        }
+        let mut text = Vec::new();
+        out.shapes.iter().for_each(|s| walk(&s.shape, &mut text));
+        text
+    }
+
+    #[test]
+    fn paused_press_shows_the_new_route_on_the_next_frame() {
+        use crate::audio::{AudioSnapshot, AudioState, TrackInfo};
+        use anyplay_meters::model::ChannelMeter;
+        use anyplay_meters::parse::LoudnessSource;
+        use anyplay_ui::action::Action;
+        use anyplay_ui::panels::meters;
+        use anyplay_ui::shell::{Cx, Regions, ViewState};
+        use anyplay_ui::{labels, testing};
+
+        let quiet = ChannelMeter {
+            bar_db: -20.0,
+            rms_db: -23.0,
+            hold_db: -18.0,
+            highest_db: -18.0,
+            no_signal: false,
+            clip_pts: None,
+            no_signal_pts: None,
+        };
+        let snap = AudioSnapshot {
+            tracks: vec![
+                TrackInfo {
+                    channels: 1,
+                    layout: "mono".into(),
+                };
+                2
+            ],
+            channels: vec![quiet; 2],
+            channels_not_shown: 0,
+            events: Vec::new(),
+            uncounted_events: Vec::new(),
+            loudness: None,
+            source: LoudnessSource::Pair,
+        };
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0));
+        let rect = Regions::of(screen).meters;
+        let ctx = egui::Context::default();
+        let mut audio = AudioState::default();
+        let mut view = ViewState {
+            mode: anyplay_ui::model::Mode::Monitor,
+            ..Default::default()
+        };
+        // One frame of the app: draw, then run the actions, then ask for a repaint as `update` does.
+        let mut frame = |events: Vec<egui::Event>| {
+            let mut vm = testing::normal_file();
+            vm.audio = audio.view(&snap, -1.0, 0.0).audio;
+            let mut actions = Vec::new();
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                meters::show(ui, &mut Cx::new(&vm, &mut view, &mut actions), rect);
+            });
+            out.textures_delta.clear();
+            let text = painted_text(&out);
+            wake_after_actions(&ctx, actions.len());
+            for a in &actions {
+                if let Action::CycleRoute(n) = a {
+                    audio.cycle_route(*n);
+                }
+            }
+            (actions, text)
+        };
+        let key = |pressed| egui::Event::Key {
+            key: egui::Key::Num2,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        // Settle: the first passes lay out fonts and ask for repaints.
+        for _ in 0..10 {
+            frame(Vec::new());
+        }
+        assert!(!ctx.has_requested_repaint(), "the paused window is idle");
+        // Channel 2 starts on R.
+        let (_, text) = frame(Vec::new());
+        assert!(text.contains(&labels::ROUTE_RIGHT.to_owned()), "{text:?}");
+        // A key press moves no pointer, so only the app's own request wakes the window.
+        let (actions, _) = frame(vec![key(true)]);
+        assert_eq!(actions, [Action::CycleRoute(2)]);
+        assert!(
+            ctx.has_requested_repaint(),
+            "the press asks for the next frame"
+        );
+        // The next frame draws the new route: M, and no R is left for channel 2.
+        let (_, text) = frame(Vec::new());
+        assert!(text.contains(&labels::ROUTE_MONO.to_owned()), "{text:?}");
+        assert_eq!(
+            text.iter().filter(|t| *t == labels::ROUTE_RIGHT).count(),
+            0,
+            "{text:?}"
+        );
+    }
+
     // The brand icon keeps its own cyan; it does not follow the UI accent.
     const ICON_CYAN: egui::Color32 = egui::Color32::from_rgb(0x4c, 0xc2, 0xd9);
 

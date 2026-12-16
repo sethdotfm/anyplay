@@ -609,6 +609,70 @@ mod tests {
     }
 
     #[test]
+    fn monitor_press_cycles_l_r_m_x_for_any_channel() {
+        use Route::*;
+        // Every channel of a 6 channel file takes the same four steps, whatever the others do.
+        for n in 1..=6u32 {
+            let mut m = Monitor::default_for(6);
+            let start = m.route(n);
+            let mut seen = vec![start];
+            for _ in 0..4 {
+                assert!(m.cycle(n));
+                seen.push(m.route(n));
+            }
+            assert_eq!(
+                seen.last(),
+                Some(&start),
+                "four presses return, channel {n}"
+            );
+            let mut steps = seen[..4].to_vec();
+            steps.sort_by_key(|r| *r as u8);
+            let mut all = [Left, Right, Mono, Off];
+            all.sort_by_key(|r| *r as u8);
+            assert_eq!(steps, all, "channel {n} visits L, R, M and X");
+            for other in (1..=6).filter(|&c| c != n) {
+                assert_eq!(m.route(other), Monitor::default_for(6).route(other));
+            }
+        }
+        // The order from L is L, R, M, X.
+        let mut m = routes(&[Left]);
+        let order: Vec<_> = (0..4)
+            .map(|_| {
+                m.cycle(1);
+                m.route(1)
+            })
+            .collect();
+        assert_eq!(order, [Right, Mono, Off, Left]);
+    }
+
+    #[test]
+    fn several_channels_share_one_side() {
+        use Route::*;
+        let (l, r) = sides(&pan_filter(&routes(&[Left, Left, Right]), 3));
+        assert_eq!(l, [(1, 0.5), (2, 0.5)]);
+        assert_eq!(r, [(3, 1.0)]);
+        let (l, r) = sides(&pan_filter(&routes(&[Right, Right, Right, Left]), 4));
+        assert_eq!(l, [(4, 1.0)]);
+        assert_eq!(r, [(1, 0.333333), (2, 0.333333), (3, 0.333333)]);
+    }
+
+    #[test]
+    fn mono_sums_to_both_sides() {
+        use Route::*;
+        // Two M channels share both sides at equal gain.
+        assert_eq!(
+            pan_filter(&routes(&[Mono, Mono]), 2),
+            "pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1"
+        );
+        // M joins the channels that already share a side.
+        let (l, r) = sides(&pan_filter(&routes(&[Left, Right, Mono]), 3));
+        assert_eq!(l, [(1, 0.5), (3, 0.5)]);
+        assert_eq!(r, [(2, 0.5), (3, 0.5)]);
+        // A lone M channel is full level on both sides.
+        assert_eq!(pan_filter(&routes(&[Mono]), 1), "pan=stereo|c0=c0|c1=c0");
+    }
+
+    #[test]
     fn routes_name_a_pair_only_when_plain() {
         use Route::*;
         assert_eq!(routes(&[Off, Right, Left]).pair(), Some((3, 2)));
