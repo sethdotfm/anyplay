@@ -157,11 +157,11 @@ fn fact_strip_widths_follow_the_revision() {
     let widths: Vec<f32> = cells.iter().map(|c| c.width()).collect();
     assert_eq!(
         widths[1..],
-        [112.0, 192.0, 144.0, 208.0, 184.0, 120.0, 104.0]
+        [128.0, 192.0, 144.0, 208.0, 184.0, 120.0, 104.0]
     );
     // The spare width goes to CODEC.
     let wide = fact_strip::cell_rects(region(W1440).fact_strip);
-    assert_eq!(wide[1].width(), 112.0);
+    assert_eq!(wide[1].width(), 128.0);
     assert_eq!(wide[0].width() - cells[0].width(), 160.0);
     assert_eq!(region(W1280).fact_strip.height(), 48.0);
 }
@@ -422,5 +422,38 @@ fn dar_text_does_not_overlap_the_frame_size_caption() {
         }
         // The value never loses its place.
         assert!(texts(&h).iter().any(|x| x == "1920\u{d7}1080"));
+    }
+}
+
+#[test]
+fn fact_cells_keep_their_padding() {
+    // CODEC's caption sits a full pad inside its cell, and the 16:9 tag a full pad from the rule.
+    let mut facts = header_facts();
+    facts.cells[1].tags = vec![FactTag::new("16:9")];
+    for size in [W1280, W1440] {
+        let mut h = strip(file_with(facts.clone()), size);
+        h.run();
+        let cells = fact_strip::cell_rects(region(size).fact_strip);
+        let rects = text_rects(&h);
+        let at = |t: &str| {
+            rects
+                .iter()
+                .find(|(x, _)| x == t)
+                .unwrap_or_else(|| panic!("{t}"))
+                .1
+        };
+        let pad = theme::FACT_CELL_PAD_X;
+        assert!(
+            at(labels::CODEC).left() >= cells[0].left() + pad - 0.5,
+            "{:?}",
+            at(labels::CODEC)
+        );
+        let tag = at("16:9");
+        assert!(
+            tag.right() <= cells[1].right() - pad + 0.5,
+            "{tag:?} {:?}",
+            cells[1]
+        );
+        assert!(at(labels::FRAME_SIZE).right() < tag.left());
     }
 }

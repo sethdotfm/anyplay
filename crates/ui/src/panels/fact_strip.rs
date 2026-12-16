@@ -15,16 +15,15 @@ use egui::{
 const ROW_GAP: f32 = theme::SPACE_2;
 /// Between the caption and its tag, so two long words never touch.
 const TAG_GAP: f32 = theme::SPACE_2;
-/// Closest that a tag goes to the right edge of its cell, in a cell too narrow for the full padding.
-const TAG_EDGE: f32 = 3.0;
 const DASHES: &str = "--";
 
 /// The eight cells in `FactId::ALL` order. CODEC takes the width the others leave.
 pub fn cell_rects(strip: Rect) -> [Rect; 8] {
     let pad = theme::FACT_CELL_PAD_X;
     let fixed: f32 = theme::FACT_CELL_WIDTHS.iter().sum();
-    let codec = (strip.width() - 2.0 * pad - fixed).max(0.0);
-    let mut x = strip.left() + pad;
+    // CODEC takes the strip's end padding into its cell, so its hover fill keeps a margin too.
+    let codec = (strip.width() - pad - fixed).max(0.0);
+    let mut x = strip.left();
     let mut out = [Rect::NOTHING; 8];
     for (i, rect) in out.iter_mut().enumerate() {
         let w = if i == 0 {
@@ -62,12 +61,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 .rect_filled(cell_rect, CornerRadius::ZERO, theme::now().surface_hover);
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
-        // CODEC starts at the strip's own padding, the others inside their cell.
-        let left = if i == 0 {
-            cell_rect.left()
-        } else {
-            cell_rect.left() + pad
-        };
+        let left = cell_rect.left() + pad;
         let right = cell_rect.right() - pad;
 
         let caption_color = if enabled {
@@ -97,11 +91,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             let galley = ui
                 .painter()
                 .layout_no_wrap(tag.text.clone(), font(&theme::TAG), color);
-            let mut x = tag_right - galley.size().x;
-            // A narrow cell lets the first tag use part of the right padding before it gives up.
-            if x < caption_end + TAG_GAP && tag_right == right {
-                x = cell_rect.right() - TAG_EDGE - galley.size().x;
-            }
+            let x = tag_right - galley.size().x;
             if x < caption_end + TAG_GAP && !must_show {
                 continue;
             }

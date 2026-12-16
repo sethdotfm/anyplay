@@ -683,7 +683,7 @@ pub const SETTINGS_ROW_MIN_HEIGHT: f32 = 56.0;
 pub const TOP_BAR_HEIGHT: f32 = 48.0;
 pub const FACT_STRIP_HEIGHT: f32 = 48.0;
 /// Widths of the seven cells after CODEC, which takes the rest (revision section C).
-pub const FACT_CELL_WIDTHS: [f32; 7] = [112.0, 192.0, 144.0, 208.0, 184.0, 120.0, 104.0];
+pub const FACT_CELL_WIDTHS: [f32; 7] = [128.0, 192.0, 144.0, 208.0, 184.0, 120.0, 104.0];
 /// Each side of a fact cell's text. The strip has the same padding at its ends.
 pub const FACT_CELL_PAD_X: f32 = SPACE_5;
 /// A menu is never wider than this, however long its items are.
