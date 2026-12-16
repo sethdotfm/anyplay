@@ -10,7 +10,7 @@ use crate::transport::{self, Cmd, TransportState};
 use crate::video::Surface;
 use anyplay_player::live::{LiveRequest, OPEN_TIMEOUT, Permissions};
 use anyplay_player::video_info::{
-    DropCounter, Fault as LogFault, FaultTracker, VideoReport, read_video_info,
+    DropCounter, Fault as LogFault, FaultTracker, LiveRate, RateMeter, VideoReport, read_video_info,
 };
 use anyplay_player::{
     Core, Event, Options, TapSession, TrackKind, Transport, Watched, watch_for_display,
@@ -52,6 +52,7 @@ pub struct MpvPlayer {
     tracks: Option<Vec<TrackInfo>>,
     report: Option<VideoReport>,
     drops: DropCounter,
+    rate: RateMeter,
     tracker: FaultTracker,
     /// Capped: a file that fails on every frame must not grow this without bound.
     faults: Vec<PlayerFault>,
@@ -145,6 +146,7 @@ impl MpvPlayer {
             tracks: None,
             report: None,
             drops: DropCounter::default(),
+            rate: RateMeter::default(),
             tracker: FaultTracker::default(),
             faults: Vec::new(),
             t0: Instant::now(),
@@ -370,6 +372,18 @@ impl Player for MpvPlayer {
             self.drops
                 .track(&Watched(&self.core), self.transport.seeking(), now);
             self.sync_audio();
+            // Backward shuttle and speeds above 2x skip frames on purpose, so only plain forward play is judged.
+            let judged =
+                self.first_frame_sent && self.transport.audio_on() && !self.transport.seeking();
+            let target = self
+                .frame_rate()
+                .map(|r| r * f64::from(self.transport.speed().abs()));
+            self.rate.update(
+                now,
+                self.core.watched_f64("estimated-display-fps"),
+                target,
+                judged,
+            );
             self.transport.shuttle().is_playing()
         };
         let pts = self.audio_pts();
@@ -447,6 +461,10 @@ impl Player for MpvPlayer {
             return 0;
         }
         u64::from(self.drops.read(&Watched(&self.core)).total())
+    }
+
+    fn live_rate(&self) -> Option<LiveRate> {
+        self.rate.read()
     }
 
     fn faults(&self) -> Vec<PlayerFault> {

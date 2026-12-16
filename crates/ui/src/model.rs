@@ -386,6 +386,13 @@ impl FactId {
 #[derive(Clone, Debug, PartialEq)]
 pub enum FactValue {
     Text(String),
+    /// The frame rate while playing: the nominal rate, then the measured display rate.
+    /// `slow` is the red state, and it comes with the SLOW tag.
+    Rate {
+        nominal: String,
+        measured: String,
+        slow: bool,
+    },
     /// The header gives no value: "--" in `status-warn`.
     NotInHeader,
     /// No header exists (live mode, empty state): "--" in secondary text.

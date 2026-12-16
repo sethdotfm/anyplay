@@ -65,6 +65,7 @@ pub fn watch_for_display(core: &Core) {
         ("dheight", Int),
         ("container-fps", Double),
         ("estimated-vf-fps", Double),
+        ("estimated-display-fps", Double),
         ("frame-drop-count", Int),
         ("decoder-frame-drop-count", Int),
         ("hwdec-current", Str),
@@ -189,6 +190,64 @@ pub fn read_decoder(src: &impl PropertySource) -> Decoder {
             name: src.prop_string("video-codec").unwrap_or_default(),
             hardware: false,
         },
+    }
+}
+
+/// The measured rate may fall this far under the target before the player counts as behind.
+pub const SLOW_TOLERANCE: f64 = 0.02;
+/// Seconds that the measured rate stays under the limit before the readout turns red.
+pub const SLOW_AFTER_S: f64 = 1.0;
+/// Seconds of samples that the shown rate averages.
+pub const AVERAGE_S: f64 = 1.0;
+
+/// The display rate that the fact strip shows next to the nominal rate.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiveRate {
+    /// Frames per second on the display, averaged over `AVERAGE_S`.
+    pub measured: f64,
+    /// Below the target for more than `SLOW_AFTER_S`.
+    pub slow: bool,
+}
+
+/// Averages the display rate and tells when the player cannot keep up.
+#[derive(Clone, Debug, Default)]
+pub struct RateMeter {
+    samples: std::collections::VecDeque<(f64, f64)>,
+    behind_since: Option<f64>,
+    current: Option<LiveRate>,
+}
+
+impl RateMeter {
+    /// Call on each update. `target` is the nominal rate times the speed. With nothing playing,
+    /// or no rate to compare, the meter starts again so that old samples never show.
+    pub fn update(&mut self, now: f64, measured: Option<f64>, target: Option<f64>, playing: bool) {
+        let (Some(m), Some(t), true) = (measured, target, playing) else {
+            *self = Self::default();
+            return;
+        };
+        if !m.is_finite() || !t.is_finite() || t <= 0.0 {
+            *self = Self::default();
+            return;
+        }
+        self.samples.push_back((now, m));
+        while self.samples.front().is_some_and(|s| now - s.0 > AVERAGE_S) {
+            self.samples.pop_front();
+        }
+        let mean = self.samples.iter().map(|s| s.1).sum::<f64>() / self.samples.len() as f64;
+        if mean < t * (1.0 - SLOW_TOLERANCE) {
+            self.behind_since.get_or_insert(now);
+        } else {
+            self.behind_since = None;
+        }
+        let slow = self.behind_since.is_some_and(|s| now - s > SLOW_AFTER_S);
+        self.current = Some(LiveRate {
+            measured: mean,
+            slow,
+        });
+    }
+
+    pub fn read(&self) -> Option<LiveRate> {
+        self.current
     }
 }
 
@@ -682,5 +741,56 @@ mod tests {
         assert_eq!((t.decode_errors, t.read_errors, t.total()), (1, 1, 2));
         t.clear();
         assert_eq!(t, FaultTracker::default());
+    }
+
+    #[test]
+    fn rate_meter_stays_neutral_while_the_player_keeps_up() {
+        let mut m = RateMeter::default();
+        for i in 0..40 {
+            m.update(f64::from(i) * 0.1, Some(24.6), Some(25.0), true);
+        }
+        let r = m.read().unwrap();
+        assert!((r.measured - 24.6).abs() < 1e-9);
+        assert!(!r.slow, "1.6% under is inside the tolerance");
+    }
+
+    #[test]
+    fn rate_meter_turns_slow_only_after_a_second_behind() {
+        let mut m = RateMeter::default();
+        m.update(0.0, Some(20.0), Some(25.0), true);
+        m.update(1.0, Some(20.0), Some(25.0), true);
+        assert!(!m.read().unwrap().slow, "exactly one second is not more");
+        m.update(1.1, Some(20.0), Some(25.0), true);
+        assert!(m.read().unwrap().slow);
+        // One good second clears it.
+        for i in 0..12 {
+            m.update(1.2 + f64::from(i) * 0.1, Some(25.0), Some(25.0), true);
+        }
+        assert!(!m.read().unwrap().slow);
+    }
+
+    #[test]
+    fn rate_meter_follows_the_speed_in_the_target() {
+        let mut m = RateMeter::default();
+        for i in 0..30 {
+            m.update(f64::from(i) * 0.1, Some(25.0), Some(50.0), true);
+        }
+        assert!(m.read().unwrap().slow, "25 fps at 2x is behind");
+    }
+
+    #[test]
+    fn rate_meter_forgets_when_paused_or_without_a_rate() {
+        let mut m = RateMeter::default();
+        m.update(0.0, Some(20.0), Some(25.0), true);
+        m.update(2.0, Some(20.0), Some(25.0), true);
+        assert!(m.read().unwrap().slow);
+        m.update(2.1, Some(20.0), Some(25.0), false);
+        assert_eq!(m.read(), None);
+        m.update(2.2, Some(20.0), Some(25.0), true);
+        assert!(!m.read().unwrap().slow, "the timer starts again");
+        m.update(2.3, None, Some(25.0), true);
+        assert_eq!(m.read(), None);
+        m.update(2.4, Some(f64::NAN), Some(25.0), true);
+        assert_eq!(m.read(), None);
     }
 }
