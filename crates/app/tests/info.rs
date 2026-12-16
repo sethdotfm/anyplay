@@ -214,6 +214,7 @@ impl Player for FakePlayer {
             }],
             channels: Vec::new(),
             channels_not_shown: 0,
+            events: Vec::new(),
             loudness: None,
             source: LoudnessSource::Pair,
         })

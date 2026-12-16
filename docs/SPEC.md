@@ -421,6 +421,18 @@ Normal is grey. This table is the complete list of states that have amber or red
 
 The "~" mark on an approximate frame number is grey. It is not a fault.
 
+### 9.1 Fault events
+
+Five faults have a place in time: CH n CLIP, TRUE PEAK, CH n NO SIGNAL, DROPPED FRAMES and DECODE ERROR. Each one is an event with a kind, a level, its data, a start and an optional end. The sidebar and the timeline draw the same events.
+
+- **Data.** The channels, the highest peak (dBFS for a clip, dBTP for a true peak) and a frame count. A true peak names the loudness source: the track, or the monitor pair.
+- **Range.** Adjacent frames of one fault join into one event. A clip joins while each frame follows the last (the tap's frame counter) and ends at the first frame below -0.1 dBFS. A lost frame ends a range. NO SIGNAL starts where the silence began and ends at the first frame above -90 dBFS. Decode errors less than 0.5 s apart join. Dropped frames join until 1 s of playback passes with no new drop. A seek ends the open ranges of the meters.
+- **Open range.** A fault that is still active has no end. TRUE PEAK stays open until RESET, because the tool reports a running maximum.
+- **Time.** Seconds in the file's time base, the same value as the playhead. A panel prints it as file timecode, or as time from zero when the file has none.
+- **Occurrences.** The view model also holds the events grouped by kind and channel set. Each group has a count, the first start and end, the highest peak and the total frames, in order of first start. The clips of ANALYZE FILE replace the live clips that overlap them (within 0.25 s on the same channel). RESET and the next open clear the events.
+
+The events are the model only. The ranked sidebar and the timeline ranges that draw them are separate work.
+
 A file or live input with no audio is not a fault. The meter area shows the grey note "NO AUDIO" (section 7.5).
 
 A read error during playback puts the session in Failed and runs the release steps, so the file handle is free even after an error.

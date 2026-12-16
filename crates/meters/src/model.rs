@@ -31,6 +31,32 @@ pub fn db_to_bar_fraction(db: f32) -> f32 {
     ((db - SCALE_FLOOR_DB) / -SCALE_FLOOR_DB).clamp(0.0, 1.0)
 }
 
+/// Fault events kept for one model. A file that clips all the time would otherwise fill memory.
+pub const MAX_EVENTS: usize = 10_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeterEventKind {
+    Clip,
+    NoSignal,
+}
+
+/// One fault of one channel over a stretch of frames. Frames that follow each other join into
+/// one range, so a long clip is one event and not one for each frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeterEvent {
+    pub kind: MeterEventKind,
+    /// Channel from 1.
+    pub channel: u32,
+    /// Pts of the first frame. For NO SIGNAL, where the silence began, not where it passed 2 s.
+    pub start: f64,
+    /// Pts where the level came back. `None` while the fault is still active.
+    pub end: Option<f64>,
+    /// Highest sample peak in the range in dBFS. Negative infinity for NO SIGNAL.
+    pub peak_db: f32,
+    /// Frames in the range. Zero for NO SIGNAL, which counts time and not frames.
+    pub frames: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChannelMeter {
     /// Sample peak bar. Rises at once and falls at `FALL_DB_PER_S`.
@@ -73,6 +99,11 @@ struct Channel {
     /// Seconds of consecutive silent frames, from frame pts.
     silent_s: f64,
     silent_start_pts: Option<f64>,
+    closed: Vec<MeterEvent>,
+    open_clip: Option<MeterEvent>,
+    open_silence: Option<MeterEvent>,
+    /// Frame counter and pts of the last applied frame, for joining and for closing at a seek.
+    last_frame: Option<(u64, f64)>,
 }
 
 impl Channel {
@@ -83,7 +114,18 @@ impl Channel {
             window: VecDeque::with_capacity(64),
             silent_s: 0.0,
             silent_start_pts: None,
+            closed: Vec::new(),
+            open_clip: None,
+            open_silence: None,
+            last_frame: None,
         }
+    }
+
+    /// Ends both open ranges at `end`.
+    fn close_all(&mut self, end: f64) {
+        let (clip, silence) = (self.open_clip.take(), self.open_silence.take());
+        close(&mut self.closed, clip, end);
+        close(&mut self.closed, silence, end);
     }
 }
 
@@ -158,7 +200,7 @@ impl MeterModel {
             .map_or(0.0, |p| (pts - p).clamp(0.0, MAX_FRAME_S));
         self.last_pts = Some(pts);
 
-        for (c, level) in self.channels.iter_mut().zip(frame.channels()) {
+        for (i, (c, level)) in self.channels.iter_mut().zip(frame.channels()).enumerate() {
             let peak = level.peak_db;
             let m = &mut c.meter;
             m.bar_db = m.bar_db.max(peak);
@@ -170,6 +212,33 @@ impl MeterModel {
             if m.clip_pts.is_none() && peak >= CLIP_DB {
                 m.clip_pts = Some(pts);
             }
+            let joins = c.last_frame.is_some_and(|(n, _)| frame.frame == n + 1);
+            if peak >= CLIP_DB {
+                match c.open_clip.as_mut() {
+                    Some(e) if joins => {
+                        e.frames += 1;
+                        e.peak_db = e.peak_db.max(peak);
+                    }
+                    _ => {
+                        // A gap in the frame counter means lost frames: the old range ends where
+                        // its last frame ended.
+                        let old = c.open_clip.take();
+                        let end = c.last_frame.map_or(pts, |(_, p)| p + dur);
+                        close(&mut c.closed, old, end);
+                        c.open_clip = Some(MeterEvent {
+                            kind: MeterEventKind::Clip,
+                            channel: i as u32 + 1,
+                            start: pts,
+                            end: None,
+                            peak_db: peak,
+                            frames: 1,
+                        });
+                    }
+                }
+            } else {
+                let old = c.open_clip.take();
+                close(&mut c.closed, old, pts);
+            }
 
             if peak < NO_SIGNAL_DB {
                 let start = *c.silent_start_pts.get_or_insert(pts);
@@ -177,12 +246,23 @@ impl MeterModel {
                 if c.silent_s >= NO_SIGNAL_S {
                     m.no_signal = true;
                     m.no_signal_pts.get_or_insert(start);
+                    c.open_silence.get_or_insert(MeterEvent {
+                        kind: MeterEventKind::NoSignal,
+                        channel: i as u32 + 1,
+                        start,
+                        end: None,
+                        peak_db: f32::NEG_INFINITY,
+                        frames: 0,
+                    });
                 }
             } else {
                 c.silent_s = 0.0;
                 c.silent_start_pts = None;
                 m.no_signal = false;
+                let old = c.open_silence.take();
+                close(&mut c.closed, old, pts);
             }
+            c.last_frame = Some((frame.frame, pts));
 
             let power = if level.rms_db.is_finite() {
                 10f32.powf(level.rms_db / 10.0)
@@ -207,7 +287,29 @@ impl MeterModel {
         self.last_pts = None;
         for c in &mut self.channels {
             c.window.clear();
+            // The old position says nothing about the new one, so a range cannot go on across it.
+            if let Some((_, p)) = c.last_frame.take() {
+                c.close_all(p);
+            }
         }
+    }
+
+    /// Every fault range since the last reset, earliest start first. Ranges that are still
+    /// active have no end.
+    pub fn events(&self) -> Vec<MeterEvent> {
+        let mut out: Vec<MeterEvent> = self
+            .channels
+            .iter()
+            .flat_map(|c| {
+                c.closed
+                    .iter()
+                    .chain(c.open_clip.iter())
+                    .chain(c.open_silence.iter())
+                    .copied()
+            })
+            .collect();
+        out.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.channel.cmp(&b.channel)));
+        out
     }
 
     /// RESET: clears highest peaks, clips and fault times. Bars and holds keep following the
@@ -220,6 +322,19 @@ impl MeterModel {
             c.meter.no_signal = false;
             c.silent_s = 0.0;
             c.silent_start_pts = None;
+            c.closed.clear();
+            c.open_clip = None;
+            c.open_silence = None;
+        }
+    }
+}
+
+/// A free function so a caller can hold `&mut c.meter` while it closes a range.
+fn close(closed: &mut Vec<MeterEvent>, open: Option<MeterEvent>, end: f64) {
+    if let Some(mut e) = open {
+        e.end = Some(end);
+        if closed.len() < MAX_EVENTS {
+            closed.push(e);
         }
     }
 }
@@ -451,6 +566,78 @@ mod tests {
         m.push_frame(frame(200, &[level(-3.0, -6.0)]));
         m.update(1.1, 100.0);
         assert_eq!(m.channel(0).unwrap().highest_db, -3.0);
+    }
+
+    #[test]
+    fn clip_on_adjacent_frames_is_one_range() {
+        let mut m = MeterModel::new(2);
+        let f = |n, a, b| frame(n, &[level(a, a - 3.0), level(b, b - 3.0)]);
+        // Channel 1 clips in frames 1 to 3 and again in frame 6. Channel 2 never clips.
+        for (n, a) in [
+            (0, -6.0),
+            (1, -0.1),
+            (2, 0.0),
+            (3, -0.05),
+            (4, -6.0),
+            (5, -6.0),
+            (6, 0.0),
+            (7, -6.0),
+        ] {
+            m.push_frame(f(n, a, -6.0));
+        }
+        m.update(1.0, 1.0);
+        let ev = m.events();
+        assert_eq!(ev.len(), 2, "{ev:?}");
+        assert_eq!(ev[0].kind, MeterEventKind::Clip);
+        assert_eq!(ev[0].channel, 1);
+        assert_eq!(ev[0].frames, 3);
+        assert_eq!(ev[0].peak_db, 0.0);
+        assert_eq!(ev[0].start, FRAME_S);
+        assert_eq!(ev[0].end, Some(4.0 * FRAME_S));
+        assert_eq!((ev[1].frames, ev[1].start), (1, 6.0 * FRAME_S));
+        assert_eq!(ev[1].end, Some(7.0 * FRAME_S));
+    }
+
+    #[test]
+    fn clip_across_a_lost_frame_is_two_ranges() {
+        let mut m = MeterModel::new(1);
+        m.push_frame(frame(0, &[level(0.0, -3.0)]));
+        m.push_frame(frame(2, &[level(0.0, -3.0)]));
+        m.update(1.0, 1.0);
+        assert_eq!(m.events().len(), 2);
+    }
+
+    #[test]
+    fn open_fault_has_no_end() {
+        let mut m = MeterModel::new(2);
+        let lv = [level(0.0, -3.0), silent()];
+        push(&mut m, 0, 120, &lv);
+        m.update(1.0, 100.0);
+        let ev = m.events();
+        assert_eq!(ev.len(), 2, "{ev:?}");
+        assert!(ev.iter().all(|e| e.end.is_none()), "{ev:?}");
+        let clip = ev.iter().find(|e| e.kind == MeterEventKind::Clip).unwrap();
+        assert_eq!((clip.channel, clip.frames, clip.start), (1, 120, 0.0));
+        let quiet = ev
+            .iter()
+            .find(|e| e.kind == MeterEventKind::NoSignal)
+            .unwrap();
+        assert_eq!((quiet.channel, quiet.start), (2, 0.0));
+        // Level returns: the range gets its end at that frame.
+        m.push_frame(frame(120, &[level(-6.0, -9.0), level(-20.0, -23.0)]));
+        m.update(1.1, 100.0);
+        assert!(m.events().iter().all(|e| e.end == Some(120.0 * FRAME_S)));
+    }
+
+    #[test]
+    fn reset_clears_events_and_seek_closes_open_ones() {
+        let mut m = MeterModel::new(1);
+        push(&mut m, 0, 5, &[level(0.0, -3.0)]);
+        m.update(1.0, 100.0);
+        m.seek();
+        assert!(m.events()[0].end.is_some());
+        m.reset();
+        assert!(m.events().is_empty());
     }
 
     #[test]

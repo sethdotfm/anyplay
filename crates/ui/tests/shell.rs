@@ -240,6 +240,8 @@ fn view_model_covers_spec() {
         session,       // 3, 5.3: Empty, File, Live
         top_bar,       // 7.3: name, path on hover, summary
         faults,        // 7.4, 9: the alarm sidebar
+        events,        // 9: faults with a start and an optional end
+        occurrences,   // 9: events grouped by kind and channel set
         picture,       // 7.9 badges, 7.14 picture error, aspect
         transport,     // 4.3, 4.4, 7.7: buttons, timecode, speed
         marks,         // 7.7: fault marks on the timeline
@@ -259,6 +261,8 @@ fn view_model_covers_spec() {
         session,
         top_bar,
         faults,
+        events,
+        occurrences,
         picture,
         transport,
         marks,

@@ -3,12 +3,15 @@
 //! holds the parts that need no libmpv.
 
 use anyplay_meters::graph::Monitor;
-use anyplay_meters::model::ChannelMeter;
+use anyplay_meters::model::{ChannelMeter, MeterEvent};
 use anyplay_meters::parse::{
     Loudness as TapLoudness, LoudnessSource, integrated_reading, window_reading,
 };
 use anyplay_ui::labels;
-use anyplay_ui::model::{Audio, Channel, Fault, FaultKind, Loudness, Side, Track as UiTrack};
+use anyplay_ui::model::{
+    Audio, Channel, EventData, EventKind, Fault, FaultEvent, FaultKind, Loudness, Side,
+    Track as UiTrack,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackInfo {
@@ -25,6 +28,8 @@ pub struct AudioSnapshot {
     /// The channels that the meters show, at most 32.
     pub channels: Vec<ChannelMeter>,
     pub channels_not_shown: u32,
+    /// Clip and no-signal ranges of the meters since the last reset.
+    pub events: Vec<MeterEvent>,
     pub loudness: Option<TapLoudness>,
     pub source: LoudnessSource,
 }
@@ -43,6 +48,8 @@ pub struct AudioView {
     pub loudness: Loudness,
     /// Faults of the audio, in order of first occurrence.
     pub faults: Vec<Fault>,
+    /// The same faults with their ranges, and the true peak.
+    pub events: Vec<FaultEvent>,
 }
 
 impl AudioView {
@@ -51,6 +58,7 @@ impl AudioView {
             audio: Audio::default(),
             loudness: Loudness::default(),
             faults: Vec::new(),
+            events: Vec::new(),
         }
     }
 }
@@ -63,6 +71,9 @@ pub struct AudioState {
     channels: u32,
     /// Seconds of the first true peak above 0 dBTP since the last reset.
     true_peak_at: Option<f64>,
+    /// Highest true peak since that time. The tool reports a running maximum, so the range stays
+    /// open until RESET.
+    true_peak_max: f32,
 }
 
 impl AudioState {
@@ -117,6 +128,7 @@ impl AudioState {
     /// RESET clears the latched fault. The meter model clears its own clips and fault times.
     pub fn reset(&mut self) {
         self.true_peak_at = None;
+        self.true_peak_max = 0.0;
     }
 
     /// A new file.
@@ -190,12 +202,28 @@ impl AudioState {
             integrated_lufs: l.and_then(|l| integrated_reading(l.integrated_lufs)),
             true_peak_dbtp: l.and_then(|l| value(l.true_peak_dbtp)),
         };
-        if l.is_some_and(|l| l.true_peak_dbtp > 0.0) && self.true_peak_at.is_none() {
-            self.true_peak_at = Some(position);
+        if let Some(tp) = l.map(|l| l.true_peak_dbtp).filter(|&tp| tp > 0.0) {
+            self.true_peak_at.get_or_insert(position);
+            self.true_peak_max = self.true_peak_max.max(tp);
         }
         if let Some(t) = self.true_peak_at {
             faults.push(Fault::at(FaultKind::TruePeak, t));
         }
+        let mut events: Vec<FaultEvent> =
+            snap.events.iter().map(crate::faults::meter_event).collect();
+        if let Some(t) = self.true_peak_at {
+            events.push(FaultEvent {
+                kind: EventKind::TruePeak,
+                data: EventData {
+                    channels: source_channels(snap, &monitor),
+                    peak_db: Some(self.true_peak_max),
+                    frames: None,
+                },
+                start: t,
+                end: None,
+            });
+        }
+        events.sort_by(|a, b| a.start.total_cmp(&b.start));
         // In order of first occurrence. States without a time (set from now on) go last.
         faults.sort_by(|a, b| {
             let key = |f: &Fault| f.first_time.unwrap_or(f64::INFINITY);
@@ -225,6 +253,24 @@ impl AudioState {
             },
             loudness,
             faults,
+            events,
+        }
+    }
+}
+
+/// The channels that the loudness source covers: the whole track, or the monitor pair.
+fn source_channels(snap: &AudioSnapshot, monitor: &Monitor) -> Vec<usize> {
+    match snap.source {
+        LoudnessSource::Pair => vec![monitor.pair.0 as usize, monitor.pair.1 as usize],
+        LoudnessSource::Track(i) => {
+            let first: u32 = snap
+                .tracks
+                .iter()
+                .take(i as usize)
+                .map(|t| t.channels)
+                .sum();
+            let count = snap.tracks.get(i as usize).map_or(0, |t| t.channels);
+            (first + 1..=first + count).map(|c| c as usize).collect()
         }
     }
 }
