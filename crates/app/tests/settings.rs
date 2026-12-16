@@ -7,6 +7,7 @@ use anyplay_capture::{AudioInput, Camera, Devices, Mode, Permission};
 use anyplay_player::Options;
 use anyplay_ui::action::Setting;
 use anyplay_ui::model::AlphaBackground;
+use anyplay_ui::theme::ThemeSetting;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -123,6 +124,7 @@ fn settings_round_trip() {
         audio_output: Some("coreaudio/Built-in \"Out\"\n\u{e9}".into()),
         right_width: Some(612),
         alpha_background: AlphaBackground::Gray,
+        theme: ThemeSetting::Light,
     };
     let dv = devices();
     let mut m = Memory::default();
@@ -526,4 +528,58 @@ fn settings_still_saved() {
     std::fs::remove_file(&path).unwrap();
     anyplay_app::app::change_setting(&mut p, Setting::HardwareDecode(true), &list, &memory);
     assert!(!path.exists());
+}
+
+#[test]
+fn theme_setting_defaults_to_system() {
+    assert_eq!(Settings::default().theme, ThemeSetting::System);
+    // A file from before the setting, and a damaged value, also give SYSTEM.
+    let d = dir("theme-default");
+    std::fs::create_dir_all(&d).unwrap();
+    let path = d.join(FILE_NAME);
+    let store = Store::new(path.clone());
+    std::fs::write(&path, r#"{"settings_version": 1, "play_on_open": true}"#).unwrap();
+    assert_eq!(store.load().0.theme, ThemeSetting::System);
+    for bad in [r#""purple""#, "3", "null", r#""LIGHT""#] {
+        std::fs::write(
+            &path,
+            format!(r#"{{"play_on_open": true, "theme": {bad}}}"#),
+        )
+        .unwrap();
+        let s = store.load().0;
+        assert_eq!(s.theme, ThemeSetting::System, "{bad}");
+        assert!(s.play_on_open, "{bad}");
+    }
+    assert_eq!(
+        Settings::default().view(&[]).theme,
+        ThemeSetting::System,
+        "the sheet shows SYSTEM"
+    );
+}
+
+#[test]
+fn theme_setting_is_saved_and_loaded() {
+    let d = dir("theme-saved");
+    std::fs::create_dir_all(&d).unwrap();
+    let path = d.join(FILE_NAME);
+    let store = Store::new(path.clone());
+    for choice in ThemeSetting::ALL {
+        let s = Settings {
+            theme: choice,
+            ..Settings::default()
+        };
+        store.save(&s, &Memory::default()).unwrap();
+        assert_eq!(store.load().0, s, "{choice:?}");
+    }
+    // Saved as a word, so a person can read the file.
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(v["theme"], "light");
+
+    // The sheet's choice reaches the settings, the sheet's view, and the file at once.
+    let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
+    anyplay_app::app::change_setting(&mut p, Setting::Theme(ThemeSetting::Dark), &[], &memory);
+    assert_eq!(p.settings.theme, ThemeSetting::Dark);
+    assert_eq!(p.settings.view(&[]).theme, ThemeSetting::Dark);
+    assert_eq!(store.load().0.theme, ThemeSetting::Dark);
 }

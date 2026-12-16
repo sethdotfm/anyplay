@@ -224,3 +224,6 @@ view
 # Start error box (Windows package)
 folder
 again
+theme
+dark
+light

@@ -231,6 +231,10 @@ labels! {
         ALPHA_BACKGROUND = "ALPHA BACKGROUND";
         ALPHA_VIEW = "ALPHA VIEW";
         ALPHA = "ALPHA";
+        THEME = "THEME";
+        SYSTEM = "SYSTEM";
+        DARK = "DARK";
+        LIGHT = "LIGHT";
     }
 
     // Lines of help and error reasons. One sentence each, STE style.

@@ -7,6 +7,7 @@ use anyplay_player::{Core, Options};
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
 use anyplay_ui::model::{AlphaBackground, Selector, Settings as UiSettings};
+use anyplay_ui::theme::ThemeSetting;
 use serde_json::{Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,6 +25,8 @@ pub struct Settings {
     pub right_width: Option<u32>,
     /// Applies to the picture at once: the alpha pass draws it, not mpv.
     pub alpha_background: AlphaBackground,
+    /// SYSTEM follows the OS.
+    pub theme: ThemeSetting,
 }
 
 /// The words of the settings file, so the file stays readable and a label change cannot break it.
@@ -33,6 +36,14 @@ fn alpha_background_word(a: AlphaBackground) -> &'static str {
         AlphaBackground::Black => "black",
         AlphaBackground::White => "white",
         AlphaBackground::Gray => "gray",
+    }
+}
+
+fn theme_word(t: ThemeSetting) -> &'static str {
+    match t {
+        ThemeSetting::System => "system",
+        ThemeSetting::Dark => "dark",
+        ThemeSetting::Light => "light",
     }
 }
 
@@ -71,6 +82,11 @@ impl Settings {
                         .find(|a| alpha_background_word(*a) == w)
                 })
                 .unwrap_or_default(),
+            theme: v
+                .get("theme")
+                .and_then(Value::as_str)
+                .and_then(|w| ThemeSetting::ALL.into_iter().find(|t| theme_word(*t) == w))
+                .unwrap_or_default(),
         }
     }
 
@@ -91,6 +107,7 @@ impl Settings {
                     .map(|d| d.name.clone());
             }
             Setting::AlphaBackground(a) => self.alpha_background = a,
+            Setting::Theme(t) => self.theme = t,
         }
     }
 
@@ -129,6 +146,7 @@ impl Settings {
                 selected: Some(selected),
             },
             alpha_background: self.alpha_background,
+            theme: self.theme,
         }
     }
 }
@@ -241,6 +259,7 @@ impl Store {
             "audio_output": settings.audio_output,
             "right_width": settings.right_width,
             "alpha_background": alpha_background_word(settings.alpha_background),
+            "theme": theme_word(settings.theme),
             "live": memory.to_json(),
         }))
         .map_err(io::Error::other)?;

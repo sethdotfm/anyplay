@@ -5,6 +5,7 @@ use crate::labels;
 use crate::model::AlphaBackground;
 use crate::shell::Cx;
 use crate::theme;
+use crate::theme::ThemeSetting;
 use crate::widgets::button::{Size, look};
 use crate::widgets::menu::{Item, Menu};
 use crate::widgets::segment::Segments;
@@ -16,6 +17,7 @@ use egui::{
 
 /// ALPHA BACKGROUND: CHECKERBOARD is wider than the other three, which share the rest.
 const ALPHA_WIDTHS: [f32; 4] = [128.0, 64.0, 64.0, 64.0];
+const THEME_WIDTHS: [f32; 3] = [96.0, 80.0, 80.0];
 
 struct Switch {
     name: &'static str,
@@ -129,6 +131,18 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
             }
         },
     );
+    let current = cx.vm.settings.theme;
+    row(ui, width, labels::THEME, None, theme::CONTROL_H, |ui| {
+        let names = ThemeSetting::ALL.map(ThemeSetting::label);
+        let pressed = Segments::new(ui.scope_id().with(labels::THEME), &names)
+            .chosen(ThemeSetting::ALL.iter().position(|t| *t == current))
+            .widths(&THEME_WIDTHS)
+            .show(ui);
+        if let Some(i) = pressed {
+            cx.actions
+                .push(Action::SetSetting(Setting::Theme(ThemeSetting::ALL[i])));
+        }
+    });
     // The build is the last line, so a report can name it.
     let top_bar = &cx.vm.top_bar;
     if !top_bar.version.is_empty() {

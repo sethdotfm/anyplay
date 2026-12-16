@@ -372,6 +372,7 @@ impl AnyPlay {
             Store::default_path().map(Store::new)
         };
         let (persist, memory) = Persist::new(store);
+        theme::apply_setting(&cc.egui_ctx, persist.settings.theme);
         let audio_devices = if persist.settings.audio_output.is_some() {
             settings::audio_devices()
         } else {
@@ -548,6 +549,9 @@ impl AnyPlay {
             // View state that the paint needs, so it lives here. Kept until the window closes.
             Action::SetAlphaView(v) => self.alpha_view = v,
             Action::SetSetting(s) => {
+                if let anyplay_ui::action::Setting::Theme(t) = s {
+                    theme::apply_setting(ctx, t);
+                }
                 change_setting(
                     &mut self.persist,
                     s,

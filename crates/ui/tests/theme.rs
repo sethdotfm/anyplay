@@ -131,7 +131,7 @@ fn resolve_typography(s: &str) -> &str {
 }
 
 #[test]
-fn theme_matches_design_md() {
+fn theme_matches_design_md_for_dark() {
     let fm = front_matter();
 
     let colors = group(&fm, "colors");
@@ -578,12 +578,166 @@ fn theme_applies_to_egui() {
 }
 
 #[test]
-fn theme_applies_even_if_os_prefers_light() {
+fn theme_applies_dark_even_if_os_prefers_light() {
     let ctx = egui::Context::default();
     ctx.set_theme(egui::ThemePreference::Light);
     theme::apply(&ctx);
-    for t in [egui::Theme::Dark, egui::Theme::Light] {
-        assert_eq!(ctx.style_of(t).visuals.panel_fill, theme::SURFACE_RAISED);
-    }
+    // Each slot holds our own style, so egui's own light style never shows.
+    assert_eq!(
+        ctx.style_of(egui::Theme::Dark).visuals.panel_fill,
+        theme::SURFACE_RAISED
+    );
+    assert_eq!(
+        ctx.style_of(egui::Theme::Light).visuals.panel_fill,
+        theme::LIGHT.surface_raised
+    );
     assert_eq!(ctx.theme(), egui::Theme::Dark);
+}
+
+#[test]
+fn theme_matches_design_md_for_light() {
+    let fm = front_matter();
+    let colors = group(&fm, "colors-light");
+    let light = theme::LIGHT.colors();
+    assert_eq!(
+        colors.keys().cloned().collect::<Vec<_>>(),
+        names_of(&light),
+        "light color token sets differ"
+    );
+    for (name, value) in &light {
+        assert_eq!(*value, parse_hex(colors[*name]), "light color {name}");
+    }
+    // The light set has the same names as the dark chrome set.
+    let dark = theme::DARK.colors();
+    assert_eq!(names_of(&dark), names_of(&light));
+}
+
+#[test]
+fn dark_palette_is_the_dark_tokens() {
+    for (name, value) in theme::DARK.colors() {
+        let token = theme::COLORS.iter().find(|(n, _)| *n == name).unwrap().1;
+        assert_eq!(value, token, "{name}");
+    }
+}
+
+fn text_contrast_at_least_4_5(p: &theme::Palette) {
+    let surfaces = [
+        ("surface-base", p.surface_base),
+        ("surface-raised", p.surface_raised),
+        ("surface-overlay", p.surface_overlay),
+        ("surface-control", p.surface_control),
+        ("surface-hover", p.surface_hover),
+    ];
+    let inks = [
+        ("text", p.text),
+        ("text-muted", p.text_muted),
+        ("accent", p.accent),
+        ("accent-hover", p.accent_hover),
+        ("status-warn", p.status_warn),
+        ("status-error", p.status_error),
+        ("status-idle", p.status_idle),
+        ("status-info", p.status_info),
+        ("confirm", p.confirm),
+    ];
+    for (sn, surface) in surfaces {
+        for (tn, ink) in inks {
+            let c = contrast(ink, surface);
+            assert!(c >= 4.5, "{tn} on {sn}: {c:.2}:1");
+        }
+    }
+    // Ink on a fill.
+    for (name, ink, fill) in [
+        ("text-on-accent", p.text_on_accent, p.accent),
+        ("text-on-latch", p.text_on_latch, p.latch),
+    ] {
+        let c = contrast(ink, fill);
+        assert!(c >= 4.5, "{name}: {c:.2}:1");
+    }
+}
+
+#[test]
+fn light_text_contrast_is_at_least_4_5() {
+    text_contrast_at_least_4_5(&theme::LIGHT);
+}
+
+#[test]
+fn dark_text_contrast_is_at_least_4_5() {
+    text_contrast_at_least_4_5(&theme::DARK);
+}
+
+#[test]
+fn picture_surround_stays_dark_in_light_theme() {
+    // The ap- tokens have one value for both themes, and the surround is black.
+    assert_eq!(theme::AP_VIDEO_SURROUND, Color32::BLACK);
+    let fm = front_matter();
+    assert!(
+        group(&fm, "colors-light")
+            .keys()
+            .all(|k| !k.starts_with("ap-")),
+        "an ap- token has a light value"
+    );
+    assert!(luminance(theme::AP_VIDEO_SURROUND) < 0.01);
+    // Alpha backdrops are picture, not chrome: they do not follow the theme either.
+    assert_eq!(theme::AP_ALPHA_BLACK, Color32::BLACK);
+    assert_eq!(theme::AP_ALPHA_WHITE, Color32::WHITE);
+}
+
+#[test]
+fn system_theme_follows_the_os() {
+    use egui::Theme;
+    use theme::ThemeSetting;
+    assert_eq!(ThemeSetting::System.resolve(Theme::Light), Theme::Light);
+    assert_eq!(ThemeSetting::System.resolve(Theme::Dark), Theme::Dark);
+    assert_eq!(ThemeSetting::Dark.resolve(Theme::Light), Theme::Dark);
+    assert_eq!(ThemeSetting::Light.resolve(Theme::Dark), Theme::Light);
+
+    // The context follows a change of the OS theme without a restart.
+    let ctx = egui::Context::default();
+    let frame = |ctx: &egui::Context, os: Theme| {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                system_theme: Some(os),
+                ..Default::default()
+            },
+            |_| {},
+        );
+        out.textures_delta.clear();
+    };
+    theme::apply_setting(&ctx, ThemeSetting::System);
+    for os in [Theme::Light, Theme::Dark] {
+        frame(&ctx, os);
+        assert_eq!(ctx.theme(), os);
+        assert_eq!(ctx.global_style().visuals.dark_mode, os == Theme::Dark);
+    }
+    theme::apply_setting(&ctx, ThemeSetting::Light);
+    frame(&ctx, Theme::Dark);
+    assert_eq!(ctx.theme(), Theme::Light);
+    assert_eq!(
+        ctx.global_style().visuals.panel_fill,
+        theme::LIGHT.surface_raised
+    );
+}
+
+#[test]
+fn state_colors_keep_their_text_labels_in_light() {
+    let p = &theme::LIGHT;
+    // Text uses the text-safe hue, and a lamp or fill is never read as text.
+    assert_ne!(p.status_warn, p.lamp_warn);
+    assert_ne!(p.status_error, p.lamp_error);
+    assert_ne!(p.status_warn, p.status_warn_fill);
+    // A fill of the warn color carries dark ink.
+    assert!(contrast(theme::AP_VIDEO_SURROUND, p.status_warn_fill) >= 4.5);
+    // Warn and error stay apart from the neutrals and from each other, so the label is a second
+    // signal and not the only one.
+    assert_ne!(p.status_warn, p.status_error);
+    assert_ne!(p.status_warn, p.text);
+    // Each caution word still has a label that the state color goes with.
+    for w in [
+        anyplay_ui::labels::NOT_SET,
+        anyplay_ui::labels::ASSUMED,
+        anyplay_ui::labels::VFR,
+    ] {
+        assert!(!w.is_empty());
+        assert!(anyplay_ui::caution::color(w).is_some(), "{w}");
+    }
 }

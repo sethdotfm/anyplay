@@ -96,4 +96,5 @@ pub enum Setting {
     /// Index into the audio output options.
     AudioOutput(usize),
     AlphaBackground(AlphaBackground),
+    Theme(crate::theme::ThemeSetting),
 }

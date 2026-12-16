@@ -359,6 +359,7 @@ The panel has one row for each setting. The name is at the left and its state is
 | Color correction | OFF and ON | Off | Uses the display ICC profile. When on, the COLOR tab says so |
 | Audio output | A button with the device name and a caret | System device | Selects the output device |
 | Alpha background | CHECKERBOARD, BLACK, WHITE and GRAY, four joined segments | Checkerboard | What shows behind transparent pixels. Applies to the picture at once |
+| Theme | SYSTEM, DARK and LIGHT, three joined segments | System | SYSTEM follows the OS and changes with it, with no restart. The picture surround and the alpha backgrounds stay dark in LIGHT. Applies at once |
 
 - The chosen segment is latched (neutral fill, never the accent). A press on the other segment changes the setting and saves it at once. A press on the chosen segment does nothing. No setting waits for a device.
 - A press on the AUDIO OUTPUT button reads the devices again and shows them in a list under the button. SYSTEM DEVICE is always the first row, so the list never opens empty. A long device name wraps to a second line, on the button and in the list, and the row grows. The name is not cut. A press on a row selects it and closes the list. Esc closes the list first, then the panel.

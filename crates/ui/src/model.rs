@@ -850,6 +850,7 @@ pub struct Settings {
     pub display_color_correction: bool,
     pub audio_output: Selector,
     pub alpha_background: AlphaBackground,
+    pub theme: crate::theme::ThemeSetting,
 }
 
 /// A file hovers over the window. winit does not report the pointer during a drag, so `app`

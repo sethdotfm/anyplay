@@ -40,6 +40,34 @@ colors:
   ap-alpha-gray: "#808080"
   ap-alpha-tile-light: "#8c8c8c"
   ap-alpha-tile-dark: "#595959"
+colors-light:
+  surface-base: "#f3f4f5"
+  surface-sunken: "#ffffff"
+  surface-raised: "#ffffff"
+  surface-overlay: "#ffffff"
+  surface-control: "#e9ebee"
+  surface-hover: "#d9dce0"
+  edge-soft: "#d9dce0"
+  edge: "#6b727c"
+  edge-hard: "#17191c"
+  text: "#17191c"
+  text-muted: "#454b54"
+  text-disabled: "#17191c61"
+  accent: "#075478"
+  accent-hover: "#05405c"
+  current: "#000000"
+  latch: "#454b54"
+  text-on-latch: "#ffffff"
+  text-on-accent: "#ffffff"
+  status-warn: "#5c5000"
+  status-warn-fill: "#facc15"
+  lamp-warn: "#facc15"
+  status-error: "#8c1d18"
+  lamp-error: "#ef3b3b"
+  status-idle: "#6d28b8"
+  lamp-idle: "#a855f7"
+  status-info: "#075478"
+  confirm: "#11643b"
 typography:
   timecode:
     fontFamily: "Atkinson Hyperlegible Mono"
@@ -369,7 +397,7 @@ The rejected look: the consumer media player with full-bleed video, floating tra
 
 ## Colors
 
-Restrained, by function: neutrals carry the whole window, a few state colours carry meaning only. Values are the dark values of Belay Lab UI (commit `ed309eca7de6`, density 2).
+Restrained, by function: neutrals carry the whole window, a few state colours carry meaning only. Values are the dark values of Belay Lab UI (commit `ed309eca7de6`, density 2). The front matter `colors-light` lists the light values of the same kit. They apply when the operator sets THEME to LIGHT, or to SYSTEM on a light OS. Light text, muted text and every state text color have at least 4.5:1 on the light surfaces; yellow fills (`status-warn-fill`, `lamp-warn`) carry dark ink and never carry yellow text. The `ap-` tokens are the same in both themes: the video surround and the alpha backdrops stay dark. The prose below names the dark values.
 
 ### Accent and state
 - **Accent** (#45bdf0, hover #7dd1f5): focus, and items the operator selects to act on (a hovered drop zone, the IN to OUT range, a pressed sidebar entry). Never a fault, and never a location or a value.
