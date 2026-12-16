@@ -467,7 +467,8 @@ fn failure_while_opening_runs_the_release_steps() {
     ));
     assert_eq!(*r.log.borrow().last().unwrap(), "release#1");
     let vm = view_model(&mut r.session, false);
-    assert_eq!(vm.picture.error.as_ref().unwrap().1, "could not open");
+    // The reason line names the camera, not the player's text.
+    assert_eq!(vm.picture.error.as_ref().unwrap().1, "Alpha");
 }
 
 #[test]
@@ -933,7 +934,12 @@ fn failed_video_leaves_audio_running() {
             audio: true
         }
     );
-    assert!(requests[1].url.contains("Alpha"), "{}", requests[1].url);
+    // No video part in the URL on either platform (macOS names devices by index).
+    let url = &requests[1].url;
+    assert!(
+        !url.contains("video=") && !url.contains("avfoundation:0"),
+        "{url}"
+    );
     assert!(r.log.borrow().contains(&"release#1".to_owned()));
     assert!(!matches!(
         r.session.state(),
