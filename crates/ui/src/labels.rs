@@ -305,6 +305,29 @@ labels! {
         RUNTIME_LOAD_FAILED = "ANYPLAY CANNOT OPEN THE WINDOW. FILE ERROR: {file}. COPY THE WHOLE ANYPLAY FOLDER AGAIN.";
     }
 
+    // The SCOPES tab and the scope overlay (SPEC 7.16). R, G, B and the other color names mark
+    // the vectorscope targets and the parade columns.
+    SCOPES {
+        TAB_SCOPES = "SCOPES";
+        WAVEFORM = "WAVEFORM";
+        PARADE = "PARADE";
+        VECTOR = "VECTOR";
+        HISTOGRAM = "HISTOGRAM";
+        OVERLAY = "OVERLAY";
+        IRE = "IRE";
+        CODE = "CODE";
+        LUMA = "LUMA";
+        SKIN = "SKIN";
+        SCOPE_RED = "R";
+        SCOPE_GREEN = "G";
+        SCOPE_BLUE = "B";
+        SCOPE_YELLOW = "YL";
+        SCOPE_CYAN = "CY";
+        SCOPE_MAGENTA = "MG";
+        PERCENT_75 = "75%";
+        PERCENT_100 = "100%";
+    }
+
     // Key names for hover text (SPEC 4.3, 7.1).
     KEYS {
         KEY_SPACE = "Space";
@@ -332,6 +355,7 @@ labels! {
         KEY_M = "M";
         KEY_ALT = "Alt";
         KEY_OPTION = "Option";
+        KEY_S = "S";
     }
 }
 
@@ -349,7 +373,7 @@ pub const fn modifier() -> &'static str {
 
 /// Every label, for the tests.
 pub fn all() -> impl Iterator<Item = (&'static str, &'static str)> {
-    [BUTTONS, STATES, CAPTIONS, LINES, KEYS]
+    [BUTTONS, STATES, CAPTIONS, LINES, SCOPES, KEYS]
         .into_iter()
         .flatten()
         .copied()

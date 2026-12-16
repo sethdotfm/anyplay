@@ -41,10 +41,18 @@ pub enum Tab {
     Audio,
     Color,
     Metadata,
+    Scopes,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [Tab::File, Tab::Video, Tab::Audio, Tab::Color, Tab::Metadata];
+    pub const ALL: [Tab; 6] = [
+        Tab::File,
+        Tab::Video,
+        Tab::Audio,
+        Tab::Color,
+        Tab::Metadata,
+        Tab::Scopes,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -53,6 +61,7 @@ impl Tab {
             Tab::Audio => labels::TAB_AUDIO,
             Tab::Color => labels::TAB_COLOR,
             Tab::Metadata => labels::TAB_METADATA,
+            Tab::Scopes => labels::TAB_SCOPES,
         }
     }
 }
@@ -418,6 +427,33 @@ impl FactStrip {
                 value: FactValue::NoHeader,
                 tags: Vec::new(),
             })
+    }
+}
+
+/// What the SCOPES tab and the scope overlay show. `app` fills `data` from the displayed frame,
+/// and only while `shell::scopes_wanted` is true.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScopesView {
+    pub kind: anyplay_scopes::ScopeKind,
+    /// One scope shows small on the picture.
+    pub overlay: bool,
+    /// Matrix of the picture, from the probe. It places the vectorscope targets.
+    pub matrix: anyplay_scopes::Matrix,
+    /// Range of the picture, from the probe. It sets the code value scale.
+    pub range: anyplay_scopes::SignalRange,
+    /// `None` until the first frame is binned.
+    pub data: Option<anyplay_scopes::ScopeData>,
+}
+
+impl Default for ScopesView {
+    fn default() -> Self {
+        Self {
+            kind: anyplay_scopes::ScopeKind::Waveform,
+            overlay: false,
+            matrix: anyplay_scopes::Matrix::Bt709,
+            range: anyplay_scopes::SignalRange::Limited,
+            data: None,
+        }
     }
 }
 
@@ -998,6 +1034,8 @@ pub struct ViewModel {
     pub drop: Option<DropHover>,
     pub settings: Settings,
     pub settings_open: bool,
+    /// The scope of the displayed picture (SPEC 7.8, 7.16).
+    pub scopes: ScopesView,
     /// One row for each bound key, from the key table in `app`, for the shortcuts panel.
     pub shortcuts: Vec<ShortcutRow>,
 }

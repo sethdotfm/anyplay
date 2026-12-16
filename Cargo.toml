@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/probe",
     "crates/meters",
+    "crates/scopes",
     "crates/jobs",
     "crates/player",
     "crates/capture",

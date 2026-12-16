@@ -3,7 +3,7 @@
 use crate::action::Action;
 use crate::labels;
 use crate::model::{Session, Tab};
-use crate::panels::{audio_tab, color_tab, file_tab, metadata_tab, video_tab};
+use crate::panels::{audio_tab, color_tab, file_tab, metadata_tab, scopes_tab, video_tab};
 use crate::shell::{Cx, ViewState};
 use crate::theme;
 use crate::widgets::{focus_ring, font};
@@ -73,7 +73,7 @@ pub fn scrolled(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui)) {
         });
 }
 
-/// Widths of the five tabs: each label plus its padding, and the spare width shared equally.
+/// Widths of the six tabs: each label plus its padding, and the spare width shared equally.
 fn widths(ui: &Ui, strip: f32) -> Vec<f32> {
     let own: Vec<f32> = Tab::ALL
         .iter()
@@ -105,6 +105,12 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     );
     let mut x = bar.left();
     for (tab, width) in Tab::ALL.into_iter().zip(widths(ui, bar.width())) {
+        // The last cell ends on the strip edge: the sum of the widths can differ by a rounding error.
+        let width = if (x + width - bar.right()).abs() < 0.01 {
+            bar.right() - x
+        } else {
+            width
+        };
         let cell = Rect::from_min_size(pos2(x, bar.top()), vec2(width, bar.height()));
         x += width;
         let enabled = ui.is_enabled() && !(live && tab == Tab::File);
@@ -165,5 +171,6 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         Tab::Audio => audio_tab::show(ui, cx, inner),
         Tab::Color => color_tab::show(ui, cx, inner),
         Tab::Metadata => metadata_tab::show(ui, cx, inner),
+        Tab::Scopes => scopes_tab::show(ui, cx, inner),
     }
 }

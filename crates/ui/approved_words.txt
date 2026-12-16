@@ -273,3 +273,19 @@ runtime
 tools
 trademark
 vizrt
+# Scopes (SPEC 7.16)
+scopes
+waveform
+parade
+vector
+histogram
+overlay
+ire
+code
+luma
+skin
+g
+b
+yl
+cy
+mg

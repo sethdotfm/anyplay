@@ -1,0 +1,61 @@
+//! The cost of one scope update for a UHD frame: the reduction and the binning. It is the part
+//! of the 4K playback budget that this crate owns. The frame rate with a live player is read on
+//! a Mac with `cargo xtask bench`.
+
+use anyplay_scopes::*;
+use std::io::Write;
+use std::time::Instant;
+
+const W: usize = 3840;
+const H: usize = 2160;
+/// SPEC 11: a scope update takes at most this many ms for a UHD frame, so 60 fps playback has
+/// 12 ms left for decode and draw.
+const BUDGET_MS: f64 = 4.0;
+const RUNS: usize = 15;
+
+fn report(line: &str) {
+    println!("{line}");
+    if let Some(p) = std::env::var_os("ANYPLAY_METRICS_FILE") {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(p)
+            .unwrap();
+        writeln!(f, "{line}").unwrap();
+    }
+}
+
+#[test]
+#[ignore = "long"]
+fn scope_4k_playback_keeps_its_frame_rate() {
+    let rgb: Vec<u8> = (0..W * H * 3).map(|i| (i % 251) as u8).collect();
+    let frame = Frame::new(W, H, &rgb).unwrap();
+    let mut times = Vec::new();
+    for kind in [
+        ScopeKind::Waveform,
+        ScopeKind::Parade,
+        ScopeKind::Vectorscope,
+        ScopeKind::Histogram,
+    ] {
+        let mut ms: Vec<f64> = (0..RUNS)
+            .map(|_| {
+                let start = Instant::now();
+                let small = frame.decimate(480, 270);
+                let mut grab = || Some(Frame::from_owned(&small));
+                let data = analyze(true, Matrix::Bt709, kind, 480, &mut grab);
+                assert!(data.is_some());
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        ms.sort_by(f64::total_cmp);
+        times.push((kind, ms[ms.len() / 2]));
+    }
+    let worst = times.iter().map(|(_, t)| *t).fold(0.0, f64::max);
+    report(&format!(
+        "scope 4k: median {worst:.2} ms, worst of 4 scopes"
+    ));
+    // A debug build is slow by design, so only a release build is held to the budget.
+    if !cfg!(debug_assertions) {
+        assert!(worst <= BUDGET_MS, "{times:?} over {BUDGET_MS} ms");
+    }
+}

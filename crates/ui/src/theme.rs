@@ -52,6 +52,21 @@ pub const AP_ALPHA_GRAY: Color32 = Color32::from_rgb(0x80, 0x80, 0x80);
 pub const AP_ALPHA_TILE_LIGHT: Color32 = Color32::from_rgb(0x8c, 0x8c, 0x8c);
 pub const AP_ALPHA_TILE_DARK: Color32 = Color32::from_rgb(0x59, 0x59, 0x59);
 
+/// A scope pixel: clear for no pixels, else `ap-meter-hold` with more alpha where more land.
+/// The alpha is derived, so DESIGN.md has the rule and no extra token.
+pub fn scope_trace(count: u32, max: u32) -> Color32 {
+    if count == 0 || max == 0 {
+        return Color32::TRANSPARENT;
+    }
+    let level = (count as f32 / max as f32).sqrt();
+    let alpha = (70.0 + 185.0 * level).round() as u8;
+    let c = AP_METER_HOLD;
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha)
+}
+
+/// The tint that leaves a scope texture as it is.
+pub const SCOPE_TEXTURE_TINT: Color32 = Color32::WHITE;
+
 /// Token name (as in DESIGN.md) and value.
 pub const COLORS: &[(&str, Color32)] = &[
     ("surface-base", SURFACE_BASE),

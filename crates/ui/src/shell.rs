@@ -6,7 +6,7 @@ use crate::labels;
 use crate::model::{EventKind, Mode, Session, Tab, ViewModel};
 use crate::panels::{
     alarm_sidebar, alpha_view, drop_overlay, error_text, fact_strip, loudness, meters, picture,
-    shortcuts, tabs, timeline, top_bar, transport,
+    scope_overlay, shortcuts, tabs, timeline, top_bar, transport,
 };
 use crate::theme;
 use crate::widgets::button::{Button, Size};
@@ -272,6 +272,13 @@ pub struct Output {
     pub framing: picture::Framing,
     /// Fullscreen: the meter overlay, `None` while it is hidden.
     pub overlay: Option<Rect>,
+    /// A scope is on screen, so `app` must bin the displayed frame. False means no frame is read.
+    pub scopes_wanted: bool,
+}
+
+/// Whether the SCOPES tab or the overlay shows a scope. The empty state has no picture.
+pub fn scopes_wanted(vm: &ViewModel, view: &ViewState) -> bool {
+    vm.session != Session::Empty && (view.tab == Tab::Scopes || vm.scopes.overlay)
 }
 
 #[derive(Default)]
@@ -475,6 +482,7 @@ impl Shell {
             error_text::show(&mut picture, &mut cx, regions.picture);
             picture::show(&mut picture, &mut cx, regions.picture);
             alpha_view::show(&mut picture, &mut cx, regions.picture);
+            scope_overlay::show(&mut picture, &mut cx, regions.picture);
         }
 
         // The other regions are disabled in the Empty state and keep their place.
@@ -540,6 +548,7 @@ impl Shell {
             video_rect: fit(regions.picture, vm.picture.aspect),
             framing: self.view.framing,
             overlay: None,
+            scopes_wanted: scopes_wanted(vm, &self.view),
             regions,
         }
     }
@@ -777,6 +786,8 @@ impl Shell {
             regions,
             framing: self.view.framing,
             overlay,
+            // Minimal fullscreen draws no scope, so no frame is binned.
+            scopes_wanted: false,
         }
     }
 }

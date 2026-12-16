@@ -95,6 +95,10 @@ pub enum Action {
     SetAlphaView(AlphaView),
     /// The AUDIO OUTPUT list opened, so `app` reads the output devices again.
     RefreshAudioOutputs,
+    /// A press on a scope name in the SCOPES tab.
+    SetScopeKind(anyplay_scopes::ScopeKind),
+    /// OVERLAY in the SCOPES tab, or the S key: show or hide the scope on the picture.
+    SetScopeOverlay(bool),
 }
 
 /// One change from the settings in the top bar (SPEC 7.3, 7.12).

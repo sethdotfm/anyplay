@@ -319,7 +319,7 @@ The loudness section is 128 px high. At the 440 px minimum column the longest li
 
 ### 7.8 Tabs
 
-Five tabs: FILE, VIDEO, AUDIO, COLOR, METADATA. They are a strip 40 px high with a 1 px divider under it. Each tab is as wide as its label plus 10 px each side, and the spare width is shared equally, so all five labels show in full down to the minimum right column of 440 px. The selected tab has white text and a 2 px white line on its bottom edge. In live mode FILE is disabled and the VIDEO tab shows. A value that the header probe cannot give shows "NOT IN HEADER". Values from ANALYZE FILE have the caption "ANALYZED". Values from ANALYZE RANGE have the caption "ANALYZED · IN 01:10:00:00 TO OUT 01:20:00:00", with the two file timecodes of the range that was read.
+Six tabs: FILE, VIDEO, AUDIO, COLOR, METADATA, SCOPES. They are a strip 40 px high with a 1 px divider under it. Each tab is as wide as its label plus 10 px each side, and the spare width is shared equally, so all six labels show in full down to the minimum right column of 440 px. The selected tab has white text and a 2 px white line on its bottom edge. In live mode FILE is disabled and the VIDEO tab shows. A value that the header probe cannot give shows "NOT IN HEADER". Values from ANALYZE FILE have the caption "ANALYZED". Values from ANALYZE RANGE have the caption "ANALYZED · IN 01:10:00:00 TO OUT 01:20:00:00", with the two file timecodes of the range that was read.
 
 **FILE.** NAME (the full file name, wrapped and right-aligned when it is long), container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. The ANALYZE button is the first control of this tab (section 7.3). After the packet scan: the bit rate graph (one value for each second, for each track), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
 
@@ -345,6 +345,8 @@ Five tabs: FILE, VIDEO, AUDIO, COLOR, METADATA. They are a strip 40 px high with
 The file values come from the header probe. The player values come from mpv after the first frame, which the player decodes anyway. No extra decode runs for this tab.
 
 **METADATA.** Everything that ffprobe reports, in sections: FORMAT, then each track, then the timecode tracks, then each chapter. A section name is a heading row, and a section has groups of rows: its plain fields (no heading), TAGS, and for a track also DISPOSITION (every flag, 1 or 0) and SIDE DATA (one row for each entry, named as ffprobe names it in snake case, for example `mastering_display_metadata` and `display_matrix`, with every field in the value). A long value wraps, and a press on a value copies it. FIND is a fuzzy match on the key or the value: the typed letters must be in the text in order, with other letters between them (`mdsp` finds `mastering_display`), and case does not matter. A match ranks higher for letters that are next to each other and for letters at the start of a word. Rows go best first inside a group, groups best first inside a section, and sections best first. The matched letters show in the accent color. A group stays only with a matching row, and a section only with a matching group. COPY AS JSON puts the full ffprobe JSON on the clipboard. When FIND matches no row, the tab shows "NO TAG FOUND". The fixed summary of the file is the FILE, VIDEO and AUDIO tabs, so this tab does not repeat it. Vendor binary metadata (camera maker blobs) is out of scope.
+
+**SCOPES.** One scope of the displayed picture, with a row of four names to choose it (WAVEFORM, PARADE, VECTOR, HISTOGRAM) and an OVERLAY button. Section 7.16 gives the scopes.
 
 ### 7.9 Fact strip
 
@@ -419,7 +421,7 @@ Settings live in one small file in the OS config directory. A change saves at on
 
 ### 7.13 Label vocabulary
 
-Every label comes from this table, from the field names in section 7.8, or from section 9. One word has one meaning. UI text uses American spelling ("COLOR"), as ASD-STE100 does.
+Every label comes from this table, from the field names in section 7.8, from the scope names in section 7.16, or from section 9. One word has one meaning. UI text uses American spelling ("COLOR"), as ASD-STE100 does.
 
 | Word | Meaning in AnyPlay | Not used for this |
 | --- | --- | --- |
@@ -481,6 +483,21 @@ A video track has alpha when the header probe gives a pixel format with an alpha
 The view is saved. A settings file from before has `fill`, `key` or `fill_key`: they load as FILL, KEY and SPLIT.
 
 mpv draws a track with alpha with the alpha kept (`background=none`, premultiplied). The app's own GL pass draws the backdrop or the key, so a change of view or background needs no new open and no FFmpeg filter. Hardware decode can drop the alpha plane (VideoToolbox with ProRes 4444), so a track with alpha always decodes in software, whatever the hardware decode setting is.
+
+### 7.16 Scopes
+
+The SCOPES tab (7.8) shows one scope of the picture that the operator sees. The GUI is full, so scopes have no panel of their own. They are a drawer tab, and one scope can also show small over the bottom left corner of the picture (OVERLAY). OVERLAY, or the S key with no other modifier and no text field in use, turns the overlay on and off. The overlay is hidden in the Empty state, over an error in the picture area, and while the drop overlay or the settings panel is open. The choice of scope and the overlay are not saved.
+
+| Scope | What it shows |
+| --- | --- |
+| WAVEFORM | Luma of each picture column. The IRE scale (0 to 100) is on the left and the 8-bit code values are on the right |
+| PARADE | Red, green and blue as three waveforms side by side, on the same scales |
+| VECTOR | Cb against Cr. Boxes mark the six color targets (R, YL, G, CY, B, MG) at 75% and 100%. A line marks the skin tone line at 123 degrees from +Cb |
+| HISTOGRAM | Four strips: LUMA, R, G and B, with a code value axis under them |
+
+- The scopes read the frame as displayed, so the color transform of ticket 104 (a LUT) is in the data. Luma and Cb, Cr use the matrix from the probe (BT.601, BT.709 or BT.2020; BT.709 when the tag is not set). The code value scale uses the range from the probe: for limited range, 0 IRE is code 16 and 100 IRE is code 235; for full range, 0 and 255.
+- The player gives a frame that is reduced to at most 480 x 270 before it is binned, so the cost is the same at HD and at 4K.
+- No scope work runs while no scope is on screen. `Output::scopes_wanted` tells `app` when it must read a frame, and a hidden scope does not read one.
 
 ## 8. Jobs
 
@@ -619,6 +636,7 @@ Reference machine: an M-series MacBook, local SSD. `cargo xtask bench` measures 
 | Scrub, UHD ProRes, SPEED | Worst of 200 steps under 200 ms. The figure is a first estimate: set it from the first run on the reference machine |
 | Meter delay against sound | Under 50 ms |
 | Live latency, camera to screen | 150 ms, target 100 ms, with or without a paired audio input. `cargo xtask bench` measures it with a stand-in camera that starts 500 ms before the first draw. The camera pointed at a stopwatch is a check by hand |
+| Scope update, UHD frame | 4 ms to reduce and bin one frame, the slowest of the four scopes, release build. The frame rate of 4K playback with a scope on screen is a check by hand on the Mac |
 | Package size, unzipped | 60 MB target for each platform. CI fails above 80 MB. The Windows MSI size is printed, not gated |
 
 Dropped frames do not count while a seek or scrub is active, or for 500 ms after it (`DROP_SETTLE_S`): the decoder catches up after a seek.

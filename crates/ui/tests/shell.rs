@@ -264,6 +264,7 @@ fn view_model_covers_spec() {
         settings,       // 7.12
         settings_open,  // 7.12
         shortcuts,      // 7.12: the rows of the shortcuts panel
+        scopes,         // 7.16: the scope of the displayed picture
     } = testing::faulty_file();
     let _ = (
         session,
@@ -290,6 +291,7 @@ fn view_model_covers_spec() {
         settings,
         settings_open,
         shortcuts,
+        scopes,
     );
 
     let Tabs {
