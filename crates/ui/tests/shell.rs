@@ -58,7 +58,7 @@ fn shell_regions_present() {
             Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 56.0)),
             "{size:?}"
         );
-        let right = if w >= 1440.0 { 560.0 } else { 520.0 };
+        let right = if w >= 1440.0 { 560.0 } else { 480.0 };
         assert_eq!(r.right.width(), right, "{size:?}");
         assert_eq!(r.right.top(), 56.0);
         assert_eq!(r.right.bottom(), ht);
@@ -156,9 +156,9 @@ fn shell_picture_rect_reported() {
 
     let h = harness(testing::normal_file(), SIZES[1]);
     let out = h.state().last.as_ref().unwrap();
-    // 760 x 520: the width decides.
-    assert_eq!(out.video_rect.width(), 760.0);
-    assert!((out.video_rect.height() - 427.5).abs() < 0.01);
+    // 800 x 520: the width decides.
+    assert_eq!(out.video_rect.width(), 800.0);
+    assert!((out.video_rect.height() - 450.0).abs() < 0.01);
 }
 
 #[test]
@@ -469,8 +469,8 @@ fn width_actions(h: &Harness<App>) -> Vec<f32> {
 fn right_column_default_width() {
     assert_eq!(theme::RIGHT_COLUMN_WIDTH, 560.0);
     assert_eq!(anyplay_ui::shell::ViewState::default().right_width, None);
-    // At the minimum window the left column's minimum holds the column at 520 px.
-    for (size, width) in SIZES.into_iter().zip([theme::RIGHT_COLUMN_WIDTH, 520.0]) {
+    // At the minimum window the left column's minimum holds the column at 480 px.
+    for (size, width) in SIZES.into_iter().zip([theme::RIGHT_COLUMN_WIDTH, 480.0]) {
         let mut h = harness(testing::normal_file(), size);
         h.run();
         let r = regions(&h);
@@ -496,32 +496,32 @@ fn right_column_drag_changes_width_within_limits() {
     let mut h = harness(testing::normal_file(), SIZES[0]);
     h.run();
 
-    // 100 px to the left gives 100 px more.
+    // 60 px to the left gives 60 px more.
     let start = handle_point(&h);
     h.hover_at(start);
     h.run();
     h.drag_at(start);
     h.run();
-    h.hover_at(start - egui::vec2(100.0, 0.0));
+    h.hover_at(start - egui::vec2(60.0, 0.0));
     h.run();
     h.run();
     assert_eq!(
         regions(&h).right.width(),
-        660.0,
+        620.0,
         "the column follows the drag"
     );
     assert!(
         width_actions(&h).is_empty(),
         "the file is written at the end of the drag, not on each frame"
     );
-    h.drop_at(start - egui::vec2(100.0, 0.0));
+    h.drop_at(start - egui::vec2(60.0, 0.0));
     h.run();
     h.run();
-    assert_eq!(width_actions(&h), [660.0]);
+    assert_eq!(width_actions(&h), [620.0]);
     let r = regions(&h);
-    assert_eq!(r.right.width(), 660.0);
+    assert_eq!(r.right.width(), 620.0);
     for left in [r.picture, r.timeline, r.transport] {
-        assert_eq!(left.right(), w - 660.0);
+        assert_eq!(left.right(), w - 620.0);
     }
     assert!(
         !h.state()
@@ -532,7 +532,7 @@ fn right_column_drag_changes_width_within_limits() {
         h.state().actions
     );
 
-    // Far to the left stops where the left column keeps its minimum: 680 px, under half of 1440.
+    // Far to the left stops where the left column keeps its minimum: 640 px, under half of 1440.
     h.state_mut().actions.clear();
     let start = handle_point(&h);
     drag(&mut h, start, egui::pos2(50.0, 300.0));
@@ -565,12 +565,12 @@ fn right_column_drag_changes_width_within_limits() {
 fn right_column_width_limits_follow_the_window() {
     use anyplay_ui::shell::clamp_right_width;
     // The saved width can come from a wider window: a smaller window holds it in its limits.
-    assert_eq!(clamp_right_width(700.0, 1280.0), 520.0);
+    assert_eq!(clamp_right_width(700.0, 1280.0), 480.0);
     assert_eq!(clamp_right_width(700.0, 1920.0), 700.0);
     // Half the window is the limit when the window is wide.
     assert_eq!(clamp_right_width(1500.0, 2560.0), 1280.0);
     assert_eq!(clamp_right_width(10.0, 1920.0), 400.0);
-    // The minimum wins over the left column's minimum in a window under 1160 px.
+    // The minimum wins over the left column's minimum in a window under 1200 px.
     assert_eq!(clamp_right_width(560.0, 1000.0), 400.0);
     // A damaged value is the default.
     assert_eq!(clamp_right_width(f32::NAN, 1440.0), 560.0);
@@ -579,12 +579,12 @@ fn right_column_width_limits_follow_the_window() {
     assert_eq!(clamp_right_width(560.0, 300.0), 300.0);
 
     let window = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
-    assert_eq!(Regions::layout(window, 900.0).right.width(), 520.0);
+    assert_eq!(Regions::layout(window, 900.0).right.width(), 480.0);
 
     let mut h = harness(testing::normal_file(), SIZES[1]);
     h.state_mut().shell.view.right_width = Some(700.0);
     h.run();
-    assert_eq!(regions(&h).right.width(), 520.0);
+    assert_eq!(regions(&h).right.width(), 480.0);
 }
 
 #[test]
@@ -592,9 +592,9 @@ fn right_column_double_click_resets_width() {
     let mut h = harness_stepped(testing::normal_file(), SIZES[0], 0.02);
     h.run();
     let start = handle_point(&h);
-    drag(&mut h, start, start - egui::vec2(120.0, 0.0));
+    drag(&mut h, start, start - egui::vec2(60.0, 0.0));
     h.run();
-    assert_eq!(regions(&h).right.width(), 680.0);
+    assert_eq!(regions(&h).right.width(), 620.0);
     h.state_mut().actions.clear();
 
     let p = handle_point(&h);
