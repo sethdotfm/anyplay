@@ -253,8 +253,13 @@ The operator tested a local build of wave 10 on 2026-12-16 and sent feedback. Ti
 | 121 Open camera RAW photos | S11 | 091 (dav1d), 092 (still rules). Rebase on 093. |
 | 122 Capture from AJA cards | S12 | 108, 109. 113 for the `LiveClock` seam and the frame path. |
 | 123 Receive NDI sources | S12 | 113 (protocol, install, settings row). 108, 109, 105. |
+| 124 Fix the play rules and the transport buttons | S13 | Nothing. |
+| 125 Center the speed dial on zero | S13 | Nothing. |
+| 126 Move the minimap off the picture and zoom by pinch | S13 | Nothing. |
+| 127 Make the scrub and the backward play smooth | S13 | 124 (same player transport file). |
+| 128 Show the live frame rate | S13 | Nothing. |
 
-Areas: S1 deps and codecs (091 to 093), S2 meters (094 to 096), S3 transport, timeline and analyze graphs (097 to 100, 112), S4 picture (101 to 104), S5 app shell (105 to 107, 111), S6 live camera (108 to 110), S8 DeckLink plugin (113), S9 captions and audio tracks (114, 115; 114 first), S10 scopes, loudness targets, picture geometry and display scaling (116 to 119; the GUI is full, so no ticket adds a permanent bar, row or panel), S11 streams and photo RAW (120, 121; also no new permanent panel), S12 AJA and NDI input (122, 123; either first), S7 folded-in packaging check (no ticket: watch the first CI run of 058, 073 and 074 on this branch and fix what it shows).
+Areas: S1 deps and codecs (091 to 093), S2 meters (094 to 096), S3 transport, timeline and analyze graphs (097 to 100, 112), S4 picture (101 to 104), S5 app shell (105 to 107, 111), S6 live camera (108 to 110), S8 DeckLink plugin (113), S9 captions and audio tracks (114, 115; 114 first), S10 scopes, loudness targets, picture geometry and display scaling (116 to 119; the GUI is full, so no ticket adds a permanent bar, row or panel), S11 streams and photo RAW (120, 121; also no new permanent panel), S12 AJA and NDI input (122, 123; either first), S13 operator feedback batch 2 (124 to 128; 124, 125, 126 and 128 in parallel, 127 after 124), S7 folded-in packaging check (no ticket: watch the first CI run of 058, 073 and 074 on this branch and fix what it shows).
 
 Rules for this wave:
 
