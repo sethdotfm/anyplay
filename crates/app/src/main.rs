@@ -1,4 +1,6 @@
 use anyplay_app::cli::{Cli, USAGE};
+#[cfg(windows)]
+use anyplay_app::dialog;
 
 /// A GUI-subsystem build has no console of its own: join the one that started it, so that
 /// `--version` and the usage text reach the terminal.
@@ -28,9 +30,8 @@ fn prepare_runtime(cli: &Cli) -> bool {
     else {
         return true;
     };
-    // Tests and CI must never wait on a modal box, as for the window error.
-    let set = |k: &&str| std::env::var_os(k).is_some_and(|v| !v.is_empty() && v != "0");
-    let quiet = cli.is_test_run() || ["ANYPLAY_TRACE", "ANYPLAY_NO_DIALOG", "CI"].iter().any(set);
+    // The same rule as for the window error: tests and CI never wait on a modal box.
+    let quiet = dialog::is_quiet(cli);
     // `cargo xtask package` sets it: only that exe has nowhere else to find libmpv.
     let packaged = option_env!("ANYPLAY_PACKAGED").is_some();
     dll_dir::check(
@@ -42,37 +43,13 @@ fn prepare_runtime(cli: &Cli) -> bool {
             attach_console();
             eprintln!("anyplay: {text}");
         },
-        &mut message_box,
+        &mut dialog::message_box,
     )
 }
 
 #[cfg(not(windows))]
 fn prepare_runtime(_cli: &Cli) -> bool {
     true
-}
-
-#[cfg(windows)]
-fn message_box(text: &str) {
-    const MB_OK_ICON_ERROR: u32 = 0x10;
-    unsafe extern "system" {
-        fn MessageBoxW(
-            owner: *mut std::ffi::c_void,
-            text: *const u16,
-            caption: *const u16,
-            kind: u32,
-        ) -> i32;
-    }
-    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    let (text, caption) = (wide(text), wide("AnyPlay"));
-    // SAFETY: both strings are NUL-terminated UTF-16 that outlive the call; no owner window.
-    unsafe {
-        MessageBoxW(
-            std::ptr::null_mut(),
-            text.as_ptr(),
-            caption.as_ptr(),
-            MB_OK_ICON_ERROR,
-        )
-    };
 }
 
 fn main() {
