@@ -35,8 +35,8 @@ Take `AnyPlay-windows-x64` from the CI run. Copy the zip to the PC through the f
 
 | Step | Do this | Expected result | Result |
 | --- | --- | --- | --- |
-| 1 | Unzip the file. | `anyplay.exe`, `libmpv-2.dll`, the FFmpeg DLLs, `ffprobe.exe` and `ffmpeg.exe` are in one folder. | |
-| 2 | Start `anyplay.exe`. If SmartScreen shows "Windows protected your PC", select More info, then Run anyway. | The window shows the Empty state. No console window. | |
+| 1 | Unzip the file. | The AnyPlay folder holds only `AnyPlay.exe`, `runtime` and `licenses`. `runtime` holds `libmpv-2.dll`, the FFmpeg DLLs, `ffprobe.exe` and `ffmpeg.exe`. | |
+| 2 | Start `AnyPlay.exe`. If SmartScreen shows "Windows protected your PC", select More info, then Run anyway. | The window shows the Empty state. No console window. | |
 | 3 | Open `h264_709.mp4` from the test media set with OPEN. | The picture shows in the window, not black and not in a separate window. | |
 | 4 | Press each transport key: Space, J, K, L, Left arrow, Right arrow, Home, End. | Each key does the action in SPEC section 4.3. The timecode follows. | |
 | 5 | Open `multichannel_16.mov` and press PLAY with speakers or headphones on. | You hear the tone. The meters move with the sound, with no visible delay. | |
@@ -46,6 +46,7 @@ Take `AnyPlay-windows-x64` from the CI run. Copy the zip to the PC through the f
 | 9 | Open a file, press CLOSE, then delete the file in Explorer. | The file deletes. No "in use" message. | |
 | 10 | Open a file, press MEASURE FILE, then press CLOSE while the jobs run. In Task Manager, Details, look for `ffprobe.exe` and `ffmpeg.exe`. | Neither is in the list. | |
 | 11 | Open the large file on the SMB share. Measure the time to the first frame with a stopwatch. | Less than 2 s (SPEC section 11). Write the time. | |
+| 12 | Close AnyPlay. Rename `runtime` to `runtime-old` and start `AnyPlay.exe`. Then rename it back. | A box names `runtime\libmpv-2.dll` and AnyPlay stops. No Windows loader error. | |
 
 Tested by: ______________________  Date: __________  Windows version: __________  GPU: __________
 

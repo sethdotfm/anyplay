@@ -231,6 +231,9 @@ labels! {
         HELP_AUDIO_INPUT_MAC = "Open System Settings, then Privacy and Security, then Microphone.";
         HELP_AUDIO_INPUT_WINDOWS = "Open Settings, then Privacy and security, then Microphone.";
         NO_OPENGL = "ANYPLAY CANNOT OPEN THE WINDOW. THIS PC HAS NO OPENGL 2 DRIVER. INSTALL THE GRAPHICS DRIVER.";
+        // Start error box of the Windows package; `{file}` is the path under the AnyPlay folder.
+        RUNTIME_FILE_MISSING = "ANYPLAY CANNOT OPEN THE WINDOW. FILE NOT FOUND: {file}. COPY THE WHOLE ANYPLAY FOLDER AGAIN.";
+        RUNTIME_LOAD_FAILED = "ANYPLAY CANNOT OPEN THE WINDOW. FILE ERROR: {file}. COPY THE WHOLE ANYPLAY FOLDER AGAIN.";
     }
 
     // Key names for hover text (SPEC 4.3, 7.1).
@@ -377,4 +380,12 @@ pub fn build(version: &str, commit_and_date: Option<(&str, &str)>) -> String {
             .join(SEPARATOR),
         None => [name.as_str(), UNKNOWN_BUILD].join(SEPARATOR),
     }
+}
+
+pub fn runtime_file_missing(file: &str) -> String {
+    RUNTIME_FILE_MISSING.replace("{file}", file)
+}
+
+pub fn runtime_load_failed(file: &str) -> String {
+    RUNTIME_LOAD_FAILED.replace("{file}", file)
 }

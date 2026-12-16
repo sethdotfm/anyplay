@@ -205,3 +205,6 @@ gray
 fill
 key
 view
+# Start error box (Windows package)
+folder
+again
