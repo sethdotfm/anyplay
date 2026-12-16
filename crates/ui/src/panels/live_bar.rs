@@ -5,11 +5,11 @@ use crate::labels;
 use crate::model::Selector;
 use crate::shell::{Cx, LiveSelector};
 use crate::theme;
-use crate::widgets::button::Button;
-use crate::widgets::{focus_ring, font, text};
+use crate::widgets::menu::{Item, Menu};
+use crate::widgets::{Elide, elide, focus_ring, font, text};
 use egui::{
-    Align2, Area, CornerRadius, Frame, Order, PointerButton, Pos2, Rect, Role, Sense, Shape,
-    Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2,
+    CornerRadius, PointerButton, Rect, Role, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo,
+    pos2, vec2,
 };
 
 const TAG_HEIGHT: f32 = 24.0;
@@ -99,16 +99,11 @@ fn selector_row(
         &theme::LABEL,
         theme::TEXT_SECONDARY,
     );
-    // The value is cut so that it stays clear of the arrow.
+    // The value is cut in the middle so that it stays clear of the arrow and the end of a device
+    // name, which often tells two devices apart, stays visible.
     let room = rect.width() - 2.0 * theme::S3 - theme::S4;
-    let mut job = egui::text::LayoutJob::single_section(
-        value.to_owned(),
-        egui::text::TextFormat::simple(font(&theme::BODY), value_color),
-    );
-    job.wrap.max_width = room.max(0.0);
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    let galley = ui.painter().layout_job(job);
+    let galley = elide(ui, value, &theme::BODY, value_color, room, Elide::Middle);
+    let cut = galley.text() != value;
     ui.painter()
         .galley(rect.min + vec2(theme::S3, 24.0), galley, value_color);
     let c = pos2(rect.right() - theme::S3 - 4.0, rect.center().y);
@@ -124,7 +119,12 @@ fn selector_row(
     if enabled && response.has_focus() {
         focus_ring(ui, rect);
     }
-    enabled && hovered && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary))
+    let pressed =
+        enabled && hovered && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary));
+    if cut {
+        response.on_hover_text(value);
+    }
+    pressed
 }
 
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
@@ -200,7 +200,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     }
 }
 
-/// The choices above the selector. Rows have the default button height.
+/// The choices for one selector, in the shared menu. Rows have the default button height.
 fn list(ui: &mut Ui, cx: &mut Cx, which: LiveSelector, anchor: Rect) {
     let vm = cx.vm;
     let (camera, mode, audio) = (
@@ -213,52 +213,26 @@ fn list(ui: &mut Ui, cx: &mut Cx, which: LiveSelector, anchor: Rect) {
         LiveSelector::Mode => &vm.mode,
         LiveSelector::Audio => &vm.audio_in,
     };
-    let mut choice: Option<Option<usize>> = None;
-    let mut list_rect = None;
-    Area::new(ui.scope_id().with("live_list"))
-        .order(Order::Foreground)
-        // Above the selector: the band sits at the bottom of the left column, with no room below.
-        .fixed_pos(Pos2::new(anchor.left(), anchor.top() - theme::S1))
-        .pivot(Align2::LEFT_BOTTOM)
-        .show(ui.ctx(), |ui| {
-            let inner = Frame::new()
-                .fill(theme::PANEL)
-                .stroke(Stroke::new(1.0, theme::DIVIDER))
-                .corner_radius(CornerRadius::same(theme::RADIUS_MD as u8))
-                .inner_margin(theme::S2 as i8)
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = Vec2::splat(theme::S2);
-                    if which == LiveSelector::Video && selector.options.is_empty() {
-                        Button::new(labels::NO_CAMERA_FOUND)
-                            .width(anchor.width())
-                            .enabled(false)
-                            .show(ui);
-                    }
-                    for (i, name) in selector.options.iter().enumerate() {
-                        let selected = current(selector) == Some(i);
-                        if Button::new(name)
-                            .width(anchor.width())
-                            .selected(selected)
-                            .show(ui)
-                            .pressed
-                        {
-                            choice = Some(Some(i));
-                        }
-                    }
-                    if which == LiveSelector::Audio {
-                        let none = current(selector).is_none();
-                        if Button::new(labels::NO_AUDIO)
-                            .width(anchor.width())
-                            .selected(none)
-                            .show(ui)
-                            .pressed
-                        {
-                            choice = Some(None);
-                        }
-                    }
-                });
-            list_rect = Some(inner.response.rect);
-        });
+    let no_camera = which == LiveSelector::Video && selector.options.is_empty();
+    let mut items: Vec<Item> = Vec::new();
+    if no_camera {
+        items.push(Item::new(labels::NO_CAMERA_FOUND).enabled(false));
+    }
+    items.extend(selector.options.iter().map(|name| Item::new(name)));
+    let n = selector.options.len();
+    let mut selected = current(selector);
+    if which == LiveSelector::Audio {
+        items.push(Item::new(labels::NO_AUDIO));
+        selected = selected.or(Some(n));
+    }
+    // One id per selector, so each list keeps its own scroll position.
+    let out = Menu::new(ui.scope_id().with(("live_list", which as u8)), anchor)
+        .items(items)
+        .selected(selected)
+        .elide(Elide::Middle)
+        .show(ui);
+    // The disabled row never returns a choice, so an index is always a device or NO AUDIO.
+    let choice: Option<Option<usize>> = out.chosen.map(|i| (i < n).then_some(i));
     if let Some(choice) = choice {
         cx.view.live_open = None;
         let action = match which {
@@ -281,11 +255,7 @@ fn list(ui: &mut Ui, cx: &mut Cx, which: LiveSelector, anchor: Rect) {
         cx.actions.extend(action);
         return;
     }
-    if let (Some(area), Some(pos)) = (list_rect, ui.input(|i| i.pointer.interact_pos()))
-        && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary))
-        && !area.contains(pos)
-        && !anchor.contains(pos)
-    {
+    if out.dismissed {
         cx.view.live_open = None;
     }
 }

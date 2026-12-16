@@ -1,3 +1,4 @@
+use super::Elide;
 use crate::theme;
 use egui::{
     Color32, CornerRadius, CursorIcon, Key, PointerButton, Response, Role, Sense, Stroke,
@@ -62,7 +63,7 @@ impl Size {
         }
     }
 
-    fn pad_x(self) -> f32 {
+    pub fn pad_x(self) -> f32 {
         match self {
             Size::Compact => theme::BUTTON_COMPACT_PAD_X,
             Size::Large => theme::S5,
@@ -113,6 +114,7 @@ pub struct Button<'a> {
     key_hint: Option<&'a str>,
     icon: Option<Icon>,
     width: Option<f32>,
+    elide: Elide,
 }
 
 pub struct Outcome {
@@ -132,6 +134,7 @@ impl<'a> Button<'a> {
             key_hint: None,
             icon: None,
             width: None,
+            elide: Elide::End,
         }
     }
 
@@ -156,6 +159,12 @@ impl<'a> Button<'a> {
         self
     }
 
+    /// Where the label is cut when it does not fit a fixed width. File and device names use `Middle`.
+    pub fn elide(mut self, elide: Elide) -> Self {
+        self.elide = elide;
+        self
+    }
+
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
         self
@@ -171,11 +180,10 @@ impl<'a> Button<'a> {
         // A disabled region disables every button in it.
         self.enabled &= ui.is_enabled();
         let token = theme::BUTTON;
-        let font = super::font(&token);
         let probe = look(self.selected, self.enabled, false, false);
-        let galley = ui
-            .painter()
-            .layout_no_wrap(self.label.to_owned(), font.clone(), probe.text);
+        let galley =
+            ui.painter()
+                .layout_no_wrap(self.label.to_owned(), super::font(&token), probe.text);
 
         let width = self
             .width
@@ -198,6 +206,8 @@ impl<'a> Button<'a> {
         let held = self.enabled && response.is_pointer_button_down_on();
 
         let look = look(self.selected, self.enabled, hovered, held);
+        let text_area = width - 2.0 * self.size.pad_x();
+        let cut = self.icon.is_none() && galley.size().x > text_area;
         let painter = ui.painter();
         let radius = CornerRadius::same(theme::RADIUS_MD as u8);
         painter.rect_filled(rect, radius, look.fill);
@@ -216,7 +226,7 @@ impl<'a> Button<'a> {
                 painter.add(egui::Shape::convex_polygon(points, look.text, Stroke::NONE));
             }
         } else {
-            let galley = painter.layout_no_wrap(self.label.to_owned(), font, look.text);
+            let galley = super::elide(ui, self.label, &token, look.text, text_area, self.elide);
             let pos = rect.center() - galley.size() / 2.0;
             painter.galley(pos, galley, look.text);
         }
@@ -228,12 +238,13 @@ impl<'a> Button<'a> {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
 
-        let response = match (self.key_hint, self.icon) {
-            // An icon has no text, so the hover text names it too.
-            (Some(hint), Some(_)) => response.on_hover_text(format!("{} ({hint})", self.label)),
-            (Some(hint), None) => response.on_hover_text(hint),
-            (None, Some(_)) => response.on_hover_text(self.label),
-            (None, None) => response,
+        // An icon or a cut label does not show the whole label, so the hover text has it.
+        let hidden = self.icon.is_some() || cut;
+        let response = match (self.key_hint, hidden) {
+            (Some(hint), true) => response.on_hover_text(format!("{} ({hint})", self.label)),
+            (Some(hint), false) => response.on_hover_text(hint),
+            (None, true) => response.on_hover_text(self.label),
+            (None, false) => response,
         };
         Outcome {
             response,

@@ -243,6 +243,8 @@ fn theme_matches_design_md() {
         assert_eq!(c.height, get("height").map(px), "{name} height");
         assert_eq!(c.width, get("width").map(px), "{name} width");
         assert_eq!(c.padding, get("padding").map(padding), "{name} padding");
+        assert_eq!(c.max_width, get("maxWidth").map(px), "{name} max width");
+        assert_eq!(c.margin, get("margin").map(px), "{name} margin");
         let known = [
             "backgroundColor",
             "textColor",
@@ -251,6 +253,8 @@ fn theme_matches_design_md() {
             "height",
             "width",
             "padding",
+            "maxWidth",
+            "margin",
         ];
         for key in comps
             .keys()

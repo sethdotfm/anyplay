@@ -5,9 +5,10 @@ use crate::labels;
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::button::{Button, Size};
-use crate::widgets::{at, text};
+use crate::widgets::menu::{Item, Menu};
+use crate::widgets::{Elide, at, text};
 use egui::{
-    Align2, Area, CornerRadius, Key, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+    Align2, Area, CornerRadius, Key, Order, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 
 const SHEET_WIDTH: f32 = 560.0;
@@ -171,6 +172,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, window: Rect) {
             if at(ui, l.controls[3], |ui| {
                 Button::new(value)
                     .width(SELECT_WIDTH)
+                    .elide(Elide::Middle)
                     .selected(open)
                     .show(ui)
                     .pressed
@@ -185,33 +187,15 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, window: Rect) {
 
 fn audio_list(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
     let s = &cx.vm.settings.audio_output;
-    let mut chosen = None;
-    egui::Frame::new()
-        .fill(theme::PANEL)
-        .stroke(Stroke::new(1.0, theme::DIVIDER))
-        .corner_radius(CornerRadius::same(theme::RADIUS_MD as u8))
-        .inner_margin(theme::S2 as i8)
-        .show(
-            &mut ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
-                Pos2::new(anchor.left() - theme::S2, anchor.bottom() + theme::S1),
-                vec2(anchor.width() + 2.0 * theme::S2, 600.0),
-            ))),
-            |ui| {
-                ui.spacing_mut().item_spacing = vec2(theme::S2, theme::S2);
-                for (i, name) in s.options.iter().enumerate() {
-                    if Button::new(name)
-                        .width(anchor.width())
-                        .selected(s.selected == Some(i))
-                        .show(ui)
-                        .pressed
-                    {
-                        chosen = Some(i);
-                    }
-                }
-            },
-        );
-    if let Some(i) = chosen {
-        cx.view.settings_audio_open = false;
+    let out = Menu::new(ui.scope_id().with("audio_output_list"), anchor)
+        .items(s.options.iter().map(|name| Item::new(name)).collect())
+        .selected(s.selected)
+        .elide(Elide::Middle)
+        .show(ui);
+    if let Some(i) = out.chosen {
         cx.actions.push(Action::SetSetting(Setting::AudioOutput(i)));
+    }
+    if out.chosen.is_some() || out.dismissed {
+        cx.view.settings_audio_open = false;
     }
 }

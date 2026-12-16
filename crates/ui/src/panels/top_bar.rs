@@ -6,14 +6,10 @@ use crate::model::Session;
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::button::{Button, Size};
-use crate::widgets::{at, font};
+use crate::widgets::menu::{Item, Menu};
+use crate::widgets::{Elide, at, elide, font};
 use egui::text::{LayoutJob, TextFormat};
-use egui::{
-    Align2, Area, Color32, CornerRadius, Frame, Order, Pos2, Rect, Sense, Stroke, Ui, Vec2,
-};
-
-/// Marks the cut in an elided name. A character, not a word.
-const ELLIPSIS: char = '\u{2026}';
+use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2};
 
 fn compact_width(ui: &Ui, label: &str) -> f32 {
     let g =
@@ -95,40 +91,6 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     name_and_summary(ui, cx, text_left, text_right, cy);
 }
 
-/// `text` cut to `width` with the middle replaced by an ellipsis, so that an extension stays visible.
-fn middle_elide(
-    ui: &Ui,
-    text: &str,
-    token: &theme::TextToken,
-    color: Color32,
-    width: f32,
-) -> std::sync::Arc<egui::Galley> {
-    let full = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), font(token), color);
-    if full.size().x <= width {
-        return full;
-    }
-    let chars: Vec<char> = text.chars().collect();
-    // Keep the end (extension) and as much of the start as fits, one character at a time.
-    let tail = 6.min(chars.len() / 2);
-    let mut head = chars.len() - tail;
-    while head > 0 {
-        let candidate: String = chars[..head]
-            .iter()
-            .chain(std::iter::once(&ELLIPSIS))
-            .chain(chars[chars.len() - tail..].iter())
-            .collect();
-        let g = ui.painter().layout_no_wrap(candidate, font(token), color);
-        if g.size().x <= width {
-            return g;
-        }
-        head -= 1;
-    }
-    ui.painter()
-        .layout_no_wrap(ELLIPSIS.to_string(), font(token), color)
-}
-
 fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) {
     let top_bar = &cx.vm.top_bar;
     if top_bar.name.is_empty() {
@@ -163,12 +125,13 @@ fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) {
     } else {
         avail
     };
-    let name = middle_elide(
+    let name = elide(
         ui,
         &top_bar.name,
         &theme::BUTTON,
         theme::TEXT_PRIMARY,
         name_cap,
+        Elide::Middle,
     );
     let name_pos = Pos2::new(left, cy - name.size().y / 2.0);
     let name_rect = Rect::from_min_size(name_pos, name.size());
@@ -192,45 +155,19 @@ fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) {
 
 /// FILE and CAMERA under OPEN (SPEC 7.3).
 fn open_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
-    let mut menu_rect = None;
-    Area::new(ui.scope_id().with("open_menu"))
-        .order(Order::Foreground)
-        .fixed_pos(Pos2::new(anchor.left(), anchor.bottom() + theme::S1))
-        .pivot(Align2::LEFT_TOP)
-        .show(ui.ctx(), |ui| {
-            let inner = Frame::new()
-                .fill(theme::PANEL)
-                .stroke(Stroke::new(1.0, theme::DIVIDER))
-                .corner_radius(CornerRadius::same(theme::RADIUS_MD as u8))
-                .inner_margin(theme::S2 as i8)
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = Vec2::splat(theme::S2);
-                    if Button::new(labels::FILE)
-                        .size(Size::Compact)
-                        .key_hint(&cx.key_open_file)
-                        .show(ui)
-                        .pressed
-                    {
-                        cx.actions.push(Action::OpenFileDialog);
-                        cx.view.open_menu = false;
-                    }
-                    if Button::new(labels::CAMERA)
-                        .size(Size::Compact)
-                        .key_hint(&cx.key_open_camera)
-                        .show(ui)
-                        .pressed
-                    {
-                        cx.actions.push(Action::OpenCamera);
-                        cx.view.open_menu = false;
-                    }
-                });
-            menu_rect = Some(inner.response.rect);
-        });
-    if let (Some(menu), Some(pos)) = (menu_rect, ui.input(|i| i.pointer.interact_pos()))
-        && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary))
-        && !menu.contains(pos)
-        && !anchor.contains(pos)
-    {
+    let out = Menu::new(ui.scope_id().with("open_menu"), anchor)
+        .size(Size::Compact)
+        .items(vec![
+            Item::new(labels::FILE).key_hint(&cx.key_open_file),
+            Item::new(labels::CAMERA).key_hint(&cx.key_open_camera),
+        ])
+        .show(ui);
+    match out.chosen {
+        Some(0) => cx.actions.push(Action::OpenFileDialog),
+        Some(_) => cx.actions.push(Action::OpenCamera),
+        None => {}
+    }
+    if out.chosen.is_some() || out.dismissed {
         cx.view.open_menu = false;
     }
 }

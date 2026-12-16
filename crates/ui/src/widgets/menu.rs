@@ -1,0 +1,285 @@
+//! The one menu: a list of buttons under or over its anchor that scrolls when it does not fit.
+
+use super::Elide;
+use super::button::{Button, Size};
+use crate::theme;
+use egui::style::{ScrollAnimation, ScrollStyle};
+use egui::{
+    Align2, Area, Context, CornerRadius, Frame, Id, LayerId, Order, PointerButton, Rect,
+    ScrollArea, Stroke, Ui, Vec2, pos2, vec2,
+};
+
+/// The menu border, inside the menu rect.
+const BORDER: f32 = 1.0;
+/// Room the solid scroll bar takes from the rows: the bar and its gap to them.
+const SCROLL_BAR_ROOM: f32 = theme::SCROLL_BAR_WIDTH + theme::S1;
+
+pub struct Item<'a> {
+    label: &'a str,
+    enabled: bool,
+    key_hint: Option<&'a str>,
+}
+
+impl<'a> Item<'a> {
+    pub fn new(label: &'a str) -> Self {
+        Self {
+            label,
+            enabled: true,
+            key_hint: None,
+        }
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    pub fn key_hint(mut self, key_hint: &'a str) -> Self {
+        self.key_hint = Some(key_hint);
+        self
+    }
+}
+
+pub struct Menu<'a> {
+    id: Id,
+    anchor: Rect,
+    items: Vec<Item<'a>>,
+    selected: Option<usize>,
+    size: Size,
+    elide: Elide,
+}
+
+pub struct Outcome {
+    /// The index of the item pressed in this frame.
+    pub chosen: Option<usize>,
+    /// Where the menu is, border included.
+    pub rect: Rect,
+    /// A press landed outside the menu and its anchor. The caller closes the menu.
+    pub dismissed: bool,
+}
+
+/// The menu rect for content of natural size `content` (border included) next to `anchor`.
+/// Below when the content fits there or when below has the most room, else above. Never closer
+/// than the margin token to a window edge, so a tall menu gets the room and scrolls.
+pub fn place(anchor: Rect, content: Vec2, window: Rect) -> Rect {
+    let m = theme::MENU_EDGE_MARGIN;
+    let below_top = anchor.bottom() + theme::S1;
+    let above_bottom = anchor.top() - theme::S1;
+    let room_below = (window.bottom() - m - below_top).max(0.0);
+    let room_above = (above_bottom - window.top() - m).max(0.0);
+    let down = content.y <= room_below || room_below >= room_above;
+    let height = content.y.min(if down { room_below } else { room_above });
+    let top = if down {
+        below_top
+    } else {
+        above_bottom - height
+    };
+    let max_width = theme::MENU_MAX_WIDTH.min(window.width() - 2.0 * m).max(0.0);
+    let width = content.x.max(anchor.width()).min(max_width);
+    let left = anchor
+        .left()
+        .min(window.right() - m - width)
+        .max(window.left() + m);
+    Rect::from_min_size(pos2(left, top), vec2(width, height))
+}
+
+#[derive(Clone, Default)]
+struct Shown {
+    pass: u64,
+    rects: Vec<Rect>,
+}
+
+fn shown_id() -> Id {
+    Id::NULL.with("anyplay_menus_shown")
+}
+
+/// The menus drawn in the last finished pass, for tests that check a panel uses this widget.
+pub fn shown(ctx: &Context) -> Vec<Rect> {
+    let s: Shown = ctx.data(|d| d.get_temp(shown_id())).unwrap_or_default();
+    if s.pass + 1 == ctx.cumulative_pass_nr() {
+        s.rects
+    } else {
+        Vec::new()
+    }
+}
+
+impl<'a> Menu<'a> {
+    /// `id` names the menu's layer and scroll state, for example `ui.scope_id().with("open_menu")`.
+    pub fn new(id: Id, anchor: Rect) -> Self {
+        Self {
+            id,
+            anchor,
+            items: Vec::new(),
+            selected: None,
+            size: Size::Default,
+            elide: Elide::End,
+        }
+    }
+
+    pub fn items(mut self, items: Vec<Item<'a>>) -> Self {
+        self.items = items;
+        self
+    }
+
+    /// Drawn in cyan, and in view when the menu opens.
+    pub fn selected(mut self, selected: Option<usize>) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// Row size. Compact rows only where the anchor is compact.
+    pub fn size(mut self, size: Size) -> Self {
+        self.size = size;
+        self
+    }
+
+    pub fn elide(mut self, elide: Elide) -> Self {
+        self.elide = elide;
+        self
+    }
+
+    pub fn show(self, ui: &mut Ui) -> Outcome {
+        let ctx = ui.ctx().clone();
+        let edge = theme::MENU_PAD + BORDER;
+        let gap = theme::S2;
+        let row = self.size.height();
+        let n = self.items.len() as f32;
+        let rows_height = (n * row + (n - 1.0) * gap).max(0.0);
+        let widest = self
+            .items
+            .iter()
+            .map(|item| {
+                ui.painter()
+                    .layout_no_wrap(
+                        item.label.to_owned(),
+                        super::font(&theme::BUTTON),
+                        theme::TEXT_PRIMARY,
+                    )
+                    .size()
+                    .x
+            })
+            .fold(0.0, f32::max)
+            + 2.0 * self.size.pad_x();
+        let window = ctx.content_rect();
+        let natural = vec2(widest + 2.0 * edge, rows_height + 2.0 * edge);
+        let mut rect = place(self.anchor, natural, window);
+        let scrolls = rect.height() + 0.5 < natural.y;
+        if scrolls {
+            rect = place(self.anchor, natural + vec2(SCROLL_BAR_ROOM, 0.0), window);
+        }
+        let view_height = (rect.height() - 2.0 * edge).max(0.0);
+        let inner_width = (rect.width() - 2.0 * edge).max(0.0);
+        let row_width = inner_width - if scrolls { SCROLL_BAR_ROOM } else { 0.0 };
+
+        // Opening is a pass that follows one without this menu.
+        let pass = ctx.cumulative_pass_nr();
+        let last_key = self.id.with("last_pass");
+        let last: Option<u64> = ctx.data(|d| d.get_temp(last_key));
+        let opening = !matches!(last, Some(p) if p + 1 == pass || p == pass);
+        ctx.data_mut(|d| d.insert_temp(last_key, pass));
+
+        let mut scroll = ScrollArea::vertical()
+            .id_salt(self.id.with("scroll"))
+            .max_height(view_height)
+            .auto_shrink([false, true]);
+        if let (true, Some(i)) = (opening, self.selected) {
+            // Center the selected row; the scroll area clamps the ends.
+            let row_center = i as f32 * (row + gap) + row / 2.0;
+            let max = (rows_height - view_height).max(0.0);
+            scroll =
+                scroll.vertical_scroll_offset((row_center - view_height / 2.0).clamp(0.0, max));
+        }
+
+        // A menu opened from a foreground sheet must draw over that sheet.
+        let layer = LayerId::new(Order::Foreground, self.id);
+        if ui.layer_id().order == Order::Foreground && ui.layer_id() != layer {
+            ctx.set_sublayer(ui.layer_id(), layer);
+        }
+
+        let mut chosen = None;
+        Area::new(self.id)
+            .order(Order::Foreground)
+            .fixed_pos(rect.min)
+            .pivot(Align2::LEFT_TOP)
+            .constrain(false)
+            .show(&ctx, |ui| {
+                Frame::new()
+                    .fill(theme::PANEL)
+                    .stroke(Stroke::new(BORDER, theme::DIVIDER))
+                    .corner_radius(CornerRadius::same(theme::RADIUS_MD as u8))
+                    .inner_margin(theme::MENU_PAD as i8)
+                    .show(ui, |ui| {
+                        // The area keeps last frame's size as the room for its content, so a menu
+                        // that grows while open (a device list refresh) sets its size itself.
+                        let size = vec2(inner_width, view_height);
+                        ui.set_max_size(size);
+                        ui.set_min_size(size);
+                        style_scroll_bar(ui);
+                        ui.spacing_mut().item_spacing = vec2(gap, gap);
+                        scroll.show(ui, |ui| {
+                            ui.spacing_mut().item_spacing = vec2(gap, gap);
+                            for (i, item) in self.items.iter().enumerate() {
+                                let mut button = Button::new(item.label)
+                                    .size(self.size)
+                                    .width(row_width)
+                                    .selected(self.selected == Some(i))
+                                    .enabled(item.enabled)
+                                    .elide(self.elide);
+                                if let Some(hint) = item.key_hint {
+                                    button = button.key_hint(hint);
+                                }
+                                if button.show(ui).pressed {
+                                    chosen = Some(i);
+                                }
+                            }
+                        });
+                    });
+            });
+
+        ctx.data_mut(|d| {
+            let s: &mut Shown = d.get_temp_mut_or_default(shown_id());
+            if s.pass != pass {
+                *s = Shown {
+                    pass,
+                    rects: Vec::new(),
+                };
+            }
+            s.rects.push(rect);
+        });
+
+        let dismissed = chosen.is_none()
+            && ctx.input(|i| {
+                i.pointer.button_pressed(PointerButton::Primary)
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|p| !rect.contains(p) && !self.anchor.contains(p))
+            });
+        Outcome {
+            chosen,
+            rect,
+            dismissed,
+        }
+    }
+}
+
+/// The DESIGN.md scroll bar: solid, never floating over the rows, with a grey handle.
+fn style_scroll_bar(ui: &mut Ui) {
+    ui.spacing_mut().scroll = ScrollStyle {
+        bar_width: theme::SCROLL_BAR_WIDTH,
+        bar_inner_margin: theme::S1,
+        bar_outer_margin: 0.0,
+        handle_min_length: theme::S5,
+        ..ScrollStyle::solid()
+    };
+    // DESIGN.md allows no animation but state change.
+    ui.style_mut().scroll_animation = ScrollAnimation::none();
+    let v = ui.visuals_mut();
+    v.extreme_bg_color = theme::WINDOW;
+    let w = &mut v.widgets;
+    w.inactive.bg_fill = theme::TEXT_SECONDARY;
+    w.hovered.bg_fill = theme::TEXT_PRIMARY;
+    w.active.bg_fill = theme::TEXT_PRIMARY;
+    for state in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+        state.corner_radius = CornerRadius::same(theme::RADIUS_SM as u8);
+    }
+}

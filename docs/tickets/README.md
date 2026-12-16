@@ -147,7 +147,7 @@ The app track (042 to 049) starts when 020 and 031 are done and takes one builde
 
 ## Wave 9: operator feedback (December 2026)
 
-Tickets 056 to 066 come from operator feedback after the first builds. They run in parallel, one cloud session and one pull request each. The design owner asked for the UI changes, so these tickets may edit `DESIGN.md`, `docs/design/mock.html` and `theme.rs` for their own section.
+Tickets 056 to 068 come from operator feedback after the first builds. They run in parallel, one cloud session and one pull request each. The design owner asked for the UI changes, so these tickets may edit `DESIGN.md`, `docs/design/mock.html` and `theme.rs` for their own section.
 
 | Ticket | Area | Shares files with |
 | --- | --- | --- |
@@ -162,6 +162,8 @@ Tickets 056 to 066 come from operator feedback after the first builds. They run 
 | 064 Alpha background, key/fill | ui, app, player | 059 (gen-media) |
 | 065 Speed control | ui, app | none |
 | 066 L, R, M, X routes | meters, ui, app | 062 |
+| 067 Menus and long labels | ui widgets, menus | 061, 064, 065 |
+| 068 Live latency | player, capture | none |
 
 Rules for this wave:
 
