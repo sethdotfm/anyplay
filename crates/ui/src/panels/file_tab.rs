@@ -77,7 +77,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             ui.painter().galley(line.min, galley, theme::STATUS_ERROR);
         }
         if let Some(m) = &cx.vm.tabs.file.measured {
-            caption(ui, labels::ANALYZED);
+            caption(ui, &crate::panels::tabs::analyzed_caption(cx.vm));
             let seconds = m.bit_rate_graph.iter().map(Vec::len).max().unwrap_or(0) as f64;
             // A scan in progress gives the first seconds only. The axis keeps the whole file.
             let duration = match &cx.vm.job {

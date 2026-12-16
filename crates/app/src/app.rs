@@ -158,6 +158,8 @@ pub fn view_model_for(
     let file = session.file_view(correction);
     vm.top_bar.summary = file.summary;
     vm.top_bar.file_length = file_length(session);
+    vm.top_bar.range_length = range_length(session);
+    vm.analyzed_range = file.analyzed_range;
     vm.tabs = file.tabs;
     vm.job = file.job;
     let mut picture = Picture::default();
@@ -195,8 +197,33 @@ pub fn view_model_for(
 /// The file length as timecode from zero, for the ANALYZE FILE row. Without a frame rate it is
 /// unknown, and the row shows no length.
 fn file_length(session: &Session) -> Option<String> {
-    let rate = session.time.rate?;
+    length_text(session, session.transport().duration)
+}
+
+/// The length of IN to OUT, for the ANALYZE RANGE row. `None` with no range.
+fn range_length(session: &Session) -> Option<String> {
+    let range = session.range();
     let duration = session.transport().duration;
+    let length = range.end(duration) - range.start();
+    if !range.is_set() || length <= 0.0 {
+        return None;
+    }
+    // With no frame rate the row still works, and shows the length in seconds.
+    length_text(session, length).or_else(|| {
+        let ms = (length * 1000.0).round() as u64;
+        let s = ms / 1000;
+        Some(format!(
+            "{:02}:{:02}:{:02}.{:03}",
+            s / 3600,
+            s / 60 % 60,
+            s % 60,
+            ms % 1000
+        ))
+    })
+}
+
+fn length_text(session: &Session, duration: f64) -> Option<String> {
+    let rate = session.time.rate?;
     let tcr = anyplay_probe::TimecodeRate::new(rate)?;
     if !duration.is_finite() || duration <= 0.0 {
         return None;
@@ -461,6 +488,7 @@ impl AnyPlay {
             Action::SetMonitorPair(l, r) => self.session.set_monitor_pair(l, r),
             Action::ResetMeters => self.session.reset_meters(),
             Action::AnalyzeFile => self.session.measure_file(),
+            Action::AnalyzeRange => self.session.measure_range(),
             Action::CancelJob => self.session.cancel_measure(),
             Action::CopyText(text) => copy_text(ctx, &text),
             Action::OpenInNewWindow(path) => {

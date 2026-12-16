@@ -128,6 +128,7 @@ impl Tools for Hang {
         &self,
         _: &Path,
         _: Option<f64>,
+        _: Option<(f64, f64)>,
         _: &CancelToken,
         _: &mut dyn FnMut(u8),
     ) -> Result<PacketScan, ProbeError> {

@@ -163,6 +163,7 @@ impl Tools for Fake {
         &self,
         _: &Path,
         _: Option<f64>,
+        _: Option<(f64, f64)>,
         _: &CancelToken,
         progress: &mut dyn FnMut(u8),
     ) -> Result<PacketScan, ProbeError> {
