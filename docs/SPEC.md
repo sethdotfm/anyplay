@@ -151,6 +151,7 @@ For loudness (EBU R 128): momentary, short-term and integrated loudness in LUFS,
 - The loudness source follows the monitor pair. If both channels of the pair are in one track with a stereo or surround layout, the source is that whole track, and the caption names the track.
 - In every other case (mono tracks, a pair across two tracks, a track with no standard layout) the source is the monitor pair itself, and the caption names the two channels.
 - Integrated loudness counts from the last seek, the last change of source, or the last RESET. The loudness scan gives the whole-file value in the AUDIO tab.
+- With a range (section 4.3), integrated loudness and true peak count only audio between IN and OUT. They clear when a point moves and at each pass through IN, so at OUT the cells hold the values for one full pass of the range. During a pass they cover IN to the playhead. With the loop off, the cells keep the values of the pass after the play runs through OUT. A point move or a play across IN restarts the loudness stages (the sound drops for a moment). A seek or a loop wrap restarts them already.
 
 The scale goes from 0 to -60 dBFS with marks at 0, -6, -12, -20, -30, -40 and -60, as in the design mock.
 
@@ -226,7 +227,7 @@ The alarm sidebar is a record of the cautions and warnings that happened in this
 
 ### 7.5 Meters and the mode row
 
-The mode row has SOLO, MUTE, MONITOR and RESET. SOLO, MUTE and MONITOR are modes, and one of them is always selected. SOLO is selected at open. The whole meter bar of a channel is the click target, and a press does the action of the selected mode.
+The mode row has SOLO, MUTE and MONITOR as one joined control at the left, and RESET as a separate button at the right end. SOLO, MUTE and MONITOR are modes, and one of them is always selected. SOLO is selected at open. The whole meter bar of a channel is the click target, and a press does the action of the selected mode.
 
 | Mode | A press on a channel |
 | --- | --- |
@@ -238,13 +239,20 @@ RESET is an action, not a mode. It clears the peak numbers, the clip lights, the
 
 Number keys 1 to 9 and 0 do the mode action on channels 1 to 10.
 
+Each bar is at most 40 px wide (`meter-bar-max`) and 2 px from the next, so two channels do not become two wide slabs. The scale column has "dBFS" under it, level with the channel numbers, and its labels do not touch at the 120 px minimum bar height. With more than 16 channels the numbers alternate between two lines. The track bracket sits 4 px under the numbers.
+
 Each channel shows the items that DESIGN.md lists for a meter channel. Brackets group the channels of one track and name it, for example "TRACK 2 · 5.1". Mono tracks that are next to each other share one bracket, for example "TRACKS 1-16 · MONO".
 
 When the file or the live input has no audio, the meter area shows "NO AUDIO" in grey secondary text, centred, with no bars. The mode row is disabled, the loudness cells show no value, and the fault strip shows nothing for it.
 
 ### 7.6 Loudness cells
 
-Four cells show momentary, short-term and integrated loudness and true peak for one source. The caption names the source. The source follows the monitor pair (section 6.2).
+Four cells in a 2 x 2 grid show momentary and short-term loudness (first row) and integrated loudness and true peak (second row) for one source. Each cell has its caption at the left and its value at the right, with the unit in a slot of its own so the value never touches the unit or the edge. Two caption lines are above the grid.
+
+- Line 1 names the source: "LOUDNESS · CH 1+2" or "LOUDNESS · TRACK 2". The source follows the monitor pair (section 6.2).
+- Line 2 names the span of INTEGRATED and TRUE PEAK: "INTEGRATED · FROM {t}" with no range, where {t} is the timecode of the last seek, reset or open, and "INTEGRATED · IN {a} TO OUT {b}" with a range. The times are Mono. With no audio, line 1 reads "LOUDNESS", line 2 is empty, and the cells show no value.
+
+The loudness section is 128 px high. At the 440 px minimum column the longest line and the cells fit.
 
 ### 7.7 Timeline and transport
 

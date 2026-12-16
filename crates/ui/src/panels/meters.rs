@@ -6,23 +6,32 @@ use crate::model::{Channel, Mode, Side, Track};
 use crate::shell::Cx;
 use crate::theme::{self, TextToken};
 use crate::widgets::button::{Button, Size};
+use crate::widgets::segment::Segments;
 use crate::widgets::{at, focus_ring};
 use egui::{Color32, CornerRadius, Key, Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
 
-const SCALE_WIDTH: f32 = 28.0;
-const CHANNEL_GAP: f32 = 3.0;
-const CLIP_HEIGHT: f32 = 10.0;
-const NUMBER_HEIGHT: f32 = 22.0;
-const MONITOR_HEIGHT: f32 = 14.0;
-const ROW_GAP: f32 = 2.0;
-/// Clip light, number and monitor marker with their gaps: the parts of a column that do not scale.
-const COLUMN_FIXED: f32 = CLIP_HEIGHT + NUMBER_HEIGHT + MONITOR_HEIGHT + 3.0 * ROW_GAP;
+const SCALE_WIDTH: f32 = 36.0;
+const CHANNEL_GAP: f32 = 2.0;
+/// The clip light, and the gap under it down to the bar.
+const CLIP_HEIGHT: f32 = 8.0;
+const CLIP_ROW: f32 = 12.0;
+/// One line of numbers. Above 16 channels the numbers use two lines, and the monitor marker takes the free one.
+const NUMBER_LINE: f32 = 14.0;
+const NUMBERS_GAP: f32 = 4.0;
+const NUMBERS_HEIGHT: f32 = 2.0 * NUMBER_LINE;
+const BRACKET_GAP: f32 = 4.0;
 const BRACKET_HEIGHT: f32 = 16.0;
-/// Padding above the mode row, between the mode row and the meters, and below the brackets.
-const PAD: f32 = theme::SPACE_4;
-/// Everything in the section except the bars.
-const SECTION_FIXED: f32 =
-    PAD + theme::CONTROL_H + PAD + COLUMN_FIXED + theme::SPACE_2 + BRACKET_HEIGHT + PAD;
+const BOTTOM_PAD: f32 = 2.0;
+/// The mode row band: the control is centered in it.
+const MODE_BAND: f32 = 56.0;
+const RESET_WIDTH: f32 = 88.0;
+/// Everything under the mode row except the bars. With 120 px bars it is the 186 px that the section needs.
+const METERS_FIXED: f32 =
+    CLIP_ROW + NUMBERS_GAP + NUMBERS_HEIGHT + BRACKET_GAP + BRACKET_HEIGHT + BOTTOM_PAD;
+/// Labels are 12 px high, so "0" and "-6" are 12 px apart at the minimum bar and do not touch.
+const SCALE_LABEL_HEIGHT: f32 = 12.0;
+/// Numbers alternate between two lines above this many channels.
+const STAGGER_ABOVE: usize = 16;
 const FLOOR_DB: f32 = -60.0;
 const SCALE_DB: [f32; 7] = [0.0, -6.0, -12.0, -20.0, -30.0, -40.0, -60.0];
 /// Reference line of DESIGN.md.
@@ -47,76 +56,90 @@ pub struct ChannelRects {
 
 #[derive(Clone, Debug)]
 pub struct Layout {
-    pub modes: [Rect; 4],
+    /// The joined SOLO, MUTE and MONITOR control starts at its left edge.
+    pub modes: Rect,
+    pub reset: Rect,
     pub scale: Rect,
+    /// "dBFS", level with the channel numbers.
+    pub unit: Rect,
     pub channels: Vec<ChannelRects>,
     pub brackets: Rect,
 }
 
 /// The height of a meters section whose bars are `bar_height` tall.
 pub fn section_height(bar_height: f32) -> f32 {
-    SECTION_FIXED + bar_height
+    MODE_BAND + METERS_FIXED + bar_height
 }
 
 /// The bar height that fills `section`, never below the token.
 fn bar_height(section: Rect) -> f32 {
-    (section.height() - SECTION_FIXED).max(theme::METER_BAR_MIN_HEIGHT)
+    (section.height() - MODE_BAND - METERS_FIXED).max(theme::METER_BAR_MIN_HEIGHT)
 }
 
 /// Where everything goes inside the meters section. Pure, so tests can aim at it.
 pub fn layout(section: Rect, channel_count: usize) -> Layout {
     let inner = section.shrink2(vec2(theme::SPACE_5, 0.0));
-    let modes_top = section.top() + PAD;
-    let mode_width = (inner.width() - 3.0 * theme::SPACE_4) / 4.0;
-    let modes = std::array::from_fn(|i| {
-        Rect::from_min_size(
-            pos2(
-                inner.left() + i as f32 * (mode_width + theme::SPACE_4),
-                modes_top,
-            ),
-            vec2(mode_width, theme::CONTROL_H),
-        )
-    });
-    let meters_top = modes_top + theme::CONTROL_H + PAD;
+    let mode_top = section.top() + (MODE_BAND - theme::CONTROL_H) / 2.0;
+    let reset = Rect::from_min_size(
+        pos2(inner.right() - RESET_WIDTH, mode_top),
+        vec2(RESET_WIDTH, theme::CONTROL_H),
+    );
+    let modes = Rect::from_min_max(
+        pos2(inner.left(), mode_top),
+        pos2(reset.left(), mode_top + theme::CONTROL_H),
+    );
+    let meters_top = section.top() + MODE_BAND;
     let bar_height = bar_height(section);
-    let meters_height = COLUMN_FIXED + bar_height;
+    let meters_height = CLIP_ROW + bar_height + NUMBERS_GAP + NUMBERS_HEIGHT;
     let scale = Rect::from_min_size(
         pos2(inner.left(), meters_top),
         vec2(SCALE_WIDTH, meters_height),
     );
-    let channels_left = inner.left() + SCALE_WIDTH + theme::SPACE_2;
-    let channels_width = inner.right() - channels_left;
+    let channels_left = inner.left() + SCALE_WIDTH;
+    let available = inner.right() - channels_left;
     let n = channel_count.max(1) as f32;
-    let width = (channels_width - (n - 1.0) * CHANNEL_GAP) / n;
-    let channels = (0..channel_count)
+    let width = ((available - (n - 1.0) * CHANNEL_GAP) / n).min(theme::METER_BAR_MAX_WIDTH);
+    let staggered = channel_count > STAGGER_ABOVE;
+    let channels: Vec<ChannelRects> = (0..channel_count)
         .map(|i| {
             let x = channels_left + i as f32 * (width + CHANNEL_GAP);
             let column = Rect::from_min_size(pos2(x, meters_top), vec2(width, meters_height));
             let clip = Rect::from_min_size(column.min, vec2(width, CLIP_HEIGHT));
-            let bar =
-                Rect::from_min_size(pos2(x, clip.bottom() + ROW_GAP), vec2(width, bar_height));
-            let number =
-                Rect::from_min_size(pos2(x, bar.bottom() + ROW_GAP), vec2(width, NUMBER_HEIGHT));
-            let monitor = Rect::from_min_size(
-                pos2(x, number.bottom() + ROW_GAP),
-                vec2(width, MONITOR_HEIGHT),
-            );
+            let bar = Rect::from_min_size(pos2(x, meters_top + CLIP_ROW), vec2(width, bar_height));
+            let numbers_top = bar.bottom() + NUMBERS_GAP;
+            let line = |l: f32| {
+                Rect::from_min_size(
+                    pos2(x, numbers_top + l * NUMBER_LINE),
+                    vec2(width, NUMBER_LINE),
+                )
+            };
+            // Staggered numbers: odd channels on the first line, even on the second. The monitor marker takes the other line.
+            let number_line = if staggered && i % 2 == 1 { 1.0 } else { 0.0 };
             ChannelRects {
                 column,
                 clip,
                 bar,
-                number,
-                monitor,
+                number: line(number_line),
+                monitor: line(1.0 - number_line),
             }
         })
         .collect();
+    let used_width = channels
+        .last()
+        .map_or(available, |c| c.column.right() - channels_left);
     let brackets = Rect::from_min_size(
-        pos2(channels_left, meters_top + meters_height + theme::SPACE_2),
-        vec2(channels_width, BRACKET_HEIGHT),
+        pos2(channels_left, meters_top + meters_height + BRACKET_GAP),
+        vec2(used_width, BRACKET_HEIGHT),
+    );
+    let unit = Rect::from_min_size(
+        pos2(inner.left(), meters_top + CLIP_ROW + bar_height + 6.0),
+        vec2(SCALE_WIDTH, SCALE_LABEL_HEIGHT),
     );
     Layout {
         modes,
+        reset,
         scale,
+        unit,
         channels,
         brackets,
     }
@@ -311,28 +334,27 @@ fn paint_channel(ui: &Ui, r: &ChannelRects, ch: &Channel, limit_dbtp: f32, pendi
     }
 }
 
-fn paint_scale(ui: &Ui, scale: Rect, bar_top: f32, bar_bottom: f32) {
-    let bar = Rect::from_min_max(pos2(scale.left(), bar_top), pos2(scale.right(), bar_bottom));
+fn paint_scale(ui: &Ui, l: &Layout) {
+    let bar = l.channels[0].bar;
+    let right = l.scale.right() - 8.0;
+    let p = ui.painter();
     for db in SCALE_DB {
-        let y = db_to_y(bar, db);
         let label = if db == 0.0 {
             "0".to_owned()
         } else {
             format!("{}{}", labels::MINUS, -db)
         };
-        let g = ui.painter().layout_no_wrap(
-            label,
-            crate::widgets::font(&SCALE_TEXT),
-            theme::TEXT_MUTED,
-        );
-        // Keep the first and last labels inside the bar.
-        let top = (y - g.size().y / 2.0).clamp(bar.top(), bar.bottom() - g.size().y);
-        ui.painter().galley(
-            pos2(scale.right() - 2.0 - g.size().x, top),
-            g,
-            theme::TEXT_MUTED,
-        );
+        let g = p.layout_no_wrap(label, crate::widgets::font(&SCALE_TEXT), theme::TEXT_MUTED);
+        let y = db_to_y(bar, db) - g.size().y / 2.0;
+        p.galley(pos2(right - g.size().x, y), g, theme::TEXT_MUTED);
     }
+    let g = p.layout_no_wrap(
+        labels::DBFS.to_owned(),
+        crate::widgets::font(&SCALE_TEXT),
+        theme::TEXT_MUTED,
+    );
+    let pos = pos2(right - g.size().x, l.unit.center().y - g.size().y / 2.0);
+    p.galley(pos, g, theme::TEXT_MUTED);
 }
 
 fn paint_brackets(ui: &Ui, layout: &Layout, tracks: &[Track]) {
@@ -390,35 +412,37 @@ const NUMBER_KEYS: [Key; 10] = [
     Key::Num0,
 ];
 
-fn mode_row(ui: &mut Ui, cx: &mut Cx, rects: &[Rect; 4], enabled: bool) {
-    let modes = [
-        (labels::SOLO, Some(Mode::Solo)),
-        (labels::MUTE, Some(Mode::Mute)),
-        (labels::MONITOR, Some(Mode::Monitor)),
-        (labels::RESET, None),
-    ];
-    for (rect, (label, mode)) in rects.iter().zip(modes) {
-        let selected = mode == Some(cx.view.mode);
-        let out = at(ui, *rect, |ui| {
-            Button::new(label)
-                .size(Size::Compact)
-                .width(rect.width())
-                .selected(selected)
-                .enabled(enabled)
+fn mode_row(ui: &mut Ui, cx: &mut Cx, l: &Layout, enabled: bool) {
+    let names = [labels::SOLO, labels::MUTE, labels::MONITOR];
+    let current = match cx.view.mode {
+        Mode::Solo => 0,
+        Mode::Mute => 1,
+        Mode::Monitor => 2,
+    };
+    let pressed = at(ui, l.modes, |ui| {
+        ui.add_enabled_ui(enabled, |ui| {
+            Segments::new(ui.scope_id().with("modes"), &names)
+                .chosen(Some(current))
                 .show(ui)
-        });
-        if !out.pressed {
-            continue;
+        })
+        .inner
+    });
+    if let Some(i) = pressed {
+        let mode = [Mode::Solo, Mode::Mute, Mode::Monitor][i];
+        if cx.view.mode != mode {
+            cx.view.monitor_first = None;
         }
-        match mode {
-            Some(mode) => {
-                if cx.view.mode != mode {
-                    cx.view.monitor_first = None;
-                }
-                cx.view.mode = mode;
-            }
-            None => cx.actions.push(Action::ResetMeters),
-        }
+        cx.view.mode = mode;
+    }
+    let out = at(ui, l.reset, |ui| {
+        Button::new(labels::RESET)
+            .size(Size::Compact)
+            .width(l.reset.width())
+            .enabled(enabled)
+            .show(ui)
+    });
+    if out.pressed {
+        cx.actions.push(Action::ResetMeters);
     }
 }
 
@@ -426,7 +450,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let count = cx.vm.audio.channels.len();
     let l = layout(rect, count);
     let has_audio = count > 0;
-    mode_row(ui, cx, &l.modes, has_audio && ui.is_enabled());
+    mode_row(ui, cx, &l, has_audio && ui.is_enabled());
 
     if !has_audio {
         let area = Rect::from_min_max(
@@ -443,12 +467,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         return;
     }
 
-    paint_scale(
-        ui,
-        l.scale,
-        l.channels[0].bar.top(),
-        l.channels[0].bar.bottom(),
-    );
+    paint_scale(ui, &l);
     let limit = cx.vm.audio.true_peak_limit_dbtp;
     let enabled = ui.is_enabled();
     let channels = cx.vm.audio.channels.clone();

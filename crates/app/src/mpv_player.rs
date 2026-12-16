@@ -429,6 +429,12 @@ impl Player for MpvPlayer {
                 }
             }
             AudioCmd::Reset => tap.reset(),
+            AudioCmd::RestartLoudness => {
+                let pts = watched_audio_position(&self.core).unwrap_or(0.0);
+                if let Err(e) = tap.restart_loudness(&self.core, pts) {
+                    eprintln!("loudness: {e}");
+                }
+            }
         }
     }
 

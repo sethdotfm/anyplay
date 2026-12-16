@@ -173,7 +173,8 @@ fn metadata_copy_json() {
     );
 }
 
-const TALL: [f32; 2] = [1440.0, 2800.0];
+// The tabs get half of the spare height, so the window is taller than when they got it all.
+const TALL: [f32; 2] = [1440.0, 3600.0];
 
 fn content() -> Rect {
     tabs::content(

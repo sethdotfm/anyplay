@@ -39,6 +39,9 @@ pub enum AudioCmd {
     SetMonitor(Monitor),
     /// RESET: peaks, clips and fault times.
     Reset,
+    /// Restart the loudness stages so INTEGRATED and TRUE PEAK count from here. A seek does it
+    /// already, so only a point move or a pass through IN by play asks for it.
+    RestartLoudness,
 }
 
 /// What the view model takes from the audio.
@@ -201,6 +204,8 @@ impl AudioState {
             short_term_lufs: l.and_then(|l| window_reading(l.short_term_lufs)),
             integrated_lufs: l.and_then(|l| integrated_reading(l.integrated_lufs)),
             true_peak_dbtp: l.and_then(|l| value(l.true_peak_dbtp)),
+            // The session knows the range and the seeks, so it fills this in.
+            counted_from: None,
         };
         if let Some(tp) = l.map(|l| l.true_peak_dbtp).filter(|&tp| tp > 0.0) {
             self.true_peak_at.get_or_insert(position);
