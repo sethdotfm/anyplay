@@ -141,7 +141,6 @@ const BANNED: &[&str] = &[
     "exit",
     "run",
     "start",
-    "pause",
     "halt",
     "jump",
     "skip",

@@ -2,7 +2,7 @@
 //! that the session asks of the player.
 
 use anyplay_app::app::view_model;
-use anyplay_app::keys::{self, Binding, NONE};
+use anyplay_app::keys::{self, ALT, Binding, NONE};
 use anyplay_app::live::Capture;
 use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session};
 use anyplay_app::transport::{Cmd, TransportState};
@@ -207,14 +207,45 @@ fn loop_off_plays_through_out() {
 }
 
 #[test]
-fn loop_is_disabled_with_no_range() {
+fn loop_with_no_range_loops_the_whole_file() {
     let mut r = rig();
     r.at(0.0, Action::ToggleLoop);
-    assert!(!view_model(&mut r.session, false).range.looping());
-    assert_eq!(r.last_loop(), None, "nothing reached the player");
-    // The next range starts with the loop on.
-    r.at(10.0, Action::MarkIn);
     assert!(view_model(&mut r.session, false).range.looping());
+    assert_eq!(r.last_loop(), Some(Some((0.0, 100.0))));
+    r.at(0.0, Action::ToggleLoop);
+    assert_eq!(r.last_loop(), Some(None));
+}
+
+#[test]
+fn option_i_clears_in() {
+    assert_eq!(pressed(Key::I, ALT), vec![Binding::Action(Action::ClearIn)]);
+    let mut r = rig();
+    r.at(10.0, Action::MarkIn);
+    r.at(20.0, Action::MarkOut);
+    r.at(0.0, Action::ClearIn);
+    assert_eq!(r.range(), (None, Some(20.0)));
+}
+
+#[test]
+fn option_o_clears_out() {
+    assert_eq!(
+        pressed(Key::O, ALT),
+        vec![Binding::Action(Action::ClearOut)]
+    );
+    let mut r = rig();
+    r.at(10.0, Action::MarkIn);
+    r.at(20.0, Action::MarkOut);
+    r.at(0.0, Action::ClearOut);
+    assert_eq!(r.range(), (Some(10.0), None));
+}
+
+#[test]
+fn x_clears_both_points() {
+    let mut r = rig();
+    r.at(10.0, Action::MarkIn);
+    r.at(20.0, Action::MarkOut);
+    r.at(0.0, Action::ClearRange);
+    assert_eq!(r.range(), (None, None));
 }
 
 #[test]

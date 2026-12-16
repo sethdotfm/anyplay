@@ -24,6 +24,9 @@ labels! {
         RESET = "RESET";
         PLAY = "PLAY";
         STOP = "STOP";
+        PAUSE = "PAUSE";
+        RESET_IN = "RESET IN";
+        RESET_OUT = "RESET OUT";
         PLAY_BACKWARD = "PLAY BACKWARD";
         PLAY_FORWARD = "PLAY FORWARD";
         STEP_FORWARD = "+1 FRAME";
@@ -105,6 +108,8 @@ labels! {
         CAPTION_START = "START";
         CAPTION_END = "END";
         CAPTION_BACKWARD = "BACKWARD";
+        CAPTION_FORWARD = "FORWARD";
+        SPEED_DIAL = "SPEED DIAL";
         ASSUMED = "ASSUMED";
         ANALYZED = "ANALYZED";
         NONE = "NONE";
@@ -213,6 +218,8 @@ labels! {
         HARDWARE_DECODE = "HARDWARE DECODE";
         AUDIO_OUTPUT = "AUDIO OUTPUT";
         SYSTEM_DEVICE = "SYSTEM DEVICE";
+        SCRUB = "SCRUB";
+        QUALITY = "QUALITY";
         ALPHA_BACKGROUND = "ALPHA BACKGROUND";
         ALPHA_VIEW = "ALPHA VIEW";
         ALPHA = "ALPHA";
@@ -236,7 +243,7 @@ labels! {
         COLOR_NOTE = "Uses the display profile.";
         HELP_CAP_IN = "Drag to set IN. Press two times to reset.";
         HELP_CAP_OUT = "Drag to set OUT. Press two times to reset.";
-        HELP_SPEED = "Drag to set the speed. Press two times to set 1.00\u{00d7}.";
+        HELP_SPEED = "Press: next speed. Hold or drag: set the speed on a dial. Press two times: set 1.00\u{00d7}.";
         HELP_CAMERA_MAC = "Open System Settings, then Privacy and Security, then Camera.";
         HELP_CAMERA_WINDOWS = "Open Settings, then Privacy and security, then Camera.";
         HELP_AUDIO_INPUT_MAC = "Open System Settings, then Privacy and Security, then Microphone.";

@@ -182,11 +182,44 @@ pub fn read_decoder(src: &impl PropertySource) -> Decoder {
     }
 }
 
+/// Seconds after a seek or scrub in which dropped frames do not count: the decoder catches
+/// up after a seek and drops frames that were never late in play.
+pub const DROP_SETTLE_S: f64 = 0.5;
+
+/// Tells when dropped frames are from a seek: while one is active, and `DROP_SETTLE_S` after.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SeekGate {
+    seeking: bool,
+    settle_until: f64,
+}
+
+impl SeekGate {
+    /// Call on each update with the time `now` (seconds) and whether a seek is active.
+    pub fn update(&mut self, seeking: bool, now: f64) {
+        if seeking {
+            self.seeking = true;
+        } else if self.seeking {
+            self.seeking = false;
+            self.settle_until = now + DROP_SETTLE_S;
+        }
+    }
+
+    pub fn closed(&self, now: f64) -> bool {
+        self.seeking || now < self.settle_until
+    }
+}
+
 /// Frames dropped since the last reset. mpv's counters only grow, so a reset keeps a baseline.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DropCounter {
     base_vo: i64,
     base_decoder: i64,
+    /// Counters at the last `track`, and the drops that came while the gate was closed.
+    seen_vo: i64,
+    seen_decoder: i64,
+    ignored_vo: i64,
+    ignored_decoder: i64,
+    gate: SeekGate,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -214,24 +247,48 @@ impl DropCounter {
     /// Starts from the counters now. Call it when a file loads, because mpv counts across files.
     pub fn reset(&mut self, src: &impl PropertySource) {
         let (vo, dec) = counters(src);
-        self.base_vo = vo;
-        self.base_decoder = dec;
+        *self = DropCounter {
+            base_vo: vo,
+            base_decoder: dec,
+            seen_vo: vo,
+            seen_decoder: dec,
+            ..DropCounter::default()
+        };
+    }
+
+    /// Call on each update. Drops that come during a seek, or just after, are set aside.
+    pub fn track(&mut self, src: &impl PropertySource, seeking: bool, now: f64) {
+        self.gate.update(seeking, now);
+        let (vo, dec) = counters(src);
+        if self.gate.closed(now) {
+            // A counter that went backwards (a new file) restarted from zero.
+            self.ignored_vo += vo - if vo < self.seen_vo { 0 } else { self.seen_vo };
+            self.ignored_decoder += dec
+                - if dec < self.seen_decoder {
+                    0
+                } else {
+                    self.seen_decoder
+                };
+        }
+        self.seen_vo = vo;
+        self.seen_decoder = dec;
     }
 
     pub fn read(&self, src: &impl PropertySource) -> DroppedFrames {
         let (vo, dec) = counters(src);
         // A counter that went backwards (a new file) counts from zero.
         let since = |now: i64, base: i64| u32::try_from((now - base).max(0)).unwrap_or(u32::MAX);
+        let (vo_base, dec_base) = (
+            if vo < self.base_vo { 0 } else { self.base_vo },
+            if dec < self.base_decoder {
+                0
+            } else {
+                self.base_decoder
+            },
+        );
         DroppedFrames {
-            output: since(vo, if vo < self.base_vo { 0 } else { self.base_vo }),
-            decoder: since(
-                dec,
-                if dec < self.base_decoder {
-                    0
-                } else {
-                    self.base_decoder
-                },
-            ),
+            output: since(vo - self.ignored_vo, vo_base),
+            decoder: since(dec - self.ignored_decoder, dec_base),
         }
     }
 }
@@ -391,6 +448,26 @@ mod tests {
                 decoder: 0
             }
         );
+    }
+
+    #[test]
+    fn counter_sets_aside_drops_from_a_seek_and_its_settle_time() {
+        let f = Fake::default();
+        f.set("frame-drop-count", "0");
+        f.set("decoder-frame-drop-count", "0");
+        let mut c = DropCounter::default();
+        c.reset(&f);
+        c.track(&f, false, 0.0);
+        f.set("frame-drop-count", "4");
+        c.track(&f, true, 1.0);
+        f.set("frame-drop-count", "6");
+        c.track(&f, false, 1.1);
+        f.set("frame-drop-count", "7");
+        c.track(&f, false, 1.5);
+        assert_eq!(c.read(&f).total(), 0, "inside the settle time");
+        f.set("frame-drop-count", "9");
+        c.track(&f, false, 1.7);
+        assert_eq!(c.read(&f).total(), 2, "after the settle time");
     }
 
     #[test]

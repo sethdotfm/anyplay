@@ -40,6 +40,11 @@ fn faster_than(speed: f32) -> u32 {
         .unwrap_or(*SPEEDS.last().unwrap())
 }
 
+/// The next shuttle step below a speed, or `None` when nothing is slower.
+fn slower_than(speed: f32) -> Option<u32> {
+    SPEEDS.iter().copied().rfind(|&s| (s as f32) < speed)
+}
+
 /// The shuttle step at or below a set speed. Only bookkeeping: mpv gets the set speed.
 fn step_at(speed: f32) -> u32 {
     SPEEDS
@@ -49,20 +54,28 @@ fn step_at(speed: f32) -> u32 {
         .unwrap_or(SPEEDS[0])
 }
 
+/// One step slower in the same direction, or a stop when nothing is slower.
+fn slowed(speed: f32, direction: fn(u32) -> Shuttle) -> Shuttle {
+    slower_than(speed).map_or(Shuttle::Stopped, direction)
+}
+
 impl Shuttle {
-    /// L: forward at 1x, then each press doubles up to 8x. From backward it starts at 1x.
+    /// L: forward at 1x, then each press doubles up to 8x. During a backward play it slows
+    /// that play, stops it at 1x, and the press after the stop plays forward.
     pub fn press_l(self) -> Shuttle {
         match self {
+            Shuttle::Stopped => Shuttle::Forward(1),
             Shuttle::Forward(s) => Shuttle::Forward(faster(s)),
-            _ => Shuttle::Forward(1),
+            Shuttle::Backward(s) => slowed(s as f32, Shuttle::Backward),
         }
     }
 
     /// J: the same, backward.
     pub fn press_j(self) -> Shuttle {
         match self {
+            Shuttle::Stopped => Shuttle::Backward(1),
             Shuttle::Backward(s) => Shuttle::Backward(faster(s)),
-            _ => Shuttle::Backward(1),
+            Shuttle::Forward(s) => slowed(s as f32, Shuttle::Forward),
         }
     }
 
@@ -140,10 +153,26 @@ impl SeekCoalescer {
         self.pending.is_some()
     }
 
+    /// A seek waits to go out or is in flight.
+    pub fn busy(&self) -> bool {
+        self.pending.is_some() || self.in_flight
+    }
+
     pub fn clear(&mut self) {
         self.pending = None;
         self.in_flight = false;
     }
+}
+
+/// How a scrub drag seeks (SPEC 7.12). The release always seeks exact.
+/// SPEED: keyframe seeks. QUALITY: exact seeks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrubMode {
+    /// Keyframe seeks while the pointer drags: smooth on a large file, a nearby frame.
+    #[default]
+    Speed,
+    /// Exact seeks all the way.
+    Quality,
 }
 
 /// The mpv calls that transport makes.
@@ -169,6 +198,9 @@ impl Backend for Core {
 pub struct Transport {
     shuttle: Shuttle,
     seeks: SeekCoalescer,
+    scrub_mode: ScrubMode,
+    /// Kind of the waiting seek in `seeks`; the latest request decides.
+    next_exact: bool,
     /// Magnitude set from the speed button. `None` plays at the shuttle step. J and L clear it,
     /// STOP keeps it for the next PLAY.
     set_speed: Option<f32>,
@@ -193,6 +225,8 @@ impl Transport {
         Transport {
             shuttle: Shuttle::Stopped,
             seeks: SeekCoalescer::default(),
+            scrub_mode: ScrubMode::default(),
+            next_exact: true,
             set_speed: None,
             frame_s: None,
             back_pos: 0.0,
@@ -270,6 +304,7 @@ impl Transport {
     pub fn press_l(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
         let new = match (self.shuttle, self.set_speed) {
             (Shuttle::Forward(_), Some(m)) => Shuttle::Forward(faster_than(m)),
+            (Shuttle::Backward(_), Some(m)) => slowed(m, Shuttle::Backward),
             (s, _) => s.press_l(),
         };
         self.set_speed = None;
@@ -279,6 +314,7 @@ impl Transport {
     pub fn press_j(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
         let new = match (self.shuttle, self.set_speed) {
             (Shuttle::Backward(_), Some(m)) => Shuttle::Backward(faster_than(m)),
+            (Shuttle::Forward(_), Some(m)) => slowed(m, Shuttle::Forward),
             (s, _) => s.press_j(),
         };
         self.set_speed = None;
@@ -373,14 +409,36 @@ impl Transport {
         }
     }
 
-    /// A scrub request. Many calls in a short time become a few seeks, and the last target is
-    /// always sent.
+    pub fn set_scrub_mode(&mut self, mode: ScrubMode) {
+        self.scrub_mode = mode;
+    }
+
+    /// A seek or scrub is waiting or in flight.
+    pub fn seeking(&self) -> bool {
+        self.seeks.busy()
+    }
+
+    /// An exact seek: a click, or the release of a scrub. Many calls in a short time become a
+    /// few seeks, and the last target is always sent.
     pub fn seek(&mut self, b: &impl Backend, t: f64, now: f64) -> Result<(), Error> {
+        self.request(t, true);
+        self.pump(b, now)
+    }
+
+    /// A seek while the pointer drags. SPEED asks for the nearest keyframe, which decodes far
+    /// less than an exact frame; the release then seeks exact.
+    pub fn scrub(&mut self, b: &impl Backend, t: f64, now: f64) -> Result<(), Error> {
+        self.request(t, self.scrub_mode == ScrubMode::Quality);
+        self.pump(b, now)
+    }
+
+    fn request(&mut self, t: f64, exact: bool) {
         if matches!(self.shuttle, Shuttle::Backward(_)) {
             self.back_pos = t.max(0.0);
         }
-        self.seeks.request(self.aim(t));
-        self.pump(b, now)
+        self.next_exact = exact;
+        self.seeks
+            .request(if exact { self.aim(t) } else { t.max(0.0) });
     }
 
     /// Call on each UI update while the file is open. It sends a waiting seek and moves the
@@ -392,6 +450,7 @@ impl Transport {
             self.back_pos -= f64::from(self.magnitude()) * dt;
             if self.back_pos <= 0.0 {
                 self.back_pos = 0.0;
+                self.next_exact = true;
                 self.seeks.request(0.0);
                 self.pump(b, now)?;
                 // The start is reached: stop there. A rate-limited seek to 0 stays queued.
@@ -402,6 +461,7 @@ impl Transport {
                 }
                 return Ok(());
             }
+            self.next_exact = true;
             self.seeks.request(self.aim(self.back_pos));
         }
         self.pump(b, now)
@@ -410,7 +470,12 @@ impl Transport {
     fn pump(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
         if let Some(t) = self.seeks.poll(now) {
             self.seeks_sent += 1;
-            b.command(&["seek", &format!("{t:.6}"), "absolute+exact"])?;
+            let how = if self.next_exact {
+                "absolute+exact"
+            } else {
+                "absolute+keyframes"
+            };
+            b.command(&["seek", &format!("{t:.6}"), how])?;
         }
         Ok(())
     }
@@ -555,9 +620,105 @@ mod tests {
     }
 
     #[test]
-    fn shuttle_direction_change_restarts_at_1x() {
-        assert_eq!(Shuttle::Forward(8).press_j(), Shuttle::Backward(1));
-        assert_eq!(Shuttle::Backward(4).press_l(), Shuttle::Forward(1));
+    fn forward_press_steps_1_2_4() {
+        let m = mock();
+        let mut t = Transport::new();
+        let mut seen = Vec::new();
+        for i in 0..4 {
+            t.press_l(&m, f64::from(i)).unwrap();
+            seen.push(t.speed());
+        }
+        assert_eq!(seen, [1.0, 2.0, 4.0, 8.0]);
+        assert_eq!(m.last_set("speed").as_deref(), Some("8"));
+    }
+
+    #[test]
+    fn backward_press_steps_in_reverse() {
+        let m = mock();
+        let mut t = Transport::new();
+        let mut seen = Vec::new();
+        for i in 0..4 {
+            t.press_j(&m, f64::from(i)).unwrap();
+            seen.push(t.speed());
+        }
+        assert_eq!(seen, [-1.0, -2.0, -4.0, -8.0]);
+    }
+
+    #[test]
+    fn opposite_press_slows_then_stops_then_reverses() {
+        // Forward at 4x, then J: 2x, 1x, stopped, and only then backward at 1x.
+        let m = mock();
+        let mut t = Transport::new();
+        for i in 0..3 {
+            t.press_l(&m, f64::from(i)).unwrap();
+        }
+        assert_eq!(t.shuttle(), Shuttle::Forward(4));
+        let mut seen = Vec::new();
+        for i in 0..4 {
+            t.press_j(&m, 3.0 + f64::from(i)).unwrap();
+            seen.push(t.shuttle());
+        }
+        assert_eq!(
+            seen,
+            [
+                Shuttle::Forward(2),
+                Shuttle::Forward(1),
+                Shuttle::Stopped,
+                Shuttle::Backward(1)
+            ]
+        );
+        // The same rule the other way.
+        t.press_j(&m, 8.0).unwrap();
+        t.press_j(&m, 9.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Backward(4));
+        let mut seen = Vec::new();
+        for i in 0..4 {
+            t.press_l(&m, 10.0 + f64::from(i)).unwrap();
+            seen.push(t.shuttle());
+        }
+        assert_eq!(
+            seen,
+            [
+                Shuttle::Backward(2),
+                Shuttle::Backward(1),
+                Shuttle::Stopped,
+                Shuttle::Forward(1)
+            ]
+        );
+    }
+
+    #[test]
+    fn opposite_press_from_a_set_speed_slows_below_it() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.press_l(&m, 0.0).unwrap();
+        t.set_speed(&m, 2.5, 0.0).unwrap();
+        t.press_j(&m, 1.0).unwrap();
+        assert_eq!(t.speed(), 2.0);
+        t.set_speed(&m, 0.5, 2.0).unwrap();
+        t.press_j(&m, 3.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped, "nothing is slower than 0.5x");
+        assert_eq!(t.speed(), 1.0, "a stop clears the set speed");
+    }
+
+    #[test]
+    fn pause_press_while_paused_plays_forward() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.toggle(&m, 0.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Forward(1));
+        t.toggle(&m, 1.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        assert_eq!(m.last_set("pause").as_deref(), Some("yes"));
+        t.toggle(&m, 2.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Forward(1));
+        // A backward play pauses too, and the next press goes forward.
+        t.press_j(&m, 3.0).unwrap();
+        t.press_j(&m, 3.5).unwrap();
+        t.toggle(&m, 4.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        t.toggle(&m, 5.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Forward(1));
     }
 
     #[test]
@@ -673,6 +834,85 @@ mod tests {
         c.request(2.0);
         assert_eq!(c.poll(0.01), None);
         assert_eq!(c.poll(SeekCoalescer::MIN_INTERVAL + 0.001), Some(2.0));
+    }
+
+    fn loaded() -> (Mock, Transport) {
+        let m = mock();
+        let mut t = Transport::new();
+        t.file_loaded(&m);
+        (m, t)
+    }
+
+    #[test]
+    fn scrub_drag_uses_keyframe_seeks() {
+        let (m, mut t) = loaded();
+        for (i, x) in [1.0, 2.0, 3.0].into_iter().enumerate() {
+            t.scrub(&m, x, 1.0 + i as f64).unwrap();
+            t.on_event(&m, &Event::PlaybackRestart, 1.0 + i as f64)
+                .unwrap();
+        }
+        let seeks = m.seeks();
+        assert_eq!(seeks.len(), 3);
+        assert!(
+            seeks.iter().all(|s| s.ends_with("absolute+keyframes")),
+            "{seeks:?}"
+        );
+    }
+
+    #[test]
+    fn scrub_release_does_one_exact_seek() {
+        let (m, mut t) = loaded();
+        t.scrub(&m, 1.0, 1.0).unwrap();
+        t.on_event(&m, &Event::PlaybackRestart, 1.0).unwrap();
+        t.scrub(&m, 2.0, 1.1).unwrap();
+        t.on_event(&m, &Event::PlaybackRestart, 1.1).unwrap();
+        t.seek(&m, 2.5, 1.2).unwrap();
+        let exact: Vec<_> = m
+            .seeks()
+            .into_iter()
+            .filter(|s| s.ends_with("absolute+exact"))
+            .collect();
+        assert_eq!(exact.len(), 1, "{exact:?}");
+        assert!(exact[0].starts_with("seek 2.47"), "{exact:?}");
+    }
+
+    #[test]
+    fn coalescer_limits_hold_during_a_drag() {
+        let (m, mut t) = loaded();
+        t.scrub(&m, 1.0, 0.0).unwrap();
+        // Within the minimum interval nothing goes out, and only the last target is kept.
+        t.scrub(&m, 2.0, 0.01).unwrap();
+        t.scrub(&m, 3.0, 0.02).unwrap();
+        assert_eq!(m.seeks().len(), 1);
+        t.on_event(&m, &Event::PlaybackRestart, 0.03).unwrap();
+        t.tick(&m, 0.039).unwrap();
+        assert_eq!(m.seeks().len(), 1, "40 ms minimum");
+        t.tick(&m, 0.041).unwrap();
+        assert_eq!(m.seeks().len(), 2);
+        assert!(m.seeks()[1].starts_with("seek 3.0"));
+        // A lost restart does not block for ever: 250 ms maximum wait.
+        t.scrub(&m, 4.0, 0.1).unwrap();
+        assert_eq!(m.seeks().len(), 2);
+        t.tick(&m, 0.2).unwrap();
+        assert_eq!(m.seeks().len(), 2);
+        t.tick(&m, 0.30).unwrap();
+        assert_eq!(m.seeks().len(), 3);
+    }
+
+    #[test]
+    fn scrub_setting_defaults_to_fast() {
+        assert_eq!(ScrubMode::default(), ScrubMode::Speed);
+        let (m, mut t) = loaded();
+        t.scrub(&m, 1.0, 0.0).unwrap();
+        assert!(m.seeks()[0].ends_with("keyframes"));
+    }
+
+    #[test]
+    fn scrub_setting_exact_uses_exact_seeks() {
+        let (m, mut t) = loaded();
+        t.set_scrub_mode(ScrubMode::Quality);
+        t.scrub(&m, 1.0, 0.0).unwrap();
+        assert!(m.seeks()[0].ends_with("absolute+exact"), "{:?}", m.seeks());
     }
 
     #[test]
@@ -835,8 +1075,13 @@ mod tests {
         t.set_speed(&m, 1.5, 5.0).unwrap();
         t.press_l(&m, 6.0).unwrap();
         assert_eq!(t.speed(), 2.0);
-        // J restarts backward at 1x, K stops, and the readout follows each.
+        // J slows the forward play to 1x, stops it, then goes backward. The readout follows each.
         t.press_j(&m, 7.0).unwrap();
+        assert_eq!(t.speed(), 1.0);
+        assert!(t.shuttle().is_playing());
+        t.press_j(&m, 7.5).unwrap();
+        assert!(!t.shuttle().is_playing());
+        t.press_j(&m, 7.8).unwrap();
         assert_eq!(t.speed(), -1.0);
         t.press_j(&m, 8.0).unwrap();
         assert_eq!(t.speed(), -2.0);

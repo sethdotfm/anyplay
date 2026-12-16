@@ -196,6 +196,9 @@ pub struct Session {
     report: Option<VideoReport>,
     dropped_first_time: Option<f64>,
     drops: DropLog,
+    /// A seek command went out since the last `file_view`.
+    seek_sent: bool,
+    epoch: std::time::Instant,
     /// Faults that clear on their own: a kind and when it was noted.
     transient: Vec<(FaultKind, Instant)>,
     /// The IN and OUT points. Not saved: they last until the file closes.
@@ -265,6 +268,8 @@ impl Session {
             report: None,
             dropped_first_time: None,
             drops: DropLog::default(),
+            seek_sent: false,
+            epoch: std::time::Instant::now(),
             transient: Vec::new(),
             range: Range::default(),
             range_loudness: RangeLoudness::default(),
@@ -313,6 +318,9 @@ impl Session {
     /// A transport command. Only a Ready session takes one: before the first frame there is
     /// nothing to play, and after a failure there is no player.
     pub fn command(&mut self, cmd: Cmd, now: f64) {
+        if matches!(cmd, Cmd::SeekTo(_) | Cmd::Scrub(_)) {
+            self.seek_sent = true;
+        }
         if matches!(self.state, State::Ready { .. })
             && let Some(p) = self.player.as_mut()
         {
@@ -753,7 +761,9 @@ impl Session {
         } else {
             self.dropped_first_time = None;
         }
-        self.drops.observe(dropped, position);
+        let seeking = std::mem::take(&mut self.seek_sent);
+        let now = self.epoch.elapsed().as_secs_f64();
+        self.drops.observe_at(dropped, position, seeking, now);
         let ext = self
             .path()
             .and_then(|p| p.extension())

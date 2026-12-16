@@ -6,7 +6,7 @@ use anyplay_app::settings::{
 use anyplay_capture::{AudioInput, Camera, Devices, Mode, Permission};
 use anyplay_player::Options;
 use anyplay_ui::action::Setting;
-use anyplay_ui::model::{AlphaBackground, Ballistics};
+use anyplay_ui::model::{AlphaBackground, Ballistics, ScrubMode};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -125,6 +125,7 @@ fn settings_round_trip() {
         alpha_background: AlphaBackground::Gray,
         ballistics: Ballistics::PpmII,
         meter_height: Some(310),
+        scrub: ScrubMode::Quality,
     };
     let dv = devices();
     let mut m = Memory::default();
@@ -526,6 +527,40 @@ fn meter_height_is_saved_and_loaded() {
     p.set_meter_height(Some(f32::NAN), &Memory::default());
     assert_eq!(p.settings.meter_height, None);
     let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn scrub_setting_is_saved_and_loaded() {
+    let d = dir("scrub");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    let store = Store::new(path.clone());
+    for mode in ScrubMode::ALL {
+        let s = Settings {
+            scrub: mode,
+            ..Settings::default()
+        };
+        store.save(&s, &Memory::default()).unwrap();
+        assert_eq!(store.load().0.scrub, mode, "{mode:?}");
+    }
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(v["scrub"], "quality");
+    // A file from before the setting, or a bad value, gives SPEED.
+    for text in [
+        r#"{"play_on_open": true}"#,
+        r#"{"scrub": "SPEED"}"#,
+        r#"{"scrub": 3}"#,
+    ] {
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(store.load().0.scrub, ScrubMode::Speed, "{text}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn scrub_setting_defaults_to_fast() {
+    assert_eq!(Settings::default().scrub, ScrubMode::Speed);
 }
 
 #[test]

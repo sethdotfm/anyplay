@@ -118,6 +118,9 @@ peak
 permission
 pixel
 play
+pause
+hold
+dial
 player
 press
 primaries
@@ -218,3 +221,5 @@ vu
 ppm
 i
 ii
+scrub
+quality

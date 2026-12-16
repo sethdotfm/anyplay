@@ -1,6 +1,6 @@
 //! What the UI asks `app` to do. The UI never changes the session itself.
 
-use crate::model::{AlphaBackground, AlphaView, Ballistics, FaultKind, Tab};
+use crate::model::{AlphaBackground, AlphaView, Ballistics, FaultKind, ScrubMode, Tab};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -8,10 +8,11 @@ pub enum Action {
     OpenFileDialog,
     OpenCamera,
     Close,
-    Play,
-    Stop,
+    /// PAUSE and Space: hold the picture, or play forward at 1x when paused.
+    Pause,
+    /// BACKWARD and J: backward at 1x, then 2x, 4x and 8x. During a forward play it slows the play.
     PlayBackward,
-    /// L: play forward at 1x, then 2x, 4x and 8x with each more press.
+    /// FORWARD and L: forward at 1x, then 2x, 4x and 8x. During a backward play it slows the play.
     ShuttleForward,
     /// From the speed button: the speed of the current play, or of the next PLAY while stopped.
     /// Negative is backward.
@@ -89,4 +90,5 @@ pub enum Setting {
     AudioOutput(usize),
     AlphaBackground(AlphaBackground),
     Ballistics(Ballistics),
+    Scrub(ScrubMode),
 }

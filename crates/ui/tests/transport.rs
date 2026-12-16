@@ -4,6 +4,7 @@ use anyplay_ui::action::Action;
 use anyplay_ui::model::*;
 use anyplay_ui::panels::{timeline, transport};
 use anyplay_ui::shell::{Cx, Regions, ViewState, child_ui};
+use anyplay_ui::widgets::speed_dial;
 use anyplay_ui::{fonts, labels, testing, theme};
 use common::*;
 use egui::{Pos2, Rect, vec2};
@@ -31,7 +32,8 @@ fn transport_buttons_return_actions() {
         (labels::GO_TO_START, Action::GoToStart),
         (labels::STEP_BACK, Action::StepBack),
         (labels::PLAY_BACKWARD, Action::PlayBackward),
-        (labels::PLAY, Action::Play),
+        (labels::PAUSE, Action::Pause),
+        (labels::PLAY_FORWARD, Action::ShuttleForward),
         (labels::STEP_FORWARD, Action::StepForward),
         (labels::GO_TO_END, Action::GoToEnd),
     ];
@@ -41,26 +43,27 @@ fn transport_buttons_return_actions() {
         assert_eq!(h.state().actions.len(), n + 1, "{label}");
         assert_eq!(h.state().actions.last(), Some(action), "{label}");
     }
-    // While playing, the 96 px button is STOP and returns Stop.
+    // PAUSE keeps its label and action while a play runs.
     let mut h = band(playing(), W1440);
-    assert!(h.query_by_label(labels::PLAY).is_none());
-    h.get_by_label(labels::STOP).click();
+    h.get_by_label(labels::PAUSE).click();
     h.run();
-    assert_eq!(h.state().actions, [Action::Stop]);
+    assert_eq!(h.state().actions, [Action::Pause]);
 }
 
+const SEVEN: [&str; 7] = [
+    labels::GO_TO_START,
+    labels::STEP_BACK,
+    labels::PLAY_BACKWARD,
+    labels::PAUSE,
+    labels::PLAY_FORWARD,
+    labels::STEP_FORWARD,
+    labels::GO_TO_END,
+];
+
 #[test]
-fn transport_has_the_six_buttons_of_the_mock() {
+fn transport_has_seven_buttons_in_order() {
     let h = band(testing::normal_file(), W1440);
-    let order = [
-        labels::GO_TO_START,
-        labels::STEP_BACK,
-        labels::PLAY_BACKWARD,
-        labels::PLAY,
-        labels::STEP_FORWARD,
-        labels::GO_TO_END,
-    ];
-    let rects: Vec<Rect> = order.iter().map(|l| h.get_by_label(l).rect()).collect();
+    let rects: Vec<Rect> = SEVEN.iter().map(|l| h.get_by_label(l).rect()).collect();
     for pair in rects.windows(2) {
         assert_eq!(
             pair[1].left() - pair[0].right(),
@@ -68,26 +71,63 @@ fn transport_has_the_six_buttons_of_the_mock() {
             "gap between buttons"
         );
     }
-    assert!(
-        h.query_by_label(labels::PLAY_FORWARD).is_none(),
-        "L is a key, not a button"
-    );
-    assert!(
-        h.query_by_label(labels::STOP).is_none(),
-        "no separate STOP button"
-    );
+    // PAUSE is one button for the whole play: no PLAY or STOP button comes and goes.
+    for state in [testing::normal_file(), playing()] {
+        let h = band(state, W1440);
+        for gone in [labels::PLAY, labels::STOP] {
+            assert!(h.query_by_label(gone).is_none(), "{gone}");
+        }
+        assert_eq!(h.query_all_by_label(labels::PAUSE).count(), 1);
+    }
+}
+
+#[test]
+fn seven_buttons_fit_at_1280() {
+    let mut vm = drop_frame();
+    vm.transport.timecode = "~10:04:41;13".into();
+    vm.transport.frame_approximate = true;
+    let mut h = band(vm, W1280);
+    h.run();
+    let r = region(W1280).transport;
+    let rects: Vec<Rect> = SEVEN.iter().map(|l| h.get_by_label(l).rect()).collect();
+    for (label, rect) in SEVEN.iter().zip(&rects) {
+        assert!(r.contains_rect(*rect), "{label}: {rect:?}");
+    }
+    // SPEED and the readout follow the buttons and nothing overlaps them.
+    let speed = speed_button(&h);
+    let end = rects[6].right();
+    assert!(speed.left() > end, "SPEED over the buttons");
+    for (text, rect) in text_rects(&h) {
+        if rect.right() > end && !speed.contains_rect(rect) {
+            assert!(
+                rect.left() >= end,
+                "{text:?} overlaps the buttons: {rect:?}"
+            );
+        }
+    }
+    // The labels fit their buttons (the fit rule of ticket 075): no caption is cut.
+    for (label, caption) in [
+        (labels::PLAY_BACKWARD, "BACKWARD"),
+        (labels::PAUSE, "PAUSE"),
+        (labels::PLAY_FORWARD, "FORWARD"),
+    ] {
+        let button = h.get_by_label(label).rect();
+        let cap = text_rect(&h, caption);
+        assert!(cap.width() <= button.width() - 6.0, "{label}: {cap:?}");
+    }
 }
 
 #[test]
 fn transport_button_sizes() {
     let h = band(testing::normal_file(), W1440);
     let expected = [
-        (labels::GO_TO_START, 56.0),
-        (labels::STEP_BACK, 56.0),
-        (labels::PLAY_BACKWARD, 72.0),
-        (labels::PLAY, 96.0),
-        (labels::STEP_FORWARD, 56.0),
-        (labels::GO_TO_END, 56.0),
+        (labels::GO_TO_START, 44.0),
+        (labels::STEP_BACK, 44.0),
+        (labels::PLAY_BACKWARD, 66.0),
+        (labels::PAUSE, 44.0),
+        (labels::PLAY_FORWARD, 66.0),
+        (labels::STEP_FORWARD, 44.0),
+        (labels::GO_TO_END, 44.0),
     ];
     for (label, width) in expected {
         let r = h.get_by_label(label).rect();
@@ -121,32 +161,35 @@ fn transport_active_button_is_selected() {
     let mut h = band(playing(), W1440);
     h.run();
     assert!(
-        is_selected(&h, labels::STOP),
-        "the toggle is selected while playing"
+        is_selected(&h, labels::PLAY_FORWARD),
+        "FORWARD is selected while a forward play runs"
     );
     assert!(!is_selected(&h, labels::PLAY_BACKWARD));
+    assert!(!is_selected(&h, labels::PAUSE));
 
     let mut h = band(testing::normal_file(), W1440);
     h.run();
-    assert!(
-        !is_selected(&h, labels::PLAY),
-        "nothing is selected on a held frame"
-    );
+    for label in SEVEN {
+        assert!(
+            !is_selected(&h, label),
+            "{label}: nothing is selected on a held frame"
+        );
+    }
 
     let mut vm = playing();
     vm.transport.speed = -2.0;
     let mut h = band(vm, W1440);
     h.run();
     assert!(is_selected(&h, labels::PLAY_BACKWARD));
-    assert!(!is_selected(&h, labels::STOP));
+    assert!(!is_selected(&h, labels::PLAY_FORWARD));
 
     let mut vm = playing();
     vm.transport.speed = 4.0;
     let mut h = band(vm, W1440);
     h.run();
     assert!(
-        is_selected(&h, labels::STOP),
-        "a forward shuttle shows STOP, selected"
+        is_selected(&h, labels::PLAY_FORWARD),
+        "a forward shuttle selects FORWARD"
     );
 }
 
@@ -418,7 +461,8 @@ fn live_mode_draws_no_transport_buttons() {
         labels::GO_TO_START,
         labels::STEP_BACK,
         labels::PLAY_BACKWARD,
-        labels::PLAY,
+        labels::PAUSE,
+        labels::PLAY_FORWARD,
         labels::STEP_FORWARD,
         labels::GO_TO_END,
         labels::SPEED,
@@ -559,15 +603,6 @@ fn timeline_draws_the_tick_labels_in_text_secondary() {
 // double-click window (egui's 0.3 s) is measured in frames that the test controls.
 
 const DT: f32 = 0.05;
-const DOUBLE_CLICK: f32 = 0.3;
-const MENU: [(f32, &str); 6] = [
-    (0.25, "0.25\u{00d7}"),
-    (0.5, "0.50\u{00d7}"),
-    (1.0, "1.00\u{00d7}"),
-    (1.5, "1.50\u{00d7}"),
-    (2.0, "2.00\u{00d7}"),
-    (4.0, "4.00\u{00d7}"),
-];
 
 /// The panel harness of `common` with a fixed frame time.
 fn harness_dt<'a>(
@@ -657,210 +692,222 @@ fn speeds(h: &Harness<Panel>) -> Vec<f32> {
         .collect()
 }
 
-fn menu_open(h: &Harness<Panel>) -> bool {
-    let shown = MENU
-        .iter()
-        .filter(|(_, l)| h.query_by_label(l).is_some())
-        .count();
-    assert!(shown == 0 || shown == MENU.len(), "{shown} menu entries");
-    assert_eq!(h.state().view.speed_menu, shown > 0, "view state and menu");
-    shown > 0
+fn dial<'a>(h: &Harness<'a, Panel>) -> Option<Rect> {
+    h.query_by_label(labels::SPEED_DIAL).map(|n| n.rect())
 }
 
-/// Frames after a release that still end inside the double-click window.
-fn frames_inside_window() -> usize {
-    (DOUBLE_CLICK / DT) as usize - 2
+/// Presses the speed button and holds it long enough for the dial.
+fn hold(h: &mut Harness<Panel>) -> Pos2 {
+    let c = speed_button(h).center();
+    press(h, c);
+    frames(h, 7);
+    assert!(dial(h).is_some(), "the hold did not open the dial");
+    c
 }
 
-#[test]
-fn speed_drag_right_raises_speed_in_steps() {
-    let mut h = speed_band(1.0, W1440);
-    let c = speed_button(&h).center();
-    press(&mut h, c);
-    move_to(&mut h, c + vec2(11.0, 0.0));
-    assert!(speeds(&h).is_empty(), "less than one 12 px step");
-    move_to(&mut h, c + vec2(12.0, 0.0));
-    move_to(&mut h, c + vec2(30.0, 0.0));
-    move_to(&mut h, c + vec2(36.0, 0.0));
-    move_to(&mut h, c + vec2(-12.0, 0.0));
-    release(&mut h, c + vec2(-12.0, 0.0));
-    assert_eq!(speeds(&h), [1.25, 1.5, 1.75, 0.75]);
-    frames(&mut h, 10);
-    assert!(!menu_open(&h), "a drag never opens the menu");
-    assert!(h.state().view.speed_drag.is_none());
-
-    // A drag that starts while playing backward keeps the sign: right is faster backward.
-    let mut h = speed_band(-2.0, W1440);
-    let c = speed_button(&h).center();
-    press(&mut h, c);
-    move_to(&mut h, c + vec2(24.0, 0.0));
-    move_to(&mut h, c + vec2(-12.0, 0.0));
-    release(&mut h, c + vec2(-12.0, 0.0));
-    assert_eq!(speeds(&h), [-2.5, -1.75]);
-
-    // The same works at the smallest window, where the band is tight.
-    let mut h = speed_band(1.0, W1280);
-    let c = speed_button(&h).center();
-    press(&mut h, c);
-    move_to(&mut h, c + vec2(24.0, 0.0));
-    release(&mut h, c + vec2(24.0, 0.0));
-    assert_eq!(speeds(&h), [1.5]);
+fn commit_after(from: f32, sweep: f32) -> Vec<f32> {
+    // `sweep` is in speed units: the pointer moves that share of the ruler.
+    let mut h = speed_band(from, W1280);
+    let c = hold(&mut h);
+    let ruler = speed_dial::ruler_width(dial(&h).unwrap());
+    let to = c + vec2(sweep / 3.75 * ruler, 0.0);
+    move_to(&mut h, to);
+    release(&mut h, to);
+    speeds(&h)
 }
 
-#[test]
-fn speed_drag_clamps_to_range() {
-    let mut h = speed_band(1.0, W1440);
-    let c = speed_button(&h).center();
-    press(&mut h, c);
-    for x in [100.0, 400.0, 1000.0] {
-        move_to(&mut h, Pos2::new(c.x + x, c.y));
+fn near(got: &[f32], want: &[f32]) {
+    assert_eq!(got.len(), want.len(), "{got:?} vs {want:?}");
+    for (g, w) in got.iter().zip(want) {
+        assert!((g - w).abs() < 0.006, "{got:?} vs {want:?}");
     }
-    assert_eq!(speeds(&h).last(), Some(&4.0), "4x at most");
-    for x in [-100.0, -400.0, -1000.0] {
-        move_to(&mut h, Pos2::new(c.x + x, c.y));
-    }
-    release(&mut h, Pos2::new(c.x - 1000.0, c.y));
-    assert_eq!(speeds(&h).last(), Some(&0.25), "0.25x at least");
-    assert!(
-        speeds(&h).iter().all(|s| (0.25..=4.0).contains(s)),
-        "{:?}",
-        speeds(&h)
-    );
-    // Each value is sent once: the same step does not repeat.
-    let all = speeds(&h);
-    assert!(all.windows(2).all(|w| w[0] != w[1]), "{all:?}");
-
-    // J at 8x is past the range: a drag starts from 4x backward and stays in range.
-    let mut h = speed_band(-8.0, W1440);
-    let c = speed_button(&h).center();
-    press(&mut h, c);
-    move_to(&mut h, c + vec2(-12.0, 0.0));
-    move_to(&mut h, c + vec2(48.0, 0.0));
-    release(&mut h, c + vec2(48.0, 0.0));
-    assert_eq!(speeds(&h), [-3.75, -4.0]);
 }
 
 #[test]
-fn speed_small_press_is_a_click() {
-    for (dx, dy) in [(3.0, 0.0), (-3.0, 2.0), (0.0, 3.5)] {
-        let mut h = speed_band(1.0, W1440);
-        let c = speed_button(&h).center();
-        press(&mut h, c);
-        move_to(&mut h, c + vec2(dx, dy));
-        release(&mut h, c + vec2(dx, dy));
-        assert!(speeds(&h).is_empty(), "({dx}, {dy}) changed the speed");
-        frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
-        assert!(menu_open(&h), "({dx}, {dy}) is a click and opens the menu");
-    }
-    // 4 px of travel starts the drag: no step yet, and no menu.
-    let mut h = speed_band(1.0, W1440);
-    let c = speed_button(&h).center();
-    press(&mut h, c);
-    move_to(&mut h, c + vec2(4.0, 0.0));
-    release(&mut h, c + vec2(4.0, 0.0));
-    frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
-    assert!(speeds(&h).is_empty());
-    assert!(!menu_open(&h), "a 4 px drag is not a click");
-}
-
-#[test]
-fn speed_click_opens_menu_after_double_click_time() {
-    let mut h = speed_band(1.0, W1440);
-    let c = speed_button(&h).center();
-    click(&mut h, c);
-    // egui has already reported the click here. The menu waits, because a second press may follow.
-    assert!(!menu_open(&h), "the menu opened on the first click");
-    frames(&mut h, frames_inside_window());
-    assert!(
-        !menu_open(&h),
-        "the menu opened inside the double-click time"
-    );
-    frames(&mut h, 3);
-    assert!(menu_open(&h), "no menu after the double-click time");
-    assert!(speeds(&h).is_empty(), "a click alone sets no speed");
-    // The menu sits above the button, inside the window, in menu order.
-    let mut h = speed_band(1.0, W1280);
-    let b = speed_button(&h);
-    click(&mut h, b.center());
-    frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
-    assert!(menu_open(&h));
-    let rects: Vec<Rect> = MENU.iter().map(|(_, l)| h.get_by_label(l).rect()).collect();
-    for r in &rects {
-        assert!(r.bottom() <= b.top(), "{r:?} covers the button {b:?}");
-        assert!(
-            r.right() <= W1280[0] && r.top() >= 0.0,
-            "{r:?} off the window"
-        );
-        assert_eq!(r.height(), theme::SPEED_MENU_ROW_H);
-    }
-    assert!(rects.windows(2).all(|w| w[0].bottom() <= w[1].top()));
-    // The current speed is the selected entry.
-    assert!(strokes_at(&h, h.get_by_label("1.00\u{00d7}").rect()).contains(&theme::LATCH));
-    assert!(!strokes_at(&h, h.get_by_label("2.00\u{00d7}").rect()).contains(&theme::LATCH));
-    // While the menu is open the button shows the selected state.
-    assert!(strokes_at(&h, b).contains(&theme::LATCH));
-}
-
-#[test]
-fn speed_menu_pick_sets_speed() {
-    for (value, label) in MENU {
-        let mut h = speed_band(1.0, W1440);
+fn speed_click_cycles_the_presets() {
+    for (from, want) in [
+        (1.0, 1.25),
+        (1.25, 1.5),
+        (1.5, 2.0),
+        (2.0, 4.0),
+        (4.0, 0.5),
+        (0.5, 0.75),
+        (0.75, 1.0),
+        (-1.0, -1.25),
+    ] {
+        let mut h = speed_band(from, W1440);
         let c = speed_button(&h).center();
         click(&mut h, c);
-        frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
-        assert!(menu_open(&h));
-        h.get_by_label(label).click();
-        h.run();
-        assert_eq!(speeds(&h), [value], "{label}");
-        assert!(!menu_open(&h), "{label}: the menu stays open");
+        frames(&mut h, 8);
+        assert_eq!(speeds(&h), [want], "from {from}");
+        assert!(dial(&h).is_none());
     }
-    // A press outside closes the menu and sets nothing.
-    let mut h = speed_band(1.0, W1440);
-    let c = speed_button(&h).center();
-    click(&mut h, c);
-    frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
-    let outside = region(W1440).picture.center();
-    click(&mut h, outside);
-    assert!(!menu_open(&h));
-    // A press on the button closes it too, and that click does not open it again.
-    click(&mut h, c);
-    frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
-    assert!(menu_open(&h));
-    click(&mut h, c);
-    frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
-    assert!(!menu_open(&h), "the closing click opened the menu again");
-    // Esc closes it.
-    click(&mut h, c);
-    frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
-    assert!(menu_open(&h));
-    h.key_press(egui::Key::Escape);
-    h.step();
-    assert!(!menu_open(&h));
-    assert!(speeds(&h).is_empty());
 }
 
 #[test]
-fn speed_double_click_resets_to_1x_without_menu() {
-    for speed in [2.0, 0.25, -4.0] {
-        let mut h = speed_band(speed, W1440);
+fn speed_click_from_an_off_list_value_goes_to_the_next_above() {
+    for (from, want) in [
+        (1.1, 1.25),
+        (0.3, 0.5),
+        (3.0, 4.0),
+        (1.99, 2.0),
+        (-0.6, -0.75),
+    ] {
+        let mut h = speed_band(from, W1440);
         let c = speed_button(&h).center();
         click(&mut h, c);
-        click(&mut h, c);
-        assert_eq!(speeds(&h), [1.0], "from {speed}");
-        frames(&mut h, 2 * (DOUBLE_CLICK / DT) as usize);
-        assert!(
-            !menu_open(&h),
-            "from {speed}: the double click opened the menu"
-        );
-        assert_eq!(speeds(&h), [1.0]);
+        assert_eq!(speeds(&h), [want], "from {from}");
     }
-    // A second click after the window is a new click: the first one has opened the menu by then.
+}
+
+#[test]
+fn speed_hold_opens_the_dial() {
+    let mut h = speed_band(1.0, W1440);
+    let c = speed_button(&h).center();
+    press(&mut h, c);
+    frames(&mut h, 2);
+    assert!(dial(&h).is_none(), "0.15 s is still a press");
+    frames(&mut h, 5);
+    assert!(dial(&h).is_some(), "0.35 s is a hold");
+    assert!(speeds(&h).is_empty(), "nothing is sent until the release");
+}
+
+#[test]
+fn speed_sideways_move_opens_the_dial() {
+    let mut h = speed_band(1.0, W1440);
+    let c = speed_button(&h).center();
+    press(&mut h, c);
+    move_to(&mut h, c + vec2(7.0, 0.0));
+    assert!(dial(&h).is_none(), "7 px is a click");
+    move_to(&mut h, c + vec2(9.0, 0.0));
+    // An area shows from the frame after it is first laid out.
+    frames(&mut h, 1);
+    assert!(dial(&h).is_some(), "9 px opens it");
+    // A move up or down does not open it.
+    let mut h = speed_band(1.0, W1440);
+    press(&mut h, c);
+    move_to(&mut h, c + vec2(0.0, -30.0));
+    assert!(dial(&h).is_none());
+}
+
+#[test]
+fn speed_dial_is_relative_to_the_start_speed() {
+    near(&commit_after(1.0, 1.0), &[2.0]);
+    near(&commit_after(2.0, 1.0), &[3.0]);
+    near(&commit_after(2.0, -1.0), &[1.0]);
+    near(&commit_after(-1.0, 1.0), &[-2.0]);
+    // A sweep of the whole ruler reaches the end, and the range holds past it.
+    near(&commit_after(1.0, 10.0), &[4.0]);
+    near(&commit_after(1.0, -10.0), &[0.25]);
+}
+
+#[test]
+fn speed_dial_snaps_within_0_03_of_a_quarter_step() {
+    near(&commit_after(1.0, 0.27), &[1.25]);
+    near(&commit_after(1.0, 0.52), &[1.5]);
+}
+
+#[test]
+fn speed_dial_rounds_to_0_01_elsewhere() {
+    near(&commit_after(1.0, 0.34), &[1.34]);
+    near(&commit_after(1.0, 0.1), &[1.1]);
+}
+
+#[test]
+fn speed_double_click_resets_to_1x() {
     let mut h = speed_band(2.0, W1440);
     let c = speed_button(&h).center();
     click(&mut h, c);
-    frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
-    assert!(menu_open(&h));
+    frames(&mut h, 1);
+    click(&mut h, c);
+    frames(&mut h, 10);
+    assert_eq!(
+        speeds(&h),
+        [4.0, 1.0],
+        "the first press cycles, the second resets"
+    );
+    assert!(dial(&h).is_none());
+    // A second press after the window is a new click.
+    let mut h = speed_band(2.0, W1440);
+    click(&mut h, c);
+    frames(&mut h, 10);
+    click(&mut h, c);
+    assert_eq!(speeds(&h), [4.0, 4.0]);
+}
+
+#[test]
+fn speed_hold_release_does_not_cycle() {
+    let mut h = speed_band(1.0, W1440);
+    let c = hold(&mut h);
+    release(&mut h, c);
+    frames(&mut h, 8);
+    assert!(
+        speeds(&h).is_empty(),
+        "a hold that ends where it began changes nothing"
+    );
+    assert!(dial(&h).is_none(), "release closes the dial");
+    // A drag that moved and came back does not cycle either.
+    let mut h = speed_band(1.0, W1440);
+    let c = speed_button(&h).center();
+    press(&mut h, c);
+    move_to(&mut h, c + vec2(40.0, 0.0));
+    move_to(&mut h, c);
+    release(&mut h, c);
     assert!(speeds(&h).is_empty());
+}
+
+#[test]
+fn speed_dial_does_not_cover_the_timeline() {
+    for size in [W1440, W1280] {
+        let mut h = speed_band(1.0, size);
+        hold(&mut h);
+        let d = dial(&h).unwrap();
+        let regions = region(size);
+        assert!(regions.transport.contains_rect(d), "{size:?}: {d:?}");
+        assert!(
+            !d.intersects(regions.timeline),
+            "{size:?}: {d:?} over the timeline"
+        );
+        assert!(
+            d.width() >= 400.0,
+            "{size:?}: the dial is wide enough to be fine"
+        );
+    }
+}
+
+#[test]
+fn speed_readout_digits_are_centered() {
+    for speed in [1.0, 0.75, 4.0, -2.0, -2.75] {
+        for size in [W1440, W1280] {
+            let h = speed_band(speed, size);
+            let b = speed_button(&h);
+            let want = transport::speed_text(speed);
+            let (_, r) = text_rects(&h)
+                .into_iter()
+                .find(|(t, _)| t.trim() == want.trim())
+                .unwrap_or_else(|| panic!("no value for {speed}"));
+            assert!(
+                (r.center().x - b.center().x).abs() <= 0.6,
+                "{speed} at {size:?}: text {r:?} is off the center of {b:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn speed_hover_names_the_gestures() {
+    for word in ["Press", "Hold", "drag", "Press two times"] {
+        assert!(labels::HELP_SPEED.contains(word), "{word}");
+    }
+    let mut h = speed_band(1.0, W1440);
+    let c = speed_button(&h).center();
+    h.hover_at(c);
+    frames(&mut h, 30);
+    assert!(
+        texts(&h).iter().any(|t| t == labels::HELP_SPEED),
+        "no tip: {:?}",
+        texts(&h)
+    );
 }
 
 #[test]
@@ -932,46 +979,12 @@ fn speed_readout_keeps_its_size_for_every_value() {
         let (b, f, w) = sizes(speed);
         assert_eq!(b, box_size, "{speed}: box");
         assert_eq!(f, font, "{speed}: type size");
-        // The sign column is reserved, so a minus sign adds no width.
-        assert_eq!(w, width, "{speed}: text width");
-    }
-}
-
-#[test]
-fn speed_menu_shows_every_value() {
-    let mut h = speed_band(1.0, W1280);
-    let c = speed_button(&h).center();
-    click(&mut h, c);
-    frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
-    assert!(menu_open(&h));
-    let rects = text_rects(&h);
-    for (_, label) in MENU {
-        let (_, r) = rects
-            .iter()
-            .find(|(t, _)| t == label)
-            .unwrap_or_else(|| panic!("{label} not painted: {rects:?}"));
-        let row = h.get_by_label(label).rect();
+        // The visible text is centered, so a minus sign adds one Mono digit of width.
         assert!(
-            row.contains_rect(*r),
-            "{label} {r:?} is cut by its row {row:?}"
+            (w - width).abs() <= width / 5.0 + 0.5,
+            "{speed}: text width {w}"
         );
     }
-}
-
-#[test]
-fn speed_menu_is_as_wide_as_the_button() {
-    let mut h = speed_band(1.0, W1280);
-    let b = speed_button(&h);
-    click(&mut h, b.center());
-    frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
-    assert!(menu_open(&h));
-    let rows: Vec<Rect> = MENU.iter().map(|(_, l)| h.get_by_label(l).rect()).collect();
-    let edge = theme::MENU_PAD + 1.0;
-    let left = rows.iter().map(|r| r.left()).fold(f32::MAX, f32::min);
-    let right = rows.iter().map(|r| r.right()).fold(f32::MIN, f32::max);
-    assert_eq!(right - left + 2.0 * edge, b.width());
-    assert_eq!(right + edge, b.right(), "right edges line up");
-    assert!(rows.iter().all(|r| r.height() == theme::SPEED_MENU_ROW_H));
 }
 
 #[test]
@@ -984,11 +997,9 @@ fn speed_button_size_and_place() {
             (theme::BUTTON_SPEED_WIDTH, theme::AP_TRANSPORT_H)
         );
         let r = region(size).transport;
-        assert_eq!(
-            b.right(),
-            r.right() - theme::SPACE_5,
-            "{size:?}: at the right end"
-        );
+        // SPEED follows the buttons, one gap after END.
+        let end = h.get_by_label(labels::GO_TO_END).rect();
+        assert_eq!(b.left() - end.right(), theme::SPACE_4, "{size:?}");
         assert_eq!(b.center().y, r.center().y);
     }
     // Disabled in live: no button to press.
@@ -998,25 +1009,25 @@ fn speed_button_size_and_place() {
 }
 
 #[test]
-fn readout_fits_beside_the_speed_button_with_vfr_mark() {
+fn readout_fits_beside_the_loop_button_with_vfr_mark() {
     for size in [W1440, W1280] {
         let mut vm = drop_frame();
         vm.transport.timecode = "~10:04:41;13".into();
         let mut h = band(vm, size);
         h.run();
-        let b = speed_button(&h);
-        let buttons_right = h.get_by_label(labels::GO_TO_END).rect().right();
+        let r = region(size).transport;
+        let loop_right = h.get_by_label(labels::LOOP).rect().right();
         for (text, rect) in text_rects(&h) {
-            if b.contains_rect(rect) || rect.right() <= buttons_right {
+            if rect.right() <= loop_right {
                 continue;
             }
             assert!(
-                rect.right() <= b.left(),
-                "{size:?}: {text:?} runs under the speed button"
+                rect.left() >= loop_right,
+                "{size:?}: {text:?} overlaps LOOP"
             );
             assert!(
-                rect.left() >= buttons_right,
-                "{size:?}: {text:?} overlaps the buttons"
+                rect.right() <= r.right() - theme::SPACE_5 + 0.5,
+                "{size:?}: {text:?} runs past the band"
             );
         }
     }
@@ -1042,7 +1053,8 @@ fn transport_buttons_have_captions() {
             (labels::GO_TO_START, "START", None),
             (labels::STEP_BACK, "FRAME", Some("\u{2212}1")),
             (labels::PLAY_BACKWARD, "BACKWARD", None),
-            (labels::PLAY, "PLAY", None),
+            (labels::PAUSE, "PAUSE", None),
+            (labels::PLAY_FORWARD, "FORWARD", None),
             (labels::STEP_FORWARD, "FRAME", Some("+1")),
             (labels::GO_TO_END, "END", None),
         ];
@@ -1065,7 +1077,7 @@ fn transport_buttons_have_captions() {
                 "{label}: caption color"
             );
             assert!(
-                cap.width() <= button.width() - 8.0,
+                cap.width() <= button.width() - 6.0,
                 "{label}: caption {cap:?} is too wide for {button:?}"
             );
             match glyph {
@@ -1101,26 +1113,20 @@ fn text_color_in<S>(h: &Harness<S>, region: Rect, text: &str) -> Option<egui::Co
 }
 
 #[test]
-fn play_button_reads_stop_during_a_play() {
-    let mut h = band(testing::normal_file(), W1440);
-    h.run();
-    let play = h.get_by_label(labels::PLAY).rect();
-    assert!(texts(&h).iter().any(|t| t == "PLAY"));
-    assert!(!texts(&h).iter().any(|t| t == "STOP"));
-    let flat = polygon_fills_in(&h, play).len();
-    assert_eq!(flat, 1, "a triangle");
-
-    let mut h = band(playing(), W1440);
-    h.run();
-    let stop = h.get_by_label(labels::STOP).rect();
-    assert_eq!(stop.width(), 96.0, "same box as PLAY");
-    let all = texts(&h);
-    assert!(all.iter().any(|t| t == "STOP"), "{all:?}");
-    assert!(!all.iter().any(|t| t == "PLAY"), "{all:?}");
-    assert_eq!(polygon_fills_in(&h, stop).len(), 1, "one square");
-    h.get_by_label(labels::STOP).click();
-    h.run();
-    assert_eq!(h.state().actions, [Action::Stop]);
+fn pause_button_keeps_its_label_during_a_play() {
+    for vm in [testing::normal_file(), playing()] {
+        let mut h = band(vm, W1440);
+        h.run();
+        let pause = h.get_by_label(labels::PAUSE).rect();
+        assert_eq!(pause.width(), 44.0);
+        let all = texts(&h);
+        assert!(all.iter().any(|t| t == "PAUSE"), "{all:?}");
+        for gone in ["PLAY", "STOP"] {
+            assert!(!all.iter().any(|t| t == gone), "{gone}: {all:?}");
+        }
+        // Two bars.
+        assert_eq!(polygon_fills_in(&h, pause).len(), 2);
+    }
 }
 
 fn caption_of(h: &Harness<Panel>) -> (String, egui::Color32) {
@@ -1188,9 +1194,12 @@ fn transport_fits_at_1280_with_no_shrink() {
             labels::GO_TO_START,
             labels::STEP_BACK,
             labels::PLAY_BACKWARD,
-            labels::PLAY,
+            labels::PAUSE,
+            labels::PLAY_FORWARD,
             labels::STEP_FORWARD,
             labels::GO_TO_END,
+            labels::SPEED,
+            labels::LOOP,
         ];
         let rects: Vec<Rect> = order.iter().map(|l| h.get_by_label(l).rect()).collect();
         let between: Vec<f32> = rects
@@ -1199,41 +1208,17 @@ fn transport_fits_at_1280_with_no_shrink() {
             .collect();
         let r = region(size).transport;
         assert_eq!(r.height(), 80.0);
-        let speed = speed_button(&h);
-        let readout_left = rects[5].right() + theme::SPACE_6;
+        let readout_left = rects[8].right() + theme::SPACE_4;
         let line = text_rect(&h, "FRAME ~300");
         let tc = text_rect(&h, "~10:04:41;13");
         for rect in [line, tc] {
             assert!(rect.left() >= readout_left - 0.5, "{size:?}: {rect:?}");
             assert!(
-                rect.right() <= speed.left(),
-                "{size:?}: {rect:?} under SPEED"
+                rect.right() <= r.right() - theme::SPACE_5 + 0.5,
+                "{size:?}: {rect:?} past the band"
             );
         }
-        assert!(speed.right() <= r.right(), "{size:?}");
         gaps.push((between, readout_left - r.left()));
     }
     assert_eq!(gaps[0], gaps[1], "no gap shrinks at 1280");
-}
-
-#[test]
-fn stop_glyph_is_one_square() {
-    let h = band(playing(), W1440);
-    let stop = h.get_by_label(labels::STOP).rect();
-    let glyphs: Vec<Rect> = shapes(&h)
-        .into_iter()
-        .filter_map(|s| match s {
-            egui::Shape::Path(p) if p.fill != egui::Color32::TRANSPARENT => {
-                let r = Rect::from_points(&p.points);
-                stop.contains_rect(r).then_some(r)
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(glyphs.len(), 1, "{glyphs:?}");
-    assert!(
-        (glyphs[0].width() - glyphs[0].height()).abs() < 0.01,
-        "{:?}",
-        glyphs[0]
-    );
 }

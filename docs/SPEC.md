@@ -64,30 +64,32 @@ Open never reads the whole file, never builds an index, never measures loudness,
 
 | Control | Key | Action |
 | --- | --- | --- |
-| PLAY | Space, L | Play forward at 1x. Each more L press goes to 2x, 4x, 8x |
-| STOP | Space, K | Stop on the current frame |
-| PLAY BACKWARD | J | Shuttle backward by repeated seeks, with no audio. Each more J press goes to 2x, 4x, 8x |
+| FORWARD | L | Play forward at 1x. Each more press goes to 2x, 4x, 8x. During a backward play a press slows it (the J, K, L rule below) |
+| PAUSE | Space, K | Hold on the current frame. A press while paused plays forward at 1x. K only pauses |
+| PLAY BACKWARD | J | Shuttle backward by repeated seeks, with no audio. Each more press goes to 2x, 4x, 8x. During a forward play a press slows it |
 | +1 FRAME | Right arrow | Frame step forward, with no audio |
 | -1 FRAME | Left arrow | Frame step backward, with no audio |
 | GO TO START | Home | Move the playhead to the first frame |
 | GO TO END | End | Move the playhead to the last frame |
-| Timeline | Drag or click | Scrub. Seeks are exact (frame-accurate), and the picture follows the drag |
-| SPEED | Drag, click, double click | Set the speed from 0.25x to 4x (section 7.7). The core `speed` property applies it, and mpv corrects the audio pitch |
+| Timeline | Drag or click | Scrub. A click seeks exact (frame-accurate). While the pointer drags, the SCRUB setting picks the seek: SPEED (default) seeks to keyframes, QUALITY seeks exact. The release always does one exact seek to the frame under the pointer. Seeks go out at most every 40 ms (7.12) |
+| SPEED | Click, hold or drag, double click | Set the speed from 0.25x to 4x with the presets or the dial (section 7.7). The core `speed` property applies it, and mpv corrects the audio pitch |
 | IN | I | Set the IN point at the playhead (7.7) |
 | OUT | O | Set the OUT point at the playhead |
 | Clear the range | X | Send both points back to the ends of the file |
-| LOOP | Shift+L, press | Turn the loop on or off. With a range set, PLAY loops from IN to OUT (7.7) |
+| LOOP | Shift+L, press | Turn the loop on or off. With a range set, PLAY loops from IN to OUT. With no range it loops the whole file (7.7) |
 | ALPHA VIEW | A | Go to the next alpha view: FILL, KEY, FILL + KEY. Only for a track with alpha (7.15) |
 
 The range (IN and OUT) lives in the session and lasts until the file closes. It is not saved with the file, and the same file opens again with no range. If a new IN would be at or after OUT, OUT goes back to the end of the file. If a new OUT would be at or before IN, IN goes back to the start. With a range set the loop is on, and each new range starts with it on. PLAY then starts at IN when the playhead is outside the range, and at OUT the play goes back to IN (mpv `ab-loop-a` and `ab-loop-b`; an OUT at the end of the file loops at the end). With the loop off the play runs through OUT to the end of the file.
 
-The transport band has six buttons, each a glyph over a caption: START (GO TO START), -1 FRAME, BACKWARD (PLAY BACKWARD), PLAY, +1 FRAME and END (GO TO END). PLAY reads STOP with a square glyph during a forward play, in the same box. L has a key and no button. The hover text of a button has its full label and its key.
+The transport band has seven buttons, each a glyph over a caption: START (GO TO START), -1 FRAME, BACKWARD (PLAY BACKWARD), PAUSE, FORWARD (PLAY FORWARD), +1 FRAME and END (GO TO END). PAUSE keeps its label during a play. BACKWARD is selected during a backward play and FORWARD during a forward play. The hover text of a button has its full label and its key. All seven fit at 1280 px beside SPEED.
 
-Space toggles between PLAY and STOP. Slow shuttle (K held with J or L) is out of scope.
+The J, K, L rule: a press of the key for the direction of the play goes one step faster (1x, 2x, 4x, 8x). A press of the other key goes one step slower (4x, 2x, 1x), then stops, then the next press plays in its own direction at 1x. The buttons BACKWARD and FORWARD follow the same rule as J and L.
+
+Space toggles between PAUSE and play forward at 1x. Slow shuttle (K held with J or L) is out of scope.
 
 Forward shuttle above 1x keeps audio with pitch correction at 2x and has no audio at 4x and 8x. The meters show no level when audio is off.
 
-A speed set with SPEED follows the same audio rule: audio up to 2x, no audio above 2x. During a play it changes the speed of that play; a negative speed (a drag that started during a backward play) keeps the play backward. While stopped it waits for the next PLAY or Space, and STOP keeps it. J and L keep their own steps: L goes to the next step above the set speed (0.5x to 1x, 1.5x to 2x), and from a stop L plays at 1x as the table says. A new file starts at 1x.
+A speed set with SPEED follows the same audio rule: audio up to 2x, no audio above 2x. During a play it changes the speed of that play; a negative speed (a drag that started during a backward play) keeps the play backward. While stopped it waits for the next FORWARD or Space, and PAUSE keeps it. J and L keep their own steps: L goes to the next step above the set speed (0.5x to 1x, 1.5x to 2x), and from a stop L plays at 1x as the table says. The other key goes to the next step below the set speed. A new file starts at 1x.
 
 ### 4.4 Timecode and frame number
 
@@ -268,22 +270,24 @@ The loudness section is 128 px high. At the 440 px minimum column the longest li
 - A press or drag on the timeline scrubs.
 - The playhead tag shows only during a scrub. It has the scrub timecode, and the frame number when it is known (with "~" when approximate), and it stays inside the band at both ends of the file. The playhead line stays at the true time. At rest the readout in the transport band gives the same number.
 - While the pointer is over the timeline, a thin line and a tag show the timecode under the pointer. It is the play position's timecode moved by the frames between, so it follows drop-frame. Without a timecode or a frame rate it shows the time in the file as `HH:MM:SS.mmm`.
-- The ruler has labelled major ticks and unlabelled minor ticks between them. Labels are the file timecode (`HH:MM:SS:FF`), or `HH:MM:SS` when the file has no timecode. The step leaves room for the widest label. The label at the end of the file always shows: where it would touch the label before it, that one is left out.
-- The band has a strip above the 36 px track for the tags and the IN and OUT caps. LOOP (a compact button, 70 px wide) and a readout TO END take the right end of the band. TO END shows the time left with a minus sign (`HH:MM:SS:FF`, or `HH:MM:SS` without a frame rate). The elapsed time does not show in the band.
+- The hover tag is large (Mono 22 px) and floats above the band. The frame it names is the frame a click shows: the frame number is `floor((time - play position) x rate)` from the play position, with a 1 ms lead, never a rounded value. After a click, the readouts show the target until the player reports the new position (at most 1 s).
+- The ruler has labelled major ticks and unlabelled minor ticks between them. Each label has a small arrow that points at its tick; a label at the right edge sits left of its tick. Labels are the file timecode (`HH:MM:SS:FF`), or `HH:MM:SS` when the file has no timecode. The step leaves room for the widest label. The label at the end of the file always shows: where it would touch the label before it, that one is left out.
+- The band has a strip above the 44 px track (60 px band) for the tags and the IN and OUT caps. A readout TO END takes the right end of the band. TO END shows the time left with a minus sign (`HH:MM:SS:FF`, or `HH:MM:SS` without a frame rate). The elapsed time does not show in the band.
 - IN and OUT: two caps in the strip above the track, with the text IN and OUT. The IN cap grows right of its point and the OUT cap left of it. With no range they rest at the two ends of the track in the disabled grey. With a range (either point set) the caps, a 2 px line at each point down through the track and a 2 px line along the top edge between them are the accent, because the range is selected to act on, and the track outside the range is darker (#1c1c1c). Marks and ruler labels stay visible outside the range.
   - Drag a cap: the point moves in steps of one frame, the picture follows as in a scrub, and the playhead returns to its place on release. A drag that ends at the far end of the file leaves no point there, the same as a double click, which sends the point back to its end. Hover text: "Drag to set IN. Press two times to reset." and the same for OUT.
   - A tag (hover or scrub) that would cover a cap hides that cap, so the strip never holds two things in one place.
-  - LOOP is selected while the loop is on and disabled with no range. A press or Shift+L turns the loop off and on. Live mode has none of these.
+  - A set point shows a RESET IN or RESET OUT button in the strip, over TO END. Option+I and Option+O do the same; X resets both.
+  - LOOP is in the transport row, right of SPEED. It is selected while the loop is on and works with no range (the whole file loops). A press or Shift+L turns the loop off and on. Live mode has none of these.
 - Fault marks show every fault event, 12 px high on the top edge of the track. A mark runs from the start to the end of its event and is never under 4 px wide; red draws over amber. The hover box over the band gives kind, data, and time or range for each mark under the pointer, warnings first. A press on a mark goes to its start.
 - A mark and its sidebar entry (section 7.4) link through one hovered event: hover on a mark gives its entry the hover fill and a 1 px outline and scrolls it into view, and hover on an entry outlines its marks.
 - The readout has three lines. The caption reads TIMECODE, TIMECODE · DF for drop-frame, or TIMECODE NOT SET in the caution color when the file has no timecode. Then the timecode, then FRAME with the frame number. An approximate frame number has "~" before it (section 4.4). The frame rate is in the fact strip. In live mode the caption reads TIME SINCE OPEN and the readout has no frame line.
 - The transport buttons and keys are in section 4.3. The speed readout shows the shuttle speed.
-- The speed readout is a button (SPEED, 104 x 64 px) at the right end of the transport band, with the caption over the value. The value has one format and one type size (Mono 20 px): a reserved sign column, one digit, a point, two decimals and the times sign, for example " 1.00x" and "-2.00x". Live mode has no SPEED button.
-  - Press and drag left or right: the speed changes by 0.25x for each 12 px of travel, from 0.25x to 4x. The drag starts after 4 px of travel, so a press with less travel is a click. A drag that starts during a backward play keeps the sign, and right is faster.
-  - Click: when the double-click time passes with no second press, a menu opens above the button as wide as the button, with six 40 px rows: 0.25x, 0.50x, 1.00x, 1.50x, 2.00x and 4.00x. The current speed is selected. A pick sets that speed; a press outside the menu, a press on SPEED or Esc closes it.
-  - Double click: the speed goes to 1.00x and the menu does not open. egui reports the first click of a double click as a click, so the menu waits out the double-click time.
-  - Hover text: "Drag to set the speed. Press two times to set 1.00x."
-  - The band is 80 px high. The six buttons, the readout and SPEED fit at 1280 px with no gap that shrinks.
+- The speed readout is a button (SPEED, 104 x 64 px) at the right end of the transport band, with the caption over the value. The value has one format and one type size (Mono 20 px): one digit, a point, two decimals and the times sign, with a minus sign for backward, for example "1.00x" and "-2.00x". The visible text is centered in the button. Live mode has no SPEED button.
+  - Click (a release under 260 ms and under 8 px of sideways travel): the speed goes to the next preset above it: 0.50x, 0.75x, 1.00x, 1.25x, 1.50x, 2.00x, 4.00x, and from 4.00x back to 0.50x. From a speed that is not in the list it goes to the next preset above. A backward play keeps its direction.
+  - Hold for 260 ms, or move 8 px sideways: a dial opens over the transport band, never over the timeline. The dial is a ruler from 0.25x to 4x with a long tick and a label at each 0.50x, a short tick at each 0.05x, and a thumb with its value. It is relative to the speed at the press: a sideways move of the ruler's width sweeps the whole range. Within 0.03x of a quarter step the value snaps to it, otherwise it rounds to 0.01x. The release sets the speed. A hold or a drag that ends with the same speed changes nothing, and the release of a hold or drag never cycles the presets.
+  - Double click: the speed goes to 1.00x. The first press of the double click acts as a click.
+  - Hover text: "Press: next speed. Hold or drag: set the speed on a dial. Press two times: set 1.00x."
+  - The band is 80 px high. The seven buttons, the readout and SPEED fit at 1280 px with no gap that shrinks.
 
 ### 7.8 Tabs
 
@@ -361,6 +365,7 @@ The panel has one row for each setting. The name is at the left and its state is
 | Hardware decode | OFF and ON | Off | Uses `hwdec=auto-copy`. Applies at the next open. The row says so |
 | Color correction | OFF and ON | Off | Uses the display ICC profile. When on, the COLOR tab says so |
 | Audio output | A button with the device name and a caret | System device | Selects the output device |
+| Scrub | SPEED and QUALITY, two joined segments | Speed | SPEED: keyframe seeks while the pointer drags, one exact seek on release. QUALITY: exact seeks all the way. Applies at once. SPEED also names the playback speed control; the operator chose the word |
 | Alpha background | CHECKERBOARD, BLACK, WHITE and GRAY, four joined segments | Checkerboard | What shows behind transparent pixels. Applies to the picture at once |
 | Ballistics | DIGITAL PEAK, VU, PPM I and PPM II, four joined segments | Digital peak | How the meter bars move (section 6.2). Applies at once |
 
@@ -378,7 +383,7 @@ Every label comes from this table, from the field names in section 7.8, or from 
 | OPEN | Start a session from a source | Load, import |
 | CLOSE | End the session | Eject, unload, exit |
 | PLAY | Move forward in time at a speed | Run, start |
-| STOP | Hold on the current frame | Pause, halt |
+| PAUSE | Hold on the current frame | Stop, halt |
 | GO TO | Move the playhead to a named place. On a transport button the caption is the short form: START, END | Jump, skip, seek |
 | ANALYZE | Start the jobs. ANALYZE FILE reads the whole file | Scan, measure, calculate |
 | CANCEL | End the jobs or a sheet with no result | Stop, abort |
@@ -564,9 +569,12 @@ Reference machine: an M-series MacBook, local SSD. `cargo xtask bench` measures 
 | Open to first frame, SMB share | 2000 ms. Measured by hand, not in CI |
 | Header probe, local | 300 ms |
 | Scrub, 1080p H.264 | New frame within 150 ms of pointer movement |
+| Scrub, UHD ProRes, SPEED | Worst of 200 steps under 200 ms. The figure is a first estimate: set it from the first run on the reference machine |
 | Meter delay against sound | Under 50 ms |
 | Live latency, camera to screen | 150 ms, target 100 ms, with or without a paired audio input. `cargo xtask bench` measures it with a stand-in camera that starts 500 ms before the first draw. The camera pointed at a stopwatch is a check by hand |
 | Package size, unzipped | 60 MB target for each platform. CI fails above 80 MB. The Windows MSI size is printed, not gated |
+
+Dropped frames do not count while a seek or scrub is active, or for 500 ms after it (`DROP_SETTLE_S`): the decoder catches up after a seek.
 
 The demuxer cache is limited to 64 MB forward and 16 MB back so that a 200 GB file costs the same RAM as a small one.
 

@@ -64,7 +64,8 @@ fn shell_regions_present() {
         assert_eq!(r.right.bottom(), ht);
         assert_eq!(r.right.right(), w);
         assert_eq!(r.transport.height(), 80.0);
-        assert_eq!(r.timeline.height(), 52.0);
+        assert_eq!(r.timeline.height(), theme::TIMELINE_BAND_HEIGHT);
+        assert_eq!(r.timeline.height(), 60.0);
         assert_eq!(r.transport.bottom(), ht);
         assert_eq!(r.timeline.bottom(), r.transport.top());
         assert_eq!(r.picture.bottom(), r.timeline.top());
@@ -77,7 +78,7 @@ fn shell_regions_present() {
         assert_eq!(r.picture.right(), w - right);
         // The picture keeps room for a 16:9 picture at the smallest window.
         assert!(
-            r.picture.height() >= 492.0,
+            r.picture.height() >= r.picture.width() * 9.0 / 16.0,
             "{size:?}: picture {:?}",
             r.picture
         );
@@ -186,9 +187,9 @@ fn shell_picture_rect_reported() {
     assert_eq!(out.picture_rect, out.regions.picture);
     assert_eq!(
         out.picture_rect,
-        Rect::from_min_max(egui::pos2(168.0, 96.0), egui::pos2(880.0, 768.0))
+        Rect::from_min_max(egui::pos2(168.0, 96.0), egui::pos2(880.0, 760.0))
     );
-    // 16:9 in a 712 x 672 area: full width, letterboxed in height.
+    // 16:9 in a 712 x 664 area: full width, letterboxed in height.
     assert_eq!(out.video_rect.width(), 712.0);
     assert!((out.video_rect.height() - 400.5).abs() < 0.01);
     assert_eq!(out.video_rect.center(), out.picture_rect.center());
@@ -196,7 +197,7 @@ fn shell_picture_rect_reported() {
 
     let h = harness(testing::normal_file(), SIZES[1]);
     let out = h.state().last.as_ref().unwrap();
-    // 632 x 492: the width decides.
+    // 632 x 484: the width decides.
     assert_eq!(out.video_rect.width(), 632.0);
     assert!((out.video_rect.height() - 355.5).abs() < 0.01);
 }
@@ -302,6 +303,7 @@ fn view_model_covers_spec() {
         audio_output,
         alpha_background, // 7.12
         ballistics,       // 6.2
+        scrub,            // 7.12
     } = Settings::default();
     let _ = (
         play_on_open,
@@ -310,6 +312,7 @@ fn view_model_covers_spec() {
         audio_output,
         alpha_background,
         ballistics,
+        scrub,
     );
     let Transport {
         playing,
@@ -751,13 +754,13 @@ fn no_settings_sheet() {
         let r = regions(&h);
         assert_eq!(h.query_all_by_label("SETTINGS").count(), 1);
         // Nothing covers the window: the regions under a sheet still take presses.
-        h.get_by_label(labels::PLAY).click();
+        h.get_by_label(labels::PAUSE).click();
         h.run();
-        assert_eq!(h.state().actions, [Action::Play]);
+        assert_eq!(h.state().actions, [Action::Pause]);
         assert!(r.top_bar.height() > 0.0);
         h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Comma);
         h.run();
-        assert_eq!(h.state().actions, [Action::Play], "{size:?}");
+        assert_eq!(h.state().actions, [Action::Pause], "{size:?}");
     }
 }
 

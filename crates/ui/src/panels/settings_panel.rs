@@ -2,7 +2,7 @@
 
 use crate::action::{Action, Setting};
 use crate::labels;
-use crate::model::{AlphaBackground, Ballistics};
+use crate::model::{AlphaBackground, Ballistics, ScrubMode};
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::button::{Size, look};
@@ -160,6 +160,18 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
             }
         },
     );
+    let scrub = cx.vm.settings.scrub;
+    row(ui, width, labels::SCRUB, None, theme::CONTROL_H, |ui| {
+        let names = ScrubMode::ALL.map(ScrubMode::label);
+        let pressed = Segments::new(ui.scope_id().with(labels::SCRUB), &names)
+            .chosen(ScrubMode::ALL.iter().position(|m| *m == scrub))
+            .widths(&[theme::SETTINGS_SWITCH_SEGMENT_WIDTH; 2])
+            .show(ui);
+        if let Some(i) = pressed {
+            cx.actions
+                .push(Action::SetSetting(Setting::Scrub(ScrubMode::ALL[i])));
+        }
+    });
     // The build is the last line, so a report can name it.
     let top_bar = &cx.vm.top_bar;
     if !top_bar.version.is_empty() {

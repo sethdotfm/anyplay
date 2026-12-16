@@ -11,7 +11,7 @@ Scrubbing a high-resolution file keeps up with the pointer, and the dropped-fram
 - Measure at 4K with `cargo xtask bench`: add a scrub case that moves 200 steps and records the worst step time. The budget goes in SPEC section 11. Say in the PR what the local numbers were; the cloud runner cannot run it.
 
 - Priority. Smooth scrubbing matters more than a perfect frame while the operator drags: use fast keyframe or reduced-resolution frames during the drag, and an exact frame on release.
-- A SCRUB setting (FAST or EXACT) in the settings panel picks the type. Default FAST. EXACT keeps today's exact seeks.
+- A SCRUB setting (SPEED or QUALITY) in the settings panel picks the type. Default SPEED. QUALITY keeps today's exact seeks.
 
 Source: operator feedback of 2026-12-16 (spec 22 follow-up). Follow `AGENTS.md` and `docs/tickets/BUILDER-BRIEF.md`.
 

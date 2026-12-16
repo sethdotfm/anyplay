@@ -256,6 +256,7 @@ pub const TYPOGRAPHY: &[(&str, TextToken)] = &[
     ("tag", TAG),
     ("transport-caption", TRANSPORT_CAPTION),
     ("meter-scale", METER_SCALE),
+    ("timeline-hover", TIMELINE_HOVER_TEXT),
 ];
 
 // Radii, in pixels.
@@ -299,19 +300,31 @@ pub const BUTTON_HEIGHT: f32 = 48.0;
 pub const BUTTON_PAD_X: f32 = SPACE_6;
 /// The kit has no control this tall: transport, SPEED and the empty-state buttons.
 pub const AP_TRANSPORT_H: f32 = 64.0;
-pub const BUTTON_TRANSPORT_WIDTH: f32 = 56.0;
-/// PLAY BACKWARD: its caption is the widest.
-pub const BUTTON_TRANSPORT_WIDE_WIDTH: f32 = 72.0;
+/// The widest short caption (FRAME) and 3 px each side. Nine controls share 800 px.
+pub const BUTTON_TRANSPORT_WIDTH: f32 = 44.0;
+/// BACKWARD and FORWARD: BACKWARD is the widest caption, with 3 px each side.
+pub const BUTTON_TRANSPORT_WIDE_WIDTH: f32 = 66.0;
 pub const BUTTON_TRANSPORT_PLAY_WIDTH: f32 = 96.0;
 pub const CONTROL_H: f32 = 36.0;
 pub const CONTROL_H_SM: f32 = 30.0;
 pub const CONTROL_H_LG: f32 = 44.0;
 pub const BUTTON_COMPACT_PAD_X: f32 = SPACE_5;
-/// Wide enough for " 1.00×" in the readout style, and the width of the speed menu.
-pub const BUTTON_SPEED_WIDTH: f32 = 104.0;
-pub const SPEED_MENU_ROW_H: f32 = 40.0;
-/// Mono 16 px for the speed menu rows. Not a DESIGN.md token: the table lists it under the speed menu.
-pub const SPEED_MENU_TEXT: TextToken = TextToken {
+/// Wide enough for " 1.00×" in the readout style.
+pub const BUTTON_SPEED_WIDTH: f32 = 84.0;
+/// The speed dial: space left and right of the ruler, tick heights, and the Mono 16 px value
+/// over the thumb. Not DESIGN.md tokens: the table describes them under the speed button.
+/// Mono 22 px for the time under the pointer on the timeline: twice the old 11 px tag.
+pub const TIMELINE_HOVER_TEXT: TextToken = TextToken {
+    face: Face::Mono,
+    size: 22.0,
+    weight: 600,
+    letter_spacing: 0.0,
+    line_height: None,
+};
+pub const SPEED_DIAL_INSET: f32 = SPACE_6;
+pub const SPEED_DIAL_TICK_LONG: f32 = 16.0;
+pub const SPEED_DIAL_TICK_SHORT: f32 = 8.0;
+pub const SPEED_DIAL_TEXT: TextToken = TextToken {
     face: Face::Mono,
     size: 16.0,
     weight: 400,
@@ -331,24 +344,29 @@ pub const TAB_LINE_HEIGHT: f32 = 2.0;
 pub const TAB_H: f32 = 40.0;
 /// Each side of a tab label. The spare strip width is shared on top of it.
 pub const TAB_PAD_X: f32 = 10.0;
-pub const TIMELINE_HEIGHT: f32 = 36.0;
+pub const TIMELINE_HEIGHT: f32 = 44.0;
 /// Free strip above the track, for the tags and the IN and OUT caps.
 pub const TIMELINE_CAP_HEIGHT: f32 = 12.0;
 pub const TIMELINE_MARK_HEIGHT: f32 = 12.0;
 /// A fault of one frame, or a range narrower than this, is drawn this wide.
 pub const TIMELINE_MARK_MIN_WIDTH: f32 = 4.0;
-pub const TIMELINE_TO_END_WIDTH: f32 = 108.0;
-/// The LOOP button at the right end of the band, before the to-end readout.
-pub const TIMELINE_LOOP_WIDTH: f32 = 70.0;
+/// The to-end readout, and under the strip above it the CLEAR IN and CLEAR OUT buttons.
+pub const TIMELINE_TO_END_WIDTH: f32 = 136.0;
 /// The line at each range point and the line that joins them.
 pub const TIMELINE_RANGE_WIDTH: f32 = 2.0;
 pub const TIMELINE_CAP_PAD_X: f32 = 3.0;
 pub const TIMELINE_PLAYHEAD_WIDTH: f32 = 2.0;
 pub const TIMELINE_TAG_HEIGHT: f32 = 12.0;
+/// The hover time floats over the picture, above the band, at twice the size of the old tag.
+pub const TIMELINE_HOVER_TAG_HEIGHT: f32 = 30.0;
+/// The arrow before a ruler label: it points at the tick of the label.
+pub const TIMELINE_ARROW_WIDTH: f32 = 5.0;
+pub const TIMELINE_ARROW_HEIGHT: f32 = 6.0;
+pub const TIMELINE_ARROW_GAP: f32 = 2.0;
 pub const TIMELINE_TAG_PAD_X: f32 = 4.0;
 pub const TIMELINE_HOVER_WIDTH: f32 = 1.0;
 pub const TIMELINE_TICK_WIDTH: f32 = 1.0;
-pub const TIMELINE_TICK_HEIGHT: f32 = 6.0;
+pub const TIMELINE_TICK_HEIGHT: f32 = 14.0;
 pub const TIMELINE_TICK_MINOR_HEIGHT: f32 = 3.0;
 pub const READOUT_CELL_PAD: f32 = SPACE_4;
 /// Side padding of a segment. The width is the label's or the fixed width, whichever is more.
@@ -430,7 +448,7 @@ pub const TIMELINE_TICK_BOTTOM_PAD: f32 = 3.0;
 pub const BUTTON_GLYPH_BOX: f32 = 24.0;
 pub const BUTTON_GLYPH_GAP: f32 = 6.0;
 pub const LIVE_TAG_HEIGHT: f32 = 24.0;
-pub const TIMELINE_BAND_HEIGHT: f32 = 52.0;
+pub const TIMELINE_BAND_HEIGHT: f32 = 60.0;
 pub const TRANSPORT_BAND_HEIGHT: f32 = 80.0;
 /// Two caption lines and the 2 x 2 grid of cells with their padding.
 pub const LOUDNESS_SECTION_HEIGHT: f32 = 128.0;
@@ -472,6 +490,10 @@ pub const SIZES: &[(&str, f32)] = &[
     ("timeline-playhead-overhang", TIMELINE_PLAYHEAD_OVERHANG),
     ("timeline-playhead-lead", TIMELINE_PLAYHEAD_LEAD),
     ("timeline-tick-bottom-pad", TIMELINE_TICK_BOTTOM_PAD),
+    ("timeline-hover-tag-height", TIMELINE_HOVER_TAG_HEIGHT),
+    ("timeline-arrow-width", TIMELINE_ARROW_WIDTH),
+    ("timeline-arrow-height", TIMELINE_ARROW_HEIGHT),
+    ("timeline-arrow-gap", TIMELINE_ARROW_GAP),
     ("button-glyph-box", BUTTON_GLYPH_BOX),
     ("button-glyph-gap", BUTTON_GLYPH_GAP),
     ("live-tag-height", LIVE_TAG_HEIGHT),
@@ -760,9 +782,9 @@ pub const COMPONENTS: &[(&str, Component)] = &[
         Component {
             background: Some(SURFACE_BASE),
             text: Some(TEXT),
-            typography: Some("meter-scale"),
+            typography: Some("timeline-hover"),
             rounded: Some(RADIUS_MARK),
-            height: Some(TIMELINE_TAG_HEIGHT),
+            height: Some(TIMELINE_HOVER_TAG_HEIGHT),
             padding: Some((0.0, TIMELINE_TAG_PAD_X)),
             ..NONE
         },

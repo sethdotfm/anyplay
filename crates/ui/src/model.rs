@@ -438,6 +438,25 @@ impl Default for Picture {
     }
 }
 
+/// How a drag on the timeline seeks (SPEC 7.12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum ScrubMode {
+    #[default]
+    Speed,
+    Quality,
+}
+
+impl ScrubMode {
+    pub const ALL: [ScrubMode; 2] = [ScrubMode::Speed, ScrubMode::Quality];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ScrubMode::Speed => labels::SPEED,
+            ScrubMode::Quality => labels::QUALITY,
+        }
+    }
+}
+
 /// What shows behind transparent pixels (SPEC 7.12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 pub enum AlphaBackground {
@@ -566,7 +585,7 @@ impl Default for Transport {
 pub struct Range {
     pub in_point: Option<f64>,
     pub out_point: Option<f64>,
-    /// The operator has not turned the loop off. Each new range starts with it on.
+    /// The loop is on. Each new range starts with it on, and clearing the range turns it off.
     loop_enabled: bool,
 }
 
@@ -575,9 +594,9 @@ impl Range {
         self.in_point.is_some() || self.out_point.is_some()
     }
 
-    /// LOOP is on: a range exists and the operator has not turned the loop off.
+    /// LOOP is on. With no range it loops the whole file.
     pub fn looping(&self) -> bool {
-        self.is_set() && self.loop_enabled
+        self.loop_enabled
     }
 
     pub fn start(&self) -> f64 {
@@ -645,11 +664,9 @@ impl Range {
         *self = Range::default();
     }
 
-    /// LOOP press. Does nothing with no range.
+    /// LOOP press. With no range the loop is the whole file.
     pub fn toggle_loop(&mut self) {
-        if self.is_set() {
-            self.loop_enabled = !self.loop_enabled;
-        }
+        self.loop_enabled = !self.loop_enabled;
     }
 }
 
@@ -876,6 +893,7 @@ pub struct Settings {
     pub audio_output: Selector,
     pub alpha_background: AlphaBackground,
     pub ballistics: Ballistics,
+    pub scrub: ScrubMode,
 }
 
 /// A file hovers over the window. winit does not report the pointer during a drag, so `app`

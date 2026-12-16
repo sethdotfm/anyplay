@@ -7,7 +7,7 @@ use anyplay_meters::model::Ballistics as MeterBallistics;
 use anyplay_player::{Core, Options};
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
-use anyplay_ui::model::{AlphaBackground, Ballistics, Selector, Settings as UiSettings};
+use anyplay_ui::model::{AlphaBackground, Ballistics, ScrubMode, Selector, Settings as UiSettings};
 use serde_json::{Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -25,6 +25,8 @@ pub struct Settings {
     pub right_width: Option<u32>,
     /// Applies to the picture at once: the alpha pass draws it, not mpv.
     pub alpha_background: AlphaBackground,
+    /// Applies at once. FAST is the default.
+    pub scrub: ScrubMode,
     /// How the meter bars move. Applies at once.
     pub ballistics: Ballistics,
     /// The meter section height in whole pixels. `None` is the shared default; the window clamps it.
@@ -47,6 +49,13 @@ fn alpha_background_word(a: AlphaBackground) -> &'static str {
         AlphaBackground::Black => "black",
         AlphaBackground::White => "white",
         AlphaBackground::Gray => "gray",
+    }
+}
+
+fn scrub_word(m: ScrubMode) -> &'static str {
+    match m {
+        ScrubMode::Speed => "speed",
+        ScrubMode::Quality => "quality",
     }
 }
 
@@ -84,6 +93,11 @@ impl Settings {
                         .into_iter()
                         .find(|a| alpha_background_word(*a) == w)
                 })
+                .unwrap_or_default(),
+            scrub: v
+                .get("scrub")
+                .and_then(Value::as_str)
+                .and_then(|w| ScrubMode::ALL.into_iter().find(|m| scrub_word(*m) == w))
                 .unwrap_or_default(),
             ballistics: v
                 .get("ballistics")
@@ -133,6 +147,7 @@ impl Settings {
                     .map(|d| d.name.clone());
             }
             Setting::AlphaBackground(a) => self.alpha_background = a,
+            Setting::Scrub(m) => self.scrub = m,
             Setting::Ballistics(b) => self.ballistics = b,
         }
     }
@@ -172,6 +187,7 @@ impl Settings {
                 selected: Some(selected),
             },
             alpha_background: self.alpha_background,
+            scrub: self.scrub,
             ballistics: self.ballistics,
         }
     }
@@ -285,6 +301,7 @@ impl Store {
             "audio_output": settings.audio_output,
             "right_width": settings.right_width,
             "alpha_background": alpha_background_word(settings.alpha_background),
+            "scrub": scrub_word(settings.scrub),
             "ballistics": ballistics_word(settings.ballistics),
             "meter_height": settings.meter_height,
             "live": memory.to_json(),

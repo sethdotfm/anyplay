@@ -9,7 +9,7 @@ use crate::measure::RealTools;
 use crate::mpv_player::MpvPlayer;
 use crate::session::{FailKind, LiveState, Player, Session, State};
 use crate::settings::{self, AudioDevice, Persist, Settings, Store};
-use crate::transport::{Cmd, readout};
+use crate::transport::{Cmd, readout, scrub_mode};
 use crate::video::Surface;
 use anyplay_player::Options;
 use anyplay_ui::action::Action;
@@ -460,17 +460,21 @@ impl AnyPlay {
             }
             Action::OpenFile(path) => self.session.open(&path),
             Action::Close => self.session.close(),
-            Action::Play => self.send(Cmd::Play),
-            Action::Stop => self.send(Cmd::Stop),
-            Action::PlayBackward => self.send(Cmd::PlayBackward),
-            Action::ShuttleForward => self.send(Cmd::ShuttleForward),
+            a @ (Action::Pause | Action::PlayBackward | Action::ShuttleForward) => {
+                if let Some(cmd) = crate::transport::cmd_for(&a) {
+                    self.send(cmd);
+                }
+            }
             Action::SetSpeed(s) => self.send(Cmd::SetSpeed(s)),
             Action::StepForward => self.send(Cmd::StepForward),
             Action::StepBack => self.send(Cmd::StepBack),
             Action::GoToStart => self.send(Cmd::GoToStart),
             Action::GoToEnd => self.send(Cmd::GoToEnd),
             Action::SeekTo(t) => self.send(Cmd::SeekTo(t)),
-            Action::Scrub(t) => self.send(Cmd::Scrub(t)),
+            Action::Scrub(t) => {
+                self.send(Cmd::SetScrub(scrub_mode(self.persist.settings.scrub)));
+                self.send(Cmd::Scrub(t));
+            }
             a @ (Action::MarkIn
             | Action::MarkOut
             | Action::SetIn(_)

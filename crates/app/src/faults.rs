@@ -4,6 +4,7 @@
 
 use anyplay_meters::model::{MeterEvent, MeterEventKind};
 use anyplay_meters::scan::LoudnessScan;
+use anyplay_player::SeekGate;
 use anyplay_probe::{MediaInfo, TrackKind};
 use anyplay_ui::model::{
     EventData, EventKind, Fault, FaultEvent, FaultKind, Level, Mark, Occurrence,
@@ -190,9 +191,21 @@ pub struct DropLog {
     /// Playhead at the last rise of the open range.
     last_rise: f64,
     open: bool,
+    gate: SeekGate,
 }
 
 impl DropLog {
+    /// Like `observe`, but a rise during a seek, or in the settle time after it, is not a drop
+    /// event: the total is taken in without a new range. `now` is in seconds.
+    pub fn observe_at(&mut self, total: u64, position: f64, seeking: bool, now: f64) {
+        self.gate.update(seeking, now);
+        if total > 0 && self.gate.closed(now) {
+            self.total = self.total.max(total);
+            return;
+        }
+        self.observe(total, position);
+    }
+
     /// `total` is the counter since the last RESET, `position` the playhead in seconds.
     pub fn observe(&mut self, total: u64, position: f64) {
         if total == 0 {
@@ -464,6 +477,35 @@ mod tests {
         );
         log.observe(0, 9.5);
         assert!(log.events().is_empty());
+    }
+
+    #[test]
+    fn drop_log_ignores_drops_while_seeking() {
+        let mut log = DropLog::default();
+        log.observe_at(0, 1.0, false, 1.0);
+        log.observe_at(3, 2.0, true, 2.0);
+        assert!(log.events().is_empty());
+    }
+
+    #[test]
+    fn drop_log_ignores_drops_for_the_settle_time_after_a_seek() {
+        let mut log = DropLog::default();
+        log.observe_at(0, 1.0, false, 1.0);
+        log.observe_at(3, 2.0, true, 2.0);
+        log.observe_at(5, 2.1, false, 2.1);
+        log.observe_at(6, 2.4, false, 2.4);
+        assert!(log.events().is_empty());
+    }
+
+    #[test]
+    fn drop_log_counts_drops_after_the_settle_time() {
+        let mut log = DropLog::default();
+        log.observe_at(0, 1.0, false, 1.0);
+        log.observe_at(3, 2.0, true, 2.0);
+        log.observe_at(5, 2.1, false, 2.1);
+        log.observe_at(6, 2.7, false, 2.7);
+        assert_eq!(log.events().len(), 1);
+        assert_eq!(log.events()[0].data.frames, Some(1));
     }
 
     #[test]

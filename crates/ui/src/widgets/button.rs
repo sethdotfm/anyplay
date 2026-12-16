@@ -8,14 +8,14 @@ use egui::{
 /// A drawn symbol that replaces the label. The label stays the accessible name and the hover text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
-    Play,
-    Stop,
+    Pause,
     Backward,
     Forward,
     StepForward,
     StepBack,
     ToStart,
     ToEnd,
+    Loop,
 }
 
 impl Icon {
@@ -25,14 +25,21 @@ impl Icon {
         let tri_l = |x: f32, w: f32| vec![(x, -7.0), (x, 7.0), (x - w, 0.0)];
         let bar = |x: f32| vec![(x, -7.0), (x + 2.0, -7.0), (x + 2.0, 7.0), (x, 7.0)];
         match self {
-            Icon::Play => vec![tri_r(-5.0, 13.0)],
-            Icon::Stop => vec![vec![(-7.0, -7.0), (7.0, -7.0), (7.0, 7.0), (-7.0, 7.0)]],
+            Icon::Pause => vec![bar(-5.0), bar(3.0)],
             Icon::Backward => vec![tri_l(0.0, 9.0), tri_l(9.0, 9.0)],
             Icon::Forward => vec![tri_r(-9.0, 9.0), tri_r(0.0, 9.0)],
             Icon::StepForward => vec![tri_r(-8.0, 12.0), bar(6.0)],
             Icon::StepBack => vec![tri_l(8.0, 12.0), bar(-8.0)],
             Icon::ToStart => vec![bar(-9.0), tri_l(8.0, 13.0)],
             Icon::ToEnd => vec![bar(7.0), tri_r(-8.0, 13.0)],
+            // A ring with an arrow head on its top edge.
+            Icon::Loop => vec![
+                vec![(-8.0, -6.0), (8.0, -6.0), (8.0, -4.0), (-8.0, -4.0)],
+                vec![(-8.0, 4.0), (8.0, 4.0), (8.0, 6.0), (-8.0, 6.0)],
+                vec![(-8.0, -4.0), (-6.0, -4.0), (-6.0, 4.0), (-8.0, 4.0)],
+                vec![(6.0, -4.0), (8.0, -4.0), (8.0, 4.0), (6.0, 4.0)],
+                tri_r(-1.0, 6.0),
+            ],
         }
     }
 }

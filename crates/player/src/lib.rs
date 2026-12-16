@@ -21,10 +21,10 @@ pub use tap::{
     INTEGRATED_LABEL_LIVE, INTEGRATED_LABEL_PLAYBACK, StreamFilter, TapError, TapSession, TapStats,
     audio_position, audio_tracks, integrated_label, watched_audio_position,
 };
-pub use transport::{Backend, SeekCoalescer, Shuttle, Transport};
+pub use transport::{Backend, ScrubMode, SeekCoalescer, Shuttle, Transport};
 pub use video_info::{
-    DisplaySettings, DropCounter, DroppedFrames, Fault, FaultTracker, VideoReport, Watched,
-    read_video_info, watch_for_display,
+    DROP_SETTLE_S, DisplaySettings, DropCounter, DroppedFrames, Fault, FaultTracker, SeekGate,
+    VideoReport, Watched, read_video_info, watch_for_display,
 };
 
 /// True when this build links libmpv. Without it `Core::create` returns `Error::Unavailable`.
