@@ -686,3 +686,213 @@ fn mark_hover_box_is_an_overlay() {
         if r.fill == theme::OVERLAY_SHADOW.color && r.rect == overlay.rect.translate(vec2(6.0, 6.0))));
     assert!(shadow, "no overlay shadow");
 }
+
+// Typed IN and OUT (SPEC 7.7). `testing::normal_file` is 120 s at 25 fps.
+
+use anyplay_ui::action::Action as Act;
+use anyplay_ui::panels::timeline::{Point, Refusal, parse_point};
+
+fn ranged(a: Option<f64>, b: Option<f64>) -> ViewModel {
+    let mut vm = testing::normal_file();
+    if let Some(a) = a {
+        vm.range.set_in(a, 120.0);
+    }
+    if let Some(b) = b {
+        vm.range.set_out(b, 120.0);
+    }
+    vm
+}
+
+/// A point inside the IN or OUT cap of the strip.
+fn cap_point(vm: &ViewModel, point: Point) -> Pos2 {
+    let band = band_rect(W1440);
+    let tr = timeline::track_rect(band);
+    let at = match point {
+        Point::In => tr.left() + timeline::x_at(tr, vm.range.start(), 120.0) - tr.left() + 6.0,
+        Point::Out => timeline::x_at(tr, vm.range.end(120.0), 120.0) - 6.0,
+    };
+    Pos2::new(at, band.top() + theme::TIMELINE_CAP_HEIGHT / 2.0)
+}
+
+fn click(h: &mut Harness<Panel>, p: Pos2) {
+    h.hover_at(p);
+    h.run();
+    h.drag_at(p);
+    h.run();
+    h.drop_at(p);
+    h.run();
+    h.run();
+}
+
+fn field<'a>(h: &'a Harness<'_, Panel>) -> Option<egui_kittest::Node<'a>> {
+    h.query_by_role(egui::accesskit::Role::TextInput)
+}
+
+fn type_and_return(h: &mut Harness<Panel>, text: &str) {
+    field(h).expect("no field").type_text(text);
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    h.run();
+}
+
+#[test]
+fn click_on_in_cap_opens_a_timecode_field() {
+    let vm = ranged(Some(30.0), Some(90.0));
+    let p = cap_point(&vm, Point::In);
+    let mut h = line(vm.clone(), W1440);
+    assert!(field(&h).is_none());
+    click(&mut h, p);
+    let node = field(&h).expect("the click opened no field");
+    // Filled with the point's timecode: the playhead's 01:00:12:05 at 12 s, so 30 s is 18 s on.
+    assert_eq!(
+        node.value().as_deref(),
+        Some(timeline::timecode_at(&vm.transport, 30.0).as_str())
+    );
+    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
+    assert!(
+        h.ctx.egui_wants_keyboard_input(),
+        "the field must hold the keys"
+    );
+}
+
+#[test]
+fn drag_on_in_cap_moves_the_point_and_opens_nothing() {
+    let vm = ranged(Some(30.0), Some(90.0));
+    let p = cap_point(&vm, Point::In);
+    let mut h = line(vm, W1440);
+    let to = Pos2::new(p.x + 80.0, p.y);
+    h.hover_at(p);
+    h.run();
+    h.drag_at(p);
+    h.run();
+    h.hover_at(to);
+    h.run();
+    h.run();
+    h.drop_at(to);
+    h.run();
+    h.run();
+    assert!(field(&h).is_none());
+    assert!(
+        h.state().actions.iter().any(|a| matches!(a, Act::SetIn(_))),
+        "{:?}",
+        h.state().actions
+    );
+}
+
+#[test]
+fn typed_timecode_sets_in_on_return() {
+    let vm = ranged(None, Some(90.0));
+    let want = timeline::timecode_at(&vm.transport, 40.0);
+    let mut h = line(vm.clone(), W1440);
+    click(&mut h, cap_point(&vm, Point::In));
+    type_and_return(&mut h, &want);
+    assert_eq!(h.state().actions, vec![Act::SetIn(40.0)]);
+    assert!(field(&h).is_none(), "Return closes the field");
+}
+
+#[test]
+fn typed_timecode_sets_out_on_return() {
+    let vm = ranged(Some(10.0), None);
+    let want = timeline::timecode_at(&vm.transport, 80.0);
+    let mut h = line(vm.clone(), W1440);
+    click(&mut h, cap_point(&vm, Point::Out));
+    type_and_return(&mut h, &want);
+    assert_eq!(h.state().actions, vec![Act::SetOut(80.0)]);
+    assert!(field(&h).is_none());
+}
+
+#[test]
+fn short_timecode_forms_are_accepted() {
+    let vm = ranged(None, None);
+    let t = &vm.transport;
+    let r = &vm.range;
+    // Position 12 s is 01:00:12:05. `SS:FF` keeps hours and minutes of the point (the file start).
+    let start = timeline::timecode_at(t, 0.0);
+    assert_eq!(start, "01:00:00:05");
+    let ok = |text: &str| parse_point(t, r, Point::In, text);
+    assert_eq!(ok("20:00"), Ok(Act::SetIn(20.0 - 5.0 / 25.0)));
+    assert_eq!(ok("01:20:00"), Ok(Act::SetIn(80.0 - 5.0 / 25.0)));
+    assert_eq!(ok("01:00:20:05"), Ok(Act::SetIn(20.0)));
+    // Frames from the start of the file.
+    assert_eq!(ok("+500"), Ok(Act::SetIn(20.0)));
+    assert_eq!(ok("500f"), Ok(Act::SetIn(20.0)));
+    assert_eq!(ok("500F"), Ok(Act::SetIn(20.0)));
+    for bad in [
+        "",
+        "abc",
+        "12",
+        "+",
+        "f",
+        "1:2:3:4:5",
+        "00:61",
+        "00:00:00:25",
+        "-5",
+    ] {
+        assert_eq!(ok(bad), Err(Refusal::NotATimecode), "{bad:?}");
+    }
+}
+
+#[test]
+fn drop_frame_timecode_is_parsed() {
+    let mut vm = ranged(None, None);
+    vm.transport.frame_rate = Some(30000.0 / 1001.0);
+    vm.transport.drop_frame = true;
+    vm.transport.duration = 1200.0;
+    vm.transport.timecode = "00:00:10;00".into();
+    vm.transport.position = 300.0 * 1001.0 / 30000.0;
+    let (t, r) = (&vm.transport, &vm.range);
+    let rate = 30000.0 / 1001.0;
+    // 00:01:00;02 is frame 1800 of the day: one minute of drop-frame has 1798 frames.
+    assert_eq!(
+        parse_point(t, r, Point::In, "00:01:00;02"),
+        Ok(Act::SetIn(1800.0 / rate))
+    );
+    assert_eq!(
+        parse_point(t, r, Point::In, "00:10:00;00"),
+        Ok(Act::SetIn(17982.0 / rate))
+    );
+    // The numbers that drop-frame skips do not exist.
+    assert_eq!(
+        parse_point(t, r, Point::In, "00:01:00;00"),
+        Err(Refusal::NotATimecode)
+    );
+    assert_eq!(
+        parse_point(t, r, Point::In, "00:01:00;01"),
+        Err(Refusal::NotATimecode)
+    );
+    // The shown timecode of what was parsed is the typed one.
+    assert_eq!(timeline::timecode_at(t, 1800.0 / rate), "00:01:00;02");
+}
+
+#[test]
+fn in_after_out_is_refused_with_a_reason() {
+    let vm = ranged(None, Some(60.0));
+    let late = timeline::timecode_at(&vm.transport, 70.0);
+    let mut h = line(vm.clone(), W1440);
+    click(&mut h, cap_point(&vm, Point::In));
+    type_and_return(&mut h, &late);
+    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
+    assert!(field(&h).is_some(), "a refusal keeps the field open");
+    let (_, color) = text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t == labels::AFTER_OUT)
+        .map(|(t, r)| (r, text_color(&h, &t).unwrap()))
+        .expect("no reason text");
+    assert_eq!(color, theme::now().status_warn);
+    // OUT before IN, and the two ends of the file.
+    let vm = ranged(Some(60.0), None);
+    let (t, r) = (&vm.transport, &vm.range);
+    assert_eq!(
+        parse_point(t, r, Point::Out, &timeline::timecode_at(t, 30.0)),
+        Err(Refusal::BeforeIn)
+    );
+    assert_eq!(
+        parse_point(t, r, Point::Out, "+4000"),
+        Err(Refusal::PastEnd)
+    );
+    assert_eq!(parse_point(t, r, Point::In, "+4000"), Err(Refusal::PastEnd));
+    // The start and end of the file clear the point, as a drag to that end does.
+    assert_eq!(parse_point(t, r, Point::In, "+0"), Ok(Act::ClearIn));
+    assert_eq!(parse_point(t, r, Point::Out, "+3000"), Ok(Act::ClearOut));
+}

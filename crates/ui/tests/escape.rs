@@ -112,3 +112,25 @@ fn escape_closes_only_the_topmost() {
     assert!(h.state().shell.view.settings_open);
     assert!(!h.state().shell.view.audio_output_open);
 }
+
+#[test]
+fn escape_closes_the_field_without_a_change() {
+    use anyplay_ui::panels::timeline::{CapField, Point};
+    let mut h = app();
+    let vm = h.state().vm.clone();
+    h.state_mut().shell.view.cap_field = Some(CapField::new(
+        &vm.transport,
+        &vm.range,
+        vm.transport.duration,
+        Point::In,
+    ));
+    h.state_mut().shell.view.settings_open = true;
+    h.run();
+    h.run();
+    escape(&mut h);
+    // The field is the topmost layer: the settings panel stays.
+    assert!(h.state().shell.view.cap_field.is_none());
+    assert!(h.state().shell.view.settings_open);
+    escape(&mut h);
+    assert!(!h.state().shell.view.settings_open);
+}

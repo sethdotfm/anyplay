@@ -138,6 +138,11 @@ labels! {
         NOT_IN_HEADER = "NOT IN HEADER";
         TIMECODE_NOT_SET = "TIMECODE NOT SET";
         TIMECODE = "TIMECODE";
+        NOT_A_TIMECODE = "NOT A TIMECODE";
+        BEFORE_FILE = "BEFORE FILE";
+        PAST_END = "PAST END";
+        AFTER_OUT = "AFTER OUT";
+        BEFORE_IN = "BEFORE IN";
         TIMECODE_DF = "TIMECODE \u{00b7} DF";
         TIME_SINCE_OPEN = "TIME SINCE OPEN";
         NO_TIMECODE = "--:--:--:--";
@@ -314,8 +319,8 @@ labels! {
         NDI_TRADEMARK = "NDI\u{ae} is a registered trademark of Vizrt NDI AB.";
         HWDEC_NOTE = "Applies at the next open.";
         COLOR_NOTE = "Uses the display profile.";
-        HELP_CAP_IN = "Drag to set IN. Press two times to reset.";
-        HELP_CAP_OUT = "Drag to set OUT. Press two times to reset.";
+        HELP_CAP_IN = "Drag to set IN. Press to type a timecode. Press two times to reset.";
+        HELP_CAP_OUT = "Drag to set OUT. Press to type a timecode. Press two times to reset.";
         HELP_SPEED = "Press: next speed. Hold or drag: set the speed on a dial. Press two times: set 1.00\u{00d7}.";
         HELP_CAMERA_MAC = "Open System Settings, then Privacy and Security, then Camera.";
         HELP_CAMERA_WINDOWS = "Open Settings, then Privacy and security, then Camera.";

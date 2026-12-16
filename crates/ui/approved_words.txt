@@ -353,3 +353,6 @@ zoom
 return
 slow
 volume
+after
+before
+past
