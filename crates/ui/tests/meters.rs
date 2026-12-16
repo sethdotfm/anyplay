@@ -1061,3 +1061,28 @@ fn live_loudness_from_caption_has_no_milliseconds() {
         "{all:?}"
     );
 }
+
+#[test]
+fn meter_bars_scale_with_the_height() {
+    let base = Rect::from_min_size(Pos2::ZERO, vec2(560.0, meters::section_height(120.0)));
+    let tall = Rect::from_min_size(Pos2::ZERO, vec2(560.0, meters::section_height(300.0)));
+    let (a, b) = (meters::layout(base, 8), meters::layout(tall, 8));
+    for (short, long) in a.channels.iter().zip(&b.channels) {
+        assert_eq!(short.bar.height(), 120.0);
+        assert_eq!(long.bar.height(), 300.0);
+        assert_eq!(short.bar.width(), long.bar.width());
+    }
+    // The scale marks follow: 0 dBFS at the top, the floor at the bottom, for each height.
+    for (l, bar) in [(&a, 120.0), (&b, 300.0)] {
+        let r = l.channels[0].bar;
+        assert_eq!(meters::db_to_y(r, 0.0), r.top());
+        assert_eq!(meters::db_to_y(r, -60.0), r.bottom());
+        assert_eq!(r.height(), bar);
+    }
+    // A section under the minimum still gets the minimum bar.
+    let tiny = Rect::from_min_size(Pos2::ZERO, vec2(560.0, 50.0));
+    assert_eq!(
+        meters::layout(tiny, 8).channels[0].bar.height(),
+        theme::METER_BAR_MIN_HEIGHT
+    );
+}

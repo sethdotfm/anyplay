@@ -382,6 +382,7 @@ impl AnyPlay {
         session.set_ballistics(persist.settings.meter_ballistics());
         let mut shell = Shell::default();
         shell.view.right_width = persist.settings.right_width();
+        shell.view.meter_height = persist.settings.meter_height();
         let mut app = Self {
             session,
             shell,
@@ -520,6 +521,7 @@ impl AnyPlay {
                     core_options(&self.persist.settings, &self.audio_devices, self.cli.play);
             }
             Action::SetRightWidth(w) => self.persist.set_right_width(w, self.session.memory()),
+            Action::SetMeterHeight(h) => self.persist.set_meter_height(h, self.session.memory()),
             // Other actions belong to the tickets that wire them.
             _ => {}
         }

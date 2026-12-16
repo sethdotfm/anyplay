@@ -124,6 +124,7 @@ fn settings_round_trip() {
         right_width: Some(612),
         alpha_background: AlphaBackground::Gray,
         ballistics: Ballistics::PpmII,
+        meter_height: Some(310),
     };
     let dv = devices();
     let mut m = Memory::default();
@@ -478,6 +479,52 @@ fn ballistics_setting_is_saved_and_loaded() {
     assert_eq!(s.ballistics, Ballistics::Vu);
     assert_eq!(s.meter_ballistics(), anyplay_meters::model::Ballistics::Vu);
     assert_eq!(s.view(&[]).ballistics, Ballistics::Vu);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn meter_height_is_saved_and_loaded() {
+    // No saved height is the shared default, also for a file from before the setting.
+    assert_eq!(Settings::default().meter_height, None);
+    assert_eq!(Settings::default().meter_height(), None);
+    let d = dir("meter_height");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(&path, r#"{"settings_version": 1, "play_on_open": true}"#).unwrap();
+    let store = Store::new(path.clone());
+    assert_eq!(store.load().0.meter_height, None);
+
+    let s = Settings {
+        meter_height: Some(333),
+        ..Settings::default()
+    };
+    store.save(&s, &Memory::default()).unwrap();
+    assert_eq!(store.load().0, s);
+    assert_eq!(store.load().0.meter_height(), Some(333.0));
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(v["meter_height"], 333);
+
+    // Damage keeps the default and the other values still load.
+    for bad in ["0", "-5", "1.5", r#""tall""#, "null", "99999999"] {
+        std::fs::write(
+            &path,
+            format!(r#"{{"play_on_open": true, "meter_height": {bad}}}"#),
+        )
+        .unwrap();
+        let (s, _) = store.load();
+        assert_eq!(s.meter_height, None, "{bad}");
+        assert!(s.play_on_open, "{bad}");
+    }
+
+    // The drag writes at once, and the reset clears the value.
+    let mut p = Persist::new(Some(Store::new(path.clone()))).0;
+    p.set_meter_height(Some(280.0), &Memory::default());
+    assert_eq!(Store::new(path.clone()).load().0.meter_height, Some(280));
+    p.set_meter_height(None, &Memory::default());
+    assert_eq!(Store::new(path.clone()).load().0.meter_height, None);
+    p.set_meter_height(Some(f32::NAN), &Memory::default());
+    assert_eq!(p.settings.meter_height, None);
     let _ = std::fs::remove_dir_all(&d);
 }
 

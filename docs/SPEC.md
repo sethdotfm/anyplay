@@ -209,6 +209,8 @@ In the Empty state the picture area shows OPEN FILE, OPEN CAMERA and one line of
 
 The right column has a drag handle on its left edge. The operator drags it to set the column width, from 440 px to half the window, and the left column always keeps 800 px so the transport stays on one row. The default is 560 px (480 px at the 1280 px minimum window). A double click on the handle resets the default. The width saves to the settings file at the end of the drag and comes back at the next start. In the right column the loudness section stays one row; the tab area and the meter bars each have a minimum height (180 px of tab content, 120 px of bar), and the height left over is shared in equal parts between them.
 
+A second drag handle sits on the divider under the meters. The operator drags it to give the meters more or less height. The bars keep at least 120 px and the tab content keeps at least 160 px when the operator drags. A double click on the handle returns to the equal share. The height saves to the settings file at the end of the drag and comes back at the next start. When the window changes size the saved height is clamped to the two minimums, and with no saved height the spare height is shared equally as before.
+
 ### 7.3 Top bar
 
 | Control | Action |

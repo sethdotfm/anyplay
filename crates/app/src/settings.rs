@@ -27,6 +27,8 @@ pub struct Settings {
     pub alpha_background: AlphaBackground,
     /// How the meter bars move. Applies at once.
     pub ballistics: Ballistics,
+    /// The meter section height in whole pixels. `None` is the shared default; the window clamps it.
+    pub meter_height: Option<u32>,
 }
 
 fn ballistics_word(b: Ballistics) -> &'static str {
@@ -92,7 +94,16 @@ impl Settings {
                         .find(|b| ballistics_word(*b) == w)
                 })
                 .unwrap_or_default(),
+            meter_height: v
+                .get("meter_height")
+                .and_then(Value::as_u64)
+                .filter(|h| (1..=RIGHT_WIDTH_LIMIT).contains(h))
+                .map(|h| h as u32),
         }
+    }
+
+    pub fn meter_height(&self) -> Option<f32> {
+        self.meter_height.map(|h| h as f32)
     }
 
     /// The rules for the meter model: the UI crate holds the choice, the meters crate the maths.
@@ -275,6 +286,7 @@ impl Store {
             "right_width": settings.right_width,
             "alpha_background": alpha_background_word(settings.alpha_background),
             "ballistics": ballistics_word(settings.ballistics),
+            "meter_height": settings.meter_height,
             "live": memory.to_json(),
         }))
         .map_err(io::Error::other)?;
@@ -333,6 +345,21 @@ impl Persist {
         let width = Some((width.round() as u64).min(RIGHT_WIDTH_LIMIT) as u32);
         if self.settings.right_width != width {
             self.settings.right_width = width;
+            self.save(memory);
+        }
+    }
+
+    /// The UI sends this once, at the end of a drag or on the reset (`None`), so it writes at once.
+    pub fn set_meter_height(&mut self, height: Option<f32>, memory: &Memory) {
+        let height = match height {
+            Some(h) if h.is_finite() && h >= 1.0 => {
+                Some((h.round() as u64).min(RIGHT_WIDTH_LIMIT) as u32)
+            }
+            Some(_) => return,
+            None => None,
+        };
+        if self.settings.meter_height != height {
+            self.settings.meter_height = height;
             self.save(memory);
         }
     }
