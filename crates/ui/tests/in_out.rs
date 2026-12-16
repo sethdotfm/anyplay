@@ -333,49 +333,46 @@ fn caps_do_not_block_the_track() {
     );
 }
 
-fn loop_button(h: &Harness<Panel>) -> Option<(Rect, Color32)> {
-    let (_, r) = text_rects(h).into_iter().find(|(t, _)| t == labels::LOOP)?;
-    shapes(h).into_iter().find_map(|s| match s {
-        Shape::Rect(b) if b.fill != Color32::TRANSPARENT && b.rect.contains(r.center()) => {
-            Some((b.rect, b.fill))
-        }
-        _ => None,
-    })
+fn transport_row(vm: ViewModel) -> Harness<'static, Panel> {
+    let mut h = harness(
+        vm,
+        SIZE,
+        |r| r.transport,
+        anyplay_ui::panels::transport::show,
+    );
+    h.run();
+    h
+}
+
+fn loop_button(h: &Harness<Panel>) -> (Rect, Vec<Color32>) {
+    let r = egui_kittest::kittest::Queryable::get_by_label(h, labels::LOOP).rect();
+    (r, fill_colors_in(h, r.expand(1.0)))
 }
 
 #[test]
 fn loop_button_shows_the_loop_state() {
-    // No range: disabled, and a press does nothing.
-    let mut h = line(testing::normal_file());
-    let (r, fill) = loop_button(&h).expect("LOOP button");
-    assert_eq!(fill, theme::SURFACE_CONTROL);
-    assert_eq!(text_color(&h, labels::LOOP), Some(theme::TEXT_DISABLED));
-    assert!(r.left() >= track().right() && r.right() <= band().right());
-    h.hover_at(r.center());
-    h.run();
-    h.drag_at(r.center());
-    h.run();
-    h.drop_at(r.center());
-    h.run();
-    assert!(h.state().actions.is_empty());
-
-    // A range: LOOP is on and a press asks for the toggle.
-    let mut h = line(ranged(Some(30.0), Some(90.0)));
-    let (r, fill) = loop_button(&h).unwrap();
-    assert_eq!(fill, theme::LATCH);
+    // No range: LOOP is enabled and not selected, and a press asks for the toggle.
+    let mut h = transport_row(testing::normal_file());
+    let (r, fills) = loop_button(&h);
+    assert!(!fills.contains(&theme::LATCH));
+    assert_ne!(text_color(&h, labels::LOOP), Some(theme::TEXT_DISABLED));
     h.hover_at(r.center());
     h.run();
     h.drag_at(r.center());
     h.run();
     assert_eq!(h.state().actions, vec![Action::ToggleLoop]);
 
+    // A range: LOOP is on.
+    let h = transport_row(ranged(Some(30.0), Some(90.0)));
+    let (_, fills) = loop_button(&h);
+    assert!(fills.contains(&theme::LATCH));
+
     // The loop off with the range kept: the button is enabled and not selected.
     let mut vm = ranged(Some(30.0), Some(90.0));
     vm.range.toggle_loop();
-    let h = line(vm);
-    let (_, fill) = loop_button(&h).unwrap();
-    assert_eq!(fill, theme::SURFACE_CONTROL);
-    assert_eq!(text_color(&h, labels::LOOP), Some(theme::TEXT));
+    let h = transport_row(vm);
+    let (_, fills) = loop_button(&h);
+    assert!(!fills.contains(&theme::LATCH));
 }
 
 #[test]
@@ -392,9 +389,16 @@ fn live_bar_has_no_caps_or_loop() {
 #[test]
 fn tag_hides_the_cap_it_covers() {
     let mut h = line(testing::normal_file());
-    // The pointer at the very start of the track puts the hover tag over the IN cap.
+    // A press near the start puts the scrub tag over the IN cap.
     let t = track();
-    h.hover_at(Pos2::new(t.left() + 20.0, t.center().y));
+    let p = Pos2::new(t.left() + 20.0, t.center().y);
+    h.hover_at(p);
+    h.run();
+    assert!(
+        cap(&h, labels::IN).is_some(),
+        "the hover time floats over the picture, so it covers no cap"
+    );
+    h.drag_at(p);
     h.run();
     h.run();
     assert!(

@@ -93,15 +93,16 @@ fn seven_buttons_fit_at_1280() {
     for (label, rect) in SEVEN.iter().zip(&rects) {
         assert!(r.contains_rect(*rect), "{label}: {rect:?}");
     }
+    // SPEED and the readout follow the buttons and nothing overlaps them.
     let speed = speed_button(&h);
     let end = rects[6].right();
+    assert!(speed.left() > end, "SPEED over the buttons");
     for (text, rect) in text_rects(&h) {
-        if rect.right() > end && !rect.intersects(speed) {
+        if rect.right() > end && !speed.contains_rect(rect) {
             assert!(
                 rect.left() >= end,
                 "{text:?} overlaps the buttons: {rect:?}"
             );
-            assert!(rect.right() <= speed.left(), "{text:?} under SPEED");
         }
     }
     // The labels fit their buttons (the fit rule of ticket 075): no caption is cut.
@@ -112,7 +113,7 @@ fn seven_buttons_fit_at_1280() {
     ] {
         let button = h.get_by_label(label).rect();
         let cap = text_rect(&h, caption);
-        assert!(cap.width() <= button.width() - 8.0, "{label}: {cap:?}");
+        assert!(cap.width() <= button.width() - 6.0, "{label}: {cap:?}");
     }
 }
 
@@ -120,13 +121,13 @@ fn seven_buttons_fit_at_1280() {
 fn transport_button_sizes() {
     let h = band(testing::normal_file(), W1440);
     let expected = [
-        (labels::GO_TO_START, 48.0),
-        (labels::STEP_BACK, 48.0),
-        (labels::PLAY_BACKWARD, 68.0),
-        (labels::PAUSE, 48.0),
-        (labels::PLAY_FORWARD, 68.0),
-        (labels::STEP_FORWARD, 48.0),
-        (labels::GO_TO_END, 48.0),
+        (labels::GO_TO_START, 44.0),
+        (labels::STEP_BACK, 44.0),
+        (labels::PLAY_BACKWARD, 66.0),
+        (labels::PAUSE, 44.0),
+        (labels::PLAY_FORWARD, 66.0),
+        (labels::STEP_FORWARD, 44.0),
+        (labels::GO_TO_END, 44.0),
     ];
     for (label, width) in expected {
         let r = h.get_by_label(label).rect();
@@ -996,11 +997,9 @@ fn speed_button_size_and_place() {
             (theme::BUTTON_SPEED_WIDTH, theme::AP_TRANSPORT_H)
         );
         let r = region(size).transport;
-        assert_eq!(
-            b.right(),
-            r.right() - theme::SPACE_5,
-            "{size:?}: at the right end"
-        );
+        // SPEED follows the buttons, one gap after END.
+        let end = h.get_by_label(labels::GO_TO_END).rect();
+        assert_eq!(b.left() - end.right(), theme::SPACE_4, "{size:?}");
         assert_eq!(b.center().y, r.center().y);
     }
     // Disabled in live: no button to press.
@@ -1010,25 +1009,25 @@ fn speed_button_size_and_place() {
 }
 
 #[test]
-fn readout_fits_beside_the_speed_button_with_vfr_mark() {
+fn readout_fits_beside_the_loop_button_with_vfr_mark() {
     for size in [W1440, W1280] {
         let mut vm = drop_frame();
         vm.transport.timecode = "~10:04:41;13".into();
         let mut h = band(vm, size);
         h.run();
-        let b = speed_button(&h);
-        let buttons_right = h.get_by_label(labels::GO_TO_END).rect().right();
+        let r = region(size).transport;
+        let loop_right = h.get_by_label(labels::LOOP).rect().right();
         for (text, rect) in text_rects(&h) {
-            if b.contains_rect(rect) || rect.right() <= buttons_right {
+            if rect.right() <= loop_right {
                 continue;
             }
             assert!(
-                rect.right() <= b.left(),
-                "{size:?}: {text:?} runs under the speed button"
+                rect.left() >= loop_right,
+                "{size:?}: {text:?} overlaps LOOP"
             );
             assert!(
-                rect.left() >= buttons_right,
-                "{size:?}: {text:?} overlaps the buttons"
+                rect.right() <= r.right() - theme::SPACE_5 + 0.5,
+                "{size:?}: {text:?} runs past the band"
             );
         }
     }
@@ -1078,7 +1077,7 @@ fn transport_buttons_have_captions() {
                 "{label}: caption color"
             );
             assert!(
-                cap.width() <= button.width() - 8.0,
+                cap.width() <= button.width() - 6.0,
                 "{label}: caption {cap:?} is too wide for {button:?}"
             );
             match glyph {
@@ -1119,7 +1118,7 @@ fn pause_button_keeps_its_label_during_a_play() {
         let mut h = band(vm, W1440);
         h.run();
         let pause = h.get_by_label(labels::PAUSE).rect();
-        assert_eq!(pause.width(), 48.0);
+        assert_eq!(pause.width(), 44.0);
         let all = texts(&h);
         assert!(all.iter().any(|t| t == "PAUSE"), "{all:?}");
         for gone in ["PLAY", "STOP"] {
@@ -1199,6 +1198,8 @@ fn transport_fits_at_1280_with_no_shrink() {
             labels::PLAY_FORWARD,
             labels::STEP_FORWARD,
             labels::GO_TO_END,
+            labels::SPEED,
+            labels::LOOP,
         ];
         let rects: Vec<Rect> = order.iter().map(|l| h.get_by_label(l).rect()).collect();
         let between: Vec<f32> = rects
@@ -1207,18 +1208,16 @@ fn transport_fits_at_1280_with_no_shrink() {
             .collect();
         let r = region(size).transport;
         assert_eq!(r.height(), 80.0);
-        let speed = speed_button(&h);
-        let readout_left = rects[6].right() + theme::SPACE_6;
+        let readout_left = rects[8].right() + theme::SPACE_4;
         let line = text_rect(&h, "FRAME ~300");
         let tc = text_rect(&h, "~10:04:41;13");
         for rect in [line, tc] {
             assert!(rect.left() >= readout_left - 0.5, "{size:?}: {rect:?}");
             assert!(
-                rect.right() <= speed.left(),
-                "{size:?}: {rect:?} under SPEED"
+                rect.right() <= r.right() - theme::SPACE_5 + 0.5,
+                "{size:?}: {rect:?} past the band"
             );
         }
-        assert!(speed.right() <= r.right(), "{size:?}");
         gaps.push((between, readout_left - r.left()));
     }
     assert_eq!(gaps[0], gaps[1], "no gap shrinks at 1280");

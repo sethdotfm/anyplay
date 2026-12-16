@@ -57,7 +57,7 @@ fn tag_behind(h: &Harness<Panel>, text: &str) -> Option<(Rect, Color32)> {
     let r = rect_of(h, text)?;
     shapes(h).into_iter().find_map(|s| match s {
         Shape::Rect(b) if b.fill != Color32::TRANSPARENT && b.rect.contains(r.center()) => {
-            let small = b.rect.height() <= theme::TIMELINE_TAG_HEIGHT;
+            let small = b.rect.height() <= theme::TIMELINE_HOVER_TAG_HEIGHT;
             small.then_some((b.rect, b.fill))
         }
         _ => None,
@@ -198,6 +198,7 @@ fn hover_tag_shows_time_under_pointer() {
     h.run();
     let (tag, fill) = tag_behind(&h, "01:01:06:05").expect("no hover tag");
     assert_eq!(fill, theme::SURFACE_BASE);
+    assert_eq!(tag.height(), theme::TIMELINE_HOVER_TAG_HEIGHT);
     assert_eq!(text_color(&h, "01:01:06:05"), Some(theme::TEXT));
     assert!((tag.center().x - p.x).abs() < 0.5);
     let hover = hover_lines(&h);

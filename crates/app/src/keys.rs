@@ -22,6 +22,10 @@ pub const SHIFT: Modifiers = Modifiers {
     shift: true,
     ..Modifiers::NONE
 };
+pub const ALT: Modifiers = Modifiers {
+    alt: true,
+    ..Modifiers::NONE
+};
 pub const CMD: Modifiers = Modifiers::COMMAND;
 pub const CMD_SHIFT: Modifiers = Modifiers {
     command: true,
@@ -47,6 +51,8 @@ pub fn table() -> Vec<(Key, Modifiers, Binding)> {
         (Key::A, NONE, Binding::AlphaView),
         (Key::I, NONE, A(Action::MarkIn)),
         (Key::O, NONE, A(Action::MarkOut)),
+        (Key::I, ALT, A(Action::ClearIn)),
+        (Key::O, ALT, A(Action::ClearOut)),
         (Key::X, NONE, A(Action::ClearRange)),
         (Key::L, SHIFT, A(Action::ToggleLoop)),
     ];

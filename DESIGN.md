@@ -98,6 +98,10 @@ typography:
     fontFamily: "Atkinson Hyperlegible Mono"
     fontSize: "11px"
     fontWeight: 400
+  timeline-hover:
+    fontFamily: "Atkinson Hyperlegible Mono"
+    fontSize: "22px"
+    fontWeight: 600
 rounded:
   mark: "4px"
   control: "8px"
@@ -142,10 +146,14 @@ sizes:
   timeline-playhead-overhang: "4px"
   timeline-playhead-lead: "6px"
   timeline-tick-bottom-pad: "3px"
+  timeline-hover-tag-height: "30px"
+  timeline-arrow-width: "5px"
+  timeline-arrow-height: "6px"
+  timeline-arrow-gap: "2px"
   button-glyph-box: "24px"
   button-glyph-gap: "6px"
   live-tag-height: "24px"
-  timeline-band-height: "52px"
+  timeline-band-height: "60px"
   transport-band-height: "80px"
   loudness-section-height: "128px"
   tabs-content-min-height: "180px"
@@ -178,10 +186,10 @@ components:
     typography: "{typography.transport-caption}"
     rounded: "{rounded.control}"
     height: "64px"
-    width: "48px"
+    width: "44px"
   button-transport-wide:
     height: "64px"
-    width: "68px"
+    width: "66px"
   button-transport-play:
     height: "64px"
     width: "96px"
@@ -191,7 +199,7 @@ components:
     typography: "{typography.readout}"
     rounded: "{rounded.control}"
     height: "64px"
-    width: "104px"
+    width: "84px"
   button-compact:
     height: "36px"
     padding: "0 14px"
@@ -245,7 +253,7 @@ components:
   timeline:
     backgroundColor: "{colors.surface-control}"
     rounded: "{rounded.control}"
-    height: "36px"
+    height: "44px"
   timeline-playhead:
     backgroundColor: "{colors.text}"
     width: "2px"
@@ -262,9 +270,9 @@ components:
   timeline-hover-tag:
     backgroundColor: "{colors.surface-base}"
     textColor: "{colors.text}"
-    typography: "{typography.meter-scale}"
+    typography: "{typography.timeline-hover}"
     rounded: "{rounded.mark}"
-    height: "12px"
+    height: "30px"
     padding: "0 4px"
   timeline-mark:
     height: "12px"
@@ -284,14 +292,14 @@ components:
   timeline-to-end:
     textColor: "{colors.text-muted}"
     typography: "{typography.data}"
-    width: "108px"
+    width: "136px"
   mark-tip:
     backgroundColor: "{colors.surface-overlay}"
     rounded: "{rounded.panel}"
     padding: "7px 9px"
   timeline-tick:
     backgroundColor: "{colors.text-muted}"
-    height: "6px"
+    height: "14px"
     width: "1px"
   timeline-tick-minor:
     backgroundColor: "{colors.text-disabled}"
@@ -429,7 +437,7 @@ Reference window 1440 × 900; minimum 1280 × 720.
 - **Top bar** (48px, `top-bar`): OPEN, file name, file summary, the analyze slot (280px), SETTINGS and CLOSE at the right. The slot holds ANALYZE with a caret and its menu (ANALYZE FILE with the file length at the right in Mono secondary, ANALYZE RANGE); during the jobs it shows the job name, the percentage and CANCEL at the same width, and it is empty in live mode and in the empty state. A notice such as ONE FILE ONLY shows after the summary in `status-warn` for 10 s. The name and summary take the width between OPEN and the slot. SETTINGS opens the settings panel under it at every window size; the settings are not in the bar and nothing folds.
 - **Fact strip** (`fact-strip`, 48px, under the top bar, full width): eight cells on `surface-raised` with 1px `edge-soft` dividers between them and 14px padding at the ends and inside each cell (`fact-cell`). A cell has a caption (`label`, `text-muted`) over a value (`data`, `text`), 4px apart. A tag in the `tag` type sits at the right end of the caption row: `status-warn` for ASSUMED, VFR LIKELY, VFR and HDR · TONE-MAPPED, `text-muted` for ALPHA. Widths at 1280: CODEC fills (188px), then FRAME SIZE 112, FRAME RATE 192, SCAN 144, COLOR 208, AUDIO 184, DURATION 120, BIT RATE 104; at 1440 the spare width goes to CODEC. A value that the header does not give is "--" in `status-warn`; in live mode it is `text-muted`, and in the empty state it is `text-disabled` (the cells are disabled there, with `text-disabled` captions). Hover fills a cell with `surface-hover`; a press opens VIDEO (CODEC, FRAME SIZE, FRAME RATE, SCAN), COLOR, AUDIO or FILE (DURATION, BIT RATE). The picture has no badges.
 - **Settings panel** (`settings-panel`, 560px wide, right-aligned to SETTINGS): an overlay with the menu's rim, radius and shadow. Five rows of at least 56px (`settings-row`) with a 1px `edge-soft` divider under each. The name is at the left (`segment` type), with a body-size secondary line under it where the setting has one. The control sits in a 320px column (`settings-control`): OFF and ON as two 72px segments, ALPHA BACKGROUND as four segments (128, 64, 64 and 64px), AUDIO OUTPUT as a 320px button with the device name and a caret. A long device name wraps and the row grows. The last line is the build in body secondary text. Esc, a press outside, or a press on SETTINGS closes it. The empty state repeats the version under its help line.
-- **Left column** (fills): alarm sidebar (168px, left of the video, from the top bar down to the timeline band), video (16:9, letterboxed in black), timeline (52px band, 36px track), transport (80px band, 64px buttons, timecode, speed). The timeline and transport keep the full width of the left column.
+- **Left column** (fills): alarm sidebar (168px, left of the video, from the top bar down to the timeline band), video (16:9, letterboxed in black), timeline (60px band, 44px track), transport (80px band, 64px buttons, speed, loop, timecode). The timeline and transport keep the full width of the left column.
 - **Right column** (560px default): audio meters (mode buttons, all channels, track brackets), loudness readouts (4 cells), tabbed readouts FILE, VIDEO, AUDIO, COLOR, METADATA. A handle on its left edge (8px hit area over the divider) drags the width from 440px to half the window; a double click resets it to 560px. The left column keeps at least 800px (`left-column-min`), so the transport buttons, the timecode and the speed button stay on one row: at the minimum window the column is 480px. The width saves to the settings file.
 - **Right column heights**: the mode row (56px) and the loudness section (128px) are fixed. The meter section needs 186px under the mode row (bars of at least 120px, `meter-bar-min`, at most 40px wide, `meter-bar-max`) and the tab area needs 220px. Spare height is shared equally between the bars and the tab area.
 - **Live mode**: the timeline band becomes the input bar (LIVE tag, VIDEO IN, MODE, AUDIO IN selectors); their lists open above the band. The transport band has no buttons and no SPEED box, only the readout block with TIME SINCE OPEN as `HH:MM:SS`. The analyze slot is empty.
@@ -457,21 +465,21 @@ Radius 8px (`control`) on buttons, cells and inputs, 10px (`panel`) on menus and
 - **Menu**: the list under OPEN, the live input selectors and AUDIO OUTPUT. An overlay box (`surface-overlay`) with a 1px `edge-hard` rim, 10px radius, the kit shadow and 9px padding around rows of buttons. It opens below its control, or above when there is more room there, and keeps 9px from every window edge. Width: at least the control's width, at most 480px. When the rows do not fit, the menu scrolls with a visible scroll bar and opens with the selected row in view.
 - **Scroll bar**: 10px wide with a 3px inset, a `surface-base` track and an `edge` handle with radius 4px; the handle is `text-muted` while hovered or dragged. Always visible when the content does not fit, never floating over it.
 - **Long labels**: no label that AnyPlay writes is cut. A control is as wide as its longest label, and a menu is as wide as its widest row, up to 480px. A name from outside AnyPlay (a device name) that is wider wraps to a second line and its menu row grows. The one cut is the file name in the top bar, which keeps its start and its end and drops the middle with an ellipsis ("…").
-- **Transport button**: 64px high, a 24px glyph over a caption (`transport-caption`, text-muted), centered together. Seven buttons: START, −1 FRAME, BACKWARD, PAUSE, FORWARD, +1 FRAME, END. Widths: 48px (START, −1 FRAME, PAUSE, +1 FRAME, END) and 68px (BACKWARD, FORWARD), so that all seven and SPEED fit the 800px left column at a 1280px window. The −1 and +1 glyphs are Mono 20px text. Hover text keeps the full label and the key. Button states apply; BACKWARD or FORWARD is latched during a play in its direction, and PAUSE keeps its label.
+- **Transport button**: 64px high, a 24px glyph over a caption (`transport-caption`, text-muted), centered together. Seven buttons: START, −1 FRAME, BACKWARD, PAUSE, FORWARD, +1 FRAME, END. Widths: 44px (START, −1 FRAME, PAUSE, +1 FRAME, END) and 66px (BACKWARD, FORWARD), so that all seven, SPEED and LOOP fit the 800px left column at a 1280px window. The −1 and +1 glyphs are Mono 20px text. Hover text keeps the full label and the key. Button states apply; BACKWARD or FORWARD is latched during a play in its direction, and PAUSE keeps its label.
 - **Timecode readout**: 200px wide, three lines after the last button: a caption (`label`, text-muted) that reads TIMECODE, TIMECODE · DF, or TIMECODE NOT SET in `status-warn`; the timecode; the frame line (FRAME with the number, no frame rate). Live mode reads TIME SINCE OPEN.
-- **Speed button**: 104 × 64px at the right end of the transport band. The SPEED caption (label, text-muted) sits over the value in the readout style for every value. The value has one format: one digit, a point, two decimals and ×, with a leading minus sign for backward, for example "1.00×" and "−2.00×". The visible text is centered in the button. Button states apply; it shows the latched state while its dial is open, and the cursor is a horizontal resize arrow during a press. Click goes to the next preset (0.5, 0.75, 1, 1.25, 1.5, 2, 4, then 0.5 again). Hold 260 ms, or move 8px sideways, opens the dial. Double click sets 1.00×.
+- **Speed button**: 84 × 64px, right of the seven buttons. LOOP (a transport button with a loop glyph, 44px) follows it, then the timecode block. LOOP is latched while the loop is on and is on for the whole file when no range is set. Both are hidden in live mode. The SPEED caption (label, text-muted) sits over the value in the readout style for every value. The value has one format: one digit, a point, two decimals and ×, with a leading minus sign for backward, for example "1.00×" and "−2.00×". The visible text is centered in the button. Button states apply; it shows the latched state while its dial is open, and the cursor is a horizontal resize arrow during a press. Click goes to the next preset (0.5, 0.75, 1, 1.25, 1.5, 2, 4, then 0.5 again). Hold 260 ms, or move 8px sideways, opens the dial. Double click sets 1.00×.
 - **Speed dial**: an overlay in the transport band (the band's width, 8px in from its edges), with the rim, radius and fill of a menu. It never covers the timeline. A ruler runs from 0.25× to 4× with a long tick (16px) and a label at each 0.5× and a short tick (8px) at each 0.05×. The thumb is a 2px `accent` line with its value in Mono 16px above it. The dial is relative: it opens with the thumb at the speed of the press, and a move of the ruler's width sweeps the whole range. Within 0.03× of a quarter step the value snaps to it; elsewhere it rounds to 0.01×. The release sets the speed.
 - **Meter channel**: clip light, bar (peak, RMS, hold, −20 dBFS reference line), channel number, monitor marker (L/R). Silent channel: number in `status-warn`. Muted: bar at 35% and number struck through. Soloed: number on the `latch` fill. The monitor markers L and R are `current`.
 - **Mode row**: SOLO, MUTE, MONITOR, RESET. The selected mode decides what a press on a channel does.
 - **Column handle**: no mark in the normal state, only the 1px divider. Hover and drag show a 2px `text-muted` line and the horizontal resize pointer.
 - **Loudness cell**: caption, Mono value, unit. True peak turns yellow above the limit and red at clip.
 - **Readout table**: field name in secondary text, value right-aligned in Mono. A caution tag ("ASSUMED") sits after the value in `status-warn`.
-- **Timeline**: 36px track in the 52px band (12px above the track for tags and the IN and OUT caps, 4px below), played part in `surface-hover`. The to-end readout (`timeline-to-end`, 108px) sits at the right end of the band.
+- **Timeline**: 44px track in the 60px band (12px above the track for tags and the IN and OUT caps, 4px below), played part in `surface-hover`. Ruler labels have a small arrow that points at their tick (14px ticks); a label at the right edge goes left of its tick. The hover time is a large tag (`timeline-hover`, Mono 22px, 30px high) above the track. The to-end readout (`timeline-to-end`, 136px) sits at the right end of the band.
   - **Playhead**: 2px text line from 6px above the track to 4px below it. The **playhead tag** (12px, text fill, `surface-base` text, meter-scale Mono) shows only during a scrub: the scrub timecode, then " · " and the frame number when known ("~" when approximate). It sits in the strip above the track and stops at the track ends.
   - **Hover**: while the pointer is over the track and no scrub is held, a 1px text-muted line follows it, with a **hover tag** (12px, `surface-base` fill, text text) in the strip above the track, so it never covers a mark.
   - **Ruler**: major ticks (1px × 6px, text-muted) at each labelled time inside the file, minor ticks (1px × 3px, text-disabled) between them, both on the bottom edge. Labels are file timecode in meter-scale Mono, or `HH:MM:SS` without a timecode, and start 4px right of their tick.
   - **Fault marks** (`timeline-mark`): 12px high on the top edge of the track, `lamp-warn` or `lamp-error`, from the start to the end of the event and never under 4px wide. Red draws over amber. The hover box `mark-tip` is an overlay like the menus (`surface-overlay`, 1px `edge-hard` rim, 10px radius, the overlay shadow, 4px level bar). It sits above the band and lists kind, data and time or range for each mark under the pointer, warnings first. A mark that the pointer or its sidebar entry hovers has a 1px `accent` outline.
-  - **IN and OUT** (SPEC 7.7): two caps (`timeline-cap`, `cap` type) in the strip above the track. The IN cap grows right of its point and the OUT cap left of it. With no range they rest at the track ends in `text-disabled`. With a range the caps, a 2px line at each point down through the track and a 2px line along the top edge between them (`timeline-range`) are `accent`, with `text-on-accent` ink, because the range is selected to act on. The track outside the range is `timeline-outside`. A tag over a cap hides that cap. LOOP is a compact button between the track and the to-end readout: selected while the loop is on, disabled with no range.
+  - **IN and OUT** (SPEC 7.7): two caps (`timeline-cap`, `cap` type) in the strip above the track. The IN cap grows right of its point and the OUT cap left of it. With no range they rest at the track ends in `text-disabled`. With a range the caps, a 2px line at each point down through the track and a 2px line along the top edge between them (`timeline-range`) are `accent`, with `text-on-accent` ink, because the range is selected to act on. The track outside the range is `timeline-outside`. A tag over a cap hides that cap. LOOP is in the transport row. A set point shows a RESET IN or RESET OUT button in the strip over the to-end readout; Option+I and Option+O do the same.
   - **To end** (`timeline-to-end`): caption TO END over the time left with a minus sign, in Mono 14px, text-muted.
 - **Alpha view**: a compact button (152 × 36px) at the top right of the picture, 12px in from both edges, shown only for a track with alpha. Its text is the current view: FILL (default, grey), KEY or FILL + KEY (latched). A press or the A key goes to the next view. FILL + KEY splits the picture area into two equal halves, fill left and key right, each letterboxed in black. The key is the alpha as grey: white is opaque, black is transparent.
 - **Segment** (`segment`): joined buttons that share their edges, 36px high, with the `segment` type and 9px side padding. A segment is as wide as its label or its set width, whichever is more. The chosen segment is latched (`latch` fill and border, `text-on-latch` ink, no accent); the others are default grey. The outer corners have the control radius and the inner corners none. A press on another segment changes the value at once and saves it; a press on the chosen one does nothing. The settings panel uses segments for every switch, and a switch always shows both words, OFF and ON.

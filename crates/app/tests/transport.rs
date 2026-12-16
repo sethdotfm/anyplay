@@ -21,7 +21,9 @@ fn keymap_complete() {
     let find = |key: Key, m: Modifiers| {
         let hits: Vec<_> = t
             .iter()
-            .filter(|(k, km, _)| *k == key && km.command == m.command && km.shift == m.shift)
+            .filter(|(k, km, _)| {
+                *k == key && km.command == m.command && km.shift == m.shift && km.alt == m.alt
+            })
             .collect();
         assert_eq!(hits.len(), 1, "{key:?} {m:?} has {} meanings", hits.len());
         hits[0].2.clone()
@@ -254,6 +256,39 @@ fn frame_number_exact_after_scan() {
         ..tb
     };
     assert!(readout(&empty, 1.0).frame_approximate);
+}
+
+#[test]
+fn click_never_shows_another_frame_than_the_target() {
+    let rate = Rational { num: 25, den: 1 };
+    let times: Vec<f64> = (0..100).map(|i| i as f64 * 0.04).collect();
+    let tb = TimeBase {
+        rate: Some(rate),
+        scan_times: Some(Arc::new(times)),
+        ..TimeBase::default()
+    };
+    let mut t = Transport::new();
+    t.file_loaded(&FakeCore::default());
+    for target in [1.48, 1.5, 1.5199, 0.0, 3.2] {
+        // mpv reports the aim time until the first frame after the seek lands.
+        let shown = readout(&tb, t.aim(target));
+        let want = (target / 0.04 + 1e-3).floor() as u64;
+        assert_eq!(shown.frame_number, Some(want), "{target}");
+    }
+}
+
+#[test]
+fn frame_count_and_timecode_agree_after_a_click() {
+    let tb = TimeBase {
+        rate: Some(Rational { num: 25, den: 1 }),
+        scan_times: Some(Arc::new((0..100).map(|i| i as f64 * 0.04).collect())),
+        ..TimeBase::default()
+    };
+    let mut t = Transport::new();
+    t.file_loaded(&FakeCore::default());
+    let r = readout(&tb, t.aim(2.0));
+    assert_eq!(r.frame_number, Some(50));
+    assert_eq!(r.timecode, "00:00:02:00");
 }
 
 #[test]

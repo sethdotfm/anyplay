@@ -538,7 +538,7 @@ impl Default for Transport {
 pub struct Range {
     pub in_point: Option<f64>,
     pub out_point: Option<f64>,
-    /// The operator has not turned the loop off. Each new range starts with it on.
+    /// The loop is on. Each new range starts with it on, and clearing the range turns it off.
     loop_enabled: bool,
 }
 
@@ -547,9 +547,9 @@ impl Range {
         self.in_point.is_some() || self.out_point.is_some()
     }
 
-    /// LOOP is on: a range exists and the operator has not turned the loop off.
+    /// LOOP is on. With no range it loops the whole file.
     pub fn looping(&self) -> bool {
-        self.is_set() && self.loop_enabled
+        self.loop_enabled
     }
 
     pub fn start(&self) -> f64 {
@@ -617,11 +617,9 @@ impl Range {
         *self = Range::default();
     }
 
-    /// LOOP press. Does nothing with no range.
+    /// LOOP press. With no range the loop is the whole file.
     pub fn toggle_loop(&mut self) {
-        if self.is_set() {
-            self.loop_enabled = !self.loop_enabled;
-        }
+        self.loop_enabled = !self.loop_enabled;
     }
 }
 

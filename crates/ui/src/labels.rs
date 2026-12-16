@@ -25,6 +25,8 @@ labels! {
         PLAY = "PLAY";
         STOP = "STOP";
         PAUSE = "PAUSE";
+        RESET_IN = "RESET IN";
+        RESET_OUT = "RESET OUT";
         PLAY_BACKWARD = "PLAY BACKWARD";
         PLAY_FORWARD = "PLAY FORWARD";
         STEP_FORWARD = "+1 FRAME";

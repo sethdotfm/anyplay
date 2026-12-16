@@ -352,3 +352,18 @@ fn play_loops_from_out_to_in() {
     assert!(max > 2.3, "plays through OUT: {max}");
     assert!(seen.windows(2).all(|w| w[1] >= w[0] - 0.05), "no wrap");
 }
+
+#[test]
+#[ignore = "long"]
+fn loop_with_no_range_loops_the_whole_file() {
+    let _g = serial();
+    let mut r = Rig::open("h264_709.mp4");
+    let d = r.h.core.property_f64("duration").expect("duration");
+    r.t.set_loop(&r.h.core, Some((0.0, d))).unwrap();
+    r.seek_and_settle((d - 1.0).max(0.0));
+    let now = r.now();
+    r.t.play(&r.h.core, now).unwrap();
+    let seen = r.positions_for(Duration::from_millis(2500));
+    let wraps = seen.windows(2).filter(|w| w[1] < w[0] - 0.5).count();
+    assert!(wraps >= 1, "no wrap at the end of the file: {seen:?}");
+}

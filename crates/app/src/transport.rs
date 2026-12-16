@@ -167,7 +167,9 @@ pub fn readout(tb: &TimeBase, playhead: f64) -> Readout {
     };
     let tcr = TimecodeRate::new(rate);
     let scan = tb.scan_times.as_deref().filter(|t| !t.is_empty());
-    let (frame, approximate) = match scan.and_then(|t| frame_number_at(t, playhead)) {
+    // `aim()` seeks a quarter frame early, so mpv reports a time just before the frame.
+    let lead = 0.25 / rate_f64(rate).max(1.0);
+    let (frame, approximate) = match scan.and_then(|t| frame_number_at(t, playhead + lead)) {
         Some(i) => (i as i64, false),
         None => (
             frame_number_from_time(playhead, tb.first_frame_secs, rate).max(0),

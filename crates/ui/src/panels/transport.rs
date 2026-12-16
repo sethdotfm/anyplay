@@ -4,6 +4,7 @@ use crate::action::Action;
 use crate::caution;
 use crate::labels;
 use crate::model::{Session, Transport};
+use crate::panels::timeline;
 use crate::shell::Cx;
 use crate::theme::{self, TextToken};
 use crate::widgets::button::{Button, Icon, Look, Size, look};
@@ -27,10 +28,9 @@ type Spec<'a> = (
     Action,
 );
 
-/// Gap between buttons. The seven buttons, the readout and SPEED fit 1280 px with no shrink rule.
+/// Gap between the controls of the row. The seven buttons, SPEED, LOOP and the readout fit the
+/// 800 px that the left column has at a 1280 px window, with no shrink rule.
 const GAP: f32 = theme::SPACE_4;
-/// Gap from the last button to the readout block.
-const READOUT_GAP: f32 = theme::SPACE_6;
 /// Readout rows: caption, timecode, frame line.
 const READOUT_ROWS: [f32; 3] = [14.0, 30.0, 16.0];
 
@@ -70,16 +70,12 @@ fn caption(t: &Transport, live: bool) -> (&'static str, Color32) {
 
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let live = cx.vm.session == Session::Live;
-    let t = cx.vm.transport.clone();
+    // While a seek waits for mpv, the target shows, so a click never flashes the old frame.
+    let t = timeline::shown_transport(ui.ctx(), &cx.vm.transport);
     let pad = theme::SPACE_5;
     let cy = rect.center().y;
     let h = theme::AP_TRANSPORT_H;
     let top = cy - h / 2.0;
-    let right = rect.right() - pad;
-    let speed_rect = Rect::from_min_size(
-        Pos2::new(right - theme::BUTTON_SPEED_WIDTH, top),
-        Vec2::new(theme::BUTTON_SPEED_WIDTH, h),
-    );
 
     let playing_backward = t.playing && t.speed < 0.0;
     let playing_forward = t.playing && !playing_backward;
@@ -176,8 +172,15 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         }
         x += w + GAP;
     }
+    // SPEED and LOOP sit left of the readout, in the same row as the buttons.
+    let speed_rect =
+        Rect::from_min_size(Pos2::new(x, top), Vec2::new(theme::BUTTON_SPEED_WIDTH, h));
+    let loop_rect = Rect::from_min_size(
+        Pos2::new(speed_rect.right() + GAP, top),
+        Vec2::new(theme::BUTTON_TRANSPORT_WIDTH, h),
+    );
     if !live {
-        x = x - GAP + READOUT_GAP;
+        x = loop_rect.right() + GAP;
     }
 
     // Three rows: caption, timecode, frame line. In live mode the timecode is the time since open.
@@ -210,6 +213,29 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     }
     row(ui, 2, &frame_line(&t), &theme::DATA, theme::TEXT_MUTED);
     speed_button(ui, cx, rect, speed_rect, t.speed, enabled, empty);
+    loop_button(ui, cx, loop_rect, enabled);
+}
+
+/// LOOP: selected while the loop is on. With no range it loops the whole file, so it is enabled
+/// whenever a file is open.
+fn loop_button(ui: &mut Ui, cx: &mut Cx, rect: Rect, enabled: bool) {
+    let hint = labels::shortcut(&[labels::KEY_SHIFT, labels::KEY_L]);
+    let looping = cx.vm.range.looping();
+    let pressed = at(ui, rect, |ui| {
+        Button::new(labels::LOOP)
+            .size(Size::Transport)
+            .width(rect.width())
+            .caption(labels::LOOP)
+            .icon(Icon::Loop)
+            .selected(looping && enabled)
+            .enabled(enabled)
+            .key_hint(&hint)
+            .show(ui)
+            .pressed
+    });
+    if pressed {
+        cx.actions.push(Action::ToggleLoop);
+    }
 }
 
 /// What the speed button keeps between frames.
