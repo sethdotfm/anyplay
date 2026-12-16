@@ -136,7 +136,7 @@ mod sys {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread::JoinHandle;
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_PIPE_CONNECTED, GetLastError, INVALID_HANDLE_VALUE,
+        CloseHandle, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, GetLastError, INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::Storage::FileSystem::{PIPE_ACCESS_INBOUND, ReadFile};
     use windows_sys::Win32::System::Pipes::{
@@ -195,20 +195,26 @@ mod sys {
         let handle = pipe.0 as *mut std::ffi::c_void;
         // SAFETY: `handle` is the open pipe made by `create`; it is closed once, below.
         unsafe {
-            let connected = ConnectNamedPipe(handle, std::ptr::null_mut()) != 0
-                || GetLastError() == ERROR_PIPE_CONNECTED;
+            // A client that wrote and closed before this call leaves ERROR_NO_DATA, and its bytes
+            // are still in the pipe: read them in all three cases.
+            let connected = ConnectNamedPipe(handle, std::ptr::null_mut()) != 0 || {
+                let e = GetLastError();
+                e == ERROR_PIPE_CONNECTED || e == ERROR_NO_DATA
+            };
             let mut text = None;
             if connected {
                 let mut buf = [0u8; 256];
                 let mut read = 0u32;
-                if ReadFile(
+                // The result is not checked: a closed client ends the read with an error, after
+                // the bytes it wrote.
+                ReadFile(
                     handle,
                     buf.as_mut_ptr().cast(),
                     buf.len() as u32,
                     &mut read,
                     std::ptr::null_mut(),
-                ) != 0
-                {
+                );
+                if read > 0 {
                     text = Some(String::from_utf8_lossy(&buf[..read as usize]).into_owned());
                 }
                 DisconnectNamedPipe(handle);
