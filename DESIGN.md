@@ -94,16 +94,21 @@ components:
     textColor: "{colors.text-disabled}"
     rounded: "{rounded.md}"
     height: "40px"
-  annunciator-caution:
+  annunciator:
+    backgroundColor: "{colors.control}"
+    textColor: "{colors.text-primary}"
+    rounded: "{rounded.md}"
+    height: "40px"
+  alarm-bar-caution:
     backgroundColor: "{colors.caution-amber}"
-    textColor: "{colors.on-caution}"
-    rounded: "{rounded.md}"
-    height: "40px"
-  annunciator-warning:
+    width: "4px"
+  alarm-bar-warning:
     backgroundColor: "{colors.warning-red}"
-    textColor: "{colors.on-warning}"
-    rounded: "{rounded.md}"
-    height: "40px"
+    width: "4px"
+  alarm-sidebar:
+    backgroundColor: "{colors.panel}"
+    width: "168px"
+    padding: "8px"
   timeline:
     backgroundColor: "{colors.control}"
     rounded: "{rounded.md}"
@@ -189,8 +194,8 @@ Restrained, by function: neutrals carry the whole window, three state colours ca
 
 Reference window 1440 × 900; minimum 1280 × 720.
 
-- **Top bar** (56px): OPEN, file name, file summary, fault strip at the right.
-- **Left column** (fills): video (16:9, letterboxed in black), timeline (56px band, 40px track), transport (88px band, 64px buttons, timecode, speed).
+- **Top bar** (56px): OPEN, file name, file summary, SETTINGS and CLOSE at the right.
+- **Left column** (fills): alarm sidebar (168px, left of the video, from the top bar down to the timeline band), video (16:9, letterboxed in black), timeline (56px band, 40px track), transport (88px band, 64px buttons, timecode, speed). The timeline and transport keep the full width of the left column.
 - **Right column** (480px fixed): audio meters (mode buttons, all channels, track brackets), loudness readouts (4 cells), tabbed readouts FILE, VIDEO, AUDIO, COLOR, METADATA.
 - **Live mode**: the timeline band becomes the input bar (LIVE tag, VIDEO IN, AUDIO IN selectors); timecode shows time since open; MEASURE is hidden.
 - **Drop overlay**: the whole window splits into two equal zones, PLAY IN THIS WINDOW and OPEN NEW WINDOW.
@@ -209,7 +214,7 @@ Radius 4px on controls and cells, 2px on small tags and channel labels, 8px on d
 ## Components
 
 - **Button**: 48px default, 40px compact (top bar, tabs, mode row), 64px transport. States: default, hover (lighter control), pressed (control-hover plus 1px text-primary border), selected (cyan text and border), focus (2px cyan ring, 2px offset), disabled (disabled text, no hover).
-- **Fault strip (annunciators)**: in a normal state one dark "NO FAULTS" annunciator. Each fault is a 40px amber or red annunciator with a STE label; pressing it opens the panel or seeks to the time of the fault.
+- **Alarm sidebar (annunciators)**: a 168px panel column with 8px padding, one annunciator per row, newest at the top, 8px between rows. It stays when no alarm is active and shows one dark "NO ALARM" annunciator, so the picture does not move. An annunciator is a control-grey row, at least 40px high, with a 4px amber or red level bar on its left edge, the STE label in text-primary (it wraps when long) and, under it, the time of the first occurrence in Mono text-secondary when the state has one. Pressing it opens the panel or seeks to the time of the fault. When the rows do not fit, the column scrolls; there is no "+n MORE".
 - **Meter channel**: clip light, bar (peak, RMS, hold, −20 dBFS reference line), channel number, monitor marker (L/R). Silent channel: number in amber. Muted: bar at 35% and number struck through. Soloed: number on cyan.
 - **Mode row**: SOLO, MUTE, MONITOR, RESET. The selected mode decides what a press on a channel does.
 - **Loudness cell**: caption, Mono value, unit. True peak turns amber above the limit and red at clip.

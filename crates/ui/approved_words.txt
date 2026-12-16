@@ -3,6 +3,7 @@
 # Numbers and units (dBFS, LUFS, Hz, fps) are exempt and not listed.
 a
 access
+alarm
 allow
 arrow
 as
@@ -45,7 +46,6 @@ encoder
 end
 error
 failed
-faults
 file
 find
 format

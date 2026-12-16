@@ -175,7 +175,8 @@ This section says what each region does. It does not repeat the values in DESIGN
 
 | Region | Holds |
 | --- | --- |
-| Top bar | OPEN, file or camera name, one-line summary, fault strip, SETTINGS, CLOSE |
+| Top bar | OPEN, file or camera name, one-line summary, SETTINGS, CLOSE |
+| Alarm sidebar | A column between the left window edge and the picture, from the top bar down to the timeline band. Section 7.4 |
 | Picture | The video, letterboxed and never stretched, with the video badges |
 | Timeline band | File mode: the timeline. Live mode: the input bar |
 | Transport band | Transport buttons, timecode readout, speed readout |
@@ -190,18 +191,17 @@ In the Empty state the picture area shows OPEN FILE, OPEN CAMERA and one line of
 | OPEN | Shows two choices, FILE (Cmd/Ctrl+O, the system file dialog) and CAMERA (Cmd/Ctrl+Shift+O) |
 | Name | File name or camera name. Hover shows the full path. No action |
 | Summary | Container, duration and file size from the header probe. Empty until the probe returns |
-| Fault strip | Section 7.4 |
 | SETTINGS (Cmd/Ctrl+,) | Shows the settings sheet |
 | CLOSE (Cmd/Ctrl+W) | Closes the session. The window stays open in the Empty state |
 
-### 7.4 Fault strip
+### 7.4 Alarm sidebar
 
-The fault strip is the one place that lists every active caution and warning. Section 9 says which states have an annunciator.
+The alarm sidebar is the one place that lists every active caution and warning. Section 9 says which states have an annunciator. Where other sections say "fault strip" or "Strip", they mean this sidebar.
 
-- With no active state, the strip shows one dark annunciator, "NO FAULTS".
-- Warnings come first, then cautions, each in order of first occurrence.
-- A press on an annunciator goes to the evidence. For a state with a time (clip, decode error, dropped frames) the playhead moves to the first occurrence. For a state with a value (assumed color tag, stats not available) the related tab opens.
-- If the strip is full, its last annunciator shows "+n MORE", and a press shows the full list.
+- The sidebar always holds its width, so the picture does not move when an alarm comes or goes. With no active state it shows one dark annunciator, "NO ALARM".
+- One annunciator per row, newest at the top, in reverse order of first occurrence. Every active alarm has a row: there is no "+n MORE". When the rows do not fit, the column scrolls.
+- A row has the level color bar on its left edge (amber for a caution, red for a warning), the label, and the time of the first occurrence when the state has one. The label is the text that goes with the color.
+- A press on a row goes to the evidence. For a state with a time (clip, decode error, dropped frames) the playhead moves to the first occurrence. For a state with a value (assumed color tag, stats not available) the related tab opens.
 
 ### 7.5 Meters and the mode row
 
@@ -326,7 +326,6 @@ The design owner must settle these. Until then the build follows the "build as" 
 | OPEN with a session open | The mock shows one OPEN button | A two-choice menu, FILE and CAMERA |
 | MODE selector | Not in the live input bar of the mock | A third selector between VIDEO IN and AUDIO IN |
 | MEASURE FILE in progress | No progress, CANCEL or result layout | Progress and CANCEL replace the button. Results are readout rows and one graph in the FILE tab |
-| Fault strip overflow | Not defined | "+n MORE" as in section 7.4 |
 | Error text in the picture area | Not in the mock | Label style, centered, with the warning color and one line of reason |
 | Settings sheet | Not in the mock | A modal panel with readout rows and default buttons |
 

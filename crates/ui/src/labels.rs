@@ -44,10 +44,9 @@ labels! {
         OFF = "OFF";
     }
 
-    // Fault strip and picture area states (SPEC 9) and the strip itself (SPEC 7.4).
+    // Alarm sidebar and picture area states (SPEC 9) and the sidebar itself (SPEC 7.4).
     STATES {
-        NO_FAULTS = "NO FAULTS";
-        MORE = "+{n} MORE";
+        NO_ALARM = "NO ALARM";
         CH_NO_SIGNAL = "CH {n} NO SIGNAL";
         NO_SIGNAL = "NO SIGNAL";
         CH_CLIP = "CH {n} CLIP";
@@ -228,10 +227,6 @@ pub fn all() -> impl Iterator<Item = (&'static str, &'static str)> {
 /// Joins key names with "+", for example `shortcut(&[modifier(), KEY_O])`.
 pub fn shortcut(keys: &[&str]) -> String {
     keys.join("+")
-}
-
-pub fn more(n: usize) -> String {
-    MORE.replace("{n}", &n.to_string())
 }
 
 pub fn ch(channel: usize) -> String {

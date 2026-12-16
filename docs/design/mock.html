@@ -30,15 +30,21 @@ body { background: #000; font-family: "AHN", system-ui, sans-serif; color: var(-
 .top .btn { height: 40px; }
 .fname { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fsub { color: var(--tx-2); font-size: 14px; white-space: nowrap; }
-.faults { margin-left: auto; display: flex; gap: var(--s2); }
-.ann { height: 40px; padding: 0 var(--s3); border-radius: var(--r); font: 600 14px/40px "AHN"; letter-spacing: 0.04em; border: 1px solid var(--line); color: var(--tx-3); background: var(--bg-0); }
-.ann.caution { color: #1a1205; background: var(--caution); border-color: var(--caution); }
-.ann.warning { color: #1c0505; background: var(--warning); border-color: var(--warning); }
+/* alarm sidebar: newest at the top, one annunciator per row, scrolls when full */
+.alarms { width: 168px; flex: none; padding: var(--s2); background: var(--bg-1); border-right: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: var(--s2); }
+.ann { min-height: 40px; padding: var(--s2) var(--s2) var(--s2) calc(4px + var(--s2)); border-radius: var(--r); font: 600 14px/1.2 "AHN"; letter-spacing: 0.04em; color: var(--tx-1); background: var(--bg-2); position: relative; display: flex; flex-direction: column; justify-content: center; gap: var(--s1); cursor: pointer; }
+.ann:hover { background: var(--bg-3); }
+.ann::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; border-radius: var(--r) 0 0 var(--r); }
+.ann.caution::before { background: var(--caution); }
+.ann.warning::before { background: var(--warning); }
+.ann .t { font: 400 14px "AHM"; color: var(--tx-2); letter-spacing: 0; }
+.ann.off { justify-content: center; align-items: center; padding: 0; color: var(--tx-3); background: var(--bg-0); border: 1px solid var(--line); cursor: default; }
 
 /* body */
 .body { display: grid; grid-template-columns: 1fr 480px; min-height: 0; }
 .left { display: grid; grid-template-rows: 1fr auto auto; min-width: 0; border-right: 1px solid var(--line); }
-.video { background: #000; display: flex; align-items: center; justify-content: center; min-height: 0; position: relative; }
+.stage { display: flex; min-height: 0; }
+.video { flex: 1; min-width: 0; background: #000; display: flex; align-items: center; justify-content: center; min-height: 0; position: relative; }
 .video img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .badges { position: absolute; left: var(--s3); top: var(--s3); display: flex; gap: var(--s2); }
 .badge { font: 600 12px/24px "AHN"; letter-spacing: 0.06em; padding: 0 var(--s2); border-radius: 2px; background: rgba(18,18,18,.85); color: var(--tx-2); border: 1px solid var(--line); }
@@ -147,17 +153,20 @@ td .caution { color: var(--caution); font-weight: 600; font-family: "AHN"; font-
       <div class="fname">A003C012_261214_R1KQ.mxf</div>
     </div>
     <div class="fsub num">MXF OP1a · 00:12:41:07 · 18.4 GB</div>
-    <div class="faults">
-      <div class="ann warning">CH 2 CLIP</div>
-      <div class="ann caution">CH 7 NO SIGNAL</div>
-    </div>
   </header>
 
   <div class="body">
     <section class="left">
-      <div class="video">
-        <img src="frame.jpg" alt="Video frame (synthetic test pattern)">
-        <div class="badges"><span class="badge">BT.709 · LIMITED</span><span class="badge">SDR</span></div>
+      <div class="stage">
+        <nav class="alarms" aria-label="Alarms">
+          <div class="ann caution">CH 7 NO SIGNAL</div>
+          <div class="ann warning">CH 2 CLIP<span class="t num">00:06:36</span></div>
+          <div class="ann caution">COLOR ASSUMED</div>
+        </nav>
+        <div class="video">
+          <img src="frame.jpg" alt="Video frame (synthetic test pattern)">
+          <div class="badges"><span class="badge">BT.709 · LIMITED</span><span class="badge">SDR</span></div>
+        </div>
       </div>
       <div class="timeline">
         <div class="track">
@@ -260,13 +269,13 @@ L.forEach((v, i) => {
     <div class="n num">${i + 1}</div><div class="mon">${i === 0 ? 'L' : i === 1 ? 'R' : ''}</div>`;
   chs.appendChild(c);
 });
-const faults = document.querySelector('.faults'), faultHTML = faults.innerHTML;
+const alarms = document.querySelector('.alarms'), alarmHTML = alarms.innerHTML;
 const q = sel => document.querySelector(sel);
 const apply = () => {
   const s = location.hash.slice(1) || 'main';
   document.getElementById('win').className = 'win state-' + s;
   const live = s === 'live';
-  faults.innerHTML = s === 'normal' || live ? '<div class="ann">NO FAULTS</div>' : s === 'empty' ? '' : faultHTML;
+  alarms.innerHTML = s === 'main' || s === 'drop' ? alarmHTML : '<div class="ann off">NO ALARM</div>';
   q('.fname').textContent = live ? 'FaceTime HD Camera' : 'A003C012_261214_R1KQ.mxf';
   q('.fsub').textContent = live ? 'LIVE · 1920 × 1080 · 30 fps · 2 CH' : 'MXF OP1a · 00:12:41:07 · 18.4 GB';
   q('.tc .big').textContent = live ? '00:03:12' : '10:04:41:13';

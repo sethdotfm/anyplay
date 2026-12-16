@@ -1,9 +1,8 @@
-//! The top bar of SPEC 7.3: OPEN, name, summary, fault strip, SETTINGS, CLOSE.
+//! The top bar of SPEC 7.3: OPEN, name, summary, SETTINGS, CLOSE.
 
 use crate::action::Action;
 use crate::labels;
 use crate::model::Session;
-use crate::panels::fault_strip;
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::button::{Button, Size};
@@ -15,9 +14,6 @@ use egui::{
 
 /// Marks the cut in an elided name. A character, not a word.
 const ELLIPSIS: char = '\u{2026}';
-
-/// The name and summary need at least this much room before the fault strip takes the rest.
-const NAME_MIN_WIDTH: f32 = 240.0;
 
 fn compact_width(ui: &Ui, label: &str) -> f32 {
     let g =
@@ -93,27 +89,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         open_menu(ui, cx, open);
     }
 
-    // The name and summary take what the fault strip does not need, but never less than the minimum.
+    // The name and summary take the width between OPEN and SETTINGS.
     let text_left = open.right() + pad;
-    let strip_right = settings.left() - pad;
-    let strip_left_limit = text_left + NAME_MIN_WIDTH + pad;
-    // The strip takes the width its annunciators need, and the name and summary take the rest.
-    let needed = fault_strip::needed_width(ui, &cx.vm.faults);
-    let strip_left = (strip_right - needed)
-        .max(strip_left_limit)
-        .min(strip_right);
-    let strip = Rect::from_min_max(
-        Pos2::new(strip_left, rect.top()),
-        Pos2::new(strip_right, rect.bottom()),
-    );
-    if !empty {
-        fault_strip::show(ui, cx, strip);
-    }
-    let text_right = if empty {
-        strip_right
-    } else {
-        strip.left() - pad
-    };
+    let text_right = settings.left() - pad;
     name_and_summary(ui, cx, text_left, text_right, cy);
 }
 
