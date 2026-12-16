@@ -192,12 +192,12 @@ fn paint_ghost(ctx: &Context, g: &Ghost, v: f32) {
     let mut painter = ctx.layer_painter(LayerId::new(Order::Foreground, g.id));
     painter.set_opacity(fade(v));
     let radius = CornerRadius::same(theme::RADIUS_PANEL as u8);
-    painter.add(theme::OVERLAY_SHADOW.as_shape(rect, radius));
+    painter.add(theme::now().overlay_shadow().as_shape(rect, radius));
     painter.rect(
         rect,
         radius,
         theme::now().surface_overlay,
-        Stroke::new(theme::STROKE, theme::now().edge_hard),
+        Stroke::new(theme::STROKE, theme::now().shadow_rim),
         StrokeKind::Inside,
     );
     let painter = painter.with_clip_rect(rect);
@@ -393,8 +393,8 @@ impl<'a> Menu<'a> {
                 ui.multiply_opacity(fade(v));
                 Frame::new()
                     .fill(theme::now().surface_overlay)
-                    .stroke(Stroke::new(theme::STROKE, theme::now().edge_hard))
-                    .shadow(theme::OVERLAY_SHADOW)
+                    .stroke(Stroke::new(theme::STROKE, theme::now().shadow_rim))
+                    .shadow(theme::now().overlay_shadow())
                     .corner_radius(CornerRadius::same(theme::RADIUS_PANEL as u8))
                     .inner_margin(theme::MENU_PAD as i8)
                     .show(ui, |ui| {

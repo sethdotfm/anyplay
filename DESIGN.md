@@ -11,6 +11,8 @@ colors:
   edge-soft: "#30343a"
   edge: "#6b727c"
   edge-hard: "#000000"
+  shadow-rim: "#5a616b"
+  shadow-block: "#000000cc"
   text: "#ffffff"
   text-muted: "#a9b0ba"
   text-disabled: "#ffffff5c"
@@ -50,6 +52,8 @@ colors-light:
   edge-soft: "#d9dce0"
   edge: "#6b727c"
   edge-hard: "#17191c"
+  shadow-rim: "#a9b0ba"
+  shadow-block: "#17191c24"
   text: "#17191c"
   text-muted: "#454b54"
   text-disabled: "#17191c61"
@@ -59,7 +63,7 @@ colors-light:
   latch: "#454b54"
   text-on-latch: "#ffffff"
   text-on-accent: "#ffffff"
-  status-warn: "#5c5000"
+  status-warn: "#7e5e01"
   status-warn-fill: "#facc15"
   lamp-warn: "#facc15"
   status-error: "#8c1d18"
@@ -405,13 +409,13 @@ The rejected look: the consumer media player with full-bleed video, floating tra
 - Neutral greys for all chrome.
 - One accent (cyan) for focus and items selected to act on. Two state colours: warn yellow (caution) and error red (warning). Idle purple and info are kept for later use.
 - Every number in a mono face with a unit.
-- No gradients, no blur, no animation except state change. The only shadow is the hard 6px block under an overlay.
+- No gradients, no glow, no animation except state change. Only an overlay has a shadow: a 1px `shadow-rim` and a soft shadow (0 8px 24px, `shadow-block`).
 - Motion shows a state change and is fast (the operator asked for it): a theme change cross-fades the chrome over 150 ms, ease-out, and the picture and the `ap-` tokens do not fade; a menu or panel fades in and slides 6px from its anchor over 120 ms and closes over 90 ms. Input goes to a menu from its first frame and a close never delays the next press. Nothing requests a repaint when nothing moves.
 - Control height 36px; transport controls 64px (`ap-transport-h`).
 
 ## Colors
 
-Restrained, by function: neutrals carry the whole window, a few state colours carry meaning only. Values are the dark values of Belay Lab UI (commit `ed309eca7de6`, density 2). The front matter `colors-light` lists the light values of the same kit. They apply when the operator sets THEME to LIGHT, or to SYSTEM on a light OS. Light text, muted text and every state text color have at least 4.5:1 on the light surfaces; yellow fills (`status-warn-fill`, `lamp-warn`) carry dark ink and never carry yellow text. The `ap-` tokens are the same in both themes: the video surround and the alpha backdrops stay dark. The prose below names the dark values.
+Restrained, by function: neutrals carry the whole window, a few state colours carry meaning only. Values are the dark values of Belay Lab UI (tag v0.2.3, density 2). The front matter `colors-light` lists the light values of the same kit. They apply when the operator sets THEME to LIGHT, or to SYSTEM on a light OS. Light text, muted text and every state text color have at least 4.5:1 on the light surfaces; yellow fills (`status-warn-fill`, `lamp-warn`) carry dark ink and never carry yellow text. One exception: the light `status-warn` (#7e5e01) reaches 4.38:1 on `surface-hover`, so there it needs 3:1. It is large, bold caption text there and always has a word with it. The `ap-` tokens are the same in both themes: the video surround and the alpha backdrops stay dark. The prose below names the dark values.
 
 ### Accent and state
 - **Accent** (#45bdf0, hover #7dd1f5): focus, and items the operator selects to act on (a hovered drop zone, the IN to OUT range, a pressed sidebar entry). Never a fault, and never a location or a value.
@@ -486,7 +490,7 @@ The `sizes` map holds the plain sizes that no component owns: the 1px and 2px st
 
 ## Elevation & Depth
 
-Flat. Depth comes from the neutral layers (surface base, raised, control) and 1px edges. Panels have a 1px `edge-hard` rim. An overlay (a menu) has the rim plus the kit shadow, a 6px hard block with no blur. The drop overlay is an opaque dim, not a blur.
+Flat. Depth comes from the neutral layers (surface base, raised, control) and 1px edges. Panels have a 1px `edge-hard` rim. An overlay (a menu, a panel, a tooltip) has a 1px `shadow-rim` instead and the kit shadow, a soft shadow of 0 8px 24px in `shadow-block`. Dark `shadow-block` is black at 80%, because less does not show on near-black panels. The drop overlay is an opaque dim, not a blur.
 
 ## Shapes
 
@@ -497,7 +501,7 @@ Radius 8px (`control`) on buttons, cells and inputs, 10px (`panel`) on menus and
 - **Button**: 48px default (goes away in a later ticket), 36px compact (`control-h`: top bar, mode row), 64px transport (`ap-transport-h`). A raised `surface-control` block with a 1px `edge` outline and 8px radius. States: default, hover (`surface-hover`), pressed (hover fill plus 1px `text` border), latched (`latch` fill and border, `text-on-latch` ink, no accent), focus (2px accent ring, 2px offset, never removed), disabled (disabled text, no hover). The selected tab is not latched: it uses `current`, white text and a 2px white line.
 - **Tab strip**: 40px high (`tab`) with a 1px `edge-soft` divider under it, labels in the `tab` type. Each tab is as wide as its label plus 10px each side, and the spare strip width is shared equally. The selected tab has `current` text and a 2px `current` line on its bottom edge. A disabled tab has disabled text. The six labels need about 406px; the right column never goes below 440px (`right-column-min`).
 - **Alarm sidebar (annunciators)**: a 168px panel column with 9px padding, a record of the alarms that happened, 9px between entries. It stays when no alarm has happened and shows one dark "NO ALARM" annunciator, so the picture does not move. An entry is a control-grey block with a 4px `lamp-warn` or `lamp-error` level bar on its left edge and 7px padding above and below. Lines: the kind (label style, `text`, wraps when long); the data (Mono 11px, `text-muted`); the count, the time and the end of a range (Mono 11px, `text`). Order: warnings first, then cautions; in a level, states of the whole file, then by first time. Pressing an entry opens the related tab or seeks to the first occurrence. When the entries do not fit, the column scrolls; there is no "+n MORE".
-- **Menu**: the list under OPEN, the live input selectors and AUDIO OUTPUT. An overlay box (`surface-overlay`) with a 1px `edge-hard` rim, 10px radius, the kit shadow and 9px padding around rows of buttons. It opens below its control, or above when there is more room there, and keeps 9px from every window edge. Width: at least the control's width, at most 480px. When the rows do not fit, the menu scrolls with a visible scroll bar and opens with the selected row in view.
+- **Menu**: the list under OPEN, the live input selectors and AUDIO OUTPUT. An overlay box (`surface-overlay`) with a 1px `shadow-rim`, 10px radius, the kit shadow and 9px padding around rows of buttons. It opens below its control, or above when there is more room there, and keeps 9px from every window edge. Width: at least the control's width, at most 480px. When the rows do not fit, the menu scrolls with a visible scroll bar and opens with the selected row in view.
 - **Scroll bar**: 10px wide with a 3px inset, a `surface-base` track and an `edge` handle with radius 4px; the handle is `text-muted` while hovered or dragged. Always visible when the content does not fit, never floating over it.
 - **Long labels**: no label that AnyPlay writes is cut. A control is as wide as its longest label, and a menu is as wide as its widest row, up to 480px. A name from outside AnyPlay (a device name) that is wider wraps to a second line and its menu row grows. The one cut is the file name in the top bar, which keeps its start and its end and drops the middle with an ellipsis ("…").
 - **Transport button**: 64px high, a 24px glyph over a caption (`transport-caption`, text-muted), centered together. Seven buttons: START, −1 FRAME, BACKWARD, PAUSE, FORWARD, +1 FRAME, END. Widths: 44px (START, −1 FRAME, PAUSE, +1 FRAME, END) and 66px (BACKWARD, FORWARD), so that all seven, SPEED and LOOP fit the 800px left column at a 1280px window. The −1 and +1 glyphs are Mono 20px text. Hover text keeps the full label and the key. Button states apply; BACKWARD or FORWARD is latched during a play in its direction, and PAUSE keeps its label.
@@ -514,7 +518,7 @@ Radius 8px (`control`) on buttons, cells and inputs, 10px (`panel`) on menus and
   - **Playhead**: 2px text line from 6px above the track to 4px below it. The **playhead tag** (12px, text fill, `surface-base` text, meter-scale Mono) shows only during a scrub: the scrub timecode, then " · " and the frame number when known ("~" when approximate). It sits in the strip above the track and stops at the track ends.
   - **Hover**: while the pointer is over the track and no scrub is held, a 1px text-muted line follows it, with a **hover tag** (12px, `surface-base` fill, text text) in the strip above the track, so it never covers a mark.
   - **Ruler**: major ticks (1px × 6px, text-muted) at each labelled time inside the file, minor ticks (1px × 3px, text-disabled) between them, both on the bottom edge. Labels are file timecode in meter-scale Mono, or `HH:MM:SS` without a timecode, and start 4px right of their tick.
-  - **Fault marks** (`timeline-mark`): 12px high on the top edge of the track, `lamp-warn` or `lamp-error`, from the start to the end of the event and never under 4px wide. Red draws over amber. The hover box `mark-tip` is an overlay like the menus (`surface-overlay`, 1px `edge-hard` rim, 10px radius, the overlay shadow, 4px level bar). It sits above the band and lists kind, data and time or range for each mark under the pointer, warnings first. A mark that the pointer or its sidebar entry hovers has a 1px `accent` outline.
+  - **Fault marks** (`timeline-mark`): 12px high on the top edge of the track, `lamp-warn` or `lamp-error`, from the start to the end of the event and never under 4px wide. Red draws over amber. The hover box `mark-tip` is an overlay like the menus (`surface-overlay`, 1px `shadow-rim`, 10px radius, the overlay shadow, 4px level bar). It sits above the band and lists kind, data and time or range for each mark under the pointer, warnings first. A mark that the pointer or its sidebar entry hovers has a 1px `accent` outline.
   - **IN and OUT** (SPEC 7.7): two caps (`timeline-cap`, `cap` type) in the strip above the track. The IN cap grows right of its point and the OUT cap left of it. With no range they rest at the track ends in `text-disabled`. With a range the caps, a 2px line at each point down through the track and a 2px line along the top edge between them (`timeline-range`) are `accent`, with `text-on-accent` ink, because the range is selected to act on. The track outside the range is `timeline-outside`. A tag over a cap hides that cap. LOOP is in the transport row. A set point shows a RESET IN or RESET OUT button in the strip over the to-end readout; Option+I and Option+O do the same.
   - **To end** (`timeline-to-end`): caption TO END over the time left with a minus sign, in Mono 14px, text-muted.
 - **Alpha view**: a three-position switch (152 × 36px) at the top right of the picture, 12px in from both edges, shown only for a track with alpha. Its positions are FILL (default), KEY and SPLIT, and the chosen one is latched. A press goes to a position, and the A key goes to the next one. SPLIT splits the picture area into two equal halves, fill left and key right, each letterboxed in black. The key is the alpha as grey: white is opaque, black is transparent.
@@ -527,7 +531,7 @@ Radius 8px (`control`) on buttons, cells and inputs, 10px (`panel`) on menus and
 - Do keep the normal state grey. Do add a text label to every colour.
 - Do size anything used during playback at 48px or more.
 - Do show units and the source of each value (header or measured).
-- Don't add shadows, gradients, blur, glow, or animation that does not show a state change.
+- Don't add shadows to anything but overlays, and don't add gradients, blur, glow, or animation that does not show a state change.
 - Don't tint the chrome. Any hue in the UI changes how the operator sees the picture.
 - Don't use yellow or red for selection, or the accent for faults, locations or values.
 - Don't hide stats in a drawer or behind hover.
