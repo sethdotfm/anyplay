@@ -120,6 +120,34 @@ components:
     backgroundColor: "{colors.control}"
     rounded: "{rounded.md}"
     height: "40px"
+  timeline-playhead:
+    backgroundColor: "{colors.text-primary}"
+    width: "2px"
+  timeline-tag:
+    backgroundColor: "{colors.text-primary}"
+    textColor: "{colors.window}"
+    typography: "{typography.meter-scale}"
+    rounded: "{rounded.sm}"
+    height: "16px"
+    padding: "0 4px"
+  timeline-hover:
+    backgroundColor: "{colors.text-secondary}"
+    width: "1px"
+  timeline-hover-tag:
+    backgroundColor: "{colors.window}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.meter-scale}"
+    rounded: "{rounded.sm}"
+    height: "16px"
+    padding: "0 4px"
+  timeline-tick:
+    backgroundColor: "{colors.text-secondary}"
+    height: "6px"
+    width: "1px"
+  timeline-tick-minor:
+    backgroundColor: "{colors.text-disabled}"
+    height: "3px"
+    width: "1px"
   readout-cell:
     backgroundColor: "{colors.window}"
     rounded: "{rounded.md}"
@@ -194,7 +222,7 @@ Restrained, by function: neutrals carry the whole window, three state colours ca
 - **Divider** (#2e2e2e): 1px lines between regions and around controls.
 - **Text primary** (#d6d6d6): values and button labels. Not pure white: the room is dim.
 - **Text secondary** (#9a9a9a): field names, units, scales. 6.6:1 on window.
-- **Text disabled** (#6b6b6b): disabled controls and the dark annunciator only. Never for information the operator must read.
+- **Text disabled** (#6b6b6b): disabled controls, the dark annunciator and the minor ticks of the timeline only. Never for information the operator must read.
 - **Video surround** (#000000): letterbox around the picture.
 
 ### Meters
@@ -259,7 +287,12 @@ Radius 4px on controls and cells, 2px on small tags and channel labels, 8px on d
 - **Column handle**: no mark in the normal state, only the 1px divider. Hover and drag show a 2px text-secondary line and the horizontal resize pointer.
 - **Loudness cell**: caption, Mono value, unit. True peak turns amber above the limit and red at clip.
 - **Readout table**: field name in secondary text, value right-aligned in Mono. A caution tag ("ASSUMED") sits after the value in amber.
-- **Timeline**: 40px track, played part in control-hover, 3px playhead, fault marks as 3px coloured ticks on the top edge.
+- **Timeline**: 40px track in the 56px band, played part in control-hover, fault marks as 3px coloured ticks on the top edge.
+  - **Playhead**: 2px text-primary line with a small downward cap, from the top of the band to 4px below the track. On it sits the **playhead tag** (16px, text-primary fill, window text, meter-scale Mono): the timecode, then " · " and the frame number when known ("~" when approximate). The tag sits at the top of the band, over the top 8px of the track, and stops at the track ends so it never leaves the band; the line stays at the true time. During a scrub the playhead and its tag show the scrub time.
+  - **Hover**: while the pointer is over the track and no scrub is held, a 1px text-secondary line follows it, with a **hover tag** (16px, window fill, text-primary text) that shows the timecode under the pointer. The playhead tag draws over it where they meet.
+  - **Ruler**: major ticks (1px × 6px, text-secondary) at each labelled time inside the file, minor ticks (1px × 3px, text-disabled) between them, both on the bottom edge. Labels start 4px right of their tick.
+  - **Elapsed and remaining**: meter-scale Mono in text-secondary under the tags, elapsed at the left end of the track, remaining with a minus sign at the right end. Same format as the tick labels.
+  - The unplayed part stays plain: the view model has no buffered or measured range to show.
 - **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; amber outline when a value is assumed.
 
 ## Do's and Don'ts

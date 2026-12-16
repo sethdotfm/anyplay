@@ -192,6 +192,13 @@ pub const ALARM_SIDEBAR_WIDTH: f32 = 168.0;
 pub const ALARM_SIDEBAR_PAD: f32 = 8.0;
 pub const ALARM_LEVEL_BAR_WIDTH: f32 = 4.0;
 pub const TIMELINE_HEIGHT: f32 = 40.0;
+pub const TIMELINE_PLAYHEAD_WIDTH: f32 = 2.0;
+pub const TIMELINE_TAG_HEIGHT: f32 = 16.0;
+pub const TIMELINE_TAG_PAD_X: f32 = 4.0;
+pub const TIMELINE_HOVER_WIDTH: f32 = 1.0;
+pub const TIMELINE_TICK_WIDTH: f32 = 1.0;
+pub const TIMELINE_TICK_HEIGHT: f32 = 6.0;
+pub const TIMELINE_TICK_MINOR_HEIGHT: f32 = 3.0;
 pub const READOUT_CELL_PAD: f32 = 8.0;
 /// A menu is never wider than this, however long its items are.
 pub const MENU_MAX_WIDTH: f32 = 480.0;
@@ -356,6 +363,64 @@ pub const COMPONENTS: &[(&str, Component)] = &[
             background: Some(CONTROL),
             rounded: Some(RADIUS_MD),
             height: Some(TIMELINE_HEIGHT),
+            ..NONE
+        },
+    ),
+    (
+        "timeline-playhead",
+        Component {
+            background: Some(TEXT_PRIMARY),
+            width: Some(TIMELINE_PLAYHEAD_WIDTH),
+            ..NONE
+        },
+    ),
+    (
+        "timeline-tag",
+        Component {
+            background: Some(TEXT_PRIMARY),
+            text: Some(WINDOW),
+            typography: Some("meter-scale"),
+            rounded: Some(RADIUS_SM),
+            height: Some(TIMELINE_TAG_HEIGHT),
+            padding: Some((0.0, TIMELINE_TAG_PAD_X)),
+            ..NONE
+        },
+    ),
+    (
+        "timeline-hover",
+        Component {
+            background: Some(TEXT_SECONDARY),
+            width: Some(TIMELINE_HOVER_WIDTH),
+            ..NONE
+        },
+    ),
+    (
+        "timeline-hover-tag",
+        Component {
+            background: Some(WINDOW),
+            text: Some(TEXT_PRIMARY),
+            typography: Some("meter-scale"),
+            rounded: Some(RADIUS_SM),
+            height: Some(TIMELINE_TAG_HEIGHT),
+            padding: Some((0.0, TIMELINE_TAG_PAD_X)),
+            ..NONE
+        },
+    ),
+    (
+        "timeline-tick",
+        Component {
+            background: Some(TEXT_SECONDARY),
+            height: Some(TIMELINE_TICK_HEIGHT),
+            width: Some(TIMELINE_TICK_WIDTH),
+            ..NONE
+        },
+    ),
+    (
+        "timeline-tick-minor",
+        Component {
+            background: Some(TEXT_DISABLED),
+            height: Some(TIMELINE_TICK_MINOR_HEIGHT),
+            width: Some(TIMELINE_TICK_WIDTH),
             ..NONE
         },
     ),

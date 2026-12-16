@@ -234,6 +234,10 @@ Four cells show momentary, short-term and integrated loudness and true peak for 
 ### 7.7 Timeline and transport
 
 - A press or drag on the timeline scrubs.
+- A tag on the playhead shows the timecode, and the frame number when it is known (with "~" when approximate). During a scrub the playhead and its tag show the scrub time. The tag stays inside the band at both ends of the file.
+- While the pointer is over the timeline, a thin line and a tag show the timecode under the pointer. It is the play position's timecode moved by the frames between, so it follows drop-frame. Without a timecode or a frame rate it shows the time in the file as `HH:MM:SS.mmm`.
+- The ruler has labelled major ticks and unlabelled minor ticks between them.
+- The time played shows at the left end of the band and the time left, with a minus sign, at the right end, in the format of the tick labels.
 - Fault marks on the timeline show the times of clips, decode errors and dropped frames that AnyPlay has seen during playback or that MEASURE FILE found.
 - The readout shows the timecode, the frame number, the frame rate and "DF" for drop-frame. An approximate frame number has "~" before it (section 4.4).
 - The transport buttons and keys are in section 4.3. The speed readout shows the shuttle speed.

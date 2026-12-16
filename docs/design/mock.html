@@ -54,9 +54,18 @@ body { background: #000; font-family: "AHN", system-ui, sans-serif; color: var(-
 .timeline { height: 56px; padding: var(--s2) var(--s3); border-top: 1px solid var(--line); background: var(--bg-1); position: relative; }
 .track { position: relative; height: 40px; background: var(--bg-2); border-radius: var(--r); }
 .played { position: absolute; left: 0; top: 0; bottom: 0; width: 37%; background: var(--bg-3); border-radius: var(--r) 0 0 var(--r); }
-.head { position: absolute; left: 37%; top: -4px; bottom: -4px; width: 3px; margin-left: -1px; background: var(--tx-1); }
-.ticks { position: absolute; inset: 0; display: flex; justify-content: space-between; padding: 0 var(--s2); align-items: flex-end; }
-.ticks span { font-size: 11px; color: var(--tx-2); padding-bottom: 3px; }
+.head { position: absolute; left: 37%; top: 9px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--tx-1); }
+.head::after { content: ""; position: absolute; left: -2px; top: 0; border: 3px solid transparent; border-top: 4px solid var(--tx-1); border-bottom: 0; }
+.tag { position: absolute; top: -7px; height: 16px; padding: 0 4px; border-radius: 2px; font-size: 11px; line-height: 16px; white-space: nowrap; transform: translateX(-50%); }
+.tag.play { left: 37%; background: var(--tx-1); color: var(--bg-0); }
+.tag.hover { left: 61%; background: var(--bg-0); color: var(--tx-1); }
+.hoverline { position: absolute; left: 61%; top: 0; bottom: 0; width: 1px; background: var(--tx-2); }
+.ticks { position: absolute; inset: 0; }
+.ticks span { position: absolute; bottom: 3px; font-size: 11px; color: var(--tx-2); margin-left: 4px; }
+.ticks span:first-child { margin-left: 8px; }
+.ticks i { position: absolute; bottom: 0; width: 1px; height: 3px; background: var(--tx-3); }
+.ticks i.major { height: 6px; background: var(--tx-2); }
+.ends { position: absolute; left: var(--s2); right: var(--s2); top: 10px; display: flex; justify-content: space-between; font-size: 11px; color: var(--tx-2); }
 .mark { position: absolute; top: 0; height: 8px; width: 3px; }
 
 .transport { height: 88px; display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s3); background: var(--bg-1); border-top: 1px solid var(--line); }
@@ -193,8 +202,12 @@ td .caution { color: var(--caution); font-weight: 600; font-family: "AHN"; font-
         <div class="track">
           <div class="played"></div>
           <div class="mark" style="left:52%;background:var(--warning)"></div>
-          <div class="ticks"><span>00:00</span><span>02:00</span><span>04:00</span><span>06:00</span><span>08:00</span><span>10:00</span><span>12:00</span></div>
+          <div class="ticks" id="ticks"></div>
+          <div class="ends num"><span>04:41</span><span>&minus;08:00</span></div>
+          <div class="hoverline"></div>
+          <div class="tag hover num">10:07:44;03</div>
           <div class="head"></div>
+          <div class="tag play num">10:04:41;13 &middot; ~6,977</div>
         </div>
       </div>
       <div class="livebar">
@@ -309,6 +322,10 @@ L.forEach((v, i) => {
   chs.appendChild(c);
 });
 const alarms = document.querySelector('.alarms'), alarmHTML = alarms.innerHTML;
+// Ruler of a 12:41 file: labelled majors every 2 min, minors every 30 s.
+const dur = 761, ticksEl = document.getElementById('ticks');
+for (let t = 30; t <= dur; t += 30) { const i = document.createElement('i'); if (t % 120 === 0) i.className = 'major'; i.style.left = (t / dur * 100) + '%'; ticksEl.appendChild(i); }
+for (let t = 0; t <= dur; t += 120) { const s = document.createElement('span'); s.style.left = (t / dur * 100) + '%'; s.textContent = String(t / 60).padStart(2, '0') + ':00'; ticksEl.appendChild(s); }
 const q = sel => document.querySelector(sel);
 const apply = () => {
   const s = location.hash.slice(1) || 'main';

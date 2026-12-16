@@ -304,11 +304,24 @@ fn timeline_draws_track_played_part_and_playhead() {
     let x = t.left() + 0.1 * t.width();
     let played = Rect::from_min_max(t.min, Pos2::new(x, t.bottom()));
     assert_eq!(fills_at(&h, played), [theme::CONTROL_HOVER]);
-    let head = Rect::from_min_max(
-        Pos2::new(x - 1.5, t.top() - 4.0),
-        Pos2::new(x + 1.5, t.bottom() + 4.0),
+    // A 2 px line from the playhead tag over the top of the track to 4 px below it.
+    let half = theme::TIMELINE_PLAYHEAD_WIDTH / 2.0;
+    let head = shapes(&h).into_iter().find_map(|s| match s {
+        egui::Shape::Rect(r)
+            if r.fill == theme::TEXT_PRIMARY
+                && r.rect.left() == x - half
+                && r.rect.right() == x + half =>
+        {
+            Some(r.rect)
+        }
+        _ => None,
+    });
+    let head = head.expect("no playhead line");
+    assert!(
+        head.top() <= t.top() + theme::TIMELINE_TAG_HEIGHT,
+        "{head:?}"
     );
-    assert_eq!(fills_at(&h, head), [theme::TEXT_PRIMARY]);
+    assert_eq!(head.bottom(), t.bottom() + 4.0);
 }
 
 fn drop_frame() -> ViewModel {
