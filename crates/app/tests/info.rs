@@ -490,7 +490,7 @@ impl Caution for anyplay_app::session::FileView {
         color
             .tags
             .iter()
-            .any(|t| t.text == anyplay_ui::labels::ASSUMED && t.caution)
+            .any(|t| t.text == anyplay_ui::labels::ASSUMED)
     }
 }
 
@@ -508,7 +508,7 @@ fn hdr_is_a_tag_not_a_fault() {
     let color = info::fact_strip(&facts).cell(anyplay_ui::model::FactId::Color);
     let hdr = color.tags.last().unwrap();
     assert_eq!(hdr.text, anyplay_ui::labels::HDR_TONE_MAPPED);
-    assert!(hdr.caution);
+    assert!(anyplay_ui::caution::is_caution_value(&hdr.text));
     let list = faults::build(&FaultInputs::default());
     assert!(list.is_empty());
 }

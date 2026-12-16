@@ -106,10 +106,7 @@ fn alpha_track_shows_tag_and_decodes_in_software() {
     assert!(vm.picture.alpha);
     let codec = vm.fact_strip.cell(FactId::Codec);
     assert!(
-        codec
-            .tags
-            .iter()
-            .any(|t| t.text == labels::ALPHA && !t.caution),
+        codec.tags.iter().any(|t| t.text == labels::ALPHA),
         "{:?}",
         codec.tags
     );

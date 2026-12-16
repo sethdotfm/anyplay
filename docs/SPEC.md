@@ -446,6 +446,10 @@ Normal is grey. This table is the complete list of states that have amber or red
 
 The "~" mark on an approximate frame number is grey. It is not a fault.
 
+### Caution values
+
+A word that stands in place of a value, or that says the player supplied or doubts the value, shows in the caution color (`status-warn`) in the fact strip, the tabs and the readout caption. The words are NOT SET, NOT IN HEADER, STATS NOT AVAILABLE, TIMECODE NOT SET, ASSUMED, VFR LIKELY, VFR, TONE-MAPPED TO SDR, HDR · TONE-MAPPED and DISPLAY CORRECTION ON. One function in `crates/ui/src/caution.rs` holds the list. NONE, NO AUDIO, real values, the "~" mark and "--" in live mode or the Empty state keep their normal color. A caution value adds no entry to the alarm sidebar; only the states in the table above do.
+
 ### 9.1 Fault events
 
 Five faults have a place in time: CH n CLIP, TRUE PEAK, CH n NO SIGNAL, DROPPED FRAMES and DECODE ERROR. Each one is an event with a kind, a level, its data, a start and an optional end. The sidebar and the timeline draw the same events.

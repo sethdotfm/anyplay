@@ -420,8 +420,8 @@ fn readout_table_cells() {
 }
 
 #[test]
-fn file_tab_missing_metadata_is_not_amber() {
-    // A file with no timecode, reel or creation time: NOT SET is normal, so it is grey.
+fn file_tab_missing_metadata_is_amber() {
+    // NOT SET stands in place of a value, so it is a caution value. Real values stay unchanged.
     let mut vm = testing::normal_file();
     vm.tabs.file.rows = vec![
         field(labels::CONTAINER, "MP4"),
@@ -432,12 +432,8 @@ fn file_tab_missing_metadata_is_not_amber() {
     ];
     let h = tall(vm);
     assert_eq!(count_text(&h, labels::NOT_SET), 3);
-    assert_eq!(text_color(&h, labels::NOT_SET), Some(theme::TEXT_MUTED));
-    assert!(
-        !shapes(&h).iter().any(|s| matches!(s, Shape::Text(t)
-            if t.galley.job.sections.iter().any(|sec| sec.format.color == theme::STATUS_WARN))),
-        "amber text in the FILE tab"
-    );
+    assert_eq!(text_color(&h, labels::NOT_SET), Some(theme::STATUS_WARN));
+    assert_eq!(text_color(&h, "MP4"), Some(theme::TEXT));
 }
 
 fn count_text<S>(h: &Harness<'_, S>, text: &str) -> usize {
