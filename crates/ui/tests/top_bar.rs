@@ -57,22 +57,22 @@ fn top_bar_open_menu() {
     let mut h = bar(testing::normal_file(), W1440);
     h.run();
     assert!(
-        h.query_by_label(labels::CAMERA).is_none(),
+        h.query_by_label(labels::OPEN_CAMERA).is_none(),
         "menu is open at start"
     );
     h.get_by_label(labels::OPEN).click();
     h.run();
-    h.get_by_label(labels::FILE).click();
+    h.get_by_label(labels::OPEN_FILE).click();
     h.run();
     assert_eq!(h.state().actions, [Action::OpenFileDialog]);
     assert!(
-        h.query_by_label(labels::CAMERA).is_none(),
+        h.query_by_label(labels::OPEN_CAMERA).is_none(),
         "menu stays open after a choice"
     );
 
     h.get_by_label(labels::OPEN).click();
     h.run();
-    h.get_by_label(labels::CAMERA).click();
+    h.get_by_label(labels::OPEN_CAMERA).click();
     h.run();
     assert_eq!(
         h.state().actions,
@@ -87,7 +87,7 @@ fn top_bar_open_menu() {
     h.run();
     h.drop_at(egui::pos2(700.0, 400.0));
     h.run();
-    assert!(h.query_by_label(labels::CAMERA).is_none());
+    assert!(h.query_by_label(labels::OPEN_CAMERA).is_none());
     assert_eq!(h.state().actions.len(), 2);
 }
 
@@ -232,4 +232,21 @@ fn top_bar_elides_the_middle_of_a_name_that_does_not_fit() {
     assert!(name.contains('\u{2026}'), "{name}");
     // The extension stays visible.
     assert!(name.ends_with(".mov"), "{name}");
+}
+
+#[test]
+fn open_has_a_caret_and_its_rows_read_open_file_and_open_camera() {
+    let mut h = bar(testing::normal_file(), W1440);
+    h.run();
+    let open = h.get_by_label(labels::OPEN).rect();
+    assert_eq!(
+        polygon_fills_in(&h, open).len(),
+        1,
+        "OPEN draws one caret inside its button"
+    );
+    h.get_by_label(labels::OPEN).click();
+    h.run();
+    for row in [labels::OPEN_FILE, labels::OPEN_CAMERA] {
+        assert!(h.query_by_label(row).is_some(), "{row}");
+    }
 }

@@ -59,9 +59,9 @@ pub fn bytes_text(n: u64) -> String {
 
 pub fn bit_rate_text(bps: f64) -> String {
     if bps >= 1e6 {
-        format!("{:.1} Mb/s", bps / 1e6)
+        labels::with_unit(format!("{:.1}", bps / 1e6), labels::MBPS)
     } else {
-        format!("{:.0} kb/s", bps / 1e3)
+        labels::with_unit(format!("{:.0}", bps / 1e3), labels::KBPS)
     }
 }
 
@@ -77,12 +77,22 @@ pub fn duration_text(secs: f64) -> String {
     )
 }
 
+/// Frames per second over the whole file, from the times of the packet scan. Needs three timed frames.
+fn measured_frame_rate(v: &anyplay_probe::VideoScan) -> Option<f64> {
+    let (first, last) = (*v.frame_times.first()?, *v.frame_times.last()?);
+    (v.frame_times.len() >= 3 && last > first)
+        .then(|| (v.frame_times.len() - 1) as f64 / (last - first))
+}
+
 fn rate_text(r: Rational) -> String {
-    let v = r.as_f64();
+    rate_text_f64(r.as_f64())
+}
+
+fn rate_text_f64(v: f64) -> String {
     if (v - v.round()).abs() < 0.005 {
-        format!("{} fps", v.round())
+        labels::with_unit(v.round(), labels::FPS)
     } else {
-        format!("{v:.2} fps")
+        labels::with_unit(format!("{v:.2}"), labels::FPS)
     }
 }
 
@@ -298,11 +308,18 @@ fn audio_rows(t: &Track) -> Vec<Row> {
         ),
         Row::new(
             labels::SAMPLE_RATE,
-            header(a.and_then(|a| a.sample_rate).map(|r| format!("{r} Hz"))),
+            header(
+                a.and_then(|a| a.sample_rate)
+                    .map(|r| labels::with_unit(r, labels::HZ)),
+            ),
         ),
         Row::new(
             labels::BIT_DEPTH,
-            header(t.bit_depth.filter(|b| *b > 0).map(|b| format!("{b} bit"))),
+            header(
+                t.bit_depth
+                    .filter(|b| *b > 0)
+                    .map(|b| labels::with_unit(b, labels::BIT)),
+            ),
         ),
         Row::new(labels::CHANNELS, header(a.map(|a| a.channels.to_string()))),
         Row::new(
@@ -451,7 +468,7 @@ fn color_tab(f: &Facts) -> ColorTab {
     tab.rows.push(Row::new(labels::PIXEL_FORMAT, header(pix)));
     tab.rows.push(Row::new(
         labels::BIT_DEPTH,
-        header(c.bit_depth.map(|b| format!("{b} bit"))),
+        header(c.bit_depth.map(|b| labels::with_unit(b, labels::BIT))),
     ));
     tab.rows.push(Row::new(
         labels::CHROMA_SUBSAMPLING,
@@ -604,18 +621,18 @@ fn audio_cell(media: &MediaInfo) -> FactCell {
     let khz = first.audio().and_then(|a| a.sample_rate).map(|hz| {
         let k = f64::from(hz) / 1000.0;
         if (k - k.round()).abs() < 0.005 {
-            format!("{} kHz", k.round())
+            labels::with_unit(k.round(), labels::KHZ)
         } else {
-            format!("{k:.1} kHz")
+            labels::with_unit(format!("{k:.1}"), labels::KHZ)
         }
     });
     let parts: Vec<String> = [
-        (channels > 0).then(|| format!("{channels} CH")),
+        (channels > 0).then(|| labels::channel_count(channels)),
         khz,
         first
             .bit_depth
             .filter(|b| *b > 0)
-            .map(|b| format!("{b} bit")),
+            .map(|b| labels::with_unit(b, labels::BIT)),
     ]
     .into_iter()
     .flatten()
@@ -692,6 +709,12 @@ pub fn fact_strip(f: &Facts) -> FactStrip {
         })
         .map(fact_bit_rate);
     let scan = video.map(scan_field).and_then(field_text);
+    let measured_rate = f
+        .scan
+        .zip(track)
+        .and_then(|(s, t)| s.track(t.index))
+        .and_then(|s| s.video.as_ref())
+        .and_then(measured_frame_rate);
     FactStrip {
         cells: vec![
             fact(FactId::Codec, track.and_then(codec_short_name), Vec::new()),
@@ -704,9 +727,11 @@ pub fn fact_strip(f: &Facts) -> FactStrip {
             ),
             fact(
                 FactId::FrameRate,
-                video
-                    .and_then(|v| v.avg_frame_rate.or(v.r_frame_rate))
-                    .map(rate_text),
+                measured_rate.map(rate_text_f64).or_else(|| {
+                    video
+                        .and_then(|v| v.avg_frame_rate.or(v.r_frame_rate))
+                        .map(rate_text)
+                }),
                 rate_tags,
             ),
             fact(FactId::Scan, scan, Vec::new()),
@@ -721,7 +746,7 @@ pub fn fact_strip(f: &Facts) -> FactStrip {
 /// "184 Mb/s": whole megabits from 100 up, so the cell keeps its 104 px.
 fn fact_bit_rate(bps: f64) -> String {
     if bps >= 100e6 {
-        format!("{:.0} Mb/s", bps / 1e6)
+        labels::with_unit(format!("{:.0}", bps / 1e6), labels::MBPS)
     } else {
         bit_rate_text(bps)
     }
@@ -733,9 +758,9 @@ pub fn live_fact_strip(mode: Option<anyplay_capture::Mode>) -> FactStrip {
         return FactStrip::default();
     };
     let rate = if (m.fps - m.fps.round()).abs() < 0.005 {
-        format!("{} fps", m.fps.round())
+        labels::with_unit(m.fps.round(), labels::FPS)
     } else {
-        format!("{:.2} fps", m.fps)
+        labels::with_unit(format!("{:.2}", m.fps), labels::FPS)
     };
     let text = |id, t: String| FactCell {
         id,

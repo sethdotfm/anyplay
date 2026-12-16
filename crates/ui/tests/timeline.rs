@@ -348,9 +348,9 @@ fn to_end_readout_has_minus_sign() {
             ),
             Pos2::new(band.right() - theme::SPACE_5, band.bottom()),
         );
-        // Twelve Mono characters at 14 px are a little wider than the cell.
+        // The longest value, HH:MM:SS:FF with the minus sign, fits its cell (the fit rule).
         assert!(
-            cell.expand(3.0).contains_rect(v) && cell.expand(3.0).contains_rect(c),
+            cell.contains_rect(v) && cell.contains_rect(c),
             "{cell:?} {v:?}"
         );
         assert!(track(size).right() < cell.left());
@@ -377,8 +377,8 @@ fn ruler_labels_use_file_timecode() {
     let h = line(testing::normal_file(), W1440);
     let shown = texts(&h);
     // Whole-second ticks, 30 s apart, from the start timecode of the file. The label at the end
-    // of the file drops out here: the LOOP button took the room that its pushed-in place needs.
-    for l in ["01:00:00:05", "01:00:30:05", "01:01:30:05"] {
+    // of the file stays, with the LOOP button in the band, and takes the room of the one before it.
+    for l in ["01:00:00:05", "01:00:30:05", "01:01:00:05", "01:02:00:05"] {
         assert!(shown.iter().any(|t| t == l), "{l} in {shown:?}");
         assert_eq!(text_color(&h, l), Some(theme::TEXT_MUTED), "{l}");
     }
@@ -402,6 +402,11 @@ fn ruler_labels_use_file_timecode() {
     for w in rects.windows(2) {
         assert!(w[0].right() < w[1].left(), "{w:?}");
     }
+    assert!(
+        rect_of(&h, "01:02:00:05").is_some(),
+        "the end label stays at 1280: {:?}",
+        texts(&h)
+    );
 }
 
 fn event(kind: EventKind, channels: &[usize], start: f64, end: Option<f64>) -> FaultEvent {
@@ -590,11 +595,12 @@ fn mark_hover_highlights_sidebar_entry() {
     side.run();
     let entry = side.get_by_label_contains("CLIP").rect();
     assert!(region.contains_rect(entry));
-    assert!(!strokes_at(&side, entry).contains(&theme::TEXT));
+    assert!(!strokes_at(&side, entry).contains(&theme::ACCENT));
     side.state_mut().view.hovered_event = Some(clip_key());
     side.run();
     assert!(fills_at(&side, entry).contains(&theme::SURFACE_HOVER));
-    assert!(strokes_at(&side, entry).contains(&theme::TEXT));
+    assert!(strokes_at(&side, entry).contains(&theme::ACCENT));
+    assert!(!strokes_at(&side, entry).contains(&theme::TEXT));
 }
 
 #[test]
@@ -611,7 +617,7 @@ fn entry_hover_highlights_its_marks() {
             .into_iter()
             .filter_map(|s| match s {
                 Shape::Rect(r)
-                    if r.stroke.color == theme::TEXT
+                    if r.stroke.color == theme::ACCENT
                         && r.stroke.width == 1.0
                         && r.rect.height() == theme::TIMELINE_MARK_HEIGHT =>
                 {
@@ -646,4 +652,33 @@ fn entry_hover_highlights_its_marks() {
         side.state().view.hovering_event.is_some(),
         "hover on an entry sets the shared value"
     );
+}
+
+#[test]
+fn mark_hover_box_is_an_overlay() {
+    let size = W1440;
+    let vm = with_events(vec![event(EventKind::Clip, &[2], 30.0, Some(31.0))]);
+    let mut h = line(vm, size);
+    h.hover_at(over_mark(size, 30.5));
+    h.run();
+    h.run();
+    let text = rect_of(&h, "CLIP").expect("no hover box");
+    let overlay = shapes(&h)
+        .into_iter()
+        .find_map(|s| match s {
+            Shape::Rect(r) if r.fill == theme::SURFACE_OVERLAY && r.rect.contains_rect(text) => {
+                Some(r.clone())
+            }
+            _ => None,
+        })
+        .expect("hover box fill is not surface-overlay");
+    assert_eq!(overlay.corner_radius, egui::CornerRadius::same(10));
+    let rim = shapes(&h).into_iter().any(|s| {
+        matches!(s, Shape::Rect(r)
+        if r.rect == overlay.rect && r.stroke.color == theme::EDGE_HARD && r.stroke.width == 1.0)
+    });
+    assert!(rim, "no 1 px edge-hard rim");
+    let shadow = shapes(&h).into_iter().any(|s| matches!(s, Shape::Rect(r)
+        if r.fill == theme::OVERLAY_SHADOW.color && r.rect == overlay.rect.translate(vec2(6.0, 6.0))));
+    assert!(shadow, "no overlay shadow");
 }

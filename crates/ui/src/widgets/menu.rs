@@ -8,8 +8,6 @@ use egui::{
     ScrollArea, Stroke, Ui, Vec2, pos2, vec2,
 };
 
-/// The menu border, inside the menu rect.
-const BORDER: f32 = 1.0;
 /// Room the solid scroll bar takes from the rows: the bar and its gap to them.
 const SCROLL_BAR_ROOM: f32 = theme::SCROLL_BAR_WIDTH + theme::SCROLL_BAR_INSET;
 
@@ -140,7 +138,7 @@ impl<'a> Menu<'a> {
 
     pub fn show(self, ui: &mut Ui) -> Outcome {
         let ctx = ui.ctx().clone();
-        let edge = theme::MENU_PAD + BORDER;
+        let edge = theme::MENU_PAD + theme::STROKE;
         let gap = theme::SPACE_4;
         let base = self.size.height();
         let pad_x = self.size.pad_x();
@@ -237,7 +235,7 @@ impl<'a> Menu<'a> {
             .show(&ctx, |ui| {
                 Frame::new()
                     .fill(theme::SURFACE_OVERLAY)
-                    .stroke(Stroke::new(BORDER, theme::EDGE_HARD))
+                    .stroke(Stroke::new(theme::STROKE, theme::EDGE_HARD))
                     .shadow(theme::OVERLAY_SHADOW)
                     .corner_radius(CornerRadius::same(theme::RADIUS_PANEL as u8))
                     .inner_margin(theme::MENU_PAD as i8)

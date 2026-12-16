@@ -10,26 +10,14 @@ use crate::widgets::segment::Segments;
 use crate::widgets::{at, focus_ring};
 use egui::{Color32, CornerRadius, Key, Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
 
-const SCALE_WIDTH: f32 = 36.0;
-const CHANNEL_GAP: f32 = 2.0;
-/// The clip light, and the gap under it down to the bar.
-const CLIP_HEIGHT: f32 = 8.0;
-const CLIP_ROW: f32 = 12.0;
-/// One line of numbers. Above 16 channels the numbers use two lines, and the monitor marker takes the free one.
-const NUMBER_LINE: f32 = 14.0;
-const NUMBERS_GAP: f32 = 4.0;
-const NUMBERS_HEIGHT: f32 = 2.0 * NUMBER_LINE;
-const BRACKET_GAP: f32 = 4.0;
-const BRACKET_HEIGHT: f32 = 16.0;
-const BOTTOM_PAD: f32 = 2.0;
-/// The mode row band: the control is centered in it.
-const MODE_BAND: f32 = 56.0;
-const RESET_WIDTH: f32 = 88.0;
+const NUMBERS_HEIGHT: f32 = 2.0 * theme::METER_NUMBER_LINE;
 /// Everything under the mode row except the bars. With 120 px bars it is the 186 px that the section needs.
-const METERS_FIXED: f32 =
-    CLIP_ROW + NUMBERS_GAP + NUMBERS_HEIGHT + BRACKET_GAP + BRACKET_HEIGHT + BOTTOM_PAD;
-/// Labels are 12 px high, so "0" and "-6" are 12 px apart at the minimum bar and do not touch.
-const SCALE_LABEL_HEIGHT: f32 = 12.0;
+const METERS_FIXED: f32 = theme::METER_CLIP_ROW
+    + theme::METER_NUMBERS_GAP
+    + NUMBERS_HEIGHT
+    + theme::METER_BRACKET_GAP
+    + theme::METER_BRACKET_HEIGHT
+    + theme::METER_BOTTOM_PAD;
 /// Numbers alternate between two lines above this many channels.
 const STAGGER_ABOVE: usize = 16;
 const FLOOR_DB: f32 = -60.0;
@@ -68,49 +56,54 @@ pub struct Layout {
 
 /// The height of a meters section whose bars are `bar_height` tall.
 pub fn section_height(bar_height: f32) -> f32 {
-    MODE_BAND + METERS_FIXED + bar_height
+    theme::METER_MODE_BAND + METERS_FIXED + bar_height
 }
 
 /// The bar height that fills `section`, never below the token.
 fn bar_height(section: Rect) -> f32 {
-    (section.height() - MODE_BAND - METERS_FIXED).max(theme::METER_BAR_MIN_HEIGHT)
+    (section.height() - theme::METER_MODE_BAND - METERS_FIXED).max(theme::METER_BAR_MIN_HEIGHT)
 }
 
 /// Where everything goes inside the meters section. Pure, so tests can aim at it.
 pub fn layout(section: Rect, channel_count: usize) -> Layout {
     let inner = section.shrink2(vec2(theme::SPACE_5, 0.0));
-    let mode_top = section.top() + (MODE_BAND - theme::CONTROL_H) / 2.0;
+    let mode_top = section.top() + (theme::METER_MODE_BAND - theme::CONTROL_H) / 2.0;
     let reset = Rect::from_min_size(
-        pos2(inner.right() - RESET_WIDTH, mode_top),
-        vec2(RESET_WIDTH, theme::CONTROL_H),
+        pos2(inner.right() - theme::METER_RESET_WIDTH, mode_top),
+        vec2(theme::METER_RESET_WIDTH, theme::CONTROL_H),
     );
     let modes = Rect::from_min_max(
         pos2(inner.left(), mode_top),
         pos2(reset.left(), mode_top + theme::CONTROL_H),
     );
-    let meters_top = section.top() + MODE_BAND;
+    let meters_top = section.top() + theme::METER_MODE_BAND;
     let bar_height = bar_height(section);
-    let meters_height = CLIP_ROW + bar_height + NUMBERS_GAP + NUMBERS_HEIGHT;
+    let meters_height =
+        theme::METER_CLIP_ROW + bar_height + theme::METER_NUMBERS_GAP + NUMBERS_HEIGHT;
     let scale = Rect::from_min_size(
         pos2(inner.left(), meters_top),
-        vec2(SCALE_WIDTH, meters_height),
+        vec2(theme::METER_SCALE_WIDTH, meters_height),
     );
-    let channels_left = inner.left() + SCALE_WIDTH;
+    let channels_left = inner.left() + theme::METER_SCALE_WIDTH;
     let available = inner.right() - channels_left;
     let n = channel_count.max(1) as f32;
-    let width = ((available - (n - 1.0) * CHANNEL_GAP) / n).min(theme::METER_BAR_MAX_WIDTH);
+    let width =
+        ((available - (n - 1.0) * theme::METER_CHANNEL_GAP) / n).min(theme::METER_BAR_MAX_WIDTH);
     let staggered = channel_count > STAGGER_ABOVE;
     let channels: Vec<ChannelRects> = (0..channel_count)
         .map(|i| {
-            let x = channels_left + i as f32 * (width + CHANNEL_GAP);
+            let x = channels_left + i as f32 * (width + theme::METER_CHANNEL_GAP);
             let column = Rect::from_min_size(pos2(x, meters_top), vec2(width, meters_height));
-            let clip = Rect::from_min_size(column.min, vec2(width, CLIP_HEIGHT));
-            let bar = Rect::from_min_size(pos2(x, meters_top + CLIP_ROW), vec2(width, bar_height));
-            let numbers_top = bar.bottom() + NUMBERS_GAP;
+            let clip = Rect::from_min_size(column.min, vec2(width, theme::METER_CLIP_HEIGHT));
+            let bar = Rect::from_min_size(
+                pos2(x, meters_top + theme::METER_CLIP_ROW),
+                vec2(width, bar_height),
+            );
+            let numbers_top = bar.bottom() + theme::METER_NUMBERS_GAP;
             let line = |l: f32| {
                 Rect::from_min_size(
-                    pos2(x, numbers_top + l * NUMBER_LINE),
-                    vec2(width, NUMBER_LINE),
+                    pos2(x, numbers_top + l * theme::METER_NUMBER_LINE),
+                    vec2(width, theme::METER_NUMBER_LINE),
                 )
             };
             // Staggered numbers: odd channels on the first line, even on the second. The monitor marker takes the other line.
@@ -128,12 +121,18 @@ pub fn layout(section: Rect, channel_count: usize) -> Layout {
         .last()
         .map_or(available, |c| c.column.right() - channels_left);
     let brackets = Rect::from_min_size(
-        pos2(channels_left, meters_top + meters_height + BRACKET_GAP),
-        vec2(used_width, BRACKET_HEIGHT),
+        pos2(
+            channels_left,
+            meters_top + meters_height + theme::METER_BRACKET_GAP,
+        ),
+        vec2(used_width, theme::METER_BRACKET_HEIGHT),
     );
     let unit = Rect::from_min_size(
-        pos2(inner.left(), meters_top + CLIP_ROW + bar_height + 6.0),
-        vec2(SCALE_WIDTH, SCALE_LABEL_HEIGHT),
+        pos2(
+            inner.left(),
+            meters_top + theme::METER_CLIP_ROW + bar_height + 6.0,
+        ),
+        vec2(theme::METER_SCALE_WIDTH, theme::METER_SCALE_LABEL_HEIGHT),
     );
     Layout {
         modes,
@@ -265,7 +264,7 @@ fn paint_bar(ui: &Ui, bar: Rect, ch: &Channel, limit_dbtp: f32) {
     let y = db_to_y(bar, REFERENCE_DB);
     p.line_segment(
         [pos2(bar.left(), y), pos2(bar.right(), y)],
-        Stroke::new(1.0, theme::TEXT_DISABLED),
+        Stroke::new(theme::STROKE, theme::TEXT_DISABLED),
     );
     if ch.clipped {
         let top = Rect::from_min_size(bar.min, vec2(bar.width(), 4.0));
@@ -311,7 +310,7 @@ fn paint_channel(ui: &Ui, r: &ChannelRects, ch: &Channel, limit_dbtp: f32, pendi
                 pos2(r.number.center().x - half, y),
                 pos2(r.number.center().x + half, y),
             ],
-            Stroke::new(1.0, theme::TEXT_DISABLED),
+            Stroke::new(theme::STROKE, theme::TEXT_DISABLED),
         );
     }
 
@@ -369,7 +368,7 @@ fn paint_brackets(ui: &Ui, layout: &Layout, tracks: &[Track]) {
         let y = layout.brackets.top();
         ui.painter().line_segment(
             [pos2(left, y), pos2(right, y)],
-            Stroke::new(1.0, theme::TEXT_DISABLED),
+            Stroke::new(theme::STROKE, theme::TEXT_DISABLED),
         );
         let g = ui.painter().layout_no_wrap(
             b.label.clone(),

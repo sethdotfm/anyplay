@@ -381,6 +381,7 @@ impl Player for MpvPlayer {
                 channels: Vec::new(),
                 channels_not_shown: 0,
                 events: Vec::new(),
+                uncounted_events: Vec::new(),
                 loudness: None,
                 source: anyplay_meters::parse::LoudnessSource::Pair,
             });
@@ -393,6 +394,7 @@ impl Player for MpvPlayer {
                 .collect(),
             channels_not_shown: tap.channels_not_shown(),
             events: model.events(),
+            uncounted_events: model.uncounted_events(),
             loudness: tap.loudness(),
             source: tap.source(),
         })

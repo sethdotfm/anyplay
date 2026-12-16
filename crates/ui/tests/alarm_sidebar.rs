@@ -328,3 +328,26 @@ fn sidebar_empty_shows_no_alarm_dark() {
         assert!(h.state().actions.is_empty());
     }
 }
+
+#[test]
+fn hover_on_a_mark_scrolls_its_entry_into_view() {
+    let size = W1280;
+    // Thirty clips on thirty channels: the last entry is far below the sidebar's last row.
+    let all: Vec<Occurrence> = (1..=30).map(|c| clip(c, f64::from(c as u32))).collect();
+    let mut h = sidebar(with_occurrences(all), size);
+    h.run();
+    let area = region(size);
+    let last = h.get_by_label_contains("CH 30").rect();
+    assert!(
+        last.top() >= area.bottom(),
+        "{last:?} is already in {area:?}"
+    );
+    h.state_mut().view.hovered_event = Some(anyplay_ui::shell::EventKey {
+        kind: EventKind::Clip,
+        channels: vec![30],
+    });
+    h.run();
+    h.run();
+    let last = h.get_by_label_contains("CH 30").rect();
+    assert!(area.contains_rect(last), "{last:?} not in {area:?}");
+}

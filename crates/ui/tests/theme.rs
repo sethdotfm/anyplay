@@ -164,6 +164,16 @@ fn theme_matches_design_md() {
         assert_eq!(*value, px(spacing[*name]), "spacing {name}");
     }
 
+    let sizes = group(&fm, "sizes");
+    assert_eq!(
+        sizes.keys().cloned().collect::<Vec<_>>(),
+        names_of(theme::SIZES),
+        "size token sets differ"
+    );
+    for (name, value) in theme::SIZES {
+        assert_eq!(*value, px(sizes[*name]), "size {name}");
+    }
+
     let typo = group(&fm, "typography");
     let mut typo_names: Vec<String> = typo
         .keys()

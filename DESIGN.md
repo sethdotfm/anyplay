@@ -114,6 +114,42 @@ spacing:
   space-8: "22px"
   space-9: "28px"
   space-10: "38px"
+sizes:
+  stroke: "1px"
+  stroke-thick: "2px"
+  caret-width: "9px"
+  caret-height: "5px"
+  spinner-size: "16px"
+  meter-scale-width: "36px"
+  meter-channel-gap: "2px"
+  meter-clip-height: "8px"
+  meter-clip-row: "12px"
+  meter-number-line: "14px"
+  meter-numbers-gap: "4px"
+  meter-bracket-gap: "4px"
+  meter-bracket-height: "16px"
+  meter-bottom-pad: "2px"
+  meter-mode-band: "56px"
+  meter-reset-width: "88px"
+  meter-scale-label-height: "12px"
+  loudness-caption-height: "18px"
+  loudness-cell-height: "36px"
+  loudness-pad-top: "8px"
+  loudness-unit-slot: "32px"
+  fact-caption-height: "14px"
+  fact-value-height: "18px"
+  settings-switch-segment-width: "72px"
+  timeline-playhead-overhang: "4px"
+  timeline-playhead-lead: "6px"
+  timeline-tick-bottom-pad: "3px"
+  button-glyph-box: "24px"
+  button-glyph-gap: "6px"
+  live-tag-height: "24px"
+  timeline-band-height: "52px"
+  transport-band-height: "80px"
+  loudness-section-height: "128px"
+  tabs-content-min-height: "180px"
+  drop-border-width: "3px"
 components:
   button:
     backgroundColor: "{colors.surface-control}"
@@ -248,10 +284,10 @@ components:
   timeline-to-end:
     textColor: "{colors.text-muted}"
     typography: "{typography.data}"
-    width: "104px"
+    width: "108px"
   mark-tip:
-    backgroundColor: "{colors.surface-raised}"
-    rounded: "{rounded.control}"
+    backgroundColor: "{colors.surface-overlay}"
+    rounded: "{rounded.panel}"
     padding: "7px 9px"
   timeline-tick:
     backgroundColor: "{colors.text-muted}"
@@ -403,6 +439,8 @@ Reference window 1440 × 900; minimum 1280 × 720.
 
 Spacing follows the Belay scale at density 2: `space-1` to `space-10` are 2, 4, 7, 9, 14, 16, 18, 22, 28 and 38px. The old 4, 8, 12, 16, 24 map to `space-2`, `space-4`, `space-5`, `space-6` and `space-8` (4, 9, 14, 16, 22px). Meter bars share the column width, 2px apart and at most 40px wide: 16 channels at about 29px each, 32 channels at about 13px each at the default width; the full bar is the click target.
 
+The `sizes` map holds the plain sizes that no component owns: the 1px and 2px strokes, the caret, the spinner, and the fixed heights and widths inside the meters, loudness cells, fact strip, settings panel, timeline and bands. `crates/ui/src/theme.rs` has the same values and `theme_matches_design_md` checks them.
+
 ## Elevation & Depth
 
 Flat. Depth comes from the neutral layers (surface base, raised, control) and 1px edges. Panels have a 1px `edge-hard` rim. An overlay (a menu) has the rim plus the kit shadow, a 6px hard block with no blur. The drop overlay is an opaque dim, not a blur.
@@ -427,11 +465,11 @@ Radius 8px (`control`) on buttons, cells and inputs, 10px (`panel`) on menus and
 - **Column handle**: no mark in the normal state, only the 1px divider. Hover and drag show a 2px `text-muted` line and the horizontal resize pointer.
 - **Loudness cell**: caption, Mono value, unit. True peak turns yellow above the limit and red at clip.
 - **Readout table**: field name in secondary text, value right-aligned in Mono. A caution tag ("ASSUMED") sits after the value in `status-warn`.
-- **Timeline**: 36px track in the 52px band (12px above the track for tags and the IN and OUT caps, 4px below), played part in `surface-hover`. The to-end readout (`timeline-to-end`, 104px) sits at the right end of the band.
+- **Timeline**: 36px track in the 52px band (12px above the track for tags and the IN and OUT caps, 4px below), played part in `surface-hover`. The to-end readout (`timeline-to-end`, 108px) sits at the right end of the band.
   - **Playhead**: 2px text line from 6px above the track to 4px below it. The **playhead tag** (12px, text fill, `surface-base` text, meter-scale Mono) shows only during a scrub: the scrub timecode, then " · " and the frame number when known ("~" when approximate). It sits in the strip above the track and stops at the track ends.
   - **Hover**: while the pointer is over the track and no scrub is held, a 1px text-muted line follows it, with a **hover tag** (12px, `surface-base` fill, text text) in the strip above the track, so it never covers a mark.
   - **Ruler**: major ticks (1px × 6px, text-muted) at each labelled time inside the file, minor ticks (1px × 3px, text-disabled) between them, both on the bottom edge. Labels are file timecode in meter-scale Mono, or `HH:MM:SS` without a timecode, and start 4px right of their tick.
-  - **Fault marks** (`timeline-mark`): 12px high on the top edge of the track, `lamp-warn` or `lamp-error`, from the start to the end of the event and never under 4px wide. Red draws over amber. The hover box `mark-tip` (`surface-raised`, 1px `edge-soft` border, 4px level bar) sits above the band and lists kind, data and time or range for each mark under the pointer, warnings first. A mark that the pointer or its sidebar entry hovers has a 1px `text` outline.
+  - **Fault marks** (`timeline-mark`): 12px high on the top edge of the track, `lamp-warn` or `lamp-error`, from the start to the end of the event and never under 4px wide. Red draws over amber. The hover box `mark-tip` is an overlay like the menus (`surface-overlay`, 1px `edge-hard` rim, 10px radius, the overlay shadow, 4px level bar). It sits above the band and lists kind, data and time or range for each mark under the pointer, warnings first. A mark that the pointer or its sidebar entry hovers has a 1px `accent` outline.
   - **IN and OUT** (SPEC 7.7): two caps (`timeline-cap`, `cap` type) in the strip above the track. The IN cap grows right of its point and the OUT cap left of it. With no range they rest at the track ends in `text-disabled`. With a range the caps, a 2px line at each point down through the track and a 2px line along the top edge between them (`timeline-range`) are `accent`, with `text-on-accent` ink, because the range is selected to act on. The track outside the range is `timeline-outside`. A tag over a cap hides that cap. LOOP is a compact button between the track and the to-end readout: selected while the loop is on, disabled with no range.
   - **To end** (`timeline-to-end`): caption TO END over the time left with a minus sign, in Mono 14px, text-muted.
 - **Alpha view**: a compact button (152 × 36px) at the top right of the picture, 12px in from both edges, shown only for a track with alpha. Its text is the current view: FILL (default, grey), KEY or FILL + KEY (latched). A press or the A key goes to the next view. FILL + KEY splits the picture area into two equal halves, fill left and key right, each letterboxed in black. The key is the alpha as grey: white is opaque, black is transparent.

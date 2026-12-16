@@ -105,7 +105,7 @@ fn paint_tag(ui: &Ui, rect: Rect, key: &str, value: &str, key_w: f32) {
     );
     ui.painter().line_segment(
         [rect.left_bottom(), rect.right_bottom()],
-        egui::Stroke::new(1.0, theme::AP_METER_TRACK),
+        egui::Stroke::new(theme::STROKE, theme::AP_METER_TRACK),
     );
 }
 

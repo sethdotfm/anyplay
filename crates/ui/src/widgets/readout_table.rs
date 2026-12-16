@@ -182,7 +182,7 @@ fn paint_line(ui: &Ui, rect: Rect, line: &Line) {
     }
     painter.line_segment(
         [rect.left_bottom(), rect.right_bottom()],
-        Stroke::new(1.0, theme::AP_METER_TRACK),
+        Stroke::new(theme::STROKE, theme::AP_METER_TRACK),
     );
 }
 

@@ -16,7 +16,8 @@ fn approved() -> BTreeSet<String> {
 /// Words of a label. Placeholders, numbers, units and symbols are not words.
 /// Units are exempt from the word list.
 const UNITS: &[&str] = &[
-    "fps", "dbfs", "lufs", "dbtp", "hz", "mb", "s", "lu", "cd", "mb/s", "cd/m2", "bit",
+    "fps", "dbfs", "lufs", "dbtp", "hz", "khz", "mb", "kb", "s", "lu", "cd", "mb/s", "kb/s",
+    "cd/m2", "bit",
 ];
 
 fn words(text: &str) -> Vec<String> {
@@ -332,4 +333,13 @@ fn literal_scanner_finds_text_and_skips_internals() {
     assert!(offenders("Id::new(\"meters\")").is_empty());
     assert!(offenders("let q = '\"'; let n = 1;").is_empty());
     assert!(offenders("fn f() {}\n#[cfg(test)]\nmod t { fn g() { \"x\"; } }").is_empty());
+}
+
+#[test]
+fn unit_labels_join_a_number_with_its_unit() {
+    assert_eq!(labels::KHZ, "kHz");
+    assert_eq!(labels::KBPS, "kb/s");
+    assert_eq!(labels::with_unit(48, labels::KHZ), "48 kHz");
+    assert_eq!(labels::with_unit("23.98", labels::FPS), "23.98 fps");
+    assert_eq!(labels::channel_count(16), "16 CH");
 }

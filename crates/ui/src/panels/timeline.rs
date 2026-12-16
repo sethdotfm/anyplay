@@ -2,7 +2,6 @@
 //! the to-end readout, and fault marks with their hover box.
 
 use crate::action::Action;
-use crate::labels;
 use crate::model::{
     EventKind, FaultEvent, Level, Occurrence, Range, Session, Transport, ViewModel,
 };
@@ -12,21 +11,16 @@ use crate::shell::{Cx, EventKey, Scrub};
 use crate::theme;
 use crate::widgets::button::{Button, Size};
 use crate::widgets::{at, font};
+use crate::{clock, labels};
 use egui::{
     Color32, CornerRadius, LayerId, Order, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
     Vec2,
 };
 
-/// Below the track.
-const PLAYHEAD_OVERHANG: f32 = 4.0;
-/// Above the track. The tag during a scrub sits in the strip over this part of the line.
-const PLAYHEAD_LEAD: f32 = 6.0;
-const TAG_TOP: f32 = 0.0;
 /// The mark box floats this far over the band.
 const TIP_GAP: f32 = theme::SPACE_2;
 /// Most labels under the track. The step is the smallest round one that fits this many.
 pub const MAX_TICKS: usize = 8;
-const TICK_BOTTOM_PAD: f32 = 3.0;
 
 /// The 36 px track inside the 52 px band. LOOP and the to-end readout take the right end of the band.
 pub fn track_rect(band: Rect) -> Rect {
@@ -116,7 +110,7 @@ pub fn ruler_label(t: &Transport, seconds: f64) -> String {
         return timecode_at(t, seconds);
     }
     let s = seconds.max(0.0).round() as u64;
-    format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    clock::hms(s)
 }
 
 /// The time from `position` to the end with a minus sign, as `HH:MM:SS:FF` when the frame rate is
@@ -129,18 +123,9 @@ pub fn to_end_text(t: &Transport, position: f64) -> String {
             let nominal = rate.round() as u64;
             let n = (left * rate).round() as u64;
             let s = n / nominal;
-            format!(
-                "{:02}:{:02}:{:02}:{:02}",
-                s / 3600,
-                s / 60 % 60,
-                s % 60,
-                n % nominal
-            )
+            clock::hms_frames(s, ':', n % nominal)
         }
-        None => {
-            let s = (left - 1e-6).max(0.0).ceil() as u64;
-            format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
-        }
+        None => clock::hms((left - 1e-6).max(0.0).ceil() as u64),
     };
     format!("{}{body}", labels::MINUS)
 }
@@ -192,15 +177,7 @@ pub fn timecode_at(t: &Transport, seconds: f64) -> String {
         .filter(|r| r.is_finite() && *r >= 1.0)
         .zip(parse_timecode(&t.timecode));
     let Some((rate, fields)) = parsed else {
-        let ms = (seconds * 1000.0).round() as u64;
-        let s = ms / 1000;
-        return format!(
-            "{:02}:{:02}:{:02}.{:03}",
-            s / 3600,
-            s / 60 % 60,
-            s % 60,
-            ms % 1000
-        );
+        return clock::hms_millis((seconds * 1000.0).round() as u64);
     };
     let nominal = rate.round() as u64;
     // Drop frame exists only for the 30 and 60 families.
@@ -251,13 +228,7 @@ fn from_frames(mut n: u64, nominal: u64, drop: u64) -> String {
     let s = n / nominal;
     let sep = if drop > 0 { ';' } else { ':' };
     // Timecode wraps at 24 hours.
-    format!(
-        "{:02}:{:02}:{:02}{sep}{:02}",
-        s / 3600 % 24,
-        s / 60 % 60,
-        s % 60,
-        f
-    )
+    clock::hms_frames(s % (24 * 3600), sep, f)
 }
 
 /// The playhead tag: timecode, then the frame number when known.
@@ -313,7 +284,9 @@ fn paint_ticks(ui: &Ui, track: Rect, t: &Transport) {
     for m in minor_times(duration, step) {
         tick(m, theme::TIMELINE_TICK_MINOR_HEIGHT, theme::TEXT_DISABLED);
     }
-    let mut right_of_last = f32::NEG_INFINITY;
+    // Labels to draw as (x, galley). The label at the end of the file is kept: where it would touch
+    // the one before it, that one goes.
+    let mut placed: Vec<(f32, std::sync::Arc<egui::Galley>)> = Vec::new();
     for at in major_times(duration, step) {
         // The ends of the track are its rounded edges, so they get a label only.
         if at > 0.0 && at < duration {
@@ -328,16 +301,23 @@ fn paint_ticks(ui: &Ui, track: Rect, t: &Transport) {
         let x = (x_at(track, at, duration) + theme::SPACE_2)
             .max(track.left() + theme::SPACE_4)
             .min(track.right() - theme::SPACE_4 - w);
-        if x < right_of_last + theme::SPACE_2 {
-            continue;
+        let touches =
+            |(px, pg): &(f32, std::sync::Arc<egui::Galley>)| x < px + pg.size().x + theme::SPACE_2;
+        if placed.last().is_some_and(touches) {
+            if at < duration {
+                continue;
+            }
+            placed.pop();
         }
-        right_of_last = x + w;
-        let y = track.bottom() - TICK_BOTTOM_PAD - g.size().y;
+        placed.push((x, g));
+    }
+    for (x, g) in placed {
+        let y = track.bottom() - theme::TIMELINE_TICK_BOTTOM_PAD - g.size().y;
         painter.galley(Pos2::new(x, y), g, theme::TEXT_MUTED);
     }
 }
 
-/// The caption and the time left, in the 104 px cell at the right end of the band.
+/// The caption and the time left, in the cell at the right end of the band.
 fn paint_to_end(ui: &Ui, band: Rect, track: Rect, t: &Transport, position: f64) {
     let painter = ui.painter();
     let caption = painter.layout_no_wrap(
@@ -351,8 +331,7 @@ fn paint_to_end(ui: &Ui, band: Rect, track: Rect, t: &Transport, position: f64) 
         theme::TEXT_MUTED,
     );
     let cell_left = band.right() - theme::SPACE_5 - theme::TIMELINE_TO_END_WIDTH;
-    // Twelve Mono characters at 14 px are a little wider than the cell, so the text hangs out on the left.
-    let left = cell_left.min(band.right() - theme::SPACE_5 - value.size().x);
+    let left = cell_left;
     let top = track.center().y - (caption.size().y + value.size().y) / 2.0;
     let value_top = top + caption.size().y;
     painter.galley(Pos2::new(left, top), caption, theme::TEXT_MUTED);
@@ -374,7 +353,7 @@ fn tag_layout(
     let w = g.size().x + 2.0 * theme::TIMELINE_TAG_PAD_X;
     let left = (x - w / 2.0).min(track.right() - w).max(track.left());
     let tag = Rect::from_min_size(
-        Pos2::new(left, band.top() + TAG_TOP),
+        Pos2::new(left, band.top()),
         Vec2::new(w, theme::TIMELINE_TAG_HEIGHT),
     );
     (tag, g)
@@ -510,12 +489,19 @@ fn caps_input(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64) 
             && let Some(d) = drag.filter(|d| d.point == point)
             && let Some(p) = response.interact_pointer_pos()
         {
-            let seconds = snap_to_frame(t, seconds_at(track, p.x - d.grab, duration));
-            let seconds = seconds.clamp(step, (duration - step).max(step));
+            let raw = snap_to_frame(t, seconds_at(track, p.x - d.grab, duration));
+            let seconds = raw.clamp(step, (duration - step).max(step));
+            // The far end of the file is the resting place of the point, which is no point.
+            let at_rest = match point {
+                Point::In => raw < step,
+                Point::Out => raw > duration - step,
+            };
             if cx.view.scrub.map(|s| s.last) != Some(seconds) {
-                cx.actions.push(match point {
-                    Point::In => Action::SetIn(seconds),
-                    Point::Out => Action::SetOut(seconds),
+                cx.actions.push(match (point, at_rest) {
+                    (Point::In, true) => Action::ClearIn,
+                    (Point::Out, true) => Action::ClearOut,
+                    (Point::In, false) => Action::SetIn(seconds),
+                    (Point::Out, false) => Action::SetOut(seconds),
                 });
                 cx.actions.push(Action::Scrub(seconds));
                 cx.view.scrub = Some(Scrub {
@@ -802,8 +788,9 @@ fn paint_tip(ui: &Ui, vm: &ViewModel, band: Rect, pointer_x: f32, hits: &[usize]
         .max(screen.left() + theme::MENU_EDGE_MARGIN);
     let top = (band.top() - TIP_GAP - height).max(screen.top() + theme::MENU_EDGE_MARGIN);
     let outer = Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, height));
-    let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
-    painter.rect_filled(outer, radius, theme::SURFACE_RAISED);
+    let radius = CornerRadius::same(theme::RADIUS_PANEL as u8);
+    painter.add(theme::OVERLAY_SHADOW.as_shape(outer, radius));
+    painter.rect_filled(outer, radius, theme::SURFACE_OVERLAY);
     let mut y = top;
     for (level, lines) in blocks {
         let h = block_h(&lines);
@@ -824,12 +811,7 @@ fn paint_tip(ui: &Ui, vm: &ViewModel, band: Rect, pointer_x: f32, hits: &[usize]
         }
         y += h + theme::SPACE_2;
     }
-    painter.rect_stroke(
-        outer,
-        radius,
-        Stroke::new(1.0, theme::EDGE_SOFT),
-        StrokeKind::Inside,
-    );
+    crate::widgets::border(&painter, outer, radius, theme::EDGE_HARD);
 }
 
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
@@ -933,7 +915,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             painter.rect_stroke(
                 mark.rect,
                 0.0,
-                Stroke::new(1.0, theme::TEXT),
+                Stroke::new(theme::STROKE, theme::ACCENT),
                 StrokeKind::Outside,
             );
         }
@@ -980,11 +962,14 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         );
     }
     if has_file {
-        let head_top = track.top() - PLAYHEAD_LEAD;
+        let head_top = track.top() - theme::TIMELINE_PLAYHEAD_LEAD;
         let half = theme::TIMELINE_PLAYHEAD_WIDTH / 2.0;
         let head = Rect::from_min_max(
             Pos2::new(playhead_x - half, head_top),
-            Pos2::new(playhead_x + half, track.bottom() + PLAYHEAD_OVERHANG),
+            Pos2::new(
+                playhead_x + half,
+                track.bottom() + theme::TIMELINE_PLAYHEAD_OVERHANG,
+            ),
         );
         painter.rect_filled(head, 0.0, theme::TEXT);
     }

@@ -64,7 +64,6 @@ hdr
 header
 highest
 home
-i
 in
 input
 integrated
@@ -206,4 +205,3 @@ gray
 fill
 key
 view
-x

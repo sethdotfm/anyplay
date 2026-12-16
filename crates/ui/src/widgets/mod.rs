@@ -19,9 +19,61 @@ pub fn focus_ring(ui: &egui::Ui, rect: egui::Rect) {
     ui.painter().with_clip_rect(ring.expand(2.0)).rect_stroke(
         ring,
         egui::CornerRadius::same((theme::RADIUS_CONTROL + 3.0) as u8),
-        egui::Stroke::new(2.0, theme::ACCENT),
+        egui::Stroke::new(theme::STROKE_THICK, theme::ACCENT),
         egui::StrokeKind::Middle,
     );
+}
+
+/// The 1 px rim inside `rect`, the border of a box. Draw the fill first.
+pub fn border(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    radius: impl Into<egui::CornerRadius>,
+    color: egui::Color32,
+) {
+    use crate::theme;
+    painter.rect_stroke(
+        rect,
+        radius,
+        egui::Stroke::new(theme::STROKE, color),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// The caret of a control that opens a menu, centered on `center`.
+pub fn caret(painter: &egui::Painter, center: egui::Pos2, color: egui::Color32) {
+    use crate::theme;
+    let (w, h) = (theme::CARET_WIDTH / 2.0, theme::CARET_HEIGHT / 2.0);
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            egui::pos2(center.x - w, center.y - h),
+            egui::pos2(center.x + w, center.y - h),
+            egui::pos2(center.x, center.y + h),
+        ],
+        color,
+        egui::Stroke::NONE,
+    ));
+}
+
+/// A quarter-turn arc that goes round once a second. It asks for a repaint at 20 Hz, not for every
+/// frame, so a long job does not hold the render loop at full speed.
+pub fn spinner(ui: &egui::Ui, center: egui::Pos2, color: egui::Color32) {
+    use crate::theme;
+    const ARC_POINTS: usize = 12;
+    let radius = theme::SPINNER_SIZE / 2.0 - theme::STROKE_THICK;
+    let start = ui.input(|i| i.time).rem_euclid(1.0) as f32 * std::f32::consts::TAU;
+    let points = (0..=ARC_POINTS)
+        .map(|k| {
+            let a = start + 1.5 * std::f32::consts::PI * k as f32 / ARC_POINTS as f32;
+            center + egui::vec2(a.cos(), a.sin()) * radius
+        })
+        .collect();
+    ui.painter().add(egui::Shape::line(
+        points,
+        egui::Stroke::new(theme::STROKE_THICK, color),
+    ));
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(50));
 }
 
 /// Runs `add` in a child Ui over `rect`, laid out left to right and centered vertically.

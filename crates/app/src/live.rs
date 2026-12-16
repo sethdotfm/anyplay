@@ -288,7 +288,12 @@ pub fn mode_text(m: &Mode) -> String {
         let t = format!("{:.2}", m.fps);
         t.trim_end_matches('0').trim_end_matches('.').to_owned()
     };
-    format!("{}x{} {} fps", m.width, m.height, fps)
+    format!(
+        "{}x{} {}",
+        m.width,
+        m.height,
+        anyplay_ui::labels::with_unit(fps, anyplay_ui::labels::FPS)
+    )
 }
 
 /// The fault for the strip and the picture area, and the line of reason that goes with it.

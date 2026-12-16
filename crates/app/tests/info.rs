@@ -216,6 +216,7 @@ impl Player for FakePlayer {
             channels: Vec::new(),
             channels_not_shown: 0,
             events: Vec::new(),
+            uncounted_events: Vec::new(),
             loudness: None,
             source: LoudnessSource::Pair,
         })
@@ -363,7 +364,13 @@ fn probe_failure_gives_fault() {
 }
 
 fn finished(s: &mut Session) -> bool {
-    !matches!(s.file_view(false).job, Job::Running { .. })
+    if matches!(s.file_view(false).job, Job::Running { .. }) {
+        return false;
+    }
+    // The job can end between a poll and this check, so one poll more applies its results (the
+    // frame times) before a test reads them.
+    s.poll();
+    true
 }
 
 #[test]
@@ -547,6 +554,39 @@ fn fact_strip_cells_come_from_the_header() {
 }
 
 #[test]
+fn fact_strip_frame_rate_shows_the_analyzed_value() {
+    use anyplay_ui::model::FactId::FrameRate;
+    let m = media(false, true);
+    let mut measured = scan();
+    // The header says 25 fps. The file has 24 frames in each second.
+    if let Some(v) = measured.tracks[0].video.as_mut() {
+        v.frame_times = (0..240).map(|i| f64::from(i) / 24.0).collect();
+        v.frame_count = 240;
+    }
+    let before = info::fact_strip(&info::Facts {
+        media: Some(&m),
+        ..info::Facts::default()
+    });
+    assert_eq!(strip_text(&before, FrameRate), "25 fps");
+    let after = info::fact_strip(&info::Facts {
+        media: Some(&m),
+        scan: Some(&measured),
+        ..info::Facts::default()
+    });
+    assert_eq!(strip_text(&after, FrameRate), "24 fps");
+    // Too few timed frames measure nothing, so the header value stays.
+    if let Some(v) = measured.tracks[0].video.as_mut() {
+        v.frame_times.truncate(2);
+    }
+    let short = info::fact_strip(&info::Facts {
+        media: Some(&m),
+        scan: Some(&measured),
+        ..info::Facts::default()
+    });
+    assert_eq!(strip_text(&short, FrameRate), "25 fps");
+}
+
+#[test]
 fn fact_strip_dashes_follow_the_probe() {
     use anyplay_ui::model::{FactId, FactValue};
     // Not back yet: no header to blame. Failed: the header does not give it.
@@ -643,6 +683,7 @@ fn fault_list_complete() {
         channel: 1,
         start_s: 1.5,
         end_s: 1.7,
+        peak_db: -0.02,
     });
     let marks = faults::marks(&list, Some(&scan));
     let at: Vec<f64> = marks.iter().map(|m| m.seconds).collect();

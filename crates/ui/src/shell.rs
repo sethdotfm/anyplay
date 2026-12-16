@@ -11,14 +11,10 @@ use crate::panels::{
 use crate::theme;
 use egui::{Align, Color32, CursorIcon, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, vec2};
 
-pub const TOP_BAR_HEIGHT: f32 = theme::TOP_BAR_HEIGHT;
-pub const TIMELINE_BAND_HEIGHT: f32 = 52.0;
-pub const TRANSPORT_BAND_HEIGHT: f32 = 80.0;
-/// Two caption lines and the 2 x 2 grid of cells with their padding.
-pub const LOUDNESS_SECTION_HEIGHT: f32 = 128.0;
 /// The tab strip and the 180 px of tab content with their padding. Spare height above this and
 /// the meter minimum is shared equally between the two.
-pub const TABS_MIN_HEIGHT: f32 = theme::TAB_H + 180.0 + 2.0 * theme::SPACE_2;
+pub const TABS_MIN_HEIGHT: f32 =
+    theme::TAB_H + theme::TABS_CONTENT_MIN_HEIGHT + 2.0 * theme::SPACE_2;
 
 /// Names the events of one sidebar entry: the same kind and channel set. A timeline mark and a
 /// sidebar entry link through it.
@@ -155,7 +151,7 @@ impl Regions {
 
     /// The regions with the right column `right_width` wide, clamped to the window.
     pub fn layout(window: Rect, right_width: f32) -> Self {
-        let top_bar = Rect::from_min_size(window.min, vec2(window.width(), TOP_BAR_HEIGHT));
+        let top_bar = Rect::from_min_size(window.min, vec2(window.width(), theme::TOP_BAR_HEIGHT));
         let fact_strip = Rect::from_min_size(
             top_bar.left_bottom(),
             vec2(window.width(), theme::FACT_STRIP_HEIGHT),
@@ -167,14 +163,14 @@ impl Regions {
         let transport = Rect::from_min_max(
             Pos2::new(
                 left.left(),
-                (left.bottom() - TRANSPORT_BAND_HEIGHT).max(left.top()),
+                (left.bottom() - theme::TRANSPORT_BAND_HEIGHT).max(left.top()),
             ),
             left.max,
         );
         let timeline = Rect::from_min_max(
             Pos2::new(
                 left.left(),
-                (transport.top() - TIMELINE_BAND_HEIGHT).max(left.top()),
+                (transport.top() - theme::TIMELINE_BAND_HEIGHT).max(left.top()),
             ),
             Pos2::new(left.right(), transport.top()),
         );
@@ -190,14 +186,15 @@ impl Regions {
         // The mode row and the loudness band are fixed. Spare height goes half to the bars and half to the tabs.
         let meters_min = meters::section_height(theme::METER_BAR_MIN_HEIGHT);
         let spare =
-            (right.height() - LOUDNESS_SECTION_HEIGHT - meters_min - TABS_MIN_HEIGHT).max(0.0);
+            (right.height() - theme::LOUDNESS_SECTION_HEIGHT - meters_min - TABS_MIN_HEIGHT)
+                .max(0.0);
         let meters_height = (meters_min + spare / 2.0).min(right.height());
         let meters = Rect::from_min_size(right.min, vec2(right.width(), meters_height));
         let loudness = Rect::from_min_size(
             meters.left_bottom(),
             vec2(
                 right.width(),
-                LOUDNESS_SECTION_HEIGHT.min(right.bottom() - meters.bottom()),
+                theme::LOUDNESS_SECTION_HEIGHT.min(right.bottom() - meters.bottom()),
             ),
         );
         let tabs = Rect::from_min_max(loudness.left_bottom(), right.max);
@@ -263,7 +260,7 @@ fn fill(ui: &Ui, rect: Rect, color: Color32) {
 
 fn divider(ui: &Ui, from: Pos2, to: Pos2) {
     ui.painter()
-        .line_segment([from, to], Stroke::new(1.0, theme::EDGE_SOFT));
+        .line_segment([from, to], Stroke::new(theme::STROKE, theme::EDGE_SOFT));
 }
 
 /// The drag handle on the right column's left edge. It works in every state, because it only moves the layout.
@@ -299,7 +296,7 @@ fn column_handle(ui: &Ui, cx: &mut Cx, regions: &Regions, window: Rect) {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         ui.painter().line_segment(
             [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-            Stroke::new(2.0, theme::COLUMN_HANDLE_HOVER),
+            Stroke::new(theme::STROKE_THICK, theme::COLUMN_HANDLE_HOVER),
         );
     }
 }

@@ -202,16 +202,16 @@ This section says what each region does. It does not repeat the values in DESIGN
 
 In the Empty state the picture area shows OPEN FILE, OPEN CAMERA and one line of help. The other regions keep their place and show as disabled, so that the layout does not move on open.
 
-The right column has a drag handle on its left edge. The operator drags it to set the column width, from 440 px to half the window, and the left column always keeps 800 px so the transport stays on one row. The default is 560 px (480 px at the 1280 px minimum window). A double click on the handle resets the default. The width saves to the settings file at the end of the drag and comes back at the next start. In the right column the loudness section stays one row; the tab area gets half the column, and the meter bars take the room left, down to a 120 px minimum.
+The right column has a drag handle on its left edge. The operator drags it to set the column width, from 440 px to half the window, and the left column always keeps 800 px so the transport stays on one row. The default is 560 px (480 px at the 1280 px minimum window). A double click on the handle resets the default. The width saves to the settings file at the end of the drag and comes back at the next start. In the right column the loudness section stays one row; the tab area and the meter bars each have a minimum height (180 px of tab content, 120 px of bar), and the height left over is shared in equal parts between them.
 
 ### 7.3 Top bar
 
 | Control | Action |
 | --- | --- |
-| OPEN | Shows two choices, FILE (Cmd/Ctrl+O, the system file dialog) and CAMERA (Cmd/Ctrl+Shift+O) |
+| OPEN | The button has a caret. It shows two choices, OPEN FILE (Cmd/Ctrl+O, the system file dialog) and OPEN CAMERA (Cmd/Ctrl+Shift+O) |
 | Name | File name or camera name. Hover shows the full path. No action |
 | Summary | Container, duration and file size from the header probe. Empty until the probe returns |
-| ANALYZE | A 280 px slot left of SETTINGS, in file mode only. The button has a caret and opens a menu with two rows: ANALYZE FILE with the file length at the right (timecode from zero, "00:02:00:00"), which starts the jobs of section 8, and ANALYZE RANGE with the length of IN to OUT at the right (the same format), which starts the same jobs over the range (section 8). The row is off with no range. Hover on ANALYZE FILE gives the help line "Reads the whole file. This can take a long time." Hover on ANALYZE RANGE gives "Reads the file from IN to OUT." During the jobs the slot shows ANALYZE FILE or ANALYZE RANGE, the percentage and CANCEL, and keeps its width, so SETTINGS and CLOSE do not move. The slot is empty in live mode and in the Empty state |
+| ANALYZE | A 280 px slot left of SETTINGS, in file mode only. The button has a caret and opens a menu with two rows: ANALYZE FILE with the file length at the right (timecode from zero, "00:02:00:00"), which starts the jobs of section 8, and ANALYZE RANGE with the length of IN to OUT at the right (the same format), which starts the same jobs over the range (section 8). The row is off with no range. Hover on ANALYZE FILE gives the help line "Reads the whole file. This can take a long time." Hover on ANALYZE RANGE gives "Reads the file from IN to OUT." During the jobs the slot shows a spinner, ANALYZE FILE or ANALYZE RANGE, the percentage and CANCEL, and keeps its width, so SETTINGS and CLOSE do not move. The slot is empty in live mode and in the Empty state |
 | Notice | After the summary, a 12 px label in the caution color for 10 s. It says ONE FILE ONLY after a drop of several files. It is a notice about the drop and has no entry in the sidebar |
 | SETTINGS | Opens the settings panel of section 7.12 under the button. A second press closes it. The button is latched while the panel is open |
 | CLOSE (Cmd/Ctrl+W) | Closes the session. The window stays open in the Empty state |
@@ -261,10 +261,10 @@ The loudness section is 128 px high. At the 440 px minimum column the longest li
 - A press or drag on the timeline scrubs.
 - The playhead tag shows only during a scrub. It has the scrub timecode, and the frame number when it is known (with "~" when approximate), and it stays inside the band at both ends of the file. The playhead line stays at the true time. At rest the readout in the transport band gives the same number.
 - While the pointer is over the timeline, a thin line and a tag show the timecode under the pointer. It is the play position's timecode moved by the frames between, so it follows drop-frame. Without a timecode or a frame rate it shows the time in the file as `HH:MM:SS.mmm`.
-- The ruler has labelled major ticks and unlabelled minor ticks between them. Labels are the file timecode (`HH:MM:SS:FF`), or `HH:MM:SS` when the file has no timecode. The step leaves room for the widest label.
+- The ruler has labelled major ticks and unlabelled minor ticks between them. Labels are the file timecode (`HH:MM:SS:FF`), or `HH:MM:SS` when the file has no timecode. The step leaves room for the widest label. The label at the end of the file always shows: where it would touch the label before it, that one is left out.
 - The band has a strip above the 36 px track for the tags and the IN and OUT caps. LOOP (a compact button, 70 px wide) and a readout TO END take the right end of the band. TO END shows the time left with a minus sign (`HH:MM:SS:FF`, or `HH:MM:SS` without a frame rate). The elapsed time does not show in the band.
 - IN and OUT: two caps in the strip above the track, with the text IN and OUT. The IN cap grows right of its point and the OUT cap left of it. With no range they rest at the two ends of the track in the disabled grey. With a range (either point set) the caps, a 2 px line at each point down through the track and a 2 px line along the top edge between them are the accent, because the range is selected to act on, and the track outside the range is darker (#1c1c1c). Marks and ruler labels stay visible outside the range.
-  - Drag a cap: the point moves in steps of one frame, the picture follows as in a scrub, and the playhead returns to its place on release. Double click on a cap sends its point back to its end. Hover text: "Drag to set IN. Press two times to reset." and the same for OUT.
+  - Drag a cap: the point moves in steps of one frame, the picture follows as in a scrub, and the playhead returns to its place on release. A drag that ends at the far end of the file leaves no point there, the same as a double click, which sends the point back to its end. Hover text: "Drag to set IN. Press two times to reset." and the same for OUT.
   - A tag (hover or scrub) that would cover a cap hides that cap, so the strip never holds two things in one place.
   - LOOP is selected while the loop is on and disabled with no range. A press or Shift+L turns the loop off and on. Live mode has none of these.
 - Fault marks show every fault event, 12 px high on the top edge of the track. A mark runs from the start to the end of its event and is never under 4 px wide; red draws over amber. The hover box over the band gives kind, data, and time or range for each mark under the pointer, warnings first. A press on a mark goes to its start.
@@ -340,7 +340,7 @@ If the drop has more than one file, AnyPlay uses the first and the top bar shows
 
 ### 7.11 Live input bar
 
-In live mode the timeline band holds the LIVE tag and three selectors: VIDEO IN (camera), MODE (frame size and frame rate) and AUDIO IN (audio input, with the choice "NO AUDIO"). A change of any selector closes the session and opens it again with the new choice. The device lists are read when a selector opens. If there is no camera, VIDEO IN shows "NO CAMERA FOUND".
+In live mode the timeline band holds the LIVE tag and three selectors: VIDEO IN (camera), MODE (frame size and frame rate) and AUDIO IN (audio input, with the choice "NO AUDIO"). A change of any selector closes the session and opens it again with the new choice. The device lists are read when a selector opens. If there is no camera, VIDEO IN shows "NO CAMERA FOUND". A long device name wraps to a second line in its selector and is not cut.
 
 ### 7.12 Settings
 
@@ -401,7 +401,7 @@ The design owner must settle these. Until then the build follows the "build as" 
 
 | Item | Gap | Build as |
 | --- | --- | --- |
-| OPEN with a session open | The mock shows one OPEN button | A two-choice menu, FILE and CAMERA |
+| OPEN with a session open | The mock shows one OPEN button | A two-choice menu, OPEN FILE and OPEN CAMERA |
 | MODE selector | Not in the live input bar of the mock | A third selector between VIDEO IN and AUDIO IN |
 | ANALYZE FILE in progress | No progress, CANCEL or result layout | Progress and CANCEL replace the ANALYZE button in the top bar slot. Results are readout rows and one graph in the FILE tab |
 | Error text in the picture area | Not in the mock | Label style, centered, with the warning color and one line of reason |

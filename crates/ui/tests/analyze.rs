@@ -5,6 +5,7 @@ use anyplay_ui::model::*;
 use anyplay_ui::panels::{tabs, top_bar};
 use anyplay_ui::{labels, testing, theme};
 use common::*;
+use egui::{Color32, Rect, Shape};
 use egui_kittest::{Harness, kittest::Queryable};
 
 const W1440: [f32; 2] = [1440.0, 900.0];
@@ -194,4 +195,39 @@ fn range_job_names_itself_in_the_slot() {
         "{shown:?}"
     );
     assert!(!shown.contains(&labels::ANALYZE_FILE.to_owned()));
+}
+
+#[test]
+fn running_job_shows_a_spinner_before_its_label() {
+    let idle = bar(file_with_length(), W1440);
+    let paths = |h: &Harness<Panel>| -> Vec<Rect> {
+        shapes(h)
+            .into_iter()
+            .filter_map(|s| match s {
+                Shape::Path(p) if p.fill == Color32::TRANSPARENT && p.points.len() > 4 => {
+                    Some(Rect::from_points(&p.points))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(paths(&idle).is_empty(), "no spinner while idle");
+    let mut vm = file_with_length();
+    vm.job = Job::Running { percent: 42.0 };
+    let h = bar(vm, W1440);
+    let spinners = paths(&h);
+    assert_eq!(spinners.len(), 1, "{spinners:?}");
+    let name = text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t == labels::ANALYZE_FILE)
+        .unwrap()
+        .1;
+    assert!(
+        spinners[0].right() <= name.left(),
+        "{:?} {name:?}",
+        spinners[0]
+    );
+    let settings = h.get_by_label(labels::SETTINGS).rect();
+    let slot_left = settings.left() - theme::SPACE_5 - theme::ANALYZE_SLOT_WIDTH;
+    assert!(spinners[0].left() >= slot_left, "{:?}", spinners[0]);
 }

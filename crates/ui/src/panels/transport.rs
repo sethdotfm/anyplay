@@ -10,7 +10,7 @@ use crate::widgets::button::{Button, Icon, Look, Size, look};
 use crate::widgets::{at, focus_ring, font};
 use egui::{
     Align2, Area, Color32, CornerRadius, CursorIcon, Frame, Key, Order, PointerButton, Pos2, Rect,
-    Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+    Role, Sense, Stroke, Ui, Vec2, WidgetInfo,
 };
 
 const BUTTON_COUNT: usize = 6;
@@ -109,7 +109,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     // Play and stop share one toggle: Space and K stop, L and Space play. L keeps its key; the
     // forward shuttle has no button.
     let (toggle_label, toggle_icon, toggle_caption, toggle_action) = if t.playing {
-        (labels::STOP, Icon::Pause, labels::STOP, Action::Stop)
+        (labels::STOP, Icon::Stop, labels::STOP, Action::Stop)
     } else {
         (labels::PLAY, Icon::Play, labels::PLAY, Action::Play)
     };
@@ -354,12 +354,7 @@ fn paint_speed_button(ui: &Ui, rect: Rect, speed: f32, look: Look, empty: bool) 
     let painter = ui.painter();
     let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     painter.rect_filled(rect, radius, look.fill);
-    painter.rect_stroke(
-        rect,
-        radius,
-        Stroke::new(1.0, look.border),
-        StrokeKind::Inside,
-    );
+    crate::widgets::border(painter, rect, radius, look.border);
     let caption_color = if look.text == theme::TEXT {
         theme::TEXT_MUTED
     } else {
@@ -404,12 +399,7 @@ fn speed_row(ui: &mut Ui, value: f32, width: f32, selected: bool) -> bool {
     let painter = ui.painter();
     let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     painter.rect_filled(rect, radius, look.fill);
-    painter.rect_stroke(
-        rect,
-        radius,
-        Stroke::new(1.0, look.border),
-        StrokeKind::Inside,
-    );
+    crate::widgets::border(painter, rect, radius, look.border);
     painter.text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -433,7 +423,7 @@ fn speed_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect, speed: f32) {
         .show(ui.ctx(), |ui| {
             let inner = Frame::new()
                 .fill(theme::SURFACE_RAISED)
-                .stroke(Stroke::new(1.0, theme::EDGE_SOFT))
+                .stroke(Stroke::new(theme::STROKE, theme::EDGE_SOFT))
                 .corner_radius(CornerRadius::same(theme::RADIUS_CONTROL as u8))
                 .inner_margin(theme::MENU_PAD as i8)
                 .show(ui, |ui| {

@@ -9,8 +9,7 @@ use crate::theme::{self, TextToken};
 use crate::widgets::{focus_ring, font};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
-    Color32, CornerRadius, Galley, Key, Pos2, Rect, Role, ScrollArea, Sense, Stroke, StrokeKind,
-    Ui, Vec2, WidgetInfo,
+    Color32, CornerRadius, Galley, Key, Pos2, Rect, Role, ScrollArea, Sense, Ui, Vec2, WidgetInfo,
 };
 use std::sync::Arc;
 
@@ -224,12 +223,7 @@ fn no_alarm(ui: &mut Ui, width: f32) {
     let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     let painter = ui.painter();
     painter.rect_filled(row, radius, theme::SURFACE_BASE);
-    painter.rect_stroke(
-        row,
-        radius,
-        Stroke::new(1.0, theme::EDGE_SOFT),
-        StrokeKind::Inside,
-    );
+    crate::widgets::border(painter, row, radius, theme::EDGE_SOFT);
     let g = painter.layout_no_wrap(
         labels::NO_ALARM.to_owned(),
         font(&theme::LABEL),
@@ -289,12 +283,7 @@ fn row(ui: &mut Ui, entry: &Entry, width: f32, linked: bool) -> RowResult {
     };
     painter.rect_filled(bar, bar_radius, level_color(entry.level));
     if linked {
-        painter.rect_stroke(
-            rect,
-            CornerRadius::same(r),
-            Stroke::new(1.0, theme::TEXT),
-            StrokeKind::Inside,
-        );
+        crate::widgets::border(painter, rect, CornerRadius::same(r), theme::ACCENT);
     }
     let mut y = rect.top() + theme::ALARM_ENTRY_PAD_Y;
     let x = rect.left() + text_left;

@@ -87,11 +87,15 @@ fn draw_zone(painter: &egui::Painter, rect: Rect, title: &str, line: Option<&str
         painter.rect_stroke(
             rect,
             radius,
-            Stroke::new(3.0, theme::ACCENT),
+            Stroke::new(theme::DROP_BORDER_WIDTH, theme::ACCENT),
             StrokeKind::Inside,
         );
     } else {
-        dashed_border(painter, rect, Stroke::new(2.0, theme::TEXT_DISABLED));
+        dashed_border(
+            painter,
+            rect,
+            Stroke::new(theme::STROKE_THICK, theme::TEXT_DISABLED),
+        );
     }
     let t = painter.layout_no_wrap(title.to_owned(), font(&TITLE), title_color);
     let l = line.map(|l| painter.layout_no_wrap(l.to_owned(), font(&LINE), theme::TEXT_MUTED));

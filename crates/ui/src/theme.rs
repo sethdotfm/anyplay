@@ -337,7 +337,7 @@ pub const TIMELINE_CAP_HEIGHT: f32 = 12.0;
 pub const TIMELINE_MARK_HEIGHT: f32 = 12.0;
 /// A fault of one frame, or a range narrower than this, is drawn this wide.
 pub const TIMELINE_MARK_MIN_WIDTH: f32 = 4.0;
-pub const TIMELINE_TO_END_WIDTH: f32 = 104.0;
+pub const TIMELINE_TO_END_WIDTH: f32 = 108.0;
 /// The LOOP button at the right end of the band, before the to-end readout.
 pub const TIMELINE_LOOP_WIDTH: f32 = 70.0;
 /// The line at each range point and the line that joins them.
@@ -389,6 +389,93 @@ pub const METER_BAR_MAX_WIDTH: f32 = 40.0;
 pub const ALPHA_VIEW_WIDTH: f32 = 152.0;
 /// One square of the checkerboard, in points.
 pub const ALPHA_TILE_SIZE: f32 = 16.0;
+
+pub const METER_SCALE_WIDTH: f32 = 36.0;
+pub const METER_CHANNEL_GAP: f32 = 2.0;
+/// The clip light, and the gap under it down to the bar.
+pub const METER_CLIP_HEIGHT: f32 = 8.0;
+pub const METER_CLIP_ROW: f32 = 12.0;
+/// One line of numbers. Above 16 channels the numbers use two lines, and the monitor marker takes the free one.
+pub const METER_NUMBER_LINE: f32 = 14.0;
+pub const METER_NUMBERS_GAP: f32 = 4.0;
+pub const METER_BRACKET_GAP: f32 = 4.0;
+pub const METER_BRACKET_HEIGHT: f32 = 16.0;
+pub const METER_BOTTOM_PAD: f32 = 2.0;
+/// The mode row band: the control is centered in it.
+pub const METER_MODE_BAND: f32 = 56.0;
+pub const METER_RESET_WIDTH: f32 = 88.0;
+/// Labels are 12 px high, so "0" and "-6" are 12 px apart at the minimum bar and do not touch.
+pub const METER_SCALE_LABEL_HEIGHT: f32 = 12.0;
+/// Height of each of the two caption lines.
+pub const LOUDNESS_CAPTION_HEIGHT: f32 = 18.0;
+pub const LOUDNESS_CELL_HEIGHT: f32 = 36.0;
+pub const LOUDNESS_PAD_TOP: f32 = 8.0;
+/// The unit has its own slot, so every value ends at the same x and "dBTP" never touches the edge.
+pub const LOUDNESS_UNIT_SLOT: f32 = 32.0;
+pub const FACT_CAPTION_HEIGHT: f32 = 14.0;
+pub const FACT_VALUE_HEIGHT: f32 = 18.0;
+/// Width of one OFF or ON segment.
+pub const SETTINGS_SWITCH_SEGMENT_WIDTH: f32 = 72.0;
+/// Below the track.
+pub const TIMELINE_PLAYHEAD_OVERHANG: f32 = 4.0;
+/// Above the track. The tag during a scrub sits in the strip over this part of the line.
+pub const TIMELINE_PLAYHEAD_LEAD: f32 = 6.0;
+pub const TIMELINE_TICK_BOTTOM_PAD: f32 = 3.0;
+/// Glyph box and its gap to the caption on a transport button.
+pub const BUTTON_GLYPH_BOX: f32 = 24.0;
+pub const BUTTON_GLYPH_GAP: f32 = 6.0;
+pub const LIVE_TAG_HEIGHT: f32 = 24.0;
+pub const TIMELINE_BAND_HEIGHT: f32 = 52.0;
+pub const TRANSPORT_BAND_HEIGHT: f32 = 80.0;
+/// Two caption lines and the 2 x 2 grid of cells with their padding.
+pub const LOUDNESS_SECTION_HEIGHT: f32 = 128.0;
+/// Tab content under the tab strip at the smallest tab area.
+pub const TABS_CONTENT_MIN_HEIGHT: f32 = 180.0;
+/// The accent border of the drop overlay.
+pub const DROP_BORDER_WIDTH: f32 = 3.0;
+
+/// The plain sizes of DESIGN.md `sizes`: strokes, carets and the fixed heights and widths inside
+/// the panels. `theme_matches_design_md` checks each against the file.
+pub const SIZES: &[(&str, f32)] = &[
+    ("stroke", STROKE),
+    ("stroke-thick", STROKE_THICK),
+    ("caret-width", CARET_WIDTH),
+    ("caret-height", CARET_HEIGHT),
+    ("spinner-size", SPINNER_SIZE),
+    ("meter-scale-width", METER_SCALE_WIDTH),
+    ("meter-channel-gap", METER_CHANNEL_GAP),
+    ("meter-clip-height", METER_CLIP_HEIGHT),
+    ("meter-clip-row", METER_CLIP_ROW),
+    ("meter-number-line", METER_NUMBER_LINE),
+    ("meter-numbers-gap", METER_NUMBERS_GAP),
+    ("meter-bracket-gap", METER_BRACKET_GAP),
+    ("meter-bracket-height", METER_BRACKET_HEIGHT),
+    ("meter-bottom-pad", METER_BOTTOM_PAD),
+    ("meter-mode-band", METER_MODE_BAND),
+    ("meter-reset-width", METER_RESET_WIDTH),
+    ("meter-scale-label-height", METER_SCALE_LABEL_HEIGHT),
+    ("loudness-caption-height", LOUDNESS_CAPTION_HEIGHT),
+    ("loudness-cell-height", LOUDNESS_CELL_HEIGHT),
+    ("loudness-pad-top", LOUDNESS_PAD_TOP),
+    ("loudness-unit-slot", LOUDNESS_UNIT_SLOT),
+    ("fact-caption-height", FACT_CAPTION_HEIGHT),
+    ("fact-value-height", FACT_VALUE_HEIGHT),
+    (
+        "settings-switch-segment-width",
+        SETTINGS_SWITCH_SEGMENT_WIDTH,
+    ),
+    ("timeline-playhead-overhang", TIMELINE_PLAYHEAD_OVERHANG),
+    ("timeline-playhead-lead", TIMELINE_PLAYHEAD_LEAD),
+    ("timeline-tick-bottom-pad", TIMELINE_TICK_BOTTOM_PAD),
+    ("button-glyph-box", BUTTON_GLYPH_BOX),
+    ("button-glyph-gap", BUTTON_GLYPH_GAP),
+    ("live-tag-height", LIVE_TAG_HEIGHT),
+    ("timeline-band-height", TIMELINE_BAND_HEIGHT),
+    ("transport-band-height", TRANSPORT_BAND_HEIGHT),
+    ("loudness-section-height", LOUDNESS_SECTION_HEIGHT),
+    ("tabs-content-min-height", TABS_CONTENT_MIN_HEIGHT),
+    ("drop-border-width", DROP_BORDER_WIDTH),
+];
 
 /// One entry of the DESIGN.md `components` map. `None` means the component does not set it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -721,8 +808,8 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "mark-tip",
         Component {
-            background: Some(SURFACE_RAISED),
-            rounded: Some(RADIUS_CONTROL),
+            background: Some(SURFACE_OVERLAY),
+            rounded: Some(RADIUS_PANEL),
             padding: Some((SPACE_3, SPACE_4)),
             ..NONE
         },
@@ -866,6 +953,16 @@ pub const COMPONENTS: &[(&str, Component)] = &[
         },
     ),
 ];
+
+/// The down-pointing triangle on a control that opens a menu.
+pub const CARET_WIDTH: f32 = 9.0;
+pub const CARET_HEIGHT: f32 = 5.0;
+/// The spinner of a running job, drawn before its name.
+pub const SPINNER_SIZE: f32 = 16.0;
+/// The rim and every thin line: borders, outlines, strokes.
+pub const STROKE: f32 = 1.0;
+/// A line that must stand out from a rim: IN and OUT lines, the playhead.
+pub const STROKE_THICK: f32 = 2.0;
 
 /// The kit's overlay shadow: a 1 px rim (drawn by the frame) plus a 6 px hard block.
 pub const OVERLAY_SHADOW: Shadow = Shadow {

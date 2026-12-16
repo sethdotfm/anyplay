@@ -325,3 +325,25 @@ fn live_list_opens_above_the_band() {
         h.run();
     }
 }
+
+#[test]
+fn live_bar_device_name_wraps_instead_of_cutting() {
+    let name = "Elgato Cam Link 4K Front Panel Capture Device";
+    for size in [SIZE, [1280.0, 720.0]] {
+        let mut vm = two_of_each();
+        vm.video_in.options[0] = name.into();
+        let mut h = harness(vm, size, |r| r.timeline, timeline::show);
+        h.run();
+        let field = h.get_by_label(labels::VIDEO_IN).rect();
+        let (_, shown) = text_rects(&h)
+            .into_iter()
+            .find(|(t, _)| t == name)
+            .unwrap_or_else(|| panic!("{size:?}: name cut: {:?}", texts(&h)));
+        assert!(
+            field.contains_rect(shown),
+            "{size:?}: {shown:?} outside {field:?}"
+        );
+        assert!(shown.height() > 24.0, "{size:?}: one line only: {shown:?}");
+        assert_eq!(field.height(), theme::BUTTON_HEIGHT, "{size:?}");
+    }
+}
