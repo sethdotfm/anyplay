@@ -757,16 +757,27 @@ impl eframe::App for AnyPlay {
     }
 }
 
-pub fn run(cli: Cli) -> i32 {
-    let exit = Arc::new(Mutex::new(None));
-    let exit2 = exit.clone();
-    let options = eframe::NativeOptions {
+/// 256 px is enough for the title bar, taskbar and Dock; the master is 1024 px.
+const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../packaging/brand/anyplay-256.png");
+
+/// Without an icon eframe shows its own egui logo.
+fn native_options() -> eframe::NativeOptions {
+    // A build-time asset: the tests decode it, so this cannot fail in a tested build.
+    let icon = eframe::icon_data::from_png_bytes(WINDOW_ICON_PNG).expect("window icon PNG");
+    eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("AnyPlay")
+            .with_icon(icon)
             .with_inner_size([1440.0, 900.0])
             .with_min_inner_size([1280.0, 720.0]),
         ..Default::default()
-    };
+    }
+}
+
+pub fn run(cli: Cli) -> i32 {
+    let exit = Arc::new(Mutex::new(None));
+    let exit2 = exit.clone();
+    let options = native_options();
     let quiet_cli = cli.clone();
     let result = eframe::run_native(
         "anyplay",
@@ -789,4 +800,84 @@ fn save_ppm(path: &Path, img: &egui::ColorImage) -> Result<(), String> {
         data.extend_from_slice(&[p.r(), p.g(), p.b()]);
     }
     std::fs::write(path, data).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MASTER_PNG: &[u8] = include_bytes!("../../../packaging/brand/anyplay.png");
+
+    fn icon() -> Arc<egui::IconData> {
+        native_options()
+            .viewport
+            .icon
+            .expect("the window sets an icon")
+    }
+
+    /// RMS per channel (0..255) between `icon` and the master reduced to the icon's side by
+    /// area average. The same measure as the xtask check of the .ico and .icns.
+    fn distance_from_master(icon: &egui::IconData) -> f64 {
+        let master = eframe::icon_data::from_png_bytes(MASTER_PNG).unwrap();
+        let (m, s) = (master.width as usize, icon.width as usize);
+        assert_eq!(master.height as usize, m);
+        assert_eq!(icon.height as usize, s);
+        let span = |i: usize| (i * m / s)..((i + 1) * m / s).max(i * m / s + 1);
+        let mut total = 0.0;
+        for y in 0..s {
+            for x in 0..s {
+                let mut sum = [0u64; 4];
+                let mut n = 0;
+                for my in span(y) {
+                    for mx in span(x) {
+                        let p = 4 * (my * m + mx);
+                        for (c, v) in sum.iter_mut().enumerate() {
+                            *v += u64::from(master.rgba[p + c]);
+                        }
+                        n += 1;
+                    }
+                }
+                for (c, v) in sum.iter().enumerate() {
+                    let e = *v as f64 / f64::from(n) - f64::from(icon.rgba[4 * (y * s + x) + c]);
+                    total += e * e;
+                }
+            }
+        }
+        (total / (4 * s * s) as f64).sqrt()
+    }
+
+    #[test]
+    fn window_icon_is_anyplay() {
+        let icon = icon();
+        assert_eq!((icon.width, icon.height), (256, 256));
+        assert_eq!(icon.rgba.len(), 4 * 256 * 256);
+        let d = distance_from_master(&icon);
+        assert!(d <= 8.0, "the window icon is {d:.2} from the master");
+        // The play triangle sits in the centre, in the selection cyan.
+        let centre = 4 * (128 * 256 + 128);
+        let c = theme::SELECT_CYAN;
+        assert_eq!(&icon.rgba[centre..centre + 4], &[c.r(), c.g(), c.b(), 255]);
+    }
+
+    #[test]
+    fn window_icon_is_not_eframe_default() {
+        let icon = icon();
+        // eframe replaces an empty icon with the egui logo.
+        assert_ne!(*icon, egui::IconData::default());
+        assert!(icon.width > 0 && icon.height > 0 && !icon.rgba.is_empty());
+        // The egui logo is a white hexagon; the AnyPlay icon has no opaque near-white pixel.
+        let white = icon
+            .rgba
+            .chunks(4)
+            .filter(|p| p[3] > 128 && p[..3].iter().all(|&v| v > 200))
+            .count();
+        assert_eq!(white, 0, "{white} white pixels");
+        let c = theme::SELECT_CYAN;
+        let cyan = icon
+            .rgba
+            .chunks(4)
+            .filter(|p| p == &[c.r(), c.g(), c.b(), 255])
+            .count();
+        assert!(cyan > icon.rgba.len() / 4 / 20, "only {cyan} cyan pixels");
+    }
 }

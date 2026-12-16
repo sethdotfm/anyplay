@@ -332,9 +332,103 @@ fn render_plist(template: &str, version: &str) -> String {
     template.replace("@VERSION@", version)
 }
 
+/// Each bitmap in an .icns as (type, side, RGBA). Non-bitmap entries (`info`, `TOC `) are left
+/// out. `ic04` and `ic05` are ARGB planes packed with the icns run-length code.
+#[cfg(test)]
+pub(crate) fn icns_images(bytes: &[u8]) -> Result<Vec<(String, u32, Vec<u8>)>, String> {
+    if bytes.get(..4) != Some(b"icns") {
+        return Err("not an icns file".into());
+    }
+    let mut out = Vec::new();
+    let mut at = 8;
+    while at < bytes.len() {
+        let head = bytes.get(at..at + 8).ok_or("truncated entry header")?;
+        let kind = String::from_utf8_lossy(&head[..4]).into_owned();
+        let len = u32::from_be_bytes([head[4], head[5], head[6], head[7]]) as usize;
+        let body = bytes
+            .get(at + 8..at + len.max(8))
+            .ok_or_else(|| format!("{kind}: entry runs past the end"))?;
+        if body.starts_with(b"\x89PNG") {
+            let (w, h, rgba) = crate::package_windows::decode_png(body)?;
+            if w != h {
+                return Err(format!("{kind}: {w}x{h} is not square"));
+            }
+            out.push((kind, w, rgba));
+        } else if let Some(side) = match kind.as_str() {
+            "ic04" => Some(16),
+            "ic05" => Some(32),
+            _ => None,
+        } {
+            let planes = body
+                .strip_prefix(b"ARGB")
+                .ok_or("ARGB entry without magic")?;
+            out.push((kind, side, unpack_argb(planes, side)?));
+        }
+        at += len.max(8);
+    }
+    Ok(out)
+}
+
+/// Four planes (A, R, G, B) of `side` squared bytes. A byte below 0x80 copies the next n+1
+/// bytes; a byte from 0x80 repeats the next byte n-0x80+3 times.
+#[cfg(test)]
+fn unpack_argb(mut data: &[u8], side: u32) -> Result<Vec<u8>, String> {
+    let n = (side * side) as usize;
+    let mut planes = Vec::with_capacity(4 * n);
+    for _ in 0..4 {
+        let start = planes.len();
+        while planes.len() - start < n {
+            let (&op, rest) = data.split_first().ok_or("ARGB data ends early")?;
+            if op < 0x80 {
+                let run = rest
+                    .get(..op as usize + 1)
+                    .ok_or("ARGB literal runs past the end")?;
+                planes.extend_from_slice(run);
+                data = &rest[op as usize + 1..];
+            } else {
+                let &v = rest.first().ok_or("ARGB repeat without a value")?;
+                planes.extend(std::iter::repeat_n(v, op as usize - 0x80 + 3));
+                data = &rest[1..];
+            }
+        }
+        if planes.len() - start != n {
+            return Err("ARGB run crosses a plane".into());
+        }
+    }
+    let mut rgba = vec![0; 4 * n];
+    for i in 0..n {
+        rgba[4 * i..4 * i + 4].copy_from_slice(&[
+            planes[n + i],
+            planes[2 * n + i],
+            planes[3 * n + i],
+            planes[i],
+        ]);
+    }
+    Ok(rgba)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn argb_planes_unpack_literals_and_repeats() {
+        // 2x2: A = 4 x 255 by repeat, R = literal 1 2 3 4, G = 4 x 0, B = literal then repeat.
+        let data = [0x81, 255, 3, 1, 2, 3, 4, 0x81, 0, 0, 9, 0x80, 7];
+        assert_eq!(
+            unpack_argb(&data, 2).unwrap(),
+            [1, 0, 9, 255, 2, 0, 7, 255, 3, 0, 7, 255, 4, 0, 7, 255]
+        );
+        assert!(unpack_argb(&data[..6], 2).is_err());
+        // A repeat of 5 into a plane of 4 crosses into the next plane.
+        assert!(unpack_argb(&[0x82, 1], 2).is_err());
+    }
+
+    #[test]
+    fn icns_reader_refuses_other_files() {
+        assert!(icns_images(b"\x89PNG....").is_err());
+        assert!(icns_images(b"icns\0\0\0\x10ic10\0\0\x01\0").is_err());
+    }
 
     const OTOOL_L: &str = "target/release/anyplay:\n\t/usr/lib/libobjc.A.dylib (compatibility version 1.0.0, current version 228.0.0)\n\t@rpath/libmpv.2.dylib (compatibility version 2.0.0, current version 2.0.0)\n";
     const OTOOL_RPATH: &str = "Load command 20\n          cmd LC_RPATH\n      cmdsize 40\n         path @executable_path/../lib (offset 12)\nLoad command 21\n          cmd LC_FUNCTION_STARTS\n      cmdsize 16\n         path nonsense\nLoad command 22\n          cmd LC_RPATH\n      cmdsize 72\n         path /Library/Developer/CommandLineTools/usr/lib/swift/macosx (offset 12)\n";
