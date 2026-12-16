@@ -2,6 +2,7 @@
 //! A built-in is written as a `.cube` file, because mpv reads its LUT from a file (ADR 0012).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyplay_probe::{LutSource, LutState, Transform};
 use anyplay_ui::model::LutView;
@@ -89,7 +90,12 @@ impl Lut {
         let dir = match &self.dir {
             Some(d) => d.clone(),
             None => {
-                let d = std::env::temp_dir().join(format!("anyplay-lut-{}", std::process::id()));
+                // One folder per `Lut`: its drop removes the folder, and another `Lut` may live
+                // in this process (the tests run in parallel).
+                static NEXT: AtomicU64 = AtomicU64::new(0);
+                let n = NEXT.fetch_add(1, Ordering::Relaxed);
+                let d =
+                    std::env::temp_dir().join(format!("anyplay-lut-{}-{n}", std::process::id()));
                 std::fs::create_dir_all(&d)?;
                 self.dir = Some(d.clone());
                 d
