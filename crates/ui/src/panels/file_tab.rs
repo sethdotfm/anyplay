@@ -1,4 +1,4 @@
-//! The FILE tab: header fields, then MEASURE FILE with progress, CANCEL and its results.
+//! The FILE tab: the NAME row, header fields, then MEASURE FILE with progress, CANCEL and its results.
 
 use crate::action::Action;
 use crate::labels;
@@ -59,10 +59,49 @@ fn measure_button(ui: &mut Ui, cx: &mut Cx, row: Rect) -> f32 {
     rect.right()
 }
 
+/// The NAME row. The name comes from outside AnyPlay, so it wraps and shows whole.
+fn name_row(ui: &mut Ui, name: &str) {
+    let width = ui.available_width();
+    let label = ui.painter().layout_no_wrap(
+        labels::NAME.to_owned(),
+        font(&theme::BODY),
+        theme::TEXT_MUTED,
+    );
+    let mut job = LayoutJob::single_section(
+        name.to_owned(),
+        TextFormat::simple(font(&theme::DATA), theme::TEXT),
+    );
+    job.wrap.max_width = width * (1.0 - readout_table::NAME_FRACTION) - theme::SPACE_4;
+    job.wrap.break_anywhere = true;
+    job.halign = egui::Align::RIGHT;
+    let value = ui.painter().layout_job(job);
+    let height = (value.size().y + 2.0 * theme::SPACE_3).max(readout_table::ROW_HEIGHT);
+    let (row, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    ui.painter().galley(
+        pos2(
+            row.left(),
+            row.top() + (readout_table::ROW_HEIGHT - label.size().y) / 2.0,
+        ),
+        label,
+        theme::TEXT_MUTED,
+    );
+    // A right-aligned galley is anchored at its right edge.
+    ui.painter().galley(
+        pos2(row.right(), row.center().y - value.size().y / 2.0),
+        value,
+        theme::TEXT,
+    );
+    ui.painter().line_segment(
+        [row.left_bottom(), row.right_bottom()],
+        egui::Stroke::new(1.0, theme::AP_METER_TRACK),
+    );
+}
+
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let live = cx.vm.session == Session::Live;
     let tab = &cx.vm.tabs.file;
     scrolled(ui, rect, |ui| {
+        name_row(ui, &cx.vm.top_bar.name);
         readout_table::show_rows(ui, &tab.rows);
         if live {
             return;

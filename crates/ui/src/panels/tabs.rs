@@ -1,23 +1,25 @@
 //! The tab bar and the body below it (SPEC 7.8). Each tab draws its own rows inside `body`.
 
 use crate::action::Action;
-use crate::model::Tab;
+use crate::model::{Session, Tab};
 use crate::panels::{audio_tab, color_tab, file_tab, metadata_tab, video_tab};
 use crate::shell::{Cx, ViewState};
 use crate::theme;
-use crate::widgets::at;
-use crate::widgets::button::{Button, Size};
-use egui::{CornerRadius, Rect, ScrollArea, Stroke, StrokeKind, Ui, pos2, vec2};
+use crate::widgets::{focus_ring, font};
+use egui::{
+    CornerRadius, CursorIcon, Key, PointerButton, Rect, Role, ScrollArea, Sense, Stroke, Ui,
+    WidgetInfo, pos2, vec2,
+};
 
-/// The tab buttons, as one row of equal widths.
+/// The tab strip, with its divider on the bottom edge.
 pub fn bar(tabs: Rect) -> Rect {
     Rect::from_min_size(
-        pos2(tabs.left() + theme::SPACE_5, tabs.top() + theme::SPACE_4),
-        vec2(tabs.width() - 2.0 * theme::SPACE_5, theme::CONTROL_H),
+        pos2(tabs.left() + theme::SPACE_5, tabs.top() + theme::SPACE_2),
+        vec2(tabs.width() - 2.0 * theme::SPACE_5, theme::TAB_H),
     )
 }
 
-/// The framed area under the bar.
+/// The area under the strip.
 pub fn body(tabs: Rect) -> Rect {
     let bar = bar(tabs);
     Rect::from_min_max(
@@ -58,37 +60,91 @@ pub fn scrolled(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui)) {
         });
 }
 
+/// Widths of the five tabs: each label plus its padding, and the spare width shared equally.
+fn widths(ui: &Ui, strip: f32) -> Vec<f32> {
+    let own: Vec<f32> = Tab::ALL
+        .iter()
+        .map(|t| {
+            ui.painter()
+                .layout_no_wrap(t.label().to_owned(), font(&theme::TAB), theme::TEXT)
+                .size()
+                .x
+                + 2.0 * theme::TAB_PAD_X
+        })
+        .collect();
+    let spare = (strip - own.iter().sum::<f32>()).max(0.0) / own.len() as f32;
+    own.into_iter().map(|w| w + spare).collect()
+}
+
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let bar = bar(rect);
-    let gap = theme::SPACE_2;
-    let width = (bar.width() - gap * (Tab::ALL.len() - 1) as f32) / Tab::ALL.len() as f32;
-    for (i, tab) in Tab::ALL.into_iter().enumerate() {
-        let cell = Rect::from_min_size(
-            pos2(bar.left() + i as f32 * (width + gap), bar.top()),
-            vec2(width, bar.height()),
-        );
-        let pressed = at(ui, cell, |ui| {
-            Button::new(tab.label())
-                .size(Size::Compact)
-                .width(width)
-                .current(cx.view.tab == tab)
-                .show(ui)
-                .pressed
-        });
+    let live = cx.vm.session == Session::Live;
+    // FILE has no body in live mode, so the view never rests on it.
+    if live && cx.view.tab == Tab::File {
+        cx.view.tab = Tab::Video;
+    }
+    ui.painter().line_segment(
+        [
+            pos2(bar.left(), bar.bottom() - 0.5),
+            pos2(bar.right(), bar.bottom() - 0.5),
+        ],
+        Stroke::new(1.0, theme::EDGE_SOFT),
+    );
+    let mut x = bar.left();
+    for (tab, width) in Tab::ALL.into_iter().zip(widths(ui, bar.width())) {
+        let cell = Rect::from_min_size(pos2(x, bar.top()), vec2(width, bar.height()));
+        x += width;
+        let enabled = ui.is_enabled() && !(live && tab == Tab::File);
+        let current = cx.view.tab == tab;
+        let sense = if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let response = ui.interact(cell, ui.scope_id().with(("tab", tab as u8)), sense);
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, tab.label()));
+        let hovered = enabled && response.hovered();
+        if hovered {
+            ui.painter().rect_filled(
+                cell,
+                CornerRadius::same(theme::RADIUS_CONTROL as u8),
+                theme::SURFACE_HOVER,
+            );
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        let color = match (enabled, current) {
+            (false, _) => theme::TEXT_DISABLED,
+            (true, true) => theme::CURRENT,
+            (true, false) => theme::TEXT,
+        };
+        let galley = ui
+            .painter()
+            .layout_no_wrap(tab.label().to_owned(), font(&theme::TAB), color);
+        ui.painter()
+            .galley(cell.center() - galley.size() / 2.0, galley, color);
+        if current && enabled {
+            ui.painter().rect_filled(
+                Rect::from_min_max(
+                    pos2(cell.left(), cell.bottom() - theme::TAB_LINE_HEIGHT),
+                    cell.right_bottom(),
+                ),
+                CornerRadius::ZERO,
+                theme::CURRENT,
+            );
+        }
+        if enabled && response.has_focus() {
+            focus_ring(ui, cell);
+        }
+        // The press counts when the pointer goes down, as for a button.
+        let pressed = hovered && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary))
+            || enabled
+                && response.has_focus()
+                && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
         if pressed {
             cx.view.tab = tab;
             cx.actions.push(Action::ShowTab(tab));
         }
     }
-    let frame = body(rect);
-    let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
-    ui.painter().rect_filled(frame, radius, theme::SURFACE_BASE);
-    ui.painter().rect_stroke(
-        frame,
-        radius,
-        Stroke::new(1.0, theme::EDGE_SOFT),
-        StrokeKind::Inside,
-    );
     let inner = content(rect);
     match cx.view.tab {
         Tab::File => file_tab::show(ui, cx, inner),

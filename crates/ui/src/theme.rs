@@ -170,6 +170,13 @@ pub const BUTTON: TextToken = TextToken {
     letter_spacing: 0.02,
     line_height: None,
 };
+pub const TAB: TextToken = TextToken {
+    face: Face::Next,
+    size: 14.0,
+    weight: 600,
+    letter_spacing: 0.04,
+    line_height: None,
+};
 pub const BODY: TextToken = TextToken {
     face: Face::Next,
     size: 14.0,
@@ -203,6 +210,7 @@ pub const TYPOGRAPHY: &[(&str, TextToken)] = &[
     ("timecode", TIMECODE),
     ("readout", READOUT),
     ("button", BUTTON),
+    ("tab", TAB),
     ("body", BODY),
     ("data", DATA),
     ("label", LABEL),
@@ -266,6 +274,10 @@ pub const ALARM_ENTRY_PAD_Y: f32 = SPACE_3;
 pub const ALARM_ENTRY_GAP: f32 = SPACE_4;
 /// The line under the selected tab.
 pub const TAB_LINE_HEIGHT: f32 = 2.0;
+/// The tab strip, divider included.
+pub const TAB_H: f32 = 40.0;
+/// Each side of a tab label. The spare strip width is shared on top of it.
+pub const TAB_PAD_X: f32 = 10.0;
 pub const TIMELINE_HEIGHT: f32 = 40.0;
 pub const TIMELINE_PLAYHEAD_WIDTH: f32 = 2.0;
 pub const TIMELINE_TAG_HEIGHT: f32 = 16.0;
@@ -287,7 +299,7 @@ pub const SCROLL_BAR_WIDTH: f32 = 10.0;
 pub const SCROLL_BAR_INSET: f32 = 3.0;
 /// The default; the operator drags it from the minimum to half the window.
 pub const RIGHT_COLUMN_WIDTH: f32 = 560.0;
-pub const RIGHT_COLUMN_MIN_WIDTH: f32 = 400.0;
+pub const RIGHT_COLUMN_MIN_WIDTH: f32 = 440.0;
 /// The transport buttons, the timecode readout and the speed button in one row.
 pub const LEFT_COLUMN_MIN_WIDTH: f32 = 800.0;
 /// The hit area of the handle, centered on the column's left divider.
@@ -352,6 +364,15 @@ pub const COMPONENTS: &[(&str, Component)] = &[
         Component {
             background: Some(LATCH),
             text: Some(TEXT_ON_LATCH),
+            ..NONE
+        },
+    ),
+    (
+        "tab",
+        Component {
+            typography: Some("tab"),
+            height: Some(TAB_H),
+            padding: Some((0.0, TAB_PAD_X)),
             ..NONE
         },
     ),

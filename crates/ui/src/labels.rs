@@ -140,6 +140,7 @@ labels! {
         HIGHEST_PEAK = "HIGHEST PEAK";
         FILE_VALUE = "FILE VALUE";
         PLAYER_VALUE = "PLAYER VALUE";
+        NAME = "NAME";
         CONTAINER = "CONTAINER";
         FILE_SIZE = "FILE SIZE";
         DURATION = "DURATION";
