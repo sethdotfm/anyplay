@@ -1,6 +1,7 @@
 mod bench;
 mod deps;
 mod gen_media;
+mod gen_samples;
 mod package;
 mod package_macos;
 mod package_windows;
@@ -18,6 +19,11 @@ const SUBCOMMANDS: &[(&str, &str, Run)] = &[
         "gen-media",
         "Generate test media into target/test-media",
         gen_media::run,
+    ),
+    (
+        "gen-samples",
+        "Generate a codec sample matrix and MANIFEST.md (default target/samples)",
+        gen_samples::run,
     ),
     ("test-long", "Run the long test group", test_long::run),
     (

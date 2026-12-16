@@ -1,0 +1,729 @@
+# One entry per sample file for `cargo xtask gen-samples`. The expected result in AnyPlay is not
+# stored here: xtask computes it from the --enable-decoder and --enable-demuxer lists in
+# deps/versions.toml, so list every decoder and demuxer a file needs.
+#
+# args: ffmpeg arguments, output name appended. Encoders are read from -c, -c:v, -c:a and -c:s.
+# Macros (test patterns, light by default):
+#   @v[:WxH[:rate[:seconds]]]    testsrc2 video, default 640x360 at 25 fps for 3 s
+#   @bars[:WxH[:rate[:seconds]]] smptehdbars video
+#   @a[:hz[:seconds]]            sine tone, default 1000 Hz for 3 s, 48 kHz
+#   @silence[:seconds]           silent stereo
+#   @srt                         `-i` for the captions.srt sidecar written below
+# content: write this text as the file and run no ffmpeg (sidecars). A name with %04d is an
+# image sequence in its own folder.
+
+# ---- video ----
+
+[[sample]]
+name = "h264_8bit.mp4"
+family = "video"
+codec = "H.264 8-bit, AAC, MP4"
+decoders = ["h264", "aac"]
+demuxers = ["mov"]
+args = ["@v", "@a", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k"]
+
+[[sample]]
+name = "h264_10bit.mp4"
+family = "video"
+codec = "H.264 High 10, AAC, MP4"
+decoders = ["h264", "aac"]
+demuxers = ["mov"]
+args = ["@v", "@a", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p10le", "-c:a", "aac", "-b:a", "96k"]
+
+[[sample]]
+name = "hevc_8bit.mp4"
+family = "video"
+codec = "HEVC 8-bit 4:2:0, AAC, MP4"
+decoders = ["hevc", "aac"]
+demuxers = ["mov"]
+args = ["@v", "@a", "-c:v", "libx265", "-preset", "ultrafast", "-crf", "30", "-x265-params", "log-level=error", "-pix_fmt", "yuv420p", "-tag:v", "hvc1", "-c:a", "aac", "-b:a", "96k"]
+
+[[sample]]
+name = "hevc_10bit.mp4"
+family = "video"
+codec = "HEVC Main 10, AAC, MP4"
+decoders = ["hevc", "aac"]
+demuxers = ["mov"]
+args = ["@v", "@a", "-c:v", "libx265", "-preset", "ultrafast", "-crf", "30", "-x265-params", "log-level=error", "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1", "-c:a", "aac", "-b:a", "96k"]
+
+[[sample]]
+name = "hevc_422_10bit.mp4"
+family = "video"
+codec = "HEVC 4:2:2 10-bit, AAC, MP4"
+decoders = ["hevc", "aac"]
+demuxers = ["mov"]
+args = ["@v", "@a", "-c:v", "libx265", "-preset", "ultrafast", "-crf", "30", "-x265-params", "log-level=error", "-pix_fmt", "yuv422p10le", "-tag:v", "hvc1", "-c:a", "aac", "-b:a", "96k"]
+
+[[sample]]
+name = "prores_422hq.mov"
+family = "video"
+codec = "ProRes 422 HQ, PCM, MOV"
+decoders = ["prores", "pcm_s16le"]
+demuxers = ["mov"]
+args = ["@bars:640x360:25:2", "@a:1000:2", "-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le"]
+
+[[sample]]
+name = "prores_4444_alpha.mov"
+family = "video"
+codec = "ProRes 4444 with alpha, PCM, MOV"
+decoders = ["prores", "pcm_s16le"]
+demuxers = ["mov"]
+args = ["@v:320x180:25:2", "@a:1000:2", "-vf", "format=rgba,colorchannelmixer=aa=0.5,format=yuva444p10le", "-c:v", "prores_ks", "-profile:v", "4", "-pix_fmt", "yuva444p10le", "-c:a", "pcm_s16le"]
+
+[[sample]]
+name = "dnxhd_1080p.mov"
+family = "video"
+codec = "DNxHD 1080p 36 Mbit/s, PCM, MOV"
+decoders = ["dnxhd", "pcm_s16le"]
+demuxers = ["mov"]
+args = ["@v:1920x1080:25:1", "@a:1000:1", "-c:v", "dnxhd", "-b:v", "36M", "-pix_fmt", "yuv422p", "-c:a", "pcm_s16le"]
+
+[[sample]]
+name = "dnxhr_hqx.mov"
+family = "video"
+codec = "DNxHR HQX 10-bit, PCM, MOV"
+decoders = ["dnxhd", "pcm_s16le"]
+demuxers = ["mov"]
+args = ["@v:640x360:25:2", "@a:1000:2", "-c:v", "dnxhd", "-profile:v", "dnxhr_hqx", "-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le"]
+
+[[sample]]
+name = "mjpeg.mov"
+family = "video"
+codec = "Motion JPEG, PCM, MOV"
+decoders = ["mjpeg", "pcm_s16le"]
+demuxers = ["mov"]
+args = ["@v:640x360:25:2", "@a:1000:2", "-c:v", "mjpeg", "-q:v", "5", "-pix_fmt", "yuvj422p", "-c:a", "pcm_s16le"]
+
+[[sample]]
+name = "mpeg4_part2.avi"
+family = "video"
+codec = "MPEG-4 Part 2, MP3, AVI"
+decoders = ["mpeg4", "mp3float"]
+demuxers = ["avi"]
+args = ["@v", "@a", "-c:v", "mpeg4", "-vtag", "xvid", "-q:v", "5", "-c:a", "libmp3lame", "-b:a", "96k"]
+
+[[sample]]
+name = "msmpeg4v3.avi"
+family = "video"
+codec = "MS MPEG-4 v3, PCM, AVI"
+decoders = ["msmpeg4v3", "pcm_s16le"]
+demuxers = ["avi"]
+args = ["@v", "@a", "-c:v", "msmpeg4", "-q:v", "5", "-c:a", "pcm_s16le"]
+
+[[sample]]
+name = "msmpeg4v2.avi"
+family = "video"
+codec = "MS MPEG-4 v2, PCM, AVI"
+decoders = ["msmpeg4v2", "pcm_s16le"]
+demuxers = ["avi"]
+args = ["@v", "@a", "-c:v", "msmpeg4v2", "-q:v", "5", "-c:a", "pcm_s16le"]
+
+[[sample]]
+name = "h263.mov"
+family = "video"
+codec = "H.263 CIF, AAC, MOV"
+decoders = ["h263", "aac"]
+demuxers = ["mov"]
+args = ["@v:352x288", "@a", "-c:v", "h263", "-q:v", "5", "-c:a", "aac", "-b:a", "64k"]
+
+[[sample]]
+name = "dv_ntsc.mov"
+family = "video"
+codec = "DV NTSC 720x480, PCM, MOV"
+decoders = ["dvvideo", "pcm_s16le"]
+demuxers = ["mov"]
+args = ["@v:720x480:30000/1001:2", "@a:1000:2", "-c:v", "dvvideo", "-pix_fmt", "yuv411p", "-c:a", "pcm_s16le"]
+
+[[sample]]
+name = "dv_pal.mov"
+family = "video"
+codec = "DV PAL 720x576, PCM, MOV"
+decoders = ["dvvideo", "pcm_s16le"]
+demuxers = ["mov"]
+args = ["@v:720x576:25:2", "@a:1000:2", "-c:v", "dvvideo", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le"]
+
+[[sample]]
+name = "mpeg1.mpg"
+family = "video"
+codec = "MPEG-1 video, MP2, program stream"
+decoders = ["mpeg1video", "mp2float"]
+demuxers = ["mpegps"]
+args = ["@v:352x288", "@a", "-c:v", "mpeg1video", "-q:v", "6", "-c:a", "mp2", "-b:a", "128k", "-f", "mpeg"]
+
+[[sample]]
+name = "mpeg2.ts"
+family = "video"
+codec = "MPEG-2 video, MP2, transport stream"
+decoders = ["mpeg2video", "mp2float"]
+demuxers = ["mpegts"]
+args = ["@v", "@a", "-c:v", "mpeg2video", "-q:v", "6", "-g", "12", "-c:a", "mp2", "-b:a", "128k", "-f", "mpegts"]
+
+[[sample]]
+name = "mpeg2_ps.mpg"
+family = "video"
+codec = "MPEG-2 video, MP2, program stream"
+decoders = ["mpeg2video", "mp2float"]
+demuxers = ["mpegps"]
+args = ["@v", "@a", "-c:v", "mpeg2video", "-q:v", "6", "-g", "12", "-c:a", "mp2", "-b:a", "128k", "-f", "vob"]
+
+[[sample]]
+name = "vp8.webm"
+family = "video"
+codec = "VP8, Opus, WebM"
+decoders = ["vp8", "opus"]
+demuxers = ["matroska"]
+args = ["@v", "@a", "-c:v", "libvpx", "-b:v", "500k", "-deadline", "realtime", "-cpu-used", "8", "-c:a", "libopus", "-b:a", "64k"]
+
+[[sample]]
+name = "vp9.webm"
+family = "video"
+codec = "VP9, Opus, WebM"
+decoders = ["vp9", "opus"]
+demuxers = ["matroska"]
+args = ["@v", "@a", "-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "40", "-deadline", "realtime", "-cpu-used", "8", "-c:a", "libopus", "-b:a", "64k"]
+
+[[sample]]
+name = "av1.mp4"
+family = "video"
+codec = "AV1, AAC, MP4"
+decoders = ["av1", "aac"]
+demuxers = ["mov"]
+args = ["@v", "@a", "-c:v", "libsvtav1", "-preset", "10", "-crf", "45", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k"]
+
+[[sample]]
+name = "av1.ivf"
+family = "video"
+codec = "AV1, IVF"
+decoders = ["av1"]
+demuxers = ["ivf"]
+args = ["@v", "-c:v", "libsvtav1", "-preset", "10", "-crf", "45", "-pix_fmt", "yuv420p", "-f", "ivf"]
+
+[[sample]]
+name = "v210.mov"
+family = "video"
+codec = "Uncompressed v210 10-bit 4:2:2, PCM, MOV"
+decoders = ["v210", "pcm_s16le"]
+demuxers = ["mov"]
+args = ["@v:320x180:25:2", "@a:1000:2", "-c:v", "v210", "-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le"]
+
+[[sample]]
+name = "r210.mov"
+family = "video"
+codec = "Uncompressed r210 10-bit RGB, PCM, MOV"
+decoders = ["r210", "pcm_s16le"]
+demuxers = ["mov"]
+args = ["@v:320x180:25:2", "@a:1000:2", "-c:v", "r210", "-pix_fmt", "gbrp10le", "-c:a", "pcm_s16le"]
+
+[[sample]]
+name = "ffv1.mkv"
+family = "video"
+codec = "FFV1 lossless, FLAC, MKV"
+decoders = ["ffv1", "flac"]
+demuxers = ["matroska"]
+args = ["@v:320x180:25:2", "@a:1000:2", "-c:v", "ffv1", "-level", "3", "-c:a", "flac"]
+
+[[sample]]
+name = "hap.mov"
+family = "video"
+codec = "HAP, PCM, MOV"
+decoders = ["hap", "pcm_s16le"]
+demuxers = ["mov"]
+args = ["@v:640x360:25:2", "@a:1000:2", "-c:v", "hap", "-c:a", "pcm_s16le"]
+
+[[sample]]
+name = "cineform.mov"
+family = "video"
+codec = "CineForm 10-bit 4:2:2, PCM, MOV"
+decoders = ["cfhd", "pcm_s16le"]
+demuxers = ["mov"]
+args = ["@v:640x360:25:2", "@a:1000:2", "-c:v", "cfhd", "-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le"]
+
+[[sample]]
+name = "qtrle_animation.mov"
+family = "video"
+codec = "QuickTime Animation (qtrle) with alpha, PCM, MOV"
+decoders = ["qtrle", "pcm_s16le"]
+demuxers = ["mov"]
+args = ["@v:320x180:25:2", "@a:1000:2", "-vf", "format=rgba,colorchannelmixer=aa=0.5", "-c:v", "qtrle", "-pix_fmt", "argb", "-c:a", "pcm_s16le"]
+
+[[sample]]
+name = "jpeg2000.mxf"
+family = "video"
+codec = "JPEG 2000, PCM, MXF"
+decoders = ["jpeg2000", "pcm_s16le"]
+demuxers = ["mxf"]
+args = ["@v:320x180:25:2", "@a:1000:2", "-c:v", "jpeg2000", "-c:a", "pcm_s16le", "-f", "mxf"]
+
+[[sample]]
+name = "theora.ogv"
+family = "video"
+codec = "Theora, Vorbis, Ogg"
+decoders = ["theora", "vorbis"]
+demuxers = ["ogg"]
+args = ["@v", "@a", "-c:v", "libtheora", "-q:v", "5", "-c:a", "vorbis", "-strict", "-2", "-f", "ogg"]
+
+[[sample]]
+name = "wmv2.wmv"
+family = "video"
+codec = "WMV 8 (wmv2), WMA 2, ASF"
+decoders = ["wmv2", "wmav2"]
+demuxers = ["asf"]
+args = ["@v", "@a", "-c:v", "wmv2", "-b:v", "500k", "-c:a", "wmav2", "-f", "asf"]
+
+# ---- stills ----
+
+[[sample]]
+name = "still.png"
+family = "still"
+codec = "PNG"
+decoders = ["png"]
+demuxers = ["image2"]
+args = ["@v:640x360:25:1", "-frames:v", "1", "-update", "1", "-c:v", "png"]
+
+[[sample]]
+name = "still_animated.apng"
+family = "still"
+codec = "APNG, 1 s at 10 fps"
+decoders = ["apng"]
+demuxers = ["apng"]
+args = ["@v:320x180:10:1", "-c:v", "apng", "-plays", "0", "-f", "apng"]
+
+[[sample]]
+name = "still.tif"
+family = "still"
+codec = "TIFF"
+decoders = ["tiff"]
+demuxers = ["image2"]
+args = ["@v:640x360:25:1", "-frames:v", "1", "-update", "1", "-c:v", "tiff"]
+
+[[sample]]
+name = "still.jpg"
+family = "still"
+codec = "JPEG"
+decoders = ["mjpeg"]
+demuxers = ["image2"]
+args = ["@v:640x360:25:1", "-frames:v", "1", "-update", "1", "-c:v", "mjpeg", "-q:v", "3", "-pix_fmt", "yuvj420p"]
+
+[[sample]]
+name = "still.dpx"
+family = "still"
+codec = "DPX 16-bit RGB"
+decoders = ["dpx"]
+demuxers = ["image2"]
+args = ["@v:640x360:25:1", "-frames:v", "1", "-update", "1", "-c:v", "dpx", "-pix_fmt", "rgb48le"]
+
+[[sample]]
+name = "still.exr"
+family = "still"
+codec = "OpenEXR half float"
+decoders = ["exr"]
+demuxers = ["image2"]
+args = ["@v:640x360:25:1", "-frames:v", "1", "-update", "1", "-c:v", "exr", "-pix_fmt", "gbrpf16le"]
+
+# ---- image sequences ----
+
+[[sample]]
+name = "seq_png/frame_%04d.png"
+family = "sequence"
+codec = "PNG sequence, 24 frames at 24 fps"
+decoders = ["png"]
+demuxers = ["image2"]
+args = ["@v:320x180:24:1", "-c:v", "png"]
+
+[[sample]]
+name = "seq_dpx/frame_%04d.dpx"
+family = "sequence"
+codec = "DPX sequence, 12 frames at 24 fps"
+decoders = ["dpx"]
+demuxers = ["image2"]
+args = ["@v:320x180:24:0.5", "-c:v", "dpx", "-pix_fmt", "rgb48le"]
+
+# ---- audio ----
+
+[[sample]]
+name = "aac.m4a"
+family = "audio"
+codec = "AAC-LC, M4A"
+decoders = ["aac"]
+demuxers = ["mov"]
+args = ["@a", "-c:a", "aac", "-b:a", "128k"]
+
+[[sample]]
+name = "ac3.ac3"
+family = "audio"
+codec = "AC-3"
+decoders = ["ac3"]
+demuxers = ["ac3"]
+args = ["@a", "-c:a", "ac3", "-b:a", "192k"]
+
+[[sample]]
+name = "eac3.eac3"
+family = "audio"
+codec = "E-AC-3"
+decoders = ["eac3"]
+demuxers = ["eac3"]
+args = ["@a", "-c:a", "eac3", "-b:a", "192k"]
+
+[[sample]]
+name = "mp2.mp2"
+family = "audio"
+codec = "MPEG-1 Audio Layer II"
+decoders = ["mp2float"]
+demuxers = ["mp3"]
+args = ["@a", "-c:a", "mp2", "-b:a", "192k"]
+
+[[sample]]
+name = "mp3.mp3"
+family = "audio"
+codec = "MP3"
+decoders = ["mp3float"]
+demuxers = ["mp3"]
+args = ["@a", "-c:a", "libmp3lame", "-b:a", "128k"]
+
+[[sample]]
+name = "alac.m4a"
+family = "audio"
+codec = "ALAC, M4A"
+decoders = ["alac"]
+demuxers = ["mov"]
+args = ["@a", "-c:a", "alac"]
+
+[[sample]]
+name = "flac.flac"
+family = "audio"
+codec = "FLAC"
+decoders = ["flac"]
+demuxers = ["flac"]
+args = ["@a", "-c:a", "flac"]
+
+[[sample]]
+name = "opus.opus"
+family = "audio"
+codec = "Opus, Ogg"
+decoders = ["opus"]
+demuxers = ["ogg"]
+args = ["@a", "-c:a", "libopus", "-b:a", "64k"]
+
+[[sample]]
+name = "vorbis.ogg"
+family = "audio"
+codec = "Vorbis, Ogg"
+decoders = ["vorbis"]
+demuxers = ["ogg"]
+args = ["@a", "-c:a", "vorbis", "-strict", "-2", "-ac", "2"]
+
+[[sample]]
+name = "dts.dts"
+family = "audio"
+codec = "DTS Core"
+decoders = ["dca"]
+demuxers = ["dts"]
+args = ["@a", "-c:a", "dca", "-strict", "-2", "-b:a", "768k"]
+
+[[sample]]
+name = "truehd.thd"
+family = "audio"
+codec = "Dolby TrueHD"
+decoders = ["truehd"]
+demuxers = ["truehd"]
+args = ["@a", "-c:a", "truehd", "-strict", "-2", "-f", "truehd"]
+
+[[sample]]
+name = "pcm_s16.wav"
+family = "audio"
+codec = "PCM 16-bit, WAV"
+decoders = ["pcm_s16le"]
+demuxers = ["wav"]
+args = ["@a", "-c:a", "pcm_s16le"]
+
+[[sample]]
+name = "pcm_s24.wav"
+family = "audio"
+codec = "PCM 24-bit, WAV"
+decoders = ["pcm_s24le"]
+demuxers = ["wav"]
+args = ["@a", "-c:a", "pcm_s24le"]
+
+[[sample]]
+name = "pcm_f32.wav"
+family = "audio"
+codec = "PCM 32-bit float, WAV"
+decoders = ["pcm_f32le"]
+demuxers = ["wav"]
+args = ["@a", "-c:a", "pcm_f32le"]
+
+[[sample]]
+name = "bwf_pcm24.wav"
+family = "audio"
+codec = "PCM 24-bit, BWF with bext chunk"
+decoders = ["pcm_s24le"]
+demuxers = ["wav"]
+args = ["@a", "-c:a", "pcm_s24le", "-write_bext", "1", "-metadata", "originator=AnyPlay", "-metadata", "time_reference=172800000"]
+
+[[sample]]
+name = "alaw.wav"
+family = "audio"
+codec = "A-law, WAV"
+decoders = ["pcm_alaw"]
+demuxers = ["wav"]
+args = ["@a", "-c:a", "pcm_alaw", "-ar", "8000"]
+
+[[sample]]
+name = "mulaw.wav"
+family = "audio"
+codec = "mu-law, WAV"
+decoders = ["pcm_mulaw"]
+demuxers = ["wav"]
+args = ["@a", "-c:a", "pcm_mulaw", "-ar", "8000"]
+
+[[sample]]
+name = "adpcm_ms.wav"
+family = "audio"
+codec = "Microsoft ADPCM, WAV"
+decoders = ["adpcm_ms"]
+demuxers = ["wav"]
+args = ["@a", "-c:a", "adpcm_ms"]
+
+[[sample]]
+name = "adpcm_ima.wav"
+family = "audio"
+codec = "IMA ADPCM, WAV"
+decoders = ["adpcm_ima_wav"]
+demuxers = ["wav"]
+args = ["@a", "-c:a", "adpcm_ima_wav"]
+
+[[sample]]
+name = "wma.wma"
+family = "audio"
+codec = "WMA 2, ASF"
+decoders = ["wmav2"]
+demuxers = ["asf"]
+args = ["@a", "-c:a", "wmav2", "-b:a", "128k", "-f", "asf"]
+
+[[sample]]
+name = "clipping.wav"
+family = "audio"
+codec = "PCM 16-bit, tone driven 12 dB over full scale"
+decoders = ["pcm_s16le"]
+demuxers = ["wav"]
+args = ["-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000:duration=3,volume=12dB", "-c:a", "pcm_s16le"]
+
+[[sample]]
+name = "silence.wav"
+family = "audio"
+codec = "PCM 16-bit, digital silence"
+decoders = ["pcm_s16le"]
+demuxers = ["wav"]
+args = ["@silence", "-c:a", "pcm_s16le"]
+
+# ---- containers ----
+
+[[sample]]
+name = "container_mov.mov"
+family = "container"
+codec = "MOV: H.264, AAC"
+decoders = ["h264", "aac"]
+demuxers = ["mov"]
+args = ["@v:640x360:25:2", "@a:1000:2", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p", "-c:a", "aac", "-f", "mov"]
+
+[[sample]]
+name = "container_mp4.mp4"
+family = "container"
+codec = "MP4: H.264, AAC"
+decoders = ["h264", "aac"]
+demuxers = ["mov"]
+args = ["@v:640x360:25:2", "@a:1000:2", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart"]
+
+[[sample]]
+name = "container_mkv.mkv"
+family = "container"
+codec = "MKV: H.264, AAC"
+decoders = ["h264", "aac"]
+demuxers = ["matroska"]
+args = ["@v:640x360:25:2", "@a:1000:2", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p", "-c:a", "aac"]
+
+[[sample]]
+name = "container_webm.webm"
+family = "container"
+codec = "WebM: VP8, Vorbis"
+decoders = ["vp8", "vorbis"]
+demuxers = ["matroska"]
+args = ["@v:640x360:25:2", "@a:1000:2", "-c:v", "libvpx", "-b:v", "500k", "-deadline", "realtime", "-cpu-used", "8", "-c:a", "vorbis", "-strict", "-2", "-ac", "2", "-f", "webm"]
+
+[[sample]]
+name = "container_mxf_op1a.mxf"
+family = "container"
+codec = "MXF OP1a: MPEG-2 video, PCM, start timecode 01:00:00:00"
+decoders = ["mpeg2video", "pcm_s16le"]
+demuxers = ["mxf"]
+args = ["@v:640x360:25:2", "@a:1000:2", "-c:v", "mpeg2video", "-q:v", "6", "-pix_fmt", "yuv422p", "-c:a", "pcm_s16le", "-timecode", "01:00:00:00", "-f", "mxf"]
+
+[[sample]]
+name = "container_avi.avi"
+family = "container"
+codec = "AVI: Motion JPEG, PCM"
+decoders = ["mjpeg", "pcm_s16le"]
+demuxers = ["avi"]
+args = ["@v:640x360:25:2", "@a:1000:2", "-c:v", "mjpeg", "-q:v", "6", "-pix_fmt", "yuvj420p", "-c:a", "pcm_s16le"]
+
+[[sample]]
+name = "container_ogg.ogg"
+family = "container"
+codec = "Ogg: Opus"
+decoders = ["opus"]
+demuxers = ["ogg"]
+args = ["@a", "-c:a", "libopus", "-b:a", "64k", "-f", "ogg"]
+
+[[sample]]
+name = "container_ts.ts"
+family = "container"
+codec = "MPEG-TS: H.264, AAC"
+decoders = ["h264", "aac"]
+demuxers = ["mpegts"]
+args = ["@v:640x360:25:2", "@a:1000:2", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p", "-c:a", "aac", "-f", "mpegts"]
+
+[[sample]]
+name = "container_ps.mpg"
+family = "container"
+codec = "MPEG-PS: MPEG-2 video, MP2"
+decoders = ["mpeg2video", "mp2float"]
+demuxers = ["mpegps"]
+args = ["@v:640x360:25:2", "@a:1000:2", "-c:v", "mpeg2video", "-q:v", "6", "-c:a", "mp2", "-f", "vob"]
+
+# ---- scan, timing and layout cases ----
+
+[[sample]]
+name = "interlaced_tff.ts"
+family = "video"
+codec = "MPEG-2 interlaced, top field first, MPEG-TS"
+decoders = ["mpeg2video", "mp2float"]
+demuxers = ["mpegts"]
+args = ["@v:640x360:50:3", "@a", "-vf", "interlace=scan=tff,setfield=tff", "-c:v", "mpeg2video", "-q:v", "6", "-flags", "+ilme+ildct", "-c:a", "mp2", "-f", "mpegts"]
+
+[[sample]]
+name = "interlaced_bff.ts"
+family = "video"
+codec = "MPEG-2 interlaced, bottom field first, MPEG-TS"
+decoders = ["mpeg2video", "mp2float"]
+demuxers = ["mpegts"]
+args = ["@v:640x360:50:3", "@a", "-vf", "interlace=scan=bff,setfield=bff", "-c:v", "mpeg2video", "-q:v", "6", "-flags", "+ilme+ildct", "-c:a", "mp2", "-f", "mpegts"]
+
+[[sample]]
+name = "anamorphic_1440x1080.mov"
+family = "video"
+codec = "H.264 1440x1080, sample aspect ratio 4:3, MOV"
+decoders = ["h264", "aac"]
+demuxers = ["mov"]
+args = ["@v:1440x1080:25:2", "@a:1000:2", "-vf", "setsar=4/3", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "32", "-pix_fmt", "yuv420p", "-c:a", "aac"]
+
+[[sample]]
+name = "vfr.mkv"
+family = "video"
+codec = "H.264 variable frame rate (30 fps, then 15 fps), MKV"
+decoders = ["h264", "aac"]
+demuxers = ["matroska"]
+args = ["@v:640x360:30:4", "@a:1000:4", "-vf", "select='lt(n,60)+not(mod(n,2))'", "-fps_mode", "passthrough", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p", "-c:a", "aac"]
+
+[[sample]]
+name = "dropped_frames.mkv"
+family = "video"
+codec = "H.264, frames 30 to 44 missing (0.6 s gap), MKV"
+decoders = ["h264", "aac"]
+demuxers = ["matroska"]
+args = ["@v:640x360:25:3", "@a", "-vf", "select='not(between(n,30,44))'", "-fps_mode", "passthrough", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p", "-c:a", "aac"]
+
+[[sample]]
+name = "timecode_dropframe.mov"
+family = "video"
+codec = "H.264 29.97 fps, drop-frame timecode 00:59:58;00, MOV"
+decoders = ["h264", "aac"]
+demuxers = ["mov"]
+args = ["@v:640x360:30000/1001:4", "@a:1000:4", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p", "-c:a", "aac", "-timecode", "00:59:58;00"]
+
+[[sample]]
+name = "multichannel_5_1.mov"
+family = "audio"
+codec = "H.264, PCM 5.1 (six channels in one track), MOV"
+decoders = ["h264", "pcm_s16le"]
+demuxers = ["mov"]
+args = ["@v:640x360:25:2", "@a:1000:2", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30", "-pix_fmt", "yuv420p", "-af", "aformat=channel_layouts=5.1", "-c:a", "pcm_s16le"]
+
+[[sample]]
+name = "tracks_8_mono.mov"
+family = "audio"
+codec = "H.264, eight mono PCM tracks (100 Hz steps), MOV"
+decoders = ["h264", "pcm_s16le"]
+demuxers = ["mov"]
+args = [
+  "@v:640x360:25:2",
+  "-f", "lavfi", "-i", "sine=frequency=200:sample_rate=48000:duration=2",
+  "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000:duration=2",
+  "-f", "lavfi", "-i", "sine=frequency=400:sample_rate=48000:duration=2",
+  "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=2",
+  "-f", "lavfi", "-i", "sine=frequency=600:sample_rate=48000:duration=2",
+  "-f", "lavfi", "-i", "sine=frequency=700:sample_rate=48000:duration=2",
+  "-f", "lavfi", "-i", "sine=frequency=800:sample_rate=48000:duration=2",
+  "-f", "lavfi", "-i", "sine=frequency=900:sample_rate=48000:duration=2",
+  "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:a", "-map", "4:a", "-map", "5:a", "-map", "6:a", "-map", "7:a", "-map", "8:a",
+  "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le",
+]
+
+[[sample]]
+name = "two_languages.mov"
+family = "audio"
+codec = "H.264, two AAC tracks labeled eng (1000 Hz) and fra (440 Hz), MOV"
+decoders = ["h264", "aac"]
+demuxers = ["mov"]
+args = [
+  "@v:640x360:25:3", "@a:1000:3", "@a:440:3",
+  "-map", "0:v", "-map", "1:a", "-map", "2:a",
+  "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p", "-c:a", "aac",
+  "-metadata:s:a:0", "language=eng", "-metadata:s:a:0", "title=English",
+  "-metadata:s:a:1", "language=fra", "-metadata:s:a:1", "title=Francais",
+]
+
+# ---- captions ----
+
+[[sample]]
+name = "captions.srt"
+family = "captions"
+codec = "SRT sidecar"
+decoders = ["subrip"]
+demuxers = ["srt"]
+content = """1
+00:00:00,500 --> 00:00:01,800
+First caption line
+
+2
+00:00:02,000 --> 00:00:03,500
+Second caption line
+"""
+
+[[sample]]
+name = "captions.scc"
+family = "captions"
+codec = "SCC sidecar (CEA-608)"
+decoders = ["ccaption"]
+demuxers = ["scc"]
+content = """Scenarist_SCC V1.0
+
+00:00:01:00	9420 9420 94ae 94ae 9470 9470 c845 4c4c 4f80 942f 942f
+
+00:00:03:00	942c 942c
+"""
+
+[[sample]]
+name = "captions_srt.mkv"
+family = "captions"
+codec = "H.264, SRT subtitle track, MKV"
+decoders = ["h264", "aac", "subrip"]
+demuxers = ["matroska"]
+args = ["@v:640x360:25:4", "@a:1000:4", "@srt", "-map", "0:v", "-map", "1:a", "-map", "2:s", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p", "-c:a", "aac", "-c:s", "srt"]
+
+[[sample]]
+name = "captions_mov_text.mp4"
+family = "captions"
+codec = "H.264, mov_text subtitle track, MP4"
+decoders = ["h264", "aac", "mov_text"]
+demuxers = ["mov"]
+args = ["@v:640x360:25:4", "@a:1000:4", "@srt", "-map", "0:v", "-map", "1:a", "-map", "2:s", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p", "-c:a", "aac", "-c:s", "mov_text"]
