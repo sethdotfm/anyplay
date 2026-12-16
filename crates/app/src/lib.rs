@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod audio;
+pub mod build_stamp;
 pub mod cli;
 pub mod dialog;
 pub mod drop;

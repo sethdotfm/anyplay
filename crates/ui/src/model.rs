@@ -192,6 +192,19 @@ pub struct TopBar {
     pub path: String,
     /// Container, duration and file size. `None` until the header probe returns.
     pub summary: Option<String>,
+    /// The AnyPlay version at the right end, so that a report names the build. Empty shows nothing.
+    pub version: String,
+    /// Shown on hover over the version. `None` for a build with no git, such as a source zip.
+    pub build: Option<Build>,
+}
+
+/// Where the running binary came from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Build {
+    /// Short git commit hash.
+    pub commit: String,
+    /// UTC build date, YYYY-MM-DD.
+    pub date: String,
 }
 
 /// A small tag on the picture (SPEC 7.9).

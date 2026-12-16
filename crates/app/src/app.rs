@@ -14,7 +14,7 @@ use anyplay_ui::action::Action;
 use anyplay_ui::fonts;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AccessWait, Fault, FaultKind, Field, Picture, Row, Session as UiSession, TopBar,
+    AccessWait, Build, Fault, FaultKind, Field, Picture, Row, Session as UiSession, TopBar,
     Transport as UiTransport, ViewModel,
 };
 use anyplay_ui::shell::Shell;
@@ -103,6 +103,14 @@ pub fn paint_picture(
     anyplay_ui::panels::video_badges::paint(painter, badges, panel);
 }
 
+/// The build for the version hover. `None` when `build.rs` found no git: the hover says UNKNOWN BUILD.
+pub fn build(commit: Option<&str>) -> Option<Build> {
+    commit.filter(|c| !c.is_empty()).map(|commit| Build {
+        commit: commit.to_owned(),
+        date: env!("ANYPLAY_BUILD_DATE").to_owned(),
+    })
+}
+
 /// The view model for the session as it is now. Public so that the long tests can read it.
 pub fn view_model(session: &mut Session, settings_open: bool) -> ViewModel {
     view_model_for(session, settings_open, &Settings::default(), &[])
@@ -118,6 +126,11 @@ pub fn view_model_for(
     let mut vm = ViewModel {
         settings_open,
         settings: settings.view(devices),
+        top_bar: TopBar {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            build: build(option_env!("ANYPLAY_COMMIT")),
+            ..TopBar::default()
+        },
         ..ViewModel::default()
     };
     let correction = settings.display_color_correction;
@@ -134,14 +147,11 @@ pub fn view_model_for(
         State::Failed { path, failure } => (path.clone(), Some(failure.clone())),
     };
     vm.session = UiSession::File;
-    vm.top_bar = TopBar {
-        name: path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        path: path.display().to_string(),
-        summary: None,
-    };
+    vm.top_bar.name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    vm.top_bar.path = path.display().to_string();
     let file = session.file_view(correction);
     vm.top_bar.summary = file.summary;
     vm.tabs = file.tabs;
@@ -202,11 +212,8 @@ fn live_view_model(
     vm.audio_in = audio;
     let names = session.live_names();
     if let Some((camera, mode, _)) = &names {
-        vm.top_bar = TopBar {
-            name: camera.clone(),
-            path: String::new(),
-            summary: mode.clone(),
-        };
+        vm.top_bar.name = camera.clone();
+        vm.top_bar.summary = mode.clone();
     }
     let file = session.file_view(correction);
     vm.tabs = file.tabs;

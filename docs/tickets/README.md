@@ -147,7 +147,7 @@ The app track (042 to 049) starts when 020 and 031 are done and takes one builde
 
 ## Wave 9: operator feedback (December 2026)
 
-Tickets 056 to 068 come from operator feedback after the first builds. They run in parallel, one cloud session and one pull request each. The design owner asked for the UI changes, so these tickets may edit `DESIGN.md`, `docs/design/mock.html` and `theme.rs` for their own section.
+Tickets 056 to 074 come from operator feedback after the first builds. They run in parallel, one cloud session and one pull request each. The design owner asked for the UI changes, so these tickets may edit `DESIGN.md`, `docs/design/mock.html` and `theme.rs` for their own section.
 
 | Ticket | Area | Shares files with |
 | --- | --- | --- |
@@ -164,6 +164,12 @@ Tickets 056 to 068 come from operator feedback after the first builds. They run 
 | 066 L, R, M, X routes | meters, ui, app | 062 |
 | 067 Menus and long labels | ui widgets, menus | 061, 064, 065 |
 | 068 Live latency | player, capture | none |
+| 069 Version number | ui, app | 070 |
+| 070 Settings in the top bar | ui, app | 061, 064, 067, 069 |
+| 071 Room for the details tabs | ui, app | 061, 062, 066 |
+| 072 Window icon | app, xtask | 073, 074 |
+| 073 Tidy portable folder | xtask, app | 072, 074 |
+| 074 Windows installer | xtask, CI | 073 |
 
 Rules for this wave:
 

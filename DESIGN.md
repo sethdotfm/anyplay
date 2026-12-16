@@ -216,7 +216,7 @@ Restrained, by function: neutrals carry the whole window, three state colours ca
 
 Reference window 1440 × 900; minimum 1280 × 720.
 
-- **Top bar** (56px): OPEN, file name, file summary, SETTINGS and CLOSE at the right.
+- **Top bar** (56px): OPEN, file name, file summary, the version in body secondary text left of SETTINGS, and CLOSE at the right. Hover on the version shows version, commit and build date. The empty state repeats the version under its help line.
 - **Left column** (fills): alarm sidebar (168px, left of the video, from the top bar down to the timeline band), video (16:9, letterboxed in black), timeline (56px band, 40px track), transport (88px band, 64px buttons, timecode, speed). The timeline and transport keep the full width of the left column.
 - **Right column** (480px fixed): audio meters (mode buttons, all channels, track brackets), loudness readouts (4 cells), tabbed readouts FILE, VIDEO, AUDIO, COLOR, METADATA.
 - **Live mode**: the timeline band becomes the input bar (LIVE tag, VIDEO IN, AUDIO IN selectors); timecode shows time since open; MEASURE is hidden.

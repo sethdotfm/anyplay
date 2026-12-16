@@ -194,6 +194,7 @@ In the Empty state the picture area shows OPEN FILE, OPEN CAMERA and one line of
 | OPEN | Shows two choices, FILE (Cmd/Ctrl+O, the system file dialog) and CAMERA (Cmd/Ctrl+Shift+O) |
 | Name | File name or camera name. Hover shows the full path. No action |
 | Summary | Container, duration and file size from the header probe. Empty until the probe returns |
+| Version | The AnyPlay version in secondary text, for example "0.1.0". Hover shows the version, the short git commit and the build date. A build with no git (a source zip) shows "UNKNOWN BUILD" there: the build has no commit record. The Empty state shows the version under its line of help. No action |
 | SETTINGS (Cmd/Ctrl+,) | Shows the settings sheet |
 | CLOSE (Cmd/Ctrl+W) | Closes the session. The window stays open in the Empty state |
 

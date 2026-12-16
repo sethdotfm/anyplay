@@ -1,4 +1,4 @@
-//! The top bar of SPEC 7.3: OPEN, name, summary, SETTINGS, CLOSE.
+//! The top bar of SPEC 7.3: OPEN, name, summary, version, SETTINGS, CLOSE.
 
 use crate::action::Action;
 use crate::labels;
@@ -68,6 +68,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         cx.actions.push(Action::Close);
     }
 
+    // The version sits left of SETTINGS, so a report can name the build.
+    let version = version(ui, cx, settings.left() - pad, cy);
+
     // Left end: OPEN.
     let open_w = compact_width(ui, labels::OPEN);
     let open = row(rect.left() + pad, open_w);
@@ -87,8 +90,31 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
 
     // The name and summary take the width between OPEN and SETTINGS.
     let text_left = open.right() + pad;
-    let text_right = settings.left() - pad;
+    let text_right = version.map_or(settings.left(), |v| v.left()) - pad;
     name_and_summary(ui, cx, text_left, text_right, cy);
+}
+
+/// Paints the version with its right edge at `right` and returns where it went. The hover shows the build.
+fn version(ui: &mut Ui, cx: &Cx, right: f32, cy: f32) -> Option<Rect> {
+    let top_bar = &cx.vm.top_bar;
+    if top_bar.version.is_empty() {
+        return None;
+    }
+    let g = ui.painter().layout_no_wrap(
+        top_bar.version.clone(),
+        font(&theme::BODY),
+        theme::TEXT_SECONDARY,
+    );
+    let pos = Pos2::new(right - g.size().x, cy - g.size().y / 2.0);
+    let rect = Rect::from_min_size(pos, g.size());
+    ui.painter().galley(pos, g, theme::TEXT_SECONDARY);
+    let build = top_bar
+        .build
+        .as_ref()
+        .map(|b| (b.commit.as_str(), b.date.as_str()));
+    ui.interact(rect, ui.scope_id().with("version"), Sense::hover())
+        .on_hover_text(labels::build(&top_bar.version, build));
+    Some(rect)
 }
 
 fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) {
