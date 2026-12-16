@@ -31,7 +31,7 @@ fn keymap_complete() {
     // SPEC 4.3
     assert_eq!(find(Key::Space, NONE), Binding::Transport(Cmd::Toggle));
     assert_eq!(find(Key::L, NONE), Binding::Transport(Cmd::ShuttleForward));
-    assert_eq!(find(Key::K, NONE), Binding::Transport(Cmd::Stop));
+    assert_eq!(find(Key::K, NONE), Binding::Transport(Cmd::Pause));
     assert_eq!(find(Key::Enter, NONE), Binding::Transport(Cmd::Restart));
     assert_eq!(find(Key::J, NONE), Binding::Transport(Cmd::PlayBackward));
     assert_eq!(
@@ -562,8 +562,8 @@ fn keys_follow_the_same_speed_ladder() {
         (true, -4.0),
     ];
     assert_eq!(keys, want);
-    // The PAUSE button and K are one command. Space keeps its own: pause or play.
-    assert_eq!(key_cmd(Key::K), transport::cmd_for(&Action::Pause).unwrap());
-    assert_eq!(key_cmd(Key::K), Cmd::Stop);
+    // K only pauses; the PAUSE button also stops at the first frame when pressed while paused.
+    assert_eq!(transport::cmd_for(&Action::Pause), Some(Cmd::Stop));
+    assert_eq!(key_cmd(Key::K), Cmd::Pause);
     assert_eq!(key_cmd(Key::Space), Cmd::Toggle);
 }

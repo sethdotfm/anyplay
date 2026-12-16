@@ -65,7 +65,7 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | Control | Key | Action |
 | --- | --- | --- |
 | FORWARD | L | Play forward at 1x. Each more press goes to 2x, 4x, 8x. During a backward play a press slows it (the J, K, L rule below). The button reads PLAY, with a play glyph, when nothing plays forward, and FORWARD during a forward play |
-| PAUSE | Space, K | Hold on the current frame. Space while paused plays forward at 1x. The PAUSE button and K while paused are STOP: they go to the first frame (IN when the loop is on) and stay paused |
+| PAUSE | Space, K | Hold on the current frame. Space while paused plays forward at 1x. K only pauses. The PAUSE button while paused reads STOP: it goes to the first frame (IN when the loop is on) and stays paused |
 | GO TO FIRST FRAME | Return | Go to the first frame of the file, not IN. The play state and the speed stay: a forward play goes on from frame 1, a backward play reaches the start at once and holds there, and a pause stays paused. Return does nothing while a text field has the keyboard |
 | PLAY BACKWARD | J | Shuttle backward by repeated seeks, with no audio. Each more press goes to 2x, 4x, 8x. During a forward play a press slows it |
 | +1 FRAME | Right arrow | Frame step forward, with no audio |
@@ -86,7 +86,7 @@ Open never reads the whole file, never builds an index, never measures loudness,
 
 The range (IN and OUT) lives in the session and lasts until the file closes. It is not saved with the file, and the same file opens again with no range. If a new IN would be at or after OUT, OUT goes back to the end of the file. If a new OUT would be at or before IN, IN goes back to the start. With a range set the loop is on, and each new range starts with it on. PLAY then starts at IN when the playhead is outside the range, and at OUT the play goes back to IN (mpv `ab-loop-a` and `ab-loop-b`; an OUT at the end of the file loops at the end). With the loop off the play runs through OUT to the end of the file.
 
-The transport band has seven buttons, each a glyph over a caption: START (GO TO START), -1 FRAME, BACKWARD (PLAY BACKWARD), PAUSE, FORWARD (PLAY FORWARD), +1 FRAME and END (GO TO END). PAUSE keeps its label during a play. BACKWARD is selected during a backward play and FORWARD during a forward play. The hover text of a button has its full label and its key. All seven fit at 1280 px beside SPEED.
+The transport band has seven buttons, each a glyph over a caption: START (GO TO START), -1 FRAME, BACKWARD (PLAY BACKWARD), PAUSE, FORWARD (PLAY FORWARD), +1 FRAME and END (GO TO END). PAUSE reads STOP with a square while paused: a press then goes to the first frame (IN with a range). K only pauses. BACKWARD is selected during a backward play and FORWARD during a forward play. The hover text of a button has its full label and its key. All seven fit at 1280 px beside SPEED.
 
 The J, K, L rule: a press of the key for the direction of the play goes one step faster (1x, 2x, 4x, 8x). A press of the other key goes one step slower (4x, 2x, 1x), then stops, then the next press plays in its own direction at 1x. The buttons BACKWARD and FORWARD follow the same rule as J and L.
 

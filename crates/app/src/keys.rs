@@ -57,7 +57,7 @@ pub fn table() -> Vec<(Key, Modifiers, Binding)> {
     let mut t = vec![
         (Key::Space, NONE, T(Cmd::Toggle)),
         (Key::L, NONE, T(Cmd::ShuttleForward)),
-        (Key::K, NONE, T(Cmd::Stop)),
+        (Key::K, NONE, T(Cmd::Pause)),
         (Key::J, NONE, T(Cmd::PlayBackward)),
         (Key::ArrowRight, NONE, T(Cmd::StepForward)),
         (Key::ArrowLeft, NONE, T(Cmd::StepBack)),
@@ -187,7 +187,7 @@ fn what(binding: &Binding) -> String {
         Binding::Transport(cmd) => match cmd {
             Cmd::Toggle => l::PAUSE_OR_PLAY,
             Cmd::ShuttleForward => l::PLAY_FORWARD,
-            Cmd::Stop => l::PAUSE_OR_STOP,
+            Cmd::Pause => l::PAUSE,
             Cmd::PlayBackward => l::PLAY_BACKWARD,
             Cmd::StepForward => l::STEP_FORWARD,
             Cmd::StepBack => l::STEP_BACK,

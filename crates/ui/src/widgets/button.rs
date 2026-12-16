@@ -10,6 +10,7 @@ use egui::{
 pub enum Icon {
     Play,
     Pause,
+    Stop,
     Backward,
     Forward,
     StepForward,
@@ -28,6 +29,7 @@ impl Icon {
         match self {
             Icon::Play => vec![tri_r(-5.0, 12.0)],
             Icon::Pause => vec![bar(-5.0), bar(3.0)],
+            Icon::Stop => vec![vec![(-6.0, -6.0), (6.0, -6.0), (6.0, 6.0), (-6.0, 6.0)]],
             Icon::Backward => vec![tri_l(0.0, 9.0), tri_l(9.0, 9.0)],
             Icon::Forward => vec![tri_r(-9.0, 9.0), tri_r(0.0, 9.0)],
             Icon::StepForward => vec![tri_r(-8.0, 12.0), bar(6.0)],

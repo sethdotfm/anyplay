@@ -85,10 +85,19 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     } else {
         (labels::PLAY, Icon::Play, labels::PLAY)
     };
+    // A press while paused stops at the first frame (or IN), so the button says so.
+    let (pause_label, pause_icon, pause_key) = if t.playing {
+        (
+            labels::PAUSE,
+            Icon::Pause,
+            format!("{}, {}", labels::KEY_SPACE, labels::KEY_K),
+        )
+    } else {
+        (labels::STOP, Icon::Stop, String::new())
+    };
     let empty = cx.vm.session == Session::Empty;
     let enabled = !empty && ui.is_enabled();
     let small = Size::Transport;
-    let space = labels::KEY_SPACE;
     let step_back_glyph = format!("{}1", labels::MINUS);
     let buttons: [Spec; BUTTON_COUNT] = [
         (
@@ -120,12 +129,12 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         ),
         // One button for the whole play, so the label never changes under the pointer.
         (
-            labels::PAUSE,
-            Ok(Icon::Pause),
-            labels::PAUSE,
+            pause_label,
+            Ok(pause_icon),
+            pause_label,
             theme::BUTTON_TRANSPORT_WIDTH,
             false,
-            format!("{space}, {}", labels::KEY_K),
+            pause_key,
             Action::Pause,
         ),
         (
@@ -165,8 +174,12 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 .width(w)
                 .caption(caption)
                 .selected(selected && enabled)
-                .enabled(enabled)
-                .key_hint(&key);
+                .enabled(enabled);
+            let button = if key.is_empty() {
+                button
+            } else {
+                button.key_hint(&key)
+            };
             match face {
                 Ok(icon) => button.icon(icon),
                 Err(glyph) => button.glyph_text(glyph),

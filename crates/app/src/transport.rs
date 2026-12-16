@@ -17,8 +17,10 @@ pub enum Cmd {
     ShuttleForward,
     /// J: backward, one speed step faster with each press.
     PlayBackward,
-    /// PAUSE and K: pause, and a press while paused goes to the first frame.
+    /// The PAUSE button: pause, and a press while paused goes to the first frame.
     Stop,
+    /// K: pause only. A press while paused does nothing.
+    Pause,
     StepForward,
     StepBack,
     GoToStart,
@@ -68,6 +70,7 @@ pub fn apply(t: &mut Transport, b: &impl Backend, cmd: Cmd, now: f64) -> Result<
         Cmd::ShuttleForward => t.press_l(b, now),
         Cmd::PlayBackward => t.press_j(b, now),
         Cmd::Stop => t.stop(b, now),
+        Cmd::Pause => t.pause(b, now),
         Cmd::StepForward => t.step_forward(b, now),
         Cmd::StepBack => t.step_back(b, now),
         Cmd::GoToStart => t.go_to_start(b, now),

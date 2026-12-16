@@ -349,7 +349,12 @@ impl Transport {
         self.set(b, new, now)
     }
 
-    /// PAUSE and K. A press while already stopped goes to the first frame (IN with a range)
+    /// K. Never seeks, so a second press leaves the frame where it is.
+    pub fn pause(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
+        self.set(b, self.shuttle.stop(), now)
+    }
+
+    /// The PAUSE button. A press while already stopped goes to the first frame (IN with a range)
     /// and stays paused.
     pub fn stop(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
         let was_stopped = self.shuttle == Shuttle::Stopped;
@@ -1273,6 +1278,22 @@ mod tests {
         t.press_j(&m, 3.0).unwrap();
         t.stop(&m, 4.0).unwrap();
         assert_eq!(m.seeks().len(), 1);
+    }
+
+    #[test]
+    fn k_only_pauses_and_never_goes_to_the_first_frame() {
+        let m = Mock {
+            time_pos: 5.0,
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.play(&m, 0.0).unwrap();
+        t.pause(&m, 1.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        t.pause(&m, 2.0).unwrap();
+        assert!(m.seeks().is_empty(), "K never seeks");
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        assert_eq!(m.last_set("pause").as_deref(), Some("yes"));
     }
 
     #[test]

@@ -363,7 +363,7 @@ fn transport_row_fits_at_1280_with_speed_and_loop() {
             labels::GO_TO_START,
             labels::STEP_BACK,
             labels::PLAY_BACKWARD,
-            labels::PAUSE,
+            labels::STOP,
             labels::PLAY,
             labels::STEP_FORWARD,
             labels::GO_TO_END,
@@ -396,7 +396,7 @@ fn transport_row_fits_at_1280_with_speed_and_loop() {
                 l if l == labels::PLAY => "PLAY",
                 l if l == labels::PLAY_FORWARD => "FORWARD",
                 l if l == labels::STEP_BACK || l == labels::STEP_FORWARD => "FRAME",
-                l if l == labels::PAUSE => "PAUSE",
+                l if l == labels::STOP => "STOP",
                 l if l == labels::LOOP => "LOOP",
                 _ => continue,
             };
