@@ -530,6 +530,56 @@ mod tests {
         }
     }
 
+    /// Decoder names from `ffmpeg -decoders`: the second word of each line below the legend.
+    fn decoder_names(listing: &str) -> std::collections::BTreeSet<String> {
+        listing
+            .lines()
+            .skip_while(|l| l.trim() != "------")
+            .skip(1)
+            .filter_map(|l| l.split_whitespace().nth(1).map(str::to_string))
+            .collect()
+    }
+
+    #[test]
+    fn decoder_names_read_the_name_column_only() {
+        let out = "Decoders:\n V..... = Video\n A..... = Audio\n ------\n V....D dnxhd                VC3/DNxHD\n A....D pcm_s16le            PCM signed 16-bit little-endian\n";
+        let names = decoder_names(out);
+        let want: std::collections::BTreeSet<String> =
+            ["dnxhd", "pcm_s16le"].map(String::from).into();
+        assert_eq!(names, want);
+        // No separator means no list: a legend alone gives no names.
+        assert!(decoder_names(" V..... = Video\n V....D dnxhd x\n").is_empty());
+    }
+
+    /// The bundled ffmpeg of this host. Linux has no pinned build, so the test reports a skip.
+    #[test]
+    #[ignore = "long"]
+    fn pinned_ffmpeg_has_dnxhd() {
+        let Some(platform) = platform_for(std::env::consts::ARCH, std::env::consts::OS) else {
+            crate::package::report_skip("pinned_ffmpeg_has_dnxhd", "no pinned deps for this OS");
+            return;
+        };
+        let bin = target_dir().join("deps").join(platform).join("bin");
+        let exe = bin.join(if cfg!(windows) {
+            "ffmpeg.exe"
+        } else {
+            "ffmpeg"
+        });
+        assert!(
+            exe.is_file(),
+            "run `cargo xtask deps` first: {} is missing",
+            exe.display()
+        );
+        let out = Command::new(&exe)
+            .args(["-hide_banner", "-decoders"])
+            .output()
+            .unwrap_or_else(|e| panic!("{}: {e}", exe.display()));
+        assert!(out.status.success(), "{}: {}", exe.display(), out.status);
+        let names = decoder_names(&String::from_utf8_lossy(&out.stdout));
+        assert!(names.contains("prores"), "listing not parsed: {names:?}");
+        assert!(names.contains("dnxhd"), "no dnxhd decoder in {names:?}");
+    }
+
     #[test]
     fn platform_names_cover_only_macos_for_now() {
         assert_eq!(
@@ -767,6 +817,7 @@ mod tests {
                     "h264",
                     "hevc",
                     "prores",
+                    "dnxhd",
                     "mjpeg",
                     "rawvideo",
                     "mpeg4",
@@ -1256,10 +1307,11 @@ mod windows_output {
         "anullsink",
         "channelmap",
     ];
-    const DECODERS: [&str; 33] = [
+    const DECODERS: [&str; 34] = [
         "h264",
         "hevc",
         "prores",
+        "dnxhd",
         "mjpeg",
         "rawvideo",
         "mpeg4",

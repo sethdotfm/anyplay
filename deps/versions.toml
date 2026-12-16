@@ -11,6 +11,7 @@ macos_deployment_target = "13.0"
 version = "9.1"
 url = "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
 sha256 = "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
+# dnxhd decodes DNxHD and DNxHR (VC-3) in MOV, MXF and AVI.
 # AVI-era decoders (MPEG-4 Part 2, MS-MPEG4, H.263, DV, uncompressed YUV, ADPCM) cover Xvid/DivX
 # and camera files. dnxhd covers Avid AVI (fourcc AVdn) and DNxHD in MOV and MXF. No encoders beyond the few the shipped ffmpeg needs for `-f null` and raw
 # PCM output. The udp protocol is required because the meter tap writes
@@ -179,3 +180,5 @@ max_mb = 45
 #   macos-arm64   14.0 MB (libmpv 6.7, libavcodec 3.6, libswscale 1.3, ffmpeg 0.46, ffprobe 0.24)
 #   macos-x86_64  15.5 MB (cross-built on arm64, ran under Rosetta, not a release gate)
 #   windows-x64   16.8 MB (cross-built with mingw-w64 on macOS: libmpv 6.2, avcodec 5.3, swscale 2.2; no MinGW runtime DLLs)
+# The dnxhd decoder and parser add 0.04 MB to libavcodec (FFmpeg 9.1, stripped, measured on
+# Linux x86_64); the other libraries do not change. The totals above predate it.

@@ -18,7 +18,7 @@ Three constraints shape every section.
 | --- | --- |
 | macOS | 13 or later, Apple Silicon. Intel is built if the deps build allows it, and is not a release gate |
 | Windows | 10 and 11, x64. CI builds and tests it. The GUI is unverified until a person runs it (section 14). AnyPlay needs an OpenGL 2 driver; a PC without one shows the message "ANYPLAY CANNOT OPEN THE WINDOW. THIS PC HAS NO OPENGL 2 DRIVER. INSTALL THE GRAPHICS DRIVER." |
-| Video codecs | H.264, HEVC, ProRes, DNxHD, MPEG-4 Part 2 (Xvid, DivX), MS-MPEG4 v1 to v3, H.263, MJPEG, DV, uncompressed (rawvideo, v210, v210x, r210) |
+| Video codecs | H.264, HEVC, ProRes, DNxHD, DNxHR, MPEG-4 Part 2 (Xvid, DivX), MS-MPEG4 v1 to v3, H.263, MJPEG, DV, uncompressed (rawvideo, v210, v210x, r210) |
 | Containers | MOV, MP4, MKV, MXF, AVI |
 | Audio codecs | PCM, AAC, AC-3, E-AC-3, MP2, MP3, ALAC, FLAC, Opus, ADPCM (MS and IMA WAV) |
 | Camera formats | Raw YUV and MJPEG from UVC devices |

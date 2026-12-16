@@ -149,6 +149,12 @@ pub fn read_digits(luma: &[u8], width: usize) -> Option<u32> {
 #[derive(Debug, Default, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct VideoExpect {
+    /// ffprobe `codec_name`. Skipped when absent so older entries keep their manifest spec.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codec: Option<String>,
+    /// ffprobe `profile`, such as "DNXHR HQ".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     pub frame_count: Option<u64>,
     pub frame_rate: Option<String>,
     pub keyframe_interval: Option<u64>,
@@ -170,6 +176,8 @@ pub struct VideoExpect {
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VideoInfo {
     pub codec: Option<String>,
+    #[serde(default)]
+    pub profile: Option<String>,
     pub width: Option<u64>,
     pub height: Option<u64>,
     pub pix_fmt: Option<String>,
@@ -279,7 +287,7 @@ pub fn measure_video(ffprobe: &Path, file: &Path, lenient: bool) -> Result<Video
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=codec_name,width,height,pix_fmt,r_frame_rate,avg_frame_rate,nb_frames,\
+            "stream=codec_name,profile,width,height,pix_fmt,r_frame_rate,avg_frame_rate,nb_frames,\
              nb_read_frames,color_range,color_space,color_transfer,color_primaries:\
              stream_tags=timecode,reel_name:format_tags=timecode,reel_name",
         ],
@@ -331,6 +339,7 @@ pub fn measure_video(ffprobe: &Path, file: &Path, lenient: bool) -> Result<Video
     let tag = |k: &str| text(&s["tags"], k).or_else(|| text(&streams["format"]["tags"], k));
     Ok(VideoInfo {
         codec: text(s, "codec_name"),
+        profile: text(s, "profile"),
         width: number(s, "width"),
         height: number(s, "height"),
         pix_fmt: text(s, "pix_fmt"),
@@ -376,6 +385,14 @@ pub fn compare(want: &VideoExpect, got: &VideoInfo) -> Vec<String> {
             }
         }
     };
+    for (what, want, got) in [
+        ("codec", &want.codec, &got.codec),
+        ("profile", &want.profile, &got.profile),
+    ] {
+        if let Some(w) = want {
+            check(what, got.as_ref() == Some(w), w.clone(), format!("{got:?}"));
+        }
+    }
     if let Some(w) = want.frame_count {
         check(
             "frame_count",
@@ -629,6 +646,39 @@ mod tests {
         got.frame_count = Some(50);
         let bad = compare(&want, &got);
         assert_eq!(bad.len(), 3, "{bad:?}");
+    }
+
+    #[test]
+    fn compare_checks_codec_and_profile() {
+        let want = VideoExpect {
+            codec: Some("dnxhd".into()),
+            profile: Some("DNXHR HQ".into()),
+            ..Default::default()
+        };
+        let mut got = VideoInfo {
+            codec: Some("dnxhd".into()),
+            profile: Some("DNXHR HQ".into()),
+            ..Default::default()
+        };
+        assert!(compare(&want, &got).is_empty());
+        got.codec = Some("rawvideo".into());
+        got.profile = None;
+        let bad = compare(&want, &got);
+        assert_eq!(bad.len(), 2, "{bad:?}");
+        assert!(
+            bad[0].contains("codec") && bad[1].contains("profile"),
+            "{bad:?}"
+        );
+    }
+
+    #[test]
+    fn expect_without_codec_keeps_its_old_spec() {
+        // A new field must not change the manifest spec of the other entries, or they all remake.
+        let text = serde_json::to_string(&VideoExpect::default()).unwrap();
+        assert!(
+            !text.contains("codec") && !text.contains("profile"),
+            "{text}"
+        );
     }
 
     #[test]

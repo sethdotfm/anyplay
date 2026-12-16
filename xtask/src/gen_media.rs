@@ -10,6 +10,7 @@ const SETS: &[(&str, &str)] = &[
     ("audio", include_str!("../media/audio.toml")),
     ("video", include_str!("../media/video.toml")),
     ("avi", include_str!("../media/avi.toml")),
+    ("dnx", include_str!("../media/dnx.toml")),
 ];
 
 const SAMPLE_RATE: f64 = 48_000.0;
@@ -1121,6 +1122,78 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
 
     fn video_entries() -> Vec<Entry> {
         parse_set(SETS[1].1).unwrap()
+    }
+
+    const DNX_FILES: [&str; 3] = ["dnxhd_1080.mov", "dnxhr_hq_uhd.mxf", "dnxhd.avi"];
+
+    fn dnx_entries() -> Vec<Entry> {
+        let (_, text) = SETS
+            .iter()
+            .find(|(set, _)| *set == "dnx")
+            .expect("gen-media has no dnx set");
+        parse_set(text).unwrap()
+    }
+
+    #[test]
+    fn gen_media_makes_dnx_clips() {
+        let set = dnx_entries();
+        let names: Vec<&str> = set.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, DNX_FILES);
+        for e in &set {
+            let n = &e.name;
+            let x = e
+                .expect
+                .as_ref()
+                .unwrap_or_else(|| panic!("{n}: no expect"));
+            assert_eq!(x.codec.as_deref(), Some("dnxhd"), "{n}");
+            assert!(x.profile.is_some(), "{n}: no profile to check");
+            assert!(e.video && e.track.is_empty(), "{n}: picture only");
+            let cmd = build_command(e, Path::new(n));
+            assert!(
+                cmd.windows(2).any(|w| w == ["-c:v", "dnxhd"]),
+                "{n}: {cmd:?}"
+            );
+            // The long test plays 1 s, so each clip holds more than 1 s of frames.
+            let frames = x
+                .frame_count
+                .unwrap_or_else(|| panic!("{n}: no frame_count"));
+            let fps: f64 = e.rate().parse().unwrap();
+            assert_eq!(frames, (e.duration_s * fps).round() as u64, "{n}");
+            assert!(e.duration_s > 1.0, "{n}");
+        }
+        let by = |n: &str| set.iter().find(|e| e.name == n).unwrap();
+        let ex = |n: &str| by(n).expect.clone().unwrap();
+        assert_eq!(ex("dnxhd_1080.mov").profile.as_deref(), Some("DNXHD"));
+        assert_eq!(ex("dnxhd.avi").profile.as_deref(), Some("DNXHD"));
+        assert_eq!(ex("dnxhr_hq_uhd.mxf").profile.as_deref(), Some("DNXHR HQ"));
+        assert_eq!(by("dnxhr_hq_uhd.mxf").size(), (3840, 2160));
+        // DNxHD (not DNxHR) has fixed frame sizes: 1080 is one of them.
+        assert_eq!(by("dnxhd_1080.mov").size(), (1920, 1080));
+        assert_eq!(by("dnxhd.avi").size(), (1920, 1080));
+        // The AVI muxer writes no fourcc for DNxHD by itself, and the file then reads as rawvideo.
+        let avi = build_command(by("dnxhd.avi"), Path::new("dnxhd.avi"));
+        assert!(avi.windows(2).any(|w| w == ["-tag:v", "AVdn"]), "{avi:?}");
+        // MXF takes only broadcast rates.
+        assert_eq!(by("dnxhr_hq_uhd.mxf").rate(), "25");
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn gen_media_dnx_manifest() {
+        let (dir, manifest) = media_set();
+        let mut total = 0;
+        for e in dnx_entries() {
+            let n = e.name.as_str();
+            total += std::fs::metadata(dir.join(n))
+                .unwrap_or_else(|err| panic!("{n}: {err}"))
+                .len();
+            let v = manifest_video(manifest, n);
+            assert_eq!(v.codec.as_deref(), Some("dnxhd"), "{n}");
+            assert_eq!(v.profile, e.expect.unwrap().profile, "{n}");
+            assert_eq!(manifest.files[n].set, "dnx");
+        }
+        // UHD DNxHR HQ is about 3.6 MB a frame.
+        assert!(total < 160 * 1000 * 1000, "dnx set is {total} bytes");
     }
 
     #[test]
