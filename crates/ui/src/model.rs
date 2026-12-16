@@ -861,6 +861,13 @@ pub struct Decklink {
     pub driver_missing: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Ndi {
+    pub state: PluginState,
+    /// The NDI runtime is not on this computer.
+    pub runtime_missing: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     pub play_on_open: bool,
@@ -871,6 +878,7 @@ pub struct Settings {
     pub decklink: Decklink,
     /// NO OUTPUT first, then one row for each card output and mode.
     pub output: Selector,
+    pub ndi: Ndi,
 }
 
 /// A file hovers over the window. winit does not report the pointer during a drag, so `app`

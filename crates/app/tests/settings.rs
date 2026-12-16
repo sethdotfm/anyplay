@@ -126,6 +126,7 @@ fn settings_round_trip() {
         alpha_background: AlphaBackground::Gray,
         decklink: true,
         output: Some("card0/HD1080p2997".into()),
+        ndi: true,
     };
     let dv = devices();
     let mut m = Memory::default();
@@ -592,4 +593,21 @@ fn output_view_lists_no_output_first_and_drops_a_card_that_is_gone() {
     assert_eq!(v.output.selected, Some(0));
     // The remembered choice stays in the file: the card may come back.
     assert_eq!(s.output.as_deref(), Some("card9/gone"));
+}
+
+#[test]
+fn ndi_box_defaults_off_survives_damage_and_follows_the_setting() {
+    let d = dir("ndi-damage");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    for text in [r#"{"ndi": "yes"}"#, r#"{"ndi": 1}"#, "{}"] {
+        std::fs::write(&path, text).unwrap();
+        let (s, _) = Store::new(path.clone()).load();
+        assert!(!s.ndi, "{text}");
+    }
+    let mut s = Settings::default();
+    s.apply(Setting::InstallNdi(true), &[]);
+    assert!(s.ndi && !s.decklink, "one box does not set the other");
+    s.apply(Setting::InstallNdi(false), &[]);
+    assert!(!s.ndi);
 }

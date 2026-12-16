@@ -303,6 +303,7 @@ fn view_model_covers_spec() {
         alpha_background, // 7.12
         decklink,
         output,
+        ndi,
     } = Settings::default();
     let _ = (
         play_on_open,
@@ -312,6 +313,7 @@ fn view_model_covers_spec() {
         alpha_background,
         decklink,
         output,
+        ndi,
     );
     let Transport {
         playing,

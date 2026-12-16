@@ -90,4 +90,6 @@ pub enum Setting {
     InstallDecklink(bool),
     /// Index into the output options. 0 is NO OUTPUT.
     Output(usize),
+    /// The INSTALL NDI PLUGIN box.
+    InstallNdi(bool),
 }

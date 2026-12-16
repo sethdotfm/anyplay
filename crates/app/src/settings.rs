@@ -6,7 +6,7 @@ use crate::session::{Factory, Player};
 use anyplay_player::{Core, Options};
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
-use anyplay_ui::model::{AlphaBackground, Decklink, Selector, Settings as UiSettings};
+use anyplay_ui::model::{AlphaBackground, Decklink, Ndi, Selector, Settings as UiSettings};
 use serde_json::{Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -29,6 +29,8 @@ pub struct Settings {
     /// The DeckLink output and mode as `<device id>/<mode id>`. `None` is NO OUTPUT. A card that
     /// is gone stays here, because it may come back.
     pub output: Option<String>,
+    /// INSTALL NDI PLUGIN is checked. The plugin installs and runs only while it is.
+    pub ndi: bool,
 }
 
 /// One row of the OUTPUT list: what the helper reported for a card output and one of its modes.
@@ -85,6 +87,7 @@ impl Settings {
                 .unwrap_or_default(),
             decklink: flag("decklink"),
             output: v.get("output").and_then(Value::as_str).map(str::to_owned),
+            ndi: flag("ndi"),
         }
     }
 
@@ -106,6 +109,7 @@ impl Settings {
             }
             Setting::AlphaBackground(a) => self.alpha_background = a,
             Setting::InstallDecklink(on) => self.decklink = on,
+            Setting::InstallNdi(on) => self.ndi = on,
             // The index means a row of the helper's list, which `apply_output` has.
             Setting::Output(_) => {}
         }
@@ -175,6 +179,7 @@ impl Settings {
                 options: output_options,
                 selected: Some(output_selected),
             },
+            ndi: Ndi::default(),
         }
     }
 }
@@ -289,6 +294,7 @@ impl Store {
             "alpha_background": alpha_background_word(settings.alpha_background),
             "decklink": settings.decklink,
             "output": settings.output,
+            "ndi": settings.ndi,
             "live": memory.to_json(),
         }))
         .map_err(io::Error::other)?;

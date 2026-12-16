@@ -142,6 +142,15 @@ DeckLink input and output come from a separate helper program, `anyplay-decklink
 - **Helper process.** AnyPlay starts the helper through `anyplay-jobs`, so close ends it. The helper starts only after the operator opens a DeckLink input or output, or opens the VIDEO IN list.
 - **Latency.** The budget of section 11 applies to DeckLink input as it does to cameras.
 
+### 5.7 NDI
+
+NDI input comes from a separate helper program, `anyplay-ndi`, that the operator installs from the settings with INSTALL NDI PLUGIN (ADR 0013, NDI section). AnyPlay never links the NDI SDK and never ships the NDI runtime. The row shows "NDI® is a registered trademark of Vizrt NDI AB."
+
+- **Sources.** Each NDI source on the network is one entry in the camera list, after the cameras and cards, grouped by computer and sorted by name: `NDI · HOST · SOURCE`. Its audio is an audio input with the same id, so pairing picks it by default.
+- **Format.** An NDI source has no mode list: the sender sets size and rate. The fact strip shows `NDI` or `NDI HX`, the frame rate and the bandwidth (`HIGHEST`, `LOWEST`). AnyPlay asks for the highest bandwidth.
+- **Timecode.** The NDI timecode (100 ns ticks) becomes HH:MM:SS:FF at the source's rate, drop frame at 29.97 and 59.94, and is the live clock. The "no timecode" value keeps the clock of section 5.3.
+- **No runtime.** Without the NDI runtime, the row says "The NDI runtime is not installed." and GET NDI TOOLS opens https://ndi.video/tools/.
+
 ## 6. Audio and meters
 
 ### 6.1 Channels

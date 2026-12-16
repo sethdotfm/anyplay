@@ -145,6 +145,7 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         },
     );
     decklink_row(ui, cx, width);
+    ndi_row(ui, cx, width);
     if matches!(cx.vm.settings.decklink.state, PluginState::Installed { .. }) {
         output_row(ui, cx, width, keep);
     }
@@ -369,62 +370,100 @@ fn output_row(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     }
 }
 
-/// INSTALL DECKLINK PLUGIN: the box, the state at its right, and under it the reason or the link.
+/// What one plugin row shows. DeckLink and NDI share the row (ADR 0013).
+struct PluginRow<'a> {
+    name: &'static str,
+    state: &'a PluginState,
+    /// The driver or runtime that the plugin needs is not on this computer.
+    missing: Option<(&'static str, &'static str, &'static str)>,
+    /// A line that always shows under the row (a trademark line).
+    note: Option<&'static str>,
+}
+
+/// INSTALL DECKLINK PLUGIN.
 fn decklink_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
     let d = cx.vm.settings.decklink.clone();
+    let row = PluginRow {
+        name: labels::INSTALL_DECKLINK_PLUGIN,
+        state: &d.state,
+        missing: d.driver_missing.then_some((
+            labels::DECKLINK_NO_DRIVER,
+            labels::GET_DESKTOP_VIDEO,
+            labels::BLACKMAGIC_DOWNLOAD_URL,
+        )),
+        note: None,
+    };
+    if let Some(on) = plugin_row(ui, width, &row) {
+        cx.actions
+            .push(Action::SetSetting(Setting::InstallDecklink(on)));
+    }
+}
+
+/// INSTALL NDI PLUGIN, with the attribution line that the NDI SDK license asks for.
+fn ndi_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
+    let n = cx.vm.settings.ndi.clone();
+    let row = PluginRow {
+        name: labels::INSTALL_NDI_PLUGIN,
+        state: &n.state,
+        missing: n.runtime_missing.then_some((
+            labels::NDI_NO_RUNTIME,
+            labels::GET_NDI_TOOLS,
+            labels::NDI_DOWNLOAD_URL,
+        )),
+        note: Some(labels::NDI_TRADEMARK),
+    };
+    if let Some(on) = plugin_row(ui, width, &row) {
+        cx.actions.push(Action::SetSetting(Setting::InstallNdi(on)));
+    }
+}
+
+/// The box, the state at its right, and under it the reason, the note or the link. Returns the
+/// box's new value when the operator pressed it.
+fn plugin_row(ui: &mut Ui, width: f32, p: &PluginRow) -> Option<bool> {
     let on = matches!(
-        d.state,
+        p.state,
         PluginState::Installed { .. } | PluginState::Installing
     );
-    row(
-        ui,
-        width,
-        labels::INSTALL_DECKLINK_PLUGIN,
-        None,
-        theme::CONTROL_H,
-        |ui| {
-            let segments = SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR;
-            let pressed = Segments::new(
-                ui.scope_id().with(labels::INSTALL_DECKLINK_PLUGIN),
-                &[labels::OFF, labels::ON],
-            )
+    let mut pressed = None;
+    row(ui, width, p.name, None, theme::CONTROL_H, |ui| {
+        let segments = SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR;
+        pressed = Segments::new(ui.scope_id().with(p.name), &[labels::OFF, labels::ON])
             .chosen(Some(on as usize))
             .widths(&segments)
-            .show(ui);
-            if let Some(i) = pressed {
-                cx.actions
-                    .push(Action::SetSetting(Setting::InstallDecklink(i == 1)));
-            }
-            let origin = pos2(
-                ui.min_rect().left() + 2.0 * theme::SETTINGS_SWITCH_SEGMENT_WIDTH + theme::SPACE_5,
-                ui.min_rect().center().y,
-            );
-            let (text, color) = match &d.state {
-                PluginState::NotInstalled => (labels::NOT_INSTALLED.to_owned(), theme::TEXT_MUTED),
-                PluginState::Installing => (labels::INSTALLING.to_owned(), theme::TEXT_MUTED),
-                PluginState::Installed { version } => (labels::installed(version), theme::TEXT),
-                PluginState::Failed { .. } => (labels::FAILED.to_owned(), theme::STATUS_WARN),
-            };
-            let mut x = origin.x;
-            if d.state == PluginState::Installing {
-                let size = theme::CONTROL_H / 2.0;
-                let rect = Rect::from_center_size(pos2(x + size / 2.0, origin.y), vec2(size, size));
-                egui::Spinner::new().size(size).paint_at(ui, rect);
-                ui.ctx().request_repaint();
-                x += size + theme::SPACE_3;
-            }
-            let galley = ui
-                .painter()
-                .layout_no_wrap(text, font(&theme::SEGMENT), color);
-            let top = origin.y - galley.size().y / 2.0;
-            ui.painter().galley(pos2(x, top), galley, color);
-        },
-    );
-    if let PluginState::Failed { reason } = &d.state {
+            .show(ui)
+            .map(|i| i == 1);
+        let origin = pos2(
+            ui.min_rect().left() + 2.0 * theme::SETTINGS_SWITCH_SEGMENT_WIDTH + theme::SPACE_5,
+            ui.min_rect().center().y,
+        );
+        let (text, color) = match p.state {
+            PluginState::NotInstalled => (labels::NOT_INSTALLED.to_owned(), theme::TEXT_MUTED),
+            PluginState::Installing => (labels::INSTALLING.to_owned(), theme::TEXT_MUTED),
+            PluginState::Installed { version } => (labels::installed(version), theme::TEXT),
+            PluginState::Failed { .. } => (labels::FAILED.to_owned(), theme::STATUS_WARN),
+        };
+        let mut x = origin.x;
+        if *p.state == PluginState::Installing {
+            let size = theme::CONTROL_H / 2.0;
+            let rect = Rect::from_center_size(pos2(x + size / 2.0, origin.y), vec2(size, size));
+            egui::Spinner::new().size(size).paint_at(ui, rect);
+            ui.ctx().request_repaint();
+            x += size + theme::SPACE_3;
+        }
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text, font(&theme::SEGMENT), color);
+        let top = origin.y - galley.size().y / 2.0;
+        ui.painter().galley(pos2(x, top), galley, color);
+    });
+    if let PluginState::Failed { reason } = p.state {
         note(ui, width, reason, theme::TEXT);
     }
-    if d.driver_missing {
-        note(ui, width, labels::DECKLINK_NO_DRIVER, theme::TEXT);
+    if let Some(line) = p.note {
+        note(ui, width, line, theme::TEXT_MUTED);
+    }
+    if let Some((reason, button, url)) = p.missing {
+        note(ui, width, reason, theme::TEXT);
         let (rect, _) = ui.allocate_exact_size(
             vec2(width, theme::CONTROL_H + theme::SPACE_4),
             Sense::hover(),
@@ -434,17 +473,17 @@ fn decklink_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
             vec2(theme::SETTINGS_CONTROL_WIDTH, theme::CONTROL_H),
         );
         let out = at(ui, button_rect, |ui| {
-            Button::new(labels::GET_DESKTOP_VIDEO)
+            Button::new(button)
                 .size(Size::Compact)
                 .width(theme::SETTINGS_CONTROL_WIDTH)
                 .show(ui)
         });
         if out.pressed {
-            ui.ctx()
-                .open_url(egui::OpenUrl::new_tab(labels::BLACKMAGIC_DOWNLOAD_URL));
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
         divider(ui, rect);
     }
+    pressed
 }
 
 /// A wrapped line of text across the whole row, under the row above it.

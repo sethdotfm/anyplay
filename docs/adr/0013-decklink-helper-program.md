@@ -83,3 +83,21 @@ All numbers are little-endian. The writer fills slot `write count % slots`, then
 - A frame copy through shared memory costs time. The live latency budget of SPEC section 11 applies to DeckLink input as it does to cameras.
 - Open legal check: MeyerPro confirms that the helper's license permits redistribution as a GitHub release asset, and that the shared-memory and pipe boundary keeps the two programs separate for GPL purposes. Until then the release job stays disabled.
 - Open question for the same check: whether the helper source may stay in this repository, or must live in a separate repository with its own release assets. The code is written so that moving `helpers/decklink/` changes only paths and the download URL.
+
+## NDI uses the same boundary (ticket 123)
+
+The NDI SDK is proprietary and its license is not GPL-compatible, so NDI input follows the same decision: a separate helper program, `anyplay-ndi`, built against the NDI SDK, that AnyPlay never links.
+
+- Same framing, version rule, shared memory header and error codes as the DeckLink helper. NDI has its own messages and its own protocol version (`crates/ndi/src/protocol.rs`): `list_sources`, `sources`, `open_source` with a bandwidth, `opened`, `format`, `timecode` (NDI's 100 ns ticks, which AnyPlay turns into SMPTE timecode at the source's rate), `status`, `error`, `close`, `bye`.
+- Same install rules: the INSTALL NDI PLUGIN box, the release `ndi-v<version>` on `sethdotfm/anyplay`, the published SHA-256, the folder `AnyPlay/plugins/ndi`, the four states of the row. `crates/ndi` uses the DeckLink crate's download, checksum and state types. Its `Release` and `Plugin` are a copy with NDI names; a later change can make one generic `Plugin` for both.
+- The helper loads the NDI runtime at run time, so it starts on a computer without the runtime and says so in its `hello`. AnyPlay never ships the runtime or NDI Tools; the row links to https://ndi.video/tools/.
+- Attribution, as the NDI SDK license asks: the row shows "NDI® is a registered trademark of Vizrt NDI AB.", and the helper's README carries the same line and the link https://ndi.video.
+- CI builds the helper only when `NDI_SDK_DIR` is set. The release upload stays disabled.
+- The legal check above covers NDI too, and adds two questions: whether the NDI SDK license allows the helper as a release asset of a GPL project, and whether the helper may carry the NDI runtime library or must leave it to NDI Tools (the current design).
+
+| Part | Where | State |
+| --- | --- | --- |
+| Messages, client, install, timecode, source list entries, settings row | `crates/ndi`, `crates/capture`, `crates/ui`, `crates/app` | Written and tested with a fake helper |
+| Helper: hello with the runtime check, list sources, open, format, timecode | `helpers/ndi` | Written, not built against a real SDK |
+| Helper: pictures and audio into shared memory; NDI HX detection | `helpers/ndi` | Not written. The standard SDK gives decoded frames and does not name the sender's codec |
+| Start of the helper from the app, frames into mpv, the format fact in the live fact strip | `crates/app` | Not wired, as for DeckLink |

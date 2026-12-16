@@ -6,6 +6,7 @@ mod access;
 pub mod decklink;
 #[cfg(target_os = "macos")]
 mod macos;
+pub mod ndi;
 pub mod pairing;
 pub mod url;
 mod windows;

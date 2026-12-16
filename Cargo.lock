@@ -88,6 +88,7 @@ name = "anyplay-capture"
 version = "0.1.0"
 dependencies = [
  "anyplay-decklink-client",
+ "anyplay-ndi-client",
  "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-av-foundation",
@@ -124,6 +125,18 @@ dependencies = [
  "anyplay-jobs",
  "proptest",
  "serde_json",
+]
+
+[[package]]
+name = "anyplay-ndi-client"
+version = "0.1.0"
+dependencies = [
+ "anyplay-decklink-client",
+ "anyplay-jobs",
+ "anyplay-probe",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3096,6 +3109,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "anyplay-decklink-client",
+ "anyplay-ndi-client",
  "png",
  "serde",
  "serde_json",
