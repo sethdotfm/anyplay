@@ -382,9 +382,16 @@ fn app_meters_show_levels() {
         "{:?}",
         vm.faults
     );
+    // A runner that stalls can drop a frame of the file's video; that is not a meter fault.
+    let others: Vec<_> = vm
+        .faults
+        .iter()
+        .filter(|f| f.kind != FaultKind::DroppedFrames)
+        .map(|f| f.kind.clone())
+        .collect();
     assert_eq!(
-        vm.faults.len(),
-        1,
+        others,
+        [FaultKind::ChNoSignal(7)],
         "only channel 7 is a fault: {:?}",
         vm.faults
     );
