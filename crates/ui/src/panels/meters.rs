@@ -249,14 +249,29 @@ fn volume_fader(ui: &mut Ui, cx: &mut Cx, rect: Rect, enabled: bool) {
     };
     let p = ui.painter();
     let top = rect.top() + theme::SPACE_1;
-    let g = p.layout_no_wrap(
+    let cap = p.layout_no_wrap(
         labels::VOLUME.to_owned(),
         crate::widgets::font(&SCALE_TEXT),
         caption,
     );
-    p.galley(pos2(rect.left(), top), g, caption);
+    // Judged on the widest value, so the caption does not come and go during a drag.
+    let widest = p
+        .layout_no_wrap(
+            volume_text(VOLUME_OFF_DB + 1.0),
+            crate::widgets::font(&theme::DATA),
+            value,
+        )
+        .size()
+        .x;
     let g = p.layout_no_wrap(volume_text(db), crate::widgets::font(&theme::DATA), value);
-    p.galley(pos2(rect.right() - g.size().x, top), g, value);
+    if cap.size().x + theme::SPACE_4 + widest <= rect.width() {
+        p.galley(pos2(rect.left(), top), cap, caption);
+        p.galley(pos2(rect.right() - g.size().x, top), g, value);
+    } else {
+        // Too narrow for both: the value shows, and the hover text names the control.
+        p.galley(pos2(rect.left(), top), g, value);
+        response.clone().on_hover_text(labels::VOLUME);
+    }
     let track = volume_track(rect);
     let radius = CornerRadius::same(2);
     p.rect_filled(track, radius, track_color);

@@ -1230,3 +1230,23 @@ fn alt_number_solos_the_channel() {
     h.run();
     assert_eq!(h.state().actions.len(), before);
 }
+
+#[test]
+fn volume_caption_and_value_never_overlap() {
+    for width in [440.0, 520.0, 640.0, 1440.0] {
+        for db in [0.0, -12.0, -59.0, anyplay_ui::model::VOLUME_OFF_DB] {
+            let mut h = panel(volume_model(db), [width, 900.0]);
+            h.run();
+            let rects = text_rects(&h);
+            let value = meters::volume_text(db);
+            let v = rects
+                .iter()
+                .find(|(t, _)| *t == value)
+                .unwrap_or_else(|| panic!("{width} {value}: {rects:?}"))
+                .1;
+            if let Some((_, c)) = rects.iter().find(|(t, _)| t == labels::VOLUME) {
+                assert!(c.right() < v.left(), "{width} {db}: {c:?} {v:?}");
+            }
+        }
+    }
+}
