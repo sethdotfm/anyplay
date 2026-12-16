@@ -17,11 +17,14 @@ pub enum Cmd {
     ShuttleForward,
     /// J: backward, one speed step faster with each press.
     PlayBackward,
+    /// PAUSE and K: pause, and a press while paused goes to the first frame.
     Stop,
     StepForward,
     StepBack,
     GoToStart,
     GoToEnd,
+    /// Return: the first frame of the file, with the play state and speed kept.
+    Restart,
     /// Seconds. A press on the timeline, a fault, the end of a drag.
     SeekTo(f64),
     /// Seconds. The pointer drags on the timeline: the seeks are rate limited.
@@ -46,7 +49,7 @@ pub fn scrub_mode(m: anyplay_ui::model::ScrubMode) -> ScrubMode {
 /// the keys cannot differ in the speed rule.
 pub fn cmd_for(action: &Action) -> Option<Cmd> {
     Some(match action {
-        Action::Pause => Cmd::Toggle,
+        Action::Pause => Cmd::Stop,
         Action::PlayBackward => Cmd::PlayBackward,
         Action::ShuttleForward => Cmd::ShuttleForward,
         Action::StepForward => Cmd::StepForward,
@@ -69,6 +72,7 @@ pub fn apply(t: &mut Transport, b: &impl Backend, cmd: Cmd, now: f64) -> Result<
         Cmd::StepBack => t.step_back(b, now),
         Cmd::GoToStart => t.go_to_start(b, now),
         Cmd::GoToEnd => t.go_to_end(b, now),
+        Cmd::Restart => t.restart(b, now),
         Cmd::SeekTo(s) => t.seek(b, s, now),
         Cmd::Scrub(s) => t.scrub(b, s, now),
         Cmd::SetScrub(m) => {

@@ -8,6 +8,7 @@ use egui::{
 /// A drawn symbol that replaces the label. The label stays the accessible name and the hover text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
+    Play,
     Pause,
     Backward,
     Forward,
@@ -25,6 +26,7 @@ impl Icon {
         let tri_l = |x: f32, w: f32| vec![(x, -7.0), (x, 7.0), (x - w, 0.0)];
         let bar = |x: f32| vec![(x, -7.0), (x + 2.0, -7.0), (x + 2.0, 7.0), (x, 7.0)];
         match self {
+            Icon::Play => vec![tri_r(-5.0, 12.0)],
             Icon::Pause => vec![bar(-5.0), bar(3.0)],
             Icon::Backward => vec![tri_l(0.0, 9.0), tri_l(9.0, 9.0)],
             Icon::Forward => vec![tri_r(-9.0, 9.0), tri_r(0.0, 9.0)],
@@ -32,16 +34,37 @@ impl Icon {
             Icon::StepBack => vec![tri_l(8.0, 12.0), bar(-8.0)],
             Icon::ToStart => vec![bar(-9.0), tri_l(8.0, 13.0)],
             Icon::ToEnd => vec![bar(7.0), tri_r(-8.0, 13.0)],
-            // A ring with an arrow head on its top edge.
-            Icon::Loop => vec![
-                vec![(-8.0, -6.0), (8.0, -6.0), (8.0, -4.0), (-8.0, -4.0)],
-                vec![(-8.0, 4.0), (8.0, 4.0), (8.0, 6.0), (-8.0, 6.0)],
-                vec![(-8.0, -4.0), (-6.0, -4.0), (-6.0, 4.0), (-8.0, 4.0)],
-                vec![(6.0, -4.0), (8.0, -4.0), (8.0, 4.0), (6.0, 4.0)],
-                tri_r(-1.0, 6.0),
-            ],
+            Icon::Loop => loop_polygons(),
         }
     }
+}
+
+/// A closed circular arrow: a ring of quads open at the top left, with a head at its end.
+fn loop_polygons() -> Vec<Vec<(f32, f32)>> {
+    const SEGMENTS: usize = 14;
+    const OUTER: f32 = 8.0;
+    const INNER: f32 = 5.5;
+    // Radians, y down, so a larger angle runs clockwise on the screen.
+    let start = 30f32.to_radians();
+    let end = 300f32.to_radians();
+    let at = |r: f32, a: f32| (r * a.cos(), r * a.sin());
+    let mut out: Vec<Vec<(f32, f32)>> = (0..SEGMENTS)
+        .map(|i| {
+            let a0 = start + (end - start) * i as f32 / SEGMENTS as f32;
+            let a1 = start + (end - start) * (i + 1) as f32 / SEGMENTS as f32;
+            vec![at(OUTER, a0), at(OUTER, a1), at(INNER, a1), at(INNER, a0)]
+        })
+        .collect();
+    let mid = (OUTER + INNER) / 2.0;
+    let (tx, ty) = (-end.sin(), end.cos());
+    let (px, py) = at(mid, end);
+    let (rx, ry) = (end.cos(), end.sin());
+    out.push(vec![
+        (px + rx * 4.5, py + ry * 4.5),
+        (px - rx * 4.5, py - ry * 4.5),
+        (px + tx * 6.0, py + ty * 6.0),
+    ]);
+    out
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

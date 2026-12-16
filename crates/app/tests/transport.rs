@@ -32,6 +32,7 @@ fn keymap_complete() {
     assert_eq!(find(Key::Space, NONE), Binding::Transport(Cmd::Toggle));
     assert_eq!(find(Key::L, NONE), Binding::Transport(Cmd::ShuttleForward));
     assert_eq!(find(Key::K, NONE), Binding::Transport(Cmd::Stop));
+    assert_eq!(find(Key::Enter, NONE), Binding::Transport(Cmd::Restart));
     assert_eq!(find(Key::J, NONE), Binding::Transport(Cmd::PlayBackward));
     assert_eq!(
         find(Key::ArrowRight, NONE),
@@ -141,6 +142,7 @@ fn keys_ignored_in_text_field() {
         Key::L,
         Key::ArrowLeft,
         Key::Home,
+        Key::Enter,
     ] {
         assert!(
             frame(&ctx, vec![key_event(k, NONE, false)], true).is_empty(),
@@ -560,10 +562,8 @@ fn keys_follow_the_same_speed_ladder() {
         (true, -4.0),
     ];
     assert_eq!(keys, want);
-    // Space and the PAUSE button are one command, and K only pauses.
-    assert_eq!(
-        key_cmd(Key::Space),
-        transport::cmd_for(&Action::Pause).unwrap()
-    );
+    // The PAUSE button and K are one command. Space keeps its own: pause or play.
+    assert_eq!(key_cmd(Key::K), transport::cmd_for(&Action::Pause).unwrap());
     assert_eq!(key_cmd(Key::K), Cmd::Stop);
+    assert_eq!(key_cmd(Key::Space), Cmd::Toggle);
 }
