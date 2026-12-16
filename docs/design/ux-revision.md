@@ -313,7 +313,7 @@ Tickets 075 to 079 move no region and can go to the operator as one early build 
 
 ## H. Styling: Belay Lab UI
 
-The product owner chose Belay Lab UI for the styling on 2026-12-15. Source: https://raw.githubusercontent.com/belaylab/ui/refs/heads/main/llms.txt, with `GUIDE.md` and `css/bl.tokens.css` from https://github.com/belaylab/ui (Unlicense; fonts SIL OFL 1.1). Pinned at tag v0.2.3 (2026-12-16; first pinned at commit `ed309eca7de6`). Belay Lab UI is a web kit, so AnyPlay takes its tokens and rules, not its CSS: `theme.rs` holds the dark values below (and the light values, in `DESIGN.md` `colors-light`), and the egui widgets follow the rules. Where this section and sections A to G disagree about color, type, radius, spacing or state style, this section wins. Sections A to G still own layout, sizes of regions, label text and behavior.
+The product owner chose Belay Lab UI for the styling on 2026-12-15. Source: https://raw.githubusercontent.com/belaylab/ui/refs/heads/main/llms.txt, with `GUIDE.md` and `css/bl.tokens.css` from https://github.com/belaylab/ui (Unlicense; fonts SIL OFL 1.1). Pinned at tag v0.2.4 (2026-12-16; first pinned at commit `ed309eca7de6`). Belay Lab UI is a web kit, so AnyPlay takes its tokens and rules, not its CSS: `theme.rs` holds the dark values below (and the light values, in `DESIGN.md` `colors-light`), and the egui widgets follow the rules. Where this section and sections A to G disagree about color, type, radius, spacing or state style, this section wins. Sections A to G still own layout, sizes of regions, label text and behavior.
 
 ### Theme and density
 
@@ -339,7 +339,7 @@ The product owner chose Belay Lab UI for the styling on 2026-12-15. Source: http
 | `select-cyan` #4cc2d9 | `accent` (focus and items selected to act on only) | #45bdf0, hover #7dd1f5 |
 | (location: selected tab) | `current` | #ffffff |
 | (value: pressed, on, selected segment) | `latch`, ink `text-on-latch` | #a9b0ba, ink #17191c |
-| `caution-amber` #e8a33a | `status-warn`, fill `status-warn-fill`, lamp `lamp-warn` | #f5d60a, fill #f5d60a, lamp #ffd60a |
+| `caution-amber` #e8a33a | `status-warn`, fill `status-warn-fill`, lamp `lamp-warn` | #facc15, fill #facc15, lamp #facc15 |
 | `warning-red` #ef5350 | `status-error`, lamp `lamp-error` | #ff7b7f, lamp #ff5257 |
 | (new) no data, kept for later use | `status-idle`, lamp `lamp-idle` | #c59bff, lamp #b57bff |
 | (new) info | `status-info` | #45bdf0 |

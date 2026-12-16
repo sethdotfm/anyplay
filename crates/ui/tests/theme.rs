@@ -409,9 +409,9 @@ fn theme_uses_belay_dark_values() {
         ("current", "#ffffff"),
         ("latch", "#a9b0ba"),
         ("text-on-latch", "#17191c"),
-        ("status-warn", "#f5d60a"),
-        ("status-warn-fill", "#f5d60a"),
-        ("lamp-warn", "#ffd60a"),
+        ("status-warn", "#facc15"),
+        ("status-warn-fill", "#facc15"),
+        ("lamp-warn", "#facc15"),
         ("status-error", "#ff7b7f"),
         ("lamp-error", "#ff5257"),
         ("status-idle", "#c59bff"),
@@ -755,8 +755,10 @@ fn light_status_warn_follows_belay_0_2_3() {
     assert_eq!(theme::LIGHT.status_warn, parse_hex("#7e5e01"));
     let fm = front_matter();
     assert_eq!(group(&fm, "colors-light")["status-warn"], "#7e5e01");
-    // Dark warn and the yellow fills are unchanged.
-    assert_eq!(theme::DARK.status_warn, parse_hex("#f5d60a"));
+    // Dark warn, its fill and its lamp are one yellow (v0.2.4).
+    assert_eq!(theme::DARK.status_warn, parse_hex("#facc15"));
+    assert_eq!(theme::DARK.status_warn_fill, parse_hex("#facc15"));
+    assert_eq!(theme::DARK.lamp_warn, parse_hex("#facc15"));
     assert_eq!(theme::LIGHT.status_warn_fill, parse_hex("#facc15"));
     assert_eq!(theme::LIGHT.lamp_warn, parse_hex("#facc15"));
 }

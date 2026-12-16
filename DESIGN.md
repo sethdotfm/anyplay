@@ -22,9 +22,9 @@ colors:
   latch: "#a9b0ba"
   text-on-latch: "#17191c"
   text-on-accent: "#0f1012"
-  status-warn: "#f5d60a"
-  status-warn-fill: "#f5d60a"
-  lamp-warn: "#ffd60a"
+  status-warn: "#facc15"
+  status-warn-fill: "#facc15"
+  lamp-warn: "#facc15"
   status-error: "#ff7b7f"
   lamp-error: "#ff5257"
   status-idle: "#c59bff"
@@ -415,13 +415,13 @@ The rejected look: the consumer media player with full-bleed video, floating tra
 
 ## Colors
 
-Restrained, by function: neutrals carry the whole window, a few state colours carry meaning only. Values are the dark values of Belay Lab UI (tag v0.2.3, density 2). The front matter `colors-light` lists the light values of the same kit. They apply when the operator sets THEME to LIGHT, or to SYSTEM on a light OS. Light text, muted text and every state text color have at least 4.5:1 on the light surfaces; yellow fills (`status-warn-fill`, `lamp-warn`) carry dark ink and never carry yellow text. One exception: the light `status-warn` (#7e5e01) reaches 4.38:1 on `surface-hover`, so there it needs 3:1. It is large, bold caption text there and always has a word with it. The `ap-` tokens are the same in both themes: the video surround and the alpha backdrops stay dark. The prose below names the dark values.
+Restrained, by function: neutrals carry the whole window, a few state colours carry meaning only. Values are the dark values of Belay Lab UI (tag v0.2.4, density 2). The front matter `colors-light` lists the light values of the same kit. They apply when the operator sets THEME to LIGHT, or to SYSTEM on a light OS. Light text, muted text and every state text color have at least 4.5:1 on the light surfaces; yellow fills (`status-warn-fill`, `lamp-warn`) carry dark ink and never carry yellow text. One exception: the light `status-warn` (#7e5e01) reaches 4.38:1 on `surface-hover`, so there it needs 3:1. It is large, bold caption text there and always has a word with it. The `ap-` tokens are the same in both themes: the video surround and the alpha backdrops stay dark. The prose below names the dark values.
 
 ### Accent and state
 - **Accent** (#45bdf0, hover #7dd1f5): focus, and items the operator selects to act on (a hovered drop zone, the IN to OUT range, a pressed sidebar entry). Never a fault, and never a location or a value.
 - **Current** (#ffffff): the location. The selected tab: white text and a 2px white line, no fill.
 - **Latch** (#a9b0ba, ink `text-on-latch` #17191c): a value that is on. Latched buttons and segments, the selected meter mode, the SPEED button while its dial is open, the soloed channel label. The monitor marks L and R use `current`.
-- **Status warn** (#f5d60a, lamp #ffd60a): a condition the operator must check. Silent channel, true peak above the limit (default −1 dBTP), colour tags assumed, dropped frames.
+- **Status warn** (#facc15, lamp #facc15): a condition the operator must check. Silent channel, true peak above the limit (default −1 dBTP), colour tags assumed, dropped frames.
 - **Status error** (#ff7b7f, lamp #ff5257): a condition that is wrong. Clip (sample peak at or above −0.1 dBFS; integer PCM never decodes to exactly 0), decode error, file not readable.
 - **Lamps**: the alarm level bar and the timeline fault marks use `lamp-warn` and `lamp-error`. Text uses `status-warn` and `status-error`.
 - **Idle** (#c59bff) and **info** (#45bdf0), **confirm** (#5ccf8f): kept for later use. Nothing draws them yet.

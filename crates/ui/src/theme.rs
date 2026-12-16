@@ -30,9 +30,9 @@ pub const CURRENT: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
 pub const LATCH: Color32 = Color32::from_rgb(0xa9, 0xb0, 0xba);
 pub const TEXT_ON_LATCH: Color32 = Color32::from_rgb(0x17, 0x19, 0x1c);
 pub const TEXT_ON_ACCENT: Color32 = Color32::from_rgb(0x0f, 0x10, 0x12);
-pub const STATUS_WARN: Color32 = Color32::from_rgb(0xf5, 0xd6, 0x0a);
-pub const STATUS_WARN_FILL: Color32 = Color32::from_rgb(0xf5, 0xd6, 0x0a);
-pub const LAMP_WARN: Color32 = Color32::from_rgb(0xff, 0xd6, 0x0a);
+pub const STATUS_WARN: Color32 = Color32::from_rgb(0xfa, 0xcc, 0x15);
+pub const STATUS_WARN_FILL: Color32 = Color32::from_rgb(0xfa, 0xcc, 0x15);
+pub const LAMP_WARN: Color32 = Color32::from_rgb(0xfa, 0xcc, 0x15);
 pub const STATUS_ERROR: Color32 = Color32::from_rgb(0xff, 0x7b, 0x7f);
 pub const LAMP_ERROR: Color32 = Color32::from_rgb(0xff, 0x52, 0x57);
 // No data. Kept for later use: AnyPlay shows no-data words as warn for now.
