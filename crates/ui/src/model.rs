@@ -708,6 +708,9 @@ pub struct Loudness {
     pub short_term_lufs: Option<f32>,
     pub integrated_lufs: Option<f32>,
     pub true_peak_dbtp: Option<f32>,
+    /// Seconds in the file where INTEGRATED and TRUE PEAK start counting: the last seek, reset
+    /// or IN. `None` shows no span line.
+    pub counted_from: Option<f64>,
 }
 
 /// The whole-file loudness of one source, from the loudness scan (SPEC 7.8).

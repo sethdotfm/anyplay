@@ -65,6 +65,7 @@ pub fn loudness() -> Loudness {
         short_term_lufs: Some(-23.0),
         integrated_lufs: Some(-23.1),
         true_peak_dbtp: Some(-4.0),
+        counted_from: Some(0.0),
     }
 }
 

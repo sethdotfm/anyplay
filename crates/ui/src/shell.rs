@@ -14,10 +14,11 @@ use egui::{Align, Color32, CursorIcon, Layout, Pos2, Rect, Sense, Stroke, Ui, Ui
 pub const TOP_BAR_HEIGHT: f32 = theme::TOP_BAR_HEIGHT;
 pub const TIMELINE_BAND_HEIGHT: f32 = 52.0;
 pub const TRANSPORT_BAND_HEIGHT: f32 = 88.0;
-/// Source caption and the four cells with their padding.
-pub const LOUDNESS_SECTION_HEIGHT: f32 = 106.0;
-/// The part of the right column that the tab area gets while the meter bars stay at their minimum or more.
-pub const TABS_SHARE: f32 = 0.5;
+/// Two caption lines and the 2 x 2 grid of cells with their padding.
+pub const LOUDNESS_SECTION_HEIGHT: f32 = 128.0;
+/// The tab strip and the 180 px of tab content with their padding. Spare height above this and
+/// the meter minimum is shared equally between the two.
+pub const TABS_MIN_HEIGHT: f32 = theme::TAB_H + 180.0 + 2.0 * theme::SPACE_2;
 
 /// Names the events of one sidebar entry: the same kind and channel set. A timeline mark and a
 /// sidebar entry link through it.
@@ -186,10 +187,11 @@ impl Regions {
         );
         let picture =
             Rect::from_min_max(alarms.right_top(), Pos2::new(left.right(), timeline.top()));
-        // The tab area gets its share first, then the bars take what is left above their minimum.
-        let meters_height = (right.height() * (1.0 - TABS_SHARE) - LOUDNESS_SECTION_HEIGHT)
-            .max(meters::section_height(theme::METER_BAR_MIN_HEIGHT))
-            .min(right.height());
+        // The mode row and the loudness band are fixed. Spare height goes half to the bars and half to the tabs.
+        let meters_min = meters::section_height(theme::METER_BAR_MIN_HEIGHT);
+        let spare =
+            (right.height() - LOUDNESS_SECTION_HEIGHT - meters_min - TABS_MIN_HEIGHT).max(0.0);
+        let meters_height = (meters_min + spare / 2.0).min(right.height());
         let meters = Rect::from_min_size(right.min, vec2(right.width(), meters_height));
         let loudness = Rect::from_min_size(
             meters.left_bottom(),

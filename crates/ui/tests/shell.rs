@@ -363,6 +363,7 @@ fn view_model_covers_spec() {
         short_term_lufs,
         integrated_lufs,
         true_peak_dbtp,
+        counted_from,
     } = Loudness::default();
     let _ = (
         source,
@@ -370,6 +371,7 @@ fn view_model_covers_spec() {
         short_term_lufs,
         integrated_lufs,
         true_peak_dbtp,
+        counted_from,
     );
 
     // Every state of SPEC 9 with an annunciator. No wildcard: a new state breaks the build.
@@ -694,19 +696,26 @@ fn right_column_double_click_resets_width() {
 }
 
 #[test]
-fn tabs_area_taller_than_before() {
-    // The tab area of the 480 px column with its fixed 364 px meters section.
-    let before = [374.0, 194.0];
-    for (size, before) in SIZES.into_iter().zip(before) {
+fn spare_height_is_shared_between_bars_and_tabs() {
+    for size in SIZES {
         let h = harness(testing::normal_file(), size);
         let r = regions(&h);
+        let meters_min = anyplay_ui::panels::meters::section_height(theme::METER_BAR_MIN_HEIGHT);
         assert!(
-            r.tabs.height() >= 0.4 * r.right.height(),
-            "{size:?}: tabs {} of {}",
-            r.tabs.height(),
-            r.right.height()
+            r.tabs.height() >= anyplay_ui::shell::TABS_MIN_HEIGHT,
+            "{size:?}: tabs {}",
+            r.tabs.height()
         );
-        assert!(r.tabs.height() > before, "{size:?}: {}", r.tabs.height());
+        // Spare height is shared equally between the bars and the tab content.
+        assert!(
+            ((r.meters.height() - meters_min)
+                - (r.tabs.height() - anyplay_ui::shell::TABS_MIN_HEIGHT))
+                .abs()
+                < 0.01,
+            "{size:?}: meters {} tabs {}",
+            r.meters.height(),
+            r.tabs.height()
+        );
         // The three sections tile the column, top to bottom.
         assert_eq!(r.meters.top(), r.right.top());
         assert_eq!(r.loudness.top(), r.meters.bottom());

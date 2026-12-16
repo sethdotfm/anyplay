@@ -37,7 +37,11 @@ fn press(h: &mut Harness<Panel>, p: Pos2) {
 }
 
 fn layout(n: usize) -> meters::Layout {
-    meters::layout(regions(SIZE).meters, n)
+    layout_at(SIZE, n)
+}
+
+fn layout_at(size: [f32; 2], n: usize) -> meters::Layout {
+    meters::layout(regions(size).meters, n)
 }
 
 fn is_grey(c: Color32) -> bool {
@@ -93,8 +97,13 @@ fn meters_16_and_32_fit() {
     }
 }
 
+/// The joined segments draw the chosen one 1 px wider than its slot, so the stroke is found by its centre.
 fn selected(h: &Harness<Panel>, label: &str) -> bool {
-    strokes_at(h, h.get_by_label(label).rect()).contains(&theme::LATCH)
+    let centre = h.get_by_label(label).rect().center();
+    shapes(h).into_iter().any(|s| match s {
+        egui::Shape::Rect(r) => r.stroke.color == theme::LATCH && r.rect.contains(centre),
+        _ => false,
+    })
 }
 
 #[test]
@@ -122,17 +131,122 @@ fn mode_row_default_solo() {
 }
 
 #[test]
-fn mode_buttons_are_compact_and_share_the_row() {
+fn reset_is_apart_from_the_modes() {
     let h = panel(model(8), SIZE);
+    let rect = |label: &str| h.get_by_label(label).rect();
+    let (solo, mute, monitor, reset) = (
+        rect(labels::SOLO),
+        rect(labels::MUTE),
+        rect(labels::MONITOR),
+        rect(labels::RESET),
+    );
+    // The three modes are one joined control: no gap between them.
+    assert!(
+        (mute.left() - solo.right()).abs() <= 1.0,
+        "{solo:?} {mute:?}"
+    );
+    assert!((monitor.left() - mute.right()).abs() <= 1.0);
+    // RESET is a separate button at the right end of the row.
+    assert!(
+        reset.left() - monitor.right() >= 40.0,
+        "{monitor:?} {reset:?}"
+    );
+    let section = regions(SIZE).meters;
+    assert!((reset.right() - (section.right() - theme::SPACE_5)).abs() <= 1.0);
+    assert!(!selected(&h, labels::RESET));
+    assert_eq!(layout(8).reset, reset);
+}
+
+#[test]
+fn meter_bar_is_at_most_40_px_wide() {
+    for n in [1, 2, 8, 16, 32] {
+        let l = layout(n);
+        for c in &l.channels {
+            assert!(c.bar.width() <= theme::METER_BAR_MAX_WIDTH + 0.01, "{n}");
+        }
+        for pair in l.channels.windows(2) {
+            assert!(
+                (pair[1].bar.left() - pair[0].bar.right() - 2.0).abs() < 0.01,
+                "bars are 2 px apart"
+            );
+        }
+    }
+    assert_eq!(theme::METER_BAR_MAX_WIDTH, 40.0);
+    // Two channels stay at 40 px, not two slabs that fill the column.
+    assert_eq!(layout(2).channels[0].bar.width(), 40.0);
+    assert!(layout(16).channels[0].bar.width() < 40.0);
+}
+
+#[test]
+fn meter_scale_has_unit() {
+    let mut h = panel(model(8), SIZE);
+    h.run();
     let l = layout(8);
-    for (rect, label) in
-        l.modes
-            .iter()
-            .zip([labels::SOLO, labels::MUTE, labels::MONITOR, labels::RESET])
-    {
-        let r = h.get_by_label(label).rect();
-        assert_eq!(r.height(), theme::CONTROL_H);
-        assert!((r.left() - rect.left()).abs() < 0.01 && (r.width() - rect.width()).abs() < 0.01);
+    let (_, unit) = text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t == labels::DBFS)
+        .expect("dBFS under the scale");
+    assert!(unit.top() >= l.channels[0].bar.bottom(), "{unit:?}");
+    assert!(unit.bottom() <= l.brackets.top());
+    assert!(unit.left() >= l.scale.left() && unit.right() <= l.scale.right());
+}
+
+#[test]
+fn scale_labels_do_not_overlap_at_min_height() {
+    // 1280 x 600 is short enough that the bars sit at the 120 px minimum.
+    let size = [1280.0, 600.0];
+    assert_eq!(layout_at(size, 8).channels[0].bar.height(), 120.0);
+    let mut h = panel(model(8), size);
+    h.run();
+    let marks = [
+        "0",
+        "\u{2212}6",
+        "\u{2212}12",
+        "\u{2212}20",
+        "\u{2212}30",
+        "\u{2212}40",
+        "\u{2212}60",
+    ];
+    let mut rects: Vec<Rect> = text_rects(&h)
+        .into_iter()
+        .filter(|(t, _)| marks.contains(&t.as_str()))
+        .map(|(_, r)| r)
+        .collect();
+    assert_eq!(rects.len(), marks.len());
+    rects.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    for pair in rects.windows(2) {
+        assert!(
+            pair[0].bottom() <= pair[1].top() + 0.01,
+            "{:?} touches {:?}",
+            pair[0],
+            pair[1]
+        );
+    }
+}
+
+#[test]
+fn channel_numbers_stagger_above_16_channels() {
+    let y = |h: &Harness<Panel>, n: usize| {
+        text_rects(h)
+            .into_iter()
+            .find(|(t, _)| *t == n.to_string())
+            .unwrap_or_else(|| panic!("number {n}"))
+            .1
+            .top()
+    };
+    for (count, staggered) in [(16, false), (17, true), (32, true)] {
+        let mut h = panel(model(count), SIZE);
+        h.run();
+        let dy = y(&h, 2) - y(&h, 1);
+        if staggered {
+            assert!((dy - 14.0).abs() < 1.0, "{count}: {dy}");
+            assert!((y(&h, 3) - y(&h, 1)).abs() < 0.01);
+        } else {
+            assert!(dy.abs() < 0.01, "{count}: {dy}");
+        }
+        // The track bracket sits 4 px under the numbers.
+        let l = layout(count);
+        assert!((l.brackets.top() - l.channels[0].column.bottom() - 4.0).abs() < 0.01);
     }
 }
 
@@ -510,7 +624,7 @@ fn meters_show_no_audio_note() {
         (r.center().x - section.center().x).abs() < 2.0,
         "{r:?} in {section:?}"
     );
-    assert!(r.top() > layout(0).modes[0].bottom());
+    assert!(r.top() > layout(0).modes.bottom());
     let l = layout(0);
     assert!(l.channels.is_empty());
     assert!(
@@ -553,7 +667,7 @@ fn loudness_cells_units() {
         assert!(all.contains(&caption.to_string()), "{caption}");
     }
     assert!(
-        all.contains(&"CH 1+2".to_string()),
+        all.contains(&"LOUDNESS \u{00b7} CH 1+2".to_string()),
         "source caption: {all:?}"
     );
     for value in [
@@ -697,8 +811,9 @@ fn loudness_cells_blank_without_audio() {
         "a number shows: {all:?}"
     );
     assert!(
-        !all.contains(&"CH 1+2".to_string()),
-        "a source without audio"
+        !all.iter()
+            .any(|t| t.contains("CH 1+2") || t.contains("INTEGRATED \u{00b7}")),
+        "a source or a span without audio: {all:?}"
     );
     assert_eq!(text_color(&h, labels::NO_VALUE), Some(theme::TEXT_MUTED));
 
@@ -754,7 +869,106 @@ fn meters_scale_to_min_bar_height() {
     })
     .collect();
     assert_eq!(bars[0], theme::METER_BAR_MIN_HEIGHT);
-    assert_eq!(bars[1], theme::METER_BAR_MIN_HEIGHT);
+    // At 1280 x 720 only 26 px are spare, and the bars take half of them.
+    assert_eq!(bars[1], theme::METER_BAR_MIN_HEIGHT + 13.0);
     assert!(bars[2] > bars[1], "{bars:?}");
     assert!(bars[3] > bars[2], "{bars:?}");
+}
+
+fn caption_model() -> ViewModel {
+    let mut vm = testing::normal_file();
+    // 01:00:12:05 at 12.0 s and 25 fps, 120 s long.
+    vm.loudness.counted_from = Some(2.0);
+    vm
+}
+
+#[test]
+fn loudness_caption_names_the_span() {
+    let mut h = loud(caption_model());
+    h.run();
+    let all = texts(&h);
+    assert!(
+        all.contains(&"LOUDNESS \u{00b7} CH 1+2".to_string()),
+        "{all:?}"
+    );
+    assert!(
+        all.contains(&"INTEGRATED \u{00b7} FROM 01:00:02:05".to_string()),
+        "{all:?}"
+    );
+    // Both caption lines sit above the cells.
+    let cells = loudness::cells(regions(SIZE).loudness);
+    for (t, r) in text_rects(&h) {
+        if t.starts_with("LOUDNESS") || t.starts_with("INTEGRATED \u{00b7}") {
+            assert!(r.bottom() <= cells[0].top(), "{t}");
+        }
+    }
+}
+
+#[test]
+fn loudness_caption_names_in_and_out_with_a_range() {
+    let mut vm = caption_model();
+    vm.range.set_in(20.0, 120.0);
+    vm.range.set_out(50.0, 120.0);
+    let mut h = loud(vm);
+    h.run();
+    let all = texts(&h);
+    assert!(
+        all.contains(&"INTEGRATED \u{00b7} IN 01:00:20:05 TO OUT 01:00:50:05".to_string()),
+        "{all:?}"
+    );
+    assert!(!all.iter().any(|t| t.contains("FROM")));
+}
+
+#[test]
+fn loudness_cells_fit_at_min_column() {
+    // 880 wide puts the right column at its 440 px minimum.
+    let size = [880.0, 800.0];
+    assert_eq!(regions(size).right.width(), theme::RIGHT_COLUMN_MIN_WIDTH);
+    let mut vm = caption_model();
+    vm.range.set_in(20.0, 120.0);
+    vm.range.set_out(50.0, 120.0);
+    vm.loudness.momentary_lufs = Some(-59.9);
+    vm.loudness.short_term_lufs = Some(-59.9);
+    vm.loudness.integrated_lufs = Some(-59.9);
+    vm.loudness.true_peak_dbtp = Some(12.3);
+    let mut h = harness(vm, size, |r| r.loudness, loudness::show);
+    h.run();
+    let section = regions(size).loudness;
+    let cells = loudness::cells(section);
+    let all = text_rects(&h);
+    for cell in cells {
+        let inside: Vec<&(String, Rect)> = all
+            .iter()
+            .filter(|(_, r)| cell.contains(r.center()))
+            .collect();
+        assert!(
+            inside.len() >= 3,
+            "caption, value and unit in {cell:?}: {inside:?}"
+        );
+        for (t, r) in &inside {
+            assert!(
+                r.left() >= cell.left() && r.right() <= cell.right() - 1.0,
+                "{t} {r:?} leaves {cell:?}"
+            );
+        }
+        for pair in inside.windows(2) {
+            assert!(
+                pair[0].1.right() <= pair[1].1.left() + 0.01,
+                "{pair:?} touch"
+            );
+        }
+    }
+    // The longest caption line fits the column.
+    let (_, line) = all
+        .iter()
+        .find(|(t, _)| t.starts_with("INTEGRATED \u{00b7} IN"))
+        .unwrap();
+    assert!(
+        line.right() <= section.right() - theme::SPACE_5 + 0.01,
+        "{line:?}"
+    );
+    // The grid is 2 x 2: two cells on each row.
+    assert_eq!(cells[0].top(), cells[1].top());
+    assert_eq!(cells[2].top(), cells[3].top());
+    assert!(cells[2].top() >= cells[0].bottom());
 }

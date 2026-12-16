@@ -8,6 +8,7 @@ use crate::live::{self, Capture, Memory, Selection};
 use crate::measure::{HeaderProbe, Measure, NoTools, Tools, Wake};
 use crate::transport::{Cmd, TimeBase, TransportState, snap_rate};
 use anyplay_capture::{Camera, Devices, Media, Mode, Pending, Permission, Requester};
+use anyplay_meters::range::{Gated, RangeLoudness, Span};
 use anyplay_player::live::{LiveError, LiveRequest, Permissions};
 use anyplay_player::video_info::VideoReport;
 use anyplay_probe::{MediaInfo, start_timecode};
@@ -197,6 +198,8 @@ pub struct Session {
     transient: Vec<(FaultKind, Instant)>,
     /// The IN and OUT points. Not saved: they last until the file closes.
     range: Range,
+    /// What INTEGRATED and TRUE PEAK show with a range.
+    range_loudness: RangeLoudness,
     live: LiveCtx,
 }
 
@@ -261,6 +264,7 @@ impl Session {
             drops: DropLog::default(),
             transient: Vec::new(),
             range: Range::default(),
+            range_loudness: RangeLoudness::default(),
             live: LiveCtx {
                 capture: Arc::new(live::SystemCapture),
                 access: Arc::new(live::NoAccess),
@@ -405,11 +409,29 @@ impl Session {
 
     /// The meters, the loudness cells and the audio faults for the view model.
     pub fn audio_view(&mut self, limit_dbtp: f32) -> AudioView {
-        let position = self.transport().position;
-        match self.player.as_ref().and_then(|p| p.audio()) {
-            Some(snap) => self.audio.view(&snap, limit_dbtp, position),
-            None => AudioView::none(),
+        let t = self.transport();
+        let Some(snap) = self.player.as_ref().and_then(|p| p.audio()) else {
+            return AudioView::none();
+        };
+        let mut view = self.audio.view(&snap, limit_dbtp, t.position);
+        let span = self.range.is_set().then(|| Span {
+            start: self.range.start(),
+            end: self.range.end(t.duration),
+        });
+        let step = self.range_loudness.step(span, t.position);
+        if step.restart_graph
+            && let Some(p) = self.player.as_mut()
+        {
+            p.audio_command(AudioCmd::RestartLoudness);
         }
+        let shown = self.range_loudness.gate(Gated {
+            integrated_lufs: view.loudness.integrated_lufs,
+            true_peak_dbtp: view.loudness.true_peak_dbtp,
+        });
+        view.loudness.integrated_lufs = shown.integrated_lufs;
+        view.loudness.true_peak_dbtp = shown.true_peak_dbtp;
+        view.loudness.counted_from = self.range_loudness.from();
+        view
     }
 
     pub fn player_ref(&self) -> Option<&(dyn Player + 'static)> {

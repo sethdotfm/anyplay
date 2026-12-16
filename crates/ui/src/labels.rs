@@ -1,6 +1,6 @@
 //! Every user-visible string. Words come from SPEC 7.13 and are checked against
 //! `approved_words.txt` by `tests/labels.rs`. A new label needs a SPEC 7 or 9 edit in the same commit.
-//! `{n}`, `{a}`, `{b}` and `{layout}` are filled by the helpers at the end of the file.
+//! `{n}`, `{a}`, `{b}`, `{s}`, `{t}` and `{layout}` are filled by the helpers at the end of the file.
 
 macro_rules! labels {
     ($($group:ident { $($name:ident = $text:expr;)* })*) => {
@@ -145,6 +145,10 @@ labels! {
         MOMENTARY = "MOMENTARY";
         SHORT_TERM = "SHORT-TERM";
         INTEGRATED = "INTEGRATED";
+        LOUDNESS = "LOUDNESS";
+        LOUDNESS_SOURCE = "LOUDNESS · {s}";
+        INTEGRATED_FROM = "INTEGRATED · FROM {t}";
+        INTEGRATED_IN_OUT = "INTEGRATED · IN {a} TO OUT {b}";
         TRUE_PEAK = "TRUE PEAK";
         LOUDNESS_RANGE = "LOUDNESS RANGE";
         SAMPLE_PEAK = "SAMPLE PEAK";
@@ -281,6 +285,20 @@ pub fn from_time(time: &str) -> String {
 
 pub fn analyzed_range(a: &str, b: &str) -> String {
     ANALYZED_RANGE.replace("{a}", a).replace("{b}", b)
+}
+
+pub fn loudness_source(source: &str) -> String {
+    LOUDNESS_SOURCE.replace("{s}", source)
+}
+
+pub fn integrated_from(time: &str) -> String {
+    INTEGRATED_FROM.replace("{t}", time)
+}
+
+pub fn integrated_in_out(in_time: &str, out_time: &str) -> String {
+    INTEGRATED_IN_OUT
+        .replace("{a}", in_time)
+        .replace("{b}", out_time)
 }
 
 pub fn to_time(time: &str) -> String {
