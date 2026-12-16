@@ -101,9 +101,22 @@ pub fn ruler_label(t: &Transport, seconds: f64) -> String {
 /// The time from `position` to the end with a minus sign, as `HH:MM:SS:FF` when the frame rate is
 /// known and `HH:MM:SS` rounded up otherwise.
 pub fn to_end_text(t: &Transport, position: f64) -> String {
-    let left = (t.duration - position).max(0.0);
+    format!(
+        "{}{}",
+        labels::MINUS,
+        time_text(t, (t.duration - position).max(0.0))
+    )
+}
+
+/// The whole duration, in the same form as the time left so their digits line up.
+pub fn runtime_text(t: &Transport) -> String {
+    time_text(t, t.duration.max(0.0))
+}
+
+/// `HH:MM:SS:FF`, or `HH:MM:SS` rounded up without a frame rate.
+fn time_text(t: &Transport, left: f64) -> String {
     let rate = t.frame_rate.filter(|r| r.is_finite() && *r >= 1.0);
-    let body = match rate {
+    match rate {
         Some(rate) => {
             let nominal = rate.round() as u64;
             let n = (left * rate).round() as u64;
@@ -111,8 +124,7 @@ pub fn to_end_text(t: &Transport, position: f64) -> String {
             clock::hms_frames(s, ':', n % nominal)
         }
         None => clock::hms((left - 1e-6).max(0.0).ceil() as u64),
-    };
-    format!("{}{body}", labels::MINUS)
+    }
 }
 
 /// `MM:SS`, or `H:MM:SS` when `hours`.
@@ -405,25 +417,17 @@ pub fn shown_transport(ctx: &egui::Context, t: &Transport) -> Transport {
     shown
 }
 
-/// The caption and the time left, in the cell at the right end of the band.
+/// The runtime over the time left, right-aligned so the minus sign hangs and the digits line up.
 fn paint_to_end(ui: &Ui, band: Rect, track: Rect, t: &Transport, position: f64) {
     let painter = ui.painter();
-    let caption = painter.layout_no_wrap(
-        labels::TO_END.to_owned(),
-        font(&theme::LABEL),
-        theme::now().text_muted,
-    );
-    let value = painter.layout_no_wrap(
-        to_end_text(t, position),
-        font(&theme::DATA),
-        theme::now().text_muted,
-    );
-    let cell_left = band.right() - theme::SPACE_5 - theme::TIMELINE_TO_END_WIDTH;
-    let left = cell_left;
-    let top = track.center().y - (caption.size().y + value.size().y) / 2.0;
-    let value_top = top + caption.size().y;
-    painter.galley(Pos2::new(left, top), caption, theme::now().text_muted);
-    painter.galley(Pos2::new(left, value_top), value, theme::now().text_muted);
+    let ink = theme::now().text_muted;
+    let runtime = painter.layout_no_wrap(runtime_text(t), font(&theme::DATA), ink);
+    let value = painter.layout_no_wrap(to_end_text(t, position), font(&theme::DATA), ink);
+    let right = band.right() - theme::SPACE_5;
+    let top = track.center().y - (runtime.size().y + value.size().y) / 2.0;
+    let value_top = top + runtime.size().y;
+    painter.galley(Pos2::new(right - runtime.size().x, top), runtime, ink);
+    painter.galley(Pos2::new(right - value.size().x, value_top), value, ink);
 }
 
 /// Where a tag centered on `x` sits in the strip above the track, and its text.

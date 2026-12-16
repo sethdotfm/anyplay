@@ -332,16 +332,19 @@ fn minor_ticks_between_major_ticks() {
 }
 
 #[test]
-fn to_end_readout_has_minus_sign() {
+fn to_end_readout_shows_runtime_over_the_time_left() {
     for size in [W1440, W1280] {
         let h = line(testing::normal_file(), size);
         let band = band_rect(size);
         let value = format!("{}00:01:48:00", labels::MINUS);
         let v = rect_of(&h, &value).unwrap_or_else(|| panic!("{:?}", texts(&h)));
-        let c = rect_of(&h, labels::TO_END).expect("no caption");
+        // The runtime takes the caption's place, over the time left.
+        let c = rect_of(&h, "00:02:00:00").unwrap_or_else(|| panic!("{:?}", texts(&h)));
+        assert!(rect_of(&h, labels::TO_END).is_none());
         assert_eq!(text_color(&h, &value), Some(theme::TEXT_MUTED));
-        // The caption sits over the value, in the cell at the right end, clear of the track.
+        // Right-aligned, so the minus sign hangs left and the digits line up.
         assert!(c.bottom() <= v.top() + 1.0, "{c:?} {v:?}");
+        assert!((c.right() - v.right()).abs() < 0.5, "{c:?} {v:?}");
         let cell = Rect::from_min_max(
             Pos2::new(
                 band.right() - theme::SPACE_5 - theme::TIMELINE_TO_END_WIDTH,
