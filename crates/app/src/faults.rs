@@ -370,6 +370,7 @@ mod tests {
             clips: Vec::new(),
             clips_truncated: false,
             channels_not_shown: 0,
+            series: Default::default(),
         };
         scan.clips.push(anyplay_meters::scan::ClipRun {
             channel: 2,

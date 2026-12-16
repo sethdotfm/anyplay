@@ -140,6 +140,7 @@ fn loudness_scan() -> LoudnessScan {
         clips: Vec::new(),
         clips_truncated: false,
         channels_not_shown: 0,
+        series: Default::default(),
     }
 }
 

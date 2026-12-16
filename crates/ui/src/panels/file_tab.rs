@@ -84,7 +84,34 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 Job::Running { percent } if *percent > 0.0 => seconds * 100.0 / *percent as f64,
                 _ => seconds,
             };
-            graph::show(ui, &m.bit_rate_graph, duration);
+            let names: Vec<String> = (1..=m.bit_rate_graph.len())
+                .map(labels::track_name)
+                .collect();
+            let top = graph::axis_max(&m.bit_rate_graph);
+            graph::show(
+                ui,
+                &graph::Graph {
+                    lines: m
+                        .bit_rate_graph
+                        .iter()
+                        .zip(&names)
+                        .map(|(values, name)| graph::Line {
+                            name: name.clone(),
+                            start_s: 0.0,
+                            step_s: 1.0,
+                            values,
+                        })
+                        .collect(),
+                    axis: graph::Axis {
+                        unit: labels::MBPS,
+                        min: 0.0,
+                        max: top,
+                    },
+                    duration,
+                    position: Some(cx.vm.transport.position),
+                    playing: cx.vm.transport.playing,
+                },
+            );
             readout_table::show_rows(ui, &m.rows);
         }
     });

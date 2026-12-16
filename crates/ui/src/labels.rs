@@ -163,6 +163,8 @@ labels! {
         TRACK = "TRACK {n} · {layout}";
         MONO_TRACKS = "TRACKS {a}-{b} · MONO";
         MOMENTARY = "MOMENTARY";
+        MOMENTARY_LOUDNESS = "MOMENTARY LOUDNESS";
+        TRACK_SHORT = "TRACK {n}";
         SHORT_TERM = "SHORT-TERM";
         INTEGRATED = "INTEGRATED";
         LOUDNESS = "LOUDNESS";
@@ -299,6 +301,15 @@ pub fn with_unit(value: impl std::fmt::Display, unit: &str) -> String {
 /// "16 CH".
 pub fn channel_count(channels: u32) -> String {
     CHANNEL_COUNT.replace("{n}", &channels.to_string())
+}
+
+/// The stats box of an analyze graph: the time, then the line and its value with the unit.
+pub fn graph_stats(time: &str, name: &str, value: &str, unit: &str) -> String {
+    format!("{time}\n{name}  {value} {unit}")
+}
+
+pub fn track_name(n: usize) -> String {
+    TRACK_SHORT.replace("{n}", &n.to_string())
 }
 
 pub fn ch(channel: usize) -> String {

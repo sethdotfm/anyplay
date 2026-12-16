@@ -147,6 +147,9 @@ sizes:
   timeline-playhead-lead: "6px"
   timeline-tick-bottom-pad: "3px"
   timeline-hover-tag-height: "30px"
+  graph-height: "220px"
+  graph-axis-y-width: "64px"
+  graph-axis-x-height: "22px"
   timeline-arrow-width: "5px"
   timeline-arrow-height: "6px"
   timeline-arrow-gap: "2px"
@@ -481,6 +484,7 @@ Radius 8px (`control`) on buttons, cells and inputs, 10px (`panel`) on menus and
   - **Fault marks** (`timeline-mark`): 12px high on the top edge of the track, `lamp-warn` or `lamp-error`, from the start to the end of the event and never under 4px wide. Red draws over amber. The hover box `mark-tip` is an overlay like the menus (`surface-overlay`, 1px `edge-hard` rim, 10px radius, the overlay shadow, 4px level bar). It sits above the band and lists kind, data and time or range for each mark under the pointer, warnings first. A mark that the pointer or its sidebar entry hovers has a 1px `accent` outline.
   - **IN and OUT** (SPEC 7.7): two caps (`timeline-cap`, `cap` type) in the strip above the track. The IN cap grows right of its point and the OUT cap left of it. With no range they rest at the track ends in `text-disabled`. With a range the caps, a 2px line at each point down through the track and a 2px line along the top edge between them (`timeline-range`) are `accent`, with `text-on-accent` ink, because the range is selected to act on. The track outside the range is `timeline-outside`. A tag over a cap hides that cap. LOOP is in the transport row. A set point shows a RESET IN or RESET OUT button in the strip over the to-end readout; Option+I and Option+O do the same.
   - **To end** (`timeline-to-end`): caption TO END over the time left with a minus sign, in Mono 14px, text-muted.
+- **Analyze graph** (`graph`): 220px high (`graph-height`) on `surface-base` with an `edge-soft` outline. The value axis has a 64px label column (`graph-axis-y-width`, Mono 11, `text-muted`), four gridlines in `edge-soft` and the unit at the top left. The time axis has five `HH:MM:SS` labels in a 22px band (`graph-axis-x-height`). Lines are 1.5px greys. The play position is a 1px `text-muted` line. The pointer crosshair is a 1px `text` line pair with a dot, and a box (`surface-raised`, `edge` outline, `data` type) with the stats. It draws over the play line.
 - **Alpha view**: a compact button (152 × 36px) at the top right of the picture, 12px in from both edges, shown only for a track with alpha. Its text is the current view: FILL (default, grey), KEY or FILL + KEY (latched). A press or the A key goes to the next view. FILL + KEY splits the picture area into two equal halves, fill left and key right, each letterboxed in black. The key is the alpha as grey: white is opaque, black is transparent.
 - **Segment** (`segment`): joined buttons that share their edges, 36px high, with the `segment` type and 9px side padding. A segment is as wide as its label or its set width, whichever is more. The chosen segment is latched (`latch` fill and border, `text-on-latch` ink, no accent); the others are default grey. The outer corners have the control radius and the inner corners none. A press on another segment changes the value at once and saves it; a press on the chosen one does nothing. The settings panel uses segments for every switch, and a switch always shows both words, OFF and ON.
 
