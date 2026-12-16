@@ -513,6 +513,9 @@ pub struct Transport {
     pub frame_rate: Option<f64>,
     /// The file has no timecode, so the count starts at zero (SPEC 4.4).
     pub timecode_not_set: bool,
+    /// The file is a still image: one frame, no time line. PLAY, the speed control and the
+    /// scrub bar are off.
+    pub still: bool,
 }
 
 impl Default for Transport {
@@ -528,6 +531,7 @@ impl Default for Transport {
             frame_approximate: false,
             frame_rate: None,
             timecode_not_set: false,
+            still: false,
         }
     }
 }

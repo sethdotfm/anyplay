@@ -76,7 +76,9 @@ fn clock(timecode: &str) -> &str {
 
 /// The caption and its color, from the state of the timecode (SPEC 4.4).
 fn caption(t: &Transport, live: bool) -> (&'static str, Color32) {
-    if live {
+    if t.still {
+        (labels::STILL, theme::TEXT_DISABLED)
+    } else if live {
         (labels::TIME_SINCE_OPEN, theme::TEXT_MUTED)
     } else if t.timecode_not_set {
         let color = caution::color(labels::TIMECODE_NOT_SET).unwrap_or(theme::TEXT_MUTED);
@@ -103,7 +105,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
 
     let playing_backward = t.playing && t.speed < 0.0;
     let empty = cx.vm.session == Session::Empty;
-    let enabled = !empty && ui.is_enabled();
+    // A still has one frame: nothing to play, step or scrub.
+    let enabled = !empty && !t.still && ui.is_enabled();
     let small = Size::Transport;
     let space = labels::KEY_SPACE;
     // Play and stop share one toggle: Space and K stop, L and Space play. L keeps its key; the
@@ -218,7 +221,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         let y = rows[i] + (READOUT_ROWS[i] - galley.size().y) / 2.0;
         ui.painter().galley(Pos2::new(x, y), galley, color);
     };
-    let (timecode, timecode_color) = if empty {
+    let (timecode, timecode_color) = if empty || t.still {
         caption_color = theme::TEXT_DISABLED;
         (labels::NO_TIMECODE, theme::TEXT_DISABLED)
     } else if live {

@@ -15,6 +15,8 @@ sha256 = "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
 # and dts are the audio (dca is the DTS decoder and parser; mpegvideo is the MPEG-1 and MPEG-2
 # video parser). The mpegvideo demuxer is there too: mpegps probes its video stream with it, and
 # without it the video of an MPEG-PS file reads as MP3. ivf, mpegts and mpegps are the demuxers for them.
+# png, apng and tiff (with mjpeg) decode still images; image2 and apng are their demuxers. The
+# image2 demuxer reads a file by its extension: a PNG with no extension does not open.
 # dnxhd decodes DNxHD and DNxHR (VC-3) in MOV, MXF and AVI.
 # AVI-era decoders (MPEG-4 Part 2, MS-MPEG4, H.263, DV, uncompressed YUV, ADPCM) cover Xvid/DivX
 # and camera files. dnxhd covers Avid AVI (fourcc AVdn) and DNxHD in MOV and MXF. No encoders beyond the few the shipped ffmpeg needs for `-f null` and raw
@@ -36,10 +38,10 @@ configure = [
   "--enable-zlib",
   "--enable-libdav1d",
   "--enable-protocol=file,pipe,udp",
-  "--enable-demuxer=mov,matroska,mxf,avi,wav,mp3,flac,aac,ac3,eac3,ogg,ivf,mpegts,mpegps,mpegvideo",
-  "--enable-parser=h264,hevc,aac,aac_latm,ac3,mpegaudio,flac,opus,mjpeg,mpeg4video,h263,dvaudio,dnxhd,vp9,av1,mpegvideo,vorbis,dca",
+  "--enable-demuxer=mov,matroska,mxf,avi,wav,mp3,flac,aac,ac3,eac3,ogg,ivf,mpegts,mpegps,mpegvideo,image2,apng",
+  "--enable-parser=h264,hevc,aac,aac_latm,ac3,mpegaudio,flac,opus,mjpeg,mpeg4video,h263,dvaudio,dnxhd,vp9,av1,mpegvideo,vorbis,dca,png",
   "--enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata,mpeg4_unpack_bframes,null",
-  "--enable-decoder=h264,hevc,prores,mjpeg,rawvideo,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,dvvideo,dnxhd,v210,v210x,r210,mpeg2video,vp8,vp9,libdav1d,adpcm_ms,adpcm_ima_wav,aac,ac3,eac3,mp2float,mp3float,alac,flac,opus,vorbis,dca,pcm_alaw,pcm_mulaw,pcm_s8,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,ass,ssa,subrip,srt,webvtt,mov_text",
+  "--enable-decoder=h264,hevc,prores,mjpeg,rawvideo,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,dvvideo,dnxhd,v210,v210x,r210,mpeg2video,vp8,vp9,libdav1d,png,apng,tiff,adpcm_ms,adpcm_ima_wav,aac,ac3,eac3,mp2float,mp3float,alac,flac,opus,vorbis,dca,pcm_alaw,pcm_mulaw,pcm_s8,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,ass,ssa,subrip,srt,webvtt,mov_text",
   "--enable-encoder=pcm_s16le,pcm_f32le,rawvideo,wrapped_avframe",
   "--enable-muxer=null,pcm_f32le,pcm_s16le",
   "--enable-filter=abuffer,abuffersink,buffer,buffersink,aformat,format,anull,null,anullsink,nullsink,aresample,scale,amerge,astats,ebur128,ametadata,pan,asplit,asetnsamples,volume,atempo,channelmap,channelsplit,setpts,asetpts,trim,atrim,fps,bwdif,hflip,vflip,transpose,crop,fsync",

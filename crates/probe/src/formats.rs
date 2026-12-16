@@ -88,6 +88,22 @@ const fn container(
     }
 }
 
+const fn still(
+    name: &'static str,
+    codecs: &'static [&'static str],
+    demuxers: &'static [&'static str],
+    extensions: &'static [&'static str],
+) -> Format {
+    Format {
+        family: Family::StillImage,
+        name,
+        codecs,
+        decoders: codecs,
+        demuxers,
+        extensions,
+    }
+}
+
 pub const FORMATS: &[Format] = &[
     video("H.264", &["h264"], &["h264"]),
     video("HEVC", &["hevc"], &["hevc"]),
@@ -173,6 +189,18 @@ pub const FORMATS: &[Format] = &[
     container("AC-3", &["ac3"], &["ac3"]),
     container("E-AC-3", &["eac3"], &["eac3"]),
     container("Ogg", &["ogg"], &["ogg", "oga", "ogv", "opus"]),
+    // A JPEG decodes with the mjpeg decoder of the MJPEG row, so this row has no decoder of its own.
+    Format {
+        family: Family::StillImage,
+        name: "JPEG",
+        codecs: &[],
+        decoders: &[],
+        demuxers: &[],
+        extensions: &["jpg", "jpeg"],
+    },
+    still("PNG", &["png"], &["image2"], &["png"]),
+    still("APNG", &["apng"], &["apng"], &["apng"]),
+    still("TIFF", &["tiff"], &[], &["tif", "tiff"]),
     container("IVF", &["ivf"], &["ivf"]),
     container("MPEG-TS", &["mpegts"], &["ts", "m2ts", "mts"]),
     container("MPEG-PS", &["mpegps"], &["mpg", "mpeg", "vob", "ps"]),

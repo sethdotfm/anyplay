@@ -19,6 +19,7 @@ fn transport_at(position: f64, duration: f64) -> Transport {
         frame_approximate: false,
         frame_rate: Some(25.0),
         timecode_not_set: false,
+        still: false,
     }
 }
 

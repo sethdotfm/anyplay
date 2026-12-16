@@ -13,6 +13,7 @@ const SETS: &[(&str, &str)] = &[
     ("dnx", include_str!("../media/dnx.toml")),
     ("prores", include_str!("../media/prores.toml")),
     ("codecs", include_str!("../media/codecs.toml")),
+    ("stills", include_str!("../media/stills.toml")),
 ];
 
 const SAMPLE_RATE: f64 = 48_000.0;
@@ -1350,6 +1351,21 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
                 "{}: short",
                 e.name
             );
+        }
+    }
+
+    /// One still for each format of ticket 092: PNG, JPEG, TIFF and APNG.
+    #[test]
+    fn gen_media_makes_still_set() {
+        let (name, text) = SETS
+            .iter()
+            .find(|(n, _)| *n == "stills")
+            .expect("a stills set");
+        let set = parse_set(text).unwrap_or_else(|e| panic!("{name}.toml: {e}"));
+        let names: Vec<&str> = set.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["still.png", "still.jpg", "still.tif", "anim.apng"]);
+        for e in &set {
+            assert!(e.track.is_empty(), "{}: a still has no audio", e.name);
         }
     }
 

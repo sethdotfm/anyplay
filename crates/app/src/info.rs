@@ -708,6 +708,9 @@ pub fn fact_strip(f: &Facts) -> FactStrip {
                 .map(|b| b.mean_bps)
         })
         .map(fact_bit_rate);
+    if let Some(still) = media.still_image() {
+        return still_strip(media, &still, f.report);
+    }
     let scan = video.map(scan_field).and_then(field_text);
     let measured_rate = f
         .scan
@@ -739,6 +742,40 @@ pub fn fact_strip(f: &Facts) -> FactStrip {
             audio_cell(media),
             duration_cell(media),
             fact(FactId::BitRate, bit_rate, Vec::new()),
+        ],
+    }
+}
+
+/// The strip of a still image: size, format and color tags. It has no rate, scan, length or bit
+/// rate, so those cells show grey dashes and the length cell says STILL.
+fn still_strip(
+    media: &MediaInfo,
+    still: &anyplay_probe::StillImage,
+    report: Option<&VideoReport>,
+) -> FactStrip {
+    let none = |id| FactCell {
+        id,
+        value: FactValue::NoHeader,
+        tags: Vec::new(),
+    };
+    FactStrip {
+        cells: vec![
+            fact(
+                FactId::Codec,
+                media.video_tracks().next().and_then(codec_short_name),
+                Vec::new(),
+            ),
+            fact(
+                FactId::FrameSize,
+                Some(format!("{}\u{d7}{}", still.width, still.height)),
+                Vec::new(),
+            ),
+            none(FactId::FrameRate),
+            none(FactId::Scan),
+            color_cell(media, report),
+            audio_cell(media),
+            fact(FactId::Duration, Some(labels::STILL.to_owned()), Vec::new()),
+            none(FactId::BitRate),
         ],
     }
 }

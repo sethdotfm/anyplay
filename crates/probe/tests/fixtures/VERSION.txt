@@ -1,3 +1,7 @@
 Captured with Homebrew ffprobe 9.1 using:
   ffprobe -v error -show_format -show_streams -show_chapters -of json <file>
 Source media was generated with the full ffmpeg 9.1 and is not committed.
+Captured with Ubuntu ffprobe 6.1.1 (same command) for still_png, still_jpeg and still_apng: the
+homebrew build was not at hand. Sources are 160x90 testsrc2 frames made with ffmpeg 6.1.1.
+The pinned build has only the image2 demuxer, so its format_name for a PNG is image2, not
+png_pipe; the still check accepts both.

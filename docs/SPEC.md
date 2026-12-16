@@ -19,6 +19,7 @@ Three constraints shape every section.
 | macOS | 13 or later, Apple Silicon. Intel is built if the deps build allows it, and is not a release gate |
 | Windows | 10 and 11, x64. CI builds and tests it. The GUI is unverified until a person runs it (section 14). AnyPlay needs an OpenGL 2 driver; a PC without one shows the message "ANYPLAY CANNOT OPEN THE WINDOW. THIS PC HAS NO OPENGL 2 DRIVER. INSTALL THE GRAPHICS DRIVER." |
 | Video codecs | H.264, HEVC, ProRes, DNxHD, DNxHR, MPEG-2, VP8, VP9, AV1, MPEG-4 Part 2 (Xvid, DivX), MS-MPEG4 v1 to v3, H.263, MJPEG, DV, uncompressed (rawvideo, v210, v210x, r210) |
+| Still images | PNG, APNG, JPEG, TIFF |
 | Containers | MOV, MP4, MKV, WebM, MXF, AVI, IVF, MPEG-TS, MPEG-PS, Ogg, and the audio files WAV, MP3, FLAC, AAC, AC-3, E-AC-3 |
 | Audio codecs | PCM, AAC, AC-3, E-AC-3, DTS, MP2, MP3, ALAC, FLAC, Opus, Vorbis, ADPCM (MS and IMA WAV) |
 | Camera formats | Raw YUV and MJPEG from UVC devices |
@@ -57,6 +58,8 @@ On open, AnyPlay does two things in parallel and nothing else.
 The picture does not wait for the header probe. If the probe fails or times out, playback continues and the fault strip shows "STATS NOT AVAILABLE".
 
 AnyPlay sets the audio tap graph (section 6) at the first PlaybackRestart, after the first frame is drawn. The window reads mpv values from property events, never with a call that waits for the mpv core thread, because mpv rebuilds its audio chain for about 200 ms after the graph is set. No audio decode runs while playback is stopped on the first frame.
+
+A still image (PNG, APNG, JPEG or TIFF) opens the same way. It has one frame, no audio and no duration. The picture shows at once and stays. The transport band turns off every button, the speed control and the scrub bar, and shows STILL in place of the timecode. The fact strip shows the format, the size and the color tags, and STILL in the duration cell; the rate, scan and bit rate cells show grey dashes. An APNG shows its first frame. A still never starts a job on open. The image demuxer reads a file by its extension, so a PNG with no extension does not open.
 
 ### 4.2 What open never does
 

@@ -320,6 +320,7 @@ fn view_model_covers_spec() {
         frame_approximate,
         frame_rate,
         timecode_not_set,
+        still,
     } = Transport::default();
     let _ = (
         playing,
@@ -332,6 +333,7 @@ fn view_model_covers_spec() {
         frame_approximate,
         frame_rate,
         timecode_not_set,
+        still,
     );
     let Channel {
         number,
