@@ -182,9 +182,10 @@ This section says what each region does. It does not repeat the values in DESIGN
 
 | Region | Holds |
 | --- | --- |
-| Top bar | OPEN, file or camera name, one-line summary, SETTINGS, CLOSE |
+| Top bar | 48 px. OPEN, file or camera name, one-line summary, the analyze slot, SETTINGS, CLOSE |
+| Fact strip | 48 px, full width, under the top bar. Eight cells of header facts. Section 7.9 |
 | Alarm sidebar | A column between the left window edge and the picture, from the top bar down to the timeline band. Section 7.4 |
-| Picture | The video, letterboxed and never stretched, with the video badges |
+| Picture | The video, letterboxed and never stretched. The only overlays are ALPHA VIEW and the error text |
 | Timeline band | File mode: the timeline. Live mode: the input bar |
 | Transport band | Transport buttons, timecode readout, speed readout |
 | Right column | Meters with the mode row, loudness cells, tabbed readouts |
@@ -285,9 +286,25 @@ The file values come from the header probe. The player values come from mpv afte
 
 **METADATA.** Every tag that ffprobe reports, as a tree grouped by container, track and chapter. A FIND field filters the tree by key or value as the operator types. COPY AS JSON puts the full ffprobe JSON on the clipboard. When FIND matches no tag, the tab shows "NO TAG FOUND". The fixed summary of the file is the FILE, VIDEO and AUDIO tabs, so this tab does not repeat it. Vendor binary metadata (camera maker blobs) is out of scope.
 
-### 7.9 Video badges
+### 7.9 Fact strip
 
-Small tags on the picture show the color space, the range, and SDR or HDR. A tag has the caution style when its value is assumed. An HDR file shows "HDR · TONE-MAPPED" in the caution style. A video track with alpha shows "ALPHA" (7.15).
+A strip of eight cells, 48 px high, under the top bar. A cell has a caption over a value. A tag sits at the right end of the caption row. The strip shows what the header probe gives, so the facts that decide accept or reject need no press.
+
+| Cell | Value | Tags | A press opens |
+| --- | --- | --- | --- |
+| CODEC | Short name from a fixed table in `anyplay-probe`, at most 20 characters ("ProRes 422 HQ"). A codec not in the table shows its ffprobe name in capitals | ALPHA when the track has alpha (grey) | VIDEO |
+| FRAME SIZE | "1920×1080" | | VIDEO |
+| FRAME RATE | "25 fps" | VFR LIKELY or VFR (amber) | VIDEO |
+| SCAN | PROGRESSIVE, or INTERLACED TFF or BFF | | VIDEO |
+| COLOR | Primaries, range and SDR or HDR ("BT.709 LIMITED SDR") | ASSUMED when the player chose a value, HDR · TONE-MAPPED for PQ or HLG (amber) | COLOR |
+| AUDIO | Channels of all tracks, sample rate and bit depth of the first track ("16 CH 48 kHz 24 bit"), or NO AUDIO | | AUDIO |
+| DURATION | Timecode from zero ("00:02:00:00"), or HH:MM:SS.t when the header gives no frame rate | | FILE |
+| BIT RATE | "184 Mb/s" | | FILE |
+
+- A value that the header does not give shows "--" in the caution color. In live mode and in the Empty state no header exists, and "--" is grey. In the Empty state the cells are disabled.
+- After ANALYZE FILE a cell shows the analyzed value (the VFR tag from the packet scan, and the mean bit rate when the header gives none). ANALYZE RANGE does not change the strip, because the strip describes the file.
+- Widths at 1280: FRAME SIZE 112, FRAME RATE 192, SCAN 144, COLOR 208, AUDIO 184, DURATION 120, BIT RATE 104, and CODEC the rest. At wider windows the spare width goes to CODEC. A cell never cuts its value.
+- The picture has no badges. The tags above are the only place that shows the color assumptions and the HDR state, besides the COLOR tab.
 
 ### 7.10 Drop overlay
 
@@ -370,7 +387,7 @@ The design owner must settle these. Until then the build follows the "build as" 
 
 A video track has alpha when the header probe gives a pixel format with an alpha plane (for example `yuva444p12le` from ProRes 4444). Then:
 
-- The picture shows the badge "ALPHA" (7.9).
+- The CODEC cell of the fact strip shows the tag "ALPHA" (7.9).
 - The control ALPHA VIEW shows at the top right of the picture. Its text is the current view. A press, or the A key, goes to the next view. It is hidden for a track without alpha, for a picture with error text, and while the drop overlay or the fault list is open.
 
 | View | Picture |
@@ -412,10 +429,10 @@ Normal is grey. This table is the complete list of states that have amber or red
 | CH n CLIP | Warning | Yes | Clip light, fault mark | Sample peak at or above -0.1 dBFS | RESET |
 | Level above true-peak limit | Caution | No | Amber bar segment, true peak cell | True peak above -1 dBTP (setting) | When level falls |
 | TRUE PEAK | Warning | Yes | True peak cell | True peak above 0.0 dBTP | RESET |
-| COLOR ASSUMED | Caution | Yes | NOT SET and ASSUMED in the COLOR tab, video badge | A color tag is absent or "unspecified" | Never |
-| HDR · TONE-MAPPED | Caution | No | Video badge, COLOR tab | PQ or HLG transfer | Never |
+| COLOR ASSUMED | Caution | Yes | NOT SET and ASSUMED in the COLOR tab, ASSUMED tag in the fact strip | A color tag is absent or "unspecified" | Never |
+| HDR · TONE-MAPPED | Caution | No | Fact strip tag, COLOR tab | PQ or HLG transfer | Never |
 | DROPPED FRAMES | Caution | Yes | VIDEO tab count, fault marks | Counter above 0 | RESET |
-| VFR LIKELY, VFR | Caution | No | VIDEO tab | Header rates differ, or packet scan result | Never |
+| VFR LIKELY, VFR | Caution | No | VIDEO tab, tag in the fact strip | Header rates differ, or packet scan result | Never |
 | DECODE ERROR | Warning | Yes | Fault marks | mpv reports a decode error | Next open |
 | CANNOT PLAY THIS FILE | Warning | Yes | Picture area, with the reason | mpv cannot load the file | Next open or close |
 | FILE NOT FOUND, CANNOT READ FILE | Warning | Yes | Picture area | Open fails, or a read fails during playback (the share went away) | Next open or close |
@@ -509,7 +526,7 @@ UHD 60 fps 10-bit HEVC with software decode can drop frames on the reference mac
 - AnyPlay honours the colour tags of the file.
 - If a tag is not set, mpv selects a value by its own rules (from resolution), and the COLOR tab shows that value with ASSUMED.
 - The display ICC profile is not applied unless the operator turns the setting on.
-- HDR (PQ or HLG) is tone-mapped to SDR, with the "HDR · TONE-MAPPED" badge on the picture. HDR output to an HDR display is out of scope.
+- HDR (PQ or HLG) is tone-mapped to SDR, with the "HDR · TONE-MAPPED" tag in the COLOR cell of the fact strip. HDR output to an HDR display is out of scope.
 - The picture is never stretched. Non-square pixels follow the aspect in the file.
 
 ## 13. Packaging

@@ -1,7 +1,7 @@
 mod common;
 
 use anyplay_ui::model::*;
-use anyplay_ui::panels::{tabs, video_badges};
+use anyplay_ui::panels::tabs;
 use anyplay_ui::shell::Regions;
 use anyplay_ui::{labels, testing, theme};
 use common::*;
@@ -162,101 +162,4 @@ fn color_tab_display_row() {
 
     // Neither: no display row.
     assert_eq!(count(&color_tab(tagged()), labels::DISPLAY), 0);
-}
-
-fn badges<'a>(list: Vec<Badge>) -> Harness<'a, Panel> {
-    let mut vm = testing::normal_file();
-    vm.picture.badges = list;
-    let mut h = harness(vm, [1440.0, 900.0], |r| r.picture, video_badges::show);
-    h.run();
-    h
-}
-
-fn badge(text: &str, caution: bool) -> Badge {
-    Badge {
-        text: text.into(),
-        caution,
-    }
-}
-
-fn tag_rect(h: &Harness<'_, Panel>, text: &str) -> Rect {
-    let t = text_rects(h)
-        .into_iter()
-        .find(|(t, _)| t == text)
-        .unwrap()
-        .1;
-    // The outline is the rect around the text.
-    shapes(h)
-        .into_iter()
-        .filter_map(|s| match s {
-            Shape::Rect(r) if r.rect.contains_rect(t) && r.stroke.width > 0.0 => Some(r.rect),
-            _ => None,
-        })
-        .next()
-        .unwrap_or_else(|| panic!("no outline for {text}"))
-}
-
-#[test]
-fn badges_normal() {
-    let h = badges(vec![
-        badge("BT.709", false),
-        badge("LIMITED", false),
-        badge(labels::SDR, false),
-    ]);
-    for text in ["BT.709", "LIMITED", labels::SDR] {
-        assert_eq!(text_color(&h, text), Some(theme::TEXT_MUTED));
-        let r = tag_rect(&h, text);
-        assert_eq!(strokes_at(&h, r), [theme::TEXT_MUTED]);
-    }
-    // In a row, left to right, from the top left of the picture.
-    let a = tag_rect(&h, "BT.709");
-    let b = tag_rect(&h, "LIMITED");
-    let c = tag_rect(&h, labels::SDR);
-    assert!(a.right() <= b.left() && b.right() <= c.left());
-    let picture = anyplay_ui::shell::Regions::of(Rect::from_min_size(
-        egui::Pos2::ZERO,
-        egui::vec2(1440.0, 900.0),
-    ))
-    .picture;
-    assert!(a.left() - picture.left() < 40.0 && a.top() - picture.top() < 24.0);
-}
-
-#[test]
-fn badges_assumed() {
-    let h = badges(vec![
-        badge("BT.709", true),
-        badge("LIMITED", true),
-        badge(labels::SDR, false),
-    ]);
-    assert_eq!(text_color(&h, "BT.709"), Some(theme::STATUS_WARN));
-    assert_eq!(
-        strokes_at(&h, tag_rect(&h, "LIMITED")),
-        [theme::STATUS_WARN]
-    );
-    assert_eq!(
-        strokes_at(&h, tag_rect(&h, labels::SDR)),
-        [theme::TEXT_MUTED]
-    );
-}
-
-#[test]
-fn badges_hdr() {
-    let h = badges(vec![
-        badge("BT.2020", false),
-        badge(labels::HDR_TONE_MAPPED, true),
-    ]);
-    assert_eq!(
-        text_color(&h, labels::HDR_TONE_MAPPED),
-        Some(theme::STATUS_WARN)
-    );
-    assert_eq!(
-        strokes_at(&h, tag_rect(&h, labels::HDR_TONE_MAPPED)),
-        [theme::STATUS_WARN]
-    );
-}
-
-#[test]
-fn badges_none_draw_nothing() {
-    let h = badges(vec![]);
-    assert!(texts(&h).is_empty());
 }
