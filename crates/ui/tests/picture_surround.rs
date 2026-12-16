@@ -110,37 +110,15 @@ fn picture_surround_differs_from_black_bars_and_from_the_panels() {
 }
 
 #[test]
-fn video_rect_has_an_outline() {
+fn video_has_no_outline() {
+    // The operator wants the picture bare on the surround, with nothing drawn at its edge.
     let h = app(letterboxed());
     let o = out(&h);
     assert!(
         o.video_rect.height() < o.picture_rect.height(),
         "no letterbox"
     );
-    assert!(
-        outlines(&h).iter().any(|(r, _)| *r == o.video_rect),
-        "{:?}",
-        outlines(&h)
-    );
-}
-
-#[test]
-fn outline_never_covers_a_picture_pixel() {
-    let h = app(letterboxed());
-    let video = out(&h).video_rect;
-    let found = outlines(&h)
-        .into_iter()
-        .find(|(r, _)| *r == video)
-        .expect("outline");
-    assert_eq!(found.1, StrokeKind::Outside);
-    // The stroke is 1 px wide and lies outside the rect it outlines.
-    let stroke = shapes(&h).into_iter().find_map(|s| match s {
-        Shape::Rect(r) if r.rect == video && r.stroke.color == theme::now().edge => {
-            Some(r.stroke.width)
-        }
-        _ => None,
-    });
-    assert_eq!(stroke, Some(1.0));
+    assert!(outlines(&h).is_empty(), "{:?}", outlines(&h));
 }
 
 #[test]

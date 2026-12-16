@@ -318,35 +318,6 @@ fn fill(ui: &Ui, rect: Rect, color: Color32) {
     ui.painter().rect_filled(rect, 0.0, color);
 }
 
-/// The app paints the video in a Middle layer over the shell, so the outline goes in Foreground.
-/// It sits outside the video rect and never covers a picture pixel. Zoomed, the picture fills
-/// the region and the letterbox is picture, so there is no outline then.
-fn video_outline(ui: &Ui, cx: &Cx, picture: Rect) {
-    let p = &cx.vm.picture;
-    if p.error.is_some() || cx.vm.settings_open || cx.vm.drop.is_some() || !cx.view.framing.is_fit()
-    {
-        return;
-    }
-    let view = if p.alpha {
-        p.alpha_view
-    } else {
-        crate::model::AlphaView::Fill
-    };
-    let layer = egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::NULL.with("video_outline"),
-    );
-    let painter = ui.ctx().layer_painter(layer).with_clip_rect(picture);
-    for video in alpha_view::video_rects(picture, p.aspect, view) {
-        painter.rect_stroke(
-            video,
-            0.0,
-            Stroke::new(theme::STROKE, theme::now().edge),
-            egui::StrokeKind::Outside,
-        );
-    }
-}
-
 fn divider(ui: &Ui, from: Pos2, to: Pos2) {
     ui.painter().line_segment(
         [from, to],
@@ -522,7 +493,6 @@ impl Shell {
             alpha_view::show(&mut picture, &mut cx, regions.picture);
             guides::show(&mut picture, &mut cx, regions.picture);
             scope_overlay::show(&mut picture, &mut cx, regions.picture);
-            video_outline(ui, &cx, regions.picture);
         }
 
         // The other regions are disabled in the Empty state and keep their place.
