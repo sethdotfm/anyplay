@@ -897,6 +897,13 @@ channels = [{ freq = 100.0, freq_step = 100.0, level_dbfs = 6.0, count = 3 }]
             .map(|c| c.track)
             .collect();
         assert_eq!(silent, [6]);
+        // Untagged video would add a COLOR ASSUMED fault to a file that tests the meters.
+        let mxf = by("mono16_one_silent.mxf");
+        assert_eq!(
+            arg_after(&mxf.args, "-x264-params"),
+            Some("colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv")
+        );
+        assert_eq!(arg_after(&mxf.args, "-pix_fmt"), Some("yuv422p"));
         assert_eq!(by("multichannel_16.mov").track.len(), 1);
         assert_eq!(count("multichannel_16.mov"), 16);
         assert_eq!(count("surround_51.mov"), 6);
