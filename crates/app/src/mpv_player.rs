@@ -282,6 +282,16 @@ impl Player for MpvPlayer {
                     }
                     if !self.first_frame_sent {
                         self.first_frame_sent = true;
+                        if self
+                            .core
+                            .property_string("video-params/pixelformat")
+                            .as_deref()
+                            .is_some_and(anyplay_player::video_info::is_packed_422)
+                        {
+                            let _ = self
+                                .core
+                                .set_property("vf", anyplay_player::video_info::PLANAR_422_FILTER);
+                        }
                         // The load itself drops frames while mpv starts up; only later drops count.
                         self.drops.reset(&Watched(&self.core));
                         if let Some(l) = self.live.as_mut() {

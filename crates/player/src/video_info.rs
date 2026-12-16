@@ -9,6 +9,15 @@ use crate::core::{Core, Error};
 use crate::events::{Event, LogLevel, LogLine};
 use anyplay_probe::{ContentLightLevel, MasteringDisplay, PlayerColor, is_hdr_transfer};
 
+/// mpv's OpenGL renderer swaps U and V of packed 4:2:2 (`uyvy422`, `yuyv422`; the macOS camera
+/// format `2vuy` and 8-bit DeckLink), so skin shows blue. Planar 4:2:2 draws right.
+pub fn is_packed_422(pixel_format: &str) -> bool {
+    matches!(pixel_format, "uyvy422" | "yuyv422" | "yvyu422")
+}
+
+/// The `vf` value that converts packed 4:2:2 to planar 4:2:2 before the renderer, with no loss.
+pub const PLANAR_422_FILTER: &str = "format=fmt=yuv422p";
+
 /// The few property reads that this module makes, so that tests can use a fake.
 pub trait PropertySource {
     fn prop_string(&self, name: &str) -> Option<String>;
@@ -66,7 +75,7 @@ pub fn watch_for_display(core: &Core) {
         ("video-out-params/gamma", Str),
         ("video-out-params/colormatrix", Str),
         ("video-out-params/colorlevels", Str),
-        ("video-out-params/pixelformat", Str),
+        ("video-params/pixelformat", Str),
         ("video-out-params/prim-red-x", Double),
         ("video-out-params/prim-red-y", Double),
         ("video-out-params/prim-green-x", Double),
@@ -160,7 +169,8 @@ pub fn read_video_info(src: &impl PropertySource) -> Option<VideoReport> {
         mastering_display,
         content_light_level,
         decoder: read_decoder(src),
-        pixel_format: decided(src.prop_string("video-out-params/pixelformat")),
+        // Before the filters: the planar filter below must not hide the camera's own format.
+        pixel_format: decided(src.prop_string("video-params/pixelformat")),
         width,
         height,
     })
@@ -387,6 +397,18 @@ pub fn apply_display_settings(core: &Core, s: &DisplaySettings) -> Result<(), Er
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_422_is_drawn_as_planar() {
+        for f in ["uyvy422", "yuyv422", "yvyu422"] {
+            assert!(is_packed_422(f), "{f}");
+        }
+        // Planar and RGB formats draw right as they are, so they keep no filter.
+        for f in ["yuv422p", "yuv422p10le", "nv12", "yuv420p", "bgr0", "v210"] {
+            assert!(!is_packed_422(f), "{f}");
+        }
+        assert_eq!(PLANAR_422_FILTER, "format=fmt=yuv422p");
+    }
     use std::collections::HashMap;
 
     #[derive(Default)]
