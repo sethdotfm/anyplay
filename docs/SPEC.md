@@ -575,9 +575,10 @@ UHD 60 fps 10-bit HEVC with software decode can drop frames on the reference mac
 ## 13. Packaging
 
 - macOS: `AnyPlay.app` with the binary, libmpv, the shared FFmpeg libraries, `ffprobe` and `ffmpeg` in the bundle. `Info.plist` has `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`. The build signs the bundle ad hoc.
-- Windows: a zip with one folder that holds only `AnyPlay.exe`, `runtime\` and `licenses\`. `runtime\` has `libmpv-2.dll`, the shared FFmpeg DLLs, `ffprobe.exe` and `ffmpeg.exe`; `licenses\` has the license texts, the third-party notices and `SOURCES.txt`. No installer.
+- Windows: a zip with one folder that holds only `AnyPlay.exe`, `runtime\` and `licenses\`. `runtime\` has `libmpv-2.dll`, the shared FFmpeg DLLs, `ffprobe.exe` and `ffmpeg.exe`; `licenses\` has the license texts, the third-party notices and `SOURCES.txt`.
 - The Windows exe delay-loads `libmpv-2.dll`. Before the first libmpv call it adds `runtime\` to the DLL search and loads libmpv from there, so the FFmpeg DLLs resolve from the same folder. If a file is missing or does not load, AnyPlay shows a box that names the file and stops.
 - AnyPlay finds `ffprobe` (and `ffmpeg` beside it) in this order: the setting, `ANYPLAY_FFPROBE`, `runtime\` beside the exe, beside the exe, `target/deps` of a dev checkout, `PATH`.
+- Windows: an MSI (WiX Toolset v5) beside the zip that installs the same files, nothing more. It installs per user to `%LOCALAPPDATA%\Programs\AnyPlay` with no admin prompt by default; "all users" installs to `C:\Program Files\AnyPlay` and needs admin. It adds a Start menu shortcut, and a desktop shortcut only when the operator ticks it. A newer MSI replaces an older one (one fixed UpgradeCode). Uninstall removes every installed file and the shortcuts, and keeps the settings file (`%APPDATA%\AnyPlay`) and the crash logs (`%LOCALAPPDATA%\AnyPlay\crash`). The MSI is not signed. No file associations.
 - There is one copy of FFmpeg in the package. libmpv, ffprobe and ffmpeg all link to the same shared libraries (ADR 0005).
 - A binary that Terminal starts gets Terminal's camera permission. The packaged app must be checked on its own (ticket 054).
 

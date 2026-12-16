@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The AnyPlay MSI, built by `cargo xtask package` on Windows with WiX Toolset v5.
+  xtask passes Version and LicenseRtf with -d, and a generated files.wxs that holds one
+  component for each file of the portable folder (component group PackageFiles).
+  Per user by default, to %LOCALAPPDATA%\Programs\AnyPlay with no admin prompt. The scope page
+  of WixUI_Advanced offers "all users", which installs to Program Files and needs admin.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <!-- Never change UpgradeCode: MajorUpgrade finds the older install by it. -->
+  <Package Name="AnyPlay"
+           Manufacturer="MeyerPro"
+           Version="$(Version)"
+           UpgradeCode="F818C864-A9BA-4770-A402-3E73CF701A41"
+           Scope="perUserOrMachine"
+           Language="1033">
+    <!-- Same-version upgrades too, so two CI builds of one version never leave two entries. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="AnyPlay.ico" SourceFile="anyplay.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AnyPlay.ico" />
+    <Property Id="ARPCOMMENTS" Value="Uninstall keeps the settings file in %APPDATA%\AnyPlay and the crash logs in %LOCALAPPDATA%\AnyPlay\crash." />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="APPLICATIONFOLDER" Name="AnyPlay" />
+    </StandardDirectory>
+
+    <!-- HKMU is HKCU for a per-user install and HKLM for all users. -->
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="FDAD0E52-587D-412B-8F23-BD72997F0594">
+        <Shortcut Id="StartMenuShortcut" Name="AnyPlay" Description="Play and check recorded media"
+                  Target="[#AnyPlayExe]" WorkingDirectory="APPLICATIONFOLDER" />
+        <RegistryValue Root="HKMU" Key="Software\MeyerPro\AnyPlay\Installer" Name="StartMenuShortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="0AFECD09-E5E9-4D96-837C-CEE68E9D1041">
+        <Shortcut Id="DesktopShortcut" Name="AnyPlay" Description="Play and check recorded media"
+                  Target="[#AnyPlayExe]" WorkingDirectory="APPLICATIONFOLDER" />
+        <RegistryValue Root="HKMU" Key="Software\MeyerPro\AnyPlay\Installer" Name="DesktopShortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="AnyPlay" AllowAbsent="no" Display="expand">
+      <ComponentGroupRef Id="PackageFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <!-- Level 2 is above INSTALLLEVEL 1: off unless the operator ticks it (or ADDLOCAL=DesktopShortcut). -->
+      <Feature Id="DesktopShortcut" Title="Desktop shortcut" Level="2">
+        <ComponentRef Id="DesktopShortcut" />
+      </Feature>
+    </Feature>
+
+    <!--
+      WixUI_Advanced picks %LOCALAPPDATA%\Apps and the 32-bit Program Files, and in quiet mode
+      it picks Program Files whenever the installer runs elevated. These set our folders first;
+      its own actions only fill APPLICATIONFOLDER when it is still empty.
+    -->
+    <Property Id="ApplicationFolderName" Value="AnyPlay" />
+    <Property Id="WixAppFolder" Value="WixPerUserFolder" />
+    <SetProperty Action="AnyPlayUserFolder" Id="WixPerUserFolder"
+                 Value="[LocalAppDataFolder]Programs\AnyPlay" Before="WixSetPerUserFolder" Sequence="both" />
+    <SetProperty Action="AnyPlayMachineFolder" Id="WixPerMachineFolder"
+                 Value="[%ProgramW6432]\AnyPlay" Before="WixSetPerUserFolder" Sequence="both" />
+    <SetProperty Action="AnyPlayDefaultScope" Id="APPLICATIONFOLDER"
+                 Value="[LocalAppDataFolder]Programs\AnyPlay" Before="WixSetPerUserFolder" Sequence="both"
+                 Condition="NOT Installed AND APPLICATIONFOLDER=&quot;&quot; AND ALLUSERS=2 AND MSIINSTALLPERUSER=1" />
+
+    <ui:WixUI Id="WixUI_Advanced" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(LicenseRtf)" />
+  </Package>
+</Wix>

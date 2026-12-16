@@ -8,10 +8,13 @@
 //! The icon, the manifest (DPI awareness) and the windows subsystem go in at link time from
 //! here, so `crates/app` stays free of Windows build code and dev builds keep their console.
 //! The CRT is linked statically: Windows has no vcruntime140.dll of its own.
+//!
+//! Beside the zip, WiX v5 builds an MSI of the same folder from `packaging/windows/anyplay.wxs`
+//! and a `files.wxs` generated here, so the MSI can never ship a file that the zip lacks.
 
 use crate::deps::pe;
 use crate::package::{
-    dir_size, run_checked, size_verdict, summary, target_dir, version, workspace_root,
+    dir_size, run_checked, run_output, size_verdict, summary, target_dir, version, workspace_root,
     write_notices,
 };
 use std::ffi::OsString;
@@ -28,6 +31,8 @@ const LIBMPV: &str = "libmpv-2.dll";
 /// Set at compile time of the packaged exe: `main` then requires `runtime\`.
 const PACKAGED_ENV: &str = "ANYPLAY_PACKAGED";
 const SUBSYSTEM_WINDOWS: u16 = 2;
+/// CI installs this WiX with `dotnet tool`; xtask refuses another major version.
+const WIX_VERSION: &str = "5.0.2";
 
 /// Windows ships these in System32 on every supported version. Names are lower case.
 const SYSTEM_DLLS: &[&str] = &[
@@ -95,6 +100,7 @@ const NOT_SYSTEM_PREFIXES: &[&str] = &[
 pub struct Built {
     pub folder: PathBuf,
     pub zip: PathBuf,
+    pub msi: PathBuf,
 }
 
 pub fn folder_name(version: &str) -> String {
@@ -109,11 +115,15 @@ pub fn run(_args: &[String]) -> Result<(), String> {
         .len();
     let line = size_verdict(&folder_name(&version()?), bytes);
     let zip_line = format!("{}: {:.1} MB", built.zip.display(), zip_bytes as f64 / 1e6);
+    let msi_bytes = std::fs::metadata(&built.msi)
+        .map_err(|e| e.to_string())?
+        .len();
+    let msi_line = format!("{}: {:.1} MB", built.msi.display(), msi_bytes as f64 / 1e6);
     summary(&format!(
-        "### Windows package\n\n- {}\n- {zip_line}\n",
+        "### Windows package\n\n- {}\n- {zip_line}\n- {msi_line}\n",
         line.as_ref().unwrap_or_else(|e| e)
     ));
-    println!("{}\n{zip_line}", line?);
+    println!("{}\n{zip_line}\n{msi_line}", line?);
     Ok(())
 }
 
@@ -135,7 +145,10 @@ pub fn build() -> Result<Built, String> {
         ));
     }
     check_delay_load(&bytes)?;
-    stage_and_zip(&exe, &deps)
+    let (folder, zip) = stage_and_zip(&exe, &deps)?;
+    let msi = zip.with_extension("msi");
+    build_msi(&folder, &msi_version(&version()?)?, &msi)?;
+    Ok(Built { folder, zip, msi })
 }
 
 fn deps_dir() -> Result<PathBuf, String> {
@@ -150,13 +163,17 @@ fn deps_dir() -> Result<PathBuf, String> {
     }
 }
 
-pub fn stage_and_zip(exe: &Path, deps: &Path) -> Result<Built, String> {
+pub fn stage_and_zip(exe: &Path, deps: &Path) -> Result<(PathBuf, PathBuf), String> {
     stage_and_zip_into(exe, deps, &target_dir().join("package").join("windows"))
 }
 
 /// Stages the folder in `out_dir` and zips it. The host does not matter, so tests can run it
 /// with a stand-in exe.
-pub fn stage_and_zip_into(exe: &Path, deps: &Path, out_dir: &Path) -> Result<Built, String> {
+pub fn stage_and_zip_into(
+    exe: &Path,
+    deps: &Path,
+    out_dir: &Path,
+) -> Result<(PathBuf, PathBuf), String> {
     let version = version()?;
     if out_dir.exists() {
         std::fs::remove_dir_all(out_dir).map_err(|e| e.to_string())?;
@@ -180,7 +197,7 @@ pub fn stage_and_zip_into(exe: &Path, deps: &Path, out_dir: &Path) -> Result<Bui
             .arg(out_dir)
             .arg(folder_name(&version)),
     )?;
-    Ok(Built { folder, zip })
+    Ok((folder, zip))
 }
 
 fn bsdtar() -> PathBuf {
@@ -196,6 +213,160 @@ fn bsdtar() -> PathBuf {
                 .find(|t| t.is_file())
         })
         .unwrap_or_else(|| PathBuf::from("tar"))
+}
+
+/// Every file under `folder` as a path relative to it with `/` separators, sorted.
+pub fn package_files(folder: &Path) -> Result<Vec<String>, String> {
+    fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), String> {
+        for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            if kind.is_dir() {
+                walk(&entry.path(), &format!("{prefix}{name}/"), out)?;
+            } else if kind.is_file() {
+                out.push(format!("{prefix}{name}"));
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(folder, "", &mut out)?;
+    out.sort();
+    Ok(out)
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// `files.wxs`: one component for each file of the portable folder, in component group
+/// `PackageFiles` under `APPLICATIONFOLDER`. Sources are relative, resolved by `wix build -b`.
+/// The top-level exe gets the id `AnyPlayExe` that the shortcuts point at.
+pub fn files_wxs(files: &[String]) -> Result<String, String> {
+    let is_exe = |f: &str| f.eq_ignore_ascii_case(EXE_NAME);
+    if !files.iter().any(|f| is_exe(f)) {
+        return Err(format!("the package has no {EXE_NAME} at the top"));
+    }
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
+         <!-- Generated by cargo xtask package from the portable folder. -->\n\
+         <Wix xmlns=\"http://wixtoolset.org/schemas/v4/wxs\">\n  <Fragment>\n    \
+         <ComponentGroup Id=\"PackageFiles\" Directory=\"APPLICATIONFOLDER\">\n",
+    );
+    for file in files {
+        let source = xml_escape(&file.replace('/', "\\"));
+        let line = if is_exe(file) {
+            format!(
+                "<Component><File Id=\"AnyPlayExe\" Source=\"{source}\" KeyPath=\"yes\" /></Component>"
+            )
+        } else if let Some((dir, _)) = file.rsplit_once('/') {
+            let dir = xml_escape(&dir.replace('/', "\\"));
+            format!("<Component Subdirectory=\"{dir}\"><File Source=\"{source}\" /></Component>")
+        } else {
+            format!("<Component><File Source=\"{source}\" /></Component>")
+        };
+        out.push_str(&format!("      {line}\n"));
+    }
+    out.push_str("    </ComponentGroup>\n  </Fragment>\n</Wix>\n");
+    Ok(out)
+}
+
+/// The MSI ProductVersion: the numeric `major.minor.patch` of the crate version. Windows
+/// Installer allows at most 255.255.65535 and compares only these three fields.
+pub fn msi_version(version: &str) -> Result<String, String> {
+    let core = version.split(['-', '+']).next().unwrap_or_default();
+    let parts: Vec<u32> = core
+        .split('.')
+        .map(|p| p.parse::<u32>())
+        .collect::<Result<_, _>>()
+        .map_err(|_| format!("version {version:?} is not major.minor.patch"))?;
+    match parts[..] {
+        [a, b, c] if a <= 255 && b <= 255 && c <= 65535 => Ok(format!("{a}.{b}.{c}")),
+        [_, _, _] => Err(format!("version {version:?} is above 255.255.65535")),
+        _ => Err(format!("version {version:?} is not major.minor.patch")),
+    }
+}
+
+/// Plain text as RTF for the license page of the WixUI dialogs.
+pub fn license_rtf(text: &str) -> String {
+    let mut out = String::from("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Segoe UI;}}\\fs16\n");
+    for (i, line) in text.lines().enumerate() {
+        if i > 0 {
+            out.push_str("\\par\n");
+        }
+        for ch in line.chars() {
+            match ch {
+                '\\' | '{' | '}' => {
+                    out.push('\\');
+                    out.push(ch);
+                }
+                c if c.is_ascii() => out.push(c),
+                // \uN takes a signed 16-bit unit; `?` is the fallback for old readers.
+                c => {
+                    let mut buf = [0u16; 2];
+                    for unit in c.encode_utf16(&mut buf) {
+                        out.push_str(&format!("\\u{}?", *unit as i16));
+                    }
+                }
+            }
+        }
+    }
+    out.push('}');
+    out
+}
+
+fn wix() -> Result<Command, String> {
+    let out = run_output(Command::new("wix").arg("--version")).map_err(|e| {
+        format!("{e}\nInstall WiX: dotnet tool install --global wix --version {WIX_VERSION}")
+    })?;
+    let major = WIX_VERSION.split('.').next().unwrap_or_default();
+    if !out.trim().starts_with(&format!("{major}.")) {
+        return Err(format!("wix {} is not WiX {major}", out.trim()));
+    }
+    Ok(Command::new("wix"))
+}
+
+/// Builds `msi` from the staged `folder` with the given ProductVersion.
+pub fn build_msi(folder: &Path, msi_version: &str, msi: &Path) -> Result<PathBuf, String> {
+    let work = target_dir().join("package").join("wix");
+    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    let files = work.join("files.wxs");
+    std::fs::write(&files, files_wxs(&package_files(folder)?)?).map_err(|e| e.to_string())?;
+    let root = workspace_root();
+    let gpl = std::fs::read_to_string(root.join("packaging/licenses/GPL-3.0.txt"))
+        .map_err(|e| format!("GPL-3.0.txt: {e}"))?;
+    let rtf = work.join("license.rtf");
+    std::fs::write(&rtf, license_rtf(&gpl)).map_err(|e| e.to_string())?;
+    let windows = root.join("packaging/windows");
+    if let Some(dir) = msi.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    run_checked(
+        wix()?
+            .arg("build")
+            .arg(windows.join("anyplay.wxs"))
+            .arg(&files)
+            .args(["-arch", "x64", "-culture", "en-US"])
+            .arg("-ext")
+            .arg(format!("WixToolset.UI.wixext/{WIX_VERSION}"))
+            .arg("-loc")
+            .arg(windows.join("anyplay.wxl"))
+            .arg("-d")
+            .arg(format!("Version={msi_version}"))
+            .arg("-d")
+            .arg(format!("LicenseRtf={}", rtf.display()))
+            .arg("-b")
+            .arg(folder)
+            .arg("-b")
+            .arg(&windows)
+            .arg("-o")
+            .arg(msi),
+    )?;
+    Ok(msi.to_path_buf())
 }
 
 /// What to copy from `deps/<platform>/bin`, as file names. Every DLL goes in, so a library that
@@ -1036,9 +1207,9 @@ mod tests {
         let out = temp("layout-out");
         let exe = out.join("built.exe");
         std::fs::write(&exe, standin_exe()).unwrap();
-        let built = stage_and_zip_into(&exe, &deps, &out.join("pkg")).unwrap();
+        let (folder, zip) = stage_and_zip_into(&exe, &deps, &out.join("pkg")).unwrap();
         let root = folder_name(&version().unwrap());
-        let entries = list_zip(&built.zip);
+        let entries = list_zip(&zip);
         assert!(
             entries.iter().all(|e| e.starts_with(&format!("{root}/"))),
             "one folder: {entries:?}"
@@ -1057,10 +1228,7 @@ mod tests {
             assert!(has(&format!("licenses/{name}")), "missing licenses/{name}");
         }
         assert!(has("licenses/SOURCES.txt"));
-        assert_eq!(
-            layout_problems(&built.folder).unwrap(),
-            Vec::<String>::new()
-        );
+        assert_eq!(layout_problems(&folder).unwrap(), Vec::<String>::new());
         std::fs::remove_dir_all(&deps).unwrap();
         std::fs::remove_dir_all(&out).unwrap();
     }
@@ -1165,6 +1333,193 @@ mod tests {
         assert_eq!(newest_msvc_tool(""), None);
     }
 
+    /// A version below `version`, for the upgrade test's older MSI.
+    fn older_version(version: &str) -> Result<String, String> {
+        let v: Vec<u32> = msi_version(version)?
+            .split('.')
+            .map(|p| p.parse().unwrap_or_default())
+            .collect();
+        match v[..] {
+            [a, b, c] if c > 0 => Ok(format!("{a}.{b}.{}", c - 1)),
+            [a, b, _] if b > 0 => Ok(format!("{a}.{}.0", b - 1)),
+            [a, _, _] if a > 0 => Ok(format!("{}.0.0", a - 1)),
+            _ => Err(format!("no version is below {version}")),
+        }
+    }
+
+    /// The UpgradeCode as first released. Changing it would leave old installs behind.
+    const PINNED_UPGRADE_CODE: &str = "F818C864-A9BA-4770-A402-3E73CF701A41";
+
+    fn main_wxs() -> String {
+        std::fs::read_to_string(workspace_root().join("packaging/windows/anyplay.wxs")).unwrap()
+    }
+
+    /// The values of every `name="..."` attribute in `xml`.
+    fn attr_values(xml: &str, name: &str) -> Vec<String> {
+        let key = format!(" {name}=\"");
+        xml.match_indices(&key)
+            .map(|(at, _)| {
+                let rest = &xml[at + key.len()..];
+                rest[..rest.find('"').unwrap()].to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn wxs_lists_every_package_file() {
+        let deps = fake_deps("wxs-deps");
+        let folder = temp("wxs-layout").join("AnyPlay");
+        let exe = deps.join("standin.exe");
+        std::fs::write(&exe, standin_exe()).unwrap();
+        stage(&exe, &deps, &folder).unwrap();
+        let layout = package_files(&folder).unwrap();
+        assert!(layout.len() > DEPS_BIN.len() + 2, "{layout:?}");
+        assert!(!layout.iter().any(|f| f.ends_with(".def")), "{layout:?}");
+
+        let wxs = files_wxs(&layout).unwrap();
+        let mut sources: Vec<String> = attr_values(&wxs, "Source")
+            .iter()
+            .map(|s| s.replace('\\', "/"))
+            .collect();
+        sources.sort();
+        assert_eq!(sources, layout, "every file and nothing else");
+        // One component each, so uninstall and upgrade track every file on its own.
+        let components = wxs.matches("<Component ").count() + wxs.matches("<Component>").count();
+        assert_eq!(components, layout.len(), "{wxs}");
+        assert_eq!(
+            attr_values(&wxs, "Id")
+                .iter()
+                .filter(|i| *i == "AnyPlayExe")
+                .count(),
+            1
+        );
+        assert!(
+            wxs.contains(r#"<ComponentGroup Id="PackageFiles" Directory="APPLICATIONFOLDER">"#)
+        );
+
+        let main = main_wxs();
+        assert!(
+            !main.contains("<File ") && !main.contains("<Files "),
+            "files come from files.wxs only"
+        );
+        assert_eq!(
+            main.matches(r#"<ComponentGroupRef Id="PackageFiles" />"#)
+                .count(),
+            1
+        );
+        for target in attr_values(&main, "Target") {
+            assert_eq!(target, "[#AnyPlayExe]");
+        }
+        std::fs::remove_dir_all(&deps).unwrap();
+        std::fs::remove_dir_all(folder.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn files_wxs_puts_subfolder_files_in_their_subdirectory() {
+        let wxs = files_wxs(&names(&[
+            "AnyPlay.exe",
+            "licenses/GPL-3.0.txt",
+            "runtime/libmpv-2.dll",
+            "runtime/R&D.dll",
+        ]))
+        .unwrap();
+        assert!(wxs.contains(r#"<Component Subdirectory="runtime"><File Source="runtime\libmpv-2.dll" /></Component>"#), "{wxs}");
+        assert!(wxs.contains(r#"<Component Subdirectory="licenses"><File Source="licenses\GPL-3.0.txt" /></Component>"#), "{wxs}");
+        assert!(wxs.contains(r#"Source="runtime\R&amp;D.dll""#), "{wxs}");
+        assert!(wxs.contains(r#"<Component><File Id="AnyPlayExe" Source="AnyPlay.exe" KeyPath="yes" /></Component>"#), "{wxs}");
+    }
+
+    #[test]
+    fn files_wxs_needs_the_exe_at_the_top() {
+        let err = files_wxs(&names(&["runtime/anyplay.exe", "GPL-3.0.txt"])).unwrap_err();
+        assert!(err.contains(EXE_NAME), "{err}");
+        assert!(files_wxs(&[]).is_err());
+    }
+
+    #[test]
+    fn package_files_walks_subfolders_with_forward_slashes() {
+        let dir = temp("walk");
+        std::fs::create_dir_all(dir.join("runtime/deep")).unwrap();
+        std::fs::create_dir_all(dir.join("empty")).unwrap();
+        for f in ["AnyPlay.exe", "runtime/a.dll", "runtime/deep/b.txt"] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        assert_eq!(
+            package_files(&dir).unwrap(),
+            ["AnyPlay.exe", "runtime/a.dll", "runtime/deep/b.txt"]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn wxs_upgrade_code_is_stable() {
+        let main = main_wxs();
+        assert_eq!(attr_values(&main, "UpgradeCode"), [PINNED_UPGRADE_CODE]);
+        // A fresh ProductCode each build plus MajorUpgrade is what replaces the older install.
+        assert!(attr_values(&main, "ProductCode").is_empty());
+        assert!(main.contains("<MajorUpgrade "));
+        assert_eq!(attr_values(&main, "Version"), ["$(Version)"]);
+        assert_eq!(attr_values(&main, "Scope"), ["perUserOrMachine"]);
+    }
+
+    #[test]
+    fn wxs_installs_per_user_to_local_app_data_programs() {
+        let main = main_wxs();
+        assert!(main.contains(r#"Value="[LocalAppDataFolder]Programs\AnyPlay""#));
+        assert!(main.contains(r#"<Property Id="WixAppFolder" Value="WixPerUserFolder" />"#));
+        assert!(
+            main.contains(r#"Id="WixPerMachineFolder""#)
+                && main.contains(r#"Value="[%ProgramW6432]\AnyPlay""#)
+        );
+        assert!(
+            main.contains(r#"<Feature Id="DesktopShortcut" Title="Desktop shortcut" Level="2">"#),
+            "desktop shortcut is off by default"
+        );
+        let wxl = std::fs::read_to_string(workspace_root().join("packaging/windows/anyplay.wxl"))
+            .unwrap();
+        for id in [
+            "MaintenanceWelcomeDlgDescription",
+            "VerifyReadyDlgRemoveText",
+        ] {
+            let at = wxl
+                .find(&format!("Id=\"{id}\""))
+                .unwrap_or_else(|| panic!("no {id}"));
+            let line = wxl[at..].lines().next().unwrap();
+            assert!(
+                line.contains(r"%APPDATA%\AnyPlay")
+                    && line.contains(r"%LOCALAPPDATA%\AnyPlay\crash"),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn msi_version_takes_the_numeric_part() {
+        assert_eq!(msi_version("0.1.0").unwrap(), "0.1.0");
+        assert_eq!(msi_version("1.2.3-beta.1+abc").unwrap(), "1.2.3");
+        for bad in ["1.2", "1.2.x", "256.0.0", "1.256.0", "1.2.65536", ""] {
+            assert!(msi_version(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn older_version_is_lower_in_the_first_three_fields() {
+        assert_eq!(older_version("0.1.0").unwrap(), "0.0.0");
+        assert_eq!(older_version("1.4.2").unwrap(), "1.4.1");
+        assert_eq!(older_version("2.0.0").unwrap(), "1.0.0");
+        assert!(older_version("0.0.0").is_err());
+    }
+
+    #[test]
+    fn license_rtf_escapes_and_keeps_lines() {
+        let rtf = license_rtf("a {b} c\\d\n\nnaïve");
+        assert!(rtf.starts_with(r"{\rtf1\ansi"), "{rtf}");
+        assert!(rtf.ends_with('}'));
+        assert!(rtf.contains(r"a \{b\} c\\d\par"), "{rtf}");
+        assert!(rtf.contains(r"na\u239?ve"), "{rtf}");
+        assert_eq!(rtf.matches(r"\par").count(), 2);
+    }
+
     fn temp(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("anyplay-win-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1189,7 +1544,12 @@ mod tests {
                         let dir = temp("standin");
                         let exe = dir.join("anyplay.exe");
                         std::fs::write(&exe, standin_exe()).map_err(|e| e.to_string())?;
-                        stage_and_zip(&exe, &deps_dir()?)
+                        // No WiX off Windows: the MSI tests are Windows only.
+                        stage_and_zip(&exe, &deps_dir()?).map(|(folder, zip)| Built {
+                            folder,
+                            zip,
+                            msi: PathBuf::new(),
+                        })
                     }
                 })
                 .as_ref()
@@ -1430,6 +1790,196 @@ mod tests {
             std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
             // `--version` still prints through redirected output; zip_runs_from_other_path
             // checks that text.
+        }
+
+        // The MSI tests install into this runner's own user profile, so they take turns and
+        // remove what they installed even when an assertion fails.
+        #[cfg(windows)]
+        mod msi {
+            use super::*;
+            use crate::package::run_bounded;
+            use std::sync::Mutex;
+            use std::time::Duration;
+
+            static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+            fn env_dir(var: &str) -> PathBuf {
+                PathBuf::from(std::env::var_os(var).unwrap_or_else(|| panic!("no {var}")))
+            }
+
+            fn install_dir() -> PathBuf {
+                env_dir("LOCALAPPDATA").join("Programs").join("AnyPlay")
+            }
+
+            fn start_menu_link() -> PathBuf {
+                env_dir("APPDATA").join(r"Microsoft\Windows\Start Menu\Programs\AnyPlay.lnk")
+            }
+
+            fn desktop_link() -> PathBuf {
+                env_dir("USERPROFILE").join(r"Desktop\AnyPlay.lnk")
+            }
+
+            /// `msiexec` in quiet mode with a verbose log; 3010 is success with a reboot due.
+            fn msiexec(op: &str, msi: &Path, tag: &str) {
+                let log = msi.with_file_name(format!("msiexec-{tag}.log"));
+                let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+                let status = Command::new(Path::new(&root).join(r"System32\msiexec.exe"))
+                    .arg(op)
+                    .arg(msi)
+                    .args(["/qn", "/norestart", "/l*v"])
+                    .arg(&log)
+                    .status()
+                    .unwrap();
+                if !matches!(status.code(), Some(0 | 3010)) {
+                    // The log is UTF-16; the last lines name the failing action.
+                    let raw = std::fs::read(&log).unwrap_or_default();
+                    let wide: Vec<u16> = raw
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|c| u16::from_le_bytes(*c))
+                        .collect();
+                    let text = String::from_utf16_lossy(&wide);
+                    let tail: Vec<&str> = text.lines().rev().take(60).collect();
+                    let tail: Vec<&str> = tail.into_iter().rev().collect();
+                    panic!(
+                        "msiexec {op} {} exit {status}:\n{}",
+                        msi.display(),
+                        tail.join("\n")
+                    );
+                }
+            }
+
+            /// Versions of the installed products with our UpgradeCode, as Windows Installer
+            /// lists them for this user and the machine: the installed programs entries.
+            fn installed_versions() -> Vec<String> {
+                let script = format!(
+                    "$i = New-Object -ComObject WindowsInstaller.Installer; \
+                     foreach ($p in $i.RelatedProducts('{{{PINNED_UPGRADE_CODE}}}')) \
+                     {{ $i.ProductInfo($p, 'VersionString') }}"
+                );
+                let out = run_bounded(
+                    Command::new("powershell.exe").args([
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-Command",
+                        &script,
+                    ]),
+                    Duration::from_secs(60),
+                )
+                .unwrap();
+                assert!(
+                    out.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            }
+
+            /// Uninstalls each MSI on drop, so a failed assertion leaves the runner clean.
+            struct Uninstall(Vec<PathBuf>);
+            impl Drop for Uninstall {
+                fn drop(&mut self) {
+                    let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+                    for msi in &self.0 {
+                        let _ = Command::new(Path::new(&root).join(r"System32\msiexec.exe"))
+                            .arg("/x")
+                            .arg(msi)
+                            .args(["/qn", "/norestart"])
+                            .status();
+                    }
+                }
+            }
+
+            fn assert_clean() {
+                assert_eq!(installed_versions(), Vec::<String>::new());
+                assert!(
+                    !install_dir().exists(),
+                    "{} is there",
+                    install_dir().display()
+                );
+                assert!(
+                    !start_menu_link().exists(),
+                    "{} is there",
+                    start_menu_link().display()
+                );
+            }
+
+            #[test]
+            #[ignore = "long"]
+            fn msi_installs_runs_uninstalls() {
+                let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+                let b = built();
+                assert_clean();
+                let _undo = Uninstall(vec![b.msi.clone()]);
+
+                // No properties: per user is the default.
+                msiexec("/i", &b.msi, "install");
+                assert_eq!(
+                    installed_versions(),
+                    [msi_version(&version().unwrap()).unwrap()]
+                );
+                assert_eq!(
+                    package_files(&install_dir()).unwrap(),
+                    package_files(&b.folder).unwrap(),
+                    "the installed folder is the portable layout"
+                );
+                assert!(start_menu_link().is_file(), "no Start menu shortcut");
+                assert!(
+                    !desktop_link().exists(),
+                    "a desktop shortcut without the tick"
+                );
+                let pf = PathBuf::from(std::env::var("ProgramW6432").unwrap()).join("AnyPlay");
+                assert!(!pf.exists(), "a per-user install wrote {}", pf.display());
+
+                let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+                let out = run_bounded(
+                    Command::new(install_dir().join("AnyPlay.exe"))
+                        .env("PATH", format!("{root}\\System32;{root}"))
+                        .arg("--version"),
+                    Duration::from_secs(30),
+                )
+                .unwrap();
+                assert!(
+                    out.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                assert!(String::from_utf8_lossy(&out.stdout).contains(&version().unwrap()));
+
+                msiexec("/x", &b.msi, "uninstall");
+                assert_clean();
+            }
+
+            #[test]
+            #[ignore = "long"]
+            fn msi_upgrade_replaces_older() {
+                let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+                let b = built();
+                assert_clean();
+                let current = msi_version(&version().unwrap()).unwrap();
+                let older = older_version(&current).unwrap();
+                let dir = temp("older-msi");
+                let older_msi =
+                    build_msi(&b.folder, &older, &dir.join("AnyPlay-older.msi")).unwrap();
+                let _undo = Uninstall(vec![b.msi.clone(), older_msi.clone()]);
+
+                msiexec("/i", &older_msi, "older");
+                assert_eq!(installed_versions(), std::slice::from_ref(&older));
+                msiexec("/i", &b.msi, "upgrade");
+                assert_eq!(installed_versions(), [current], "one entry, the newer one");
+                assert!(install_dir().join("AnyPlay.exe").is_file());
+                assert!(start_menu_link().is_file());
+
+                msiexec("/x", &b.msi, "uninstall-upgraded");
+                assert_clean();
+                std::fs::remove_dir_all(&dir).unwrap();
+            }
         }
 
         #[test]
