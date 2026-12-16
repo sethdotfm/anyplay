@@ -466,6 +466,34 @@ impl AlphaBackground {
     }
 }
 
+/// How the meter bars move (SPEC 6.2). The meters crate has the rules; this is the operator's choice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum Ballistics {
+    #[default]
+    DigitalPeak,
+    Vu,
+    PpmI,
+    PpmII,
+}
+
+impl Ballistics {
+    pub const ALL: [Ballistics; 4] = [
+        Ballistics::DigitalPeak,
+        Ballistics::Vu,
+        Ballistics::PpmI,
+        Ballistics::PpmII,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Ballistics::DigitalPeak => labels::DIGITAL_PEAK,
+            Ballistics::Vu => labels::VU,
+            Ballistics::PpmI => labels::PPM_I,
+            Ballistics::PpmII => labels::PPM_II,
+        }
+    }
+}
+
 /// How the picture shows a track with alpha (SPEC 7.15).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 pub enum AlphaView {
@@ -847,6 +875,7 @@ pub struct Settings {
     pub display_color_correction: bool,
     pub audio_output: Selector,
     pub alpha_background: AlphaBackground,
+    pub ballistics: Ballistics,
 }
 
 /// A file hovers over the window. winit does not report the pointer during a drag, so `app`

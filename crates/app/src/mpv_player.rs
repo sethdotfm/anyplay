@@ -41,6 +41,7 @@ pub struct MpvPlayer {
     window: Option<Window>,
     first_frame_sent: bool,
     tap_due: bool,
+    ballistics: anyplay_meters::model::Ballistics,
     loaded_due: bool,
     /// Held until the render context exists.
     pending_load: Option<PathBuf>,
@@ -136,6 +137,7 @@ impl MpvPlayer {
             window: None,
             first_frame_sent: false,
             tap_due: false,
+            ballistics: Default::default(),
             loaded_due: false,
             pending_load: None,
             transport: Transport::new(),
@@ -185,6 +187,9 @@ impl MpvPlayer {
                 None
             }
         };
+        if let Some(t) = self.tap.as_mut() {
+            t.set_ballistics(self.ballistics);
+        }
         self.sync_audio();
     }
 
@@ -428,6 +433,10 @@ impl Player for MpvPlayer {
         if cmd == AudioCmd::Reset {
             self.drops.reset(&Watched(&self.core));
         }
+        // The player keeps the choice, because the tap starts after the file loads.
+        if let AudioCmd::SetBallistics(b) = cmd {
+            self.ballistics = b;
+        }
         let Some(tap) = self.tap.as_mut() else { return };
         match cmd {
             AudioCmd::SetMonitor(m) => {
@@ -435,6 +444,7 @@ impl Player for MpvPlayer {
                     eprintln!("monitor: {e}");
                 }
             }
+            AudioCmd::SetBallistics(b) => tap.set_ballistics(b),
             AudioCmd::Reset => tap.reset(),
             AudioCmd::RestartLoudness => {
                 let pts = watched_audio_position(&self.core).unwrap_or(0.0);

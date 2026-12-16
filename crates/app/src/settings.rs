@@ -3,10 +3,11 @@
 
 use crate::live::Memory;
 use crate::session::{Factory, Player};
+use anyplay_meters::model::Ballistics as MeterBallistics;
 use anyplay_player::{Core, Options};
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
-use anyplay_ui::model::{AlphaBackground, Selector, Settings as UiSettings};
+use anyplay_ui::model::{AlphaBackground, Ballistics, Selector, Settings as UiSettings};
 use serde_json::{Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,6 +25,17 @@ pub struct Settings {
     pub right_width: Option<u32>,
     /// Applies to the picture at once: the alpha pass draws it, not mpv.
     pub alpha_background: AlphaBackground,
+    /// How the meter bars move. Applies at once.
+    pub ballistics: Ballistics,
+}
+
+fn ballistics_word(b: Ballistics) -> &'static str {
+    match b {
+        Ballistics::DigitalPeak => "digital_peak",
+        Ballistics::Vu => "vu",
+        Ballistics::PpmI => "ppm_type_1",
+        Ballistics::PpmII => "ppm_type_2",
+    }
 }
 
 /// The words of the settings file, so the file stays readable and a label change cannot break it.
@@ -71,6 +83,25 @@ impl Settings {
                         .find(|a| alpha_background_word(*a) == w)
                 })
                 .unwrap_or_default(),
+            ballistics: v
+                .get("ballistics")
+                .and_then(Value::as_str)
+                .and_then(|w| {
+                    Ballistics::ALL
+                        .into_iter()
+                        .find(|b| ballistics_word(*b) == w)
+                })
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The rules for the meter model: the UI crate holds the choice, the meters crate the maths.
+    pub fn meter_ballistics(&self) -> MeterBallistics {
+        match self.ballistics {
+            Ballistics::DigitalPeak => MeterBallistics::DigitalPeak,
+            Ballistics::Vu => MeterBallistics::Vu,
+            Ballistics::PpmI => MeterBallistics::PpmTypeI,
+            Ballistics::PpmII => MeterBallistics::PpmTypeII,
         }
     }
 
@@ -91,6 +122,7 @@ impl Settings {
                     .map(|d| d.name.clone());
             }
             Setting::AlphaBackground(a) => self.alpha_background = a,
+            Setting::Ballistics(b) => self.ballistics = b,
         }
     }
 
@@ -129,6 +161,7 @@ impl Settings {
                 selected: Some(selected),
             },
             alpha_background: self.alpha_background,
+            ballistics: self.ballistics,
         }
     }
 }
@@ -241,6 +274,7 @@ impl Store {
             "audio_output": settings.audio_output,
             "right_width": settings.right_width,
             "alpha_background": alpha_background_word(settings.alpha_background),
+            "ballistics": ballistics_word(settings.ballistics),
             "live": memory.to_json(),
         }))
         .map_err(io::Error::other)?;

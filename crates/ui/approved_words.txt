@@ -211,3 +211,10 @@ view
 # Start error box (Windows package)
 folder
 again
+# Settings: meter ballistics
+ballistics
+digital
+vu
+ppm
+i
+ii

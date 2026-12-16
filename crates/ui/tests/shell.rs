@@ -301,6 +301,7 @@ fn view_model_covers_spec() {
         display_color_correction,
         audio_output,
         alpha_background, // 7.12
+        ballistics,       // 6.2
     } = Settings::default();
     let _ = (
         play_on_open,
@@ -308,6 +309,7 @@ fn view_model_covers_spec() {
         display_color_correction,
         audio_output,
         alpha_background,
+        ballistics,
     );
     let Transport {
         playing,

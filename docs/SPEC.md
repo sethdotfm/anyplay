@@ -143,7 +143,12 @@ Both layouts are first-class: many mono tracks (MXF) and one multichannel track 
 
 For each channel:
 
-- a sample peak bar with peak hold (2 seconds), fall rate 20 dB per second
+- a sample peak bar with peak hold (2 seconds), fall rate 20 dB per second. The BALLISTICS setting (section 7.12) changes how the bar moves:
+  - DIGITAL PEAK (default): instant rise, 20 dB per second fall.
+  - VU (IEC 60268-17): reaches 99% of a steady level in 300 ms, and returns at the same rate.
+  - PPM I (DIN 45406, IEC 60268-10 Type I): 10 ms integration time, falls 20 dB in 1.5 s.
+  - PPM II (BBC and EBU, IEC 60268-10 Type IIb): 10 ms integration time, falls 24 dB in 2.8 s.
+  - The ballistics shape the bar only. Peak hold, CLIP, TRUE PEAK and the highest peak stay sample-true, and the values that the analysis records do not change.
 - an RMS bar inside the peak bar (300 ms window)
 - the highest sample peak since the last reset, as a number
 - the NO SIGNAL and CLIP states (section 9)
@@ -355,6 +360,7 @@ The panel has one row for each setting. The name is at the left and its state is
 | Color correction | OFF and ON | Off | Uses the display ICC profile. When on, the COLOR tab says so |
 | Audio output | A button with the device name and a caret | System device | Selects the output device |
 | Alpha background | CHECKERBOARD, BLACK, WHITE and GRAY, four joined segments | Checkerboard | What shows behind transparent pixels. Applies to the picture at once |
+| Ballistics | DIGITAL PEAK, VU, PPM I and PPM II, four joined segments | Digital peak | How the meter bars move (section 6.2). Applies at once |
 
 - The chosen segment is latched (neutral fill, never the accent). A press on the other segment changes the setting and saves it at once. A press on the chosen segment does nothing. No setting waits for a device.
 - A press on the AUDIO OUTPUT button reads the devices again and shows them in a list under the button. SYSTEM DEVICE is always the first row, so the list never opens empty. A long device name wraps to a second line, on the button and in the list, and the row grows. The name is not cut. A press on a row selects it and closes the list. Esc closes the list first, then the panel.

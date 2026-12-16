@@ -379,6 +379,7 @@ impl AnyPlay {
             }),
         );
         *session.memory_mut() = memory;
+        session.set_ballistics(persist.settings.meter_ballistics());
         let mut shell = Shell::default();
         shell.view.right_width = persist.settings.right_width();
         let mut app = Self {
@@ -513,6 +514,8 @@ impl AnyPlay {
                     &self.audio_devices,
                     self.session.memory(),
                 );
+                self.session
+                    .set_ballistics(self.persist.settings.meter_ballistics());
                 *self.options.lock().unwrap_or_else(|e| e.into_inner()) =
                     core_options(&self.persist.settings, &self.audio_devices, self.cli.play);
             }

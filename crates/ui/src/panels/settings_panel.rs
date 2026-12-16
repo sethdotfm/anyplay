@@ -2,7 +2,7 @@
 
 use crate::action::{Action, Setting};
 use crate::labels;
-use crate::model::AlphaBackground;
+use crate::model::{AlphaBackground, Ballistics};
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::button::{Size, look};
@@ -16,6 +16,8 @@ use egui::{
 
 /// ALPHA BACKGROUND: CHECKERBOARD is wider than the other three, which share the rest.
 const ALPHA_WIDTHS: [f32; 4] = [128.0, 64.0, 64.0, 64.0];
+/// BALLISTICS: DIGITAL PEAK is the widest word. The four add up to the control width.
+const BALLISTICS_WIDTHS: [f32; 4] = [128.0, 48.0, 72.0, 72.0];
 
 struct Switch {
     name: &'static str,
@@ -136,6 +138,25 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
                 let choice = AlphaBackground::ALL[i];
                 cx.actions
                     .push(Action::SetSetting(Setting::AlphaBackground(choice)));
+            }
+        },
+    );
+    let current = cx.vm.settings.ballistics;
+    row(
+        ui,
+        width,
+        labels::BALLISTICS,
+        None,
+        theme::CONTROL_H,
+        |ui| {
+            let names = Ballistics::ALL.map(Ballistics::label);
+            let pressed = Segments::new(ui.scope_id().with(labels::BALLISTICS), &names)
+                .chosen(Ballistics::ALL.iter().position(|b| *b == current))
+                .widths(&BALLISTICS_WIDTHS)
+                .show(ui);
+            if let Some(i) = pressed {
+                cx.actions
+                    .push(Action::SetSetting(Setting::Ballistics(Ballistics::ALL[i])));
             }
         },
     );

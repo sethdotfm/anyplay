@@ -1,6 +1,6 @@
 //! What the UI asks `app` to do. The UI never changes the session itself.
 
-use crate::model::{AlphaBackground, AlphaView, FaultKind, Tab};
+use crate::model::{AlphaBackground, AlphaView, Ballistics, FaultKind, Tab};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -86,4 +86,5 @@ pub enum Setting {
     /// Index into the audio output options.
     AudioOutput(usize),
     AlphaBackground(AlphaBackground),
+    Ballistics(Ballistics),
 }

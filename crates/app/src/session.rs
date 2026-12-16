@@ -176,6 +176,8 @@ struct LiveCtx {
 pub struct Session {
     state: State,
     player: Option<Box<dyn Player>>,
+    /// The meter rules from the settings. A new player gets them when it is installed.
+    ballistics: anyplay_meters::model::Ballistics,
     make: Factory,
     opened_at: Option<Instant>,
     first_frame: Option<Duration>,
@@ -246,6 +248,7 @@ impl Session {
         Self {
             state: State::Empty,
             player: None,
+            ballistics: Default::default(),
             make,
             opened_at: None,
             first_frame: None,
@@ -382,6 +385,21 @@ impl Session {
         }
     }
 
+    pub fn set_ballistics(&mut self, ballistics: anyplay_meters::model::Ballistics) {
+        self.ballistics = ballistics;
+        if let Some(p) = self.player.as_mut() {
+            p.audio_command(AudioCmd::SetBallistics(ballistics));
+        }
+    }
+
+    /// Every new player starts with the digital peak rules, so it only needs a command for another choice.
+    fn install(&mut self, mut player: Box<dyn Player>) {
+        if self.ballistics != Default::default() {
+            player.audio_command(AudioCmd::SetBallistics(self.ballistics));
+        }
+        self.player = Some(player);
+    }
+
     pub fn toggle_solo(&mut self, n: usize) {
         let m = self.audio.toggle_solo(n);
         self.send_monitor(m);
@@ -516,7 +534,7 @@ impl Session {
         };
         match player.load(&path) {
             Ok(()) => {
-                self.player = Some(player);
+                self.install(player);
                 // The only child that an open starts (SPEC 4.1). The picture does not wait for it.
                 self.header = Some(HeaderProbe::start(
                     self.tools.clone(),
@@ -527,7 +545,7 @@ impl Session {
                 self.state = State::Opening { path };
             }
             Err(e) => {
-                self.player = Some(player);
+                self.install(player);
                 self.fail(path, Failure::new(FailKind::CannotPlay, e));
             }
         }
@@ -964,13 +982,13 @@ impl Session {
         match made {
             Ok(mut player) => match player.load(Path::new(&request.url)) {
                 Ok(()) => {
-                    self.player = Some(player);
+                    self.install(player);
                     self.time.rate = mode.and_then(|m| snap_rate(m.fps));
                     self.opened_at = Some(Instant::now());
                     self.state = State::Live(LiveState::Opening);
                 }
                 Err(e) => {
-                    self.player = Some(player);
+                    self.install(player);
                     self.fail_live(LiveError::Other(e));
                 }
             },

@@ -360,6 +360,11 @@ impl TapSession {
         Ok(())
     }
 
+    /// How the bars move. Hold, clip and the loudness do not change.
+    pub fn set_ballistics(&mut self, ballistics: anyplay_meters::model::Ballistics) {
+        self.model.set_ballistics(ballistics);
+    }
+
     /// RESET: clears highest peaks, clips and fault times. Bars and holds keep following. The
     /// loudness stages restart only when mpv's graph restarts, which a seek does (checked).
     pub fn reset(&mut self) {
