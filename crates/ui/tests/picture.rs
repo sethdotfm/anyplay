@@ -231,16 +231,16 @@ fn zoomed_drag_pans_inside_the_picture() {
 }
 
 #[test]
-fn minimap_shows_only_when_zoomed() {
+fn minimap_shows_at_fit_and_while_zoomed() {
     let mut h = panel();
     h.run();
     let map = map();
     assert!((map.width() / map.height() - 16.0 / 9.0).abs() < 0.02);
-    assert!(fills_at(&h, map).is_empty());
+    assert!(!fills_at(&h, map).is_empty(), "no minimap at 1x");
     wheel(&mut h, video().center(), 5.0);
     assert!(!fills_at(&h, map).is_empty(), "no minimap while zoomed");
     wheel(&mut h, video().center(), -5.0);
-    assert!(fills_at(&h, map).is_empty(), "the minimap stays at 1x");
+    assert!(!fills_at(&h, map).is_empty(), "the minimap left at 1x");
 }
 
 #[test]
@@ -362,7 +362,11 @@ fn minimap_is_outside_the_video_rect() {
 fn minimap_shows_the_zoom_factor() {
     let mut h = panel();
     h.run();
-    assert!(!texts(&h).iter().any(|t| t.ends_with('\u{d7}')));
+    assert!(
+        texts(&h).contains(&"1.0\u{d7}".to_string()),
+        "{:?}",
+        texts(&h)
+    );
     zoomed(&mut h, 4.0);
     assert!(
         texts(&h).contains(&"4.0\u{d7}".to_string()),
