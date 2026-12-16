@@ -21,6 +21,11 @@ pub enum Binding {
     Fullscreen,
     /// M hides or shows the meter overlay of fullscreen. The shell reads it.
     MeterOverlay,
+    /// G shows or hides the safe frames. The guides panel reads it, because the picture state
+    /// decides if they can show.
+    Guides,
+    /// S shows or hides the scope overlay. The overlay reads it, for the same reason.
+    ScopeOverlay,
 }
 
 pub const NONE: Modifiers = Modifiers::NONE;
@@ -69,8 +74,9 @@ pub fn table() -> Vec<(Key, Modifiers, Binding)> {
         (Key::A, NONE, Binding::AlphaView),
         (Key::F, NONE, Binding::Fullscreen),
         (Key::F11, NONE, Binding::Fullscreen),
-        (Key::F, CMD_CTRL, Binding::Fullscreen),
         (Key::M, NONE, Binding::MeterOverlay),
+        (Key::G, NONE, Binding::Guides),
+        (Key::S, NONE, Binding::ScopeOverlay),
         (Key::I, NONE, A(Action::MarkIn)),
         (Key::O, NONE, A(Action::MarkOut)),
         (Key::I, ALT, A(Action::ClearIn)),
@@ -96,6 +102,10 @@ pub fn table() -> Vec<(Key, Modifiers, Binding)> {
             .enumerate()
             .map(|(i, k)| (k, NONE, Channel(i + 1))),
     );
+    // Cmd+Ctrl+F is the macOS fullscreen key; on Windows it would read Ctrl+F, which does nothing.
+    if cfg!(target_os = "macos") {
+        t.push((Key::F, CMD_CTRL, Binding::Fullscreen));
+    }
     t
 }
 
@@ -123,6 +133,8 @@ fn key_name(key: Key) -> String {
         Key::F => l::KEY_F,
         Key::F11 => l::KEY_F11,
         Key::M => l::KEY_M,
+        Key::G => l::KEY_G,
+        Key::S => l::KEY_S,
         Key::Num1 => "1",
         Key::Num2 => "2",
         Key::Num3 => "3",
@@ -171,9 +183,10 @@ fn what(binding: &Binding) -> String {
     use anyplay_ui::labels as l;
     let label = match binding {
         Binding::Transport(cmd) => match cmd {
-            Cmd::Toggle => l::PLAY_OR_STOP,
+            Cmd::Toggle => l::PAUSE_OR_PLAY,
             Cmd::ShuttleForward => l::PLAY_FORWARD,
-            Cmd::Stop => l::STOP,
+            // K only pauses (SPEC 4.3).
+            Cmd::Stop => l::PAUSE,
             Cmd::PlayBackward => l::PLAY_BACKWARD,
             Cmd::StepForward => l::STEP_FORWARD,
             Cmd::StepBack => l::STEP_BACK,
@@ -197,10 +210,13 @@ fn what(binding: &Binding) -> String {
             Action::ToggleLoop => l::LOOP,
             _ => "",
         },
+        Binding::Channel(10) => l::CHANNEL_10_OR_RESET_ZOOM,
         Binding::Channel(n) => return l::channel_key(*n),
         Binding::AlphaView => l::ALPHA_VIEW,
         Binding::Fullscreen => l::FULLSCREEN,
         Binding::MeterOverlay => l::METER_OVERLAY,
+        Binding::Guides => l::SAFE_FRAMES,
+        Binding::ScopeOverlay => l::SCOPES_OVERLAY,
     };
     label.to_owned()
 }
@@ -255,6 +271,8 @@ pub fn poll(ctx: &egui::Context) -> Vec<Binding> {
                     | Binding::AlphaView
                     | Binding::Fullscreen
                     | Binding::MeterOverlay
+                    | Binding::Guides
+                    | Binding::ScopeOverlay
             ) {
                 continue;
             }

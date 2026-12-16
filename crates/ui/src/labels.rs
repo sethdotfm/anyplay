@@ -67,7 +67,11 @@ labels! {
         META_DISPOSITION = "DISPOSITION";
         META_SIDE_DATA = "SIDE DATA";
         META_CHAPTER = "CHAPTER {n}";
-        PLAY_OR_STOP = "PLAY OR STOP";
+        PAUSE_OR_PLAY = "PAUSE OR PLAY";
+        SAFE_FRAMES = "SAFE FRAMES";
+        SCOPES_OVERLAY = "SCOPES OVERLAY";
+        // 0 resets the zoom while zoomed, otherwise it acts on channel 10 (SPEC 7.8).
+        CHANNEL_10_OR_RESET_ZOOM = "CHANNEL 10 OR RESET ZOOM";
         SET_IN = "SET IN";
         SET_OUT = "SET OUT";
         RESET_RANGE = "RESET RANGE";

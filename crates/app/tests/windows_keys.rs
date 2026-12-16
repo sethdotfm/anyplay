@@ -76,6 +76,12 @@ fn shortcuts_panel_lists_every_bound_key() {
     names.sort();
     names.dedup();
     assert_eq!(names.len(), rows.len());
+    // Cmd+Ctrl+F is macOS only: on Windows it would read Ctrl+F, a key that does nothing.
+    assert_eq!(
+        rows.iter()
+            .any(|r| r.what == anyplay_ui::labels::FULLSCREEN && r.keys.ends_with("+F")),
+        cfg!(target_os = "macos")
+    );
     // The keys of this ticket are in the list.
     let modifier = anyplay_ui::labels::modifier();
     for (what, keys_text) in [
@@ -87,6 +93,13 @@ fn shortcuts_panel_lists_every_bound_key() {
         ),
         (anyplay_ui::labels::SETTINGS, format!("{modifier}+,")),
         (anyplay_ui::labels::SHORTCUTS, format!("{modifier}+/")),
+        // PAUSE is the one play button, so the keys use its words.
+        (anyplay_ui::labels::PAUSE_OR_PLAY, "Space".to_owned()),
+        (anyplay_ui::labels::PAUSE, "K".to_owned()),
+        // Keys that a panel reads are listed too.
+        (anyplay_ui::labels::SAFE_FRAMES, "G".to_owned()),
+        (anyplay_ui::labels::SCOPES_OVERLAY, "S".to_owned()),
+        (anyplay_ui::labels::CHANNEL_10_OR_RESET_ZOOM, "0".to_owned()),
     ] {
         assert!(
             rows.iter().any(|r| r.what == what && r.keys == keys_text),

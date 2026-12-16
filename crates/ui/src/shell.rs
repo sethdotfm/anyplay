@@ -58,8 +58,6 @@ pub struct ViewState {
     pub output_open: bool,
     /// The LOUDNESS TARGET list in the SETTINGS panel.
     pub loudness_target_open: bool,
-    /// The speed button's list of speeds.
-    pub speed_menu: bool,
     /// The shortcuts panel.
     pub shortcuts_open: bool,
     /// A press on the speed button is held.
@@ -399,12 +397,11 @@ fn meter_handle(ui: &Ui, cx: &mut Cx, regions: &Regions) {
 }
 
 /// The one Escape rule: closes the topmost open layer and nothing else. Top to bottom: the
-/// shortcuts panel, the speed menu, the ANALYZE menu, the OPEN menu, the lists inside the
-/// settings panel, the settings panel. Returns whether it closed one.
+/// shortcuts panel, the ANALYZE menu, the OPEN menu, the lists inside the settings panel, the
+/// settings panel. Returns whether it closed one.
 pub fn close_topmost(view: &mut ViewState) -> bool {
     let layers = [
         &mut view.shortcuts_open,
-        &mut view.speed_menu,
         &mut view.analyze_menu,
         &mut view.open_menu,
         &mut view.audio_output_open,
@@ -730,9 +727,8 @@ fn fullscreen_keys(ui: &Ui, cx: &mut Cx) {
             _ => false,
         })
     });
-    let escape = cx.vm.fullscreen
-        && !cx.view.speed_menu
-        && ui.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::Escape));
+    let escape =
+        cx.vm.fullscreen && ui.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::Escape));
     if escape {
         cx.actions.push(Action::SetFullscreen(false));
     } else if toggle {

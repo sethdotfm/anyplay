@@ -971,7 +971,9 @@ impl eframe::App for AnyPlay {
                 Binding::Channel(_)
                 | Binding::AlphaView
                 | Binding::Fullscreen
-                | Binding::MeterOverlay => {}
+                | Binding::MeterOverlay
+                | Binding::Guides
+                | Binding::ScopeOverlay => {}
             }
         }
         self.meters_moving = self.session.tick(self.started.elapsed().as_secs_f64());

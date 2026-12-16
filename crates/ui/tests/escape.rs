@@ -64,15 +64,6 @@ fn escape_closes_the_analyze_menu() {
 }
 
 #[test]
-fn escape_closes_the_speed_dial() {
-    let mut h = app();
-    h.state_mut().shell.view.speed_menu = true;
-    h.run();
-    escape(&mut h);
-    assert!(!h.state().shell.view.speed_menu);
-}
-
-#[test]
 fn escape_closes_the_shortcuts_panel() {
     let mut h = app();
     h.state_mut().shell.view.shortcuts_open = true;
@@ -88,13 +79,18 @@ fn escape_closes_only_the_topmost() {
         let v = &mut h.state_mut().shell.view;
         v.settings_open = true;
         v.open_menu = true;
-        v.speed_menu = true;
+        v.analyze_menu = true;
         v.shortcuts_open = true;
     }
     h.run();
     let open = |h: &Harness<App>| {
         let v = &h.state().shell.view;
-        [v.shortcuts_open, v.speed_menu, v.open_menu, v.settings_open]
+        [
+            v.shortcuts_open,
+            v.analyze_menu,
+            v.open_menu,
+            v.settings_open,
+        ]
     };
     assert_eq!(open(&h), [true, true, true, true]);
     escape(&mut h);
