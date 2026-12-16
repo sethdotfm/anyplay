@@ -23,157 +23,182 @@ fn region(size: [f32; 2]) -> Rect {
 fn with_faults(faults: Vec<Fault>) -> ViewModel {
     ViewModel {
         faults,
-        ..testing::faulty_file()
+        ..testing::normal_file()
     }
 }
 
-/// Six warnings with a time, five cautions without, one caution with a tab, in order of first occurrence.
-fn twelve() -> Vec<Fault> {
-    let mut v: Vec<Fault> = (1..=6)
-        .map(|n| Fault::at(FaultKind::ChClip(n), n as f64))
-        .collect();
-    v.extend((7..=11).map(|n| Fault::new(FaultKind::ChNoSignal(n))));
-    v.push(Fault::new(FaultKind::ColorAssumed));
-    v
+/// A file with no timecode, so times print as `HH:MM:SS.mmm` from zero.
+fn with_occurrences(occurrences: Vec<Occurrence>) -> ViewModel {
+    let mut vm = testing::normal_file();
+    vm.transport.timecode.clear();
+    vm.occurrences = occurrences;
+    vm
 }
 
-#[test]
-fn alarm_sidebar_lists_every_alarm() {
-    for size in [W1440, W1280] {
-        let list = twelve();
-        assert_eq!(list.len(), 12);
-        let mut h = sidebar(with_faults(list.clone()), size);
-        h.run();
-        for f in &list {
-            assert!(
-                h.query_by_label(&f.label()).is_some(),
-                "{size:?}: {} has no row",
-                f.label()
-            );
-        }
-        let rows = h.query_all_by_role(egui::accesskit::Role::Button).count();
-        assert_eq!(rows, 12, "{size:?}: one row per alarm");
-        let all = texts(&h);
-        assert!(
-            !all.iter().any(|t| t.contains("MORE")),
-            "{size:?}: overflow tag painted: {all:?}"
-        );
-        assert!(!all.iter().any(|t| t == labels::NO_ALARM));
+fn occ(kind: EventKind, channels: &[usize], first_start: f64) -> Occurrence {
+    Occurrence {
+        kind,
+        channels: channels.to_vec(),
+        count: 1,
+        first_start,
+        first_end: Some(first_start),
+        peak_db: None,
+        frames: None,
     }
 }
 
-#[test]
-fn alarm_sidebar_newest_first() {
-    let list = vec![
-        Fault::new(FaultKind::ColorAssumed),
-        Fault::at(FaultKind::ChClip(2), 31.5),
-        Fault::new(FaultKind::ChNoSignal(7)),
-        Fault::at(FaultKind::DecodeError, 40.0),
-    ];
-    let order: Vec<String> = alarm_sidebar::newest_first(&list)
-        .iter()
-        .map(|f| f.label())
-        .collect();
-    assert_eq!(
-        order,
-        [
-            "DECODE ERROR",
-            "CH 7 NO SIGNAL",
-            "CH 2 CLIP",
-            "COLOR ASSUMED"
-        ]
-    );
+fn clip(channel: usize, start: f64) -> Occurrence {
+    Occurrence {
+        peak_db: Some(-0.04),
+        ..occ(EventKind::Clip, &[channel], start)
+    }
+}
 
-    let mut h = sidebar(with_faults(list), W1440);
+/// Top edge of the entry whose accessibility label contains `part`.
+fn top_of(h: &Harness<'_, Panel>, part: &str) -> f32 {
+    h.get_by_label_contains(part).rect().top()
+}
+
+fn entries(h: &Harness<'_, Panel>) -> usize {
+    h.query_all_by_role(egui::accesskit::Role::Button).count()
+}
+
+#[test]
+fn sidebar_lists_only_alarms_that_happened() {
+    // A channel that is silent now but has no recorded event is not an alarm.
+    let mut vm = testing::faulty_file();
+    vm.faults.clear();
+    let mut h = sidebar(vm, W1440);
     h.run();
-    let rows: Vec<Rect> = order.iter().map(|l| h.get_by_label(l).rect()).collect();
-    assert!(
-        rows.windows(2).all(|w| w[0].bottom() <= w[1].top()),
-        "rows are not top to bottom, newest first: {rows:?}"
-    );
-    // One column, each row the full inner width of the sidebar.
+    assert_eq!(entries(&h), 0);
+    assert!(texts(&h).iter().any(|t| t == labels::NO_ALARM));
+
+    let mut h = sidebar(with_occurrences(vec![clip(2, 31.5)]), W1440);
+    h.run();
+    assert_eq!(entries(&h), 1);
+    let all = texts(&h);
+    for want in ["CLIP", "CH 2 \u{b7} \u{2212}0.0 dBFS", "00:00:31.500"] {
+        assert!(all.iter().any(|t| t == want), "{want} missing in {all:?}");
+    }
+    assert!(!all.iter().any(|t| t == labels::NO_ALARM));
+}
+
+#[test]
+fn sidebar_keeps_its_width_with_no_alarm() {
     let r = region(W1440);
-    for row in &rows {
-        assert_eq!(row.left(), r.left() + theme::ALARM_SIDEBAR_PAD);
-        assert_eq!(row.right(), r.right() - theme::ALARM_SIDEBAR_PAD);
-        assert!(row.height() >= theme::ANNUNCIATOR_HEIGHT);
-    }
-}
-
-#[test]
-fn alarm_row_has_level_bar_label_and_time() {
-    let mut h = sidebar(testing::faulty_file(), W1440);
+    let inner = r.width() - 2.0 * theme::ALARM_SIDEBAR_PAD;
+    let mut h = sidebar(testing::normal_file(), W1440);
     h.run();
-    for (label, bar_color, time) in [
-        ("CH 2 CLIP", theme::LAMP_ERROR, Some("00:00:31")),
-        ("CH 7 NO SIGNAL", theme::LAMP_WARN, None),
-    ] {
-        let row = h.get_by_label(label).rect();
-        assert_eq!(
-            fills_at(&h, row),
-            [theme::SURFACE_CONTROL],
-            "{label} row fill"
-        );
-        let bar = Rect::from_min_size(row.min, vec2(theme::ALARM_LEVEL_BAR_WIDTH, row.height()));
-        assert_eq!(fills_at(&h, bar), [bar_color], "{label} level bar");
-        // Dark cockpit: the level has a text label, which is the alarm label itself.
-        assert_eq!(text_color(&h, label), Some(theme::TEXT));
-        let painted = text_rects(&h);
-        let (_, text) = painted.iter().find(|(t, _)| t == label).unwrap();
-        assert!(row.contains_rect(*text), "{label} text outside its row");
-        if let Some(time) = time {
-            let (_, t) = painted
-                .iter()
-                .find(|(t, _)| t == time)
-                .unwrap_or_else(|| panic!("no time {time} in {painted:?}"));
-            assert!(row.contains_rect(*t));
-            assert_eq!(text_color(&h, time), Some(theme::TEXT_MUTED));
-        }
-    }
-    // Only the level bars carry a state color.
-    let colored = fill_colors_in(&h, region(W1440))
-        .into_iter()
-        .filter(|c| [theme::LAMP_WARN, theme::LAMP_ERROR].contains(c))
-        .count();
-    assert_eq!(colored, 2);
+    let none = h.get_by_label(labels::NO_ALARM).rect();
+    assert_eq!(none.width(), inner);
+    assert_eq!(none.height(), theme::ANNUNCIATOR_HEIGHT);
+    let mut h = sidebar(with_occurrences(vec![clip(2, 1.0)]), W1440);
+    h.run();
+    let entry = h.get_by_label_contains("CLIP").rect();
+    assert_eq!((entry.left(), entry.right()), (none.left(), none.right()));
 }
 
 #[test]
-fn alarm_row_press_seeks_to_first_time() {
-    let mut h = sidebar(testing::faulty_file(), W1440);
-    h.get_by_label("CH 2 CLIP").click();
+fn warnings_rank_above_cautions() {
+    let mut vm = with_occurrences(vec![
+        occ(EventKind::NoSignal, &[7], 1.0),
+        occ(EventKind::DroppedFrames, &[], 2.0),
+        clip(2, 50.0),
+    ]);
+    vm.faults = vec![Fault::new(FaultKind::ColorAssumed)];
+    let mut h = sidebar(vm, W1440);
+    h.run();
+    // Warning first. In the cautions, the whole-file state, then by first time.
+    let clip = top_of(&h, "CLIP");
+    let color = top_of(&h, "COLOR ASSUMED");
+    let silent = top_of(&h, "NO SIGNAL");
+    let dropped = top_of(&h, "DROPPED FRAMES");
+    assert!(clip < color && color < silent && silent < dropped);
+}
+
+#[test]
+fn entries_in_a_level_rank_by_first_time() {
+    let mut h = sidebar(
+        with_occurrences(vec![clip(3, 9.0), clip(2, 3.0), clip(5, 6.0)]),
+        W1440,
+    );
+    h.run();
+    let tops: Vec<f32> = ["CH 2", "CH 5", "CH 3"]
+        .iter()
+        .map(|c| top_of(&h, c))
+        .collect();
+    assert!(tops.windows(2).all(|w| w[0] < w[1]), "{tops:?}");
+}
+
+#[test]
+fn repeat_fault_adds_a_count_not_an_entry() {
+    let event = |start: f64| FaultEvent {
+        kind: EventKind::Clip,
+        data: EventData {
+            channels: vec![2],
+            peak_db: Some(-0.5),
+            frames: None,
+        },
+        start,
+        end: Some(start),
+    };
+    let vm = with_occurrences(group_occurrences(&[event(31.5), event(40.0), event(5.0)]));
+    let mut h = sidebar(vm, W1440);
+    h.run();
+    assert_eq!(entries(&h), 1);
+    let all = texts(&h);
+    assert!(all.iter().any(|t| t == "3 TIMES, FIRST"), "{all:?}");
+    // The time is the first one.
+    assert!(all.iter().any(|t| t == "00:00:05.000"), "{all:?}");
+}
+
+#[test]
+fn entry_shows_range_for_a_fault_that_spans_frames() {
+    let ranged = Occurrence {
+        first_end: Some(32.0),
+        ..clip(2, 31.5)
+    };
+    let active = Occurrence {
+        first_end: None,
+        ..occ(EventKind::NoSignal, &[7], 2.0)
+    };
+    let point = clip(3, 10.0);
+    let mut h = sidebar(with_occurrences(vec![ranged, active, point]), W1440);
+    h.run();
+    let all = texts(&h);
+    assert!(all.iter().any(|t| t == "00:00:31.500"));
+    assert!(all.iter().any(|t| t == "TO 00:00:32.000"), "{all:?}");
+    assert!(all.iter().any(|t| t == "FROM 00:00:02.000"), "{all:?}");
+    assert_eq!(all.iter().filter(|t| t.starts_with("TO ")).count(), 1);
+    assert_eq!(all.iter().filter(|t| t.starts_with("FROM ")).count(), 1);
+}
+
+#[test]
+fn entry_press_goes_to_first_start() {
+    let mut vm = with_occurrences(vec![clip(2, 31.5), occ(EventKind::NoSignal, &[7], 2.0)]);
+    vm.faults = vec![Fault::new(FaultKind::ColorAssumed)];
+    let mut h = sidebar(vm, W1440);
+    h.get_by_label_contains("CH 2").click();
     h.run();
     assert_eq!(h.state().actions, [Action::SeekTo(31.5)]);
-    // A caution with no evidence does nothing.
-    h.get_by_label("CH 7 NO SIGNAL").click();
-    h.run();
-    assert_eq!(h.state().actions.len(), 1);
-}
-
-#[test]
-fn alarm_row_press_opens_tab() {
-    let mut vm = testing::faulty_file();
-    vm.faults.push(Fault::new(FaultKind::ColorAssumed));
-    vm.faults.push(Fault::new(FaultKind::DroppedFrames));
-    let mut h = sidebar(vm, W1440);
-    h.get_by_label("COLOR ASSUMED").click();
-    h.run();
-    assert_eq!(h.state().actions, [Action::ShowTab(Tab::Color)]);
-    assert_eq!(h.state().view.tab, Tab::Color);
-    h.get_by_label("DROPPED FRAMES").click();
+    h.get_by_label_contains("CH 7").click();
     h.run();
     assert_eq!(
         h.state().actions,
-        [Action::ShowTab(Tab::Color), Action::ShowTab(Tab::Video)]
+        [Action::SeekTo(31.5), Action::SeekTo(2.0)]
     );
-    assert_eq!(h.state().view.tab, Tab::Video);
+    // A whole-file state opens its tab.
+    h.get_by_label_contains("COLOR ASSUMED").click();
+    h.run();
+    assert_eq!(h.state().actions.last(), Some(&Action::ShowTab(Tab::Color)));
+    assert_eq!(h.state().view.tab, Tab::Color);
 }
 
 #[test]
-fn alarm_row_press_with_keyboard() {
-    let mut h = sidebar(testing::faulty_file(), W1440);
+fn entry_press_with_keyboard() {
+    let mut h = sidebar(with_occurrences(vec![clip(2, 31.5)]), W1440);
     h.run();
-    h.get_by_label("CH 2 CLIP").focus();
+    h.get_by_label_contains("CH 2").focus();
     h.run();
     h.key_press(egui::Key::Enter);
     h.run();
@@ -181,33 +206,73 @@ fn alarm_row_press_with_keyboard() {
 }
 
 #[test]
-fn alarm_sidebar_empty_shows_no_alarm() {
-    for vm in [testing::normal_file(), testing::empty()] {
-        let mut h = sidebar(vm, W1440);
-        h.run();
-        let r = h.get_by_label(labels::NO_ALARM).rect();
-        assert!(region(W1440).contains_rect(r));
-        assert_eq!(fills_at(&h, r), [theme::SURFACE_BASE]);
-        assert_eq!(text_color(&h, labels::NO_ALARM), Some(theme::TEXT_DISABLED));
-        assert!(
-            !fill_colors_in(&h, region(W1440)).into_iter().any(|c| [
-                theme::STATUS_WARN,
-                theme::STATUS_ERROR,
-                theme::LAMP_WARN,
-                theme::LAMP_ERROR,
-                theme::ACCENT
-            ]
-            .contains(&c)),
-            "state color in a normal sidebar"
-        );
-        h.get_by_label(labels::NO_ALARM).click();
-        h.run();
-        assert!(h.state().actions.is_empty());
+fn entry_stays_after_level_returns() {
+    // The meters show no silence now (testing::normal_file), and the record still has it.
+    let mut vm = with_occurrences(vec![occ(EventKind::NoSignal, &[7], 2.0)]);
+    vm.audio = testing::normal_file().audio;
+    assert!(vm.audio.channels.iter().all(|c| !c.silent));
+    let mut h = sidebar(vm, W1440);
+    h.run();
+    assert_eq!(entries(&h), 1);
+    assert!(texts(&h).iter().any(|t| t == "NO SIGNAL"));
+}
+
+#[test]
+fn sidebar_scrolls_when_entries_do_not_fit() {
+    let list: Vec<Occurrence> = (1..=32).map(|n| clip(n, n as f64)).collect();
+    let mut h = sidebar(with_occurrences(list), W1280);
+    h.run();
+    let r = region(W1280);
+    let last = h.get_by_label_contains("CH 32 ").rect();
+    assert!(last.top() > r.bottom(), "{last:?} is not below {r:?}");
+    h.hover_at(r.center());
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -10_000.0),
+        modifiers: egui::Modifiers::NONE,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+    });
+    h.run_steps(20);
+    let last = h.get_by_label_contains("CH 32 ").rect();
+    assert!(
+        r.contains_rect(last),
+        "scroll did not bring {last:?} into {r:?}"
+    );
+    h.get_by_label_contains("CH 32 ").click();
+    h.run();
+    assert_eq!(h.state().actions, [Action::SeekTo(32.0)]);
+}
+
+#[test]
+fn entry_shows_data_for_each_kind() {
+    let tp = Occurrence {
+        peak_db: Some(0.3),
+        ..occ(EventKind::TruePeak, &[1, 2], 5.0)
+    };
+    let drops = Occurrence {
+        frames: Some(12),
+        ..occ(EventKind::DroppedFrames, &[], 6.0)
+    };
+    let bad = Occurrence {
+        frames: Some(1),
+        ..occ(EventKind::DecodeError, &[], 7.0)
+    };
+    let mut h = sidebar(with_occurrences(vec![tp, drops, bad]), W1440);
+    h.run();
+    let all = texts(&h);
+    for want in [
+        "TRUE PEAK",
+        "CH 1+2 \u{b7} +0.3 dBTP",
+        "12 FRAMES",
+        "1 FRAME",
+    ] {
+        assert!(all.iter().any(|t| t == want), "{want} missing in {all:?}");
     }
 }
 
 #[test]
-fn alarm_sidebar_long_label_wraps_inside_the_row() {
+fn entry_long_kind_wraps_inside_the_entry() {
     let mut h = sidebar(
         with_faults(vec![
             Fault::new(FaultKind::NoAudioInputPermission),
@@ -220,53 +285,46 @@ fn alarm_sidebar_long_label_wraps_inside_the_row() {
         labels::NO_AUDIO_INPUT_PERMISSION,
         labels::MORE_THAN_32_CHANNELS,
     ] {
-        let row = h.get_by_label(label).rect();
+        let row = h.get_by_label_contains(label).rect();
         let painted: Vec<Rect> = text_rects(&h)
             .into_iter()
             .filter(|(t, _)| t == label)
             .map(|(_, r)| r)
             .collect();
         assert_eq!(painted.len(), 1, "{label} painted once");
-        assert!(row.contains_rect(painted[0]), "{label} runs out of its row");
+        assert!(
+            row.contains_rect(painted[0]),
+            "{label} runs out of its entry"
+        );
     }
 }
 
 #[test]
-fn alarm_sidebar_scrolls_when_rows_do_not_fit() {
-    let mut list: Vec<Fault> = (1..=32)
-        .map(|n| Fault::at(FaultKind::ChClip(n), n as f64))
-        .collect();
-    list.push(Fault::new(FaultKind::ColorAssumed));
-    let mut h = sidebar(with_faults(list), W1280);
-    h.run();
-    let r = region(W1280);
-    // Newest first: COLOR ASSUMED is on top, CH 1 CLIP is below the fold.
-    let oldest = h.get_by_label("CH 1 CLIP").rect();
-    assert!(oldest.top() > r.bottom(), "{oldest:?} is not below {r:?}");
-    h.hover_at(r.center());
-    h.event(egui::Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Point,
-        delta: vec2(0.0, -10_000.0),
-        modifiers: egui::Modifiers::NONE,
-        phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Wheel,
-    });
-    // The scroll animates over a few frames.
-    h.run_steps(20);
-    let oldest = h.get_by_label("CH 1 CLIP").rect();
-    assert!(
-        r.contains_rect(oldest),
-        "scroll did not bring {oldest:?} into {r:?}"
+fn entry_has_level_bar_and_control_fill() {
+    let mut h = sidebar(
+        with_occurrences(vec![clip(2, 1.0), occ(EventKind::NoSignal, &[7], 2.0)]),
+        W1440,
     );
-    h.get_by_label("CH 1 CLIP").click();
     h.run();
-    assert_eq!(h.state().actions, [Action::SeekTo(1.0)]);
+    for (part, bar_color) in [("CLIP", theme::LAMP_ERROR), ("NO SIGNAL", theme::LAMP_WARN)] {
+        let row = h.get_by_label_contains(part).rect();
+        assert_eq!(fills_at(&h, row), [theme::SURFACE_CONTROL], "{part} fill");
+        let bar = Rect::from_min_size(row.min, vec2(theme::ALARM_LEVEL_BAR_WIDTH, row.height()));
+        assert_eq!(fills_at(&h, bar), [bar_color], "{part} level bar");
+        assert_eq!(text_color(&h, part), Some(theme::TEXT));
+    }
 }
 
 #[test]
-fn alarm_time_text() {
-    assert_eq!(alarm_sidebar::time_text(0.0), "00:00:00");
-    assert_eq!(alarm_sidebar::time_text(31.5), "00:00:31");
-    assert_eq!(alarm_sidebar::time_text(3_725.9), "01:02:05");
-    assert_eq!(alarm_sidebar::time_text(-1.0), "00:00:00");
+fn sidebar_empty_shows_no_alarm_dark() {
+    for vm in [testing::normal_file(), testing::empty()] {
+        let mut h = sidebar(vm, W1440);
+        h.run();
+        let r = h.get_by_label(labels::NO_ALARM).rect();
+        assert_eq!(fills_at(&h, r), [theme::SURFACE_BASE]);
+        assert_eq!(text_color(&h, labels::NO_ALARM), Some(theme::TEXT_DISABLED));
+        h.get_by_label(labels::NO_ALARM).click();
+        h.run();
+        assert!(h.state().actions.is_empty());
+    }
 }

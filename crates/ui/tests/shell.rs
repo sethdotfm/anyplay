@@ -109,7 +109,7 @@ fn regions_have_alarm_sidebar_left_of_picture() {
 
         // The shell draws the alarms in the sidebar, not in the top bar.
         for label in ["CH 2 CLIP", "CH 7 NO SIGNAL"] {
-            let row = h.get_by_label(label).rect();
+            let row = h.get_by_label_contains(label).rect();
             assert!(r.alarms.contains_rect(row), "{size:?}: {label} at {row:?}");
         }
         let h = harness(testing::normal_file(), size);
@@ -620,8 +620,8 @@ fn right_column_drag_changes_width_within_limits() {
     drag(&mut h, start, egui::pos2(w - 10.0, 300.0));
     h.run();
     assert_eq!(regions(&h).right.width(), theme::RIGHT_COLUMN_MIN_WIDTH);
-    assert_eq!(theme::RIGHT_COLUMN_MIN_WIDTH, 400.0);
-    assert_eq!(width_actions(&h), [400.0]);
+    assert_eq!(theme::RIGHT_COLUMN_MIN_WIDTH, 440.0);
+    assert_eq!(width_actions(&h), [440.0]);
 
     // A press away from the handle does not resize.
     h.state_mut().actions.clear();
@@ -629,7 +629,7 @@ fn right_column_drag_changes_width_within_limits() {
     let away = handle_point(&h) - egui::vec2(3.0 * theme::COLUMN_HANDLE_WIDTH, 0.0);
     drag(&mut h, away, away - egui::vec2(200.0, 0.0));
     h.run();
-    assert_eq!(regions(&h).right.width(), 400.0);
+    assert_eq!(regions(&h).right.width(), 440.0);
     assert!(width_actions(&h).is_empty());
 }
 
@@ -641,9 +641,9 @@ fn right_column_width_limits_follow_the_window() {
     assert_eq!(clamp_right_width(700.0, 1920.0), 700.0);
     // Half the window is the limit when the window is wide.
     assert_eq!(clamp_right_width(1500.0, 2560.0), 1280.0);
-    assert_eq!(clamp_right_width(10.0, 1920.0), 400.0);
+    assert_eq!(clamp_right_width(10.0, 1920.0), 440.0);
     // The minimum wins over the left column's minimum in a window under 1200 px.
-    assert_eq!(clamp_right_width(560.0, 1000.0), 400.0);
+    assert_eq!(clamp_right_width(560.0, 1000.0), 440.0);
     // A damaged value is the default.
     assert_eq!(clamp_right_width(f32::NAN, 1440.0), 560.0);
     assert_eq!(clamp_right_width(f32::INFINITY, 1440.0), 560.0);

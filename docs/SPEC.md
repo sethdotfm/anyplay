@@ -191,7 +191,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 
 In the Empty state the picture area shows OPEN FILE, OPEN CAMERA and one line of help. The other regions keep their place and show as disabled, so that the layout does not move on open.
 
-The right column has a drag handle on its left edge. The operator drags it to set the column width, from 400 px to half the window, and the left column always keeps 800 px so the transport stays on one row. The default is 560 px (480 px at the 1280 px minimum window). A double click on the handle resets the default. The width saves to the settings file at the end of the drag and comes back at the next start. In the right column the loudness section stays one row; the tab area gets half the column, and the meter bars take the room left, down to a 120 px minimum.
+The right column has a drag handle on its left edge. The operator drags it to set the column width, from 440 px to half the window, and the left column always keeps 800 px so the transport stays on one row. The default is 560 px (480 px at the 1280 px minimum window). A double click on the handle resets the default. The width saves to the settings file at the end of the drag and comes back at the next start. In the right column the loudness section stays one row; the tab area gets half the column, and the meter bars take the room left, down to a 120 px minimum.
 
 ### 7.3 Top bar
 
@@ -209,12 +209,14 @@ The right column has a drag handle on its left edge. The operator drags it to se
 
 ### 7.4 Alarm sidebar
 
-The alarm sidebar is the one place that lists every active caution and warning. Section 9 says which states have an annunciator. Where other sections say "fault strip" or "Strip", they mean this sidebar.
+The alarm sidebar is a record of the cautions and warnings that happened in this session. Section 9 says which states have an entry. Where other sections say "fault strip" or "Strip", they mean this sidebar.
 
-- The sidebar always holds its width, so the picture does not move when an alarm comes or goes. With no active state it shows one dark annunciator, "NO ALARM".
-- One annunciator per row, newest at the top, in reverse order of first occurrence. Every active alarm has a row: there is no "+n MORE". When the rows do not fit, the column scrolls.
-- A row has the level color bar on its left edge (yellow for a caution, red for a warning), the label, and the time of the first occurrence when the state has one. The label is the text that goes with the color.
-- A press on a row goes to the evidence. For a state with a time (clip, decode error, dropped frames) the playhead moves to the first occurrence. For a state with a value (assumed color tag, stats not available) the related tab opens.
+- The sidebar always holds its width, so the picture does not move when an alarm comes. With no alarm it shows one dark box, "NO ALARM".
+- One entry for each kind and channel set (for example CLIP on CH 2). A repeat adds to the count and keeps the time of the first occurrence. Each occurrence keeps its own timeline mark. There is no "+n MORE". When the entries do not fit, the column scrolls.
+- Order: warnings, then cautions. In a level, states of the whole file come first, then entries by the time of the first occurrence, earliest first.
+- An entry has the level color bar on its left edge and up to five lines: the kind, the data (channel and highest peak, a source, or a frame count), the count ("3 TIMES, FIRST", only above one), the time of the first occurrence, and "TO" with the end of a range. A fault that is still active reads "FROM" with its start. Times are file timecode, or `HH:MM:SS.mmm` from zero when the file has none. A state of the whole file has no time line.
+- A press on an entry with a time moves the playhead to the start of the first occurrence. A press on a state of the whole file opens the related tab.
+- An entry stays until RESET or the next open. The meters show the present state, and the sidebar shows what happened.
 
 ### 7.5 Meters and the mode row
 
@@ -257,9 +259,9 @@ Four cells show momentary, short-term and integrated loudness and true peak for 
 
 ### 7.8 Tabs
 
-Five tabs: FILE, VIDEO, AUDIO, COLOR, METADATA. A value that the header probe cannot give shows "NOT IN HEADER". Values from MEASURE FILE have the caption "MEASURED".
+Five tabs: FILE, VIDEO, AUDIO, COLOR, METADATA. They are a strip 40 px high with a 1 px divider under it. Each tab is as wide as its label plus 10 px each side, and the spare width is shared equally, so all five labels show in full down to the minimum right column of 440 px. The selected tab has white text and a 2 px white line on its bottom edge. In live mode FILE is disabled and the VIDEO tab shows. A value that the header probe cannot give shows "NOT IN HEADER". Values from MEASURE FILE have the caption "MEASURED".
 
-**FILE.** Container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. Then the MEASURE FILE button with its one line of help. While the jobs run, the button's place shows progress as a percentage and CANCEL. After the packet scan: the bit rate graph (one value for each second, for each track), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
+**FILE.** NAME (the full file name, wrapped and right-aligned when it is long), container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. Then the MEASURE FILE button with its one line of help. While the jobs run, the button's place shows progress as a percentage and CANCEL. After the packet scan: the bit rate graph (one value for each second, for each track), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
 
 **VIDEO.** For each video track: codec, profile, level, frame size, display aspect, frame rate, frame rate type (CFR, or "VFR LIKELY" when the two header rates differ, or the measured fact after a packet scan), scan (progressive, or interlaced with field order), bit rate of the track, pixel format. Then decode (SOFTWARE, or HARDWARE with the decoder name) and dropped frames.
 
@@ -400,7 +402,7 @@ Normal is grey. This table is the complete list of states that have amber or red
 
 | State and label | Level | Strip | Also shown | Trigger | Clears |
 | --- | --- | --- | --- | --- | --- |
-| CH n NO SIGNAL | Caution | Yes | Channel number | Sample peak below -90 dBFS for 2 s of playback | When level returns |
+| CH n NO SIGNAL | Caution | Yes | Channel number | Sample peak below -90 dBFS for 2 s of playback | RESET (the meter shows the present level) |
 | CH n CLIP | Warning | Yes | Clip light, fault mark | Sample peak at or above -0.1 dBFS | RESET |
 | Level above true-peak limit | Caution | No | Amber bar segment, true peak cell | True peak above -1 dBTP (setting) | When level falls |
 | TRUE PEAK | Warning | Yes | True peak cell | True peak above 0.0 dBTP | RESET |
@@ -431,7 +433,7 @@ Five faults have a place in time: CH n CLIP, TRUE PEAK, CH n NO SIGNAL, DROPPED 
 - **Time.** Seconds in the file's time base, the same value as the playhead. A panel prints it as file timecode, or as time from zero when the file has none.
 - **Occurrences.** The view model also holds the events grouped by kind and channel set. Each group has a count, the first start and end, the highest peak and the total frames, in order of first start. The clips of ANALYZE FILE replace the live clips that overlap them (within 0.25 s on the same channel). RESET and the next open clear the events.
 
-The events are the model only. The ranked sidebar and the timeline ranges that draw them are separate work.
+The sidebar (section 7.4) draws the occurrences. The timeline ranges that draw the events are separate work.
 
 A file or live input with no audio is not a fault. The meter area shows the grey note "NO AUDIO" (section 7.5).
 
