@@ -346,7 +346,7 @@ Six tabs: FILE, VIDEO, AUDIO, COLOR, METADATA, SCOPES. They are a strip 40 px hi
 
 **FILE.** NAME (the full file name, wrapped and right-aligned when it is long), container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. The ANALYZE button is the first control of this tab (section 7.3). After the packet scan: the bit rate graph (one value for each second, for each track), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
 
-**VIDEO.** For each video track: codec, profile, level, frame size, pixel aspect (SAR), display aspect (DAR), frame rate, frame rate type (CFR, or "VFR LIKELY" when the two header rates differ, or the measured fact after a packet scan), scan (progressive, or interlaced with field order), bit rate of the track, pixel format. After ANALYZE: the active picture and its bars (section 7.17). A CHECK row with ASPECT CONFLICT shows in amber when the header's DAR and the frame size with the SAR disagree by more than 1%. Then decode (SOFTWARE, or HARDWARE with the decoder name) and dropped frames.
+**VIDEO.** For each video track: codec, profile, level, frame size, pixel aspect (SAR), display aspect (DAR), frame rate, frame rate type (CFR, or "VFR LIKELY" when the two header rates differ, or the measured fact after a packet scan), scan (progressive, or interlaced with field order), bit rate of the track, pixel format. After ANALYZE: the active picture and its bars (section 7.17). A CHECK row with ASPECT CONFLICT shows in amber when the header's DAR and the frame size with the SAR disagree by more than 1%. Then decode (SOFTWARE, or HARDWARE with the decoder name), then two rows for lost frames. FRAMES MISSING IN FILE is the count from the packet scan (NOT ANALYZED before ANALYZE FILE, in the caution color above 0). PLAYER DROPPED FRAMES is the count of frames that mpv dropped since the last RESET (always grey). The two counts never share a row, because the first is a reason to reject the file and the second is not.
 
 **AUDIO.** For each audio track: codec, sample rate, bit depth, channel count, layout, bit rate of the track. After the loudness scan: for each channel the whole-file sample peak and whether it has signal, and for each loudness source the integrated loudness, loudness range and true peak. Two graphs follow: the sample peak of each channel over time (dBFS) and the momentary loudness of each source over time (LUFS), one line each (section 8).
 
@@ -569,7 +569,8 @@ Normal is grey. This table is the complete list of states that have amber or red
 | TRUE PEAK | Warning | Yes | True peak cell | True peak above 0.0 dBTP | RESET |
 | COLOR ASSUMED | Caution | Yes | NOT SET and ASSUMED in the COLOR tab, ASSUMED tag in the fact strip | A color tag is absent or "unspecified" | Never |
 | HDR · TONE-MAPPED | Caution | No | Fact strip tag, COLOR tab | PQ or HLG transfer | Never |
-| DROPPED FRAMES | Caution | Yes | VIDEO tab count, fault marks | Counter above 0 | RESET |
+| FRAMES MISSING IN FILE | Caution | Yes | VIDEO tab count, fault marks, sidebar entry with the count of frames | The packet scan of ANALYZE finds a gap in the video times of a CFR track above 1.5 times the usual frame interval, whole frames long. Each gap is an event at the time of its first missing frame | Next open. RESET keeps it, because it is a fact of the file |
+| PLAYER DROPPED FRAMES | Info (grey) | Yes | VIDEO tab count, sidebar entry with the hint TURN ON HARDWARE DECODE (only while the decode is software) | mpv drops frames or the decoder drops them while the file plays | RESET |
 | VFR LIKELY, VFR | Caution | No | VIDEO tab, tag in the fact strip | Header rates differ, or packet scan result | Never |
 | DECODE ERROR | Warning | Yes | Fault marks | mpv reports a decode error | Next open |
 | CANNOT PLAY THIS FILE | Warning | Yes | Picture area, with the reason | mpv cannot load the file | Next open or close |
@@ -591,10 +592,10 @@ A word that stands in place of a value, or that says the player supplied or doub
 
 ### 9.1 Fault events
 
-Five faults have a place in time: CH n CLIP, TRUE PEAK, CH n NO SIGNAL, DROPPED FRAMES and DECODE ERROR. A sixth event, NOT IN TARGET, is a caution of the loudness target (6.2), not a fault of the file. Each one is an event with a kind, a level, its data, a start and an optional end. The sidebar and the timeline draw the same events.
+Six faults have a place in time: CH n CLIP, TRUE PEAK, CH n NO SIGNAL, FRAMES MISSING IN FILE, PLAYER DROPPED FRAMES and DECODE ERROR. PLAYER DROPPED FRAMES has the level Info: it is a fact of this play, not a fault of the file. It has no mark on the timeline, no annunciator, and the sidebar lists it after the cautions. A seventh event, NOT IN TARGET, is a caution of the loudness target (6.2), not a fault of the file. Each one is an event with a kind, a level, its data, a start and an optional end. The sidebar and the timeline draw the same events.
 
 - **Data.** The channels, the highest peak (dBFS for a clip, dBTP for a true peak) and a frame count. A true peak names the loudness source: the track, or the monitor pair.
-- **Range.** Adjacent frames of one fault join into one event. A clip joins while each frame follows the last (the tap's frame counter) and ends at the first frame below -0.1 dBFS. A lost frame ends a range. NO SIGNAL starts where the silence began and ends at the first frame above -90 dBFS. Decode errors less than 0.5 s apart join. Dropped frames join until 1 s of playback passes with no new drop. A seek ends the open ranges of the meters.
+- **Range.** Adjacent frames of one fault join into one event. A clip joins while each frame follows the last (the tap's frame counter) and ends at the first frame below -0.1 dBFS. A lost frame ends a range. NO SIGNAL starts where the silence began and ends at the first frame above -90 dBFS. Decode errors less than 0.5 s apart join. Player drops join until 1 s of playback passes with no new drop. A track with holes in more than a tenth of its gaps, or with gaps that are not whole frames, is VFR and has no FRAMES MISSING IN FILE events. A seek ends the open ranges of the meters.
 - **Open range.** A fault that is still active has no end. TRUE PEAK stays open until RESET, because the tool reports a running maximum.
 - **Time.** Seconds in the file's time base, the same value as the playhead. A panel prints it as file timecode, or as time from zero when the file has none.
 - **Occurrences.** The view model also holds the events grouped by kind and channel set. Each group has a count, the first start and end, the highest peak and the total frames, in order of first start. The clips of ANALYZE FILE replace the live clips that overlap them (within 0.25 s on the same channel). RESET and the next open clear the events.
@@ -679,11 +680,11 @@ Reference machine: an M-series MacBook, local SSD. `cargo xtask bench` measures 
 | Scope update, UHD frame | 4 ms to reduce and bin one frame, the slowest of the four scopes, release build. The frame rate of 4K playback with a scope on screen is a check by hand on the Mac |
 | Package size, unzipped | 60 MB target for each platform. CI fails above 80 MB. The Windows MSI size is printed, not gated |
 
-Dropped frames do not count while a seek or scrub is active, or for 500 ms after it (`DROP_SETTLE_S`): the decoder catches up after a seek.
+Player drops do not count while a seek or scrub is active, or for 500 ms after it (`DROP_SETTLE_S`): the decoder catches up after a seek.
 
 The demuxer cache is limited to 64 MB forward and 16 MB back so that a 200 GB file costs the same RAM as a small one.
 
-UHD 60 fps 10-bit HEVC with software decode can drop frames on the reference machine. This is allowed. The DROPPED FRAMES annunciator shows it, and the operator can turn on hardware decode. The spike records the measured frame drops.
+UHD 60 fps 10-bit HEVC with software decode can drop frames on the reference machine. This is allowed. PLAYER DROPPED FRAMES shows it, and the operator can turn on hardware decode. The spike records the measured frame drops.
 
 ## 12. Display of colour
 

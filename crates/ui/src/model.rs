@@ -29,6 +29,8 @@ impl AccessWait {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
+    /// A fact the operator may want, not a fault of the file. Grey.
+    Info,
     Caution,
     Warning,
 }
@@ -83,7 +85,7 @@ pub enum FaultKind {
     ChClip(usize),
     TruePeak,
     ColorAssumed,
-    DroppedFrames,
+    FramesMissingInFile,
     DecodeError,
     CannotPlayThisFile,
     FileNotFound,
@@ -144,8 +146,8 @@ impl Fault {
             | CameraDisconnected
             | NoCameraPermission
             | NoAudioInputPermission => Level::Warning,
-            ChNoSignal(_) | ColorAssumed | DroppedFrames | StatsNotAvailable | NoAudioOutput
-            | MoreThan32Channels | OneFileOnly => Level::Caution,
+            ChNoSignal(_) | ColorAssumed | FramesMissingInFile | StatsNotAvailable
+            | NoAudioOutput | MoreThan32Channels | OneFileOnly => Level::Caution,
         }
     }
 
@@ -156,7 +158,7 @@ impl Fault {
             ChClip(n) => labels::ch_clip(*n),
             TruePeak => labels::TRUE_PEAK_WARNING.into(),
             ColorAssumed => labels::COLOR_ASSUMED.into(),
-            DroppedFrames => labels::DROPPED_FRAMES.into(),
+            FramesMissingInFile => labels::FRAMES_MISSING_IN_FILE.into(),
             DecodeError => labels::DECODE_ERROR.into(),
             CannotPlayThisFile => labels::CANNOT_PLAY_THIS_FILE.into(),
             FileNotFound => labels::FILE_NOT_FOUND.into(),
@@ -177,8 +179,10 @@ impl Fault {
     pub fn evidence(&self) -> Evidence {
         use FaultKind::*;
         match (&self.kind, self.first_time) {
-            (ChClip(_) | TruePeak | DecodeError | DroppedFrames, Some(t)) => Evidence::Time(t),
-            (DroppedFrames, None) => Evidence::Tab(Tab::Video),
+            (ChClip(_) | TruePeak | DecodeError | FramesMissingInFile, Some(t)) => {
+                Evidence::Time(t)
+            }
+            (FramesMissingInFile, None) => Evidence::Tab(Tab::Video),
             (ColorAssumed | StatsNotAvailable | AnalysisFailed, _) => {
                 Evidence::Tab(if self.kind == ColorAssumed {
                     Tab::Color
@@ -197,7 +201,10 @@ pub enum EventKind {
     Clip,
     TruePeak,
     NoSignal,
-    DroppedFrames,
+    /// The recording has a hole in its video times (a fault of the file).
+    FramesMissingInFile,
+    /// mpv dropped frames while playing (not a fault of the file).
+    PlayerDroppedFrames,
     DecodeError,
     /// The integrated loudness is outside the tolerance of the loudness target (SPEC 6.2).
     OutOfTarget,
@@ -207,9 +214,10 @@ impl EventKind {
     pub fn level(self) -> Level {
         match self {
             EventKind::Clip | EventKind::TruePeak | EventKind::DecodeError => Level::Warning,
-            EventKind::NoSignal | EventKind::DroppedFrames | EventKind::OutOfTarget => {
+            EventKind::NoSignal | EventKind::FramesMissingInFile | EventKind::OutOfTarget => {
                 Level::Caution
             }
+            EventKind::PlayerDroppedFrames => Level::Info,
         }
     }
 }
@@ -896,7 +904,10 @@ pub struct VideoTab {
     pub tracks: Vec<VideoTrack>,
     /// `Some(name)` for hardware decode with the decoder name.
     pub hardware_decoder: Option<String>,
-    pub dropped_frames: u64,
+    /// Frames the packet scan found missing in the file. `None` before ANALYZE.
+    pub file_missing_frames: Option<u64>,
+    /// Frames mpv dropped since the last RESET.
+    pub player_dropped_frames: u64,
 }
 
 /// One line of an analyze graph: value `i` covers `start_s + i * step_s` and the step after it.
@@ -1234,7 +1245,8 @@ mod tests {
             (EventKind::TruePeak, Level::Warning),
             (EventKind::DecodeError, Level::Warning),
             (EventKind::NoSignal, Level::Caution),
-            (EventKind::DroppedFrames, Level::Caution),
+            (EventKind::FramesMissingInFile, Level::Caution),
+            (EventKind::PlayerDroppedFrames, Level::Info),
         ];
         for (k, l) in levels {
             assert_eq!(k.level(), l, "{k:?}");
@@ -1244,7 +1256,7 @@ mod tests {
     #[test]
     fn occurrences_group_by_kind_and_channel() {
         let mut dropped = clip(0, 5.0, None, 0.0);
-        dropped.kind = EventKind::DroppedFrames;
+        dropped.kind = EventKind::PlayerDroppedFrames;
         dropped.data = EventData {
             frames: Some(12),
             ..EventData::default()
@@ -1261,7 +1273,7 @@ mod tests {
         // First start orders the entries.
         assert_eq!(
             (o[0].kind, o[0].first_start),
-            (EventKind::DroppedFrames, 5.0)
+            (EventKind::PlayerDroppedFrames, 5.0)
         );
         assert_eq!(o[0].frames, Some(12));
         assert_eq!((o[1].channels.clone(), o[1].first_start), (vec![2], 10.0));

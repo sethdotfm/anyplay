@@ -6,7 +6,7 @@ use anyplay_meters::model::{MeterEvent, MeterEventKind};
 use anyplay_meters::scan::LoudnessScan;
 use anyplay_meters::targets::{Status, Target};
 use anyplay_player::SeekGate;
-use anyplay_probe::{MediaInfo, TrackKind};
+use anyplay_probe::{FrameGap, MediaInfo, PacketScan, TrackKind};
 use anyplay_ui::model::{
     EventData, EventKind, Fault, FaultEvent, FaultKind, Level, LoudnessTargetKind,
     LoudnessTargetView, Mark, Occurrence, Session, ViewModel, group_occurrences,
@@ -88,9 +88,8 @@ pub struct FaultInputs<'a> {
     /// The header probe failed or timed out.
     pub probe_failed: bool,
     pub color_assumed: bool,
-    /// Frames dropped since the last reset, and the playhead when the first one was seen.
-    pub dropped_frames: u64,
-    pub dropped_first_time: Option<f64>,
+    /// Holes in the video times, from the packet scan. A fact of the file, so RESET keeps them.
+    pub file_gaps: &'a [FrameGap],
     pub player_faults: &'a [PlayerFault],
     /// A job exited with an error: its last error line. The line goes to the FILE tab.
     pub measurement_failed: bool,
@@ -104,11 +103,9 @@ pub fn build(i: &FaultInputs) -> Vec<Fault> {
     if i.color_assumed {
         out.push(Fault::new(FaultKind::ColorAssumed));
     }
-    if i.dropped_frames > 0 {
-        out.push(match i.dropped_first_time {
-            Some(t) => Fault::at(FaultKind::DroppedFrames, t),
-            None => Fault::new(FaultKind::DroppedFrames),
-        });
+    // Frames the player dropped are an event for the sidebar only, never a fault of the file.
+    if let Some(g) = i.file_gaps.iter().min_by(|a, b| a.time.total_cmp(&b.time)) {
+        out.push(Fault::at(FaultKind::FramesMissingInFile, g.time));
     }
     let first = |kind| {
         i.player_faults
@@ -185,7 +182,34 @@ pub fn decode_events(faults: &[PlayerFault]) -> Vec<FaultEvent> {
     out
 }
 
-/// Dropped frames as ranges. mpv gives a running total, so the log watches the total rise.
+/// The holes of the packet scan, each at its time with the count of missing frames.
+pub fn gap_events(scan: &PacketScan) -> Vec<FaultEvent> {
+    video_gaps(scan)
+        .into_iter()
+        .map(|g| FaultEvent {
+            kind: EventKind::FramesMissingInFile,
+            data: EventData {
+                frames: Some(g.missing),
+                ..EventData::default()
+            },
+            start: g.time,
+            end: Some(g.time),
+        })
+        .collect()
+}
+
+/// The holes of every video track, in order of time.
+pub fn video_gaps(scan: &PacketScan) -> Vec<FrameGap> {
+    let mut gaps: Vec<FrameGap> = scan
+        .video_tracks()
+        .filter_map(|t| t.video.as_ref())
+        .flat_map(|v| v.gaps.iter().copied())
+        .collect();
+    gaps.sort_by(|a, b| a.time.total_cmp(&b.time));
+    gaps
+}
+
+/// Frames that the player dropped, as ranges. mpv gives a running total, so the log watches the total rise.
 #[derive(Debug, Default)]
 pub struct DropLog {
     events: Vec<FaultEvent>,
@@ -223,7 +247,7 @@ impl DropLog {
                 }
                 None => {
                     self.events.push(FaultEvent {
-                        kind: EventKind::DroppedFrames,
+                        kind: EventKind::PlayerDroppedFrames,
                         data: EventData {
                             frames: Some(delta),
                             ..EventData::default()
@@ -537,6 +561,79 @@ mod tests {
         );
         log.observe(0, 9.5);
         assert!(log.events().is_empty());
+    }
+
+    fn gapped_scan(gaps: &[FrameGap]) -> PacketScan {
+        use anyplay_probe::{ScanKind, TrackScan, VideoScan};
+        PacketScan {
+            tracks: vec![TrackScan {
+                stream_index: 0,
+                kind: ScanKind::Video,
+                packets: 0,
+                corrupt_packets: 0,
+                bytes: 0,
+                bits_per_second: Vec::new(),
+                bitrate: None,
+                video: Some(VideoScan {
+                    frame_count: 0,
+                    frame_times: Vec::new(),
+                    keyframes: 0,
+                    keyframe_interval: None,
+                    frame_rate_type: None,
+                    untimed_frames: 0,
+                    gaps: gaps.to_vec(),
+                }),
+            }],
+            bad_lines: 0,
+        }
+    }
+
+    #[test]
+    fn file_gap_is_a_caution_with_its_time_and_count() {
+        let gaps = [
+            FrameGap {
+                time: 9.0,
+                missing: 1,
+            },
+            FrameGap {
+                time: 4.5,
+                missing: 3,
+            },
+        ];
+        let events = gap_events(&gapped_scan(&gaps));
+        let seen: Vec<_> = events
+            .iter()
+            .map(|e| (e.kind, e.start, e.data.frames, e.level()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (EventKind::FramesMissingInFile, 4.5, Some(3), Level::Caution),
+                (EventKind::FramesMissingInFile, 9.0, Some(1), Level::Caution),
+            ]
+        );
+        // The fault of the strip points at the first hole.
+        let list = build(&FaultInputs {
+            file_gaps: &gaps,
+            ..FaultInputs::default()
+        });
+        assert_eq!(list, [Fault::at(FaultKind::FramesMissingInFile, 4.5)]);
+        assert_eq!(list[0].level(), Level::Caution);
+        assert!(gap_events(&gapped_scan(&[])).is_empty());
+    }
+
+    #[test]
+    fn player_drop_is_not_a_file_fault() {
+        let mut log = DropLog::default();
+        log.observe(0, 1.0);
+        log.observe(4, 2.0);
+        let e = &log.events()[0];
+        assert_eq!(e.kind, EventKind::PlayerDroppedFrames);
+        assert_eq!(e.level(), Level::Info);
+        // No fault, no mark, no gap: the file is fine.
+        assert!(build(&FaultInputs::default()).is_empty());
+        assert!(marks(&build(&FaultInputs::default()), None).is_empty());
+        assert!(gap_events(&gapped_scan(&[])).is_empty());
     }
 
     #[test]

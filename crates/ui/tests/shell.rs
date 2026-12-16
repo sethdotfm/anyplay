@@ -412,7 +412,7 @@ fn view_model_covers_spec() {
         FaultKind::ChClip(1),
         FaultKind::TruePeak,
         FaultKind::ColorAssumed,
-        FaultKind::DroppedFrames,
+        FaultKind::FramesMissingInFile,
         FaultKind::DecodeError,
         FaultKind::CannotPlayThisFile,
         FaultKind::FileNotFound,
@@ -434,7 +434,7 @@ fn view_model_covers_spec() {
             | FaultKind::ChClip(_)
             | FaultKind::TruePeak
             | FaultKind::ColorAssumed
-            | FaultKind::DroppedFrames
+            | FaultKind::FramesMissingInFile
             | FaultKind::DecodeError
             | FaultKind::CannotPlayThisFile
             | FaultKind::FileNotFound
@@ -474,7 +474,7 @@ fn fault_levels_and_evidence_follow_spec_9_and_7_4() {
     let cautions = [
         ChNoSignal(1),
         ColorAssumed,
-        DroppedFrames,
+        FramesMissingInFile,
         StatsNotAvailable,
         NoAudioOutput,
         MoreThan32Channels,
@@ -493,7 +493,7 @@ fn fault_levels_and_evidence_follow_spec_9_and_7_4() {
     );
     assert_eq!(Fault::new(ChNoSignal(7)).evidence(), Evidence::Nothing);
     assert_eq!(
-        Fault::new(DroppedFrames).evidence(),
+        Fault::new(FramesMissingInFile).evidence(),
         Evidence::Tab(Tab::Video)
     );
     assert_eq!(Fault::new(ChClip(1)).label(), "CH 1 CLIP");
@@ -534,7 +534,7 @@ fn no_audio_is_not_a_fault_kind() {
             | FaultKind::NoAudioOutput
             | FaultKind::MoreThan32Channels => true,
             FaultKind::ColorAssumed
-            | FaultKind::DroppedFrames
+            | FaultKind::FramesMissingInFile
             | FaultKind::DecodeError
             | FaultKind::CannotPlayThisFile
             | FaultKind::FileNotFound

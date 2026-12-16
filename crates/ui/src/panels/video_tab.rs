@@ -1,4 +1,4 @@
-//! The VIDEO tab: one block of rows for each video track, then decode and dropped frames.
+//! The VIDEO tab: one block of rows for each video track, then decode, frames missing in the file and frames the player dropped.
 
 use crate::labels;
 use crate::model::VideoTrack;
@@ -44,18 +44,28 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             Some(name) => format!("{}{}{name}", labels::HARDWARE, labels::SEPARATOR),
             None => labels::SOFTWARE.to_owned(),
         };
-        let dropped = if tab.dropped_frames > 0 {
-            Tone::Caution
-        } else {
-            Tone::Normal
+        // The file count is a fault of the recording. The player count is only a fact of this play.
+        let (missing, missing_tone) = match tab.file_missing_frames {
+            Some(n) => (
+                n.to_string(),
+                if n > 0 { Tone::Caution } else { Tone::Normal },
+            ),
+            None => (labels::NOT_ANALYZED.to_owned(), Tone::Normal),
         };
         readout_table::show(
             ui,
             &[
                 Line::new(labels::DECODE, vec![Cell::new(decode, Tone::Normal)]),
                 Line::new(
-                    labels::DROPPED_FRAMES,
-                    vec![Cell::new(tab.dropped_frames.to_string(), dropped)],
+                    labels::FRAMES_MISSING_IN_FILE,
+                    vec![Cell::new(missing, missing_tone)],
+                ),
+                Line::new(
+                    labels::PLAYER_DROPPED_FRAMES,
+                    vec![Cell::new(
+                        tab.player_dropped_frames.to_string(),
+                        Tone::Normal,
+                    )],
                 ),
             ],
         );
