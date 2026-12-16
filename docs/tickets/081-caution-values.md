@@ -1,4 +1,4 @@
-# 081 Show caution values in the warn and idle colors
+# 081 Show caution values in the warn color
 
 ## Goal
 
@@ -6,7 +6,7 @@ A word that stands in place of a value, such as NOT IN HEADER, reads as a cautio
 
 ## Design
 
-- One function classes a value word. No data (`status-idle`, purple): NOT SET, NOT IN HEADER, STATS NOT AVAILABLE, TIMECODE NOT SET. Supplied or in doubt (`status-warn`, yellow): ASSUMED, VFR LIKELY, VFR, TONE-MAPPED TO SDR, HDR · TONE-MAPPED, DISPLAY CORRECTION ON. Revision section H, rule 3; open question 11 may make them all yellow.
+- One function classes a value word as a caution value: NOT SET, NOT IN HEADER, STATS NOT AVAILABLE, TIMECODE NOT SET, ASSUMED, VFR LIKELY, VFR, TONE-MAPPED TO SDR, HDR · TONE-MAPPED, DISPLAY CORRECTION ON. Each shows in `status-warn` (revision section H, rule 3). Keep the class in one place: open question 11 may move the no-data words to `status-idle`.
 - NONE, NO AUDIO, real values, the "~" mark and "--" in live mode or the empty state stay as they are.
 - The fact strip, the tabs and the readout caption use the function. A caution value adds no sidebar entry.
 - Reword the dark cockpit rule in DESIGN.md: with a normal file no red is on screen, no warn control or mark is on screen, and colored value text appears only where the file gives no value or the player supplied it.
@@ -30,8 +30,7 @@ The target is `docs/design/ux-revision.md` and its render `docs/design/mock-revi
 
 ## Acceptance tests
 
-- `no_data_words_use_idle`
-- `supplied_value_words_use_warn`
+- `caution_value_words_use_warn`
 - `none_and_no_audio_are_not_colored`
 - `caution_value_adds_no_sidebar_entry`
 - `good_file_shows_no_error_and_no_warn_mark`

@@ -1,6 +1,6 @@
 # AnyPlay UX revision
 
-Status: adopted by the design owner on 2026-12-15 as the target design. Styling follows Belay Lab UI (section H, added 2026-12-16). It includes the product owner's decisions on the first mock: ANALYZE FILE, the alarm sidebar as a ranked list, the larger timeline with fault ranges, IN and OUT points, and amber caution values. Tickets 075 to 089 build it. Each ticket moves its own part into DESIGN.md, SPEC.md, `theme.rs` and the labels, so the build stays whole between tickets. Section G lists the questions the product owner has not answered yet. Until one is answered, the ticket follows the recommendation in this document.
+Status: adopted by the design owner on 2026-12-15 as the target design. Styling follows Belay Lab UI (section H, added 2026-12-15). It includes the product owner's decisions on the first mock: ANALYZE FILE, the alarm sidebar as a ranked list, the larger timeline with fault ranges, IN and OUT points, and amber caution values. Tickets 075 to 089 build it. Each ticket moves its own part into DESIGN.md, SPEC.md, `theme.rs` and the labels, so the build stays whole between tickets. Section G lists the questions the product owner has not answered yet. Until one is answered, the ticket follows the recommendation in this document.
 
 Reference render: `docs/design/mock-revised.html`. Open it in a browser. The hash selects the state: `#main`, `#faulty`, `#range`, `#analyze`, `#progress`, `#live`, `#empty`, `#open`, `#speed`, `#settings`, `#output`, `#ch32`. Add `@1280` for the minimum window, for example `#faulty@1280`. All values are synthetic.
 
@@ -313,7 +313,7 @@ Tickets 075 to 079 move no region and can go to the operator as one early build 
 
 ## H. Styling: Belay Lab UI
 
-The product owner chose Belay Lab UI for the styling on 2026-12-16. Source: https://raw.githubusercontent.com/belaylab/ui/refs/heads/main/llms.txt, with `GUIDE.md` and `css/bl.tokens.css` from https://github.com/belaylab/ui (Unlicense; fonts SIL OFL 1.1). Pinned at commit `ed309eca7de6` (2026-12-16). Belay Lab UI is a web kit, so AnyPlay takes its tokens and rules, not its CSS: `theme.rs` holds the dark values below, and the egui widgets follow the rules. Where this section and sections A to G disagree about color, type, radius, spacing or state style, this section wins. Sections A to G still own layout, sizes of regions, label text and behavior.
+The product owner chose Belay Lab UI for the styling on 2026-12-15. Source: https://raw.githubusercontent.com/belaylab/ui/refs/heads/main/llms.txt, with `GUIDE.md` and `css/bl.tokens.css` from https://github.com/belaylab/ui (Unlicense; fonts SIL OFL 1.1). Pinned at commit `ed309eca7de6` (2026-12-16). Belay Lab UI is a web kit, so AnyPlay takes its tokens and rules, not its CSS: `theme.rs` holds the dark values below, and the egui widgets follow the rules. Where this section and sections A to G disagree about color, type, radius, spacing or state style, this section wins. Sections A to G still own layout, sizes of regions, label text and behavior.
 
 ### Theme and density
 
@@ -341,7 +341,7 @@ The product owner chose Belay Lab UI for the styling on 2026-12-16. Source: http
 | (value: pressed, on, selected segment) | `latch`, ink `text-on-latch` | #a9b0ba, ink #17191c |
 | `caution-amber` #e8a33a | `status-warn`, fill `status-warn-fill`, lamp `lamp-warn` | #f5d60a, fill #f5d60a, lamp #ffd60a |
 | `warning-red` #ef5350 | `status-error`, lamp `lamp-error` | #ff7b7f, lamp #ff5257 |
-| (new) no data | `status-idle`, lamp `lamp-idle` | #c59bff, lamp #b57bff |
+| (new) no data, kept for later use | `status-idle`, lamp `lamp-idle` | #c59bff, lamp #b57bff |
 | (new) info | `status-info` | #45bdf0 |
 | (new) positive finish | `confirm` | #5ccf8f |
 | meter colors, `video-surround` | no Belay token | keep as app tokens (`ap-` prefix) |
@@ -360,7 +360,7 @@ Mapping of the sizes in sections C and D:
 
 1. **One accent.** The accent shows focus, and items the operator selects to act on: the IN to OUT range (ANALYZE RANGE acts on it), the hovered or pressed sidebar entry and its timeline marks. The selected tab, the selected meter mode, an ON segment, the selected settings segment, the open SPEED menu and the monitor marks L and R are location or values, so they are neutral: the tab uses `current` (white text and a 2 px white line), a latched button or segment uses the `latch` fill with `text-on-latch` ink. This replaces "cyan is the operator's selection" in DESIGN.md.
 2. **Status set.** Only ok, warn, error, info, override and idle carry color, always with a word. Ok is grey. AnyPlay maps its states: CLIP, TRUE PEAK over the limit, DECODE ERROR, CANNOT PLAY THIS FILE and the other warnings of SPEC 9 use `status-error`; the cautions use `status-warn`; NO AUDIO OUTPUT uses `status-warn`.
-3. **Caution values (section C) split in two.** Belay says "show no data as idle, not as ok". So NOT IN HEADER, NOT SET, STATS NOT AVAILABLE and TIMECODE NOT SET use `status-idle` (purple): the file gives no value. ASSUMED, VFR LIKELY, VFR, TONE-MAPPED TO SDR, HDR · TONE-MAPPED and DISPLAY CORRECTION ON use `status-warn` (yellow): the player supplied or doubts the value. The product owner asked for "a color of warning" for NOT IN HEADER; this keeps it colored and visible but in the kit's no-data color. Open question 11 asks the owner to confirm.
+3. **Caution values (section C) use warn.** NOT IN HEADER, NOT SET, STATS NOT AVAILABLE, TIMECODE NOT SET, ASSUMED, VFR LIKELY, VFR, TONE-MAPPED TO SDR, HDR · TONE-MAPPED and DISPLAY CORRECTION ON use `status-warn` (yellow), as the product owner asked: the file gives no value, or the player supplied or doubts it. Belay's GUIDE shows no data as idle (purple); AnyPlay does not follow that rule for value words now. Open question 11 asks whether no-data words should move to idle.
 4. **Lamps and dots.** The alarm sidebar level bar and the timeline marks use the lamp colors (`lamp-error`, `lamp-warn`). A sidebar entry for an alarm the operator has not pressed or hovered yet may pulse its level bar (Belay `dot--pulse`), off under reduced motion. Belay has no sorted alarm list (its GUIDE lists it as a gap), so the ranked sidebar of section C is AnyPlay's own component built from kit tokens.
 5. **Panels and overlays.** Panels are `surface-raised` with a 1 px `edge-hard` rim and 10 px radius. Menus, the mark hover box and the settings panel are overlays: `surface-overlay`, 1 px rim, 10 px radius, and the kit's overlay shadow (1 px rim plus a 6 px block, drawn as an egui shadow).
 6. **Buttons.** Raised `surface-control` blocks with a 1 px `edge` outline, 8 px radius, `surface-hover` on hover, a 2 px accent focus ring that is never removed. Danger style only for irreversible actions; AnyPlay has none, so it does not use it. A job in progress shows a spinner before the label.
@@ -383,4 +383,4 @@ Window state frames, toasts, banners, the save bar, routing tokens, density swit
 8. The range lasts until the file closes and is not saved. Should the same file open again with its last range?
 9. With a range, the live INTEGRATED cell is complete only at OUT. Should it show the value in secondary text until a full pass has played?
 10. Do you want keys for "go to the next fault mark" and "go to the previous fault mark"? A press on a sidebar entry goes to the first occurrence only.
-11. Belay Lab UI shows "no data" in idle purple, so NOT IN HEADER and NOT SET are purple and ASSUMED and VFR are yellow (section H, rule 3). Your earlier note asked for the warning color for NOT IN HEADER. Keep purple, or make all caution values yellow?
+11. Every caution value is warn yellow now (section H, rule 3). Belay Lab UI shows "no data" in idle purple. Do you want NOT IN HEADER, NOT SET, STATS NOT AVAILABLE and TIMECODE NOT SET in purple, so they read apart from ASSUMED and VFR?

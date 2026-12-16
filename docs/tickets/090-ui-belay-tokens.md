@@ -12,7 +12,7 @@ AnyPlay looks like a Belay Lab UI application: the same surfaces, text colors, s
 - Buttons get the 1 px `edge` outline and 8 px radius. Panels and overlays get the 1 px `edge-hard` rim and 10 px radius, and overlays get the kit shadow. The scroll bar becomes 10 px with a 3 px inset.
 - Controls of 40 px become 36 px (`control-h`). The 64 px controls stay as `ap-transport-h`. Spacing moves to the Belay scale as section H maps it.
 - Update `docs/design/mock.html` and `docs/design/mock-revised.html` colors to the same values, and the contrast test to the new pairs.
-- No layout or behavior change. Tickets 075 to 089 build on these tokens.
+- No region moves and no behavior change. Control heights and spacing change to the Belay sizes, and tests that assert those pixels change with them. Tickets 075 to 089 build on these tokens.
 
 The target is revision section H in `docs/design/ux-revision.md`. Belay sources: https://raw.githubusercontent.com/belaylab/ui/refs/heads/main/llms.txt, `GUIDE.md` and `css/bl.tokens.css` in https://github.com/belaylab/ui.
 
@@ -21,6 +21,8 @@ The target is revision section H in `docs/design/ux-revision.md`. Belay sources:
 - `crates/ui/src/theme.rs`, `DESIGN.md` (front matter, Colors, Typography, Shapes, the selection and dark cockpit rules)
 - `crates/ui/src/widgets/` (button, menu, scroll bar styling only), the panels that paint a selected state with the accent (style only)
 - `docs/design/mock.html`, `docs/design/mock-revised.html` (color variables), `crates/ui/tests/theme.rs`
+- `AGENTS.md`, the "UI text and colour" section: rewrite the cyan and amber rule to the Belay roles (accent for focus and items selected to act on, neutral location and values, warn yellow, error red)
+- Any file under `crates/` for the token renames, and any test whose pixel values change with the 36 px controls and the Belay spacing. This ticket runs alone, so the wide list is safe.
 
 ## Depends on
 

@@ -179,7 +179,7 @@ Rules for this wave:
 
 ## Wave 10: UX revision 2 (December 2026)
 
-The design owner adopted `docs/design/ux-revision.md` on 2026-12-15, and Belay Lab UI for the styling (section H) on 2026-12-16. Tickets 090 and 075 to 089 build it on top of the integration of wave 9 (`integration/ready-1`). These tickets may edit `DESIGN.md`, `docs/design/mock.html`, `docs/design/mock-revised.html` and `theme.rs` for their own part.
+The design owner adopted `docs/design/ux-revision.md` on 2026-12-15, and Belay Lab UI for the styling (section H) on 2026-12-15. Tickets 090 and 075 to 089 build it on top of the integration of wave 9 (`integration/ready-1`). These tickets may edit `DESIGN.md`, `docs/design/mock.html`, `docs/design/mock-revised.html` and `theme.rs` for their own part.
 
 | Ticket | Depends on |
 | --- | --- |

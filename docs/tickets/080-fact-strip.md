@@ -9,7 +9,7 @@ The facts that decide accept or reject are on screen with no press.
 - A 48 px strip under the top bar with eight cells: CODEC, FRAME SIZE, FRAME RATE, SCAN, COLOR, AUDIO, DURATION, BIT RATE, with tags (ALPHA, VFR LIKELY, VFR, ASSUMED, HDR · TONE-MAPPED). Widths are in the revision table.
 - A press on a cell opens the related tab.
 - `anyplay-probe` gets a fixed table of short codec names, at most 20 characters.
-- A value the header does not give shows "--" in `status-idle` (no data, revision section H) (grey in live mode and the empty state). After ANALYZE FILE a cell shows the analyzed value.
+- A value the header does not give shows "--" in `status-warn` (revision section H, rule 3) (grey in live mode and the empty state). After ANALYZE FILE a cell shows the analyzed value.
 - The video badges leave the picture. The top bar goes from 56 to 48 px to make room.
 - Revision section C, Fact strip.
 
