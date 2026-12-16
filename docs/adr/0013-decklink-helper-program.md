@@ -1,6 +1,6 @@
 # DeckLink runs in a separate helper program
 
-Status: proposed. MeyerPro must confirm the legal check below before release.
+Status: proposed. The protocol below is version 1.0. MeyerPro must confirm the legal check below before release.
 
 ## Context
 
@@ -15,6 +15,49 @@ DeckLink support is a separate executable, `anyplay-decklink`, built against the
 - The helper is not part of the AnyPlay package. The operator installs it from the settings (INSTALL DECKLINK PLUGIN). It comes from a GitHub release asset on `sethdotfm/anyplay` over HTTPS, and AnyPlay checks a SHA-256 value published in the release before it installs the file in the per-user app data folder. Nothing downloads until the operator checks the box.
 - AnyPlay never ships the Blackmagic Desktop Video driver. The settings row links to Blackmagic's download page when the driver is missing.
 - CI builds the helper only when `DECKLINK_SDK_DIR` is set (a secret in CI, a path on a developer machine). The main build and its tests never need the SDK.
+
+## Protocol, version 1.0
+
+The control pipe is the helper's stdin (AnyPlay to helper) and stdout (helper to AnyPlay). Each message is one line of JSON that ends in `\n`, with a `type` field. Stderr is for the helper's log, and AnyPlay keeps its last line for the error text. A line over 64 KiB is a protocol error. The helper keeps writing events while it runs, so a closed pipe ends it after a crash of AnyPlay (see `anyplay-jobs`).
+
+The version is `{major, minor}`. A new optional field or a new message type is a minor change, and a receiver ignores what it does not know. A change in the meaning of a field, or the removal of one, is a major change.
+
+1. The helper writes `hello` first: `{type:"hello", version:{major,minor}, helper:"<helper build>", driver:<bool>}`. `driver` is false when Blackmagic Desktop Video is not installed.
+2. AnyPlay answers with its own `hello`. If the majors differ, AnyPlay sends `bye` and ends the helper. The settings row shows FAILED with the two majors in plain words.
+
+| Message | From | Fields | Meaning |
+| --- | --- | --- | --- |
+| `hello` | both | `version`, `helper` or `app`, `driver` (helper only) | Version check |
+| `list_devices` | AnyPlay | none | Ask for the cards |
+| `devices` | helper | `devices[]`: `id`, `name`, `input`, `output`, `key_fill`, `modes[]` (`id`, `width`, `height`, `fps_num`, `fps_den`, `interlaced`), `audio_channels` | The cards and what each card reports. Only the modes that the card reports |
+| `open_input` | AnyPlay | `device`, `mode`, `audio_channels` | Start to capture. No frame flows before `start` |
+| `open_output` | AnyPlay | `device`, `mode`, `key_fill` | Prepare to play out |
+| `opened` | helper | `role` (`input` or `output`), `shm`, `width`, `height`, `fps_num`, `fps_den`, `audio_channels`, `sample_rate` | The open worked. `shm` names the shared memory |
+| `set_mode` | AnyPlay | `mode` | Change the mode of the open device. The helper answers with `opened` |
+| `start` / `stop` | AnyPlay | none | Begin or end the flow of frames |
+| `status` | helper | `state` (`idle`, `running`, `no_signal`), `dropped` | Sent on each change and once a second while running |
+| `timecode` | helper | `hours`, `minutes`, `seconds`, `frames`, `drop_frame` | The RP 188 timecode of the SDI source, once for each frame when present |
+| `error` | helper | `code`, `reason` | Plain words for the operator. `code` is one of `no_driver`, `no_device`, `bad_mode`, `in_use`, `io`, `internal` |
+| `close` | AnyPlay | none | Close the open device. The helper stays up |
+| `bye` | AnyPlay | none | The helper exits |
+
+### Shared memory
+
+`opened.shm` is `{name, size}`. On macOS it is a POSIX shared memory name, and on Windows it is a named file mapping. The helper makes it and AnyPlay maps it. The area has a 64-byte header, then `slots` slots of one frame and its audio each.
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | `[u8;4]` | magic `APDL` |
+| 4 | u32 | layout version (1) |
+| 8 | u32 | slot count |
+| 12 | u32 | bytes for the picture in a slot (BGRA, 8 bit, rows packed) |
+| 16 | u32 | bytes for the audio in a slot (interleaved s32 samples) |
+| 20 | u32 | audio channels |
+| 24 | u64 | write count: slots the writer completed |
+| 32 | u64 | read count: slots the reader took |
+| 40 | u64 | dropped: slots the writer overwrote |
+
+All numbers are little-endian. The writer fills slot `write count % slots`, then raises the write count. For input the helper writes and AnyPlay reads. For output it is the other way. A reader that is more than `slots` behind skips to the newest slot and counts the drop.
 
 ## Consequences
 

@@ -1,0 +1,21 @@
+[package]
+name = "anyplay-decklink-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyplay-jobs = { path = "../jobs" }
+anyplay-probe = { path = "../probe" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Test child that speaks the protocol. An example is built for `cargo test` and never ships.
+[[example]]
+name = "fake_helper"
+path = "tests/helper/fake_helper.rs"

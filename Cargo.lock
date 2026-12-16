@@ -96,6 +96,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "anyplay-decklink-client"
+version = "0.1.0"
+dependencies = [
+ "anyplay-jobs",
+ "anyplay-probe",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "anyplay-jobs"
 version = "0.1.0"
 dependencies = [
