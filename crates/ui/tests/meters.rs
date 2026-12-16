@@ -768,9 +768,9 @@ fn scale_marks_match_the_mock() {
     .unwrap();
     let line = mock
         .lines()
-        .find(|l| l.starts_with("[0,-6"))
+        .find(|l| l.starts_with("const SCALE = ["))
         .expect("scale array in mock.html");
-    let marks: Vec<i32> = line[1..line.find(']').unwrap()]
+    let marks: Vec<i32> = line[line.find('[').unwrap() + 1..line.find(']').unwrap()]
         .split(',')
         .map(|v| v.trim().parse().unwrap())
         .collect();
@@ -971,4 +971,35 @@ fn loudness_cells_fit_at_min_column() {
     assert_eq!(cells[0].top(), cells[1].top());
     assert_eq!(cells[2].top(), cells[3].top());
     assert!(cells[2].top() >= cells[0].bottom());
+}
+
+#[test]
+fn empty_state_has_no_meter_note() {
+    let mut h = panel(testing::empty(), SIZE);
+    h.run();
+    assert!(!texts(&h).contains(&labels::NO_AUDIO.to_string()));
+    // A file with no audio still says so.
+    let mut h = panel(
+        ViewModel {
+            audio: Audio::default(),
+            ..testing::normal_file()
+        },
+        SIZE,
+    );
+    h.run();
+    assert!(texts(&h).contains(&labels::NO_AUDIO.to_string()));
+}
+
+#[test]
+fn live_loudness_from_caption_has_no_milliseconds() {
+    let mut vm = testing::live();
+    vm.loudness.counted_from = Some(0.0);
+    let mut h = loud(vm);
+    h.run();
+    let all = texts(&h);
+    assert!(all.iter().any(|t| t.ends_with("FROM 00:00:00")), "{all:?}");
+    assert!(
+        !all.iter().any(|t| t.contains('.') && t.contains(':')),
+        "{all:?}"
+    );
 }

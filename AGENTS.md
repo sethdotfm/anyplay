@@ -5,7 +5,7 @@ AnyPlay is a lightweight desktop player that an operator uses to verify recorded
 ## Where things are
 
 - `docs/SPEC.md` is the v1 behaviour. If code and spec disagree, stop and fix one of them in the same commit.
-- `DESIGN.md` owns how the UI looks (tokens, sizes, component states). `docs/design/mock.html` is the reference render. `docs/design/ux-revision.md` and `docs/design/mock-revised.html` are the adopted target for tickets 090 and 075 to 089. Styling follows Belay Lab UI (revision section H). `PRODUCT.md` is the product record. Tickets do not edit these three.
+- `DESIGN.md` owns how the UI looks (tokens, sizes, component states). `docs/design/mock.html` is the reference render. `docs/design/ux-revision.md` is the adopted design record for tickets 090 and 075 to 089. Styling follows Belay Lab UI (revision section H). `PRODUCT.md` is the product record. Tickets do not edit these three.
 - `docs/GLOSSARY.md` holds the domain words. Use these words in code names, UI text and commit messages.
 - `docs/adr/` holds the decisions and their reasons. Read the related ADR before you change a decision.
 - `docs/tickets/` holds the work. `docs/tickets/README.md` shows the order and what can run in parallel.

@@ -322,3 +322,13 @@ fn audio_tab_shows_the_highest_peak_since_reset() {
     let h = show(none, Tab::Audio, TALL);
     assert!(!texts(&h).iter().any(|t| t == labels::HIGHEST_PEAK));
 }
+
+#[test]
+fn tabs_hold_nine_rows_at_1440x900() {
+    let r = anyplay_ui::shell::Regions::of(Rect::from_min_size(
+        egui::Pos2::ZERO,
+        egui::vec2(1440.0, 900.0),
+    ));
+    let rows = tabs::content(r.tabs).height() / anyplay_ui::widgets::readout_table::ROW_HEIGHT;
+    assert!(rows >= 9.0, "{rows} rows");
+}

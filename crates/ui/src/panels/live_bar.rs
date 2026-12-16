@@ -192,7 +192,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             LiveSelector::Mode => 1,
             LiveSelector::Audio => 2,
         };
-        list(ui, cx, which, l.selectors[index]);
+        // Anchored on the band, not the selector, so the list never covers the band.
+        let anchor = Rect::from_x_y_ranges(l.selectors[index].x_range(), rect.y_range());
+        list(ui, cx, which, anchor);
     }
 }
 

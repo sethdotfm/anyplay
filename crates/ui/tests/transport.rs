@@ -411,23 +411,61 @@ fn readout_fits_beside_the_buttons_at_every_size() {
 }
 
 #[test]
-fn transport_disabled_in_live() {
+fn live_mode_draws_no_transport_buttons() {
     let mut h = band(testing::live(), W1440);
     h.run();
-    for label in [labels::PLAY, labels::STEP_FORWARD, labels::GO_TO_START] {
-        h.get_by_label(label).click();
-        h.run();
+    for label in [
+        labels::GO_TO_START,
+        labels::STEP_BACK,
+        labels::PLAY_BACKWARD,
+        labels::PLAY,
+        labels::STEP_FORWARD,
+        labels::GO_TO_END,
+        labels::SPEED,
+    ] {
+        assert!(h.query_by_label(label).is_none(), "{label} in live mode");
     }
-    assert!(h.state().actions.is_empty(), "a disabled button fired");
-    let r = h.get_by_label(labels::PLAY).rect();
-    assert_eq!(polygon_fills_in(&h, r), [theme::TEXT_DISABLED]);
     let all = texts(&h);
-    assert!(all.iter().any(|t| t == "00:00:07:12"), "{all:?}");
+    for caption in [
+        labels::CAPTION_START,
+        labels::CAPTION_END,
+        labels::CAPTION_BACKWARD,
+    ] {
+        assert!(!all.iter().any(|t| t == caption), "{caption}: {all:?}");
+    }
+    // The readout block sits at the left, where the first button was.
+    let (_, r) = text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t == labels::TIME_SINCE_OPEN)
+        .expect("caption");
+    assert!(r.left() <= theme::SPACE_5 + 1.0, "{r:?}");
+}
+
+#[test]
+fn live_readout_has_no_frame_field() {
+    let mut h = band(testing::live(), W1440);
+    h.run();
+    let all = texts(&h);
+    assert!(all.iter().any(|t| t == "00:00:07"), "{all:?}");
+    assert!(!all.iter().any(|t| t == "00:00:07:12"), "{all:?}");
     assert!(all.iter().any(|t| t == labels::TIME_SINCE_OPEN), "{all:?}");
     assert!(
         !all.iter()
             .any(|t| t.contains(labels::FRAME) && t != labels::FRAME),
         "live has no frame line: {all:?}"
+    );
+}
+
+#[test]
+fn empty_readout_shows_dashes() {
+    let mut h = band(testing::empty(), W1440);
+    h.run();
+    let all = texts(&h);
+    assert!(all.iter().any(|t| t == "--:--:--:--"), "{all:?}");
+    assert_eq!(
+        text_color(&h, "--:--:--:--"),
+        Some(theme::TEXT_DISABLED),
+        "disabled text"
     );
 }
 

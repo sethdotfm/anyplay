@@ -43,9 +43,10 @@ pub fn body(tabs: Rect) -> Rect {
     )
 }
 
-/// The rect that a tab's rows use, inside the frame.
+/// The rect that a tab's rows use, inside the frame. Little vertical padding: nine rows must
+/// fit at 1440 x 900.
 pub fn content(tabs: Rect) -> Rect {
-    body(tabs).shrink(theme::SPACE_5)
+    body(tabs).shrink2(vec2(theme::SPACE_5, theme::SPACE_2))
 }
 
 /// An action that shows a tab from outside the panel, such as a press on a fault. The panels

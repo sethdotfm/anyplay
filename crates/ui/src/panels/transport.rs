@@ -69,6 +69,11 @@ fn frame_line(t: &Transport) -> String {
         .unwrap_or_default()
 }
 
+/// `HH:MM:SS` of a timecode. A camera has no frame count to show (SPEC 5.3).
+fn clock(timecode: &str) -> &str {
+    timecode.get(..8).unwrap_or(timecode)
+}
+
 /// The caption and its color, from the state of the timecode (SPEC 4.4).
 fn caption(t: &Transport, live: bool) -> (&'static str, Color32) {
     if live {
@@ -97,7 +102,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     );
 
     let playing_backward = t.playing && t.speed < 0.0;
-    let enabled = !live;
+    let empty = cx.vm.session == Session::Empty;
+    let enabled = !empty && ui.is_enabled();
     let small = Size::Transport;
     let space = labels::KEY_SPACE;
     // Play and stop share one toggle: Space and K stop, L and Space play. L keeps its key; the
@@ -172,7 +178,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         ),
     ];
     let mut x = rect.left() + pad;
-    for (label, face, caption, w, selected, key, action) in buttons {
+    for (label, face, caption, w, selected, key, action) in buttons.into_iter().filter(|_| !live) {
         let r = Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, h));
         let out = at(ui, r, |ui| {
             let button = Button::new(label)
@@ -193,10 +199,12 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         }
         x += w + GAP;
     }
-    x = x - GAP + READOUT_GAP;
+    if !live {
+        x = x - GAP + READOUT_GAP;
+    }
 
     // Three rows: caption, timecode, frame line. In live mode the timecode is the time since open.
-    let (caption_text, caption_color) = caption(&t, live);
+    let (caption_text, mut caption_color) = caption(&t, live);
     let block_top = cy - READOUT_ROWS.iter().sum::<f32>() / 2.0;
     let rows = [
         block_top,
@@ -210,18 +218,26 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         let y = rows[i] + (READOUT_ROWS[i] - galley.size().y) / 2.0;
         ui.painter().galley(Pos2::new(x, y), galley, color);
     };
+    let (timecode, timecode_color) = if empty {
+        caption_color = theme::TEXT_DISABLED;
+        (labels::NO_TIMECODE, theme::TEXT_DISABLED)
+    } else if live {
+        (clock(&t.timecode), theme::TEXT)
+    } else {
+        (t.timecode.as_str(), theme::TEXT)
+    };
     row(ui, 0, caption_text, &theme::LABEL, caption_color);
-    row(ui, 1, &t.timecode, &theme::TIMECODE, theme::TEXT);
+    row(ui, 1, timecode, &theme::TIMECODE, timecode_color);
     if live {
         return;
     }
     row(ui, 2, &frame_line(&t), &theme::DATA, theme::TEXT_MUTED);
-    speed_button(ui, cx, speed_rect, t.speed, enabled);
+    speed_button(ui, cx, speed_rect, t.speed, enabled, empty);
 }
 
 /// Caption over value, in the DESIGN.md button states. Drag to change, click for the menu,
 /// double click for 1x (SPEC 7.7).
-fn speed_button(ui: &mut Ui, cx: &mut Cx, rect: Rect, speed: f32, enabled: bool) {
+fn speed_button(ui: &mut Ui, cx: &mut Cx, rect: Rect, speed: f32, enabled: bool, empty: bool) {
     let enabled = enabled && ui.is_enabled();
     let id = ui.scope_id().with("speed");
     let sense = if enabled {
@@ -261,7 +277,7 @@ fn speed_button(ui: &mut Ui, cx: &mut Cx, rect: Rect, speed: f32, enabled: bool)
 
     let held = cx.view.speed_drag.is_some();
     let look = look(cx.view.speed_menu, enabled, hovered, held);
-    paint_speed_button(ui, rect, speed, look);
+    paint_speed_button(ui, rect, speed, look, empty);
     if enabled && response.has_focus() {
         focus_ring(ui, rect);
     }
@@ -334,7 +350,7 @@ fn speed_pointer(ui: &Ui, cx: &mut Cx, hovered: bool, speed: f32, now: f64, doub
     }
 }
 
-fn paint_speed_button(ui: &Ui, rect: Rect, speed: f32, look: Look) {
+fn paint_speed_button(ui: &Ui, rect: Rect, speed: f32, look: Look, empty: bool) {
     let painter = ui.painter();
     let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     painter.rect_filled(rect, radius, look.fill);
@@ -351,7 +367,12 @@ fn paint_speed_button(ui: &Ui, rect: Rect, speed: f32, look: Look) {
     };
     let caption =
         painter.layout_no_wrap(labels::SPEED.to_owned(), font(&theme::LABEL), caption_color);
-    let value_text = speed_text(speed);
+    // No file, no speed: 1x would be a reading that is not true.
+    let value_text = if empty {
+        labels::NO_VALUE.to_owned()
+    } else {
+        speed_text(speed)
+    };
     let value = painter.layout_no_wrap(value_text, font(&theme::READOUT), look.text);
     let gap = 2.0;
     let total = caption.size().y + gap + value.size().y;

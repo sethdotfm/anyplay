@@ -2,7 +2,7 @@
 
 Status: adopted by the design owner on 2026-12-15 as the target design. Styling follows Belay Lab UI (section H, added 2026-12-15). It includes the product owner's decisions on the first mock: ANALYZE FILE, the alarm sidebar as a ranked list, the larger timeline with fault ranges, IN and OUT points, and amber caution values. Tickets 075 to 089 build it. Each ticket moves its own part into DESIGN.md, SPEC.md, `theme.rs` and the labels, so the build stays whole between tickets. Section G lists the questions the product owner has not answered yet. Until one is answered, the ticket follows the recommendation in this document.
 
-Reference render: `docs/design/mock-revised.html`. Open it in a browser. The hash selects the state: `#main`, `#faulty`, `#range`, `#analyze`, `#progress`, `#live`, `#empty`, `#open`, `#speed`, `#settings`, `#output`, `#ch32`. Add `@1280` for the minimum window, for example `#faulty@1280`. All values are synthetic.
+Reference render: `docs/design/mock.html`. Open it in a browser. The hash selects the state: `#main`, `#faulty`, `#range`, `#analyze`, `#progress`, `#live`, `#empty`, `#open`, `#speed`, `#settings`, `#output`, `#ch32`. Add `@1280` for the minimum window, for example `#faulty@1280`. All values are synthetic.
 
 The sizes below were checked in the HTML mock with the web fonts. egui measures text a little differently, so each "fits" claim has a test in section F that must confirm it in the real build.
 
