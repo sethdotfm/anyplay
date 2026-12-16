@@ -109,7 +109,7 @@ labels! {
         CH_CLIP = "CH {n} CLIP";
         TRUE_PEAK_WARNING = "TRUE PEAK";
         COLOR_ASSUMED = "COLOR ASSUMED";
-        HDR_TONE_MAPPED = "HDR · TONE-MAPPED";
+        HDR_TONE_MAPPED = "HDR  \u{2009}  TONE-MAPPED";
         FRAMES_MISSING_IN_FILE = "FRAMES MISSING IN FILE";
         PLAYER_DROPPED_FRAMES = "PLAYER DROPPED FRAMES";
         TURN_ON_HARDWARE_DECODE = "TURN ON HARDWARE DECODE";
@@ -146,7 +146,7 @@ labels! {
         PAST_END = "PAST END";
         AFTER_OUT = "AFTER OUT";
         BEFORE_IN = "BEFORE IN";
-        TIMECODE_DF = "TIMECODE \u{00b7} DF";
+        TIMECODE_DF = "TIMECODE  \u{2009}  DF";
         TIME_SINCE_OPEN = "TIME SINCE OPEN";
         NO_TIMECODE = "--:--:--:--";
         CAPTION_START = "START";
@@ -172,7 +172,8 @@ labels! {
         FPS = "fps";
         TIMES = "\u{00d7}";
         MINUS = "\u{2212}";
-        SEPARATOR = " \u{00b7} ";
+        SEPARATOR = "  \u{2009}  ";
+        SEPARATOR_PLAIN = " | ";
         LUFS = "LUFS";
         MBPS = "Mb/s";
         HZ = "Hz";
@@ -207,17 +208,17 @@ labels! {
         NO_CAMERA_FOUND = "NO CAMERA FOUND";
         UNKNOWN_BUILD = "UNKNOWN BUILD";
         FIND = "FIND";
-        TRACK = "TRACK {n} · {layout}";
-        MONO_TRACKS = "TRACKS {a}-{b} · MONO";
+        TRACK = "TRACK {n}  \u{2009}  {layout}";
+        MONO_TRACKS = "TRACKS {a}-{b}  \u{2009}  MONO";
         MOMENTARY = "MOMENTARY";
         MOMENTARY_LOUDNESS = "MOMENTARY LOUDNESS";
         TRACK_SHORT = "TRACK {n}";
         SHORT_TERM = "SHORT-TERM";
         INTEGRATED = "INTEGRATED";
         LOUDNESS = "LOUDNESS";
-        LOUDNESS_SOURCE = "LOUDNESS · {s}";
-        INTEGRATED_FROM = "INTEGRATED · FROM {t}";
-        INTEGRATED_IN_OUT = "INTEGRATED · IN {a} TO OUT {b}";
+        LOUDNESS_SOURCE = "LOUDNESS  \u{2009}  {s}";
+        INTEGRATED_FROM = "INTEGRATED  \u{2009}  FROM {t}";
+        INTEGRATED_IN_OUT = "INTEGRATED  \u{2009}  IN {a} TO OUT {b}";
         TRUE_PEAK = "TRUE PEAK";
         LOUDNESS_RANGE = "LOUDNESS RANGE";
         LOUDNESS_TARGET = "LOUDNESS TARGET";
@@ -316,7 +317,7 @@ labels! {
         HELP_EMPTY = "Drop a file on this window, or press OPEN FILE.";
         HELP_ANALYZE = "Reads the whole file. This can take a long time.";
         HELP_ANALYZE_RANGE = "Reads the file from IN to OUT.";
-        ANALYZED_RANGE = "ANALYZED \u{00b7} IN {a} TO OUT {b}";
+        ANALYZED_RANGE = "ANALYZED  \u{2009}  IN {a} TO OUT {b}";
         ZONE_CLOSES_FILE = "Closes the current file.";
         ZONE_KEEPS_FILE = "Keeps the current file open.";
         ANYPLAY = "AnyPlay";
@@ -621,10 +622,10 @@ pub fn ndi_format(hx: bool, fps: f64, lowest: bool) -> String {
         &format!("{rate} {FPS}"),
         if lowest { LOWEST } else { HIGHEST },
     ]
-    .join(" \u{b7} ")
+    .join(SEPARATOR)
 }
 
-/// The measured rate after the nominal one in the FRAME RATE cell: " · 25.0".
+/// The measured rate after the nominal one in the FRAME RATE cell: "  \u{2009}  25.0".
 pub fn measured_rate_suffix(measured: &str) -> String {
-    format!(" \u{b7} {measured}")
+    format!("{SEPARATOR}{measured}")
 }

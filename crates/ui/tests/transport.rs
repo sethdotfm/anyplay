@@ -1205,7 +1205,7 @@ fn readout_caption_says_df_for_drop_frame() {
         let mut h = band(drop_frame(), size);
         h.run();
         let (text, color) = caption_of(&h);
-        assert_eq!(text, "TIMECODE \u{00b7} DF", "{size:?}");
+        assert_eq!(text, "TIMECODE  \u{2009}  DF", "{size:?}");
         assert_eq!(color, theme::TEXT_MUTED);
     }
 }

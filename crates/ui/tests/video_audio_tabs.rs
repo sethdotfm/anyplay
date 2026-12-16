@@ -117,7 +117,7 @@ fn video_tab_hardware_decoder() {
     assert!(
         texts(&h)
             .iter()
-            .any(|t| t == "HARDWARE \u{00b7} VideoToolbox")
+            .any(|t| t == "HARDWARE  \u{2009}  VideoToolbox")
     );
 }
 
@@ -209,7 +209,7 @@ fn audio_tab_16_tracks() {
     }
     // In the real window the tab is shorter than the rows: it scrolls.
     let mut small = show(audio_vm(16), Tab::Audio, [1440.0, 900.0]);
-    let before = rect_of(&small, "TRACK 1 \u{00b7} MONO").top();
+    let before = rect_of(&small, "TRACK 1  \u{2009}  MONO").top();
     let center = tabs::content(
         anyplay_ui::shell::Regions::of(Rect::from_min_size(
             egui::Pos2::ZERO,
@@ -232,7 +232,7 @@ fn audio_tab_16_tracks() {
     }
     let after = text_rects(&small)
         .into_iter()
-        .find(|(t, _)| t == "TRACK 1 \u{00b7} MONO")
+        .find(|(t, _)| t == "TRACK 1  \u{2009}  MONO")
         .map(|(_, r)| r.top());
     assert!(
         after.is_none_or(|a| a < before - 50.0),

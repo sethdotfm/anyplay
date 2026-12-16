@@ -58,7 +58,7 @@ pub fn merge(mut devices: Devices, cards: &[DeviceInfo]) -> Devices {
         if card.audio_channels > 0 {
             devices.audio_inputs.push(AudioInput {
                 name: format!(
-                    "{} \u{b7} SDI AUDIO \u{b7} {} CH",
+                    "{}  \u{2009}  SDI AUDIO  \u{2009}  {} CH",
                     card.name, card.audio_channels
                 ),
                 unique_id: id,

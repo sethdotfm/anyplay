@@ -797,11 +797,11 @@ fn the_box_setting_sets_the_flag_and_output_waits_for_its_list() {
     let outputs = [
         OutputChoice {
             id: "card0/Hp59".into(),
-            label: "Card \u{b7} 1080p 59.94".into(),
+            label: "Card  \u{2009}  1080p 59.94".into(),
         },
         OutputChoice {
             id: "card0/Hp50".into(),
-            label: "Card \u{b7} 1080p 50".into(),
+            label: "Card  \u{2009}  1080p 50".into(),
         },
     ];
     // Index 0 is NO OUTPUT.

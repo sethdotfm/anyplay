@@ -52,7 +52,7 @@ fn version_is_the_last_line_of_the_settings_panel() {
         h.get_by_label(labels::SETTINGS).click();
         h.run();
         h.run();
-        let full = "AnyPlay 0.1.0 \u{b7} a1b2c3d \u{b7} 2026-12-16";
+        let full = "AnyPlay 0.1.0  \u{2009}  a1b2c3d  \u{2009}  2026-12-16";
         let line = painted(&h, full);
         assert_eq!(text_color(&h, full), Some(theme::TEXT_MUTED));
         for (text, r) in text_rects(&h) {

@@ -46,9 +46,9 @@ fn ndi_sources_show_grouped_in_the_device_list() {
         names,
         [
             "FaceTime HD Camera",
-            "NDI \u{b7} EDIT-MAC \u{b7} Program",
-            "NDI \u{b7} STUDIO-PC \u{b7} Camera 1",
-            "NDI \u{b7} STUDIO-PC \u{b7} Camera 2",
+            "NDI  \u{2009}  EDIT-MAC  \u{2009}  Program",
+            "NDI  \u{2009}  STUDIO-PC  \u{2009}  Camera 1",
+            "NDI  \u{2009}  STUDIO-PC  \u{2009}  Camera 2",
         ],
         "after the cameras, grouped by computer, sorted inside a group"
     );
@@ -70,7 +70,7 @@ fn ndi_audio_shows_as_an_audio_input() {
     let audio = &devices.audio_inputs[1];
     assert_eq!(
         audio.name,
-        "NDI \u{b7} EDIT-MAC \u{b7} Program \u{b7} AUDIO"
+        "NDI  \u{2009}  EDIT-MAC  \u{2009}  Program  \u{2009}  AUDIO"
     );
     // Same id as the source, so pairing picks the source's own audio.
     assert_eq!(audio.unique_id, devices.cameras[1].unique_id);

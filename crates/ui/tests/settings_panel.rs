@@ -133,7 +133,7 @@ fn settings_panel_names_each_setting() {
     );
     assert!(panel.top() >= button.bottom());
     // The last line is the build.
-    let build = "AnyPlay 0.1.0 \u{b7} a1b2c3d \u{b7} 2026-12-01";
+    let build = "AnyPlay 0.1.0  \u{2009}  a1b2c3d  \u{2009}  2026-12-01";
     let b = painted(&h, build);
     assert!(b.top() > painted(&h, labels::ALPHA_BACKGROUND).bottom());
     assert!(panel.contains_rect(b));
@@ -476,7 +476,7 @@ fn settings_panel_has_a_lut_row() {
     assert!(painted(&h, labels::LUT).top() > painted(&h, labels::ALPHA_BACKGROUND).top());
     assert!(painted(&h, labels::LOG_TO_709).top() > painted(&h, labels::LUT).top());
     assert!(
-        painted(&h, "AnyPlay 0.1.0 \u{b7} a1b2c3d \u{b7} 2026-12-01").top()
+        painted(&h, "AnyPlay 0.1.0  \u{2009}  a1b2c3d  \u{2009}  2026-12-01").top()
             > painted(&h, labels::LOG_TO_709).bottom()
     );
     let at = |h: &Harness<Panel>, l: &str| painted(h, l).center();
@@ -655,8 +655,8 @@ fn with_outputs() -> ViewModel {
     vm.settings.output = Selector {
         options: vec![
             labels::NO_OUTPUT.into(),
-            "DeckLink Duo 2 \u{b7} 1080p 29.97".into(),
-            "DeckLink Duo 2 \u{b7} 720p 50".into(),
+            "DeckLink Duo 2  \u{2009}  1080p 29.97".into(),
+            "DeckLink Duo 2  \u{2009}  720p 50".into(),
         ],
         selected: Some(0),
     };
@@ -679,7 +679,7 @@ fn output_list_picks_a_card_and_mode() {
     let button = painted(&h, labels::NO_OUTPUT).center();
     press_at(&mut h, button);
     assert!(h.state().view.output_open);
-    let row = h.get_by_label("DeckLink Duo 2 \u{b7} 720p 50").rect();
+    let row = h.get_by_label("DeckLink Duo 2  \u{2009}  720p 50").rect();
     press_at(&mut h, row.center());
     assert!(
         h.state()
@@ -816,14 +816,14 @@ fn ndi_row_shows_the_trademark_line() {
 fn ndi_format_shows_codec_bandwidth_and_rate() {
     assert_eq!(
         labels::ndi_format(false, 25.0, false),
-        "NDI \u{b7} 25 fps \u{b7} HIGHEST"
+        "NDI  \u{2009}  25 fps  \u{2009}  HIGHEST"
     );
     assert_eq!(
         labels::ndi_format(true, 60000.0 / 1001.0, true),
-        "NDI HX \u{b7} 59.94 fps \u{b7} LOWEST"
+        "NDI HX  \u{2009}  59.94 fps  \u{2009}  LOWEST"
     );
     assert_eq!(
         labels::ndi_format(true, 30000.0 / 1001.0, false),
-        "NDI HX \u{b7} 29.97 fps \u{b7} HIGHEST"
+        "NDI HX  \u{2009}  29.97 fps  \u{2009}  HIGHEST"
     );
 }

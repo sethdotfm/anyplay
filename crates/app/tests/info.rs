@@ -357,7 +357,7 @@ fn picture_does_not_wait_for_probe() {
     assert_eq!(v.tabs.video.tracks.len(), 1);
     assert_eq!(
         v.summary.as_deref(),
-        Some("QuickTime / MOV · 00:00:10 · 6.2 MB")
+        Some("QuickTime / MOV  \u{2009}  00:00:10  \u{2009}  6.2 MB")
     );
 }
 
@@ -421,7 +421,7 @@ fn measure_starts_two_jobs() {
             .any(|r| r.value == Field::Measured("250".into()))
     );
     assert_eq!(v.tabs.audio.channel_peaks.len(), 2);
-    assert_eq!(v.tabs.audio.sources[0].source, "TRACK 1 · STEREO");
+    assert_eq!(v.tabs.audio.sources[0].source, "TRACK 1  \u{2009}  STEREO");
     // The scan gave the exact frame times, and the frame type is a fact.
     assert!(s.time.scan_times.is_some());
     assert_eq!(

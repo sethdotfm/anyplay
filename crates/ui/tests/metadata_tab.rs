@@ -11,8 +11,8 @@ use egui_kittest::{Harness, kittest::Queryable};
 use std::time::Instant;
 
 const SIZE: [f32; 2] = [1440.0, 1500.0];
-const VIDEO_GROUP: &str = "TRACK 1 \u{00b7} VIDEO";
-const AUDIO_GROUP: &str = "TRACK 2 \u{00b7} AUDIO";
+const VIDEO_GROUP: &str = "TRACK 1  \u{2009}  VIDEO";
+const AUDIO_GROUP: &str = "TRACK 2  \u{2009}  AUDIO";
 
 fn tag(k: &str, v: &str) -> (String, String) {
     (k.into(), v.into())

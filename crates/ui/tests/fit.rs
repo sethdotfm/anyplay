@@ -36,7 +36,11 @@ fn no_label_elides_at_min_window() {
             .build_ui_state(
                 |ui, s: &mut Buttons| {
                     s.rects.clear();
-                    for (_, text) in labels::all() {
+                    for (name, text) in labels::all() {
+                        // The separator is drawn as a rule, never a control label.
+                        if name.starts_with("SEPARATOR") {
+                            continue;
+                        }
                         let out = Button::new(text).width(60.0).show(ui);
                         s.rects.push((text, out.response.rect));
                     }

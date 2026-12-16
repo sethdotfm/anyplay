@@ -127,7 +127,7 @@ pub fn summary(media: &MediaInfo, extension: Option<&str>) -> Option<String> {
     .into_iter()
     .flatten()
     .collect();
-    (!parts.is_empty()).then(|| parts.join(" · "))
+    (!parts.is_empty()).then(|| parts.join(labels::SEPARATOR))
 }
 
 /// The start timecode text for the FILE tab.
@@ -458,7 +458,7 @@ fn nits(v: f64) -> String {
 
 fn mastering_text(m: &anyplay_probe::MasteringDisplay) -> String {
     format!(
-        "R {:.3} {:.3} \u{b7} G {:.3} {:.3} \u{b7} B {:.3} {:.3} \u{b7} WP {:.4} {:.4} \u{b7} {}\u{2013}{} nits",
+        "R {:.3} {:.3}  \u{2009}  G {:.3} {:.3}  \u{2009}  B {:.3} {:.3}  \u{2009}  WP {:.4} {:.4}  \u{2009}  {}\u{2013}{} nits",
         m.red.0,
         m.red.1,
         m.green.0,

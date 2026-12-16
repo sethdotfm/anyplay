@@ -77,7 +77,7 @@ fn sidebar_lists_only_alarms_that_happened() {
     h.run();
     assert_eq!(entries(&h), 1);
     let all = texts(&h);
-    for want in ["CLIP", "CH 2 \u{b7} \u{2212}0.0 dBFS", "00:00:31.500"] {
+    for want in ["CLIP", "CH 2  \u{2009}  \u{2212}0.0 dBFS", "00:00:31.500"] {
         assert!(all.iter().any(|t| t == want), "{want} missing in {all:?}");
     }
     assert!(!all.iter().any(|t| t == labels::NO_ALARM));
@@ -263,7 +263,7 @@ fn entry_shows_data_for_each_kind() {
     let all = texts(&h);
     for want in [
         "TRUE PEAK",
-        "CH 1+2 \u{b7} +0.3 dBTP",
+        "CH 1+2  \u{2009}  +0.3 dBTP",
         "12 FRAMES",
         "1 FRAME",
     ] {

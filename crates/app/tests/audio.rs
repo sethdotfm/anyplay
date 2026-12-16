@@ -190,7 +190,7 @@ fn view_names_the_loudness_source_and_flags_odd_files() {
     let mut st = AudioState::default();
     assert_eq!(
         st.view(&surround, -1.0, 0.0).loudness.source,
-        "TRACK 1 · 5.1"
+        "TRACK 1  \u{2009}  5.1"
     );
 
     let mut many = snapshot(32);
@@ -568,7 +568,7 @@ fn caption_follows_the_monitor_pair_and_hides_internal_layout_names() {
             .view(&stereo, -1.0, 0.0)
             .loudness
             .source,
-        "TRACK 1 · STEREO"
+        "TRACK 1  \u{2009}  STEREO"
     );
 }
 
@@ -833,7 +833,7 @@ fn loudness_caption_follows_routes() {
     stereo.source = LoudnessSource::Track(0);
     assert_eq!(
         caption(&mut AudioState::default(), &stereo),
-        "TRACK 1 · STEREO"
+        "TRACK 1  \u{2009}  STEREO"
     );
 }
 
@@ -914,7 +914,7 @@ fn sidebar_names_a_mono_source_once() {
     };
     let entry = occurrence_entry(&ViewModel::default(), &o);
     let data = entry.data.expect("data");
-    assert!(data.starts_with("CH 1 \u{b7}"), "{data}");
+    assert!(data.starts_with("CH 1  \u{2009}  "), "{data}");
     assert!(!data.contains("1+1"), "{data}");
 }
 
