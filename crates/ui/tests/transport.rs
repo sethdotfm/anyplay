@@ -795,7 +795,11 @@ fn speed_dial_is_relative_to_the_start_speed() {
     near(&commit_after(1.0, 1.0), &[2.0]);
     near(&commit_after(2.0, 1.0), &[3.0]);
     near(&commit_after(2.0, -1.0), &[1.0]);
-    near(&commit_after(-1.0, 1.0), &[-2.0]);
+    near(&commit_after(-2.0, 1.0), &[-1.0]);
+    near(&commit_after(-1.0, -1.0), &[-2.0]);
+    // Crossing center turns the direction around.
+    near(&commit_after(1.0, -2.0), &[-1.0]);
+    near(&commit_after(-1.0, 2.0), &[1.0]);
     // A sweep of the whole ruler reaches the end, and the range holds past it.
     near(&commit_after(1.0, 10.0), &[4.0]);
     near(&commit_after(1.0, -10.0), &[-4.0]);
