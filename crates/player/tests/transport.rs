@@ -367,3 +367,56 @@ fn loop_with_no_range_loops_the_whole_file() {
     let wraps = seen.windows(2).filter(|w| w[1] < w[0] - 0.5).count();
     assert!(wraps >= 1, "no wrap at the end of the file: {seen:?}");
 }
+
+/// Appends one line for `cargo xtask bench`, as the live latency test does.
+fn report(line: &str) {
+    use std::io::Write;
+    println!("{line}");
+    if let Some(p) = std::env::var_os("ANYPLAY_METRICS_FILE") {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(p)
+            .unwrap();
+        writeln!(f, "{line}").unwrap();
+    }
+}
+
+/// Budget of SPEC 11: the slowest step of a 4K scrub, in ms.
+const SCRUB_4K_STEP_MS: f64 = 200.0;
+
+#[test]
+#[ignore = "long"]
+fn scrub_4k_worst_step_within_budget() {
+    let _g = serial();
+    let mut r = Rig::open("prores_uhd.mov");
+    let d = r.h.core.property_f64("duration").expect("duration");
+    let mut worst = 0.0f64;
+    for i in 0..200 {
+        let target = d * (i as f64 + 0.5) / 200.0;
+        let start = Instant::now();
+        let now = r.now();
+        r.t.scrub(&r.h.core, target, now).unwrap();
+        // A step ends when mpv reports the new frame. A step that never ends counts in full.
+        let mut done = false;
+        while !done && start.elapsed() < Duration::from_secs(2) {
+            r.h.service();
+            while let Some(ev) = r.h.core.next_event(Duration::ZERO) {
+                done |= matches!(ev, Event::PlaybackRestart);
+                let now = r.now();
+                r.t.on_event(&r.h.core, &ev, now).unwrap();
+            }
+            let now = r.now();
+            r.t.tick(&r.h.core, now).unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        worst = worst.max(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    report(&format!(
+        "scrub 4k step: worst {worst:.1} ms over 200 steps"
+    ));
+    assert!(
+        worst <= SCRUB_4K_STEP_MS,
+        "worst step {worst:.1} ms, budget {SCRUB_4K_STEP_MS} ms"
+    );
+}

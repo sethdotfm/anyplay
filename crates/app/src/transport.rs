@@ -1,7 +1,7 @@
 //! Transport commands, the transport state that the view model shows, and the timecode and
 //! frame number readout of SPEC 4.4.
 
-use anyplay_player::{Backend, Error, Transport};
+use anyplay_player::{Backend, Error, ScrubMode, Transport};
 use anyplay_probe::{Rational, Timecode, TimecodeRate, frame_number_at, frame_number_from_time};
 use anyplay_ui::action::Action;
 use std::sync::Arc;
@@ -26,10 +26,20 @@ pub enum Cmd {
     SeekTo(f64),
     /// Seconds. The pointer drags on the timeline: the seeks are rate limited.
     Scrub(f64),
+    /// The SCRUB setting. Sent before each scrub step, so it needs no state to restore.
+    SetScrub(ScrubMode),
     /// The speed button. Negative is backward. While stopped it is the speed of the next PLAY.
     SetSpeed(f32),
     /// Seconds, IN and OUT. `None` plays through OUT with no loop.
     SetLoop(Option<(f64, f64)>),
+}
+
+/// The player's scrub mode for the setting in the UI.
+pub fn scrub_mode(m: anyplay_ui::model::ScrubMode) -> ScrubMode {
+    match m {
+        anyplay_ui::model::ScrubMode::Fast => ScrubMode::Fast,
+        anyplay_ui::model::ScrubMode::Exact => ScrubMode::Exact,
+    }
 }
 
 /// The command that a transport button sends. A key sends the same command, so the buttons and
@@ -59,7 +69,12 @@ pub fn apply(t: &mut Transport, b: &impl Backend, cmd: Cmd, now: f64) -> Result<
         Cmd::StepBack => t.step_back(b, now),
         Cmd::GoToStart => t.go_to_start(b, now),
         Cmd::GoToEnd => t.go_to_end(b, now),
-        Cmd::SeekTo(s) | Cmd::Scrub(s) => t.seek(b, s, now),
+        Cmd::SeekTo(s) => t.seek(b, s, now),
+        Cmd::Scrub(s) => t.scrub(b, s, now),
+        Cmd::SetScrub(m) => {
+            t.set_scrub_mode(m);
+            Ok(())
+        }
         Cmd::SetSpeed(s) => t.set_speed(b, s, now),
         Cmd::SetLoop(range) => t.set_loop(b, range),
     }

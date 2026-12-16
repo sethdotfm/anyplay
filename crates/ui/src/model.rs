@@ -438,6 +438,25 @@ impl Default for Picture {
     }
 }
 
+/// How a drag on the timeline seeks (SPEC 7.12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum ScrubMode {
+    #[default]
+    Fast,
+    Exact,
+}
+
+impl ScrubMode {
+    pub const ALL: [ScrubMode; 2] = [ScrubMode::Fast, ScrubMode::Exact];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ScrubMode::Fast => labels::FAST,
+            ScrubMode::Exact => labels::ACCURATE,
+        }
+    }
+}
+
 /// What shows behind transparent pixels (SPEC 7.12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 pub enum AlphaBackground {
@@ -845,6 +864,7 @@ pub struct Settings {
     pub display_color_correction: bool,
     pub audio_output: Selector,
     pub alpha_background: AlphaBackground,
+    pub scrub: ScrubMode,
 }
 
 /// A file hovers over the window. winit does not report the pointer during a drag, so `app`

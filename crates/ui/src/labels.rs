@@ -218,6 +218,9 @@ labels! {
         HARDWARE_DECODE = "HARDWARE DECODE";
         AUDIO_OUTPUT = "AUDIO OUTPUT";
         SYSTEM_DEVICE = "SYSTEM DEVICE";
+        SCRUB = "SCRUB";
+        FAST = "FAST";
+        ACCURATE = "ACCURATE";
         ALPHA_BACKGROUND = "ALPHA BACKGROUND";
         ALPHA_VIEW = "ALPHA VIEW";
         ALPHA = "ALPHA";

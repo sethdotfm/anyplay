@@ -528,6 +528,7 @@ impl Ctx {
         let r = self.close(&clips.h264_1080)?;
         self.rows.push(r);
         self.rows.extend(live_latency()?);
+        self.rows.extend(scrub_4k()?);
         self.rows.extend(sizes(&self.bin)?);
         Ok(())
     }
@@ -727,6 +728,53 @@ fn live_latency_rows(metrics: &str) -> Vec<Row> {
             )
         })
         .collect()
+}
+
+fn scrub_rows(metrics: &str) -> Vec<Row> {
+    metrics
+        .lines()
+        .filter_map(|l| {
+            let ms: f64 = l
+                .strip_prefix("scrub 4k step: worst ")?
+                .split_once(" ms")?
+                .0
+                .parse()
+                .ok()?;
+            Some(
+                Row::new("Scrub, UHD, worst step", ms, "ms", Some(200.0))
+                    .note("ProRes UHD, 200 steps, keyframe seeks"),
+            )
+        })
+        .collect()
+}
+
+/// The player long test moves 200 steps over the UHD clip and reports the worst one.
+fn scrub_4k() -> Result<Vec<Row>, String> {
+    let metrics = std::env::temp_dir().join(format!("anyplay-scrub-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&metrics);
+    let mut cmd = cargo_with_pinned_mpv();
+    cmd.args([
+        "test",
+        "--release",
+        "-p",
+        "anyplay-player",
+        "--test",
+        "transport",
+        "--",
+        "--ignored",
+        "--exact",
+        "scrub_4k_worst_step_within_budget",
+    ])
+    .env("ANYPLAY_METRICS_FILE", &metrics)
+    .stdout(Stdio::null());
+    let status = cmd.status().map_err(|e| format!("cannot run cargo: {e}"))?;
+    let text = std::fs::read_to_string(&metrics).unwrap_or_default();
+    let _ = std::fs::remove_file(&metrics);
+    let rows = scrub_rows(&text);
+    if rows.is_empty() {
+        return Err(format!("scrub test measured nothing ({status})"));
+    }
+    Ok(rows)
 }
 
 /// The live latency long test measures it (the app has no camera on CI). Its own assert is
@@ -1087,6 +1135,15 @@ mod tests {
             }
             Err(e) => panic!("release binary and test media: {e}"),
         }
+    }
+
+    #[test]
+    fn scrub_rows_read_the_metric_line() {
+        let rows = scrub_rows("scrub 4k step: worst 87.5 ms over 200 steps\nother\n");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].value, 87.5);
+        assert_eq!(rows[0].verdict(), Verdict::Pass);
+        assert!(scrub_rows("nothing").is_empty());
     }
 
     #[test]

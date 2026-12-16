@@ -344,6 +344,8 @@ impl Player for MpvPlayer {
             true
         } else {
             let _ = self.transport.tick(&*self.core, now);
+            self.drops
+                .track(&Watched(&self.core), self.transport.seeking(), now);
             self.sync_audio();
             self.transport.shuttle().is_playing()
         };

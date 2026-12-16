@@ -6,7 +6,7 @@ use anyplay_app::settings::{
 use anyplay_capture::{AudioInput, Camera, Devices, Mode, Permission};
 use anyplay_player::Options;
 use anyplay_ui::action::Setting;
-use anyplay_ui::model::AlphaBackground;
+use anyplay_ui::model::{AlphaBackground, ScrubMode};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -123,6 +123,7 @@ fn settings_round_trip() {
         audio_output: Some("coreaudio/Built-in \"Out\"\n\u{e9}".into()),
         right_width: Some(612),
         alpha_background: AlphaBackground::Gray,
+        scrub: ScrubMode::Exact,
     };
     let dv = devices();
     let mut m = Memory::default();
@@ -434,6 +435,40 @@ fn right_width_saved_and_restored() {
     none.set_right_width(700.0, &memory);
     assert_eq!(none.settings.right_width(), Some(700.0));
     let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn scrub_setting_is_saved_and_loaded() {
+    let d = dir("scrub");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    let store = Store::new(path.clone());
+    for mode in ScrubMode::ALL {
+        let s = Settings {
+            scrub: mode,
+            ..Settings::default()
+        };
+        store.save(&s, &Memory::default()).unwrap();
+        assert_eq!(store.load().0.scrub, mode, "{mode:?}");
+    }
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(v["scrub"], "exact");
+    // A file from before the setting, or a bad value, gives FAST.
+    for text in [
+        r#"{"play_on_open": true}"#,
+        r#"{"scrub": "EXACT"}"#,
+        r#"{"scrub": 3}"#,
+    ] {
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(store.load().0.scrub, ScrubMode::Fast, "{text}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn scrub_setting_defaults_to_fast() {
+    assert_eq!(Settings::default().scrub, ScrubMode::Fast);
 }
 
 #[test]
