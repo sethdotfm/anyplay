@@ -7,7 +7,7 @@ Each transport button says what it does, and the timecode readout says where its
 ## Design
 
 - Six buttons with a glyph over a caption: START, −1 FRAME, BACKWARD, PLAY (STOP during a play), +1 FRAME, END. Sizes 56, 56, 72, 96, 56, 56 x 64 px. Hover keeps the full STE label and the key.
-- The readout block has a caption: TIMECODE, TIMECODE · DF, TIMECODE NOT SET (amber), TIME SINCE OPEN in live mode. The frame line drops the frame rate (it is in the fact strip).
+- The readout block has a caption: TIMECODE, TIMECODE · DF, TIMECODE NOT SET (`status-warn`), TIME SINCE OPEN in live mode. The frame line drops the frame rate (it is in the fact strip).
 - The band is 80 px and fits at 1280 with no shrink rule; the narrow rules of SPEC 7.7 go away.
 - Revision section C, Transport band.
 
@@ -21,7 +21,7 @@ The target is `docs/design/ux-revision.md` and its render `docs/design/mock-revi
 
 ## Depends on
 
-081 for the amber caption.
+081 for the caption color.
 
 ## Parallel with
 

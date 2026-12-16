@@ -33,7 +33,7 @@ The target is `docs/design/ux-revision.md` and its render `docs/design/mock-revi
 
 - `settings_panel_names_each_setting`
 - `switch_shows_off_and_on`
-- `selected_segment_is_cyan`
+- `selected_segment_uses_latch`
 - `audio_output_list_always_has_system_device`
 - `top_bar_has_no_setting_controls`
 - `settings_panel_is_the_same_at_1280_and_1440`

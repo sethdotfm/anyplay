@@ -179,10 +179,11 @@ Rules for this wave:
 
 ## Wave 10: UX revision 2 (December 2026)
 
-The design owner adopted `docs/design/ux-revision.md` on 2026-12-15. Tickets 075 to 089 build it on top of the integration of wave 9 (`integration/ready-1`). These tickets may edit `DESIGN.md`, `docs/design/mock.html`, `docs/design/mock-revised.html` and `theme.rs` for their own part.
+The design owner adopted `docs/design/ux-revision.md` on 2026-12-15, and Belay Lab UI for the styling (section H) on 2026-12-15. Tickets 090 and 075 to 089 build it on top of the integration of wave 9 (`integration/ready-1`). These tickets may edit `DESIGN.md`, `docs/design/mock.html`, `docs/design/mock-revised.html` and `theme.rs` for their own part.
 
 | Ticket | Depends on |
 | --- | --- |
+| 090 Adopt the Belay Lab UI tokens | Nothing. Lands first. |
 | 075 Add the fit rule for labels and menus | Nothing. |
 | 076 Fix the speed readout and menu | 075 for the menu width helper. |
 | 077 Draw the tabs as a strip | 075. |
@@ -201,6 +202,7 @@ The design owner adopted `docs/design/ux-revision.md` on 2026-12-15. Tickets 075
 
 Order:
 
+- 090 lands first: it swaps the tokens to Belay Lab UI (revision section H) and changes no layout.
 - 075 to 079 move no region and answer the operator's four complaints (speed box, hidden speeds, cut labels, settings that show only a value). They can ship together as one early build. 078 lands before 079, because both edit `top_bar.rs`.
 - 080 and 081 add the fact strip and the caution color.
 - 082 lands before 083 and 084. 084 lands before 086. 086 lands before 087 and the range part of 088. 089 is last.

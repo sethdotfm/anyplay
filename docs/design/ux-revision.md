@@ -1,6 +1,6 @@
 # AnyPlay UX revision
 
-Status: adopted by the design owner on 2026-12-15 as the target design. It includes the product owner's decisions on the first mock: ANALYZE FILE, the alarm sidebar as a ranked list, the larger timeline with fault ranges, IN and OUT points, and amber caution values. Tickets 075 to 089 build it. Each ticket moves its own part into DESIGN.md, SPEC.md, `theme.rs` and the labels, so the build stays whole between tickets. Section G lists the questions the product owner has not answered yet. Until one is answered, the ticket follows the recommendation in this document.
+Status: adopted by the design owner on 2026-12-15 as the target design. Styling follows Belay Lab UI (section H, added 2026-12-15). It includes the product owner's decisions on the first mock: ANALYZE FILE, the alarm sidebar as a ranked list, the larger timeline with fault ranges, IN and OUT points, and amber caution values. Tickets 075 to 089 build it. Each ticket moves its own part into DESIGN.md, SPEC.md, `theme.rs` and the labels, so the build stays whole between tickets. Section G lists the questions the product owner has not answered yet. Until one is answered, the ticket follows the recommendation in this document.
 
 Reference render: `docs/design/mock-revised.html`. Open it in a browser. The hash selects the state: `#main`, `#faulty`, `#range`, `#analyze`, `#progress`, `#live`, `#empty`, `#open`, `#speed`, `#settings`, `#output`, `#ch32`. Add `@1280` for the minimum window, for example `#faulty@1280`. All values are synthetic.
 
@@ -311,6 +311,66 @@ AGENTS.md says tickets do not edit DESIGN.md, `mock.html` or PRODUCT.md. So the 
 
 Tickets 075 to 079 move no region and can go to the operator as one early build that answers the four complaints. 082 must land before 083 and 084. 086 must land before 087 and before the range part of 088.
 
+## H. Styling: Belay Lab UI
+
+The product owner chose Belay Lab UI for the styling on 2026-12-15. Source: https://raw.githubusercontent.com/belaylab/ui/refs/heads/main/llms.txt, with `GUIDE.md` and `css/bl.tokens.css` from https://github.com/belaylab/ui (Unlicense; fonts SIL OFL 1.1). Pinned at commit `ed309eca7de6` (2026-12-16). Belay Lab UI is a web kit, so AnyPlay takes its tokens and rules, not its CSS: `theme.rs` holds the dark values below, and the egui widgets follow the rules. Where this section and sections A to G disagree about color, type, radius, spacing or state style, this section wins. Sections A to G still own layout, sizes of regions, label text and behavior.
+
+### Theme and density
+
+- Dark theme only. AnyPlay is used in dim rooms next to a picture, and the current build is dark only.
+- Density 2 (the kit default) for the whole app. A setting for density 1 or 3 is out of scope.
+- Scale with `pixels_per_point`, never by changing token values in code.
+
+### Token map (dark values)
+
+| DESIGN.md token today | Belay token | Value |
+| --- | --- | --- |
+| `window` #121212 | `surface-base` | #0f1012 |
+| (input well, picture surround stays #000000) | `surface-sunken` | #0f1012 |
+| `panel` #1a1a1a | `surface-raised` / `surface-overlay` / `surface-high` | #17191c |
+| `control` #262626 | `surface-control` | #24272c |
+| `control-hover` #303030 | `surface-hover` | #30343a |
+| `divider` #2e2e2e | `edge-soft` | #30343a |
+| (control outline) | `edge` | #6b727c |
+| (panel rim) | `edge-hard` | #000000 |
+| `text-primary` #d6d6d6 | `text` | #ffffff |
+| `text-secondary` #9a9a9a | `text-muted` | #a9b0ba |
+| `text-disabled` #6b6b6b | `text-disabled` | #ffffff at 36% |
+| `select-cyan` #4cc2d9 | `accent` (focus and items selected to act on only) | #45bdf0, hover #7dd1f5 |
+| (location: selected tab) | `current` | #ffffff |
+| (value: pressed, on, selected segment) | `latch`, ink `text-on-latch` | #a9b0ba, ink #17191c |
+| `caution-amber` #e8a33a | `status-warn`, fill `status-warn-fill`, lamp `lamp-warn` | #f5d60a, fill #f5d60a, lamp #ffd60a |
+| `warning-red` #ef5350 | `status-error`, lamp `lamp-error` | #ff7b7f, lamp #ff5257 |
+| (new) no data, kept for later use | `status-idle`, lamp `lamp-idle` | #c59bff, lamp #b57bff |
+| (new) info | `status-info` | #45bdf0 |
+| (new) positive finish | `confirm` | #5ccf8f |
+| meter colors, `video-surround` | no Belay token | keep as app tokens (`ap-` prefix) |
+
+Fonts stay: Atkinson Hyperlegible Next for the UI, Atkinson Hyperlegible Mono for every number the operator compares (`font-num`). AnyPlay has no headings, so Inter is not bundled.
+
+Sizes at density 2 (16 px root): text 12, 13, 14, 15, 19, 24 px (`text-2xs` to `text-xl`); weights 400, 500, 700; space 2, 4, 7, 9, 14, 16, 18, 22, 28, 38 px (`space-1` to `space-10`); control height 36 px, small 30 px, large 44 px; radius 8 px for controls and inputs, 10 px for panels and overlays, 4 px for marks, 99 px for chips; hairlines 1 px; accent bar 2 px; scroll bar 10 px with a 3 px inset, thumb #6b727c, hover #a9b0ba.
+
+Mapping of the sizes in sections C and D:
+- Every 40 px control becomes `control-h` (36 px). The 64 px transport buttons, SPEED and the empty-state buttons stay 64 px as the app token `ap-transport-h`, because the kit has no control that size.
+- AnyPlay spacing 4, 8, 12, 16, 24 maps to `space-2`, `space-4`, `space-5`, `space-6`, `space-8` (4, 9, 14, 16, 22 px).
+- Region sizes (top bar, fact strip, sidebar, timeline band, columns) stay as sections C and D give them. They are AnyPlay layout, and Belay's `toolbar-h` (48 px) and `tab-h` (40 px) match them.
+- The fit rule of ticket 075 still holds. Belay lets a bare tab label cut; AnyPlay does not.
+
+### Rules that change sections A to G
+
+1. **One accent.** The accent shows focus, and items the operator selects to act on: the IN to OUT range (ANALYZE RANGE acts on it), the hovered or pressed sidebar entry and its timeline marks. The selected tab, the selected meter mode, an ON segment, the selected settings segment, the open SPEED menu and the monitor marks L and R are location or values, so they are neutral: the tab uses `current` (white text and a 2 px white line), a latched button or segment uses the `latch` fill with `text-on-latch` ink. This replaces "cyan is the operator's selection" in DESIGN.md.
+2. **Status set.** Only ok, warn, error, info, override and idle carry color, always with a word. Ok is grey. AnyPlay maps its states: CLIP, TRUE PEAK over the limit, DECODE ERROR, CANNOT PLAY THIS FILE and the other warnings of SPEC 9 use `status-error`; the cautions use `status-warn`; NO AUDIO OUTPUT uses `status-warn`.
+3. **Caution values (section C) use warn.** NOT IN HEADER, NOT SET, STATS NOT AVAILABLE, TIMECODE NOT SET, ASSUMED, VFR LIKELY, VFR, TONE-MAPPED TO SDR, HDR · TONE-MAPPED and DISPLAY CORRECTION ON use `status-warn` (yellow), as the product owner asked: the file gives no value, or the player supplied or doubts it. Belay's GUIDE shows no data as idle (purple); AnyPlay does not follow that rule for value words now. Open question 11 asks whether no-data words should move to idle.
+4. **Lamps and dots.** The alarm sidebar level bar and the timeline marks use the lamp colors (`lamp-error`, `lamp-warn`). A sidebar entry for an alarm the operator has not pressed or hovered yet may pulse its level bar (Belay `dot--pulse`), off under reduced motion. Belay has no sorted alarm list (its GUIDE lists it as a gap), so the ranked sidebar of section C is AnyPlay's own component built from kit tokens.
+5. **Panels and overlays.** Panels are `surface-raised` with a 1 px `edge-hard` rim and 10 px radius. Menus, the mark hover box and the settings panel are overlays: `surface-overlay`, 1 px rim, 10 px radius, and the kit's overlay shadow (1 px rim plus a 6 px block, drawn as an egui shadow).
+6. **Buttons.** Raised `surface-control` blocks with a 1 px `edge` outline, 8 px radius, `surface-hover` on hover, a 2 px accent focus ring that is never removed. Danger style only for irreversible actions; AnyPlay has none, so it does not use it. A job in progress shows a spinner before the label.
+7. **Switches show confirmed state.** HARDWARE DECODE applies at the next open, so it is a setting, not a device switch: the OFF and ON segments latch at once. COLOR CORRECTION and ALPHA BACKGROUND change the picture at once and latch at once. No setting in AnyPlay waits for a device.
+8. **Words.** Belay asks for ASD-STE100 with one word for each meaning. AnyPlay already does this; `approved_words.txt` is the app dictionary the kit asks for.
+
+### What Belay adds that AnyPlay does not take now
+
+Window state frames, toasts, banners, the save bar, routing tokens, density switching, the light theme and guarded (arm then fire) actions. None has a use in AnyPlay v1. A later ticket can add a window state frame for CANNOT PLAY THIS FILE if the owner wants one.
+
 ## G. Open questions for the product owner
 
 1. COLOR CORRECTION changes the picture the engineer judges. By the new caution rule the COLOR tab shows "DISPLAY CORRECTION ON" in amber. Should the COLOR cell of the fact strip also carry a tag while it is on?
@@ -323,3 +383,4 @@ Tickets 075 to 079 move no region and can go to the operator as one early build 
 8. The range lasts until the file closes and is not saved. Should the same file open again with its last range?
 9. With a range, the live INTEGRATED cell is complete only at OUT. Should it show the value in secondary text until a full pass has played?
 10. Do you want keys for "go to the next fault mark" and "go to the previous fault mark"? A press on a sidebar entry goes to the first occurrence only.
+11. Every caution value is warn yellow now (section H, rule 3). Belay Lab UI shows "no data" in idle purple. Do you want NOT IN HEADER, NOT SET, STATS NOT AVAILABLE and TIMECODE NOT SET in purple, so they read apart from ASSUMED and VFR?
