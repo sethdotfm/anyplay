@@ -154,9 +154,9 @@ fn settings_panel_names_each_setting() {
 #[test]
 fn switch_shows_off_and_on() {
     let h = open(model(), W1440);
-    // Three switches, each with both words.
-    assert_eq!(h.query_all_by_label(labels::OFF).count(), 3);
-    assert_eq!(h.query_all_by_label(labels::ON).count(), 3);
+    // Three switches and the plugin box, each with both words.
+    assert_eq!(h.query_all_by_label(labels::OFF).count(), 4);
+    assert_eq!(h.query_all_by_label(labels::ON).count(), 4);
     for row in 0..3 {
         let off = nth(&h, labels::OFF, row);
         let on = nth(&h, labels::ON, row);
@@ -249,7 +249,7 @@ fn selected_segment_uses_latch() {
             _ => None,
         })
         .collect();
-    assert_eq!(colors.len(), 3);
+    assert_eq!(colors.len(), 4);
     let mut by_row = colors;
     by_row.sort_by(|a, b| a.0.total_cmp(&b.0));
     assert_eq!(by_row[0].1, theme::TEXT);
@@ -420,4 +420,167 @@ fn settings_panel_closes_on_escape_outside_and_settings_press() {
     h.run();
     assert!(!h.state().view.audio_output_open);
     assert!(h.state().view.settings_open);
+}
+
+/// The panel open, for a state with a spinner: it never settles, so the frames are counted.
+fn open_spinning<'a>(vm: ViewModel, size: [f32; 2]) -> Harness<'a, Panel> {
+    let mut h = bar(vm, size);
+    h.run();
+    h.get_by_label(labels::SETTINGS).click();
+    h.run_steps(4);
+    h
+}
+
+fn with_plugin(state: PluginState, driver_missing: bool) -> ViewModel {
+    let mut vm = model();
+    vm.settings.decklink = Decklink {
+        state,
+        driver_missing,
+    };
+    vm
+}
+
+#[test]
+fn row_shows_not_installed_installing_installed_and_failed() {
+    let cases = [
+        (PluginState::NotInstalled, labels::NOT_INSTALLED.to_owned()),
+        (PluginState::Installing, labels::INSTALLING.to_owned()),
+        (
+            PluginState::Installed {
+                version: "1.0.0".into(),
+            },
+            labels::installed("1.0.0"),
+        ),
+        (
+            PluginState::Failed {
+                reason: "The checksum of the download is wrong.".into(),
+            },
+            labels::FAILED.to_owned(),
+        ),
+    ];
+    for (state, word) in cases {
+        let spinning = state == PluginState::Installing;
+        let h = if spinning {
+            open_spinning(with_plugin(state.clone(), false), W1440)
+        } else {
+            open(with_plugin(state.clone(), false), W1440)
+        };
+        let shown = texts(&h);
+        assert!(
+            shown.contains(&labels::INSTALL_DECKLINK_PLUGIN.to_owned()),
+            "{shown:?}"
+        );
+        assert!(
+            shown.contains(&word),
+            "{state:?}: {word} missing in {shown:?}"
+        );
+        let on = matches!(
+            state,
+            PluginState::Installed { .. } | PluginState::Installing
+        );
+        // The latched segment is the state of the box.
+        let chosen = if on { labels::ON } else { labels::OFF };
+        assert!(h.query_all_by_label(chosen).count() >= 1);
+        if let PluginState::Failed { reason } = &state {
+            assert!(shown.contains(reason), "{shown:?}");
+            assert_eq!(text_color(&h, labels::FAILED), Some(theme::STATUS_WARN));
+        }
+    }
+}
+
+#[test]
+fn row_sends_the_box_as_a_setting() {
+    let mut h = open(with_plugin(PluginState::NotInstalled, false), W1440);
+    // The third pair of OFF and ON is the plugin row, after the three switches... find it by row.
+    let name = painted(&h, labels::INSTALL_DECKLINK_PLUGIN);
+    let on = (0..4)
+        .map(|n| nth(&h, labels::ON, n))
+        .find(|r| (r.center().y - name.center().y).abs() < 20.0)
+        .expect("an ON segment in the plugin row");
+    press_at(&mut h, on.center());
+    assert!(
+        h.state()
+            .actions
+            .contains(&Action::SetSetting(Setting::InstallDecklink(true))),
+        "{:?}",
+        h.state().actions
+    );
+}
+
+#[test]
+fn row_links_to_blackmagic_when_the_driver_is_missing() {
+    let h = open(with_plugin(PluginState::NotInstalled, false), W1440);
+    assert!(!texts(&h).contains(&labels::DECKLINK_NO_DRIVER.to_owned()));
+    assert!(h.query_by_label(labels::GET_DESKTOP_VIDEO).is_none());
+
+    let mut h = open(with_plugin(PluginState::NotInstalled, true), W1440);
+    assert!(texts(&h).contains(&labels::DECKLINK_NO_DRIVER.to_owned()));
+    let link = h.get_by_label(labels::GET_DESKTOP_VIDEO).rect();
+    h.hover_at(link.center());
+    h.run();
+    h.drag_at(link.center());
+    h.step();
+    let opened: Vec<String> = h
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        opened,
+        [labels::BLACKMAGIC_DOWNLOAD_URL.to_owned()],
+        "{:?}",
+        h.state().actions
+    );
+    assert!(labels::BLACKMAGIC_DOWNLOAD_URL.starts_with("https://www.blackmagicdesign.com/"));
+}
+
+fn with_outputs() -> ViewModel {
+    let mut vm = with_plugin(
+        PluginState::Installed {
+            version: "1.0.0".into(),
+        },
+        false,
+    );
+    vm.settings.output = Selector {
+        options: vec![
+            labels::NO_OUTPUT.into(),
+            "DeckLink Duo 2 \u{b7} 1080p 29.97".into(),
+            "DeckLink Duo 2 \u{b7} 720p 50".into(),
+        ],
+        selected: Some(0),
+    };
+    vm
+}
+
+#[test]
+fn output_row_shows_only_with_the_plugin_installed() {
+    let h = open(with_plugin(PluginState::NotInstalled, false), W1440);
+    assert!(!texts(&h).contains(&labels::OUTPUT.to_owned()));
+    let h = open(with_outputs(), W1440);
+    let shown = texts(&h);
+    assert!(shown.contains(&labels::OUTPUT.to_owned()), "{shown:?}");
+    assert!(shown.contains(&labels::NO_OUTPUT.to_owned()), "{shown:?}");
+}
+
+#[test]
+fn output_list_picks_a_card_and_mode() {
+    let mut h = open(with_outputs(), W1440);
+    let button = painted(&h, labels::NO_OUTPUT).center();
+    press_at(&mut h, button);
+    assert!(h.state().view.output_open);
+    let row = h.get_by_label("DeckLink Duo 2 \u{b7} 720p 50").rect();
+    press_at(&mut h, row.center());
+    assert!(
+        h.state()
+            .actions
+            .contains(&Action::SetSetting(Setting::Output(2))),
+        "{:?}",
+        h.state().actions
+    );
+    assert!(!h.state().view.output_open);
 }

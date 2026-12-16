@@ -86,4 +86,8 @@ pub enum Setting {
     /// Index into the audio output options.
     AudioOutput(usize),
     AlphaBackground(AlphaBackground),
+    /// The INSTALL DECKLINK PLUGIN box.
+    InstallDecklink(bool),
+    /// Index into the output options. 0 is NO OUTPUT.
+    Output(usize),
 }

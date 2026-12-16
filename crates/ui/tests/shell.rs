@@ -301,6 +301,8 @@ fn view_model_covers_spec() {
         display_color_correction,
         audio_output,
         alpha_background, // 7.12
+        decklink,
+        output,
     } = Settings::default();
     let _ = (
         play_on_open,
@@ -308,6 +310,8 @@ fn view_model_covers_spec() {
         display_color_correction,
         audio_output,
         alpha_background,
+        decklink,
+        output,
     );
     let Transport {
         playing,

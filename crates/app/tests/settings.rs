@@ -1,12 +1,13 @@
 use anyplay_app::live::{Memory, choose};
 use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session};
 use anyplay_app::settings::{
-    AudioDevice, FILE_NAME, Persist, Settings, Store, factory, parse_audio_devices,
+    AudioDevice, FILE_NAME, OutputChoice, Persist, Settings, Store, factory, parse_audio_devices,
 };
 use anyplay_capture::{AudioInput, Camera, Devices, Mode, Permission};
 use anyplay_player::Options;
 use anyplay_ui::action::Setting;
-use anyplay_ui::model::AlphaBackground;
+use anyplay_ui::labels;
+use anyplay_ui::model::{AlphaBackground, Decklink};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -123,6 +124,8 @@ fn settings_round_trip() {
         audio_output: Some("coreaudio/Built-in \"Out\"\n\u{e9}".into()),
         right_width: Some(612),
         alpha_background: AlphaBackground::Gray,
+        decklink: true,
+        output: Some("card0/HD1080p2997".into()),
     };
     let dv = devices();
     let mut m = Memory::default();
@@ -526,4 +529,67 @@ fn settings_still_saved() {
     std::fs::remove_file(&path).unwrap();
     anyplay_app::app::change_setting(&mut p, Setting::HardwareDecode(true), &list, &memory);
     assert!(!path.exists());
+}
+
+#[test]
+fn decklink_box_and_output_default_off_and_survive_damage() {
+    let d = dir("decklink-damage");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    for text in [
+        r#"{"decklink": "yes", "output": 7}"#,
+        r#"{"decklink": 1}"#,
+        "{}",
+    ] {
+        std::fs::write(&path, text).unwrap();
+        let (s, _) = Store::new(path.clone()).load();
+        assert!(!s.decklink, "{text}");
+        assert_eq!(s.output, None, "{text}");
+    }
+}
+
+#[test]
+fn the_box_setting_sets_the_flag_and_output_waits_for_its_list() {
+    let mut s = Settings::default();
+    s.apply(Setting::InstallDecklink(true), &[]);
+    assert!(s.decklink);
+    s.apply(Setting::InstallDecklink(false), &[]);
+    assert!(!s.decklink);
+    let outputs = [
+        OutputChoice {
+            id: "card0/Hp59".into(),
+            label: "Card \u{b7} 1080p 59.94".into(),
+        },
+        OutputChoice {
+            id: "card0/Hp50".into(),
+            label: "Card \u{b7} 1080p 50".into(),
+        },
+    ];
+    // Index 0 is NO OUTPUT.
+    s.apply_output(2, &outputs);
+    assert_eq!(s.output.as_deref(), Some("card0/Hp50"));
+    s.apply_output(0, &outputs);
+    assert_eq!(s.output, None);
+    s.apply_output(9, &outputs);
+    assert_eq!(s.output, None, "an index outside the list is NO OUTPUT");
+}
+
+#[test]
+fn output_view_lists_no_output_first_and_drops_a_card_that_is_gone() {
+    let outputs = [OutputChoice {
+        id: "card0/Hp59".into(),
+        label: "Card".into(),
+    }];
+    let mut s = Settings {
+        output: Some("card0/Hp59".into()),
+        ..Settings::default()
+    };
+    let v = s.view_with(&[], Decklink::default(), &outputs);
+    assert_eq!(v.output.options, [labels::NO_OUTPUT, "Card"]);
+    assert_eq!(v.output.selected, Some(1));
+    s.output = Some("card9/gone".into());
+    let v = s.view_with(&[], Decklink::default(), &outputs);
+    assert_eq!(v.output.selected, Some(0));
+    // The remembered choice stays in the file: the card may come back.
+    assert_eq!(s.output.as_deref(), Some("card9/gone"));
 }

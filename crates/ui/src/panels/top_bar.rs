@@ -107,6 +107,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     }) {
         cx.view.settings_open = !settings_open;
         cx.view.audio_output_open = false;
+        cx.view.output_open = false;
     }
     settings_panel::show(ui, cx, settings);
 

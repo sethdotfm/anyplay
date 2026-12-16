@@ -216,6 +216,14 @@ labels! {
         ALPHA_BACKGROUND = "ALPHA BACKGROUND";
         ALPHA_VIEW = "ALPHA VIEW";
         ALPHA = "ALPHA";
+        INSTALL_DECKLINK_PLUGIN = "INSTALL DECKLINK PLUGIN";
+        GET_DESKTOP_VIDEO = "GET DESKTOP VIDEO";
+        OUTPUT = "OUTPUT";
+        NO_OUTPUT = "NO OUTPUT";
+        NOT_INSTALLED = "NOT INSTALLED";
+        INSTALLING = "INSTALLING";
+        INSTALLED = "INSTALLED";
+        FAILED = "FAILED";
     }
 
     // Lines of help and error reasons. One sentence each, STE style.
@@ -227,6 +235,7 @@ labels! {
         ZONE_CLOSES_FILE = "Closes the current file.";
         ZONE_KEEPS_FILE = "Keeps the current file open.";
         ANYPLAY = "AnyPlay";
+        DECKLINK_NO_DRIVER = "Blackmagic Desktop Video is not installed.";
         HWDEC_NOTE = "Applies at the next open.";
         COLOR_NOTE = "Uses the display profile.";
         HELP_CAP_IN = "Drag to set IN. Press two times to reset.";
@@ -411,3 +420,12 @@ pub fn runtime_file_missing(file: &str) -> String {
 pub fn runtime_load_failed(file: &str) -> String {
     RUNTIME_LOAD_FAILED.replace("{file}", file)
 }
+
+/// The state of the DeckLink plugin row once the plugin is there, with its version.
+pub fn installed(version: &str) -> String {
+    [INSTALLED, version].join(" ")
+}
+
+/// Where Blackmagic keeps the Desktop Video driver. AnyPlay never ships it (ADR 0013).
+pub const BLACKMAGIC_DOWNLOAD_URL: &str =
+    "https://www.blackmagicdesign.com/support/family/capture-and-playback";
