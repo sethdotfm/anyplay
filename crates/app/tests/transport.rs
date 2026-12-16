@@ -66,7 +66,7 @@ fn keymap_complete() {
         find(Key::L, keys::SHIFT),
         Binding::Action(Action::ToggleLoop)
     );
-    // SPEC 7.5: 1 to 9 are channels 1 to 9, and 0 is channel 10.
+    // SPEC 4.3 and 7.5: 1 to 9 jump to a tenth, 0 to the start, and Alt keeps the channels.
     let numbers = [
         Key::Num1,
         Key::Num2,
@@ -80,8 +80,10 @@ fn keymap_complete() {
         Key::Num0,
     ];
     for (i, k) in numbers.into_iter().enumerate() {
-        assert_eq!(find(k, NONE), Binding::Channel(i + 1));
+        assert_eq!(find(k, NONE), Binding::Jump((i + 1) % 10));
+        assert_eq!(find(k, keys::ALT), Binding::Channel(i + 1));
     }
+    assert_eq!(find(Key::Num0, keys::SHIFT), Binding::ResetZoom);
     // One key, one action: no two entries share a binding either. Fullscreen is the one action
     // with three keys (F, F11 and Cmd+Ctrl+F), because each platform has its own habit.
     for (i, (_, _, a)) in t.iter().enumerate() {

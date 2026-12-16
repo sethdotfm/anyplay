@@ -72,8 +72,8 @@ labels! {
         GO_TO_FIRST_FRAME = "GO TO FIRST FRAME";
         SAFE_FRAMES = "SAFE FRAMES";
         SCOPES_OVERLAY = "SCOPES OVERLAY";
-        // 0 resets the zoom while zoomed, otherwise it acts on channel 10 (SPEC 7.8).
-        CHANNEL_10_OR_RESET_ZOOM = "CHANNEL 10 OR RESET ZOOM";
+        RESET_ZOOM = "RESET ZOOM";
+        JUMP_KEY = "GO TO {n}%";
         SET_IN = "SET IN";
         SET_OUT = "SET OUT";
         RESET_RANGE = "RESET RANGE";
@@ -440,9 +440,14 @@ pub fn chapter(n: usize) -> String {
     META_CHAPTER.replace("{n}", &n.to_string())
 }
 
-/// "CHANNEL 3", the shortcuts list entry for the number keys.
+/// "CHANNEL 3", the shortcuts list entry for the Alt number keys.
 pub fn channel_key(channel: usize) -> String {
     CHANNEL_KEY.replace("{n}", &channel.to_string())
+}
+
+/// "GO TO 30%", the shortcuts list entry for a number key.
+pub fn jump_key(percent: usize) -> String {
+    JUMP_KEY.replace("{n}", &percent.to_string())
 }
 
 pub fn ch(channel: usize) -> String {

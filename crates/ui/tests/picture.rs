@@ -311,9 +311,8 @@ fn double_click_and_zero_key_reset_zoom() {
     wheel(&mut h, c, 10.0);
     h.key_press(Key::Num0);
     h.run();
-    assert_eq!(framing(&h), Framing::default());
-    // At fit the key is not taken, so the meters still get it.
-    h.key_press(Key::Num0);
+    assert!(!framing(&h).is_fit(), "plain 0 does not reset the zoom");
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Num0);
     h.run();
     assert_eq!(framing(&h), Framing::default());
 }
@@ -478,4 +477,18 @@ fn pinch_respects_the_zoom_limits() {
         pinch(&mut h, beside, 2.0);
         assert!(framing(&h).is_fit());
     }
+}
+
+#[test]
+fn shift_zero_resets_the_zoom() {
+    let mut h = panel();
+    h.run();
+    wheel(&mut h, video().center(), 10.0);
+    assert!(!framing(&h).is_fit());
+    h.key_press(Key::Num0);
+    h.run();
+    assert!(!framing(&h).is_fit(), "plain 0 is the jump to the start");
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Num0);
+    h.run();
+    assert_eq!(framing(&h), Framing::default());
 }

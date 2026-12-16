@@ -7,7 +7,7 @@ use anyplay_ui::panels::meters::{self, Bracket};
 use anyplay_ui::shell::{Cx, Regions, ViewState, child_ui};
 use anyplay_ui::{labels, testing, theme};
 use common::*;
-use egui::{Color32, Key, Pos2, Rect, vec2};
+use egui::{Color32, Key, Modifiers, Pos2, Rect, vec2};
 use egui_kittest::{Harness, kittest::Queryable};
 
 const SIZE: [f32; 2] = [1440.0, 900.0];
@@ -322,7 +322,7 @@ fn route_marker_press_sends_cycle_route() {
     press(&mut h, l.channels[0].bar.center());
     assert_eq!(h.state().actions.last(), Some(&Action::ToggleSolo(1)));
     // Number keys do the mode action, never a route change.
-    h.key_press(Key::Num2);
+    h.key_press_modifiers(Modifiers::ALT, Key::Num2);
     h.run();
     assert_eq!(h.state().actions.last(), Some(&Action::ToggleSolo(2)));
     let before = h.state().actions.len();
@@ -351,15 +351,15 @@ fn reset_returns_action() {
 fn number_keys_act_on_channels() {
     let mut h = panel(model(16), SIZE);
     h.run();
-    h.key_press(Key::Num5);
+    h.key_press_modifiers(Modifiers::ALT, Key::Num5);
     h.run();
     assert_eq!(h.state().actions, [Action::ToggleSolo(5)]);
-    h.key_press(Key::Num0);
+    h.key_press_modifiers(Modifiers::ALT, Key::Num0);
     h.run();
     assert_eq!(h.state().actions.last(), Some(&Action::ToggleSolo(10)));
     h.get_by_label(labels::MUTE).click();
     h.run();
-    h.key_press(Key::Num1);
+    h.key_press_modifiers(Modifiers::ALT, Key::Num1);
     h.run();
     assert_eq!(h.state().actions.last(), Some(&Action::ToggleMute(1)));
     // No channel 9 in a six channel file.
@@ -371,7 +371,7 @@ fn number_keys_act_on_channels() {
         SIZE,
     );
     h.run();
-    h.key_press(Key::Num9);
+    h.key_press_modifiers(Modifiers::ALT, Key::Num9);
     h.run();
     assert!(h.state().actions.is_empty());
 }
@@ -381,10 +381,10 @@ fn monitor_number_keys_cycle_routes() {
     let mut h = panel(model(16), SIZE);
     h.get_by_label(labels::MONITOR).click();
     h.run();
-    h.key_press(Key::Num3);
+    h.key_press_modifiers(Modifiers::ALT, Key::Num3);
     h.run();
     assert_eq!(h.state().actions, [Action::CycleRoute(3)]);
-    h.key_press(Key::Num0);
+    h.key_press_modifiers(Modifiers::ALT, Key::Num0);
     h.run();
     assert_eq!(h.state().actions.last(), Some(&Action::CycleRoute(10)));
     // No channel 9 in a six channel file.
@@ -397,7 +397,7 @@ fn monitor_number_keys_cycle_routes() {
     );
     h.get_by_label(labels::MONITOR).click();
     h.run();
-    h.key_press(Key::Num9);
+    h.key_press_modifiers(Modifiers::ALT, Key::Num9);
     h.run();
     assert!(h.state().actions.is_empty());
 }
@@ -1212,4 +1212,21 @@ fn volume_fader_is_dead_without_audio() {
     let v = layout(0).volume;
     press(&mut h, v.center());
     assert!(volumes(&h).is_empty());
+}
+
+#[test]
+fn alt_number_solos_the_channel() {
+    let mut h = panel(model(16), SIZE);
+    h.run();
+    h.key_press_modifiers(Modifiers::ALT, Key::Num4);
+    h.run();
+    assert_eq!(h.state().actions, [Action::ToggleSolo(4)]);
+    h.key_press_modifiers(Modifiers::ALT, Key::Num0);
+    h.run();
+    assert_eq!(h.state().actions.last(), Some(&Action::ToggleSolo(10)));
+    // A plain number key is the jump of the app, so the meters leave it.
+    let before = h.state().actions.len();
+    h.key_press(Key::Num4);
+    h.run();
+    assert_eq!(h.state().actions.len(), before);
 }

@@ -10,9 +10,14 @@ use eframe::egui::{self, Key, Modifiers};
 pub enum Binding {
     Action(Action),
     Transport(Cmd),
-    /// Keys 1 to 9 and 0 act on channels 1 to 10. The meters panel reads them itself, because
-    /// the action depends on the selected mode, which is view state.
+    /// Alt+1 to Alt+9 and Alt+0 act on channels 1 to 10. The meters panel reads them itself,
+    /// because the action depends on the selected mode, which is view state.
     Channel(usize),
+    /// 1 to 9 go to 10% to 90% of the file, and 0 to the first frame. The value is the tenth.
+    Jump(usize),
+    /// Shift+0: the picture goes back to fit. The picture control reads it, because the zoom
+    /// is view state.
+    ResetZoom,
     /// A: the next alpha view. The picture control reads it, because it shows only for a track
     /// with alpha and knows the current view.
     AlphaView,
@@ -53,7 +58,7 @@ pub const CMD_SHIFT: Modifiers = Modifiers {
 
 /// Every key of the spec.
 pub fn table() -> Vec<(Key, Modifiers, Binding)> {
-    use Binding::{Action as A, Channel, Transport as T};
+    use Binding::{Action as A, Channel, Jump, Transport as T};
     let mut t = vec![
         (Key::Space, NONE, T(Cmd::Toggle)),
         (Key::L, NONE, T(Cmd::ShuttleForward)),
@@ -97,12 +102,12 @@ pub fn table() -> Vec<(Key, Modifiers, Binding)> {
         Key::Num9,
         Key::Num0,
     ];
-    t.extend(
-        numbers
-            .into_iter()
-            .enumerate()
-            .map(|(i, k)| (k, NONE, Channel(i + 1))),
-    );
+    for (i, k) in numbers.into_iter().enumerate() {
+        // Key 0 is the tenth 0 (the first frame) and channel 10, as it sits after 9 on the row.
+        t.push((k, NONE, Jump((i + 1) % 10)));
+        t.push((k, ALT, Channel(i + 1)));
+    }
+    t.push((Key::Num0, SHIFT, Binding::ResetZoom));
     // Cmd+Ctrl+F is the macOS fullscreen key; on Windows it would read Ctrl+F, which does nothing.
     if cfg!(target_os = "macos") {
         t.push((Key::F, CMD_CTRL, Binding::Fullscreen));
@@ -212,8 +217,10 @@ fn what(binding: &Binding) -> String {
             Action::ToggleLoop => l::LOOP,
             _ => "",
         },
-        Binding::Channel(10) => l::CHANNEL_10_OR_RESET_ZOOM,
         Binding::Channel(n) => return l::channel_key(*n),
+        Binding::Jump(0) => l::GO_TO_FIRST_FRAME,
+        Binding::Jump(n) => return l::jump_key(*n * 10),
+        Binding::ResetZoom => l::RESET_ZOOM,
         Binding::AlphaView => l::ALPHA_VIEW,
         Binding::Fullscreen => l::FULLSCREEN,
         Binding::MeterOverlay => l::METER_OVERLAY,
@@ -237,6 +244,18 @@ pub fn shortcut_rows() -> Vec<ShortcutRow> {
 /// Keys that repeat while held: frame steps. The others act once per press.
 fn repeats(b: &Binding) -> bool {
     matches!(b, Binding::Transport(Cmd::StepForward | Cmd::StepBack))
+}
+
+/// The command for a number key: the tenth `n` of the file, or the first frame for 0. Live
+/// input and a file with no duration have no place to go.
+pub fn jump_cmd(n: usize, duration: f64, live: bool) -> Option<Cmd> {
+    if live || !duration.is_finite() || duration <= 0.0 {
+        return None;
+    }
+    Some(match n {
+        0 => Cmd::Restart,
+        n => Cmd::SeekTo(duration * n as f64 / 10.0),
+    })
 }
 
 /// The bindings pressed in this frame, in order. Keys that the app handles are consumed, so a
@@ -270,6 +289,7 @@ pub fn poll(ctx: &egui::Context) -> Vec<Binding> {
             if matches!(
                 b,
                 Binding::Channel(_)
+                    | Binding::ResetZoom
                     | Binding::AlphaView
                     | Binding::Fullscreen
                     | Binding::MeterOverlay
