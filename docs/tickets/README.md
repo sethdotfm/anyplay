@@ -242,13 +242,15 @@ The operator tested a local build of wave 10 on 2026-12-16 and sent feedback. Ti
 | 111 Add the light theme | S5 | 105 (shell and settings). 090 is merged. |
 | 112 Make the analyze graphs bigger and add audio over time | S3 | 087 is merged (analyze range). 099 (same timeline area). |
 | 113 Add DeckLink input and output as an installable plugin | S8 | 108, 109, 105. |
+| 114 Add caption support | S9 | 091 (decoders and demuxers; add only what its PR lacks). 105 and 111 for the settings panel. |
+| 115 Pick and label audio tracks | S9 | 114 (language table, disposition, UNDEFINED caution). 094 (route model, `audio.rs`). |
 
 | 116 Add the scopes in a drawer tab | S10 | 101, 104. |
 | 117 Add loudness targets | S10 | 095, 112. |
 | 118 Show the picture geometry and find the active picture | S10 | 101, 091. |
 | 119 Test the layout at four display scales | S10 | Nothing. Best last. |
 
-Areas: S1 deps and codecs (091 to 093), S2 meters (094 to 096), S3 transport, timeline and analyze graphs (097 to 100, 112), S4 picture (101 to 104), S5 app shell (105 to 107, 111), S6 live camera (108 to 110), S8 DeckLink plugin (113), S10 scopes, loudness targets, picture geometry and display scaling (116 to 119; the GUI is full, so no ticket adds a permanent bar, row or panel), S7 folded-in packaging check (no ticket: watch the first CI run of 058, 073 and 074 on this branch and fix what it shows).
+Areas: S1 deps and codecs (091 to 093), S2 meters (094 to 096), S3 transport, timeline and analyze graphs (097 to 100, 112), S4 picture (101 to 104), S5 app shell (105 to 107, 111), S6 live camera (108 to 110), S8 DeckLink plugin (113), S9 captions and audio tracks (114, 115; 114 first), S10 scopes, loudness targets, picture geometry and display scaling (116 to 119; the GUI is full, so no ticket adds a permanent bar, row or panel), S7 folded-in packaging check (no ticket: watch the first CI run of 058, 073 and 074 on this branch and fix what it shows).
 
 Rules for this wave:
 
