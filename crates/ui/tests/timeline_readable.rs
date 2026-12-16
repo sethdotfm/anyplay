@@ -392,7 +392,7 @@ fn transport_row_fits_at_1280_with_speed_and_loop() {
             let caption = match *label {
                 l if l == labels::GO_TO_START => "START",
                 l if l == labels::GO_TO_END => "END",
-                l if l == labels::PLAY_BACKWARD => "BACKWARD",
+                l if l == labels::PLAY_BACKWARD => "REVERSE",
                 l if l == labels::PLAY => "PLAY",
                 l if l == labels::PLAY_FORWARD => "FORWARD",
                 l if l == labels::STEP_BACK || l == labels::STEP_FORWARD => "FRAME",

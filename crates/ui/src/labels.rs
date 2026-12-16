@@ -40,7 +40,7 @@ labels! {
         PAUSE = "PAUSE";
         RESET_IN = "RESET IN";
         RESET_OUT = "RESET OUT";
-        PLAY_BACKWARD = "PLAY BACKWARD";
+        PLAY_BACKWARD = "PLAY REVERSE";
         PLAY_FORWARD = "PLAY FORWARD";
         STEP_FORWARD = "+1 FRAME";
         STEP_BACK = "-1 FRAME";
@@ -151,7 +151,7 @@ labels! {
         NO_TIMECODE = "--:--:--:--";
         CAPTION_START = "START";
         CAPTION_END = "END";
-        CAPTION_BACKWARD = "BACKWARD";
+        CAPTION_BACKWARD = "REVERSE";
         CAPTION_FORWARD = "FORWARD";
         SPEED_DIAL = "SPEED DIAL";
         ASSUMED = "ASSUMED";

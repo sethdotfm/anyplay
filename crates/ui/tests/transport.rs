@@ -122,7 +122,7 @@ fn seven_buttons_fit_at_1280() {
     }
     // The labels fit their buttons (the fit rule of ticket 075): no caption is cut.
     for (label, caption) in [
-        (labels::PLAY_BACKWARD, "BACKWARD"),
+        (labels::PLAY_BACKWARD, "REVERSE"),
         (labels::STOP, "STOP"),
         (labels::PLAY, "PLAY"),
     ] {
@@ -1072,7 +1072,7 @@ fn transport_buttons_have_captions() {
         let faces = [
             (labels::GO_TO_START, "START", None),
             (labels::STEP_BACK, "FRAME", Some("\u{2212}1")),
-            (labels::PLAY_BACKWARD, "BACKWARD", None),
+            (labels::PLAY_BACKWARD, "REVERSE", None),
             (labels::STOP, "STOP", None),
             (labels::PLAY, "PLAY", None),
             (labels::STEP_FORWARD, "FRAME", Some("+1")),
