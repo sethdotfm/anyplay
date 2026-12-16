@@ -1,0 +1,44 @@
+# DNxHD and DNxHR, made with the reference ffmpeg's dnxhd encoder (the pinned build decodes only).
+# One FFmpeg codec (dnxhd) covers both; the profile tells them apart. DNxHD takes only fixed
+# frame sizes and bit rates: 1920x1080 at 25p and 36 Mb/s is the smallest. Each clip holds more
+# than 1 s so the player test can play 1 s.
+[[file]]
+name = "dnxhd_1080.mov"
+video_size = "1920x1080"
+video_rate = "25"
+duration_s = 2.0
+args = ["-c:v", "dnxhd", "-b:v", "36M", "-pix_fmt", "yuv422p"]
+
+[file.expect]
+codec = "dnxhd"
+profile = "DNXHD"
+frame_count = 50
+frame_rate = "25/1"
+
+# DNxHR HQ is about 3.6 MB a frame at UHD, so this clip is short. MXF takes broadcast rates only,
+# and FFmpeg's MXF gives no average rate, so frame_rate is not checked.
+[[file]]
+name = "dnxhr_hq_uhd.mxf"
+video_size = "3840x2160"
+video_rate = "25"
+duration_s = 1.2
+args = ["-c:v", "dnxhd", "-profile:v", "dnxhr_hq", "-pix_fmt", "yuv422p"]
+
+[file.expect]
+codec = "dnxhd"
+profile = "DNXHR HQ"
+frame_count = 30
+
+# The AVI muxer writes no fourcc for DNxHD by itself, and the file then reads as rawvideo.
+[[file]]
+name = "dnxhd.avi"
+video_size = "1920x1080"
+video_rate = "25"
+duration_s = 2.0
+args = ["-c:v", "dnxhd", "-b:v", "36M", "-pix_fmt", "yuv422p", "-tag:v", "AVdn"]
+
+[file.expect]
+codec = "dnxhd"
+profile = "DNXHD"
+frame_count = 50
+frame_rate = "25/1"
