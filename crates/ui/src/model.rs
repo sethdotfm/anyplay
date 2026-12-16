@@ -517,6 +517,9 @@ pub struct Transport {
     pub frame_rate: Option<f64>,
     /// The file has no timecode, so the count starts at zero (SPEC 4.4).
     pub timecode_not_set: bool,
+    /// Live mode: every time in the panels (sidebar, loudness FROM) is a time of day in seconds,
+    /// from one clock. `position` stays the time since open.
+    pub clock_time: bool,
 }
 
 impl Default for Transport {
@@ -532,6 +535,7 @@ impl Default for Transport {
             frame_approximate: false,
             frame_rate: None,
             timecode_not_set: false,
+            clock_time: false,
         }
     }
 }

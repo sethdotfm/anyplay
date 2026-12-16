@@ -1,7 +1,7 @@
 //! The session state machine of SPEC 3. It owns the player behind a trait, so tests need no libmpv.
 //! Open, close, a failed load and a playback error all run the same release steps (SPEC 10.2).
 
-use crate::audio::{AudioCmd, AudioSnapshot, AudioState, AudioView};
+use crate::audio::{AudioCmd, AudioSnapshot, AudioState, AudioView, LiveClock};
 use crate::faults::{self, DropLog, FaultInputs, PlayerFault};
 use crate::info::{self, Facts};
 use crate::live::{self, Capture, Memory, Selection};
@@ -122,6 +122,10 @@ pub trait Player {
         None
     }
     fn audio_command(&mut self, _cmd: AudioCmd) {}
+    /// The stream time of the audio that the meters show now. Live mode ties it to the clock.
+    fn audio_pts(&self) -> Option<f64> {
+        None
+    }
     /// What mpv decided for the first frame. `None` until there is one.
     fn video_report(&mut self) -> Option<VideoReport> {
         None
@@ -173,6 +177,8 @@ struct LiveCtx {
     memory: Memory,
     /// The video input failed to open and the audio input runs alone.
     video_fault: Option<LiveError>,
+    /// The one clock of every live time.
+    clock: LiveClock,
 }
 
 pub struct Session {
@@ -276,8 +282,15 @@ impl Session {
                 current: None,
                 memory: Memory::default(),
                 video_fault: None,
+                clock: LiveClock::system(),
             },
         }
+    }
+
+    /// The clock of the live times. The default is the system time of day.
+    pub fn with_live_clock(mut self, clock: LiveClock) -> Self {
+        self.live.clock = clock;
+        self
     }
 
     /// The camera side of the session: where the device lists come from and how a player is made.
@@ -416,7 +429,20 @@ impl Session {
         let Some(snap) = self.player.as_ref().and_then(|p| p.audio()) else {
             return AudioView::none();
         };
-        let mut view = self.audio.view(&snap, limit_dbtp, t.position);
+        let live = self.is_live();
+        // One clock for every live time: the meters stamp frames with the stream time of the
+        // device, and the position counts since the first frame. Both go onto the clock here.
+        let (snap, position) = if live {
+            let mut snap = snap;
+            if let Some(pts) = self.player.as_ref().and_then(|p| p.audio_pts()) {
+                self.live.clock.anchor(pts, t.position);
+            }
+            self.live.clock.localize(&mut snap);
+            (snap, self.live.clock.at_position(t.position))
+        } else {
+            (snap, t.position)
+        };
+        let mut view = self.audio.view(&snap, limit_dbtp, position);
         let span = self.range.is_set().then(|| Span {
             start: self.range.start(),
             end: self.range.end(t.duration),
@@ -433,7 +459,13 @@ impl Session {
         });
         view.loudness.integrated_lufs = shown.integrated_lufs;
         view.loudness.true_peak_dbtp = shown.true_peak_dbtp;
-        view.loudness.counted_from = self.range_loudness.from();
+        view.loudness.counted_from = self.range_loudness.from().map(|from| {
+            if live {
+                self.live.clock.at_position(from)
+            } else {
+                from
+            }
+        });
         view
     }
 
@@ -478,6 +510,7 @@ impl Session {
     fn release(&mut self) {
         self.range.clear();
         self.live.waiting = None;
+        self.live.clock.stop();
         self.opened_at = None;
         // Dropping the probe and the jobs kills their children and waits for them.
         let (header, measure) = (self.header.take(), self.measure.take());
@@ -556,6 +589,8 @@ impl Session {
                 match (ev, phase) {
                     (PlayerEvent::FirstFrame, LiveState::Opening) => {
                         self.first_frame = self.opened_at.map(|t| t.elapsed());
+                        // The player position counts from this frame, so the clock does.
+                        self.live.clock.start(None);
                         self.state = State::Live(LiveState::Ready);
                         changed = true;
                     }

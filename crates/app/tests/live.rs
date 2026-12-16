@@ -1008,3 +1008,117 @@ fn a_lost_camera_still_fails_the_whole_session() {
     ));
     assert_eq!(r.requests.borrow().len(), 1);
 }
+
+/// A player whose meters stamp frames with the stream time of a device, as a camera does.
+struct Metered {
+    events: Events,
+    position: Rc<std::cell::Cell<f64>>,
+}
+
+const DEVICE_START: f64 = 85_002.0;
+const CLOCK_START: f64 = 14.0 * 3600.0 + 32.0 * 60.0 + 5.0;
+
+struct Fixed;
+
+impl anyplay_app::audio::TimeOfDay for Fixed {
+    fn seconds(&self) -> f64 {
+        CLOCK_START
+    }
+}
+
+impl Player for Metered {
+    fn load(&mut self, _path: &Path) -> Result<(), String> {
+        Ok(())
+    }
+    fn poll(&mut self) -> Vec<PlayerEvent> {
+        std::mem::take(&mut *self.events.borrow_mut())
+    }
+    fn picture(&self) -> Option<PictureInfo> {
+        None
+    }
+    fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
+        None
+    }
+    fn transport(&self) -> anyplay_app::transport::TransportState {
+        anyplay_app::transport::TransportState {
+            position: self.position.get(),
+            ..Default::default()
+        }
+    }
+    fn audio_pts(&self) -> Option<f64> {
+        Some(DEVICE_START + self.position.get())
+    }
+    fn audio(&self) -> Option<anyplay_app::audio::AudioSnapshot> {
+        use anyplay_meters::model::ChannelMeter;
+        use anyplay_meters::parse::{Loudness, LoudnessSource};
+        Some(anyplay_app::audio::AudioSnapshot {
+            tracks: vec![anyplay_app::audio::TrackInfo {
+                channels: 1,
+                layout: "mono".into(),
+            }],
+            channels: vec![ChannelMeter {
+                bar_db: -20.0,
+                rms_db: -23.0,
+                hold_db: -18.0,
+                highest_db: 0.0,
+                no_signal: false,
+                clip_pts: Some(DEVICE_START + 2.0),
+                no_signal_pts: None,
+            }],
+            channels_not_shown: 0,
+            events: Vec::new(),
+            uncounted_events: Vec::new(),
+            loudness: Some(Loudness {
+                momentary_lufs: -20.0,
+                short_term_lufs: -20.0,
+                integrated_lufs: -20.0,
+                range_lu: 0.0,
+                true_peak_dbtp: 1.5,
+            }),
+            source: LoudnessSource::Pair,
+        })
+    }
+}
+
+#[test]
+fn live_view_puts_every_time_on_one_clock() {
+    let events: Events = Rc::default();
+    let position = Rc::new(std::cell::Cell::new(0.0));
+    let (e, p) = (events.clone(), position.clone());
+    let capture = Arc::new(FakeCapture(Mutex::new(devices(&["Alpha"], &["Alpha"]))));
+    let mut session = Session::new(Box::new(|| Err("no files here".into())))
+        .with_live(
+            capture,
+            Box::new(move |_, _| {
+                Ok(Box::new(Metered {
+                    events: e.clone(),
+                    position: p.clone(),
+                }) as Box<dyn Player>)
+            }),
+        )
+        .with_live_clock(anyplay_app::audio::LiveClock::new(Box::new(Fixed)));
+    session.open_camera();
+    events.borrow_mut().push(PlayerEvent::FirstFrame);
+    session.poll();
+    position.set(12.0);
+
+    let vm = view_model(&mut session, false);
+    assert!(vm.transport.clock_time);
+    // The readout still counts since open.
+    assert_eq!(vm.transport.position, 12.0);
+    let time_of = |kind: FaultKind| {
+        vm.faults
+            .iter()
+            .find(|f| f.kind == kind)
+            .and_then(|f| f.first_time)
+            .unwrap_or_else(|| panic!("{kind:?} in {:?}", vm.faults))
+    };
+    assert_eq!(time_of(FaultKind::ChClip(1)), CLOCK_START + 2.0);
+    assert_eq!(time_of(FaultKind::TruePeak), CLOCK_START + 12.0);
+    if let Some(from) = vm.loudness.counted_from {
+        assert!(
+            (CLOCK_START..CLOCK_START + 13.0).contains(&from),
+            "FROM {from} is not on the clock"
+        );
+    }
+}
