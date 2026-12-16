@@ -214,11 +214,20 @@ jobs:
           "ANYPLAY_REF_FFPROBE=$fp" >> $env:GITHUB_ENV
       - name: Generate the test media
         run: cargo xtask gen-media
+      # WiX builds the MSI; it is a build tool only and adds nothing to the package.
+      - name: WiX Toolset for the MSI
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          $tools = Join-Path $env:USERPROFILE '.dotnet\tools'
+          $tools >> $env:GITHUB_PATH
+          & "$tools\wix.exe" extension add -g WixToolset.UI.wixext/5.0.2
       - name: DLL search path for the test binaries
         shell: pwsh
         run: '"$PWD\target\deps\windows-x64\bin" >> $env:GITHUB_PATH'
       # No display tests here: the runner has no GL context. The zip tests build the package
-      # they check and run the unzipped exe from another path.
+      # they check and run the unzipped exe from another path; the MSI tests install it for
+      # this user, run it, upgrade it and uninstall it.
       - name: Long tests
         run: cargo xtask test-long
 
@@ -293,7 +302,15 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force target/deps/windows-x64 | Out-Null
           & "$env:SystemRoot\System32\tar.exe" -xf dl/anyplay-deps-windows-x64.zip -C target/deps/windows-x64
-      # Fails above 80 MB and prints the size. The zip stays on disk for the upload.
+      # WiX builds the MSI; it is a build tool only and adds nothing to the package.
+      - name: WiX Toolset for the MSI
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          $tools = Join-Path $env:USERPROFILE '.dotnet\tools'
+          $tools >> $env:GITHUB_PATH
+          & "$tools\wix.exe" extension add -g WixToolset.UI.wixext/5.0.2
+      # Fails above 80 MB and prints the folder, zip and MSI sizes. Both files stay for the upload.
       - name: Package
         run: cargo xtask package
       - name: Upload the package
@@ -301,6 +318,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: AnyPlay-windows-x64
-          path: target/package/windows/*.zip
+          path: |
+            target/package/windows/*.zip
+            target/package/windows/*.msi
           if-no-files-found: error
           retention-days: 14

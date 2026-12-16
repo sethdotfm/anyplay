@@ -50,6 +50,22 @@ Take `AnyPlay-windows-x64` from the CI run. Copy the zip to the PC through the f
 
 Tested by: ______________________  Date: __________  Windows version: __________  GPU: __________
 
+## Windows installer
+
+Take the `.msi` from the same `AnyPlay-windows-x64` artifact. Use a standard user account for steps 1 to 6. The MSI is not signed, so Windows can warn before it starts: SmartScreen shows "Windows protected your PC" (select More info, then Run anyway), or the file shows "Unknown publisher".
+
+| Step | Do this | Expected result | Result |
+| --- | --- | --- | --- |
+| 1 | Double-click the MSI. Accept the license and select Install. | No admin prompt. AnyPlay is in `%LOCALAPPDATA%\Programs\AnyPlay` with the same files as the zip. | |
+| 2 | Open the Start menu and type AnyPlay. | The AnyPlay entry has the cyan icon and starts the Empty state. There is no desktop shortcut. | |
+| 3 | Open Settings > Apps > Installed apps. | One AnyPlay entry with the version from the top bar. | |
+| 4 | Install an MSI with a higher version from a later CI run. | Still one AnyPlay entry, with the new version. | |
+| 5 | Start the MSI again and select Remove. | The remove page names `%APPDATA%\AnyPlay` (settings) and `%LOCALAPPDATA%\AnyPlay\crash` (crash logs) as the folders that stay. | |
+| 6 | Uninstall AnyPlay from Settings > Apps. | The install folder and the Start menu entry are gone. The settings file and the crash logs stay. | |
+| 7 | As an admin, start the MSI, select Advanced, then "Install for all users of this machine", and tick "Desktop shortcut" on the features page. | A UAC prompt shows. AnyPlay is in `C:\Program Files\AnyPlay`, with a desktop shortcut. Uninstall removes both. | |
+
+Tested by: ______________________  Date: __________  Windows version: __________
+
 ## STE review of the label words
 
 One person checks each word in `crates/ui/approved_words.txt` against the ASD-STE100 dictionary. For a word that is not in the dictionary, write whether it is a technical name or technical verb that the operator needs, or give the approved word to use. The file has 176 words.

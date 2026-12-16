@@ -48,7 +48,7 @@ macOS: unzip `AnyPlay-macos-arm64.zip`. The app is not notarized, so clear the q
 xattr -dr com.apple.quarantine AnyPlay.app
 ```
 
-Windows: unzip `AnyPlay-windows-x64.zip` and start `anyplay.exe`. No installer. AnyPlay needs an OpenGL 2 graphics driver. On a PC without one (some virtual machines and remote sessions), it shows a message and does not open.
+Windows: run the MSI from the `AnyPlay-windows-x64` artifact. It installs for you only, to `%LOCALAPPDATA%\Programs\AnyPlay`, with no admin prompt, and adds AnyPlay to the Start menu. Select Advanced to install for all users (needs admin) or to add a desktop shortcut. For IT deployment, `msiexec /i AnyPlay-<version>-windows-x64.msi /qn` installs per user; add `ALLUSERS=1` for all users and `ADDLOCAL=ALL` for the desktop shortcut. Uninstall from Settings > Apps; it keeps your settings and crash logs. The MSI is not signed, so SmartScreen can warn. You can also unzip `AnyPlay-windows-x64.zip` and start `AnyPlay.exe` with no install. AnyPlay needs an OpenGL 2 graphics driver. On a PC without one (some virtual machines and remote sessions), it shows a message and does not open.
 
 ## Build
 
