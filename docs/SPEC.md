@@ -239,6 +239,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 - While zoomed, a minimap shows in the left column, under the alarm list, and never over the picture. The list gets shorter by the height of the minimap. The minimap shows the outline of the picture, a rectangle for the part that shows, and the zoom factor as text (for example 4.0×). A press or drag on the minimap moves the frame. The wheel and a pinch on the minimap zoom around the point of the picture under the pointer. A double click on it goes back to fit. It is hidden at fit. If the column is too short to keep a list's height above the minimap, or in fullscreen (which has no column), the minimap takes the lower right corner of the picture area.
 - Fullscreen shows the picture and the transport band only. The band hides 2 s after the last pointer move and shows again on a move. PIN keeps it. The window minimum of 1280x720 does not apply in fullscreen.
 - In fullscreen the meters float over the picture with no tabs and no loudness band. The overlay starts at the top left. The operator moves it by its top strip, and it snaps into the nearest corner when it is let go within 48 px of it. HIDE hides it and M brings it back.
+- The area around the video in the windowed picture region is a mid-dark grey, and a 1 px outline marks the edge of the video (not while zoomed). Fullscreen keeps a black surround and no outline.
 - The zoom applies to the plain picture and to each alpha view. It goes back to fit when a file opens or closes. It is not saved.
 
 ### 7.2 Regions
