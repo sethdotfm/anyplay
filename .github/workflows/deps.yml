@@ -96,9 +96,11 @@ jobs:
       - name: Dependents of the three consumers
         shell: cmd
         run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
-          dumpbin /dependents target\deps\windows-x64\bin\libmpv-2.dll
-          dumpbin /dependents target\deps\windows-x64\bin\ffprobe.exe
+          rem The runner image moves Visual Studio between releases, so ask vswhere where it is.
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
+          call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          dumpbin /dependents target\deps\windows-x64\bin\libmpv-2.dll || exit /b 1
+          dumpbin /dependents target\deps\windows-x64\bin\ffprobe.exe || exit /b 1
           dumpbin /dependents target\deps\windows-x64\bin\ffmpeg.exe
       - name: Acceptance tests (layout, formats on ffprobe.exe, size, MSVC link)
         run: cargo test -p xtask -- --ignored deps_windows
