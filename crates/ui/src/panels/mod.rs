@@ -8,6 +8,7 @@ pub mod drop_overlay;
 pub mod error_text;
 pub mod fact_strip;
 pub mod file_tab;
+pub mod guides;
 pub mod live_bar;
 pub mod loudness;
 pub mod metadata_tab;

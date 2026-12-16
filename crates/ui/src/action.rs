@@ -96,6 +96,8 @@ pub enum Action {
     SetTransform(usize),
     /// A press on ALPHA VIEW or its key: the view to show next (SPEC 7.15).
     SetAlphaView(AlphaView),
+    /// A press on G: the safe-area guides on or off (SPEC 7.17).
+    SetGuides(bool),
     /// The AUDIO OUTPUT list opened, so `app` reads the output devices again.
     RefreshAudioOutputs,
     /// A press on a scope name in the SCOPES tab.

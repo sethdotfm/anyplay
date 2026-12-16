@@ -332,3 +332,42 @@ fn tabs_hold_nine_rows_at_1440x900() {
     let rows = tabs::content(r.tabs).height() / anyplay_ui::widgets::readout_table::ROW_HEIGHT;
     assert!(rows >= 9.0, "{rows} rows");
 }
+
+#[test]
+fn video_tab_shows_sar_dar_and_field_order() {
+    let mut track = video_track(Field::Header(labels::CFR.into()));
+    track.rows.push(header(labels::PIXEL_ASPECT, "4:3"));
+    track.rows[4] = header(labels::DISPLAY_ASPECT, "16:9");
+    track.rows[6] = header(
+        labels::SCAN,
+        &format!("{} {}", labels::INTERLACED, labels::TFF),
+    );
+    track
+        .rows
+        .push(header(labels::ACTIVE_PICTURE, "1920 \u{00d7} 800"));
+    track.rows.push(header(labels::BARS, "TOP 140 BOTTOM 140"));
+    track
+        .rows
+        .push(header(labels::CHECK, labels::ASPECT_CONFLICT));
+    let h = show(video_vm(vec![track]), Tab::Video, TALL);
+    let drawn = texts(&h);
+    for want in [
+        labels::PIXEL_ASPECT,
+        "4:3",
+        labels::DISPLAY_ASPECT,
+        "16:9",
+        "INTERLACED TFF",
+        labels::ACTIVE_PICTURE,
+        labels::BARS,
+    ] {
+        assert!(
+            drawn.iter().any(|t| t == want),
+            "{want} not drawn: {drawn:?}"
+        );
+    }
+    // A conflict is a caution word: amber, with its text.
+    assert_eq!(
+        text_color(&h, labels::ASPECT_CONFLICT),
+        Some(theme::STATUS_WARN)
+    );
+}

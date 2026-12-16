@@ -72,6 +72,7 @@ pub struct AnyPlay {
     alpha_view: AlphaView,
     /// The zoom and pan that the player was last given.
     framing: anyplay_ui::panels::picture::Framing,
+    guides: bool,
     persist: Persist,
     /// What the next player is made with. Read when a player is made, never by a running one.
     options: Arc<Mutex<Options>>,
@@ -469,6 +470,7 @@ impl AnyPlay {
             trace_printed: false,
             alpha_view: persist.settings.alpha_view,
             framing: anyplay_ui::panels::picture::Framing::default(),
+            guides: false,
             persist,
             options,
             audio_devices,
@@ -632,6 +634,7 @@ impl AnyPlay {
                     self.session.memory(),
                 );
             }
+            Action::SetGuides(on) => self.guides = on,
             Action::SetSetting(s) => {
                 if let anyplay_ui::action::Setting::Theme(t) = s {
                     theme::apply_setting(ctx, t);
@@ -951,6 +954,7 @@ impl eframe::App for AnyPlay {
         vm.settings.lut = self.lut.view();
         vm.tabs.color.lut = self.lut.name();
         vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        vm.picture.guides = self.guides;
         let out = self.shell.show(ui, &vm);
         if out.framing != self.framing {
             self.framing = out.framing;

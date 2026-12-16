@@ -245,7 +245,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 | Top bar | 48 px. OPEN, CLOSE (EXIT with nothing open), file or camera name, one-line summary, SETTINGS at the right end |
 | Fact strip | 48 px, full width, under the top bar. Eight cells of header facts. Section 7.9 |
 | Alarm sidebar | A column between the left window edge and the picture, from the top bar down to the timeline band. Section 7.4 |
-| Picture | The video, letterboxed and never stretched. The only overlays are ALPHA VIEW, the error text and the zoom minimap |
+| Picture | The video, letterboxed and never stretched. The only overlays are ALPHA VIEW, the safe-area guides (7.17), the error text and the zoom minimap |
 | Timeline band | File mode: the timeline. Live mode: the input bar |
 | Transport band | Transport buttons, timecode readout, speed readout |
 | Right column | Meters with the mode row, loudness cells, tabbed readouts |
@@ -340,7 +340,7 @@ Six tabs: FILE, VIDEO, AUDIO, COLOR, METADATA, SCOPES. They are a strip 40 px hi
 
 **FILE.** NAME (the full file name, wrapped and right-aligned when it is long), container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. The ANALYZE button is the first control of this tab (section 7.3). After the packet scan: the bit rate graph (one value for each second, for each track), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
 
-**VIDEO.** For each video track: codec, profile, level, frame size, display aspect, frame rate, frame rate type (CFR, or "VFR LIKELY" when the two header rates differ, or the measured fact after a packet scan), scan (progressive, or interlaced with field order), bit rate of the track, pixel format. Then decode (SOFTWARE, or HARDWARE with the decoder name) and dropped frames.
+**VIDEO.** For each video track: codec, profile, level, frame size, pixel aspect (SAR), display aspect (DAR), frame rate, frame rate type (CFR, or "VFR LIKELY" when the two header rates differ, or the measured fact after a packet scan), scan (progressive, or interlaced with field order), bit rate of the track, pixel format. After ANALYZE: the active picture and its bars (section 7.17). A CHECK row with ASPECT CONFLICT shows in amber when the header's DAR and the frame size with the SAR disagree by more than 1%. Then decode (SOFTWARE, or HARDWARE with the decoder name) and dropped frames.
 
 **AUDIO.** For each audio track: codec, sample rate, bit depth, channel count, layout, bit rate of the track. After the loudness scan: for each channel the whole-file sample peak and whether it has signal, and for each loudness source the integrated loudness, loudness range and true peak.
 
@@ -372,7 +372,7 @@ A strip of eight cells, 48 px high, under the top bar. A cell has a caption over
 | Cell | Value | Tags | A press opens |
 | --- | --- | --- | --- |
 | CODEC | Short name from a fixed table in `anyplay-probe`, at most 20 characters ("ProRes 422 HQ"). A codec not in the table shows its ffprobe name in capitals | ALPHA when the track has alpha (grey) | VIDEO |
-| FRAME SIZE | "1920×1080" | | VIDEO |
+| FRAME SIZE | "1920×1080" | The display aspect ("16:9", grey), or CONFLICT (amber) when the header's DAR and the frame size with the SAR disagree | VIDEO |
 | FRAME RATE | "25 fps" | VFR LIKELY or VFR (amber) | VIDEO |
 | SCAN | PROGRESSIVE, or INTERLACED TFF or BFF | | VIDEO |
 | COLOR | Primaries, range and SDR or HDR ("BT.709 LIMITED SDR") | ASSUMED when the player chose a value, HDR · TONE-MAPPED for PQ or HLG (amber) | COLOR |
@@ -516,6 +516,13 @@ The SCOPES tab (7.8) shows one scope of the picture that the operator sees. The 
 - The scopes read the frame as displayed, so the color transform of ticket 104 (a LUT) is in the data. Luma and Cb, Cr use the matrix from the probe (BT.601, BT.709 or BT.2020; BT.709 when the tag is not set). The code value scale uses the range from the probe: for limited range, 0 IRE is code 16 and 100 IRE is code 235; for full range, 0 and 255.
 - The player gives a frame that is reduced to at most 480 x 270 before it is binned, so the cost is the same at HD and at 4K.
 - No scope work runs while no scope is on screen. `Output::scopes_wanted` tells `app` when it must read a frame, and a hidden scope does not read one.
+
+### 7.17 Picture geometry
+
+- The picture shows with the display aspect that mpv reports, so an anamorphic file (1440×1080 with a 4:3 pixel) fills a 16:9 frame and a square-pixel file shows unchanged. The VIDEO tab shows the SAR and the DAR as the header gives them. A header with no SAR means square pixels.
+- Field order shows in the SCAN row: PROGRESSIVE, or INTERLACED TFF or BFF. A header with two field orders that disagree is a caution (FIELD ORDER CONFLICT in the CHECK row). The probe gives the test (`field_order_conflict`). The header probe alone gives one value, so the row shows only when a second source supplies the other value.
+- ANALYZE runs `cropdetect` over 30 frames from the middle of the file, after the packet scan and in the same job thread, so the job count does not change. It gives the active picture (width × height) and the bars (TOP, BOTTOM, LEFT, RIGHT in frame pixels, or NONE) in the VIDEO tab. A failed step leaves the rows out. It does not fail the analysis. The step ends at once on CANCEL and on close.
+- The safe-area guides are two frames drawn over the video: ACTION SAFE at 90% and TITLE SAFE at 80% of its width and height. The G key toggles them. They are off at start, are not saved, and are hidden for a picture with error text and while the drop overlay or the sheet is open. They need no bar, row or control.
 
 ## 8. Jobs
 

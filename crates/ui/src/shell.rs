@@ -5,8 +5,8 @@ use crate::empty;
 use crate::labels;
 use crate::model::{EventKind, Mode, Session, Tab, ViewModel};
 use crate::panels::{
-    alarm_sidebar, alpha_view, drop_overlay, error_text, fact_strip, loudness, meters, picture,
-    scope_overlay, shortcuts, tabs, timeline, top_bar, transport,
+    alarm_sidebar, alpha_view, drop_overlay, error_text, fact_strip, guides, loudness, meters,
+    picture, scope_overlay, shortcuts, tabs, timeline, top_bar, transport,
 };
 use crate::theme;
 use crate::widgets::button::{Button, Size};
@@ -485,6 +485,7 @@ impl Shell {
             error_text::show(&mut picture, &mut cx, regions.picture);
             picture::show(&mut picture, &mut cx, regions.picture);
             alpha_view::show(&mut picture, &mut cx, regions.picture);
+            guides::show(&mut picture, &mut cx, regions.picture);
             scope_overlay::show(&mut picture, &mut cx, regions.picture);
         }
 
