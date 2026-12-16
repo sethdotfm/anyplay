@@ -10,7 +10,8 @@ publish.workspace = true
 unsafe_code = "allow"
 
 [dependencies]
-anyplay-decklink-client = { path = "../decklink" }
+# No HTTPS client here: the list needs the protocol and the helper process only.
+anyplay-decklink-client = { path = "../decklink", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

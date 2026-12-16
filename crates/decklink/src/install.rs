@@ -37,14 +37,17 @@ pub trait Fetch: Send + Sync {
     fn get(&self, url: &str, max_bytes: u64) -> Result<Vec<u8>, FetchError>;
 }
 
-#[derive(Default)]
+#[cfg(feature = "https")]
 pub struct HttpsFetch;
 
+#[cfg(feature = "https")]
 impl Fetch for HttpsFetch {
     fn get(&self, url: &str, max_bytes: u64) -> Result<Vec<u8>, FetchError> {
         if !url.starts_with("https://") {
             return Err(FetchError("only HTTPS downloads are allowed".into()));
         }
+        // Setting it twice is an error that does not matter: the first one stays.
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .https_only(true)
             .timeout_global(Some(std::time::Duration::from_secs(120)))
@@ -249,7 +252,7 @@ impl Plugin {
             .fetch
             .get(&self.release.asset_url(), MAX_HELPER_BYTES)
             .map_err(|e| format!("The download failed: {}", e.0))?;
-        if hex(&Sha256::digest(&body)) != published {
+        if sha256_hex(&body) != published {
             return Err("The checksum of the download is wrong. Nothing was installed.".into());
         }
         // Build in a sibling folder, then rename, so a half install never sits under the real name.
@@ -297,8 +300,12 @@ fn make_executable(_: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+/// Lowercase hex SHA-256, the form of the published checksum file.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// The first word of a `sha256sum` style line, when it is 64 hex digits. Lowercase.

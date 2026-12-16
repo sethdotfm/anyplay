@@ -59,6 +59,23 @@ The version is `{major, minor}`. A new optional field or a new message type is a
 
 All numbers are little-endian. The writer fills slot `write count % slots`, then raises the write count. For input the helper writes and AnyPlay reads. For output it is the other way. A reader that is more than `slots` behind skips to the newest slot and counts the drop.
 
+## Install layout and release assets
+
+- Release tag: `decklink-v<helper version>`, for example `decklink-v1.0.0`. The helper version is a constant of the client crate and follows the protocol major.
+- Assets: `anyplay-decklink-macos-aarch64` and `anyplay-decklink-windows-x64.exe`, each with a `<asset>.sha256` file. The checksum file holds the hash and the asset name on one line, like `sha256sum` writes it. AnyPlay downloads the checksum first, then the asset, and installs only when the two match. It refuses any URL that is not HTTPS.
+- Install folder: `AnyPlay/plugins/decklink` under the per-user data folder (`~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on Windows). AnyPlay writes a staging folder and renames it, so a failed install leaves nothing. A text file in the folder holds the installed version.
+- Reading the state never downloads and never creates the folder. Only the box in the settings starts a download.
+- The macOS helper must be signed and notarized before a release, or Gatekeeper may stop it. This is part of the open release check.
+
+## Parts and their state
+
+| Part | Where | State |
+| --- | --- | --- |
+| Protocol, client, install, device list entries, settings row | `crates/decklink`, `crates/capture`, `crates/ui`, `crates/app` | Written and tested with a fake helper |
+| Helper: hello, list devices | `helpers/decklink` | Written, not built against a real SDK |
+| Helper: open, start, shared memory, timecode | `helpers/decklink` | Not written. Needs a real card |
+| Start of the helper from the app, frames into mpv, output playback | `crates/app` | Not wired. Waits for the live modes and live clock work and for a card |
+
 ## Consequences
 
 - The GPL app and the Blackmagic-licensed code are two programs that talk over a documented protocol. This is the reason for the process boundary.
