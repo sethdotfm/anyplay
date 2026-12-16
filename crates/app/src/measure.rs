@@ -1,10 +1,10 @@
-//! The header probe and the two jobs of MEASURE FILE (SPEC 4.1, 8). Every child process goes
+//! The header probe and the two jobs of ANALYZE FILE (SPEC 4.1, 8). Every child process goes
 //! through `anyplay-jobs`. The tools are behind a trait, so tests can count starts and fail them.
 
 use anyplay_jobs::CancelToken;
 use anyplay_meters::graph::AudioTrack;
 use anyplay_meters::scan::{LoudnessScan, ScanError, ScanOutcome, ScanRequest, run_loudness_scan};
-use anyplay_probe::{MediaInfo, PacketScan, ProbeError, scan_packets};
+use anyplay_probe::{MediaInfo, PacketScan, ProbeError, scan_packets_range};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
@@ -19,6 +19,8 @@ pub struct LoudnessJob {
     pub tracks: Vec<AudioTrack>,
     pub duration_s: f64,
     pub pair: Option<(u32, u32)>,
+    /// IN and OUT in seconds from the start of the file. `None` reads the whole file.
+    pub range: Option<(f64, f64)>,
 }
 
 pub trait Tools: Send + Sync {
@@ -27,6 +29,8 @@ pub trait Tools: Send + Sync {
         &self,
         file: &Path,
         duration_s: Option<f64>,
+        // Start and end in the container's own times, which begin at its start time.
+        range: Option<(f64, f64)>,
         cancel: &CancelToken,
         progress: &mut dyn FnMut(u8),
     ) -> Result<PacketScan, ProbeError>;
@@ -86,10 +90,11 @@ impl Tools for RealTools {
         &self,
         file: &Path,
         duration_s: Option<f64>,
+        range: Option<(f64, f64)>,
         cancel: &CancelToken,
         progress: &mut dyn FnMut(u8),
     ) -> Result<PacketScan, ProbeError> {
-        scan_packets(self.ffprobe()?, file, duration_s, cancel, progress)
+        scan_packets_range(self.ffprobe()?, file, duration_s, range, cancel, progress)
     }
 
     fn loudness(
@@ -106,6 +111,7 @@ impl Tools for RealTools {
                 duration_s: job.duration_s,
                 pair: job.pair,
                 input_args: self.input_args.clone(),
+                range: job.range,
             },
             cancel,
             progress,
@@ -125,6 +131,7 @@ impl Tools for NoTools {
         &self,
         _: &Path,
         _: Option<f64>,
+        _: Option<(f64, f64)>,
         _: &CancelToken,
         _: &mut dyn FnMut(u8),
     ) -> Result<PacketScan, ProbeError> {
@@ -213,17 +220,20 @@ pub struct MeasureView {
     pub loudness: Option<Arc<LoudnessScan>>,
     /// The last error line of each job that failed.
     pub errors: Vec<String>,
+    /// IN and OUT of an ANALYZE RANGE run, in seconds from the start of the file.
+    pub range: Option<(f64, f64)>,
 }
 
-/// MEASURE FILE: the packet scan and, if the file has audio, the loudness scan, as two children
+/// ANALYZE FILE: the packet scan and, if the file has audio, the loudness scan, as two children
 /// at the same time. If one fails the other continues. Dropping it kills both.
 pub struct Measure {
     shared: Arc<Mutex<Shared>>,
     cancel: CancelToken,
     threads: Vec<JoinHandle<()>>,
+    range: Option<(f64, f64)>,
 }
 
-fn audio_tracks(media: &MediaInfo) -> Vec<AudioTrack> {
+pub fn audio_tracks(media: &MediaInfo) -> Vec<AudioTrack> {
     media
         .audio_tracks()
         .filter_map(|t| t.audio())
@@ -245,11 +255,16 @@ impl Measure {
         file: &Path,
         media: &MediaInfo,
         pair: Option<(u32, u32)>,
+        range: Option<(f64, f64)>,
         wake: Option<Wake>,
     ) -> Self {
         let shared = Arc::new(Mutex::new(Shared::default()));
         let cancel = CancelToken::new();
         let duration = media.container.duration_secs;
+        // ffprobe seeks in the container's times, ffmpeg in times from the start of the file.
+        let base = media.container.start_time_secs.unwrap_or(0.0);
+        let packet_range = range.map(|(a, b)| (a + base, b + base));
+        let work = range.map_or(duration, |(a, b)| Some(b - a));
         let mut threads = Vec::new();
         let ping = move |w: &Option<Wake>| {
             if let Some(w) = w {
@@ -275,7 +290,7 @@ impl Measure {
                         s2.lock().unwrap().packet_percent = f32::from(p);
                         ping(&w2);
                     };
-                    let r = tools.packets(&file, duration, &cancel, &mut progress);
+                    let r = tools.packets(&file, work, packet_range, &cancel, &mut progress);
                     let mut g = shared.lock().unwrap();
                     g.packet_running = false;
                     match r {
@@ -299,8 +314,9 @@ impl Measure {
             let job = LoudnessJob {
                 file: file.to_path_buf(),
                 tracks,
-                duration_s: duration.unwrap_or(0.0),
+                duration_s: work.unwrap_or(0.0),
                 pair,
+                range,
             };
             shared.lock().unwrap().loudness_running = true;
             let (shared, cancel) = (shared.clone(), cancel.clone());
@@ -335,6 +351,7 @@ impl Measure {
             shared,
             cancel,
             threads,
+            range,
         }
     }
 
@@ -370,6 +387,7 @@ impl Measure {
             packets,
             loudness,
             errors,
+            range: self.range,
         }
     }
 

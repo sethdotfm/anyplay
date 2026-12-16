@@ -73,6 +73,21 @@ fn press_tab(h: &mut Harness<'_, Panel>, label: &str) {
 }
 
 #[test]
+fn range_results_caption_names_in_and_out() {
+    let mut vm = full_file();
+    vm.job = Job::Done;
+    vm.tabs.file.measured = Some(measured(120));
+    vm.analyzed_range = Some((70.0, 80.5));
+    // The times print as file timecode, like the timeline marks.
+    let at = |s| anyplay_ui::panels::timeline::timecode_at(&vm.transport, s);
+    let caption = format!("ANALYZED \u{00b7} IN {} TO OUT {}", at(70.0), at(80.5));
+    let mut h = tall(vm);
+    h.run();
+    assert!(texts(&h).contains(&caption), "{:?}", texts(&h));
+    assert!(!texts(&h).iter().any(|t| t == labels::ANALYZED));
+}
+
+#[test]
 fn tabs_switch() {
     let mut h = panel(full_file());
     h.run();

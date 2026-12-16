@@ -608,3 +608,33 @@ fn scan_progress_and_cancel() {
     assert_eq!(err, ProbeError::Cancelled);
     assert!((50..100).contains(&last));
 }
+
+#[test]
+fn packet_scan_range_sets_read_intervals() {
+    let args = |r| -> Vec<String> {
+        anyplay_probe::packet_args(Path::new("a.mov"), r)
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    };
+    assert!(!args(None).contains(&"-read_intervals".to_owned()));
+    let with = args(Some((70.0, 80.5)));
+    let at = with.iter().position(|a| a == "-read_intervals").unwrap();
+    assert_eq!(with[at + 1], "70.000000%80.500000");
+    // The input comes last, after the options.
+    assert_eq!(&with[with.len() - 2..], ["-i", "a.mov"]);
+}
+
+#[test]
+fn range_scanner_drops_packets_outside_and_counts_progress_over_the_range() {
+    let mut s = PacketScanner::for_range(10.0, 20.0);
+    // The seek lands on the key frame before IN.
+    s.push_line("video,0,9.000000,9.000000,0.040000,100,100,K__");
+    assert_eq!(s.progress(), 0);
+    s.push_line("video,0,10.000000,10.000000,0.040000,100,200,K__");
+    s.push_line("video,0,15.000000,15.000000,0.040000,100,300,___");
+    assert_eq!(s.progress(), 50);
+    s.push_line("video,0,20.000000,20.000000,0.040000,100,400,___");
+    let scan = s.finish();
+    assert_eq!(scan.tracks[0].packets, 2);
+}

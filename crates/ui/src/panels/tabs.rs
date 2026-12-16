@@ -1,6 +1,7 @@
 //! The tab bar and the body below it (SPEC 7.8). Each tab draws its own rows inside `body`.
 
 use crate::action::Action;
+use crate::labels;
 use crate::model::{Session, Tab};
 use crate::panels::{audio_tab, color_tab, file_tab, metadata_tab, video_tab};
 use crate::shell::{Cx, ViewState};
@@ -10,6 +11,17 @@ use egui::{
     CornerRadius, CursorIcon, Key, PointerButton, Rect, Role, ScrollArea, Sense, Stroke, Ui,
     WidgetInfo, pos2, vec2,
 };
+
+/// The caption over analyzed results: ANALYZED, with IN and OUT when the run read a range.
+pub fn analyzed_caption(vm: &crate::model::ViewModel) -> String {
+    match vm.analyzed_range {
+        Some((a, b)) => labels::analyzed_range(
+            &crate::panels::timeline::timecode_at(&vm.transport, a),
+            &crate::panels::timeline::timecode_at(&vm.transport, b),
+        ),
+        None => labels::ANALYZED.to_owned(),
+    }
+}
 
 /// The tab strip, with its divider on the bottom edge.
 pub fn bar(tabs: Rect) -> Rect {

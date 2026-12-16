@@ -215,6 +215,8 @@ pub struct FileView {
     /// Dropped frames, decode errors and the clips of the loudness scan, with their ranges.
     pub events: Vec<FaultEvent>,
     pub job: Job,
+    /// IN and OUT of the run whose results the tabs show, in seconds. `None` for the whole file.
+    pub analyzed_range: Option<(f64, f64)>,
 }
 
 fn classify(path: &Path) -> Option<Failure> {
@@ -618,6 +620,21 @@ impl Session {
     /// ANALYZE FILE. Runs the jobs again if there are results. Needs the header probe's answer:
     /// its duration and audio tracks.
     pub fn measure_file(&mut self) {
+        self.start_measure(None);
+    }
+
+    /// ANALYZE RANGE: the same jobs over IN to OUT. Needs a range that has a length. The results
+    /// do not feed the time base, because one range cannot give the exact frame times of the file.
+    pub fn measure_range(&mut self) {
+        let range = self.range;
+        let duration = self.transport().duration;
+        let (start, end) = (range.start(), range.end(duration));
+        if range.is_set() && end > start {
+            self.start_measure(Some((start, end)));
+        }
+    }
+
+    fn start_measure(&mut self, range: Option<(f64, f64)>) {
         let (Some(media), Some(path)) = (self.media.as_ref(), self.path().map(Path::to_path_buf))
         else {
             return;
@@ -627,12 +644,13 @@ impl Session {
         }
         let pair = self.audio.monitor().map(|m| m.pair);
         self.measure = None;
-        self.scan_applied = false;
+        self.scan_applied = range.is_some();
         self.measure = Some(Measure::start(
             self.tools.clone(),
             &path,
             media,
             pair,
+            range,
             self.wake.clone(),
         ));
     }
@@ -702,6 +720,7 @@ impl Session {
         let m = self.measure.as_ref().map(Measure::view);
         let packets = m.as_ref().and_then(|m| m.packets.clone());
         let loudness = m.as_ref().and_then(|m| m.loudness.clone());
+        let analyzed_range = m.as_ref().and_then(|m| m.range);
         let facts = Facts {
             media: self.media.as_ref(),
             probe_failed: self.probe_failed,
@@ -741,7 +760,13 @@ impl Session {
                 .as_ref()
                 .and_then(|m| info::summary(m, ext.as_deref())),
             tabs: info::tabs(&facts),
-            fact_strip: info::fact_strip(&facts),
+            // The strip describes the whole file, so a range result stays out of it.
+            fact_strip: info::fact_strip(&Facts {
+                scan: facts.scan.filter(|_| analyzed_range.is_none()),
+                loudness: facts.loudness.filter(|_| analyzed_range.is_none()),
+                ..facts
+            }),
+            analyzed_range,
             events: {
                 let mut e = self.drops.events().to_vec();
                 e.extend(faults::decode_events(&player_faults));
@@ -1069,10 +1094,11 @@ mod tests {
             &self,
             f: &Path,
             d: Option<f64>,
+            r: Option<(f64, f64)>,
             c: &CancelToken,
             p: &mut dyn FnMut(u8),
         ) -> Result<PacketScan, ProbeError> {
-            NoTools.packets(f, d, c, p)
+            NoTools.packets(f, d, r, c, p)
         }
         fn loudness(
             &self,

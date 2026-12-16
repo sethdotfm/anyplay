@@ -35,6 +35,19 @@ pub struct ScanRequest {
     pub pair: Option<(u32, u32)>,
     /// Extra ffmpeg input options. Tests use `-re` to slow a scan down.
     pub input_args: Vec<OsString>,
+    /// Start and end in seconds of the file. Only this part is read. Zero start and file end
+    /// need no range.
+    pub range: Option<(f64, f64)>,
+}
+
+/// The input options that make ffmpeg read `range` only: seek, then stop after the length.
+pub fn range_input_args(range: (f64, f64)) -> Vec<OsString> {
+    vec![
+        "-ss".into(),
+        format!("{:.6}", range.0).into(),
+        "-t".into(),
+        format!("{:.6}", (range.1 - range.0).max(0.0)).into(),
+    ]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -237,6 +250,9 @@ pub fn run_loudness_scan(
     .map(OsString::from)
     .into();
     args.extend(req.input_args.iter().cloned());
+    if let Some(range) = req.range {
+        args.extend(range_input_args(range));
+    }
     args.push("-i".into());
     args.push(req.file.clone().into_os_string());
     args.extend([
@@ -265,7 +281,14 @@ pub fn run_loudness_scan(
     }
     progress(1.0);
 
-    let (channels, clips, clips_truncated) = read_levels(&plan.levels_file)?;
+    let (channels, mut clips, clips_truncated) = read_levels(&plan.levels_file)?;
+    // ffmpeg restarts the times at zero after the seek. The marks use file times.
+    if let Some((start, _)) = req.range {
+        for c in &mut clips {
+            c.start_s += start;
+            c.end_s += start;
+        }
+    }
     let mut sources = Vec::new();
     for (source, file) in plan.track_files.iter().cloned().chain(
         plan.pair_file
@@ -446,6 +469,7 @@ mod tests {
             duration_s: 10.0,
             pair: None,
             input_args: vec![],
+            range: None,
         }
     }
 
