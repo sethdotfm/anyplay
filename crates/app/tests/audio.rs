@@ -1021,3 +1021,152 @@ fn a_stream_time_before_the_anchor_is_unchanged_and_one_before_the_open_is_held(
     // A frame stamped before the first frame sits at the first frame.
     assert_eq!(clock.at_stream(DEVICE_START - 3.0), 100.0);
 }
+
+/// An open session over a fake player with `channels` channels, past its first poll.
+type Sent = Rc<RefCell<Vec<AudioCmd>>>;
+
+fn open_fake(channels: usize) -> (Session, Rc<RefCell<AudioSnapshot>>, Sent) {
+    let snap = Rc::new(RefCell::new(snapshot(channels)));
+    let commands: Rc<RefCell<Vec<AudioCmd>>> = Rc::default();
+    let (s2, c2) = (snap.clone(), commands.clone());
+    let mut s = Session::new(Box::new(move || {
+        Ok(Box::new(Fake {
+            snap: s2.clone(),
+            commands: c2.clone(),
+        }) as Box<dyn Player>)
+    }));
+    s.open(&temp_file("volume"));
+    s.poll();
+    (s, snap, commands)
+}
+
+#[test]
+fn volume_fader_sets_the_player_volume() {
+    use anyplay_app::audio::volume_percent;
+    let (mut s, _, commands) = open_fake(2);
+    s.set_volume(-12.0);
+    assert_eq!(s.volume_db(), -12.0);
+    assert_eq!(commands.borrow().last(), Some(&AudioCmd::SetVolume(-12.0)));
+    // mpv takes percent and cubes it into amplitude: -12 dB is 63.1 %, 0 dB is 100 %.
+    assert!((volume_percent(-12.0) - 63.096).abs() < 0.01);
+    assert_eq!(volume_percent(0.0), 100.0);
+    assert!((volume_percent(-6.0) - 79.43).abs() < 0.01);
+    assert_eq!(volume_percent(anyplay_ui::model::VOLUME_OFF_DB), 0.0);
+    // The view shows the value.
+    assert_eq!(s.audio_view(-1.0).audio.volume_db, -12.0);
+    // A new file gets a new player at full volume, so the session sends the fader again.
+    commands.borrow_mut().clear();
+    s.open(&temp_file("volume-again"));
+    s.poll();
+    assert_eq!(commands.borrow().last(), Some(&AudioCmd::SetVolume(-12.0)));
+}
+
+#[test]
+fn volume_fader_does_not_move_the_meters() {
+    let (mut s, snap, _) = open_fake(2);
+    snap.borrow_mut().loudness = Some(anyplay_meters::parse::Loudness {
+        momentary_lufs: -23.0,
+        short_term_lufs: -23.5,
+        integrated_lufs: -24.0,
+        true_peak_dbtp: -3.0,
+        range_lu: 6.0,
+    });
+    let before = s.audio_view(-1.0);
+    s.set_volume(-30.0);
+    s.set_volume(anyplay_ui::model::VOLUME_OFF_DB);
+    let after = s.audio_view(-1.0);
+    assert_eq!(after.audio.channels, before.audio.channels);
+    assert_eq!(after.loudness, before.loudness);
+    assert_eq!(after.faults, before.faults);
+    assert_ne!(after.audio.volume_db, before.audio.volume_db);
+}
+
+#[test]
+fn volume_fader_stops_at_zero_db() {
+    let (mut s, _, commands) = open_fake(2);
+    s.set_volume(6.0);
+    assert_eq!(s.volume_db(), 0.0, "no gain above 0 dB");
+    assert_eq!(commands.borrow().last(), Some(&AudioCmd::SetVolume(0.0)));
+    s.set_volume(-200.0);
+    assert_eq!(s.volume_db(), anyplay_ui::model::VOLUME_OFF_DB);
+    s.set_volume(f32::NAN);
+    assert_eq!(s.volume_db(), 0.0);
+    assert_eq!(anyplay_app::audio::volume_percent(12.0), 100.0);
+}
+
+#[test]
+fn volume_starts_at_zero_db_and_is_not_saved() {
+    use anyplay_app::live::Memory;
+    use anyplay_app::settings::{Settings, Store};
+    let (mut s, _, commands) = open_fake(2);
+    assert_eq!(s.volume_db(), 0.0);
+    assert_eq!(s.audio_view(-1.0).audio.volume_db, 0.0);
+    assert_eq!(anyplay_ui::model::Audio::default().volume_db, 0.0);
+    // A player at 0 dB gets no volume command.
+    assert!(
+        !commands
+            .borrow()
+            .iter()
+            .any(|c| matches!(c, AudioCmd::SetVolume(_)))
+    );
+    s.set_volume(-20.0);
+    let dir = std::env::temp_dir().join(format!("anyplay-volume-{}", std::process::id()));
+    let store = Store::new(dir.join("settings.json"));
+    store
+        .save(&Settings::default(), &Memory::default())
+        .unwrap();
+    let text = std::fs::read_to_string(store.path()).unwrap();
+    assert!(!text.contains("volume"), "the fader is saved: {text}");
+    let _ = std::fs::remove_dir_all(dir);
+    // A new session starts at 0 dB again.
+    let (s2, _, _) = open_fake(2);
+    assert_eq!(s2.volume_db(), 0.0);
+}
+
+#[test]
+fn reset_clears_solo_mute_and_routes() {
+    let (mut s, _, commands) = open_fake(4);
+    let start = s.audio_view(-1.0).audio.channels;
+    s.toggle_solo(1);
+    s.toggle_mute(2);
+    s.cycle_route(3);
+    let moved = s.audio_view(-1.0).audio.channels;
+    assert_ne!(moved, start);
+    assert!(moved[0].soloed && moved[1].muted);
+
+    s.reset_meters();
+    let back = s.audio_view(-1.0).audio.channels;
+    assert!(back.iter().all(|c| !c.soloed && !c.muted));
+    assert_eq!(
+        back.iter().map(|c| c.route).collect::<Vec<_>>(),
+        start.iter().map(|c| c.route).collect::<Vec<_>>()
+    );
+    // The player gets the default mix, then the meter reset.
+    let sent = commands.borrow();
+    let monitor = sent
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            AudioCmd::SetMonitor(m) => Some(m.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(monitor, Monitor::default_for(4));
+    assert_eq!(sent.last(), Some(&AudioCmd::Reset));
+}
+
+#[test]
+fn reset_keeps_the_volume() {
+    let (mut s, _, commands) = open_fake(2);
+    s.set_volume(-12.0);
+    s.toggle_mute(1);
+    s.reset_meters();
+    assert_eq!(s.volume_db(), -12.0);
+    assert_eq!(s.audio_view(-1.0).audio.volume_db, -12.0);
+    let n = commands
+        .borrow()
+        .iter()
+        .filter(|c| matches!(c, AudioCmd::SetVolume(_)))
+        .count();
+    assert_eq!(n, 1, "RESET sent a volume command");
+}

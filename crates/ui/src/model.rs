@@ -793,7 +793,12 @@ pub struct Audio {
     pub tracks: Vec<Track>,
     /// Setting of SPEC 9. Default -1 dBTP.
     pub true_peak_limit_dbtp: f32,
+    /// The listening volume in dB, from `VOLUME_OFF_DB` (OFF) to 0.
+    pub volume_db: f32,
 }
+
+/// The fader value that means OFF. The fader has no gain above 0 dB.
+pub const VOLUME_OFF_DB: f32 = -60.0;
 
 impl Default for Audio {
     fn default() -> Self {
@@ -801,6 +806,7 @@ impl Default for Audio {
             channels: Vec::new(),
             tracks: Vec::new(),
             true_peak_limit_dbtp: -1.0,
+            volume_db: 0.0,
         }
     }
 }

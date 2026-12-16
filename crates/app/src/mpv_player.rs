@@ -461,6 +461,15 @@ impl Player for MpvPlayer {
         if let AudioCmd::SetBallistics(b) = cmd {
             self.ballistics = b;
         }
+        // mpv applies `volume` in its output stage, after `lavfi-complex` (the tap) and `af`, so
+        // the meters and the loudness numbers read the signal before the fader.
+        if let AudioCmd::SetVolume(db) = cmd {
+            let percent = crate::audio::volume_percent(db);
+            if let Err(e) = self.core.set_property("volume", &percent.to_string()) {
+                eprintln!("volume: {e}");
+            }
+            return;
+        }
         let Some(tap) = self.tap.as_mut() else { return };
         match cmd {
             AudioCmd::SetMonitor(m) => {
@@ -468,6 +477,7 @@ impl Player for MpvPlayer {
                     eprintln!("monitor: {e}");
                 }
             }
+            AudioCmd::SetVolume(_) => {}
             AudioCmd::SetBallistics(b) => tap.set_ballistics(b),
             AudioCmd::Reset => tap.reset(),
             AudioCmd::RestartLoudness => {

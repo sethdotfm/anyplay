@@ -4,7 +4,7 @@ use anyplay_ui::action::Action;
 use anyplay_ui::model::*;
 use anyplay_ui::panels::loudness;
 use anyplay_ui::panels::meters::{self, Bracket};
-use anyplay_ui::shell::Regions;
+use anyplay_ui::shell::{Cx, Regions, ViewState, child_ui};
 use anyplay_ui::{labels, testing, theme};
 use common::*;
 use egui::{Color32, Key, Pos2, Rect, vec2};
@@ -340,7 +340,11 @@ fn reset_returns_action() {
     h.get_by_label(labels::RESET).click();
     h.run();
     assert_eq!(h.state().actions, [Action::ResetMeters]);
-    assert_eq!(h.state().view.mode, Mode::Mute, "RESET changed the mode");
+    assert_eq!(
+        h.state().view.mode,
+        Mode::Solo,
+        "RESET leaves the mode at SOLO"
+    );
 }
 
 #[test]
@@ -1085,4 +1089,127 @@ fn meter_bars_scale_with_the_height() {
         meters::layout(tiny, 8).channels[0].bar.height(),
         theme::METER_BAR_MIN_HEIGHT
     );
+}
+
+fn volume_model(db: f32) -> ViewModel {
+    let mut vm = model(4);
+    vm.audio.volume_db = db;
+    vm
+}
+
+fn volumes(h: &Harness<Panel>) -> Vec<f32> {
+    h.state()
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::SetVolume(db) => Some(*db),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn volume_fader_stops_at_zero_db() {
+    let l = layout(4);
+    let v = l.volume;
+    assert_eq!(meters::volume_at(v, v.right() + 500.0), 0.0);
+    assert_eq!(meters::volume_at(v, v.left() - 500.0), VOLUME_OFF_DB);
+    for x in (-50..400).step_by(7) {
+        let db = meters::volume_at(v, v.left() + x as f32);
+        assert!((VOLUME_OFF_DB..=0.0).contains(&db), "{db} at {x}");
+    }
+    // A drag that runs past the right end stays at 0 dB.
+    let mut h = panel(volume_model(-12.0), SIZE);
+    let inside = v.center();
+    h.hover_at(inside);
+    h.run();
+    h.drag_at(inside);
+    h.run();
+    h.hover_at(egui::pos2(v.right() + 300.0, inside.y));
+    h.run();
+    h.drop_at(egui::pos2(v.right() + 300.0, inside.y));
+    h.run();
+    let sent = volumes(&h);
+    assert!(!sent.is_empty(), "no volume action");
+    assert!(
+        sent.iter().all(|db| *db <= 0.0),
+        "gain above 0 dB: {sent:?}"
+    );
+    assert_eq!(sent.last(), Some(&0.0));
+}
+
+#[test]
+fn volume_fader_double_click_goes_back_to_zero_db() {
+    let l = layout(4);
+    // 20 ms a frame keeps both presses inside egui's double click time.
+    let mut h = Harness::builder()
+        .with_size(SIZE)
+        .with_step_dt(0.02)
+        .with_accessibility_check(false)
+        .with_context_setup(|ctx| {
+            theme::apply(ctx);
+            anyplay_ui::fonts::install(ctx);
+        })
+        .build_ui_state(
+            |ui, panel: &mut Panel| {
+                let rect = regions(SIZE).meters;
+                let mut out = Vec::new();
+                {
+                    let mut cx = Cx::new(&panel.vm, &mut panel.view, &mut out);
+                    let mut child = child_ui(ui, rect, true);
+                    meters::show(&mut child, &mut cx, rect);
+                }
+                panel.actions.extend(out);
+            },
+            Panel {
+                vm: volume_model(-24.0),
+                view: ViewState::default(),
+                actions: Vec::new(),
+            },
+        );
+    h.run();
+    let at = l.volume.center();
+    h.hover_at(at);
+    h.run();
+    for _ in 0..2 {
+        h.drag_at(at);
+        h.step();
+        h.drop_at(at);
+        h.step();
+    }
+    h.run();
+    assert_eq!(volumes(&h).last(), Some(&0.0), "{:?}", h.state().actions);
+}
+
+#[test]
+fn volume_text_shows_db_and_off() {
+    assert_eq!(meters::volume_text(0.0), "0 dB");
+    assert_eq!(
+        meters::volume_text(-12.0),
+        format!("{}12 dB", labels::MINUS)
+    );
+    assert_eq!(meters::volume_text(VOLUME_OFF_DB), "OFF");
+    assert_eq!(meters::volume_text(-0.2), "0 dB");
+}
+
+#[test]
+fn volume_fader_sits_between_modes_and_reset() {
+    for size in [[440.0, 900.0], SIZE] {
+        let l = layout_at(size, 4);
+        assert!(l.modes.right() <= l.volume.left(), "{size:?}");
+        assert!(l.volume.right() <= l.reset.left(), "{size:?}");
+        assert!(l.volume.width() >= 60.0, "{size:?} {:?}", l.volume);
+    }
+}
+
+#[test]
+fn volume_fader_is_dead_without_audio() {
+    let vm = ViewModel {
+        audio: Audio::default(),
+        ..testing::normal_file()
+    };
+    let mut h = panel(vm, SIZE);
+    let v = layout(0).volume;
+    press(&mut h, v.center());
+    assert!(volumes(&h).is_empty());
 }
