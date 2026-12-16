@@ -5,13 +5,13 @@ use crate::empty;
 use crate::labels;
 use crate::model::{EventKind, Mode, Session, Tab, ViewModel};
 use crate::panels::{
-    alarm_sidebar, alpha_view, drop_overlay, error_text, loudness, meters, tabs, timeline, top_bar,
-    transport,
+    alarm_sidebar, alpha_view, drop_overlay, error_text, fact_strip, loudness, meters, tabs,
+    timeline, top_bar, transport,
 };
 use crate::theme;
 use egui::{Align, Color32, CursorIcon, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, vec2};
 
-pub const TOP_BAR_HEIGHT: f32 = 56.0;
+pub const TOP_BAR_HEIGHT: f32 = theme::TOP_BAR_HEIGHT;
 pub const TIMELINE_BAND_HEIGHT: f32 = 52.0;
 pub const TRANSPORT_BAND_HEIGHT: f32 = 88.0;
 /// Source caption and the four cells with their padding.
@@ -36,6 +36,8 @@ pub struct ViewState {
     /// First press of the MONITOR mode, waiting for the second.
     pub monitor_first: Option<usize>,
     pub open_menu: bool,
+    /// The ANALYZE menu in the top bar.
+    pub analyze_menu: bool,
     /// The event that the panels outline and fill this frame. It is last frame's `hovering_event`,
     /// so a panel drawn before the hovered one still agrees with it.
     pub hovered_event: Option<EventKey>,
@@ -130,6 +132,8 @@ impl<'a> Cx<'a> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Regions {
     pub top_bar: Rect,
+    /// Full width, under the top bar.
+    pub fact_strip: Rect,
     /// Left of the picture, from the top bar down to the timeline band.
     pub alarms: Rect,
     pub picture: Rect,
@@ -151,7 +155,11 @@ impl Regions {
     /// The regions with the right column `right_width` wide, clamped to the window.
     pub fn layout(window: Rect, right_width: f32) -> Self {
         let top_bar = Rect::from_min_size(window.min, vec2(window.width(), TOP_BAR_HEIGHT));
-        let body = Rect::from_min_max(top_bar.left_bottom(), window.max);
+        let fact_strip = Rect::from_min_size(
+            top_bar.left_bottom(),
+            vec2(window.width(), theme::FACT_STRIP_HEIGHT),
+        );
+        let body = Rect::from_min_max(fact_strip.left_bottom(), window.max);
         let right_width = clamp_right_width(right_width, body.width());
         let right = Rect::from_min_max(Pos2::new(body.right() - right_width, body.top()), body.max);
         let left = Rect::from_min_max(body.min, Pos2::new(right.left(), body.bottom()));
@@ -193,6 +201,7 @@ impl Regions {
         let tabs = Rect::from_min_max(loudness.left_bottom(), right.max);
         Self {
             top_bar,
+            fact_strip,
             alarms,
             picture,
             timeline,
@@ -323,6 +332,16 @@ impl Shell {
             regions.top_bar.right_bottom(),
         );
 
+        fill(ui, regions.fact_strip, theme::SURFACE_RAISED);
+        // PANEL: fact_strip
+        let mut facts = child_ui(ui, regions.fact_strip, !empty_state);
+        fact_strip::show(&mut facts, &mut cx, regions.fact_strip);
+        divider(
+            ui,
+            regions.fact_strip.left_bottom(),
+            regions.fact_strip.right_bottom(),
+        );
+
         let picture_fill = if empty_state {
             theme::SURFACE_BASE
         } else {
@@ -335,8 +354,6 @@ impl Shell {
         } else {
             error_text::show(&mut picture, &mut cx, regions.picture);
             alpha_view::show(&mut picture, &mut cx, regions.picture);
-            // The badges are not drawn here: this layer is under the picture. The app draws them
-            // with `video_badges::paint` on the painter that draws the picture.
         }
 
         // The other regions are disabled in the Empty state and keep their place.

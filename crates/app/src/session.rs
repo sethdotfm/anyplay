@@ -12,7 +12,9 @@ use anyplay_player::live::{LiveError, LiveRequest, Permissions};
 use anyplay_player::video_info::VideoReport;
 use anyplay_probe::{MediaInfo, start_timecode};
 use anyplay_ui::action::Action;
-use anyplay_ui::model::{Badge, Fault, FaultEvent, FaultKind, Job, Mark, Range, Selector, Tabs};
+use anyplay_ui::model::{
+    FactStrip, Fault, FaultEvent, FaultKind, Job, Mark, Range, Selector, Tabs,
+};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -206,7 +208,7 @@ pub const TRANSIENT_FAULT: Duration = Duration::from_secs(10);
 pub struct FileView {
     pub summary: Option<String>,
     pub tabs: Tabs,
-    pub badges: Vec<Badge>,
+    pub fact_strip: FactStrip,
     /// Faults that are not the meters' own: probe, color, dropped frames, decode, read, jobs.
     pub faults: Vec<Fault>,
     pub marks: Vec<Mark>,
@@ -613,7 +615,7 @@ impl Session {
         changed
     }
 
-    /// MEASURE FILE. Runs the jobs again if there are results. Needs the header probe's answer:
+    /// ANALYZE FILE. Runs the jobs again if there are results. Needs the header probe's answer:
     /// its duration and audio tracks.
     pub fn measure_file(&mut self) {
         let (Some(media), Some(path)) = (self.media.as_ref(), self.path().map(Path::to_path_buf))
@@ -641,7 +643,7 @@ impl Session {
         self.scan_applied = false;
     }
 
-    /// The jobs of the last MEASURE FILE: how many started.
+    /// The jobs of the last ANALYZE FILE: how many started.
     pub fn measure_job_count(&self) -> usize {
         self.measure.as_ref().map_or(0, Measure::job_count)
     }
@@ -700,7 +702,6 @@ impl Session {
         let m = self.measure.as_ref().map(Measure::view);
         let packets = m.as_ref().and_then(|m| m.packets.clone());
         let loudness = m.as_ref().and_then(|m| m.loudness.clone());
-        let transient = self.transient_faults(Instant::now());
         let facts = Facts {
             media: self.media.as_ref(),
             probe_failed: self.probe_failed,
@@ -734,14 +735,13 @@ impl Session {
             },
             Some(_) => Job::Done,
         };
-        let all_faults = faults.iter().cloned().chain(transient).collect();
         FileView {
             summary: self
                 .media
                 .as_ref()
                 .and_then(|m| info::summary(m, ext.as_deref())),
             tabs: info::tabs(&facts),
-            badges: info::badges(self.media.as_ref(), self.report.as_ref()),
+            fact_strip: info::fact_strip(&facts),
             events: {
                 let mut e = self.drops.events().to_vec();
                 e.extend(faults::decode_events(&player_faults));
@@ -752,7 +752,7 @@ impl Session {
                 e
             },
             marks: faults::marks(&faults, loudness.as_deref()),
-            faults: all_faults,
+            faults,
             job,
         }
     }
@@ -1022,6 +1022,11 @@ impl Session {
     }
 
     /// The name of the camera in use, and its mode, for the top bar and the FILE tab.
+    /// The size and rate of the camera mode in use.
+    pub fn live_mode(&self) -> Option<Mode> {
+        self.live.current.as_ref()?.mode
+    }
+
     pub fn live_names(&self) -> Option<(String, Option<String>, Option<String>)> {
         let c = self.live.current.as_ref()?;
         Some((

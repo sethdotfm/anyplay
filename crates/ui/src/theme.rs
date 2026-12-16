@@ -225,6 +225,15 @@ pub const METER_SCALE: TextToken = TextToken {
     line_height: None,
 };
 
+/// A word at the right end of a fact-strip caption.
+pub const TAG: TextToken = TextToken {
+    face: Face::Next,
+    size: 11.0,
+    weight: 600,
+    letter_spacing: 0.06,
+    line_height: None,
+};
+
 pub const TYPOGRAPHY: &[(&str, TextToken)] = &[
     ("timecode", TIMECODE),
     ("readout", READOUT),
@@ -235,6 +244,7 @@ pub const TYPOGRAPHY: &[(&str, TextToken)] = &[
     ("label", LABEL),
     ("segment", SEGMENT),
     ("cap", CAP),
+    ("tag", TAG),
     ("meter-scale", METER_SCALE),
 ];
 
@@ -331,12 +341,20 @@ pub const TIMELINE_TICK_MINOR_HEIGHT: f32 = 3.0;
 pub const READOUT_CELL_PAD: f32 = SPACE_4;
 /// Side padding of a segment. The width is the label's or the fixed width, whichever is more.
 pub const SEGMENT_PAD_X: f32 = SPACE_4;
+/// The top bar slot for ANALYZE. It keeps this width while the jobs run, so SETTINGS and CLOSE stay put.
+pub const ANALYZE_SLOT_WIDTH: f32 = 280.0;
 /// The SETTINGS panel, under the SETTINGS button.
 pub const SETTINGS_PANEL_WIDTH: f32 = 560.0;
 /// The column at the right of each settings row: the segments or the AUDIO OUTPUT button.
 pub const SETTINGS_CONTROL_WIDTH: f32 = 320.0;
 /// A settings row is at least this high and grows with its text.
 pub const SETTINGS_ROW_MIN_HEIGHT: f32 = 56.0;
+pub const TOP_BAR_HEIGHT: f32 = 48.0;
+pub const FACT_STRIP_HEIGHT: f32 = 48.0;
+/// Widths of the seven cells after CODEC, which takes the rest (revision section C).
+pub const FACT_CELL_WIDTHS: [f32; 7] = [112.0, 192.0, 144.0, 208.0, 184.0, 120.0, 104.0];
+/// Each side of a fact cell's text. The strip has the same padding at its ends.
+pub const FACT_CELL_PAD_X: f32 = SPACE_5;
 /// A menu is never wider than this, however long its items are.
 pub const MENU_MAX_WIDTH: f32 = 480.0;
 /// Inner padding of a menu, around its items.
@@ -388,6 +406,32 @@ const NONE: Component = Component {
 };
 
 pub const COMPONENTS: &[(&str, Component)] = &[
+    (
+        "top-bar",
+        Component {
+            background: Some(SURFACE_RAISED),
+            height: Some(TOP_BAR_HEIGHT),
+            ..NONE
+        },
+    ),
+    (
+        "fact-strip",
+        Component {
+            background: Some(SURFACE_RAISED),
+            height: Some(FACT_STRIP_HEIGHT),
+            padding: Some((0.0, FACT_CELL_PAD_X)),
+            ..NONE
+        },
+    ),
+    (
+        "fact-cell",
+        Component {
+            text: Some(TEXT),
+            typography: Some("data"),
+            padding: Some((0.0, FACT_CELL_PAD_X)),
+            ..NONE
+        },
+    ),
     (
         "button",
         Component {

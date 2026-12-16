@@ -121,6 +121,7 @@ pub struct Button<'a> {
     width: Option<f32>,
     elide: Elide,
     wrap: bool,
+    detail: Option<&'a str>,
 }
 
 pub struct Outcome {
@@ -143,6 +144,7 @@ impl<'a> Button<'a> {
             width: None,
             elide: Elide::None,
             wrap: false,
+            detail: None,
         }
     }
 
@@ -185,6 +187,12 @@ impl<'a> Button<'a> {
         self
     }
 
+    /// A value at the right end, in Mono secondary, such as a length. The label moves to the left.
+    pub fn detail(mut self, detail: &'a str) -> Self {
+        self.detail = Some(detail);
+        self
+    }
+
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
         self
@@ -216,6 +224,11 @@ impl<'a> Button<'a> {
             .x;
 
         let pad = self.size.pad_x();
+        let detail = self.detail.map(|d| {
+            ui.painter()
+                .layout_no_wrap(d.to_owned(), super::font(&theme::DATA), theme::TEXT_MUTED)
+        });
+        let natural = natural + detail.as_ref().map_or(0.0, |d| d.size().x + theme::SPACE_5);
         let cutting = self.elide == Elide::Middle;
         // The fit rule: a label wider than a requested width widens the control, unless it wraps
         // or is a file name. The transport sizes keep their fixed width: their labels are icons.
@@ -264,7 +277,22 @@ impl<'a> Button<'a> {
             Stroke::new(1.0, look.border),
             StrokeKind::Inside,
         );
-        if let Some(icon) = self.icon {
+        if let (Some(d), None) = (&detail, self.icon) {
+            let label = super::elide(ui, self.label, &token, look.text, text_area, self.elide);
+            let y = rect.center().y;
+            painter.galley(
+                pos2(rect.left() + pad, y - label.size().y / 2.0),
+                label,
+                look.text,
+            );
+            let color = if self.enabled {
+                theme::TEXT_MUTED
+            } else {
+                look.text
+            };
+            let at = pos2(rect.right() - pad - d.size().x, y - d.size().y / 2.0);
+            painter.galley(at, d.clone(), color);
+        } else if let Some(icon) = self.icon {
             for points in icon.polygons() {
                 let points = points
                     .into_iter()

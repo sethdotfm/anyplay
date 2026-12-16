@@ -84,6 +84,11 @@ typography:
     fontSize: "11px"
     fontWeight: 600
     letterSpacing: "0.04em"
+  tag:
+    fontFamily: "Atkinson Hyperlegible Next"
+    fontSize: "11px"
+    fontWeight: 600
+    letterSpacing: "0.06em"
   meter-scale:
     fontFamily: "Atkinson Hyperlegible Mono"
     fontSize: "11px"
@@ -152,6 +157,17 @@ components:
     rounded: "{rounded.control}"
     height: "36px"
     padding: "0 9px"
+  top-bar:
+    backgroundColor: "{colors.surface-raised}"
+    height: "48px"
+  fact-strip:
+    backgroundColor: "{colors.surface-raised}"
+    height: "48px"
+    padding: "0 14px"
+  fact-cell:
+    textColor: "{colors.text}"
+    typography: "{typography.data}"
+    padding: "0 14px"
   settings-panel:
     backgroundColor: "{colors.surface-overlay}"
     rounded: "{rounded.panel}"
@@ -357,18 +373,19 @@ What shows behind the transparent pixels of a picture with alpha. These are part
 ### Named rules
 **The unit rule.** A number is never shown without its unit: dBFS, LUFS, dBTP, Mb/s, fps, Hz, bit.
 
-**The STE rule.** Labels use approved STE verbs (OPEN, CLOSE, PLAY, STOP, MEASURE, RESET) and one word per meaning. A file is "file", never also "clip" or "media". "Channel" is one audio signal; "track" is one stream that holds channels.
+**The STE rule.** Labels use approved STE verbs (OPEN, CLOSE, PLAY, STOP, ANALYZE, RESET) and one word per meaning. A file is "file", never also "clip" or "media". "Channel" is one audio signal; "track" is one stream that holds channels.
 
 ## Layout
 
 Reference window 1440 × 900; minimum 1280 × 720.
 
-- **Top bar** (56px): OPEN, file name, file summary, SETTINGS and CLOSE at the right. The name and summary take the width between OPEN and SETTINGS. SETTINGS opens the settings panel under it at every window size; the settings are not in the bar and nothing folds.
+- **Top bar** (48px, `top-bar`): OPEN, file name, file summary, the analyze slot (280px), SETTINGS and CLOSE at the right. The slot holds ANALYZE with a caret and its menu (ANALYZE FILE with the file length at the right in Mono secondary, ANALYZE RANGE); during the jobs it shows the job name, the percentage and CANCEL at the same width, and it is empty in live mode and in the empty state. A notice such as ONE FILE ONLY shows after the summary in `status-warn` for 10 s. The name and summary take the width between OPEN and the slot. SETTINGS opens the settings panel under it at every window size; the settings are not in the bar and nothing folds.
+- **Fact strip** (`fact-strip`, 48px, under the top bar, full width): eight cells on `surface-raised` with 1px `edge-soft` dividers between them and 14px padding at the ends and inside each cell (`fact-cell`). A cell has a caption (`label`, `text-muted`) over a value (`data`, `text`), 4px apart. A tag in the `tag` type sits at the right end of the caption row: `status-warn` for ASSUMED, VFR LIKELY, VFR and HDR · TONE-MAPPED, `text-muted` for ALPHA. Widths at 1280: CODEC fills (188px), then FRAME SIZE 112, FRAME RATE 192, SCAN 144, COLOR 208, AUDIO 184, DURATION 120, BIT RATE 104; at 1440 the spare width goes to CODEC. A value that the header does not give is "--" in `status-warn`; in live mode and in the empty state it is `text-muted` (the cells are disabled there, with `text-disabled` captions). Hover fills a cell with `surface-hover`; a press opens VIDEO (CODEC, FRAME SIZE, FRAME RATE, SCAN), COLOR, AUDIO or FILE (DURATION, BIT RATE). The picture has no badges.
 - **Settings panel** (`settings-panel`, 560px wide, right-aligned to SETTINGS): an overlay with the menu's rim, radius and shadow. Five rows of at least 56px (`settings-row`) with a 1px `edge-soft` divider under each. The name is at the left (`segment` type), with a body-size secondary line under it where the setting has one. The control sits in a 320px column (`settings-control`): OFF and ON as two 72px segments, ALPHA BACKGROUND as four segments (128, 64, 64 and 64px), AUDIO OUTPUT as a 320px button with the device name and a caret. A long device name wraps and the row grows. The last line is the build in body secondary text. Esc, a press outside, or a press on SETTINGS closes it. The empty state repeats the version under its help line.
 - **Left column** (fills): alarm sidebar (168px, left of the video, from the top bar down to the timeline band), video (16:9, letterboxed in black), timeline (52px band, 36px track), transport (88px band, 64px buttons, timecode, speed). The timeline and transport keep the full width of the left column.
 - **Right column** (560px default): audio meters (mode buttons, all channels, track brackets), loudness readouts (4 cells), tabbed readouts FILE, VIDEO, AUDIO, COLOR, METADATA. A handle on its left edge (8px hit area over the divider) drags the width from 440px to half the window; a double click resets it to 560px. The left column keeps at least 800px (`left-column-min`), so the transport buttons, the timecode and the speed button stay on one row: at the minimum window the column is 480px. The width saves to the settings file.
 - **Right column heights**: the loudness section stays one row (106px). The tab area takes half the column; the meter bars take the room left, down to 120px (`meter-bar-min`). Below that the tab area gives up room. At 1440 × 900 the tab area is half the column.
-- **Live mode**: the timeline band becomes the input bar (LIVE tag, VIDEO IN, AUDIO IN selectors); timecode shows time since open; MEASURE is hidden.
+- **Live mode**: the timeline band becomes the input bar (LIVE tag, VIDEO IN, AUDIO IN selectors); timecode shows time since open; the analyze slot is empty.
 - **Drop overlay**: the whole window splits into two equal zones, PLAY IN THIS WINDOW and OPEN NEW WINDOW.
 - **Empty state**: OPEN FILE and OPEN CAMERA buttons (64px), one line of help.
 
@@ -403,8 +420,6 @@ Radius 8px (`control`) on buttons, cells and inputs, 10px (`panel`) on menus and
   - **Fault marks** (`timeline-mark`): 12px high on the top edge of the track, `lamp-warn` or `lamp-error`, from the start to the end of the event and never under 4px wide. Red draws over amber. The hover box `mark-tip` (`surface-raised`, 1px `edge-soft` border, 4px level bar) sits above the band and lists kind, data and time or range for each mark under the pointer, warnings first. A mark that the pointer or its sidebar entry hovers has a 1px `text` outline.
   - **IN and OUT** (SPEC 7.7): two caps (`timeline-cap`, `cap` type) in the strip above the track. The IN cap grows right of its point and the OUT cap left of it. With no range they rest at the track ends in `text-disabled`. With a range the caps, a 2px line at each point down through the track and a 2px line along the top edge between them (`timeline-range`) are `accent`, with `text-on-accent` ink, because the range is selected to act on. The track outside the range is `timeline-outside`. A tag over a cap hides that cap. LOOP is a compact button between the track and the to-end readout: selected while the loop is on, disabled with no range.
   - **To end** (`timeline-to-end`): caption TO END over the time left with a minus sign, in Mono 14px, text-muted.
-- **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; yellow outline when a value is assumed.
-- **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; yellow outline when a value is assumed. A track with alpha adds a grey "ALPHA" tag.
 - **Alpha view**: a compact button (152 × 36px) at the top right of the picture, 12px in from both edges, shown only for a track with alpha. Its text is the current view: FILL (default, grey), KEY or FILL + KEY (latched). A press or the A key goes to the next view. FILL + KEY splits the picture area into two equal halves, fill left and key right, each letterboxed in black. The key is the alpha as grey: white is opaque, black is transparent.
 - **Segment** (`segment`): joined buttons that share their edges, 36px high, with the `segment` type and 9px side padding. A segment is as wide as its label or its set width, whichever is more. The chosen segment is latched (`latch` fill and border, `text-on-latch` ink, no accent); the others are default grey. The outer corners have the control radius and the inner corners none. A press on another segment changes the value at once and saves it; a press on the chosen one does nothing. The settings panel uses segments for every switch, and a switch always shows both words, OFF and ON.
 

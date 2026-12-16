@@ -55,12 +55,12 @@ fn shell_regions_present() {
         let [w, ht] = size;
         assert_eq!(
             r.top_bar,
-            Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 56.0)),
+            Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 48.0)),
             "{size:?}"
         );
         let right = if w >= 1440.0 { 560.0 } else { 480.0 };
         assert_eq!(r.right.width(), right, "{size:?}");
-        assert_eq!(r.right.top(), 56.0);
+        assert_eq!(r.right.top(), 96.0);
         assert_eq!(r.right.bottom(), ht);
         assert_eq!(r.right.right(), w);
         assert_eq!(r.transport.height(), 88.0);
@@ -68,7 +68,7 @@ fn shell_regions_present() {
         assert_eq!(r.transport.bottom(), ht);
         assert_eq!(r.timeline.bottom(), r.transport.top());
         assert_eq!(r.picture.bottom(), r.timeline.top());
-        assert_eq!(r.picture.top(), 56.0);
+        assert_eq!(r.picture.top(), 96.0);
         for left in [r.timeline, r.transport] {
             assert_eq!(left.left(), 0.0);
             assert_eq!(left.right(), w - right);
@@ -77,7 +77,7 @@ fn shell_regions_present() {
         assert_eq!(r.picture.right(), w - right);
         // The picture keeps room for a 16:9 picture at the smallest window.
         assert!(
-            r.picture.height() >= 500.0,
+            r.picture.height() >= 480.0,
             "{size:?}: picture {:?}",
             r.picture
         );
@@ -91,7 +91,9 @@ fn regions_have_alarm_sidebar_left_of_picture() {
         let r = regions(&h);
         assert_eq!(r.alarms.left(), 0.0, "{size:?}");
         assert_eq!(r.alarms.width(), theme::ALARM_SIDEBAR_WIDTH, "{size:?}");
-        assert_eq!(r.alarms.top(), r.top_bar.bottom(), "{size:?}");
+        assert_eq!(r.fact_strip.top(), r.top_bar.bottom(), "{size:?}");
+        assert_eq!(r.fact_strip.width(), size[0], "{size:?}");
+        assert_eq!(r.alarms.top(), r.fact_strip.bottom(), "{size:?}");
         assert_eq!(r.alarms.bottom(), r.timeline.top(), "{size:?}");
         // The picture is narrower; the timeline and transport keep the full left width.
         assert_eq!(r.picture.left(), r.alarms.right(), "{size:?}");
@@ -184,9 +186,9 @@ fn shell_picture_rect_reported() {
     assert_eq!(out.picture_rect, out.regions.picture);
     assert_eq!(
         out.picture_rect,
-        Rect::from_min_max(egui::pos2(168.0, 56.0), egui::pos2(880.0, 760.0))
+        Rect::from_min_max(egui::pos2(168.0, 96.0), egui::pos2(880.0, 760.0))
     );
-    // 16:9 in a 712 x 700 area: full width, letterboxed in height.
+    // 16:9 in a 712 x 664 area: full width, letterboxed in height.
     assert_eq!(out.video_rect.width(), 712.0);
     assert!((out.video_rect.height() - 400.5).abs() < 0.01);
     assert_eq!(out.video_rect.center(), out.picture_rect.center());
@@ -194,7 +196,7 @@ fn shell_picture_rect_reported() {
 
     let h = harness(testing::normal_file(), SIZES[1]);
     let out = h.state().last.as_ref().unwrap();
-    // 632 x 520: the width decides.
+    // 632 x 484: the width decides.
     assert_eq!(out.video_rect.width(), 632.0);
     assert!((out.video_rect.height() - 355.5).abs() < 0.01);
 }
@@ -242,7 +244,8 @@ fn view_model_covers_spec() {
         faults,        // 7.4, 9: the alarm sidebar
         events,        // 9: faults with a start and an optional end
         occurrences,   // 9: events grouped by kind and channel set
-        picture,       // 7.9 badges, 7.14 picture error, aspect
+        fact_strip,    // 7.9: the eight header facts
+        picture,       // 7.14 picture error, aspect, alpha
         transport,     // 4.3, 4.4, 7.7: buttons, timecode, speed
         range,         // 4.3, 7.7: IN and OUT points and the loop
         marks,         // 7.7: fault marks on the timeline
@@ -261,6 +264,7 @@ fn view_model_covers_spec() {
     let _ = (
         session,
         top_bar,
+        fact_strip,
         faults,
         events,
         occurrences,
@@ -379,7 +383,7 @@ fn view_model_covers_spec() {
         FaultKind::FileNotFound,
         FaultKind::CannotReadFile,
         FaultKind::StatsNotAvailable,
-        FaultKind::MeasurementFailed,
+        FaultKind::AnalysisFailed,
         FaultKind::CameraDisconnected,
         FaultKind::NoCameraPermission,
         FaultKind::NoAudioInputPermission,
@@ -400,7 +404,7 @@ fn view_model_covers_spec() {
             | FaultKind::FileNotFound
             | FaultKind::CannotReadFile
             | FaultKind::StatsNotAvailable
-            | FaultKind::MeasurementFailed
+            | FaultKind::AnalysisFailed
             | FaultKind::CameraDisconnected
             | FaultKind::NoCameraPermission
             | FaultKind::NoAudioInputPermission
@@ -424,7 +428,7 @@ fn fault_levels_and_evidence_follow_spec_9_and_7_4() {
         CannotPlayThisFile,
         FileNotFound,
         CannotReadFile,
-        MeasurementFailed,
+        AnalysisFailed,
         CameraDisconnected,
         NoCameraPermission,
         NoAudioInputPermission,
@@ -498,7 +502,7 @@ fn no_audio_is_not_a_fault_kind() {
             | FaultKind::FileNotFound
             | FaultKind::CannotReadFile
             | FaultKind::StatsNotAvailable
-            | FaultKind::MeasurementFailed
+            | FaultKind::AnalysisFailed
             | FaultKind::CameraDisconnected
             | FaultKind::NoCameraPermission
             | FaultKind::NoAudioInputPermission

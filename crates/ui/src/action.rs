@@ -47,7 +47,7 @@ pub enum Action {
     ResetMeters,
     /// The UI also switches its own tab.
     ShowTab(Tab),
-    MeasureFile,
+    AnalyzeFile,
     CancelJob,
     /// Text for the clipboard. COPY AS JSON sends the full ffprobe JSON.
     CopyText(String),

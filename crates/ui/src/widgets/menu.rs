@@ -17,6 +17,7 @@ pub struct Item<'a> {
     label: &'a str,
     enabled: bool,
     key_hint: Option<&'a str>,
+    detail: Option<&'a str>,
 }
 
 impl<'a> Item<'a> {
@@ -25,11 +26,18 @@ impl<'a> Item<'a> {
             label,
             enabled: true,
             key_hint: None,
+            detail: None,
         }
     }
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// A value at the right end of the row, such as a length.
+    pub fn detail(mut self, detail: &'a str) -> Self {
+        self.detail = Some(detail);
         self
     }
 
@@ -149,7 +157,16 @@ impl<'a> Menu<'a> {
         let widest = self
             .items
             .iter()
-            .map(|item| label_width(item.label, f32::INFINITY).x)
+            .map(|item| {
+                let detail = item.detail.map_or(0.0, |d| {
+                    ui.painter()
+                        .layout_no_wrap(d.to_owned(), super::font(&theme::DATA), theme::TEXT)
+                        .size()
+                        .x
+                        + theme::SPACE_5
+                });
+                label_width(item.label, f32::INFINITY).x + detail
+            })
             .fold(0.0, f32::max)
             + 2.0 * pad_x;
         let window = ctx.content_rect();
@@ -241,6 +258,9 @@ impl<'a> Menu<'a> {
                                     .wrap(true)
                                     .selected(self.selected == Some(i))
                                     .enabled(item.enabled);
+                                if let Some(detail) = item.detail {
+                                    button = button.detail(detail);
+                                }
                                 if let Some(hint) = item.key_hint {
                                     button = button.key_hint(hint);
                                 }

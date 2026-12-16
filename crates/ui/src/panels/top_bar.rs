@@ -1,8 +1,8 @@
-//! The top bar of SPEC 7.3: OPEN, name, summary, SETTINGS, CLOSE. The settings are in their own panel.
+//! The top bar of SPEC 7.3: OPEN, name, summary, the analyze slot, SETTINGS, CLOSE. The settings are in their own panel.
 
 use crate::action::Action;
 use crate::labels;
-use crate::model::Session;
+use crate::model::{Job, Session};
 use crate::panels::settings_panel;
 use crate::shell::Cx;
 use crate::theme;
@@ -10,7 +10,10 @@ use crate::widgets::button::{Button, Size};
 use crate::widgets::menu::{Item, Menu};
 use crate::widgets::{Elide, at, elide, font};
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2};
+use egui::{Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
+
+const CARET_WIDTH: f32 = 9.0;
+const CARET_HEIGHT: f32 = 5.0;
 
 fn compact_width(ui: &Ui, label: &str) -> f32 {
     let g = ui
@@ -90,14 +93,155 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     }
     settings_panel::show(ui, cx, settings);
 
-    // The name and summary take the width between OPEN and SETTINGS.
-    name_and_summary(ui, cx, open.right() + pad, settings.left() - pad, cy);
+    // The analyze slot sits left of SETTINGS. It is empty in live mode and in the empty state.
+    let slot_on = cx.vm.session == Session::File;
+    let slot = row(
+        settings.left() - theme::SPACE_5 - theme::ANALYZE_SLOT_WIDTH,
+        theme::ANALYZE_SLOT_WIDTH,
+    );
+    if slot_on {
+        analyze_slot(ui, cx, slot);
+    } else {
+        cx.view.analyze_menu = false;
+    }
+
+    // The name, summary and notice take the width between OPEN and the slot or SETTINGS.
+    let right = if slot_on {
+        slot.left()
+    } else {
+        settings.left()
+    } - pad;
+    let notice = cx.vm.top_bar.notice.clone();
+    let notice_w = notice.as_ref().map_or(0.0, |n| {
+        ui.painter()
+            .layout_no_wrap(n.clone(), font(&theme::LABEL), theme::STATUS_WARN)
+            .size()
+            .x
+            + pad
+    });
+    let end = name_and_summary(ui, cx, open.right() + pad, right - notice_w, cy);
+    if let Some(n) = notice {
+        let g = ui
+            .painter()
+            .layout_no_wrap(n, font(&theme::LABEL), theme::STATUS_WARN);
+        let x = end.unwrap_or(open.right() - pad) + pad;
+        ui.painter()
+            .galley(Pos2::new(x, cy - g.size().y / 2.0), g, theme::STATUS_WARN);
+    }
 }
 
-fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) {
+/// ANALYZE with its menu, or the job name, percentage and CANCEL while the jobs run. The content
+/// is right-aligned inside the fixed slot, so the slot never changes the bar's layout.
+fn analyze_slot(ui: &mut Ui, cx: &mut Cx, slot: Rect) {
+    let running = match &cx.vm.job {
+        Job::Running { percent } => Some(*percent),
+        _ => None,
+    };
+    if let Some(percent) = running {
+        cx.view.analyze_menu = false;
+        let cancel_w = compact_width(ui, labels::CANCEL);
+        let cancel = Rect::from_min_size(
+            Pos2::new(slot.right() - cancel_w, slot.top()),
+            Vec2::new(cancel_w, slot.height()),
+        );
+        if at(ui, cancel, |ui| {
+            Button::new(labels::CANCEL)
+                .size(Size::Compact)
+                .show(ui)
+                .pressed
+        }) {
+            cx.actions.push(Action::CancelJob);
+        }
+        let shown = format!("{:.0} %", percent.clamp(0.0, 100.0));
+        let pct = ui
+            .painter()
+            .layout_no_wrap(shown, font(&theme::DATA), theme::TEXT);
+        let x = cancel.left() - theme::SPACE_4 - pct.size().x;
+        ui.painter().galley(
+            Pos2::new(x, slot.center().y - pct.size().y / 2.0),
+            pct,
+            theme::TEXT,
+        );
+        let name = line(
+            ui,
+            labels::ANALYZE_FILE,
+            &theme::BODY,
+            theme::TEXT,
+            (x - theme::SPACE_4 - slot.left()).max(0.0),
+        );
+        let nx = (x - theme::SPACE_4 - name.size().x).max(slot.left());
+        ui.painter().galley(
+            Pos2::new(nx, slot.center().y - name.size().y / 2.0),
+            name,
+            theme::TEXT,
+        );
+        return;
+    }
+    let w = compact_width(ui, labels::ANALYZE) + CARET_WIDTH + theme::SPACE_3;
+    let button = Rect::from_min_size(
+        Pos2::new(slot.right() - w, slot.top()),
+        Vec2::new(w, slot.height()),
+    );
+    let open = cx.view.analyze_menu;
+    let pressed = at(ui, button, |ui| {
+        Button::new(labels::ANALYZE)
+            .size(Size::Compact)
+            .width(w)
+            .selected(open)
+            .show(ui)
+            .pressed
+    });
+    let color = if open {
+        theme::TEXT_ON_LATCH
+    } else {
+        theme::TEXT
+    };
+    let c = Pos2::new(
+        button.right() - theme::SPACE_4 - CARET_WIDTH / 2.0,
+        button.center().y,
+    );
+    ui.painter().add(Shape::convex_polygon(
+        vec![
+            Pos2::new(c.x - CARET_WIDTH / 2.0, c.y - CARET_HEIGHT / 2.0),
+            Pos2::new(c.x + CARET_WIDTH / 2.0, c.y - CARET_HEIGHT / 2.0),
+            Pos2::new(c.x, c.y + CARET_HEIGHT / 2.0),
+        ],
+        color,
+        Stroke::NONE,
+    ));
+    if pressed {
+        cx.view.analyze_menu = !open;
+    }
+    if cx.view.analyze_menu {
+        analyze_menu(ui, cx, button);
+    }
+}
+
+/// ANALYZE FILE and ANALYZE RANGE, each with the length of its work. The range row stays off
+/// until a range exists.
+fn analyze_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
+    let length = cx.vm.top_bar.file_length.clone();
+    let mut file = Item::new(labels::ANALYZE_FILE).key_hint(labels::HELP_ANALYZE);
+    if let Some(l) = &length {
+        file = file.detail(l);
+    }
+    let out = Menu::new(ui.scope_id().with("analyze_menu"), anchor)
+        .size(Size::Compact)
+        .items(vec![file, Item::new(labels::ANALYZE_RANGE).enabled(false)])
+        .show(ui);
+    if out.chosen == Some(0) {
+        cx.actions.push(Action::AnalyzeFile);
+    }
+    if out.chosen.is_some() || out.dismissed {
+        cx.view.analyze_menu = false;
+    }
+}
+
+/// Returns the right edge of what it drew, or `None` with no name.
+fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) -> Option<f32> {
     let top_bar = &cx.vm.top_bar;
     if top_bar.name.is_empty() {
-        return;
+        return None;
     }
     let avail = (right - left).max(0.0);
     let natural_name = ui
@@ -140,12 +284,15 @@ fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) {
         ui.interact(name_rect, id, Sense::hover())
             .on_hover_text(&top_bar.path);
     }
+    let mut end = name_rect.right();
     if let Some(summary) = &top_bar.summary {
         let x = name_rect.right() + theme::SPACE_5;
         let g = line(ui, summary, &theme::BODY, theme::TEXT_MUTED, right - x);
+        end = x + g.size().x;
         ui.painter()
             .galley(Pos2::new(x, cy - g.size().y / 2.0), g, theme::TEXT_MUTED);
     }
+    Some(end)
 }
 
 /// FILE and CAMERA under OPEN (SPEC 7.3).

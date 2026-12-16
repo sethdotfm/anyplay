@@ -1,0 +1,131 @@
+//! The fact strip under the top bar (SPEC 7.9): eight header facts, each a press to its tab.
+
+use crate::action::Action;
+use crate::model::{FactId, FactValue, Session};
+use crate::shell::Cx;
+use crate::theme;
+use crate::widgets::{focus_ring, font};
+use egui::{
+    Color32, CornerRadius, CursorIcon, Key, PointerButton, Rect, Role, Sense, Stroke, Ui,
+    WidgetInfo, pos2, vec2,
+};
+
+const CAPTION_HEIGHT: f32 = 14.0;
+const VALUE_HEIGHT: f32 = 18.0;
+const ROW_GAP: f32 = theme::SPACE_2;
+/// Between the caption and its tag, so two long words never touch.
+const TAG_GAP: f32 = theme::SPACE_2;
+const DASHES: &str = "--";
+
+/// The eight cells in `FactId::ALL` order. CODEC takes the width the others leave.
+pub fn cell_rects(strip: Rect) -> [Rect; 8] {
+    let pad = theme::FACT_CELL_PAD_X;
+    let fixed: f32 = theme::FACT_CELL_WIDTHS.iter().sum();
+    let codec = (strip.width() - 2.0 * pad - fixed).max(0.0);
+    let mut x = strip.left() + pad;
+    let mut out = [Rect::NOTHING; 8];
+    for (i, rect) in out.iter_mut().enumerate() {
+        let w = if i == 0 {
+            codec
+        } else {
+            theme::FACT_CELL_WIDTHS[i - 1]
+        };
+        *rect = Rect::from_min_size(pos2(x, strip.top()), vec2(w, strip.height()));
+        x += w;
+    }
+    out
+}
+
+pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
+    let empty = cx.vm.session == Session::Empty;
+    let enabled = ui.is_enabled() && !empty;
+    let pad = theme::FACT_CELL_PAD_X;
+    let top = rect.center().y - (CAPTION_HEIGHT + ROW_GAP + VALUE_HEIGHT) / 2.0;
+    for (i, (id, cell_rect)) in FactId::ALL.into_iter().zip(cell_rects(rect)).enumerate() {
+        let cell = cx.vm.fact_strip.cell(id);
+        let response = ui.interact(
+            cell_rect,
+            ui.scope_id().with(("fact", id as u8)),
+            if enabled {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, id.label()));
+        let hovered = enabled && response.hovered();
+        if hovered {
+            ui.painter()
+                .rect_filled(cell_rect, CornerRadius::ZERO, theme::SURFACE_HOVER);
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        // CODEC starts at the strip's own padding, the others inside their cell.
+        let left = if i == 0 {
+            cell_rect.left()
+        } else {
+            cell_rect.left() + pad
+        };
+        let right = cell_rect.right() - pad;
+
+        let caption_color = if enabled {
+            theme::TEXT_MUTED
+        } else {
+            theme::TEXT_DISABLED
+        };
+        let caption =
+            ui.painter()
+                .layout_no_wrap(id.label().to_owned(), font(&theme::LABEL), caption_color);
+        ui.painter().galley(pos2(left, top), caption, caption_color);
+
+        // Tags stack from the right end of the caption row.
+        let mut tag_right = right;
+        for tag in cell.tags.iter().rev() {
+            let color = match (enabled, tag.caution) {
+                (false, _) => theme::TEXT_DISABLED,
+                (true, true) => theme::STATUS_WARN,
+                (true, false) => theme::TEXT_MUTED,
+            };
+            let galley = ui
+                .painter()
+                .layout_no_wrap(tag.text.clone(), font(&theme::TAG), color);
+            let x = tag_right - galley.size().x;
+            let y = top + (CAPTION_HEIGHT - galley.size().y) / 2.0;
+            ui.painter().galley(pos2(x, y), galley, color);
+            tag_right = x - TAG_GAP;
+        }
+
+        let (text, color): (&str, Color32) = match &cell.value {
+            _ if empty => (DASHES, theme::TEXT_DISABLED),
+            FactValue::Text(t) => (t, theme::TEXT),
+            FactValue::NotInHeader => (DASHES, theme::STATUS_WARN),
+            FactValue::NoHeader => (DASHES, theme::TEXT_MUTED),
+        };
+        let value = ui
+            .painter()
+            .layout_no_wrap(text.to_owned(), font(&theme::DATA), color);
+        let y = top + CAPTION_HEIGHT + ROW_GAP + (VALUE_HEIGHT - value.size().y) / 2.0;
+        ui.painter().galley(pos2(left, y), value, color);
+
+        if i + 1 < FactId::ALL.len() {
+            ui.painter().line_segment(
+                [
+                    pos2(cell_rect.right() - 0.5, rect.top() + theme::SPACE_3),
+                    pos2(cell_rect.right() - 0.5, rect.bottom() - theme::SPACE_3),
+                ],
+                Stroke::new(1.0, theme::EDGE_SOFT),
+            );
+        }
+        if enabled && response.has_focus() {
+            focus_ring(ui, cell_rect);
+        }
+        // The press counts when the pointer goes down, as for a tab.
+        let pressed = hovered && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary))
+            || enabled
+                && response.has_focus()
+                && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
+        if pressed {
+            cx.view.tab = id.tab();
+            cx.actions.push(Action::ShowTab(id.tab()));
+        }
+    }
+}

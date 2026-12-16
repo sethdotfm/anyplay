@@ -73,7 +73,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         if tab.channel_peaks.is_empty() && tab.sources.is_empty() {
             return;
         }
-        readout_table::caption(ui, labels::MEASURED);
+        readout_table::caption(ui, labels::ANALYZED);
         if !tab.channel_peaks.is_empty() {
             let lines: Vec<Line> = tab
                 .channel_peaks

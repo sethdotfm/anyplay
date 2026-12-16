@@ -5,6 +5,9 @@ a
 access
 alarm
 allow
+analysis
+analyze
+analyzed
 arrow
 as
 aspect
@@ -12,6 +15,7 @@ assumed
 audio
 available
 backward
+bff
 camera
 can
 cancel
@@ -87,9 +91,6 @@ max
 maxcll
 maxfall
 mean
-measure
-measured
-measurement
 metadata
 min
 mode
@@ -150,6 +151,7 @@ system
 tag
 take
 term
+tff
 than
 the
 this

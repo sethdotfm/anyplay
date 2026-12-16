@@ -57,6 +57,19 @@ fn labels_use_approved_words() {
 }
 
 #[test]
+fn no_label_says_measure() {
+    for (name, text) in labels::all() {
+        assert!(
+            !text.to_lowercase().contains("measur"),
+            "{name} = {text:?} uses the old word family"
+        );
+    }
+    assert_eq!(labels::ANALYZE_FILE, "ANALYZE FILE");
+    assert_eq!(labels::ANALYZED, "ANALYZED");
+    assert_eq!(labels::ANALYSIS_FAILED, "ANALYSIS FAILED");
+}
+
+#[test]
 fn approved_words_have_no_dead_entries() {
     let used: BTreeSet<String> = labels::all().flat_map(|(_, t)| words(t)).collect();
     let dead: Vec<_> = approved().difference(&used).cloned().collect();
