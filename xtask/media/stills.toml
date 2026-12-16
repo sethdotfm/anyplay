@@ -21,6 +21,18 @@ duration_s = 0.04
 args = ["-c:v", "tiff", "-frames:v", "1", "-update", "1"]
 
 [[file]]
+name = "still.dpx"
+video_size = "320x180"
+duration_s = 0.04
+args = ["-c:v", "dpx", "-frames:v", "1", "-update", "1"]
+
+[[file]]
+name = "still.exr"
+video_size = "320x180"
+duration_s = 0.04
+args = ["-c:v", "exr", "-pix_fmt", "gbrpf32le", "-frames:v", "1", "-update", "1"]
+
+[[file]]
 name = "anim.apng"
 video_size = "320x180"
 duration_s = 0.2

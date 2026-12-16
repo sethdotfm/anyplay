@@ -145,3 +145,31 @@ fn vorbis_ogg_has_audio_and_meters() {
 fn dts_has_audio_and_meters() {
     check("dts.mka", None, Some("dts"), "matroska");
 }
+
+/// Every clip of the codec, still, DNx, ProRes and AVI sets opens and plays 1 s with no
+/// CANNOT PLAY THIS FILE. The wide build must decode all of them.
+#[test]
+#[ignore = "long"]
+fn every_sample_plays_without_cannot_play() {
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(media("manifest.json")).unwrap()).unwrap();
+    let mut names: Vec<&str> = manifest["files"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, v)| {
+            ["codecs", "stills", "dnx", "prores", "avi"].contains(&v["set"].as_str().unwrap_or(""))
+        })
+        .map(|(k, _)| k.as_str())
+        .collect();
+    names.sort_unstable();
+    assert!(names.len() >= 30, "only {} samples: {names:?}", names.len());
+    let mut bad = Vec::new();
+    for name in names {
+        let r = std::panic::catch_unwind(|| play_one_second(name, false));
+        if r.is_err() {
+            bad.push(name);
+        }
+    }
+    assert!(bad.is_empty(), "these samples did not play: {bad:?}");
+}
