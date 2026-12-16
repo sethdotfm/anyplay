@@ -33,7 +33,7 @@ pub fn rgb_from_sw(
     let mut rgb = Vec::with_capacity(width * height * 3);
     for row in 0..height {
         let line = &buf[row * stride..row * stride + width * 4];
-        for px in line.chunks_exact(4) {
+        for px in line.as_chunks::<4>().0 {
             match format {
                 SwFormat::Rgb0 => rgb.extend_from_slice(&px[..3]),
                 SwFormat::Bgr0 => rgb.extend_from_slice(&[px[2], px[1], px[0]]),
