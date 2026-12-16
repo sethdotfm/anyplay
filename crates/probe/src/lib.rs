@@ -3,6 +3,7 @@
 
 mod codec;
 mod color;
+mod geometry;
 mod model;
 mod parse;
 mod run;
@@ -11,6 +12,7 @@ mod timecode;
 
 pub use codec::*;
 pub use color::*;
+pub use geometry::*;
 pub use model::*;
 pub use parse::{ParseError, parse_ffprobe};
 pub use run::*;

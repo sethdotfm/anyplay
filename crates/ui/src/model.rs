@@ -425,6 +425,8 @@ pub struct Picture {
     /// The video track has an alpha channel (SPEC 7.15). The ALPHA VIEW control shows only then.
     pub alpha: bool,
     pub alpha_view: AlphaView,
+    /// The safe-area guides show on the picture (SPEC 7.17). The G key toggles them.
+    pub guides: bool,
 }
 
 impl Default for Picture {
@@ -434,6 +436,7 @@ impl Default for Picture {
             error: None,
             alpha: false,
             alpha_view: AlphaView::Fill,
+            guides: false,
         }
     }
 }

@@ -5,8 +5,8 @@ use anyplay_meters::parse::LoudnessSource;
 use anyplay_meters::scan::LoudnessScan;
 use anyplay_player::video_info::VideoReport;
 use anyplay_probe::{
-    ColorReport, Container, FrameRateType, MediaInfo, PacketScan, Rational, TimecodeRate, Track,
-    TrackKind, codec_short_name, color_report, start_timecode,
+    ColorReport, Container, CropRect, FrameRateType, MediaInfo, PacketScan, Rational, TimecodeRate,
+    Track, TrackKind, aspect_conflict, bars, codec_short_name, color_report, start_timecode,
 };
 use anyplay_ui::labels;
 use anyplay_ui::model::{
@@ -23,6 +23,8 @@ pub struct Facts<'a> {
     pub report: Option<&'a VideoReport>,
     pub dropped_frames: u64,
     pub scan: Option<&'a PacketScan>,
+    /// The active picture area of ANALYZE, in frame pixels.
+    pub crop: Option<CropRect>,
     pub loudness: Option<&'a LoudnessScan>,
     /// The monitor pair, for the caption of a pair source.
     pub pair: (u32, u32),
@@ -250,14 +252,41 @@ fn scan_field(v: &anyplay_probe::VideoInfo) -> Field {
     }
 }
 
-fn video_track(t: &Track, scan: Option<&PacketScan>) -> Option<VideoTrack> {
+/// The active picture and the bars around it, from the crop step of ANALYZE.
+fn active_picture_rows(width: u32, height: u32, crop: CropRect) -> [Row; 2] {
+    let b = bars(width, height, crop);
+    let sides: Vec<String> = [
+        (labels::TOP, b.top),
+        (labels::BOTTOM, b.bottom),
+        (labels::SIDE_LEFT, b.left),
+        (labels::SIDE_RIGHT, b.right),
+    ]
+    .into_iter()
+    .filter(|(_, px)| *px > 0)
+    .map(|(name, px)| format!("{name} {px}"))
+    .collect();
+    let bars_value = if b.is_none() {
+        Field::None
+    } else {
+        Field::Measured(sides.join(" "))
+    };
+    [
+        Row::new(
+            labels::ACTIVE_PICTURE,
+            Field::Measured(format!("{} \u{d7} {}", crop.width, crop.height)),
+        ),
+        Row::new(labels::BARS, bars_value),
+    ]
+}
+
+fn video_track(t: &Track, scan: Option<&PacketScan>, crop: Option<CropRect>) -> Option<VideoTrack> {
     let v = t.video()?;
     let size = match (v.width, v.height) {
         (Some(w), Some(h)) => Field::Header(format!("{w} \u{d7} {h}")),
         _ => Field::NotInHeader,
     };
     let scan_text = scan_field(v);
-    let rows = vec![
+    let mut rows = vec![
         Row::new(
             labels::CODEC,
             header(t.codec_long_name.clone().or(t.codec_name.clone())),
@@ -273,6 +302,10 @@ fn video_track(t: &Track, scan: Option<&PacketScan>) -> Option<VideoTrack> {
             header(v.display_aspect_ratio.map(aspect_text)),
         ),
         Row::new(
+            labels::PIXEL_ASPECT,
+            header(v.sample_aspect_ratio.map(aspect_text)),
+        ),
+        Row::new(
             labels::FRAME_RATE,
             header(v.avg_frame_rate.or(v.r_frame_rate).map(rate_text)),
         ),
@@ -283,6 +316,16 @@ fn video_track(t: &Track, scan: Option<&PacketScan>) -> Option<VideoTrack> {
         ),
         Row::new(labels::PIXEL_FORMAT, header(v.pix_fmt.clone())),
     ];
+    // The header DAR and the frame size with the SAR disagree: one caution row says so.
+    if aspect_conflict(v) {
+        rows.push(Row::new(
+            labels::CHECK,
+            Field::Header(labels::ASPECT_CONFLICT.to_owned()),
+        ));
+    }
+    if let (Some(c), Some(w), Some(h)) = (crop, v.width, v.height) {
+        rows.extend(active_picture_rows(w, h, c));
+    }
     let measured_type = scan
         .and_then(|s| s.track(t.index))
         .and_then(|s| s.video.as_ref())
@@ -544,7 +587,7 @@ pub fn tabs(f: &Facts) -> Tabs {
     if let Some(m) = f.media {
         tabs.video.tracks = m
             .video_tracks()
-            .filter_map(|t| video_track(t, f.scan))
+            .filter_map(|t| video_track(t, f.scan, f.crop))
             .collect();
         tabs.metadata = metadata_tab(m);
     }
@@ -555,6 +598,17 @@ pub fn tabs(f: &Facts) -> Tabs {
         tabs.video.hardware_decoder = Some(r.decoder.name.clone());
     }
     tabs
+}
+
+/// The display aspect after the frame size, or CONFLICT when the header's two values differ.
+fn dar_tag(video: Option<&anyplay_probe::VideoInfo>) -> Vec<FactTag> {
+    let Some(v) = video else { return Vec::new() };
+    if aspect_conflict(v) {
+        return vec![FactTag::new(labels::CONFLICT)];
+    }
+    v.display_aspect_ratio
+        .map(|d| vec![FactTag::new(&aspect_text(d))])
+        .unwrap_or_default()
 }
 
 fn fact(id: FactId, value: Option<String>, tags: Vec<FactTag>) -> FactCell {
@@ -723,7 +777,7 @@ pub fn fact_strip(f: &Facts) -> FactStrip {
                 video
                     .and_then(|v| v.width.zip(v.height))
                     .map(|(w, h)| format!("{w}\u{d7}{h}")),
-                Vec::new(),
+                dar_tag(video),
             ),
             fact(
                 FactId::FrameRate,

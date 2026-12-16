@@ -5,8 +5,8 @@ use crate::empty;
 use crate::labels;
 use crate::model::{EventKind, Mode, Session, Tab, ViewModel};
 use crate::panels::{
-    alarm_sidebar, alpha_view, drop_overlay, error_text, fact_strip, loudness, meters, tabs,
-    timeline, top_bar, transport,
+    alarm_sidebar, alpha_view, drop_overlay, error_text, fact_strip, guides, loudness, meters,
+    tabs, timeline, top_bar, transport,
 };
 use crate::theme;
 use egui::{Align, Color32, CursorIcon, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, vec2};
@@ -351,6 +351,7 @@ impl Shell {
         } else {
             error_text::show(&mut picture, &mut cx, regions.picture);
             alpha_view::show(&mut picture, &mut cx, regions.picture);
+            guides::show(&mut picture, &mut cx, regions.picture);
         }
 
         // The other regions are disabled in the Empty state and keep their place.

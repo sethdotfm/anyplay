@@ -242,6 +242,23 @@ labels! {
         RUNTIME_LOAD_FAILED = "ANYPLAY CANNOT OPEN THE WINDOW. FILE ERROR: {file}. COPY THE WHOLE ANYPLAY FOLDER AGAIN.";
     }
 
+    // Picture geometry (SPEC 7.8, 7.17).
+    GEOMETRY {
+        PIXEL_ASPECT = "PIXEL ASPECT";
+        ACTIVE_PICTURE = "ACTIVE PICTURE";
+        BARS = "BARS";
+        CHECK = "CHECK";
+        CONFLICT = "CONFLICT";
+        ASPECT_CONFLICT = "ASPECT CONFLICT";
+        FIELD_CONFLICT = "FIELD ORDER CONFLICT";
+        ACTION_SAFE = "ACTION SAFE";
+        TITLE_SAFE = "TITLE SAFE";
+        TOP = "TOP";
+        BOTTOM = "BOTTOM";
+        SIDE_LEFT = "LEFT";
+        SIDE_RIGHT = "RIGHT";
+    }
+
     // Key names for hover text (SPEC 4.3, 7.1).
     KEYS {
         KEY_SPACE = "Space";
@@ -258,6 +275,7 @@ labels! {
         KEY_O = "O";
         KEY_W = "W";
         KEY_A = "A";
+        KEY_G = "G";
     }
 }
 
@@ -272,7 +290,7 @@ pub const fn modifier() -> &'static str {
 
 /// Every label, for the tests.
 pub fn all() -> impl Iterator<Item = (&'static str, &'static str)> {
-    [BUTTONS, STATES, CAPTIONS, LINES, KEYS]
+    [BUTTONS, STATES, CAPTIONS, LINES, GEOMETRY, KEYS]
         .into_iter()
         .flatten()
         .copied()

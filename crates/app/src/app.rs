@@ -70,6 +70,7 @@ pub struct AnyPlay {
     trace: bool,
     trace_printed: bool,
     alpha_view: AlphaView,
+    guides: bool,
     persist: Persist,
     /// What the next player is made with. Read when a player is made, never by a running one.
     options: Arc<Mutex<Options>>,
@@ -392,6 +393,7 @@ impl AnyPlay {
             trace: std::env::var_os("ANYPLAY_TRACE").is_some_and(|v| !v.is_empty() && v != "0"),
             trace_printed: false,
             alpha_view: AlphaView::Fill,
+            guides: false,
             persist,
             options,
             audio_devices,
@@ -506,6 +508,7 @@ impl AnyPlay {
             Action::RefreshAudioOutputs => self.audio_devices = settings::audio_devices(),
             // View state that the paint needs, so it lives here. Kept until the window closes.
             Action::SetAlphaView(v) => self.alpha_view = v,
+            Action::SetGuides(on) => self.guides = on,
             Action::SetSetting(s) => {
                 change_setting(
                     &mut self.persist,
@@ -805,6 +808,7 @@ impl eframe::App for AnyPlay {
         );
         vm.drop = crate::drop::hover(&ctx, || crate::drop::native_pointer(&ctx));
         vm.picture.alpha_view = self.alpha_view;
+        vm.picture.guides = self.guides;
         let out = self.shell.show(ui, &vm);
         // Above the shell's fills and below its overlays, which are in the Foreground order.
         let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::NULL.with("video"));

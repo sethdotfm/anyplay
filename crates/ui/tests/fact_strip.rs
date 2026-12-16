@@ -267,3 +267,16 @@ fn empty_fact_cells_show_no_value() {
         assert_eq!(c, theme::TEXT_DISABLED, "{t} is not disabled text");
     }
 }
+
+#[test]
+fn fact_strip_shows_dar() {
+    let mut facts = header_facts();
+    facts.cells[1].tags = vec![FactTag::new("16:9")];
+    let h = strip(file_with(facts), W1440);
+    assert!(texts(&h).iter().any(|t| t == "16:9"));
+    // A header conflict replaces the DAR with a caution word.
+    let mut facts = header_facts();
+    facts.cells[1].tags = vec![FactTag::new(labels::CONFLICT)];
+    let h = strip(file_with(facts), W1440);
+    assert_eq!(text_color(&h, labels::CONFLICT), Some(theme::STATUS_WARN));
+}

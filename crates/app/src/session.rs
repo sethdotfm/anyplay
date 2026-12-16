@@ -750,6 +750,7 @@ impl Session {
             report: self.report.as_ref(),
             dropped_frames: dropped,
             scan: packets.as_deref(),
+            crop: m.as_ref().and_then(|m| m.active_picture),
             loudness: loudness.as_deref(),
             pair: self
                 .audio
