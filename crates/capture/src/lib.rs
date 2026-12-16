@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 mod access;
+pub mod color;
 #[cfg(target_os = "macos")]
 mod macos;
 mod modes;

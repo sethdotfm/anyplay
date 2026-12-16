@@ -1009,6 +1009,11 @@ impl Session {
         }
     }
 
+    /// What the player decided for the picture: size, pixel format and color.
+    pub fn video_report(&self) -> Option<&VideoReport> {
+        self.report.as_ref()
+    }
+
     /// The video failure that the audio-only session shows in the picture area.
     pub fn live_video_fault(&self) -> Option<&LiveError> {
         self.live.video_fault.as_ref()

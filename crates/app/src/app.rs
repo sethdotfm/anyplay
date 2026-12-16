@@ -308,7 +308,21 @@ fn live_view_model(
         picture.error = Some((Fault::new(kind.clone()), reason));
         vm.faults.push(Fault::new(kind));
     }
+    let color = {
+        let report = session.video_report();
+        let none = anyplay_probe::PlayerColor::default();
+        crate::live_color::live_color(&crate::live_color::LiveColorInput {
+            player: report.map_or(&none, |r| &r.color),
+            pixel_format: report.and_then(|r| r.pixel_format.as_deref()),
+            height: report
+                .map(|r| r.height)
+                .or_else(|| session.live_mode().map(|m| m.height)),
+            display_correction: correction,
+        })
+    };
+    vm.tabs.color = color.tab;
     vm.fact_strip = crate::info::live_fact_strip(session.live_mode());
+    vm.fact_strip.cells.push(color.cell);
     vm.picture = picture;
     vm.faults.extend(file.faults);
     vm.marks = file.marks;
