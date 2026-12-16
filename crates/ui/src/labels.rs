@@ -181,6 +181,7 @@ labels! {
         ZONE_CLOSES_FILE = "Closes the current file.";
         ZONE_KEEPS_FILE = "Keeps the current file open.";
         HWDEC_NOTE = "Applies at the next open.";
+        HELP_SPEED = "Drag to set the speed. Press two times to set 1\u{00d7}.";
         HELP_CAMERA_MAC = "Open System Settings, then Privacy and Security, then Camera.";
         HELP_CAMERA_WINDOWS = "Open Settings, then Privacy and security, then Camera.";
         HELP_AUDIO_INPUT_MAC = "Open System Settings, then Privacy and Security, then Microphone.";

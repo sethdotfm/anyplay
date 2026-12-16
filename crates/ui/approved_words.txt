@@ -175,6 +175,9 @@ privacy
 security
 microphone
 esc
+drag
+two
+times
 # Window error box (Windows)
 anyplay
 pc

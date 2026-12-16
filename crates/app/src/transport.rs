@@ -1,6 +1,7 @@
 //! Transport commands, the transport state that the view model shows, and the timecode and
 //! frame number readout of SPEC 4.4.
 
+use anyplay_player::{Backend, Error, Transport};
 use anyplay_probe::{Rational, Timecode, TimecodeRate, frame_number_at, frame_number_from_time};
 use std::sync::Arc;
 
@@ -24,6 +25,35 @@ pub enum Cmd {
     SeekTo(f64),
     /// Seconds. The pointer drags on the timeline: the seeks are rate limited.
     Scrub(f64),
+    /// The speed button. Negative is backward. While stopped it is the speed of the next PLAY.
+    SetSpeed(f32),
+}
+
+/// Sends one command to the transport of a file. A camera takes none: the caller checks.
+pub fn apply(t: &mut Transport, b: &impl Backend, cmd: Cmd, now: f64) -> Result<(), Error> {
+    match cmd {
+        Cmd::Toggle => t.toggle(b, now),
+        Cmd::Play => t.play(b, now),
+        Cmd::ShuttleForward => t.press_l(b, now),
+        Cmd::PlayBackward => t.press_j(b, now),
+        Cmd::Stop => t.stop(b, now),
+        Cmd::StepForward => t.step_forward(b, now),
+        Cmd::StepBack => t.step_back(b, now),
+        Cmd::GoToStart => t.go_to_start(b, now),
+        Cmd::GoToEnd => t.go_to_end(b, now),
+        Cmd::SeekTo(s) | Cmd::Scrub(s) => t.seek(b, s, now),
+        Cmd::SetSpeed(s) => t.set_speed(b, s, now),
+    }
+}
+
+/// The transport state of a file for the view model.
+pub fn state_of(t: &Transport, position: f64, duration: f64) -> TransportState {
+    TransportState {
+        playing: t.shuttle().is_playing(),
+        speed: t.speed(),
+        position,
+        duration,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

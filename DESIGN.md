@@ -86,6 +86,13 @@ components:
   button-transport-play:
     height: "64px"
     width: "112px"
+  button-speed:
+    backgroundColor: "{colors.control}"
+    textColor: "{colors.text-primary}"
+    typography: "{typography.readout}"
+    rounded: "{rounded.md}"
+    height: "64px"
+    width: "64px"
   button-compact:
     height: "40px"
     padding: "0 12px"
@@ -120,7 +127,7 @@ components:
 
 # Design System: AnyPlay
 
-Reference render: `docs/design/mock.html` (serve `docs/design/` over HTTP; states `#main`, `#normal`, `#empty`, `#drop`, `#live`). All values in it are synthetic. Egui code keeps these tokens in `crates/ui/src/theme.rs`; that file and this one change together.
+Reference render: `docs/design/mock.html` (serve `docs/design/` over HTTP; states `#main`, `#normal`, `#empty`, `#drop`, `#live`, `#speed`). All values in it are synthetic. Egui code keeps these tokens in `crates/ui/src/theme.rs`; that file and this one change together.
 
 ## Overview
 
@@ -209,6 +216,7 @@ Radius 4px on controls and cells, 2px on small tags and channel labels, 8px on d
 ## Components
 
 - **Button**: 48px default, 40px compact (top bar, tabs, mode row), 64px transport. States: default, hover (lighter control), pressed (control-hover plus 1px text-primary border), selected (cyan text and border), focus (2px cyan ring, 2px offset), disabled (disabled text, no hover).
+- **Speed button**: 64 × 64px at the right end of the transport band. The SPEED caption (label, text-secondary) sits over the value (readout, text-primary); a value wider than the button, such as −2.75×, drops to the data size. Button states apply; it shows the selected state while its menu is open, and the cursor is a horizontal resize arrow during a drag. Drag changes the speed in 0.25× steps, click opens the speed menu above the button (48px default buttons in a panel with a 1px divider border), double click sets 1×.
 - **Fault strip (annunciators)**: in a normal state one dark "NO FAULTS" annunciator. Each fault is a 40px amber or red annunciator with a STE label; pressing it opens the panel or seeks to the time of the fault.
 - **Meter channel**: clip light, bar (peak, RMS, hold, −20 dBFS reference line), channel number, monitor marker (L/R). Silent channel: number in amber. Muted: bar at 35% and number struck through. Soloed: number on cyan.
 - **Mode row**: SOLO, MUTE, MONITOR, RESET. The selected mode decides what a press on a channel does.

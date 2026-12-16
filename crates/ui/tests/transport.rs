@@ -3,8 +3,8 @@ mod common;
 use anyplay_ui::action::Action;
 use anyplay_ui::model::*;
 use anyplay_ui::panels::{timeline, transport};
-use anyplay_ui::shell::Regions;
-use anyplay_ui::{labels, testing, theme};
+use anyplay_ui::shell::{Cx, Regions, ViewState, child_ui};
+use anyplay_ui::{fonts, labels, testing, theme};
 use common::*;
 use egui::{Pos2, Rect, vec2};
 use egui_kittest::{Harness, kittest::Queryable};
@@ -504,4 +504,389 @@ fn timeline_draws_the_tick_labels_in_text_secondary() {
     // No duration, no labels (the Empty state).
     let h = line(testing::empty(), W1440);
     assert!(!texts(&h).iter().any(|t| t.contains(':')));
+}
+
+// The speed button. These tests step one frame at a time with a short frame time, so the
+// double-click window (egui's 0.3 s) is measured in frames that the test controls.
+
+const DT: f32 = 0.05;
+const DOUBLE_CLICK: f32 = 0.3;
+const MENU: [(f32, &str); 6] = [
+    (0.25, "0.25\u{00d7}"),
+    (0.5, "0.5\u{00d7}"),
+    (1.0, "1\u{00d7}"),
+    (1.5, "1.5\u{00d7}"),
+    (2.0, "2\u{00d7}"),
+    (4.0, "4\u{00d7}"),
+];
+
+/// The panel harness of `common` with a fixed frame time.
+fn harness_dt<'a>(
+    vm: ViewModel,
+    size: [f32; 2],
+    pick: Pick,
+    show: Show,
+    dt: f32,
+) -> Harness<'a, Panel> {
+    Harness::builder()
+        .with_size(size)
+        .with_step_dt(dt)
+        .with_accessibility_check(false)
+        .with_context_setup(|ctx| {
+            theme::apply(ctx);
+            fonts::install(ctx);
+        })
+        .build_ui_state(
+            move |ui, panel| {
+                let rect = pick(&Regions::of(ui.ctx().content_rect()));
+                let mut out = Vec::new();
+                {
+                    let mut cx = Cx::new(&panel.vm, &mut panel.view, &mut out);
+                    let mut child = child_ui(ui, rect, true);
+                    show(&mut child, &mut cx, rect);
+                }
+                panel.actions.extend(out);
+            },
+            Panel {
+                vm,
+                view: ViewState::default(),
+                actions: Vec::new(),
+            },
+        )
+}
+
+fn speed_band<'a>(speed: f32, size: [f32; 2]) -> Harness<'a, Panel> {
+    let mut vm = testing::normal_file();
+    vm.transport.speed = speed;
+    vm.transport.playing = true;
+    let mut h = harness_dt(vm, size, |r| r.transport, transport::show, DT);
+    h.run();
+    h
+}
+
+fn speed_button(h: &Harness<Panel>) -> Rect {
+    h.get_by_label(labels::SPEED).rect()
+}
+
+/// Runs `n` frames with no input.
+fn frames(h: &mut Harness<Panel>, n: usize) {
+    for _ in 0..n {
+        h.step();
+    }
+}
+
+fn press(h: &mut Harness<Panel>, p: Pos2) {
+    h.hover_at(p);
+    h.step();
+    h.drag_at(p);
+    h.step();
+}
+
+fn move_to(h: &mut Harness<Panel>, p: Pos2) {
+    h.hover_at(p);
+    h.step();
+}
+
+fn release(h: &mut Harness<Panel>, p: Pos2) {
+    h.drop_at(p);
+    h.step();
+}
+
+fn click(h: &mut Harness<Panel>, p: Pos2) {
+    press(h, p);
+    release(h, p);
+}
+
+fn speeds(h: &Harness<Panel>) -> Vec<f32> {
+    h.state()
+        .actions
+        .iter()
+        .map(|a| match a {
+            Action::SetSpeed(s) => *s,
+            other => panic!("not a speed: {other:?}"),
+        })
+        .collect()
+}
+
+fn menu_open(h: &Harness<Panel>) -> bool {
+    let shown = MENU
+        .iter()
+        .filter(|(_, l)| h.query_by_label(l).is_some())
+        .count();
+    assert!(shown == 0 || shown == MENU.len(), "{shown} menu entries");
+    assert_eq!(h.state().view.speed_menu, shown > 0, "view state and menu");
+    shown > 0
+}
+
+/// Frames after a release that still end inside the double-click window.
+fn frames_inside_window() -> usize {
+    (DOUBLE_CLICK / DT) as usize - 2
+}
+
+#[test]
+fn speed_drag_right_raises_speed_in_steps() {
+    let mut h = speed_band(1.0, W1440);
+    let c = speed_button(&h).center();
+    press(&mut h, c);
+    move_to(&mut h, c + vec2(11.0, 0.0));
+    assert!(speeds(&h).is_empty(), "less than one 12 px step");
+    move_to(&mut h, c + vec2(12.0, 0.0));
+    move_to(&mut h, c + vec2(30.0, 0.0));
+    move_to(&mut h, c + vec2(36.0, 0.0));
+    move_to(&mut h, c + vec2(-12.0, 0.0));
+    release(&mut h, c + vec2(-12.0, 0.0));
+    assert_eq!(speeds(&h), [1.25, 1.5, 1.75, 0.75]);
+    frames(&mut h, 10);
+    assert!(!menu_open(&h), "a drag never opens the menu");
+    assert!(h.state().view.speed_drag.is_none());
+
+    // A drag that starts while playing backward keeps the sign: right is faster backward.
+    let mut h = speed_band(-2.0, W1440);
+    let c = speed_button(&h).center();
+    press(&mut h, c);
+    move_to(&mut h, c + vec2(24.0, 0.0));
+    move_to(&mut h, c + vec2(-12.0, 0.0));
+    release(&mut h, c + vec2(-12.0, 0.0));
+    assert_eq!(speeds(&h), [-2.5, -1.75]);
+
+    // The same works at the smallest window, where the band is tight.
+    let mut h = speed_band(1.0, W1280);
+    let c = speed_button(&h).center();
+    press(&mut h, c);
+    move_to(&mut h, c + vec2(24.0, 0.0));
+    release(&mut h, c + vec2(24.0, 0.0));
+    assert_eq!(speeds(&h), [1.5]);
+}
+
+#[test]
+fn speed_drag_clamps_to_range() {
+    let mut h = speed_band(1.0, W1440);
+    let c = speed_button(&h).center();
+    press(&mut h, c);
+    for x in [100.0, 400.0, 1000.0] {
+        move_to(&mut h, Pos2::new(c.x + x, c.y));
+    }
+    assert_eq!(speeds(&h).last(), Some(&4.0), "4x at most");
+    for x in [-100.0, -400.0, -1000.0] {
+        move_to(&mut h, Pos2::new(c.x + x, c.y));
+    }
+    release(&mut h, Pos2::new(c.x - 1000.0, c.y));
+    assert_eq!(speeds(&h).last(), Some(&0.25), "0.25x at least");
+    assert!(
+        speeds(&h).iter().all(|s| (0.25..=4.0).contains(s)),
+        "{:?}",
+        speeds(&h)
+    );
+    // Each value is sent once: the same step does not repeat.
+    let all = speeds(&h);
+    assert!(all.windows(2).all(|w| w[0] != w[1]), "{all:?}");
+
+    // J at 8x is past the range: a drag starts from 4x backward and stays in range.
+    let mut h = speed_band(-8.0, W1440);
+    let c = speed_button(&h).center();
+    press(&mut h, c);
+    move_to(&mut h, c + vec2(-12.0, 0.0));
+    move_to(&mut h, c + vec2(48.0, 0.0));
+    release(&mut h, c + vec2(48.0, 0.0));
+    assert_eq!(speeds(&h), [-3.75, -4.0]);
+}
+
+#[test]
+fn speed_small_press_is_a_click() {
+    for (dx, dy) in [(3.0, 0.0), (-3.0, 2.0), (0.0, 3.5)] {
+        let mut h = speed_band(1.0, W1440);
+        let c = speed_button(&h).center();
+        press(&mut h, c);
+        move_to(&mut h, c + vec2(dx, dy));
+        release(&mut h, c + vec2(dx, dy));
+        assert!(speeds(&h).is_empty(), "({dx}, {dy}) changed the speed");
+        frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
+        assert!(menu_open(&h), "({dx}, {dy}) is a click and opens the menu");
+    }
+    // 4 px of travel starts the drag: no step yet, and no menu.
+    let mut h = speed_band(1.0, W1440);
+    let c = speed_button(&h).center();
+    press(&mut h, c);
+    move_to(&mut h, c + vec2(4.0, 0.0));
+    release(&mut h, c + vec2(4.0, 0.0));
+    frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
+    assert!(speeds(&h).is_empty());
+    assert!(!menu_open(&h), "a 4 px drag is not a click");
+}
+
+#[test]
+fn speed_click_opens_menu_after_double_click_time() {
+    let mut h = speed_band(1.0, W1440);
+    let c = speed_button(&h).center();
+    click(&mut h, c);
+    // egui has already reported the click here. The menu waits, because a second press may follow.
+    assert!(!menu_open(&h), "the menu opened on the first click");
+    frames(&mut h, frames_inside_window());
+    assert!(
+        !menu_open(&h),
+        "the menu opened inside the double-click time"
+    );
+    frames(&mut h, 3);
+    assert!(menu_open(&h), "no menu after the double-click time");
+    assert!(speeds(&h).is_empty(), "a click alone sets no speed");
+    // The menu sits above the button, inside the window, in menu order.
+    let mut h = speed_band(1.0, W1280);
+    let b = speed_button(&h);
+    click(&mut h, b.center());
+    frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
+    assert!(menu_open(&h));
+    let rects: Vec<Rect> = MENU.iter().map(|(_, l)| h.get_by_label(l).rect()).collect();
+    for r in &rects {
+        assert!(r.bottom() <= b.top(), "{r:?} covers the button {b:?}");
+        assert!(
+            r.right() <= W1280[0] && r.top() >= 0.0,
+            "{r:?} off the window"
+        );
+        assert!(
+            r.height() >= theme::BUTTON_HEIGHT,
+            "used during playback: 48 px"
+        );
+    }
+    assert!(rects.windows(2).all(|w| w[0].bottom() <= w[1].top()));
+    // The current speed is the selected entry.
+    assert!(strokes_at(&h, h.get_by_label("1\u{00d7}").rect()).contains(&theme::SELECT_CYAN));
+    assert!(!strokes_at(&h, h.get_by_label("2\u{00d7}").rect()).contains(&theme::SELECT_CYAN));
+    // While the menu is open the button shows the selected state.
+    assert!(strokes_at(&h, b).contains(&theme::SELECT_CYAN));
+}
+
+#[test]
+fn speed_menu_pick_sets_speed() {
+    for (value, label) in MENU {
+        let mut h = speed_band(1.0, W1440);
+        let c = speed_button(&h).center();
+        click(&mut h, c);
+        frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
+        assert!(menu_open(&h));
+        h.get_by_label(label).click();
+        h.run();
+        assert_eq!(speeds(&h), [value], "{label}");
+        assert!(!menu_open(&h), "{label}: the menu stays open");
+    }
+    // A press outside closes the menu and sets nothing.
+    let mut h = speed_band(1.0, W1440);
+    let c = speed_button(&h).center();
+    click(&mut h, c);
+    frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
+    let outside = region(W1440).picture.center();
+    click(&mut h, outside);
+    assert!(!menu_open(&h));
+    // A press on the button closes it too, and that click does not open it again.
+    click(&mut h, c);
+    frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
+    assert!(menu_open(&h));
+    click(&mut h, c);
+    frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
+    assert!(!menu_open(&h), "the closing click opened the menu again");
+    // Esc closes it.
+    click(&mut h, c);
+    frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
+    assert!(menu_open(&h));
+    h.key_press(egui::Key::Escape);
+    h.step();
+    assert!(!menu_open(&h));
+    assert!(speeds(&h).is_empty());
+}
+
+#[test]
+fn speed_double_click_resets_to_1x_without_menu() {
+    for speed in [2.0, 0.25, -4.0] {
+        let mut h = speed_band(speed, W1440);
+        let c = speed_button(&h).center();
+        click(&mut h, c);
+        click(&mut h, c);
+        assert_eq!(speeds(&h), [1.0], "from {speed}");
+        frames(&mut h, 2 * (DOUBLE_CLICK / DT) as usize);
+        assert!(
+            !menu_open(&h),
+            "from {speed}: the double click opened the menu"
+        );
+        assert_eq!(speeds(&h), [1.0]);
+    }
+    // A second click after the window is a new click: the first one has opened the menu by then.
+    let mut h = speed_band(2.0, W1440);
+    let c = speed_button(&h).center();
+    click(&mut h, c);
+    frames(&mut h, (DOUBLE_CLICK / DT) as usize + 2);
+    assert!(menu_open(&h));
+    assert!(speeds(&h).is_empty());
+}
+
+#[test]
+fn speed_readout_shows_the_model_speed() {
+    // The button shows what the model says, so J, K and L presses show in it.
+    for (speed, text) in [
+        (1.0, "1\u{00d7}"),
+        (2.0, "2\u{00d7}"),
+        (8.0, "8\u{00d7}"),
+        (-4.0, "\u{2212}4\u{00d7}"),
+        (0.75, "0.75\u{00d7}"),
+        (-2.75, "\u{2212}2.75\u{00d7}"),
+    ] {
+        for size in [W1440, W1280] {
+            let h = speed_band(speed, size);
+            let b = speed_button(&h);
+            let rects = text_rects(&h);
+            let value = rects.iter().find(|(t, _)| t == text);
+            let (_, r) = value.unwrap_or_else(|| panic!("{text} in {rects:?}"));
+            assert!(b.contains_rect(*r), "{size:?}: {text} {r:?} outside {b:?}");
+            let (_, cap) = rects.iter().find(|(t, _)| t == labels::SPEED).unwrap();
+            assert!(b.contains_rect(*cap), "{size:?}: caption outside {b:?}");
+        }
+    }
+    assert_eq!(transport::speed_text(0.25), "0.25\u{00d7}");
+    assert_eq!(transport::speed_text(1.75), "1.75\u{00d7}");
+}
+
+#[test]
+fn speed_button_size_and_place() {
+    for size in [W1440, W1280] {
+        let h = speed_band(1.0, size);
+        let b = speed_button(&h);
+        assert_eq!(
+            (b.width(), b.height()),
+            (theme::BUTTON_SPEED_WIDTH, theme::BUTTON_TRANSPORT_HEIGHT)
+        );
+        let r = region(size).transport;
+        assert_eq!(
+            b.right(),
+            r.right() - theme::S3,
+            "{size:?}: at the right end"
+        );
+        assert_eq!(b.center().y, r.center().y);
+    }
+    // Disabled in live: no button to press.
+    let mut h = band(testing::live(), W1440);
+    h.run();
+    assert!(h.query_by_label(labels::SPEED).is_none());
+}
+
+#[test]
+fn readout_fits_beside_the_speed_button_with_vfr_mark() {
+    for size in [W1440, W1280] {
+        let mut vm = drop_frame();
+        vm.transport.timecode = "~10:04:41;13".into();
+        let mut h = band(vm, size);
+        h.run();
+        let b = speed_button(&h);
+        let buttons_right = h.get_by_label(labels::STEP_FORWARD).rect().right();
+        for (text, rect) in text_rects(&h) {
+            if b.contains_rect(rect) {
+                continue;
+            }
+            assert!(
+                rect.right() <= b.left(),
+                "{size:?}: {text:?} runs under the speed button"
+            );
+            assert!(
+                rect.left() >= buttons_right,
+                "{size:?}: {text:?} overlaps the buttons"
+            );
+        }
+    }
 }

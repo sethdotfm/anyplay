@@ -16,6 +16,10 @@ pub const SPEEDS: [u32; 4] = [1, 2, 4, 8];
 /// Audio plays with pitch correction up to this speed (SPEC section 4.3).
 pub const MAX_AUDIO_SPEED: u32 = 2;
 
+/// Range of a speed set from the speed button (SPEC section 4.3).
+pub const MIN_SET_SPEED: f32 = 0.25;
+pub const MAX_SET_SPEED: f32 = 4.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shuttle {
     Stopped,
@@ -24,11 +28,25 @@ pub enum Shuttle {
 }
 
 fn faster(speed: u32) -> u32 {
+    faster_than(speed as f32)
+}
+
+/// The next shuttle step above a speed, so L from 0.5x goes to 1x.
+fn faster_than(speed: f32) -> u32 {
     SPEEDS
         .iter()
         .copied()
-        .find(|&s| s > speed)
+        .find(|&s| s as f32 > speed)
         .unwrap_or(*SPEEDS.last().unwrap())
+}
+
+/// The shuttle step at or below a set speed. Only bookkeeping: mpv gets the set speed.
+fn step_at(speed: f32) -> u32 {
+    SPEEDS
+        .iter()
+        .copied()
+        .rfind(|&s| s as f32 <= speed)
+        .unwrap_or(SPEEDS[0])
 }
 
 impl Shuttle {
@@ -151,6 +169,9 @@ impl Backend for Core {
 pub struct Transport {
     shuttle: Shuttle,
     seeks: SeekCoalescer,
+    /// Magnitude set from the speed button. `None` plays at the shuttle step. J and L clear it,
+    /// STOP keeps it for the next PLAY.
+    set_speed: Option<f32>,
     /// Seconds in one frame of the loaded file.
     frame_s: Option<f64>,
     /// Backward shuttle: the playhead that the seeks chase.
@@ -170,6 +191,7 @@ impl Transport {
         Transport {
             shuttle: Shuttle::Stopped,
             seeks: SeekCoalescer::default(),
+            set_speed: None,
             frame_s: None,
             back_pos: 0.0,
             last_tick: None,
@@ -186,8 +208,21 @@ impl Transport {
         self.shuttle
     }
 
+    /// Sound is on only for forward play up to 2x, also at a set speed.
     pub fn audio_on(&self) -> bool {
-        self.shuttle.audio_on()
+        matches!(self.shuttle, Shuttle::Forward(_)) && self.magnitude() <= MAX_AUDIO_SPEED as f32
+    }
+
+    fn magnitude(&self) -> f32 {
+        self.set_speed.unwrap_or(self.shuttle.speed() as f32)
+    }
+
+    /// The speed the readout shows. Negative is backward. While stopped it is the speed of the next PLAY.
+    pub fn speed(&self) -> f32 {
+        match self.shuttle {
+            Shuttle::Backward(_) => -self.magnitude(),
+            _ => self.magnitude(),
+        }
     }
 
     pub fn frame_duration(&self) -> Option<f64> {
@@ -202,6 +237,7 @@ impl Transport {
     /// Resets for a new file and reads its frame duration.
     pub fn file_loaded(&mut self, b: &impl Backend) {
         self.shuttle = Shuttle::Stopped;
+        self.set_speed = None;
         self.seeks.clear();
         self.last_tick = None;
         self.frame_s = b
@@ -212,11 +248,49 @@ impl Transport {
     }
 
     pub fn press_l(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
-        self.set(b, self.shuttle.press_l(), now)
+        let new = match (self.shuttle, self.set_speed) {
+            (Shuttle::Forward(_), Some(m)) => Shuttle::Forward(faster_than(m)),
+            (s, _) => s.press_l(),
+        };
+        self.set_speed = None;
+        self.set(b, new, now)
     }
 
     pub fn press_j(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
-        self.set(b, self.shuttle.press_j(), now)
+        let new = match (self.shuttle, self.set_speed) {
+            (Shuttle::Backward(_), Some(m)) => Shuttle::Backward(faster_than(m)),
+            (s, _) => s.press_j(),
+        };
+        self.set_speed = None;
+        self.set(b, new, now)
+    }
+
+    /// PLAY: forward at the set speed, or 1x. Nothing changes during a forward play.
+    pub fn play(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
+        match self.shuttle {
+            Shuttle::Forward(_) => Ok(()),
+            Shuttle::Stopped => self.set(b, Shuttle::Forward(1), now),
+            Shuttle::Backward(_) => {
+                self.set_speed = None;
+                self.set(b, Shuttle::Forward(1), now)
+            }
+        }
+    }
+
+    /// The speed button. The sign picks the direction of a play that runs. While stopped the
+    /// speed waits for the next PLAY. Clamped to the set range; zero and NaN do nothing.
+    pub fn set_speed(&mut self, b: &impl Backend, speed: f32, now: f64) -> Result<(), Error> {
+        if !speed.is_finite() || speed == 0.0 {
+            return Ok(());
+        }
+        let m = speed.abs().clamp(MIN_SET_SPEED, MAX_SET_SPEED);
+        self.set_speed = Some(m);
+        let new = match self.shuttle {
+            Shuttle::Stopped => return Ok(()),
+            _ if speed < 0.0 => Shuttle::Backward(step_at(m)),
+            _ => Shuttle::Forward(step_at(m)),
+        };
+        self.set(b, new, now)
     }
 
     pub fn stop(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
@@ -240,9 +314,9 @@ impl Transport {
                 b.set_property("speed", "1")?;
                 b.set_property("mute", "no")?;
             }
-            Shuttle::Forward(s) => {
-                b.set_property("speed", &s.to_string())?;
-                b.set_property("mute", if new.audio_on() { "no" } else { "yes" })?;
+            Shuttle::Forward(_) => {
+                b.set_property("speed", &self.magnitude().to_string())?;
+                b.set_property("mute", if self.audio_on() { "no" } else { "yes" })?;
                 b.set_property("pause", "no")?;
             }
             Shuttle::Backward(_) => {
@@ -283,10 +357,10 @@ impl Transport {
     /// Call on each UI update while the file is open. It sends a waiting seek and moves the
     /// backward shuttle.
     pub fn tick(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
-        if let Shuttle::Backward(s) = self.shuttle {
+        if let Shuttle::Backward(_) = self.shuttle {
             let dt = self.last_tick.map_or(0.0, |l| (now - l).max(0.0));
             self.last_tick = Some(now);
-            self.back_pos -= f64::from(s) * dt;
+            self.back_pos -= f64::from(self.magnitude()) * dt;
             if self.back_pos <= 0.0 {
                 self.back_pos = 0.0;
                 self.seeks.request(0.0);
@@ -625,5 +699,118 @@ mod tests {
         assert_eq!(m.log.borrow().last().unwrap(), "frame-step");
         t.step_back(&m, 1.0).unwrap();
         assert_eq!(m.log.borrow().last().unwrap(), "frame-back-step");
+    }
+
+    #[test]
+    fn set_speed_sets_core_speed_and_mute() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.press_l(&m, 0.0).unwrap();
+        for (speed, mpv, mute) in [
+            (0.25, "0.25", "no"),
+            (1.75, "1.75", "no"),
+            (2.0, "2", "no"),
+            (2.25, "2.25", "yes"),
+            (4.0, "4", "yes"),
+        ] {
+            t.set_speed(&m, speed, 1.0).unwrap();
+            assert_eq!(m.last_set("speed").as_deref(), Some(mpv), "{speed}");
+            assert_eq!(m.last_set("mute").as_deref(), Some(mute), "{speed}");
+            assert_eq!(m.last_set("pause").as_deref(), Some("no"), "{speed}");
+            assert_eq!(t.speed(), speed);
+            assert_eq!(t.audio_on(), mute == "no");
+        }
+        // Out of range and not a number: clamped, or ignored.
+        t.set_speed(&m, 99.0, 2.0).unwrap();
+        assert_eq!(t.speed(), MAX_SET_SPEED);
+        t.set_speed(&m, 0.01, 2.0).unwrap();
+        assert_eq!(t.speed(), MIN_SET_SPEED);
+        t.set_speed(&m, f32::NAN, 2.0).unwrap();
+        t.set_speed(&m, 0.0, 2.0).unwrap();
+        assert_eq!(t.speed(), MIN_SET_SPEED);
+    }
+
+    #[test]
+    fn set_speed_while_stopped_waits_for_play() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.set_speed(&m, 0.5, 0.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped, "a speed alone does not play");
+        assert_eq!(
+            t.speed(),
+            0.5,
+            "the readout shows the speed for the next play"
+        );
+        assert_ne!(m.last_set("pause").as_deref(), Some("no"));
+        t.play(&m, 1.0).unwrap();
+        assert_eq!(m.last_set("speed").as_deref(), Some("0.5"));
+        assert_eq!(m.last_set("pause").as_deref(), Some("no"));
+        // STOP and Space keep it.
+        t.stop(&m, 2.0).unwrap();
+        assert_eq!(t.speed(), 0.5);
+        t.toggle(&m, 3.0).unwrap();
+        assert_eq!(m.last_set("speed").as_deref(), Some("0.5"));
+        assert!(t.shuttle().is_playing());
+        // PLAY during a forward play changes nothing.
+        t.play(&m, 4.0).unwrap();
+        assert_eq!(t.speed(), 0.5);
+        // A new file starts at 1x.
+        t.file_loaded(&m);
+        assert_eq!(t.speed(), 1.0);
+    }
+
+    #[test]
+    fn set_speed_backward_moves_the_playhead_at_that_rate() {
+        let m = Mock {
+            time_pos: 10.0,
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.file_loaded(&m);
+        t.press_j(&m, 0.0).unwrap();
+        t.set_speed(&m, -2.5, 0.0).unwrap();
+        assert_eq!(t.speed(), -2.5);
+        assert!(!t.audio_on());
+        t.tick(&m, 1.0).unwrap();
+        // 10 s less 2.5 s is frame 187, aimed a quarter frame early at 25 fps.
+        assert_eq!(m.seeks().last().unwrap(), "seek 7.470000 absolute+exact");
+        // A positive speed during a backward play plays forward.
+        t.set_speed(&m, 1.5, 2.0).unwrap();
+        assert!(matches!(t.shuttle(), Shuttle::Forward(_)));
+        assert_eq!(t.speed(), 1.5);
+        assert_eq!(m.last_set("speed").as_deref(), Some("1.5"));
+    }
+
+    #[test]
+    fn shuttle_keys_update_speed_readout() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.press_l(&m, 0.0).unwrap();
+        t.set_speed(&m, 0.5, 0.0).unwrap();
+        // L keeps its own steps: the next step above the set speed, then on up.
+        let mut seen = Vec::new();
+        for i in 0..4 {
+            t.press_l(&m, f64::from(i)).unwrap();
+            seen.push((t.speed(), m.last_set("speed").unwrap()));
+        }
+        let s = |v: f32, mpv: &str| (v, mpv.to_string());
+        assert_eq!(seen, [s(1.0, "1"), s(2.0, "2"), s(4.0, "4"), s(8.0, "8")]);
+        t.set_speed(&m, 1.5, 5.0).unwrap();
+        t.press_l(&m, 6.0).unwrap();
+        assert_eq!(t.speed(), 2.0);
+        // J restarts backward at 1x, K stops, and the readout follows each.
+        t.press_j(&m, 7.0).unwrap();
+        assert_eq!(t.speed(), -1.0);
+        t.press_j(&m, 8.0).unwrap();
+        assert_eq!(t.speed(), -2.0);
+        t.set_speed(&m, -1.25, 9.0).unwrap();
+        t.press_j(&m, 10.0).unwrap();
+        assert_eq!(t.speed(), -2.0);
+        t.stop(&m, 11.0).unwrap();
+        assert_eq!(t.speed(), 1.0);
+        // L from a held speed plays at 1x, as the PLAY row of SPEC 4.3 says.
+        t.set_speed(&m, 0.25, 12.0).unwrap();
+        t.press_l(&m, 13.0).unwrap();
+        assert_eq!(t.speed(), 1.0);
     }
 }

@@ -14,7 +14,7 @@
   --sel: #4cc2d9; --caution: #e8a33a; --warning: #ef5350;
   --m-peak: #6e6e6e; --m-rms: #a8a8a8; --m-hold: #d6d6d6; --m-track: #1f1f1f;
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px;
-  --r: 4px; --h-btn: 48px; --h-transport: 64px;
+  --r: 4px; --h-btn: 48px; --h-transport: 64px; --w-speed: 64px;
 }
 * { box-sizing: border-box; margin: 0; }
 body { background: #000; font-family: "AHN", system-ui, sans-serif; color: var(--tx-1); }
@@ -59,9 +59,17 @@ body { background: #000; font-family: "AHN", system-ui, sans-serif; color: var(-
 .tc { margin-left: var(--s4); display: grid; }
 .tc .big { font-size: 28px; font-weight: 600; letter-spacing: 0.02em; }
 .tc .small { font-size: 14px; color: var(--tx-2); }
-.rate { margin-left: auto; display: grid; text-align: right; }
-.rate .lbl, .lbl { font-size: 12px; color: var(--tx-2); letter-spacing: 0.06em; }
-.rate .val { font-size: 20px; }
+.lbl { font-size: 12px; color: var(--tx-2); letter-spacing: 0.06em; }
+/* Speed button: drag changes the speed, click opens the menu, double click sets 1x. */
+.speedwrap { margin-left: auto; position: relative; }
+.transport .btn.speed { min-width: var(--w-speed); width: var(--w-speed); flex-direction: column; gap: 2px; cursor: ew-resize; }
+.speed .lbl { font-weight: 600; }
+.speed .val { font: 400 20px/1 "AHM"; }
+.btn.speed.on .lbl { color: var(--sel); }
+.speedmenu { display: none; position: absolute; right: 0; bottom: calc(100% + var(--s1)); background: var(--bg-1); border: 1px solid var(--line); border-radius: var(--r); padding: var(--s2); gap: var(--s2); z-index: 2; }
+.speedmenu .btn { min-width: var(--w-speed); padding: 0; font-family: "AHM"; font-weight: 400; }
+.state-speed .speedmenu { display: grid; }
+.state-live .speedwrap { display: none; }
 
 /* right column */
 .right { display: grid; grid-template-rows: auto auto 1fr; min-height: 0; background: var(--bg-1); }
@@ -185,7 +193,13 @@ td .caution { color: var(--caution); font-weight: 600; font-family: "AHN"; font-
           <span class="big">10:04:41:13</span>
           <span class="small">FRAME ~ 6,977 · 29.97 DF</span>
         </div>
-        <div class="rate num"><span class="lbl">SPEED</span><span class="val">1×</span></div>
+        <div class="speedwrap">
+          <div class="speedmenu">
+            <button class="btn">0.25×</button><button class="btn">0.5×</button><button class="btn on">1×</button>
+            <button class="btn">1.5×</button><button class="btn">2×</button><button class="btn">4×</button>
+          </div>
+          <button class="btn speed" title="Drag to set the speed. Press two times to set 1×."><span class="lbl">SPEED</span><span class="val num">1×</span></button>
+        </div>
       </div>
     </section>
 
@@ -272,6 +286,7 @@ const apply = () => {
   q('.tc .big').textContent = live ? '00:03:12' : '10:04:41:13';
   q('.tc .small').textContent = live ? 'TIME SINCE OPEN' : 'FRAME ~ 6,977 · 29.97 DF';
   q('.measure').style.display = live ? 'none' : '';
+  q('.btn.speed').classList.toggle('on', s === 'speed');
 };
 addEventListener('hashchange', apply); apply();
 </script>

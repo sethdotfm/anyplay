@@ -3,25 +3,51 @@
 use crate::action::Action;
 use crate::labels;
 use crate::model::{Session, Transport};
-use crate::shell::Cx;
+use crate::shell::{Cx, SpeedDrag};
 use crate::theme::{self, TextToken};
-use crate::widgets::button::{Button, Icon, Size};
-use crate::widgets::{at, font};
-use egui::{Pos2, Rect, Ui, Vec2};
+use crate::widgets::button::{Button, Icon, Look, Size, look};
+use crate::widgets::{at, focus_ring, font};
+use egui::{
+    Align2, Area, CornerRadius, CursorIcon, Frame, Key, Order, PointerButton, Pos2, Rect, Role,
+    Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+};
 
-/// Seven buttons at the DESIGN.md sizes need 592 px with 8 px gaps. The left column is 776 px
-/// wide inside its padding at the smallest window, so the gaps shrink to 4 px when the readout needs the room.
 const BUTTON_COUNT: usize = 6;
 
+/// (gap between buttons, gap on each side of the readout). The left column is 776 px wide inside
+/// its padding at the smallest window, so the gaps shrink until the timecode fits.
+const GAPS: [(f32, f32); 3] = [
+    (theme::S2, theme::S4),
+    (theme::S1, theme::S2),
+    (theme::S1, theme::S1),
+];
+
+pub const MIN_SPEED: f32 = 0.25;
+pub const MAX_SPEED: f32 = 4.0;
+pub const SPEED_STEP: f32 = 0.25;
+/// Pixels of horizontal travel for one speed step.
+pub const DRAG_STEP_PX: f32 = 12.0;
+/// Less travel than this, from press to release, is a click.
+pub const DRAG_THRESHOLD_PX: f32 = 4.0;
+pub const MENU_SPEEDS: [f32; 6] = [0.25, 0.5, 1.0, 1.5, 2.0, 4.0];
+
 pub fn speed_text(speed: f32) -> String {
-    let magnitude = speed.abs();
-    let number = if magnitude.fract() == 0.0 {
-        format!("{magnitude:.0}")
-    } else {
-        format!("{magnitude:.1}")
-    };
+    let text = format!("{:.2}", speed.abs());
+    let number = text.trim_end_matches('0').trim_end_matches('.');
     let sign = if speed < 0.0 { labels::MINUS } else { "" };
     format!("{sign}{number}{}", labels::TIMES)
+}
+
+/// The speed for a drag of `dx` px from a press at `from`. The sign of `from` stays: right is faster.
+pub fn drag_speed(from: f32, dx: f32) -> f32 {
+    let steps = (dx / DRAG_STEP_PX).trunc();
+    let magnitude = (snap(from.abs()) + steps * SPEED_STEP).clamp(MIN_SPEED, MAX_SPEED);
+    if from < 0.0 { -magnitude } else { magnitude }
+}
+
+/// Onto the 0.25x grid and into range, so that J at 8x starts a drag from 4x.
+fn snap(magnitude: f32) -> f32 {
+    ((magnitude / SPEED_STEP).round() * SPEED_STEP).clamp(MIN_SPEED, MAX_SPEED)
 }
 
 fn rate_text(rate: f64) -> String {
@@ -88,8 +114,23 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         detail_line(&t, true)
     };
     let detail_w = width(ui, &detail, &theme::DATA);
-    let readout_w = timecode_w.max(detail_w);
-    let (gap, gap_between) = (theme::S2, theme::S4);
+    let buttons_w = theme::BUTTON_TRANSPORT_WIDTH * (BUTTON_COUNT - 1) as f32
+        + theme::BUTTON_TRANSPORT_PLAY_WIDTH;
+    let right = rect.right() - pad;
+    let speed_rect = Rect::from_min_size(
+        Pos2::new(right - theme::BUTTON_SPEED_WIDTH, top),
+        Vec2::new(theme::BUTTON_SPEED_WIDTH, h),
+    );
+    // Live has no speed button, so the timecode gets the room.
+    let readout_right = if live { right } else { speed_rect.left() };
+    let fits = |(gap, side): (f32, f32)| {
+        let x = rect.left() + pad + buttons_w + gap * (BUTTON_COUNT - 1) as f32 + side;
+        x + timecode_w + side <= readout_right
+    };
+    let (gap, gap_between) = GAPS
+        .into_iter()
+        .find(|g| fits(*g))
+        .unwrap_or(GAPS[GAPS.len() - 1]);
 
     let playing_backward = t.playing && t.speed < 0.0;
     let shuttling_forward = t.playing && t.speed > 1.0;
@@ -184,14 +225,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     }
     x = x - gap + gap_between;
 
-    // Readout: timecode over one detail line. In live mode the timecode is the time since open.
-    let right = rect.right() - pad;
-    let speed = speed_text(t.speed);
-    let speed_w = width(ui, &speed, &theme::READOUT).max(width(ui, labels::SPEED, &theme::LABEL));
-    let side_block = !live && x + readout_w + gap_between + speed_w <= right;
-    // Without the side block the speed gets a third row, which the 88 px band has room for.
-    let rows_height = if live || side_block { 56.0 } else { 74.0 };
-    let top_y = cy - rows_height / 2.0;
+    // Readout: timecode over one detail line, 56 px together. In live mode the timecode is the time since open.
+    let top_y = cy - 28.0;
     let big = draw(
         ui,
         Pos2::new(x, top_y),
@@ -204,36 +239,211 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     }
     let detail_pos = Pos2::new(x, big.bottom() + 2.0);
     // FRAME gives way when the line does not fit.
-    let line = if x + detail_w <= right {
+    let line = if x + detail_w + gap_between <= readout_right {
         detail
     } else {
         detail_line(&t, false)
     };
-    let detail_rect = draw(ui, detail_pos, &line, &theme::DATA, theme::TEXT_SECONDARY);
-    if side_block {
-        let sx = right - speed_w;
-        draw(
-            ui,
-            Pos2::new(sx, cy - 24.0),
-            labels::SPEED,
-            &theme::LABEL,
-            theme::TEXT_SECONDARY,
-        );
-        draw(
-            ui,
-            Pos2::new(sx, cy - 6.0),
-            &speed,
-            &theme::READOUT,
-            theme::TEXT_PRIMARY,
-        );
+    draw(ui, detail_pos, &line, &theme::DATA, theme::TEXT_SECONDARY);
+    speed_button(ui, cx, speed_rect, t.speed, enabled);
+}
+
+/// Caption over value, in the DESIGN.md button states. Drag to change, click for the menu,
+/// double click for 1x (SPEC 7.7).
+fn speed_button(ui: &mut Ui, cx: &mut Cx, rect: Rect, speed: f32, enabled: bool) {
+    let enabled = enabled && ui.is_enabled();
+    let id = ui.scope_id().with("speed");
+    let sense = if enabled {
+        Sense::click_and_drag()
     } else {
-        let text = format!("{} {speed}", labels::SPEED);
-        draw(
-            ui,
-            Pos2::new(x, detail_rect.bottom() + 2.0),
-            &text,
-            &theme::DATA,
-            theme::TEXT_SECONDARY,
-        );
+        Sense::hover()
+    };
+    let response = ui.interact(rect, id, sense);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, labels::SPEED));
+    let now = ui.input(|i| i.time);
+    let double_click = ui.ctx().options(|o| o.input_options.max_double_click_delay);
+    let hovered = enabled && response.hovered();
+
+    if enabled {
+        speed_pointer(ui, cx, hovered, speed, now, double_click);
+        let key = response.has_focus()
+            && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
+        if key {
+            cx.view.speed_menu = !cx.view.speed_menu;
+        }
+    } else {
+        cx.view.speed_drag = None;
+        cx.view.speed_click = None;
+        cx.view.speed_menu = false;
+    }
+    // egui reports the first click of a double click on its own, so the menu waits out the window.
+    if let Some(at) = cx.view.speed_click {
+        let left = at + double_click - now;
+        if left < 0.0 {
+            cx.view.speed_click = None;
+            cx.view.speed_menu = true;
+        } else {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(left));
+        }
+    }
+
+    let held = cx.view.speed_drag.is_some();
+    let look = look(cx.view.speed_menu, enabled, hovered, held);
+    paint_speed_button(ui, rect, speed, look);
+    if enabled && response.has_focus() {
+        focus_ring(ui, rect);
+    }
+    if hovered {
+        ui.ctx().set_cursor_icon(if held {
+            CursorIcon::ResizeHorizontal
+        } else {
+            CursorIcon::PointingHand
+        });
+    }
+    response.on_hover_text(labels::HELP_SPEED);
+    if cx.view.speed_menu {
+        speed_menu(ui, cx, rect, speed);
+    }
+}
+
+fn speed_pointer(ui: &Ui, cx: &mut Cx, hovered: bool, speed: f32, now: f64, double_click: f64) {
+    let (pressed, released, pos) = ui.input(|i| {
+        (
+            i.pointer.button_pressed(PointerButton::Primary),
+            i.pointer.button_released(PointerButton::Primary),
+            i.pointer.latest_pos(),
+        )
+    });
+    if pressed
+        && hovered
+        && let Some(origin) = pos
+    {
+        let second = cx
+            .view
+            .speed_click
+            .take()
+            .is_some_and(|at| now - at <= double_click);
+        let consumed = second || cx.view.speed_menu;
+        cx.view.speed_menu = false;
+        if second {
+            cx.actions.push(Action::SetSpeed(1.0));
+        }
+        cx.view.speed_drag = Some(SpeedDrag {
+            origin,
+            from: speed,
+            dragging: false,
+            sent: if second { 1.0 } else { speed },
+            consumed,
+        });
+    }
+    let Some(mut drag) = cx.view.speed_drag else {
+        return;
+    };
+    if let Some(p) = pos {
+        let delta = p - drag.origin;
+        if !drag.dragging && !drag.consumed && delta.length() >= DRAG_THRESHOLD_PX {
+            drag.dragging = true;
+        }
+        if drag.dragging {
+            let new = drag_speed(drag.from, delta.x);
+            if new != drag.sent {
+                cx.actions.push(Action::SetSpeed(new));
+                drag.sent = new;
+            }
+        }
+    }
+    if released {
+        if !drag.dragging && !drag.consumed {
+            cx.view.speed_click = Some(now);
+        }
+        cx.view.speed_drag = None;
+    } else {
+        cx.view.speed_drag = Some(drag);
+    }
+}
+
+fn paint_speed_button(ui: &Ui, rect: Rect, speed: f32, look: Look) {
+    let painter = ui.painter();
+    let radius = CornerRadius::same(theme::RADIUS_MD as u8);
+    painter.rect_filled(rect, radius, look.fill);
+    painter.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0, look.border),
+        StrokeKind::Inside,
+    );
+    let caption_color = if look.text == theme::TEXT_PRIMARY {
+        theme::TEXT_SECONDARY
+    } else {
+        look.text
+    };
+    let caption =
+        painter.layout_no_wrap(labels::SPEED.to_owned(), font(&theme::LABEL), caption_color);
+    let value_text = speed_text(speed);
+    let inner = rect.width() - 2.0 * theme::S1;
+    let mut value = painter.layout_no_wrap(value_text.clone(), font(&theme::READOUT), look.text);
+    if value.size().x > inner {
+        // A negative step such as -2.75x is wider than the button at the readout size.
+        value = painter.layout_no_wrap(value_text, font(&theme::DATA), look.text);
+    }
+    let gap = 2.0;
+    let total = caption.size().y + gap + value.size().y;
+    let y = rect.center().y - total / 2.0;
+    let caption_pos = Pos2::new(rect.center().x - caption.size().x / 2.0, y);
+    let value_pos = Pos2::new(
+        rect.center().x - value.size().x / 2.0,
+        y + caption.size().y + gap,
+    );
+    painter.galley(caption_pos, caption, caption_color);
+    painter.galley(value_pos, value, look.text);
+}
+
+/// The speeds of the menu, above the button: the band is at the bottom of the window.
+fn speed_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect, speed: f32) {
+    let mut menu_rect = None;
+    Area::new(ui.scope_id().with("speed_menu"))
+        .order(Order::Foreground)
+        .fixed_pos(Pos2::new(anchor.right(), anchor.top() - theme::S1))
+        .pivot(Align2::RIGHT_BOTTOM)
+        .show(ui.ctx(), |ui| {
+            let inner = Frame::new()
+                .fill(theme::PANEL)
+                .stroke(Stroke::new(1.0, theme::DIVIDER))
+                .corner_radius(CornerRadius::same(theme::RADIUS_MD as u8))
+                .inner_margin(theme::S2 as i8)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(theme::S2);
+                    for value in MENU_SPEEDS {
+                        let text = speed_text(value);
+                        let picked = Button::new(&text)
+                            .width(theme::BUTTON_SPEED_WIDTH)
+                            .selected(value == speed)
+                            .show(ui)
+                            .pressed;
+                        if picked {
+                            cx.actions.push(Action::SetSpeed(value));
+                            cx.view.speed_menu = false;
+                        }
+                    }
+                });
+            menu_rect = Some(inner.response.rect);
+        });
+    let (pressed, pos, escape) = ui.input(|i| {
+        (
+            i.pointer.button_pressed(PointerButton::Primary),
+            i.pointer.interact_pos(),
+            i.key_pressed(Key::Escape),
+        )
+    });
+    if escape {
+        cx.view.speed_menu = false;
+    }
+    if let (Some(menu), Some(pos)) = (menu_rect, pos)
+        && pressed
+        && !menu.contains(pos)
+        && !anchor.contains(pos)
+    {
+        cx.view.speed_menu = false;
     }
 }

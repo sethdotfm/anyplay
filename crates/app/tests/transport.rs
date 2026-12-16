@@ -2,7 +2,8 @@ mod common;
 
 use anyplay_app::keys::{self, Binding, CMD, CMD_SHIFT, NONE};
 use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session, State};
-use anyplay_app::transport::{Cmd, TimeBase, TransportState, readout, snap_rate};
+use anyplay_app::transport::{self, Cmd, TimeBase, TransportState, readout, snap_rate};
+use anyplay_player::{Backend, Error as CoreError, Transport};
 use anyplay_probe::{Rational, parse_timecode};
 use anyplay_ui::action::Action;
 use eframe::egui::{self, Key, Modifiers};
@@ -358,4 +359,75 @@ fn app_play_and_stop() {
     }
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert!(text.contains("play check: position"), "{text}");
+}
+
+/// A fake mpv core that records each property set and command.
+#[derive(Default)]
+struct FakeCore(RefCell<Vec<String>>);
+
+impl Backend for FakeCore {
+    fn command(&self, args: &[&str]) -> Result<(), CoreError> {
+        self.0.borrow_mut().push(args.join(" "));
+        Ok(())
+    }
+    fn set_property(&self, name: &str, value: &str) -> Result<(), CoreError> {
+        self.0.borrow_mut().push(format!("set {name} {value}"));
+        Ok(())
+    }
+    fn property_f64(&self, name: &str) -> Option<f64> {
+        (name == "container-fps").then_some(25.0)
+    }
+}
+
+impl FakeCore {
+    fn last(&self, name: &str) -> Option<String> {
+        let p = format!("set {name} ");
+        self.0
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|l| l.strip_prefix(&p).map(str::to_string))
+    }
+}
+
+#[test]
+fn set_speed_action_sets_core_speed() {
+    // The session hands the command to the player as it came.
+    let log: Log = Rc::default();
+    let mut s = fake_session_logged(None, 0.0, log.clone());
+    s.open(&temp_file("speed"));
+    s.poll();
+    s.command(Cmd::SetSpeed(0.5), 0.0);
+    assert_eq!(*log.borrow(), vec![Cmd::SetSpeed(0.5)]);
+
+    // The player sets `speed` on the core, and the view model reads it back.
+    let core = FakeCore::default();
+    let mut t = Transport::new();
+    t.file_loaded(&core);
+    transport::apply(&mut t, &core, Cmd::Play, 0.0).unwrap();
+    assert_eq!(core.last("speed").as_deref(), Some("1"));
+    for (speed, mpv, mute) in [(0.5, "0.5", "no"), (1.75, "1.75", "no"), (4.0, "4", "yes")] {
+        transport::apply(&mut t, &core, Cmd::SetSpeed(speed), 1.0).unwrap();
+        assert_eq!(core.last("speed").as_deref(), Some(mpv), "{speed}");
+        assert_eq!(
+            core.last("mute").as_deref(),
+            Some(mute),
+            "{speed}: audio above 2x is off"
+        );
+        assert_eq!(core.last("pause").as_deref(), Some("no"));
+        let st = transport::state_of(&t, 3.0, 10.0);
+        assert_eq!((st.playing, st.speed), (true, speed));
+    }
+    // L goes on from the set speed in its own steps, and the readout follows.
+    transport::apply(&mut t, &core, Cmd::ShuttleForward, 2.0).unwrap();
+    assert_eq!(transport::state_of(&t, 0.0, 0.0).speed, 8.0);
+    transport::apply(&mut t, &core, Cmd::Stop, 3.0).unwrap();
+    // While stopped the speed waits for PLAY.
+    transport::apply(&mut t, &core, Cmd::SetSpeed(0.25), 4.0).unwrap();
+    assert_eq!(core.last("pause").as_deref(), Some("yes"));
+    let st = transport::state_of(&t, 0.0, 0.0);
+    assert_eq!((st.playing, st.speed), (false, 0.25));
+    transport::apply(&mut t, &core, Cmd::Play, 5.0).unwrap();
+    assert_eq!(core.last("speed").as_deref(), Some("0.25"));
+    assert_eq!(core.last("pause").as_deref(), Some("no"));
 }

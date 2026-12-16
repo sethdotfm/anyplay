@@ -72,10 +72,13 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | GO TO START | Home | Move the playhead to the first frame |
 | GO TO END | End | Move the playhead to the last frame |
 | Timeline | Drag or click | Scrub. Seeks are exact (frame-accurate), and the picture follows the drag |
+| SPEED | Drag, click, double click | Set the speed from 0.25x to 4x (section 7.7). The core `speed` property applies it, and mpv corrects the audio pitch |
 
 Space toggles between PLAY and STOP. Slow shuttle (K held with J or L) is out of scope.
 
 Forward shuttle above 1x keeps audio with pitch correction at 2x and has no audio at 4x and 8x. The meters show no level when audio is off.
+
+A speed set with SPEED follows the same audio rule: audio up to 2x, no audio above 2x. During a play it changes the speed of that play; a negative speed (a drag that started during a backward play) keeps the play backward. While stopped it waits for the next PLAY or Space, and STOP keeps it. J and L keep their own steps: L goes to the next step above the set speed (0.5x to 1x, 1.5x to 2x), and from a stop L plays at 1x as the table says. A new file starts at 1x.
 
 ### 4.4 Timecode and frame number
 
@@ -229,6 +232,12 @@ Four cells show momentary, short-term and integrated loudness and true peak for 
 - Fault marks on the timeline show the times of clips, decode errors and dropped frames that AnyPlay has seen during playback or that MEASURE FILE found.
 - The readout shows the timecode, the frame number, the frame rate and "DF" for drop-frame. An approximate frame number has "~" before it (section 4.4).
 - The transport buttons and keys are in section 4.3. The speed readout shows the shuttle speed.
+- The speed readout is a button (SPEED) at the right end of the transport band, with the caption over the value. Live mode has no SPEED button.
+  - Press and drag left or right: the speed changes by 0.25x for each 12 px of travel, from 0.25x to 4x. The drag starts after 4 px of travel, so a press with less travel is a click. A drag that starts during a backward play keeps the sign, and right is faster.
+  - Click: when the double-click time passes with no second press, a menu opens above the button with 0.25x, 0.5x, 1x, 1.5x, 2x and 4x. The current speed is selected. A pick sets that speed; a press outside the menu, a press on SPEED or Esc closes it.
+  - Double click: the speed goes to 1x and the menu does not open. egui reports the first click of a double click as a click, so the menu waits out the double-click time.
+  - Hover text: "Drag to set the speed. Press two times to set 1x."
+  - When the band is narrow, the gaps between the transport buttons shrink to 4 px, then the gaps around the readout, and FRAME leaves the detail line, so that the timecode and SPEED both fit at 1280 px.
 
 ### 7.8 Tabs
 
