@@ -3,7 +3,9 @@
 pub mod alpha;
 pub mod core;
 pub mod events;
+pub mod framing;
 pub mod live;
+pub mod lut;
 pub mod options;
 pub mod render;
 pub(crate) mod sys;

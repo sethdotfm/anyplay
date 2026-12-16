@@ -57,6 +57,11 @@ pub fn lines(tab: &ColorTab) -> (Vec<Line>, Vec<Line>) {
             vec![Cell::word(labels::DISPLAY_CORRECTION_ON, Tone::Normal)],
         ));
     }
+    let lut = match &tab.lut {
+        Some(name) => Cell::new(name.clone(), Tone::Normal),
+        None => Cell::word(labels::NONE, Tone::Secondary),
+    };
+    rest.push(Line::new(labels::LUT, vec![lut]));
     (tags, rest)
 }
 

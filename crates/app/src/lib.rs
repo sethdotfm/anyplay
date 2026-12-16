@@ -11,6 +11,7 @@ pub mod faults;
 pub mod info;
 pub mod keys;
 pub mod live;
+pub mod lut;
 pub mod measure;
 pub mod mpv_player;
 pub mod open_dialog;

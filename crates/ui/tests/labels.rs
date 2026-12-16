@@ -177,6 +177,9 @@ const EXCEPTIONS: &[(&str, &str)] = &[
     // CLIP is the label for a sample peak at the clip level.
     ("clip", "CH {n} CLIP"),
     ("clip", "CLIP"),
+    // SPEC 7.13: LOAD reads a LUT file, CLEAR takes the LUT off. Neither is RESET or OPEN.
+    ("load", "LOAD"),
+    ("clear", "CLEAR"),
     // SPEC 7.3: the build has no commit record, not a file value that is missing.
     ("unknown", "UNKNOWN BUILD"),
 ];

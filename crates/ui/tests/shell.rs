@@ -241,6 +241,7 @@ fn shell_error_in_picture_area() {
 fn view_model_covers_spec() {
     let ViewModel {
         session,        // 3, 5.3: Empty, File, Live
+        fullscreen,     // 7.1: the picture, the transport band and the meter overlay
         top_bar,        // 7.3: name, path on hover, summary
         faults,         // 7.4, 9: the alarm sidebar
         events,         // 9: faults with a start and an optional end
@@ -265,6 +266,7 @@ fn view_model_covers_spec() {
     } = testing::faulty_file();
     let _ = (
         session,
+        fullscreen,
         top_bar,
         fact_strip,
         faults,
@@ -304,6 +306,7 @@ fn view_model_covers_spec() {
         alpha_background, // 7.12
         ballistics,       // 6.2
         scrub,            // 7.12
+        lut,              // 7.7, 7.12: the LUT in use and the last fault
     } = Settings::default();
     let _ = (
         play_on_open,
@@ -313,6 +316,7 @@ fn view_model_covers_spec() {
         alpha_background,
         ballistics,
         scrub,
+        lut,
     );
     let Transport {
         playing,

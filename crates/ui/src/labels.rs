@@ -22,6 +22,17 @@ labels! {
         MUTE = "MUTE";
         MONITOR = "MONITOR";
         RESET = "RESET";
+        PIN = "PIN";
+        LUT = "LUT";
+        LOAD = "LOAD";
+        CLEAR = "CLEAR";
+        LOG_TO_709 = "LOG TO 709";
+        S_LOG3 = "S-LOG3";
+        LOGC3 = "LOGC3";
+        V_LOG = "V-LOG";
+        C_LOG3 = "C-LOG3";
+        BAD_LUT_FILE = "BAD LUT FILE";
+        HIDE = "HIDE";
         PLAY = "PLAY";
         STOP = "STOP";
         PAUSE = "PAUSE";
@@ -54,7 +65,7 @@ labels! {
         GRAY = "GRAY";
         FILL = "FILL";
         KEY = "KEY";
-        FILL_KEY = "FILL + KEY";
+        SPLIT = "SPLIT";
         IN = "IN";
         OUT = "OUT";
         LOOP = "LOOP";
@@ -272,6 +283,9 @@ labels! {
         KEY_A = "A";
     }
 }
+
+/// The built-in transforms, in the order of `anyplay_probe::Transform::ALL`.
+pub const TRANSFORMS: [&str; 4] = [S_LOG3, LOGC3, V_LOG, C_LOG3];
 
 /// The modifier that the operator's OS uses for shortcuts.
 pub const fn modifier() -> &'static str {

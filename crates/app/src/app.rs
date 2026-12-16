@@ -12,7 +12,7 @@ use crate::settings::{self, AudioDevice, Persist, Settings, Store};
 use crate::transport::{Cmd, readout, scrub_mode};
 use crate::video::Surface;
 use anyplay_player::Options;
-use anyplay_ui::action::Action;
+use anyplay_ui::action::{Action, Setting};
 use anyplay_ui::fonts;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
@@ -70,6 +70,8 @@ pub struct AnyPlay {
     trace: bool,
     trace_printed: bool,
     alpha_view: AlphaView,
+    /// The zoom and pan that the player was last given.
+    framing: anyplay_ui::panels::picture::Framing,
     persist: Persist,
     /// What the next player is made with. Read when a player is made, never by a running one.
     options: Arc<Mutex<Options>>,
@@ -84,6 +86,8 @@ pub struct AnyPlay {
     shot_asked: bool,
     shot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
     open_dialog: crate::open_dialog::OpenDialog,
+    lut_dialog: crate::open_dialog::OpenDialog,
+    lut: crate::lut::Lut,
     exit: Arc<Mutex<Option<i32>>>,
 }
 
@@ -393,7 +397,8 @@ impl AnyPlay {
             settled_frames: 0,
             trace: std::env::var_os("ANYPLAY_TRACE").is_some_and(|v| !v.is_empty() && v != "0"),
             trace_printed: false,
-            alpha_view: AlphaView::Fill,
+            alpha_view: persist.settings.alpha_view,
+            framing: anyplay_ui::panels::picture::Framing::default(),
             persist,
             options,
             audio_devices,
@@ -405,6 +410,8 @@ impl AnyPlay {
             shot_asked: false,
             shot: Arc::default(),
             open_dialog: Default::default(),
+            lut_dialog: Default::default(),
+            lut: crate::lut::Lut::default(),
             exit,
         };
         if let (Some(total), Some(path)) = (app.cli.release_cycles, app.cli.open.clone()) {
@@ -453,6 +460,19 @@ impl AnyPlay {
         self.session.command(cmd, now);
     }
 
+    /// The next player starts with the settings and the LUT, so a new file keeps the LUT.
+    fn refresh_options(&mut self) {
+        let mut o = core_options(&self.persist.settings, &self.audio_devices, self.cli.play);
+        o.extra.extend(self.lut.options());
+        *self.options.lock().unwrap_or_else(|e| e.into_inner()) = o;
+    }
+
+    /// The running player takes the LUT now, and the next one at its start.
+    fn lut_changed(&mut self) {
+        self.refresh_options();
+        self.session.set_lut(self.lut.path());
+    }
+
     fn act(&mut self, ctx: &egui::Context, action: Action) {
         match action {
             Action::OpenFileDialog => {
@@ -463,6 +483,11 @@ impl AnyPlay {
             a @ (Action::Pause | Action::PlayBackward | Action::ShuttleForward) => {
                 if let Some(cmd) = crate::transport::cmd_for(&a) {
                     self.send(cmd);
+                }
+            }
+            Action::SetFullscreen(on) => {
+                for cmd in fullscreen_commands(on) {
+                    ctx.send_viewport_cmd(cmd);
                 }
             }
             Action::SetSpeed(s) => self.send(Cmd::SetSpeed(s)),
@@ -510,8 +535,16 @@ impl AnyPlay {
             }
             Action::RefreshDevices => self.session.refresh_devices(),
             Action::RefreshAudioOutputs => self.audio_devices = settings::audio_devices(),
-            // View state that the paint needs, so it lives here. Kept until the window closes.
-            Action::SetAlphaView(v) => self.alpha_view = v,
+            // The paint reads the view from here, and the file keeps it for the next window.
+            Action::SetAlphaView(v) => {
+                self.alpha_view = v;
+                change_setting(
+                    &mut self.persist,
+                    Setting::AlphaView(v),
+                    &self.audio_devices,
+                    self.session.memory(),
+                );
+            }
             Action::SetSetting(s) => {
                 change_setting(
                     &mut self.persist,
@@ -521,8 +554,16 @@ impl AnyPlay {
                 );
                 self.session
                     .set_ballistics(self.persist.settings.meter_ballistics());
-                *self.options.lock().unwrap_or_else(|e| e.into_inner()) =
-                    core_options(&self.persist.settings, &self.audio_devices, self.cli.play);
+                self.refresh_options();
+            }
+            Action::LoadLut => self.lut_dialog.open_with(crate::lut::pick),
+            Action::ClearLut => {
+                self.lut.clear();
+                self.lut_changed();
+            }
+            Action::SetTransform(i) => {
+                self.lut.select_transform(i);
+                self.lut_changed();
             }
             Action::SetRightWidth(w) => self.persist.set_right_width(w, self.session.memory()),
             Action::SetMeterHeight(h) => self.persist.set_meter_height(h, self.session.memory()),
@@ -801,7 +842,10 @@ impl eframe::App for AnyPlay {
             match b {
                 Binding::Action(a) => self.act(&ctx, a),
                 Binding::Transport(c) => self.send(c),
-                Binding::Channel(_) | Binding::AlphaView => {}
+                Binding::Channel(_)
+                | Binding::AlphaView
+                | Binding::Fullscreen
+                | Binding::MeterOverlay => {}
             }
         }
         self.meters_moving = self.session.tick(self.started.elapsed().as_secs_f64());
@@ -814,7 +858,18 @@ impl eframe::App for AnyPlay {
         );
         vm.drop = crate::drop::hover(&ctx, || crate::drop::native_pointer(&ctx));
         vm.picture.alpha_view = self.alpha_view;
+        vm.settings.lut = self.lut.view();
+        vm.tabs.color.lut = self.lut.name();
+        vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         let out = self.shell.show(ui, &vm);
+        if out.framing != self.framing {
+            self.framing = out.framing;
+            let c = out.framing.center;
+            self.session.set_framing(
+                f64::from(out.framing.zoom),
+                (f64::from(c.x), f64::from(c.y)),
+            );
+        }
         // Above the shell's fills and below its overlays, which are in the Foreground order.
         let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::NULL.with("video"));
         let picture = if vm.picture.alpha && vm.picture.error.is_none() {
@@ -840,6 +895,10 @@ impl eframe::App for AnyPlay {
         if let Some(path) = self.open_dialog.poll(&ctx) {
             self.session.open(&path);
         }
+        if let Some(path) = self.lut_dialog.poll(&ctx) {
+            self.lut.load(&path);
+            self.lut_changed();
+        }
         self.check_exit(&ctx);
         self.screenshot(&ctx);
         self.keep_awake(&ctx, &vm);
@@ -858,6 +917,21 @@ impl eframe::App for AnyPlay {
 /// 256 px is enough for the title bar, taskbar and Dock; the master is 1024 px.
 const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../packaging/brand/anyplay-256.png");
 
+/// The smallest window in a window. Fullscreen has no minimum.
+const MIN_WINDOW: [f32; 2] = [1280.0, 720.0];
+
+/// The viewport commands that enter or leave fullscreen, in the order they are sent: the
+/// minimum size goes first when entering and last when leaving, so the OS never sees a window
+/// that is both fullscreen and under its own minimum.
+pub fn fullscreen_commands(on: bool) -> Vec<egui::ViewportCommand> {
+    let min = |v: [f32; 2]| egui::ViewportCommand::MinInnerSize(egui::vec2(v[0], v[1]));
+    if on {
+        vec![min([0.0, 0.0]), egui::ViewportCommand::Fullscreen(true)]
+    } else {
+        vec![egui::ViewportCommand::Fullscreen(false), min(MIN_WINDOW)]
+    }
+}
+
 /// Without an icon eframe shows its own egui logo.
 fn native_options() -> eframe::NativeOptions {
     // A build-time asset: the tests decode it, so this cannot fail in a tested build.
@@ -867,7 +941,7 @@ fn native_options() -> eframe::NativeOptions {
             .with_title("AnyPlay")
             .with_icon(icon)
             .with_inner_size([1440.0, 900.0])
-            .with_min_inner_size([1280.0, 720.0]),
+            .with_min_inner_size(MIN_WINDOW),
         ..Default::default()
     }
 }

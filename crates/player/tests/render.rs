@@ -251,6 +251,123 @@ mod gl {
             CGLDestroyContext(ctx);
         }
     }
+
+    /// ADR 0012: mpv's `lut` option changes the GL picture. The software render path ignores it.
+    #[test]
+    #[ignore = "long"]
+    #[allow(clippy::needless_range_loop)]
+    fn lut_changes_the_rendered_frame() {
+        let _g = serial();
+        let Some(ctx) = offscreen() else {
+            eprintln!("SKIP: no offscreen GL context on this machine");
+            return;
+        };
+        let (w, h) = (320usize, 180usize);
+        let (mut tex, mut fbo) = (0u32, 0u32);
+        unsafe {
+            glGenTextures(1, &mut tex);
+            glBindTexture(TEXTURE_2D, tex);
+            glTexImage2D(
+                TEXTURE_2D,
+                0,
+                RGBA as i32,
+                w as i32,
+                h as i32,
+                0,
+                RGBA,
+                UNSIGNED_BYTE,
+                std::ptr::null(),
+            );
+            glGenFramebuffers(1, &mut fbo);
+            glBindFramebuffer(FRAMEBUFFER, fbo);
+            glFramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, tex, 0);
+            assert_eq!(glCheckFramebufferStatus(FRAMEBUFFER), FRAMEBUFFER_COMPLETE);
+        }
+        let core = Core::create(&Options::headless()).unwrap();
+        let loader: GlLoader = Box::new(|name: &CStr| unsafe {
+            libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) as *const c_void
+        });
+        let rc = unsafe { RenderContext::new_gl(&core, loader, noop()) }.unwrap();
+        core.load(&media("h264_709.mp4")).unwrap();
+        core.wait_for(Duration::from_secs(10), |e| {
+            matches!(e, Event::FileLoaded).then_some(())
+        })
+        .expect("loaded");
+        core.command(&["seek", "1.48", "absolute+exact"]).unwrap();
+
+        // Draws for a while, so a changed option has reached a frame, then the mean of R, G, B.
+        let mean = || {
+            let mut rows = vec![0u8; w * h * 4];
+            for _ in 0..20 {
+                while core.next_event(Duration::ZERO).is_some() {}
+                rc.update();
+                rc.render_gl(fbo as i32, w as i32, h as i32).unwrap();
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            unsafe {
+                glFinish();
+                glBindFramebuffer(FRAMEBUFFER, fbo);
+                glReadPixels(
+                    0,
+                    0,
+                    w as i32,
+                    h as i32,
+                    RGBA,
+                    UNSIGNED_BYTE,
+                    rows.as_mut_ptr() as *mut c_void,
+                );
+            }
+            let mut sum = [0f64; 3];
+            for p in rows.chunks(4) {
+                for c in 0..3 {
+                    sum[c] += f64::from(p[c]);
+                }
+            }
+            sum.map(|v| v / (w * h) as f64)
+        };
+        let plain = mean();
+
+        // An inverting 2 x 2 x 2 cube: red runs fastest.
+        let mut cube = String::from("LUT_3D_SIZE 2\n");
+        for b in 0..2 {
+            for g in 0..2 {
+                for r in 0..2 {
+                    cube += &format!("{} {} {}\n", 1 - r, 1 - g, 1 - b);
+                }
+            }
+        }
+        let path = std::env::temp_dir().join(format!("anyplay-invert-{}.cube", std::process::id()));
+        std::fs::write(&path, cube).unwrap();
+        for (name, value) in anyplay_player::lut::options(Some(&path)) {
+            core.set_property(name, &value).unwrap();
+        }
+        let inverted = mean();
+        for c in 0..3 {
+            assert!(
+                (plain[c] + inverted[c] - 255.0).abs() < 12.0,
+                "channel {c}: plain {} inverted {}",
+                plain[c],
+                inverted[c]
+            );
+        }
+
+        // No LUT gives the plain picture again.
+        for (name, value) in anyplay_player::lut::options(None) {
+            core.set_property(name, &value).unwrap();
+        }
+        let back = mean();
+        for c in 0..3 {
+            assert!((back[c] - plain[c]).abs() < 4.0, "channel {c} after clear");
+        }
+        let _ = std::fs::remove_file(&path);
+
+        drop(rc);
+        core.destroy().unwrap();
+        unsafe {
+            CGLSetCurrentContext(std::ptr::null_mut());
+            CGLDestroyContext(ctx);
+        }
+    }
 }
 
 /// The alpha pass on mpv's output, in an offscreen GL context (macOS). The generated clip is a red

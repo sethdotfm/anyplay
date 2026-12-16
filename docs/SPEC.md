@@ -77,7 +77,9 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | OUT | O | Set the OUT point at the playhead |
 | Clear the range | X | Send both points back to the ends of the file |
 | LOOP | Shift+L, press | Turn the loop on or off. With a range set, PLAY loops from IN to OUT. With no range it loops the whole file (7.7) |
-| ALPHA VIEW | A | Go to the next alpha view: FILL, KEY, FILL + KEY. Only for a track with alpha (7.15) |
+| FULLSCREEN | F, F11, Cmd+Ctrl+F (macOS) | Go to fullscreen, or leave it. Escape also leaves it (7.1) |
+| METERS | M | Hide or show the meter overlay in fullscreen (7.1) |
+| ALPHA VIEW | A | Go to the next alpha view: FILL, KEY, SPLIT. Only for a track with alpha (7.15) |
 
 The range (IN and OUT) lives in the session and lasts until the file closes. It is not saved with the file, and the same file opens again with no range. If a new IN would be at or after OUT, OUT goes back to the end of the file. If a new OUT would be at or before IN, IN goes back to the start. With a range set the loop is on, and each new range starts with it on. PLAY then starts at IN when the playhead is outside the range, and at OUT the play goes back to IN (mpv `ab-loop-a` and `ab-loop-b`; an OUT at the end of the file loops at the end). With the loop off the play runs through OUT to the end of the file.
 
@@ -194,6 +196,12 @@ This section says what each region does. It does not repeat the values in DESIGN
 - Grey is the normal state. The accent (cyan) shows focus and items the operator selects to act on. Locations and values are neutral (selected tab, latched button). Yellow is a caution and red is a warning. Every yellow or red state also has a text label.
 - Every number has a unit.
 - The window repaints only on input or on a state change, so that the idle budget of section 11 holds.
+- A click on the picture pauses a file, or plays it when it is paused. A press that moves 8 px or more is a drag and does not pause. A camera has nothing to pause. A double click pauses and plays again, so the state stays as it was.
+- The wheel zooms around the pointer from fit (1x) to 16x, about 10% for each notch. While zoomed, a drag pans and stops at the edge of the picture. A double click, or the key 0, goes back to fit. While the picture is at fit, 0 stays the key for channel 10.
+- While zoomed, a minimap shows in the lower right corner of the picture: the outline of the picture and a rectangle for the part that shows. A press or drag on the minimap moves the frame. It is hidden at fit.
+- Fullscreen shows the picture and the transport band only. The band hides 2 s after the last pointer move and shows again on a move. PIN keeps it. The window minimum of 1280x720 does not apply in fullscreen.
+- In fullscreen the meters float over the picture with no tabs and no loudness band. The overlay starts at the top left. The operator moves it by its top strip, and it snaps into the nearest corner when it is let go within 48 px of it. HIDE hides it and M brings it back.
+- The zoom applies to the plain picture and to each alpha view. It goes back to fit when a file opens or closes. It is not saved.
 
 ### 7.2 Regions
 
@@ -202,7 +210,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 | Top bar | 48 px. OPEN, file or camera name, one-line summary, the analyze slot, SETTINGS, CLOSE |
 | Fact strip | 48 px, full width, under the top bar. Eight cells of header facts. Section 7.9 |
 | Alarm sidebar | A column between the left window edge and the picture, from the top bar down to the timeline band. Section 7.4 |
-| Picture | The video, letterboxed and never stretched. The only overlays are ALPHA VIEW and the error text |
+| Picture | The video, letterboxed and never stretched. The only overlays are ALPHA VIEW, the error text and the zoom minimap |
 | Timeline band | File mode: the timeline. Live mode: the input bar |
 | Transport band | Transport buttons, timecode readout, speed readout |
 | Right column | Meters with the mode row, loudness cells, tabbed readouts |
@@ -368,6 +376,7 @@ The panel has one row for each setting. The name is at the left and its state is
 | Scrub | SPEED and QUALITY, two joined segments | Speed | SPEED: keyframe seeks while the pointer drags, one exact seek on release. QUALITY: exact seeks all the way. Applies at once. SPEED also names the playback speed control; the operator chose the word |
 | Alpha background | CHECKERBOARD, BLACK, WHITE and GRAY, four joined segments | Checkerboard | What shows behind transparent pixels. Applies to the picture at once |
 | Ballistics | DIGITAL PEAK, VU, PPM I and PPM II, four joined segments | Digital peak | How the meter bars move (section 6.2). Applies at once |
+| LUT | LOAD and CLEAR buttons, and LOG TO 709 with S-LOG3, LOGC3, V-LOG and C-LOG3 as four joined segments | None | A `.cube` file or a built-in log to Rec.709 curve changes the picture at once (ADR 0012). The row shows the name. A bad file keeps the old LUT and shows BAD LUT FILE with the reason. Only the picture changes: the meters, the scans and the facts do not. It is not saved in the settings file. The COLOR tab shows the name. The built-ins are curves only, with no gamut change |
 
 - The chosen segment is latched (neutral fill, never the accent). A press on the other segment changes the setting and saves it at once. A press on the chosen segment does nothing. No setting waits for a device.
 - A press on the AUDIO OUTPUT button reads the devices again and shows them in a list under the button. SYSTEM DEVICE is always the first row, so the list never opens empty. A long device name wraps to a second line, on the button and in the list, and the row grows. The name is not cut. A press on a row selects it and closes the list. Esc closes the list first, then the panel.
@@ -405,6 +414,7 @@ Every label comes from this table, from the field names in section 7.8, or from 
 | ALPHA | The channel that gives the opacity of each pixel | Matte, transparency |
 | FILL | The picture of a track with alpha, over the alpha background | Color, foreground |
 | KEY | The alpha shown as grey: white is opaque, black is transparent | Matte, mask |
+| LUT, LOAD, CLEAR | LOAD reads a .cube file as the LUT. CLEAR takes the LUT off | Import, reset |
 
 The word list in `crates/ui/approved_words.txt` starts from this table. A person with the ASD-STE100 dictionary reviews it once before release (Open question 8).
 
@@ -424,15 +434,16 @@ The design owner must settle these. Until then the build follows the "build as" 
 A video track has alpha when the header probe gives a pixel format with an alpha plane (for example `yuva444p12le` from ProRes 4444). Then:
 
 - The CODEC cell of the fact strip shows the tag "ALPHA" (7.9).
-- The control ALPHA VIEW shows at the top right of the picture. Its text is the current view. A press, or the A key, goes to the next view. It is hidden for a track without alpha, for a picture with error text, and while the drop overlay or the fault list is open.
+- A badge with the word ALPHA shows at the top left of the picture. It is the only badge on the picture, and its word is larger than the tag in the fact strip. It is hidden for a track without alpha and for a picture with error text.
+- The ALPHA VIEW switch shows at the top right of the picture. It has three positions, FILL, KEY and SPLIT, and the chosen one is latched. A press on a position goes there. The A key goes to the next position. It is hidden for a track without alpha, for a picture with error text, and while the drop overlay or the fault list is open.
 
 | View | Picture |
 | --- | --- |
 | FILL | The picture over the alpha background (7.12). The default |
 | KEY | The alpha as grey: white where the pixel is opaque, black where it is transparent |
-| FILL + KEY | The picture area splits into two equal halves. Fill on the left, key on the right, each letterboxed in its half |
+| SPLIT | The picture area splits into two equal halves. Fill on the left, key on the right, each letterboxed in its half |
 
-The view stays until the window closes. It is not saved.
+The view is saved. A settings file from before has `fill`, `key` or `fill_key`: they load as FILL, KEY and SPLIT.
 
 mpv draws a track with alpha with the alpha kept (`background=none`, premultiplied). The app's own GL pass draws the backdrop or the key, so a change of view or background needs no new open and no FFmpeg filter. Hardware decode can drop the alpha plane (VideoToolbox with ProRes 4444), so a track with alpha always decodes in software, whatever the hardware decode setting is.
 

@@ -41,6 +41,7 @@ fn tagged() -> ViewModel {
         ],
         tone_mapped: false,
         display_correction: false,
+        lut: None,
     };
     vm
 }
@@ -127,10 +128,11 @@ fn color_tab_hdr_values() {
             .iter()
             .any(|t| t.contains("cd/m2") && t.contains("0.0050"))
     );
-    assert_eq!(count(&h, labels::NONE), 0);
+    // The LUT row says NONE too, so only that one is left.
+    assert_eq!(count(&h, labels::NONE), 1);
     // No side data: the word NONE, in grey.
     let h = color_tab(tagged());
-    assert_eq!(count(&h, labels::NONE), 2);
+    assert_eq!(count(&h, labels::NONE), 3);
     assert_eq!(text_color(&h, labels::NONE), Some(theme::TEXT_MUTED));
 }
 
@@ -162,4 +164,22 @@ fn color_tab_display_row() {
 
     // Neither: no display row.
     assert_eq!(count(&color_tab(tagged()), labels::DISPLAY), 0);
+}
+
+#[test]
+fn color_tab_names_the_active_lut() {
+    let rows = |h: &Harness<Panel>| texts(h);
+    // No LUT: the row says NONE.
+    let h = color_tab(tagged());
+    let t = rows(&h);
+    let at = |name: &str| t.iter().position(|x| x == name);
+    let lut = at(labels::LUT).unwrap_or_else(|| panic!("{t:?}"));
+    assert_eq!(t[lut + 1], labels::NONE, "{t:?}");
+    // A LUT: the row names it.
+    let mut vm = tagged();
+    vm.tabs.color.lut = Some("Invert.cube".into());
+    let h = color_tab(vm);
+    let t = rows(&h);
+    let lut = t.iter().position(|x| x == labels::LUT).unwrap();
+    assert_eq!(t[lut + 1], "Invert.cube", "{t:?}");
 }

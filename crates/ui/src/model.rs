@@ -522,16 +522,19 @@ pub enum AlphaView {
     /// Alpha as grey: white is opaque, black is transparent.
     Key,
     /// Fill on the left half, key on the right half.
-    FillKey,
+    Split,
 }
 
 impl AlphaView {
-    /// The order of a press on ALPHA VIEW.
+    /// The positions of the switch, left to right.
+    pub const ALL: [AlphaView; 3] = [AlphaView::Fill, AlphaView::Key, AlphaView::Split];
+
+    /// The order of the A key.
     pub fn next(self) -> Self {
         match self {
             AlphaView::Fill => AlphaView::Key,
-            AlphaView::Key => AlphaView::FillKey,
-            AlphaView::FillKey => AlphaView::Fill,
+            AlphaView::Key => AlphaView::Split,
+            AlphaView::Split => AlphaView::Fill,
         }
     }
 
@@ -539,7 +542,7 @@ impl AlphaView {
         match self {
             AlphaView::Fill => labels::FILL,
             AlphaView::Key => labels::KEY,
-            AlphaView::FillKey => labels::FILL_KEY,
+            AlphaView::Split => labels::SPLIT,
         }
     }
 }
@@ -846,6 +849,8 @@ pub struct ColorTab {
     pub rows: Vec<Row>,
     pub tone_mapped: bool,
     pub display_correction: bool,
+    /// The name of the active LUT. `None` shows NONE.
+    pub lut: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -894,6 +899,19 @@ pub struct Settings {
     pub alpha_background: AlphaBackground,
     pub ballistics: Ballistics,
     pub scrub: ScrubMode,
+    pub lut: LutView,
+}
+
+/// The LUT in use, for the settings sheet. A LUT is a view aid: the facts, the scans and the
+/// meters do not change.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LutView {
+    /// The file name, or the label of the built-in transform. `None` is NONE.
+    pub name: Option<String>,
+    /// The place of the active built-in transform in `labels::TRANSFORMS`.
+    pub builtin: Option<usize>,
+    /// Why the last load failed. The old LUT stays active.
+    pub fault: Option<String>,
 }
 
 /// A file hovers over the window. winit does not report the pointer during a drag, so `app`
@@ -906,6 +924,8 @@ pub struct DropHover {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ViewModel {
     pub session: Session,
+    /// The window is fullscreen: the picture, the transport band and the meter overlay only.
+    pub fullscreen: bool,
     pub top_bar: TopBar,
     pub faults: Vec<Fault>,
     /// Every fault with a time, one event for each range. Drawn by the sidebar and the timeline.

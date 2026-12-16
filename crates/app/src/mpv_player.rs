@@ -318,6 +318,14 @@ impl Player for MpvPlayer {
         }
     }
 
+    fn set_lut(&mut self, path: Option<&std::path::Path>) {
+        let _ = anyplay_player::lut::apply(&self.core, path);
+    }
+
+    fn set_framing(&mut self, zoom: f64, center: (f64, f64)) {
+        let _ = anyplay_player::framing::apply(&self.core, zoom, center);
+    }
+
     fn picture(&self) -> Option<PictureInfo> {
         if !self.first_frame_sent {
             return None;

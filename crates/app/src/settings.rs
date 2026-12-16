@@ -7,7 +7,9 @@ use anyplay_meters::model::Ballistics as MeterBallistics;
 use anyplay_player::{Core, Options};
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
-use anyplay_ui::model::{AlphaBackground, Ballistics, ScrubMode, Selector, Settings as UiSettings};
+use anyplay_ui::model::{
+    AlphaBackground, AlphaView, Ballistics, ScrubMode, Selector, Settings as UiSettings,
+};
 use serde_json::{Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -25,6 +27,8 @@ pub struct Settings {
     pub right_width: Option<u32>,
     /// Applies to the picture at once: the alpha pass draws it, not mpv.
     pub alpha_background: AlphaBackground,
+    /// The KEY / FILL / SPLIT switch of the picture.
+    pub alpha_view: AlphaView,
     /// Applies at once. FAST is the default.
     pub scrub: ScrubMode,
     /// How the meter bars move. Applies at once.
@@ -56,6 +60,24 @@ fn scrub_word(m: ScrubMode) -> &'static str {
     match m {
         ScrubMode::Speed => "speed",
         ScrubMode::Quality => "quality",
+    }
+}
+
+/// The words of the file. SPLIT was FILL + KEY, saved as `fill_key`, so a file from before still loads.
+fn alpha_view_word(v: AlphaView) -> &'static str {
+    match v {
+        AlphaView::Fill => "fill",
+        AlphaView::Key => "key",
+        AlphaView::Split => "split",
+    }
+}
+
+fn alpha_view_from_word(w: &str) -> Option<AlphaView> {
+    match w {
+        "fill" => Some(AlphaView::Fill),
+        "key" => Some(AlphaView::Key),
+        "split" | "fill_key" => Some(AlphaView::Split),
+        _ => None,
     }
 }
 
@@ -93,6 +115,11 @@ impl Settings {
                         .into_iter()
                         .find(|a| alpha_background_word(*a) == w)
                 })
+                .unwrap_or_default(),
+            alpha_view: v
+                .get("alpha_view")
+                .and_then(Value::as_str)
+                .and_then(alpha_view_from_word)
                 .unwrap_or_default(),
             scrub: v
                 .get("scrub")
@@ -149,6 +176,7 @@ impl Settings {
             Setting::AlphaBackground(a) => self.alpha_background = a,
             Setting::Scrub(m) => self.scrub = m,
             Setting::Ballistics(b) => self.ballistics = b,
+            Setting::AlphaView(v) => self.alpha_view = v,
         }
     }
 
@@ -189,6 +217,7 @@ impl Settings {
             alpha_background: self.alpha_background,
             scrub: self.scrub,
             ballistics: self.ballistics,
+            lut: anyplay_ui::model::LutView::default(),
         }
     }
 }
@@ -304,6 +333,7 @@ impl Store {
             "scrub": scrub_word(settings.scrub),
             "ballistics": ballistics_word(settings.ballistics),
             "meter_height": settings.meter_height,
+            "alpha_view": alpha_view_word(settings.alpha_view),
             "live": memory.to_json(),
         }))
         .map_err(io::Error::other)?;

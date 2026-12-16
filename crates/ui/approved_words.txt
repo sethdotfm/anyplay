@@ -210,7 +210,17 @@ white
 gray
 fill
 key
+split
 view
+pin
+hide
+lut
+load
+clear
+log
+c
+v
+bad
 # Start error box (Windows package)
 folder
 again

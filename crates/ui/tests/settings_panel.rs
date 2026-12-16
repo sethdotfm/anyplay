@@ -443,3 +443,86 @@ fn settings_panel_closes_on_escape_outside_and_settings_press() {
     assert!(!h.state().view.audio_output_open);
     assert!(h.state().view.settings_open);
 }
+
+fn lut_model(name: Option<&str>, builtin: Option<usize>, fault: Option<&str>) -> ViewModel {
+    let mut vm = model();
+    vm.settings.lut = LutView {
+        name: name.map(Into::into),
+        builtin,
+        fault: fault.map(Into::into),
+    };
+    vm
+}
+
+#[test]
+fn settings_panel_has_a_lut_row() {
+    let mut h = open(lut_model(Some("Invert.cube"), None, None), W1440);
+    let shown = texts(&h);
+    for word in [
+        labels::LUT,
+        labels::LOAD,
+        labels::CLEAR,
+        labels::LOG_TO_709,
+        labels::S_LOG3,
+        labels::LOGC3,
+        labels::V_LOG,
+        labels::C_LOG3,
+        "Invert.cube",
+    ] {
+        assert!(shown.contains(&word.to_string()), "{word}: {shown:?}");
+    }
+    // LUT and LOG TO 709 come after ALPHA BACKGROUND and before the build line.
+    assert!(painted(&h, labels::LUT).top() > painted(&h, labels::ALPHA_BACKGROUND).top());
+    assert!(painted(&h, labels::LOG_TO_709).top() > painted(&h, labels::LUT).top());
+    assert!(
+        painted(&h, "AnyPlay 0.1.0 \u{b7} a1b2c3d \u{b7} 2026-12-01").top()
+            > painted(&h, labels::LOG_TO_709).bottom()
+    );
+    let at = |h: &Harness<Panel>, l: &str| painted(h, l).center();
+    let p = at(&h, labels::LOAD);
+    press_at(&mut h, p);
+    assert_eq!(h.state().actions, [Action::LoadLut]);
+    h.state_mut().actions.clear();
+    let p = at(&h, labels::CLEAR);
+    press_at(&mut h, p);
+    assert_eq!(h.state().actions, [Action::ClearLut]);
+    h.state_mut().actions.clear();
+    let p = at(&h, labels::LOGC3);
+    press_at(&mut h, p);
+    assert_eq!(h.state().actions, [Action::SetTransform(1)]);
+}
+
+#[test]
+fn settings_panel_clear_waits_for_a_lut_and_the_chosen_transform_is_latched() {
+    // No LUT: CLEAR does nothing.
+    let mut h = open(lut_model(None, None, None), W1440);
+    let p = painted(&h, labels::CLEAR).center();
+    press_at(&mut h, p);
+    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
+    // The chosen transform is latched, and a press on it is no change.
+    let mut h = open(lut_model(Some("Invert.cube"), Some(2), None), W1440);
+    assert_eq!(text_color(&h, labels::V_LOG), Some(theme::TEXT_ON_LATCH));
+    assert_eq!(text_color(&h, labels::S_LOG3), Some(theme::TEXT));
+    let p = painted(&h, labels::V_LOG).center();
+    press_at(&mut h, p);
+    assert!(h.state().actions.is_empty());
+}
+
+#[test]
+fn settings_panel_shows_the_lut_fault_and_keeps_the_old_name() {
+    let reason = "The table has 7 rows. It needs 8.";
+    let h = open(lut_model(Some("Old.cube"), None, Some(reason)), W1440);
+    let shown = texts(&h);
+    assert!(shown.contains(&"Old.cube".to_string()), "{shown:?}");
+    let fault = format!("{}. {reason}", labels::BAD_LUT_FILE);
+    assert!(shown.contains(&fault), "{shown:?}");
+    // A warning has a color and a word: the word is in the text above.
+    assert_eq!(text_color(&h, &fault), Some(theme::STATUS_WARN));
+    // No fault: no fault line.
+    let h = open(lut_model(Some("Old.cube"), None, None), W1440);
+    assert!(
+        !texts(&h)
+            .iter()
+            .any(|t| t.starts_with(labels::BAD_LUT_FILE))
+    );
+}

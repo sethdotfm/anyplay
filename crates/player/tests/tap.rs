@@ -118,8 +118,14 @@ fn expected(name: &str) -> Vec<Expect> {
 
 /// Plays a few seconds and compares each channel with the manifest.
 fn check_levels(name: &str, seconds: u64) {
+    check_levels_with(name, seconds, |_| {});
+}
+
+/// `setup` runs on the open core before play.
+fn check_levels_with(name: &str, seconds: u64, setup: impl FnOnce(&Core)) {
     let want = expected(name);
     let mut r = Rig::open(name);
+    setup(&r.core);
     assert_eq!(r.tap().channels() as usize, want.len(), "{name}: channels");
     assert_eq!(r.tap().model().channel_count(), want.len());
     r.play();
@@ -644,4 +650,27 @@ fn tap_restart_loudness_counts_from_reset() {
 fn integrated_labels_differ() {
     assert!(anyplay_player::integrated_label(true).contains("open"));
     assert!(anyplay_player::integrated_label(false).contains("seek"));
+}
+
+/// ADR 0012: the LUT is a picture option, so the tap sees the same audio.
+#[test]
+#[ignore = "long"]
+fn lut_does_not_change_the_meters() {
+    let _g = serial();
+    let path = std::env::temp_dir().join(format!("anyplay-meter-lut-{}.cube", std::process::id()));
+    let mut cube = String::from("LUT_3D_SIZE 2\n");
+    for b in 0..2 {
+        for g in 0..2 {
+            for r in 0..2 {
+                cube += &format!("{} {} {}\n", 1 - r, 1 - g, 1 - b);
+            }
+        }
+    }
+    std::fs::write(&path, cube).unwrap();
+    check_levels_with("multichannel_16.mov", 3, |core| {
+        for (name, value) in anyplay_player::lut::options(Some(&path)) {
+            core.set_property(name, &value).unwrap();
+        }
+    });
+    let _ = std::fs::remove_file(&path);
 }
