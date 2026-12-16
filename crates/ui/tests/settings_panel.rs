@@ -1,0 +1,423 @@
+mod common;
+
+use anyplay_ui::action::{Action, Setting};
+use anyplay_ui::model::*;
+use anyplay_ui::panels::top_bar;
+use anyplay_ui::{labels, testing, theme};
+use common::*;
+use egui::{Pos2, Rect, pos2};
+use egui_kittest::{Harness, kittest::Queryable};
+
+const W1440: [f32; 2] = [1440.0, 900.0];
+const W1280: [f32; 2] = [1280.0, 720.0];
+
+const NAMES: [&str; 5] = [
+    labels::PLAY_ON_OPEN,
+    labels::HARDWARE_DECODE,
+    labels::COLOR_CORRECTION,
+    labels::AUDIO_OUTPUT,
+    labels::ALPHA_BACKGROUND,
+];
+
+fn model() -> ViewModel {
+    let mut vm = testing::normal_file();
+    vm.settings = Settings {
+        play_on_open: false,
+        hardware_decode: true,
+        display_color_correction: false,
+        audio_output: Selector {
+            options: vec![
+                labels::SYSTEM_DEVICE.into(),
+                "Speakers".into(),
+                "Headphones".into(),
+            ],
+            selected: Some(1),
+        },
+        ..Settings::default()
+    };
+    vm.top_bar.version = "0.1.0".into();
+    vm.top_bar.build = Some(Build {
+        commit: "a1b2c3d".into(),
+        date: "2026-12-01".into(),
+    });
+    vm
+}
+
+fn bar<'a>(vm: ViewModel, size: [f32; 2]) -> Harness<'a, Panel> {
+    harness(vm, size, |r| r.top_bar, top_bar::show)
+}
+
+/// The bar with the panel open.
+fn open<'a>(vm: ViewModel, size: [f32; 2]) -> Harness<'a, Panel> {
+    let mut h = bar(vm, size);
+    h.run();
+    h.get_by_label(labels::SETTINGS).click();
+    h.run();
+    h.run();
+    h
+}
+
+fn press_at(h: &mut Harness<Panel>, p: Pos2) {
+    h.hover_at(p);
+    h.run();
+    h.drag_at(p);
+    h.run();
+    h.drop_at(p);
+    h.run();
+}
+
+fn painted(h: &Harness<'_, Panel>, text: &str) -> Rect {
+    text_rects(h)
+        .into_iter()
+        .find(|(t, _)| t == text)
+        .unwrap_or_else(|| panic!("{text} not painted: {:?}", texts(h)))
+        .1
+}
+
+/// The `n`th node labeled `label`, left to right then top to bottom.
+fn nth(h: &Harness<'_, Panel>, label: &str, n: usize) -> Rect {
+    let mut all: Vec<Rect> = h.query_all_by_label(label).map(|n| n.rect()).collect();
+    all.sort_by(|a, b| {
+        a.top()
+            .total_cmp(&b.top())
+            .then(a.left().total_cmp(&b.left()))
+    });
+    all[n]
+}
+
+#[test]
+fn settings_panel_names_each_setting() {
+    let mut h = bar(model(), W1440);
+    h.run();
+    for name in NAMES {
+        assert!(
+            !texts(&h).contains(&name.to_string()),
+            "{name} shows closed"
+        );
+    }
+    let button = h.get_by_label(labels::SETTINGS).rect();
+
+    h.get_by_label(labels::SETTINGS).click();
+    h.run();
+    h.run();
+    let shown = texts(&h);
+    for name in NAMES {
+        assert!(
+            shown.contains(&name.to_string()),
+            "{name} missing: {shown:?}"
+        );
+    }
+    for line in [labels::HWDEC_NOTE, labels::COLOR_NOTE] {
+        assert!(shown.contains(&line.to_string()), "{line} missing");
+    }
+    // The name is at the left and the state at the right, one row each, top to bottom.
+    let tops: Vec<f32> = NAMES.iter().map(|n| painted(&h, n).top()).collect();
+    assert!(tops.windows(2).all(|w| w[0] < w[1]), "{tops:?}");
+    let off = nth(&h, labels::OFF, 0);
+    assert!(painted(&h, labels::PLAY_ON_OPEN).right() < off.left());
+    assert!(off.top() < tops[1]);
+    // The panel hangs under the button, right-aligned to it.
+    let panel = shapes(&h)
+        .into_iter()
+        .filter_map(|s| match s {
+            egui::Shape::Rect(r) if r.rect.width() == 560.0 && r.fill == theme::SURFACE_OVERLAY => {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .next()
+        .expect("a 560 px panel is painted");
+    assert!(
+        (panel.right() - button.right()).abs() < 1.0,
+        "{panel:?} {button:?}"
+    );
+    assert!(panel.top() >= button.bottom());
+    // The last line is the build.
+    let build = "AnyPlay 0.1.0 \u{b7} a1b2c3d \u{b7} 2026-12-01";
+    let b = painted(&h, build);
+    assert!(b.top() > painted(&h, labels::ALPHA_BACKGROUND).bottom());
+    assert!(panel.contains_rect(b));
+    assert_eq!(text_color(&h, build), Some(theme::TEXT_MUTED));
+
+    // A build with no git says so.
+    let mut vm = model();
+    vm.top_bar.build = None;
+    let h = open(vm, W1440);
+    let unknown = format!(
+        "AnyPlay 0.1.0{}{}",
+        labels::SEPARATOR,
+        labels::UNKNOWN_BUILD
+    );
+    assert!(texts(&h).contains(&unknown), "{:?}", texts(&h));
+}
+
+#[test]
+fn switch_shows_off_and_on() {
+    let h = open(model(), W1440);
+    // Three switches, each with both words.
+    assert_eq!(h.query_all_by_label(labels::OFF).count(), 3);
+    assert_eq!(h.query_all_by_label(labels::ON).count(), 3);
+    for row in 0..3 {
+        let off = nth(&h, labels::OFF, row);
+        let on = nth(&h, labels::ON, row);
+        assert_eq!(off.width(), 72.0);
+        assert_eq!(on.width(), 72.0);
+        assert_eq!(off.height(), theme::CONTROL_H);
+        // Joined: the two segments share an edge, OFF first.
+        assert_eq!(off.right(), on.left());
+        assert_eq!(off.top(), on.top());
+    }
+
+    // A press on the other word flips the setting. A press on the current word does nothing.
+    let mut h = open(model(), W1440);
+    let on = nth(&h, labels::ON, 0).center();
+    press_at(&mut h, on);
+    let off = nth(&h, labels::OFF, 1).center();
+    press_at(&mut h, off);
+    let on = nth(&h, labels::ON, 1).center();
+    press_at(&mut h, on);
+    let on = nth(&h, labels::ON, 2).center();
+    press_at(&mut h, on);
+    assert_eq!(
+        h.state().actions,
+        [
+            Action::SetSetting(Setting::PlayOnOpen(true)),
+            Action::SetSetting(Setting::HardwareDecode(false)),
+            Action::SetSetting(Setting::DisplayColorCorrection(true)),
+        ]
+    );
+    assert!(
+        h.state().view.settings_open,
+        "a change keeps the panel open"
+    );
+
+    // ALPHA BACKGROUND is four joined segments.
+    let mut h = open(model(), W1440);
+    let widths: Vec<f32> = [
+        labels::CHECKERBOARD,
+        labels::BLACK,
+        labels::WHITE,
+        labels::GRAY,
+    ]
+    .iter()
+    .map(|l| h.get_by_label(l).rect().width())
+    .collect();
+    assert_eq!(widths, [128.0, 64.0, 64.0, 64.0]);
+    let p = h.get_by_label(labels::GRAY).rect().center();
+    press_at(&mut h, p);
+    assert_eq!(
+        h.state().actions,
+        [Action::SetSetting(Setting::AlphaBackground(
+            AlphaBackground::Gray
+        ))]
+    );
+}
+
+#[test]
+fn selected_segment_uses_latch() {
+    let h = open(model(), W1440);
+    // PLAY ON OPEN is off, HARDWARE DECODE is on, COLOR CORRECTION is off.
+    let selected = [
+        (nth(&h, labels::OFF, 0), nth(&h, labels::ON, 0)),
+        (nth(&h, labels::ON, 1), nth(&h, labels::OFF, 1)),
+        (nth(&h, labels::OFF, 2), nth(&h, labels::ON, 2)),
+    ];
+    for (yes, no) in selected {
+        let fills: Vec<_> = shapes(&h)
+            .into_iter()
+            .filter_map(|s| match s {
+                egui::Shape::Rect(r) if r.rect.intersects(yes) && r.fill == theme::LATCH => {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(!fills.is_empty(), "no latch fill at {yes:?}");
+        assert!(
+            !shapes(&h).into_iter().any(|s| matches!(s,
+                egui::Shape::Rect(r) if r.rect.center() == no.center() && r.fill == theme::LATCH)),
+            "latch fill on the other segment {no:?}"
+        );
+    }
+    // Text: ink on the latch for the chosen words, plain for the others. Never the accent.
+    let colors: Vec<_> = shapes(&h)
+        .into_iter()
+        .filter_map(|s| match s {
+            egui::Shape::Text(t) if t.galley.text() == labels::ON => {
+                Some((t.pos.y, t.galley.job.sections[0].format.color))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(colors.len(), 3);
+    let mut by_row = colors;
+    by_row.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(by_row[0].1, theme::TEXT);
+    assert_eq!(by_row[1].1, theme::TEXT_ON_LATCH);
+    assert_eq!(by_row[2].1, theme::TEXT);
+    // The default alpha choice is chosen too.
+    assert_eq!(
+        text_color(&h, labels::CHECKERBOARD),
+        Some(theme::TEXT_ON_LATCH)
+    );
+    assert_eq!(text_color(&h, labels::BLACK), Some(theme::TEXT));
+    assert!(
+        !shapes(&h).into_iter().any(|s| matches!(s,
+            egui::Shape::Rect(r) if r.stroke.color == theme::ACCENT && r.stroke.width > 0.0)),
+        "accent border in the panel"
+    );
+}
+
+#[test]
+fn audio_output_list_always_has_system_device() {
+    // No device list yet: the list still opens with one row.
+    let mut vm = model();
+    vm.settings.audio_output = Selector::default();
+    let mut h = open(vm, W1440);
+    let button = h.get_by_label(labels::SYSTEM_DEVICE).rect();
+    assert_eq!(button.width(), 320.0);
+    press_at(&mut h, button.center());
+    assert_eq!(h.state().actions, [Action::RefreshAudioOutputs]);
+    let rows: Vec<Rect> = h
+        .query_all_by_label(labels::SYSTEM_DEVICE)
+        .map(|n| n.rect())
+        .filter(|r| r.top() > button.bottom())
+        .collect();
+    assert_eq!(rows.len(), 1, "SYSTEM DEVICE row in the list");
+    assert_eq!(anyplay_ui::widgets::menu::shown(&h.ctx).len(), 1);
+    press_at(&mut h, rows[0].center());
+    assert_eq!(
+        h.state().actions.last(),
+        Some(&Action::SetSetting(Setting::AudioOutput(0)))
+    );
+
+    // With devices, SYSTEM DEVICE is the first row and the chosen device is on the button.
+    let mut h = open(model(), W1440);
+    let button = h.get_by_label("Speakers").rect();
+    press_at(&mut h, button.center());
+    let ys: Vec<f32> = [labels::SYSTEM_DEVICE, "Speakers", "Headphones"]
+        .iter()
+        .map(|l| {
+            h.query_all_by_label(l)
+                .map(|n| n.rect())
+                .filter(|r| r.top() > button.bottom())
+                .map(|r| r.top())
+                .next()
+                .unwrap_or_else(|| panic!("{l} not in the list"))
+        })
+        .collect();
+    assert!(ys.windows(2).all(|w| w[0] < w[1]), "{ys:?}");
+
+    // A long device name wraps in the 320 px button and the row grows.
+    let long = "USB Audio Interface with a very long product name, output 3 and 4";
+    let mut vm = model();
+    vm.settings.audio_output.options[1] = long.into();
+    let h = open(vm, W1440);
+    let b = h.get_by_label(long).rect();
+    assert_eq!(b.width(), 320.0);
+    assert!(b.height() > theme::CONTROL_H, "{b:?}");
+}
+
+#[test]
+fn top_bar_has_no_setting_controls() {
+    assert!(labels::all().all(|(_, t)| t != "OPTIONS"));
+    for size in [W1440, W1280, [1920.0, 1080.0]] {
+        let mut h = bar(model(), size);
+        h.run();
+        let painted = texts(&h);
+        for name in NAMES.iter().chain(&[
+            "Speakers",
+            labels::SYSTEM_DEVICE,
+            labels::CHECKERBOARD,
+            labels::OFF,
+            labels::ON,
+        ]) {
+            assert!(
+                h.query_by_label(name).is_none(),
+                "{name} in the bar at {size:?}"
+            );
+            assert!(!painted.iter().any(|t| t == name), "{name} painted");
+        }
+        // The version left the bar.
+        assert!(!painted.iter().any(|t| t.contains("0.1.0")), "{painted:?}");
+        // One SETTINGS button, left of CLOSE, at the control height.
+        let s = h.get_by_label(labels::SETTINGS).rect();
+        let c = h.get_by_label(labels::CLOSE).rect();
+        assert!(s.right() < c.left());
+        assert_eq!(s.height(), theme::CONTROL_H);
+        // Latched while the panel is open.
+        assert_ne!(text_color(&h, labels::SETTINGS), Some(theme::TEXT_ON_LATCH));
+    }
+    let h = open(model(), W1440);
+    assert_eq!(text_color(&h, labels::SETTINGS), Some(theme::TEXT_ON_LATCH));
+}
+
+#[test]
+fn settings_panel_is_the_same_at_1280_and_1440() {
+    // Positions relative to the right edge of the window: the panel hangs from the right end.
+    let snapshot = |size: [f32; 2]| {
+        let h = open(model(), size);
+        let mut v: Vec<(String, f32, f32, f32, f32)> = text_rects(&h)
+            .into_iter()
+            .filter(|(t, _)| {
+                NAMES.contains(&t.as_str())
+                    || [
+                        labels::HWDEC_NOTE,
+                        labels::COLOR_NOTE,
+                        labels::OFF,
+                        labels::ON,
+                        labels::CHECKERBOARD,
+                        "Speakers",
+                    ]
+                    .contains(&t.as_str())
+                    || t.starts_with("AnyPlay")
+            })
+            .map(|(t, r)| (t, r.left() - size[0], r.top(), r.width(), r.height()))
+            .collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.total_cmp(&b.2)));
+        v
+    };
+    let a = snapshot(W1280);
+    let b = snapshot(W1440);
+    assert!(a.len() >= 15, "{a:?}");
+    assert_eq!(a, b);
+    // No OPTIONS and no fold at either size.
+    for size in [W1280, W1440] {
+        let h = open(model(), size);
+        assert!(h.query_by_label("OPTIONS").is_none());
+        assert_eq!(h.query_all_by_label(labels::SETTINGS).count(), 1);
+    }
+}
+
+#[test]
+fn settings_panel_closes_on_escape_outside_and_settings_press() {
+    let mut h = open(model(), W1440);
+    assert!(h.state().view.settings_open);
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().view.settings_open, "Esc");
+    assert!(h.query_by_label(labels::HARDWARE_DECODE).is_none());
+
+    let mut h = open(model(), W1440);
+    press_at(&mut h, pos2(300.0, 500.0));
+    assert!(!h.state().view.settings_open, "press outside");
+    assert!(h.state().actions.is_empty());
+
+    let mut h = open(model(), W1440);
+    let p = h.get_by_label(labels::SETTINGS).rect().center();
+    press_at(&mut h, p);
+    assert!(!h.state().view.settings_open, "press on SETTINGS");
+
+    // A press inside the panel keeps it open, and an open list closes first on Esc.
+    let mut h = open(model(), W1440);
+    let p = painted(&h, labels::HARDWARE_DECODE).center();
+    press_at(&mut h, p);
+    assert!(h.state().view.settings_open);
+    let p = h.get_by_label("Speakers").rect().center();
+    press_at(&mut h, p);
+    assert!(h.state().view.audio_output_open);
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().view.audio_output_open);
+    assert!(h.state().view.settings_open);
+}

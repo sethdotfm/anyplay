@@ -182,7 +182,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 
 | Region | Holds |
 | --- | --- |
-| Top bar | OPEN, file or camera name, one-line summary, version, the settings (or OPTIONS), CLOSE |
+| Top bar | OPEN, file or camera name, one-line summary, SETTINGS, CLOSE |
 | Alarm sidebar | A column between the left window edge and the picture, from the top bar down to the timeline band. Section 7.4 |
 | Picture | The video, letterboxed and never stretched, with the video badges |
 | Timeline band | File mode: the timeline. Live mode: the input bar |
@@ -200,11 +200,7 @@ The right column has a drag handle on its left edge. The operator drags it to se
 | OPEN | Shows two choices, FILE (Cmd/Ctrl+O, the system file dialog) and CAMERA (Cmd/Ctrl+Shift+O) |
 | Name | File name or camera name. Hover shows the full path. No action |
 | Summary | Container, duration and file size from the header probe. Empty until the probe returns |
-| Version | The AnyPlay version in secondary text, for example "0.1.0". Hover shows the version, the short git commit and the build date. A build with no git (a source zip) shows "UNKNOWN BUILD" there: the build has no commit record. The Empty state shows the version under its line of help. No action |
-| PLAY ON OPEN, HARDWARE DECODE, COLOR CORRECTION | Toggle buttons for the settings of section 7.12. A setting that is on is latched (neutral fill). A press changes it |
-| AUDIO OUTPUT | A button with the name of the output device, cut in the middle when it is long. A press shows the devices; a press on one selects it |
-| ALPHA BACKGROUND | A button with the current choice. A press shows the four choices; a press on one selects it |
-| OPTIONS | Shown in place of the settings when the window is too narrow for them (the minimum window width of 7.2 is). Shows one menu with the same controls |
+| SETTINGS | Opens the settings panel of section 7.12 under the button. A second press closes it. The button is latched while the panel is open |
 | CLOSE (Cmd/Ctrl+W) | Closes the session. The window stays open in the Empty state |
 
 ### 7.4 Alarm sidebar
@@ -251,11 +247,11 @@ Four cells show momentary, short-term and integrated loudness and true peak for 
 - A mark and its sidebar entry (section 7.4) link through one hovered event: hover on a mark gives its entry the hover fill and a 1 px outline and scrolls it into view, and hover on an entry outlines its marks.
 - The readout shows the timecode, the frame number, the frame rate and "DF" for drop-frame. An approximate frame number has "~" before it (section 4.4).
 - The transport buttons and keys are in section 4.3. The speed readout shows the shuttle speed.
-- The speed readout is a button (SPEED) at the right end of the transport band, with the caption over the value. Live mode has no SPEED button.
+- The speed readout is a button (SPEED, 104 x 64 px) at the right end of the transport band, with the caption over the value. The value has one format and one type size (Mono 20 px): a reserved sign column, one digit, a point, two decimals and the times sign, for example " 1.00x" and "-2.00x". Live mode has no SPEED button.
   - Press and drag left or right: the speed changes by 0.25x for each 12 px of travel, from 0.25x to 4x. The drag starts after 4 px of travel, so a press with less travel is a click. A drag that starts during a backward play keeps the sign, and right is faster.
-  - Click: when the double-click time passes with no second press, a menu opens above the button with 0.25x, 0.5x, 1x, 1.5x, 2x and 4x. The current speed is selected. A pick sets that speed; a press outside the menu, a press on SPEED or Esc closes it.
-  - Double click: the speed goes to 1x and the menu does not open. egui reports the first click of a double click as a click, so the menu waits out the double-click time.
-  - Hover text: "Drag to set the speed. Press two times to set 1x."
+  - Click: when the double-click time passes with no second press, a menu opens above the button as wide as the button, with six 40 px rows: 0.25x, 0.50x, 1.00x, 1.50x, 2.00x and 4.00x. The current speed is selected. A pick sets that speed; a press outside the menu, a press on SPEED or Esc closes it.
+  - Double click: the speed goes to 1.00x and the menu does not open. egui reports the first click of a double click as a click, so the menu waits out the double-click time.
+  - Hover text: "Drag to set the speed. Press two times to set 1.00x."
   - When the band is narrow, the gaps between the transport buttons shrink to 4 px, then the gaps around the readout, and FRAME leaves the detail line, so that the timecode and SPEED both fit at 1280 px.
 
 ### 7.8 Tabs
@@ -308,15 +304,20 @@ In live mode the timeline band holds the LIVE tag and three selectors: VIDEO IN 
 
 ### 7.12 Settings
 
-The settings are in the top bar (section 7.3). There is no settings sheet and no settings key.
+One SETTINGS button in the top bar (section 7.3) opens one panel under it, 560 px wide and right-aligned to the button. The panel is the same at every window size. Esc, a press outside the panel, or a press on SETTINGS closes it. There is no settings sheet and no settings key.
 
-| Setting | Default | Effect |
-| --- | --- | --- |
-| Play on open | Off | A file starts to play when it opens |
-| Hardware decode | Off | Uses `hwdec=auto-copy`. Applies at the next open |
-| Color correction | Off | Uses the display ICC profile. When on, the COLOR tab says so |
-| Audio output | System default | Selects the output device |
-| Alpha background | Checkerboard | What shows behind transparent pixels: CHECKERBOARD, BLACK, WHITE or GRAY. Applies to the picture at once |
+The panel has one row for each setting. The name is at the left and its state is at the right, so the operator sees both without a press. The last line of the panel is the build: "AnyPlay 0.1.0 · a1b2c3d · 2026-12-01", with "UNKNOWN BUILD" in place of the commit and date for a build with no git (a source zip). The Empty state also shows the version under its line of help.
+
+| Setting | Control | Default | Effect |
+| --- | --- | --- | --- |
+| Play on open | OFF and ON, two joined segments | Off | A file starts to play when it opens |
+| Hardware decode | OFF and ON | Off | Uses `hwdec=auto-copy`. Applies at the next open. The row says so |
+| Color correction | OFF and ON | Off | Uses the display ICC profile. When on, the COLOR tab says so |
+| Audio output | A button with the device name and a caret | System device | Selects the output device |
+| Alpha background | CHECKERBOARD, BLACK, WHITE and GRAY, four joined segments | Checkerboard | What shows behind transparent pixels. Applies to the picture at once |
+
+- The chosen segment is latched (neutral fill, never the accent). A press on the other segment changes the setting and saves it at once. A press on the chosen segment does nothing. No setting waits for a device.
+- A press on the AUDIO OUTPUT button reads the devices again and shows them in a list under the button. SYSTEM DEVICE is always the first row, so the list never opens empty. A long device name wraps to a second line, on the button and in the list, and the row grows. The name is not cut. A press on a row selects it and closes the list. Esc closes the list first, then the panel.
 
 Settings live in one small file in the OS config directory. A change saves at once. A missing or damaged file gives the defaults.
 
@@ -335,6 +336,8 @@ Every label comes from this table, from the field names in section 7.8, or from 
 | CANCEL | End the jobs or a sheet with no result | Stop, abort |
 | RESET | Clear held values | Clear, zero |
 | FIND | Filter by typed text | Search, filter |
+| SETTINGS | The panel that holds the settings | Options, preferences |
+| ON, OFF | The two states of a switch | Enabled, disabled, yes, no |
 | COPY | Put on the clipboard | Export |
 | FILE | The source on disk | Clip, media |
 | SOLO, MUTE, MONITOR | As in the glossary | |

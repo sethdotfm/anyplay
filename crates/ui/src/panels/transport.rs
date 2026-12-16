@@ -31,11 +31,11 @@ pub const DRAG_STEP_PX: f32 = 12.0;
 pub const DRAG_THRESHOLD_PX: f32 = 4.0;
 pub const MENU_SPEEDS: [f32; 6] = [0.25, 0.5, 1.0, 1.5, 2.0, 4.0];
 
+/// One fixed format so the box never changes: the sign column is a space when positive, which
+/// is as wide as the minus sign in Mono.
 pub fn speed_text(speed: f32) -> String {
-    let text = format!("{:.2}", speed.abs());
-    let number = text.trim_end_matches('0').trim_end_matches('.');
-    let sign = if speed < 0.0 { labels::MINUS } else { "" };
-    format!("{sign}{number}{}", labels::TIMES)
+    let sign = if speed < 0.0 { labels::MINUS } else { " " };
+    format!("{sign}{:.2}{}", speed.abs(), labels::TIMES)
 }
 
 /// The speed for a drag of `dx` px from a press at `from`. The sign of `from` stays: right is faster.
@@ -381,12 +381,7 @@ fn paint_speed_button(ui: &Ui, rect: Rect, speed: f32, look: Look) {
     let caption =
         painter.layout_no_wrap(labels::SPEED.to_owned(), font(&theme::LABEL), caption_color);
     let value_text = speed_text(speed);
-    let inner = rect.width() - 2.0 * theme::SPACE_2;
-    let mut value = painter.layout_no_wrap(value_text.clone(), font(&theme::READOUT), look.text);
-    if value.size().x > inner {
-        // A negative step such as -2.75x is wider than the button at the readout size.
-        value = painter.layout_no_wrap(value_text, font(&theme::DATA), look.text);
-    }
+    let value = painter.layout_no_wrap(value_text, font(&theme::READOUT), look.text);
     let gap = 2.0;
     let total = caption.size().y + gap + value.size().y;
     let y = rect.center().y - total / 2.0;
@@ -397,6 +392,43 @@ fn paint_speed_button(ui: &Ui, rect: Rect, speed: f32, look: Look) {
     );
     painter.galley(caption_pos, caption, caption_color);
     painter.galley(value_pos, value, look.text);
+}
+
+/// A menu row in Mono: the proportional button font cut "0.25×" in a 64 px row.
+fn speed_row(ui: &mut Ui, value: f32, width: f32, selected: bool) -> bool {
+    let text = speed_text(value);
+    let text = text.trim_start();
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(width, theme::SPEED_MENU_ROW_H), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, text));
+    let hovered = response.hovered();
+    let pressed = hovered && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary));
+    let look = look(
+        selected,
+        true,
+        hovered,
+        response.is_pointer_button_down_on(),
+    );
+    let painter = ui.painter();
+    let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
+    painter.rect_filled(rect, radius, look.fill);
+    painter.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0, look.border),
+        StrokeKind::Inside,
+    );
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        font(&theme::SPEED_MENU_TEXT),
+        look.text,
+    );
+    if hovered {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    pressed
 }
 
 /// The speeds of the menu, above the button: the band is at the bottom of the window.
@@ -411,17 +443,13 @@ fn speed_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect, speed: f32) {
                 .fill(theme::SURFACE_RAISED)
                 .stroke(Stroke::new(1.0, theme::EDGE_SOFT))
                 .corner_radius(CornerRadius::same(theme::RADIUS_CONTROL as u8))
-                .inner_margin(theme::SPACE_4 as i8)
+                .inner_margin(theme::MENU_PAD as i8)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::splat(theme::SPACE_4);
+                    // The frame adds the border outside the margin; the total is the button width.
+                    let row_w = theme::BUTTON_SPEED_WIDTH - 2.0 * (theme::MENU_PAD + 1.0);
                     for value in MENU_SPEEDS {
-                        let text = speed_text(value);
-                        let picked = Button::new(&text)
-                            .width(theme::BUTTON_SPEED_WIDTH)
-                            .selected(value == speed)
-                            .show(ui)
-                            .pressed;
-                        if picked {
+                        if speed_row(ui, value, row_w, value == speed) {
                             cx.actions.push(Action::SetSpeed(value));
                             cx.view.speed_menu = false;
                         }

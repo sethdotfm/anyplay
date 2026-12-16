@@ -73,6 +73,11 @@ typography:
     fontSize: "12px"
     fontWeight: 600
     letterSpacing: "0.06em"
+  segment:
+    fontFamily: "Atkinson Hyperlegible Next"
+    fontSize: "14px"
+    fontWeight: 600
+    letterSpacing: "0.02em"
   meter-scale:
     fontFamily: "Atkinson Hyperlegible Mono"
     fontSize: "11px"
@@ -130,13 +135,26 @@ components:
     typography: "{typography.readout}"
     rounded: "{rounded.control}"
     height: "64px"
-    width: "64px"
+    width: "104px"
   button-compact:
     height: "36px"
     padding: "0 14px"
-  button-audio-output:
+  segment:
+    backgroundColor: "{colors.surface-control}"
+    textColor: "{colors.text}"
+    typography: "{typography.segment}"
+    rounded: "{rounded.control}"
     height: "36px"
-    width: "200px"
+    padding: "0 9px"
+  settings-panel:
+    backgroundColor: "{colors.surface-overlay}"
+    rounded: "{rounded.panel}"
+    width: "560px"
+    padding: "9px 16px"
+  settings-row:
+    height: "56px"
+  settings-control:
+    width: "320px"
   annunciator-off:
     backgroundColor: "{colors.surface-base}"
     textColor: "{colors.text-disabled}"
@@ -327,7 +345,8 @@ What shows behind the transparent pixels of a picture with alpha. These are part
 
 Reference window 1440 × 900; minimum 1280 × 720.
 
-- **Top bar** (56px): OPEN, file name, file summary, the version in body secondary text, the settings, and CLOSE at the right. The settings are PLAY ON OPEN, HARDWARE DECODE and COLOR CORRECTION as compact toggle buttons, then AUDIO OUTPUT (200px, the device name cut in the middle) and ALPHA BACKGROUND (as wide as its longest choice); the two selects open the shared menu. When the settings would leave the name less than 240px, they fold into one OPTIONS button whose menu holds the same controls in one column. At 1440 they show in the bar; at the 1280 minimum they fold. Hover on the version shows version, commit and build date. The empty state repeats the version under its help line.
+- **Top bar** (56px): OPEN, file name, file summary, SETTINGS and CLOSE at the right. The name and summary take the width between OPEN and SETTINGS. SETTINGS opens the settings panel under it at every window size; the settings are not in the bar and nothing folds.
+- **Settings panel** (`settings-panel`, 560px wide, right-aligned to SETTINGS): an overlay with the menu's rim, radius and shadow. Five rows of at least 56px (`settings-row`) with a 1px `edge-soft` divider under each. The name is at the left (`segment` type), with a body-size secondary line under it where the setting has one. The control sits in a 320px column (`settings-control`): OFF and ON as two 72px segments, ALPHA BACKGROUND as four segments (128, 64, 64 and 64px), AUDIO OUTPUT as a 320px button with the device name and a caret. A long device name wraps and the row grows. The last line is the build in body secondary text. Esc, a press outside, or a press on SETTINGS closes it. The empty state repeats the version under its help line.
 - **Left column** (fills): alarm sidebar (168px, left of the video, from the top bar down to the timeline band), video (16:9, letterboxed in black), timeline (52px band, 36px track), transport (88px band, 64px buttons, timecode, speed). The timeline and transport keep the full width of the left column.
 - **Right column** (560px default): audio meters (mode buttons, all channels, track brackets), loudness readouts (4 cells), tabbed readouts FILE, VIDEO, AUDIO, COLOR, METADATA. A handle on its left edge (8px hit area over the divider) drags the width from 440px to half the window; a double click resets it to 560px. The left column keeps at least 800px (`left-column-min`), so the transport buttons, the timecode and the speed button stay on one row: at the minimum window the column is 480px. The width saves to the settings file.
 - **Right column heights**: the loudness section stays one row (106px). The tab area takes half the column; the meter bars take the room left, down to 120px (`meter-bar-min`). Below that the tab area gives up room. At 1440 × 900 the tab area is half the column.
@@ -353,7 +372,7 @@ Radius 8px (`control`) on buttons, cells and inputs, 10px (`panel`) on menus and
 - **Menu**: the list under OPEN, the live input selectors and AUDIO OUTPUT. An overlay box (`surface-overlay`) with a 1px `edge-hard` rim, 10px radius, the kit shadow and 9px padding around rows of buttons. It opens below its control, or above when there is more room there, and keeps 9px from every window edge. Width: at least the control's width, at most 480px. When the rows do not fit, the menu scrolls with a visible scroll bar and opens with the selected row in view.
 - **Scroll bar**: 10px wide with a 3px inset, a `surface-base` track and an `edge` handle with radius 4px; the handle is `text-muted` while hovered or dragged. Always visible when the content does not fit, never floating over it.
 - **Long labels**: no label that AnyPlay writes is cut. A control is as wide as its longest label, and a menu is as wide as its widest row, up to 480px. A name from outside AnyPlay (a device name) that is wider wraps to a second line and its menu row grows. The one cut is the file name in the top bar, which keeps its start and its end and drops the middle with an ellipsis ("…").
-- **Speed button**: 64 × 64px at the right end of the transport band. The SPEED caption (label, text-muted) sits over the value (readout, text); a value wider than the button, such as −2.75×, drops to the data size. Button states apply; it shows the latched state while its menu is open, and the cursor is a horizontal resize arrow during a drag. Drag changes the speed in 0.25× steps, click opens the speed menu above the button (48px default buttons in an overlay), double click sets 1×.
+- **Speed button**: 104 × 64px at the right end of the transport band. The SPEED caption (label, text-muted) sits over the value in the readout style for every value. The value has one format: a reserved sign column, one digit, a point, two decimals and ×, for example " 1.00×" and "−2.00×". Button states apply; it shows the latched state while its menu is open, and the cursor is a horizontal resize arrow during a drag. Drag changes the speed in 0.25× steps, click opens the speed menu above the button, double click sets 1.00×. The menu is as wide as the button (104px) and has six 40px rows, 0.25× to 4.00× in Mono 16px.
 - **Meter channel**: clip light, bar (peak, RMS, hold, −20 dBFS reference line), channel number, monitor marker (L/R). Silent channel: number in `status-warn`. Muted: bar at 35% and number struck through. Soloed: number on the `latch` fill. The monitor markers L and R are `current`.
 - **Mode row**: SOLO, MUTE, MONITOR, RESET. The selected mode decides what a press on a channel does.
 - **Column handle**: no mark in the normal state, only the 1px divider. Hover and drag show a 2px `text-muted` line and the horizontal resize pointer.
@@ -368,7 +387,7 @@ Radius 8px (`control`) on buttons, cells and inputs, 10px (`panel`) on menus and
 - **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; yellow outline when a value is assumed.
 - **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; yellow outline when a value is assumed. A track with alpha adds a grey "ALPHA" tag.
 - **Alpha view**: a compact button (152 × 36px) at the top right of the picture, 12px in from both edges, shown only for a track with alpha. Its text is the current view: FILL (default, grey), KEY or FILL + KEY (latched). A press or the A key goes to the next view. FILL + KEY splits the picture area into two equal halves, fill left and key right, each letterboxed in black. The key is the alpha as grey: white is opaque, black is transparent.
-- **Setting toggle**: a compact button that is latched while its setting is on and default grey while it is off. The label never changes, so ON and OFF words are not needed. A press changes the setting and saves it at once; there is no settings sheet. One settings list is open at a time.
+- **Segment** (`segment`): joined buttons that share their edges, 36px high, with the `segment` type and 9px side padding. A segment is as wide as its label or its set width, whichever is more. The chosen segment is latched (`latch` fill and border, `text-on-latch` ink, no accent); the others are default grey. The outer corners have the control radius and the inner corners none. A press on another segment changes the value at once and saves it; a press on the chosen one does nothing. The settings panel uses segments for every switch, and a switch always shows both words, OFF and ON.
 
 ## Do's and Don'ts
 

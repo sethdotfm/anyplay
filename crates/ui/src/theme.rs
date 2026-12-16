@@ -198,6 +198,14 @@ pub const LABEL: TextToken = TextToken {
     letter_spacing: 0.06,
     line_height: None,
 };
+/// The text of a segment: the button weight at the body size, so CHECKERBOARD fits its 128 px.
+pub const SEGMENT: TextToken = TextToken {
+    face: Face::Next,
+    size: 14.0,
+    weight: 600,
+    letter_spacing: 0.02,
+    line_height: None,
+};
 pub const METER_SCALE: TextToken = TextToken {
     face: Face::Mono,
     size: 11.0,
@@ -214,6 +222,7 @@ pub const TYPOGRAPHY: &[(&str, TextToken)] = &[
     ("body", BODY),
     ("data", DATA),
     ("label", LABEL),
+    ("segment", SEGMENT),
     ("meter-scale", METER_SCALE),
 ];
 
@@ -264,7 +273,17 @@ pub const CONTROL_H: f32 = 36.0;
 pub const CONTROL_H_SM: f32 = 30.0;
 pub const CONTROL_H_LG: f32 = 44.0;
 pub const BUTTON_COMPACT_PAD_X: f32 = SPACE_5;
-pub const BUTTON_SPEED_WIDTH: f32 = 64.0;
+/// Wide enough for " 1.00×" in the readout style, and the width of the speed menu.
+pub const BUTTON_SPEED_WIDTH: f32 = 104.0;
+pub const SPEED_MENU_ROW_H: f32 = 40.0;
+/// Mono 16 px for the speed menu rows. Not a DESIGN.md token: the table lists it under the speed menu.
+pub const SPEED_MENU_TEXT: TextToken = TextToken {
+    face: Face::Mono,
+    size: 16.0,
+    weight: 400,
+    letter_spacing: 0.0,
+    line_height: None,
+};
 /// Minimum height of an annunciator row. A long label wraps and makes its row taller.
 pub const ANNUNCIATOR_HEIGHT: f32 = 40.0;
 pub const ALARM_SIDEBAR_WIDTH: f32 = 168.0;
@@ -293,8 +312,14 @@ pub const TIMELINE_TICK_WIDTH: f32 = 1.0;
 pub const TIMELINE_TICK_HEIGHT: f32 = 6.0;
 pub const TIMELINE_TICK_MINOR_HEIGHT: f32 = 3.0;
 pub const READOUT_CELL_PAD: f32 = SPACE_4;
-/// The AUDIO OUTPUT button in the top bar. The device name is cut to fit.
-pub const BUTTON_AUDIO_OUTPUT_WIDTH: f32 = 200.0;
+/// Side padding of a segment. The width is the label's or the fixed width, whichever is more.
+pub const SEGMENT_PAD_X: f32 = SPACE_4;
+/// The SETTINGS panel, under the SETTINGS button.
+pub const SETTINGS_PANEL_WIDTH: f32 = 560.0;
+/// The column at the right of each settings row: the segments or the AUDIO OUTPUT button.
+pub const SETTINGS_CONTROL_WIDTH: f32 = 320.0;
+/// A settings row is at least this high and grows with its text.
+pub const SETTINGS_ROW_MIN_HEIGHT: f32 = 56.0;
 /// A menu is never wider than this, however long its items are.
 pub const MENU_MAX_WIDTH: f32 = 480.0;
 /// Inner padding of a menu, around its items.
@@ -437,10 +462,38 @@ pub const COMPONENTS: &[(&str, Component)] = &[
         },
     ),
     (
-        "button-audio-output",
+        "segment",
         Component {
+            background: Some(SURFACE_CONTROL),
+            text: Some(TEXT),
+            typography: Some("segment"),
+            rounded: Some(RADIUS_CONTROL),
             height: Some(CONTROL_H),
-            width: Some(BUTTON_AUDIO_OUTPUT_WIDTH),
+            padding: Some((0.0, SEGMENT_PAD_X)),
+            ..NONE
+        },
+    ),
+    (
+        "settings-panel",
+        Component {
+            background: Some(SURFACE_OVERLAY),
+            rounded: Some(RADIUS_PANEL),
+            width: Some(SETTINGS_PANEL_WIDTH),
+            padding: Some((SPACE_4, SPACE_6)),
+            ..NONE
+        },
+    ),
+    (
+        "settings-row",
+        Component {
+            height: Some(SETTINGS_ROW_MIN_HEIGHT),
+            ..NONE
+        },
+    ),
+    (
+        "settings-control",
+        Component {
+            width: Some(SETTINGS_CONTROL_WIDTH),
             ..NONE
         },
     ),

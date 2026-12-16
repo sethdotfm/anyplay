@@ -391,17 +391,22 @@ fn device_value_cuts_in_the_middle_and_the_menu_row_is_whole() {
     assert_eq!(cut.len(), 1, "{cut:?}");
     assert_eq!(cut[0].0, DEVICE);
 
-    // The AUDIO OUTPUT value in the top bar.
+    // The AUDIO OUTPUT value in the settings panel wraps, so the whole name shows.
     let mut vm = settings_model(2);
     vm.settings.audio_output.options[1] = DEVICE.into();
     vm.settings.audio_output.selected = Some(1);
     let mut h = bar(vm);
     h.run();
-    let value = texts(&h)
-        .into_iter()
-        .find(|t| t.starts_with("USB"))
-        .expect("AUDIO OUTPUT value");
-    assert_middle_cut(&value);
+    h.get_by_label(labels::SETTINGS).click();
+    h.run();
+    h.run();
+    let button = h.get_by_label(DEVICE).rect();
+    assert!(
+        !texts(&h).iter().any(|t| t.contains(ELLIPSIS)),
+        "{:?}",
+        texts(&h)
+    );
+    assert!(button.height() > theme::CONTROL_H, "{button:?}");
 }
 
 const BIG: [f32; 2] = [1440.0, 900.0];
@@ -474,8 +479,11 @@ fn live_bar_menus_use_menu_widget() {
 
 #[test]
 fn settings_audio_list_uses_menu_widget() {
-    // The AUDIO OUTPUT list of the top bar.
+    // The AUDIO OUTPUT list of the settings panel.
     let mut h = bar(settings_model(40));
+    h.run();
+    h.get_by_label(labels::SETTINGS).click();
+    h.run();
     h.run();
     assert!(menu::shown(&h.ctx).is_empty());
     let select = h.get_by_label("Output 1").rect();
