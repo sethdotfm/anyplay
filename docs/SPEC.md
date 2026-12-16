@@ -108,6 +108,7 @@ A camera usually has no audio of its own, and its sound arrives on a separate au
 | FILE, VIDEO and AUDIO tabs | Device names, mode, measured frame rate, pixel format, dropped frames |
 | COLOR tab | Same readout. Cameras rarely set colour tags, so ASSUMED is common here and still shows |
 | Meters | Same as file mode. Integrated loudness counts from open or from RESET |
+| Picture timing | The picture runs on its own clock, and a late frame shows at once. The picture does not wait for the audio output, so a paired audio input cannot delay it, and a slow start does not stay as delay (section 11, live latency) |
 
 ### 5.4 Device loss and permission
 
@@ -431,6 +432,7 @@ Reference machine: an M-series MacBook, local SSD. `cargo xtask bench` measures 
 | Header probe, local | 300 ms |
 | Scrub, 1080p H.264 | New frame within 150 ms of pointer movement |
 | Meter delay against sound | Under 50 ms |
+| Live latency, camera to screen | 150 ms, target 100 ms, with or without a paired audio input. `cargo xtask bench` measures it with a stand-in camera that starts 500 ms before the first draw. The camera pointed at a stopwatch is a check by hand |
 | Package size, unzipped | 60 MB target for each platform. CI fails above 80 MB |
 
 The demuxer cache is limited to 64 MB forward and 16 MB back so that a 200 GB file costs the same RAM as a small one.
