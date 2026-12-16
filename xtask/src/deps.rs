@@ -940,7 +940,7 @@ mod tests {
                     "mpeg4",
                     "msmpeg4v1",
                     "msmpeg4v2",
-                    "msmpeg4v3",
+                    "msmpeg4",
                     "h263",
                     "dvvideo",
                     "v210",
@@ -1380,17 +1380,7 @@ mod windows_output {
 
     /// The `./configure` arguments that FFmpeg stores in avcodec: `--enable-x=a,b` as a set.
     fn configured(dir: &Path, flag: &str) -> BTreeSet<String> {
-        let dll = std::fs::read(find(dir, "avcodec-", ".dll")).unwrap();
-        let start = dll
-            .windows(20)
-            .position(|w| w == b"--disable-everything")
-            .expect("configure string not found in avcodec");
-        let begin = dll[..start]
-            .iter()
-            .rposition(|&b| b == 0)
-            .map_or(0, |i| i + 1);
-        let end = start + dll[start..].iter().position(|&b| b == 0).unwrap();
-        let config = String::from_utf8_lossy(&dll[begin..end]).into_owned();
+        let config = configured_text(dir);
         let prefix = format!("--enable-{flag}=");
         config
             .split_whitespace()
@@ -1402,6 +1392,21 @@ mod windows_output {
                     .collect::<Vec<_>>()
             })
             .collect()
+    }
+
+    /// The whole `./configure` string that FFmpeg stores in avcodec.
+    fn configured_text(dir: &Path) -> String {
+        let dll = std::fs::read(find(dir, "avcodec-", ".dll")).unwrap();
+        let start = dll
+            .windows(20)
+            .position(|w| w == b"--disable-autodetect")
+            .expect("configure string not found in avcodec");
+        let begin = dll[..start]
+            .iter()
+            .rposition(|&b| b == 0)
+            .map_or(0, |i| i + 1);
+        let end = start + dll[start..].iter().position(|&b| b == 0).unwrap();
+        String::from_utf8_lossy(&dll[begin..end]).into_owned()
     }
 
     fn missing(set: &BTreeSet<String>, want: &[&str]) -> Vec<String> {
@@ -1434,7 +1439,7 @@ mod windows_output {
         "mpeg4",
         "msmpeg4v1",
         "msmpeg4v2",
-        "msmpeg4v3",
+        "msmpeg4",
         "h263",
         "dvvideo",
         "v210",
@@ -1495,11 +1500,10 @@ mod windows_output {
             assert!(!protocols.contains("http") && !protocols.contains("tcp"));
         } else {
             // No Windows runtime here: check the configure string stored in avcodec.
-            missing_all.extend(missing(
-                &configured(&dir, "demuxer"),
-                &["mov", "matroska", "mxf", "avi"],
-            ));
-            missing_all.extend(missing(&configured(&dir, "decoder"), &DECODERS));
+            // The wide build has no decoder or demuxer list; every native one is built in.
+            // dav1d is the one library asked for by name.
+            assert!(configured_text(&dir).contains("--enable-libdav1d"));
+            assert!(configured(&dir, "decoder").is_empty());
             missing_all.extend(missing(&configured(&dir, "filter"), &FILTERS));
             missing_all.extend(missing(&configured(&dir, "indev"), &["dshow"]));
             let protocols = configured(&dir, "protocol");
