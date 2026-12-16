@@ -186,13 +186,17 @@ pub enum EventKind {
     NoSignal,
     DroppedFrames,
     DecodeError,
+    /// The integrated loudness is outside the tolerance of the loudness target (SPEC 6.2).
+    OutOfTarget,
 }
 
 impl EventKind {
     pub fn level(self) -> Level {
         match self {
             EventKind::Clip | EventKind::TruePeak | EventKind::DecodeError => Level::Warning,
-            EventKind::NoSignal | EventKind::DroppedFrames => Level::Caution,
+            EventKind::NoSignal | EventKind::DroppedFrames | EventKind::OutOfTarget => {
+                Level::Caution
+            }
         }
     }
 }
@@ -840,6 +844,124 @@ pub enum Job {
     },
 }
 
+/// The delivery target that the loudness readout and the meters show (SPEC 6.2). NONE is the
+/// default, so nothing changes for an operator who sets nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LoudnessTargetKind {
+    #[default]
+    None,
+    R128,
+    Atsc,
+    Streaming14,
+    Streaming16,
+    Custom,
+}
+
+impl LoudnessTargetKind {
+    pub const ALL: [LoudnessTargetKind; 6] = [
+        LoudnessTargetKind::None,
+        LoudnessTargetKind::R128,
+        LoudnessTargetKind::Atsc,
+        LoudnessTargetKind::Streaming14,
+        LoudnessTargetKind::Streaming16,
+        LoudnessTargetKind::Custom,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LoudnessTargetKind::None => labels::NONE,
+            LoudnessTargetKind::R128 => labels::TARGET_R128,
+            LoudnessTargetKind::Atsc => labels::TARGET_ATSC,
+            LoudnessTargetKind::Streaming14 => labels::TARGET_STREAMING_14,
+            LoudnessTargetKind::Streaming16 => labels::TARGET_STREAMING_16,
+            LoudnessTargetKind::Custom => labels::CUSTOM,
+        }
+    }
+}
+
+/// The values of the CUSTOM target, in tenths of a unit so the settings stay exact and comparable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CustomTarget {
+    /// LUFS.
+    pub integrated_tenths: i32,
+    /// LU.
+    pub tolerance_tenths: i32,
+    /// dBTP.
+    pub true_peak_tenths: i32,
+}
+
+impl Default for CustomTarget {
+    /// The R128 values, so a first CUSTOM starts from a real delivery target.
+    fn default() -> Self {
+        Self {
+            integrated_tenths: -230,
+            tolerance_tenths: 10,
+            true_peak_tenths: -10,
+        }
+    }
+}
+
+impl CustomTarget {
+    /// The step of a press on - or +.
+    pub const STEP_TENTHS: i32 = 5;
+    /// The ranges that a press can reach. They keep a value in the range of a delivery spec.
+    pub const INTEGRATED_RANGE: (i32, i32) = (-700, 0);
+    pub const TOLERANCE_RANGE: (i32, i32) = (0, 100);
+    pub const TRUE_PEAK_RANGE: (i32, i32) = (-200, 0);
+
+    fn stepped(value: i32, direction: i32, (low, high): (i32, i32)) -> i32 {
+        (value + direction.signum() * Self::STEP_TENTHS).clamp(low, high)
+    }
+
+    /// `direction` is -1 for a press on - and 1 for a press on +.
+    pub fn step_integrated(self, direction: i32) -> Self {
+        Self {
+            integrated_tenths: Self::stepped(
+                self.integrated_tenths,
+                direction,
+                Self::INTEGRATED_RANGE,
+            ),
+            ..self
+        }
+    }
+
+    pub fn step_tolerance(self, direction: i32) -> Self {
+        Self {
+            tolerance_tenths: Self::stepped(
+                self.tolerance_tenths,
+                direction,
+                Self::TOLERANCE_RANGE,
+            ),
+            ..self
+        }
+    }
+
+    pub fn step_true_peak(self, direction: i32) -> Self {
+        Self {
+            true_peak_tenths: Self::stepped(
+                self.true_peak_tenths,
+                direction,
+                Self::TRUE_PEAK_RANGE,
+            ),
+            ..self
+        }
+    }
+}
+
+/// What the readout and the meters know of the target in use. `app` builds it from the setting
+/// and checks the readings, so the UI draws marks and labels and holds no loudness rule.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoudnessTargetView {
+    pub name: String,
+    pub integrated_lufs: f32,
+    pub tolerance_lu: f32,
+    pub true_peak_dbtp: f32,
+    /// The integrated value is outside the tolerance.
+    pub integrated_caution: bool,
+    /// The true peak is over the limit.
+    pub true_peak_caution: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     pub play_on_open: bool,
@@ -847,6 +969,8 @@ pub struct Settings {
     pub display_color_correction: bool,
     pub audio_output: Selector,
     pub alpha_background: AlphaBackground,
+    pub loudness_target: LoudnessTargetKind,
+    pub custom_target: CustomTarget,
 }
 
 /// A file hovers over the window. winit does not report the pointer during a drag, so `app`
@@ -887,6 +1011,8 @@ pub struct ViewModel {
     pub drop: Option<DropHover>,
     pub settings: Settings,
     pub settings_open: bool,
+    /// The loudness target in use. `None` when the setting is NONE.
+    pub loudness_target: Option<LoudnessTargetView>,
 }
 
 #[cfg(test)]

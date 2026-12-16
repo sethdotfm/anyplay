@@ -3,10 +3,13 @@
 
 use crate::live::Memory;
 use crate::session::{Factory, Player};
+use anyplay_meters::targets::{Preset, Target};
 use anyplay_player::{Core, Options};
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
-use anyplay_ui::model::{AlphaBackground, Selector, Settings as UiSettings};
+use anyplay_ui::model::{
+    AlphaBackground, CustomTarget, LoudnessTargetKind, Selector, Settings as UiSettings,
+};
 use serde_json::{Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,6 +27,9 @@ pub struct Settings {
     pub right_width: Option<u32>,
     /// Applies to the picture at once: the alpha pass draws it, not mpv.
     pub alpha_background: AlphaBackground,
+    /// NONE is the default: nothing changes for an operator who sets nothing.
+    pub loudness_target: LoudnessTargetKind,
+    pub custom_target: CustomTarget,
 }
 
 /// The words of the settings file, so the file stays readable and a label change cannot break it.
@@ -33,6 +39,53 @@ fn alpha_background_word(a: AlphaBackground) -> &'static str {
         AlphaBackground::Black => "black",
         AlphaBackground::White => "white",
         AlphaBackground::Gray => "gray",
+    }
+}
+
+fn loudness_target_word(k: LoudnessTargetKind) -> &'static str {
+    match k {
+        LoudnessTargetKind::None => "none",
+        LoudnessTargetKind::R128 => "r128",
+        LoudnessTargetKind::Atsc => "atsc",
+        LoudnessTargetKind::Streaming14 => "streaming14",
+        LoudnessTargetKind::Streaming16 => "streaming16",
+        LoudnessTargetKind::Custom => "custom",
+    }
+}
+
+/// A value of the file that is not a whole number in `range` keeps the default.
+fn tenths(v: &Value, key: &str, range: (i32, i32), default: i32) -> i32 {
+    v.get(key)
+        .and_then(Value::as_i64)
+        .and_then(|n| i32::try_from(n).ok())
+        .filter(|n| (range.0..=range.1).contains(n))
+        .unwrap_or(default)
+}
+
+fn custom_target_from_json(v: Option<&Value>) -> CustomTarget {
+    let d = CustomTarget::default();
+    let Some(v) = v.filter(|v| v.is_object()) else {
+        return d;
+    };
+    CustomTarget {
+        integrated_tenths: tenths(
+            v,
+            "integrated_tenths",
+            CustomTarget::INTEGRATED_RANGE,
+            d.integrated_tenths,
+        ),
+        tolerance_tenths: tenths(
+            v,
+            "tolerance_tenths",
+            CustomTarget::TOLERANCE_RANGE,
+            d.tolerance_tenths,
+        ),
+        true_peak_tenths: tenths(
+            v,
+            "true_peak_tenths",
+            CustomTarget::TRUE_PEAK_RANGE,
+            d.true_peak_tenths,
+        ),
     }
 }
 
@@ -71,6 +124,33 @@ impl Settings {
                         .find(|a| alpha_background_word(*a) == w)
                 })
                 .unwrap_or_default(),
+            loudness_target: v
+                .get("loudness_target")
+                .and_then(Value::as_str)
+                .and_then(|w| {
+                    LoudnessTargetKind::ALL
+                        .into_iter()
+                        .find(|k| loudness_target_word(*k) == w)
+                })
+                .unwrap_or_default(),
+            custom_target: custom_target_from_json(v.get("custom_target")),
+        }
+    }
+
+    /// The target to check against, or `None` for NONE.
+    pub fn target(&self) -> Option<Target> {
+        let c = self.custom_target;
+        match self.loudness_target {
+            LoudnessTargetKind::None => None,
+            LoudnessTargetKind::R128 => Some(Target::preset(Preset::R128)),
+            LoudnessTargetKind::Atsc => Some(Target::preset(Preset::Atsc)),
+            LoudnessTargetKind::Streaming14 => Some(Target::preset(Preset::Streaming14)),
+            LoudnessTargetKind::Streaming16 => Some(Target::preset(Preset::Streaming16)),
+            LoudnessTargetKind::Custom => Some(Target::custom(
+                f64::from(c.integrated_tenths) / 10.0,
+                f64::from(c.tolerance_tenths) / 10.0,
+                f64::from(c.true_peak_tenths) / 10.0,
+            )),
         }
     }
 
@@ -91,6 +171,23 @@ impl Settings {
                     .map(|d| d.name.clone());
             }
             Setting::AlphaBackground(a) => self.alpha_background = a,
+            Setting::LoudnessTarget(k) => self.loudness_target = k,
+            Setting::CustomTarget(c) => {
+                self.custom_target = CustomTarget {
+                    integrated_tenths: c.integrated_tenths.clamp(
+                        CustomTarget::INTEGRATED_RANGE.0,
+                        CustomTarget::INTEGRATED_RANGE.1,
+                    ),
+                    tolerance_tenths: c.tolerance_tenths.clamp(
+                        CustomTarget::TOLERANCE_RANGE.0,
+                        CustomTarget::TOLERANCE_RANGE.1,
+                    ),
+                    true_peak_tenths: c.true_peak_tenths.clamp(
+                        CustomTarget::TRUE_PEAK_RANGE.0,
+                        CustomTarget::TRUE_PEAK_RANGE.1,
+                    ),
+                };
+            }
         }
     }
 
@@ -129,6 +226,8 @@ impl Settings {
                 selected: Some(selected),
             },
             alpha_background: self.alpha_background,
+            loudness_target: self.loudness_target,
+            custom_target: self.custom_target,
         }
     }
 }
@@ -241,6 +340,12 @@ impl Store {
             "audio_output": settings.audio_output,
             "right_width": settings.right_width,
             "alpha_background": alpha_background_word(settings.alpha_background),
+            "loudness_target": loudness_target_word(settings.loudness_target),
+            "custom_target": {
+                "integrated_tenths": settings.custom_target.integrated_tenths,
+                "tolerance_tenths": settings.custom_target.tolerance_tenths,
+                "true_peak_tenths": settings.custom_target.true_peak_tenths,
+            },
             "live": memory.to_json(),
         }))
         .map_err(io::Error::other)?;

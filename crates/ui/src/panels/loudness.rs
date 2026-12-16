@@ -1,7 +1,7 @@
 //! The loudness caption lines and the four cells of SPEC 7.6.
 
 use crate::labels;
-use crate::model::{Loudness, Session};
+use crate::model::{Loudness, LoudnessTargetView, Session};
 use crate::panels::timeline::timecode_at;
 use crate::shell::Cx;
 use crate::theme::{self, TextToken};
@@ -67,6 +67,72 @@ fn caption_line(ui: &Ui, left: f32, cy: f32, line: &str, times: &[String]) {
     ui.painter().galley(pos, galley, theme::TEXT_MUTED);
 }
 
+/// What a line on the audio-over-time plot marks (SPEC 6.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineKind {
+    Target,
+    ToleranceHigh,
+    ToleranceLow,
+    /// A true peak limit, in dBTP. The others are in LUFS.
+    PeakLimit,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReferenceLine {
+    pub kind: LineKind,
+    pub value: f32,
+    pub label: &'static str,
+}
+
+/// The lines that the audio-over-time plot draws for a target: the target with its tolerance edges,
+/// and the true peak limit. The plot gets them here so the numbers have one source.
+pub fn plot_reference_lines(t: &LoudnessTargetView) -> Vec<ReferenceLine> {
+    vec![
+        ReferenceLine {
+            kind: LineKind::Target,
+            value: t.integrated_lufs,
+            label: labels::TARGET,
+        },
+        ReferenceLine {
+            kind: LineKind::ToleranceHigh,
+            value: t.integrated_lufs + t.tolerance_lu,
+            label: labels::TARGET,
+        },
+        ReferenceLine {
+            kind: LineKind::ToleranceLow,
+            value: t.integrated_lufs - t.tolerance_lu,
+            label: labels::TARGET,
+        },
+        ReferenceLine {
+            kind: LineKind::PeakLimit,
+            value: t.true_peak_dbtp,
+            label: labels::LIMIT,
+        },
+    ]
+}
+
+/// The words at the right end of the first caption line: the cautions in amber, or the target in
+/// muted text. A caution word is never the only sign, so the value turns amber as well.
+fn target_line(t: &LoudnessTargetView) -> (String, Color32) {
+    let mut cautions = Vec::new();
+    if t.integrated_caution {
+        cautions.push(labels::OUT_OF_TARGET);
+    }
+    if t.true_peak_caution {
+        cautions.push(labels::PEAK_ABOVE_LIMIT);
+    }
+    if cautions.is_empty() {
+        let text = [
+            t.name.clone(),
+            format!("{} {}", value_text(t.integrated_lufs, false), labels::LUFS),
+        ]
+        .join(labels::SEPARATOR);
+        (text, theme::TEXT_MUTED)
+    } else {
+        (cautions.join(labels::SEPARATOR), theme::STATUS_WARN)
+    }
+}
+
 /// The line that names the span of INTEGRATED and TRUE PEAK.
 fn span_line(cx: &Cx) -> Option<(String, Vec<String>)> {
     let t = &cx.vm.transport;
@@ -107,6 +173,18 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         labels::loudness_source(&l.source)
     };
     caption_line(ui, left, line_y(0.0), &source, &[]);
+    let target = cx.vm.loudness_target.as_ref().filter(|_| has_audio);
+    if let Some(t) = target {
+        let (text, color) = target_line(t);
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text, font(&theme::LABEL), color);
+        let pos = pos2(
+            rect.right() - theme::SPACE_5 - galley.size().x,
+            line_y(0.0) - galley.size().y / 2.0,
+        );
+        ui.painter().galley(pos, galley, color);
+    }
     if let Some((line, times)) = span_line(cx).filter(|_| has_audio) {
         caption_line(ui, left, line_y(1.0), &line, &times);
     }
@@ -146,11 +224,19 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             &theme::LABEL,
             theme::TEXT_MUTED,
         );
+        let integrated = caption == labels::INTEGRATED;
         let (shown, color) = match value {
             Some(v) => (
                 value_text(v, is_peak),
                 if is_peak {
-                    true_peak_color(v)
+                    let c = true_peak_color(v);
+                    if c == theme::TEXT && target.is_some_and(|t| t.true_peak_caution) {
+                        theme::STATUS_WARN
+                    } else {
+                        c
+                    }
+                } else if integrated && target.is_some_and(|t| t.integrated_caution) {
+                    theme::STATUS_WARN
                 } else {
                     theme::TEXT
                 },

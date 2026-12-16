@@ -2,7 +2,8 @@
 
 use crate::action::{Action, Setting};
 use crate::labels;
-use crate::model::AlphaBackground;
+use crate::model::{AlphaBackground, CustomTarget, LoudnessTargetKind};
+use crate::panels::loudness::value_text;
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::button::{Size, look};
@@ -53,6 +54,7 @@ fn switches(cx: &Cx) -> [Switch; 3] {
 pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
     if !cx.view.settings_open {
         cx.view.audio_output_open = false;
+        cx.view.loudness_target_open = false;
         return;
     }
     let ctx = ui.ctx().clone();
@@ -60,6 +62,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
     if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         if cx.view.audio_output_open {
             cx.view.audio_output_open = false;
+        } else if cx.view.loudness_target_open {
+            cx.view.loudness_target_open = false;
         } else {
             cx.view.settings_open = false;
             return;
@@ -103,6 +107,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
     if pressed_outside {
         cx.view.settings_open = false;
         cx.view.audio_output_open = false;
+        cx.view.loudness_target_open = false;
     }
 }
 
@@ -139,6 +144,7 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
             }
         },
     );
+    loudness_target_rows(ui, cx, width, keep);
     // The build is the last line, so a report can name it.
     let top_bar = &cx.vm.top_bar;
     if !top_bar.version.is_empty() {
@@ -292,5 +298,133 @@ fn audio_output_row(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) 
         if out.chosen.is_some() || out.dismissed {
             cx.view.audio_output_open = false;
         }
+    }
+}
+
+/// LOUDNESS TARGET: a list like AUDIO OUTPUT. CUSTOM adds a row for each of its three values, each
+/// with - and + around the value, so the setting needs no text field.
+fn loudness_target_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
+    let current = cx.vm.settings.loudness_target;
+    let open = cx.view.loudness_target_open;
+    let mut button = Rect::NOTHING;
+    let mut pressed = false;
+    let pad = theme::SPACE_5;
+    row(
+        ui,
+        width,
+        labels::LOUDNESS_TARGET,
+        None,
+        theme::CONTROL_H,
+        |ui| {
+            let (rect, response) = ui.allocate_exact_size(
+                vec2(theme::SETTINGS_CONTROL_WIDTH, theme::CONTROL_H),
+                Sense::click(),
+            );
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, current.label()));
+            let hovered = response.hovered();
+            if hovered {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                pressed = ui.input(|i| i.pointer.button_pressed(PointerButton::Primary));
+            }
+            let look = look(open, true, hovered, response.is_pointer_button_down_on());
+            let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
+            let painter = ui.painter();
+            painter.rect_filled(rect, radius, look.fill);
+            crate::widgets::border(painter, rect, radius, look.border);
+            let galley = painter.layout_no_wrap(
+                current.label().to_owned(),
+                font(&theme::SEGMENT),
+                look.text,
+            );
+            painter.galley(
+                pos2(rect.left() + pad, rect.center().y - galley.size().y / 2.0),
+                galley,
+                look.text,
+            );
+            let c = pos2(
+                rect.right() - pad - theme::CARET_WIDTH / 2.0,
+                rect.center().y,
+            );
+            crate::widgets::caret(painter, c, look.text);
+            if response.has_focus() {
+                crate::widgets::focus_ring(ui, rect);
+            }
+            button = rect;
+        },
+    );
+    if pressed {
+        cx.view.loudness_target_open = !open;
+    }
+    if cx.view.loudness_target_open {
+        let out = Menu::new(ui.scope_id().with("loudness_target_menu"), button)
+            .size(Size::Compact)
+            .items(
+                LoudnessTargetKind::ALL
+                    .iter()
+                    .map(|k| Item::new(k.label()))
+                    .collect(),
+            )
+            .selected(LoudnessTargetKind::ALL.iter().position(|k| *k == current))
+            .show(ui);
+        keep.push(out.rect);
+        if let Some(i) = out.chosen {
+            cx.actions.push(Action::SetSetting(Setting::LoudnessTarget(
+                LoudnessTargetKind::ALL[i],
+            )));
+        }
+        if out.chosen.is_some() || out.dismissed {
+            cx.view.loudness_target_open = false;
+        }
+    }
+    if current != LoudnessTargetKind::Custom {
+        return;
+    }
+    let c = cx.vm.settings.custom_target;
+    type Step = fn(CustomTarget, i32) -> CustomTarget;
+    let rows: [(&str, String, Step); 3] = [
+        (
+            labels::INTEGRATED,
+            format!(
+                "{} {}",
+                value_text(c.integrated_tenths as f32 / 10.0, false),
+                labels::LUFS
+            ),
+            CustomTarget::step_integrated,
+        ),
+        (
+            labels::TOLERANCE,
+            format!(
+                "{} {}",
+                value_text(c.tolerance_tenths as f32 / 10.0, false),
+                labels::LU
+            ),
+            CustomTarget::step_tolerance,
+        ),
+        (
+            labels::TRUE_PEAK_LIMIT,
+            format!(
+                "{} {}",
+                value_text(c.true_peak_tenths as f32 / 10.0, false),
+                labels::DBTP
+            ),
+            CustomTarget::step_true_peak,
+        ),
+    ];
+    for (name, value, step) in rows {
+        row(ui, width, name, None, theme::CONTROL_H, |ui| {
+            let names = [labels::DECREASE, value.as_str(), labels::INCREASE];
+            let pressed = Segments::new(ui.scope_id().with(("custom", name)), &names)
+                .widths(&[56.0, theme::SETTINGS_CONTROL_WIDTH - 112.0, 56.0])
+                .show(ui);
+            let direction = match pressed {
+                Some(0) => -1,
+                Some(2) => 1,
+                _ => return,
+            };
+            cx.actions
+                .push(Action::SetSetting(Setting::CustomTarget(step(
+                    c, direction,
+                ))));
+        });
     }
 }

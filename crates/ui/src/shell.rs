@@ -49,6 +49,8 @@ pub struct ViewState {
     pub settings_open: bool,
     /// The AUDIO OUTPUT list in the SETTINGS panel.
     pub audio_output_open: bool,
+    /// The LOUDNESS TARGET list in the SETTINGS panel.
+    pub loudness_target_open: bool,
     /// The speed button's list of speeds.
     pub speed_menu: bool,
     /// A press on the speed button is held.

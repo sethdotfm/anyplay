@@ -124,9 +124,28 @@ pub fn view_model_for(
     settings: &Settings,
     devices: &[AudioDevice],
 ) -> ViewModel {
+    let mut vm = view_model_base(session, settings_open, settings, devices);
+    faults::apply_target(&mut vm, settings.loudness_target, settings.target());
+    vm
+}
+
+fn view_model_base(
+    session: &mut Session,
+    settings_open: bool,
+    settings: &Settings,
+    devices: &[AudioDevice],
+) -> ViewModel {
     let mut vm = ViewModel {
         settings_open,
         settings: settings.view(devices),
+        // The meters take the limit of the target, so the true peak events use it too.
+        audio: anyplay_ui::model::Audio {
+            true_peak_limit_dbtp: settings.target().map_or(
+                anyplay_ui::model::Audio::default().true_peak_limit_dbtp,
+                |t| t.true_peak_dbtp as f32,
+            ),
+            ..anyplay_ui::model::Audio::default()
+        },
         top_bar: TopBar {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             build: build(option_env!("ANYPLAY_COMMIT")),

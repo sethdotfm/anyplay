@@ -211,3 +211,12 @@ view
 # Start error box (Windows package)
 folder
 again
+# Loudness targets (SPEC 6.2)
+target
+ebu
+atsc
+streaming
+custom
+tolerance
+limit
+above
