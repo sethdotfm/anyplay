@@ -191,7 +191,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 
 In the Empty state the picture area shows OPEN FILE, OPEN CAMERA and one line of help. The other regions keep their place and show as disabled, so that the layout does not move on open.
 
-The right column has a drag handle on its left edge. The operator drags it to set the column width, from 400 px to half the window, and the left column always keeps 800 px so the transport stays on one row. The default is 560 px (480 px at the 1280 px minimum window). A double click on the handle resets the default. The width saves to the settings file at the end of the drag and comes back at the next start. In the right column the loudness section stays one row; the tab area gets half the column, and the meter bars take the room left, down to a 120 px minimum.
+The right column has a drag handle on its left edge. The operator drags it to set the column width, from 440 px to half the window, and the left column always keeps 800 px so the transport stays on one row. The default is 560 px (480 px at the 1280 px minimum window). A double click on the handle resets the default. The width saves to the settings file at the end of the drag and comes back at the next start. In the right column the loudness section stays one row; the tab area gets half the column, and the meter bars take the room left, down to a 120 px minimum.
 
 ### 7.3 Top bar
 
@@ -257,9 +257,9 @@ Four cells show momentary, short-term and integrated loudness and true peak for 
 
 ### 7.8 Tabs
 
-Five tabs: FILE, VIDEO, AUDIO, COLOR, METADATA. A value that the header probe cannot give shows "NOT IN HEADER". Values from MEASURE FILE have the caption "MEASURED".
+Five tabs: FILE, VIDEO, AUDIO, COLOR, METADATA. They are a strip 40 px high with a 1 px divider under it. Each tab is as wide as its label plus 10 px each side, and the spare width is shared equally, so all five labels show in full down to the minimum right column of 440 px. The selected tab has white text and a 2 px white line on its bottom edge. In live mode FILE is disabled and the VIDEO tab shows. A value that the header probe cannot give shows "NOT IN HEADER". Values from MEASURE FILE have the caption "MEASURED".
 
-**FILE.** Container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. Then the MEASURE FILE button with its one line of help. While the jobs run, the button's place shows progress as a percentage and CANCEL. After the packet scan: the bit rate graph (one value for each second, for each track), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
+**FILE.** NAME (the full file name, wrapped and right-aligned when it is long), container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. Then the MEASURE FILE button with its one line of help. While the jobs run, the button's place shows progress as a percentage and CANCEL. After the packet scan: the bit rate graph (one value for each second, for each track), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
 
 **VIDEO.** For each video track: codec, profile, level, frame size, display aspect, frame rate, frame rate type (CFR, or "VFR LIKELY" when the two header rates differ, or the measured fact after a packet scan), scan (progressive, or interlaced with field order), bit rate of the track, pixel format. Then decode (SOFTWARE, or HARDWARE with the decoder name) and dropped frames.
 
