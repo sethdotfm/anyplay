@@ -491,6 +491,20 @@ A file or live input with no audio is not a fault. The meter area shows the grey
 
 A read error during playback puts the session in Failed and runs the release steps, so the file handle is free even after an error.
 
+### 9.1 Crash log
+
+A crash shows nothing in the window: the process is gone. It leaves files that the operator can send with the report. The settings sheet has no control for this.
+
+| OS | Folder |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\AnyPlay\crash` |
+| macOS | `~/Library/Logs/AnyPlay` (Console shows it under Log Reports) |
+
+- A Rust panic writes `crash-<time>-<pid>-<n>.log`: the message, the source location, a backtrace, the AnyPlay version, the OS and architecture, the thread and the name of the open file.
+- On Windows, a native crash (for example in FFmpeg or libmpv code) writes a minidump `crash-<...>.dmp` and a `.log` with the exception code, the same header and the dump's name. The handler runs in the process (`SetUnhandledExceptionFilter` and `MiniDumpWriteDump`); it starts no child process. macOS writes its own `.ips` report for a native crash.
+- Each mpv core writes `mpv-<pid>.log` to the same folder, at level `v` or more. A clean close deletes it, so the file is only there after a crash.
+- The folder keeps the newest 10 `.log` files and the newest 10 `.dmp` files and deletes older ones.
+
 ## 10. Resource lifecycle
 
 ### 10.1 What a session owns
