@@ -71,7 +71,7 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | -1 FRAME | Left arrow | Frame step backward, with no audio |
 | GO TO START | Home | Move the playhead to the first frame |
 | GO TO END | End | Move the playhead to the last frame |
-| Timeline | Drag or click | Scrub. A click seeks exact (frame-accurate). While the pointer drags, the SCRUB setting picks the seek: FAST (default) seeks to keyframes, ACCURATE seeks exact. The release always does one exact seek to the frame under the pointer. Seeks go out at most every 40 ms (7.12) |
+| Timeline | Drag or click | Scrub. A click seeks exact (frame-accurate). While the pointer drags, the SCRUB setting picks the seek: SPEED (default) seeks to keyframes, QUALITY seeks exact. The release always does one exact seek to the frame under the pointer. Seeks go out at most every 40 ms (7.12) |
 | SPEED | Click, hold or drag, double click | Set the speed from 0.25x to 4x with the presets or the dial (section 7.7). The core `speed` property applies it, and mpv corrects the audio pitch |
 | IN | I | Set the IN point at the playhead (7.7) |
 | OUT | O | Set the OUT point at the playhead |
@@ -358,7 +358,7 @@ The panel has one row for each setting. The name is at the left and its state is
 | Hardware decode | OFF and ON | Off | Uses `hwdec=auto-copy`. Applies at the next open. The row says so |
 | Color correction | OFF and ON | Off | Uses the display ICC profile. When on, the COLOR tab says so |
 | Audio output | A button with the device name and a caret | System device | Selects the output device |
-| Scrub | FAST and ACCURATE, two joined segments | Fast | FAST: keyframe seeks while the pointer drags, one exact seek on release. ACCURATE: exact seeks all the way. Applies at once. The ticket calls the second value EXACT; the vocabulary rules out that word (7.13) |
+| Scrub | SPEED and QUALITY, two joined segments | Speed | SPEED: keyframe seeks while the pointer drags, one exact seek on release. QUALITY: exact seeks all the way. Applies at once. SPEED also names the playback speed control; the operator chose the word |
 | Alpha background | CHECKERBOARD, BLACK, WHITE and GRAY, four joined segments | Checkerboard | What shows behind transparent pixels. Applies to the picture at once |
 
 - The chosen segment is latched (neutral fill, never the accent). A press on the other segment changes the setting and saves it at once. A press on the chosen segment does nothing. No setting waits for a device.
@@ -561,7 +561,7 @@ Reference machine: an M-series MacBook, local SSD. `cargo xtask bench` measures 
 | Open to first frame, SMB share | 2000 ms. Measured by hand, not in CI |
 | Header probe, local | 300 ms |
 | Scrub, 1080p H.264 | New frame within 150 ms of pointer movement |
-| Scrub, UHD ProRes, FAST | Worst of 200 steps under 200 ms. The figure is a first estimate: set it from the first run on the reference machine |
+| Scrub, UHD ProRes, SPEED | Worst of 200 steps under 200 ms. The figure is a first estimate: set it from the first run on the reference machine |
 | Meter delay against sound | Under 50 ms |
 | Live latency, camera to screen | 150 ms, target 100 ms, with or without a paired audio input. `cargo xtask bench` measures it with a stand-in camera that starts 500 ms before the first draw. The camera pointed at a stopwatch is a check by hand |
 | Package size, unzipped | 60 MB target for each platform. CI fails above 80 MB |

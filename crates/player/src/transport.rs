@@ -165,13 +165,14 @@ impl SeekCoalescer {
 }
 
 /// How a scrub drag seeks (SPEC 7.12). The release always seeks exact.
+/// SPEED: keyframe seeks. QUALITY: exact seeks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ScrubMode {
     /// Keyframe seeks while the pointer drags: smooth on a large file, a nearby frame.
     #[default]
-    Fast,
+    Speed,
     /// Exact seeks all the way.
-    Exact,
+    Quality,
 }
 
 /// The mpv calls that transport makes.
@@ -424,10 +425,10 @@ impl Transport {
         self.pump(b, now)
     }
 
-    /// A seek while the pointer drags. FAST asks for the nearest keyframe, which decodes far
+    /// A seek while the pointer drags. SPEED asks for the nearest keyframe, which decodes far
     /// less than an exact frame; the release then seeks exact.
     pub fn scrub(&mut self, b: &impl Backend, t: f64, now: f64) -> Result<(), Error> {
-        self.request(t, self.scrub_mode == ScrubMode::Exact);
+        self.request(t, self.scrub_mode == ScrubMode::Quality);
         self.pump(b, now)
     }
 
@@ -900,7 +901,7 @@ mod tests {
 
     #[test]
     fn scrub_setting_defaults_to_fast() {
-        assert_eq!(ScrubMode::default(), ScrubMode::Fast);
+        assert_eq!(ScrubMode::default(), ScrubMode::Speed);
         let (m, mut t) = loaded();
         t.scrub(&m, 1.0, 0.0).unwrap();
         assert!(m.seeks()[0].ends_with("keyframes"));
@@ -909,7 +910,7 @@ mod tests {
     #[test]
     fn scrub_setting_exact_uses_exact_seeks() {
         let (m, mut t) = loaded();
-        t.set_scrub_mode(ScrubMode::Exact);
+        t.set_scrub_mode(ScrubMode::Quality);
         t.scrub(&m, 1.0, 0.0).unwrap();
         assert!(m.seeks()[0].ends_with("absolute+exact"), "{:?}", m.seeks());
     }

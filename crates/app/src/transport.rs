@@ -37,8 +37,8 @@ pub enum Cmd {
 /// The player's scrub mode for the setting in the UI.
 pub fn scrub_mode(m: anyplay_ui::model::ScrubMode) -> ScrubMode {
     match m {
-        anyplay_ui::model::ScrubMode::Fast => ScrubMode::Fast,
-        anyplay_ui::model::ScrubMode::Exact => ScrubMode::Exact,
+        anyplay_ui::model::ScrubMode::Speed => ScrubMode::Speed,
+        anyplay_ui::model::ScrubMode::Quality => ScrubMode::Quality,
     }
 }
 

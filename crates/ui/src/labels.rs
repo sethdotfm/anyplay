@@ -219,8 +219,7 @@ labels! {
         AUDIO_OUTPUT = "AUDIO OUTPUT";
         SYSTEM_DEVICE = "SYSTEM DEVICE";
         SCRUB = "SCRUB";
-        FAST = "FAST";
-        ACCURATE = "ACCURATE";
+        QUALITY = "QUALITY";
         ALPHA_BACKGROUND = "ALPHA BACKGROUND";
         ALPHA_VIEW = "ALPHA VIEW";
         ALPHA = "ALPHA";

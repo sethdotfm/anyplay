@@ -123,7 +123,7 @@ fn settings_round_trip() {
         audio_output: Some("coreaudio/Built-in \"Out\"\n\u{e9}".into()),
         right_width: Some(612),
         alpha_background: AlphaBackground::Gray,
-        scrub: ScrubMode::Exact,
+        scrub: ScrubMode::Quality,
     };
     let dv = devices();
     let mut m = Memory::default();
@@ -453,22 +453,22 @@ fn scrub_setting_is_saved_and_loaded() {
     }
     let v: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(v["scrub"], "exact");
-    // A file from before the setting, or a bad value, gives FAST.
+    assert_eq!(v["scrub"], "quality");
+    // A file from before the setting, or a bad value, gives SPEED.
     for text in [
         r#"{"play_on_open": true}"#,
-        r#"{"scrub": "EXACT"}"#,
+        r#"{"scrub": "SPEED"}"#,
         r#"{"scrub": 3}"#,
     ] {
         std::fs::write(&path, text).unwrap();
-        assert_eq!(store.load().0.scrub, ScrubMode::Fast, "{text}");
+        assert_eq!(store.load().0.scrub, ScrubMode::Speed, "{text}");
     }
     let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]
 fn scrub_setting_defaults_to_fast() {
-    assert_eq!(Settings::default().scrub, ScrubMode::Fast);
+    assert_eq!(Settings::default().scrub, ScrubMode::Speed);
 }
 
 #[test]

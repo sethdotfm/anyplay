@@ -40,8 +40,8 @@ fn alpha_background_word(a: AlphaBackground) -> &'static str {
 
 fn scrub_word(m: ScrubMode) -> &'static str {
     match m {
-        ScrubMode::Fast => "fast",
-        ScrubMode::Exact => "exact",
+        ScrubMode::Speed => "speed",
+        ScrubMode::Quality => "quality",
     }
 }
 

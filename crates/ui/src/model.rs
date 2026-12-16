@@ -442,17 +442,17 @@ impl Default for Picture {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 pub enum ScrubMode {
     #[default]
-    Fast,
-    Exact,
+    Speed,
+    Quality,
 }
 
 impl ScrubMode {
-    pub const ALL: [ScrubMode; 2] = [ScrubMode::Fast, ScrubMode::Exact];
+    pub const ALL: [ScrubMode; 2] = [ScrubMode::Speed, ScrubMode::Quality];
 
     pub fn label(self) -> &'static str {
         match self {
-            ScrubMode::Fast => labels::FAST,
-            ScrubMode::Exact => labels::ACCURATE,
+            ScrubMode::Speed => labels::SPEED,
+            ScrubMode::Quality => labels::QUALITY,
         }
     }
 }

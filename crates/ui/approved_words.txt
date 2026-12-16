@@ -215,5 +215,4 @@ view
 folder
 again
 scrub
-fast
-accurate
+quality
