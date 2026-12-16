@@ -1,18 +1,21 @@
-# 091 Add the common codecs and containers
+# 091 Build in every FFmpeg-native codec, container and parser
 
 ## Goal
 
-A recorded file in VP8, VP9, AV1, MPEG-2, Vorbis or DTS plays with picture and sound, and an unplayable stream shows a fault instead of silence.
+AnyPlay plays almost any file: the build holds every decoder, demuxer and parser that FFmpeg has built in, and an unplayable stream shows a fault instead of silence.
 
 ## Design
 
-- Add decoders vp8, vp9, av1 (see below), mpeg2video, vorbis and dts to `deps/versions.toml`. Add parsers vp9, av1, mpeg2video and vorbis, and demuxers ivf, mpegts, mpegps. WebM already opens through matroska.
-- AV1: the native `av1` decoder needs a hardware decoder. Add libdav1d as the software decoder only if the package-size check allows it. The commit message gives the reason and the size change. If the size is not acceptable, ship hardware-only AV1 and say so in SPEC.
-- Update `VIDEO_DECODERS` in `crates/app/src/faults.rs` to match `versions.toml` (the test `video_decoders_match_versions_toml` keeps them in step).
+- Replace the hand-picked allow-list in `deps/versions.toml` with "every decoder, demuxer and parser built into FFmpeg itself". Exclusions: hardware-only decoders, network protocols, devices, encoders, muxers that AnyPlay does not use, and anything that needs `--enable-nonfree`. The existing encoders and muxers for `-f null`, raw and PCM output stay.
+- External libraries only where FFmpeg has no native decoder. libdav1d (AV1 software decode) is the expected one. Each external library needs a reason and a package-size check against the 45 MB deps limit and the 60 MB app target, in the commit message. If the full set is over budget, drop the rarest families and list what was dropped in the commit message and SPEC.
+- `VIDEO_DECODERS` in `crates/app/src/faults.rs` follows the build. Prefer reading the decoder list from the build (`ffmpeg -decoders` at deps time, written next to `target/deps`) over a hand-kept list. Keep the test that checks they match.
 - Add an audio-decoder check beside the video one: a file whose audio codec the build cannot decode raises a fault. Today a Vorbis file plays silent with no fault.
-- Fold in the 056 DNxHD and DNxHR set and the 059 ProRes set (already merged): add each new codec to the generated test media, one short file per codec.
-- Group the supported formats in the open dialog and in SPEC by family (video, audio, container, still image) and list only what this build decodes. One source of truth: a table in `crates/probe` that the dialog filter, `faults.rs` and SPEC section 2 read.
-- One deps rebuild for the whole area. Ticket 092 and 093 change `versions.toml` too, so land all three before the deps job runs.
+- Keep the open dialog's format list short and grouped by family (video, audio, container, still image), generated from the same build list.
+- Sample matrix in `cargo xtask gen-media`, at least: VP8, VP9, AV1, MPEG-2 in TS and in PS, HEVC 10-bit, ProRes 4444, DNxHR, FFV1, HAP, Cineform, QuickTime RLE, PNG, JPEG, TIFF, DPX and EXR stills and sequences, Vorbis, Opus, DTS, TrueHD, PCM in MXF, and WAV and BWF. Cover what gen-media's FFmpeg can encode. For a decode-only format, commit a tiny fixture only if it is a few KB and freely licensed; otherwise list the format as untested in the ticket report.
+- One long test plays every sample and fails if any shows CANNOT PLAY.
+- Fold in the 056 DNx and 059 ProRes sets (already merged).
+- One deps rebuild for the whole area. Tickets 092 and 093 change `versions.toml` too, so land all three before the deps job runs.
+- DeckLink I/O is on hold: FFmpeg's decklink device needs `--enable-nonfree`, which cannot ship in a GPL build, and the operator decides the licensing first. Do not start it.
 
 Source: operator feedback of 2026-12-16 (spec 22 follow-up). Follow `AGENTS.md` and `docs/tickets/BUILDER-BRIEF.md`.
 
@@ -47,3 +50,6 @@ Nothing.
 - `mpeg2_ps_probes_and_plays` (long)
 - `vorbis_ogg_has_audio_and_meters` (long)
 - `dts_has_audio_and_meters` (long)
+- `sample_matrix_covers_the_listed_formats`
+- `every_sample_plays_without_cannot_play` (long)
+- `decoder_list_is_read_from_the_build`
