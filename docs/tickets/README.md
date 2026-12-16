@@ -212,3 +212,40 @@ Rules for this wave:
 - Branch from `integration/ready-1` until it merges to `main`, then from `main`. Rebase on conflicts and run the fast group again.
 - Work test first: write the acceptance tests, see them fail for the right reason, then make them pass.
 - Where the revision leaves a question open (section G), follow its recommendation and say so in the PR.
+
+## Wave 11: operator feedback batch (December 2026)
+
+The operator tested a local build of wave 10 on 2026-12-16 and sent feedback. Tickets 091 to 111 answer it. Wave 11 branches from `integration/wave-11`. That branch is `spec/ux-revision-2` plus the six unmerged wave 9 PRs (056, 058, 059, 066, 073, 074), which are folded in. 066 is rebuilt on the wave 10 meters panel. Each area is one session, and tickets inside an area run in order.
+
+| Ticket | Area | Depends on |
+| --- | --- | --- |
+| 091 Add the common codecs and containers | S1 | Nothing. |
+| 092 Open still images | S1 | 091 (same deps rebuild). |
+| 093 Allow the lut3d filter in the FFmpeg build | S1 | 092 (same deps rebuild). Decision is shared with 104. |
+| 094 Route any channel to L, R, M or X in MONITOR | S2 | Nothing (066 is merged into the base). |
+| 095 Add a meter ballistics setting | S2 | 094. |
+| 096 Resize the meters by dragging | S2 | 094, 095 (same files). |
+| 097 Show seven transport buttons | S3 | Nothing. |
+| 098 Rework the speed control with a drag dial | S3 | 097. |
+| 099 Make the timeline readable | S3 | 097, 098 (same band). |
+| 100 Make scrubbing fast and quiet | S3 | 097 (transport files). |
+| 101 Click the picture to pause, scroll to zoom | S4 | Nothing. |
+| 102 Badge the alpha and switch KEY, FILL, SPLIT | S4 | 101. |
+| 103 Add a minimal fullscreen mode | S4 | 101, 102. |
+| 104 Load LUTs and built-in color transforms | S4 | 093 for the filter path. 101, 102, 103 for the picture files. |
+| 105 Fix the top bar, the text and Escape | S5 | Nothing. |
+| 106 Add the window model and the shortcuts panel | S5 | 105 (Escape rule for the panel). |
+| 107 Show all metadata and find it by fuzzy match | S5 | 105 (shared shell). |
+| 108 Fix the live modes and the live audio | S6 | 094 for the caption. |
+| 109 Use one clock for every live time | S6 | 108 (same live files). |
+| 110 Fix the live color | S6 | 108, 109 (same live files). |
+| 111 Add the light theme | S5 | 105 (shell and settings). 090 is merged. |
+
+Areas: S1 deps and codecs (091 to 093), S2 meters (094 to 096), S3 transport (097 to 100), S4 picture (101 to 104), S5 app shell (105 to 107, 111), S6 live camera (108 to 110), S7 folded-in packaging check (no ticket: watch the first CI run of 058, 073 and 074 on this branch and fix what it shows).
+
+Rules for this wave:
+
+- Branch from `integration/wave-11`. Open each PR against it. Do not merge into `main` or `integration/ready-1`.
+- Edits to `labels.rs`, `approved_words.txt`, `action.rs`, `model.rs`, `theme.rs`, `DESIGN.md` and `SPEC.md` are allowed in any ticket. Keep each change inside your own block.
+- Work test first: write the acceptance tests, see them fail for the right reason, then make them pass. One commit and one PR for each ticket.
+- Push rarely. Each push runs paid macOS minutes. Only S1 adds the `long` label, once, at the end.
