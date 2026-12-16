@@ -9,6 +9,7 @@ use anyplay_jobs::CancelToken;
 use anyplay_meters::scan::{ScanError, ScanOutcome};
 use anyplay_probe::{MediaInfo, PacketScan, ProbeError, parse_ffprobe};
 use anyplay_ui::labels;
+use anyplay_ui::model::FactId;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -97,19 +98,20 @@ fn opened(pix_fmt: &'static str) -> (Session, Rc<RefCell<u32>>) {
 }
 
 #[test]
-fn alpha_track_shows_badge_and_decodes_in_software() {
+fn alpha_track_shows_tag_and_decodes_in_software() {
     let (mut session, calls) = opened("yuva444p12le");
     assert!(session.has_alpha());
     assert_eq!(*calls.borrow(), 1, "the player is told once");
     let vm = view_model_for(&mut session, false, &Settings::default(), &[]);
     assert!(vm.picture.alpha);
+    let codec = vm.fact_strip.cell(FactId::Codec);
     assert!(
-        vm.picture
-            .badges
+        codec
+            .tags
             .iter()
-            .any(|b| b.text == labels::ALPHA && !b.caution),
+            .any(|t| t.text == labels::ALPHA && !t.caution),
         "{:?}",
-        vm.picture.badges
+        codec.tags
     );
     session.poll();
     assert_eq!(*calls.borrow(), 1, "a later poll does not tell it again");
@@ -119,5 +121,6 @@ fn alpha_track_shows_badge_and_decodes_in_software() {
     assert_eq!(*calls.borrow(), 0);
     let vm = view_model_for(&mut session, false, &Settings::default(), &[]);
     assert!(!vm.picture.alpha);
-    assert!(!vm.picture.badges.iter().any(|b| b.text == labels::ALPHA));
+    let codec = vm.fact_strip.cell(FactId::Codec);
+    assert!(!codec.tags.iter().any(|t| t.text == labels::ALPHA));
 }

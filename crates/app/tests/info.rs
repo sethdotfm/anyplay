@@ -456,16 +456,16 @@ fn color_assumed_comes_from_untagged_file_only_with_a_player_value() {
         .unwrap();
     assert_eq!(primaries.value, Field::NotSet);
     assert_eq!(primaries.assumed.as_deref(), Some("BT.709"));
-    assert_eq!(v.picture_badges_caution(), vec![true, true, false]);
+    assert!(v.assumed_tag());
 
-    // Tagged: no fault, and the badges are plain.
+    // Tagged: no fault, and no tag.
     let mut s = opened(
         Fake::new(Header::Ok(media(true, true))),
         player_report(true),
     );
     let v = s.file_view(false);
     assert!(!v.faults.iter().any(|f| f.kind == FaultKind::ColorAssumed));
-    assert_eq!(v.picture_badges_caution(), vec![false, false, false]);
+    assert!(!v.assumed_tag());
 
     // Before the player has decided anything, an untagged file is not yet assumed.
     let mut s = opened(
@@ -481,27 +481,107 @@ fn color_assumed_comes_from_untagged_file_only_with_a_player_value() {
 }
 
 trait Caution {
-    fn picture_badges_caution(&self) -> Vec<bool>;
+    fn assumed_tag(&self) -> bool;
 }
 
 impl Caution for anyplay_app::session::FileView {
-    fn picture_badges_caution(&self) -> Vec<bool> {
-        self.badges.iter().map(|b| b.caution).collect()
+    fn assumed_tag(&self) -> bool {
+        let color = self.fact_strip.cell(anyplay_ui::model::FactId::Color);
+        color
+            .tags
+            .iter()
+            .any(|t| t.text == anyplay_ui::labels::ASSUMED && t.caution)
     }
 }
 
 #[test]
-fn hdr_is_a_badge_not_a_fault() {
+fn hdr_is_a_tag_not_a_fault() {
     let m = media(false, true);
     let mut r = player_report(true).unwrap();
     r.color.transfer = Some("pq".into());
     r.tone_mapped = true;
-    let badges = info::badges(Some(&m), Some(&r));
-    let hdr = badges.last().unwrap();
+    let facts = info::Facts {
+        media: Some(&m),
+        report: Some(&r),
+        ..info::Facts::default()
+    };
+    let color = info::fact_strip(&facts).cell(anyplay_ui::model::FactId::Color);
+    let hdr = color.tags.last().unwrap();
     assert_eq!(hdr.text, anyplay_ui::labels::HDR_TONE_MAPPED);
     assert!(hdr.caution);
     let list = faults::build(&FaultInputs::default());
     assert!(list.is_empty());
+}
+
+fn strip_text(strip: &anyplay_ui::model::FactStrip, id: anyplay_ui::model::FactId) -> String {
+    match strip.cell(id).value {
+        anyplay_ui::model::FactValue::Text(t) => t,
+        other => format!("{other:?}"),
+    }
+}
+
+#[test]
+fn fact_strip_cells_come_from_the_header() {
+    use anyplay_ui::model::FactId::*;
+    let m = media(true, true);
+    let strip = info::fact_strip(&info::Facts {
+        media: Some(&m),
+        ..info::Facts::default()
+    });
+    assert_eq!(strip_text(&strip, Codec), "H.264");
+    assert_eq!(strip_text(&strip, FrameSize), "1920\u{d7}1080");
+    assert_eq!(strip_text(&strip, FrameRate), "25 fps");
+    assert_eq!(strip_text(&strip, Scan), "PROGRESSIVE");
+    assert_eq!(strip_text(&strip, Color), "BT.709 LIMITED SDR");
+    assert_eq!(strip_text(&strip, Audio), "2 CH 48 kHz 24 bit");
+    assert_eq!(strip_text(&strip, Duration), "00:00:10:00");
+    assert_eq!(strip_text(&strip, BitRate), "5.0 Mb/s");
+
+    let silent = media(false, true);
+    let strip = info::fact_strip(&info::Facts {
+        media: Some(&silent),
+        ..info::Facts::default()
+    });
+    assert_eq!(strip_text(&strip, Audio), anyplay_ui::labels::NO_AUDIO);
+}
+
+#[test]
+fn fact_strip_dashes_follow_the_probe() {
+    use anyplay_ui::model::{FactId, FactValue};
+    // Not back yet: no header to blame. Failed: the header does not give it.
+    let waiting = info::fact_strip(&info::Facts::default());
+    assert_eq!(waiting.cell(FactId::Codec).value, FactValue::NoHeader);
+    let failed = info::fact_strip(&info::Facts {
+        probe_failed: true,
+        ..info::Facts::default()
+    });
+    assert_eq!(failed.cell(FactId::Codec).value, FactValue::NotInHeader);
+    // A track without a size is a missing value in a file that has a header.
+    let m = media(false, true);
+    let mut no_size = m.clone();
+    if let Some(anyplay_probe::TrackDetail::Video(v)) =
+        no_size.tracks.first_mut().map(|t| &mut t.detail)
+    {
+        v.width = None;
+    }
+    let strip = info::fact_strip(&info::Facts {
+        media: Some(&no_size),
+        ..info::Facts::default()
+    });
+    assert_eq!(strip.cell(FactId::FrameSize).value, FactValue::NotInHeader);
+}
+
+#[test]
+fn live_strip_gives_the_mode_and_no_header_for_the_rest() {
+    use anyplay_ui::model::{FactId, FactValue};
+    let strip = info::live_fact_strip(Some(anyplay_capture::Mode {
+        width: 1920,
+        height: 1080,
+        fps: 29.97,
+    }));
+    assert_eq!(strip_text(&strip, FactId::FrameSize), "1920\u{d7}1080");
+    assert_eq!(strip_text(&strip, FactId::FrameRate), "29.97 fps");
+    assert_eq!(strip.cell(FactId::Codec).value, FactValue::NoHeader);
 }
 
 fn kinds(list: &[Fault]) -> Vec<FaultKind> {

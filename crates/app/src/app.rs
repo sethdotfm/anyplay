@@ -16,7 +16,7 @@ use anyplay_ui::action::Action;
 use anyplay_ui::fonts;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AccessWait, AlphaView, Badge, Build, Fault, FaultKind, Field, Picture, Row,
+    AccessWait, AlphaView, Build, FactId, FactTag, Fault, FaultKind, Field, Picture, Row,
     Session as UiSession, TopBar, Transport as UiTransport, ViewModel,
 };
 use anyplay_ui::shell::Shell;
@@ -90,19 +90,6 @@ pub struct AnyPlay {
 /// COPY AS JSON and the like: the text goes to the system clipboard.
 pub fn copy_text(ctx: &egui::Context, text: &str) {
     ctx.copy_text(text.to_owned());
-}
-
-/// The picture, then its badges on the same painter: shapes of one layer keep the order they
-/// were added in, so the tags sit on the picture and not under it.
-pub fn paint_picture(
-    painter: &egui::Painter,
-    picture: egui::PaintCallback,
-    badges: &[anyplay_ui::model::Badge],
-    panel: egui::Rect,
-) {
-    painter.add(picture);
-    // The corner of the panel, as in the mock: in the letterbox when there is one.
-    anyplay_ui::panels::video_badges::paint(painter, badges, panel);
 }
 
 /// The build for the version hover. `None` when `build.rs` found no git: the hover says UNKNOWN BUILD.
@@ -186,13 +173,16 @@ pub fn view_model_for(
         picture.error = Some((Fault::new(kind.clone()), f.reason.clone()));
         vm.faults.push(Fault::new(kind));
     }
-    picture.badges = file.badges;
     picture.alpha = session.has_alpha();
-    if picture.alpha {
-        picture.badges.push(Badge {
-            text: labels::ALPHA.into(),
-            caution: false,
-        });
+    vm.fact_strip = file.fact_strip;
+    if picture.alpha
+        && let Some(codec) = vm
+            .fact_strip
+            .cells
+            .iter_mut()
+            .find(|c| c.id == FactId::Codec)
+    {
+        codec.tags.push(FactTag::new(labels::ALPHA, false));
     }
     vm.picture = picture;
     vm.faults.extend(file.faults);
@@ -282,7 +272,7 @@ fn live_view_model(
         picture.error = Some((Fault::new(kind.clone()), reason));
         vm.faults.push(Fault::new(kind));
     }
-    picture.badges = file.badges;
+    vm.fact_strip = crate::info::live_fact_strip(session.live_mode());
     vm.picture = picture;
     vm.faults.extend(file.faults);
     vm.marks = file.marks;
@@ -795,12 +785,9 @@ impl eframe::App for AnyPlay {
         } else {
             self.surface.paint_callback(out.video_rect)
         };
-        paint_picture(
-            &ctx.layer_painter(layer).with_clip_rect(out.picture_rect),
-            picture,
-            &vm.picture.badges,
-            out.picture_rect,
-        );
+        ctx.layer_painter(layer)
+            .with_clip_rect(out.picture_rect)
+            .add(picture);
 
         for action in out.actions {
             self.act(&ctx, action);

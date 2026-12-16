@@ -103,6 +103,8 @@ labels! {
         SOFTWARE = "SOFTWARE";
         HARDWARE = "HARDWARE";
         SDR = "SDR";
+        TFF = "TFF";
+        BFF = "BFF";
         HDR = "HDR";
         DF = "DF";
         FRAME = "FRAME";

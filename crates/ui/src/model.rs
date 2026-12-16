@@ -67,7 +67,7 @@ pub enum Mode {
 
 /// Every state of SPEC 9 that has an annunciator in the fault strip.
 /// States without one are in other fields: the level above the true-peak limit in
-/// `Channel::true_peak_dbtp`, HDR tone mapping in `Badge`, VFR in `VideoTrack::frame_rate_type`.
+/// `Channel::true_peak_dbtp`, HDR tone mapping in `FactTag`, VFR in `VideoTrack::frame_rate_type`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FaultKind {
     ChNoSignal(usize),
@@ -315,18 +315,111 @@ pub struct Build {
     pub date: String,
 }
 
-/// A small tag on the picture (SPEC 7.9).
+/// The eight cells of the fact strip, left to right (SPEC 7.9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FactId {
+    Codec,
+    FrameSize,
+    FrameRate,
+    Scan,
+    Color,
+    Audio,
+    Duration,
+    BitRate,
+}
+
+impl FactId {
+    pub const ALL: [FactId; 8] = [
+        FactId::Codec,
+        FactId::FrameSize,
+        FactId::FrameRate,
+        FactId::Scan,
+        FactId::Color,
+        FactId::Audio,
+        FactId::Duration,
+        FactId::BitRate,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FactId::Codec => labels::CODEC,
+            FactId::FrameSize => labels::FRAME_SIZE,
+            FactId::FrameRate => labels::FRAME_RATE,
+            FactId::Scan => labels::SCAN,
+            FactId::Color => labels::TAB_COLOR,
+            FactId::Audio => labels::TAB_AUDIO,
+            FactId::Duration => labels::DURATION,
+            FactId::BitRate => labels::BIT_RATE,
+        }
+    }
+
+    /// The tab that a press on the cell opens.
+    pub fn tab(self) -> Tab {
+        match self {
+            FactId::Codec | FactId::FrameSize | FactId::FrameRate | FactId::Scan => Tab::Video,
+            FactId::Color => Tab::Color,
+            FactId::Audio => Tab::Audio,
+            FactId::Duration | FactId::BitRate => Tab::File,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
-pub struct Badge {
+pub enum FactValue {
+    Text(String),
+    /// The header gives no value: "--" in `status-warn`.
+    NotInHeader,
+    /// No header exists (live mode, empty state): "--" in secondary text.
+    NoHeader,
+}
+
+/// A word at the right end of a cell's caption row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FactTag {
     pub text: String,
-    /// Caution style: the value is assumed, or the file is HDR and tone-mapped.
+    /// `status-warn` when set, secondary text when not (ALPHA).
     pub caution: bool,
+}
+
+impl FactTag {
+    pub fn new(text: &str, caution: bool) -> Self {
+        Self {
+            text: text.to_owned(),
+            caution,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FactCell {
+    pub id: FactId,
+    pub value: FactValue,
+    pub tags: Vec<FactTag>,
+}
+
+/// The strip under the top bar. A cell that the list lacks shows `NoHeader`, so the default is the empty state.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FactStrip {
+    pub cells: Vec<FactCell>,
+}
+
+impl FactStrip {
+    pub fn cell(&self, id: FactId) -> FactCell {
+        self.cells
+            .iter()
+            .find(|c| c.id == id)
+            .cloned()
+            .unwrap_or(FactCell {
+                id,
+                value: FactValue::NoHeader,
+                tags: Vec::new(),
+            })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
     pub aspect: f32,
-    pub badges: Vec<Badge>,
     /// Error text in the picture area: a fault and one line of reason (SPEC 7.14).
     pub error: Option<(Fault, String)>,
     /// The video track has an alpha channel (SPEC 7.15). The ALPHA VIEW control shows only then.
@@ -338,7 +431,6 @@ impl Default for Picture {
     fn default() -> Self {
         Self {
             aspect: 16.0 / 9.0,
-            badges: Vec::new(),
             error: None,
             alpha: false,
             alpha_view: AlphaView::Fill,
@@ -670,6 +762,7 @@ pub struct ViewModel {
     pub events: Vec<FaultEvent>,
     /// The events grouped by kind and channel set, with a count and the first time.
     pub occurrences: Vec<Occurrence>,
+    pub fact_strip: FactStrip,
     pub picture: Picture,
     pub transport: Transport,
     pub marks: Vec<Mark>,
