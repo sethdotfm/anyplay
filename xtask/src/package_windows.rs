@@ -28,6 +28,9 @@ const EXE_NAME: &str = "AnyPlay.exe";
 const RUNTIME: &str = "runtime";
 const LICENSES: &str = "licenses";
 const LIBMPV: &str = "libmpv-2.dll";
+/// The deps DLLs that the exe links, as (import library base name, DLL). Each lives in
+/// `runtime\`, so each is delay-loaded: Windows must not look for it before `main` runs.
+const DELAY_LOADED: &[(&str, &str)] = &[("mpv", LIBMPV), ("srt", "libsrt.dll")];
 /// Set at compile time of the packaged exe: `main` then requires `runtime\`.
 const PACKAGED_ENV: &str = "ANYPLAY_PACKAGED";
 const SUBSYSTEM_WINDOWS: u16 = 2;
@@ -138,8 +141,8 @@ pub fn build() -> Result<Built, String> {
     }
     let deps = deps_dir()?;
     let res = compile_resources()?;
-    let mpv_lib = msvc_import_lib(&deps)?;
-    let exe = build_release(&res, &mpv_lib)?;
+    let msvc = msvc_import_lib(&deps)?;
+    let exe = build_release(&res, &msvc)?;
     let bytes = std::fs::read(&exe).map_err(|e| format!("{}: {e}", exe.display()))?;
     if pe::subsystem(&bytes) != Some(SUBSYSTEM_WINDOWS) {
         return Err(format!(
@@ -528,17 +531,19 @@ pub fn layout_problems(folder: &Path) -> Result<Vec<String>, String> {
     Ok(problems)
 }
 
-/// libmpv must be in the delay-load table: in the normal table Windows would look for it before
-/// `main` runs, in the exe folder and on PATH only.
+/// libmpv and the other deps DLLs must be in the delay-load table: in the normal table Windows
+/// would look for them before `main` runs, in the exe folder and on PATH only.
 pub fn check_delay_load(exe: &[u8]) -> Result<(), String> {
-    let is_mpv = |n: &String| n.eq_ignore_ascii_case(LIBMPV);
     let normal = pe::imports(exe).ok_or("the exe is not a PE file")?;
-    if normal.iter().any(is_mpv) {
-        return Err(format!("the exe imports {LIBMPV} at start"));
-    }
     let delayed = delay_imports(exe).ok_or("the exe has a bad delay-load table")?;
-    if !delayed.iter().any(is_mpv) {
-        return Err(format!("the exe does not delay-load {LIBMPV}"));
+    for (_, dll) in DELAY_LOADED {
+        let is = |n: &String| n.eq_ignore_ascii_case(dll);
+        if normal.iter().any(is) {
+            return Err(format!("the exe imports {dll} at start"));
+        }
+        if !delayed.iter().any(is) {
+            return Err(format!("the exe does not delay-load {dll}"));
+        }
     }
     Ok(())
 }
@@ -661,40 +666,52 @@ fn rustflags(res: &Path) -> String {
         "-Clink-arg=/SUBSYSTEM:WINDOWS".to_string(),
         "-Clink-arg=/ENTRY:mainCRTStartup".to_string(),
         format!("-Clink-arg={}", res.display()),
-        // Windows looks for a normal import before `main`; a delay-load waits for first use.
-        format!("-Clink-arg=/DELAYLOAD:{LIBMPV}"),
         "-Clink-arg=delayimp.lib".to_string(),
     ]
+    .into_iter()
+    // Windows looks for a normal import before `main`; a delay-load waits for first use.
+    .chain(
+        DELAY_LOADED
+            .iter()
+            .map(|(_, dll)| format!("-Clink-arg=/DELAYLOAD:{dll}")),
+    )
+    .collect::<Vec<_>>()
     .join("\x1f")
 }
 
-fn build_env(mpv_lib: &Path) -> Vec<(&'static str, OsString)> {
+/// `msvc\lib` holds the lib.exe import libraries: mpv.lib and srt.lib.
+fn build_env(msvc: &Path) -> Vec<(&'static str, OsString)> {
     vec![
         ("ANYPLAY_REQUIRE_MPV", "1".into()),
         (PACKAGED_ENV, "windows".into()),
-        ("MPV_LIB_DIR", mpv_lib.into()),
+        ("MPV_LIB_DIR", msvc.join("lib").into()),
     ]
 }
 
-/// link.exe ignores /DELAYLOAD for the dlltool `mpv.lib` in the deps (LNK4199): it only
-/// delay-loads from the short import format that lib.exe writes. So rebuild it from mpv.def.
+/// link.exe ignores /DELAYLOAD for the dlltool import libraries in the deps (LNK4199): it only
+/// delay-loads from the short import format that lib.exe writes. So rebuild each from its .def.
 fn msvc_import_lib(deps: &Path) -> Result<PathBuf, String> {
-    let def = deps.join("lib").join("mpv.def");
-    if !def.is_file() {
-        return Err(format!("{} is missing: rebuild the deps", def.display()));
+    let dir = target_dir().join("package").join("deps-msvc");
+    let lib = dir.join("lib");
+    std::fs::create_dir_all(&lib).map_err(|e| e.to_string())?;
+    let lib_exe = find_lib_exe()?;
+    for (base, dll) in DELAY_LOADED {
+        let def = deps.join("lib").join(format!("{base}.def"));
+        if !def.is_file() {
+            return Err(format!("{} is missing: rebuild the deps", def.display()));
+        }
+        let out = lib.join(format!("{base}.lib"));
+        run_checked(Command::new(&lib_exe).args(import_lib_args(&def, &out, dll)))?;
     }
-    let dir = target_dir().join("package").join("mpv-msvc");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    run_checked(Command::new(find_lib_exe()?).args(import_lib_args(&def, &dir.join("mpv.lib"))))?;
     Ok(dir)
 }
 
-fn import_lib_args(def: &Path, out: &Path) -> Vec<String> {
+fn import_lib_args(def: &Path, out: &Path, dll: &str) -> Vec<String> {
     vec![
         "/nologo".into(),
         "/machine:x64".into(),
         format!("/def:{}", def.display()),
-        format!("/name:{LIBMPV}"),
+        format!("/name:{dll}"),
         format!("/out:{}", out.display()),
     ]
 }
@@ -740,7 +757,7 @@ fn newest_msvc_tool(vswhere_out: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn build_release(res: &Path, mpv_lib: &Path) -> Result<PathBuf, String> {
+fn build_release(res: &Path, msvc: &Path) -> Result<PathBuf, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     // `--target` keeps these flags off the build scripts.
     run_checked(
@@ -748,7 +765,7 @@ fn build_release(res: &Path, mpv_lib: &Path) -> Result<PathBuf, String> {
             .args(["build", "--release", "-p", "anyplay", "--target", TARGET])
             .env("CARGO_ENCODED_RUSTFLAGS", rustflags(res))
             .env_remove("RUSTFLAGS")
-            .envs(build_env(mpv_lib))
+            .envs(build_env(msvc))
             .current_dir(workspace_root()),
     )?;
     let exe = target_dir()
@@ -886,6 +903,7 @@ mod tests {
         "ffmpeg.exe",
         "ffprobe.exe",
         "libmpv-2.dll",
+        "libsrt.dll",
         "swresample-7.dll",
         "swscale-10.dll",
     ];
@@ -980,12 +998,17 @@ mod tests {
     fn rustflags_are_one_encoded_list_with_the_paths_intact() {
         let flags = rustflags(Path::new("C:\\a b\\anyplay.res"));
         let parts: Vec<&str> = flags.split('\x1f').collect();
-        assert_eq!(parts.len(), 6);
+        assert_eq!(parts.len(), 5 + DELAY_LOADED.len());
         assert!(parts.contains(&"-Clink-arg=/SUBSYSTEM:WINDOWS"));
         assert!(parts.contains(&"-Clink-arg=/ENTRY:mainCRTStartup"));
         assert!(parts.contains(&"-Ctarget-feature=+crt-static"));
         assert!(parts.contains(&"-Clink-arg=C:\\a b\\anyplay.res"));
-        assert!(parts.contains(&"-Clink-arg=/DELAYLOAD:libmpv-2.dll"));
+        for dll in ["libmpv-2.dll", "libsrt.dll"] {
+            assert!(
+                parts.contains(&format!("-Clink-arg=/DELAYLOAD:{dll}").as_str()),
+                "{dll}"
+            );
+        }
         assert!(parts.contains(&"-Clink-arg=delayimp.lib"));
     }
 
@@ -1160,7 +1183,8 @@ mod tests {
 
     /// The stand-in for the real exe: Windows DLLs at start, libmpv on first use.
     fn standin_exe() -> Vec<u8> {
-        image_with_delay(&["KERNEL32.dll", "USER32.dll"], &[LIBMPV])
+        let delayed: Vec<&str> = DELAY_LOADED.iter().map(|(_, dll)| *dll).collect();
+        image_with_delay(&["KERNEL32.dll", "USER32.dll"], &delayed)
     }
 
     /// A deps folder of small PE files with the real names and the real import shape.
@@ -1258,8 +1282,15 @@ mod tests {
         let err = check_delay_load(&image_with_delay(&["kernel32.dll"], &[])).unwrap_err();
         assert!(err.contains("does not delay-load libmpv-2.dll"), "{err}");
         // The loader compares names without case.
-        let upper = image_with_delay(&["kernel32.dll"], &["LIBMPV-2.DLL"]);
+        let upper = image_with_delay(&["kernel32.dll"], &["LIBMPV-2.DLL", "LIBSRT.DLL"]);
         assert_eq!(check_delay_load(&upper), Ok(()));
+        // Every deps DLL that the exe links is delay-loaded, not only libmpv.
+        let err = check_delay_load(&image_with_delay(
+            &["kernel32.dll", "libsrt.dll"],
+            &[LIBMPV],
+        ))
+        .unwrap_err();
+        assert!(err.contains("libsrt.dll at start"), "{err}");
         assert!(check_delay_load(b"text").is_err());
     }
 
@@ -1302,14 +1333,21 @@ mod tests {
     #[test]
     fn the_package_build_links_the_msvc_import_library() {
         // link.exe ignores /DELAYLOAD for a dlltool import library (LNK4199).
-        let dir = Path::new("C:\\t\\package\\mpv-msvc");
+        let dir = Path::new("C:\\t\\package\\deps-msvc");
         let env = build_env(dir);
-        assert!(env.contains(&("MPV_LIB_DIR", dir.into())), "{env:?}");
+        assert!(
+            env.contains(&("MPV_LIB_DIR", dir.join("lib").into())),
+            "{env:?}"
+        );
     }
 
     #[test]
     fn import_lib_args_name_the_def_machine_and_dll() {
-        let args = import_lib_args(Path::new("C:\\d\\mpv.def"), Path::new("C:\\o\\mpv.lib"));
+        let args = import_lib_args(
+            Path::new("C:\\d\\mpv.def"),
+            Path::new("C:\\o\\mpv.lib"),
+            LIBMPV,
+        );
         assert_eq!(
             args,
             [

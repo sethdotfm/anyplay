@@ -150,6 +150,14 @@ build_srt() {
     -DSSL_INCLUDE_DIRS="$PREFIX/include" -DSSL_LIBRARY_DIRS="$PREFIX/lib" \
     -DSSL_LIBRARIES="$PREFIX/lib/libmbedcrypto.a"
   drop_private_libs srt
+  # Under LDFLAGS=-static, ld maps -lsrt to libsrt.a only and never to the import library.
+  python3 -I - "$PREFIX/lib/pkgconfig/srt.pc" <<'PY'
+import sys
+p = sys.argv[1]
+text = open(p).read()
+assert " -lsrt" in text, "srt.pc has no -lsrt"
+open(p, "w").write(text.replace(" -lsrt", " ${libdir}/libsrt.dll.a"))
+PY
 }
 build_libplacebo() {
   local src="$WORK/src/libplacebo" want
