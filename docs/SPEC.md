@@ -207,7 +207,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 
 | Region | Holds |
 | --- | --- |
-| Top bar | 48 px. OPEN, file or camera name, one-line summary, the analyze slot, SETTINGS, CLOSE |
+| Top bar | 48 px. OPEN, CLOSE (EXIT with nothing open), file or camera name, one-line summary, SETTINGS at the right end |
 | Fact strip | 48 px, full width, under the top bar. Eight cells of header facts. Section 7.9 |
 | Alarm sidebar | A column between the left window edge and the picture, from the top bar down to the timeline band. Section 7.4 |
 | Picture | The video, letterboxed and never stretched. The only overlays are ALPHA VIEW, the error text and the zoom minimap |
@@ -228,10 +228,10 @@ A second drag handle sits on the divider under the meters. The operator drags it
 | OPEN | The button has a caret. It shows two choices, OPEN FILE (Cmd/Ctrl+O, the system file dialog) and OPEN CAMERA (Cmd/Ctrl+Shift+O) |
 | Name | File name or camera name. Hover shows the full path. No action |
 | Summary | Container, duration and file size from the header probe. Empty until the probe returns |
-| ANALYZE | A 280 px slot left of SETTINGS, in file mode only. The button has a caret and opens a menu with two rows: ANALYZE FILE with the file length at the right (timecode from zero, "00:02:00:00"), which starts the jobs of section 8, and ANALYZE RANGE with the length of IN to OUT at the right (the same format), which starts the same jobs over the range (section 8). The row is off with no range. Hover on ANALYZE FILE gives the help line "Reads the whole file. This can take a long time." Hover on ANALYZE RANGE gives "Reads the file from IN to OUT." During the jobs the slot shows a spinner, ANALYZE FILE or ANALYZE RANGE, the percentage and CANCEL, and keeps its width, so SETTINGS and CLOSE do not move. The slot is empty in live mode and in the Empty state |
+| ANALYZE | The first control of the FILE tab (the drawer in the right column), in file mode only. The button has a caret and its label is centered in the part left of the caret. It opens a menu with two rows: ANALYZE FILE with the file length at the right (timecode from zero, "00:02:00:00"), which starts the jobs of section 8, and ANALYZE RANGE with the length of IN to OUT at the right (the same format), which starts the same jobs over the range (section 8). The row is off with no range. Hover on ANALYZE FILE gives the help line "Reads the whole file. This can take a long time." Hover on ANALYZE RANGE gives "Reads the file from IN to OUT." The ANALYZE button uses the warning color on hover. During the jobs the row shows a spinner, ANALYZE FILE or ANALYZE RANGE, the percentage and CANCEL, and keeps its height. The row is absent in live mode and in the Empty state. |
 | Notice | After the summary, a 12 px label in the caution color for 10 s. It says ONE FILE ONLY after a drop of several files. It is a notice about the drop and has no entry in the sidebar |
 | SETTINGS | Opens the settings panel of section 7.12 under the button. A second press closes it. The button is latched while the panel is open |
-| CLOSE (Cmd/Ctrl+W) | Closes the session. The window stays open in the Empty state |
+| CLOSE | Next to OPEN. With a session open it reads CLOSE, uses the warning color on hover, and closes the session. The window stays open in the Empty state. With nothing open it reads EXIT (Cmd/Ctrl+W), uses the error color on hover, and closes this window |
 
 ### 7.4 Alarm sidebar
 
@@ -301,7 +301,7 @@ The loudness section is 128 px high. At the 440 px minimum column the longest li
 
 Five tabs: FILE, VIDEO, AUDIO, COLOR, METADATA. They are a strip 40 px high with a 1 px divider under it. Each tab is as wide as its label plus 10 px each side, and the spare width is shared equally, so all five labels show in full down to the minimum right column of 440 px. The selected tab has white text and a 2 px white line on its bottom edge. In live mode FILE is disabled and the VIDEO tab shows. A value that the header probe cannot give shows "NOT IN HEADER". Values from ANALYZE FILE have the caption "ANALYZED". Values from ANALYZE RANGE have the caption "ANALYZED · IN 01:10:00:00 TO OUT 01:20:00:00", with the two file timecodes of the range that was read.
 
-**FILE.** NAME (the full file name, wrapped and right-aligned when it is long), container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. The ANALYZE FILE button is not in this tab (section 7.3). After the packet scan: the bit rate graph (one value for each second, for each track), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
+**FILE.** NAME (the full file name, wrapped and right-aligned when it is long), container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. The ANALYZE button is the first control of this tab (section 7.3). After the packet scan: the bit rate graph (one value for each second, for each track), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
 
 **VIDEO.** For each video track: codec, profile, level, frame size, display aspect, frame rate, frame rate type (CFR, or "VFR LIKELY" when the two header rates differ, or the measured fact after a packet scan), scan (progressive, or interlaced with field order), bit rate of the track, pixel format. Then decode (SOFTWARE, or HARDWARE with the decoder name) and dropped frames.
 
@@ -324,7 +324,7 @@ Five tabs: FILE, VIDEO, AUDIO, COLOR, METADATA. They are a strip 40 px high with
 
 The file values come from the header probe. The player values come from mpv after the first frame, which the player decodes anyway. No extra decode runs for this tab.
 
-**METADATA.** Every tag that ffprobe reports, as a tree grouped by container, track and chapter. A FIND field filters the tree by key or value as the operator types. COPY AS JSON puts the full ffprobe JSON on the clipboard. When FIND matches no tag, the tab shows "NO TAG FOUND". The fixed summary of the file is the FILE, VIDEO and AUDIO tabs, so this tab does not repeat it. Vendor binary metadata (camera maker blobs) is out of scope.
+**METADATA.** Everything that ffprobe reports, in sections: FORMAT, then each track, then the timecode tracks, then each chapter. A section name is a heading row, and a section has groups of rows: its plain fields (no heading), TAGS, and for a track also DISPOSITION (every flag, 1 or 0) and SIDE DATA (one row for each entry, named as ffprobe names it in snake case, for example `mastering_display_metadata` and `display_matrix`, with every field in the value). A long value wraps, and a press on a value copies it. FIND is a fuzzy match on the key or the value: the typed letters must be in the text in order, with other letters between them (`mdsp` finds `mastering_display`), and case does not matter. A match ranks higher for letters that are next to each other and for letters at the start of a word. Rows go best first inside a group, groups best first inside a section, and sections best first. The matched letters show in the accent color. A group stays only with a matching row, and a section only with a matching group. COPY AS JSON puts the full ffprobe JSON on the clipboard. When FIND matches no row, the tab shows "NO TAG FOUND". The fixed summary of the file is the FILE, VIDEO and AUDIO tabs, so this tab does not repeat it. Vendor binary metadata (camera maker blobs) is out of scope.
 
 ### 7.9 Fact strip
 
@@ -363,9 +363,13 @@ In live mode the timeline band holds the LIVE tag and three selectors: VIDEO IN 
 
 ### 7.12 Settings
 
-One SETTINGS button in the top bar (section 7.3) opens one panel under it, 560 px wide and right-aligned to the button. The panel is the same at every window size. Esc, a press outside the panel, or a press on SETTINGS closes it. There is no settings sheet and no settings key.
+One SETTINGS button in the top bar (section 7.3) opens one panel under it, 560 px wide and right-aligned to the button. The panel is the same at every window size. Esc, a press outside the panel, or a press on SETTINGS closes it. There is no settings sheet. Cmd/Ctrl+, opens the panel.
 
-The panel has one row for each setting. The name is at the left and its state is at the right, so the operator sees both without a press. The last line of the panel is the build: "AnyPlay 0.1.0 · a1b2c3d · 2026-12-01", with "UNKNOWN BUILD" in place of the commit and date for a build with no git (a source zip). The Empty state also shows the version under its line of help.
+**Windows and keys.** Cmd on macOS, Ctrl on Windows. Cmd+W closes this window, and the open file with it. Cmd+N starts a new, empty window as a separate process (ADR 0007). Cmd+, opens the settings panel. Cmd+/ shows the shortcuts panel: one row for each bound key, with what it does, built from the key table of the app, so the list cannot drift from the handlers. Cmd+Q closes every AnyPlay window of this user: each window registers in a small local registry (a socket in a private per-user folder on macOS, a named pipe on Windows), and Cmd+Q sends QUIT to the others and then closes its own window. A window that gets QUIT closes the same way as with its close button, so the release steps of section 10.2 run.
+
+**Escape.** One rule in the shell: each press of Esc closes the topmost open layer and no other. From top to bottom the layers are the shortcuts panel, the speed menu, the ANALYZE menu, the OPEN menu, the AUDIO OUTPUT list and the settings panel.
+
+The panel has one row for each setting. The name is at the left and its state is at the right, so the operator sees both without a press. The last line of the panel is the build: "AnyPlay 0.1.0 · a1b2c3d · 2026-12-01", with "UNKNOWN BUILD" in place of the commit and date for a build with no git (a source zip).  The Empty state does not show the version.
 
 | Setting | Control | Default | Effect |
 | --- | --- | --- | --- |
@@ -377,6 +381,7 @@ The panel has one row for each setting. The name is at the left and its state is
 | Alpha background | CHECKERBOARD, BLACK, WHITE and GRAY, four joined segments | Checkerboard | What shows behind transparent pixels. Applies to the picture at once |
 | Ballistics | DIGITAL PEAK, VU, PPM I and PPM II, four joined segments | Digital peak | How the meter bars move (section 6.2). Applies at once |
 | LUT | LOAD and CLEAR buttons, and LOG TO 709 with S-LOG3, LOGC3, V-LOG and C-LOG3 as four joined segments | None | A `.cube` file or a built-in log to Rec.709 curve changes the picture at once (ADR 0012). The row shows the name. A bad file keeps the old LUT and shows BAD LUT FILE with the reason. Only the picture changes: the meters, the scans and the facts do not. It is not saved in the settings file. The COLOR tab shows the name. The built-ins are curves only, with no gamut change |
+| Theme | SYSTEM, DARK and LIGHT, three joined segments | System | SYSTEM follows the OS and changes with it, with no restart. The picture surround and the alpha backgrounds stay dark in LIGHT. Applies at once |
 
 - The chosen segment is latched (neutral fill, never the accent). A press on the other segment changes the setting and saves it at once. A press on the chosen segment does nothing. No setting waits for a device.
 - A press on the AUDIO OUTPUT button reads the devices again and shows them in a list under the button. SYSTEM DEVICE is always the first row, so the list never opens empty. A long device name wraps to a second line, on the button and in the list, and the row grows. The name is not cut. A press on a row selects it and closes the list. Esc closes the list first, then the panel.
@@ -390,7 +395,8 @@ Every label comes from this table, from the field names in section 7.8, or from 
 | Word | Meaning in AnyPlay | Not used for this |
 | --- | --- | --- |
 | OPEN | Start a session from a source | Load, import |
-| CLOSE | End the session | Eject, unload, exit |
+| CLOSE | End the session | Eject, unload |
+| EXIT | Close the window, when no session is open | Quit, leave |
 | PLAY | Move forward in time at a speed | Run, start |
 | PAUSE | Hold on the current frame | Stop, halt |
 | GO TO | Move the playhead to a named place. On a transport button the caption is the short form: START, END | Jump, skip, seek |
@@ -399,7 +405,7 @@ Every label comes from this table, from the field names in section 7.8, or from 
 | RESET | Clear held values, or send a range point back to its end | Clear, zero |
 | IN, OUT | The start and the end of the range | Start, end, A, B |
 | LOOP | Play the range again and again | Repeat, cycle |
-| FIND | Filter by typed text | Search, filter |
+| FIND | Show the rows that match the typed letters | Search, filter |
 | SETTINGS | The panel that holds the settings | Options, preferences |
 | ON, OFF | The two states of a switch | Enabled, disabled, yes, no |
 | COPY | Put on the clipboard | Export |
@@ -426,7 +432,7 @@ The design owner must settle these. Until then the build follows the "build as" 
 | --- | --- | --- |
 | OPEN with a session open | The mock shows one OPEN button | A two-choice menu, OPEN FILE and OPEN CAMERA |
 | MODE selector | Not in the live input bar of the mock | A third selector between VIDEO IN and AUDIO IN |
-| ANALYZE FILE in progress | No progress, CANCEL or result layout | Progress and CANCEL replace the ANALYZE button in the top bar slot. Results are readout rows and one graph in the FILE tab |
+| ANALYZE FILE in progress | No progress, CANCEL or result layout | Progress and CANCEL replace the ANALYZE button in the FILE tab. Results are readout rows and one graph in the FILE tab |
 | Error text in the picture area | Not in the mock | Label style, centered, with the warning color and one line of reason |
 
 ### 7.15 Alpha view
@@ -449,7 +455,7 @@ mpv draws a track with alpha with the alpha kept (`background=none`, premultipli
 
 ## 8. Jobs
 
-A job reads the whole file, or with ANALYZE RANGE only IN to OUT. ANALYZE FILE or ANALYZE RANGE in the top bar starts both jobs. They show one progress value as a percentage of file duration, CANCEL ends both, and close kills both. A job runs as a child process at low priority. Its results stay until close.
+A job reads the whole file, or with ANALYZE RANGE only IN to OUT. ANALYZE FILE or ANALYZE RANGE in the FILE tab starts both jobs. They show one progress value as a percentage of file duration, CANCEL ends both, and close kills both. A job runs as a child process at low priority. Its results stay until close.
 
 | Job | Tool | Gives |
 | --- | --- | --- |

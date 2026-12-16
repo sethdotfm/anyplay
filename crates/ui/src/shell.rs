@@ -6,7 +6,7 @@ use crate::labels;
 use crate::model::{EventKind, Mode, Session, Tab, ViewModel};
 use crate::panels::{
     alarm_sidebar, alpha_view, drop_overlay, error_text, fact_strip, loudness, meters, picture,
-    tabs, timeline, top_bar, transport,
+    shortcuts, tabs, timeline, top_bar, transport,
 };
 use crate::theme;
 use crate::widgets::button::{Button, Size};
@@ -56,6 +56,8 @@ pub struct ViewState {
     pub audio_output_open: bool,
     /// The speed button's list of speeds.
     pub speed_menu: bool,
+    /// The shortcuts panel.
+    pub shortcuts_open: bool,
     /// A press on the speed button is held.
     pub speed_drag: Option<SpeedDrag>,
     /// Time (egui seconds) of a click on the speed button that waits for the double-click time.
@@ -385,6 +387,25 @@ fn meter_handle(ui: &Ui, cx: &mut Cx, regions: &Regions) {
     }
 }
 
+/// The one Escape rule: closes the topmost open layer and nothing else. Top to bottom: the
+/// shortcuts panel, the speed menu, the ANALYZE menu, the OPEN menu, the list inside the
+/// settings panel, the settings panel. Returns whether it closed one.
+pub fn close_topmost(view: &mut ViewState) -> bool {
+    let layers = [
+        &mut view.shortcuts_open,
+        &mut view.speed_menu,
+        &mut view.analyze_menu,
+        &mut view.open_menu,
+        &mut view.audio_output_open,
+        &mut view.settings_open,
+    ];
+    layers
+        .into_iter()
+        .find(|l| **l)
+        .map(|l| *l = false)
+        .is_some()
+}
+
 impl Shell {
     pub fn show(&mut self, ui: &mut Ui, vm: &ViewModel) -> Output {
         // The whole window, not the margin that a parent frame may leave around `ui`.
@@ -399,6 +420,11 @@ impl Shell {
         }
         self.view.was_fullscreen = false;
         let mut actions = Vec::new();
+        // Taken before any panel draws, so a layer that closes is gone this frame and no panel acts on the press.
+        if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) && close_topmost(&mut self.view) {
+            ui.ctx()
+                .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        }
         let empty_state = vm.session == Session::Empty;
         let hovering = self.view.hovering_event.take();
         if hovering != self.view.hovered_event {
@@ -502,6 +528,8 @@ impl Shell {
 
         // PANEL: drop_overlay
         drop_overlay::show(ui, &mut cx, window);
+        // PANEL: shortcuts
+        shortcuts::show(ui, &mut cx, window);
 
         Output {
             actions,

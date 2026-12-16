@@ -8,6 +8,16 @@ pub enum Action {
     OpenFileDialog,
     OpenCamera,
     Close,
+    /// EXIT with nothing open, and Cmd+W: close this window. Any open file closes with it.
+    Exit,
+    /// Cmd+N: start an empty window as a separate process.
+    NewWindow,
+    /// Cmd+Q: tell every other AnyPlay window to close, then close this one.
+    QuitAll,
+    /// Cmd+, : open the settings panel.
+    OpenSettings,
+    /// Cmd+/ : show or hide the shortcuts panel.
+    ToggleShortcuts,
     /// PAUSE and Space: hold the picture, or play forward at 1x when paused.
     Pause,
     /// BACKWARD and J: backward at 1x, then 2x, 4x and 8x. During a forward play it slows the play.
@@ -100,4 +110,5 @@ pub enum Setting {
     Scrub(ScrubMode),
     /// The KEY / FILL / SPLIT switch. It is saved, so the next window opens in it.
     AlphaView(AlphaView),
+    Theme(crate::theme::ThemeSetting),
 }

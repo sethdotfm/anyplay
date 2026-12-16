@@ -40,6 +40,34 @@ colors:
   ap-alpha-gray: "#808080"
   ap-alpha-tile-light: "#8c8c8c"
   ap-alpha-tile-dark: "#595959"
+colors-light:
+  surface-base: "#f3f4f5"
+  surface-sunken: "#ffffff"
+  surface-raised: "#ffffff"
+  surface-overlay: "#ffffff"
+  surface-control: "#e9ebee"
+  surface-hover: "#d9dce0"
+  edge-soft: "#d9dce0"
+  edge: "#6b727c"
+  edge-hard: "#17191c"
+  text: "#17191c"
+  text-muted: "#454b54"
+  text-disabled: "#17191c61"
+  accent: "#075478"
+  accent-hover: "#05405c"
+  current: "#000000"
+  latch: "#454b54"
+  text-on-latch: "#ffffff"
+  text-on-accent: "#ffffff"
+  status-warn: "#5c5000"
+  status-warn-fill: "#facc15"
+  lamp-warn: "#facc15"
+  status-error: "#8c1d18"
+  lamp-error: "#ef3b3b"
+  status-idle: "#6d28b8"
+  lamp-idle: "#a855f7"
+  status-info: "#075478"
+  confirm: "#11643b"
 typography:
   timecode:
     fontFamily: "Atkinson Hyperlegible Mono"
@@ -382,7 +410,7 @@ The rejected look: the consumer media player with full-bleed video, floating tra
 
 ## Colors
 
-Restrained, by function: neutrals carry the whole window, a few state colours carry meaning only. Values are the dark values of Belay Lab UI (commit `ed309eca7de6`, density 2).
+Restrained, by function: neutrals carry the whole window, a few state colours carry meaning only. Values are the dark values of Belay Lab UI (commit `ed309eca7de6`, density 2). The front matter `colors-light` lists the light values of the same kit. They apply when the operator sets THEME to LIGHT, or to SYSTEM on a light OS. Light text, muted text and every state text color have at least 4.5:1 on the light surfaces; yellow fills (`status-warn-fill`, `lamp-warn`) carry dark ink and never carry yellow text. The `ap-` tokens are the same in both themes: the video surround and the alpha backdrops stay dark. The prose below names the dark values.
 
 ### Accent and state
 - **Accent** (#45bdf0, hover #7dd1f5): focus, and items the operator selects to act on (a hovered drop zone, the IN to OUT range, a pressed sidebar entry). Never a fault, and never a location or a value.
@@ -439,7 +467,7 @@ What shows behind the transparent pixels of a picture with alpha. These are part
 
 Reference window 1440 × 900; minimum 1280 × 720.
 
-- **Top bar** (48px, `top-bar`): OPEN, file name, file summary, the analyze slot (280px), SETTINGS and CLOSE at the right. The slot holds ANALYZE with a caret and its menu (ANALYZE FILE with the file length at the right in Mono secondary, ANALYZE RANGE); during the jobs it shows the job name, the percentage and CANCEL at the same width, and it is empty in live mode and in the empty state. A notice such as ONE FILE ONLY shows after the summary in `status-warn` for 10 s. The name and summary take the width between OPEN and the slot. SETTINGS opens the settings panel under it at every window size; the settings are not in the bar and nothing folds.
+- **Top bar** (48px, `top-bar`): OPEN, CLOSE next to it, file name, file summary, and SETTINGS at the right end. CLOSE uses `status-warn` on hover. With nothing open it reads EXIT and uses `status-error` on hover. A notice such as ONE FILE ONLY shows after the summary in `status-warn` for 10 s. The name and summary take the width between CLOSE and SETTINGS. SETTINGS opens the settings panel under it at every window size; the settings are not in the bar and nothing folds. ANALYZE is not in the bar: it is the first control of the FILE tab, a caret button whose label is centered in the part left of the caret, with `status-warn` on hover. During the jobs the same row shows a spinner, the job name, the percentage and CANCEL.
 - **Fact strip** (`fact-strip`, 48px, under the top bar, full width): eight cells on `surface-raised` with 1px `edge-soft` dividers between them and 14px padding at the ends and inside each cell (`fact-cell`). A cell has a caption (`label`, `text-muted`) over a value (`data`, `text`), 4px apart. A tag in the `tag` type sits at the right end of the caption row: `status-warn` for ASSUMED, VFR LIKELY, VFR and HDR · TONE-MAPPED, `text-muted` for ALPHA. Widths at 1280: CODEC fills (188px), then FRAME SIZE 112, FRAME RATE 192, SCAN 144, COLOR 208, AUDIO 184, DURATION 120, BIT RATE 104; at 1440 the spare width goes to CODEC. A value that the header does not give is "--" in `status-warn`; in live mode it is `text-muted`, and in the empty state it is `text-disabled` (the cells are disabled there, with `text-disabled` captions). Hover fills a cell with `surface-hover`; a press opens VIDEO (CODEC, FRAME SIZE, FRAME RATE, SCAN), COLOR, AUDIO or FILE (DURATION, BIT RATE). The picture has no badges.
 - **Settings panel** (`settings-panel`, 560px wide, right-aligned to SETTINGS): an overlay with the menu's rim, radius and shadow. Six rows of at least 56px (`settings-row`) with a 1px `edge-soft` divider under each. The name is at the left (`segment` type), with a body-size secondary line under it where the setting has one. The control sits in a 320px column (`settings-control`): OFF and ON as two 72px segments, SCRUB as two 72px segments (SPEED, QUALITY), ALPHA BACKGROUND as four segments (128, 64, 64 and 64px), AUDIO OUTPUT as a 320px button with the device name and a caret. A long device name wraps and the row grows. The last line is the build in body secondary text. Esc, a press outside, or a press on SETTINGS closes it. The empty state repeats the version under its help line.
 - **Left column** (fills): alarm sidebar (168px, left of the video, from the top bar down to the timeline band), video (16:9, letterboxed in black), timeline (60px band, 44px track), transport (80px band, 64px buttons, speed, loop, timecode). The timeline and transport keep the full width of the left column.

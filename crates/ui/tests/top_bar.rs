@@ -92,24 +92,6 @@ fn top_bar_open_menu() {
 }
 
 #[test]
-fn top_bar_close() {
-    let mut h = bar(testing::normal_file(), W1440);
-    h.get_by_label(labels::CLOSE).click();
-    h.run();
-    assert_eq!(h.state().actions, [Action::Close]);
-
-    // Empty state: CLOSE is disabled.
-    let mut h = bar(testing::empty(), W1440);
-    h.get_by_label(labels::CLOSE).click();
-    h.run();
-    assert!(
-        h.state().actions.is_empty(),
-        "CLOSE fired in the Empty state"
-    );
-    assert_eq!(text_color(&h, labels::CLOSE), Some(theme::TEXT_DISABLED));
-}
-
-#[test]
 fn top_bar_summary_waits_for_probe() {
     let mut vm = testing::normal_file();
     vm.top_bar.summary = None;
@@ -120,7 +102,6 @@ fn top_bar_summary_waits_for_probe() {
     let mut expected = vec![
         labels::OPEN.to_string(),
         "sample.mov".into(),
-        labels::ANALYZE.into(),
         labels::SETTINGS.into(),
         labels::CLOSE.into(),
     ];
@@ -249,4 +230,102 @@ fn open_has_a_caret_and_its_rows_read_open_file_and_open_camera() {
     for row in [labels::OPEN_FILE, labels::OPEN_CAMERA] {
         assert!(h.query_by_label(row).is_some(), "{row}");
     }
+}
+
+fn rect_of(h: &Harness<'_, Panel>, label: &str) -> egui::Rect {
+    h.get_by_label(label).rect()
+}
+
+#[test]
+fn close_sits_next_to_open() {
+    for size in [W1280, W1440, W1920] {
+        let mut h = bar(testing::normal_file(), size);
+        h.run();
+        let (open, close) = (rect_of(&h, labels::OPEN), rect_of(&h, labels::CLOSE));
+        let gap = close.left() - open.right();
+        assert!(gap > 0.0 && gap <= theme::SPACE_5, "gap {gap} at {size:?}");
+        let settings = rect_of(&h, labels::SETTINGS);
+        assert!(close.right() < settings.left(), "CLOSE is left of SETTINGS");
+        // The name starts after CLOSE.
+        let name = painted_rect(&h, "sample.mov");
+        assert!(name.left() > close.right());
+    }
+}
+
+#[test]
+fn close_reads_close_with_a_file_open() {
+    for vm in [testing::normal_file(), testing::live()] {
+        let mut h = bar(vm, W1440);
+        h.run();
+        h.get_by_label(labels::CLOSE);
+        assert!(h.query_by_label(labels::EXIT).is_none());
+    }
+}
+
+#[test]
+fn close_hover_is_warn_with_a_file_open() {
+    let mut h = bar(testing::normal_file(), W1440);
+    h.run();
+    assert_eq!(text_color(&h, labels::CLOSE), Some(theme::TEXT));
+    h.get_by_label(labels::CLOSE).hover();
+    h.run();
+    assert_eq!(text_color(&h, labels::CLOSE), Some(theme::STATUS_WARN));
+    // The word stays: the color is never the only sign.
+    assert!(texts(&h).contains(&labels::CLOSE.to_owned()));
+}
+
+#[test]
+fn close_closes_the_file() {
+    let mut h = bar(testing::normal_file(), W1440);
+    h.get_by_label(labels::CLOSE).click();
+    h.run();
+    assert_eq!(h.state().actions, [Action::Close]);
+}
+
+#[test]
+fn close_reads_exit_with_nothing_open() {
+    let mut h = bar(testing::empty(), W1440);
+    h.run();
+    h.get_by_label(labels::EXIT);
+    assert!(h.query_by_label(labels::CLOSE).is_none());
+    // EXIT is enabled and sits next to OPEN like CLOSE does.
+    assert_eq!(text_color(&h, labels::EXIT), Some(theme::TEXT));
+    let (open, exit) = (rect_of(&h, labels::OPEN), rect_of(&h, labels::EXIT));
+    assert!(exit.left() > open.right());
+}
+
+#[test]
+fn exit_hover_is_error_red() {
+    let mut h = bar(testing::empty(), W1440);
+    h.run();
+    h.get_by_label(labels::EXIT).hover();
+    h.run();
+    assert_eq!(text_color(&h, labels::EXIT), Some(theme::STATUS_ERROR));
+    assert!(texts(&h).contains(&labels::EXIT.to_owned()));
+}
+
+#[test]
+fn exit_closes_the_window() {
+    let mut h = bar(testing::empty(), W1440);
+    h.get_by_label(labels::EXIT).click();
+    h.run();
+    assert_eq!(h.state().actions, [Action::Exit]);
+}
+
+#[test]
+fn analyze_is_not_in_the_top_bar() {
+    for vm in [testing::normal_file(), testing::live(), testing::empty()] {
+        let mut h = bar(vm, W1440);
+        h.run();
+        for label in [labels::ANALYZE, labels::ANALYZE_FILE, labels::CANCEL] {
+            assert!(h.query_by_label(label).is_none(), "{label}");
+            assert!(!texts(&h).contains(&label.to_owned()), "{label}");
+        }
+    }
+    let mut vm = testing::normal_file();
+    vm.job = Job::Running { percent: 42.0 };
+    let mut h = bar(vm, W1440);
+    h.run();
+    assert!(h.query_by_label(labels::CANCEL).is_none());
+    assert!(!texts(&h).contains(&"42 %".to_owned()));
 }

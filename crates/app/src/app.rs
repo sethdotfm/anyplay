@@ -89,6 +89,8 @@ pub struct AnyPlay {
     lut_dialog: crate::open_dialog::OpenDialog,
     lut: crate::lut::Lut,
     exit: Arc<Mutex<Option<i32>>>,
+    /// Keeps this window in the registry of ADR 0007 while it runs.
+    _ipc: Option<crate::ipc::Instance>,
 }
 
 /// COPY AS JSON and the like: the text goes to the system clipboard.
@@ -131,6 +133,7 @@ pub fn view_model_for(
     let mut vm = ViewModel {
         settings_open,
         settings: settings.view(devices),
+        shortcuts: crate::keys::shortcut_rows(),
         top_bar: TopBar {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             build: build(option_env!("ANYPLAY_COMMIT")),
@@ -322,6 +325,23 @@ pub fn core_options(
     o
 }
 
+/// Puts this window in the registry of ADR 0007. A QUIT from another window closes this one the
+/// same way that its close button does, so the release steps run.
+fn register_window(ctx: &egui::Context) -> Option<crate::ipc::Instance> {
+    let ctx = ctx.clone();
+    match crate::ipc::Registry::user().register(&crate::ipc::Registry::own_id(), move || {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        ctx.request_repaint();
+    }) {
+        Ok(instance) => Some(instance),
+        Err(e) => {
+            // Cmd+Q then closes only this window. Nothing else depends on the registry.
+            eprintln!("anyplay: no window registry: {e}");
+            None
+        }
+    }
+}
+
 impl AnyPlay {
     pub fn new(cc: &eframe::CreationContext<'_>, cli: Cli, exit: Arc<Mutex<Option<i32>>>) -> Self {
         fonts::install(&cc.egui_ctx);
@@ -356,6 +376,7 @@ impl AnyPlay {
             Store::default_path().map(Store::new)
         };
         let (persist, memory) = Persist::new(store);
+        theme::apply_setting(&cc.egui_ctx, persist.settings.theme);
         let audio_devices = if persist.settings.audio_output.is_some() {
             settings::audio_devices()
         } else {
@@ -387,6 +408,10 @@ impl AnyPlay {
         let mut shell = Shell::default();
         shell.view.right_width = persist.settings.right_width();
         shell.view.meter_height = persist.settings.meter_height();
+        // A test run stays out of the registry, so an operator's Cmd+Q never ends it.
+        let ipc = (!cli.is_test_run())
+            .then(|| register_window(&cc.egui_ctx))
+            .flatten();
         let mut app = Self {
             session,
             shell,
@@ -413,6 +438,7 @@ impl AnyPlay {
             lut_dialog: Default::default(),
             lut: crate::lut::Lut::default(),
             exit,
+            _ipc: ipc,
         };
         if let (Some(total), Some(path)) = (app.cli.release_cycles, app.cli.open.clone()) {
             let (tx, ack) = std::sync::mpsc::channel();
@@ -490,6 +516,22 @@ impl AnyPlay {
                     ctx.send_viewport_cmd(cmd);
                 }
             }
+            // The window close frees the session first (SPEC 10.2), so this serves EXIT and Cmd+W.
+            Action::Exit => self.finish(ctx, 0),
+            Action::NewWindow => {
+                if let Err(e) = crate::spawn::new_empty_window() {
+                    eprintln!("new window: {e}");
+                }
+            }
+            Action::QuitAll => {
+                let registry = crate::ipc::Registry::user();
+                registry.quit_others(&crate::ipc::Registry::own_id());
+                self.finish(ctx, 0);
+            }
+            Action::OpenSettings => self.shell.view.settings_open = true,
+            Action::ToggleShortcuts => {
+                self.shell.view.shortcuts_open = !self.shell.view.shortcuts_open;
+            }
             Action::SetSpeed(s) => self.send(Cmd::SetSpeed(s)),
             Action::StepForward => self.send(Cmd::StepForward),
             Action::StepBack => self.send(Cmd::StepBack),
@@ -546,6 +588,9 @@ impl AnyPlay {
                 );
             }
             Action::SetSetting(s) => {
+                if let anyplay_ui::action::Setting::Theme(t) = s {
+                    theme::apply_setting(ctx, t);
+                }
                 change_setting(
                     &mut self.persist,
                     s,

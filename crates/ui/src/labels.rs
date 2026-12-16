@@ -18,6 +18,7 @@ labels! {
         FILE = "FILE";
         CAMERA = "CAMERA";
         CLOSE = "CLOSE";
+        EXIT = "EXIT";
         SOLO = "SOLO";
         MUTE = "MUTE";
         MONITOR = "MONITOR";
@@ -55,6 +56,22 @@ labels! {
         TAB_METADATA = "METADATA";
         PLAY_IN_THIS_WINDOW = "PLAY IN THIS WINDOW";
         OPEN_NEW_WINDOW = "OPEN NEW WINDOW";
+        NEW_WINDOW = "NEW WINDOW";
+        CLOSE_WINDOW = "CLOSE WINDOW";
+        CLOSE_ALL_WINDOWS = "CLOSE ALL WINDOWS";
+        SHORTCUTS = "SHORTCUTS";
+        FULLSCREEN = "FULLSCREEN";
+        METER_OVERLAY = "METERS";
+        META_FORMAT = "FORMAT";
+        META_TAGS = "TAGS";
+        META_DISPOSITION = "DISPOSITION";
+        META_SIDE_DATA = "SIDE DATA";
+        META_CHAPTER = "CHAPTER {n}";
+        PLAY_OR_STOP = "PLAY OR STOP";
+        SET_IN = "SET IN";
+        SET_OUT = "SET OUT";
+        RESET_RANGE = "RESET RANGE";
+        CHANNEL_KEY = "CHANNEL {n}";
         SETTINGS = "SETTINGS";
         ON = "ON";
         OFF = "OFF";
@@ -239,6 +256,10 @@ labels! {
         VU = "VU";
         PPM_I = "PPM I";
         PPM_II = "PPM II";
+        THEME = "THEME";
+        SYSTEM = "SYSTEM";
+        DARK = "DARK";
+        LIGHT = "LIGHT";
     }
 
     // Lines of help and error reasons. One sentence each, STE style.
@@ -281,6 +302,17 @@ labels! {
         KEY_O = "O";
         KEY_W = "W";
         KEY_A = "A";
+        KEY_I = "I";
+        KEY_X = "X";
+        KEY_N = "N";
+        KEY_Q = "Q";
+        KEY_COMMA = ",";
+        KEY_SLASH = "/";
+        KEY_F = "F";
+        KEY_F11 = "F11";
+        KEY_M = "M";
+        KEY_ALT = "Alt";
+        KEY_OPTION = "Option";
     }
 }
 
@@ -317,6 +349,16 @@ pub fn with_unit(value: impl std::fmt::Display, unit: &str) -> String {
 /// "16 CH".
 pub fn channel_count(channels: u32) -> String {
     CHANNEL_COUNT.replace("{n}", &channels.to_string())
+}
+
+/// "CHAPTER 2", the section of a chapter in the METADATA tab.
+pub fn chapter(n: usize) -> String {
+    META_CHAPTER.replace("{n}", &n.to_string())
+}
+
+/// "CHANNEL 3", the shortcuts list entry for the number keys.
+pub fn channel_key(channel: usize) -> String {
+    CHANNEL_KEY.replace("{n}", &channel.to_string())
 }
 
 pub fn ch(channel: usize) -> String {

@@ -3,6 +3,7 @@ pub mod caution;
 pub mod clock;
 pub mod empty;
 pub mod fonts;
+pub mod fuzzy;
 pub mod labels;
 pub mod model;
 pub mod panels;

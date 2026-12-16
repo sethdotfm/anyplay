@@ -16,6 +16,13 @@ pub fn command(program: &Path, path: &Path) -> Command {
     cmd
 }
 
+/// The command for an empty new window (Cmd+N): the same program with no argument.
+pub fn empty_command(program: &Path) -> Command {
+    let mut cmd = Command::new(program);
+    detach(&mut cmd);
+    cmd
+}
+
 /// Runs any program detached the same way. Tests use it with a program that sleeps.
 pub fn command_with_args(program: &Path, args: &[&std::ffi::OsStr]) -> Command {
     let mut cmd = Command::new(program);
@@ -49,4 +56,10 @@ fn detach(cmd: &mut Command) {
 pub fn new_window(path: &Path) -> io::Result<Child> {
     let exe = std::env::current_exe()?;
     command(&exe, path).spawn()
+}
+
+/// Starts an empty new window. The caller drops the child without waiting: it is a peer.
+pub fn new_empty_window() -> io::Result<Child> {
+    let exe = std::env::current_exe()?;
+    empty_command(&exe).spawn()
 }

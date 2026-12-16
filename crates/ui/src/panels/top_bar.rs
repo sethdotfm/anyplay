@@ -1,50 +1,16 @@
-//! The top bar of SPEC 7.3: OPEN, name, summary, the analyze slot, SETTINGS, CLOSE. The settings are in their own panel.
+//! The top bar of SPEC 7.3: OPEN, CLOSE (EXIT with nothing open), name, summary, SETTINGS. The settings are in their own panel.
 
 use crate::action::Action;
 use crate::labels;
-use crate::model::{Job, Session};
+use crate::model::Session;
 use crate::panels::settings_panel;
 use crate::shell::Cx;
 use crate::theme;
-use crate::widgets::button::{Button, Size};
+use crate::widgets::button::{Button, Size, caret_button, caret_width, compact_width};
 use crate::widgets::menu::{Item, Menu};
-use crate::widgets::{Elide, at, caret, elide, font, spinner};
+use crate::widgets::{Elide, at, elide, font};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2};
-
-/// A compact button with a caret at the right end, for a control that opens a menu.
-fn caret_button(ui: &mut Ui, rect: Rect, label: &str, open: bool) -> bool {
-    let pressed = at(ui, rect, |ui| {
-        Button::new(label)
-            .size(Size::Compact)
-            .width(rect.width())
-            .selected(open)
-            .show(ui)
-            .pressed
-    });
-    let color = if open {
-        theme::TEXT_ON_LATCH
-    } else {
-        theme::TEXT
-    };
-    let c = Pos2::new(
-        rect.right() - theme::SPACE_4 - theme::CARET_WIDTH / 2.0,
-        rect.center().y,
-    );
-    caret(ui.painter(), c, color);
-    pressed
-}
-
-fn caret_width(ui: &Ui, label: &str) -> f32 {
-    compact_width(ui, label) + theme::CARET_WIDTH + theme::SPACE_3
-}
-
-fn compact_width(ui: &Ui, label: &str) -> f32 {
-    let g = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font(&theme::BUTTON), theme::TEXT);
-    g.size().x + 2.0 * theme::BUTTON_COMPACT_PAD_X
-}
 
 /// One line of text cut with an ellipsis at `width`.
 fn line(
@@ -69,34 +35,36 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let row = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, cy - h / 2.0), Vec2::new(w, h));
     let empty = cx.vm.session == Session::Empty;
 
-    // Right end: CLOSE.
-    let close_w = compact_width(ui, labels::CLOSE);
-    let close = row(rect.right() - pad - close_w, close_w);
-    let key_close = labels::shortcut(&[labels::modifier(), labels::KEY_W]);
-    if at(ui, close, |ui| {
-        Button::new(labels::CLOSE)
-            .size(Size::Compact)
-            .enabled(!empty)
-            .key_hint(&key_close)
-            .show(ui)
-            .pressed
-    }) {
-        cx.actions.push(Action::Close);
-    }
-
-    // Left end: OPEN.
+    // Left end: OPEN, then CLOSE. CLOSE reads EXIT with nothing open and then quits this window.
     let open_w = caret_width(ui, labels::OPEN);
     let open = row(rect.left() + pad, open_w);
-    if caret_button(ui, open, labels::OPEN, cx.view.open_menu) {
+    if caret_button(ui, open, labels::OPEN, cx.view.open_menu, None) {
         cx.view.open_menu = !cx.view.open_menu;
     }
     if cx.view.open_menu {
         open_menu(ui, cx, open);
     }
 
-    // SETTINGS sits left of CLOSE. Its panel opens under it.
+    let (word, hover, action) = if empty {
+        (labels::EXIT, theme::STATUS_ERROR, Action::Exit)
+    } else {
+        (labels::CLOSE, theme::STATUS_WARN, Action::Close)
+    };
+    let close_w = compact_width(ui, word);
+    let close = row(open.right() + theme::SPACE_4, close_w);
+    // Cmd+W closes the window, so only EXIT carries it.
+    let key_exit = labels::shortcut(&[labels::modifier(), labels::KEY_W]);
+    let mut button = Button::new(word).size(Size::Compact).hover_color(hover);
+    if empty {
+        button = button.key_hint(&key_exit);
+    }
+    if at(ui, close, |ui| button.show(ui).pressed) {
+        cx.actions.push(action);
+    }
+
+    // SETTINGS at the right end. Its panel opens under it.
     let settings_w = compact_width(ui, labels::SETTINGS);
-    let settings = row(close.left() - theme::SPACE_4 - settings_w, settings_w);
+    let settings = row(rect.right() - pad - settings_w, settings_w);
     let settings_open = cx.view.settings_open;
     if at(ui, settings, |ui| {
         Button::new(labels::SETTINGS)
@@ -110,24 +78,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     }
     settings_panel::show(ui, cx, settings);
 
-    // The analyze slot sits left of SETTINGS. It is empty in live mode and in the empty state.
-    let slot_on = cx.vm.session == Session::File;
-    let slot = row(
-        settings.left() - theme::SPACE_5 - theme::ANALYZE_SLOT_WIDTH,
-        theme::ANALYZE_SLOT_WIDTH,
-    );
-    if slot_on {
-        analyze_slot(ui, cx, slot);
-    } else {
-        cx.view.analyze_menu = false;
-    }
-
-    // The name, summary and notice take the width between OPEN and the slot or SETTINGS.
-    let right = if slot_on {
-        slot.left()
-    } else {
-        settings.left()
-    } - pad;
+    // The name, summary and notice take the width between CLOSE and SETTINGS.
+    let right = settings.left() - pad;
     let notice = cx.vm.top_bar.notice.clone();
     let notice_w = notice.as_ref().map_or(0.0, |n| {
         ui.painter()
@@ -136,115 +88,14 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             .x
             + pad
     });
-    let end = name_and_summary(ui, cx, open.right() + pad, right - notice_w, cy);
+    let end = name_and_summary(ui, cx, close.right() + pad, right - notice_w, cy);
     if let Some(n) = notice {
         let g = ui
             .painter()
             .layout_no_wrap(n, font(&theme::LABEL), theme::STATUS_WARN);
-        let x = end.unwrap_or(open.right() - pad) + pad;
+        let x = end.unwrap_or(close.right() - pad) + pad;
         ui.painter()
             .galley(Pos2::new(x, cy - g.size().y / 2.0), g, theme::STATUS_WARN);
-    }
-}
-
-/// ANALYZE with its menu, or the job name, percentage and CANCEL while the jobs run. The content
-/// is right-aligned inside the fixed slot, so the slot never changes the bar's layout.
-fn analyze_slot(ui: &mut Ui, cx: &mut Cx, slot: Rect) {
-    let running = match &cx.vm.job {
-        Job::Running { percent } => Some(*percent),
-        _ => None,
-    };
-    if let Some(percent) = running {
-        cx.view.analyze_menu = false;
-        let cancel_w = compact_width(ui, labels::CANCEL);
-        let cancel = Rect::from_min_size(
-            Pos2::new(slot.right() - cancel_w, slot.top()),
-            Vec2::new(cancel_w, slot.height()),
-        );
-        if at(ui, cancel, |ui| {
-            Button::new(labels::CANCEL)
-                .size(Size::Compact)
-                .show(ui)
-                .pressed
-        }) {
-            cx.actions.push(Action::CancelJob);
-        }
-        let shown = format!("{:.0} %", percent.clamp(0.0, 100.0));
-        let pct = ui
-            .painter()
-            .layout_no_wrap(shown, font(&theme::DATA), theme::TEXT);
-        let x = cancel.left() - theme::SPACE_4 - pct.size().x;
-        ui.painter().galley(
-            Pos2::new(x, slot.center().y - pct.size().y / 2.0),
-            pct,
-            theme::TEXT,
-        );
-        let job_name = if cx.vm.analyzed_range.is_some() {
-            labels::ANALYZE_RANGE
-        } else {
-            labels::ANALYZE_FILE
-        };
-        let name = line(
-            ui,
-            job_name,
-            &theme::BODY,
-            theme::TEXT,
-            (x - theme::SPACE_4 - slot.left()).max(0.0),
-        );
-        let nx = (x - theme::SPACE_4 - name.size().x).max(slot.left());
-        ui.painter().galley(
-            Pos2::new(nx, slot.center().y - name.size().y / 2.0),
-            name,
-            theme::TEXT,
-        );
-        let spin = Pos2::new(
-            nx - theme::SPACE_4 - theme::SPINNER_SIZE / 2.0,
-            slot.center().y,
-        );
-        spinner(ui, spin, theme::TEXT);
-        return;
-    }
-    let w = caret_width(ui, labels::ANALYZE);
-    let button = Rect::from_min_size(
-        Pos2::new(slot.right() - w, slot.top()),
-        Vec2::new(w, slot.height()),
-    );
-    let open = cx.view.analyze_menu;
-    let pressed = caret_button(ui, button, labels::ANALYZE, open);
-    if pressed {
-        cx.view.analyze_menu = !open;
-    }
-    if cx.view.analyze_menu {
-        analyze_menu(ui, cx, button);
-    }
-}
-
-/// ANALYZE FILE and ANALYZE RANGE, each with the length of its work. The range row stays off
-/// until a range exists.
-fn analyze_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
-    let length = cx.vm.top_bar.file_length.clone();
-    let range_length = cx.vm.top_bar.range_length.clone();
-    let mut file = Item::new(labels::ANALYZE_FILE).key_hint(labels::HELP_ANALYZE);
-    if let Some(l) = &length {
-        file = file.detail(l);
-    }
-    let mut range = Item::new(labels::ANALYZE_RANGE)
-        .key_hint(labels::HELP_ANALYZE_RANGE)
-        .enabled(range_length.is_some());
-    if let Some(l) = &range_length {
-        range = range.detail(l);
-    }
-    let out = Menu::new(ui.scope_id().with("analyze_menu"), anchor)
-        .size(Size::Compact)
-        .items(vec![file, range])
-        .show(ui);
-    match out.chosen {
-        Some(0) => cx.actions.push(Action::AnalyzeFile),
-        Some(1) => cx.actions.push(Action::AnalyzeRange),
-        _ => {}
-    }
-    if out.chosen.is_some() || out.dismissed {
-        cx.view.analyze_menu = false;
     }
 }
 

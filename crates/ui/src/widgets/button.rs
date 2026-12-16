@@ -1,8 +1,8 @@
 use super::Elide;
 use crate::theme;
 use egui::{
-    Color32, CornerRadius, CursorIcon, Key, PointerButton, Rect, Response, Role, Sense, Stroke, Ui,
-    Vec2, WidgetInfo, pos2,
+    Color32, CornerRadius, CursorIcon, Key, PointerButton, Pos2, Rect, Response, Role, Sense,
+    Stroke, Ui, Vec2, WidgetInfo, pos2,
 };
 
 /// A drawn symbol that replaces the label. The label stays the accessible name and the hover text.
@@ -119,6 +119,61 @@ pub fn look(selected: bool, enabled: bool, hovered: bool, pressed: bool) -> Look
     look
 }
 
+/// Where to put `galley` so that its glyphs, not its layout box, are centered in `zone`. The box
+/// has side bearings and room for descenders, so the text looks off-center in it.
+pub fn centered_by_ink(galley: &egui::Galley, zone: Rect) -> Pos2 {
+    let ink = galley.mesh_bounds;
+    // An empty text has no ink, so the box decides.
+    let ink = if ink.is_positive() { ink } else { galley.rect };
+    zone.center() - ink.center().to_vec2()
+}
+
+/// Width of a compact button whose label decides it.
+pub fn compact_width(ui: &Ui, label: &str) -> f32 {
+    let g = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), super::font(&theme::BUTTON), theme::TEXT);
+    g.size().x + 2.0 * theme::BUTTON_COMPACT_PAD_X
+}
+
+/// Width of a compact button with a caret zone at the right end.
+pub fn caret_width(ui: &Ui, label: &str) -> f32 {
+    compact_width(ui, label) + theme::CARET_ZONE
+}
+
+/// A compact button with a caret at the right end, for a control that opens a menu. The label
+/// centers in the part left of the caret. `hover` is the text color under the pointer.
+pub fn caret_button(
+    ui: &mut Ui,
+    rect: Rect,
+    label: &str,
+    open: bool,
+    hover: Option<Color32>,
+) -> bool {
+    let mut button = Button::new(label)
+        .size(Size::Compact)
+        .width(rect.width())
+        .trailing(theme::CARET_ZONE)
+        .selected(open);
+    if let Some(color) = hover {
+        button = button.hover_color(color);
+    }
+    let out = super::at(ui, rect, |ui| button.show(ui));
+    let color = if open {
+        theme::TEXT_ON_LATCH
+    } else if out.response.hovered() {
+        hover.unwrap_or(theme::TEXT)
+    } else {
+        theme::TEXT
+    };
+    let c = pos2(
+        rect.right() - theme::SPACE_4 - theme::CARET_WIDTH / 2.0,
+        rect.center().y,
+    );
+    super::caret(ui.painter(), c, color);
+    out.pressed
+}
+
 pub struct Button<'a> {
     label: &'a str,
     size: Size,
@@ -133,6 +188,8 @@ pub struct Button<'a> {
     detail: Option<&'a str>,
     caption: Option<&'a str>,
     glyph: Option<&'a str>,
+    trailing: f32,
+    hover_color: Option<Color32>,
 }
 
 pub struct Outcome {
@@ -158,6 +215,8 @@ impl<'a> Button<'a> {
             detail: None,
             caption: None,
             glyph: None,
+            trailing: 0.0,
+            hover_color: None,
         }
     }
 
@@ -218,6 +277,20 @@ impl<'a> Button<'a> {
         self
     }
 
+    /// A zone at the right end that the label does not use, such as the caret of a menu button.
+    /// The label centers in the rest.
+    pub fn trailing(mut self, trailing: f32) -> Self {
+        self.trailing = trailing;
+        self
+    }
+
+    /// The text and the border take this color while the pointer is over the button. The
+    /// label stays, so the color is never the only sign.
+    pub fn hover_color(mut self, color: Color32) -> Self {
+        self.hover_color = Some(color);
+        self
+    }
+
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
         self
@@ -233,6 +306,14 @@ impl<'a> Button<'a> {
         let mut look = look(self.selected, self.enabled, hovered, pressed);
         if self.current && self.enabled {
             look.text = theme::CURRENT;
+        }
+        if let Some(color) = self.hover_color
+            && (hovered || pressed)
+            && self.enabled
+            && !self.selected
+        {
+            look.text = color;
+            look.border = color;
         }
         look
     }
@@ -263,11 +344,11 @@ impl<'a> Button<'a> {
             {
                 w
             }
-            (Some(w), _) => w.max(natural + 2.0 * pad),
+            (Some(w), _) => w.max(natural + 2.0 * pad + self.trailing),
             (None, Some(w)) => w,
-            (None, None) => natural + 2.0 * pad,
+            (None, None) => natural + 2.0 * pad + self.trailing,
         };
-        let text_area = width - 2.0 * pad;
+        let text_area = width - 2.0 * pad - self.trailing;
         let wrapped = (self.wrap && self.icon.is_none() && natural > text_area).then(|| {
             ui.painter().layout(
                 self.label.to_owned(),
@@ -367,8 +448,9 @@ impl<'a> Button<'a> {
             painter.galley(pos, galley, look.text);
         } else {
             let galley = super::elide(ui, self.label, &token, look.text, text_area, self.elide);
-            let pos = rect.center() - galley.size() / 2.0;
-            painter.galley(pos, galley, look.text);
+            let zone =
+                Rect::from_min_max(rect.min, pos2(rect.right() - self.trailing, rect.bottom()));
+            painter.galley(centered_by_ink(&galley, zone), galley, look.text);
         }
 
         if self.current && self.enabled {

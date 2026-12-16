@@ -10,6 +10,7 @@ use anyplay_ui::labels;
 use anyplay_ui::model::{
     AlphaBackground, AlphaView, Ballistics, ScrubMode, Selector, Settings as UiSettings,
 };
+use anyplay_ui::theme::ThemeSetting;
 use serde_json::{Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,8 @@ pub struct Settings {
     pub right_width: Option<u32>,
     /// Applies to the picture at once: the alpha pass draws it, not mpv.
     pub alpha_background: AlphaBackground,
+    /// SYSTEM follows the OS.
+    pub theme: ThemeSetting,
     /// The KEY / FILL / SPLIT switch of the picture.
     pub alpha_view: AlphaView,
     /// Applies at once. FAST is the default.
@@ -81,6 +84,14 @@ fn alpha_view_from_word(w: &str) -> Option<AlphaView> {
     }
 }
 
+fn theme_word(t: ThemeSetting) -> &'static str {
+    match t {
+        ThemeSetting::System => "system",
+        ThemeSetting::Dark => "dark",
+        ThemeSetting::Light => "light",
+    }
+}
+
 /// Wider than any screen: a larger number in the file is damage, not a width.
 const RIGHT_WIDTH_LIMIT: u64 = 16_384;
 
@@ -115,6 +126,11 @@ impl Settings {
                         .into_iter()
                         .find(|a| alpha_background_word(*a) == w)
                 })
+                .unwrap_or_default(),
+            theme: v
+                .get("theme")
+                .and_then(Value::as_str)
+                .and_then(|w| ThemeSetting::ALL.into_iter().find(|t| theme_word(*t) == w))
                 .unwrap_or_default(),
             alpha_view: v
                 .get("alpha_view")
@@ -177,6 +193,7 @@ impl Settings {
             Setting::Scrub(m) => self.scrub = m,
             Setting::Ballistics(b) => self.ballistics = b,
             Setting::AlphaView(v) => self.alpha_view = v,
+            Setting::Theme(t) => self.theme = t,
         }
     }
 
@@ -218,6 +235,7 @@ impl Settings {
             scrub: self.scrub,
             ballistics: self.ballistics,
             lut: anyplay_ui::model::LutView::default(),
+            theme: self.theme,
         }
     }
 }
@@ -334,6 +352,7 @@ impl Store {
             "ballistics": ballistics_word(settings.ballistics),
             "meter_height": settings.meter_height,
             "alpha_view": alpha_view_word(settings.alpha_view),
+            "theme": theme_word(settings.theme),
             "live": memory.to_json(),
         }))
         .map_err(io::Error::other)?;

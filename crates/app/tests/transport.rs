@@ -46,9 +46,15 @@ fn keymap_complete() {
     // SPEC 7.3
     assert_eq!(find(Key::O, CMD), Binding::Action(Action::OpenFileDialog));
     assert_eq!(find(Key::O, CMD_SHIFT), Binding::Action(Action::OpenCamera));
-    // The settings are in the top bar, so Cmd/Ctrl+, has no meaning.
-    assert!(!keys::table().iter().any(|(k, _, _)| *k == Key::Comma));
-    assert_eq!(find(Key::W, CMD), Binding::Action(Action::Close));
+    // Window keys (SPEC 7.12): Cmd+W closes the window, and the settings and the list of keys have keys.
+    assert_eq!(find(Key::W, CMD), Binding::Action(Action::Exit));
+    assert_eq!(find(Key::N, CMD), Binding::Action(Action::NewWindow));
+    assert_eq!(find(Key::Q, CMD), Binding::Action(Action::QuitAll));
+    assert_eq!(find(Key::Comma, CMD), Binding::Action(Action::OpenSettings));
+    assert_eq!(
+        find(Key::Slash, CMD),
+        Binding::Action(Action::ToggleShortcuts)
+    );
     // SPEC 7.15: the alpha view key. The picture control reads it, as the meters read 1 to 0.
     assert_eq!(find(Key::A, NONE), Binding::AlphaView);
     // SPEC 4.3: the range keys. Shift+L is the loop and plain L is still the shuttle.
@@ -144,7 +150,7 @@ fn keys_ignored_in_text_field() {
     // The shortcuts with Cmd/Ctrl still work while typing.
     assert_eq!(
         frame(&ctx, vec![key_event(Key::W, CMD, false)], true),
-        vec![Binding::Action(Action::Close)]
+        vec![Binding::Action(Action::Exit)]
     );
 
     let plain = egui::Context::default();

@@ -313,11 +313,11 @@ Tickets 075 to 079 move no region and can go to the operator as one early build 
 
 ## H. Styling: Belay Lab UI
 
-The product owner chose Belay Lab UI for the styling on 2026-12-15. Source: https://raw.githubusercontent.com/belaylab/ui/refs/heads/main/llms.txt, with `GUIDE.md` and `css/bl.tokens.css` from https://github.com/belaylab/ui (Unlicense; fonts SIL OFL 1.1). Pinned at commit `ed309eca7de6` (2026-12-16). Belay Lab UI is a web kit, so AnyPlay takes its tokens and rules, not its CSS: `theme.rs` holds the dark values below, and the egui widgets follow the rules. Where this section and sections A to G disagree about color, type, radius, spacing or state style, this section wins. Sections A to G still own layout, sizes of regions, label text and behavior.
+The product owner chose Belay Lab UI for the styling on 2026-12-15. Source: https://raw.githubusercontent.com/belaylab/ui/refs/heads/main/llms.txt, with `GUIDE.md` and `css/bl.tokens.css` from https://github.com/belaylab/ui (Unlicense; fonts SIL OFL 1.1). Pinned at commit `ed309eca7de6` (2026-12-16). Belay Lab UI is a web kit, so AnyPlay takes its tokens and rules, not its CSS: `theme.rs` holds the dark values below (and the light values, in `DESIGN.md` `colors-light`), and the egui widgets follow the rules. Where this section and sections A to G disagree about color, type, radius, spacing or state style, this section wins. Sections A to G still own layout, sizes of regions, label text and behavior.
 
 ### Theme and density
 
-- Dark theme only. AnyPlay is used in dim rooms next to a picture, and the current build is dark only.
+- Dark and light themes (ticket 111). The THEME setting is SYSTEM, DARK or LIGHT; the default is SYSTEM, which follows the OS. `theme.rs` holds both palettes, and `DESIGN.md` lists the light values in `colors-light`. The picture surround and the alpha backdrops stay dark in both themes, because the operator judges the picture against a dark field. The light values are those of Belay Lab UI at the pinned commit.
 - Density 2 (the kit default) for the whole app. A setting for density 1 or 3 is out of scope.
 - Scale with `pixels_per_point`, never by changing token values in code.
 
@@ -369,7 +369,7 @@ Mapping of the sizes in sections C and D:
 
 ### What Belay adds that AnyPlay does not take now
 
-Window state frames, toasts, banners, the save bar, routing tokens, density switching, the light theme and guarded (arm then fire) actions. None has a use in AnyPlay v1. A later ticket can add a window state frame for CANNOT PLAY THIS FILE if the owner wants one.
+Window state frames, toasts, banners, the save bar, routing tokens, density switching and guarded (arm then fire) actions. None has a use in AnyPlay v1. A later ticket can add a window state frame for CANNOT PLAY THIS FILE if the owner wants one.
 
 ## G. Open questions for the product owner
 

@@ -4,6 +4,7 @@
 a
 access
 alarm
+all
 allow
 analysis
 analyze
@@ -22,7 +23,9 @@ cancel
 cannot
 cfr
 ch
+channel
 channels
+chapter
 chroma
 clip
 close
@@ -37,18 +40,21 @@ count
 creation
 ctrl
 current
+data
 decode
 depth
 device
 df
 disconnected
 display
+disposition
 drop
 dropped
 duration
 encoder
 end
 error
+exit
 failed
 file
 find
@@ -141,6 +147,8 @@ set
 settings
 shift
 short
+shortcuts
+side
 signal
 since
 size
@@ -154,6 +162,7 @@ stop
 subsampling
 system
 tag
+tags
 take
 term
 tff
@@ -175,7 +184,11 @@ video
 w
 whole
 window
+windows
 x
+i
+n
+q
 speed
 r
 forward
@@ -233,3 +246,12 @@ i
 ii
 scrub
 quality
+theme
+dark
+light
+# Shortcuts panel: fullscreen and modifier keys
+fullscreen
+meters
+f
+alt
+option

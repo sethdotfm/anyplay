@@ -109,6 +109,177 @@ pub const CHROMA_COLORS: &[&str] = &[
     "confirm",
 ];
 
+/// The colors that change with the theme. The `ap-` tokens do not: they are picture, not chrome.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Palette {
+    pub surface_base: Color32,
+    pub surface_sunken: Color32,
+    pub surface_raised: Color32,
+    pub surface_overlay: Color32,
+    pub surface_control: Color32,
+    pub surface_hover: Color32,
+    pub edge_soft: Color32,
+    pub edge: Color32,
+    pub edge_hard: Color32,
+    pub text: Color32,
+    pub text_muted: Color32,
+    pub text_disabled: Color32,
+    pub accent: Color32,
+    pub accent_hover: Color32,
+    pub current: Color32,
+    pub latch: Color32,
+    pub text_on_latch: Color32,
+    pub text_on_accent: Color32,
+    pub status_warn: Color32,
+    pub status_warn_fill: Color32,
+    pub lamp_warn: Color32,
+    pub status_error: Color32,
+    pub lamp_error: Color32,
+    pub status_idle: Color32,
+    pub lamp_idle: Color32,
+    pub status_info: Color32,
+    pub confirm: Color32,
+}
+
+impl Palette {
+    /// Token name (as in DESIGN.md) and value, for the tokens that change with the theme.
+    pub fn colors(&self) -> Vec<(&'static str, Color32)> {
+        vec![
+            ("surface-base", self.surface_base),
+            ("surface-sunken", self.surface_sunken),
+            ("surface-raised", self.surface_raised),
+            ("surface-overlay", self.surface_overlay),
+            ("surface-control", self.surface_control),
+            ("surface-hover", self.surface_hover),
+            ("edge-soft", self.edge_soft),
+            ("edge", self.edge),
+            ("edge-hard", self.edge_hard),
+            ("text", self.text),
+            ("text-muted", self.text_muted),
+            ("text-disabled", self.text_disabled),
+            ("accent", self.accent),
+            ("accent-hover", self.accent_hover),
+            ("current", self.current),
+            ("latch", self.latch),
+            ("text-on-latch", self.text_on_latch),
+            ("text-on-accent", self.text_on_accent),
+            ("status-warn", self.status_warn),
+            ("status-warn-fill", self.status_warn_fill),
+            ("lamp-warn", self.lamp_warn),
+            ("status-error", self.status_error),
+            ("lamp-error", self.lamp_error),
+            ("status-idle", self.status_idle),
+            ("lamp-idle", self.lamp_idle),
+            ("status-info", self.status_info),
+            ("confirm", self.confirm),
+        ]
+    }
+}
+
+/// The dark values: the consts above.
+pub const DARK: Palette = Palette {
+    surface_base: SURFACE_BASE,
+    surface_sunken: SURFACE_SUNKEN,
+    surface_raised: SURFACE_RAISED,
+    surface_overlay: SURFACE_OVERLAY,
+    surface_control: SURFACE_CONTROL,
+    surface_hover: SURFACE_HOVER,
+    edge_soft: EDGE_SOFT,
+    edge: EDGE,
+    edge_hard: EDGE_HARD,
+    text: TEXT,
+    text_muted: TEXT_MUTED,
+    text_disabled: TEXT_DISABLED,
+    accent: ACCENT,
+    accent_hover: ACCENT_HOVER,
+    current: CURRENT,
+    latch: LATCH,
+    text_on_latch: TEXT_ON_LATCH,
+    text_on_accent: TEXT_ON_ACCENT,
+    status_warn: STATUS_WARN,
+    status_warn_fill: STATUS_WARN_FILL,
+    lamp_warn: LAMP_WARN,
+    status_error: STATUS_ERROR,
+    lamp_error: LAMP_ERROR,
+    status_idle: STATUS_IDLE,
+    lamp_idle: LAMP_IDLE,
+    status_info: STATUS_INFO,
+    confirm: CONFIRM,
+};
+
+// The light values of Belay Lab UI (DESIGN.md, section `colors-light`).
+pub const LIGHT: Palette = Palette {
+    surface_base: Color32::from_rgb(0xf3, 0xf4, 0xf5),
+    surface_sunken: Color32::from_rgb(0xff, 0xff, 0xff),
+    surface_raised: Color32::from_rgb(0xff, 0xff, 0xff),
+    surface_overlay: Color32::from_rgb(0xff, 0xff, 0xff),
+    surface_control: Color32::from_rgb(0xe9, 0xeb, 0xee),
+    surface_hover: Color32::from_rgb(0xd9, 0xdc, 0xe0),
+    edge_soft: Color32::from_rgb(0xd9, 0xdc, 0xe0),
+    edge: Color32::from_rgb(0x6b, 0x72, 0x7c),
+    edge_hard: Color32::from_rgb(0x17, 0x19, 0x1c),
+    text: Color32::from_rgb(0x17, 0x19, 0x1c),
+    text_muted: Color32::from_rgb(0x45, 0x4b, 0x54),
+    text_disabled: Color32::from_rgba_premultiplied(0x09, 0x0a, 0x0b, 0x61),
+    accent: Color32::from_rgb(0x07, 0x54, 0x78),
+    accent_hover: Color32::from_rgb(0x05, 0x40, 0x5c),
+    current: Color32::from_rgb(0x00, 0x00, 0x00),
+    latch: Color32::from_rgb(0x45, 0x4b, 0x54),
+    text_on_latch: Color32::from_rgb(0xff, 0xff, 0xff),
+    text_on_accent: Color32::from_rgb(0xff, 0xff, 0xff),
+    status_warn: Color32::from_rgb(0x5c, 0x50, 0x00),
+    status_warn_fill: Color32::from_rgb(0xfa, 0xcc, 0x15),
+    lamp_warn: Color32::from_rgb(0xfa, 0xcc, 0x15),
+    status_error: Color32::from_rgb(0x8c, 0x1d, 0x18),
+    lamp_error: Color32::from_rgb(0xef, 0x3b, 0x3b),
+    status_idle: Color32::from_rgb(0x6d, 0x28, 0xb8),
+    lamp_idle: Color32::from_rgb(0xa8, 0x55, 0xf7),
+    status_info: Color32::from_rgb(0x07, 0x54, 0x78),
+    confirm: Color32::from_rgb(0x11, 0x64, 0x3b),
+};
+
+/// What the operator chooses in the settings (SPEC 7.12).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ThemeSetting {
+    /// Follows the OS.
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+impl ThemeSetting {
+    pub const ALL: [ThemeSetting; 3] = [
+        ThemeSetting::System,
+        ThemeSetting::Dark,
+        ThemeSetting::Light,
+    ];
+
+    /// `os` is what the OS reports now.
+    pub fn resolve(self, os: Theme) -> Theme {
+        match self {
+            ThemeSetting::System => os,
+            ThemeSetting::Dark => Theme::Dark,
+            ThemeSetting::Light => Theme::Light,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeSetting::System => crate::labels::SYSTEM,
+            ThemeSetting::Dark => crate::labels::DARK,
+            ThemeSetting::Light => crate::labels::LIGHT,
+        }
+    }
+}
+
+pub fn palette(theme: Theme) -> &'static Palette {
+    match theme {
+        Theme::Dark => &DARK,
+        Theme::Light => &LIGHT,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Face {
     /// Atkinson Hyperlegible Next.
@@ -372,7 +543,10 @@ pub const READOUT_CELL_PAD: f32 = SPACE_4;
 /// Side padding of a segment. The width is the label's or the fixed width, whichever is more.
 pub const SEGMENT_PAD_X: f32 = SPACE_4;
 /// The top bar slot for ANALYZE. It keeps this width while the jobs run, so SETTINGS and CLOSE stay put.
-pub const ANALYZE_SLOT_WIDTH: f32 = 280.0;
+/// The error label in the picture area is this many times the LABEL size, so it reads from across the room.
+pub const ERROR_LABEL_SCALE: f32 = 2.0;
+/// The right end of a caret button that holds the caret, and not the label.
+pub const CARET_ZONE: f32 = CARET_WIDTH + SPACE_3;
 /// The SETTINGS panel, under the SETTINGS button.
 pub const SETTINGS_PANEL_WIDTH: f32 = 560.0;
 /// The column at the right of each settings row: the segments or the AUDIO OUTPUT button.
@@ -1027,15 +1201,32 @@ fn stroke(color: Color32) -> Stroke {
     Stroke::new(1.0, color)
 }
 
-/// Install the tokens on `ctx`. Dark only: the operator judges color on the video, so no light theme.
+/// Install the tokens on `ctx`, dark. The app calls `apply_setting`; the dark default keeps the
+/// widget tests, which read the dark tokens, independent of the machine's theme.
 pub fn apply(ctx: &Context) {
-    ctx.set_theme(ThemePreference::Dark);
-    // Both slots, so an OS light preference cannot show egui's own light style.
-    ctx.set_style_of(Theme::Dark, style());
-    ctx.set_style_of(Theme::Light, style());
+    apply_setting(ctx, ThemeSetting::Dark);
 }
 
+/// `System` follows the OS through egui's own preference, so a change of the OS theme reaches the
+/// next frame without a restart.
+pub fn apply_setting(ctx: &Context, setting: ThemeSetting) {
+    ctx.set_theme(match setting {
+        ThemeSetting::System => ThemePreference::System,
+        ThemeSetting::Dark => ThemePreference::Dark,
+        ThemeSetting::Light => ThemePreference::Light,
+    });
+    ctx.set_style_of(Theme::Dark, style_for(Theme::Dark));
+    ctx.set_style_of(Theme::Light, style_for(Theme::Light));
+}
+
+/// The dark style.
 pub fn style() -> Style {
+    style_for(Theme::Dark)
+}
+
+/// The style of one theme.
+pub fn style_for(theme: Theme) -> Style {
+    let p = palette(theme);
     let text_styles = [
         (TextStyle::Small, METER_SCALE),
         (TextStyle::Body, BODY),
@@ -1065,48 +1256,48 @@ pub fn style() -> Style {
     spacing.indent = SPACE_6;
 
     let v = &mut style.visuals;
-    v.dark_mode = true;
+    v.dark_mode = theme == Theme::Dark;
     v.override_text_color = None;
-    v.weak_text_color = Some(TEXT_MUTED);
-    v.hyperlink_color = TEXT;
-    v.faint_bg_color = SURFACE_RAISED;
-    v.extreme_bg_color = SURFACE_BASE;
-    v.text_edit_bg_color = Some(SURFACE_BASE);
-    v.warn_fg_color = STATUS_WARN;
-    v.error_fg_color = STATUS_ERROR;
-    v.window_fill = SURFACE_OVERLAY;
-    v.window_stroke = stroke(EDGE_HARD);
+    v.weak_text_color = Some(p.text_muted);
+    v.hyperlink_color = p.text;
+    v.faint_bg_color = p.surface_raised;
+    v.extreme_bg_color = p.surface_base;
+    v.text_edit_bg_color = Some(p.surface_base);
+    v.warn_fg_color = p.status_warn;
+    v.error_fg_color = p.status_error;
+    v.window_fill = p.surface_overlay;
+    v.window_stroke = stroke(p.edge_hard);
     v.window_corner_radius = radius(RADIUS_PANEL);
     v.menu_corner_radius = radius(RADIUS_PANEL);
-    v.panel_fill = SURFACE_RAISED;
+    v.panel_fill = p.surface_raised;
     v.window_shadow = OVERLAY_SHADOW;
     v.popup_shadow = OVERLAY_SHADOW;
     v.image_loading_spinners = false;
     v.slider_trailing_fill = false;
-    v.text_cursor.stroke = Stroke::new(2.0, ACCENT);
+    v.text_cursor.stroke = Stroke::new(2.0, p.accent);
 
     // Text on a selection uses `fg_stroke`, so it must be the dark ink for the accent fill.
-    v.selection.bg_fill = ACCENT;
-    v.selection.stroke = stroke(TEXT_ON_ACCENT);
+    v.selection.bg_fill = p.accent;
+    v.selection.stroke = stroke(p.text_on_accent);
 
     let w = &mut v.widgets;
-    w.noninteractive.bg_fill = SURFACE_RAISED;
-    w.noninteractive.weak_bg_fill = SURFACE_RAISED;
-    w.noninteractive.bg_stroke = stroke(EDGE_SOFT);
-    w.noninteractive.fg_stroke = stroke(TEXT);
-    w.inactive.bg_fill = SURFACE_CONTROL;
-    w.inactive.weak_bg_fill = SURFACE_CONTROL;
-    w.inactive.bg_stroke = stroke(EDGE);
-    w.inactive.fg_stroke = stroke(TEXT);
-    w.hovered.bg_fill = SURFACE_HOVER;
-    w.hovered.weak_bg_fill = SURFACE_HOVER;
-    w.hovered.bg_stroke = stroke(EDGE);
-    w.hovered.fg_stroke = stroke(TEXT);
+    w.noninteractive.bg_fill = p.surface_raised;
+    w.noninteractive.weak_bg_fill = p.surface_raised;
+    w.noninteractive.bg_stroke = stroke(p.edge_soft);
+    w.noninteractive.fg_stroke = stroke(p.text);
+    w.inactive.bg_fill = p.surface_control;
+    w.inactive.weak_bg_fill = p.surface_control;
+    w.inactive.bg_stroke = stroke(p.edge);
+    w.inactive.fg_stroke = stroke(p.text);
+    w.hovered.bg_fill = p.surface_hover;
+    w.hovered.weak_bg_fill = p.surface_hover;
+    w.hovered.bg_stroke = stroke(p.edge);
+    w.hovered.fg_stroke = stroke(p.text);
     // Pressed: hover fill plus a 1 px `text` border.
-    w.active.bg_fill = SURFACE_HOVER;
-    w.active.weak_bg_fill = SURFACE_HOVER;
-    w.active.bg_stroke = stroke(TEXT);
-    w.active.fg_stroke = stroke(TEXT);
+    w.active.bg_fill = p.surface_hover;
+    w.active.weak_bg_fill = p.surface_hover;
+    w.active.bg_stroke = stroke(p.text);
+    w.active.fg_stroke = stroke(p.text);
     w.open = w.hovered;
     for state in [
         &mut w.noninteractive,

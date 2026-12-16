@@ -5,19 +5,21 @@ use crate::labels;
 use crate::model::{AlphaBackground, Ballistics, ScrubMode};
 use crate::shell::Cx;
 use crate::theme;
+use crate::theme::ThemeSetting;
 use crate::widgets::button::{Button, Size, look};
 use crate::widgets::menu::{Item, Menu};
 use crate::widgets::segment::Segments;
 use crate::widgets::{at, font};
 use egui::{
-    Align2, Area, Color32, CornerRadius, CursorIcon, Frame, Key, Margin, Modifiers, Order,
-    PointerButton, Pos2, Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
+    Align2, Area, Color32, CornerRadius, CursorIcon, Frame, Margin, Order, PointerButton, Pos2,
+    Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
 };
 
 /// ALPHA BACKGROUND: CHECKERBOARD is wider than the other three, which share the rest.
 const ALPHA_WIDTHS: [f32; 4] = [128.0, 64.0, 64.0, 64.0];
 /// BALLISTICS: DIGITAL PEAK is the widest word. The four add up to the control width.
 const BALLISTICS_WIDTHS: [f32; 4] = [128.0, 48.0, 72.0, 72.0];
+const THEME_WIDTHS: [f32; 3] = [96.0, 80.0, 80.0];
 
 struct Switch {
     name: &'static str,
@@ -51,23 +53,13 @@ fn switches(cx: &Cx) -> [Switch; 3] {
     ]
 }
 
-/// Draws the panel under `button` when it is open, and closes it on Esc or a press outside.
+/// Draws the panel under `button` when it is open, and closes it on a press outside (Esc is in `shell::close_topmost`).
 pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
     if !cx.view.settings_open {
         cx.view.audio_output_open = false;
         return;
     }
     let ctx = ui.ctx().clone();
-    // Esc closes the open list first, then the panel. The press is taken so no other panel acts on it.
-    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-        if cx.view.audio_output_open {
-            cx.view.audio_output_open = false;
-        } else {
-            cx.view.settings_open = false;
-            return;
-        }
-    }
-
     let mut keep = vec![button];
     let area = Area::new(ui.scope_id().with("settings_panel"))
         .order(Order::Foreground)
@@ -173,6 +165,18 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         }
     });
     lut_rows(ui, cx, width);
+    let current = cx.vm.settings.theme;
+    row(ui, width, labels::THEME, None, theme::CONTROL_H, |ui| {
+        let names = ThemeSetting::ALL.map(ThemeSetting::label);
+        let pressed = Segments::new(ui.scope_id().with(labels::THEME), &names)
+            .chosen(ThemeSetting::ALL.iter().position(|t| *t == current))
+            .widths(&THEME_WIDTHS)
+            .show(ui);
+        if let Some(i) = pressed {
+            cx.actions
+                .push(Action::SetSetting(Setting::Theme(ThemeSetting::ALL[i])));
+        }
+    });
     // The build is the last line, so a report can name it.
     let top_bar = &cx.vm.top_bar;
     if !top_bar.version.is_empty() {

@@ -855,6 +855,9 @@ pub struct ColorTab {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MetaGroup {
+    /// The heading row above the groups of one source: FORMAT, a track, a chapter.
+    pub section: String,
+    /// A smaller heading inside the section. Empty for the plain fields, which have none.
     pub name: String,
     pub tags: Vec<(String, String)>,
 }
@@ -897,6 +900,7 @@ pub struct Settings {
     pub display_color_correction: bool,
     pub audio_output: Selector,
     pub alpha_background: AlphaBackground,
+    pub theme: crate::theme::ThemeSetting,
     pub ballistics: Ballistics,
     pub scrub: ScrubMode,
     pub lut: LutView,
@@ -954,6 +958,17 @@ pub struct ViewModel {
     pub drop: Option<DropHover>,
     pub settings: Settings,
     pub settings_open: bool,
+    /// One row for each bound key, from the key table in `app`, for the shortcuts panel.
+    pub shortcuts: Vec<ShortcutRow>,
+}
+
+/// One line of the shortcuts panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShortcutRow {
+    /// What the key does, as a label.
+    pub what: String,
+    /// The keys with their modifiers, for example "Cmd+W".
+    pub keys: String,
 }
 
 #[cfg(test)]

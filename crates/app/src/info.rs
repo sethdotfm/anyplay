@@ -503,27 +503,94 @@ fn tag_list(tags: &anyplay_probe::Tags) -> Vec<(String, String)> {
         .collect()
 }
 
-fn metadata_tab(media: &MediaInfo) -> MetadataTab {
-    let mut groups = Vec::new();
-    let mut add = |name: String, tags: &anyplay_probe::Tags| {
+fn pairs(fields: &[(String, String)]) -> Vec<(String, String)> {
+    fields.to_vec()
+}
+
+/// The key of a side data row: the ffprobe name in snake case, so that FIND can match its letters.
+fn side_data_key(name: &str) -> String {
+    name.trim().to_lowercase().replace(' ', "_")
+}
+
+/// One section, with its groups in order: the plain fields (no heading), then each named group.
+/// A group with no rows is left out.
+fn section(groups: &mut Vec<MetaGroup>, name: &str, parts: Vec<(&str, Vec<(String, String)>)>) {
+    for (group, tags) in parts {
         if !tags.is_empty() {
             groups.push(MetaGroup {
-                name,
-                tags: tag_list(tags),
+                section: name.to_owned(),
+                name: group.to_owned(),
+                tags,
             });
         }
-    };
-    add(labels::CONTAINER.to_owned(), &media.container.tags);
+    }
+}
+
+/// Everything that ffprobe reports: the format, each track with its disposition, side data and
+/// tags, the timecode tracks and the chapters.
+pub fn metadata_tab(media: &MediaInfo) -> MetadataTab {
+    let mut groups = Vec::new();
+    section(
+        &mut groups,
+        labels::META_FORMAT,
+        vec![
+            ("", pairs(&media.container.fields)),
+            (labels::META_TAGS, tag_list(&media.container.tags)),
+        ],
+    );
     for (i, t) in media.tracks.iter().enumerate() {
         let kind = match t.kind {
             TrackKind::Video => labels::TAB_VIDEO,
             TrackKind::Audio => labels::TAB_AUDIO,
             _ => "",
         };
-        add(labels::track(i + 1, kind), &t.tags);
+        let flags = t
+            .disposition
+            .iter()
+            .map(|(k, on)| (k.clone(), u8::from(*on).to_string()))
+            .collect();
+        let side_data = t
+            .side_data
+            .iter()
+            .map(|s| {
+                let value = s
+                    .fields
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                (side_data_key(&s.name), value)
+            })
+            .collect();
+        section(
+            &mut groups,
+            &labels::track(i + 1, kind),
+            vec![
+                ("", pairs(&t.fields)),
+                (labels::META_TAGS, tag_list(&t.tags)),
+                (labels::META_DISPOSITION, flags),
+                (labels::META_SIDE_DATA, side_data),
+            ],
+        );
     }
+    let timecodes = media
+        .timecode_tracks()
+        .into_iter()
+        .filter_map(|t| {
+            t.timecode
+                .map(|tc| (format!("track {}", t.track_index + 1), tc))
+        })
+        .collect();
+    section(&mut groups, labels::TIMECODE, vec![("", timecodes)]);
     for (i, c) in media.chapters.iter().enumerate() {
-        add(format!("CHAPTER {}", i + 1), &c.tags);
+        section(
+            &mut groups,
+            &labels::chapter(i + 1),
+            vec![
+                ("", pairs(&c.fields)),
+                (labels::META_TAGS, tag_list(&c.tags)),
+            ],
+        );
     }
     MetadataTab {
         groups,

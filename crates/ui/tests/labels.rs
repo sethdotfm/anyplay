@@ -174,6 +174,8 @@ const EXCEPTIONS: &[(&str, &str)] = &[
     ("start", "GO TO START"),
     ("start", "START"),
     ("scan", "SCAN"),
+    // SPEC 7.13: EXIT is its own word, for the window with no session. CLOSE never reads exit.
+    ("exit", "EXIT"),
     // CLIP is the label for a sample peak at the clip level.
     ("clip", "CH {n} CLIP"),
     ("clip", "CLIP"),
