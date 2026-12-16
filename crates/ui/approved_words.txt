@@ -100,12 +100,12 @@ no
 none
 not
 o
-off
 on
 one
 only
 open
 or
+options
 output
 peak
 permission
@@ -174,7 +174,6 @@ and
 privacy
 security
 microphone
-esc
 drag
 two
 times

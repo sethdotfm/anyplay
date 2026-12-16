@@ -707,3 +707,25 @@ fn tabs_area_taller_than_before() {
         );
     }
 }
+
+#[test]
+fn no_settings_sheet() {
+    // The settings live in the top bar. No label names a sheet, and Cmd/Ctrl+, does nothing.
+    assert!(labels::all().all(|(_, text)| text != "SETTINGS"));
+    for size in SIZES {
+        let mut vm = testing::normal_file();
+        vm.settings_open = true;
+        let mut h = harness(vm, size);
+        h.run();
+        let r = regions(&h);
+        assert!(h.query_by_label("SETTINGS").is_none());
+        // Nothing covers the window: the regions under a sheet still take presses.
+        h.get_by_label(labels::PLAY).click();
+        h.run();
+        assert_eq!(h.state().actions, [Action::Play]);
+        assert!(r.top_bar.height() > 0.0);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Comma);
+        h.run();
+        assert_eq!(h.state().actions, [Action::Play], "{size:?}");
+    }
+}

@@ -101,6 +101,9 @@ components:
   button-compact:
     height: "40px"
     padding: "0 12px"
+  button-audio-output:
+    height: "40px"
+    width: "200px"
   annunciator-off:
     backgroundColor: "{colors.window}"
     textColor: "{colors.text-disabled}"
@@ -199,8 +202,7 @@ components:
 
 # Design System: AnyPlay
 
-Reference render: `docs/design/mock.html` (serve `docs/design/` over HTTP; states `#main`, `#normal`, `#empty`, `#drop`, `#live`, `#speed`). All values in it are synthetic. Egui code keeps these tokens in `crates/ui/src/theme.rs`; that file and this one change together.
-Reference render: `docs/design/mock.html` (serve `docs/design/` over HTTP; states `#main`, `#normal`, `#empty`, `#drop`, `#live`, `#alpha`). All values in it are synthetic. Egui code keeps these tokens in `crates/ui/src/theme.rs`; that file and this one change together.
+Reference render: `docs/design/mock.html` (serve `docs/design/` over HTTP; states `#main`, `#normal`, `#empty`, `#drop`, `#live`, `#speed`, `#alpha`, `#options`). All values in it are synthetic. Egui code keeps these tokens in `crates/ui/src/theme.rs`; that file and this one change together.
 
 ## Overview
 
@@ -274,7 +276,7 @@ What shows behind the transparent pixels of a picture with alpha. These are part
 
 Reference window 1440 × 900; minimum 1280 × 720.
 
-- **Top bar** (56px): OPEN, file name, file summary, the version in body secondary text left of SETTINGS, and CLOSE at the right. Hover on the version shows version, commit and build date. The empty state repeats the version under its help line.
+- **Top bar** (56px): OPEN, file name, file summary, the version in body secondary text, the settings, and CLOSE at the right. The settings are PLAY ON OPEN, HARDWARE DECODE and COLOR CORRECTION as compact toggle buttons, then AUDIO OUTPUT (200px, the device name cut in the middle) and ALPHA BACKGROUND (as wide as its longest choice); the two selects open the shared menu. When the settings would leave the name less than 240px, they fold into one OPTIONS button whose menu holds the same controls in one column. At 1440 they show in the bar; at the 1280 minimum they fold. Hover on the version shows version, commit and build date. The empty state repeats the version under its help line.
 - **Left column** (fills): alarm sidebar (168px, left of the video, from the top bar down to the timeline band), video (16:9, letterboxed in black), timeline (56px band, 40px track), transport (88px band, 64px buttons, timecode, speed). The timeline and transport keep the full width of the left column.
 - **Right column** (560px default): audio meters (mode buttons, all channels, track brackets), loudness readouts (4 cells), tabbed readouts FILE, VIDEO, AUDIO, COLOR, METADATA. A handle on its left edge (8px hit area over the divider) drags the width from 400px to half the window; a double click resets it to 560px. The left column keeps at least 800px (`left-column-min`), so the transport buttons, the timecode and the speed button stay on one row: at the minimum window the column is 480px. The width saves to the settings file.
 - **Right column heights**: the loudness section stays one row (106px). The tab area takes half the column; the meter bars take the room left, down to 120px (`meter-bar-min`). Below that the tab area gives up room. At 1440 × 900 the tab area is half the column.
@@ -314,7 +316,7 @@ Radius 4px on controls and cells, 2px on small tags and channel labels, 8px on d
 - **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; amber outline when a value is assumed.
 - **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; amber outline when a value is assumed. A track with alpha adds a grey "ALPHA" tag.
 - **Alpha view**: a compact button (152 × 40px) at the top right of the picture, 12px in from both edges, shown only for a track with alpha. Its text is the current view: FILL (default, grey), KEY or FILL + KEY (selected, cyan). A press or the A key goes to the next view. FILL + KEY splits the picture area into two equal halves, fill left and key right, each letterboxed in black. The key is the alpha as grey: white is opaque, black is transparent.
-- **Settings sheet**: rows PLAY ON OPEN, HARDWARE DECODE, DISPLAY COLOR CORRECTION (ON/OFF toggles), AUDIO OUTPUT and ALPHA BACKGROUND (288px selects that open a list under them). One list is open at a time.
+- **Setting toggle**: a compact button that is selected (cyan text and border) while its setting is on and default grey while it is off. The label never changes, so ON and OFF words are not needed. A press changes the setting and saves it at once; there is no settings sheet. One settings list is open at a time.
 
 ## Do's and Don'ts
 

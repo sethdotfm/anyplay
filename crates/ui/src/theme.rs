@@ -212,6 +212,8 @@ pub const TIMELINE_TICK_WIDTH: f32 = 1.0;
 pub const TIMELINE_TICK_HEIGHT: f32 = 6.0;
 pub const TIMELINE_TICK_MINOR_HEIGHT: f32 = 3.0;
 pub const READOUT_CELL_PAD: f32 = 8.0;
+/// The AUDIO OUTPUT button in the top bar. The device name is cut to fit.
+pub const BUTTON_AUDIO_OUTPUT_WIDTH: f32 = 200.0;
 /// A menu is never wider than this, however long its items are.
 pub const MENU_MAX_WIDTH: f32 = 480.0;
 /// Inner padding of a menu, around its items.
@@ -325,6 +327,14 @@ pub const COMPONENTS: &[(&str, Component)] = &[
         Component {
             height: Some(BUTTON_COMPACT_HEIGHT),
             padding: Some((0.0, BUTTON_COMPACT_PAD_X)),
+            ..NONE
+        },
+    ),
+    (
+        "button-audio-output",
+        Component {
+            height: Some(BUTTON_COMPACT_HEIGHT),
+            width: Some(BUTTON_AUDIO_OUTPUT_WIDTH),
             ..NONE
         },
     ),

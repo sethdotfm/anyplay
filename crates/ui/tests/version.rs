@@ -45,15 +45,19 @@ fn top_bar_shows_version() {
         h.run();
         let version = painted(&h, "0.1.0");
         assert_eq!(text_color(&h, "0.1.0"), Some(theme::TEXT_SECONDARY));
-        // At the right end: right of every other text, left of SETTINGS, inside the bar.
-        let settings = h.get_by_label(labels::SETTINGS).rect();
+        // At the right end: right of the name and summary, left of the settings (or OPTIONS).
+        let settings = h
+            .query_by_label(labels::PLAY_ON_OPEN)
+            .or_else(|| h.query_by_label(labels::OPTIONS))
+            .expect("settings in the bar")
+            .rect();
         assert!(
             version.right() <= settings.left(),
             "{version:?} {settings:?}"
         );
         assert!(version.top() >= 0.0 && version.bottom() <= anyplay_ui::shell::TOP_BAR_HEIGHT);
         for (text, r) in text_rects(&h) {
-            if text != "0.1.0" && text != labels::SETTINGS && text != labels::CLOSE {
+            if r.left() < settings.left() && text != "0.1.0" {
                 assert!(
                     r.right() <= version.left(),
                     "{text} at {r:?} runs under the version"

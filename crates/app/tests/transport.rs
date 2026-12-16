@@ -44,7 +44,8 @@ fn keymap_complete() {
     // SPEC 7.3
     assert_eq!(find(Key::O, CMD), Binding::Action(Action::OpenFileDialog));
     assert_eq!(find(Key::O, CMD_SHIFT), Binding::Action(Action::OpenCamera));
-    assert_eq!(find(Key::Comma, CMD), Binding::Action(Action::ShowSettings));
+    // The settings are in the top bar, so Cmd/Ctrl+, has no meaning.
+    assert!(!keys::table().iter().any(|(k, _, _)| *k == Key::Comma));
     assert_eq!(find(Key::W, CMD), Binding::Action(Action::Close));
     // SPEC 7.15: the alpha view key. The picture control reads it, as the meters read 1 to 0.
     assert_eq!(find(Key::A, NONE), Binding::AlphaView);

@@ -179,7 +179,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 
 | Region | Holds |
 | --- | --- |
-| Top bar | OPEN, file or camera name, one-line summary, SETTINGS, CLOSE |
+| Top bar | OPEN, file or camera name, one-line summary, version, the settings (or OPTIONS), CLOSE |
 | Alarm sidebar | A column between the left window edge and the picture, from the top bar down to the timeline band. Section 7.4 |
 | Picture | The video, letterboxed and never stretched, with the video badges |
 | Timeline band | File mode: the timeline. Live mode: the input bar |
@@ -198,7 +198,10 @@ The right column has a drag handle on its left edge. The operator drags it to se
 | Name | File name or camera name. Hover shows the full path. No action |
 | Summary | Container, duration and file size from the header probe. Empty until the probe returns |
 | Version | The AnyPlay version in secondary text, for example "0.1.0". Hover shows the version, the short git commit and the build date. A build with no git (a source zip) shows "UNKNOWN BUILD" there: the build has no commit record. The Empty state shows the version under its line of help. No action |
-| SETTINGS (Cmd/Ctrl+,) | Shows the settings sheet |
+| PLAY ON OPEN, HARDWARE DECODE, COLOR CORRECTION | Toggle buttons for the settings of section 7.12. A setting that is on is selected (cyan). A press changes it |
+| AUDIO OUTPUT | A button with the name of the output device, cut in the middle when it is long. A press shows the devices; a press on one selects it |
+| ALPHA BACKGROUND | A button with the current choice. A press shows the four choices; a press on one selects it |
+| OPTIONS | Shown in place of the settings when the window is too narrow for them (the minimum window width of 7.2 is). Shows one menu with the same controls |
 | CLOSE (Cmd/Ctrl+W) | Closes the session. The window stays open in the Empty state |
 
 ### 7.4 Alarm sidebar
@@ -297,17 +300,19 @@ If the drop has more than one file, AnyPlay uses the first and the fault strip s
 
 In live mode the timeline band holds the LIVE tag and three selectors: VIDEO IN (camera), MODE (frame size and frame rate) and AUDIO IN (audio input, with the choice "NO AUDIO"). A change of any selector closes the session and opens it again with the new choice. The device lists are read when a selector opens. If there is no camera, VIDEO IN shows "NO CAMERA FOUND".
 
-### 7.12 Settings sheet
+### 7.12 Settings
+
+The settings are in the top bar (section 7.3). There is no settings sheet and no settings key.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
 | Play on open | Off | A file starts to play when it opens |
 | Hardware decode | Off | Uses `hwdec=auto-copy`. Applies at the next open |
-| Display color correction | Off | Uses the display ICC profile. When on, the COLOR tab says so |
+| Color correction | Off | Uses the display ICC profile. When on, the COLOR tab says so |
 | Audio output | System default | Selects the output device |
 | Alpha background | Checkerboard | What shows behind transparent pixels: CHECKERBOARD, BLACK, WHITE or GRAY. Applies to the picture at once |
 
-Settings live in one small file in the OS config directory. A missing or damaged file gives the defaults.
+Settings live in one small file in the OS config directory. A change saves at once. A missing or damaged file gives the defaults.
 
 ### 7.13 Label vocabulary
 
@@ -345,19 +350,17 @@ The design owner must settle these. Until then the build follows the "build as" 
 
 | Item | Gap | Build as |
 | --- | --- | --- |
-| CLOSE and SETTINGS | Not in the mock | Compact buttons at the right end of the top bar |
 | OPEN with a session open | The mock shows one OPEN button | A two-choice menu, FILE and CAMERA |
 | MODE selector | Not in the live input bar of the mock | A third selector between VIDEO IN and AUDIO IN |
 | MEASURE FILE in progress | No progress, CANCEL or result layout | Progress and CANCEL replace the button. Results are readout rows and one graph in the FILE tab |
 | Error text in the picture area | Not in the mock | Label style, centered, with the warning color and one line of reason |
-| Settings sheet | Not in the mock | A modal panel with readout rows and default buttons |
 
 ### 7.15 Alpha view
 
 A video track has alpha when the header probe gives a pixel format with an alpha plane (for example `yuva444p12le` from ProRes 4444). Then:
 
 - The picture shows the badge "ALPHA" (7.9).
-- The control ALPHA VIEW shows at the top right of the picture. Its text is the current view. A press, or the A key, goes to the next view. It is hidden for a track without alpha, for a picture with error text, and while the settings sheet, the drop overlay or the fault list is open.
+- The control ALPHA VIEW shows at the top right of the picture. Its text is the current view. A press, or the A key, goes to the next view. It is hidden for a track without alpha, for a picture with error text, and while the drop overlay or the fault list is open.
 
 | View | Picture |
 | --- | --- |

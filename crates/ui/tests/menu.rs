@@ -1,7 +1,7 @@
 mod common;
 
 use anyplay_ui::model::*;
-use anyplay_ui::panels::{live_bar, settings, timeline, top_bar};
+use anyplay_ui::panels::{live_bar, timeline, top_bar};
 use anyplay_ui::shell::Regions;
 use anyplay_ui::widgets::button::Button;
 use anyplay_ui::widgets::menu::{self, Item, Menu};
@@ -441,11 +441,11 @@ fn device_name_elides_in_middle() {
     assert_eq!(cut.len(), 1, "{cut:?}");
     assert_middle_cut(&cut[0].0);
 
-    // The AUDIO OUTPUT value in settings.
+    // The AUDIO OUTPUT value in the top bar.
     let mut vm = settings_model(2);
     vm.settings.audio_output.options[1] = DEVICE.into();
     vm.settings.audio_output.selected = Some(1);
-    let mut h = sheet(vm);
+    let mut h = bar(vm);
     h.run();
     let value = texts(&h)
         .into_iter()
@@ -460,18 +460,12 @@ fn band<'a>(vm: ViewModel) -> Harness<'a, Panel> {
     harness(vm, BIG, |r| r.timeline, timeline::show)
 }
 
-fn sheet<'a>(vm: ViewModel) -> Harness<'a, Panel> {
-    harness(
-        vm,
-        BIG,
-        |r: &Regions| r.top_bar.union(r.right).union(r.transport),
-        settings::show,
-    )
+fn bar<'a>(vm: ViewModel) -> Harness<'a, Panel> {
+    harness(vm, BIG, |r| r.top_bar, top_bar::show)
 }
 
 fn settings_model(n: usize) -> ViewModel {
     let mut vm = testing::normal_file();
-    vm.settings_open = true;
     vm.settings.audio_output = Selector {
         options: (1..=n).map(|i| format!("Output {i}")).collect(),
         selected: Some(0),
@@ -530,22 +524,23 @@ fn live_bar_menus_use_menu_widget() {
 
 #[test]
 fn settings_audio_list_uses_menu_widget() {
-    let mut h = sheet(settings_model(40));
+    // The AUDIO OUTPUT list of the top bar.
+    let mut h = bar(settings_model(40));
     h.run();
     assert!(menu::shown(&h.ctx).is_empty());
-    let l = settings::layout(window(BIG));
-    let select = l.controls[3];
+    let select = h.get_by_label("Output 1").rect();
     press_at(&mut h, select.center());
     let rect = assert_one_scrolling_menu(&h, BIG);
     assert!(rect.width() >= select.width());
-    // The menu draws above the sheet, so its rows take the press.
     let row = painted_rect(&h, "Output 2").unwrap();
     press_at(&mut h, row.center());
+    use anyplay_ui::action::{Action, Setting};
     assert_eq!(
         h.state().actions,
-        [anyplay_ui::action::Action::SetSetting(
-            anyplay_ui::action::Setting::AudioOutput(1)
-        )]
+        [
+            Action::RefreshAudioOutputs,
+            Action::SetSetting(Setting::AudioOutput(1))
+        ]
     );
 }
 

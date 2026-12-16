@@ -32,6 +32,21 @@ body { background: #000; font-family: "AHN", system-ui, sans-serif; color: var(-
 .top .btn { height: 40px; }
 .fname { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fsub { color: var(--tx-2); font-size: 14px; white-space: nowrap; }
+.top .fsub { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.top .ver { margin-left: auto; flex: none; color: var(--tx-2); font-size: 14px; white-space: nowrap; }
+/* settings in the top bar: toggles are selected (cyan) while on; they fold into OPTIONS when narrow */
+.top { position: relative; min-width: 0; }
+.win { grid-template-columns: minmax(0, 1fr); }
+.settings { display: flex; gap: var(--s2); }
+.top .btn.set, .top .btn.out { flex: none; white-space: nowrap; }
+.top .btn.set { min-width: 0; padding: 0 var(--s3); }
+.top .btn.out { width: 200px; min-width: 0; padding: 0 var(--s3); white-space: nowrap; overflow: hidden; }
+.options-btn, .menu { display: none; }
+.menu { position: absolute; right: calc(var(--s3) + 88px + var(--s2)); top: 52px; flex-direction: column; gap: var(--s2); padding: var(--s2); background: var(--bg-1); border: 1px solid var(--line); border-radius: var(--r); z-index: 2; }
+.menu .btn { height: 40px; width: 200px; padding: 0 var(--s3); }
+.state-options.win { width: 1280px; height: 720px; }
+.state-options .settings { display: none; }
+.state-options .options-btn, .state-options .menu { display: inline-flex; }
 /* alarm sidebar: newest at the top, one annunciator per row, scrolls when full */
 .alarms { width: 168px; flex: none; padding: var(--s2); background: var(--bg-1); border-right: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: var(--s2); }
 .ann { min-height: 40px; padding: var(--s2) var(--s2) var(--s2) calc(4px + var(--s2)); border-radius: var(--r); font: 600 14px/1.2 "AHN"; letter-spacing: 0.04em; color: var(--tx-1); background: var(--bg-2); position: relative; display: flex; flex-direction: column; justify-content: center; gap: var(--s1); cursor: pointer; }
@@ -189,7 +204,7 @@ td .caution { color: var(--caution); font-weight: 600; font-family: "AHN"; font-
 </style>
 </head>
 <body>
-<p class="note">Reference mock for the egui build. All values are synthetic. States: <a href="#main" style="color:#aaa">main</a> · <a href="#normal" style="color:#aaa">normal</a> · <a href="#empty" style="color:#aaa">empty</a> · <a href="#drop" style="color:#aaa">drop</a> · <a href="#live" style="color:#aaa">live</a> · <a href="#alpha" style="color:#aaa">alpha</a></p>
+<p class="note">Reference mock for the egui build. All values are synthetic. States: <a href="#main" style="color:#aaa">main</a> · <a href="#normal" style="color:#aaa">normal</a> · <a href="#empty" style="color:#aaa">empty</a> · <a href="#drop" style="color:#aaa">drop</a> · <a href="#live" style="color:#aaa">live</a> · <a href="#alpha" style="color:#aaa">alpha</a> · <a href="#options" style="color:#aaa">options</a> (1280 wide, settings folded)</p>
 <div class="win" id="win">
   <header class="top">
     <button class="btn">OPEN</button>
@@ -197,6 +212,23 @@ td .caution { color: var(--caution); font-weight: 600; font-family: "AHN"; font-
       <div class="fname">A003C012_261214_R1KQ.mxf</div>
     </div>
     <div class="fsub num">MXF OP1a · 00:12:41:07 · 18.4 GB</div>
+    <div class="ver num" title="0.1.0 · a1b2c3d · 2026-12-16">0.1.0</div>
+    <div class="settings">
+      <button class="btn set">PLAY ON OPEN</button>
+      <button class="btn set on" title="Applies at the next open.">HARDWARE DECODE</button>
+      <button class="btn set">COLOR CORRECTION</button>
+      <button class="btn out" title="AUDIO OUTPUT">MacBook Pro Speakers</button>
+      <button class="btn set" title="ALPHA BACKGROUND">CHECKERBOARD</button>
+    </div>
+    <button class="btn set options-btn on">OPTIONS</button>
+    <button class="btn set">CLOSE</button>
+    <div class="menu">
+      <button class="btn">PLAY ON OPEN</button>
+      <button class="btn on">HARDWARE DECODE</button>
+      <button class="btn">COLOR CORRECTION</button>
+      <button class="btn" title="AUDIO OUTPUT">MacBook Pro Speakers</button>
+      <button class="btn" title="ALPHA BACKGROUND">CHECKERBOARD</button>
+    </div>
   </header>
 
   <div class="body">

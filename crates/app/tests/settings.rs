@@ -403,9 +403,8 @@ fn right_width_saved_and_restored() {
     p.set_right_width(660.0, &memory);
     assert!(!path.exists());
 
-    // A sheet change keeps the width in the file.
-    p.set(Setting::PlayOnOpen(true), &[]);
-    p.sheet_closed(&memory);
+    // A setting change from the top bar keeps the width in the file.
+    anyplay_app::app::change_setting(&mut p, Setting::PlayOnOpen(true), &[], &memory);
     let (s, _) = Store::new(path.clone()).load();
     assert!(s.play_on_open);
     assert_eq!(s.right_width, Some(660));
@@ -479,14 +478,18 @@ fn settings_alpha_background_round_trips() {
         assert!(s.play_on_open, "{bad}");
     }
 
-    // The sheet's choice reaches the settings, the sheet's view, and the file at sheet close.
+    // The top bar's choice reaches the settings, the top bar's view, and the file at once.
     let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
-    p.set(Setting::AlphaBackground(AlphaBackground::White), &[]);
+    anyplay_app::app::change_setting(
+        &mut p,
+        Setting::AlphaBackground(AlphaBackground::White),
+        &[],
+        &memory,
+    );
     assert_eq!(
         p.settings.view(&[]).alpha_background,
         AlphaBackground::White
     );
-    p.sheet_closed(&memory);
     assert_eq!(
         Store::new(path).load().0.alpha_background,
         AlphaBackground::White
@@ -500,4 +503,27 @@ fn settings_alpha_background_round_trips() {
         white.options(&[]).pairs(),
         Settings::default().options(&[]).pairs()
     );
+}
+
+#[test]
+fn settings_still_saved() {
+    // With no sheet to close, each change from the top bar writes the file at once.
+    let d = dir("top-bar");
+    let path = d.join(FILE_NAME);
+    let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
+    let list = [dev("a"), dev("b")];
+    anyplay_app::app::change_setting(&mut p, Setting::PlayOnOpen(true), &list, &memory);
+    let (s, _) = Store::new(path.clone()).load();
+    assert!(s.play_on_open);
+    anyplay_app::app::change_setting(&mut p, Setting::AudioOutput(2), &list, &memory);
+    anyplay_app::app::change_setting(&mut p, Setting::HardwareDecode(true), &list, &memory);
+    let (s, _) = Store::new(path.clone()).load();
+    assert_eq!(s.audio_output.as_deref(), Some("b"));
+    assert!(s.hardware_decode);
+    assert!(s.play_on_open);
+
+    // A press that changes nothing writes nothing.
+    std::fs::remove_file(&path).unwrap();
+    anyplay_app::app::change_setting(&mut p, Setting::HardwareDecode(true), &list, &memory);
+    assert!(!path.exists());
 }

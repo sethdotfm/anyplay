@@ -25,7 +25,7 @@ pub const CMD_SHIFT: Modifiers = Modifiers {
     ..Modifiers::NONE
 };
 
-/// Every key of the spec. Escape closes the settings sheet inside the UI and is not listed.
+/// Every key of the spec.
 pub fn table() -> Vec<(Key, Modifiers, Binding)> {
     use Binding::{Action as A, Channel, Transport as T};
     let mut t = vec![
@@ -39,7 +39,6 @@ pub fn table() -> Vec<(Key, Modifiers, Binding)> {
         (Key::End, NONE, T(Cmd::GoToEnd)),
         (Key::O, CMD, A(Action::OpenFileDialog)),
         (Key::O, CMD_SHIFT, A(Action::OpenCamera)),
-        (Key::Comma, CMD, A(Action::ShowSettings)),
         (Key::W, CMD, A(Action::Close)),
         (Key::A, NONE, Binding::AlphaView),
     ];

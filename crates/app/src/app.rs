@@ -3,6 +3,7 @@
 
 use crate::cli::Cli;
 use crate::keys::{self, Binding};
+use crate::live::Memory;
 use crate::measure::RealTools;
 use crate::mpv_player::MpvPlayer;
 use crate::session::{FailKind, LiveState, Player, Session, State};
@@ -67,7 +68,6 @@ pub struct AnyPlay {
     settled_frames: u64,
     trace: bool,
     trace_printed: bool,
-    settings_open: bool,
     alpha_view: AlphaView,
     persist: Persist,
     /// What the next player is made with. Read when a player is made, never by a running one.
@@ -110,6 +110,18 @@ pub fn build(commit: Option<&str>) -> Option<Build> {
         commit: commit.to_owned(),
         date: env!("ANYPLAY_BUILD_DATE").to_owned(),
     })
+}
+
+/// A setting changed in the top bar. There is no sheet to close, so it saves at once; a press
+/// that changes nothing writes nothing.
+pub fn change_setting(
+    persist: &mut Persist,
+    setting: anyplay_ui::action::Setting,
+    devices: &[AudioDevice],
+    memory: &Memory,
+) {
+    persist.set(setting, devices);
+    persist.sheet_closed(memory);
 }
 
 /// The view model for the session as it is now. Public so that the long tests can read it.
@@ -343,7 +355,6 @@ impl AnyPlay {
             settled_frames: 0,
             trace: std::env::var_os("ANYPLAY_TRACE").is_some_and(|v| !v.is_empty() && v != "0"),
             trace_printed: false,
-            settings_open: false,
             alpha_view: AlphaView::Fill,
             persist,
             options,
@@ -445,18 +456,16 @@ impl AnyPlay {
                 self.persist.pairing_changed(self.session.memory());
             }
             Action::RefreshDevices => self.session.refresh_devices(),
-            Action::ShowSettings => {
-                self.audio_devices = settings::audio_devices();
-                self.settings_open = true;
-            }
-            Action::HideSettings => {
-                self.settings_open = false;
-                self.persist.sheet_closed(self.session.memory());
-            }
+            Action::RefreshAudioOutputs => self.audio_devices = settings::audio_devices(),
             // View state that the paint needs, so it lives here. Kept until the window closes.
             Action::SetAlphaView(v) => self.alpha_view = v,
             Action::SetSetting(s) => {
-                self.persist.set(s, &self.audio_devices);
+                change_setting(
+                    &mut self.persist,
+                    s,
+                    &self.audio_devices,
+                    self.session.memory(),
+                );
                 *self.options.lock().unwrap_or_else(|e| e.into_inner()) =
                     core_options(&self.persist.settings, &self.audio_devices, self.cli.play);
             }
@@ -743,7 +752,7 @@ impl eframe::App for AnyPlay {
 
         let mut vm = view_model_for(
             &mut self.session,
-            self.settings_open,
+            false,
             &self.persist.settings,
             &self.audio_devices,
         );

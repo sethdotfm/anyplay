@@ -8,8 +8,6 @@ pub enum Action {
     OpenFileDialog,
     OpenCamera,
     Close,
-    ShowSettings,
-    HideSettings,
     Play,
     Stop,
     PlayBackward,
@@ -57,9 +55,11 @@ pub enum Action {
     SetRightWidth(f32),
     /// A press on ALPHA VIEW or its key: the view to show next (SPEC 7.15).
     SetAlphaView(AlphaView),
+    /// The AUDIO OUTPUT list opened, so `app` reads the output devices again.
+    RefreshAudioOutputs,
 }
 
-/// One change in the settings sheet (SPEC 7.12).
+/// One change from the settings in the top bar (SPEC 7.3, 7.12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
     PlayOnOpen(bool),

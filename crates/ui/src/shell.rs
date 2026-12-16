@@ -5,8 +5,8 @@ use crate::empty;
 use crate::labels;
 use crate::model::{Mode, Session, Tab, ViewModel};
 use crate::panels::{
-    alarm_sidebar, alpha_view, drop_overlay, error_text, loudness, meters, settings, tabs,
-    timeline, top_bar, transport,
+    alarm_sidebar, alpha_view, drop_overlay, error_text, loudness, meters, tabs, timeline, top_bar,
+    transport,
 };
 use crate::theme;
 use egui::{Align, Color32, CursorIcon, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, vec2};
@@ -34,10 +34,12 @@ pub struct ViewState {
     pub drop_pointer: Option<Pos2>,
     /// The open selector of the live input bar.
     pub live_open: Option<LiveSelector>,
-    /// The audio output list of the settings sheet.
-    pub settings_audio_open: bool,
-    /// The ALPHA BACKGROUND list of the settings sheet.
-    pub settings_alpha_open: bool,
+    /// The OPTIONS menu of a narrow top bar.
+    pub options_open: bool,
+    /// The AUDIO OUTPUT list, in the top bar or in OPTIONS.
+    pub audio_output_open: bool,
+    /// The ALPHA BACKGROUND list, in the top bar or in OPTIONS.
+    pub alpha_background_open: bool,
     /// The speed button's list of speeds.
     pub speed_menu: bool,
     /// A press on the speed button is held.
@@ -293,7 +295,7 @@ impl Shell {
 
         ui.painter().rect_filled(window, 0.0, theme::WINDOW);
 
-        // The top bar keeps its own enabled states, because SETTINGS works in the Empty state.
+        // The top bar keeps its own enabled states, because OPEN and the settings work in the Empty state.
         fill(ui, regions.top_bar, theme::PANEL);
         // PANEL: top_bar
         let mut top = child_ui(ui, regions.top_bar, true);
@@ -373,8 +375,6 @@ impl Shell {
 
         // PANEL: drop_overlay
         drop_overlay::show(ui, &mut cx, window);
-        // PANEL: settings_sheet
-        settings::show(ui, &mut cx, window);
 
         Output {
             actions,
