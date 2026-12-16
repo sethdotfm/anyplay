@@ -218,7 +218,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         &theme::DATA,
         theme::now().text_muted,
     );
-    speed_button(ui, cx, rect, speed_rect, t.speed, enabled, empty);
+    speed_button(ui, cx, rect, speed_rect, t.speed, t.playing, enabled, empty);
     loop_button(ui, cx, loop_rect, enabled);
 }
 
@@ -254,12 +254,14 @@ struct SpeedState {
 
 /// Caption over value, in the DESIGN.md button states. Click for the next preset, hold or drag
 /// sideways for the dial, double click for 1x (SPEC 7.7).
+#[allow(clippy::too_many_arguments)]
 fn speed_button(
     ui: &mut Ui,
     cx: &mut Cx,
     band: Rect,
     rect: Rect,
     speed: f32,
+    playing: bool,
     enabled: bool,
     empty: bool,
 ) {
@@ -277,7 +279,7 @@ fn speed_button(
     let mut state: SpeedState = ui.data(|d| d.get_temp(id)).unwrap_or_default();
 
     if enabled {
-        speed_pointer(ui, cx, &mut state, band, hovered, speed, now);
+        speed_pointer(ui, cx, &mut state, band, hovered, speed, playing, now);
         // A focused button acts on Enter and Space like a click.
         let key = response.has_focus()
             && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
@@ -322,6 +324,7 @@ fn dial_rect(band: Rect) -> Rect {
     band.shrink2(Vec2::new(theme::SPACE_5, theme::SPACE_2))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn speed_pointer(
     ui: &Ui,
     cx: &mut Cx,
@@ -329,6 +332,7 @@ fn speed_pointer(
     band: Rect,
     hovered: bool,
     speed: f32,
+    playing: bool,
     now: f64,
 ) {
     let double_click = ui.ctx().options(|o| o.input_options.max_double_click_delay);
@@ -364,6 +368,12 @@ fn speed_pointer(
                 cx.actions
                     .push(Action::SetSpeed(speed_dial::next_preset(speed)));
                 state.last_click = Some(now);
+            }
+            // Zero holds the frame. SetSpeed ignores 0, and PAUSE on a paused player would play.
+            Release::Commit(0.0) => {
+                if playing {
+                    cx.actions.push(Action::Pause);
+                }
             }
             Release::Commit(value) => cx.actions.push(Action::SetSpeed(value)),
             Release::Nothing => {}

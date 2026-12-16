@@ -710,7 +710,7 @@ fn commit_after(from: f32, sweep: f32) -> Vec<f32> {
     let mut h = speed_band(from, W1280);
     let c = hold(&mut h);
     let ruler = speed_dial::ruler_width(dial(&h).unwrap());
-    let to = c + vec2(sweep / 3.75 * ruler, 0.0);
+    let to = c + vec2(sweep / 8.0 * ruler, 0.0);
     move_to(&mut h, to);
     release(&mut h, to);
     speeds(&h)
@@ -798,7 +798,7 @@ fn speed_dial_is_relative_to_the_start_speed() {
     near(&commit_after(-1.0, 1.0), &[-2.0]);
     // A sweep of the whole ruler reaches the end, and the range holds past it.
     near(&commit_after(1.0, 10.0), &[4.0]);
-    near(&commit_after(1.0, -10.0), &[0.25]);
+    near(&commit_after(1.0, -10.0), &[-4.0]);
 }
 
 #[test]
