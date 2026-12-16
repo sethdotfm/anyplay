@@ -314,6 +314,130 @@ fn source_caption(snap: &AudioSnapshot, monitor: &Monitor) -> String {
     }
 }
 
+/// The time of day in seconds since local midnight. A trait so that a test gives a fixed time.
+pub trait TimeOfDay {
+    fn seconds(&self) -> f64;
+}
+
+/// The system clock in local time.
+pub struct SystemTimeOfDay;
+
+impl TimeOfDay for SystemTimeOfDay {
+    fn seconds(&self) -> f64 {
+        local_seconds_of_day()
+    }
+}
+
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn local_seconds_of_day() -> f64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = now.as_secs() as libc::time_t;
+    // SAFETY: `tm` is plain data that `localtime_r` fills, and `secs` outlives the call.
+    let tm = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&secs, &mut tm).is_null() {
+            return f64::from(now.as_secs() as u32 % 86_400);
+        }
+        tm
+    };
+    f64::from(tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec) + f64::from(now.subsec_millis()) / 1e3
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn local_seconds_of_day() -> f64 {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    // SAFETY: `SYSTEMTIME` is plain data that `GetLocalTime` fills.
+    let t = unsafe {
+        let mut t: SYSTEMTIME = std::mem::zeroed();
+        GetLocalTime(&mut t);
+        t
+    };
+    f64::from(t.wHour) * 3600.0
+        + f64::from(t.wMinute) * 60.0
+        + f64::from(t.wSecond)
+        + f64::from(t.wMilliseconds) / 1e3
+}
+
+/// One clock for every time that live mode shows: the sidebar FROM and TO, the CLIP time, the
+/// TRUE PEAK time and the loudness FROM. Its value is the time of day, or the timecode that the
+/// source carries. Two time bases feed it, and neither may reach a panel unconverted: the player
+/// position counts seconds since the first frame, and the meters stamp frames with the stream
+/// time of the device, which is far from both.
+pub struct LiveClock {
+    day: Box<dyn TimeOfDay>,
+    /// Clock seconds at the first frame.
+    origin: Option<f64>,
+    /// The stream time that matches the first frame.
+    stream_zero: Option<f64>,
+}
+
+impl LiveClock {
+    pub fn new(day: Box<dyn TimeOfDay>) -> Self {
+        Self {
+            day,
+            origin: None,
+            stream_zero: None,
+        }
+    }
+
+    pub fn system() -> Self {
+        Self::new(Box::new(SystemTimeOfDay))
+    }
+
+    /// Starts the clock at the first frame. `embedded` is the timecode of that frame in seconds,
+    /// when the source carries one. Without it the time of day is the clock.
+    pub fn start(&mut self, embedded: Option<f64>) {
+        self.origin = Some(embedded.unwrap_or_else(|| self.day.seconds()));
+        self.stream_zero = None;
+    }
+
+    pub fn stop(&mut self) {
+        self.origin = None;
+        self.stream_zero = None;
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.origin.is_some()
+    }
+
+    /// A time since the first frame (the player position) on the clock.
+    pub fn at_position(&self, since_open: f64) -> f64 {
+        self.origin.unwrap_or(0.0) + since_open
+    }
+
+    /// Ties the stream time to the position at one instant. Only the first call counts.
+    pub fn anchor(&mut self, stream_now: f64, since_open: f64) {
+        self.stream_zero.get_or_insert(stream_now - since_open);
+    }
+
+    /// A stream time of the meters on the clock. Before the anchor it is returned unchanged,
+    /// and a time before the first frame is held at the first frame.
+    pub fn at_stream(&self, stream: f64) -> f64 {
+        match self.stream_zero {
+            Some(zero) => self.at_position((stream - zero).max(0.0)),
+            None => stream,
+        }
+    }
+
+    /// Moves every time in a snapshot of the meters onto the clock.
+    pub fn localize(&self, snap: &mut AudioSnapshot) {
+        for c in &mut snap.channels {
+            c.clip_pts = c.clip_pts.map(|t| self.at_stream(t));
+            c.no_signal_pts = c.no_signal_pts.map(|t| self.at_stream(t));
+        }
+        for e in &mut snap.events {
+            e.start = self.at_stream(e.start);
+            e.end = e.end.map(|t| self.at_stream(t));
+        }
+    }
+}
+
 /// Where the meters move. `TapSession` is one; tests use a counter.
 pub trait MeterSink {
     fn update(&mut self, now: f64, audio_pts: Option<f64>);

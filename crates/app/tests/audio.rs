@@ -832,3 +832,111 @@ fn loudness_caption_follows_routes() {
         "TRACK 1 · STEREO"
     );
 }
+
+// Live clock: one clock for every live time.
+
+use anyplay_app::audio::{LiveClock, TimeOfDay};
+use anyplay_meters::model::{MeterEvent, MeterEventKind};
+
+/// A fixed time of day, 14:32:05.
+struct Fixed(f64);
+
+impl TimeOfDay for Fixed {
+    fn seconds(&self) -> f64 {
+        self.0
+    }
+}
+
+const NOON_ISH: f64 = 14.0 * 3600.0 + 32.0 * 60.0 + 5.0;
+
+#[test]
+fn live_clock_uses_time_of_day_without_timecode() {
+    let mut clock = LiveClock::new(Box::new(Fixed(NOON_ISH)));
+    assert!(!clock.is_running());
+    clock.start(None);
+    assert!(clock.is_running());
+    assert_eq!(clock.at_position(0.0), NOON_ISH);
+    assert_eq!(clock.at_position(12.5), NOON_ISH + 12.5);
+    clock.stop();
+    assert!(!clock.is_running());
+}
+
+#[test]
+fn live_clock_uses_embedded_timecode_when_present() {
+    // The source says 01:00:00:00 at the first frame, so the time of day is not used.
+    let mut clock = LiveClock::new(Box::new(Fixed(NOON_ISH)));
+    clock.start(Some(3600.0));
+    assert_eq!(clock.at_position(0.0), 3600.0);
+    assert_eq!(clock.at_position(10.0), 3610.0);
+}
+
+/// The stream time of the device is far from the time since open.
+const DEVICE_START: f64 = 85_002.0;
+
+fn clipped_snapshot(clip_at_stream: f64) -> AudioSnapshot {
+    let mut snap = snapshot(1);
+    snap.channels[0].clip_pts = Some(clip_at_stream);
+    snap.channels[0].highest_db = 0.0;
+    snap.events = vec![MeterEvent {
+        kind: MeterEventKind::Clip,
+        channel: 1,
+        start: clip_at_stream,
+        end: Some(clip_at_stream + 0.1),
+        peak_db: 0.0,
+        frames: 3,
+    }];
+    snap.loudness = Some(Loudness {
+        momentary_lufs: -20.0,
+        short_term_lufs: -20.0,
+        integrated_lufs: -20.0,
+        range_lu: 0.0,
+        true_peak_dbtp: 1.5,
+    });
+    snap
+}
+
+#[test]
+fn clip_time_and_true_peak_time_use_the_same_clock() {
+    let mut clock = LiveClock::new(Box::new(Fixed(NOON_ISH)));
+    clock.start(None);
+    // 12.0 s after the first frame, with the clip 2.0 s after it. The stream time of the device
+    // started at 85002 s, which is what put CLIP at 23:36:42 beside TRUE PEAK at 00:00:12.
+    clock.anchor(DEVICE_START + 12.0, 12.0);
+    let mut snap = clipped_snapshot(DEVICE_START + 2.0);
+    clock.localize(&mut snap);
+
+    let mut state = AudioState::default();
+    let view = state.view(&snap, -1.0, clock.at_position(12.0));
+    let at = |kind: &FaultKind| {
+        view.faults
+            .iter()
+            .find(|f| &f.kind == kind)
+            .and_then(|f| f.first_time)
+            .unwrap_or_else(|| panic!("{kind:?} in {:?}", view.faults))
+    };
+    let clip = at(&FaultKind::ChClip(1));
+    let peak = at(&FaultKind::TruePeak);
+    assert_eq!(clip, NOON_ISH + 2.0);
+    assert_eq!(peak, NOON_ISH + 12.0);
+    // Both are a time of day, ten seconds apart, and nowhere near the stream time of the device.
+    assert_eq!(peak - clip, 10.0);
+    assert!(clip < 86_400.0 && peak < 86_400.0);
+    // The event ranges that the sidebar lists use the same clock.
+    let event = &view.events[0];
+    assert_eq!(event.start, NOON_ISH + 2.0);
+    assert!((event.end.unwrap() - (NOON_ISH + 2.1)).abs() < 1e-9);
+}
+
+#[test]
+fn a_stream_time_before_the_anchor_is_unchanged_and_one_before_the_open_is_held() {
+    let mut clock = LiveClock::new(Box::new(Fixed(100.0)));
+    clock.start(None);
+    // Not anchored yet: no conversion is known, so nothing is invented.
+    assert_eq!(clock.at_stream(DEVICE_START), DEVICE_START);
+    clock.anchor(DEVICE_START + 5.0, 5.0);
+    // The first anchor holds.
+    clock.anchor(DEVICE_START + 500.0, 6.0);
+    assert_eq!(clock.at_stream(DEVICE_START + 1.0), 101.0);
+    // A frame stamped before the first frame sits at the first frame.
+    assert_eq!(clock.at_stream(DEVICE_START - 3.0), 100.0);
+}

@@ -347,6 +347,13 @@ If the drop has more than one file, AnyPlay uses the first and the top bar shows
 
 In live mode the timeline band holds the LIVE tag and three selectors: VIDEO IN (camera), MODE (frame size and frame rate) and AUDIO IN (audio input, with the choice "NO AUDIO"). A change of any selector closes the session and opens it again with the new choice. The device lists are read when a selector opens. If there is no camera, VIDEO IN shows "NO CAMERA FOUND". A long device name wraps to a second line in its selector and is not cut.
 
+- The MODE list holds only modes that open. A mode that only a compressed format offers is not in the list, because the raw capture of FFmpeg cannot open it. If no mode is known to open, the list keeps all of them. The list has no repeats, and 29.97 and 30 stay apart. The modes are grouped by aspect ratio, the group with the largest picture first. Inside a group the largest picture comes first, then the highest rate.
+- A mode that fails to open shows "CANNOT OPEN" and the mode, for example "CANNOT OPEN 1920X1080 30 FPS", over the camera name. It never shows "CANNOT PLAY THIS FILE" or the player's own text.
+- A video input that fails to open does not stop the audio input. The session opens the audio input alone, the meters and the loudness run, and the picture area shows the failure. If the audio input fails as well, the session is Failed. A camera that stops while it runs, and a denied permission, still end the whole session (section 5.4).
+- Every time in live mode comes from one clock: the sidebar FROM and TO, the CLIP time, the TRUE PEAK time and the loudness FROM. The clock is the time of day on this computer, as `HH:MM:SS`, or the timecode of the source when the source carries one. It starts at the first frame. The readout at the left of the transport band still counts the time since open. The meters stamp frames with the stream time of the device, which is not the time since open, so every meter time goes through the clock before a panel shows it.
+- The COLOR cell and the COLOR tab of a camera show the tags that the picture is read with. The camera's own value is NOT SET, and the value in use carries ASSUMED, because a camera rarely tags its frames. The value comes from mpv when it has decided one. Else the picture size decides it: BT.709 from 720 lines up, BT.601 below that, limited range. A frame in RGB (for example `bgr0`) has no matrix, so the MATRIX row shows RGB and the range is full. The channel order of an RGB frame is never changed. The tab also shows the pixel format.
+- The meters of a live microphone read the level that arrives. A mono tone at -20 dBFS reads -20 dBFS peak, -20 dBTP true peak, and about -20 LUFS (the mono input plays on both outputs). The true peak is never more than 0.5 dB above the clip level.
+
 ### 7.12 Settings
 
 One SETTINGS button in the top bar (section 7.3) opens one panel under it, 560 px wide and right-aligned to the button. The panel is the same at every window size. Esc, a press outside the panel, or a press on SETTINGS closes it. There is no settings sheet and no settings key.
@@ -468,6 +475,7 @@ Normal is grey. This table is the complete list of states that have amber or red
 | FILE NOT FOUND, CANNOT READ FILE | Warning | Yes | Picture area | Open fails, or a read fails during playback (the share went away) | Next open or close |
 | STATS NOT AVAILABLE | Caution | Yes | Tabs | Header probe failed or timed out | Next open |
 | ANALYSIS FAILED | Warning | Yes | FILE tab, with the tool's last error line | A job exited with an error | Next ANALYZE FILE |
+| CANNOT OPEN (mode) | Warning | Yes | Picture area, with the camera name | The camera mode does not open. The audio input keeps running | Next open |
 | CAMERA DISCONNECTED | Warning | Yes | Picture area | Device stops | Next open |
 | NO CAMERA PERMISSION, NO AUDIO INPUT PERMISSION | Warning | Yes | Picture area | System denied access | Next open |
 | NO AUDIO OUTPUT | Caution | Yes | | No output device | Device returns |

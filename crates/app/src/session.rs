@@ -1,7 +1,7 @@
 //! The session state machine of SPEC 3. It owns the player behind a trait, so tests need no libmpv.
 //! Open, close, a failed load and a playback error all run the same release steps (SPEC 10.2).
 
-use crate::audio::{AudioCmd, AudioSnapshot, AudioState, AudioView};
+use crate::audio::{AudioCmd, AudioSnapshot, AudioState, AudioView, LiveClock};
 use crate::faults::{self, DropLog, FaultInputs, PlayerFault};
 use crate::info::{self, Facts};
 use crate::live::{self, Capture, Memory, Selection};
@@ -122,6 +122,10 @@ pub trait Player {
         None
     }
     fn audio_command(&mut self, _cmd: AudioCmd) {}
+    /// The stream time of the audio that the meters show now. Live mode ties it to the clock.
+    fn audio_pts(&self) -> Option<f64> {
+        None
+    }
     /// What mpv decided for the first frame. `None` until there is one.
     fn video_report(&mut self) -> Option<VideoReport> {
         None
@@ -171,6 +175,10 @@ struct LiveCtx {
     devices: Devices,
     current: Option<Current>,
     memory: Memory,
+    /// The video input failed to open and the audio input runs alone.
+    video_fault: Option<LiveError>,
+    /// The one clock of every live time.
+    clock: LiveClock,
 }
 
 pub struct Session {
@@ -273,8 +281,16 @@ impl Session {
                 devices: live::empty_devices(),
                 current: None,
                 memory: Memory::default(),
+                video_fault: None,
+                clock: LiveClock::system(),
             },
         }
+    }
+
+    /// The clock of the live times. The default is the system time of day.
+    pub fn with_live_clock(mut self, clock: LiveClock) -> Self {
+        self.live.clock = clock;
+        self
     }
 
     /// The camera side of the session: where the device lists come from and how a player is made.
@@ -419,7 +435,20 @@ impl Session {
         let Some(snap) = self.player.as_ref().and_then(|p| p.audio()) else {
             return AudioView::none();
         };
-        let mut view = self.audio.view(&snap, limit_dbtp, t.position);
+        let live = self.is_live();
+        // One clock for every live time: the meters stamp frames with the stream time of the
+        // device, and the position counts since the first frame. Both go onto the clock here.
+        let (snap, position) = if live {
+            let mut snap = snap;
+            if let Some(pts) = self.player.as_ref().and_then(|p| p.audio_pts()) {
+                self.live.clock.anchor(pts, t.position);
+            }
+            self.live.clock.localize(&mut snap);
+            (snap, self.live.clock.at_position(t.position))
+        } else {
+            (snap, t.position)
+        };
+        let mut view = self.audio.view(&snap, limit_dbtp, position);
         let span = self.range.is_set().then(|| Span {
             start: self.range.start(),
             end: self.range.end(t.duration),
@@ -436,7 +465,13 @@ impl Session {
         });
         view.loudness.integrated_lufs = shown.integrated_lufs;
         view.loudness.true_peak_dbtp = shown.true_peak_dbtp;
-        view.loudness.counted_from = self.range_loudness.from();
+        view.loudness.counted_from = self.range_loudness.from().map(|from| {
+            if live {
+                self.live.clock.at_position(from)
+            } else {
+                from
+            }
+        });
         view
     }
 
@@ -457,6 +492,7 @@ impl Session {
     pub fn close(&mut self) {
         self.release();
         self.live.current = None;
+        self.live.video_fault = None;
         self.state = State::Empty;
     }
 
@@ -480,6 +516,7 @@ impl Session {
     fn release(&mut self) {
         self.range.clear();
         self.live.waiting = None;
+        self.live.clock.stop();
         self.opened_at = None;
         // Dropping the probe and the jobs kills their children and waits for them.
         let (header, measure) = (self.header.take(), self.measure.take());
@@ -504,6 +541,7 @@ impl Session {
         self.forget_file();
         self.transient.clear();
         self.live.current = None;
+        self.live.video_fault = None;
         let path = path.to_path_buf();
         // Nothing runs for a path that cannot open: no core, so no handle to free.
         if let Some(failure) = classify(&path) {
@@ -557,8 +595,17 @@ impl Session {
                 match (ev, phase) {
                     (PlayerEvent::FirstFrame, LiveState::Opening) => {
                         self.first_frame = self.opened_at.map(|t| t.elapsed());
+                        // The player position counts from this frame, so the clock does.
+                        self.live.clock.start(None);
                         self.state = State::Live(LiveState::Ready);
                         changed = true;
+                    }
+                    (PlayerEvent::LiveFailed(e), LiveState::Opening)
+                        if self.audio_can_run_alone(&e) =>
+                    {
+                        self.fall_back_to_audio(e);
+                        changed = true;
+                        break;
                     }
                     (PlayerEvent::LiveFailed(e), LiveState::Opening | LiveState::Ready) => {
                         self.fail_live(e);
@@ -927,8 +974,60 @@ impl Session {
         self.transient.clear();
     }
 
+    /// A mode that does not open says nothing about the audio input, so the audio can still
+    /// run. Permission and device loss are other states with their own text (SPEC 5.4).
+    fn audio_can_run_alone(&self, e: &LiveError) -> bool {
+        matches!(e, LiveError::Other(_))
+            && self.live.video_fault.is_none()
+            && self
+                .live
+                .current
+                .as_ref()
+                .is_some_and(|c| c.audio.is_some() && c.mode.is_some())
+    }
+
+    /// Opens the audio input alone after the video input failed. The picture area keeps the
+    /// failure, and the meters and the loudness run on the audio.
+    fn fall_back_to_audio(&mut self, video_error: LiveError) {
+        let Some(audio) = self.live.current.as_ref().and_then(|c| c.audio.clone()) else {
+            return self.fail_live(video_error);
+        };
+        self.release();
+        let Ok(request) = live::audio_only_request(&self.live.devices, &audio) else {
+            return self.fail_live(video_error);
+        };
+        let perms = live::permissions(&self.live.devices);
+        let made = match self.live.factory.as_mut() {
+            Some(make) => make(&request, perms),
+            None => Err("no capture".to_owned()),
+        };
+        let loaded =
+            made.and_then(|mut player| player.load(Path::new(&request.url)).map(|()| player));
+        match loaded {
+            Ok(player) => {
+                self.player = Some(player);
+                self.opened_at = Some(Instant::now());
+                self.live.video_fault = Some(video_error);
+                self.state = State::Live(LiveState::Opening);
+            }
+            // The audio fails as well, so the first failure is the one to show.
+            Err(_) => self.fail_live(video_error),
+        }
+    }
+
+    /// What the player decided for the picture: size, pixel format and color.
+    pub fn video_report(&self) -> Option<&VideoReport> {
+        self.report.as_ref()
+    }
+
+    /// The video failure that the audio-only session shows in the picture area.
+    pub fn live_video_fault(&self) -> Option<&LiveError> {
+        self.live.video_fault.as_ref()
+    }
+
     fn start_live(&mut self, sel: Selection) {
         self.reset_for_open();
+        self.live.video_fault = None;
         let devices = &self.live.devices;
         let camera = devices.cameras[sel.camera].clone();
         let mode = camera.modes.get(sel.mode).copied();

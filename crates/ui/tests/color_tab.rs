@@ -163,3 +163,12 @@ fn color_tab_display_row() {
     // Neither: no display row.
     assert_eq!(count(&color_tab(tagged()), labels::DISPLAY), 0);
 }
+
+#[test]
+fn live_color_tab_says_assumed_in_a_camera_session() {
+    let mut vm = untagged();
+    vm.session = Session::Live;
+    let h = color_tab(vm);
+    assert_eq!(count(&h, labels::NOT_SET), 4);
+    assert_eq!(count(&h, labels::ASSUMED), 4);
+}

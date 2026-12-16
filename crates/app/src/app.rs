@@ -253,6 +253,7 @@ fn fill_playback(session: &mut Session, vm: &mut ViewModel) {
         frame_rate: r.frame_rate,
         timecode_not_set: session.time.start.is_none(),
         still,
+        clock_time: session.is_live(),
     };
 }
 
@@ -269,6 +270,7 @@ fn live_view_model(
     vm.mode = mode;
     vm.audio_in = audio;
     let names = session.live_names();
+    let failed_names = names.clone();
     if let Some((camera, mode, _)) = &names {
         vm.top_bar.name = camera.clone();
         vm.top_bar.summary = mode.clone();
@@ -294,12 +296,36 @@ fn live_view_model(
         anyplay_capture::Media::Camera => AccessWait::Camera,
         anyplay_capture::Media::Microphone => AccessWait::Microphone,
     });
-    if let LiveState::Failed(e) = phase {
-        let (kind, reason) = crate::live::fault(e);
+    let shown = match phase {
+        LiveState::Failed(e) => Some(e),
+        _ => session.live_video_fault(),
+    };
+    if let Some(e) = shown {
+        let camera = failed_names
+            .as_ref()
+            .map_or("", |(camera, _, _)| camera.as_str());
+        let mode = failed_names
+            .as_ref()
+            .and_then(|(_, mode, _)| mode.as_deref());
+        let (kind, reason) = crate::live::fault(e, camera, mode);
         picture.error = Some((Fault::new(kind.clone()), reason));
         vm.faults.push(Fault::new(kind));
     }
+    let color = {
+        let report = session.video_report();
+        let none = anyplay_probe::PlayerColor::default();
+        crate::live_color::live_color(&crate::live_color::LiveColorInput {
+            player: report.map_or(&none, |r| &r.color),
+            pixel_format: report.and_then(|r| r.pixel_format.as_deref()),
+            height: report
+                .map(|r| r.height)
+                .or_else(|| session.live_mode().map(|m| m.height)),
+            display_correction: correction,
+        })
+    };
+    vm.tabs.color = color.tab;
     vm.fact_strip = crate::info::live_fact_strip(session.live_mode());
+    vm.fact_strip.cells.push(color.cell);
     vm.picture = picture;
     vm.faults.extend(file.faults);
     vm.marks = file.marks;
