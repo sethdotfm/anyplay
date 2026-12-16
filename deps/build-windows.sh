@@ -26,7 +26,7 @@ case "$(uname -s)" in
 esac
 
 for tool in "$TRIPLE-gcc" "$TRIPLE-g++" "$TRIPLE-ar" "$TRIPLE-strip" "$TRIPLE-windres" \
-  "$TRIPLE-dlltool" "$TRIPLE-objdump" meson ninja pkg-config python3 curl make git; do
+  "$TRIPLE-dlltool" "$TRIPLE-objdump" meson ninja pkg-config python3 curl make git nasm; do
   command -v "$tool" >/dev/null || { echo "missing build tool: $tool"; exit 1; }
 done
 
@@ -117,6 +117,11 @@ build_libass() {
   (cd "$bld" && "$src/configure" --prefix="$PREFIX" --host="$TRIPLE" \
     $(toml libass.configure | tr '\n' ' ') $(toml_opt libass.configure_windows | tr '\n' ' ') \
     && make -j "$JOBS" && make install)
+}
+build_dav1d() {
+  fetch dav1d
+  # shellcheck disable=SC2046
+  meson_static dav1d $(toml dav1d.meson | tr '\n' ' ')
 }
 build_libplacebo() {
   local src="$WORK/src/libplacebo" want
@@ -235,6 +240,7 @@ stamped fribidi build_fribidi
 stamped libass build_libass
 stamped lcms2 build_lcms2
 stamped libplacebo build_libplacebo
+stamped dav1d build_dav1d
 stamped ffmpeg build_ffmpeg
 stamped mpv build_mpv
 install_output

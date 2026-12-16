@@ -21,6 +21,11 @@ impl Wake for Repaint {
     }
 }
 
+/// The filters of the dialog. The format table of `anyplay-probe` is the one list of what opens.
+pub fn filters() -> Vec<anyplay_probe::DialogFilter> {
+    anyplay_probe::dialog_filters()
+}
+
 #[derive(Default)]
 pub struct OpenDialog {
     pick: Option<Pick>,
@@ -29,7 +34,11 @@ pub struct OpenDialog {
 impl OpenDialog {
     pub fn open(&mut self) {
         self.open_with(|| async {
-            let file = rfd::AsyncFileDialog::new().pick_file().await?;
+            let mut dialog = rfd::AsyncFileDialog::new();
+            for f in filters() {
+                dialog = dialog.add_filter(f.name, f.extensions.as_slice());
+            }
+            let file = dialog.pick_file().await?;
             Some(file.path().to_path_buf())
         });
     }

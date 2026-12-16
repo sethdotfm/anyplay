@@ -9,44 +9,49 @@ use anyplay_ui::model::{
     EventData, EventKind, Fault, FaultEvent, FaultKind, Level, Mark, Occurrence,
 };
 
-/// Video codecs that the pinned FFmpeg decodes: the video part of `--enable-decoder` in
-/// `deps/versions.toml`. ffprobe names a codec that this build cannot decode, and mpv then plays
-/// the sound over a blank picture.
-pub const VIDEO_DECODERS: &[&str] = &[
-    "h264",
-    "hevc",
-    "prores",
-    "mjpeg",
-    "rawvideo",
-    "mpeg4",
-    "msmpeg4v1",
-    "msmpeg4v2",
-    "msmpeg4v3",
-    "h263",
-    "dvvideo",
-    "dnxhd",
-    "v210",
-    "v210x",
-    "r210",
-];
-
-/// The reason for CANNOT PLAY THIS FILE when a video track has no decoder in this build.
+/// The reason for CANNOT PLAY THIS FILE when a video track has no decoder in this build. The
+/// format table of `anyplay-probe` lists the codecs that the build decodes: ffprobe names a codec
+/// that it cannot, and mpv then plays the sound over a blank picture.
 /// Cover art is not a picture of the file, so its codec does not count.
 pub fn missing_video_decoder(media: &MediaInfo) -> Option<String> {
     let cover_art = attached_pictures(&media.raw_json);
+    let decoders = anyplay_probe::video_codecs();
     let track = media.tracks.iter().find(|t| {
         t.kind == TrackKind::Video
             && !cover_art.contains(&t.index)
             && !t
                 .codec_name
                 .as_deref()
-                .is_some_and(|c| VIDEO_DECODERS.contains(&c))
+                .is_some_and(|c| decoders.contains(&c))
     })?;
     Some(match (&track.codec_name, &track.codec_tag) {
         (Some(codec), _) => format!("no decoder for video codec {codec}"),
         (None, Some(tag)) => format!("no decoder for video fourcc {tag}"),
         (None, None) => "no decoder for the video codec".to_string(),
     })
+}
+
+/// The reason for CANNOT PLAY THIS FILE when an audio track has no decoder in this build. mpv
+/// skips such a track, so the file would play with no sound and no fault.
+pub fn missing_audio_decoder(media: &MediaInfo) -> Option<String> {
+    let decoders = anyplay_probe::audio_codecs();
+    let track = media.tracks.iter().find(|t| {
+        t.kind == TrackKind::Audio
+            && !t
+                .codec_name
+                .as_deref()
+                .is_some_and(|c| decoders.contains(&c))
+    })?;
+    Some(match (&track.codec_name, &track.codec_tag) {
+        (Some(codec), _) => format!("no decoder for audio codec {codec}"),
+        (None, Some(tag)) => format!("no decoder for audio format {tag}"),
+        (None, None) => "no decoder for the audio codec".to_string(),
+    })
+}
+
+/// The first track that the build cannot decode, video before audio.
+pub fn missing_decoder(media: &MediaInfo) -> Option<String> {
+    missing_video_decoder(media).or_else(|| missing_audio_decoder(media))
 }
 
 /// Stream indexes that ffprobe marks `attached_pic`. The probe model does not keep dispositions.
@@ -371,7 +376,7 @@ mod tests {
 
     #[test]
     fn decodable_video_has_no_reason() {
-        for codec in VIDEO_DECODERS {
+        for codec in anyplay_probe::video_codecs() {
             let m = probe(&format!(
                 "{},{PCM}",
                 video(0, &format!(r#""codec_name": "{codec}","#), "XXXX")
@@ -492,26 +497,85 @@ mod tests {
         assert_eq!(starts, [(1, 10.0), (2, 10.1), (1, 30.0)]);
     }
 
-    /// The list above and the pinned build cannot drift apart.
-    #[test]
-    fn video_decoders_match_versions_toml() {
-        let toml = include_str!("../../../deps/versions.toml");
-        let line = toml
+    /// Decoder names in the pinned build, from the `--enable-decoder` line of the toml.
+    fn built_decoders() -> Vec<&'static str> {
+        include_str!("../../../deps/versions.toml")
             .lines()
             .find_map(|l| l.trim().strip_prefix("\"--enable-decoder="))
-            .expect("an --enable-decoder line");
-        let built: Vec<&str> = line.trim_end_matches(['"', ',']).split(',').collect();
-        const AUDIO_AND_TEXT: &[&str] = &[
-            "aac", "ac3", "eac3", "mp2float", "mp3float", "alac", "flac", "opus", "ass", "ssa",
-            "subrip", "srt", "webvtt", "mov_text",
-        ];
-        let video: Vec<&str> = built
+            .expect("an --enable-decoder line")
+            .trim_end_matches(['"', ','])
+            .split(',')
+            .collect()
+    }
+
+    fn table_decoders(families: &[anyplay_probe::Family]) -> Vec<&'static str> {
+        let mut v: Vec<&str> = anyplay_probe::FORMATS
             .iter()
-            .copied()
-            .filter(|d| {
-                !d.starts_with("pcm_") && !d.starts_with("adpcm_") && !AUDIO_AND_TEXT.contains(d)
-            })
+            .filter(|f| families.contains(&f.family))
+            .flat_map(|f| f.decoders.iter().copied())
             .collect();
-        assert_eq!(video, VIDEO_DECODERS);
+        v.sort_unstable();
+        v
+    }
+
+    /// What the build decodes, less the other kinds, is what the format table lists.
+    fn built_except(others: &[Vec<&str>]) -> Vec<&'static str> {
+        let mut v: Vec<&str> = built_decoders()
+            .into_iter()
+            .filter(|d| !others.iter().any(|o| o.contains(d)))
+            .collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// The table and the pinned build cannot drift apart.
+    #[test]
+    fn video_decoders_match_versions_toml() {
+        use anyplay_probe::Family::{Audio, StillImage, Video};
+        let others = [
+            table_decoders(&[Audio]),
+            anyplay_probe::SUBTITLE_DECODERS.to_vec(),
+        ];
+        assert_eq!(built_except(&others), table_decoders(&[Video, StillImage]));
+    }
+
+    #[test]
+    fn audio_decoders_match_versions_toml() {
+        use anyplay_probe::Family::{Audio, StillImage, Video};
+        let others = [
+            table_decoders(&[Video, StillImage]),
+            anyplay_probe::SUBTITLE_DECODERS.to_vec(),
+        ];
+        assert_eq!(built_except(&others), table_decoders(&[Audio]));
+    }
+
+    #[test]
+    fn decodable_audio_has_no_reason() {
+        for codec in anyplay_probe::audio_codecs() {
+            let m = probe(&format!(
+                r#"{{"index": 1, "codec_type": "audio", "codec_name": "{codec}", "channels": 2}}"#
+            ));
+            assert_eq!(missing_audio_decoder(&m), None, "{codec}");
+        }
+    }
+
+    #[test]
+    fn unsupported_audio_codec_raises_a_fault() {
+        let m = probe(&format!(
+            r#"{},{{"index": 1, "codec_type": "audio", "codec_name": "wmav2", "channels": 2}}"#,
+            video(0, r#""codec_name": "h264","#, "avc1")
+        ));
+        let reason = missing_audio_decoder(&m).unwrap();
+        assert!(reason.contains("wmav2"), "{reason}");
+        assert_eq!(missing_decoder(&m), Some(reason));
+    }
+
+    #[test]
+    fn video_fault_comes_before_audio_fault() {
+        let m = probe(&format!(
+            r#"{},{{"index": 1, "codec_type": "audio", "codec_name": "wmav2", "channels": 2}}"#,
+            video(0, r#""codec_name": "cinepak","#, "cvid")
+        ));
+        assert!(missing_decoder(&m).unwrap().contains("cinepak"));
     }
 }

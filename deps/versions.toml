@@ -11,6 +11,10 @@ macos_deployment_target = "13.0"
 version = "9.1"
 url = "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
 sha256 = "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
+# vp8, vp9, mpeg2video and libdav1d (AV1) decode the common web and broadcast files; vorbis
+# and dts are the audio (dca is the DTS decoder and parser; mpegvideo is the MPEG-1 and MPEG-2
+# video parser). The mpegvideo demuxer is there too: mpegps probes its video stream with it, and
+# without it the video of an MPEG-PS file reads as MP3. ivf, mpegts and mpegps are the demuxers for them.
 # dnxhd decodes DNxHD and DNxHR (VC-3) in MOV, MXF and AVI.
 # AVI-era decoders (MPEG-4 Part 2, MS-MPEG4, H.263, DV, uncompressed YUV, ADPCM) cover Xvid/DivX
 # and camera files. dnxhd covers Avid AVI (fourcc AVdn) and DNxHD in MOV and MXF. No encoders beyond the few the shipped ffmpeg needs for `-f null` and raw
@@ -30,11 +34,12 @@ configure = [
   "--disable-static",
   "--enable-network",
   "--enable-zlib",
+  "--enable-libdav1d",
   "--enable-protocol=file,pipe,udp",
-  "--enable-demuxer=mov,matroska,mxf,avi,wav,mp3,flac,aac,ac3,eac3,ogg",
-  "--enable-parser=h264,hevc,aac,aac_latm,ac3,mpegaudio,flac,opus,mjpeg,mpeg4video,h263,dvaudio,dnxhd",
+  "--enable-demuxer=mov,matroska,mxf,avi,wav,mp3,flac,aac,ac3,eac3,ogg,ivf,mpegts,mpegps,mpegvideo",
+  "--enable-parser=h264,hevc,aac,aac_latm,ac3,mpegaudio,flac,opus,mjpeg,mpeg4video,h263,dvaudio,dnxhd,vp9,av1,mpegvideo,vorbis,dca",
   "--enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata,mpeg4_unpack_bframes,null",
-  "--enable-decoder=h264,hevc,prores,mjpeg,rawvideo,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,dvvideo,dnxhd,v210,v210x,r210,adpcm_ms,adpcm_ima_wav,aac,ac3,eac3,mp2float,mp3float,alac,flac,opus,pcm_alaw,pcm_mulaw,pcm_s8,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,ass,ssa,subrip,srt,webvtt,mov_text",
+  "--enable-decoder=h264,hevc,prores,mjpeg,rawvideo,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,dvvideo,dnxhd,v210,v210x,r210,mpeg2video,vp8,vp9,libdav1d,adpcm_ms,adpcm_ima_wav,aac,ac3,eac3,mp2float,mp3float,alac,flac,opus,vorbis,dca,pcm_alaw,pcm_mulaw,pcm_s8,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,ass,ssa,subrip,srt,webvtt,mov_text",
   "--enable-encoder=pcm_s16le,pcm_f32le,rawvideo,wrapped_avframe",
   "--enable-muxer=null,pcm_f32le,pcm_s16le",
   "--enable-filter=abuffer,abuffersink,buffer,buffersink,aformat,format,anull,null,anullsink,nullsink,aresample,scale,amerge,astats,ebur128,ametadata,pan,asplit,asetnsamples,volume,atempo,channelmap,channelsplit,setpts,asetpts,trim,atrim,fps,bwdif,hflip,vflip,transpose,crop,fsync",
@@ -119,6 +124,14 @@ meson = [
   "-Dtests=false",
 ]
 
+[dav1d]
+# Software AV1 decoder. FFmpeg's native av1 decoder needs a hardware decoder, which most
+# operator PCs and Intel Macs lack. BSD-2-Clause. Linked static into libavcodec.
+version = "1.5.5"
+url = "https://code.videolan.org/videolan/dav1d/-/archive/1.5.5/dav1d-1.5.5.tar.gz"
+sha256 = "76ad07ab121d68407b64a6f50f540c90ca0b066d178bdc9adbea14acf4ce25a9"
+meson = ["-Denable_tools=false", "-Denable_tests=false", "-Denable_examples=false"]
+
 [libass]
 version = "0.17.5"
 url = "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz"
@@ -182,3 +195,6 @@ max_mb = 45
 #   windows-x64   16.8 MB (cross-built with mingw-w64 on macOS: libmpv 6.2, avcodec 5.3, swscale 2.2; no MinGW runtime DLLs)
 # The dnxhd decoder and parser add 0.04 MB to libavcodec (FFmpeg 9.1, stripped, measured on
 # Linux x86_64); the other libraries do not change. The totals above predate it.
+# libdav1d adds about 2.0 MB (text and data of the stripped static library, 8 and 16 bit, x86_64
+# Linux, measured). That keeps each platform far below max_mb. Measure the real size on the
+# first deps run and replace the figures above.

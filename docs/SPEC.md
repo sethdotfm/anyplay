@@ -18,14 +18,16 @@ Three constraints shape every section.
 | --- | --- |
 | macOS | 13 or later, Apple Silicon. Intel is built if the deps build allows it, and is not a release gate |
 | Windows | 10 and 11, x64. CI builds and tests it. The GUI is unverified until a person runs it (section 14). AnyPlay needs an OpenGL 2 driver; a PC without one shows the message "ANYPLAY CANNOT OPEN THE WINDOW. THIS PC HAS NO OPENGL 2 DRIVER. INSTALL THE GRAPHICS DRIVER." |
-| Video codecs | H.264, HEVC, ProRes, DNxHD, DNxHR, MPEG-4 Part 2 (Xvid, DivX), MS-MPEG4 v1 to v3, H.263, MJPEG, DV, uncompressed (rawvideo, v210, v210x, r210) |
-| Containers | MOV, MP4, MKV, MXF, AVI |
-| Audio codecs | PCM, AAC, AC-3, E-AC-3, MP2, MP3, ALAC, FLAC, Opus, ADPCM (MS and IMA WAV) |
+| Video codecs | H.264, HEVC, ProRes, DNxHD, DNxHR, MPEG-2, VP8, VP9, AV1, MPEG-4 Part 2 (Xvid, DivX), MS-MPEG4 v1 to v3, H.263, MJPEG, DV, uncompressed (rawvideo, v210, v210x, r210) |
+| Containers | MOV, MP4, MKV, WebM, MXF, AVI, IVF, MPEG-TS, MPEG-PS, Ogg, and the audio files WAV, MP3, FLAC, AAC, AC-3, E-AC-3 |
+| Audio codecs | PCM, AAC, AC-3, E-AC-3, DTS, MP2, MP3, ALAC, FLAC, Opus, Vorbis, ADPCM (MS and IMA WAV) |
 | Camera formats | Raw YUV and MJPEG from UVC devices |
 | Signing | None. The Mac bundle is ad-hoc signed at build time |
 | Distribution | A zip on the internal file share |
 
-A file with a codec outside this list shows the error "CANNOT PLAY THIS FILE" with the codec name. The tabs still show the header probe. A video track that the build cannot decode gives this error when the header probe answers, even when the audio plays, so the file never plays sound over a blank picture. Cover art does not count.
+A file with a codec outside this list shows the error "CANNOT PLAY THIS FILE" with the codec name. The tabs still show the header probe. A video track that the build cannot decode gives this error when the header probe answers, even when the audio plays, so the file never plays sound over a blank picture. An audio track that the build cannot decode gives the same error, so the file never plays a picture with no sound and no fault. Cover art does not count.
+
+The tables above, the OPEN FILE dialog filters and the decoder checks all read one format table in `crates/probe/src/formats.rs`. The groups are video, audio, container and still image, and the table lists only what `deps/versions.toml` builds. Tests keep the table and the toml in step. Change this section when the table changes. AV1 decodes in software through dav1d, because FFmpeg's own AV1 decoder needs a hardware decoder. dav1d adds about 2 MB to the package.
 
 ## 3. Session model
 

@@ -605,10 +605,10 @@ impl Session {
                     {
                         p.keep_alpha();
                     }
-                    if let Some(reason) = faults::missing_video_decoder(&media)
+                    if let Some(reason) = faults::missing_decoder(&media)
                         && let Some(path) = self.path().map(Path::to_path_buf)
                     {
-                        // mpv would play the sound over a blank picture.
+                        // mpv would play the sound over a blank picture, or the picture with no sound.
                         self.fail(path, Failure::new(FailKind::CannotPlay, reason));
                     }
                     // SPEC 2: the tabs still show the header probe after this failure.

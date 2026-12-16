@@ -12,6 +12,7 @@ const SETS: &[(&str, &str)] = &[
     ("avi", include_str!("../media/avi.toml")),
     ("dnx", include_str!("../media/dnx.toml")),
     ("prores", include_str!("../media/prores.toml")),
+    ("codecs", include_str!("../media/codecs.toml")),
 ];
 
 const SAMPLE_RATE: f64 = 48_000.0;
@@ -1307,6 +1308,10 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
                     "libx264" => "h264",
                     "libx265" => "hevc",
                     "prores_ks" => "prores",
+                    "libvpx" => "vp8",
+                    "libvpx-vp9" => "vp9",
+                    // The pinned build decodes AV1 in software through dav1d.
+                    "libaom-av1" => "libdav1d",
                     other => other,
                 };
                 assert!(
@@ -1315,6 +1320,36 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
                     e.name
                 );
             }
+        }
+    }
+
+    /// One short file for each codec that 091 adds, and the container that carries it.
+    #[test]
+    fn gen_media_makes_codec_set() {
+        let (name, text) = SETS
+            .iter()
+            .find(|(n, _)| *n == "codecs")
+            .expect("a codecs set");
+        let set = parse_set(text).unwrap_or_else(|e| panic!("{name}.toml: {e}"));
+        let names: Vec<&str> = set.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "vp9.webm",
+                "vp8.webm",
+                "av1.ivf",
+                "mpeg2.ts",
+                "mpeg2.mpg",
+                "vorbis.ogg",
+                "dts.mka"
+            ]
+        );
+        for e in &set {
+            assert!(
+                e.duration_s >= 2.0 && e.duration_s <= 5.0,
+                "{}: short",
+                e.name
+            );
         }
     }
 

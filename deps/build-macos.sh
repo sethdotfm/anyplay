@@ -107,6 +107,11 @@ build_libass() {
   (cd "$bld" && "$src/configure" --prefix="$PREFIX" --host="$ARCH-apple-darwin" \
     $(toml libass.configure | tr '\n' ' ') $(toml_opt libass.configure_macos | tr '\n' ' ') && make -j "$JOBS" && make install)
 }
+build_dav1d() {
+  fetch dav1d
+  # shellcheck disable=SC2046
+  meson_static dav1d $(toml dav1d.meson | tr '\n' ' ')
+}
 build_libplacebo() {
   local src="$WORK/src/libplacebo" want
   want="$(toml libplacebo.commit)"
@@ -187,6 +192,7 @@ stamped fribidi build_fribidi
 stamped libass build_libass
 stamped lcms2 build_lcms2
 stamped libplacebo build_libplacebo
+stamped dav1d build_dav1d
 stamped ffmpeg build_ffmpeg
 stamped mpv build_mpv
 install_output
