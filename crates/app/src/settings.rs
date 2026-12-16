@@ -8,7 +8,8 @@ use anyplay_player::{Core, Options};
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AlphaBackground, AlphaView, Ballistics, ScrubMode, Selector, Settings as UiSettings,
+    AlphaBackground, AlphaView, Ballistics, Decklink, Ndi, ScrubMode, Selector,
+    Settings as UiSettings,
 };
 use anyplay_ui::theme::ThemeSetting;
 use serde_json::{Value, json};
@@ -38,6 +39,13 @@ pub struct Settings {
     pub ballistics: Ballistics,
     /// The meter section height in whole pixels. `None` is the shared default; the window clamps it.
     pub meter_height: Option<u32>,
+    /// INSTALL DECKLINK PLUGIN is checked. The plugin installs and runs only while it is.
+    pub decklink: bool,
+    /// The DeckLink output and mode as `<device id>/<mode id>`. `None` is NO OUTPUT. A card that
+    /// is gone stays here, because it may come back.
+    pub output: Option<String>,
+    /// INSTALL NDI PLUGIN is checked. The plugin installs and runs only while it is.
+    pub ndi: bool,
 }
 
 fn ballistics_word(b: Ballistics) -> &'static str {
@@ -47,6 +55,13 @@ fn ballistics_word(b: Ballistics) -> &'static str {
         Ballistics::PpmI => "ppm_type_1",
         Ballistics::PpmII => "ppm_type_2",
     }
+}
+
+/// One row of the OUTPUT list: what the helper reported for a card output and one of its modes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutputChoice {
+    pub id: String,
+    pub label: String,
 }
 
 /// The words of the settings file, so the file stays readable and a label change cannot break it.
@@ -127,6 +142,9 @@ impl Settings {
                         .find(|a| alpha_background_word(*a) == w)
                 })
                 .unwrap_or_default(),
+            decklink: flag("decklink"),
+            output: v.get("output").and_then(Value::as_str).map(str::to_owned),
+            ndi: flag("ndi"),
             theme: v
                 .get("theme")
                 .and_then(Value::as_str)
@@ -194,7 +212,19 @@ impl Settings {
             Setting::Ballistics(b) => self.ballistics = b,
             Setting::AlphaView(v) => self.alpha_view = v,
             Setting::Theme(t) => self.theme = t,
+            Setting::InstallDecklink(on) => self.decklink = on,
+            Setting::InstallNdi(on) => self.ndi = on,
+            // The index means a row of the helper's list, which `apply_output` has.
+            Setting::Output(_) => {}
         }
+    }
+
+    /// Index 0 of the OUTPUT list is NO OUTPUT, then one row for each of `outputs`.
+    pub fn apply_output(&mut self, i: usize, outputs: &[OutputChoice]) {
+        self.output = i
+            .checked_sub(1)
+            .and_then(|i| outputs.get(i))
+            .map(|o| o.id.clone());
     }
 
     /// The core options for the next open. A device that the system no longer lists is the
@@ -216,6 +246,22 @@ impl Settings {
     }
 
     pub fn view(&self, devices: &[AudioDevice]) -> UiSettings {
+        self.view_with(devices, Decklink::default(), &[])
+    }
+
+    pub fn view_with(
+        &self,
+        devices: &[AudioDevice],
+        decklink: Decklink,
+        outputs: &[OutputChoice],
+    ) -> UiSettings {
+        let mut output_options = vec![labels::NO_OUTPUT.to_owned()];
+        output_options.extend(outputs.iter().map(|o| o.label.clone()));
+        let output_selected = self
+            .output
+            .as_ref()
+            .and_then(|id| outputs.iter().position(|o| &o.id == id))
+            .map_or(0, |i| i + 1);
         let mut options = vec![labels::SYSTEM_DEVICE.to_owned()];
         options.extend(devices.iter().map(|d| d.description.clone()));
         let selected = self
@@ -236,6 +282,12 @@ impl Settings {
             ballistics: self.ballistics,
             lut: anyplay_ui::model::LutView::default(),
             theme: self.theme,
+            decklink,
+            output: Selector {
+                options: output_options,
+                selected: Some(output_selected),
+            },
+            ndi: Ndi::default(),
         }
     }
 }
@@ -353,6 +405,9 @@ impl Store {
             "meter_height": settings.meter_height,
             "alpha_view": alpha_view_word(settings.alpha_view),
             "theme": theme_word(settings.theme),
+            "decklink": settings.decklink,
+            "output": settings.output,
+            "ndi": settings.ndi,
             "live": memory.to_json(),
         }))
         .map_err(io::Error::other)?;

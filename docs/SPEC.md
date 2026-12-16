@@ -135,6 +135,26 @@ On macOS, when the system has not yet decided on camera or microphone access, OP
 
 On macOS, if the system denies camera or microphone access, the session goes to Failed with "NO CAMERA PERMISSION" or "NO AUDIO INPUT PERMISSION" and one line that says where the system setting is.
 
+### 5.5 DeckLink
+
+DeckLink input and output come from a separate helper program, `anyplay-decklink`, that the operator installs from the settings (ADR 0013). AnyPlay never links the Blackmagic SDK and never ships the Blackmagic Desktop Video driver.
+
+- **Install.** INSTALL DECKLINK PLUGIN is OFF by default. Nothing downloads until the operator sets it ON. ON downloads the helper for this platform from a release of `sethdotfm/anyplay` over HTTPS, checks its SHA-256 against the value in the release, and installs it in the per-user app data folder. A wrong checksum, or a failed download, installs nothing and shows FAILED with the reason. OFF removes the helper.
+- **Row states.** NOT INSTALLED, INSTALLING (with a spinner), INSTALLED with the version, FAILED with the reason in plain words. Without Blackmagic Desktop Video the row says "Blackmagic Desktop Video is not installed." and GET DESKTOP VIDEO opens Blackmagic's download page.
+- **Input.** Each card that can capture shows in the VIDEO IN list after the cameras. The MODE list holds only the modes that the card reports, sorted like the modes of a camera. The embedded SDI audio of the card is one AUDIO IN choice, with its channel count. The live clock follows the RP 188 timecode of the SDI source when the source has one.
+- **Output.** OUTPUT lists NO OUTPUT and each card output with its modes. Playback sends the picture and audio to the chosen output in sync. A card that can send key and fill does so for a file with alpha.
+- **Helper process.** AnyPlay starts the helper through `anyplay-jobs`, so close ends it. The helper starts only after the operator opens a DeckLink input or output, or opens the VIDEO IN list.
+- **Latency.** The budget of section 11 applies to DeckLink input as it does to cameras.
+
+### 5.7 NDI
+
+NDI input comes from a separate helper program, `anyplay-ndi`, that the operator installs from the settings with INSTALL NDI PLUGIN (ADR 0013, NDI section). AnyPlay never links the NDI SDK and never ships the NDI runtime. The row shows "NDI® is a registered trademark of Vizrt NDI AB."
+
+- **Sources.** Each NDI source on the network is one entry in the camera list, after the cameras and cards, grouped by computer and sorted by name: `NDI · HOST · SOURCE`. Its audio is an audio input with the same id, so pairing picks it by default.
+- **Format.** An NDI source has no mode list: the sender sets size and rate. The fact strip shows `NDI` or `NDI HX`, the frame rate and the bandwidth (`HIGHEST`, `LOWEST`). AnyPlay asks for the highest bandwidth.
+- **Timecode.** The NDI timecode (100 ns ticks) becomes HH:MM:SS:FF at the source's rate, drop frame at 29.97 and 59.94, and is the live clock. The "no timecode" value keeps the clock of section 5.3.
+- **No runtime.** Without the NDI runtime, the row says "The NDI runtime is not installed." and GET NDI TOOLS opens https://ndi.video/tools/.
+
 ## 6. Audio and meters
 
 ### 6.1 Channels
@@ -389,6 +409,8 @@ The panel has one row for each setting. The name is at the left and its state is
 | Ballistics | DIGITAL PEAK, VU, PPM I and PPM II, four joined segments | Digital peak | How the meter bars move (section 6.2). Applies at once |
 | LUT | LOAD and CLEAR buttons, and LOG TO 709 with S-LOG3, LOGC3, V-LOG and C-LOG3 as four joined segments | None | A `.cube` file or a built-in log to Rec.709 curve changes the picture at once (ADR 0012). The row shows the name. A bad file keeps the old LUT and shows BAD LUT FILE with the reason. Only the picture changes: the meters, the scans and the facts do not. It is not saved in the settings file. The COLOR tab shows the name. The built-ins are curves only, with no gamut change |
 | Theme | SYSTEM, DARK and LIGHT, three joined segments | System | SYSTEM follows the OS and changes with it, with no restart. The picture surround and the alpha backgrounds stay dark in LIGHT. Applies at once |
+| Install DeckLink plugin | OFF and ON, with the state at the right | Off | ON downloads the DeckLink helper and installs it. OFF removes it. See section 5.5 |
+| Output | A button with the output and mode, and a caret | NO OUTPUT | Sends playback to a DeckLink card. Shows only while the plugin is installed |
 
 - The chosen segment is latched (neutral fill, never the accent). A press on the other segment changes the setting and saves it at once. A press on the chosen segment does nothing. No setting waits for a device.
 - A press on the AUDIO OUTPUT button reads the devices again and shows them in a list under the button. SYSTEM DEVICE is always the first row, so the list never opens empty. A long device name wraps to a second line, on the button and in the list, and the row grows. The name is not cut. A press on a row selects it and closes the list. Esc closes the list first, then the panel.

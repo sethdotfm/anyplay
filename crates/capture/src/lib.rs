@@ -4,9 +4,11 @@ use std::time::Duration;
 
 mod access;
 pub mod color;
+pub mod decklink;
 #[cfg(target_os = "macos")]
 mod macos;
 mod modes;
+pub mod ndi;
 pub mod pairing;
 pub mod url;
 mod windows;

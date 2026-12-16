@@ -1,12 +1,13 @@
 use anyplay_app::live::{Memory, choose};
 use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session};
 use anyplay_app::settings::{
-    AudioDevice, FILE_NAME, Persist, Settings, Store, factory, parse_audio_devices,
+    AudioDevice, FILE_NAME, OutputChoice, Persist, Settings, Store, factory, parse_audio_devices,
 };
 use anyplay_capture::{AudioInput, Camera, Devices, Mode, Permission};
 use anyplay_player::Options;
 use anyplay_ui::action::Setting;
-use anyplay_ui::model::{AlphaBackground, AlphaView, Ballistics, ScrubMode};
+use anyplay_ui::labels;
+use anyplay_ui::model::{AlphaBackground, AlphaView, Ballistics, Decklink, ScrubMode};
 use anyplay_ui::theme::ThemeSetting;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -129,6 +130,9 @@ fn settings_round_trip() {
         scrub: ScrubMode::Quality,
         alpha_view: AlphaView::Split,
         theme: ThemeSetting::Light,
+        decklink: true,
+        output: Some("card0/HD1080p2997".into()),
+        ndi: true,
     };
     let dv = devices();
     let mut m = Memory::default();
@@ -756,4 +760,84 @@ fn theme_setting_is_saved_and_loaded() {
     assert_eq!(p.settings.theme, ThemeSetting::Dark);
     assert_eq!(p.settings.view(&[]).theme, ThemeSetting::Dark);
     assert_eq!(store.load().0.theme, ThemeSetting::Dark);
+}
+
+#[test]
+fn decklink_box_and_output_default_off_and_survive_damage() {
+    let d = dir("decklink-damage");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    for text in [
+        r#"{"decklink": "yes", "output": 7}"#,
+        r#"{"decklink": 1}"#,
+        "{}",
+    ] {
+        std::fs::write(&path, text).unwrap();
+        let (s, _) = Store::new(path.clone()).load();
+        assert!(!s.decklink, "{text}");
+        assert_eq!(s.output, None, "{text}");
+    }
+}
+
+#[test]
+fn the_box_setting_sets_the_flag_and_output_waits_for_its_list() {
+    let mut s = Settings::default();
+    s.apply(Setting::InstallDecklink(true), &[]);
+    assert!(s.decklink);
+    s.apply(Setting::InstallDecklink(false), &[]);
+    assert!(!s.decklink);
+    let outputs = [
+        OutputChoice {
+            id: "card0/Hp59".into(),
+            label: "Card \u{b7} 1080p 59.94".into(),
+        },
+        OutputChoice {
+            id: "card0/Hp50".into(),
+            label: "Card \u{b7} 1080p 50".into(),
+        },
+    ];
+    // Index 0 is NO OUTPUT.
+    s.apply_output(2, &outputs);
+    assert_eq!(s.output.as_deref(), Some("card0/Hp50"));
+    s.apply_output(0, &outputs);
+    assert_eq!(s.output, None);
+    s.apply_output(9, &outputs);
+    assert_eq!(s.output, None, "an index outside the list is NO OUTPUT");
+}
+
+#[test]
+fn output_view_lists_no_output_first_and_drops_a_card_that_is_gone() {
+    let outputs = [OutputChoice {
+        id: "card0/Hp59".into(),
+        label: "Card".into(),
+    }];
+    let mut s = Settings {
+        output: Some("card0/Hp59".into()),
+        ..Settings::default()
+    };
+    let v = s.view_with(&[], Decklink::default(), &outputs);
+    assert_eq!(v.output.options, [labels::NO_OUTPUT, "Card"]);
+    assert_eq!(v.output.selected, Some(1));
+    s.output = Some("card9/gone".into());
+    let v = s.view_with(&[], Decklink::default(), &outputs);
+    assert_eq!(v.output.selected, Some(0));
+    // The remembered choice stays in the file: the card may come back.
+    assert_eq!(s.output.as_deref(), Some("card9/gone"));
+}
+
+#[test]
+fn ndi_box_defaults_off_survives_damage_and_follows_the_setting() {
+    let d = dir("ndi-damage");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    for text in [r#"{"ndi": "yes"}"#, r#"{"ndi": 1}"#, "{}"] {
+        std::fs::write(&path, text).unwrap();
+        let (s, _) = Store::new(path.clone()).load();
+        assert!(!s.ndi, "{text}");
+    }
+    let mut s = Settings::default();
+    s.apply(Setting::InstallNdi(true), &[]);
+    assert!(s.ndi && !s.decklink, "one box does not set the other");
+    s.apply(Setting::InstallNdi(false), &[]);
+    assert!(!s.ndi);
 }

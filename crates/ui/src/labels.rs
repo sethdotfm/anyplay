@@ -261,6 +261,20 @@ labels! {
         SYSTEM = "SYSTEM";
         DARK = "DARK";
         LIGHT = "LIGHT";
+        INSTALL_DECKLINK_PLUGIN = "INSTALL DECKLINK PLUGIN";
+        GET_DESKTOP_VIDEO = "GET DESKTOP VIDEO";
+        OUTPUT = "OUTPUT";
+        NO_OUTPUT = "NO OUTPUT";
+        NOT_INSTALLED = "NOT INSTALLED";
+        INSTALLING = "INSTALLING";
+        INSTALLED = "INSTALLED";
+        FAILED = "FAILED";
+        INSTALL_NDI_PLUGIN = "INSTALL NDI PLUGIN";
+        GET_NDI_TOOLS = "GET NDI TOOLS";
+        NDI = "NDI";
+        NDI_HX = "NDI HX";
+        HIGHEST = "HIGHEST";
+        LOWEST = "LOWEST";
     }
 
     // Lines of help and error reasons. One sentence each, STE style.
@@ -272,6 +286,10 @@ labels! {
         ZONE_CLOSES_FILE = "Closes the current file.";
         ZONE_KEEPS_FILE = "Keeps the current file open.";
         ANYPLAY = "AnyPlay";
+        DECKLINK_NO_DRIVER = "Blackmagic Desktop Video is not installed.";
+        NDI_NO_RUNTIME = "The NDI runtime is not installed.";
+        // The attribution line that the NDI SDK license asks for. Not an STE sentence.
+        NDI_TRADEMARK = "NDI\u{ae} is a registered trademark of Vizrt NDI AB.";
         HWDEC_NOTE = "Applies at the next open.";
         COLOR_NOTE = "Uses the display profile.";
         HELP_CAP_IN = "Drag to set IN. Press two times to reset.";
@@ -484,4 +502,28 @@ pub fn runtime_file_missing(file: &str) -> String {
 
 pub fn runtime_load_failed(file: &str) -> String {
     RUNTIME_LOAD_FAILED.replace("{file}", file)
+}
+
+/// The state of the DeckLink plugin row once the plugin is there, with its version.
+pub fn installed(version: &str) -> String {
+    [INSTALLED, version].join(" ")
+}
+
+/// Where Blackmagic keeps the Desktop Video driver. AnyPlay never ships it (ADR 0013).
+pub const BLACKMAGIC_DOWNLOAD_URL: &str =
+    "https://www.blackmagicdesign.com/support/family/capture-and-playback";
+
+/// Where NDI Tools, with the NDI runtime, comes from. AnyPlay never ships the runtime.
+pub const NDI_DOWNLOAD_URL: &str = "https://ndi.video/tools/";
+
+/// The fact for an NDI source: codec, frame rate, bandwidth. The rate has at most two decimals.
+pub fn ndi_format(hx: bool, fps: f64, lowest: bool) -> String {
+    let rate = format!("{fps:.2}");
+    let rate = rate.trim_end_matches('0').trim_end_matches('.');
+    [
+        if hx { NDI_HX } else { NDI },
+        &format!("{rate} {FPS}"),
+        if lowest { LOWEST } else { HIGHEST },
+    ]
+    .join(" \u{b7} ")
 }

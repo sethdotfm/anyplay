@@ -2,7 +2,7 @@
 
 use crate::action::{Action, Setting};
 use crate::labels;
-use crate::model::{AlphaBackground, Ballistics, ScrubMode};
+use crate::model::{AlphaBackground, Ballistics, PluginState, ScrubMode};
 use crate::shell::Cx;
 use crate::theme;
 use crate::theme::ThemeSetting;
@@ -14,6 +14,8 @@ use egui::{
     Align2, Area, Color32, CornerRadius, CursorIcon, Frame, Margin, Order, PointerButton, Pos2,
     Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
 };
+
+const SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR: [f32; 2] = [theme::SETTINGS_SWITCH_SEGMENT_WIDTH; 2];
 
 /// ALPHA BACKGROUND: CHECKERBOARD is wider than the other three, which share the rest.
 const ALPHA_WIDTHS: [f32; 4] = [128.0, 64.0, 64.0, 64.0];
@@ -57,6 +59,7 @@ fn switches(cx: &Cx) -> [Switch; 3] {
 pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
     if !cx.view.settings_open {
         cx.view.audio_output_open = false;
+        cx.view.output_open = false;
         return;
     }
     let ctx = ui.ctx().clone();
@@ -97,6 +100,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
     if pressed_outside {
         cx.view.settings_open = false;
         cx.view.audio_output_open = false;
+        cx.view.output_open = false;
     }
 }
 
@@ -177,6 +181,11 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
                 .push(Action::SetSetting(Setting::Theme(ThemeSetting::ALL[i])));
         }
     });
+    decklink_row(ui, cx, width);
+    ndi_row(ui, cx, width);
+    if matches!(cx.vm.settings.decklink.state, PluginState::Installed { .. }) {
+        output_row(ui, cx, width, keep);
+    }
     // The build is the last line, so a report can name it.
     let top_bar = &cx.vm.top_bar;
     if !top_bar.version.is_empty() {
@@ -295,41 +304,54 @@ fn devices(cx: &Cx) -> Vec<String> {
     }
 }
 
-fn audio_output_row(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
-    let rows = devices(cx);
-    let chosen = cx
-        .vm
-        .settings
-        .audio_output
-        .selected
-        .filter(|i| *i < rows.len());
-    let name = rows[chosen.unwrap_or(0)].clone();
+/// What a press on a list row did this frame.
+struct ListOut {
+    toggled: bool,
+    chosen: Option<usize>,
+    closed: bool,
+}
+
+/// A row with a button that shows the chosen option and a list under it. `keep` gets the list's
+/// rect, so a press in the list is not a press outside the panel.
+fn list_row(
+    ui: &mut Ui,
+    width: f32,
+    keep: &mut Vec<Rect>,
+    name: &str,
+    rows: &[String],
+    chosen: Option<usize>,
+    open: bool,
+) -> ListOut {
+    let chosen = chosen.filter(|i| *i < rows.len());
+    let shown = rows[chosen.unwrap_or(0)].clone();
     let pad = theme::SPACE_5;
     let text_width = theme::SETTINGS_CONTROL_WIDTH - 3.0 * pad - theme::CARET_WIDTH;
-    let galley = ui
-        .painter()
-        .layout(name.clone(), font(&theme::SEGMENT), theme::TEXT, text_width);
+    let galley = ui.painter().layout(
+        shown.clone(),
+        font(&theme::SEGMENT),
+        theme::TEXT,
+        text_width,
+    );
     let button_h = theme::CONTROL_H.max(galley.size().y + 2.0 * theme::SPACE_3);
-    let open = cx.view.audio_output_open;
     let mut button = Rect::NOTHING;
-    let mut pressed = false;
-    row(ui, width, labels::AUDIO_OUTPUT, None, button_h, |ui| {
+    let mut toggled = false;
+    row(ui, width, name, None, button_h, |ui| {
         let (rect, response) = ui.allocate_exact_size(
             vec2(theme::SETTINGS_CONTROL_WIDTH, button_h),
             Sense::click(),
         );
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &shown));
         let hovered = response.hovered();
         if hovered {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-            pressed = ui.input(|i| i.pointer.button_pressed(PointerButton::Primary));
+            toggled = ui.input(|i| i.pointer.button_pressed(PointerButton::Primary));
         }
         let look = look(open, true, hovered, response.is_pointer_button_down_on());
         let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
         let painter = ui.painter();
         painter.rect_filled(rect, radius, look.fill);
         crate::widgets::border(painter, rect, radius, look.border);
-        let galley = painter.layout(name.clone(), font(&theme::SEGMENT), look.text, text_width);
+        let galley = painter.layout(shown.clone(), font(&theme::SEGMENT), look.text, text_width);
         painter.galley(
             pos2(rect.left() + pad, rect.center().y - galley.size().y / 2.0),
             galley,
@@ -345,25 +367,48 @@ fn audio_output_row(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) 
         }
         button = rect;
     });
-    if pressed {
-        cx.view.audio_output_open = !open;
-        if !open {
+    let mut out = ListOut {
+        toggled,
+        chosen: None,
+        closed: false,
+    };
+    if open && !toggled {
+        let menu = Menu::new(ui.scope_id().with(("list_row", name)), button)
+            .size(Size::Compact)
+            .items(rows.iter().map(|d| Item::new(d)).collect())
+            .selected(chosen)
+            .show(ui);
+        keep.push(menu.rect);
+        out.chosen = menu.chosen;
+        out.closed = menu.chosen.is_some() || menu.dismissed;
+    }
+    out
+}
+
+fn audio_output_row(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
+    let rows = devices(cx);
+    let selected = cx.vm.settings.audio_output.selected;
+    let out = list_row(
+        ui,
+        width,
+        keep,
+        labels::AUDIO_OUTPUT,
+        &rows,
+        selected,
+        cx.view.audio_output_open,
+    );
+    if out.toggled {
+        let was_open = cx.view.audio_output_open;
+        cx.view.audio_output_open = !was_open;
+        if !was_open {
             cx.actions.push(Action::RefreshAudioOutputs);
         }
     }
-    if cx.view.audio_output_open {
-        let out = Menu::new(ui.scope_id().with("audio_output_menu"), button)
-            .size(Size::Compact)
-            .items(devices(cx).iter().map(|d| Item::new(d)).collect())
-            .selected(chosen)
-            .show(ui);
-        keep.push(out.rect);
-        if let Some(i) = out.chosen {
-            cx.actions.push(Action::SetSetting(Setting::AudioOutput(i)));
-        }
-        if out.chosen.is_some() || out.dismissed {
-            cx.view.audio_output_open = false;
-        }
+    if let Some(i) = out.chosen {
+        cx.actions.push(Action::SetSetting(Setting::AudioOutput(i)));
+    }
+    if out.closed {
+        cx.view.audio_output_open = false;
     }
 }
 
@@ -422,4 +467,161 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
             }
         },
     );
+}
+
+/// OUTPUT sends the picture to a DeckLink card. It shows only when the plugin is there.
+fn output_row(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
+    let options = &cx.vm.settings.output.options;
+    let rows = if options.is_empty() {
+        vec![labels::NO_OUTPUT.to_owned()]
+    } else {
+        options.clone()
+    };
+    let selected = cx.vm.settings.output.selected;
+    let out = list_row(
+        ui,
+        width,
+        keep,
+        labels::OUTPUT,
+        &rows,
+        selected,
+        cx.view.output_open,
+    );
+    if out.toggled {
+        cx.view.output_open = !cx.view.output_open;
+    }
+    if let Some(i) = out.chosen {
+        cx.actions.push(Action::SetSetting(Setting::Output(i)));
+    }
+    if out.closed {
+        cx.view.output_open = false;
+    }
+}
+
+/// What one plugin row shows. DeckLink and NDI share the row (ADR 0013).
+struct PluginRow<'a> {
+    name: &'static str,
+    state: &'a PluginState,
+    /// The driver or runtime that the plugin needs is not on this computer.
+    missing: Option<(&'static str, &'static str, &'static str)>,
+    /// A line that always shows under the row (a trademark line).
+    note: Option<&'static str>,
+}
+
+/// INSTALL DECKLINK PLUGIN.
+fn decklink_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
+    let d = cx.vm.settings.decklink.clone();
+    let row = PluginRow {
+        name: labels::INSTALL_DECKLINK_PLUGIN,
+        state: &d.state,
+        missing: d.driver_missing.then_some((
+            labels::DECKLINK_NO_DRIVER,
+            labels::GET_DESKTOP_VIDEO,
+            labels::BLACKMAGIC_DOWNLOAD_URL,
+        )),
+        note: None,
+    };
+    if let Some(on) = plugin_row(ui, width, &row) {
+        cx.actions
+            .push(Action::SetSetting(Setting::InstallDecklink(on)));
+    }
+}
+
+/// INSTALL NDI PLUGIN, with the attribution line that the NDI SDK license asks for.
+fn ndi_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
+    let n = cx.vm.settings.ndi.clone();
+    let row = PluginRow {
+        name: labels::INSTALL_NDI_PLUGIN,
+        state: &n.state,
+        missing: n.runtime_missing.then_some((
+            labels::NDI_NO_RUNTIME,
+            labels::GET_NDI_TOOLS,
+            labels::NDI_DOWNLOAD_URL,
+        )),
+        note: Some(labels::NDI_TRADEMARK),
+    };
+    if let Some(on) = plugin_row(ui, width, &row) {
+        cx.actions.push(Action::SetSetting(Setting::InstallNdi(on)));
+    }
+}
+
+/// The box, the state at its right, and under it the reason, the note or the link. Returns the
+/// box's new value when the operator pressed it.
+fn plugin_row(ui: &mut Ui, width: f32, p: &PluginRow) -> Option<bool> {
+    let on = matches!(
+        p.state,
+        PluginState::Installed { .. } | PluginState::Installing
+    );
+    let mut pressed = None;
+    row(ui, width, p.name, None, theme::CONTROL_H, |ui| {
+        let segments = SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR;
+        pressed = Segments::new(ui.scope_id().with(p.name), &[labels::OFF, labels::ON])
+            .chosen(Some(on as usize))
+            .widths(&segments)
+            .show(ui)
+            .map(|i| i == 1);
+        let origin = pos2(
+            ui.min_rect().left() + 2.0 * theme::SETTINGS_SWITCH_SEGMENT_WIDTH + theme::SPACE_5,
+            ui.min_rect().center().y,
+        );
+        let (text, color) = match p.state {
+            PluginState::NotInstalled => (labels::NOT_INSTALLED.to_owned(), theme::TEXT_MUTED),
+            PluginState::Installing => (labels::INSTALLING.to_owned(), theme::TEXT_MUTED),
+            PluginState::Installed { version } => (labels::installed(version), theme::TEXT),
+            PluginState::Failed { .. } => (labels::FAILED.to_owned(), theme::STATUS_WARN),
+        };
+        let mut x = origin.x;
+        if *p.state == PluginState::Installing {
+            let size = theme::CONTROL_H / 2.0;
+            let rect = Rect::from_center_size(pos2(x + size / 2.0, origin.y), vec2(size, size));
+            egui::Spinner::new().size(size).paint_at(ui, rect);
+            ui.ctx().request_repaint();
+            x += size + theme::SPACE_3;
+        }
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text, font(&theme::SEGMENT), color);
+        let top = origin.y - galley.size().y / 2.0;
+        ui.painter().galley(pos2(x, top), galley, color);
+    });
+    if let PluginState::Failed { reason } = p.state {
+        note(ui, width, reason, theme::TEXT);
+    }
+    if let Some(line) = p.note {
+        note(ui, width, line, theme::TEXT_MUTED);
+    }
+    if let Some((reason, button, url)) = p.missing {
+        note(ui, width, reason, theme::TEXT);
+        let (rect, _) = ui.allocate_exact_size(
+            vec2(width, theme::CONTROL_H + theme::SPACE_4),
+            Sense::hover(),
+        );
+        let button_rect = Rect::from_min_size(
+            pos2(rect.left(), rect.top()),
+            vec2(theme::SETTINGS_CONTROL_WIDTH, theme::CONTROL_H),
+        );
+        let out = at(ui, button_rect, |ui| {
+            Button::new(button)
+                .size(Size::Compact)
+                .width(theme::SETTINGS_CONTROL_WIDTH)
+                .show(ui)
+        });
+        if out.pressed {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        }
+        divider(ui, rect);
+    }
+    pressed
+}
+
+/// A wrapped line of text across the whole row, under the row above it.
+fn note(ui: &mut Ui, width: f32, text: &str, color: egui::Color32) {
+    let galley = ui
+        .painter()
+        .layout(text.to_owned(), font(&theme::BODY), color, width);
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(width, galley.size().y + theme::SPACE_3),
+        Sense::hover(),
+    );
+    ui.painter().galley(rect.left_top(), galley, color);
 }

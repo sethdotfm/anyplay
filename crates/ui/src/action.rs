@@ -111,4 +111,10 @@ pub enum Setting {
     /// The KEY / FILL / SPLIT switch. It is saved, so the next window opens in it.
     AlphaView(AlphaView),
     Theme(crate::theme::ThemeSetting),
+    /// The INSTALL DECKLINK PLUGIN box.
+    InstallDecklink(bool),
+    /// Index into the output options. 0 is NO OUTPUT.
+    Output(usize),
+    /// The INSTALL NDI PLUGIN box.
+    InstallNdi(bool),
 }

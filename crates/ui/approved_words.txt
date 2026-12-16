@@ -17,6 +17,7 @@ audio
 available
 backward
 bff
+blackmagic
 camera
 can
 cancel
@@ -41,8 +42,10 @@ creation
 ctrl
 current
 data
+decklink
 decode
 depth
+desktop
 device
 df
 disconnected
@@ -64,6 +67,7 @@ found
 frame
 frames
 from
+get
 go
 hardware
 hdr
@@ -72,9 +76,12 @@ highest
 home
 in
 input
+installed
+installing
 integrated
 interlaced
 interval
+is
 j
 json
 k
@@ -128,6 +135,7 @@ pause
 hold
 dial
 player
+plugin
 press
 primaries
 profile
@@ -255,3 +263,13 @@ meters
 f
 alt
 option
+ab
+hx
+lowest
+ndi
+of
+registered
+runtime
+tools
+trademark
+vizrt

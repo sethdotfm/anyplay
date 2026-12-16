@@ -154,9 +154,9 @@ fn settings_panel_names_each_setting() {
 #[test]
 fn switch_shows_off_and_on() {
     let h = open(model(), W1440);
-    // Three switches, each with both words.
-    assert_eq!(h.query_all_by_label(labels::OFF).count(), 3);
-    assert_eq!(h.query_all_by_label(labels::ON).count(), 3);
+    // Three switches and the two plugin boxes, each with both words.
+    assert_eq!(h.query_all_by_label(labels::OFF).count(), 5);
+    assert_eq!(h.query_all_by_label(labels::ON).count(), 5);
     for row in 0..3 {
         let off = nth(&h, labels::OFF, row);
         let on = nth(&h, labels::ON, row);
@@ -271,7 +271,7 @@ fn selected_segment_uses_latch() {
             _ => None,
         })
         .collect();
-    assert_eq!(colors.len(), 3);
+    assert_eq!(colors.len(), 5);
     let mut by_row = colors;
     by_row.sort_by(|a, b| a.0.total_cmp(&b.0));
     assert_eq!(by_row[0].1, theme::TEXT);
@@ -525,5 +525,305 @@ fn settings_panel_shows_the_lut_fault_and_keeps_the_old_name() {
         !texts(&h)
             .iter()
             .any(|t| t.starts_with(labels::BAD_LUT_FILE))
+    );
+}
+
+/// The panel open, for a state with a spinner: it never settles, so the frames are counted.
+fn open_spinning<'a>(vm: ViewModel, size: [f32; 2]) -> Harness<'a, Panel> {
+    let mut h = bar(vm, size);
+    h.run();
+    h.get_by_label(labels::SETTINGS).click();
+    h.run_steps(4);
+    h
+}
+
+fn with_plugin(state: PluginState, driver_missing: bool) -> ViewModel {
+    let mut vm = model();
+    vm.settings.decklink = Decklink {
+        state,
+        driver_missing,
+    };
+    vm
+}
+
+#[test]
+fn row_shows_not_installed_installing_installed_and_failed() {
+    let cases = [
+        (PluginState::NotInstalled, labels::NOT_INSTALLED.to_owned()),
+        (PluginState::Installing, labels::INSTALLING.to_owned()),
+        (
+            PluginState::Installed {
+                version: "1.0.0".into(),
+            },
+            labels::installed("1.0.0"),
+        ),
+        (
+            PluginState::Failed {
+                reason: "The checksum of the download is wrong.".into(),
+            },
+            labels::FAILED.to_owned(),
+        ),
+    ];
+    for (state, word) in cases {
+        let spinning = state == PluginState::Installing;
+        let h = if spinning {
+            open_spinning(with_plugin(state.clone(), false), W1440)
+        } else {
+            open(with_plugin(state.clone(), false), W1440)
+        };
+        let shown = texts(&h);
+        assert!(
+            shown.contains(&labels::INSTALL_DECKLINK_PLUGIN.to_owned()),
+            "{shown:?}"
+        );
+        assert!(
+            shown.contains(&word),
+            "{state:?}: {word} missing in {shown:?}"
+        );
+        let on = matches!(
+            state,
+            PluginState::Installed { .. } | PluginState::Installing
+        );
+        // The latched segment is the state of the box.
+        let chosen = if on { labels::ON } else { labels::OFF };
+        assert!(h.query_all_by_label(chosen).count() >= 1);
+        if let PluginState::Failed { reason } = &state {
+            assert!(shown.contains(reason), "{shown:?}");
+            assert_eq!(text_color(&h, labels::FAILED), Some(theme::STATUS_WARN));
+        }
+    }
+}
+
+#[test]
+fn row_sends_the_box_as_a_setting() {
+    let mut h = open(with_plugin(PluginState::NotInstalled, false), W1440);
+    // The third pair of OFF and ON is the plugin row, after the three switches... find it by row.
+    let name = painted(&h, labels::INSTALL_DECKLINK_PLUGIN);
+    let on = (0..5)
+        .map(|n| nth(&h, labels::ON, n))
+        .find(|r| (r.center().y - name.center().y).abs() < 20.0)
+        .expect("an ON segment in the plugin row");
+    press_at(&mut h, on.center());
+    assert!(
+        h.state()
+            .actions
+            .contains(&Action::SetSetting(Setting::InstallDecklink(true))),
+        "{:?}",
+        h.state().actions
+    );
+}
+
+#[test]
+fn row_links_to_blackmagic_when_the_driver_is_missing() {
+    let h = open(with_plugin(PluginState::NotInstalled, false), W1440);
+    assert!(!texts(&h).contains(&labels::DECKLINK_NO_DRIVER.to_owned()));
+    assert!(h.query_by_label(labels::GET_DESKTOP_VIDEO).is_none());
+
+    let mut h = open(with_plugin(PluginState::NotInstalled, true), W1440);
+    assert!(texts(&h).contains(&labels::DECKLINK_NO_DRIVER.to_owned()));
+    let link = h.get_by_label(labels::GET_DESKTOP_VIDEO).rect();
+    h.hover_at(link.center());
+    h.run();
+    h.drag_at(link.center());
+    h.step();
+    let opened: Vec<String> = h
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        opened,
+        [labels::BLACKMAGIC_DOWNLOAD_URL.to_owned()],
+        "{:?}",
+        h.state().actions
+    );
+    assert!(labels::BLACKMAGIC_DOWNLOAD_URL.starts_with("https://www.blackmagicdesign.com/"));
+}
+
+fn with_outputs() -> ViewModel {
+    let mut vm = with_plugin(
+        PluginState::Installed {
+            version: "1.0.0".into(),
+        },
+        false,
+    );
+    vm.settings.output = Selector {
+        options: vec![
+            labels::NO_OUTPUT.into(),
+            "DeckLink Duo 2 \u{b7} 1080p 29.97".into(),
+            "DeckLink Duo 2 \u{b7} 720p 50".into(),
+        ],
+        selected: Some(0),
+    };
+    vm
+}
+
+#[test]
+fn output_row_shows_only_with_the_plugin_installed() {
+    let h = open(with_plugin(PluginState::NotInstalled, false), W1440);
+    assert!(!texts(&h).contains(&labels::OUTPUT.to_owned()));
+    let h = open(with_outputs(), W1440);
+    let shown = texts(&h);
+    assert!(shown.contains(&labels::OUTPUT.to_owned()), "{shown:?}");
+    assert!(shown.contains(&labels::NO_OUTPUT.to_owned()), "{shown:?}");
+}
+
+#[test]
+fn output_list_picks_a_card_and_mode() {
+    let mut h = open(with_outputs(), W1440);
+    let button = painted(&h, labels::NO_OUTPUT).center();
+    press_at(&mut h, button);
+    assert!(h.state().view.output_open);
+    let row = h.get_by_label("DeckLink Duo 2 \u{b7} 720p 50").rect();
+    press_at(&mut h, row.center());
+    assert!(
+        h.state()
+            .actions
+            .contains(&Action::SetSetting(Setting::Output(2))),
+        "{:?}",
+        h.state().actions
+    );
+    assert!(!h.state().view.output_open);
+}
+
+fn with_ndi(state: PluginState, runtime_missing: bool) -> ViewModel {
+    let mut vm = model();
+    vm.settings.ndi = Ndi {
+        state,
+        runtime_missing,
+    };
+    vm
+}
+
+#[test]
+fn ndi_row_shows_not_installed_installing_installed_and_failed() {
+    let cases = [
+        (PluginState::NotInstalled, labels::NOT_INSTALLED.to_owned()),
+        (PluginState::Installing, labels::INSTALLING.to_owned()),
+        (
+            PluginState::Installed {
+                version: "1.0.0".into(),
+            },
+            labels::installed("1.0.0"),
+        ),
+        (
+            PluginState::Failed {
+                reason: "The download failed: timed out".into(),
+            },
+            labels::FAILED.to_owned(),
+        ),
+    ];
+    for (state, word) in cases {
+        let vm = with_ndi(state.clone(), false);
+        let h = if state == PluginState::Installing {
+            open_spinning(vm, W1440)
+        } else {
+            open(vm, W1440)
+        };
+        let shown = texts(&h);
+        assert!(
+            shown.contains(&labels::INSTALL_NDI_PLUGIN.to_owned()),
+            "{shown:?}"
+        );
+        // The DeckLink row is NOT INSTALLED, so the word is there at least once more for NDI.
+        let count = shown.iter().filter(|t| **t == word).count();
+        let want = if state == PluginState::NotInstalled {
+            2
+        } else {
+            1
+        };
+        assert_eq!(count, want, "{state:?}: {word} in {shown:?}");
+        if let PluginState::Failed { reason } = &state {
+            assert!(shown.contains(reason), "{shown:?}");
+            assert_eq!(text_color(&h, labels::FAILED), Some(theme::STATUS_WARN));
+        }
+    }
+}
+
+#[test]
+fn ndi_row_sends_the_box_as_a_setting() {
+    let mut h = open(with_ndi(PluginState::NotInstalled, false), W1440);
+    let name = painted(&h, labels::INSTALL_NDI_PLUGIN);
+    let on = (0..5)
+        .map(|n| nth(&h, labels::ON, n))
+        .find(|r| (r.center().y - name.center().y).abs() < 20.0)
+        .expect("an ON segment in the NDI row");
+    press_at(&mut h, on.center());
+    assert!(
+        h.state()
+            .actions
+            .contains(&Action::SetSetting(Setting::InstallNdi(true))),
+        "{:?}",
+        h.state().actions
+    );
+}
+
+#[test]
+fn ndi_row_links_to_ndi_when_the_runtime_is_missing() {
+    let h = open(with_ndi(PluginState::NotInstalled, false), W1440);
+    assert!(!texts(&h).contains(&labels::NDI_NO_RUNTIME.to_owned()));
+    assert!(h.query_by_label(labels::GET_NDI_TOOLS).is_none());
+
+    let mut h = open(with_ndi(PluginState::NotInstalled, true), W1440);
+    assert!(texts(&h).contains(&labels::NDI_NO_RUNTIME.to_owned()));
+    let link = h.get_by_label(labels::GET_NDI_TOOLS).rect();
+    h.hover_at(link.center());
+    h.run();
+    h.drag_at(link.center());
+    h.step();
+    let opened: Vec<String> = h
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, [labels::NDI_DOWNLOAD_URL.to_owned()]);
+    assert!(labels::NDI_DOWNLOAD_URL.starts_with("https://ndi.video/"));
+}
+
+#[test]
+fn ndi_row_shows_the_trademark_line() {
+    // The NDI SDK license asks for the line wherever AnyPlay names NDI to the operator.
+    for state in [
+        PluginState::NotInstalled,
+        PluginState::Installed {
+            version: "1.0.0".into(),
+        },
+    ] {
+        let h = open(with_ndi(state, false), W1440);
+        assert!(
+            texts(&h).contains(&labels::NDI_TRADEMARK.to_owned()),
+            "{:?}",
+            texts(&h)
+        );
+    }
+    assert_eq!(
+        labels::NDI_TRADEMARK,
+        "NDI\u{ae} is a registered trademark of Vizrt NDI AB."
+    );
+}
+
+#[test]
+fn ndi_format_shows_codec_bandwidth_and_rate() {
+    assert_eq!(
+        labels::ndi_format(false, 25.0, false),
+        "NDI \u{b7} 25 fps \u{b7} HIGHEST"
+    );
+    assert_eq!(
+        labels::ndi_format(true, 60000.0 / 1001.0, true),
+        "NDI HX \u{b7} 59.94 fps \u{b7} LOWEST"
+    );
+    assert_eq!(
+        labels::ndi_format(true, 30000.0 / 1001.0, false),
+        "NDI HX \u{b7} 29.97 fps \u{b7} HIGHEST"
     );
 }

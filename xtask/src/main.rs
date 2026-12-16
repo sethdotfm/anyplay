@@ -1,7 +1,9 @@
 mod bench;
+mod decklink;
 mod deps;
 mod gen_media;
 mod gen_samples;
+mod ndi;
 mod package;
 mod package_macos;
 mod package_windows;
@@ -32,6 +34,16 @@ const SUBCOMMANDS: &[(&str, &str, Run)] = &[
         bench::run,
     ),
     (
+        "decklink-helper",
+        "Build the DeckLink helper when DECKLINK_SDK_DIR is set",
+        decklink::run,
+    ),
+    (
+        "ndi-helper",
+        "Build the NDI helper when NDI_SDK_DIR is set",
+        ndi::run,
+    ),
+    (
         "package",
         "Build the .app on macOS or the zip on Windows",
         package::run,
@@ -41,7 +53,7 @@ const SUBCOMMANDS: &[(&str, &str, Run)] = &[
 fn usage() -> String {
     let mut out = String::from("Usage: cargo xtask <SUBCOMMAND> [ARGS]\n\nSubcommands:\n");
     for (name, help, _) in SUBCOMMANDS {
-        out.push_str(&format!("  {name:<10} {help}\n"));
+        out.push_str(&format!("  {name:<16} {help}\n"));
     }
     out
 }

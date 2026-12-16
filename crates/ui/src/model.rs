@@ -901,6 +901,34 @@ pub enum Job {
     },
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PluginState {
+    #[default]
+    NotInstalled,
+    Installing,
+    Installed {
+        version: String,
+    },
+    /// The reason in plain words.
+    Failed {
+        reason: String,
+    },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Decklink {
+    pub state: PluginState,
+    /// Blackmagic Desktop Video is not on this computer.
+    pub driver_missing: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Ndi {
+    pub state: PluginState,
+    /// The NDI runtime is not on this computer.
+    pub runtime_missing: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     pub play_on_open: bool,
@@ -908,6 +936,10 @@ pub struct Settings {
     pub display_color_correction: bool,
     pub audio_output: Selector,
     pub alpha_background: AlphaBackground,
+    pub decklink: Decklink,
+    /// NO OUTPUT first, then one row for each card output and mode.
+    pub output: Selector,
+    pub ndi: Ndi,
     pub theme: crate::theme::ThemeSetting,
     pub ballistics: Ballistics,
     pub scrub: ScrubMode,

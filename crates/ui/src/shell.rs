@@ -54,6 +54,8 @@ pub struct ViewState {
     pub settings_open: bool,
     /// The AUDIO OUTPUT list in the SETTINGS panel.
     pub audio_output_open: bool,
+    /// The OUTPUT list in the SETTINGS panel.
+    pub output_open: bool,
     /// The speed button's list of speeds.
     pub speed_menu: bool,
     /// The shortcuts panel.
@@ -388,7 +390,7 @@ fn meter_handle(ui: &Ui, cx: &mut Cx, regions: &Regions) {
 }
 
 /// The one Escape rule: closes the topmost open layer and nothing else. Top to bottom: the
-/// shortcuts panel, the speed menu, the ANALYZE menu, the OPEN menu, the list inside the
+/// shortcuts panel, the speed menu, the ANALYZE menu, the OPEN menu, the lists inside the
 /// settings panel, the settings panel. Returns whether it closed one.
 pub fn close_topmost(view: &mut ViewState) -> bool {
     let layers = [
@@ -397,6 +399,7 @@ pub fn close_topmost(view: &mut ViewState) -> bool {
         &mut view.analyze_menu,
         &mut view.open_menu,
         &mut view.audio_output_open,
+        &mut view.output_open,
         &mut view.settings_open,
     ];
     layers
