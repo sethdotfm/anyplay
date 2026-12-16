@@ -3,12 +3,15 @@
 
 use crate::action::Action;
 use crate::labels;
-use crate::model::{EventKind, FaultEvent, Level, Occurrence, Session, Transport, ViewModel};
+use crate::model::{
+    EventKind, FaultEvent, Level, Occurrence, Range, Session, Transport, ViewModel,
+};
 use crate::panels::alarm_sidebar::occurrence_entry;
 use crate::panels::live_bar;
 use crate::shell::{Cx, EventKey, Scrub};
 use crate::theme;
-use crate::widgets::font;
+use crate::widgets::button::{Button, Size};
+use crate::widgets::{at, font};
 use egui::{
     Color32, CornerRadius, LayerId, Order, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
     Vec2,
@@ -25,7 +28,7 @@ const TIP_GAP: f32 = theme::SPACE_2;
 pub const MAX_TICKS: usize = 8;
 const TICK_BOTTOM_PAD: f32 = 3.0;
 
-/// The 36 px track inside the 52 px band. The to-end readout takes the right end of the band.
+/// The 36 px track inside the 52 px band. LOOP and the to-end readout take the right end of the band.
 pub fn track_rect(band: Rect) -> Rect {
     Rect::from_min_max(
         Pos2::new(
@@ -33,10 +36,24 @@ pub fn track_rect(band: Rect) -> Rect {
             band.top() + theme::TIMELINE_CAP_HEIGHT,
         ),
         Pos2::new(
-            band.right() - 2.0 * theme::SPACE_5 - theme::TIMELINE_TO_END_WIDTH,
+            band.right()
+                - 2.0 * theme::SPACE_5
+                - theme::SPACE_3
+                - theme::TIMELINE_LOOP_WIDTH
+                - theme::TIMELINE_TO_END_WIDTH,
             band.top() + theme::TIMELINE_CAP_HEIGHT + theme::TIMELINE_HEIGHT,
         ),
     )
+}
+
+/// LOOP sits between the track and the to-end readout, level with the track.
+fn loop_rect(band: Rect, track: Rect) -> Rect {
+    let left = track.right() + theme::SPACE_5;
+    Rect::from_min_size(
+        Pos2::new(left, track.top()),
+        Vec2::new(theme::TIMELINE_LOOP_WIDTH, Size::Compact.height()),
+    )
+    .intersect(band)
 }
 
 fn valid(duration: f64) -> bool {
@@ -342,6 +359,27 @@ fn paint_to_end(ui: &Ui, band: Rect, track: Rect, t: &Transport, position: f64) 
     painter.galley(Pos2::new(left, value_top), value, theme::TEXT_MUTED);
 }
 
+/// Where a tag centered on `x` sits in the strip above the track, and its text.
+fn tag_layout(
+    ui: &Ui,
+    band: Rect,
+    track: Rect,
+    x: f32,
+    s: String,
+    ink: Color32,
+) -> (Rect, std::sync::Arc<egui::Galley>) {
+    let g = ui
+        .painter()
+        .layout_no_wrap(s, font(&theme::METER_SCALE), ink);
+    let w = g.size().x + 2.0 * theme::TIMELINE_TAG_PAD_X;
+    let left = (x - w / 2.0).min(track.right() - w).max(track.left());
+    let tag = Rect::from_min_size(
+        Pos2::new(left, band.top() + TAG_TOP),
+        Vec2::new(w, theme::TIMELINE_TAG_HEIGHT),
+    );
+    (tag, g)
+}
+
 /// A tag centered on `x` in the strip above the track. It stops at the track ends.
 fn paint_tag(
     ui: &Ui,
@@ -352,15 +390,7 @@ fn paint_tag(
     fill: Color32,
     ink: Color32,
 ) -> Rect {
-    let g = ui
-        .painter()
-        .layout_no_wrap(s, font(&theme::METER_SCALE), ink);
-    let w = g.size().x + 2.0 * theme::TIMELINE_TAG_PAD_X;
-    let left = (x - w / 2.0).min(track.right() - w).max(track.left());
-    let tag = Rect::from_min_size(
-        Pos2::new(left, band.top() + TAG_TOP),
-        Vec2::new(w, theme::TIMELINE_TAG_HEIGHT),
-    );
+    let (tag, g) = tag_layout(ui, band, track, x, s, ink);
     ui.painter()
         .rect_filled(tag, CornerRadius::same(theme::RADIUS_MARK as u8), fill);
     let pos = Pos2::new(
@@ -369,6 +399,265 @@ fn paint_tag(
     );
     ui.painter().galley(pos, g, ink);
     tag
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Point {
+    In,
+    Out,
+}
+
+impl Point {
+    fn label(self) -> &'static str {
+        match self {
+            Point::In => labels::IN,
+            Point::Out => labels::OUT,
+        }
+    }
+
+    fn help(self) -> &'static str {
+        match self {
+            Point::In => labels::HELP_CAP_IN,
+            Point::Out => labels::HELP_CAP_OUT,
+        }
+    }
+}
+
+/// A cap that the pointer holds.
+#[derive(Clone, Copy, Debug)]
+struct CapDrag {
+    point: Point,
+    /// Where the playhead was at the press. A drag is a scrub, and the lift puts it back.
+    origin: f64,
+    /// Pointer x minus the point's x at the press, so the cap does not jump to the pointer.
+    grab: f32,
+}
+
+/// The point's x and its cap. IN grows right of its point and OUT left of it, so both stay inside the band.
+fn cap_geometry(
+    ui: &Ui,
+    band: Rect,
+    track: Rect,
+    range: &Range,
+    duration: f64,
+    point: Point,
+) -> (f32, Rect) {
+    let width = ui
+        .painter()
+        .layout_no_wrap(
+            point.label().to_owned(),
+            font(&theme::CAP),
+            theme::TEXT_ON_ACCENT,
+        )
+        .size()
+        .x
+        + 2.0 * theme::TIMELINE_CAP_PAD_X;
+    let size = Vec2::new(width, theme::TIMELINE_CAP_HEIGHT);
+    match point {
+        Point::In => {
+            let x = x_at(track, range.start(), duration);
+            (x, Rect::from_min_size(Pos2::new(x, band.top()), size))
+        }
+        Point::Out => {
+            let x = x_at(track, range.end(duration), duration);
+            (
+                x,
+                Rect::from_min_size(Pos2::new(x - width, band.top()), size),
+            )
+        }
+    }
+}
+
+/// The nearest frame, so a cap moves one frame at a time. A file with no rate moves freely.
+fn snap_to_frame(t: &Transport, seconds: f64) -> f64 {
+    match t.frame_rate.filter(|r| r.is_finite() && *r >= 1.0) {
+        Some(rate) => (seconds * rate).round() / rate,
+        None => seconds,
+    }
+}
+
+/// Press, drag and double click on the two caps. A drag sets the point at each step and scrubs, so
+/// the picture follows; the lift seeks back to where the playhead was. Returns true while a cap is held.
+fn caps_input(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64) -> bool {
+    let id = ui.scope_id().with("cap_drag");
+    let mut drag: Option<CapDrag> = ui.data(|d| d.get_temp::<Option<CapDrag>>(id)).flatten();
+    let range = cx.vm.range;
+    let t = &cx.vm.transport;
+    let step = t
+        .frame_rate
+        .filter(|r| r.is_finite() && *r >= 1.0)
+        .map_or(0.001, |r| 1.0 / r);
+    for point in [Point::In, Point::Out] {
+        let (x, rect) = cap_geometry(ui, band, track, &range, duration, point);
+        let response = ui.interact(
+            rect,
+            ui.scope_id().with(("cap", point.label())),
+            Sense::click_and_drag(),
+        );
+        if response.hovered() || response.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        if response.drag_started()
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+        {
+            drag = Some(CapDrag {
+                point,
+                origin: t.position,
+                grab: origin.x - x,
+            });
+        }
+        if response.dragged()
+            && let Some(d) = drag.filter(|d| d.point == point)
+            && let Some(p) = response.interact_pointer_pos()
+        {
+            let seconds = snap_to_frame(t, seconds_at(track, p.x - d.grab, duration));
+            let seconds = seconds.clamp(step, (duration - step).max(step));
+            if cx.view.scrub.map(|s| s.last) != Some(seconds) {
+                cx.actions.push(match point {
+                    Point::In => Action::SetIn(seconds),
+                    Point::Out => Action::SetOut(seconds),
+                });
+                cx.actions.push(Action::Scrub(seconds));
+                cx.view.scrub = Some(Scrub {
+                    last: seconds,
+                    moved: true,
+                });
+            }
+        }
+        if response.drag_stopped()
+            && let Some(d) = drag.filter(|d| d.point == point)
+        {
+            cx.actions.push(Action::SeekTo(d.origin));
+            cx.view.scrub = None;
+            drag = None;
+        }
+        let set = match point {
+            Point::In => range.in_point.is_some(),
+            Point::Out => range.out_point.is_some(),
+        };
+        if response.double_clicked() && set {
+            cx.actions.push(match point {
+                Point::In => Action::ClearIn,
+                Point::Out => Action::ClearOut,
+            });
+        }
+        response.on_hover_text(point.help());
+    }
+    ui.data_mut(|d| d.insert_temp(id, drag));
+    drag.is_some()
+}
+
+/// The track outside the range is darker. Drawn over the played part and under the ruler.
+fn paint_outside(ui: &Ui, track: Rect, range: &Range, duration: f64) {
+    if !range.is_set() {
+        return;
+    }
+    let radius = theme::RADIUS_CONTROL as u8;
+    let (a, b) = (
+        x_at(track, range.start(), duration),
+        x_at(track, range.end(duration), duration),
+    );
+    let side = |left: f32, right: f32, corners: CornerRadius| {
+        if right > left {
+            let r = Rect::from_min_max(
+                Pos2::new(left, track.top()),
+                Pos2::new(right, track.bottom()),
+            );
+            ui.painter()
+                .rect_filled(r, corners, theme::AP_TIMELINE_OUTSIDE);
+        }
+    };
+    side(
+        track.left(),
+        a,
+        CornerRadius {
+            nw: radius,
+            sw: radius,
+            ..CornerRadius::ZERO
+        },
+    );
+    side(
+        b,
+        track.right(),
+        CornerRadius {
+            ne: radius,
+            se: radius,
+            ..CornerRadius::ZERO
+        },
+    );
+}
+
+/// The lines at the points, the line that joins them, and the caps. A cap under a tag is left out,
+/// so the strip above the track never holds two things in one place.
+fn paint_caps(ui: &Ui, band: Rect, track: Rect, range: &Range, duration: f64, tags: &[Rect]) {
+    let painter = ui.painter();
+    let set = range.is_set();
+    let w = theme::TIMELINE_RANGE_WIDTH;
+    let (a, b) = (
+        x_at(track, range.start(), duration),
+        x_at(track, range.end(duration), duration),
+    );
+    if set {
+        let down = |left: f32| {
+            Rect::from_min_max(
+                Pos2::new(left, band.top()),
+                Pos2::new(left + w, track.bottom()),
+            )
+        };
+        painter.rect_filled(down(a), 0.0, theme::ACCENT);
+        painter.rect_filled(down(b - w), 0.0, theme::ACCENT);
+        let join = Rect::from_min_max(Pos2::new(a, track.top() - w), Pos2::new(b, track.top()));
+        painter.rect_filled(join, 0.0, theme::ACCENT);
+    }
+    let fill = if set {
+        theme::ACCENT
+    } else {
+        theme::TEXT_DISABLED
+    };
+    let radius = theme::RADIUS_MARK as u8;
+    for point in [Point::In, Point::Out] {
+        let (_, rect) = cap_geometry(ui, band, track, range, duration, point);
+        if tags.iter().any(|t| t.intersects(rect)) {
+            continue;
+        }
+        let corners = match point {
+            Point::In => CornerRadius {
+                ne: radius,
+                se: radius,
+                ..CornerRadius::ZERO
+            },
+            Point::Out => CornerRadius {
+                nw: radius,
+                sw: radius,
+                ..CornerRadius::ZERO
+            },
+        };
+        painter.rect_filled(rect, corners, fill);
+        let g = painter.layout_no_wrap(
+            point.label().to_owned(),
+            font(&theme::CAP),
+            theme::TEXT_ON_ACCENT,
+        );
+        painter.galley(rect.center() - g.size() / 2.0, g, theme::TEXT_ON_ACCENT);
+    }
+}
+
+fn paint_loop(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect) {
+    let range = cx.vm.range;
+    let hint = labels::shortcut(&[labels::KEY_SHIFT, labels::KEY_L]);
+    let pressed = at(ui, loop_rect(band, track), |ui| {
+        Button::new(labels::LOOP)
+            .size(Size::Compact)
+            .width(theme::TIMELINE_LOOP_WIDTH)
+            .selected(range.looping())
+            .enabled(range.is_set())
+            .key_hint(&hint)
+            .show(ui)
+            .pressed
+    });
+    if pressed {
+        cx.actions.push(Action::ToggleLoop);
+    }
 }
 
 pub fn x_at(track: Rect, seconds: f64, duration: f64) -> f32 {
@@ -561,6 +850,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     // Input first, so this frame already draws the scrub it starts.
     let mut hover = None;
     let mut hits: Vec<usize> = Vec::new();
+    let capped = has_file && ui.is_enabled() && caps_input(ui, cx, rect, track, duration);
     if has_file && ui.is_enabled() {
         let pointer = ui.input(|i| i.pointer.hover_pos());
         if cx.view.scrub.is_none()
@@ -578,9 +868,11 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             }
         }
         let press_at = hits.first().map(|&i| cx.vm.events[i].start);
-        let response = interact(ui, cx, track, duration, press_at);
-        if cx.view.scrub.is_none() && response.hovered() {
-            hover = pointer.map(|p| p.x);
+        if !capped {
+            let response = interact(ui, cx, track, duration, press_at);
+            if cx.view.scrub.is_none() && response.hovered() {
+                hover = pointer.map(|p| p.x);
+            }
         }
     }
     if let Some(&first) = hits.first() {
@@ -613,6 +905,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         );
     }
 
+    if has_file {
+        paint_outside(ui, track, &cx.vm.range, duration);
+    }
     paint_ticks(ui, track, t);
     if has_file {
         paint_to_end(ui, rect, track, t, shown);
@@ -642,6 +937,21 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 StrokeKind::Outside,
             );
         }
+    }
+
+    if has_file {
+        let mut tags = Vec::new();
+        if let Some(px) = hover {
+            let x = px.clamp(track.left(), track.right());
+            let at = timecode_at(t, seconds_at(track, x, duration));
+            tags.push(tag_layout(ui, rect, track, x, at, theme::TEXT).0);
+        }
+        if scrub.is_some() {
+            let s = playhead_text(t, scrub);
+            tags.push(tag_layout(ui, rect, track, playhead_x, s, theme::TEXT).0);
+        }
+        paint_caps(ui, rect, track, &cx.vm.range, duration, &tags);
+        paint_loop(ui, cx, rect, track);
     }
 
     if let Some(px) = hover {

@@ -73,7 +73,13 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | GO TO END | End | Move the playhead to the last frame |
 | Timeline | Drag or click | Scrub. Seeks are exact (frame-accurate), and the picture follows the drag |
 | SPEED | Drag, click, double click | Set the speed from 0.25x to 4x (section 7.7). The core `speed` property applies it, and mpv corrects the audio pitch |
+| IN | I | Set the IN point at the playhead (7.7) |
+| OUT | O | Set the OUT point at the playhead |
+| Clear the range | X | Send both points back to the ends of the file |
+| LOOP | Shift+L, press | Turn the loop on or off. With a range set, PLAY loops from IN to OUT (7.7) |
 | ALPHA VIEW | A | Go to the next alpha view: FILL, KEY, FILL + KEY. Only for a track with alpha (7.15) |
+
+The range (IN and OUT) lives in the session and lasts until the file closes. It is not saved with the file, and the same file opens again with no range. If a new IN would be at or after OUT, OUT goes back to the end of the file. If a new OUT would be at or before IN, IN goes back to the start. With a range set the loop is on, and each new range starts with it on. PLAY then starts at IN when the playhead is outside the range, and at OUT the play goes back to IN (mpv `ab-loop-a` and `ab-loop-b`; an OUT at the end of the file loops at the end). With the loop off the play runs through OUT to the end of the file.
 
 Space toggles between PLAY and STOP. Slow shuttle (K held with J or L) is out of scope.
 
@@ -107,6 +113,7 @@ A camera usually has no audio of its own, and its sound arrives on a separate au
 | Item | Live mode |
 | --- | --- |
 | Timeline, scrub, J/K/L, frame step | Not shown. The timeline band holds the live input bar |
+| IN and OUT, LOOP | None. No range, no caps and no LOOP |
 | Transport band | The timecode readout shows the time since open. The transport buttons are disabled |
 | Jobs | Not available. The analyze slot of the top bar is empty |
 | FILE, VIDEO and AUDIO tabs | Device names, mode, measured frame rate, pixel format, dropped frames |
@@ -245,7 +252,11 @@ Four cells show momentary, short-term and integrated loudness and true peak for 
 - The playhead tag shows only during a scrub. It has the scrub timecode, and the frame number when it is known (with "~" when approximate), and it stays inside the band at both ends of the file. The playhead line stays at the true time. At rest the readout in the transport band gives the same number.
 - While the pointer is over the timeline, a thin line and a tag show the timecode under the pointer. It is the play position's timecode moved by the frames between, so it follows drop-frame. Without a timecode or a frame rate it shows the time in the file as `HH:MM:SS.mmm`.
 - The ruler has labelled major ticks and unlabelled minor ticks between them. Labels are the file timecode (`HH:MM:SS:FF`), or `HH:MM:SS` when the file has no timecode. The step leaves room for the widest label.
-- The band has a strip above the 36 px track for the tags (and the IN and OUT caps). A readout TO END at the right end of the band shows the time left with a minus sign (`HH:MM:SS:FF`, or `HH:MM:SS` without a frame rate). The elapsed time does not show in the band.
+- The band has a strip above the 36 px track for the tags and the IN and OUT caps. LOOP (a compact button, 70 px wide) and a readout TO END take the right end of the band. TO END shows the time left with a minus sign (`HH:MM:SS:FF`, or `HH:MM:SS` without a frame rate). The elapsed time does not show in the band.
+- IN and OUT: two caps in the strip above the track, with the text IN and OUT. The IN cap grows right of its point and the OUT cap left of it. With no range they rest at the two ends of the track in the disabled grey. With a range (either point set) the caps, a 2 px line at each point down through the track and a 2 px line along the top edge between them are the accent, because the range is selected to act on, and the track outside the range is darker (#1c1c1c). Marks and ruler labels stay visible outside the range.
+  - Drag a cap: the point moves in steps of one frame, the picture follows as in a scrub, and the playhead returns to its place on release. Double click on a cap sends its point back to its end. Hover text: "Drag to set IN. Press two times to reset." and the same for OUT.
+  - A tag (hover or scrub) that would cover a cap hides that cap, so the strip never holds two things in one place.
+  - LOOP is selected while the loop is on and disabled with no range. A press or Shift+L turns the loop off and on. Live mode has none of these.
 - Fault marks show every fault event, 12 px high on the top edge of the track. A mark runs from the start to the end of its event and is never under 4 px wide; red draws over amber. The hover box over the band gives kind, data, and time or range for each mark under the pointer, warnings first. A press on a mark goes to its start.
 - A mark and its sidebar entry (section 7.4) link through one hovered event: hover on a mark gives its entry the hover fill and a 1 px outline and scrolls it into view, and hover on an entry outlines its marks.
 - The readout shows the timecode, the frame number, the frame rate and "DF" for drop-frame. An approximate frame number has "~" before it (section 4.4).
@@ -353,7 +364,9 @@ Every label comes from this table, from the field names in section 7.8, or from 
 | GO TO | Move the playhead to a named place | Jump, skip, seek |
 | ANALYZE | Start the jobs. ANALYZE FILE reads the whole file | Scan, measure, calculate |
 | CANCEL | End the jobs or a sheet with no result | Stop, abort |
-| RESET | Clear held values | Clear, zero |
+| RESET | Clear held values, or send a range point back to its end | Clear, zero |
+| IN, OUT | The start and the end of the range | Start, end, A, B |
+| LOOP | Play the range again and again | Repeat, cycle |
 | FIND | Filter by typed text | Search, filter |
 | SETTINGS | The panel that holds the settings | Options, preferences |
 | ON, OFF | The two states of a switch | Enabled, disabled, yes, no |

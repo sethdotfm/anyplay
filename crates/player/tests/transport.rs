@@ -302,3 +302,53 @@ fn play_toggle_plays_and_stops_with_audio() {
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(core.property_f64("time-pos"), Some(a));
 }
+
+impl Rig {
+    /// The play position sampled every 8 ms for `d`.
+    fn positions_for(&mut self, d: Duration) -> Vec<f64> {
+        let end = Instant::now() + d;
+        let mut out = Vec::new();
+        while Instant::now() < end {
+            self.pump();
+            out.extend(self.h.core.property_f64("time-pos"));
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        out
+    }
+}
+
+#[test]
+#[ignore = "long"]
+fn play_loops_from_out_to_in() {
+    let _g = serial();
+    let mut r = Rig::open("h264_709.mp4");
+    r.t.set_loop(&r.h.core, Some((1.0, 2.0))).unwrap();
+    // From before IN, a play starts at IN, then wraps at OUT: 3.5 s of play is three passes.
+    let now = r.now();
+    r.t.play(&r.h.core, now).unwrap();
+    let seen = r.positions_for(Duration::from_millis(3500));
+    // The seek to IN lands within a few samples. Before that the old position shows.
+    let landed = seen
+        .iter()
+        .position(|p| *p >= 0.99)
+        .expect("never reached IN");
+    assert!(landed < 40, "the seek to IN took {landed} samples");
+    assert!(seen[landed..].iter().all(|p| *p >= 0.99), "{seen:?}");
+    let max = seen.iter().copied().fold(0.0, f64::max);
+    assert!(max < 2.15, "never plays past OUT: {max}");
+    let wraps = seen.windows(2).filter(|w| w[1] < w[0] - 0.5).count();
+    assert!(wraps >= 2, "{wraps} wraps in {seen:?}");
+    assert_eq!(r.t.shuttle(), Shuttle::Forward(1));
+
+    // With the loop off the same play runs through OUT.
+    let now = r.now();
+    r.t.stop(&r.h.core, now).unwrap();
+    r.t.set_loop(&r.h.core, None).unwrap();
+    r.seek_and_settle(1.0);
+    let now = r.now();
+    r.t.play(&r.h.core, now).unwrap();
+    let seen = r.positions_for(Duration::from_millis(1600));
+    let max = seen.iter().copied().fold(0.0, f64::max);
+    assert!(max > 2.3, "plays through OUT: {max}");
+    assert!(seen.windows(2).all(|w| w[1] >= w[0] - 0.05), "no wrap");
+}

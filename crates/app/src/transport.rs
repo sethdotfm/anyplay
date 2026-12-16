@@ -27,6 +27,8 @@ pub enum Cmd {
     Scrub(f64),
     /// The speed button. Negative is backward. While stopped it is the speed of the next PLAY.
     SetSpeed(f32),
+    /// Seconds, IN and OUT. `None` plays through OUT with no loop.
+    SetLoop(Option<(f64, f64)>),
 }
 
 /// Sends one command to the transport of a file. A camera takes none: the caller checks.
@@ -43,6 +45,7 @@ pub fn apply(t: &mut Transport, b: &impl Backend, cmd: Cmd, now: f64) -> Result<
         Cmd::GoToEnd => t.go_to_end(b, now),
         Cmd::SeekTo(s) | Cmd::Scrub(s) => t.seek(b, s, now),
         Cmd::SetSpeed(s) => t.set_speed(b, s, now),
+        Cmd::SetLoop(range) => t.set_loop(b, range),
     }
 }
 

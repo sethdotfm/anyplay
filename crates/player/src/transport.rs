@@ -178,6 +178,8 @@ pub struct Transport {
     back_pos: f64,
     last_tick: Option<f64>,
     seeks_sent: u64,
+    /// IN and OUT in seconds while the loop is on. A forward play from outside it starts at IN.
+    loop_range: Option<(f64, f64)>,
 }
 
 impl Default for Transport {
@@ -196,6 +198,7 @@ impl Transport {
             back_pos: 0.0,
             last_tick: None,
             seeks_sent: 0,
+            loop_range: None,
         }
     }
 
@@ -240,11 +243,28 @@ impl Transport {
         self.set_speed = None;
         self.seeks.clear();
         self.last_tick = None;
+        self.loop_range = None;
         self.frame_s = b
             .property_f64("container-fps")
             .or_else(|| b.property_f64("estimated-vf-fps"))
             .filter(|f| *f > 0.0)
             .map(|f| 1.0 / f);
+    }
+
+    /// Sets the loop between IN and OUT, or clears it. mpv wraps at OUT only on a play that
+    /// passes it, so `set` seeks to IN when a play starts outside the range.
+    pub fn set_loop(&mut self, b: &impl Backend, range: Option<(f64, f64)>) -> Result<(), Error> {
+        self.loop_range = range.filter(|(a, o)| a.is_finite() && o.is_finite() && a < o);
+        match self.loop_range {
+            Some((a, o)) => {
+                b.set_property("ab-loop-a", &format!("{a:.6}"))?;
+                b.set_property("ab-loop-b", &format!("{o:.6}"))
+            }
+            None => {
+                b.set_property("ab-loop-a", "no")?;
+                b.set_property("ab-loop-b", "no")
+            }
+        }
     }
 
     pub fn press_l(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
@@ -315,6 +335,15 @@ impl Transport {
                 b.set_property("mute", "no")?;
             }
             Shuttle::Forward(_) => {
+                if !matches!(old, Shuttle::Forward(_))
+                    && let Some((a, o)) = self.loop_range
+                {
+                    let at = b.property_f64("time-pos").unwrap_or(a);
+                    if at < a || at >= o {
+                        self.seeks_sent += 1;
+                        b.command(&["seek", &format!("{a:.6}"), "absolute+exact"])?;
+                    }
+                }
                 b.set_property("speed", &self.magnitude().to_string())?;
                 b.set_property("mute", if self.audio_on() { "no" } else { "yes" })?;
                 b.set_property("pause", "no")?;
@@ -398,7 +427,15 @@ impl Transport {
                 name,
                 value: PropValue::Flag(true),
             } if name == "eof-reached" && self.shuttle.is_playing() => {
-                self.set(b, Shuttle::Stopped, now)?;
+                match self.loop_range {
+                    // A loop whose OUT is the end of the file: mpv reaches the end first.
+                    Some((a, _)) if matches!(self.shuttle, Shuttle::Forward(_)) => {
+                        self.seeks_sent += 1;
+                        b.command(&["seek", &format!("{a:.6}"), "absolute+exact"])?;
+                        b.set_property("pause", "no")?;
+                    }
+                    _ => self.set(b, Shuttle::Stopped, now)?,
+                }
             }
             _ => {}
         }
@@ -812,5 +849,70 @@ mod tests {
         t.set_speed(&m, 0.25, 12.0).unwrap();
         t.press_l(&m, 13.0).unwrap();
         assert_eq!(t.speed(), 1.0);
+    }
+
+    #[test]
+    fn loop_points_reach_mpv_and_clear() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.set_loop(&m, Some((10.0, 20.5))).unwrap();
+        assert_eq!(m.last_set("ab-loop-a").as_deref(), Some("10.000000"));
+        assert_eq!(m.last_set("ab-loop-b").as_deref(), Some("20.500000"));
+        t.set_loop(&m, None).unwrap();
+        assert_eq!(m.last_set("ab-loop-a").as_deref(), Some("no"));
+        assert_eq!(m.last_set("ab-loop-b").as_deref(), Some("no"));
+    }
+
+    #[test]
+    fn end_of_file_inside_a_loop_goes_back_to_in() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.set_loop(&m, Some((10.0, 100.0))).unwrap();
+        t.play(&m, 0.0).unwrap();
+        let eof = Event::Property {
+            name: "eof-reached".into(),
+            value: PropValue::Flag(true),
+        };
+        t.on_event(&m, &eof, 1.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Forward(1));
+        assert_eq!(m.last_set("pause").as_deref(), Some("no"));
+        t.set_loop(&m, None).unwrap();
+        t.on_event(&m, &eof, 2.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+    }
+
+    #[test]
+    fn play_outside_the_loop_starts_at_in() {
+        for (pos, starts_at_in) in [
+            (3.0, true),
+            (20.0, true),
+            (25.0, true),
+            (10.0, false),
+            (15.0, false),
+        ] {
+            let m = Mock {
+                time_pos: pos,
+                ..mock()
+            };
+            let mut t = Transport::new();
+            t.set_loop(&m, Some((10.0, 20.0))).unwrap();
+            t.play(&m, 0.0).unwrap();
+            let seeks = m.seeks();
+            if starts_at_in {
+                assert_eq!(seeks, ["seek 10.000000 absolute+exact"], "from {pos}");
+            } else {
+                assert!(seeks.is_empty(), "from {pos}");
+            }
+            assert_eq!(m.last_set("pause").as_deref(), Some("no"));
+        }
+        // With the loop off a play starts where it is.
+        let m = Mock {
+            time_pos: 3.0,
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.set_loop(&m, None).unwrap();
+        t.toggle(&m, 0.0).unwrap();
+        assert!(m.seeks().is_empty());
     }
 }

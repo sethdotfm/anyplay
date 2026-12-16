@@ -39,6 +39,8 @@ pub const STATUS_INFO: Color32 = Color32::from_rgb(0x45, 0xbd, 0xf0);
 pub const CONFIRM: Color32 = Color32::from_rgb(0x5c, 0xcf, 0x8f);
 // App tokens: the kit has no meter or picture colors. The picture surround and the alpha backdrops
 // are picture, not chrome: white is pure white so the operator can check an edge against it.
+/// The track outside a range (SPEC 7.7).
+pub const AP_TIMELINE_OUTSIDE: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1c);
 pub const AP_VIDEO_SURROUND: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
 pub const AP_METER_TRACK: Color32 = Color32::from_rgb(0x1f, 0x1f, 0x1f);
 pub const AP_METER_PEAK: Color32 = Color32::from_rgb(0x6e, 0x6e, 0x6e);
@@ -79,6 +81,7 @@ pub const COLORS: &[(&str, Color32)] = &[
     ("lamp-idle", LAMP_IDLE),
     ("status-info", STATUS_INFO),
     ("confirm", CONFIRM),
+    ("ap-timeline-outside", AP_TIMELINE_OUTSIDE),
     ("ap-video-surround", AP_VIDEO_SURROUND),
     ("ap-meter-track", AP_METER_TRACK),
     ("ap-meter-peak", AP_METER_PEAK),
@@ -206,6 +209,14 @@ pub const SEGMENT: TextToken = TextToken {
     letter_spacing: 0.02,
     line_height: None,
 };
+/// The text of the IN and OUT caps.
+pub const CAP: TextToken = TextToken {
+    face: Face::Next,
+    size: 11.0,
+    weight: 600,
+    letter_spacing: 0.04,
+    line_height: None,
+};
 pub const METER_SCALE: TextToken = TextToken {
     face: Face::Mono,
     size: 11.0,
@@ -232,6 +243,7 @@ pub const TYPOGRAPHY: &[(&str, TextToken)] = &[
     ("data", DATA),
     ("label", LABEL),
     ("segment", SEGMENT),
+    ("cap", CAP),
     ("tag", TAG),
     ("meter-scale", METER_SCALE),
 ];
@@ -314,6 +326,11 @@ pub const TIMELINE_MARK_HEIGHT: f32 = 12.0;
 /// A fault of one frame, or a range narrower than this, is drawn this wide.
 pub const TIMELINE_MARK_MIN_WIDTH: f32 = 4.0;
 pub const TIMELINE_TO_END_WIDTH: f32 = 104.0;
+/// The LOOP button at the right end of the band, before the to-end readout.
+pub const TIMELINE_LOOP_WIDTH: f32 = 70.0;
+/// The line at each range point and the line that joins them.
+pub const TIMELINE_RANGE_WIDTH: f32 = 2.0;
+pub const TIMELINE_CAP_PAD_X: f32 = 3.0;
 pub const TIMELINE_PLAYHEAD_WIDTH: f32 = 2.0;
 pub const TIMELINE_TAG_HEIGHT: f32 = 12.0;
 pub const TIMELINE_TAG_PAD_X: f32 = 4.0;
@@ -640,6 +657,33 @@ pub const COMPONENTS: &[(&str, Component)] = &[
         Component {
             height: Some(TIMELINE_MARK_HEIGHT),
             width: Some(TIMELINE_MARK_MIN_WIDTH),
+            ..NONE
+        },
+    ),
+    (
+        "timeline-cap",
+        Component {
+            background: Some(TEXT_DISABLED),
+            text: Some(TEXT_ON_ACCENT),
+            typography: Some("cap"),
+            rounded: Some(RADIUS_MARK),
+            height: Some(TIMELINE_CAP_HEIGHT),
+            padding: Some((0.0, TIMELINE_CAP_PAD_X)),
+            ..NONE
+        },
+    ),
+    (
+        "timeline-range",
+        Component {
+            background: Some(ACCENT),
+            width: Some(TIMELINE_RANGE_WIDTH),
+            ..NONE
+        },
+    ),
+    (
+        "timeline-outside",
+        Component {
+            background: Some(AP_TIMELINE_OUTSIDE),
             ..NONE
         },
     ),

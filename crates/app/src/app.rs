@@ -216,6 +216,7 @@ fn fill_playback(session: &mut Session, vm: &mut ViewModel) {
     vm.occurrences = anyplay_ui::model::group_occurrences(&vm.events);
     let st = session.transport();
     let r = readout(&session.time, st.position);
+    vm.range = session.range();
     vm.transport = UiTransport {
         playing: st.playing,
         speed: st.speed,
@@ -445,6 +446,16 @@ impl AnyPlay {
             Action::GoToEnd => self.send(Cmd::GoToEnd),
             Action::SeekTo(t) => self.send(Cmd::SeekTo(t)),
             Action::Scrub(t) => self.send(Cmd::Scrub(t)),
+            a @ (Action::MarkIn
+            | Action::MarkOut
+            | Action::SetIn(_)
+            | Action::SetOut(_)
+            | Action::ClearIn
+            | Action::ClearOut
+            | Action::ClearRange
+            | Action::ToggleLoop) => {
+                self.session.range_action(&a);
+            }
             Action::ToggleSolo(n) => self.session.toggle_solo(n),
             Action::ToggleMute(n) => self.session.toggle_mute(n),
             Action::SetMonitorPair(l, r) => self.session.set_monitor_pair(l, r),

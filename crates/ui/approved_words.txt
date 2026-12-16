@@ -64,6 +64,7 @@ hdr
 header
 highest
 home
+i
 in
 input
 integrated
@@ -81,6 +82,7 @@ level
 likely
 live
 long
+loop
 loudness
 mapped
 mastering
@@ -109,6 +111,7 @@ one
 only
 open
 or
+out
 output
 peak
 permission
@@ -202,3 +205,4 @@ gray
 fill
 key
 view
+x

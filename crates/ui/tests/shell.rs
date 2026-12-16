@@ -247,6 +247,7 @@ fn view_model_covers_spec() {
         fact_strip,    // 7.9: the eight header facts
         picture,       // 7.14 picture error, aspect, alpha
         transport,     // 4.3, 4.4, 7.7: buttons, timecode, speed
+        range,         // 4.3, 7.7: IN and OUT points and the loop
         marks,         // 7.7: fault marks on the timeline
         video_in,      // 7.11
         mode,          // 7.11
@@ -269,6 +270,7 @@ fn view_model_covers_spec() {
         occurrences,
         picture,
         transport,
+        range,
         marks,
         video_in,
         mode,

@@ -18,6 +18,10 @@ pub enum Binding {
 }
 
 pub const NONE: Modifiers = Modifiers::NONE;
+pub const SHIFT: Modifiers = Modifiers {
+    shift: true,
+    ..Modifiers::NONE
+};
 pub const CMD: Modifiers = Modifiers::COMMAND;
 pub const CMD_SHIFT: Modifiers = Modifiers {
     command: true,
@@ -41,6 +45,10 @@ pub fn table() -> Vec<(Key, Modifiers, Binding)> {
         (Key::O, CMD_SHIFT, A(Action::OpenCamera)),
         (Key::W, CMD, A(Action::Close)),
         (Key::A, NONE, Binding::AlphaView),
+        (Key::I, NONE, A(Action::MarkIn)),
+        (Key::O, NONE, A(Action::MarkOut)),
+        (Key::X, NONE, A(Action::ClearRange)),
+        (Key::L, SHIFT, A(Action::ToggleLoop)),
     ];
     let numbers = [
         Key::Num1,
