@@ -41,7 +41,9 @@ pub const CONFIRM: Color32 = Color32::from_rgb(0x5c, 0xcf, 0x8f);
 // are picture, not chrome: white is pure white so the operator can check an edge against it.
 /// The track outside a range (SPEC 7.7).
 pub const AP_TIMELINE_OUTSIDE: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1c);
-pub const AP_VIDEO_SURROUND: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
+pub const AP_VIDEO_SURROUND: Color32 = Color32::from_rgb(0x2a, 0x2c, 0x30);
+/// Fullscreen keeps a black surround: the operator chose it to see only the picture.
+pub const AP_FULLSCREEN_SURROUND: Color32 = Color32::BLACK;
 pub const AP_METER_TRACK: Color32 = Color32::from_rgb(0x1f, 0x1f, 0x1f);
 pub const AP_METER_PEAK: Color32 = Color32::from_rgb(0x6e, 0x6e, 0x6e);
 pub const AP_METER_RMS: Color32 = Color32::from_rgb(0xa8, 0xa8, 0xa8);

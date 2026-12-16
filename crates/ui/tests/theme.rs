@@ -667,8 +667,12 @@ fn dark_text_contrast_is_at_least_4_5() {
 
 #[test]
 fn picture_surround_stays_dark_in_light_theme() {
-    // The ap- tokens have one value for both themes, and the surround is black.
-    assert_eq!(theme::AP_VIDEO_SURROUND, Color32::BLACK);
+    // The ap- tokens have one value for both themes. The surround is a mid-dark grey, not black.
+    assert_eq!(
+        theme::AP_VIDEO_SURROUND,
+        Color32::from_rgb(0x2a, 0x2c, 0x30)
+    );
+    assert_eq!(theme::AP_FULLSCREEN_SURROUND, Color32::BLACK);
     let fm = front_matter();
     assert!(
         group(&fm, "colors-light")
@@ -676,7 +680,7 @@ fn picture_surround_stays_dark_in_light_theme() {
             .all(|k| !k.starts_with("ap-")),
         "an ap- token has a light value"
     );
-    assert!(luminance(theme::AP_VIDEO_SURROUND) < 0.01);
+    assert!(luminance(theme::AP_VIDEO_SURROUND) < 0.05);
     // Alpha backdrops are picture, not chrome: they do not follow the theme either.
     assert_eq!(theme::AP_ALPHA_BLACK, Color32::BLACK);
     assert_eq!(theme::AP_ALPHA_WHITE, Color32::WHITE);
