@@ -215,7 +215,7 @@ Rules for this wave:
 
 ## Wave 11: operator feedback batch (December 2026)
 
-The operator tested a local build of wave 10 on 2026-12-16 and sent feedback. Tickets 091 to 111 answer it. Wave 11 branches from `integration/wave-11`. That branch is `spec/ux-revision-2` plus the six unmerged wave 9 PRs (056, 058, 059, 066, 073, 074), which are folded in. 066 is rebuilt on the wave 10 meters panel. Each area is one session, and tickets inside an area run in order.
+The operator tested a local build of wave 10 on 2026-12-16 and sent feedback. Tickets 091 to 112 answer it. Wave 11 branches from `integration/wave-11`. That branch is `spec/ux-revision-2` plus the six unmerged wave 9 PRs (056, 058, 059, 066, 073, 074), which are folded in. 066 is rebuilt on the wave 10 meters panel. Each area is one session, and tickets inside an area run in order.
 
 | Ticket | Area | Depends on |
 | --- | --- | --- |
@@ -240,8 +240,9 @@ The operator tested a local build of wave 10 on 2026-12-16 and sent feedback. Ti
 | 109 Use one clock for every live time | S6 | 108 (same live files). |
 | 110 Fix the live color | S6 | 108, 109 (same live files). |
 | 111 Add the light theme | S5 | 105 (shell and settings). 090 is merged. |
+| 112 Make the analyze graphs bigger and add audio over time | S3 | 087 is merged (analyze range). 099 (same timeline area). |
 
-Areas: S1 deps and codecs (091 to 093), S2 meters (094 to 096), S3 transport (097 to 100), S4 picture (101 to 104), S5 app shell (105 to 107, 111), S6 live camera (108 to 110), S7 folded-in packaging check (no ticket: watch the first CI run of 058, 073 and 074 on this branch and fix what it shows).
+Areas: S1 deps and codecs (091 to 093), S2 meters (094 to 096), S3 transport, timeline and analyze graphs (097 to 100, 112), S4 picture (101 to 104), S5 app shell (105 to 107, 111), S6 live camera (108 to 110), S7 folded-in packaging check (no ticket: watch the first CI run of 058, 073 and 074 on this branch and fix what it shows).
 
 Rules for this wave:
 
