@@ -580,6 +580,123 @@ mod tests {
         assert!(names.contains("dnxhd"), "no dnxhd decoder in {names:?}");
     }
 
+    /// The filters of ticket 104 (a .cube LUT through `vf=lavfi`). Both must stay in the
+    /// whitelist; the other filters of the list are not for this test.
+    #[test]
+    fn filter_whitelist_has_lut3d() {
+        let toml = read_versions().unwrap();
+        let line = toml
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("\"--enable-filter="))
+            .expect("an --enable-filter line");
+        let filters: Vec<&str> = line.trim_end_matches(['"', ',']).split(',').collect();
+        for f in ["lut3d", "colorspace"] {
+            assert!(filters.contains(&f), "{f} is not in --enable-filter");
+        }
+        // The whitelist has no duplicates: a repeated name hides a bad merge.
+        let mut sorted = filters.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), filters.len(), "a filter is listed twice");
+    }
+
+    /// The bundled ffmpeg of this host, or `None` on a host with no pinned build.
+    fn pinned_ffmpeg(test: &str) -> Option<PathBuf> {
+        let Some(platform) = platform_for(std::env::consts::ARCH, std::env::consts::OS) else {
+            crate::package::report_skip(test, "no pinned deps for this OS");
+            return None;
+        };
+        let exe = target_dir()
+            .join("deps")
+            .join(platform)
+            .join(if cfg!(windows) {
+                "bin/ffmpeg.exe"
+            } else {
+                "bin/ffmpeg"
+            });
+        assert!(
+            exe.is_file(),
+            "run `cargo xtask deps` first: {} is missing",
+            exe.display()
+        );
+        Some(exe)
+    }
+
+    /// A 2x2x2 LUT that inverts every color. Red changes fastest in a .cube table.
+    const INVERT_CUBE: &str =
+        "TITLE \"invert\"\nLUT_3D_SIZE 2\n1 1 1\n0 1 1\n1 0 1\n0 0 1\n1 1 0\n0 1 0\n1 0 0\n0 0 0\n";
+
+    /// One frame of the generated PNG goes through `lut3d` in the pinned build. A good table
+    /// runs; a short table fails, so the filter does read the file. The pinned build has no
+    /// raw video muxer, so the changed pixels are checked in the player test of ticket 104.
+    #[test]
+    #[ignore = "long"]
+    fn ffmpeg_applies_a_cube_lut_to_a_frame() {
+        let Some(ffmpeg) = pinned_ffmpeg("ffmpeg_applies_a_cube_lut_to_a_frame") else {
+            return;
+        };
+        let png = target_dir().join("test-media/still.png");
+        assert!(png.is_file(), "run `cargo xtask gen-media` first");
+        let dir = target_dir().join("test-lut");
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = dir.join("invert.cube");
+        let short = dir.join("short.cube");
+        std::fs::write(&good, INVERT_CUBE).unwrap();
+        std::fs::write(&short, "LUT_3D_SIZE 2\n1 1 1\n0 1 1\n").unwrap();
+        let run = |cube: &Path| {
+            // A path in a filter argument needs its colon and backslash escaped (Windows).
+            let file = cube
+                .to_string_lossy()
+                .replace('\\', "/")
+                .replace(':', "\\:");
+            Command::new(&ffmpeg)
+                .args(["-nostdin", "-hide_banner", "-v", "error", "-i"])
+                .arg(&png)
+                .args(["-vf", &format!("format=rgb24,lut3d=file='{file}'")])
+                .args(["-frames:v", "1", "-f", "null", "-"])
+                .output()
+                .unwrap_or_else(|e| panic!("{}: {e}", ffmpeg.display()))
+        };
+        let ok = run(&good);
+        assert!(
+            ok.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ok.stderr)
+        );
+        let bad = run(&short);
+        assert!(!bad.status.success(), "a short LUT must not load");
+        let filters = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-filters"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&filters.stdout);
+        for f in ["lut3d", "colorspace"] {
+            assert!(
+                text.lines().any(|l| l.split_whitespace().nth(1) == Some(f)),
+                "no {f} filter"
+            );
+        }
+    }
+
+    /// The size gate on the host platform, so one name covers the filter and codec additions.
+    #[test]
+    #[ignore = "long"]
+    fn package_size_within_budget() {
+        let Some(platform) = platform_for(std::env::consts::ARCH, std::env::consts::OS) else {
+            crate::package::report_skip("package_size_within_budget", "no pinned deps for this OS");
+            return;
+        };
+        let dir = target_dir().join("deps").join(&platform);
+        let bytes = dir_size(&dir).unwrap();
+        let max = max_output_bytes().unwrap();
+        println!(
+            "{platform} output: {:.1} MB of {:.0} MB",
+            bytes as f64 / 1e6,
+            max as f64 / 1e6
+        );
+        assert!(bytes < max, "{bytes} bytes is over {max}");
+    }
+
     #[test]
     fn platform_names_cover_only_macos_for_now() {
         assert_eq!(

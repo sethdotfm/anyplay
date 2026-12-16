@@ -23,6 +23,8 @@ sha256 = "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
 # PCM output. The udp protocol is required because the meter tap writes
 # ametadata output to udp://127.0.0.1 (ADR 0004). No other network protocol.
 # No GPL parts (no yadif, no postproc), so the libraries stay LGPL.
+# lut3d loads a .cube LUT and colorspace converts between color spaces, both for the view
+# aids of the COLOR tab (docs/adr/0012-lut-path.md). Both are small and have no library behind them.
 # The fsync filter is there only because configure links libavfilter to libavformat
 # when it is enabled, and ametadata needs avio from libavformat.
 configure = [
@@ -44,7 +46,7 @@ configure = [
   "--enable-decoder=h264,hevc,prores,mjpeg,rawvideo,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,dvvideo,dnxhd,v210,v210x,r210,mpeg2video,vp8,vp9,libdav1d,png,apng,tiff,adpcm_ms,adpcm_ima_wav,aac,ac3,eac3,mp2float,mp3float,alac,flac,opus,vorbis,dca,pcm_alaw,pcm_mulaw,pcm_s8,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,ass,ssa,subrip,srt,webvtt,mov_text",
   "--enable-encoder=pcm_s16le,pcm_f32le,rawvideo,wrapped_avframe",
   "--enable-muxer=null,pcm_f32le,pcm_s16le",
-  "--enable-filter=abuffer,abuffersink,buffer,buffersink,aformat,format,anull,null,anullsink,nullsink,aresample,scale,amerge,astats,ebur128,ametadata,pan,asplit,asetnsamples,volume,atempo,channelmap,channelsplit,setpts,asetpts,trim,atrim,fps,bwdif,hflip,vflip,transpose,crop,fsync",
+  "--enable-filter=abuffer,abuffersink,buffer,buffersink,aformat,format,anull,null,anullsink,nullsink,aresample,scale,amerge,astats,ebur128,ametadata,pan,asplit,asetnsamples,volume,atempo,channelmap,channelsplit,setpts,asetpts,trim,atrim,fps,bwdif,hflip,vflip,transpose,crop,fsync,lut3d,colorspace",
 ]
 configure_macos = [
   "--enable-videotoolbox",
