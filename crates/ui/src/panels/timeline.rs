@@ -473,7 +473,7 @@ fn paint_tag(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Point {
+pub enum Point {
     In,
     Out,
 }
@@ -614,16 +614,313 @@ fn caps_input(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64) 
             Point::In => range.in_point.is_some(),
             Point::Out => range.out_point.is_some(),
         };
-        if response.double_clicked() && set {
-            cx.actions.push(match point {
-                Point::In => Action::ClearIn,
-                Point::Out => Action::ClearOut,
-            });
+        if response.double_clicked() {
+            cx.view.cap_field = None;
+            if set {
+                cx.actions.push(match point {
+                    Point::In => Action::ClearIn,
+                    Point::Out => Action::ClearOut,
+                });
+            }
+        } else if response.clicked() && cx.view.cap_field.as_ref().is_none_or(|f| f.point != point)
+        {
+            cx.view.cap_field = Some(CapField::new(&cx.vm.transport, &range, duration, point));
         }
         response.on_hover_text(point.help());
     }
     ui.data_mut(|d| d.insert_temp(id, drag));
     drag.is_some()
+}
+
+/// Why a typed IN or OUT is refused. The field shows the label and stays open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    NotATimecode,
+    BeforeFile,
+    PastEnd,
+    AfterOut,
+    BeforeIn,
+}
+
+impl Refusal {
+    pub fn label(self) -> &'static str {
+        match self {
+            Refusal::NotATimecode => labels::NOT_A_TIMECODE,
+            Refusal::BeforeFile => labels::BEFORE_FILE,
+            Refusal::PastEnd => labels::PAST_END,
+            Refusal::AfterOut => labels::AFTER_OUT,
+            Refusal::BeforeIn => labels::BEFORE_IN,
+        }
+    }
+}
+
+/// The open timecode field of one cap.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CapField {
+    pub point: Point,
+    pub text: String,
+    pub error: Option<Refusal>,
+    /// The first frame of the field selects its text.
+    select_all: bool,
+}
+
+impl CapField {
+    /// Filled with the timecode of the point as it is now.
+    pub fn new(t: &Transport, range: &Range, duration: f64, point: Point) -> Self {
+        let at = match point {
+            Point::In => range.start(),
+            Point::Out => range.end(duration),
+        };
+        Self {
+            point,
+            text: timecode_at(t, at).trim_start_matches('~').to_owned(),
+            error: None,
+            select_all: true,
+        }
+    }
+}
+
+fn frame_step(t: &Transport) -> f64 {
+    t.frame_rate
+        .filter(|r| r.is_finite() && *r >= 1.0)
+        .map_or(0.001, |r| 1.0 / r)
+}
+
+/// The time that a typed value names. A timecode with fewer than four fields takes its missing
+/// leading fields from the point's current timecode, so `12:05` changes only seconds and frames.
+/// `+N` and `Nf` are frames from the start of the file. Without a frame rate or a timecode, the
+/// field takes `SS`, `MM:SS` or `HH:MM:SS`, with an optional `.mmm` on the seconds.
+fn typed_seconds(t: &Transport, current: f64, text: &str) -> Result<f64, Refusal> {
+    let text = text.trim();
+    let digits = |s: &str, max: usize| {
+        (!s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse::<u64>().ok())
+            .flatten()
+    };
+    let rate = t.frame_rate.filter(|r| r.is_finite() && *r >= 1.0);
+    let anchor = rate.zip(parse_timecode(&t.timecode));
+    let Some((rate, here)) = anchor else {
+        let mut parts: Vec<&str> = text.split(':').collect();
+        let (secs, millis) = match parts
+            .pop()
+            .and_then(|s| s.split_once('.').or(Some((s, ""))))
+        {
+            Some((s, m)) => (s, m),
+            None => return Err(Refusal::NotATimecode),
+        };
+        if parts.len() > 2 || (!millis.is_empty() && millis.len() > 3) {
+            return Err(Refusal::NotATimecode);
+        }
+        let mut total = digits(secs, 2).ok_or(Refusal::NotATimecode)? as f64;
+        if !millis.is_empty() {
+            total += digits(millis, 3).ok_or(Refusal::NotATimecode)? as f64
+                / 10f64.powi(millis.len() as i32);
+        }
+        for (i, p) in parts.iter().rev().enumerate() {
+            total += digits(p, 2).ok_or(Refusal::NotATimecode)? as f64 * 60f64.powi(i as i32 + 1);
+        }
+        return Ok(total);
+    };
+    let nominal = rate.round() as u64;
+    let drop = if t.drop_frame && nominal.is_multiple_of(30) {
+        nominal / 15
+    } else {
+        0
+    };
+    let target = if let Some(n) = text.strip_prefix('+') {
+        digits(n, 9).ok_or(Refusal::NotATimecode)?
+    } else if let Some(n) = text.strip_suffix(['f', 'F']) {
+        digits(n, 9).ok_or(Refusal::NotATimecode)?
+    } else {
+        let parts: Vec<&str> = text.split([':', ';', '.']).collect();
+        if !(2..=4).contains(&parts.len()) {
+            return Err(Refusal::NotATimecode);
+        }
+        let base = parse_timecode(&timecode_at(t, current)).ok_or(Refusal::NotATimecode)?;
+        let mut fields = base;
+        let skip = 4 - parts.len();
+        for (slot, p) in fields[skip..].iter_mut().zip(&parts) {
+            *slot = digits(p, 3).ok_or(Refusal::NotATimecode)?;
+        }
+        let n = to_frames(fields, nominal, drop);
+        // A field out of range or a number that drop-frame skips does not come back as typed.
+        if parse_timecode(&from_frames(n, nominal, drop)) != Some(fields) {
+            return Err(Refusal::NotATimecode);
+        }
+        n
+    };
+    let first = to_frames(here, nominal, drop);
+    let start = t.position - first as f64 / rate;
+    // `start` is the time of timecode frame 0, so `+N` counts from the start of the file.
+    let file_start = if t.timecode_not_set { 0.0 } else { start };
+    let seconds = if text.starts_with('+') || text.ends_with(['f', 'F']) {
+        target as f64 / rate
+    } else {
+        file_start + target as f64 / rate
+    };
+    Ok(snap_to_frame(t, seconds))
+}
+
+/// The action that a typed value gives for `point`, or why it does not. A value at the resting
+/// place of the point clears it, as a drag to that end does.
+pub fn parse_point(
+    t: &Transport,
+    range: &Range,
+    point: Point,
+    text: &str,
+) -> Result<Action, Refusal> {
+    let duration = t.duration;
+    let step = frame_step(t);
+    let eps = step * 0.01;
+    let current = match point {
+        Point::In => range.start(),
+        Point::Out => range.end(duration),
+    };
+    let seconds = typed_seconds(t, current, text)?;
+    if seconds < -eps {
+        return Err(Refusal::BeforeFile);
+    }
+    match point {
+        Point::In => {
+            if seconds > duration - step + eps {
+                return Err(Refusal::PastEnd);
+            }
+            if seconds < step - eps {
+                return Ok(Action::ClearIn);
+            }
+            if range.out_point.is_some_and(|o| seconds >= o - eps) {
+                return Err(Refusal::AfterOut);
+            }
+            Ok(Action::SetIn(seconds))
+        }
+        Point::Out => {
+            if seconds > duration + eps {
+                return Err(Refusal::PastEnd);
+            }
+            if seconds < step - eps {
+                return Err(Refusal::BeforeFile);
+            }
+            if seconds > duration - step + eps {
+                return Ok(Action::ClearOut);
+            }
+            if range.in_point.is_some_and(|i| seconds <= i + eps) {
+                return Err(Refusal::BeforeIn);
+            }
+            Ok(Action::SetOut(seconds))
+        }
+    }
+}
+
+/// The open field, over the picture above the cap like the hover tag. Return sets the point and
+/// closes it; a press outside closes it. Escape is in `shell::close_topmost`.
+fn cap_field(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64) {
+    let Some(mut field) = cx.view.cap_field.take() else {
+        return;
+    };
+    let (x, cap) = cap_geometry(ui, band, track, &cx.vm.range, duration, field.point);
+    let edit_id = ui.scope_id().with("cap_field_edit");
+    let text_font = font(&theme::TIMELINE_HOVER_TEXT);
+    let ink = if field.error.is_some() {
+        theme::now().status_warn
+    } else {
+        theme::now().text
+    };
+    let sample = ui
+        .painter()
+        .layout_no_wrap("00:00:00;00".to_owned(), text_font.clone(), ink)
+        .size()
+        .x;
+    let align = match field.point {
+        Point::In => egui::Align2::LEFT_BOTTOM,
+        Point::Out => egui::Align2::RIGHT_BOTTOM,
+    };
+    let border = if field.error.is_some() {
+        theme::now().status_warn
+    } else {
+        theme::now().accent
+    };
+    let mut done = None;
+    let area = egui::Area::new(ui.scope_id().with("cap_field"))
+        .order(Order::Foreground)
+        .pivot(align)
+        .fixed_pos(Pos2::new(x, band.top() - TIP_GAP))
+        .constrain(true)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::new()
+                .fill(theme::now().surface_base)
+                .stroke(Stroke::new(theme::STROKE, border))
+                .corner_radius(CornerRadius::same(theme::RADIUS_MARK as u8))
+                .inner_margin(egui::Margin::symmetric(theme::TIMELINE_TAG_PAD_X as i8, 0))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.set_height(theme::TIMELINE_HOVER_TAG_HEIGHT);
+                        ui.label(
+                            egui::RichText::new(field.point.label())
+                                .font(font(&theme::CAP))
+                                .color(theme::now().text_muted),
+                        );
+                        let edit = ui.add(
+                            egui::TextEdit::singleline(&mut field.text)
+                                .id(edit_id)
+                                .font(text_font.clone())
+                                .text_color(ink)
+                                .frame(egui::Frame::NONE)
+                                .desired_width(sample),
+                        );
+                        // After the first frame with focus: egui resets the cursor when the field takes it.
+                        if field.select_all && edit.has_focus() {
+                            let mut state = egui::text_edit::TextEditState::load(ui.ctx(), edit_id)
+                                .unwrap_or_default();
+                            let end = field.text.chars().count();
+                            state
+                                .cursor
+                                .set_char_range(Some(egui::text::CCursorRange::two(
+                                    egui::text::CCursor::new(0),
+                                    egui::text::CCursor::new(end),
+                                )));
+                            state.store(ui.ctx(), edit_id);
+                            field.select_all = false;
+                            ui.ctx().request_repaint();
+                        }
+                        if edit.changed() {
+                            field.error = None;
+                        }
+                        if let Some(why) = field.error {
+                            ui.label(
+                                egui::RichText::new(why.label())
+                                    .font(font(&theme::CAP))
+                                    .color(theme::now().status_warn),
+                            );
+                        }
+                        if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            match parse_point(
+                                &cx.vm.transport,
+                                &cx.vm.range,
+                                field.point,
+                                &field.text,
+                            ) {
+                                Ok(action) => done = Some(action),
+                                Err(why) => field.error = Some(why),
+                            }
+                        }
+                        // Return gives up the focus, and a refusal keeps the field open.
+                        if !edit.has_focus() {
+                            edit.request_focus();
+                        }
+                    });
+                });
+        });
+    let outside = ui.input(|i| {
+        i.pointer.any_pressed()
+            && i.pointer
+                .interact_pos()
+                .is_some_and(|p| !area.response.rect.contains(p) && !cap.contains(p))
+    });
+    if let Some(action) = done {
+        cx.actions.push(action);
+    } else if !outside {
+        cx.view.cap_field = Some(field);
+    }
 }
 
 /// The track outside the range is darker. Drawn over the played part and under the ruler.
@@ -991,6 +1288,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     // Input first, so this frame already draws the scrub it starts.
     let mut hover = None;
     let mut hits: Vec<usize> = Vec::new();
+    if !has_file || !ui.is_enabled() {
+        cx.view.cap_field = None;
+    }
     let capped = has_file && ui.is_enabled() && caps_input(ui, cx, rect, track, duration);
     if has_file && ui.is_enabled() {
         let pointer = ui.input(|i| i.pointer.hover_pos());
@@ -1090,6 +1390,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         }
         paint_caps(ui, rect, track, &cx.vm.range, duration, &tags);
         clear_buttons(ui, cx, rect);
+        cap_field(ui, cx, rect, track, duration);
     }
 
     if let Some(px) = hover {

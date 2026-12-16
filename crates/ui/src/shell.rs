@@ -84,6 +84,8 @@ pub struct ViewState {
     /// The meter section's height in pixels, as the operator dragged it. `None` shares the spare
     /// height equally. The window clamps it.
     pub meter_height: Option<f32>,
+    /// The timecode field of an IN or OUT cap, open on the timeline.
+    pub cap_field: Option<crate::panels::timeline::CapField>,
 }
 
 /// The meter section height for a right column `right_height` tall: the bars keep their minimum
@@ -428,9 +430,12 @@ fn meter_handle(ui: &Ui, cx: &mut Cx, regions: &Regions) {
 }
 
 /// The one Escape rule: closes the topmost open layer and nothing else. Top to bottom: the
-/// shortcuts panel, the ANALYZE menu, the OPEN menu, the lists inside the settings panel, the
+/// timecode field of a cap, the shortcuts panel, the ANALYZE menu, the OPEN menu, the lists inside the settings panel, the
 /// settings panel. Returns whether it closed one.
 pub fn close_topmost(view: &mut ViewState) -> bool {
+    if view.cap_field.take().is_some() {
+        return true;
+    }
     let layers = [
         &mut view.shortcuts_open,
         &mut view.analyze_menu,
