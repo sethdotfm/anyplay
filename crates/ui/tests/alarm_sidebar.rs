@@ -105,15 +105,19 @@ fn alarm_row_has_level_bar_label_and_time() {
     let mut h = sidebar(testing::faulty_file(), W1440);
     h.run();
     for (label, bar_color, time) in [
-        ("CH 2 CLIP", theme::WARNING_RED, Some("00:00:31")),
-        ("CH 7 NO SIGNAL", theme::CAUTION_AMBER, None),
+        ("CH 2 CLIP", theme::LAMP_ERROR, Some("00:00:31")),
+        ("CH 7 NO SIGNAL", theme::LAMP_WARN, None),
     ] {
         let row = h.get_by_label(label).rect();
-        assert_eq!(fills_at(&h, row), [theme::CONTROL], "{label} row fill");
+        assert_eq!(
+            fills_at(&h, row),
+            [theme::SURFACE_CONTROL],
+            "{label} row fill"
+        );
         let bar = Rect::from_min_size(row.min, vec2(theme::ALARM_LEVEL_BAR_WIDTH, row.height()));
         assert_eq!(fills_at(&h, bar), [bar_color], "{label} level bar");
         // Dark cockpit: the level has a text label, which is the alarm label itself.
-        assert_eq!(text_color(&h, label), Some(theme::TEXT_PRIMARY));
+        assert_eq!(text_color(&h, label), Some(theme::TEXT));
         let painted = text_rects(&h);
         let (_, text) = painted.iter().find(|(t, _)| t == label).unwrap();
         assert!(row.contains_rect(*text), "{label} text outside its row");
@@ -123,13 +127,13 @@ fn alarm_row_has_level_bar_label_and_time() {
                 .find(|(t, _)| t == time)
                 .unwrap_or_else(|| panic!("no time {time} in {painted:?}"));
             assert!(row.contains_rect(*t));
-            assert_eq!(text_color(&h, time), Some(theme::TEXT_SECONDARY));
+            assert_eq!(text_color(&h, time), Some(theme::TEXT_MUTED));
         }
     }
     // Only the level bars carry a state color.
     let colored = fill_colors_in(&h, region(W1440))
         .into_iter()
-        .filter(|c| [theme::CAUTION_AMBER, theme::WARNING_RED].contains(c))
+        .filter(|c| [theme::LAMP_WARN, theme::LAMP_ERROR].contains(c))
         .count();
     assert_eq!(colored, 2);
 }
@@ -183,13 +187,15 @@ fn alarm_sidebar_empty_shows_no_alarm() {
         h.run();
         let r = h.get_by_label(labels::NO_ALARM).rect();
         assert!(region(W1440).contains_rect(r));
-        assert_eq!(fills_at(&h, r), [theme::WINDOW]);
+        assert_eq!(fills_at(&h, r), [theme::SURFACE_BASE]);
         assert_eq!(text_color(&h, labels::NO_ALARM), Some(theme::TEXT_DISABLED));
         assert!(
             !fill_colors_in(&h, region(W1440)).into_iter().any(|c| [
-                theme::CAUTION_AMBER,
-                theme::WARNING_RED,
-                theme::SELECT_CYAN
+                theme::STATUS_WARN,
+                theme::STATUS_ERROR,
+                theme::LAMP_WARN,
+                theme::LAMP_ERROR,
+                theme::ACCENT
             ]
             .contains(&c)),
             "state color in a normal sidebar"

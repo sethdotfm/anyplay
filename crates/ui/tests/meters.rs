@@ -41,7 +41,8 @@ fn layout(n: usize) -> meters::Layout {
 }
 
 fn is_grey(c: Color32) -> bool {
-    c.r() == c.g() && c.g() == c.b()
+    // Belay neutrals lean a little blue, so "grey" means a hue spread of 24 or less.
+    c.r().max(c.g()).max(c.b()) - c.r().min(c.g()).min(c.b()) <= 24
 }
 
 #[test]
@@ -59,10 +60,10 @@ fn meters_16_and_32_fit() {
         let first = l.channels[0].column;
         let last = l.channels[n - 1].column;
         assert!(
-            last.right() <= section.right() - theme::S3 + 0.01,
+            last.right() <= section.right() - theme::SPACE_5 + 0.01,
             "{n} channels run past the column"
         );
-        assert!(first.left() >= section.left() + theme::S3 + 28.0);
+        assert!(first.left() >= section.left() + theme::SPACE_5 + 28.0);
         assert!(
             l.brackets.bottom() <= section.bottom(),
             "brackets leave the section"
@@ -93,7 +94,7 @@ fn meters_16_and_32_fit() {
 }
 
 fn selected(h: &Harness<Panel>, label: &str) -> bool {
-    strokes_at(h, h.get_by_label(label).rect()).contains(&theme::SELECT_CYAN)
+    strokes_at(h, h.get_by_label(label).rect()).contains(&theme::LATCH)
 }
 
 #[test]
@@ -130,7 +131,7 @@ fn mode_buttons_are_compact_and_share_the_row() {
             .zip([labels::SOLO, labels::MUTE, labels::MONITOR, labels::RESET])
     {
         let r = h.get_by_label(label).rect();
-        assert_eq!(r.height(), theme::BUTTON_COMPACT_HEIGHT);
+        assert_eq!(r.height(), theme::CONTROL_H);
         assert!((r.left() - rect.left()).abs() < 0.01 && (r.width() - rect.width()).abs() < 0.01);
     }
 }
@@ -265,27 +266,27 @@ fn meter_states_draw() {
     let normal = &l.channels[0];
     assert_eq!(
         text_in(&h, normal.number),
-        [("1".to_string(), theme::TEXT_SECONDARY)]
+        [("1".to_string(), theme::TEXT_MUTED)]
     );
     assert!(fill_colors_in(&h, normal.column).into_iter().all(is_grey));
-    assert_eq!(fills_at(&h, normal.clip), [theme::METER_TRACK]);
+    assert_eq!(fills_at(&h, normal.clip), [theme::AP_METER_TRACK]);
 
-    // Soloed: number on cyan with the on-select text.
+    // Soloed: number on the latch fill with its ink.
     let solo = &l.channels[1];
-    assert_eq!(fills_at(&h, solo.number), [theme::SELECT_CYAN]);
+    assert_eq!(fills_at(&h, solo.number), [theme::LATCH]);
     assert_eq!(
         text_in(&h, solo.number),
-        [("2".to_string(), theme::ON_SELECT)]
+        [("2".to_string(), theme::TEXT_ON_LATCH)]
     );
 
     // Muted: bar at 35 percent, number struck through in the disabled color.
     let muted = &l.channels[2];
-    let faded = theme::METER_PEAK.gamma_multiply(0.35);
+    let faded = theme::AP_METER_PEAK.gamma_multiply(0.35);
     assert!(
         fill_colors_in(&h, muted.bar).contains(&faded),
         "bar is not faded"
     );
-    assert!(!fill_colors_in(&h, muted.bar).contains(&theme::METER_PEAK));
+    assert!(!fill_colors_in(&h, muted.bar).contains(&theme::AP_METER_PEAK));
     assert_eq!(
         text_in(&h, muted.number),
         [("3".to_string(), theme::TEXT_DISABLED)]
@@ -305,18 +306,18 @@ fn meter_states_draw() {
     let silent = &l.channels[3];
     assert_eq!(
         text_in(&h, silent.number),
-        [("4".to_string(), theme::CAUTION_AMBER)]
+        [("4".to_string(), theme::STATUS_WARN)]
     );
 
     // Clipped: red clip light and a red segment at the top of the bar.
     let clipped = &l.channels[4];
-    assert_eq!(fills_at(&h, clipped.clip), [theme::WARNING_RED]);
-    assert!(fill_colors_in(&h, clipped.bar).contains(&theme::WARNING_RED));
+    assert_eq!(fills_at(&h, clipped.clip), [theme::STATUS_ERROR]);
+    assert!(fill_colors_in(&h, clipped.bar).contains(&theme::STATUS_ERROR));
 
     // Monitor marker.
     assert_eq!(
         text_in(&h, l.channels[5].monitor),
-        [(labels::MONITOR_RIGHT.to_string(), theme::SELECT_CYAN)]
+        [(labels::MONITOR_RIGHT.to_string(), theme::CURRENT)]
     );
     assert!(text_in(&h, l.channels[0].monitor).is_empty());
 }
@@ -332,18 +333,18 @@ fn meter_grey_when_healthy() {
             assert!(is_grey(color), "{color:?} in a healthy channel");
         }
     }
-    // The mode row has its cyan selection, and nothing else in the section is colored.
+    // The mode row has its latched selection, and nothing else in the section is colored.
     let colored: Vec<_> = fill_colors_in(&h, section)
         .into_iter()
         .filter(|c| !is_grey(*c))
         .collect();
     assert!(colored.is_empty(), "{colored:?}");
-    assert!(!shapes(&h).into_iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill == theme::CAUTION_AMBER || r.fill == theme::WARNING_RED)));
+    assert!(!shapes(&h).into_iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill == theme::STATUS_WARN || r.fill == theme::STATUS_ERROR)));
     // The bar does reach -3 dBFS.
     let bar = l.channels[0].bar;
     let y = meters::db_to_y(bar, -3.0);
     let peak = Rect::from_min_max(Pos2::new(bar.left(), y), bar.right_bottom());
-    assert_eq!(fills_at(&h, peak), [theme::METER_PEAK]);
+    assert_eq!(fills_at(&h, peak), [theme::AP_METER_PEAK]);
 }
 
 #[test]
@@ -361,15 +362,15 @@ fn meter_amber_above_true_peak_limit() {
         Pos2::new(bar.left(), meters::db_to_y(bar, -0.5)),
         Pos2::new(bar.right(), meters::db_to_y(bar, -1.0)),
     );
-    assert_eq!(fills_at(&h, hot), [theme::CAUTION_AMBER]);
+    assert_eq!(fills_at(&h, hot), [theme::STATUS_WARN]);
     // Grey below the limit.
     let grey = Rect::from_min_max(
         Pos2::new(bar.left(), meters::db_to_y(bar, -1.0)),
         bar.right_bottom(),
     );
-    assert_eq!(fills_at(&h, grey), [theme::METER_PEAK]);
+    assert_eq!(fills_at(&h, grey), [theme::AP_METER_PEAK]);
     assert!(
-        !fill_colors_in(&h, l.channels[1].column).contains(&theme::CAUTION_AMBER),
+        !fill_colors_in(&h, l.channels[1].column).contains(&theme::STATUS_WARN),
         "amber at the limit"
     );
 
@@ -379,7 +380,7 @@ fn meter_amber_above_true_peak_limit() {
     let mut h = panel(vm, SIZE);
     h.run();
     assert!(
-        fill_colors_in(&h, layout(1).channels[0].column).contains(&theme::CAUTION_AMBER),
+        fill_colors_in(&h, layout(1).channels[0].column).contains(&theme::STATUS_WARN),
         "-3 dBFS is above a -6 dBTP limit"
     );
 }
@@ -494,18 +495,12 @@ fn meters_show_no_audio_note() {
     assert!(all.contains(&labels::NO_AUDIO.to_string()), "{all:?}");
     assert!(!all.iter().any(|t| t.contains("IN FILE")), "{all:?}");
     // Grey secondary text: a normal state, not a caution.
-    assert_eq!(
-        text_color(&h, labels::NO_AUDIO),
-        Some(theme::TEXT_SECONDARY)
-    );
-    assert_ne!(text_color(&h, labels::NO_AUDIO), Some(theme::CAUTION_AMBER));
+    assert_eq!(text_color(&h, labels::NO_AUDIO), Some(theme::TEXT_MUTED));
+    assert_ne!(text_color(&h, labels::NO_AUDIO), Some(theme::STATUS_WARN));
     let section = regions(SIZE).meters;
     let colors = fill_colors_in(&h, section);
-    assert!(
-        !colors.contains(&theme::CAUTION_AMBER),
-        "amber without audio"
-    );
-    assert!(!colors.contains(&theme::WARNING_RED), "red without audio");
+    assert!(!colors.contains(&theme::STATUS_WARN), "amber without audio");
+    assert!(!colors.contains(&theme::STATUS_ERROR), "red without audio");
     // Centred across the meter area, below the mode row.
     let (_, r) = text_rects(&h)
         .into_iter()
@@ -519,7 +514,7 @@ fn meters_show_no_audio_note() {
     let l = layout(0);
     assert!(l.channels.is_empty());
     assert!(
-        !colors.contains(&theme::METER_TRACK),
+        !colors.contains(&theme::AP_METER_TRACK),
         "bars drawn without audio"
     );
     // The mode buttons are disabled, so a press does nothing.
@@ -535,10 +530,7 @@ fn meters_show_no_audio_note() {
         SIZE,
     );
     h.run();
-    assert_eq!(
-        text_color(&h, labels::NO_AUDIO),
-        Some(theme::TEXT_SECONDARY)
-    );
+    assert_eq!(text_color(&h, labels::NO_AUDIO), Some(theme::TEXT_MUTED));
 }
 
 fn loud<'a>(vm: ViewModel) -> Harness<'a, Panel> {
@@ -575,7 +567,7 @@ fn loudness_cells_units() {
     let cells = loudness::cells(regions(SIZE).loudness);
     assert_eq!(cells.len(), 4);
     for c in cells {
-        assert_eq!(fills_at(&h, c), [theme::WINDOW]);
+        assert_eq!(fills_at(&h, c), [theme::SURFACE_BASE]);
     }
 }
 
@@ -601,18 +593,18 @@ fn loudness_true_peak_warning() {
         h
     };
     let h = with(0.4);
-    assert_eq!(text_color(&h, "+0.4"), Some(theme::WARNING_RED));
+    assert_eq!(text_color(&h, "+0.4"), Some(theme::STATUS_ERROR));
     let h = with(0.0);
     assert_eq!(
         text_color(&h, "+0.0"),
-        Some(theme::CAUTION_AMBER),
+        Some(theme::STATUS_WARN),
         "above the -1 dBTP limit but not a clip"
     );
-    assert_ne!(text_color(&h, "+0.0"), Some(theme::WARNING_RED));
+    assert_ne!(text_color(&h, "+0.0"), Some(theme::STATUS_ERROR));
     let h = with(-1.0);
-    assert_eq!(text_color(&h, "\u{2212}1.0"), Some(theme::TEXT_PRIMARY));
+    assert_eq!(text_color(&h, "\u{2212}1.0"), Some(theme::TEXT));
     let h = with(-6.0);
-    assert_eq!(text_color(&h, "\u{2212}6.0"), Some(theme::TEXT_PRIMARY));
+    assert_eq!(text_color(&h, "\u{2212}6.0"), Some(theme::TEXT));
 }
 
 #[test]
@@ -708,10 +700,7 @@ fn loudness_cells_blank_without_audio() {
         !all.contains(&"CH 1+2".to_string()),
         "a source without audio"
     );
-    assert_eq!(
-        text_color(&h, labels::NO_VALUE),
-        Some(theme::TEXT_SECONDARY)
-    );
+    assert_eq!(text_color(&h, labels::NO_VALUE), Some(theme::TEXT_MUTED));
 
     let mut h = loud(testing::no_audio_file());
     h.run();

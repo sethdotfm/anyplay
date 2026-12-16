@@ -41,12 +41,8 @@ fn error_text_each_failed_state() {
         let label = Fault::new(kind.clone()).label();
         let mut h = error(failed(kind, reason));
         h.run();
-        assert_eq!(text_color(&h, &label), Some(theme::WARNING_RED), "{label}");
-        assert_eq!(
-            text_color(&h, reason),
-            Some(theme::TEXT_SECONDARY),
-            "{label}"
-        );
+        assert_eq!(text_color(&h, &label), Some(theme::STATUS_ERROR), "{label}");
+        assert_eq!(text_color(&h, reason), Some(theme::TEXT_MUTED), "{label}");
         // Centered in the picture area.
         let picture = Regions::of(window()).picture;
         for (t, r) in text_rects(&h) {

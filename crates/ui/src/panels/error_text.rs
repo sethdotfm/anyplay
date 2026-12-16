@@ -44,12 +44,12 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     };
     let label = fault.label();
     let help = permission_help(&fault.kind, Os::current());
-    let mut lines: Vec<(&str, _, _)> = vec![(label.as_str(), &theme::LABEL, theme::WARNING_RED)];
+    let mut lines: Vec<(&str, _, _)> = vec![(label.as_str(), &theme::LABEL, theme::STATUS_ERROR)];
     if !reason.is_empty() {
-        lines.push((reason, &theme::BODY, theme::TEXT_SECONDARY));
+        lines.push((reason, &theme::BODY, theme::TEXT_MUTED));
     }
     if let Some(help) = help {
-        lines.push((help, &theme::BODY, theme::TEXT_SECONDARY));
+        lines.push((help, &theme::BODY, theme::TEXT_MUTED));
     }
     let sizes: Vec<_> = lines
         .iter()
@@ -59,7 +59,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 .size()
         })
         .collect();
-    let total: f32 = sizes.iter().map(|s| s.y).sum::<f32>() + theme::S2 * (lines.len() - 1) as f32;
+    let total: f32 =
+        sizes.iter().map(|s| s.y).sum::<f32>() + theme::SPACE_4 * (lines.len() - 1) as f32;
     let mut y = rect.center().y - total / 2.0;
     for ((t, token, color), size) in lines.into_iter().zip(sizes) {
         text(
@@ -69,6 +70,6 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             token,
             color,
         );
-        y += size.y + theme::S2;
+        y += size.y + theme::SPACE_4;
     }
 }

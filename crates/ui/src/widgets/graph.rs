@@ -10,10 +10,10 @@ pub const HEIGHT: f32 = 96.0;
 const LINE_WIDTH: f32 = 1.5;
 /// Track lines in turn. All grey: a graph carries no state.
 const TRACK_COLORS: [egui::Color32; 4] = [
-    theme::METER_RMS,
-    theme::METER_PEAK,
-    theme::TEXT_SECONDARY,
-    theme::METER_HOLD,
+    theme::AP_METER_RMS,
+    theme::AP_METER_PEAK,
+    theme::TEXT_MUTED,
+    theme::AP_METER_HOLD,
 ];
 
 /// The top of the vertical axis: the largest value, up to a round number.
@@ -41,18 +41,18 @@ pub fn axis_seconds(tracks: &[Vec<f32>], duration: f64) -> usize {
 pub fn show(ui: &mut Ui, tracks: &[Vec<f32>], duration: f64) -> Rect {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::hover());
     let painter = ui.painter();
-    let radius = CornerRadius::same(theme::RADIUS_MD as u8);
-    painter.rect_filled(rect, radius, theme::WINDOW);
+    let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
+    painter.rect_filled(rect, radius, theme::SURFACE_BASE);
     painter.rect_stroke(
         rect,
         radius,
-        Stroke::new(1.0, theme::DIVIDER),
+        Stroke::new(1.0, theme::EDGE_SOFT),
         StrokeKind::Inside,
     );
-    let plot = rect.shrink2(vec2(theme::S2, theme::S2));
+    let plot = rect.shrink2(vec2(theme::SPACE_4, theme::SPACE_4));
     painter.line_segment(
         [plot.left_bottom(), plot.right_bottom()],
-        Stroke::new(1.0, theme::DIVIDER),
+        Stroke::new(1.0, theme::EDGE_SOFT),
     );
     let top = axis_max(tracks);
     let seconds = axis_seconds(tracks, duration);
@@ -73,7 +73,7 @@ pub fn show(ui: &mut Ui, tracks: &[Vec<f32>], duration: f64) -> Rect {
         }
     }
     let axis = format!("{top} {}", labels::MBPS);
-    let galley = painter.layout_no_wrap(axis, font(&theme::METER_SCALE), theme::TEXT_SECONDARY);
-    painter.galley(plot.left_top(), galley, theme::TEXT_SECONDARY);
+    let galley = painter.layout_no_wrap(axis, font(&theme::METER_SCALE), theme::TEXT_MUTED);
+    painter.galley(plot.left_top(), galley, theme::TEXT_MUTED);
     rect
 }

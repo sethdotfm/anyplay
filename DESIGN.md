@@ -2,30 +2,43 @@
 name: AnyPlay
 description: Media verification player. Quiet when normal, loud when not.
 colors:
-  window: "#121212"
-  panel: "#1a1a1a"
-  control: "#262626"
-  control-hover: "#303030"
-  divider: "#2e2e2e"
-  text-primary: "#d6d6d6"
-  text-secondary: "#9a9a9a"
-  text-disabled: "#6b6b6b"
-  video-surround: "#000000"
-  select-cyan: "#4cc2d9"
-  caution-amber: "#e8a33a"
-  warning-red: "#ef5350"
-  on-caution: "#1a1205"
-  on-warning: "#1c0505"
-  on-select: "#06181c"
-  meter-track: "#1f1f1f"
-  meter-peak: "#6e6e6e"
-  meter-rms: "#a8a8a8"
-  meter-hold: "#d6d6d6"
-  alpha-black: "#000000"
-  alpha-white: "#ffffff"
-  alpha-gray: "#808080"
-  alpha-tile-light: "#8c8c8c"
-  alpha-tile-dark: "#595959"
+  surface-base: "#0f1012"
+  surface-sunken: "#0f1012"
+  surface-raised: "#17191c"
+  surface-overlay: "#17191c"
+  surface-control: "#24272c"
+  surface-hover: "#30343a"
+  edge-soft: "#30343a"
+  edge: "#6b727c"
+  edge-hard: "#000000"
+  text: "#ffffff"
+  text-muted: "#a9b0ba"
+  text-disabled: "#ffffff5c"
+  accent: "#45bdf0"
+  accent-hover: "#7dd1f5"
+  current: "#ffffff"
+  latch: "#a9b0ba"
+  text-on-latch: "#17191c"
+  text-on-accent: "#0f1012"
+  status-warn: "#f5d60a"
+  status-warn-fill: "#f5d60a"
+  lamp-warn: "#ffd60a"
+  status-error: "#ff7b7f"
+  lamp-error: "#ff5257"
+  status-idle: "#c59bff"
+  lamp-idle: "#b57bff"
+  status-info: "#45bdf0"
+  confirm: "#5ccf8f"
+  ap-video-surround: "#000000"
+  ap-meter-track: "#1f1f1f"
+  ap-meter-peak: "#6e6e6e"
+  ap-meter-rms: "#a8a8a8"
+  ap-meter-hold: "#d6d6d6"
+  ap-alpha-black: "#000000"
+  ap-alpha-white: "#ffffff"
+  ap-alpha-gray: "#808080"
+  ap-alpha-tile-light: "#8c8c8c"
+  ap-alpha-tile-dark: "#595959"
 typography:
   timecode:
     fontFamily: "Atkinson Hyperlegible Mono"
@@ -60,96 +73,107 @@ typography:
     fontSize: "11px"
     fontWeight: 400
 rounded:
-  sm: "2px"
-  md: "4px"
-  zone: "8px"
+  mark: "4px"
+  control: "8px"
+  panel: "10px"
+  chip: "99px"
 spacing:
-  s1: "4px"
-  s2: "8px"
-  s3: "12px"
-  s4: "16px"
-  s5: "24px"
+  space-1: "2px"
+  space-2: "4px"
+  space-3: "7px"
+  space-4: "9px"
+  space-5: "14px"
+  space-6: "16px"
+  space-7: "18px"
+  space-8: "22px"
+  space-9: "28px"
+  space-10: "38px"
 components:
   button:
-    backgroundColor: "{colors.control}"
-    textColor: "{colors.text-primary}"
+    backgroundColor: "{colors.surface-control}"
+    textColor: "{colors.text}"
     typography: "{typography.button}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.control}"
     height: "48px"
     padding: "0 16px"
   button-hover:
-    backgroundColor: "{colors.control-hover}"
+    backgroundColor: "{colors.surface-hover}"
   button-selected:
-    backgroundColor: "{colors.control}"
-    textColor: "{colors.select-cyan}"
+    backgroundColor: "{colors.latch}"
+    textColor: "{colors.text-on-latch}"
+  tab-selected:
+    textColor: "{colors.current}"
+  tab-line:
+    backgroundColor: "{colors.current}"
+    height: "2px"
   button-transport:
-    backgroundColor: "{colors.control}"
-    textColor: "{colors.text-primary}"
-    rounded: "{rounded.md}"
+    backgroundColor: "{colors.surface-control}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.control}"
     height: "64px"
     width: "72px"
   button-transport-play:
     height: "64px"
     width: "112px"
   button-speed:
-    backgroundColor: "{colors.control}"
-    textColor: "{colors.text-primary}"
+    backgroundColor: "{colors.surface-control}"
+    textColor: "{colors.text}"
     typography: "{typography.readout}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.control}"
     height: "64px"
     width: "64px"
   button-compact:
-    height: "40px"
-    padding: "0 12px"
+    height: "36px"
+    padding: "0 14px"
   button-audio-output:
-    height: "40px"
+    height: "36px"
     width: "200px"
   annunciator-off:
-    backgroundColor: "{colors.window}"
+    backgroundColor: "{colors.surface-base}"
     textColor: "{colors.text-disabled}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.control}"
     height: "40px"
   annunciator:
-    backgroundColor: "{colors.control}"
-    textColor: "{colors.text-primary}"
-    rounded: "{rounded.md}"
+    backgroundColor: "{colors.surface-control}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.control}"
     height: "40px"
   alarm-bar-caution:
-    backgroundColor: "{colors.caution-amber}"
+    backgroundColor: "{colors.lamp-warn}"
     width: "4px"
   alarm-bar-warning:
-    backgroundColor: "{colors.warning-red}"
+    backgroundColor: "{colors.lamp-error}"
     width: "4px"
   alarm-sidebar:
-    backgroundColor: "{colors.panel}"
+    backgroundColor: "{colors.surface-raised}"
     width: "168px"
-    padding: "8px"
+    padding: "9px"
   timeline:
-    backgroundColor: "{colors.control}"
-    rounded: "{rounded.md}"
+    backgroundColor: "{colors.surface-control}"
+    rounded: "{rounded.control}"
     height: "40px"
   timeline-playhead:
-    backgroundColor: "{colors.text-primary}"
+    backgroundColor: "{colors.text}"
     width: "2px"
   timeline-tag:
-    backgroundColor: "{colors.text-primary}"
-    textColor: "{colors.window}"
+    backgroundColor: "{colors.text}"
+    textColor: "{colors.surface-base}"
     typography: "{typography.meter-scale}"
-    rounded: "{rounded.sm}"
+    rounded: "{rounded.mark}"
     height: "16px"
     padding: "0 4px"
   timeline-hover:
-    backgroundColor: "{colors.text-secondary}"
+    backgroundColor: "{colors.text-muted}"
     width: "1px"
   timeline-hover-tag:
-    backgroundColor: "{colors.window}"
-    textColor: "{colors.text-primary}"
+    backgroundColor: "{colors.surface-base}"
+    textColor: "{colors.text}"
     typography: "{typography.meter-scale}"
-    rounded: "{rounded.sm}"
+    rounded: "{rounded.mark}"
     height: "16px"
     padding: "0 4px"
   timeline-tick:
-    backgroundColor: "{colors.text-secondary}"
+    backgroundColor: "{colors.text-muted}"
     height: "6px"
     width: "1px"
   timeline-tick-minor:
@@ -157,28 +181,29 @@ components:
     height: "3px"
     width: "1px"
   readout-cell:
-    backgroundColor: "{colors.window}"
-    rounded: "{rounded.md}"
-    padding: "8px"
+    backgroundColor: "{colors.surface-base}"
+    rounded: "{rounded.control}"
+    padding: "9px"
   menu:
-    backgroundColor: "{colors.panel}"
-    rounded: "{rounded.md}"
-    padding: "8px"
+    backgroundColor: "{colors.surface-overlay}"
+    rounded: "{rounded.panel}"
+    padding: "9px"
     maxWidth: "480px"
-    margin: "8px"
+    margin: "9px"
   scroll-bar:
-    backgroundColor: "{colors.window}"
-    rounded: "{rounded.sm}"
-    width: "8px"
+    backgroundColor: "{colors.surface-base}"
+    rounded: "{rounded.mark}"
+    width: "10px"
+    padding: "3px"
   scroll-bar-handle:
-    backgroundColor: "{colors.text-secondary}"
-    rounded: "{rounded.sm}"
+    backgroundColor: "{colors.edge}"
+    rounded: "{rounded.mark}"
   scroll-bar-handle-hover:
-    backgroundColor: "{colors.text-primary}"
+    backgroundColor: "{colors.text-muted}"
   channel-label-solo:
-    backgroundColor: "{colors.select-cyan}"
-    textColor: "{colors.on-select}"
-    rounded: "{rounded.sm}"
+    backgroundColor: "{colors.latch}"
+    textColor: "{colors.text-on-latch}"
+    rounded: "{rounded.mark}"
   right-column:
     width: "560px"
   right-column-min:
@@ -188,21 +213,21 @@ components:
   column-handle:
     width: "8px"
   column-handle-hover:
-    backgroundColor: "{colors.text-secondary}"
+    backgroundColor: "{colors.text-muted}"
   meter-bar-min:
     height: "120px"
   button-alpha-view:
-    height: "40px"
+    height: "36px"
     width: "152px"
   alpha-tile:
-    backgroundColor: "{colors.alpha-tile-light}"
+    backgroundColor: "{colors.ap-alpha-tile-light}"
     height: "16px"
     width: "16px"
 ---
 
 # Design System: AnyPlay
 
-Target design: `docs/design/ux-revision.md` (revision 2, adopted 2026-12-15) with its render `docs/design/mock-revised.html`. Styling follows Belay Lab UI (revision section H). Ticket 090 swaps the tokens first, then tickets 075 to 089 build the rest and move each part into this file, with its tokens, as they land. Until a part lands, this file describes the build and the revision describes the target.
+Target design: `docs/design/ux-revision.md` (revision 2, adopted 2026-12-15) with its render `docs/design/mock-revised.html`. Styling follows Belay Lab UI (revision section H). Ticket 090 swapped the tokens to the Belay dark values. Tickets 075 to 089 build the rest and move each part into this file, with its tokens, as they land. Until a part lands, this file describes the build and the revision describes the target.
 
 Reference render of the build: `docs/design/mock.html` (serve `docs/design/` over HTTP; states `#main`, `#normal`, `#empty`, `#drop`, `#live`, `#speed`, `#alpha`, `#options`). All values in it are synthetic. Egui code keeps these tokens in `crates/ui/src/theme.rs`; that file and this one change together.
 
@@ -210,50 +235,54 @@ Reference render of the build: `docs/design/mock.html` (serve `docs/design/` ove
 
 **Creative North Star: "The dark cockpit"**
 
-AnyPlay follows the dark cockpit rule from aircraft flight decks: when every system is normal, the panel is dark and quiet; a light comes on only when the operator must act or know. The window is neutral grey with no hue, so it never biases the colour judgement the operator makes on the video next to it. Colour is a state vocabulary, never decoration.
+AnyPlay follows the dark cockpit rule from aircraft flight decks: when every system is normal, the panel is dark and quiet; a light comes on only when the operator must act or know. The window is a cool neutral grey (Belay Lab UI dark surfaces), so it does not bias the colour judgement the operator makes on the video next to it. Colour is a state vocabulary, never decoration.
 
 The density is that of a measuring instrument: many labelled numbers, each with a unit, set in a hyperlegible face with tabular figures. Controls are large because the operator uses them during playback without looking for them. Wording follows ASD-STE100: short words, one meaning per word, approved verbs.
 
 The rejected look: the consumer media player with full-bleed video, floating translucent controls and stats hidden in a drawer.
 
 **Key characteristics:**
-- Chroma-free greys for all chrome.
-- Three state colours: cyan (operator selection), amber (caution), red (warning).
+- Neutral greys for all chrome.
+- One accent (cyan) for focus and items selected to act on. Two state colours: warn yellow (caution) and error red (warning). Idle purple and info are kept for later use.
 - Every number in a mono face with a unit.
-- No shadows, no gradients, no blur, no animation except state change.
-- Minimum control height 40px; transport controls 64px.
+- No gradients, no blur, no animation except state change. The only shadow is the hard 6px block under an overlay.
+- Control height 36px; transport controls 64px (`ap-transport-h`).
 
 ## Colors
 
-Restrained, by function: neutrals carry the whole window, three state colours carry meaning only.
+Restrained, by function: neutrals carry the whole window, a few state colours carry meaning only. Values are the dark values of Belay Lab UI (commit `ed309eca7de6`, density 2).
 
-### State
-- **Selection cyan** (#4cc2d9): the operator's active choice. Selected mode button text and border, soloed channel label, monitor pair markers, focus ring, hovered drop zone. Never a fault.
-- **Caution amber** (#e8a33a): a condition the operator must check. Silent channel, true peak above the limit (default −1 dBTP), colour tags assumed, dropped frames.
-- **Warning red** (#ef5350): a condition that is wrong. Clip (sample peak at or above −0.1 dBFS; integer PCM never decodes to exactly 0), decode error, file not readable.
+### Accent and state
+- **Accent** (#45bdf0, hover #7dd1f5): focus, and items the operator selects to act on (a hovered drop zone, the IN to OUT range, a pressed sidebar entry). Never a fault, and never a location or a value.
+- **Current** (#ffffff): the location. The selected tab: white text and a 2px white line, no fill.
+- **Latch** (#a9b0ba, ink `text-on-latch` #17191c): a value that is on. Latched buttons and segments, the selected meter mode, the open SPEED menu, the soloed channel label. The monitor marks L and R use `current`.
+- **Status warn** (#f5d60a, lamp #ffd60a): a condition the operator must check. Silent channel, true peak above the limit (default −1 dBTP), colour tags assumed, dropped frames.
+- **Status error** (#ff7b7f, lamp #ff5257): a condition that is wrong. Clip (sample peak at or above −0.1 dBFS; integer PCM never decodes to exactly 0), decode error, file not readable.
+- **Lamps**: the alarm level bar and the timeline fault marks use `lamp-warn` and `lamp-error`. Text uses `status-warn` and `status-error`.
+- **Idle** (#c59bff) and **info** (#45bdf0), **confirm** (#5ccf8f): kept for later use. Nothing draws them yet.
 
 ### Neutral
-- **Window** (#121212): main background.
-- **Panel** (#1a1a1a): top bar, transport bar, right column.
-- **Control** (#262626) and **Control hover** (#303030): buttons, timeline track.
-- **Divider** (#2e2e2e): 1px lines between regions and around controls.
-- **Text primary** (#d6d6d6): values and button labels. Not pure white: the room is dim.
-- **Text secondary** (#9a9a9a): field names, units, scales. 6.6:1 on window.
-- **Text disabled** (#6b6b6b): disabled controls, the dark annunciator and the minor ticks of the timeline only. Never for information the operator must read.
-- **Video surround** (#000000): letterbox around the picture.
+- **Surface base** (#0f1012): main background, input wells. `surface-sunken` has the same value.
+- **Surface raised** and **overlay** (#17191c): top bar, transport bar, right column; menus.
+- **Surface control** (#24272c) and **surface hover** (#30343a): buttons, timeline track.
+- **Edge soft** (#30343a): 1px lines between regions. **Edge** (#6b727c): the 1px outline of a control. **Edge hard** (#000000): the 1px rim of a panel or overlay.
+- **Text** (#ffffff): values and button labels.
+- **Text muted** (#a9b0ba): field names, units, scales. 8.7:1 on surface base.
+- **Text disabled** (white at 36%): disabled controls, the dark annunciator and the minor ticks of the timeline only. Never for information the operator must read.
+- **Video surround** (`ap-video-surround`, #000000): letterbox around the picture.
 
 ### Meters
-- **Track** (#1f1f1f), **Peak** (#6e6e6e), **RMS** (#a8a8a8, inner half-width bar), **Peak hold** (#d6d6d6, 2px line). The bar stays grey for any healthy level, so a good file peaking at −3 dBFS shows no colour. The part of the bar above the true-peak limit is amber; a clipped channel's top segment and clip light are red.
+App tokens, because the kit has no meter colours. **Track** (`ap-meter-track` #1f1f1f), **Peak** (`ap-meter-peak` #6e6e6e), **RMS** (`ap-meter-rms` #a8a8a8, inner half-width bar), **Peak hold** (`ap-meter-hold` #d6d6d6, 2px line). The bar stays grey for any healthy level, so a good file peaking at −3 dBFS shows no colour. The part of the bar above the true-peak limit is yellow; a clipped channel's top segment and clip light are red.
 
 ### Alpha backdrops
 What shows behind the transparent pixels of a picture with alpha. These are part of the picture, not the chrome, so they may be lighter than any chrome grey.
-- **Checkerboard** (default): 16px squares of **tile light** (#8c8c8c) and **tile dark** (#595959). Mid greys, so neither a light nor a dark edge hides in it, and the dim room stays dim.
+- **Checkerboard** (default): 16px squares of **tile light** (`ap-alpha-tile-light` #8c8c8c) and **tile dark** (`ap-alpha-tile-dark` #595959). Mid greys, so neither a light nor a dark edge hides in it, and the dim room stays dim.
 - **Black** (#000000), **White** (#ffffff, pure white so an edge can be checked against it), **Gray** (#808080, half code value).
 
 ### Named rules
-**The dark cockpit rule.** In the normal state no colour other than grey is on screen, except the operator's own selections in cyan. If a screenshot of a good file shows amber or red, it is a bug.
+**The dark cockpit rule.** In the normal state no colour other than grey is on screen, except the accent on focus and on items the operator selected to act on. If a screenshot of a good file shows yellow or red, it is a bug.
 
-**The two-signal rule.** Colour never works alone. Every amber or red state also shows a text label ("CH 7 NO SIGNAL", "CLIP", "ASSUMED").
+**The two-signal rule.** Colour never works alone. Every yellow or red state also shows a text label ("CH 7 NO SIGNAL", "CLIP", "ASSUMED").
 
 ## Typography
 
@@ -286,39 +315,39 @@ Reference window 1440 × 900; minimum 1280 × 720.
 - **Drop overlay**: the whole window splits into two equal zones, PLAY IN THIS WINDOW and OPEN NEW WINDOW.
 - **Empty state**: OPEN FILE and OPEN CAMERA buttons (64px), one line of help.
 
-Spacing is a 4px grid: 4, 8, 12, 16, 24. Meter bars share the column width: 16 channels at about 29px each, 32 channels at about 13px each at the default width; the full bar is the click target.
+Spacing follows the Belay scale at density 2: `space-1` to `space-10` are 2, 4, 7, 9, 14, 16, 18, 22, 28 and 38px. The old 4, 8, 12, 16, 24 map to `space-2`, `space-4`, `space-5`, `space-6` and `space-8` (4, 9, 14, 16, 22px). Meter bars share the column width: 16 channels at about 29px each, 32 channels at about 13px each at the default width; the full bar is the click target.
 
 ## Elevation & Depth
 
-Flat. No shadows. Depth comes only from the three neutral layers (window, panel, control) and 1px dividers. The drop overlay is the only layer over content, and it is an opaque dim, not a blur.
+Flat. Depth comes from the neutral layers (surface base, raised, control) and 1px edges. Panels have a 1px `edge-hard` rim. An overlay (a menu) has the rim plus the kit shadow, a 6px hard block with no blur. The drop overlay is an opaque dim, not a blur.
 
 ## Shapes
 
-Radius 4px on controls and cells, 2px on small tags and channel labels, 8px on drop zones. No pills, no circles except the clip light.
+Radius 8px (`control`) on buttons, cells and inputs, 10px (`panel`) on menus and drop zones, 4px (`mark`) on small tags and channel labels, 99px (`chip`) kept for later use. No circles except the clip light.
 
 ## Components
 
-- **Button**: 48px default, 40px compact (top bar, tabs, mode row), 64px transport. States: default, hover (lighter control), pressed (control-hover plus 1px text-primary border), selected (cyan text and border), focus (2px cyan ring, 2px offset), disabled (disabled text, no hover).
-- **Alarm sidebar (annunciators)**: a 168px panel column with 8px padding, one annunciator per row, newest at the top, 8px between rows. It stays when no alarm is active and shows one dark "NO ALARM" annunciator, so the picture does not move. An annunciator is a control-grey row, at least 40px high, with a 4px amber or red level bar on its left edge, the STE label in text-primary (it wraps when long) and, under it, the time of the first occurrence in Mono text-secondary when the state has one. Pressing it opens the panel or seeks to the time of the fault. When the rows do not fit, the column scrolls; there is no "+n MORE".
-- **Menu**: the list under OPEN, the live input selectors and AUDIO OUTPUT. A panel-colored box with a 1px divider border and 8px padding around rows of buttons. It opens below its control, or above when there is more room there, and keeps 8px from every window edge. Width: at least the control's width, at most 480px. When the rows do not fit, the menu scrolls with a visible scroll bar and opens with the selected row in view.
-- **Scroll bar**: 8px wide, a window-colored track and a text-secondary handle with radius 2px; the handle is text-primary while hovered or dragged. Always visible when the content does not fit, never floating over it.
+- **Button**: 48px default (goes away in a later ticket), 36px compact (`control-h`: top bar, tabs, mode row), 64px transport (`ap-transport-h`). A raised `surface-control` block with a 1px `edge` outline and 8px radius. States: default, hover (`surface-hover`), pressed (hover fill plus 1px `text` border), latched (`latch` fill and border, `text-on-latch` ink, no accent), focus (2px accent ring, 2px offset, never removed), disabled (disabled text, no hover). The selected tab is not latched: it uses `current`, white text and a 2px white line.
+- **Alarm sidebar (annunciators)**: a 168px panel column with 9px padding, one annunciator per row, newest at the top, 9px between rows. It stays when no alarm is active and shows one dark "NO ALARM" annunciator, so the picture does not move. An annunciator is a control-grey row, at least 40px high, with a 4px `lamp-warn` or `lamp-error` level bar on its left edge, the STE label in `text` (it wraps when long) and, under it, the time of the first occurrence in Mono `text-muted` when the state has one. Pressing it opens the panel or seeks to the time of the fault. When the rows do not fit, the column scrolls; there is no "+n MORE".
+- **Menu**: the list under OPEN, the live input selectors and AUDIO OUTPUT. An overlay box (`surface-overlay`) with a 1px `edge-hard` rim, 10px radius, the kit shadow and 9px padding around rows of buttons. It opens below its control, or above when there is more room there, and keeps 9px from every window edge. Width: at least the control's width, at most 480px. When the rows do not fit, the menu scrolls with a visible scroll bar and opens with the selected row in view.
+- **Scroll bar**: 10px wide with a 3px inset, a `surface-base` track and an `edge` handle with radius 4px; the handle is `text-muted` while hovered or dragged. Always visible when the content does not fit, never floating over it.
 - **Long labels**: a label that does not fit its button ends with an ellipsis ("…") and hover shows the full text. File and device names cut in the middle instead, so the distinguishing end stays visible.
-- **Speed button**: 64 × 64px at the right end of the transport band. The SPEED caption (label, text-secondary) sits over the value (readout, text-primary); a value wider than the button, such as −2.75×, drops to the data size. Button states apply; it shows the selected state while its menu is open, and the cursor is a horizontal resize arrow during a drag. Drag changes the speed in 0.25× steps, click opens the speed menu above the button (48px default buttons in a panel with a 1px divider border), double click sets 1×.
-- **Meter channel**: clip light, bar (peak, RMS, hold, −20 dBFS reference line), channel number, monitor marker (L/R). Silent channel: number in amber. Muted: bar at 35% and number struck through. Soloed: number on cyan.
+- **Speed button**: 64 × 64px at the right end of the transport band. The SPEED caption (label, text-muted) sits over the value (readout, text); a value wider than the button, such as −2.75×, drops to the data size. Button states apply; it shows the latched state while its menu is open, and the cursor is a horizontal resize arrow during a drag. Drag changes the speed in 0.25× steps, click opens the speed menu above the button (48px default buttons in an overlay), double click sets 1×.
+- **Meter channel**: clip light, bar (peak, RMS, hold, −20 dBFS reference line), channel number, monitor marker (L/R). Silent channel: number in `status-warn`. Muted: bar at 35% and number struck through. Soloed: number on the `latch` fill. The monitor markers L and R are `current`.
 - **Mode row**: SOLO, MUTE, MONITOR, RESET. The selected mode decides what a press on a channel does.
-- **Column handle**: no mark in the normal state, only the 1px divider. Hover and drag show a 2px text-secondary line and the horizontal resize pointer.
-- **Loudness cell**: caption, Mono value, unit. True peak turns amber above the limit and red at clip.
-- **Readout table**: field name in secondary text, value right-aligned in Mono. A caution tag ("ASSUMED") sits after the value in amber.
-- **Timeline**: 40px track in the 56px band, played part in control-hover, fault marks as 3px coloured ticks on the top edge.
-  - **Playhead**: 2px text-primary line with a small downward cap, from the top of the band to 4px below the track. On it sits the **playhead tag** (16px, text-primary fill, window text, meter-scale Mono): the timecode, then " · " and the frame number when known ("~" when approximate). The tag sits at the top of the band, over the top 8px of the track, and stops at the track ends so it never leaves the band; the line stays at the true time. During a scrub the playhead and its tag show the scrub time.
-  - **Hover**: while the pointer is over the track and no scrub is held, a 1px text-secondary line follows it, with a **hover tag** (16px, window fill, text-primary text) that shows the timecode under the pointer. The playhead tag draws over it where they meet.
-  - **Ruler**: major ticks (1px × 6px, text-secondary) at each labelled time inside the file, minor ticks (1px × 3px, text-disabled) between them, both on the bottom edge. Labels start 4px right of their tick.
-  - **Elapsed and remaining**: meter-scale Mono in text-secondary under the tags, elapsed at the left end of the track, remaining with a minus sign at the right end. Same format as the tick labels.
+- **Column handle**: no mark in the normal state, only the 1px divider. Hover and drag show a 2px `text-muted` line and the horizontal resize pointer.
+- **Loudness cell**: caption, Mono value, unit. True peak turns yellow above the limit and red at clip.
+- **Readout table**: field name in secondary text, value right-aligned in Mono. A caution tag ("ASSUMED") sits after the value in `status-warn`.
+- **Timeline**: 40px track in the 56px band, played part in `surface-hover`, fault marks as 3px ticks on the top edge in `lamp-warn` or `lamp-error`.
+  - **Playhead**: 2px text line with a small downward cap, from the top of the band to 4px below the track. On it sits the **playhead tag** (16px, text fill, `surface-base` text, meter-scale Mono): the timecode, then " · " and the frame number when known ("~" when approximate). The tag sits at the top of the band, over the top 8px of the track, and stops at the track ends so it never leaves the band; the line stays at the true time. During a scrub the playhead and its tag show the scrub time.
+  - **Hover**: while the pointer is over the track and no scrub is held, a 1px text-muted line follows it, with a **hover tag** (16px, `surface-base` fill, text text) that shows the timecode under the pointer. The playhead tag draws over it where they meet.
+  - **Ruler**: major ticks (1px × 6px, text-muted) at each labelled time inside the file, minor ticks (1px × 3px, text-disabled) between them, both on the bottom edge. Labels start 4px right of their tick.
+  - **Elapsed and remaining**: meter-scale Mono in text-muted under the tags, elapsed at the left end of the track, remaining with a minus sign at the right end. Same format as the tick labels.
   - The unplayed part stays plain: the view model has no buffered or measured range to show.
-- **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; amber outline when a value is assumed.
-- **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; amber outline when a value is assumed. A track with alpha adds a grey "ALPHA" tag.
-- **Alpha view**: a compact button (152 × 40px) at the top right of the picture, 12px in from both edges, shown only for a track with alpha. Its text is the current view: FILL (default, grey), KEY or FILL + KEY (selected, cyan). A press or the A key goes to the next view. FILL + KEY splits the picture area into two equal halves, fill left and key right, each letterboxed in black. The key is the alpha as grey: white is opaque, black is transparent.
-- **Setting toggle**: a compact button that is selected (cyan text and border) while its setting is on and default grey while it is off. The label never changes, so ON and OFF words are not needed. A press changes the setting and saves it at once; there is no settings sheet. One settings list is open at a time.
+- **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; yellow outline when a value is assumed.
+- **Video badges**: colour space, range and SDR/HDR in small outlined tags at the top left of the picture; yellow outline when a value is assumed. A track with alpha adds a grey "ALPHA" tag.
+- **Alpha view**: a compact button (152 × 36px) at the top right of the picture, 12px in from both edges, shown only for a track with alpha. Its text is the current view: FILL (default, grey), KEY or FILL + KEY (latched). A press or the A key goes to the next view. FILL + KEY splits the picture area into two equal halves, fill left and key right, each letterboxed in black. The key is the alpha as grey: white is opaque, black is transparent.
+- **Setting toggle**: a compact button that is latched while its setting is on and default grey while it is off. The label never changes, so ON and OFF words are not needed. A press changes the setting and saves it at once; there is no settings sheet. One settings list is open at a time.
 
 ## Do's and Don'ts
 
@@ -327,5 +356,5 @@ Radius 4px on controls and cells, 2px on small tags and channel labels, 8px on d
 - Do show units and the source of each value (header or measured).
 - Don't add shadows, gradients, blur, glow, or animation that does not show a state change.
 - Don't tint the chrome. Any hue in the UI changes how the operator sees the picture.
-- Don't use amber or red for selection, or cyan for faults.
+- Don't use yellow or red for selection, or the accent for faults, locations or values.
 - Don't hide stats in a drawer or behind hover.

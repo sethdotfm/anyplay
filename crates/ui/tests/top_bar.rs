@@ -16,7 +16,7 @@ fn bar<'a>(vm: ViewModel, size: [f32; 2]) -> Harness<'a, Panel> {
 }
 
 fn is_state_color(c: egui::Color32) -> bool {
-    [theme::CAUTION_AMBER, theme::WARNING_RED, theme::SELECT_CYAN].contains(&c)
+    [theme::STATUS_WARN, theme::STATUS_ERROR, theme::ACCENT].contains(&c)
 }
 
 #[test]
@@ -282,7 +282,7 @@ fn top_bar_has_setting_toggles() {
     let mut xs = Vec::new();
     for t in TOGGLES {
         let r = h.get_by_label(t).rect();
-        assert_eq!(r.height(), theme::BUTTON_COMPACT_HEIGHT, "{t}");
+        assert_eq!(r.height(), theme::CONTROL_H, "{t}");
         assert!(r.left() > name.right() && r.right() < close.left(), "{t}");
         assert!(r.left() > open.right(), "{t}");
         xs.push(r.left());
@@ -292,22 +292,22 @@ fn top_bar_has_setting_toggles() {
     xs.push(audio.left());
     xs.push(alpha.left());
     xs.push(close.left());
-    assert_eq!(alpha.height(), theme::BUTTON_COMPACT_HEIGHT);
+    assert_eq!(alpha.height(), theme::CONTROL_H);
     assert!(xs.windows(2).all(|w| w[0] < w[1]), "{xs:?}");
     assert_eq!(audio.width(), theme::BUTTON_AUDIO_OUTPUT_WIDTH);
-    assert_eq!(audio.height(), theme::BUTTON_COMPACT_HEIGHT);
+    assert_eq!(audio.height(), theme::CONTROL_H);
 
-    // A setting that is on is selected: cyan text and border. Off stays grey.
+    // A setting that is on is latched: fill and ink, never the accent. Off stays grey.
     assert_eq!(
         text_color(&h, labels::HARDWARE_DECODE),
-        Some(theme::SELECT_CYAN)
+        Some(theme::TEXT_ON_LATCH)
     );
     let hw = h.get_by_label(labels::HARDWARE_DECODE).rect();
-    assert!(strokes_at(&h, hw).contains(&theme::SELECT_CYAN));
+    assert!(strokes_at(&h, hw).contains(&theme::LATCH));
     for t in [labels::PLAY_ON_OPEN, labels::COLOR_CORRECTION] {
-        assert_eq!(text_color(&h, t), Some(theme::TEXT_PRIMARY), "{t}");
+        assert_eq!(text_color(&h, t), Some(theme::TEXT), "{t}");
         let r = h.get_by_label(t).rect();
-        assert!(!strokes_at(&h, r).contains(&theme::SELECT_CYAN), "{t}");
+        assert!(!strokes_at(&h, r).contains(&theme::ACCENT), "{t}");
     }
     assert!(h.query_by_label(labels::OPTIONS).is_none());
 
@@ -446,7 +446,7 @@ fn narrow_top_bar_folds_into_options_menu() {
     let options = h.get_by_label(labels::OPTIONS).rect();
     let close = h.get_by_label(labels::CLOSE).rect();
     assert!(options.right() < close.left());
-    assert_eq!(options.height(), theme::BUTTON_COMPACT_HEIGHT);
+    assert_eq!(options.height(), theme::CONTROL_H);
 
     // OPTIONS holds the same controls. A toggle keeps the menu open.
     press_at(&mut h, options.center());
@@ -454,14 +454,14 @@ fn narrow_top_bar_folds_into_options_menu() {
         h.state().actions.is_empty(),
         "opening the menu is view state"
     );
-    assert_eq!(text_color(&h, labels::OPTIONS), Some(theme::SELECT_CYAN));
+    assert_eq!(text_color(&h, labels::OPTIONS), Some(theme::TEXT_ON_LATCH));
     for t in TOGGLES {
         let r = h.get_by_label(t).rect();
         assert!(r.top() > options.bottom(), "{t} is not in the menu");
     }
     assert_eq!(
         text_color(&h, labels::HARDWARE_DECODE),
-        Some(theme::SELECT_CYAN)
+        Some(theme::TEXT_ON_LATCH)
     );
     let p = h.get_by_label(labels::COLOR_CORRECTION).rect().center();
     press_at(&mut h, p);
@@ -543,7 +543,7 @@ fn settings_sheet_sets_alpha_background() {
     let mut h = bar(devices_model(), W1440);
     h.run();
     let control = h.get_by_label(labels::CHECKERBOARD).rect();
-    assert_eq!(control.height(), theme::BUTTON_COMPACT_HEIGHT);
+    assert_eq!(control.height(), theme::CONTROL_H);
     // The default is the checkerboard, and the list starts closed.
     assert!(h.query_by_label(labels::WHITE).is_none());
 

@@ -12,7 +12,7 @@ use egui::{
 /// The menu border, inside the menu rect.
 const BORDER: f32 = 1.0;
 /// Room the solid scroll bar takes from the rows: the bar and its gap to them.
-const SCROLL_BAR_ROOM: f32 = theme::SCROLL_BAR_WIDTH + theme::S1;
+const SCROLL_BAR_ROOM: f32 = theme::SCROLL_BAR_WIDTH + theme::SCROLL_BAR_INSET;
 
 pub struct Item<'a> {
     label: &'a str,
@@ -63,8 +63,8 @@ pub struct Outcome {
 /// than the margin token to a window edge, so a tall menu gets the room and scrolls.
 pub fn place(anchor: Rect, content: Vec2, window: Rect) -> Rect {
     let m = theme::MENU_EDGE_MARGIN;
-    let below_top = anchor.bottom() + theme::S1;
-    let above_bottom = anchor.top() - theme::S1;
+    let below_top = anchor.bottom() + theme::SPACE_2;
+    let above_bottom = anchor.top() - theme::SPACE_2;
     let room_below = (window.bottom() - m - below_top).max(0.0);
     let room_above = (above_bottom - window.top() - m).max(0.0);
     let down = content.y <= room_below || room_below >= room_above;
@@ -121,7 +121,7 @@ impl<'a> Menu<'a> {
         self
     }
 
-    /// Drawn in cyan, and in view when the menu opens.
+    /// Drawn latched, and in view when the menu opens.
     pub fn selected(mut self, selected: Option<usize>) -> Self {
         self.selected = selected;
         self
@@ -141,7 +141,7 @@ impl<'a> Menu<'a> {
     pub fn show(self, ui: &mut Ui) -> Outcome {
         let ctx = ui.ctx().clone();
         let edge = theme::MENU_PAD + BORDER;
-        let gap = theme::S2;
+        let gap = theme::SPACE_4;
         let row = self.size.height();
         let n = self.items.len() as f32;
         let rows_height = (n * row + (n - 1.0) * gap).max(0.0);
@@ -153,7 +153,7 @@ impl<'a> Menu<'a> {
                     .layout_no_wrap(
                         item.label.to_owned(),
                         super::font(&theme::BUTTON),
-                        theme::TEXT_PRIMARY,
+                        theme::TEXT,
                     )
                     .size()
                     .x
@@ -204,9 +204,10 @@ impl<'a> Menu<'a> {
             .constrain(false)
             .show(&ctx, |ui| {
                 Frame::new()
-                    .fill(theme::PANEL)
-                    .stroke(Stroke::new(BORDER, theme::DIVIDER))
-                    .corner_radius(CornerRadius::same(theme::RADIUS_MD as u8))
+                    .fill(theme::SURFACE_OVERLAY)
+                    .stroke(Stroke::new(BORDER, theme::EDGE_HARD))
+                    .shadow(theme::OVERLAY_SHADOW)
+                    .corner_radius(CornerRadius::same(theme::RADIUS_PANEL as u8))
                     .inner_margin(theme::MENU_PAD as i8)
                     .show(ui, |ui| {
                         // The area keeps last frame's size as the room for its content, so a menu
@@ -266,20 +267,20 @@ impl<'a> Menu<'a> {
 fn style_scroll_bar(ui: &mut Ui) {
     ui.spacing_mut().scroll = ScrollStyle {
         bar_width: theme::SCROLL_BAR_WIDTH,
-        bar_inner_margin: theme::S1,
+        bar_inner_margin: theme::SCROLL_BAR_INSET,
         bar_outer_margin: 0.0,
-        handle_min_length: theme::S5,
+        handle_min_length: theme::SPACE_8,
         ..ScrollStyle::solid()
     };
     // DESIGN.md allows no animation but state change.
     ui.style_mut().scroll_animation = ScrollAnimation::none();
     let v = ui.visuals_mut();
-    v.extreme_bg_color = theme::WINDOW;
+    v.extreme_bg_color = theme::SURFACE_BASE;
     let w = &mut v.widgets;
-    w.inactive.bg_fill = theme::TEXT_SECONDARY;
-    w.hovered.bg_fill = theme::TEXT_PRIMARY;
-    w.active.bg_fill = theme::TEXT_PRIMARY;
+    w.inactive.bg_fill = theme::EDGE;
+    w.hovered.bg_fill = theme::TEXT_MUTED;
+    w.active.bg_fill = theme::TEXT_MUTED;
     for state in [&mut w.inactive, &mut w.hovered, &mut w.active] {
-        state.corner_radius = CornerRadius::same(theme::RADIUS_SM as u8);
+        state.corner_radius = CornerRadius::same(theme::RADIUS_MARK as u8);
     }
 }

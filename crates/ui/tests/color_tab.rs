@@ -11,7 +11,7 @@ use egui_kittest::Harness;
 const SIZE: [f32; 2] = [1440.0, 1500.0];
 
 fn is_amber(c: Color32) -> bool {
-    c == theme::CAUTION_AMBER
+    c == theme::STATUS_WARN
 }
 
 fn color_tab<'a>(vm: ViewModel) -> Harness<'a, Panel> {
@@ -97,9 +97,9 @@ fn color_tab_not_set_and_assumed() {
     let h = color_tab(untagged());
     assert_eq!(count(&h, labels::NOT_SET), 4);
     assert_eq!(count(&h, labels::ASSUMED), 4);
-    assert_eq!(text_color(&h, labels::NOT_SET), Some(theme::CAUTION_AMBER));
-    assert_eq!(text_color(&h, labels::ASSUMED), Some(theme::CAUTION_AMBER));
-    assert_eq!(text_color(&h, "BT.1886"), Some(theme::CAUTION_AMBER));
+    assert_eq!(text_color(&h, labels::NOT_SET), Some(theme::STATUS_WARN));
+    assert_eq!(text_color(&h, labels::ASSUMED), Some(theme::STATUS_WARN));
+    assert_eq!(text_color(&h, "BT.1886"), Some(theme::STATUS_WARN));
     // The player value sits right of the file value, in the same row.
     let rects = text_rects(&h);
     let range = rects.iter().find(|(t, _)| t == labels::RANGE).unwrap().1;
@@ -131,7 +131,7 @@ fn color_tab_hdr_values() {
     // No side data: the word NONE, in grey.
     let h = color_tab(tagged());
     assert_eq!(count(&h, labels::NONE), 2);
-    assert_eq!(text_color(&h, labels::NONE), Some(theme::TEXT_SECONDARY));
+    assert_eq!(text_color(&h, labels::NONE), Some(theme::TEXT_MUTED));
 }
 
 #[test]
@@ -142,7 +142,7 @@ fn color_tab_display_row() {
     assert_eq!(count(&h, labels::DISPLAY), 1);
     assert_eq!(
         text_color(&h, labels::TONE_MAPPED_TO_SDR),
-        Some(theme::CAUTION_AMBER)
+        Some(theme::STATUS_WARN)
     );
     assert_eq!(count(&h, labels::DISPLAY_CORRECTION_ON), 0);
 
@@ -204,9 +204,9 @@ fn badges_normal() {
         badge(labels::SDR, false),
     ]);
     for text in ["BT.709", "LIMITED", labels::SDR] {
-        assert_eq!(text_color(&h, text), Some(theme::TEXT_SECONDARY));
+        assert_eq!(text_color(&h, text), Some(theme::TEXT_MUTED));
         let r = tag_rect(&h, text);
-        assert_eq!(strokes_at(&h, r), [theme::TEXT_SECONDARY]);
+        assert_eq!(strokes_at(&h, r), [theme::TEXT_MUTED]);
     }
     // In a row, left to right, from the top left of the picture.
     let a = tag_rect(&h, "BT.709");
@@ -228,14 +228,14 @@ fn badges_assumed() {
         badge("LIMITED", true),
         badge(labels::SDR, false),
     ]);
-    assert_eq!(text_color(&h, "BT.709"), Some(theme::CAUTION_AMBER));
+    assert_eq!(text_color(&h, "BT.709"), Some(theme::STATUS_WARN));
     assert_eq!(
         strokes_at(&h, tag_rect(&h, "LIMITED")),
-        [theme::CAUTION_AMBER]
+        [theme::STATUS_WARN]
     );
     assert_eq!(
         strokes_at(&h, tag_rect(&h, labels::SDR)),
-        [theme::TEXT_SECONDARY]
+        [theme::TEXT_MUTED]
     );
 }
 
@@ -247,11 +247,11 @@ fn badges_hdr() {
     ]);
     assert_eq!(
         text_color(&h, labels::HDR_TONE_MAPPED),
-        Some(theme::CAUTION_AMBER)
+        Some(theme::STATUS_WARN)
     );
     assert_eq!(
         strokes_at(&h, tag_rect(&h, labels::HDR_TONE_MAPPED)),
-        [theme::CAUTION_AMBER]
+        [theme::STATUS_WARN]
     );
 }
 

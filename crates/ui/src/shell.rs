@@ -240,7 +240,7 @@ fn fill(ui: &Ui, rect: Rect, color: Color32) {
 
 fn divider(ui: &Ui, from: Pos2, to: Pos2) {
     ui.painter()
-        .line_segment([from, to], Stroke::new(1.0, theme::DIVIDER));
+        .line_segment([from, to], Stroke::new(1.0, theme::EDGE_SOFT));
 }
 
 /// The drag handle on the right column's left edge. It works in every state, because it only moves the layout.
@@ -293,10 +293,10 @@ impl Shell {
         let empty_state = vm.session == Session::Empty;
         let mut cx = Cx::new(vm, &mut self.view, &mut actions);
 
-        ui.painter().rect_filled(window, 0.0, theme::WINDOW);
+        ui.painter().rect_filled(window, 0.0, theme::SURFACE_BASE);
 
         // The top bar keeps its own enabled states, because OPEN and the settings work in the Empty state.
-        fill(ui, regions.top_bar, theme::PANEL);
+        fill(ui, regions.top_bar, theme::SURFACE_RAISED);
         // PANEL: top_bar
         let mut top = child_ui(ui, regions.top_bar, true);
         top_bar::show(&mut top, &mut cx, regions.top_bar);
@@ -307,9 +307,9 @@ impl Shell {
         );
 
         let picture_fill = if empty_state {
-            theme::WINDOW
+            theme::SURFACE_BASE
         } else {
-            theme::VIDEO_SURROUND
+            theme::AP_VIDEO_SURROUND
         };
         fill(ui, regions.picture, picture_fill);
         let mut picture = child_ui(ui, regions.picture, true);
@@ -323,7 +323,7 @@ impl Shell {
         }
 
         // The other regions are disabled in the Empty state and keep their place.
-        fill(ui, regions.alarms, theme::PANEL);
+        fill(ui, regions.alarms, theme::SURFACE_RAISED);
         // PANEL: alarm_sidebar
         let mut alarms = child_ui(ui, regions.alarms, !empty_state);
         alarm_sidebar::show(&mut alarms, &mut cx, regions.alarms);
@@ -333,7 +333,7 @@ impl Shell {
             regions.alarms.right_bottom(),
         );
 
-        fill(ui, regions.timeline, theme::PANEL);
+        fill(ui, regions.timeline, theme::SURFACE_RAISED);
         // PANEL: timeline
         let mut band = child_ui(ui, regions.timeline, !empty_state);
         timeline::show(&mut band, &mut cx, regions.timeline);
@@ -343,7 +343,7 @@ impl Shell {
             regions.timeline.right_top(),
         );
 
-        fill(ui, regions.transport, theme::PANEL);
+        fill(ui, regions.transport, theme::SURFACE_RAISED);
         // PANEL: transport
         let mut band = child_ui(ui, regions.transport, !empty_state);
         transport::show(&mut band, &mut cx, regions.transport);
@@ -353,7 +353,7 @@ impl Shell {
             regions.transport.right_top(),
         );
 
-        fill(ui, regions.right, theme::PANEL);
+        fill(ui, regions.right, theme::SURFACE_RAISED);
         // PANEL: meters, loudness, tabs
         let mut column = child_ui(ui, regions.right, !empty_state);
         meters::show(&mut column, &mut cx, regions.meters);

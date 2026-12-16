@@ -72,7 +72,7 @@ fn scroll_handles<S>(h: &Harness<S>) -> Vec<Rect> {
         .into_iter()
         .filter_map(|s| match s {
             Shape::Rect(r)
-                if (r.fill == theme::TEXT_SECONDARY || r.fill == theme::TEXT_PRIMARY)
+                if (r.fill == theme::EDGE || r.fill == theme::TEXT_MUTED)
                     && (r.rect.width() - theme::SCROLL_BAR_WIDTH).abs() < 0.5 =>
             {
                 Some(r.rect)
@@ -214,7 +214,7 @@ fn menu_shows_selected_item_on_open() {
     let menu = h.state().rect;
     let row = painted_rect(&h, "Item 35").expect("selected row is drawn");
     assert!(menu.contains_rect(row), "{row:?} outside {menu:?}");
-    assert_eq!(text_color(&h, "Item 35"), Some(theme::SELECT_CYAN));
+    assert_eq!(text_color(&h, "Item 35"), Some(theme::TEXT_ON_LATCH));
     // After open the operator scrolls freely: the menu does not pull back to the selection.
     for _ in 0..40 {
         wheel(&mut h, menu.center(), 200.0);
@@ -376,34 +376,13 @@ fn device_name_elides_in_middle() {
     let ctx = egui::Context::default();
     fonts::install(&ctx);
     let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-        let g = elide(
-            ui,
-            DEVICE,
-            &theme::BODY,
-            theme::TEXT_PRIMARY,
-            200.0,
-            Elide::Middle,
-        );
+        let g = elide(ui, DEVICE, &theme::BODY, theme::TEXT, 200.0, Elide::Middle);
         assert!(g.size().x <= 200.0);
         assert_middle_cut(g.text());
-        let g = elide(
-            ui,
-            DEVICE,
-            &theme::BODY,
-            theme::TEXT_PRIMARY,
-            200.0,
-            Elide::End,
-        );
+        let g = elide(ui, DEVICE, &theme::BODY, theme::TEXT, 200.0, Elide::End);
         assert!(g.size().x <= 200.0);
         assert!(g.text().ends_with(ELLIPSIS));
-        let g = elide(
-            ui,
-            "Short",
-            &theme::BODY,
-            theme::TEXT_PRIMARY,
-            200.0,
-            Elide::Middle,
-        );
+        let g = elide(ui, "Short", &theme::BODY, theme::TEXT, 200.0, Elide::Middle);
         assert_eq!(g.text(), "Short");
     });
 
@@ -562,4 +541,24 @@ fn open_menu_uses_menu_widget() {
             "{item}"
         );
     }
+}
+
+#[test]
+fn overlays_have_rim_and_10_px_radius() {
+    let mut h = menu_harness(SMALL, top_anchor(), names(3), None);
+    h.run();
+    let menu = h.state().rect;
+    let frame = shapes(&h)
+        .into_iter()
+        .find_map(|s| match s {
+            Shape::Rect(r) if r.rect == menu && r.stroke.width > 0.0 => Some(r.clone()),
+            _ => None,
+        })
+        .expect("no menu frame");
+    assert_eq!(
+        (frame.stroke.color, frame.stroke.width),
+        (theme::EDGE_HARD, 1.0)
+    );
+    assert_eq!(frame.corner_radius, egui::CornerRadius::same(10));
+    assert_eq!(frame.fill, theme::SURFACE_OVERLAY);
 }

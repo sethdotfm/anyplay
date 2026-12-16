@@ -28,16 +28,16 @@ const DASH_GAP: f32 = 6.0;
 
 /// One zone when the window is Empty, two equal zones when it has a session.
 pub fn zones(window: Rect, two: bool) -> Vec<Rect> {
-    let inner = window.shrink(theme::S5);
+    let inner = window.shrink(theme::SPACE_8);
     if !two {
         return vec![inner];
     }
-    let width = (inner.width() - theme::S3) / 2.0;
+    let width = (inner.width() - theme::SPACE_5) / 2.0;
     let size = vec2(width, inner.height());
     vec![
         Rect::from_min_size(inner.min, size),
         Rect::from_min_size(
-            Pos2::new(inner.left() + width + theme::S3, inner.top()),
+            Pos2::new(inner.left() + width + theme::SPACE_5, inner.top()),
             size,
         ),
     ]
@@ -81,25 +81,21 @@ fn dashed_border(painter: &egui::Painter, rect: Rect, stroke: Stroke) {
 }
 
 fn draw_zone(painter: &egui::Painter, rect: Rect, title: &str, line: Option<&str>, hovered: bool) {
-    let radius = CornerRadius::same(theme::RADIUS_ZONE as u8);
-    let title_color = if hovered {
-        theme::SELECT_CYAN
-    } else {
-        theme::TEXT_PRIMARY
-    };
+    let radius = CornerRadius::same(theme::RADIUS_PANEL as u8);
+    let title_color = if hovered { theme::ACCENT } else { theme::TEXT };
     if hovered {
         painter.rect_stroke(
             rect,
             radius,
-            Stroke::new(3.0, theme::SELECT_CYAN),
+            Stroke::new(3.0, theme::ACCENT),
             StrokeKind::Inside,
         );
     } else {
         dashed_border(painter, rect, Stroke::new(2.0, theme::TEXT_DISABLED));
     }
     let t = painter.layout_no_wrap(title.to_owned(), font(&TITLE), title_color);
-    let l = line.map(|l| painter.layout_no_wrap(l.to_owned(), font(&LINE), theme::TEXT_SECONDARY));
-    let total = t.size().y + l.as_ref().map_or(0.0, |l| theme::S2 + l.size().y);
+    let l = line.map(|l| painter.layout_no_wrap(l.to_owned(), font(&LINE), theme::TEXT_MUTED));
+    let total = t.size().y + l.as_ref().map_or(0.0, |l| theme::SPACE_4 + l.size().y);
     let top = rect.center().y - total / 2.0;
     painter.galley(
         Pos2::new(rect.center().x - t.size().x / 2.0, top),
@@ -110,10 +106,10 @@ fn draw_zone(painter: &egui::Painter, rect: Rect, title: &str, line: Option<&str
         painter.galley(
             Pos2::new(
                 rect.center().x - l.size().x / 2.0,
-                top + t.size().y + theme::S2,
+                top + t.size().y + theme::SPACE_4,
             ),
             l,
-            theme::TEXT_SECONDARY,
+            theme::TEXT_MUTED,
         );
     }
 }
@@ -149,7 +145,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, window: Rect) {
     let layer = LayerId::new(Order::Foreground, ui.scope_id().with("drop_overlay"));
     let painter = ui.ctx().layer_painter(layer);
     // The opaque dim: DESIGN.md has no token for it, so it is the window color at full alpha.
-    painter.rect_filled(window, 0.0, theme::WINDOW);
+    painter.rect_filled(window, 0.0, theme::SURFACE_BASE);
     if session == Session::Empty {
         draw_zone(
             &painter,

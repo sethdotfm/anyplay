@@ -1,8 +1,8 @@
 use super::Elide;
 use crate::theme;
 use egui::{
-    Color32, CornerRadius, CursorIcon, Key, PointerButton, Response, Role, Sense, Stroke,
-    StrokeKind, Ui, Vec2, WidgetInfo,
+    Color32, CornerRadius, CursorIcon, Key, PointerButton, Rect, Response, Role, Sense, Stroke,
+    StrokeKind, Ui, Vec2, WidgetInfo, pos2,
 };
 
 /// A drawn symbol that replaces the label. The label stays the accessible name and the hover text.
@@ -58,15 +58,15 @@ impl Size {
     pub fn height(self) -> f32 {
         match self {
             Size::Default => theme::BUTTON_HEIGHT,
-            Size::Compact => theme::BUTTON_COMPACT_HEIGHT,
-            Size::Transport | Size::TransportPlay | Size::Large => theme::BUTTON_TRANSPORT_HEIGHT,
+            Size::Compact => theme::CONTROL_H,
+            Size::Transport | Size::TransportPlay | Size::Large => theme::AP_TRANSPORT_H,
         }
     }
 
     pub fn pad_x(self) -> f32 {
         match self {
             Size::Compact => theme::BUTTON_COMPACT_PAD_X,
-            Size::Large => theme::S5,
+            Size::Large => theme::SPACE_8,
             _ => theme::BUTTON_PAD_X,
         }
     }
@@ -82,9 +82,9 @@ pub struct Look {
 
 pub fn look(selected: bool, enabled: bool, hovered: bool, pressed: bool) -> Look {
     let base = Look {
-        fill: theme::CONTROL,
-        border: theme::DIVIDER,
-        text: theme::TEXT_PRIMARY,
+        fill: theme::SURFACE_CONTROL,
+        border: theme::EDGE,
+        text: theme::TEXT,
     };
     if !enabled {
         return Look {
@@ -93,15 +93,19 @@ pub fn look(selected: bool, enabled: bool, hovered: bool, pressed: bool) -> Look
         };
     }
     let mut look = base;
+    // A latched control shows a value, not a choice to act on, so it is neutral and never the accent.
     if selected {
-        look.text = theme::SELECT_CYAN;
-        look.border = theme::SELECT_CYAN;
+        look = Look {
+            fill: theme::LATCH,
+            border: theme::LATCH,
+            text: theme::TEXT_ON_LATCH,
+        };
     }
-    if hovered || pressed {
-        look.fill = theme::CONTROL_HOVER;
+    if (hovered || pressed) && !selected {
+        look.fill = theme::SURFACE_HOVER;
     }
     if pressed {
-        look.border = theme::TEXT_PRIMARY;
+        look.border = theme::TEXT;
     }
     look
 }
@@ -110,6 +114,7 @@ pub struct Button<'a> {
     label: &'a str,
     size: Size,
     selected: bool,
+    current: bool,
     enabled: bool,
     key_hint: Option<&'a str>,
     icon: Option<Icon>,
@@ -130,6 +135,7 @@ impl<'a> Button<'a> {
             label,
             size: Size::Default,
             selected: false,
+            current: false,
             enabled: true,
             key_hint: None,
             icon: None,
@@ -145,6 +151,12 @@ impl<'a> Button<'a> {
 
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// The selected tab: white text and a 2 px white line, no fill change.
+    pub fn current(mut self, current: bool) -> Self {
+        self.current = current;
         self
     }
 
@@ -176,11 +188,19 @@ impl<'a> Button<'a> {
         self
     }
 
+    fn look(&self, hovered: bool, pressed: bool) -> Look {
+        let mut look = look(self.selected, self.enabled, hovered, pressed);
+        if self.current && self.enabled {
+            look.text = theme::CURRENT;
+        }
+        look
+    }
+
     pub fn show(mut self, ui: &mut Ui) -> Outcome {
         // A disabled region disables every button in it.
         self.enabled &= ui.is_enabled();
         let token = theme::BUTTON;
-        let probe = look(self.selected, self.enabled, false, false);
+        let probe = self.look(false, false);
         let galley =
             ui.painter()
                 .layout_no_wrap(self.label.to_owned(), super::font(&token), probe.text);
@@ -205,11 +225,11 @@ impl<'a> Button<'a> {
             && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
         let held = self.enabled && response.is_pointer_button_down_on();
 
-        let look = look(self.selected, self.enabled, hovered, held);
+        let look = self.look(hovered, held);
         let text_area = width - 2.0 * self.size.pad_x();
         let cut = self.icon.is_none() && galley.size().x > text_area;
         let painter = ui.painter();
-        let radius = CornerRadius::same(theme::RADIUS_MD as u8);
+        let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
         painter.rect_filled(rect, radius, look.fill);
         painter.rect_stroke(
             rect,
@@ -231,6 +251,15 @@ impl<'a> Button<'a> {
             painter.galley(pos, galley, look.text);
         }
 
+        if self.current && self.enabled {
+            // Inset by the radius so the line stays inside the rounded corners.
+            let inset = theme::RADIUS_CONTROL;
+            let line = Rect::from_min_max(
+                pos2(rect.left() + inset, rect.bottom() - theme::TAB_LINE_HEIGHT),
+                pos2(rect.right() - inset, rect.bottom()),
+            );
+            painter.rect_filled(line, CornerRadius::ZERO, theme::CURRENT);
+        }
         if self.enabled && response.has_focus() {
             super::focus_ring(ui, rect);
         }

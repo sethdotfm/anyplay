@@ -18,9 +18,9 @@ use egui::{
 const NAME_MIN_WIDTH: f32 = 240.0;
 
 fn compact_width(ui: &Ui, label: &str) -> f32 {
-    let g =
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), font(&theme::BUTTON), theme::TEXT_PRIMARY);
+    let g = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font(&theme::BUTTON), theme::TEXT);
     g.size().x + 2.0 * theme::BUTTON_COMPACT_PAD_X
 }
 
@@ -41,9 +41,9 @@ fn line(
 }
 
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
-    let h = theme::BUTTON_COMPACT_HEIGHT;
+    let h = theme::CONTROL_H;
     let cy = rect.center().y;
-    let pad = theme::S3;
+    let pad = theme::SPACE_5;
     let row = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, cy - h / 2.0), Vec2::new(w, h));
     let empty = cx.vm.session == Session::Empty;
 
@@ -82,21 +82,23 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let toggles = toggles(cx);
     let widths = toggles.map(|t| compact_width(ui, t.label));
     let alpha_w = alpha_width(ui);
-    let group_w =
-        widths.iter().sum::<f32>() + 4.0 * theme::S2 + theme::BUTTON_AUDIO_OUTPUT_WIDTH + alpha_w;
+    let group_w = widths.iter().sum::<f32>()
+        + 4.0 * theme::SPACE_4
+        + theme::BUTTON_AUDIO_OUTPUT_WIDTH
+        + alpha_w;
     // Fold when the settings leave the name less than its minimum.
     let version_w = version_width(ui, cx);
     let fixed = open.right() + pad + NAME_MIN_WIDTH + pad + version_w + pad;
-    let inline = fixed + group_w + theme::S2 <= close.left();
+    let inline = fixed + group_w + theme::SPACE_4 <= close.left();
     let settings_left = if inline {
         cx.view.options_open = false;
-        let alpha = row(close.left() - theme::S2 - alpha_w, alpha_w);
+        let alpha = row(close.left() - theme::SPACE_4 - alpha_w, alpha_w);
         let audio_w = theme::BUTTON_AUDIO_OUTPUT_WIDTH;
-        let audio = row(alpha.left() - theme::S2 - audio_w, audio_w);
+        let audio = row(alpha.left() - theme::SPACE_4 - audio_w, audio_w);
         let mut x = audio.left();
         let mut rects = [Rect::NOTHING; 3];
         for i in (0..3).rev() {
-            x -= theme::S2 + widths[i];
+            x -= theme::SPACE_4 + widths[i];
             rects[i] = row(x, widths[i]);
         }
         for (t, r) in toggles.iter().zip(rects) {
@@ -108,7 +110,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         x
     } else {
         let options_w = compact_width(ui, labels::OPTIONS);
-        let options = row(close.left() - theme::S2 - options_w, options_w);
+        let options = row(close.left() - theme::SPACE_4 - options_w, options_w);
         let open = cx.view.options_open;
         if at(ui, options, |ui| {
             Button::new(labels::OPTIONS)
@@ -145,7 +147,7 @@ fn version_width(ui: &Ui, cx: &Cx) -> f32 {
         return 0.0;
     }
     ui.painter()
-        .layout_no_wrap(v.clone(), font(&theme::BODY), theme::TEXT_SECONDARY)
+        .layout_no_wrap(v.clone(), font(&theme::BODY), theme::TEXT_MUTED)
         .size()
         .x
 }
@@ -159,11 +161,11 @@ fn version(ui: &mut Ui, cx: &Cx, right: f32, cy: f32) -> Option<Rect> {
     let g = ui.painter().layout_no_wrap(
         top_bar.version.clone(),
         font(&theme::BODY),
-        theme::TEXT_SECONDARY,
+        theme::TEXT_MUTED,
     );
     let pos = Pos2::new(right - g.size().x, cy - g.size().y / 2.0);
     let rect = Rect::from_min_size(pos, g.size());
-    ui.painter().galley(pos, g, theme::TEXT_SECONDARY);
+    ui.painter().galley(pos, g, theme::TEXT_MUTED);
     let build = top_bar
         .build
         .as_ref()
@@ -181,22 +183,18 @@ fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) {
     let avail = (right - left).max(0.0);
     let natural_name = ui
         .painter()
-        .layout_no_wrap(
-            top_bar.name.clone(),
-            font(&theme::BUTTON),
-            theme::TEXT_PRIMARY,
-        )
+        .layout_no_wrap(top_bar.name.clone(), font(&theme::BUTTON), theme::TEXT)
         .size()
         .x;
     let natural_summary = top_bar.summary.as_ref().map_or(0.0, |s| {
         ui.painter()
-            .layout_no_wrap(s.clone(), font(&theme::BODY), theme::TEXT_SECONDARY)
+            .layout_no_wrap(s.clone(), font(&theme::BODY), theme::TEXT_MUTED)
             .size()
             .x
     });
     // Both at full width when they fit. Otherwise the name keeps up to 60 % and the summary the rest.
     let gap = if top_bar.summary.is_some() {
-        theme::S3
+        theme::SPACE_5
     } else {
         0.0
     };
@@ -211,27 +209,23 @@ fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) {
         ui,
         &top_bar.name,
         &theme::BUTTON,
-        theme::TEXT_PRIMARY,
+        theme::TEXT,
         name_cap,
         Elide::Middle,
     );
     let name_pos = Pos2::new(left, cy - name.size().y / 2.0);
     let name_rect = Rect::from_min_size(name_pos, name.size());
-    ui.painter()
-        .galley(name_pos, name.clone(), theme::TEXT_PRIMARY);
+    ui.painter().galley(name_pos, name.clone(), theme::TEXT);
     if !top_bar.path.is_empty() {
         let id = ui.scope_id().with("name");
         ui.interact(name_rect, id, Sense::hover())
             .on_hover_text(&top_bar.path);
     }
     if let Some(summary) = &top_bar.summary {
-        let x = name_rect.right() + theme::S3;
-        let g = line(ui, summary, &theme::BODY, theme::TEXT_SECONDARY, right - x);
-        ui.painter().galley(
-            Pos2::new(x, cy - g.size().y / 2.0),
-            g,
-            theme::TEXT_SECONDARY,
-        );
+        let x = name_rect.right() + theme::SPACE_5;
+        let g = line(ui, summary, &theme::BODY, theme::TEXT_MUTED, right - x);
+        ui.painter()
+            .galley(Pos2::new(x, cy - g.size().y / 2.0), g, theme::TEXT_MUTED);
     }
 }
 
@@ -288,7 +282,7 @@ fn toggles(cx: &Cx) -> [Toggle; 3] {
     ]
 }
 
-/// A toggle button: selected (cyan) while the setting is on.
+/// A toggle button: latched while the setting is on.
 fn toggle(ui: &mut Ui, cx: &mut Cx, t: &Toggle, width: f32) {
     let mut b = Button::new(t.label)
         .size(Size::Compact)
@@ -411,18 +405,18 @@ fn options_menu(
     let mut keep = vec![anchor];
     Area::new(ui.scope_id().with("options_menu"))
         .order(Order::Foreground)
-        .fixed_pos(Pos2::new(anchor.right(), anchor.bottom() + theme::S1))
+        .fixed_pos(Pos2::new(anchor.right(), anchor.bottom() + theme::SPACE_2))
         .pivot(Align2::RIGHT_TOP)
         .show(ui.ctx(), |ui| {
             let mut audio = Rect::NOTHING;
             let mut alpha = Rect::NOTHING;
             let panel = Frame::new()
-                .fill(theme::PANEL)
-                .stroke(Stroke::new(1.0, theme::DIVIDER))
-                .corner_radius(CornerRadius::same(theme::RADIUS_MD as u8))
+                .fill(theme::SURFACE_RAISED)
+                .stroke(Stroke::new(1.0, theme::EDGE_SOFT))
+                .corner_radius(CornerRadius::same(theme::RADIUS_CONTROL as u8))
                 .inner_margin(theme::MENU_PAD as i8)
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = Vec2::splat(theme::S2);
+                    ui.spacing_mut().item_spacing = Vec2::splat(theme::SPACE_4);
                     for t in toggles {
                         toggle(ui, cx, t, width);
                     }

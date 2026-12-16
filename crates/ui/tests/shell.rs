@@ -134,7 +134,7 @@ fn shell_empty_state() {
         for label in [labels::OPEN_FILE, labels::OPEN_CAMERA] {
             let r = h.get_by_label(label).rect();
             assert!(picture.contains_rect(r), "{label} outside the picture area");
-            assert_eq!(r.height(), theme::BUTTON_TRANSPORT_HEIGHT);
+            assert_eq!(r.height(), theme::AP_TRANSPORT_H);
         }
         // Centered as a pair.
         let a = h.get_by_label(labels::OPEN_FILE).rect();
