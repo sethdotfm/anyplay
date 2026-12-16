@@ -33,7 +33,7 @@ All tickets.
 
 - `live_options_for_low_latency`: the live core options include the chosen latency options, in the order that lets them win over the profile.
 - `live_audio_pairing_keeps_video_clock`: with a paired audio device the options do not make video wait on audio.
-- Long `live_latency_under_budget`: feed a live source with a wall-clock timestamp (a lavfi `testsrc2` with `drawtext`-free timestamp in the frame's `pts` through a `udp` or pipe input that the live path opens with the same options as a device) and measure the time from frame creation to the render context's frame; assert the median is under 150 ms.
+- Long `live_latency_under_budget`: feed a live source whose frame `pts` is the wall clock (a bounded lavfi `testsrc2` sent over `udp` or a pipe, opened with the same options as a device) and measure the time from frame creation to the render context's frame; assert the median is under 150 ms.
 - Bench `live_latency`: the same measure, reported in `cargo xtask bench`.
 - Manual (ticket 054 list): point a camera at a stopwatch on the screen and photograph both. Record the result for macOS and Windows in the commit body.
 
