@@ -46,7 +46,10 @@ impl Fetch for HttpsFetch {
         if !url.starts_with("https://") {
             return Err(FetchError("only HTTPS downloads are allowed".into()));
         }
-        // Setting it twice is an error that does not matter: the first one stays.
+        // Setting it twice is an error that does not matter: the first one stays. The ring
+        // provider is chosen on purpose (no aws-lc build tools); rustls marks it deprecated
+        // only for its missing post-quantum groups, which a download of one file does not need.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .https_only(true)
