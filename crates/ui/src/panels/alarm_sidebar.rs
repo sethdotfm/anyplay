@@ -1,10 +1,11 @@
-//! The alarm sidebar of SPEC 7.4: every active annunciator in one column, newest at the top.
+//! The alarm sidebar of SPEC 7.4: a record of every alarm that happened, worst first.
 
 use crate::action::Action;
 use crate::labels;
-use crate::model::{Evidence, Fault, Level};
+use crate::model::{EventKind, Evidence, Fault, FaultKind, Level, Occurrence, ViewModel};
+use crate::panels::timeline::timecode_at;
 use crate::shell::Cx;
-use crate::theme::{self, Face, TextToken};
+use crate::theme::{self, TextToken};
 use crate::widgets::{focus_ring, font};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
@@ -13,27 +14,173 @@ use egui::{
 };
 use std::sync::Arc;
 
-const ANNUNCIATOR_TEXT: TextToken = TextToken {
-    face: Face::Next,
-    size: 14.0,
-    weight: 600,
-    letter_spacing: 0.04,
-    line_height: None,
-};
-
-/// The view model lists faults in order of first occurrence, so the newest is the last.
-pub fn newest_first(faults: &[Fault]) -> Vec<&Fault> {
-    faults.iter().rev().collect()
+/// One sidebar entry: a kind and channel set with its lines of text and its press target.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub level: Level,
+    pub kind: String,
+    pub data: Option<String>,
+    /// "3 TIMES, FIRST", only above one occurrence.
+    pub count: Option<String>,
+    pub time: Option<String>,
+    /// "TO ..." for a range, "FROM ..." (in `time`) for an active fault.
+    pub to: Option<String>,
+    /// Seconds of the first start. `None` for a state of the whole file.
+    pub first: Option<f64>,
+    pub evidence: Evidence,
 }
 
-/// `HH:MM:SS` of the first occurrence. A press seeks to the exact time, so whole seconds are enough here.
-pub fn time_text(seconds: f64) -> String {
-    let s = if seconds.is_finite() {
-        seconds.max(0.0) as u64
-    } else {
-        0
+impl Entry {
+    /// The lines top to bottom, with the style of each (UX revision, section C).
+    fn lines(&self) -> Vec<(&str, &TextToken, Color32)> {
+        let mut out = vec![(self.kind.as_str(), &theme::LABEL, theme::TEXT)];
+        let small = &theme::METER_SCALE;
+        if let Some(d) = &self.data {
+            out.push((d, small, theme::TEXT_MUTED));
+        }
+        for l in [&self.count, &self.time, &self.to].into_iter().flatten() {
+            out.push((l, small, theme::TEXT));
+        }
+        out
+    }
+
+    fn label(&self) -> String {
+        self.lines()
+            .iter()
+            .map(|(t, ..)| *t)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// The faults that an `Occurrence` records. A live fault of these kinds is a duplicate of its
+/// occurrence; it is an entry of its own only when no occurrence covers it.
+fn event_kind(kind: &FaultKind) -> Option<(EventKind, Option<usize>)> {
+    match kind {
+        FaultKind::ChClip(n) => Some((EventKind::Clip, Some(*n))),
+        FaultKind::ChNoSignal(n) => Some((EventKind::NoSignal, Some(*n))),
+        FaultKind::TruePeak => Some((EventKind::TruePeak, None)),
+        FaultKind::DroppedFrames => Some((EventKind::DroppedFrames, None)),
+        FaultKind::DecodeError => Some((EventKind::DecodeError, None)),
+        _ => None,
+    }
+}
+
+fn covered(fault: &Fault, occurrences: &[Occurrence]) -> bool {
+    let Some((kind, channel)) = event_kind(&fault.kind) else {
+        return false;
     };
-    format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    occurrences
+        .iter()
+        .any(|o| o.kind == kind && channel.is_none_or(|n| o.channels.contains(&n)))
+}
+
+fn signed_db(db: f32, unit: &str) -> String {
+    let sign = if db.is_sign_negative() {
+        labels::MINUS
+    } else {
+        "+"
+    };
+    format!("{sign}{:.1} {unit}", db.abs())
+}
+
+/// "CH 2", "CH 1+2", "CH 1-16" for a run, "CH 1,3,5" otherwise.
+fn channels_text(channels: &[usize]) -> Option<String> {
+    let (first, last) = (*channels.first()?, *channels.last()?);
+    let run = channels.windows(2).all(|w| w[1] == w[0] + 1);
+    let list = match channels.len() {
+        1 => first.to_string(),
+        2 if run => format!("{first}+{last}"),
+        _ if run => format!("{first}-{last}"),
+        _ => channels
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(","),
+    };
+    Some(labels::CH.replace("{n}", &list))
+}
+
+fn occurrence_entry(vm: &ViewModel, o: &Occurrence) -> Entry {
+    let kind = match o.kind {
+        EventKind::Clip => labels::CLIP,
+        EventKind::TruePeak => labels::TRUE_PEAK_WARNING,
+        EventKind::NoSignal => labels::NO_SIGNAL,
+        EventKind::DroppedFrames => labels::DROPPED_FRAMES,
+        EventKind::DecodeError => labels::DECODE_ERROR,
+    };
+    let peak = o.peak_db.map(|p| {
+        let unit = if o.kind == EventKind::TruePeak {
+            labels::DBTP
+        } else {
+            labels::DBFS
+        };
+        signed_db(p, unit)
+    });
+    let frames = o.frames.map(labels::frames_count);
+    let data = match o.kind {
+        EventKind::Clip | EventKind::TruePeak => [channels_text(&o.channels), peak]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(labels::SEPARATOR),
+        EventKind::NoSignal => channels_text(&o.channels).unwrap_or_default(),
+        EventKind::DroppedFrames | EventKind::DecodeError => frames.unwrap_or_default(),
+    };
+    let start = timecode_at(&vm.transport, o.first_start);
+    // The event has no end while it is active. A range shows only when the end differs from the
+    // start as the operator reads them.
+    let (time, to) = match o.first_end {
+        None => (labels::from_time(&start), None),
+        Some(end) => {
+            let end = timecode_at(&vm.transport, end);
+            let to = (end != start).then(|| labels::to_time(&end));
+            (start, to)
+        }
+    };
+    Entry {
+        level: o.level(),
+        kind: kind.to_owned(),
+        data: (!data.is_empty()).then_some(data),
+        count: (o.count > 1).then(|| labels::times_first(o.count)),
+        time: Some(time),
+        to,
+        first: Some(o.first_start),
+        evidence: Evidence::Time(o.first_start),
+    }
+}
+
+fn fault_entry(vm: &ViewModel, f: &Fault) -> Entry {
+    Entry {
+        level: f.level(),
+        kind: f.label(),
+        data: None,
+        count: None,
+        time: f.first_time.map(|t| timecode_at(&vm.transport, t)),
+        to: None,
+        first: f.first_time,
+        evidence: f.evidence(),
+    }
+}
+
+/// The record in display order: warnings, then cautions. In a level, states of the whole file
+/// first, then by the time of the first occurrence.
+pub fn entries(vm: &ViewModel) -> Vec<Entry> {
+    let mut out: Vec<Entry> = vm
+        .faults
+        .iter()
+        .filter(|f| !covered(f, &vm.occurrences))
+        .map(|f| fault_entry(vm, f))
+        .chain(vm.occurrences.iter().map(|o| occurrence_entry(vm, o)))
+        .collect();
+    out.sort_by(|a, b| {
+        let rank = |l: Level| l == Level::Caution;
+        rank(a.level)
+            .cmp(&rank(b.level))
+            .then(a.first.is_some().cmp(&b.first.is_some()))
+            .then_with(|| a.first.unwrap_or(0.0).total_cmp(&b.first.unwrap_or(0.0)))
+    });
+    out
 }
 
 fn level_color(level: Level) -> Color32 {
@@ -50,8 +197,8 @@ fn wrapped(ui: &Ui, text: &str, token: &TextToken, color: Color32, width: f32) -
     ui.painter().layout_job(job)
 }
 
-fn go_to_evidence(cx: &mut Cx, fault: &Fault) {
-    match fault.evidence() {
+fn go_to_evidence(cx: &mut Cx, entry: &Entry) {
+    match entry.evidence {
         Evidence::Time(t) => cx.actions.push(Action::SeekTo(t)),
         Evidence::Tab(tab) => {
             cx.view.tab = tab;
@@ -78,24 +225,25 @@ fn no_alarm(ui: &mut Ui, width: f32) {
     );
     let g = painter.layout_no_wrap(
         labels::NO_ALARM.to_owned(),
-        font(&ANNUNCIATOR_TEXT),
+        font(&theme::LABEL),
         theme::TEXT_DISABLED,
     );
     painter.galley(row.center() - g.size() / 2.0, g, theme::TEXT_DISABLED);
 }
 
-/// One annunciator row. Returns true on the frame it is pressed.
-fn row(ui: &mut Ui, fault: &Fault, width: f32) -> bool {
-    let label = fault.label();
+/// One entry. Returns true on the frame it is pressed.
+fn row(ui: &mut Ui, entry: &Entry, width: f32) -> bool {
+    let label = entry.label();
     let pad = theme::SPACE_4;
     let text_left = theme::ALARM_LEVEL_BAR_WIDTH + pad;
     let text_w = width - text_left - pad;
-    let name = wrapped(ui, &label, &ANNUNCIATOR_TEXT, theme::TEXT, text_w);
-    let time = fault
-        .first_time
-        .map(|t| wrapped(ui, &time_text(t), &theme::DATA, theme::TEXT_MUTED, text_w));
-    let content_h = name.size().y + time.as_ref().map_or(0.0, |g| theme::SPACE_2 + g.size().y);
-    let height = (content_h + 2.0 * pad).max(theme::ANNUNCIATOR_HEIGHT);
+    let lines: Vec<(Arc<Galley>, Color32)> = entry
+        .lines()
+        .into_iter()
+        .map(|(t, token, color)| (wrapped(ui, t, token, color, text_w), color))
+        .collect();
+    let content_h: f32 = lines.iter().map(|(g, _)| g.size().y).sum();
+    let height = content_h + 2.0 * theme::ALARM_ENTRY_PAD_Y;
 
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let enabled = ui.is_enabled();
@@ -125,14 +273,13 @@ fn row(ui: &mut Ui, fault: &Fault, width: f32) -> bool {
         ne: 0,
         se: 0,
     };
-    painter.rect_filled(bar, bar_radius, level_color(fault.level()));
-    let mut y = rect.center().y - content_h / 2.0;
+    painter.rect_filled(bar, bar_radius, level_color(entry.level));
+    let mut y = rect.top() + theme::ALARM_ENTRY_PAD_Y;
     let x = rect.left() + text_left;
-    let name_h = name.size().y;
-    painter.galley(Pos2::new(x, y), name, theme::TEXT);
-    if let Some(time) = time {
-        y += name_h + theme::SPACE_2;
-        painter.galley(Pos2::new(x, y), time, theme::TEXT_MUTED);
+    for (galley, color) in lines {
+        let h = galley.size().y;
+        painter.galley(Pos2::new(x, y), galley, color);
+        y += h;
     }
 
     if !enabled {
@@ -165,16 +312,17 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             ui.horizontal(|ui| {
                 ui.add_space(pad);
                 ui.vertical(|ui| {
-                    if cx.vm.faults.is_empty() {
+                    let list = entries(cx.vm);
+                    if list.is_empty() {
                         no_alarm(ui, width);
                         return;
                     }
-                    for (i, fault) in newest_first(&cx.vm.faults).into_iter().enumerate() {
+                    for (i, entry) in list.iter().enumerate() {
                         if i > 0 {
-                            ui.add_space(theme::SPACE_4);
+                            ui.add_space(theme::ALARM_ENTRY_GAP);
                         }
-                        if row(ui, fault, width) {
-                            go_to_evidence(cx, fault);
+                        if row(ui, entry, width) {
+                            go_to_evidence(cx, entry);
                         }
                     }
                 });
