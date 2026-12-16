@@ -187,6 +187,10 @@ This section says what each region does. It does not repeat the values in DESIGN
 - Grey is the normal state. The accent (cyan) shows focus and items the operator selects to act on. Locations and values are neutral (selected tab, latched button). Yellow is a caution and red is a warning. Every yellow or red state also has a text label.
 - Every number has a unit.
 - The window repaints only on input or on a state change, so that the idle budget of section 11 holds.
+- A click on the picture pauses a file, or plays it when it is paused. A press that moves 8 px or more is a drag and does not pause. A camera has nothing to pause. A double click pauses and plays again, so the state stays as it was.
+- The wheel zooms around the pointer from fit (1x) to 16x, about 10% for each notch. While zoomed, a drag pans and stops at the edge of the picture. A double click, or the key 0, goes back to fit. While the picture is at fit, 0 stays the key for channel 10.
+- While zoomed, a minimap shows in the lower right corner of the picture: the outline of the picture and a rectangle for the part that shows. A press or drag on the minimap moves the frame. It is hidden at fit.
+- The zoom applies to the plain picture and to each alpha view. It goes back to fit when a file opens or closes. It is not saved.
 
 ### 7.2 Regions
 
@@ -195,7 +199,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 | Top bar | 48 px. OPEN, file or camera name, one-line summary, the analyze slot, SETTINGS, CLOSE |
 | Fact strip | 48 px, full width, under the top bar. Eight cells of header facts. Section 7.9 |
 | Alarm sidebar | A column between the left window edge and the picture, from the top bar down to the timeline band. Section 7.4 |
-| Picture | The video, letterboxed and never stretched. The only overlays are ALPHA VIEW and the error text |
+| Picture | The video, letterboxed and never stretched. The only overlays are ALPHA VIEW, the error text and the zoom minimap |
 | Timeline band | File mode: the timeline. Live mode: the input bar |
 | Transport band | Transport buttons, timecode readout, speed readout |
 | Right column | Meters with the mode row, loudness cells, tabbed readouts |

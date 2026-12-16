@@ -3,6 +3,7 @@
 pub mod alpha;
 pub mod core;
 pub mod events;
+pub mod framing;
 pub mod live;
 pub mod options;
 pub mod render;

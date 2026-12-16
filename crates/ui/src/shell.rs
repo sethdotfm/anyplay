@@ -5,8 +5,8 @@ use crate::empty;
 use crate::labels;
 use crate::model::{EventKind, Mode, Session, Tab, ViewModel};
 use crate::panels::{
-    alarm_sidebar, alpha_view, drop_overlay, error_text, fact_strip, loudness, meters, tabs,
-    timeline, top_bar, transport,
+    alarm_sidebar, alpha_view, drop_overlay, error_text, fact_strip, loudness, meters, picture,
+    tabs, timeline, top_bar, transport,
 };
 use crate::theme;
 use egui::{Align, Color32, CursorIcon, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, vec2};
@@ -57,6 +57,12 @@ pub struct ViewState {
     pub speed_click: Option<f64>,
     /// Pixels, as the operator dragged it. `None` is the default width. The window clamps it.
     pub right_width: Option<f32>,
+    /// Zoom and pan of the picture. Back to fit when a file opens.
+    pub framing: picture::Framing,
+    /// A press on the picture is held.
+    pub picture_press: Option<picture::Press>,
+    /// The session and path that `framing` belongs to.
+    pub framing_for: Option<(Session, String)>,
 }
 
 /// The right column width for a window: from the minimum token to half the window, less if the
@@ -219,6 +225,8 @@ pub struct Output {
     pub picture_rect: Rect,
     /// The picture area with the video letterboxed inside it.
     pub video_rect: Rect,
+    /// Zoom and pan for the picture. `app` passes it to the player.
+    pub framing: picture::Framing,
 }
 
 #[derive(Default)]
@@ -347,9 +355,12 @@ impl Shell {
         fill(ui, regions.picture, picture_fill);
         let mut picture = child_ui(ui, regions.picture, true);
         if empty_state {
+            cx.view.framing = picture::Framing::default();
+            cx.view.framing_for = None;
             empty::show(&mut picture, &mut cx, regions.picture);
         } else {
             error_text::show(&mut picture, &mut cx, regions.picture);
+            picture::show(&mut picture, &mut cx, regions.picture);
             alpha_view::show(&mut picture, &mut cx, regions.picture);
         }
 
@@ -411,6 +422,7 @@ impl Shell {
             actions,
             picture_rect: regions.picture,
             video_rect: fit(regions.picture, vm.picture.aspect),
+            framing: self.view.framing,
             regions,
         }
     }

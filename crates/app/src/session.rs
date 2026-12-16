@@ -140,6 +140,8 @@ pub trait Player {
     }
     /// The header probe found an alpha plane. Hardware decode can drop it, so decode in software.
     fn keep_alpha(&mut self) {}
+    /// Zoom (1 is fit) and the video point at the middle of the view, 0 to 1 on each axis.
+    fn set_framing(&mut self, _zoom: f64, _center: (f64, f64)) {}
     fn release(self: Box<Self>) -> Option<JoinHandle<()>>;
 }
 
@@ -314,6 +316,13 @@ impl Session {
             && let Some(p) = self.player.as_mut()
         {
             p.command(cmd, now);
+        }
+    }
+
+    /// Zoom and pan of the picture. Takes effect on the next frame that mpv draws.
+    pub fn set_framing(&mut self, zoom: f64, center: (f64, f64)) {
+        if let Some(p) = self.player.as_mut() {
+            p.set_framing(zoom, center);
         }
     }
 

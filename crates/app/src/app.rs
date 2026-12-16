@@ -70,6 +70,8 @@ pub struct AnyPlay {
     trace: bool,
     trace_printed: bool,
     alpha_view: AlphaView,
+    /// The zoom and pan that the player was last given.
+    framing: anyplay_ui::panels::picture::Framing,
     persist: Persist,
     /// What the next player is made with. Read when a player is made, never by a running one.
     options: Arc<Mutex<Options>>,
@@ -392,6 +394,7 @@ impl AnyPlay {
             trace: std::env::var_os("ANYPLAY_TRACE").is_some_and(|v| !v.is_empty() && v != "0"),
             trace_printed: false,
             alpha_view: AlphaView::Fill,
+            framing: anyplay_ui::panels::picture::Framing::default(),
             persist,
             options,
             audio_devices,
@@ -459,6 +462,7 @@ impl AnyPlay {
             Action::OpenFile(path) => self.session.open(&path),
             Action::Close => self.session.close(),
             Action::Play => self.send(Cmd::Play),
+            Action::TogglePlay => self.send(Cmd::Toggle),
             Action::Stop => self.send(Cmd::Stop),
             Action::PlayBackward => self.send(Cmd::PlayBackward),
             Action::ShuttleForward => self.send(Cmd::ShuttleForward),
@@ -806,6 +810,14 @@ impl eframe::App for AnyPlay {
         vm.drop = crate::drop::hover(&ctx, || crate::drop::native_pointer(&ctx));
         vm.picture.alpha_view = self.alpha_view;
         let out = self.shell.show(ui, &vm);
+        if out.framing != self.framing {
+            self.framing = out.framing;
+            let c = out.framing.center;
+            self.session.set_framing(
+                f64::from(out.framing.zoom),
+                (f64::from(c.x), f64::from(c.y)),
+            );
+        }
         // Above the shell's fills and below its overlays, which are in the Foreground order.
         let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::NULL.with("video"));
         let picture = if vm.picture.alpha && vm.picture.error.is_none() {

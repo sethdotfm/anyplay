@@ -9,6 +9,8 @@ pub enum Action {
     OpenCamera,
     Close,
     Play,
+    /// A click on the picture: pause when it plays, play when it is paused.
+    TogglePlay,
     Stop,
     PlayBackward,
     /// L: play forward at 1x, then 2x, 4x and 8x with each more press.
