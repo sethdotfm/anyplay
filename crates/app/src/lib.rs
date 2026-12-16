@@ -3,6 +3,7 @@
 pub mod app;
 pub mod audio;
 pub mod cli;
+pub mod crash;
 pub mod dialog;
 pub mod drop;
 pub mod faults;

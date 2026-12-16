@@ -56,6 +56,8 @@ pub struct MpvPlayer {
     faults: Vec<PlayerFault>,
     t0: Instant,
     live: Option<Live>,
+    /// Deleted once the core is gone, so only a crashed run leaves it.
+    mpv_log: Option<crate::crash::MpvLog>,
 }
 
 const MAX_FAULTS: usize = 200;
@@ -121,7 +123,8 @@ impl MpvPlayer {
         options: &Options,
         waker: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Result<Self, String> {
-        let core = Arc::new(Core::create(options).map_err(|e| e.to_string())?);
+        let (options, mpv_log) = crate::crash::mpv_log(options);
+        let core = Arc::new(Core::create(&options).map_err(|e| e.to_string())?);
         if let Some(w) = waker {
             core.set_waker(Some(w));
         }
@@ -144,6 +147,7 @@ impl MpvPlayer {
             faults: Vec::new(),
             t0: Instant::now(),
             live: None,
+            mpv_log,
         })
     }
 
@@ -207,6 +211,7 @@ impl MeterSink for TapSession {
 
 impl Player for MpvPlayer {
     fn load(&mut self, path: &Path) -> Result<(), String> {
+        crate::crash::set_open_file(Some(path));
         self.pending_load = Some(path.to_path_buf());
         self.start_pending_load()
     }
@@ -445,9 +450,18 @@ impl Player for MpvPlayer {
         // Readers first: nothing then waits on a core that is going away.
         self.tap = None;
         let _ = self.core.unload();
+        crate::crash::set_open_file(None);
         let this = *self;
         let freed = this.window.as_ref().map(|w| w.surface.detach());
+        let log = this.mpv_log;
+        let core = this.core;
         // The last Arc of the core drops after the render context is free.
-        crate::release::destroy_on_release_thread(freed, DETACH_WAIT, move || drop(this.core))
+        crate::release::destroy_on_release_thread(freed, DETACH_WAIT, move || {
+            // A core that someone still holds keeps its log open: leave the file then.
+            let destroyed = Arc::into_inner(core).map(drop).is_some();
+            if destroyed && let Some(l) = log {
+                l.remove();
+            }
+        })
     }
 }

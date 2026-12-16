@@ -31,5 +31,16 @@ rfd = { version = "0.15", default-features = false }
 # The settings file and the audio device list of mpv are JSON.
 serde_json = "1"
 
+# The crash log's minidump (dbghelp, a system DLL). Already in the tree through anyplay-jobs.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 libc = "0.2"

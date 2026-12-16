@@ -16,6 +16,10 @@ fn attach_console() {
 fn attach_console() {}
 
 fn main() {
+    // First, so that a crash in anything after it leaves a log.
+    if let Some(dir) = anyplay_app::crash::crash_dir() {
+        anyplay_app::crash::install(dir);
+    }
     let cli = match Cli::parse(std::env::args().skip(1)) {
         Ok(c) => c,
         Err(e) => {
