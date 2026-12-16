@@ -25,7 +25,7 @@ env:
 jobs:
   build-macos:
     name: build macOS arm64
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -94,12 +94,16 @@ jobs:
           New-Item -ItemType Directory -Force target/deps/windows-x64 | Out-Null
           & "$env:SystemRoot\System32\tar.exe" -xf dl/anyplay-deps-windows-x64.zip -C target/deps/windows-x64
       - name: Dependents of the three consumers
-        shell: cmd
+        shell: pwsh
         run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
-          dumpbin /dependents target\deps\windows-x64\bin\libmpv-2.dll
-          dumpbin /dependents target\deps\windows-x64\bin\ffprobe.exe
-          dumpbin /dependents target\deps\windows-x64\bin\ffmpeg.exe
+          # The Visual Studio version and path change with the runner image, so ask vswhere.
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw "no Visual Studio with the x64 C++ tools" }
+          $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          foreach ($bin in 'libmpv-2.dll', 'ffprobe.exe', 'ffmpeg.exe') {
+            cmd /c "`"$vcvars`" >nul && dumpbin /dependents target\deps\windows-x64\bin\$bin"
+            if ($LASTEXITCODE -ne 0) { throw "dumpbin failed on $bin" }
+          }
       - name: Acceptance tests (layout, formats on ffprobe.exe, size, MSVC link)
         run: cargo test -p xtask -- --ignored deps_windows
 

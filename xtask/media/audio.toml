@@ -13,7 +13,8 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
 # Track 7 (index 6) is silent. The others differ in frequency and level.
 [[file]]
 name = "mono16_one_silent.mxf"
-args = ["-c:v", "mpeg2video", "-pix_fmt", "yuv422p", "-c:a", "pcm_s24le"]
+video_filter = "scale=out_color_matrix=bt709:out_range=tv,format=yuv422p"
+args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv422p", "-bf", "0", "-g", "25", "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv", "-c:a", "pcm_s24le"]
 
 [[file.track]]
 channels = [{ freq = 200.0, level_dbfs = -40.0 }]

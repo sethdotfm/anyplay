@@ -1,0 +1,108 @@
+# AVI set: one clip for each video codec that AVI files from capture tools, cameras and old
+# editors carry, each with one PCM track. The pinned FFmpeg must decode all of them.
+# Uncompressed BGR24 has fourcc 0 (BI_RGB), as AVI writers store it. DNxHD needs the AVdn fourcc:
+# with none the muxer writes 0 and the file reads as rawvideo.
+
+[[file]]
+name = "avi_mjpeg.avi"
+video_size = "320x180"
+duration_s = 2.0
+args = ["-c:v", "mjpeg", "-q:v", "3", "-pix_fmt", "yuvj420p", "-c:a", "pcm_s16le"]
+
+[file.expect]
+frame_count = 50
+frame_rate = "25/1"
+
+[[file.track]]
+channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
+
+[[file]]
+name = "avi_dv.avi"
+video_size = "720x576"
+duration_s = 2.0
+args = ["-c:v", "dvvideo", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le"]
+
+[file.expect]
+frame_count = 50
+frame_rate = "25/1"
+
+[[file.track]]
+channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
+
+[[file]]
+name = "avi_xvid.avi"
+video_size = "320x180"
+duration_s = 2.0
+args = ["-c:v", "mpeg4", "-vtag", "XVID", "-q:v", "3", "-c:a", "pcm_s16le"]
+
+[file.expect]
+frame_count = 50
+frame_rate = "25/1"
+
+[[file.track]]
+channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
+
+[[file]]
+name = "avi_div3.avi"
+video_size = "320x180"
+duration_s = 2.0
+args = ["-c:v", "msmpeg4v3", "-vtag", "DIV3", "-q:v", "3", "-c:a", "pcm_s16le"]
+
+[file.expect]
+frame_count = 50
+frame_rate = "25/1"
+
+[[file.track]]
+channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
+
+[[file]]
+name = "avi_bgr24.avi"
+video_size = "320x180"
+duration_s = 2.0
+args = ["-c:v", "rawvideo", "-pix_fmt", "bgr24", "-c:a", "pcm_s16le"]
+
+[file.expect]
+frame_count = 50
+frame_rate = "25/1"
+
+[[file.track]]
+channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
+
+[[file]]
+name = "avi_uyvy.avi"
+video_size = "320x180"
+duration_s = 2.0
+args = ["-c:v", "rawvideo", "-pix_fmt", "uyvy422", "-vtag", "UYVY", "-c:a", "pcm_s16le"]
+
+[file.expect]
+frame_count = 50
+frame_rate = "25/1"
+
+[[file.track]]
+channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
+
+[[file]]
+name = "avi_h264.avi"
+video_size = "320x180"
+duration_s = 2.0
+args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-bf", "0", "-c:a", "pcm_s16le"]
+
+[file.expect]
+frame_count = 50
+frame_rate = "25/1"
+
+[[file.track]]
+channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
+
+[[file]]
+name = "avi_dnxhd.avi"
+video_size = "1920x1080"
+duration_s = 2.0
+args = ["-c:v", "dnxhd", "-b:v", "36M", "-pix_fmt", "yuv422p", "-vtag", "AVdn", "-c:a", "pcm_s16le"]
+
+[file.expect]
+frame_count = 50
+frame_rate = "25/1"
+
+[[file.track]]
+channels = [{ freq = 1000.0, level_dbfs = -20.0 }]

@@ -9,6 +9,7 @@ use video::{BurnIn, VideoExpect, VideoInfo};
 const SETS: &[(&str, &str)] = &[
     ("audio", include_str!("../media/audio.toml")),
     ("video", include_str!("../media/video.toml")),
+    ("avi", include_str!("../media/avi.toml")),
 ];
 
 const SAMPLE_RATE: f64 = 48_000.0;
@@ -896,6 +897,13 @@ channels = [{ freq = 100.0, freq_step = 100.0, level_dbfs = 6.0, count = 3 }]
             .map(|c| c.track)
             .collect();
         assert_eq!(silent, [6]);
+        // Untagged video would add a COLOR ASSUMED fault to a file that tests the meters.
+        let mxf = by("mono16_one_silent.mxf");
+        assert_eq!(
+            arg_after(&mxf.args, "-x264-params"),
+            Some("colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv")
+        );
+        assert_eq!(arg_after(&mxf.args, "-pix_fmt"), Some("yuv422p"));
         assert_eq!(by("multichannel_16.mov").track.len(), 1);
         assert_eq!(count("multichannel_16.mov"), 16);
         assert_eq!(count("surround_51.mov"), 6);
@@ -1170,6 +1178,88 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
                 assert_eq!(frames, (e.duration_s * fps).round() as u64, "{}", e.name);
             }
         }
+    }
+
+    /// Name, `-c:v`, fourcc (`None` keeps the muxer's own) and picture size of each AVI clip.
+    const AVI_FILES: &[(&str, &str, Option<&str>, &str)] = &[
+        ("avi_mjpeg.avi", "mjpeg", None, "320x180"),
+        ("avi_dv.avi", "dvvideo", None, "720x576"),
+        ("avi_xvid.avi", "mpeg4", Some("XVID"), "320x180"),
+        ("avi_div3.avi", "msmpeg4v3", Some("DIV3"), "320x180"),
+        ("avi_bgr24.avi", "rawvideo", None, "320x180"),
+        ("avi_uyvy.avi", "rawvideo", Some("UYVY"), "320x180"),
+        ("avi_h264.avi", "libx264", None, "320x180"),
+        ("avi_dnxhd.avi", "dnxhd", Some("AVdn"), "1920x1080"),
+    ];
+
+    fn arg_after<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+        let i = args.iter().position(|a| a == flag)?;
+        args.get(i + 1).map(String::as_str)
+    }
+
+    /// A fixture whose video the pinned FFmpeg cannot decode plays sound over a blank picture,
+    /// and the app now fails it with CANNOT PLAY THIS FILE.
+    #[test]
+    fn every_fixture_video_has_a_pinned_decoder() {
+        let toml = include_str!("../../deps/versions.toml");
+        let line = toml
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("\"--enable-decoder="))
+            .expect("an --enable-decoder line");
+        let decoders: Vec<&str> = line.trim_end_matches(['"', ',']).split(',').collect();
+        for (set, text) in SETS {
+            for e in parse_set(text).unwrap().iter().filter(|e| e.video) {
+                let encoder = arg_after(&e.args, "-c:v")
+                    .unwrap_or_else(|| panic!("{set}/{}: name the video codec", e.name));
+                let decoder = match encoder {
+                    "libx264" => "h264",
+                    "libx265" => "hevc",
+                    "prores_ks" => "prores",
+                    other => other,
+                };
+                assert!(
+                    decoders.contains(&decoder),
+                    "{set}/{}: no pinned decoder for {decoder}",
+                    e.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn gen_media_makes_avi_set() {
+        let (name, text) = SETS.iter().find(|(n, _)| *n == "avi").expect("an avi set");
+        let set = parse_set(text).unwrap_or_else(|e| panic!("{name}.toml: {e}"));
+        let names: Vec<&str> = set.iter().map(|e| e.name.as_str()).collect();
+        let want: Vec<&str> = AVI_FILES.iter().map(|f| f.0).collect();
+        assert_eq!(names, want);
+        for (file, codec, tag, size) in AVI_FILES {
+            let e = set.iter().find(|e| e.name == *file).unwrap();
+            assert!(e.video, "{file}");
+            assert_eq!(e.video_size.as_deref(), Some(*size), "{file}");
+            assert_eq!(arg_after(&e.args, "-c:v"), Some(*codec), "{file}");
+            assert_eq!(arg_after(&e.args, "-vtag"), *tag, "{file}");
+            assert_eq!(arg_after(&e.args, "-c:a"), Some("pcm_s16le"), "{file}");
+            assert_eq!(e.track.len(), 1, "{file}: one PCM track");
+            let x = e.expect.as_ref().unwrap();
+            assert_eq!(x.frame_count, Some(50), "{file}");
+            assert_eq!(x.frame_rate.as_deref(), Some("25/1"), "{file}");
+            let cmd = build_command(e, Path::new(file));
+            assert!(
+                cmd.windows(2).any(|w| w == ["-map", "1:a"]),
+                "{file}: {cmd:?}"
+            );
+        }
+        let bgr = set.iter().find(|e| e.name == "avi_bgr24.avi").unwrap();
+        assert_eq!(arg_after(&bgr.args, "-pix_fmt"), Some("bgr24"));
+        let uyvy = set.iter().find(|e| e.name == "avi_uyvy.avi").unwrap();
+        assert_eq!(arg_after(&uyvy.args, "-pix_fmt"), Some("uyvy422"));
+        // The sets share one output directory.
+        let mut all = Vec::new();
+        for (_, t) in SETS {
+            all.extend(parse_set(t).unwrap());
+        }
+        validate(&all).unwrap();
     }
 
     #[test]

@@ -528,6 +528,13 @@ impl Session {
                     {
                         p.keep_alpha();
                     }
+                    if let Some(reason) = faults::missing_video_decoder(&media)
+                        && let Some(path) = self.path().map(Path::to_path_buf)
+                    {
+                        // mpv would play the sound over a blank picture.
+                        self.fail(path, Failure::new(FailKind::CannotPlay, reason));
+                    }
+                    // SPEC 2: the tabs still show the header probe after this failure.
                     self.media = Some(media);
                 }
                 Err(_) => self.probe_failed = true,
@@ -961,5 +968,153 @@ impl Session {
             c.mode.as_ref().map(live::mode_text),
             c.audio.as_ref().map(|a| a.name.clone()),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::measure::LoudnessJob;
+    use anyplay_jobs::CancelToken;
+    use anyplay_meters::scan::{ScanError, ScanOutcome};
+    use anyplay_probe::{PacketScan, ProbeError, parse_ffprobe};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// An AVI whose video codec this build has no decoder for, with a PCM track that plays.
+    const AVI_CINEPAK: &str = r#"{
+        "streams": [
+            {"index": 0, "codec_type": "video", "codec_name": "cinepak",
+             "codec_long_name": "Cinepak", "codec_tag_string": "cvid",
+             "width": 320, "height": 240, "disposition": {"attached_pic": 0}},
+            {"index": 1, "codec_type": "audio", "codec_name": "pcm_s16le",
+             "sample_rate": "48000", "channels": 2, "disposition": {"attached_pic": 0}}
+        ],
+        "format": {"format_name": "avi", "duration": "2.000000"}
+    }"#;
+
+    struct Probe(&'static str);
+
+    impl Tools for Probe {
+        fn header(&self, _: &Path, _: &CancelToken) -> Result<MediaInfo, ProbeError> {
+            parse_ffprobe(self.0).map_err(ProbeError::Parse)
+        }
+        fn packets(
+            &self,
+            f: &Path,
+            d: Option<f64>,
+            c: &CancelToken,
+            p: &mut dyn FnMut(u8),
+        ) -> Result<PacketScan, ProbeError> {
+            NoTools.packets(f, d, c, p)
+        }
+        fn loudness(
+            &self,
+            j: &LoudnessJob,
+            c: &CancelToken,
+            p: &mut dyn FnMut(f32),
+        ) -> Result<ScanOutcome, ScanError> {
+            NoTools.loudness(j, c, p)
+        }
+    }
+
+    /// mpv found the audio and shows a "first frame" for it, as it does with no video decoder.
+    struct AudioOnly {
+        events: Vec<PlayerEvent>,
+        released: Rc<RefCell<bool>>,
+    }
+
+    impl Player for AudioOnly {
+        fn load(&mut self, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn poll(&mut self) -> Vec<PlayerEvent> {
+            std::mem::take(&mut self.events)
+        }
+        fn picture(&self) -> Option<PictureInfo> {
+            None
+        }
+        fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
+            *self.released.borrow_mut() = true;
+            None
+        }
+    }
+
+    fn session(json: &'static str) -> (Session, Rc<RefCell<bool>>) {
+        let released = Rc::new(RefCell::new(false));
+        let r = released.clone();
+        let make: Factory = Box::new(move || {
+            Ok(Box::new(AudioOnly {
+                events: vec![PlayerEvent::FirstFrame],
+                released: r.clone(),
+            }) as Box<dyn Player>)
+        });
+        (
+            Session::with_tools(make, Arc::new(Probe(json)), None),
+            released,
+        )
+    }
+
+    fn poll_until(s: &mut Session, done: impl Fn(&Session) -> bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !done(s) {
+            assert!(Instant::now() < end, "state stays {:?}", s.state());
+            s.poll();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn temp_avi(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("anyplay-{name}-{}.avi", std::process::id()));
+        std::fs::write(&p, b"RIFF").unwrap();
+        p
+    }
+
+    #[test]
+    fn video_track_without_decoder_is_cannot_play() {
+        let path = temp_avi("cinepak");
+        let (mut s, released) = session(AVI_CINEPAK);
+        s.open(&path);
+        poll_until(&mut s, |s| matches!(s.state(), State::Failed { .. }));
+        let State::Failed { failure, .. } = s.state().clone() else {
+            unreachable!()
+        };
+        assert_eq!(failure.kind, FailKind::CannotPlay);
+        assert!(failure.reason.contains("cinepak"), "{}", failure.reason);
+        // The sound stops: the player is gone.
+        assert!(*released.borrow());
+        assert!(s.player.is_none());
+        let vm = crate::app::view_model(&mut s, false);
+        assert!(
+            vm.faults
+                .iter()
+                .any(|f| f.kind == FaultKind::CannotPlayThisFile)
+        );
+        let (fault, reason) = vm.picture.error.expect("the picture shows the error");
+        assert_eq!(fault.kind, FaultKind::CannotPlayThisFile);
+        assert!(reason.contains("cinepak"), "{reason}");
+        // SPEC 2: the tabs still show the header probe.
+        assert!(s.media().is_some());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn decodable_avi_stays_ready() {
+        const AVI_MJPEG: &str = r#"{
+            "streams": [
+                {"index": 0, "codec_type": "video", "codec_name": "mjpeg",
+                 "codec_tag_string": "MJPG", "width": 320, "height": 180},
+                {"index": 1, "codec_type": "audio", "codec_name": "pcm_s16le", "channels": 2}
+            ],
+            "format": {"format_name": "avi"}
+        }"#;
+        let path = temp_avi("mjpeg");
+        let (mut s, released) = session(AVI_MJPEG);
+        s.open(&path);
+        poll_until(&mut s, |s| s.media().is_some());
+        s.poll();
+        assert!(matches!(s.state(), State::Ready { .. }), "{:?}", s.state());
+        assert!(!*released.borrow());
+        let _ = std::fs::remove_file(path);
     }
 }
