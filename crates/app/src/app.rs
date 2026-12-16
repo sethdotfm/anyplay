@@ -2,6 +2,7 @@
 //! picture, and carries out the actions that the shell returns.
 
 use crate::cli::Cli;
+use crate::faults;
 use crate::keys::{self, Binding};
 use crate::live::Memory;
 use crate::measure::RealTools;
@@ -193,6 +194,7 @@ pub fn view_model_for(
     vm.picture = picture;
     vm.faults.extend(file.faults);
     vm.marks = file.marks;
+    vm.events = file.events;
     fill_playback(session, &mut vm);
     vm
 }
@@ -203,6 +205,9 @@ fn fill_playback(session: &mut Session, vm: &mut ViewModel) {
     vm.audio = av.audio;
     vm.loudness = av.loudness;
     vm.faults.extend(av.faults);
+    let file_events = std::mem::take(&mut vm.events);
+    vm.events = faults::join_events(file_events, av.events);
+    vm.occurrences = anyplay_ui::model::group_occurrences(&vm.events);
     let st = session.transport();
     let r = readout(&session.time, st.position);
     vm.transport = UiTransport {
@@ -265,6 +270,7 @@ fn live_view_model(
     vm.picture = picture;
     vm.faults.extend(file.faults);
     vm.marks = file.marks;
+    vm.events = file.events;
     fill_playback(session, &mut vm);
     vm
 }

@@ -178,6 +178,110 @@ impl Fault {
     }
 }
 
+/// The faults that have a place in time (SPEC 9). Each one is a `FaultEvent`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EventKind {
+    Clip,
+    TruePeak,
+    NoSignal,
+    DroppedFrames,
+    DecodeError,
+}
+
+impl EventKind {
+    pub fn level(self) -> Level {
+        match self {
+            EventKind::Clip | EventKind::TruePeak | EventKind::DecodeError => Level::Warning,
+            EventKind::NoSignal | EventKind::DroppedFrames => Level::Caution,
+        }
+    }
+}
+
+/// What the sidebar entry and the hover box of a mark say about an event.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EventData {
+    /// Channels from 1. Empty for a fault of the picture.
+    pub channels: Vec<usize>,
+    /// Highest level in the range: dBFS for a clip, dBTP for a true peak.
+    pub peak_db: Option<f32>,
+    /// Frames of the range: dropped frames, or frames with a decode error or a clip.
+    pub frames: Option<u64>,
+}
+
+/// One fault over one stretch of time. The sidebar entry and the timeline mark are two views of
+/// it. Times are seconds in the file's own time base: the same value as the playhead position.
+/// The panels print them as file timecode, or as time from zero when the file has none.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FaultEvent {
+    pub kind: EventKind,
+    pub data: EventData,
+    pub start: f64,
+    /// `None` while the fault is still active.
+    pub end: Option<f64>,
+}
+
+impl FaultEvent {
+    pub fn level(&self) -> Level {
+        self.kind.level()
+    }
+}
+
+/// Events of one kind and channel set. The sidebar shows one entry for it and the timeline shows
+/// one mark for each event.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Occurrence {
+    pub kind: EventKind,
+    pub channels: Vec<usize>,
+    pub count: usize,
+    pub first_start: f64,
+    /// End of the first event. `None` when it is still active, or when it has no range.
+    pub first_end: Option<f64>,
+    /// Highest peak and total frames over the group.
+    pub peak_db: Option<f32>,
+    pub frames: Option<u64>,
+}
+
+impl Occurrence {
+    pub fn level(&self) -> Level {
+        self.kind.level()
+    }
+}
+
+/// Groups events by kind and channel set. Entries come in order of their first start.
+pub fn group_occurrences(events: &[FaultEvent]) -> Vec<Occurrence> {
+    let mut sorted: Vec<&FaultEvent> = events.iter().collect();
+    sorted.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut out: Vec<Occurrence> = Vec::new();
+    for e in sorted {
+        match out
+            .iter_mut()
+            .find(|o| o.kind == e.kind && o.channels == e.data.channels)
+        {
+            Some(o) => {
+                o.count += 1;
+                o.peak_db = match (o.peak_db, e.data.peak_db) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (a, b) => a.or(b),
+                };
+                o.frames = match (o.frames, e.data.frames) {
+                    (Some(a), Some(b)) => Some(a + b),
+                    (a, b) => a.or(b),
+                };
+            }
+            None => out.push(Occurrence {
+                kind: e.kind,
+                channels: e.data.channels.clone(),
+                count: 1,
+                first_start: e.start,
+                first_end: e.end,
+                peak_db: e.data.peak_db,
+                frames: e.data.frames,
+            }),
+        }
+    }
+    out
+}
+
 /// A fault mark on the timeline (SPEC 7.7).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mark {
@@ -558,6 +662,10 @@ pub struct ViewModel {
     pub session: Session,
     pub top_bar: TopBar,
     pub faults: Vec<Fault>,
+    /// Every fault with a time, one event for each range. Drawn by the sidebar and the timeline.
+    pub events: Vec<FaultEvent>,
+    /// The events grouped by kind and channel set, with a count and the first time.
+    pub occurrences: Vec<Occurrence>,
     pub picture: Picture,
     pub transport: Transport,
     pub marks: Vec<Mark>,
@@ -575,4 +683,72 @@ pub struct ViewModel {
     pub drop: Option<DropHover>,
     pub settings: Settings,
     pub settings_open: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clip(channel: usize, start: f64, end: Option<f64>, peak: f32) -> FaultEvent {
+        FaultEvent {
+            kind: EventKind::Clip,
+            data: EventData {
+                channels: vec![channel],
+                peak_db: Some(peak),
+                frames: Some(1),
+            },
+            start,
+            end,
+        }
+    }
+
+    #[test]
+    fn fault_event_has_kind_data_and_time() {
+        let e = clip(2, 31.0, Some(31.5), -0.02);
+        assert_eq!(e.kind, EventKind::Clip);
+        assert_eq!(e.level(), Level::Warning);
+        assert_eq!(e.data.channels, [2]);
+        assert_eq!(e.data.peak_db, Some(-0.02));
+        assert_eq!((e.start, e.end), (31.0, Some(31.5)));
+        let levels = [
+            (EventKind::TruePeak, Level::Warning),
+            (EventKind::DecodeError, Level::Warning),
+            (EventKind::NoSignal, Level::Caution),
+            (EventKind::DroppedFrames, Level::Caution),
+        ];
+        for (k, l) in levels {
+            assert_eq!(k.level(), l, "{k:?}");
+        }
+    }
+
+    #[test]
+    fn occurrences_group_by_kind_and_channel() {
+        let mut dropped = clip(0, 5.0, None, 0.0);
+        dropped.kind = EventKind::DroppedFrames;
+        dropped.data = EventData {
+            frames: Some(12),
+            ..EventData::default()
+        };
+        let events = [
+            clip(2, 40.0, Some(40.1), -0.1),
+            clip(1, 20.0, Some(20.1), -0.5),
+            clip(2, 10.0, None, -0.02),
+            dropped,
+            clip(2, 50.0, Some(50.1), -0.3),
+        ];
+        let o = group_occurrences(&events);
+        assert_eq!(o.len(), 3, "{o:?}");
+        // First start orders the entries.
+        assert_eq!(
+            (o[0].kind, o[0].first_start),
+            (EventKind::DroppedFrames, 5.0)
+        );
+        assert_eq!(o[0].frames, Some(12));
+        assert_eq!((o[1].channels.clone(), o[1].first_start), (vec![2], 10.0));
+        assert_eq!((o[1].count, o[1].first_end), (3, None));
+        assert_eq!(o[1].peak_db, Some(-0.02));
+        assert_eq!(o[1].frames, Some(3));
+        assert_eq!((o[2].channels.clone(), o[2].count), (vec![1], 1));
+        assert!(group_occurrences(&[]).is_empty());
+    }
 }

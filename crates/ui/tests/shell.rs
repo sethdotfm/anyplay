@@ -240,6 +240,8 @@ fn view_model_covers_spec() {
         session,       // 3, 5.3: Empty, File, Live
         top_bar,       // 7.3: name, path on hover, summary
         faults,        // 7.4, 9: the alarm sidebar
+        events,        // 9: faults with a start and an optional end
+        occurrences,   // 9: events grouped by kind and channel set
         picture,       // 7.9 badges, 7.14 picture error, aspect
         transport,     // 4.3, 4.4, 7.7: buttons, timecode, speed
         marks,         // 7.7: fault marks on the timeline
@@ -259,6 +261,8 @@ fn view_model_covers_spec() {
         session,
         top_bar,
         faults,
+        events,
+        occurrences,
         picture,
         transport,
         marks,
@@ -616,8 +620,8 @@ fn right_column_drag_changes_width_within_limits() {
     drag(&mut h, start, egui::pos2(w - 10.0, 300.0));
     h.run();
     assert_eq!(regions(&h).right.width(), theme::RIGHT_COLUMN_MIN_WIDTH);
-    assert_eq!(theme::RIGHT_COLUMN_MIN_WIDTH, 400.0);
-    assert_eq!(width_actions(&h), [400.0]);
+    assert_eq!(theme::RIGHT_COLUMN_MIN_WIDTH, 440.0);
+    assert_eq!(width_actions(&h), [440.0]);
 
     // A press away from the handle does not resize.
     h.state_mut().actions.clear();
@@ -625,7 +629,7 @@ fn right_column_drag_changes_width_within_limits() {
     let away = handle_point(&h) - egui::vec2(3.0 * theme::COLUMN_HANDLE_WIDTH, 0.0);
     drag(&mut h, away, away - egui::vec2(200.0, 0.0));
     h.run();
-    assert_eq!(regions(&h).right.width(), 400.0);
+    assert_eq!(regions(&h).right.width(), 440.0);
     assert!(width_actions(&h).is_empty());
 }
 
@@ -637,9 +641,9 @@ fn right_column_width_limits_follow_the_window() {
     assert_eq!(clamp_right_width(700.0, 1920.0), 700.0);
     // Half the window is the limit when the window is wide.
     assert_eq!(clamp_right_width(1500.0, 2560.0), 1280.0);
-    assert_eq!(clamp_right_width(10.0, 1920.0), 400.0);
+    assert_eq!(clamp_right_width(10.0, 1920.0), 440.0);
     // The minimum wins over the left column's minimum in a window under 1200 px.
-    assert_eq!(clamp_right_width(560.0, 1000.0), 400.0);
+    assert_eq!(clamp_right_width(560.0, 1000.0), 440.0);
     // A damaged value is the default.
     assert_eq!(clamp_right_width(f32::NAN, 1440.0), 560.0);
     assert_eq!(clamp_right_width(f32::INFINITY, 1440.0), 560.0);

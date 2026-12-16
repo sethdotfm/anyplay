@@ -191,7 +191,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 
 In the Empty state the picture area shows OPEN FILE, OPEN CAMERA and one line of help. The other regions keep their place and show as disabled, so that the layout does not move on open.
 
-The right column has a drag handle on its left edge. The operator drags it to set the column width, from 400 px to half the window, and the left column always keeps 800 px so the transport stays on one row. The default is 560 px (480 px at the 1280 px minimum window). A double click on the handle resets the default. The width saves to the settings file at the end of the drag and comes back at the next start. In the right column the loudness section stays one row; the tab area gets half the column, and the meter bars take the room left, down to a 120 px minimum.
+The right column has a drag handle on its left edge. The operator drags it to set the column width, from 440 px to half the window, and the left column always keeps 800 px so the transport stays on one row. The default is 560 px (480 px at the 1280 px minimum window). A double click on the handle resets the default. The width saves to the settings file at the end of the drag and comes back at the next start. In the right column the loudness section stays one row; the tab area gets half the column, and the meter bars take the room left, down to a 120 px minimum.
 
 ### 7.3 Top bar
 
@@ -253,9 +253,9 @@ Four cells show momentary, short-term and integrated loudness and true peak for 
 
 ### 7.8 Tabs
 
-Five tabs: FILE, VIDEO, AUDIO, COLOR, METADATA. A value that the header probe cannot give shows "NOT IN HEADER". Values from MEASURE FILE have the caption "MEASURED".
+Five tabs: FILE, VIDEO, AUDIO, COLOR, METADATA. They are a strip 40 px high with a 1 px divider under it. Each tab is as wide as its label plus 10 px each side, and the spare width is shared equally, so all five labels show in full down to the minimum right column of 440 px. The selected tab has white text and a 2 px white line on its bottom edge. In live mode FILE is disabled and the VIDEO tab shows. A value that the header probe cannot give shows "NOT IN HEADER". Values from MEASURE FILE have the caption "MEASURED".
 
-**FILE.** Container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. Then the MEASURE FILE button with its one line of help. While the jobs run, the button's place shows progress as a percentage and CANCEL. After the packet scan: the bit rate graph (one value for each second, for each track), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
+**FILE.** NAME (the full file name, wrapped and right-aligned when it is long), container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. Then the MEASURE FILE button with its one line of help. While the jobs run, the button's place shows progress as a percentage and CANCEL. After the packet scan: the bit rate graph (one value for each second, for each track), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
 
 **VIDEO.** For each video track: codec, profile, level, frame size, display aspect, frame rate, frame rate type (CFR, or "VFR LIKELY" when the two header rates differ, or the measured fact after a packet scan), scan (progressive, or interlaced with field order), bit rate of the track, pixel format. Then decode (SOFTWARE, or HARDWARE with the decoder name) and dropped frames.
 
@@ -423,6 +423,18 @@ Normal is grey. This table is the complete list of states that have amber or red
 | ONE FILE ONLY | Caution | Yes | | A drop had more than one file | Next open or 10 s |
 
 The "~" mark on an approximate frame number is grey. It is not a fault.
+
+### 9.1 Fault events
+
+Five faults have a place in time: CH n CLIP, TRUE PEAK, CH n NO SIGNAL, DROPPED FRAMES and DECODE ERROR. Each one is an event with a kind, a level, its data, a start and an optional end. The sidebar and the timeline draw the same events.
+
+- **Data.** The channels, the highest peak (dBFS for a clip, dBTP for a true peak) and a frame count. A true peak names the loudness source: the track, or the monitor pair.
+- **Range.** Adjacent frames of one fault join into one event. A clip joins while each frame follows the last (the tap's frame counter) and ends at the first frame below -0.1 dBFS. A lost frame ends a range. NO SIGNAL starts where the silence began and ends at the first frame above -90 dBFS. Decode errors less than 0.5 s apart join. Dropped frames join until 1 s of playback passes with no new drop. A seek ends the open ranges of the meters.
+- **Open range.** A fault that is still active has no end. TRUE PEAK stays open until RESET, because the tool reports a running maximum.
+- **Time.** Seconds in the file's time base, the same value as the playhead. A panel prints it as file timecode, or as time from zero when the file has none.
+- **Occurrences.** The view model also holds the events grouped by kind and channel set. Each group has a count, the first start and end, the highest peak and the total frames, in order of first start. The clips of ANALYZE FILE replace the live clips that overlap them (within 0.25 s on the same channel). RESET and the next open clear the events.
+
+The events are the model only. The ranked sidebar and the timeline ranges that draw them are separate work.
 
 A file or live input with no audio is not a fault. The meter area shows the grey note "NO AUDIO" (section 7.5).
 

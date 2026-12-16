@@ -2,9 +2,10 @@
 //! the jobs say. The meters' own faults come from `audio.rs`. A state with no annunciator (the
 //! level above the true-peak limit, HDR tone mapping, VFR) is not in this list.
 
+use anyplay_meters::model::{MeterEvent, MeterEventKind};
 use anyplay_meters::scan::LoudnessScan;
 use anyplay_probe::{MediaInfo, TrackKind};
-use anyplay_ui::model::{Fault, FaultKind, Level, Mark};
+use anyplay_ui::model::{EventData, EventKind, Fault, FaultEvent, FaultKind, Level, Mark};
 
 /// Video codecs that the pinned FFmpeg decodes: the video part of `--enable-decoder` in
 /// `deps/versions.toml`. ffprobe names a codec that this build cannot decode, and mpv then plays
@@ -126,6 +127,151 @@ pub fn build(i: &FaultInputs) -> Vec<Fault> {
     out
 }
 
+/// Decode errors closer than this join into one range.
+const DECODE_JOIN_S: f64 = 0.5;
+/// Dropped frames stop being one range after this much playback with no new drop.
+const DROP_QUIET_S: f64 = 1.0;
+/// A live clip and a scan clip on one channel are the same clip when they are this close.
+const SAME_CLIP_S: f64 = 0.25;
+
+pub fn meter_event(e: &MeterEvent) -> FaultEvent {
+    FaultEvent {
+        kind: match e.kind {
+            MeterEventKind::Clip => EventKind::Clip,
+            MeterEventKind::NoSignal => EventKind::NoSignal,
+        },
+        data: EventData {
+            channels: vec![e.channel as usize],
+            peak_db: (e.kind == MeterEventKind::Clip).then_some(e.peak_db),
+            frames: (e.frames > 0).then_some(e.frames),
+        },
+        start: e.start,
+        end: e.end,
+    }
+}
+
+/// Decode errors as ranges: each run of errors less than `DECODE_JOIN_S` apart is one event.
+/// An error has no duration, so the range ends at its last error and is never open.
+pub fn decode_events(faults: &[PlayerFault]) -> Vec<FaultEvent> {
+    let mut times: Vec<f64> = faults
+        .iter()
+        .filter(|f| f.kind == PlayerFaultKind::Decode)
+        .map(|f| f.time)
+        .collect();
+    times.sort_by(f64::total_cmp);
+    let mut out: Vec<FaultEvent> = Vec::new();
+    for t in times {
+        match out.last_mut() {
+            Some(e) if t - e.end.unwrap_or(e.start) < DECODE_JOIN_S => {
+                e.end = Some(t);
+                *e.data.frames.get_or_insert(0) += 1;
+            }
+            _ => out.push(FaultEvent {
+                kind: EventKind::DecodeError,
+                data: EventData {
+                    frames: Some(1),
+                    ..EventData::default()
+                },
+                start: t,
+                end: Some(t),
+            }),
+        }
+    }
+    out
+}
+
+/// Dropped frames as ranges. mpv gives a running total, so the log watches the total rise.
+#[derive(Debug, Default)]
+pub struct DropLog {
+    events: Vec<FaultEvent>,
+    total: u64,
+    /// Playhead at the last rise of the open range.
+    last_rise: f64,
+    open: bool,
+}
+
+impl DropLog {
+    /// `total` is the counter since the last RESET, `position` the playhead in seconds.
+    pub fn observe(&mut self, total: u64, position: f64) {
+        if total == 0 {
+            self.reset();
+            return;
+        }
+        let last = self.events.last_mut().filter(|_| self.open);
+        if total > self.total {
+            let delta = total - self.total;
+            match last {
+                Some(e) => {
+                    *e.data.frames.get_or_insert(0) += delta;
+                }
+                None => {
+                    self.events.push(FaultEvent {
+                        kind: EventKind::DroppedFrames,
+                        data: EventData {
+                            frames: Some(delta),
+                            ..EventData::default()
+                        },
+                        start: position,
+                        end: None,
+                    });
+                    self.open = true;
+                }
+            }
+            self.last_rise = position;
+        } else if let Some(e) = last
+            && (position - self.last_rise >= DROP_QUIET_S || position < self.last_rise)
+        {
+            e.end = Some(self.last_rise);
+            self.open = false;
+        }
+        self.total = total;
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn events(&self) -> &[FaultEvent] {
+        &self.events
+    }
+}
+
+/// One event for each clip run of the loudness scan. The scan has no peak for a run.
+pub fn scan_clip_events(scan: &LoudnessScan) -> Vec<FaultEvent> {
+    scan.clips
+        .iter()
+        .map(|c| FaultEvent {
+            kind: EventKind::Clip,
+            data: EventData {
+                channels: vec![c.channel as usize],
+                ..EventData::default()
+            },
+            start: c.start_s,
+            end: Some(c.end_s),
+        })
+        .collect()
+}
+
+/// The events of the file and of the live meters, in order of start. The scan reads the whole
+/// file, so where a live clip and a scan clip are the same one, the scan's event stays.
+pub fn join_events(file: Vec<FaultEvent>, live: Vec<FaultEvent>) -> Vec<FaultEvent> {
+    let same_clip = |a: &FaultEvent, b: &FaultEvent| {
+        a.kind == EventKind::Clip
+            && b.kind == EventKind::Clip
+            && a.data.channels == b.data.channels
+            && a.start <= b.end.unwrap_or(f64::INFINITY) + SAME_CLIP_S
+            && b.start <= a.end.unwrap_or(f64::INFINITY) + SAME_CLIP_S
+    };
+    let kept: Vec<FaultEvent> = live
+        .into_iter()
+        .filter(|l| !file.iter().any(|f| same_clip(f, l)))
+        .collect();
+    let mut all = file;
+    all.extend(kept);
+    all.sort_by(|a, b| a.start.total_cmp(&b.start));
+    all
+}
+
 /// Timeline marks (SPEC 7.7): every fault that has a time, and each clip run of the loudness scan.
 pub fn marks(faults: &[Fault], scan: Option<&LoudnessScan>) -> Vec<Mark> {
     let mut marks: Vec<Mark> = faults
@@ -215,6 +361,79 @@ mod tests {
         let art = r#"{"index": 0, "codec_type": "video", "codec_name": "png",
             "width": 500, "height": 500, "disposition": {"attached_pic": 1}}"#;
         assert_eq!(missing_video_decoder(&probe(&format!("{art},{PCM}"))), None);
+    }
+
+    fn decode(time: f64) -> PlayerFault {
+        PlayerFault {
+            kind: PlayerFaultKind::Decode,
+            time,
+            text: String::new(),
+        }
+    }
+
+    #[test]
+    fn decode_errors_close_together_are_one_range() {
+        let ev = decode_events(&[decode(10.2), decode(10.0), decode(10.4), decode(20.0)]);
+        assert_eq!(ev.len(), 2, "{ev:?}");
+        assert_eq!(
+            (ev[0].start, ev[0].end, ev[0].data.frames),
+            (10.0, Some(10.4), Some(3))
+        );
+        assert_eq!((ev[1].start, ev[1].data.frames), (20.0, Some(1)));
+        let read = PlayerFault {
+            kind: PlayerFaultKind::Read,
+            ..decode(1.0)
+        };
+        assert!(decode_events(&[read]).is_empty());
+    }
+
+    #[test]
+    fn dropped_frames_join_until_playback_is_quiet() {
+        let mut log = DropLog::default();
+        log.observe(0, 1.0);
+        log.observe(2, 2.0);
+        log.observe(5, 2.5);
+        assert_eq!(log.events().len(), 1);
+        assert_eq!(log.events()[0].end, None, "still active");
+        assert_eq!(log.events()[0].data.frames, Some(5));
+        log.observe(5, 3.4);
+        assert_eq!(log.events()[0].end, None);
+        log.observe(5, 3.5);
+        assert_eq!(log.events()[0].end, Some(2.5));
+        log.observe(6, 9.0);
+        assert_eq!(log.events().len(), 2);
+        assert_eq!(
+            (log.events()[1].start, log.events()[1].data.frames),
+            (9.0, Some(1))
+        );
+        log.observe(0, 9.5);
+        assert!(log.events().is_empty());
+    }
+
+    #[test]
+    fn scan_clip_replaces_the_live_clip_it_matches() {
+        let clip = |ch, start, end| FaultEvent {
+            kind: EventKind::Clip,
+            data: EventData {
+                channels: vec![ch],
+                ..EventData::default()
+            },
+            start,
+            end,
+        };
+        let joined = join_events(
+            vec![clip(1, 10.0, Some(10.5))],
+            vec![
+                clip(1, 10.1, Some(10.2)),
+                clip(2, 10.1, None),
+                clip(1, 30.0, None),
+            ],
+        );
+        let starts: Vec<(usize, f64)> = joined
+            .iter()
+            .map(|e| (e.data.channels[0], e.start))
+            .collect();
+        assert_eq!(starts, [(1, 10.0), (2, 10.1), (1, 30.0)]);
     }
 
     /// The list above and the pinned build cannot drift apart.

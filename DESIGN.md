@@ -54,6 +54,11 @@ typography:
     fontSize: "16px"
     fontWeight: 600
     letterSpacing: "0.02em"
+  tab:
+    fontFamily: "Atkinson Hyperlegible Next"
+    fontSize: "14px"
+    fontWeight: 600
+    letterSpacing: "0.04em"
   body:
     fontFamily: "Atkinson Hyperlegible Next"
     fontSize: "14px"
@@ -106,6 +111,10 @@ components:
   button-selected:
     backgroundColor: "{colors.latch}"
     textColor: "{colors.text-on-latch}"
+  tab:
+    typography: "{typography.tab}"
+    height: "40px"
+    padding: "0 10px"
   tab-selected:
     textColor: "{colors.current}"
   tab-line:
@@ -225,7 +234,7 @@ components:
   right-column:
     width: "560px"
   right-column-min:
-    width: "400px"
+    width: "440px"
   left-column-min:
     width: "800px"
   column-handle:
@@ -328,7 +337,7 @@ Reference window 1440 × 900; minimum 1280 × 720.
 - **Top bar** (56px): OPEN, file name, file summary, SETTINGS and CLOSE at the right. The name and summary take the width between OPEN and SETTINGS. SETTINGS opens the settings panel under it at every window size; the settings are not in the bar and nothing folds.
 - **Settings panel** (`settings-panel`, 560px wide, right-aligned to SETTINGS): an overlay with the menu's rim, radius and shadow. Five rows of at least 56px (`settings-row`) with a 1px `edge-soft` divider under each. The name is at the left (`segment` type), with a body-size secondary line under it where the setting has one. The control sits in a 320px column (`settings-control`): OFF and ON as two 72px segments, ALPHA BACKGROUND as four segments (128, 64, 64 and 64px), AUDIO OUTPUT as a 320px button with the device name and a caret. A long device name wraps and the row grows. The last line is the build in body secondary text. Esc, a press outside, or a press on SETTINGS closes it. The empty state repeats the version under its help line.
 - **Left column** (fills): alarm sidebar (168px, left of the video, from the top bar down to the timeline band), video (16:9, letterboxed in black), timeline (56px band, 40px track), transport (88px band, 64px buttons, timecode, speed). The timeline and transport keep the full width of the left column.
-- **Right column** (560px default): audio meters (mode buttons, all channels, track brackets), loudness readouts (4 cells), tabbed readouts FILE, VIDEO, AUDIO, COLOR, METADATA. A handle on its left edge (8px hit area over the divider) drags the width from 400px to half the window; a double click resets it to 560px. The left column keeps at least 800px (`left-column-min`), so the transport buttons, the timecode and the speed button stay on one row: at the minimum window the column is 480px. The width saves to the settings file.
+- **Right column** (560px default): audio meters (mode buttons, all channels, track brackets), loudness readouts (4 cells), tabbed readouts FILE, VIDEO, AUDIO, COLOR, METADATA. A handle on its left edge (8px hit area over the divider) drags the width from 440px to half the window; a double click resets it to 560px. The left column keeps at least 800px (`left-column-min`), so the transport buttons, the timecode and the speed button stay on one row: at the minimum window the column is 480px. The width saves to the settings file.
 - **Right column heights**: the loudness section stays one row (106px). The tab area takes half the column; the meter bars take the room left, down to 120px (`meter-bar-min`). Below that the tab area gives up room. At 1440 × 900 the tab area is half the column.
 - **Live mode**: the timeline band becomes the input bar (LIVE tag, VIDEO IN, AUDIO IN selectors); timecode shows time since open; MEASURE is hidden.
 - **Drop overlay**: the whole window splits into two equal zones, PLAY IN THIS WINDOW and OPEN NEW WINDOW.
@@ -346,7 +355,8 @@ Radius 8px (`control`) on buttons, cells and inputs, 10px (`panel`) on menus and
 
 ## Components
 
-- **Button**: 48px default (goes away in a later ticket), 36px compact (`control-h`: top bar, tabs, mode row), 64px transport (`ap-transport-h`). A raised `surface-control` block with a 1px `edge` outline and 8px radius. States: default, hover (`surface-hover`), pressed (hover fill plus 1px `text` border), latched (`latch` fill and border, `text-on-latch` ink, no accent), focus (2px accent ring, 2px offset, never removed), disabled (disabled text, no hover). The selected tab is not latched: it uses `current`, white text and a 2px white line.
+- **Button**: 48px default (goes away in a later ticket), 36px compact (`control-h`: top bar, mode row), 64px transport (`ap-transport-h`). A raised `surface-control` block with a 1px `edge` outline and 8px radius. States: default, hover (`surface-hover`), pressed (hover fill plus 1px `text` border), latched (`latch` fill and border, `text-on-latch` ink, no accent), focus (2px accent ring, 2px offset, never removed), disabled (disabled text, no hover). The selected tab is not latched: it uses `current`, white text and a 2px white line.
+- **Tab strip**: 40px high (`tab`) with a 1px `edge-soft` divider under it, labels in the `tab` type. Each tab is as wide as its label plus 10px each side, and the spare strip width is shared equally. The selected tab has `current` text and a 2px `current` line on its bottom edge. A disabled tab has disabled text. The five labels need about 382px; the right column never goes below 440px (`right-column-min`).
 - **Alarm sidebar (annunciators)**: a 168px panel column with 9px padding, one annunciator per row, newest at the top, 9px between rows. It stays when no alarm is active and shows one dark "NO ALARM" annunciator, so the picture does not move. An annunciator is a control-grey row, at least 40px high, with a 4px `lamp-warn` or `lamp-error` level bar on its left edge, the STE label in `text` (it wraps when long) and, under it, the time of the first occurrence in Mono `text-muted` when the state has one. Pressing it opens the panel or seeks to the time of the fault. When the rows do not fit, the column scrolls; there is no "+n MORE".
 - **Menu**: the list under OPEN, the live input selectors and AUDIO OUTPUT. An overlay box (`surface-overlay`) with a 1px `edge-hard` rim, 10px radius, the kit shadow and 9px padding around rows of buttons. It opens below its control, or above when there is more room there, and keeps 9px from every window edge. Width: at least the control's width, at most 480px. When the rows do not fit, the menu scrolls with a visible scroll bar and opens with the selected row in view.
 - **Scroll bar**: 10px wide with a 3px inset, a `surface-base` track and an `edge` handle with radius 4px; the handle is `text-muted` while hovered or dragged. Always visible when the content does not fit, never floating over it.
