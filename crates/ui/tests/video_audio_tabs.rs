@@ -133,7 +133,7 @@ fn video_tab_vfr_likely() {
         TALL,
     );
     assert!(!texts(&h).iter().any(|t| t == labels::VFR_LIKELY));
-    assert_eq!(text_color(&h, labels::VFR), Some(theme::TEXT));
+    assert_eq!(text_color(&h, labels::VFR), Some(theme::STATUS_WARN));
 }
 
 #[test]

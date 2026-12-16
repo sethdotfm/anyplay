@@ -57,8 +57,8 @@ fn region(size: [f32; 2]) -> Regions {
 #[test]
 fn fact_strip_shows_header_facts() {
     let mut facts = header_facts();
-    facts.cells[0].tags = vec![FactTag::new(labels::ALPHA, false)];
-    facts.cells[2].tags = vec![FactTag::new(labels::VFR_LIKELY, true)];
+    facts.cells[0].tags = vec![FactTag::new(labels::ALPHA)];
+    facts.cells[2].tags = vec![FactTag::new(labels::VFR_LIKELY)];
     facts.cells[6].value = FactValue::NotInHeader;
     facts.cells.pop();
     let h = strip(file_with(facts), W1440);
@@ -109,13 +109,13 @@ fn dashes_are_amber_for_a_file_and_grey_without_a_header() {
 
 #[test]
 fn fact_strip_fits_longest_values_at_1280() {
-    let tag = |t: &str| vec![FactTag::new(t, true)];
+    let tag = |t: &str| vec![FactTag::new(t)];
     let facts = FactStrip {
         cells: vec![
             cell(
                 FactId::Codec,
                 "QuickTime Animation",
-                &[FactTag::new(labels::ALPHA, false)],
+                &[FactTag::new(labels::ALPHA)],
             ),
             cell(FactId::FrameSize, "7680\u{d7}4320", &[]),
             cell(FactId::FrameRate, "119.88 fps", &tag(labels::VFR_LIKELY)),
@@ -209,7 +209,7 @@ fn fact_cell_press_does_nothing_in_the_empty_state() {
 #[test]
 fn color_cell_shows_assumed_tag() {
     let mut facts = header_facts();
-    facts.cells[4].tags = vec![FactTag::new(labels::ASSUMED, true)];
+    facts.cells[4].tags = vec![FactTag::new(labels::ASSUMED)];
     let h = strip(file_with(facts), W1440);
     assert!(texts(&h).iter().any(|t| t == labels::ASSUMED));
     assert_eq!(text_color(&h, labels::ASSUMED), Some(theme::STATUS_WARN));
@@ -223,8 +223,8 @@ fn color_cell_shows_assumed_tag() {
 fn picture_has_no_badges() {
     let mut vm = file_with(header_facts());
     vm.picture.alpha = true;
-    vm.fact_strip.cells[4].tags = vec![FactTag::new(labels::ASSUMED, true)];
-    vm.fact_strip.cells[0].tags = vec![FactTag::new(labels::ALPHA, false)];
+    vm.fact_strip.cells[4].tags = vec![FactTag::new(labels::ASSUMED)];
+    vm.fact_strip.cells[0].tags = vec![FactTag::new(labels::ALPHA)];
     let mut h = harness(
         vm,
         [1440.0, 900.0],

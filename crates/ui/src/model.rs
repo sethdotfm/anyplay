@@ -377,15 +377,13 @@ pub enum FactValue {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FactTag {
     pub text: String,
-    /// `status-warn` when set, secondary text when not (ALPHA).
-    pub caution: bool,
 }
 
 impl FactTag {
-    pub fn new(text: &str, caution: bool) -> Self {
+    /// The color follows `caution::color`: a caution word is `status-warn`, any other tag (ALPHA) is secondary text.
+    pub fn new(text: &str) -> Self {
         Self {
             text: text.to_owned(),
-            caution,
         }
     }
 }
