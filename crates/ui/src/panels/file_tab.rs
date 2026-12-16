@@ -54,6 +54,10 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     scrolled(ui, rect, |ui| {
         name_row(ui, &cx.vm.top_bar.name);
         readout_table::show_rows(ui, &tab.rows);
+        if !tab.photo.is_empty() {
+            caption(ui, labels::PHOTO);
+            readout_table::show_rows(ui, &tab.photo);
+        }
         if live {
             return;
         }

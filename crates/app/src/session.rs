@@ -6,6 +6,7 @@ use crate::faults::{self, DropLog, FaultInputs, PlayerFault};
 use crate::info::{self, Facts};
 use crate::live::{self, Capture, Memory, Selection};
 use crate::measure::{HeaderProbe, Measure, NoTools, Tools, Wake};
+use crate::photo::{PhotoHeader, PhotoReader};
 use crate::transport::{Cmd, TimeBase, TransportState, snap_rate};
 use anyplay_capture::{Camera, Devices, Media, Mode, Pending, Permission, Requester};
 use anyplay_meters::range::{Gated, RangeLoudness, Span};
@@ -201,6 +202,16 @@ pub struct Session {
     /// What INTEGRATED and TRUE PEAK show with a range.
     range_loudness: RangeLoudness,
     live: LiveCtx,
+    /// A photo skips the ffprobe header probe: LibRaw or libheif reads its header (SPEC 4.1).
+    photo: PhotoCtx,
+}
+
+struct PhotoCtx {
+    reader: PhotoReader,
+    /// Set at open from the extension and the first bytes, before the header is read.
+    kind: Option<anyplay_photo::PhotoKind>,
+    header: Option<PhotoHeader>,
+    facts: Option<anyplay_photo::PhotoFacts>,
 }
 
 /// How long ONE FILE ONLY stays in the strip (SPEC 9).
@@ -274,7 +285,24 @@ impl Session {
                 current: None,
                 memory: Memory::default(),
             },
+            photo: PhotoCtx {
+                reader: crate::photo::system_reader(),
+                kind: None,
+                header: None,
+                facts: None,
+            },
         }
+    }
+
+    /// Who reads the header of a photo.
+    pub fn with_photo_reader(mut self, reader: PhotoReader) -> Self {
+        self.photo.reader = reader;
+        self
+    }
+
+    /// The camera facts of the open photo, once read.
+    pub fn photo(&self) -> Option<&anyplay_photo::PhotoFacts> {
+        self.photo.facts.as_ref()
     }
 
     /// The camera side of the session: where the device lists come from and how a player is made.
@@ -309,7 +337,7 @@ impl Session {
 
     /// The open file is a still image: one frame and no time line.
     pub fn is_still(&self) -> bool {
-        self.media.as_ref().is_some_and(MediaInfo::is_still)
+        self.photo.kind.is_some() || self.media.as_ref().is_some_and(MediaInfo::is_still)
     }
 
     /// A transport command. Only a Ready session takes one: before the first frame there is
@@ -463,6 +491,8 @@ impl Session {
     /// The probe, the jobs and what they gave belong to one file.
     fn forget_file(&mut self) {
         self.header = None;
+        self.photo.header = None;
+        self.photo.kind = None;
         self.measure = None;
         self.drop_results();
     }
@@ -470,6 +500,7 @@ impl Session {
     /// Step 5 of the release steps: what the probe and the jobs gave.
     fn drop_results(&mut self) {
         self.media = None;
+        self.photo.facts = None;
         self.probe_failed = false;
         self.scan_applied = false;
         self.report = None;
@@ -483,10 +514,12 @@ impl Session {
         self.opened_at = None;
         // Dropping the probe and the jobs kills their children and waits for them.
         let (header, measure) = (self.header.take(), self.measure.take());
+        let photo_header = self.photo.header.take();
         let player = self.player.take();
         let handle = crate::release::run(
             move || {
                 drop(header);
+                drop(photo_header);
                 drop(measure);
             },
             player,
@@ -520,15 +553,26 @@ impl Session {
                 return;
             }
         };
+        // A file that cannot be read was caught by `classify`, so an error here is no photo.
+        self.photo.kind = anyplay_photo::kind(&path).ok().flatten();
         match player.load(&path) {
             Ok(()) => {
                 self.player = Some(player);
-                // The only child that an open starts (SPEC 4.1). The picture does not wait for it.
-                self.header = Some(HeaderProbe::start(
-                    self.tools.clone(),
-                    path.clone(),
-                    self.wake.clone(),
-                ));
+                if self.photo.kind.is_some() {
+                    // A photo has no ffprobe: its header comes from LibRaw or libheif.
+                    self.photo.header = Some(PhotoHeader::start(
+                        self.photo.reader.clone(),
+                        path.clone(),
+                        self.wake.clone(),
+                    ));
+                } else {
+                    // The only child that an open starts (SPEC 4.1). The picture does not wait for it.
+                    self.header = Some(HeaderProbe::start(
+                        self.tools.clone(),
+                        path.clone(),
+                        self.wake.clone(),
+                    ));
+                }
                 self.opened_at = Some(Instant::now());
                 self.state = State::Opening { path };
             }
@@ -597,6 +641,20 @@ impl Session {
     /// The header probe's answer and the job results move the timebase and the tabs.
     fn poll_info(&mut self) -> bool {
         let mut changed = false;
+        if let Some(h) = self.photo.header.as_mut()
+            && let Some(result) = h.poll()
+        {
+            self.photo.header = None;
+            changed = true;
+            match result {
+                Ok(facts) => self.photo.facts = Some(facts),
+                Err(reason) => {
+                    if let Some(path) = self.path().map(Path::to_path_buf) {
+                        self.fail(path, Failure::new(FailKind::CannotPlay, reason));
+                    }
+                }
+            }
+        }
         if let Some(h) = self.header.as_mut()
             && let Some(result) = h.poll()
         {
@@ -787,7 +845,7 @@ impl Session {
             },
             Some(_) => Job::Done,
         };
-        FileView {
+        let mut view = FileView {
             summary: self
                 .media
                 .as_ref()
@@ -812,7 +870,11 @@ impl Session {
             marks: faults::marks(&faults, loudness.as_deref()),
             faults,
             job,
+        };
+        if let Some(f) = &self.photo.facts {
+            crate::photo::fill_view(&mut view.tabs, &mut view.fact_strip, f);
         }
+        view
     }
 
     /// Waits for release threads, up to `limit` in all (SPEC 10.2: 2 s at window close).

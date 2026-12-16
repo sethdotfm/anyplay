@@ -138,6 +138,58 @@ url = "https://code.videolan.org/videolan/dav1d/-/archive/1.5.5/dav1d-1.5.5.tar.
 sha256 = "76ad07ab121d68407b64a6f50f540c90ca0b066d178bdc9adbea14acf4ce25a9"
 meson = ["-Denable_tools=false", "-Denable_tests=false", "-Denable_examples=false"]
 
+[libraw]
+# Camera RAW photos (ticket 121). LGPL-2.1 (or CDDL-1.0; AnyPlay takes LGPL-2.1), linked
+# dynamically as libraw_r, the thread-safe build. No OpenMP, no libjpeg (lossy DNG), no lcms;
+# zlib for deflate DNG. Windows builds it static and links the DLL itself (build-windows.sh).
+version = "0.22.3"
+url = "https://www.libraw.org/data/LibRaw-0.22.3.tar.gz"
+sha256 = "789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4"
+configure = ["--disable-openmp", "--disable-jpeg", "--enable-zlib", "--disable-lcms", "--disable-examples", "--disable-static", "--enable-shared"]
+configure_windows = ["--disable-openmp", "--disable-jpeg", "--enable-zlib", "--disable-lcms", "--disable-examples", "--enable-static", "--disable-shared"]
+
+[libheif]
+# HEIC, HEIF and AVIF photos (ticket 121). LGPL-3.0, shared. FFmpeg's own HEIF path gives a
+# phone photo as tiles, so libheif decodes the whole picture. Its only decoder is the FFmpeg
+# plugin, built in: HEVC and AV1 come from the libavcodec of this build (AV1 through libdav1d).
+# No encoders, no plugin loading, no examples.
+version = "1.23.7"
+url = "https://github.com/strukturag/libheif/releases/download/v1.23.7/libheif-1.23.7.tar.gz"
+sha256 = "f7483e818503ea6224c8863e4a56ac02c7089021a98472c811c12aa19faf2475"
+cmake = [
+  "-DBUILD_SHARED_LIBS=ON",
+  "-DENABLE_PLUGIN_LOADING=OFF",
+  "-DWITH_FFMPEG_DECODER=ON",
+  "-DWITH_DAV1D=OFF",
+  "-DWITH_LIBDE265=OFF",
+  "-DWITH_X265=OFF",
+  "-DWITH_X264=OFF",
+  "-DWITH_AOM_DECODER=OFF",
+  "-DWITH_AOM_ENCODER=OFF",
+  "-DWITH_RAV1E=OFF",
+  "-DWITH_SvtEnc=OFF",
+  "-DWITH_KVAZAAR=OFF",
+  "-DWITH_JPEG_DECODER=OFF",
+  "-DWITH_JPEG_ENCODER=OFF",
+  "-DWITH_OpenJPEG_DECODER=OFF",
+  "-DWITH_OpenJPEG_ENCODER=OFF",
+  "-DWITH_OPENJPH_DECODER=OFF",
+  "-DWITH_OPENJPH_ENCODER=OFF",
+  "-DWITH_UNCOMPRESSED_CODEC=OFF",
+  "-DWITH_LIBSHARPYUV=OFF",
+  "-DWITH_HEADER_COMPRESSION=OFF",
+  "-DWITH_VVDEC=OFF",
+  "-DWITH_VVENC=OFF",
+  "-DWITH_UVG266=OFF",
+  "-DWITH_WEBCODECS=OFF",
+  "-DWITH_EXAMPLES=OFF",
+  "-DWITH_GDK_PIXBUF=OFF",
+  "-DWITH_FUZZERS=OFF",
+  "-DBUILD_TESTING=OFF",
+  "-DBUILD_DOCUMENTATION=OFF",
+  "-DCMAKE_DISABLE_FIND_PACKAGE_Doxygen=ON",
+]
+
 [libass]
 version = "0.17.5"
 url = "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz"
@@ -207,3 +259,6 @@ max_mb = 45
 # The wide build (every native decoder, demuxer and parser) adds about 9.5 MB to the shared
 # libraries on Linux x86_64: libavcodec 10.0 to 18.3 MB (dav1d included), libavformat 0.8 to
 # 1.9 MB. That is well below max_mb. Measure the real totals on the first deps run.
+# Photos (ticket 121), Windows x64, cross-built with mingw-w64 and stripped: libraw_r.dll 1.29 MB
+# (without zlib, which adds about 0.1 MB), libheif.dll 3.01 MB with the FFmpeg plugin; neither
+# imports a MinGW runtime DLL. About 4.4 MB more, with the headers. macOS is not measured yet.

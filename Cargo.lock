@@ -73,6 +73,7 @@ dependencies = [
  "anyplay-capture",
  "anyplay-jobs",
  "anyplay-meters",
+ "anyplay-photo",
  "anyplay-player",
  "anyplay-probe",
  "anyplay-ui",
@@ -113,11 +114,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "anyplay-photo"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "anyplay-player"
 version = "0.1.0"
 dependencies = [
  "anyplay-capture",
  "anyplay-meters",
+ "anyplay-photo",
  "anyplay-probe",
  "eframe",
  "glow",

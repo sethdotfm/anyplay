@@ -13,6 +13,7 @@ pub const LIMIT_BYTES: u64 = 80_000_000;
 pub const NOTICE_FILES: &[(&str, &str)] = &[
     ("packaging/licenses/GPL-3.0.txt", "GPL-3.0.txt"),
     ("packaging/licenses/LGPL-2.1.txt", "LGPL-2.1.txt"),
+    ("packaging/licenses/LGPL-3.0.txt", "LGPL-3.0.txt"),
     (
         "packaging/licenses/THIRD-PARTY-NOTICES.txt",
         "THIRD-PARTY-NOTICES.txt",
@@ -192,6 +193,8 @@ pub fn sources_text(
     for (key, label) in [
         ("ffmpeg", "FFmpeg"),
         ("mpv", "mpv"),
+        ("libraw", "LibRaw"),
+        ("libheif", "libheif"),
         ("libplacebo", "libplacebo"),
         ("libass", "libass"),
         ("lcms2", "Little CMS"),

@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod photos;
 mod video;
 use video::{BurnIn, VideoExpect, VideoInfo};
 
@@ -703,6 +704,33 @@ fn generate(sets: &[(&str, &str)], out_dir: &Path, ffmpeg: &Path) -> Result<Repo
     Ok(report)
 }
 
+/// The photos set. Its files are tiny, so a change of the set or of ffmpeg makes them all again.
+fn generate_photos(out_dir: &Path, ffmpeg: &Path, report: &mut Report) -> Result<(), String> {
+    let stamp = out_dir.join("photos.stamp");
+    let want = format!("{}\n{}", ffmpeg_version(ffmpeg)?, photos::SET);
+    let fresh = std::fs::read_to_string(&stamp).is_ok_and(|s| s == want);
+    for p in photos::photos()? {
+        let path = out_dir.join(&p.name);
+        if fresh && path.is_file() {
+            report.up_to_date.push(p.name);
+            continue;
+        }
+        let partial = path.with_extension(format!(
+            "partial.{}",
+            path.extension().unwrap_or_default().to_string_lossy()
+        ));
+        let made = photos::make(&p, ffmpeg, &partial).and_then(|()| {
+            std::fs::rename(&partial, &path).map_err(|e| format!("{}: {e}", path.display()))
+        });
+        if let Err(e) = made {
+            let _ = std::fs::remove_file(&partial);
+            return Err(format!("{}: {e}", p.name));
+        }
+        report.generated.push(p.name);
+    }
+    std::fs::write(&stamp, want).map_err(|e| format!("{}: {e}", stamp.display()))
+}
+
 fn default_out_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -713,16 +741,34 @@ fn default_out_dir() -> PathBuf {
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let mut out_dir = default_out_dir();
+    let mut only: Option<String> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--out" => {
                 out_dir = it.next().ok_or("--out needs a directory")?.into();
             }
+            "--set" => {
+                only = Some(it.next().ok_or("--set needs a set name")?.clone());
+            }
             other => return Err(format!("unknown argument: {other}")),
         }
     }
-    let report = generate(SETS, &out_dir, &ffmpeg_program())?;
+    // `--set NAME` makes one set only, such as `--set photos`.
+    let sets: Vec<(&str, &str)> = SETS
+        .iter()
+        .filter(|(n, _)| only.as_deref().is_none_or(|o| o == *n))
+        .copied()
+        .collect();
+    let mut report = Report::default();
+    if !sets.is_empty() {
+        report = generate(&sets, &out_dir, &ffmpeg_program())?;
+    }
+    if only.as_deref().is_none_or(|o| o == "photos") {
+        generate_photos(&out_dir, &ffmpeg_program(), &mut report)?;
+    } else if sets.is_empty() {
+        return Err(format!("unknown set: {}", only.unwrap_or_default()));
+    }
     for n in &report.generated {
         println!("generated   {n}");
     }

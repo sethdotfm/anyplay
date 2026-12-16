@@ -773,6 +773,8 @@ pub struct Measured {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FileTab {
     pub rows: Vec<Row>,
+    /// The camera facts of a photo, under a PHOTO caption. Empty for any other file.
+    pub photo: Vec<Row>,
     pub measured: Option<Measured>,
 }
 

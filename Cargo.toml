@@ -6,6 +6,7 @@ members = [
     "crates/jobs",
     "crates/player",
     "crates/capture",
+    "crates/photo",
     "crates/ui",
     "crates/app",
     "xtask",

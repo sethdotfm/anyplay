@@ -8,6 +8,7 @@ allow
 analysis
 analyze
 analyzed
+aperture
 arrow
 as
 aspect
@@ -20,6 +21,7 @@ camera
 can
 cancel
 cannot
+capture
 cfr
 ch
 channels
@@ -53,6 +55,7 @@ failed
 file
 find
 first
+focal
 format
 found
 frame
@@ -69,6 +72,7 @@ input
 integrated
 interlaced
 interval
+iso
 j
 json
 k
@@ -77,12 +81,15 @@ keyframe
 l
 layout
 left
+length
+lens
 level
 likely
 live
 long
 loop
 loudness
+make
 mapped
 mastering
 matrix
@@ -95,6 +102,7 @@ metadata
 min
 mix
 mode
+model
 momentary
 monitor
 mono
@@ -116,6 +124,7 @@ out
 output
 peak
 permission
+photo
 pixel
 play
 player
@@ -126,6 +135,7 @@ prompt
 progressive
 range
 rate
+raw
 read
 reads
 reel
@@ -138,6 +148,7 @@ set
 settings
 shift
 short
+shutter
 signal
 since
 size

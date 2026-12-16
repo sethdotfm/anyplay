@@ -1,0 +1,21 @@
+# Photos for ticket 121. xtask writes the DNG itself: an uncompressed RGGB mosaic, 14 bit in
+# 16-bit words, with EXIF. A grey ramp is stored with red at half and blue at 0.8 of green, and
+# AsShotNeutral says so, so the as-shot develop is grey and any other white balance is not.
+# The HEIC wraps one HEVC frame from the reference ffmpeg (libx265) with an EXIF item; the AVIF
+# comes from the reference ffmpeg (libaom-av1). LibRaw and FFmpeg cannot write CR2, CR3, NEF,
+# ARW, RAF, ORF, RW2, PEF or SRW, so those formats have no sample.
+
+[[photo]]
+name = "photo.dng"
+kind = "dng"
+video_size = "320x180"
+
+[[photo]]
+name = "photo.heic"
+kind = "heic"
+video_size = "320x180"
+
+[[photo]]
+name = "photo.avif"
+kind = "avif"
+video_size = "320x180"

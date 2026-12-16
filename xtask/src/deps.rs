@@ -1079,6 +1079,51 @@ mod fetch_tests {
         }
     }
 
+    #[test]
+    fn photo_libraries_are_pinned_without_encoders() {
+        let t: toml::Table = read_versions().unwrap().parse().unwrap();
+        for lib in ["libraw", "libheif"] {
+            let c = t.get(lib).unwrap_or_else(|| panic!("no [{lib}]"));
+            let get = |k: &str| c.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+            assert!(!get("version").is_empty(), "{lib} version");
+            assert!(get("url").starts_with("https://"), "{lib} url");
+            let sha = get("sha256");
+            assert!(
+                sha.len() == 64 && sha.chars().all(|c| c.is_ascii_hexdigit()),
+                "{lib} sha256"
+            );
+        }
+        let list = |lib: &str, key: &str| -> Vec<String> {
+            t[lib][key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect()
+        };
+        let heif = list("libheif", "cmake");
+        for want in [
+            "-DWITH_FFMPEG_DECODER=ON",
+            "-DENABLE_PLUGIN_LOADING=OFF",
+            "-DBUILD_SHARED_LIBS=ON",
+        ] {
+            assert!(heif.iter().any(|f| f == want), "libheif: {want}");
+        }
+        // Decode only: every encoder and every codec but the FFmpeg plugin is off.
+        for f in heif.iter().filter(|f| f.ends_with("=ON")) {
+            assert!(
+                !f.contains("ENCODER") && !f.contains("X265") && !f.contains("DAV1D"),
+                "libheif: {f}"
+            );
+        }
+        for key in ["configure", "configure_windows"] {
+            let raw = list("libraw", key);
+            for want in ["--disable-openmp", "--disable-examples"] {
+                assert!(raw.iter().any(|f| f == want), "libraw {key}: {want}");
+            }
+        }
+    }
+
     #[cfg(unix)]
     fn make_archive(dir: &Path, name: &str) -> PathBuf {
         std::fs::create_dir_all(dir.join("src/bin")).unwrap();
@@ -1357,6 +1402,33 @@ mod windows_output {
             assert!(exports.iter().any(|e| e == sym), "{sym} not exported");
             assert!(contains(&lib, sym), "{sym} not in mpv.lib");
         }
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn deps_windows_photo_libraries() {
+        let dir = out_dir();
+        for (dll, lib, sym) in [
+            ("bin/libraw_r.dll", "lib/raw_r.lib", "libraw_init"),
+            ("bin/libheif.dll", "lib/heif.lib", "heif_get_version"),
+        ] {
+            let exports = pe::exports(&std::fs::read(dir.join(dll)).unwrap()).unwrap();
+            assert!(
+                exports.iter().any(|e| e == sym),
+                "{sym} not exported by {dll}"
+            );
+            assert!(dir.join(lib).is_file(), "{lib} is missing");
+        }
+        // The photo crate compiles its shim against these.
+        for h in ["include/libraw/libraw.h", "include/libheif/heif.h"] {
+            assert!(dir.join(h).is_file(), "{h} is missing");
+        }
+        // libheif decodes through this build's libavcodec, not a codec of its own.
+        let imports = imports_of(&dir.join("bin/libheif.dll"));
+        assert!(
+            imports.iter().any(|i| i.starts_with("avcodec-")),
+            "{imports:?}"
+        );
     }
 
     #[test]

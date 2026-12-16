@@ -22,6 +22,7 @@ Three constraints shape every section.
 | Common video | H.264, HEVC (8 and 10 bit), ProRes (all flavors), DNxHD, DNxHR, MPEG-2, MPEG-1, VP8, VP9, AV1, FFV1, HAP, CineForm, QuickTime Animation, JPEG 2000, Theora, Ut Video, HuffYUV, WMV, MPEG-4 Part 2 (Xvid, DivX), MS-MPEG4 v1 to v3, H.263, MJPEG, DV, uncompressed (rawvideo, v210, v210x, r210) |
 | Common audio | PCM (WAV and BWF too), AAC, AC-3, E-AC-3, DTS, TrueHD, MLP, MP2, MP3, ALAC, FLAC, Opus, Vorbis, WMA, AMR, ADPCM |
 | Still images | PNG, APNG, JPEG, TIFF, DPX, OpenEXR |
+| Photos | Camera RAW through LibRaw: CR2, CR3, NEF, ARW, RAF, ORF, RW2, DNG, PEF, SRW and the other LibRaw formats. HEIC, HEIF and AVIF through libheif, which decodes with the HEVC and AV1 (dav1d) decoders of the FFmpeg build. Both libraries are LGPL and link dynamically. Only DNG, HEIC and AVIF are tested; the other RAW formats have no free sample |
 | Containers | MOV, MP4, MKV, WebM, MXF, AVI, ASF, IVF, MPEG-TS, MPEG-PS, Ogg, and the audio files WAV, MP3, FLAC, AAC, AC-3, E-AC-3 |
 | Camera formats | Raw YUV and MJPEG from UVC devices |
 | Signing | None. The Mac bundle is ad-hoc signed at build time |
@@ -61,6 +62,8 @@ The picture does not wait for the header probe. If the probe fails or times out,
 AnyPlay sets the audio tap graph (section 6) at the first PlaybackRestart, after the first frame is drawn. The window reads mpv values from property events, never with a call that waits for the mpv core thread, because mpv rebuilds its audio chain for about 200 ms after the graph is set. No audio decode runs while playback is stopped on the first frame.
 
 A still image (PNG, APNG, JPEG or TIFF) opens the same way. It has one frame, no audio and no duration. The picture shows at once and stays. The transport band turns off every button, the speed control and the scrub bar, and shows STILL in place of the timecode. The fact strip shows the format, the size and the color tags, and STILL in the duration cell; the rate, scan and bit rate cells show grey dashes. An APNG shows its first frame. A still never starts a job on open. The image demuxer reads a file by its extension, so a PNG with no extension does not open.
+
+A photo (a camera RAW file, HEIC, HEIF or AVIF) opens as a still. It does not run the header probe: a header read in LibRaw or libheif gives the facts, and a develop thread gives the picture to mpv. The develop is the default one: the as-shot white balance, the camera matrix to sRGB (Rec. 709 primaries), no auto brightness and no creative look. HEIC and AVIF keep the color tags of the file. The FILE tab shows a PHOTO group: format, make, model, lens, ISO, shutter, aperture, focal length, capture time, raw size and bit depth, and NOT IN HEADER for a value that the file does not have. The METADATA tab shows the same values. A photo that the build cannot read fails with CANNOT PLAY THIS FILE and the format name.
 
 ### 4.2 What open never does
 
@@ -289,6 +292,8 @@ The loudness section is 128 px high. At the 440 px minimum column the longest li
 Five tabs: FILE, VIDEO, AUDIO, COLOR, METADATA. They are a strip 40 px high with a 1 px divider under it. Each tab is as wide as its label plus 10 px each side, and the spare width is shared equally, so all five labels show in full down to the minimum right column of 440 px. The selected tab has white text and a 2 px white line on its bottom edge. In live mode FILE is disabled and the VIDEO tab shows. A value that the header probe cannot give shows "NOT IN HEADER". Values from ANALYZE FILE have the caption "ANALYZED". Values from ANALYZE RANGE have the caption "ANALYZED · IN 01:10:00:00 TO OUT 01:20:00:00", with the two file timecodes of the range that was read.
 
 **FILE.** NAME (the full file name, wrapped and right-aligned when it is long), container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. The ANALYZE FILE button is not in this tab (section 7.3). After the packet scan: the bit rate graph (one value for each second, for each track), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
+
+For a photo, the FILE tab also has the PHOTO group: MAKE, MODEL, LENS, ISO, SHUTTER, APERTURE, FOCAL LENGTH, CAPTURE TIME, RAW SIZE (the sensor size before the develop) and BIT DEPTH (section 4.1).
 
 **VIDEO.** For each video track: codec, profile, level, frame size, display aspect, frame rate, frame rate type (CFR, or "VFR LIKELY" when the two header rates differ, or the measured fact after a packet scan), scan (progressive, or interlaced with field order), bit rate of the track, pixel format. Then decode (SOFTWARE, or HARDWARE with the decoder name) and dropped frames.
 

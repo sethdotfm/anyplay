@@ -92,6 +92,7 @@ pub fn normal_file() -> ViewModel {
                     Row::new(labels::REEL_NAME, Field::NotInHeader),
                 ],
                 measured: None,
+                photo: Vec::new(),
             },
             ..Tabs::default()
         },
