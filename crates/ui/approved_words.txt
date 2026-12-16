@@ -183,3 +183,6 @@ opengl
 driver
 install
 graphics
+# Version hover (no git at build time)
+unknown
+build

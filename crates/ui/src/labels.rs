@@ -117,6 +117,7 @@ labels! {
         AUDIO_IN = "AUDIO IN";
         NO_AUDIO = "NO AUDIO";
         NO_CAMERA_FOUND = "NO CAMERA FOUND";
+        UNKNOWN_BUILD = "UNKNOWN BUILD";
         FIND = "FIND";
         TRACK = "TRACK {n} · {layout}";
         MONO_TRACKS = "TRACKS {a}-{b} · MONO";
@@ -273,4 +274,16 @@ pub fn mono_tracks(first: usize, last: usize) -> String {
     MONO_TRACKS
         .replace("{a}", &first.to_string())
         .replace("{b}", &last.to_string())
+}
+
+/// The hover text of the version: version, commit and date, or UNKNOWN BUILD with no git.
+pub fn build(version: &str, commit_and_date: Option<(&str, &str)>) -> String {
+    match commit_and_date {
+        Some((commit, date)) => [version, commit, date]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(SEPARATOR),
+        None => [version, UNKNOWN_BUILD].join(SEPARATOR),
+    }
 }

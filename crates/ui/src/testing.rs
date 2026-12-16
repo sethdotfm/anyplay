@@ -76,6 +76,7 @@ pub fn normal_file() -> ViewModel {
             name: "sample.mov".into(),
             path: "/synthetic/sample.mov".into(),
             summary: Some("MOV, 00:02:00, 1.2 GB".into()),
+            ..TopBar::default()
         },
         picture: Picture::default(),
         transport: transport_at(12.0, 120.0),
@@ -121,6 +122,7 @@ pub fn live() -> ViewModel {
             name: "Synthetic camera".into(),
             path: String::new(),
             summary: None,
+            ..TopBar::default()
         },
         transport: Transport {
             timecode: "00:00:07:12".into(),
