@@ -409,6 +409,7 @@ labels! {
         KEY_OPTION = "Option";
         KEY_S = "S";
         KEY_G = "G";
+        KEY_ESCAPE = "Escape";
     }
 }
 

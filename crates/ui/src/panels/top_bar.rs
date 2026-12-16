@@ -6,7 +6,7 @@ use crate::model::Session;
 use crate::panels::settings_panel;
 use crate::shell::Cx;
 use crate::theme;
-use crate::widgets::button::{Button, Size, caret_button, caret_width, compact_width};
+use crate::widgets::button::{Button, Icon, Size, caret_button, caret_width, compact_width};
 use crate::widgets::menu::{Item, Menu};
 use crate::widgets::{Elide, at, elide, font};
 use egui::text::{LayoutJob, TextFormat};
@@ -79,8 +79,28 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     }
     settings_panel::show(ui, cx, settings);
 
-    // The name, summary and notice take the width between CLOSE and SETTINGS.
-    let right = settings.left() - pad;
+    // FULLSCREEN, an icon beside SETTINGS. With nothing open there is nothing to show.
+    let fullscreen_w = Size::Compact.height();
+    let fullscreen = row(
+        settings.left() - theme::SPACE_4 - fullscreen_w,
+        fullscreen_w,
+    );
+    let hint = format!("{}, {}", labels::KEY_F, labels::KEY_F11);
+    if at(ui, fullscreen, |ui| {
+        Button::new(labels::FULLSCREEN)
+            .size(Size::Compact)
+            .width(fullscreen_w)
+            .icon(Icon::Fullscreen)
+            .enabled(!empty)
+            .key_hint(&hint)
+            .show(ui)
+            .pressed
+    }) {
+        cx.actions.push(Action::SetFullscreen(true));
+    }
+
+    // The name, summary and notice take the width between CLOSE and FULLSCREEN.
+    let right = fullscreen.left() - pad;
     let notice = cx.vm.top_bar.notice.clone();
     let notice_w = notice.as_ref().map_or(0.0, |n| {
         ui.painter()

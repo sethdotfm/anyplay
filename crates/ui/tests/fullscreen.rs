@@ -5,6 +5,7 @@ use anyplay_ui::shell::{self, Output, Regions, Shell};
 use anyplay_ui::{labels, testing, theme};
 use egui::{Key, Modifiers, Pos2, Rect, pos2, vec2};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 
 struct App {
     shell: Shell,
@@ -96,9 +97,10 @@ fn press(h: &mut Harness<App>, p: Pos2) {
     h.hover_at(p);
     h.run();
     h.drag_at(p);
-    h.run();
+    h.run_steps(2);
     h.drop_at(p);
-    h.run();
+    // The fades run on the kittest clock, so a fixed count of frames settles them.
+    h.run_steps(8);
 }
 
 #[test]
@@ -228,9 +230,10 @@ fn meter_overlay_snaps_to_the_nearest_corner() {
     let r = overlay(&h).unwrap();
     let grab = shell::overlay_handle(r).center();
     // Drop it 20 px short of the bottom right corner, in both directions: it snaps into the corner.
+    let area = shell::overlay_area(window());
     let corner = pos2(
-        window().right() - theme::SPACE_5,
-        window().bottom() - theme::SPACE_5,
+        area.right() - theme::SPACE_5,
+        area.bottom() - theme::SPACE_5,
     );
     let target = grab + (corner - vec2(20.0, 20.0) - r.right_bottom());
     h.hover_at(grab);
@@ -244,13 +247,7 @@ fn meter_overlay_snaps_to_the_nearest_corner() {
     h.drop_at(target);
     h.run();
     let s = overlay(&h).unwrap();
-    assert_eq!(
-        s.right_bottom(),
-        pos2(
-            window().right() - theme::SPACE_5,
-            window().bottom() - theme::SPACE_5
-        )
-    );
+    assert_eq!(s.right_bottom(), corner);
     // Far from every corner it stays where it was dropped.
     let mut h = app(full());
     let r = overlay(&h).unwrap();
@@ -298,4 +295,180 @@ fn overlay_has_no_tabs() {
     ] {
         assert!(!shows(&h, tab), "{tab}");
     }
+}
+
+fn click(h: &mut Harness<App>, p: Pos2) {
+    press(h, p);
+}
+
+#[test]
+fn fullscreen_button_in_the_top_bar_enters_fullscreen() {
+    let mut h = app(testing::normal_file());
+    assert!(shows(&h, labels::SETTINGS));
+    // The button is an icon, so find it by the accessible name.
+    let r = h.get_by_label(labels::FULLSCREEN).rect();
+    click(&mut h, r.center());
+    assert_eq!(actions(&h), [Action::SetFullscreen(true)]);
+    // It sits left of SETTINGS, and with nothing open it does nothing.
+    let settings = h.get_by_label(labels::SETTINGS).rect();
+    assert!(r.right() < settings.left());
+    let mut h = app(testing::empty());
+    let r = h.get_by_label(labels::FULLSCREEN).rect();
+    click(&mut h, r.center());
+    assert!(actions(&h).is_empty());
+}
+
+fn transport_rect(h: &Harness<App>) -> Rect {
+    h.state().last.as_ref().unwrap().regions.transport
+}
+
+#[test]
+fn fullscreen_band_button_leaves_fullscreen() {
+    let mut h = app(full());
+    let leave = shell::band_leave_rect(transport_rect(&h));
+    click(&mut h, leave.center());
+    assert_eq!(actions(&h), [Action::SetFullscreen(false)]);
+}
+
+#[test]
+fn hidden_meters_show_again_from_a_band_button() {
+    let mut h = app(full());
+    let r = overlay(&h).unwrap();
+    press(&mut h, shell::overlay_hide(r).center());
+    assert_eq!(overlay(&h), None);
+    // The band shows on a pointer move, and METERS brings the overlay back.
+    h.hover_at(pos2(600.0, 400.0));
+    h.run();
+    assert!(shows(&h, labels::METER_OVERLAY));
+    let meters = shell::band_meters_rect(transport_rect(&h));
+    click(&mut h, meters.center());
+    assert!(overlay(&h).is_some());
+    assert!(shows(&h, labels::MONITOR));
+    // A second press hides it again.
+    click(&mut h, meters.center());
+    assert_eq!(overlay(&h), None);
+}
+
+#[test]
+fn band_auto_hide_fades_and_takes_no_input_when_hidden() {
+    let mut h = harness_stepped(full(), SIZE, 0.01);
+    h.run_steps(30);
+    assert_eq!(shell::fullscreen_motion(&h.ctx).band, 1.0);
+    // Run to the point where the 2 s are over and the band is on its way out.
+    let mut saw_fade = false;
+    for _ in 0..400 {
+        h.step();
+        let b = shell::fullscreen_motion(&h.ctx).band;
+        if b > 0.0 && b < 1.0 {
+            saw_fade = true;
+            break;
+        }
+    }
+    assert!(saw_fade, "the band fades instead of popping");
+    h.run_steps(60);
+    assert_eq!(shell::fullscreen_motion(&h.ctx).band, 0.0);
+    assert!(!band_shows(&h));
+    // Gone: no button of the band is left to take a press.
+    for label in [labels::METER_OVERLAY, labels::PIN, labels::FULLSCREEN] {
+        assert!(h.query_by_label(label).is_none(), "{label}");
+    }
+}
+
+#[test]
+fn meter_overlay_snaps_into_the_corner_with_an_animation() {
+    let mut h = harness_stepped(full(), SIZE, 0.01);
+    h.run_steps(40);
+    let r = overlay(&h).unwrap();
+    let grab = shell::overlay_handle(r).center();
+    let area = shell::overlay_area(window());
+    let corner = shell::overlay_rect(area, shell::OverlayPos::Corner(shell::Corner::TopRight));
+    // Let go 30 px short of the top right corner.
+    let target = grab + (corner.min - r.min) - vec2(30.0, -10.0);
+    h.hover_at(grab);
+    h.run_steps(2);
+    h.drag_at(grab);
+    h.run_steps(2);
+    h.hover_at(target);
+    h.run_steps(2);
+    // No lag: the panel is under the pointer in the frame of the move.
+    let held = overlay(&h).unwrap();
+    assert!(
+        (held.min - (r.min + (target - grab))).length() < 1.0,
+        "{held:?}"
+    );
+    h.drop_at(target);
+    h.step();
+    let first = overlay(&h).unwrap();
+    assert_ne!(first.min, corner.min, "it has not jumped to the corner");
+    assert!(first.min.distance(corner.min) < shell::OVERLAY_SNAP + 1.0);
+    h.run_steps(30);
+    assert_eq!(overlay(&h).unwrap().min, corner.min);
+}
+
+#[test]
+fn meter_overlay_never_snaps_under_the_band() {
+    let mut h = app(full());
+    let band = transport_rect(&h);
+    let r = overlay(&h).unwrap();
+    let grab = shell::overlay_handle(r).center();
+    // Drag it into the bottom right corner of the window, over the band.
+    let target = pos2(window().right() - 60.0, window().bottom() - 10.0);
+    h.hover_at(grab);
+    h.run();
+    h.drag_at(grab);
+    h.run();
+    h.hover_at(target);
+    h.run();
+    assert!(
+        overlay(&h).unwrap().bottom() <= band.top(),
+        "{:?}",
+        overlay(&h)
+    );
+    h.drop_at(target);
+    h.run();
+    let s = overlay(&h).unwrap();
+    assert!(s.bottom() <= band.top() - theme::CONTROL_H, "{s:?}");
+    // The geometry says the same for every corner and for a free spot.
+    let area = shell::overlay_area(window());
+    for pos in [
+        shell::OverlayPos::Corner(shell::Corner::BottomLeft),
+        shell::OverlayPos::Corner(shell::Corner::BottomRight),
+        shell::OverlayPos::Free(pos2(500.0, 5000.0)),
+    ] {
+        assert!(shell::overlay_rect(area, pos).bottom() <= band.top());
+    }
+}
+
+#[test]
+fn fullscreen_enter_and_leave_animate_with_the_motion_tokens() {
+    let mut h = harness_stepped(testing::normal_file(), SIZE, 0.01);
+    h.run_steps(5);
+    assert_eq!(
+        shell::fullscreen_motion(&h.ctx),
+        shell::FullscreenMotion::default()
+    );
+    h.state_mut().vm.fullscreen = true;
+    h.step();
+    let first = shell::fullscreen_motion(&h.ctx);
+    assert!(
+        first.enter < 1.0 && first.band < 1.0 && first.overlay < 1.0,
+        "{first:?}"
+    );
+    // Done after the open token and a frame or two.
+    let frames = (theme::MENU_OPEN_S / 0.01).ceil() as usize + 3;
+    h.run_steps(frames);
+    let on = shell::fullscreen_motion(&h.ctx);
+    assert_eq!((on.enter, on.band, on.overlay), (1.0, 1.0, 1.0));
+    // Leaving runs the view back down over the close token, and the chrome shows in the window layout.
+    h.state_mut().vm.fullscreen = false;
+    h.run_steps(3);
+    let mid = shell::fullscreen_motion(&h.ctx);
+    assert!(mid.enter > 0.0 && mid.enter < 1.0, "{mid:?}");
+    assert!(
+        shows(&h, labels::SETTINGS),
+        "the window layout draws at once"
+    );
+    let frames = (theme::MENU_CLOSE_S / 0.01).ceil() as usize + 3;
+    h.run_steps(frames);
+    assert_eq!(shell::fullscreen_motion(&h.ctx).enter, 0.0);
 }
