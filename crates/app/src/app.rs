@@ -580,7 +580,10 @@ impl AnyPlay {
             }
             Action::OpenFile(path) => self.session.open(&path),
             Action::Close => self.session.close(),
-            a @ (Action::Pause | Action::PlayBackward | Action::ShuttleForward) => {
+            a @ (Action::Pause
+            | Action::PlayPause
+            | Action::PlayBackward
+            | Action::ShuttleForward) => {
                 if let Some(cmd) = crate::transport::cmd_for(&a) {
                     self.send(cmd);
                 }
