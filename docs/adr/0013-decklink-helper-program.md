@@ -22,3 +22,4 @@ DeckLink support is a separate executable, `anyplay-decklink`, built against the
 - A fake helper that speaks the protocol lets the fast group test install, checksum failure, removal, the device list and the protocol without hardware.
 - A frame copy through shared memory costs time. The live latency budget of SPEC section 11 applies to DeckLink input as it does to cameras.
 - Open legal check: MeyerPro confirms that the helper's license permits redistribution as a GitHub release asset, and that the shared-memory and pipe boundary keeps the two programs separate for GPL purposes. Until then the release job stays disabled.
+- Open question for the same check: whether the helper source may stay in this repository, or must live in a separate repository with its own release assets. The code is written so that moving `helpers/decklink/` changes only paths and the download URL.
