@@ -249,8 +249,10 @@ The operator tested a local build of wave 10 on 2026-12-16 and sent feedback. Ti
 | 117 Add loudness targets | S10 | 095, 112. |
 | 118 Show the picture geometry and find the active picture | S10 | 101, 091. |
 | 119 Test the layout at four display scales | S10 | Nothing. Best last. |
+| 122 Capture from AJA cards | S12 | 108, 109. 113 for the `LiveClock` seam and the frame path. |
+| 123 Receive NDI sources | S12 | 113 (protocol, install, settings row). 108, 109, 105. |
 
-Areas: S1 deps and codecs (091 to 093), S2 meters (094 to 096), S3 transport, timeline and analyze graphs (097 to 100, 112), S4 picture (101 to 104), S5 app shell (105 to 107, 111), S6 live camera (108 to 110), S8 DeckLink plugin (113), S9 captions and audio tracks (114, 115; 114 first), S10 scopes, loudness targets, picture geometry and display scaling (116 to 119; the GUI is full, so no ticket adds a permanent bar, row or panel), S7 folded-in packaging check (no ticket: watch the first CI run of 058, 073 and 074 on this branch and fix what it shows).
+Areas: S1 deps and codecs (091 to 093), S2 meters (094 to 096), S3 transport, timeline and analyze graphs (097 to 100, 112), S4 picture (101 to 104), S5 app shell (105 to 107, 111), S6 live camera (108 to 110), S8 DeckLink plugin (113), S9 captions and audio tracks (114, 115; 114 first), S10 scopes, loudness targets, picture geometry and display scaling (116 to 119; the GUI is full, so no ticket adds a permanent bar, row or panel), S12 AJA and NDI input (122, 123; either first), S7 folded-in packaging check (no ticket: watch the first CI run of 058, 073 and 074 on this branch and fix what it shows).
 
 Rules for this wave:
 
