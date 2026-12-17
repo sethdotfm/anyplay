@@ -56,6 +56,11 @@ fn full() -> ViewModel {
     vm
 }
 
+/// The channel count that sizes the meter overlay.
+fn channels(h: &Harness<App>) -> usize {
+    h.state().vm.audio.channels.len()
+}
+
 fn app_sized<'a>(vm: ViewModel, size: [f32; 2]) -> Harness<'a, App> {
     let mut h = harness(vm, size, 0.25);
     // Two frames (0.5 s): `run` would also wait out the band's 2 s repaint timer.
@@ -344,7 +349,7 @@ fn two_overlays_never_share_a_corner() {
     );
     // The meters dropped into the scope's corner take the next free one.
     let m = out(&h).overlay.unwrap();
-    let to = shell::overlay_rect(area, OverlayPos::Corner(Corner::TopRight));
+    let to = shell::overlay_rect(area, OverlayPos::Corner(Corner::TopRight), channels(&h));
     let grab = shell::overlay_handle(m).center();
     drag(&mut h, grab, grab + (to.min - m.min) - vec2(10.0, 0.0));
     h.run_steps(30);
@@ -672,7 +677,7 @@ fn overlays_resize_from_their_corner() {
     let mut h = harness(vm, SIZE, 0.01);
     h.run_steps(40);
     let m = out(&h).overlay.unwrap();
-    let to = shell::overlay_rect(area, OverlayPos::Corner(Corner::BottomLeft));
+    let to = shell::overlay_rect(area, OverlayPos::Corner(Corner::BottomLeft), channels(&h));
     let grab = shell::overlay_handle(m).center();
     drag(&mut h, grab, grab + (to.min - m.min));
     h.run_steps(30);
@@ -700,9 +705,11 @@ fn overlays_resize_from_their_corner() {
     let grip = shell::overlay_resize_grip(grown, area);
     sized(&mut h, grip.center(), vec2(-900.0, 900.0));
     let small = out(&h).overlay.unwrap();
-    assert_eq!(small.width(), theme::RIGHT_COLUMN_MIN_WIDTH);
+    // The floor is the compact size that follows the channel count.
+    let floor = shell::overlay_size(area, channels(&h));
+    assert_eq!(small.width(), floor.x);
     // The screen's bottom edge stops the drag before the height floor; the scope above checks it.
-    assert!(small.height() >= shell::overlay_size(area).y);
+    assert!(small.height() >= floor.y);
     let words = [labels::SOLO, labels::MUTE, labels::MONITOR, labels::RESET];
     let mut rects: Vec<(String, Rect)> = common::text_rects(&h)
         .into_iter()
