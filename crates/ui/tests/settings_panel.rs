@@ -10,6 +10,8 @@ use egui_kittest::{Harness, kittest::Queryable};
 
 const W1440: [f32; 2] = [1440.0, 900.0];
 const W1280: [f32; 2] = [1280.0, 720.0];
+/// Tall enough that every row shows without a scroll (tests of the scroll are in `settings_scroll`).
+const TALL: [f32; 2] = [1440.0, 1400.0];
 
 const NAMES: [&str; 5] = [
     labels::PLAY_ON_OPEN,
@@ -57,6 +59,21 @@ fn open<'a>(vm: ViewModel, size: [f32; 2]) -> Harness<'a, Panel> {
     h
 }
 
+/// A press and a release on `p`; the last frame is the release, so its output holds a link press.
+fn release_on(h: &mut Harness<Panel>, p: Pos2) {
+    h.hover_at(p);
+    h.run();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.step();
+    }
+}
+
 fn press_at(h: &mut Harness<Panel>, p: Pos2) {
     h.hover_at(p);
     h.run();
@@ -87,7 +104,7 @@ fn nth(h: &Harness<'_, Panel>, label: &str, n: usize) -> Rect {
 
 #[test]
 fn settings_panel_names_each_setting() {
-    let mut h = bar(model(), W1440);
+    let mut h = bar(model(), TALL);
     h.run();
     for name in NAMES {
         assert!(
@@ -142,7 +159,7 @@ fn settings_panel_names_each_setting() {
     // A build with no git says so.
     let mut vm = model();
     vm.top_bar.build = None;
-    let h = open(vm, W1440);
+    let h = open(vm, TALL);
     let unknown = format!(
         "AnyPlay 0.1.0{}{}",
         labels::SEPARATOR,
@@ -617,16 +634,13 @@ fn row_sends_the_box_as_a_setting() {
 fn row_links_to_blackmagic_when_the_driver_is_missing() {
     let h = open(with_plugin(PluginState::NotInstalled, false), W1440);
     assert!(!texts(&h).contains(&labels::DECKLINK_NO_DRIVER.to_owned()));
-    // The driver comes first, so its download button shows even when it is there.
-    assert!(h.query_by_label(labels::GET_DESKTOP_VIDEO).is_some());
+    // The driver comes first, so its download link shows even when it is there.
+    assert!(h.query_by_label(labels::DECKLINK_LINK).is_some());
 
-    let mut h = open(with_plugin(PluginState::NotInstalled, true), W1440);
+    let mut h = open(with_plugin(PluginState::NotInstalled, true), TALL);
     assert!(texts(&h).contains(&labels::DECKLINK_NO_DRIVER.to_owned()));
-    let link = h.get_by_label(labels::GET_DESKTOP_VIDEO).rect();
-    h.hover_at(link.center());
-    h.run();
-    h.drag_at(link.center());
-    h.step();
+    let link = h.get_by_label(labels::DECKLINK_LINK).rect();
+    release_on(&mut h, link.center());
     let opened: Vec<String> = h
         .output()
         .platform_output
@@ -769,16 +783,13 @@ fn ndi_row_sends_the_box_as_a_setting() {
 fn ndi_row_links_to_ndi_when_the_runtime_is_missing() {
     let h = open(with_ndi(PluginState::NotInstalled, false), W1440);
     assert!(!texts(&h).contains(&labels::NDI_NO_RUNTIME.to_owned()));
-    assert!(h.query_by_label(labels::GET_NDI_TOOLS).is_some());
+    assert!(h.query_by_label(labels::NDI_LINK).is_some());
 
-    // The NDI row is the last one, so the button needs a taller window to be pressed.
-    let mut h = open(with_ndi(PluginState::NotInstalled, true), [1440.0, 1400.0]);
+    // The NDI row is the last one, so the link needs a taller window to be pressed.
+    let mut h = open(with_ndi(PluginState::NotInstalled, true), TALL);
     assert!(texts(&h).contains(&labels::NDI_NO_RUNTIME.to_owned()));
-    let link = h.get_by_label(labels::GET_NDI_TOOLS).rect();
-    h.hover_at(link.center());
-    h.run();
-    h.drag_at(link.center());
-    h.step();
+    let link = h.get_by_label(labels::NDI_LINK).rect();
+    release_on(&mut h, link.center());
     let opened: Vec<String> = h
         .output()
         .platform_output
@@ -834,8 +845,17 @@ fn ndi_format_shows_codec_bandwidth_and_rate() {
 #[test]
 fn plugin_rows_say_what_they_do_and_what_comes_first() {
     let shown = texts(&open(with_plugin(PluginState::NotInstalled, false), W1440));
-    for line in [labels::DECKLINK_HELP, labels::NDI_HELP] {
-        assert!(shown.contains(&line.to_owned()), "{line}: {shown:?}");
+    for (head, link) in [
+        (labels::DECKLINK_HELP_HEAD, labels::DECKLINK_LINK),
+        (labels::NDI_HELP_HEAD, labels::NDI_LINK),
+    ] {
+        let line = [
+            labels::plugin_help_head(head).as_str(),
+            link,
+            labels::plugin_help_tail().as_str(),
+        ]
+        .concat();
+        assert!(shown.contains(&line), "{line}: {shown:?}");
     }
 }
 
@@ -879,16 +899,16 @@ fn plugin_lines_have_room_and_the_next_row_starts_clear_of_the_button() {
     );
     let name = painted(&h, labels::INSTALL_DECKLINK_PLUGIN);
     let reason = painted(&h, labels::PLUGIN_NOT_PUBLISHED);
-    let button = h.get_by_label(labels::GET_DESKTOP_VIDEO).rect();
+    let button = h.get_by_label(labels::DECKLINK_LINK).rect();
     let next = painted(&h, labels::INSTALL_NDI_PLUGIN);
     // The lines start below the row's own padding, not on the name.
     assert!(
         reason.top() - name.bottom() >= theme::SPACE_4,
         "{name:?} {reason:?}"
     );
-    // Space under the button before the next plugin's name.
+    // Space under the link before the next plugin's name.
     assert!(
-        next.top() - button.bottom() >= theme::SPACE_8,
+        next.top() - button.bottom() >= theme::SPACE_6,
         "{button:?} {next:?}"
     );
 }

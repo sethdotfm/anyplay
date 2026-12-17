@@ -105,7 +105,6 @@ found
 frame
 frames
 from
-get
 g
 go
 graphics
