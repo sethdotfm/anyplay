@@ -608,3 +608,116 @@ fn scan_progress_and_cancel() {
     assert_eq!(err, ProbeError::Cancelled);
     assert!((50..100).contains(&last));
 }
+
+#[test]
+fn packet_scan_range_sets_read_intervals() {
+    let args = |r| -> Vec<String> {
+        anyplay_probe::packet_args(Path::new("a.mov"), r)
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    };
+    assert!(!args(None).contains(&"-read_intervals".to_owned()));
+    let with = args(Some((70.0, 80.5)));
+    let at = with.iter().position(|a| a == "-read_intervals").unwrap();
+    assert_eq!(with[at + 1], "70.000000%80.500000");
+    // The input comes last, after the options.
+    assert_eq!(&with[with.len() - 2..], ["-i", "a.mov"]);
+}
+
+#[test]
+fn range_scanner_drops_packets_outside_and_counts_progress_over_the_range() {
+    let mut s = PacketScanner::for_range(10.0, 20.0);
+    // The seek lands on the key frame before IN.
+    s.push_line("video,0,9.000000,9.000000,0.040000,100,100,K__");
+    assert_eq!(s.progress(), 0);
+    s.push_line("video,0,10.000000,10.000000,0.040000,100,200,K__");
+    s.push_line("video,0,15.000000,15.000000,0.040000,100,300,___");
+    assert_eq!(s.progress(), 50);
+    s.push_line("video,0,20.000000,20.000000,0.040000,100,400,___");
+    let scan = s.finish();
+    assert_eq!(scan.tracks[0].packets, 2);
+}
+
+fn video_lines(times: &[f64]) -> String {
+    times
+        .iter()
+        .enumerate()
+        .map(|(i, t)| video_line(*t, 1000, if i == 0 { "K_" } else { "__" }))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn scan_finds_a_timestamp_gap_in_a_cfr_track() {
+    // 25 fps with frames 25 and 26 cut out, and one frame cut at 3.0 s.
+    let mut times: Vec<f64> = (0..100).map(|i| f64::from(i) * 0.04).collect();
+    times.retain(|t| !((1.0 - 1e-9..1.08).contains(t)) && (*t - 3.0).abs() > 1e-9);
+    let scan = scan_text(&video_lines(&times));
+    let v = scan.track(0).unwrap().video.as_ref().unwrap();
+    assert_eq!(v.gaps.len(), 2, "{:?}", v.gaps);
+    assert_eq!((v.gaps[0].missing, v.gaps[1].missing), (2, 1));
+    // The hole starts where the first missing frame belongs.
+    assert!((v.gaps[0].time - 1.0).abs() < 1e-6, "{:?}", v.gaps[0]);
+    assert!((v.gaps[1].time - 3.0).abs() < 1e-6, "{:?}", v.gaps[1]);
+    assert_eq!(v.missing_frames(), 3);
+    // Holes do not make the track variable.
+    assert_eq!(v.frame_rate_type, Some(FrameRateType::Constant));
+}
+
+#[test]
+fn scan_reports_no_gap_in_a_clean_file() {
+    let times: Vec<f64> = (0..100).map(|i| f64::from(i) * 0.04).collect();
+    let v = scan_text(&video_lines(&times));
+    assert!(v.track(0).unwrap().video.as_ref().unwrap().gaps.is_empty());
+    // Millisecond rounding of 30000/1001 is not a gap.
+    let ms: Vec<f64> = (0..120)
+        .map(|i| (f64::from(i) * 1001.0 / 30.0).round() / 1000.0)
+        .collect();
+    assert!(anyplay_probe::frame_gaps(&ms).is_empty());
+    // A VFR track has no holes: its gaps are not whole frames.
+    let mut vfr = vec![0.0];
+    for g in [0.04, 0.04, 0.07, 0.04, 0.11, 0.04, 0.04, 0.04] {
+        vfr.push(vfr.last().unwrap() + g);
+    }
+    assert!(anyplay_probe::frame_gaps(&vfr).is_empty());
+    // A long gap every fourth frame is a pattern of the track, not a cut.
+    let mut pattern = vec![0.0];
+    for i in 0..40 {
+        pattern.push(pattern.last().unwrap() + if i % 4 == 3 { 0.12 } else { 0.04 });
+    }
+    assert!(anyplay_probe::frame_gaps(&pattern).is_empty());
+    // Too few frames to know the usual gap.
+    assert!(anyplay_probe::frame_gaps(&[0.0, 1.0]).is_empty());
+}
+
+#[test]
+#[ignore = "long"]
+fn file_with_cut_frames_reports_missing_frames() {
+    // The full ffmpeg makes the sample: the shipped one has no lavfi source or encoder.
+    let ffmpeg = std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
+    let dir = std::env::temp_dir().join(format!("anyplay-cut-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("cut.mkv");
+    // 4 s at 25 fps. Frames 25 and 26 and frame 60 are cut out. Passthrough keeps the times of
+    // the frames that stay, so the file has holes where the cut frames were.
+    let made = Command::new(ffmpeg)
+        .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc=size=160x90:rate=25:duration=4")
+        .args(["-vf", "select='not(between(n,25,26)+eq(n,60))'"])
+        .args(["-fps_mode", "passthrough", "-pix_fmt", "yuv420p"])
+        .arg(&file)
+        .status()
+        .expect("ffmpeg runs");
+    assert!(made.success(), "ffmpeg could not make the sample");
+
+    let scan = scan_packets(&ffprobe(), &file, None, &CancelToken::new(), |_| {}).unwrap();
+    let v = video_of(&scan);
+    assert_eq!(v.frame_count, 97);
+    assert_eq!(v.gaps.len(), 2, "{:?}", v.gaps);
+    assert_eq!((v.gaps[0].missing, v.gaps[1].missing), (2, 1));
+    assert!((v.gaps[0].time - 1.0).abs() < 0.005, "{:?}", v.gaps[0]);
+    assert!((v.gaps[1].time - 2.4).abs() < 0.005, "{:?}", v.gaps[1]);
+    assert_eq!(v.missing_frames(), 3);
+    let _ = std::fs::remove_dir_all(dir);
+}

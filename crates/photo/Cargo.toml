@@ -1,0 +1,15 @@
+[package]
+name = "anyplay-photo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The LibRaw and libheif bindings are FFI.
+[lints.rust]
+unsafe_code = "allow"
+
+[build-dependencies]
+# Builds the small C shim over LibRaw's data structures (already in the lock file).
+cc = "1"

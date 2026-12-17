@@ -2,13 +2,16 @@
 //! that the meters raise (SPEC 6 and 9). The tap itself lives in `anyplay-player`; this module
 //! holds the parts that need no libmpv.
 
-use anyplay_meters::graph::Monitor;
-use anyplay_meters::model::ChannelMeter;
+use anyplay_meters::graph::{Monitor, Route};
+use anyplay_meters::model::{Ballistics, ChannelMeter, MeterEvent, MeterEventKind};
 use anyplay_meters::parse::{
     Loudness as TapLoudness, LoudnessSource, integrated_reading, window_reading,
 };
 use anyplay_ui::labels;
-use anyplay_ui::model::{Audio, Channel, Fault, FaultKind, Loudness, Side, Track as UiTrack};
+use anyplay_ui::model::{
+    Audio, Channel, EventData, EventKind, Fault, FaultEvent, FaultKind, Loudness, Side,
+    Track as UiTrack,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackInfo {
@@ -25,6 +28,10 @@ pub struct AudioSnapshot {
     /// The channels that the meters show, at most 32.
     pub channels: Vec<ChannelMeter>,
     pub channels_not_shown: u32,
+    /// Clip and no-signal ranges of the meters since the last reset.
+    pub events: Vec<MeterEvent>,
+    /// Events past the model's cap, as (kind, channel from 1, count). The count goes on.
+    pub uncounted_events: Vec<(MeterEventKind, u32, u64)>,
     pub loudness: Option<TapLoudness>,
     pub source: LoudnessSource,
 }
@@ -32,8 +39,26 @@ pub struct AudioSnapshot {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AudioCmd {
     SetMonitor(Monitor),
+    /// The listening volume in dB, at most 0. `VOLUME_OFF_DB` and below is silence.
+    SetVolume(f32),
+    /// How the bars move. The player keeps it for the next file too.
+    SetBallistics(Ballistics),
     /// RESET: peaks, clips and fault times.
     Reset,
+    /// Clears the clip latch of one channel from 1, or of all for `None`. Nothing else resets.
+    ClearClip(Option<u32>),
+    /// Restart the loudness stages so INTEGRATED and TRUE PEAK count from here. A seek does it
+    /// already, so only a point move or a pass through IN by play asks for it.
+    RestartLoudness,
+}
+
+/// mpv's `volume` in percent for a gain in dB. mpv applies `(volume / 100)^3` as amplitude, so
+/// the percent that gives `db` is `100 * 10^(db / 60)`. 100 is no gain and the fader never goes above it.
+pub fn volume_percent(db: f32) -> f64 {
+    if db <= anyplay_ui::model::VOLUME_OFF_DB {
+        return 0.0;
+    }
+    100.0 * 10f64.powf(f64::from(db.min(0.0)) / 60.0)
 }
 
 /// What the view model takes from the audio.
@@ -43,6 +68,12 @@ pub struct AudioView {
     pub loudness: Loudness,
     /// Faults of the audio, in order of first occurrence.
     pub faults: Vec<Fault>,
+    /// The same faults with their ranges, and the true peak.
+    pub events: Vec<FaultEvent>,
+    /// Events that the meter model did not keep: (kind, channel, count), for the count of an entry.
+    pub uncounted: Vec<(EventKind, usize, u64)>,
+    /// Times of clips that the operator cleared by a click. Their timeline marks stay until RESET.
+    pub cleared_clips: Vec<f64>,
 }
 
 impl AudioView {
@@ -51,6 +82,9 @@ impl AudioView {
             audio: Audio::default(),
             loudness: Loudness::default(),
             faults: Vec::new(),
+            events: Vec::new(),
+            uncounted: Vec::new(),
+            cleared_clips: Vec::new(),
         }
     }
 }
@@ -63,6 +97,12 @@ pub struct AudioState {
     channels: u32,
     /// Seconds of the first true peak above 0 dBTP since the last reset.
     true_peak_at: Option<f64>,
+    /// Highest true peak since that time. The tool reports a running maximum, so the range stays
+    /// open until RESET.
+    true_peak_max: f32,
+    /// The clip time of each channel in the last view, so a clear can keep its timeline mark.
+    clip_times: Vec<Option<f64>>,
+    cleared_clips: Vec<f64>,
 }
 
 impl AudioState {
@@ -105,18 +145,40 @@ impl AudioState {
         Some(m.clone())
     }
 
-    pub fn set_pair(&mut self, left: usize, right: usize) -> Option<Monitor> {
-        if !self.in_range(left) || !self.in_range(right) {
+    /// A press on the route tag: L, R, M, X and back to L.
+    pub fn cycle_route(&mut self, n: usize) -> Option<Monitor> {
+        if !self.in_range(n) {
             return None;
         }
         let m = self.monitor.as_mut()?;
-        m.pair = (left as u32, right as u32);
-        Some(m.clone())
+        m.cycle(n as u32).then(|| m.clone())
     }
 
     /// RESET clears the latched fault. The meter model clears its own clips and fault times.
     pub fn reset(&mut self) {
         self.true_peak_at = None;
+        self.true_peak_max = 0.0;
+        self.cleared_clips.clear();
+    }
+
+    /// A click on a latched channel (`Some(n)` from 1), or Shift+click (`None`). The latch and
+    /// the alarm go, the timeline mark of the clip stays, and no other state moves.
+    pub fn clear_clip(&mut self, channel: Option<usize>) {
+        for (i, t) in self.clip_times.iter().enumerate() {
+            if channel.is_none_or(|n| n == i + 1)
+                && let Some(t) = t
+                && !self.cleared_clips.contains(t)
+            {
+                self.cleared_clips.push(*t);
+            }
+        }
+    }
+
+    /// RESET also puts the monitor patching back to the state at open: no solo, no mute and the
+    /// default routes. Returns the mix to send to the player, or `None` with no audio.
+    pub fn reset_monitor(&mut self) -> Option<Monitor> {
+        self.monitor = (self.channels > 0).then(|| Monitor::default_for(self.channels));
+        self.monitor.clone()
     }
 
     /// A new file.
@@ -130,14 +192,12 @@ impl AudioState {
         let total: u32 = snap.tracks.iter().map(|t| t.channels).sum();
         let shown = snap.channels.len() as u32;
         self.ensure(shown);
-        let mut faults = Vec::new();
+        // No audio is a normal state: the meters show a grey note, not an alarm.
         if snap.tracks.is_empty() {
-            faults.push(Fault::new(FaultKind::NoAudioInFile));
-            return AudioView {
-                faults,
-                ..AudioView::none()
-            };
+            return AudioView::none();
         }
+        self.clip_times = snap.channels.iter().map(|m| m.clip_pts).collect();
+        let mut faults = Vec::new();
         if snap.channels_not_shown > 0 || total > shown {
             faults.push(Fault::new(FaultKind::MoreThan32Channels));
         }
@@ -145,15 +205,6 @@ impl AudioState {
             .monitor
             .clone()
             .unwrap_or_else(|| Monitor::default_for(1));
-        let side = |n: u32| {
-            if monitor.pair.0 == n {
-                Some(Side::Left)
-            } else if monitor.pair.1 == n {
-                Some(Side::Right)
-            } else {
-                None
-            }
-        };
         let channels: Vec<Channel> = snap
             .channels
             .iter()
@@ -169,7 +220,13 @@ impl AudioState {
                 c.clipped = m.clip();
                 c.muted = monitor.mute.contains(&n);
                 c.soloed = monitor.solo.contains(&n);
-                c.monitor = side(n);
+                // One route per channel, so the marker and the pan string cannot disagree.
+                c.route = match monitor.route(n) {
+                    Route::Left => Some(Side::Left),
+                    Route::Right => Some(Side::Right),
+                    Route::Mono => Some(Side::Mono),
+                    Route::Off => None,
+                };
                 if let Some(t) = m.clip_pts {
                     faults.push(Fault::at(FaultKind::ChClip(n as usize), t));
                 }
@@ -192,13 +249,31 @@ impl AudioState {
             short_term_lufs: l.and_then(|l| window_reading(l.short_term_lufs)),
             integrated_lufs: l.and_then(|l| integrated_reading(l.integrated_lufs)),
             true_peak_dbtp: l.and_then(|l| value(l.true_peak_dbtp)),
+            // The session knows the range and the seeks, so it fills this in.
+            counted_from: None,
         };
-        if l.is_some_and(|l| l.true_peak_dbtp > 0.0) && self.true_peak_at.is_none() {
-            self.true_peak_at = Some(position);
+        if let Some(tp) = l.map(|l| l.true_peak_dbtp).filter(|&tp| tp > 0.0) {
+            self.true_peak_at.get_or_insert(position);
+            self.true_peak_max = self.true_peak_max.max(tp);
         }
         if let Some(t) = self.true_peak_at {
             faults.push(Fault::at(FaultKind::TruePeak, t));
         }
+        let mut events: Vec<FaultEvent> =
+            snap.events.iter().map(crate::faults::meter_event).collect();
+        if let Some(t) = self.true_peak_at {
+            events.push(FaultEvent {
+                kind: EventKind::TruePeak,
+                data: EventData {
+                    channels: source_channels(snap, &monitor),
+                    peak_db: Some(self.true_peak_max),
+                    frames: None,
+                },
+                start: t,
+                end: None,
+            });
+        }
+        events.sort_by(|a, b| a.start.total_cmp(&b.start));
         // In order of first occurrence. States without a time (set from now on) go last.
         faults.sort_by(|a, b| {
             let key = |f: &Fault| f.first_time.unwrap_or(f64::INFINITY);
@@ -225,14 +300,49 @@ impl AudioState {
                 channels,
                 tracks,
                 true_peak_limit_dbtp: limit_dbtp,
+                // The session owns the fader and fills it in.
+                volume_db: 0.0,
             },
             loudness,
             faults,
+            events,
+            uncounted: snap
+                .uncounted_events
+                .iter()
+                .map(|&(kind, channel, n)| {
+                    let kind = match kind {
+                        MeterEventKind::Clip => EventKind::Clip,
+                        MeterEventKind::NoSignal => EventKind::NoSignal,
+                    };
+                    (kind, channel as usize, n)
+                })
+                .collect(),
+            cleared_clips: self.cleared_clips.clone(),
         }
     }
 }
 
-/// Names the loudness source: the whole track, or the monitor pair (SPEC 6.2).
+/// The channels that the loudness source covers: the whole track, or the monitor pair.
+fn source_channels(snap: &AudioSnapshot, monitor: &Monitor) -> Vec<usize> {
+    match snap.source {
+        LoudnessSource::Pair => (1..=monitor.routes.len() as u32)
+            .filter(|&c| monitor.route(c) != Route::Off)
+            .map(|c| c as usize)
+            .collect(),
+        LoudnessSource::Track(i) => {
+            let first: u32 = snap
+                .tracks
+                .iter()
+                .take(i as usize)
+                .map(|t| t.channels)
+                .sum();
+            let count = snap.tracks.get(i as usize).map_or(0, |t| t.channels);
+            (first + 1..=first + count).map(|c| c as usize).collect()
+        }
+    }
+}
+
+/// Names the loudness source: the whole track, a plain pair, one channel on M, or the mix (SPEC 6.2).
 fn source_caption(snap: &AudioSnapshot, monitor: &Monitor) -> String {
     match snap.source {
         LoudnessSource::Track(i) => {
@@ -242,7 +352,140 @@ fn source_caption(snap: &AudioSnapshot, monitor: &Monitor) -> String {
             );
             labels::track(i as usize + 1, &name)
         }
-        LoudnessSource::Pair => format!("CH {}+{}", monitor.pair.0, monitor.pair.1),
+        LoudnessSource::Pair => match monitor.pair() {
+            Some((l, r)) if l == r => labels::ch_mono(l as usize),
+            Some((l, r)) => labels::ch_pair(l as usize, r as usize),
+            None => labels::MONITOR_MIX.to_owned(),
+        },
+    }
+}
+
+/// The time of day in seconds since local midnight. A trait so that a test gives a fixed time.
+pub trait TimeOfDay {
+    fn seconds(&self) -> f64;
+}
+
+/// The system clock in local time.
+pub struct SystemTimeOfDay;
+
+impl TimeOfDay for SystemTimeOfDay {
+    fn seconds(&self) -> f64 {
+        local_seconds_of_day()
+    }
+}
+
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn local_seconds_of_day() -> f64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = now.as_secs() as libc::time_t;
+    // SAFETY: `tm` is plain data that `localtime_r` fills, and `secs` outlives the call.
+    let tm = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&secs, &mut tm).is_null() {
+            return f64::from(now.as_secs() as u32 % 86_400);
+        }
+        tm
+    };
+    f64::from(tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec) + f64::from(now.subsec_millis()) / 1e3
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn local_seconds_of_day() -> f64 {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    // SAFETY: `SYSTEMTIME` is plain data that `GetLocalTime` fills.
+    let t = unsafe {
+        let mut t: SYSTEMTIME = std::mem::zeroed();
+        GetLocalTime(&mut t);
+        t
+    };
+    f64::from(t.wHour) * 3600.0
+        + f64::from(t.wMinute) * 60.0
+        + f64::from(t.wSecond)
+        + f64::from(t.wMilliseconds) / 1e3
+}
+
+/// One clock for every time that live mode shows: the sidebar FROM and TO, the CLIP time, the
+/// TRUE PEAK time and the loudness FROM. Its value is the time of day, or the timecode that the
+/// source carries. Two time bases feed it, and neither may reach a panel unconverted: the player
+/// position counts seconds since the first frame, and the meters stamp frames with the stream
+/// time of the device, which is far from both.
+pub struct LiveClock {
+    day: Box<dyn TimeOfDay>,
+    /// Clock seconds at the first frame.
+    origin: Option<f64>,
+    /// The stream time that matches the first frame.
+    stream_zero: Option<f64>,
+}
+
+impl LiveClock {
+    pub fn new(day: Box<dyn TimeOfDay>) -> Self {
+        Self {
+            day,
+            origin: None,
+            stream_zero: None,
+        }
+    }
+
+    pub fn system() -> Self {
+        Self::new(Box::new(SystemTimeOfDay))
+    }
+
+    /// Starts the clock at the first frame. `embedded` is the timecode of that frame in seconds,
+    /// when the source carries one. Without it the time of day is the clock.
+    pub fn start(&mut self, embedded: Option<f64>) {
+        self.origin = Some(embedded.unwrap_or_else(|| self.day.seconds()));
+        self.stream_zero = None;
+    }
+
+    pub fn stop(&mut self) {
+        self.origin = None;
+        self.stream_zero = None;
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.origin.is_some()
+    }
+
+    /// The time of day with no first frame, as when a stream has stopped.
+    pub fn time_of_day(&self) -> f64 {
+        self.day.seconds()
+    }
+
+    /// A time since the first frame (the player position) on the clock.
+    pub fn at_position(&self, since_open: f64) -> f64 {
+        self.origin.unwrap_or(0.0) + since_open
+    }
+
+    /// Ties the stream time to the position at one instant. Only the first call counts.
+    pub fn anchor(&mut self, stream_now: f64, since_open: f64) {
+        self.stream_zero.get_or_insert(stream_now - since_open);
+    }
+
+    /// A stream time of the meters on the clock. Before the anchor it is returned unchanged,
+    /// and a time before the first frame is held at the first frame.
+    pub fn at_stream(&self, stream: f64) -> f64 {
+        match self.stream_zero {
+            Some(zero) => self.at_position((stream - zero).max(0.0)),
+            None => stream,
+        }
+    }
+
+    /// Moves every time in a snapshot of the meters onto the clock.
+    pub fn localize(&self, snap: &mut AudioSnapshot) {
+        for c in &mut snap.channels {
+            c.clip_pts = c.clip_pts.map(|t| self.at_stream(t));
+            c.no_signal_pts = c.no_signal_pts.map(|t| self.at_stream(t));
+        }
+        for e in &mut snap.events {
+            e.start = self.at_stream(e.start);
+            e.end = e.end.map(|t| self.at_stream(t));
+        }
     }
 }
 

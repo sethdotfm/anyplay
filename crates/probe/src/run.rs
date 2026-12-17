@@ -13,6 +13,8 @@ pub const PROBESIZE: &str = "5M";
 pub const ANALYZE_DURATION_US: &str = "1M";
 
 pub const FFPROBE_ENV: &str = "ANYPLAY_FFPROBE";
+/// Folder beside the executable that holds the DLLs and the tools in the Windows package.
+pub const RUNTIME_DIR: &str = "runtime";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProbeError {
@@ -108,7 +110,8 @@ impl ToolSearch {
         }
     }
 
-    /// Order: setting, environment, next to the executable, `target/deps`, `PATH`.
+    /// Order: setting, environment, `runtime` beside the executable, next to the executable,
+    /// `target/deps`, `PATH`. The shared lookup for ffprobe; ffmpeg is taken from beside it.
     /// A setting or variable that points at no file is an error, not a reason to look further.
     pub fn locate(&self) -> Result<PathBuf, ProbeError> {
         let explicit = self
@@ -126,6 +129,8 @@ impl ToolSearch {
         let mut tried = Vec::new();
         let mut candidates: Vec<PathBuf> = Vec::new();
         if let Some(d) = &self.exe_dir {
+            // The Windows package keeps the tools with their DLLs in `runtime\`.
+            candidates.push(d.join(RUNTIME_DIR).join(&name));
             candidates.push(d.join(&name));
         }
         if let Some(d) = &self.deps_dir {

@@ -1,6 +1,6 @@
 //! Every user-visible string. Words come from SPEC 7.13 and are checked against
 //! `approved_words.txt` by `tests/labels.rs`. A new label needs a SPEC 7 or 9 edit in the same commit.
-//! `{n}`, `{a}`, `{b}` and `{layout}` are filled by the helpers at the end of the file.
+//! `{n}`, `{a}`, `{b}`, `{s}`, `{t}` and `{layout}` are filled by the helpers at the end of the file.
 
 macro_rules! labels {
     ($($group:ident { $($name:ident = $text:expr;)* })*) => {
@@ -17,21 +17,38 @@ labels! {
         OPEN_CAMERA = "OPEN CAMERA";
         FILE = "FILE";
         CAMERA = "CAMERA";
-        SETTINGS = "SETTINGS";
         CLOSE = "CLOSE";
+        EXIT = "EXIT";
         SOLO = "SOLO";
         MUTE = "MUTE";
         MONITOR = "MONITOR";
         RESET = "RESET";
+        VOLUME = "VOLUME";
+        PIN = "PIN";
+        LUT = "LUT";
+        LOAD = "LOAD";
+        CLEAR = "CLEAR";
+        LOG_TO_709 = "LOG TO 709";
+        S_LOG3 = "S-LOG3";
+        LOGC3 = "LOGC3";
+        V_LOG = "V-LOG";
+        C_LOG3 = "C-LOG3";
+        BAD_LUT_FILE = "BAD LUT FILE";
+        HIDE = "HIDE";
         PLAY = "PLAY";
         STOP = "STOP";
-        PLAY_BACKWARD = "PLAY BACKWARD";
+        PAUSE = "PAUSE";
+        RESET_IN = "RESET IN";
+        RESET_OUT = "RESET OUT";
+        PLAY_BACKWARD = "PLAY REVERSE";
         PLAY_FORWARD = "PLAY FORWARD";
         STEP_FORWARD = "+1 FRAME";
         STEP_BACK = "-1 FRAME";
         GO_TO_START = "GO TO START";
         GO_TO_END = "GO TO END";
-        MEASURE_FILE = "MEASURE FILE";
+        ANALYZE = "ANALYZE";
+        ANALYZE_FILE = "ANALYZE FILE";
+        ANALYZE_RANGE = "ANALYZE RANGE";
         CANCEL = "CANCEL";
         COPY_AS_JSON = "COPY AS JSON";
         TAB_VIDEO = "VIDEO";
@@ -40,30 +57,78 @@ labels! {
         TAB_METADATA = "METADATA";
         PLAY_IN_THIS_WINDOW = "PLAY IN THIS WINDOW";
         OPEN_NEW_WINDOW = "OPEN NEW WINDOW";
+        NEW_WINDOW = "NEW WINDOW";
+        CLOSE_WINDOW = "CLOSE WINDOW";
+        CLOSE_ALL_WINDOWS = "CLOSE ALL WINDOWS";
+        SHORTCUTS = "SHORTCUTS";
+        FULLSCREEN = "FULLSCREEN";
+        METER_OVERLAY = "METERS";
+        SCOPE_OVERLAY = "SCOPES";
+        META_FORMAT = "FORMAT";
+        META_TAGS = "TAGS";
+        META_DISPOSITION = "DISPOSITION";
+        META_SIDE_DATA = "SIDE DATA";
+        META_CHAPTER = "CHAPTER {n}";
+        PAUSE_OR_PLAY = "PAUSE OR PLAY";
+        GO_TO_FIRST_FRAME = "GO TO FIRST FRAME";
+        SAFE_FRAMES = "SAFE FRAMES";
+        SCOPES_OVERLAY = "SCOPES OVERLAY";
+        RESET_ZOOM = "RESET ZOOM";
+        JUMP_KEY = "GO TO {n}%";
+        SET_IN = "SET IN";
+        SET_OUT = "SET OUT";
+        RESET_RANGE = "RESET RANGE";
+        CHANNEL_KEY = "CHANNEL {n}";
+        SETTINGS = "SETTINGS";
         ON = "ON";
         OFF = "OFF";
+        LOW = "LOW";
+        HIGH = "HIGH";
+        SMOOTH = "SMOOTH";
+        COLOR_CORRECTION = "COLOR CORRECTION";
+        CHECKERBOARD = "CHECKERBOARD";
+        BLACK = "BLACK";
+        WHITE = "WHITE";
+        GRAY = "GRAY";
+        FILL = "FILL";
+        KEY = "KEY";
+        SPLIT = "SPLIT";
+        IN = "IN";
+        OUT = "OUT";
+        LOOP = "LOOP";
     }
 
-    // Fault strip and picture area states (SPEC 9) and the strip itself (SPEC 7.4).
+    // Alarm sidebar and picture area states (SPEC 9) and the sidebar itself (SPEC 7.4).
     STATES {
-        NO_FAULTS = "NO FAULTS";
-        MORE = "+{n} MORE";
+        NO_ALARM = "NO ALARM";
+        CLIP = "CLIP";
+        TIMES_FIRST = "{n} TIMES, FIRST";
+        FROM_TIME = "FROM {t}";
+        TO_TIME = "TO {t}";
+        TO_END = "TO END";
+        FRAMES_COUNT = "{n} FRAMES";
+        FRAME_ONE = "1 FRAME";
         CH_NO_SIGNAL = "CH {n} NO SIGNAL";
         NO_SIGNAL = "NO SIGNAL";
         CH_CLIP = "CH {n} CLIP";
         TRUE_PEAK_WARNING = "TRUE PEAK";
         COLOR_ASSUMED = "COLOR ASSUMED";
-        HDR_TONE_MAPPED = "HDR · TONE-MAPPED";
-        DROPPED_FRAMES = "DROPPED FRAMES";
+        HDR_TONE_MAPPED = "HDR  \u{2009}  TONE-MAPPED";
+        FRAMES_MISSING_IN_FILE = "FRAMES MISSING IN FILE";
+        PLAYER_DROPPED_FRAMES = "PLAYER DROPPED FRAMES";
+        TURN_ON_HARDWARE_DECODE = "TURN ON HARDWARE DECODE";
+        NOT_ANALYZED = "NOT ANALYZED";
         VFR_LIKELY = "VFR LIKELY";
         VFR = "VFR";
         CFR = "CFR";
+        SLOW = "SLOW";
         DECODE_ERROR = "DECODE ERROR";
         CANNOT_PLAY_THIS_FILE = "CANNOT PLAY THIS FILE";
         FILE_NOT_FOUND = "FILE NOT FOUND";
         CANNOT_READ_FILE = "CANNOT READ FILE";
+        CANNOT_OPEN_MODE = "CANNOT OPEN {mode}";
         STATS_NOT_AVAILABLE = "STATS NOT AVAILABLE";
-        MEASUREMENT_FAILED = "MEASUREMENT FAILED";
+        ANALYSIS_FAILED = "ANALYSIS FAILED";
         CAMERA_DISCONNECTED = "CAMERA DISCONNECTED";
         NO_CAMERA_PERMISSION = "NO CAMERA PERMISSION";
         NO_AUDIO_INPUT_PERMISSION = "NO AUDIO INPUT PERMISSION";
@@ -71,7 +136,6 @@ labels! {
         ALLOW_MICROPHONE_ACCESS = "ALLOW MICROPHONE ACCESS IN THE SYSTEM PROMPT";
         NO_AUDIO_OUTPUT = "NO AUDIO OUTPUT";
         MORE_THAN_32_CHANNELS = "MORE THAN 32 CHANNELS";
-        NO_AUDIO_IN_FILE = "NO AUDIO IN FILE";
         ONE_FILE_ONLY = "ONE FILE ONLY";
     }
 
@@ -79,8 +143,24 @@ labels! {
     CAPTIONS {
         NOT_SET = "NOT SET";
         NOT_IN_HEADER = "NOT IN HEADER";
+        TIMECODE_NOT_SET = "TIMECODE NOT SET";
+        TIMECODE = "TIMECODE";
+        NOT_A_TIMECODE = "NOT A TIMECODE";
+        BEFORE_FILE = "BEFORE FILE";
+        PAST_END = "PAST END";
+        AFTER_OUT = "AFTER OUT";
+        BEFORE_IN = "BEFORE IN";
+        TIMECODE_DF = "TIMECODE  \u{2009}  DF";
+        TIME_SINCE_OPEN = "TIME SINCE OPEN";
+        NO_TIMECODE = "--:--:--:--";
+        STILL = "STILL";
+        CAPTION_START = "START";
+        CAPTION_END = "END";
+        CAPTION_BACKWARD = "REVERSE";
+        CAPTION_FORWARD = "FORWARD";
+        SPEED_DIAL = "SPEED DIAL";
         ASSUMED = "ASSUMED";
-        MEASURED = "MEASURED";
+        ANALYZED = "ANALYZED";
         NONE = "NONE";
         NO_TAG_FOUND = "NO TAG FOUND";
         TONE_MAPPED_TO_SDR = "TONE-MAPPED TO SDR";
@@ -88,6 +168,8 @@ labels! {
         SOFTWARE = "SOFTWARE";
         HARDWARE = "HARDWARE";
         SDR = "SDR";
+        TFF = "TFF";
+        BFF = "BFF";
         HDR = "HDR";
         DF = "DF";
         FRAME = "FRAME";
@@ -95,18 +177,30 @@ labels! {
         FPS = "fps";
         TIMES = "\u{00d7}";
         MINUS = "\u{2212}";
-        SEPARATOR = " \u{00b7} ";
+        SEPARATOR = "  \u{2009}  ";
+        SEPARATOR_PLAIN = " | ";
         LUFS = "LUFS";
         MBPS = "Mb/s";
         HZ = "Hz";
+        KHZ = "kHz";
+        KBPS = "kb/s";
         BIT = "bit";
         LU = "LU";
         CD_M2 = "cd/m2";
         DBTP = "dBTP";
         DBFS = "dBFS";
+        DB = "dB";
         NO_VALUE = "--";
-        MONITOR_LEFT = "L";
-        MONITOR_RIGHT = "R";
+        ROUTE_LEFT = "L";
+        ROUTE_RIGHT = "R";
+        ROUTE_MONO = "M";
+        ROUTE_OFF = "X";
+        CH_OUTPUT = "CH {n} OUTPUT";
+        // Hover text of a channel that shows a latched clip. RESET is the one verb for clear.
+        RESET_CH_HOVER = "RESET CH {n}\nSHIFT TO RESET ALL";
+        CH_PAIR = "CH {a}+{b}";
+        CH_MONO = "CH {n} MONO";
+        MONITOR_MIX = "MONITOR MIX";
         CH = "CH {n}";
         MONO = "MONO";
         STEREO = "STEREO";
@@ -117,18 +211,40 @@ labels! {
         AUDIO_IN = "AUDIO IN";
         NO_AUDIO = "NO AUDIO";
         NO_CAMERA_FOUND = "NO CAMERA FOUND";
+        UNKNOWN_BUILD = "UNKNOWN BUILD";
         FIND = "FIND";
-        TRACK = "TRACK {n} · {layout}";
-        MONO_TRACKS = "TRACKS {a}-{b} · MONO";
+        TRACK = "TRACK {n}  \u{2009}  {layout}";
+        MONO_TRACKS = "TRACKS {a}-{b}  \u{2009}  MONO";
         MOMENTARY = "MOMENTARY";
+        MOMENTARY_LOUDNESS = "MOMENTARY LOUDNESS";
+        TRACK_SHORT = "TRACK {n}";
         SHORT_TERM = "SHORT-TERM";
         INTEGRATED = "INTEGRATED";
+        LOUDNESS = "LOUDNESS";
+        LOUDNESS_SOURCE = "LOUDNESS  \u{2009}  {s}";
+        INTEGRATED_FROM = "INTEGRATED  \u{2009}  FROM {t}";
+        INTEGRATED_IN_OUT = "INTEGRATED  \u{2009}  IN {a} TO OUT {b}";
         TRUE_PEAK = "TRUE PEAK";
         LOUDNESS_RANGE = "LOUDNESS RANGE";
+        LOUDNESS_TARGET = "LOUDNESS TARGET";
+        TARGET_R128 = "EBU R128";
+        TARGET_ATSC = "ATSC A/85";
+        TARGET_STREAMING_14 = "STREAMING -14 LUFS";
+        TARGET_STREAMING_16 = "STREAMING -16 LUFS";
+        CUSTOM = "CUSTOM";
+        TARGET = "TARGET";
+        TOLERANCE = "TOLERANCE";
+        TRUE_PEAK_LIMIT = "TRUE PEAK LIMIT";
+        OUT_OF_TARGET = "NOT IN TARGET";
+        PEAK_ABOVE_LIMIT = "PEAK ABOVE LIMIT";
+        LIMIT = "LIMIT";
+        DECREASE = "-";
+        INCREASE = "+";
         SAMPLE_PEAK = "SAMPLE PEAK";
         HIGHEST_PEAK = "HIGHEST PEAK";
         FILE_VALUE = "FILE VALUE";
         PLAYER_VALUE = "PLAYER VALUE";
+        NAME = "NAME";
         CONTAINER = "CONTAINER";
         FILE_SIZE = "FILE SIZE";
         DURATION = "DURATION";
@@ -156,6 +272,16 @@ labels! {
         DECODE = "DECODE";
         SAMPLE_RATE = "SAMPLE RATE";
         BIT_DEPTH = "BIT DEPTH";
+        PHOTO = "PHOTO";
+        MAKE = "MAKE";
+        MODEL = "MODEL";
+        LENS = "LENS";
+        ISO = "ISO";
+        SHUTTER = "SHUTTER";
+        APERTURE = "APERTURE";
+        FOCAL_LENGTH = "FOCAL LENGTH";
+        CAPTURE_TIME = "CAPTURE TIME";
+        RAW_SIZE = "RAW SIZE";
         CHANNELS = "CHANNELS";
         LAYOUT = "LAYOUT";
         PRIMARIES = "PRIMARIES";
@@ -169,23 +295,154 @@ labels! {
         DISPLAY = "DISPLAY";
         PLAY_ON_OPEN = "PLAY ON OPEN";
         HARDWARE_DECODE = "HARDWARE DECODE";
-        DISPLAY_COLOR_CORRECTION = "DISPLAY COLOR CORRECTION";
         AUDIO_OUTPUT = "AUDIO OUTPUT";
         SYSTEM_DEVICE = "SYSTEM DEVICE";
+        SCRUB = "SCRUB";
+        QUALITY = "QUALITY";
+        ALPHA_BACKGROUND = "ALPHA BACKGROUND";
+        ALPHA_VIEW = "ALPHA VIEW";
+        ALPHA = "ALPHA";
+        BALLISTICS = "BALLISTICS";
+        DIGITAL_PEAK = "DIGITAL PEAK";
+        VU = "VU";
+        PPM_I = "PPM I";
+        PPM_II = "PPM II";
+        THEME = "THEME";
+        SYSTEM = "SYSTEM";
+        DARK = "DARK";
+        LIGHT = "LIGHT";
+        INSTALL_DECKLINK_PLUGIN = "INSTALL DECKLINK PLUGIN";
+        OUTPUT = "OUTPUT";
+        NO_OUTPUT = "NO OUTPUT";
+        NOT_INSTALLED = "NOT INSTALLED";
+        NOT_AVAILABLE = "NOT AVAILABLE";
+        INSTALLING = "INSTALLING";
+        INSTALLED = "INSTALLED";
+        FAILED = "FAILED";
+        INSTALL_NDI_PLUGIN = "INSTALL NDI PLUGIN";
+        NDI = "NDI";
+        NDI_HX = "NDI HX";
+        HIGHEST = "HIGHEST";
+        LOWEST = "LOWEST";
     }
 
     // Lines of help and error reasons. One sentence each, STE style.
     LINES {
         HELP_EMPTY = "Drop a file on this window, or press OPEN FILE.";
-        HELP_MEASURE = "Reads the whole file. This can take a long time.";
+        HELP_ANALYZE = "Reads the whole file. This can take a long time.";
+        HELP_ANALYZE_RANGE = "Reads the file from IN to OUT.";
+        ANALYZED_RANGE = "ANALYZED  \u{2009}  IN {a} TO OUT {b}";
         ZONE_CLOSES_FILE = "Closes the current file.";
         ZONE_KEEPS_FILE = "Keeps the current file open.";
+        ANYPLAY = "AnyPlay";
+        DECKLINK_NO_DRIVER = "Blackmagic Desktop Video is not installed.";
+        // A plugin help line has a link in it: what the plugin adds, then "Install", the link text and the tail.
+        DECKLINK_HELP_HEAD = "Shows DeckLink input in VIDEO IN and OUTPUT.";
+        DECKLINK_LINK = "Blackmagic Desktop Video";
+        NDI_HELP_HEAD = "Shows NDI input in VIDEO IN.";
+        NDI_LINK = "NDI Tools";
+        PLUGIN_HELP_INSTALL = "Install";
+        PLUGIN_HELP_TAIL = "first, then set ON.";
+        PLUGIN_NOT_PUBLISHED = "No plugin is available to install in this build.";
+        NDI_NO_RUNTIME = "The NDI runtime is not installed.";
+        // The attribution line that the NDI SDK license asks for. Not an STE sentence.
+        NDI_TRADEMARK = "NDI\u{ae} is a registered trademark of Vizrt NDI AB.";
         HWDEC_NOTE = "Applies at the next open.";
+        COLOR_NOTE = "Uses the display profile.";
+        HELP_CAP_IN = "Drag to set IN. Press to type a timecode. Press two times to reset.";
+        HELP_CAP_OUT = "Drag to set OUT. Press to type a timecode. Press two times to reset.";
+        HELP_PIN = "Keeps the band in view.";
+        HELP_SPEED = "Press: next speed. Hold or drag: set the speed on a dial. Press two times: set 1.00\u{00d7}.";
         HELP_CAMERA_MAC = "Open System Settings, then Privacy and Security, then Camera.";
         HELP_CAMERA_WINDOWS = "Open Settings, then Privacy and security, then Camera.";
         HELP_AUDIO_INPUT_MAC = "Open System Settings, then Privacy and Security, then Microphone.";
         HELP_AUDIO_INPUT_WINDOWS = "Open Settings, then Privacy and security, then Microphone.";
         NO_OPENGL = "ANYPLAY CANNOT OPEN THE WINDOW. THIS PC HAS NO OPENGL 2 DRIVER. INSTALL THE GRAPHICS DRIVER.";
+        // Start error box of the Windows package; `{file}` is the path under the AnyPlay folder.
+        RUNTIME_FILE_MISSING = "ANYPLAY CANNOT OPEN THE WINDOW. FILE NOT FOUND: {file}. COPY THE WHOLE ANYPLAY FOLDER AGAIN.";
+        RUNTIME_LOAD_FAILED = "ANYPLAY CANNOT OPEN THE WINDOW. FILE ERROR: {file}. COPY THE WHOLE ANYPLAY FOLDER AGAIN.";
+    }
+
+    // The SCOPES tab and the scope overlay (SPEC 7.16). R, G, B and the other color names mark
+    // the vectorscope targets and the parade columns.
+    SCOPES {
+        TAB_SCOPES = "SCOPES";
+        WAVEFORM = "WAVEFORM";
+        PARADE = "PARADE";
+        VECTOR = "VECTOR";
+        HISTOGRAM = "HISTOGRAM";
+        OVERLAY = "OVERLAY";
+        IRE = "IRE";
+        CODE = "CODE";
+        LUMA = "LUMA";
+        SKIN = "SKIN";
+        SCOPE_RED = "R";
+        SCOPE_GREEN = "G";
+        SCOPE_BLUE = "B";
+        SCOPE_YELLOW = "YL";
+        SCOPE_CYAN = "CY";
+        SCOPE_MAGENTA = "MG";
+        PERCENT_75 = "75%";
+        PERCENT_100 = "100%";
+    }
+
+    // Picture geometry (SPEC 7.8, 7.17).
+    GEOMETRY {
+        PIXEL_ASPECT = "PIXEL ASPECT";
+        ACTIVE_PICTURE = "ACTIVE PICTURE";
+        BARS = "BARS";
+        CHECK = "CHECK";
+        CONFLICT = "CONFLICT";
+        ASPECT_CONFLICT = "ASPECT CONFLICT";
+        FIELD_CONFLICT = "FIELD ORDER CONFLICT";
+        ACTION_SAFE = "ACTION SAFE";
+        TITLE_SAFE = "TITLE SAFE";
+        TOP = "TOP";
+        BOTTOM = "BOTTOM";
+        SIDE_LEFT = "LEFT";
+        SIDE_RIGHT = "RIGHT";
+    }
+
+    // OPEN STREAM and the stream facts (SPEC 5.8).
+    STREAMS {
+        OPEN_STREAM = "OPEN STREAM";
+        STREAM = "STREAM";
+        URL = "URL";
+        RECENT = "RECENT";
+        CALLER = "CALLER";
+        LISTENER = "LISTENER";
+        PULL = "PULL";
+        LISTEN = "LISTEN";
+        UDP = "UDP";
+        TCP = "TCP";
+        LATENCY = "LATENCY";
+        MS = "ms";
+        STREAM_ID = "STREAM ID";
+        PASSPHRASE = "PASSPHRASE";
+        TRANSPORT = "TRANSPORT";
+        PROTOCOL = "PROTOCOL";
+        REMOTE_ADDRESS = "REMOTE ADDRESS";
+        ROUND_TRIP = "ROUND TRIP";
+        PACKET_LOSS = "PACKET LOSS";
+        RETRANSMITTED = "RETRANSMITTED";
+        LOSS = "LOSS";
+        SRT = "SRT";
+        RTSP = "RTSP";
+        RTMP = "RTMP";
+        RTMPS = "RTMPS";
+        WAITING_FOR_SENDER = "WAITING FOR SENDER";
+        CONNECTING = "CONNECTING";
+        // The thin space between two spaces is SEPARATOR: the rule plugin draws a vertical rule there.
+        NEXT_TRY_IN = "NO SIGNAL  \u{2009}  NEXT TRY IN {n} s";
+        STREAM_ERR_EMPTY = "TYPE A URL.";
+        STREAM_ERR_PROTOCOL = "USE SRT, RTSP, RTMP OR RTMPS.";
+        STREAM_ERR_HOST = "THE URL HAS NO HOST.";
+        STREAM_ERR_PORT = "THE URL HAS NO PORT.";
+        STREAM_ERR_BAD_PORT = "USE A PORT FROM 1 TO 65535.";
+        STREAM_ERR_PATH = "THE URL HAS NO APP NAME.";
+        STREAM_ERR_PASSPHRASE = "USE A PASSPHRASE OF 10 TO 79 CHARACTERS.";
+        STREAM_ERR_VALUE = "THE VALUE OF {key} IS NOT CORRECT.";
+        STREAM_ERR_REPEATED = "{key} IS IN THE URL MORE THAN ONE TIME.";
     }
 
     // Key names for hover text (SPEC 4.3, 7.1).
@@ -197,16 +454,33 @@ labels! {
         KEY_RIGHT = "Right arrow";
         KEY_LEFT = "Left arrow";
         KEY_HOME = "Home";
+        KEY_RETURN = "Return";
         KEY_END = "End";
         KEY_CMD = "Cmd";
         KEY_CTRL = "Ctrl";
         KEY_SHIFT = "Shift";
-        KEY_COMMA = ",";
-        KEY_ESCAPE = "Esc";
         KEY_O = "O";
         KEY_W = "W";
+        KEY_A = "A";
+        KEY_I = "I";
+        KEY_X = "X";
+        KEY_N = "N";
+        KEY_Q = "Q";
+        KEY_COMMA = ",";
+        KEY_SLASH = "/";
+        KEY_F = "F";
+        KEY_F11 = "F11";
+        KEY_M = "M";
+        KEY_ALT = "Alt";
+        KEY_OPTION = "Option";
+        KEY_S = "S";
+        KEY_G = "G";
+        KEY_ESCAPE = "Escape";
     }
 }
+
+/// The built-in transforms, in the order of `anyplay_probe::Transform::ALL`.
+pub const TRANSFORMS: [&str; 4] = [S_LOG3, LOGC3, V_LOG, C_LOG3];
 
 /// The modifier that the operator's OS uses for shortcuts.
 pub const fn modifier() -> &'static str {
@@ -219,10 +493,12 @@ pub const fn modifier() -> &'static str {
 
 /// Every label, for the tests.
 pub fn all() -> impl Iterator<Item = (&'static str, &'static str)> {
-    [BUTTONS, STATES, CAPTIONS, LINES, KEYS]
-        .into_iter()
-        .flatten()
-        .copied()
+    [
+        BUTTONS, STATES, CAPTIONS, LINES, SCOPES, GEOMETRY, STREAMS, KEYS,
+    ]
+    .into_iter()
+    .flatten()
+    .copied()
 }
 
 /// Joins key names with "+", for example `shortcut(&[modifier(), KEY_O])`.
@@ -230,16 +506,113 @@ pub fn shortcut(keys: &[&str]) -> String {
     keys.join("+")
 }
 
-pub fn more(n: usize) -> String {
-    MORE.replace("{n}", &n.to_string())
+/// A number and its unit, for example "48 kHz".
+pub fn with_unit(value: impl std::fmt::Display, unit: &str) -> String {
+    format!("{value} {unit}")
+}
+
+/// "16 CH".
+pub fn channel_count(channels: u32) -> String {
+    CHANNEL_COUNT.replace("{n}", &channels.to_string())
+}
+
+/// "CHAPTER 2", the section of a chapter in the METADATA tab.
+pub fn chapter(n: usize) -> String {
+    META_CHAPTER.replace("{n}", &n.to_string())
+}
+
+/// "CHANNEL 3", the shortcuts list entry for the Alt number keys.
+pub fn channel_key(channel: usize) -> String {
+    CHANNEL_KEY.replace("{n}", &channel.to_string())
+}
+
+/// The stats box of an analyze graph: the time, then the line and its value with the unit.
+pub fn graph_stats(time: &str, name: &str, value: &str, unit: &str) -> String {
+    format!("{time}\n{name}  {value} {unit}")
+}
+
+/// The part of the file that a zoomed graph shows, for example "00:01:10 \u{2013} 00:01:40".
+pub fn time_range(from: &str, to: &str) -> String {
+    format!("{from} \u{2013} {to}")
+}
+
+pub fn track_name(n: usize) -> String {
+    TRACK_SHORT.replace("{n}", &n.to_string())
+}
+
+/// "GO TO 30%", the shortcuts list entry for a number key.
+pub fn jump_key(percent: usize) -> String {
+    JUMP_KEY.replace("{n}", &percent.to_string())
 }
 
 pub fn ch(channel: usize) -> String {
     CH.replace("{n}", &channel.to_string())
 }
 
+pub fn reset_ch_hover(channel: usize) -> String {
+    RESET_CH_HOVER.replace("{n}", &channel.to_string())
+}
+
+pub fn ch_output(channel: usize) -> String {
+    CH_OUTPUT.replace("{n}", &channel.to_string())
+}
+
+/// The loudness caption for a plain monitor pair.
+pub fn ch_pair(left: usize, right: usize) -> String {
+    CH_PAIR
+        .replace("{a}", &left.to_string())
+        .replace("{b}", &right.to_string())
+}
+
+/// The loudness caption for one channel on both outputs.
+pub fn ch_mono(channel: usize) -> String {
+    CH_MONO.replace("{n}", &channel.to_string())
+}
+
+/// "CANNOT OPEN 1920x1080 30 FPS": a live mode that failed. It names the mode, never a file.
+pub fn cannot_open_mode(mode: &str) -> String {
+    CANNOT_OPEN_MODE.replace("{mode}", mode)
+}
+
 pub fn ch_no_signal(channel: usize) -> String {
     CH_NO_SIGNAL.replace("{n}", &channel.to_string())
+}
+
+pub fn times_first(count: usize) -> String {
+    TIMES_FIRST.replace("{n}", &count.to_string())
+}
+
+pub fn from_time(time: &str) -> String {
+    FROM_TIME.replace("{t}", time)
+}
+
+pub fn analyzed_range(a: &str, b: &str) -> String {
+    ANALYZED_RANGE.replace("{a}", a).replace("{b}", b)
+}
+
+pub fn loudness_source(source: &str) -> String {
+    LOUDNESS_SOURCE.replace("{s}", source)
+}
+
+pub fn integrated_from(time: &str) -> String {
+    INTEGRATED_FROM.replace("{t}", time)
+}
+
+pub fn integrated_in_out(in_time: &str, out_time: &str) -> String {
+    INTEGRATED_IN_OUT
+        .replace("{a}", in_time)
+        .replace("{b}", out_time)
+}
+
+pub fn to_time(time: &str) -> String {
+    TO_TIME.replace("{t}", time)
+}
+
+pub fn frames_count(frames: u64) -> String {
+    match frames {
+        1 => FRAME_ONE.to_owned(),
+        n => FRAMES_COUNT.replace("{n}", &n.to_string()),
+    }
 }
 
 pub fn ch_clip(channel: usize) -> String {
@@ -273,4 +646,74 @@ pub fn mono_tracks(first: usize, last: usize) -> String {
     MONO_TRACKS
         .replace("{a}", &first.to_string())
         .replace("{b}", &last.to_string())
+}
+
+/// The last line of the settings panel: product and version, then commit and date, or UNKNOWN BUILD with no git.
+pub fn build(version: &str, commit_and_date: Option<(&str, &str)>) -> String {
+    let name = [ANYPLAY, version]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    match commit_and_date {
+        Some((commit, date)) => [name.as_str(), commit, date]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(SEPARATOR),
+        None => [name.as_str(), UNKNOWN_BUILD].join(SEPARATOR),
+    }
+}
+
+pub fn runtime_file_missing(file: &str) -> String {
+    RUNTIME_FILE_MISSING.replace("{file}", file)
+}
+
+pub fn runtime_load_failed(file: &str) -> String {
+    RUNTIME_LOAD_FAILED.replace("{file}", file)
+}
+
+/// The state of the DeckLink plugin row once the plugin is there, with its version.
+pub fn installed(version: &str) -> String {
+    [INSTALLED, version].join(" ")
+}
+
+/// The start of a plugin help line: what the plugin adds, then a line that says to install the
+/// link's target first. The link text follows it, then `plugin_help_tail`.
+pub fn plugin_help_head(what: &str) -> String {
+    format!("{what}\n{PLUGIN_HELP_INSTALL} ")
+}
+
+/// The end of a plugin help line, after the link text.
+pub fn plugin_help_tail() -> String {
+    format!(" {PLUGIN_HELP_TAIL}")
+}
+
+/// Where Blackmagic keeps the Desktop Video driver. AnyPlay never ships it (ADR 0013).
+pub const BLACKMAGIC_DOWNLOAD_URL: &str =
+    "https://www.blackmagicdesign.com/support/family/capture-and-playback";
+
+/// Where NDI Tools, with the NDI runtime, comes from. AnyPlay never ships the runtime.
+pub const NDI_DOWNLOAD_URL: &str = "https://ndi.video/tools/";
+
+/// The fact for an NDI source: codec, frame rate, bandwidth. The rate has at most two decimals.
+pub fn ndi_format(hx: bool, fps: f64, lowest: bool) -> String {
+    let rate = format!("{fps:.2}");
+    let rate = rate.trim_end_matches('0').trim_end_matches('.');
+    [
+        if hx { NDI_HX } else { NDI },
+        &format!("{rate} {FPS}"),
+        if lowest { LOWEST } else { HIGHEST },
+    ]
+    .join(SEPARATOR)
+}
+
+/// The measured rate after the nominal one in the FRAME RATE cell: "  \u{2009}  25.0".
+pub fn measured_rate_suffix(measured: &str) -> String {
+    format!("{SEPARATOR}{measured}")
+}
+
+/// NO SIGNAL, a rule, then "NEXT TRY IN 4 s".
+pub fn next_try_in(seconds: u64) -> String {
+    NEXT_TRY_IN.replace("{n}", &seconds.to_string())
 }

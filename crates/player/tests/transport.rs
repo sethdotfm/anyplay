@@ -3,7 +3,7 @@
 
 mod common;
 
-use anyplay_player::{Core, Event, Options, Shuttle, Transport};
+use anyplay_player::{Core, Event, Options, ScrubMode, Shuttle, Transport};
 use common::*;
 use std::time::{Duration, Instant};
 
@@ -302,3 +302,320 @@ fn play_toggle_plays_and_stops_with_audio() {
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(core.property_f64("time-pos"), Some(a));
 }
+
+impl Rig {
+    /// The play position sampled every 8 ms for `d`.
+    fn positions_for(&mut self, d: Duration) -> Vec<f64> {
+        let end = Instant::now() + d;
+        let mut out = Vec::new();
+        while Instant::now() < end {
+            self.pump();
+            out.extend(self.h.core.property_f64("time-pos"));
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        out
+    }
+}
+
+#[test]
+#[ignore = "long"]
+fn play_loops_from_out_to_in() {
+    let _g = serial();
+    let mut r = Rig::open("h264_709.mp4");
+    r.t.set_loop(&r.h.core, Some((1.0, 2.0))).unwrap();
+    // From before IN, a play starts at IN, then wraps at OUT: 3.5 s of play is three passes.
+    let now = r.now();
+    r.t.play(&r.h.core, now).unwrap();
+    let seen = r.positions_for(Duration::from_millis(3500));
+    // The seek to IN lands within a few samples. Before that the old position shows.
+    let landed = seen
+        .iter()
+        .position(|p| *p >= 0.99)
+        .expect("never reached IN");
+    assert!(landed < 40, "the seek to IN took {landed} samples");
+    assert!(seen[landed..].iter().all(|p| *p >= 0.99), "{seen:?}");
+    let max = seen.iter().copied().fold(0.0, f64::max);
+    assert!(max < 2.15, "never plays past OUT: {max}");
+    let wraps = seen.windows(2).filter(|w| w[1] < w[0] - 0.5).count();
+    assert!(wraps >= 2, "{wraps} wraps in {seen:?}");
+    assert_eq!(r.t.shuttle(), Shuttle::Forward(1));
+
+    // With the loop off the same play runs through OUT.
+    let now = r.now();
+    r.t.stop(&r.h.core, now).unwrap();
+    r.t.set_loop(&r.h.core, None).unwrap();
+    r.seek_and_settle(1.0);
+    let now = r.now();
+    r.t.play(&r.h.core, now).unwrap();
+    let seen = r.positions_for(Duration::from_millis(1600));
+    let max = seen.iter().copied().fold(0.0, f64::max);
+    assert!(max > 2.3, "plays through OUT: {max}");
+    assert!(seen.windows(2).all(|w| w[1] >= w[0] - 0.05), "no wrap");
+}
+
+#[test]
+#[ignore = "long"]
+fn loop_with_no_range_loops_the_whole_file() {
+    let _g = serial();
+    let mut r = Rig::open("h264_709.mp4");
+    let d = r.h.core.property_f64("duration").expect("duration");
+    r.t.set_loop(&r.h.core, Some((0.0, d))).unwrap();
+    r.seek_and_settle((d - 1.0).max(0.0));
+    let now = r.now();
+    r.t.play(&r.h.core, now).unwrap();
+    let seen = r.positions_for(Duration::from_millis(2500));
+    let wraps = seen.windows(2).filter(|w| w[1] < w[0] - 0.5).count();
+    assert!(wraps >= 1, "no wrap at the end of the file: {seen:?}");
+}
+
+/// Appends one line for `cargo xtask bench`, as the live latency test does.
+fn report(line: &str) {
+    use std::io::Write;
+    println!("{line}");
+    if let Some(p) = std::env::var_os("ANYPLAY_METRICS_FILE") {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(p)
+            .unwrap();
+        writeln!(f, "{line}").unwrap();
+    }
+}
+
+/// Budget of SPEC 11: the slowest step of a 4K scrub, in ms.
+const SCRUB_4K_STEP_MS: f64 = 200.0;
+
+#[test]
+#[ignore = "long"]
+fn scrub_4k_worst_step_within_budget() {
+    let _g = serial();
+    let mut r = Rig::open("prores_uhd.mov");
+    let d = r.h.core.property_f64("duration").expect("duration");
+    let mut worst = 0.0f64;
+    for i in 0..200 {
+        let target = d * (i as f64 + 0.5) / 200.0;
+        let start = Instant::now();
+        let now = r.now();
+        r.t.scrub(&r.h.core, target, now).unwrap();
+        // A step ends when mpv reports the new frame. A step that never ends counts in full.
+        let mut done = false;
+        while !done && start.elapsed() < Duration::from_secs(2) {
+            r.h.service();
+            while let Some(ev) = r.h.core.next_event(Duration::ZERO) {
+                done |= matches!(ev, Event::PlaybackRestart);
+                let now = r.now();
+                r.t.on_event(&r.h.core, &ev, now).unwrap();
+            }
+            let now = r.now();
+            r.t.tick(&r.h.core, now).unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        worst = worst.max(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    report(&format!(
+        "scrub 4k step: worst {worst:.1} ms over 200 steps"
+    ));
+    assert!(
+        worst <= SCRUB_4K_STEP_MS,
+        "worst step {worst:.1} ms, budget {SCRUB_4K_STEP_MS} ms"
+    );
+}
+
+/// A long-GOP clip (one keyframe in 250 frames) in the shared media folder, made once.
+/// Every ffmpeg call is bounded by `-t`.
+fn long_gop(name: &str, size: &str, secs: u32) -> String {
+    let path = common::root().join("target/test-media").join(name);
+    if !path.exists() {
+        let tmp = path.with_extension("part.mp4");
+        let status = std::process::Command::new(
+            // CI sets the full FFmpeg here; the shipped one has no libx264.
+            std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+        )
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg(format!("testsrc2=size={size}:rate=25"))
+        .args(["-t", &secs.to_string()])
+        .args(["-c:v", "libx264", "-preset", "veryfast", "-g", "250"])
+        .args(["-keyint_min", "250", "-sc_threshold", "0", "-bf", "2"])
+        .args(["-pix_fmt", "yuv420p", "-an"])
+        .arg(&tmp)
+        .status()
+        .expect("ffmpeg");
+        assert!(status.success(), "ffmpeg failed");
+        std::fs::rename(&tmp, &path).unwrap();
+    }
+    name.to_owned()
+}
+
+/// Times of the pictures that a run drew, in seconds from its start.
+struct Draws(Vec<f64>);
+
+impl Draws {
+    fn intervals(&self) -> Vec<f64> {
+        self.0.windows(2).map(|w| w[1] - w[0]).collect()
+    }
+
+    /// The longest gap between two pictures, in ms.
+    fn worst_gap_ms(&self) -> f64 {
+        self.intervals().into_iter().fold(0.0, f64::max) * 1000.0
+    }
+
+    /// Spread of the gaps over their mean: 0 is perfectly even.
+    fn gap_spread(&self) -> f64 {
+        let v = self.intervals();
+        if v.len() < 2 {
+            return f64::INFINITY;
+        }
+        let mean = v.iter().sum::<f64>() / v.len() as f64;
+        let var = v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64;
+        var.sqrt() / mean
+    }
+}
+
+impl Rig {
+    /// One UI update: events, a draw if one is due, the tick. Returns true on a new picture.
+    fn pump_drew(&mut self) -> bool {
+        let drew = self.h.service();
+        while let Some(ev) = self.h.core.next_event(Duration::ZERO) {
+            let now = self.now();
+            self.t.on_event(&self.h.core, &ev, now).unwrap();
+        }
+        let now = self.now();
+        self.t.tick(&self.h.core, now).unwrap();
+        drew
+    }
+
+    /// The pointer crosses the whole file in `secs`, 60 updates a second, then lifts. Returns the
+    /// pictures drawn during the drag and the time from the lift to the exact picture, in ms.
+    fn drag(&mut self, secs: f64) -> (Draws, f64) {
+        let d = self.h.core.property_f64("duration").expect("duration");
+        let start = Instant::now();
+        let mut draws = Vec::new();
+        let mut next = start;
+        let mut last = 0.0;
+        while start.elapsed().as_secs_f64() < secs {
+            let f = start.elapsed().as_secs_f64() / secs;
+            last = d * 0.98 * f;
+            let now = self.now();
+            self.t.scrub(&self.h.core, last, now).unwrap();
+            if self.pump_drew() {
+                draws.push(start.elapsed().as_secs_f64());
+            }
+            next += Duration::from_micros(16_667);
+            std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        }
+        let lift = Instant::now();
+        let now = self.now();
+        self.t.seek(&self.h.core, last, now).unwrap();
+        let mut landed = None;
+        while lift.elapsed() < Duration::from_secs(3) {
+            let drew = self.pump_drew();
+            if drew && !self.t.seeking() {
+                landed = Some(lift.elapsed().as_secs_f64() * 1000.0);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        (Draws(draws), landed.unwrap_or(3000.0))
+    }
+
+    /// A backward play at `speed`x from `from` for `secs`. Returns the pictures drawn.
+    fn rewind(&mut self, from: f64, speed: u32, secs: f64) -> Draws {
+        self.seek_and_settle(from);
+        let now = self.now();
+        for _ in 0..speed.ilog2() + 1 {
+            self.t.press_j(&self.h.core, now).unwrap();
+        }
+        assert_eq!(self.t.speed(), -(speed as f32));
+        let start = Instant::now();
+        let mut draws = Vec::new();
+        while start.elapsed().as_secs_f64() < secs {
+            if self.pump_drew() {
+                draws.push(start.elapsed().as_secs_f64());
+            }
+            std::thread::sleep(Duration::from_micros(8_000));
+        }
+        let now = self.now();
+        self.t.stop(&self.h.core, now).unwrap();
+        Draws(draws)
+    }
+}
+
+/// Seconds of a measured drag. Long enough to count, short enough for CI.
+const DRAG_SECS: f64 = 2.0;
+
+#[test]
+#[ignore = "long"]
+fn scrub_updates_the_picture_during_the_drag() {
+    let _g = serial();
+    // Pictures a second, worst gap in ms, release in ms (`None`: an exact seek over 250 UHD frames
+    // has no budget, the figure is only reported). Loose enough for a loaded CI runner: the cut
+    // of a seek in flight, which these cases showed as no picture at all, fails every one.
+    for (file, size, min_rate, max_gap, max_release) in [
+        (
+            "scrub_hd_gop250.mp4",
+            "1920x1080",
+            3.0,
+            1500.0,
+            Some(2500.0),
+        ),
+        ("scrub_uhd_gop250.mp4", "3840x2160", 0.75, 2500.0, None),
+    ] {
+        long_gop(file, size, 20);
+        for mode in [ScrubMode::Speed, ScrubMode::Quality] {
+            let mut r = Rig::open(file);
+            r.t.set_scrub_mode(mode);
+            let (draws, landed) = r.drag(DRAG_SECS);
+            let rate = draws.0.len() as f64 / DRAG_SECS;
+            report(&format!(
+                "scrub drag {file} {mode:?}: {} pictures in {DRAG_SECS} s ({rate:.1}/s), worst gap {:.0} ms, release to exact picture {landed:.0} ms",
+                draws.0.len(),
+                draws.worst_gap_ms()
+            ));
+            assert!(rate >= min_rate, "{file} {mode:?}: {rate:.1} pictures/s");
+            assert!(
+                draws.worst_gap_ms() <= max_gap,
+                "{file} {mode:?}: worst gap {:.0} ms",
+                draws.worst_gap_ms()
+            );
+            if let Some(max) = max_release {
+                assert!(landed <= max, "{file} {mode:?}: release {landed:.0} ms");
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "long"]
+fn backward_play_frame_interval_is_even() {
+    let _g = serial();
+    let mut r = Rig::open("gop_30.mp4");
+    for speed in [1u32, 2, 4] {
+        let draws = r.rewind(9.0, speed, 2.0);
+        let rate = draws.0.len() as f64 / 2.0;
+        report(&format!(
+            "backward play {speed}x: {} pictures in 2 s ({rate:.1}/s), worst gap {:.0} ms, spread {:.2}",
+            draws.0.len(),
+            draws.worst_gap_ms(),
+            draws.gap_spread()
+        ));
+        assert!(
+            rate >= MIN_BACK_PICTURES_PER_S,
+            "{speed}x backward: {rate:.1} pictures/s"
+        );
+        assert!(
+            draws.worst_gap_ms() <= MAX_BACK_GAP_MS,
+            "{speed}x backward: worst gap {:.0} ms",
+            draws.worst_gap_ms()
+        );
+        assert!(
+            draws.gap_spread() <= MAX_BACK_SPREAD,
+            "{speed}x backward: spread {:.2}",
+            draws.gap_spread()
+        );
+    }
+}
+
+// Budgets of SPEC 11 for the backward play of a 30-frame GOP.
+const MIN_BACK_PICTURES_PER_S: f64 = 10.0;
+const MAX_BACK_GAP_MS: f64 = 500.0;
+const MAX_BACK_SPREAD: f64 = 1.2;

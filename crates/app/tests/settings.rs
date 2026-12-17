@@ -1,11 +1,17 @@
 use anyplay_app::live::{Memory, choose};
 use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session};
 use anyplay_app::settings::{
-    AudioDevice, FILE_NAME, Persist, Settings, Store, factory, parse_audio_devices,
+    AudioDevice, FILE_NAME, OutputChoice, Persist, Settings, Store, factory, parse_audio_devices,
 };
 use anyplay_capture::{AudioInput, Camera, Devices, Mode, Permission};
 use anyplay_player::Options;
 use anyplay_ui::action::Setting;
+use anyplay_ui::labels;
+use anyplay_ui::model::{
+    AlphaBackground, AlphaView, Ballistics, CustomTarget, Decklink, LoudnessTargetKind, ScrubMode,
+    Smoothing,
+};
+use anyplay_ui::theme::ThemeSetting;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -120,6 +126,27 @@ fn settings_round_trip() {
         hardware_decode: true,
         display_color_correction: true,
         audio_output: Some("coreaudio/Built-in \"Out\"\n\u{e9}".into()),
+        right_width: Some(612),
+        alpha_background: AlphaBackground::Gray,
+        ballistics: Ballistics::PpmII,
+        meter_height: Some(310),
+        scrub: ScrubMode::Quality,
+        smoothing: Smoothing::High,
+        alpha_view: AlphaView::Split,
+        theme: ThemeSetting::Light,
+        decklink: true,
+        output: Some("card0/HD1080p2997".into()),
+        ndi: true,
+        loudness_target: LoudnessTargetKind::Custom,
+        custom_target: CustomTarget {
+            integrated_tenths: -180,
+            tolerance_tenths: 5,
+            true_peak_tenths: -30,
+        },
+        recent_streams: vec![
+            "srt://10.0.0.2:9000".into(),
+            "rtsp://10.0.0.3:554/live".into(),
+        ],
     };
     let dv = devices();
     let mut m = Memory::default();
@@ -373,4 +400,592 @@ fn audio_devices_come_from_mpv() {
     for d in anyplay_app::settings::audio_devices() {
         assert!(!d.name.is_empty() && d.name != "auto" && !d.description.is_empty());
     }
+}
+
+#[test]
+fn right_width_saved_and_restored() {
+    let d = dir("right-width");
+    let path = d.join(FILE_NAME);
+    let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
+    // No saved width: the shell uses its default.
+    assert_eq!(p.settings.right_width, None);
+    assert_eq!(p.settings.right_width(), None);
+
+    // The end of a drag writes at once, in whole pixels.
+    p.set_right_width(660.4, &memory);
+    assert_eq!(Store::new(path.clone()).load().0.right_width, Some(660));
+
+    // The next start reads it back as the shell's width.
+    let (restored, _) = Persist::new(Some(Store::new(path.clone())));
+    assert_eq!(restored.settings.right_width(), Some(660.0));
+    let mut shell = anyplay_ui::shell::Shell::default();
+    shell.view.right_width = restored.settings.right_width();
+    assert_eq!(shell.view.right_width, Some(660.0));
+
+    // The same width again is no change and writes nothing.
+    std::fs::remove_file(&path).unwrap();
+    p.set_right_width(660.0, &memory);
+    assert!(!path.exists());
+
+    // A setting change from the top bar keeps the width in the file.
+    anyplay_app::app::change_setting(&mut p, Setting::PlayOnOpen(true), &[], &memory);
+    let (s, _) = Store::new(path.clone()).load();
+    assert!(s.play_on_open);
+    assert_eq!(s.right_width, Some(660));
+
+    // The reset by double click saves the default like any width.
+    p.set_right_width(560.0, &memory);
+    assert_eq!(Store::new(path.clone()).load().0.right_width, Some(560));
+
+    // A value that is not a width is no width, and the other settings stay.
+    for bad in ["-5", "0", "\"wide\"", "1e12", "null", "12.5"] {
+        std::fs::write(
+            &path,
+            format!(r#"{{"play_on_open":true,"right_width":{bad}}}"#),
+        )
+        .unwrap();
+        let (s, _) = Store::new(path.clone()).load();
+        assert_eq!(s.right_width, None, "{bad}");
+        assert!(s.play_on_open, "{bad}");
+    }
+    // Widths that are not finite never reach the file.
+    p.set_right_width(f32::NAN, &memory);
+    p.set_right_width(-1.0, &memory);
+    assert_eq!(p.settings.right_width, Some(560));
+
+    // With no file store, nothing is written anywhere.
+    let (mut none, memory) = Persist::new(None);
+    none.set_right_width(700.0, &memory);
+    assert_eq!(none.settings.right_width(), Some(700.0));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn ballistics_setting_is_saved_and_loaded() {
+    // DIGITAL PEAK is the default, also for a file from before the setting.
+    assert_eq!(Settings::default().ballistics, Ballistics::DigitalPeak);
+    let d = dir("ballistics");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(&path, r#"{"settings_version": 1, "play_on_open": true}"#).unwrap();
+    let store = Store::new(path.clone());
+    assert_eq!(store.load().0.ballistics, Ballistics::DigitalPeak);
+
+    for choice in Ballistics::ALL {
+        let s = Settings {
+            ballistics: choice,
+            ..Settings::default()
+        };
+        store.save(&s, &Memory::default()).unwrap();
+        assert_eq!(store.load().0, s, "{choice:?}");
+    }
+    // Saved as a word, so the file stays readable by a person.
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(v["ballistics"], "ppm_type_2");
+
+    // An unknown word or the wrong type keeps the default, and the other values still load.
+    for bad in [r#""purple""#, "3", "null", r#""VU""#] {
+        std::fs::write(
+            &path,
+            format!(r#"{{"play_on_open": true, "ballistics": {bad}}}"#),
+        )
+        .unwrap();
+        let (s, _) = store.load();
+        assert_eq!(s.ballistics, Ballistics::DigitalPeak, "{bad}");
+        assert!(s.play_on_open, "{bad}");
+    }
+    // A change from the panel reaches the settings and the meter rules.
+    let mut s = Settings::default();
+    s.apply(anyplay_ui::action::Setting::Ballistics(Ballistics::Vu), &[]);
+    assert_eq!(s.ballistics, Ballistics::Vu);
+    assert_eq!(s.meter_ballistics(), anyplay_meters::model::Ballistics::Vu);
+    assert_eq!(s.view(&[]).ballistics, Ballistics::Vu);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn meter_height_is_saved_and_loaded() {
+    // No saved height is the shared default, also for a file from before the setting.
+    assert_eq!(Settings::default().meter_height, None);
+    assert_eq!(Settings::default().meter_height(), None);
+    let d = dir("meter_height");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(&path, r#"{"settings_version": 1, "play_on_open": true}"#).unwrap();
+    let store = Store::new(path.clone());
+    assert_eq!(store.load().0.meter_height, None);
+
+    let s = Settings {
+        meter_height: Some(333),
+        ..Settings::default()
+    };
+    store.save(&s, &Memory::default()).unwrap();
+    assert_eq!(store.load().0, s);
+    assert_eq!(store.load().0.meter_height(), Some(333.0));
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(v["meter_height"], 333);
+
+    // Damage keeps the default and the other values still load.
+    for bad in ["0", "-5", "1.5", r#""tall""#, "null", "99999999"] {
+        std::fs::write(
+            &path,
+            format!(r#"{{"play_on_open": true, "meter_height": {bad}}}"#),
+        )
+        .unwrap();
+        let (s, _) = store.load();
+        assert_eq!(s.meter_height, None, "{bad}");
+        assert!(s.play_on_open, "{bad}");
+    }
+
+    // The drag writes at once, and the reset clears the value.
+    let mut p = Persist::new(Some(Store::new(path.clone()))).0;
+    p.set_meter_height(Some(280.0), &Memory::default());
+    assert_eq!(Store::new(path.clone()).load().0.meter_height, Some(280));
+    p.set_meter_height(None, &Memory::default());
+    assert_eq!(Store::new(path.clone()).load().0.meter_height, None);
+    p.set_meter_height(Some(f32::NAN), &Memory::default());
+    assert_eq!(p.settings.meter_height, None);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn scrub_setting_is_saved_and_loaded() {
+    let d = dir("scrub");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    let store = Store::new(path.clone());
+    for mode in ScrubMode::ALL {
+        let s = Settings {
+            scrub: mode,
+            ..Settings::default()
+        };
+        store.save(&s, &Memory::default()).unwrap();
+        assert_eq!(store.load().0.scrub, mode, "{mode:?}");
+    }
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(v["scrub"], "quality");
+    // A file from before the setting, or a bad value, gives SPEED.
+    for text in [
+        r#"{"play_on_open": true}"#,
+        r#"{"scrub": "SPEED"}"#,
+        r#"{"scrub": 3}"#,
+    ] {
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(store.load().0.scrub, ScrubMode::Speed, "{text}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn smoothing_setting_is_saved() {
+    let d = dir("smoothing");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    let store = Store::new(path.clone());
+    for s in Smoothing::ALL {
+        let settings = Settings {
+            smoothing: s,
+            ..Settings::default()
+        };
+        store.save(&settings, &Memory::default()).unwrap();
+        assert_eq!(store.load().0.smoothing, s, "{s:?}");
+    }
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(v["smoothing"], "high");
+    // A file from before the setting, or a bad value, gives LOW.
+    for text in [
+        r#"{"play_on_open": true}"#,
+        r#"{"smoothing": "HIGH"}"#,
+        r#"{"smoothing": 2}"#,
+    ] {
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(store.load().0.smoothing, Smoothing::Low, "{text}");
+    }
+    // A press in a graph tab writes the file at once and reaches the UI's model.
+    std::fs::remove_file(&path).unwrap();
+    let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
+    anyplay_app::app::change_setting(&mut p, Setting::Smoothing(Smoothing::Off), &[], &memory);
+    assert_eq!(Store::new(path.clone()).load().0.smoothing, Smoothing::Off);
+    assert_eq!(p.settings.view(&[]).smoothing, Smoothing::Off);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn smoothing_defaults_to_low() {
+    assert_eq!(Settings::default().smoothing, Smoothing::Low);
+    assert_eq!(
+        anyplay_ui::model::Settings::default().smoothing,
+        Smoothing::Low
+    );
+    assert_eq!(Smoothing::default().window_s(), 1.0);
+}
+
+#[test]
+fn scrub_setting_defaults_to_fast() {
+    assert_eq!(Settings::default().scrub, ScrubMode::Speed);
+}
+
+#[test]
+fn settings_alpha_background_round_trips() {
+    // SPEC 7.12: the checkerboard is the default, also for a file from before the setting.
+    assert_eq!(
+        Settings::default().alpha_background,
+        AlphaBackground::Checkerboard
+    );
+    let d = dir("alpha");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(&path, r#"{"settings_version": 1, "play_on_open": true}"#).unwrap();
+    let store = Store::new(path.clone());
+    assert_eq!(
+        store.load().0.alpha_background,
+        AlphaBackground::Checkerboard
+    );
+
+    for choice in AlphaBackground::ALL {
+        let s = Settings {
+            alpha_background: choice,
+            ..Settings::default()
+        };
+        store.save(&s, &Memory::default()).unwrap();
+        assert_eq!(store.load().0, s, "{choice:?}");
+    }
+    // Saved as a word, so the file stays readable by a person.
+    let text = std::fs::read_to_string(&path).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["alpha_background"], "gray");
+
+    // An unknown word or the wrong type keeps the default, and the other values still load.
+    for bad in [r#""purple""#, "3", "null", r#""GRAY""#] {
+        std::fs::write(
+            &path,
+            format!(r#"{{"play_on_open": true, "alpha_background": {bad}}}"#),
+        )
+        .unwrap();
+        let s = store.load().0;
+        assert_eq!(s.alpha_background, AlphaBackground::Checkerboard, "{bad}");
+        assert!(s.play_on_open, "{bad}");
+    }
+
+    // The top bar's choice reaches the settings, the top bar's view, and the file at once.
+    let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
+    anyplay_app::app::change_setting(
+        &mut p,
+        Setting::AlphaBackground(AlphaBackground::White),
+        &[],
+        &memory,
+    );
+    assert_eq!(
+        p.settings.view(&[]).alpha_background,
+        AlphaBackground::White
+    );
+    assert_eq!(
+        Store::new(path).load().0.alpha_background,
+        AlphaBackground::White
+    );
+    // It is not a core option: a change shows on the running picture, with no new open.
+    let white = Settings {
+        alpha_background: AlphaBackground::White,
+        ..Settings::default()
+    };
+    assert_eq!(
+        white.options(&[]).pairs(),
+        Settings::default().options(&[]).pairs()
+    );
+}
+
+#[test]
+fn settings_still_saved() {
+    // With no sheet to close, each change from the top bar writes the file at once.
+    let d = dir("top-bar");
+    let path = d.join(FILE_NAME);
+    let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
+    let list = [dev("a"), dev("b")];
+    anyplay_app::app::change_setting(&mut p, Setting::PlayOnOpen(true), &list, &memory);
+    let (s, _) = Store::new(path.clone()).load();
+    assert!(s.play_on_open);
+    anyplay_app::app::change_setting(&mut p, Setting::AudioOutput(2), &list, &memory);
+    anyplay_app::app::change_setting(&mut p, Setting::HardwareDecode(true), &list, &memory);
+    let (s, _) = Store::new(path.clone()).load();
+    assert_eq!(s.audio_output.as_deref(), Some("b"));
+    assert!(s.hardware_decode);
+    assert!(s.play_on_open);
+
+    // A press that changes nothing writes nothing.
+    std::fs::remove_file(&path).unwrap();
+    anyplay_app::app::change_setting(&mut p, Setting::HardwareDecode(true), &list, &memory);
+    assert!(!path.exists());
+}
+
+#[test]
+fn old_alpha_view_settings_still_load() {
+    let d = dir("alpha-view");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    let store = Store::new(path.clone());
+    let load = |text: &str| {
+        std::fs::write(&path, text).unwrap();
+        store.load().0
+    };
+    // No saved view, or a file from before the switch: FILL.
+    assert_eq!(Settings::default().alpha_view, AlphaView::Fill);
+    assert_eq!(
+        load(r#"{"play_on_open": true}"#).alpha_view,
+        AlphaView::Fill
+    );
+    // The old names map to the new ones. FILL + KEY is now SPLIT.
+    assert_eq!(
+        load(r#"{"alpha_view": "fill"}"#).alpha_view,
+        AlphaView::Fill
+    );
+    assert_eq!(load(r#"{"alpha_view": "key"}"#).alpha_view, AlphaView::Key);
+    assert_eq!(
+        load(r#"{"alpha_view": "fill_key"}"#).alpha_view,
+        AlphaView::Split
+    );
+    assert_eq!(
+        load(r#"{"alpha_view": "split"}"#).alpha_view,
+        AlphaView::Split
+    );
+    // A bad word or the wrong type keeps the default, and the other values still load.
+    for bad in [r#""purple""#, "3", "null", r#""SPLIT""#] {
+        let s = load(&format!(r#"{{"play_on_open": true, "alpha_view": {bad}}}"#));
+        assert_eq!(s.alpha_view, AlphaView::Fill, "{bad}");
+        assert!(s.play_on_open, "{bad}");
+    }
+    // The switch saves at once, as the new word, and loads back.
+    let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
+    anyplay_app::app::change_setting(&mut p, Setting::AlphaView(AlphaView::Split), &[], &memory);
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(v["alpha_view"], "split");
+    assert_eq!(store.load().0.alpha_view, AlphaView::Split);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn theme_setting_defaults_to_system() {
+    assert_eq!(Settings::default().theme, ThemeSetting::System);
+    // A file from before the setting, and a damaged value, also give SYSTEM.
+    let d = dir("theme-default");
+    std::fs::create_dir_all(&d).unwrap();
+    let path = d.join(FILE_NAME);
+    let store = Store::new(path.clone());
+    std::fs::write(&path, r#"{"settings_version": 1, "play_on_open": true}"#).unwrap();
+    assert_eq!(store.load().0.theme, ThemeSetting::System);
+    for bad in [r#""purple""#, "3", "null", r#""LIGHT""#] {
+        std::fs::write(
+            &path,
+            format!(r#"{{"play_on_open": true, "theme": {bad}}}"#),
+        )
+        .unwrap();
+        let s = store.load().0;
+        assert_eq!(s.theme, ThemeSetting::System, "{bad}");
+        assert!(s.play_on_open, "{bad}");
+    }
+    assert_eq!(
+        Settings::default().view(&[]).theme,
+        ThemeSetting::System,
+        "the sheet shows SYSTEM"
+    );
+}
+
+#[test]
+fn theme_setting_is_saved_and_loaded() {
+    let d = dir("theme-saved");
+    std::fs::create_dir_all(&d).unwrap();
+    let path = d.join(FILE_NAME);
+    let store = Store::new(path.clone());
+    for choice in ThemeSetting::ALL {
+        let s = Settings {
+            theme: choice,
+            ..Settings::default()
+        };
+        store.save(&s, &Memory::default()).unwrap();
+        assert_eq!(store.load().0, s, "{choice:?}");
+    }
+    // Saved as a word, so a person can read the file.
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(v["theme"], "light");
+
+    // The sheet's choice reaches the settings, the sheet's view, and the file at once.
+    let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
+    anyplay_app::app::change_setting(&mut p, Setting::Theme(ThemeSetting::Dark), &[], &memory);
+    assert_eq!(p.settings.theme, ThemeSetting::Dark);
+    assert_eq!(p.settings.view(&[]).theme, ThemeSetting::Dark);
+    assert_eq!(store.load().0.theme, ThemeSetting::Dark);
+}
+
+#[test]
+fn decklink_box_and_output_default_off_and_survive_damage() {
+    let d = dir("decklink-damage");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    for text in [
+        r#"{"decklink": "yes", "output": 7}"#,
+        r#"{"decklink": 1}"#,
+        "{}",
+    ] {
+        std::fs::write(&path, text).unwrap();
+        let (s, _) = Store::new(path.clone()).load();
+        assert!(!s.decklink, "{text}");
+        assert_eq!(s.output, None, "{text}");
+    }
+}
+
+#[test]
+fn the_box_setting_sets_the_flag_and_output_waits_for_its_list() {
+    let mut s = Settings::default();
+    s.apply(Setting::InstallDecklink(true), &[]);
+    assert!(s.decklink);
+    s.apply(Setting::InstallDecklink(false), &[]);
+    assert!(!s.decklink);
+    let outputs = [
+        OutputChoice {
+            id: "card0/Hp59".into(),
+            label: "Card  \u{2009}  1080p 59.94".into(),
+        },
+        OutputChoice {
+            id: "card0/Hp50".into(),
+            label: "Card  \u{2009}  1080p 50".into(),
+        },
+    ];
+    // Index 0 is NO OUTPUT.
+    s.apply_output(2, &outputs);
+    assert_eq!(s.output.as_deref(), Some("card0/Hp50"));
+    s.apply_output(0, &outputs);
+    assert_eq!(s.output, None);
+    s.apply_output(9, &outputs);
+    assert_eq!(s.output, None, "an index outside the list is NO OUTPUT");
+}
+
+#[test]
+fn output_view_lists_no_output_first_and_drops_a_card_that_is_gone() {
+    let outputs = [OutputChoice {
+        id: "card0/Hp59".into(),
+        label: "Card".into(),
+    }];
+    let mut s = Settings {
+        output: Some("card0/Hp59".into()),
+        ..Settings::default()
+    };
+    let v = s.view_with(&[], Decklink::default(), &outputs);
+    assert_eq!(v.output.options, [labels::NO_OUTPUT, "Card"]);
+    assert_eq!(v.output.selected, Some(1));
+    s.output = Some("card9/gone".into());
+    let v = s.view_with(&[], Decklink::default(), &outputs);
+    assert_eq!(v.output.selected, Some(0));
+    // The remembered choice stays in the file: the card may come back.
+    assert_eq!(s.output.as_deref(), Some("card9/gone"));
+}
+
+#[test]
+fn ndi_box_defaults_off_survives_damage_and_follows_the_setting() {
+    let d = dir("ndi-damage");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    for text in [r#"{"ndi": "yes"}"#, r#"{"ndi": 1}"#, "{}"] {
+        std::fs::write(&path, text).unwrap();
+        let (s, _) = Store::new(path.clone()).load();
+        assert!(!s.ndi, "{text}");
+    }
+    let mut s = Settings::default();
+    s.apply(Setting::InstallNdi(true), &[]);
+    assert!(s.ndi && !s.decklink, "one box does not set the other");
+    s.apply(Setting::InstallNdi(false), &[]);
+    assert!(!s.ndi);
+}
+
+#[test]
+fn loudness_target_is_saved_and_loaded() {
+    // NONE is the default, also for a file from before the setting.
+    assert_eq!(
+        Settings::default().loudness_target,
+        LoudnessTargetKind::None
+    );
+    assert!(Settings::default().target().is_none());
+    let d = dir("target");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(&path, r#"{"settings_version": 1, "play_on_open": true}"#).unwrap();
+    let store = Store::new(path.clone());
+    assert_eq!(store.load().0.loudness_target, LoudnessTargetKind::None);
+
+    for kind in LoudnessTargetKind::ALL {
+        let s = Settings {
+            loudness_target: kind,
+            custom_target: CustomTarget {
+                integrated_tenths: -160,
+                tolerance_tenths: 15,
+                true_peak_tenths: -20,
+            },
+            ..Settings::default()
+        };
+        store.save(&s, &Memory::default()).unwrap();
+        assert_eq!(store.load().0, s, "{kind:?}");
+    }
+    // Saved as words and numbers, so a person can read the file.
+    let text = std::fs::read_to_string(&path).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["loudness_target"], "custom");
+    assert_eq!(v["custom_target"]["integrated_tenths"], -160);
+
+    // An unknown word or the wrong type keeps NONE, a bad number keeps the R128 default, and the
+    // other values still load.
+    for bad in [r#""purple""#, "3", "null", r#""R128""#] {
+        std::fs::write(
+            &path,
+            format!(r#"{{"play_on_open": true, "loudness_target": {bad}}}"#),
+        )
+        .unwrap();
+        let s = store.load().0;
+        assert_eq!(s.loudness_target, LoudnessTargetKind::None, "{bad}");
+        assert!(s.play_on_open, "{bad}");
+    }
+    std::fs::write(
+        &path,
+        r#"{"loudness_target": "custom", "custom_target": {"integrated_tenths": 900, "tolerance_tenths": "x", "true_peak_tenths": -25}}"#,
+    )
+    .unwrap();
+    let s = store.load().0;
+    assert_eq!(s.loudness_target, LoudnessTargetKind::Custom);
+    assert_eq!(s.custom_target.integrated_tenths, -230);
+    assert_eq!(s.custom_target.tolerance_tenths, 10);
+    assert_eq!(s.custom_target.true_peak_tenths, -25);
+
+    // The preset values reach the check, and the choice reaches the view and the file at once.
+    let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
+    anyplay_app::app::change_setting(
+        &mut p,
+        Setting::LoudnessTarget(LoudnessTargetKind::Atsc),
+        &[],
+        &memory,
+    );
+    let t = p.settings.target().unwrap();
+    assert_eq!(
+        (t.integrated_lufs, t.tolerance_lu, t.true_peak_dbtp),
+        (-24.0, 2.0, -2.0)
+    );
+    assert_eq!(
+        p.settings.view(&[]).loudness_target,
+        LoudnessTargetKind::Atsc
+    );
+    assert_eq!(
+        Store::new(path).load().0.loudness_target,
+        LoudnessTargetKind::Atsc
+    );
+    // It is not a core option: no new open is needed.
+    let atsc = Settings {
+        loudness_target: LoudnessTargetKind::Atsc,
+        ..Settings::default()
+    };
+    assert_eq!(
+        atsc.options(&[]).extra,
+        Settings::default().options(&[]).extra
+    );
 }

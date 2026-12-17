@@ -88,8 +88,8 @@ fn overlay_two_zones_with_session() {
     assert_eq!(z.len(), 2);
     assert_eq!(z[0].size(), z[1].size());
     assert_eq!(z[0].top(), z[1].top());
-    assert_eq!(z[1].left() - z[0].right(), theme::S3);
-    assert_eq!(z[0].left(), theme::S5);
+    assert_eq!(z[1].left() - z[0].right(), theme::SPACE_5);
+    assert_eq!(z[0].left(), theme::SPACE_8);
     // Each title sits inside its own zone.
     let rects = text_rects(&h);
     let find = |t: &str| rects.iter().find(|(s, _)| s == t).unwrap().1;
@@ -106,27 +106,20 @@ fn overlay_hover_selects_zone() {
     ] {
         let mut h = overlay(hovering(testing::normal_file(), Some(z[zone].center())));
         h.run();
-        assert_eq!(text_color(&h, hot), Some(theme::SELECT_CYAN), "zone {zone}");
-        assert_eq!(
-            text_color(&h, cold),
-            Some(theme::TEXT_PRIMARY),
-            "zone {zone}"
-        );
-        // The selected zone has a 3 px cyan border.
-        let border = shapes(&h).into_iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.rect == z[zone] && r.stroke.color == theme::SELECT_CYAN && r.stroke.width == 3.0));
-        assert!(border, "no cyan border on zone {zone}");
+        assert_eq!(text_color(&h, hot), Some(theme::ACCENT), "zone {zone}");
+        assert_eq!(text_color(&h, cold), Some(theme::TEXT), "zone {zone}");
+        // The selected zone has a 3 px accent border.
+        let border = shapes(&h).into_iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.rect == z[zone] && r.stroke.color == theme::ACCENT && r.stroke.width == 3.0));
+        assert!(border, "no accent border on zone {zone}");
     }
     // No pointer, no selection.
     let mut h = overlay(hovering(testing::normal_file(), None));
     h.run();
     assert_eq!(
         text_color(&h, labels::PLAY_IN_THIS_WINDOW),
-        Some(theme::TEXT_PRIMARY)
+        Some(theme::TEXT)
     );
-    assert_eq!(
-        text_color(&h, labels::OPEN_NEW_WINDOW),
-        Some(theme::TEXT_PRIMARY)
-    );
+    assert_eq!(text_color(&h, labels::OPEN_NEW_WINDOW), Some(theme::TEXT));
 }
 
 #[test]
@@ -214,8 +207,8 @@ fn drop_many_files() {
 fn overlay_is_opaque() {
     let mut h = overlay(hovering(testing::normal_file(), None));
     h.run();
-    assert_eq!(fills_at(&h, window()), [theme::WINDOW]);
-    assert_eq!(theme::WINDOW.a(), 255);
+    assert_eq!(fills_at(&h, window()), [theme::SURFACE_BASE]);
+    assert_eq!(theme::SURFACE_BASE.a(), 255);
     // Nothing but flat fills and strokes: no meshes (blur or images) and no extra layers of alpha.
     let meshes = shapes(&h)
         .into_iter()

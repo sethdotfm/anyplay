@@ -16,7 +16,8 @@ fn approved() -> BTreeSet<String> {
 /// Words of a label. Placeholders, numbers, units and symbols are not words.
 /// Units are exempt from the word list.
 const UNITS: &[&str] = &[
-    "fps", "dbfs", "lufs", "dbtp", "hz", "mb", "s", "lu", "cd", "mb/s", "cd/m2", "bit",
+    "fps", "db", "dbfs", "lufs", "dbtp", "hz", "khz", "mb", "kb", "s", "lu", "cd", "mb/s", "kb/s",
+    "cd/m2", "bit",
 ];
 
 fn words(text: &str) -> Vec<String> {
@@ -57,6 +58,19 @@ fn labels_use_approved_words() {
 }
 
 #[test]
+fn no_label_says_measure() {
+    for (name, text) in labels::all() {
+        assert!(
+            !text.to_lowercase().contains("measur"),
+            "{name} = {text:?} uses the old word family"
+        );
+    }
+    assert_eq!(labels::ANALYZE_FILE, "ANALYZE FILE");
+    assert_eq!(labels::ANALYZED, "ANALYZED");
+    assert_eq!(labels::ANALYSIS_FAILED, "ANALYSIS FAILED");
+}
+
+#[test]
 fn approved_words_have_no_dead_entries() {
     let used: BTreeSet<String> = labels::all().flat_map(|(_, t)| words(t)).collect();
     let dead: Vec<_> = approved().difference(&used).cloned().collect();
@@ -66,7 +80,7 @@ fn approved_words_have_no_dead_entries() {
 #[test]
 fn word_splitter_ignores_placeholders_numbers_and_symbols() {
     assert_eq!(words("CH {n} NO SIGNAL"), ["ch", "no", "signal"]);
-    assert_eq!(words("TRACKS {a}-{b} · MONO"), ["tracks", "mono"]);
+    assert_eq!(words("TRACKS {a}-{b}  \u{2009}  MONO"), ["tracks", "mono"]);
     assert_eq!(words("+1 FRAME"), ["frame"]);
     assert_eq!(words("TONE-MAPPED"), ["tone", "mapped"]);
 }
@@ -110,7 +124,7 @@ fn labels_have_no_duplicate_names_or_stray_text() {
     for (name, text) in labels::all() {
         assert!(seen.insert(name), "{name} is declared twice");
         // The separator carries its own spaces so that joins need no literal.
-        if name != "SEPARATOR" {
+        if !name.starts_with("SEPARATOR") {
             assert_eq!(text, text.trim(), "{name} has outer spaces");
         }
         assert!(!text.contains('\u{2014}'), "{name} has an em dash");
@@ -127,7 +141,6 @@ const BANNED: &[&str] = &[
     "exit",
     "run",
     "start",
-    "pause",
     "halt",
     "jump",
     "skip",
@@ -159,9 +172,18 @@ const BANNED: &[&str] = &[
 const EXCEPTIONS: &[(&str, &str)] = &[
     ("start", "START TIMECODE"),
     ("start", "GO TO START"),
+    ("start", "START"),
     ("scan", "SCAN"),
+    // SPEC 7.13: EXIT is its own word, for the window with no session. CLOSE never reads exit.
+    ("exit", "EXIT"),
     // CLIP is the label for a sample peak at the clip level.
     ("clip", "CH {n} CLIP"),
+    ("clip", "CLIP"),
+    // SPEC 7.13: LOAD reads a LUT file, CLEAR takes the LUT off. Neither is RESET or OPEN.
+    ("load", "LOAD"),
+    ("clear", "CLEAR"),
+    // SPEC 7.3: the build has no commit record, not a file value that is missing.
+    ("unknown", "UNKNOWN BUILD"),
 ];
 
 #[test]
@@ -315,4 +337,13 @@ fn literal_scanner_finds_text_and_skips_internals() {
     assert!(offenders("Id::new(\"meters\")").is_empty());
     assert!(offenders("let q = '\"'; let n = 1;").is_empty());
     assert!(offenders("fn f() {}\n#[cfg(test)]\nmod t { fn g() { \"x\"; } }").is_empty());
+}
+
+#[test]
+fn unit_labels_join_a_number_with_its_unit() {
+    assert_eq!(labels::KHZ, "kHz");
+    assert_eq!(labels::KBPS, "kb/s");
+    assert_eq!(labels::with_unit(48, labels::KHZ), "48 kHz");
+    assert_eq!(labels::with_unit("23.98", labels::FPS), "23.98 fps");
+    assert_eq!(labels::channel_count(16), "16 CH");
 }

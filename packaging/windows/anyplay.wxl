@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Text that overrides WixUI defaults: the uninstall pages say what stays on the PC. -->
+<WixLocalization Culture="en-US" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="MaintenanceWelcomeDlgDescription" Value="Change or remove [ProductName]. Remove keeps your settings file in %APPDATA%\AnyPlay and the crash logs in %LOCALAPPDATA%\AnyPlay\crash. Click Next to continue or Cancel to stop." />
+  <String Id="VerifyReadyDlgRemoveText" Value="Click Remove to remove [ProductName]. Your settings file in %APPDATA%\AnyPlay and the crash logs in %LOCALAPPDATA%\AnyPlay\crash stay. Delete those folders yourself if you do not need them." />
+</WixLocalization>

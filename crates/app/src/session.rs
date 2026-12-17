@@ -1,17 +1,24 @@
 //! The session state machine of SPEC 3. It owns the player behind a trait, so tests need no libmpv.
 //! Open, close, a failed load and a playback error all run the same release steps (SPEC 10.2).
 
-use crate::audio::{AudioCmd, AudioSnapshot, AudioState, AudioView};
-use crate::faults::{self, FaultInputs, PlayerFault};
+use crate::audio::{AudioCmd, AudioSnapshot, AudioState, AudioView, LiveClock};
+use crate::faults::{self, DropLog, FaultInputs, PlayerFault};
 use crate::info::{self, Facts};
 use crate::live::{self, Capture, Memory, Selection};
 use crate::measure::{HeaderProbe, Measure, NoTools, Tools, Wake};
+use crate::photo::{PhotoHeader, PhotoReader};
+use crate::stream::{StreamCtx, StreamStats};
 use crate::transport::{Cmd, TimeBase, TransportState, snap_rate};
 use anyplay_capture::{Camera, Devices, Media, Mode, Pending, Permission, Requester};
+use anyplay_meters::range::{Gated, RangeLoudness, Span};
 use anyplay_player::live::{LiveError, LiveRequest, Permissions};
-use anyplay_player::video_info::VideoReport;
+use anyplay_player::video_info::{LiveRate, VideoReport};
 use anyplay_probe::{MediaInfo, start_timecode};
-use anyplay_ui::model::{Badge, Fault, FaultKind, Job, Mark, Selector, Tabs};
+use anyplay_stream::StreamSpec;
+use anyplay_ui::action::Action;
+use anyplay_ui::model::{
+    FactStrip, Fault, FaultEvent, FaultKind, Job, Mark, Range, Selector, Tabs,
+};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -118,6 +125,10 @@ pub trait Player {
         None
     }
     fn audio_command(&mut self, _cmd: AudioCmd) {}
+    /// The stream time of the audio that the meters show now. Live mode ties it to the clock.
+    fn audio_pts(&self) -> Option<f64> {
+        None
+    }
     /// What mpv decided for the first frame. `None` until there is one.
     fn video_report(&mut self) -> Option<VideoReport> {
         None
@@ -125,6 +136,10 @@ pub trait Player {
     /// Frames dropped since the last RESET.
     fn dropped_frames(&self) -> u64 {
         0
+    }
+    /// The measured display rate while a file plays forward. `None` when paused or unknown.
+    fn live_rate(&self) -> Option<LiveRate> {
+        None
     }
     /// Faults that mpv logged during playback.
     fn faults(&self) -> Vec<PlayerFault> {
@@ -134,6 +149,16 @@ pub trait Player {
     fn frame_rate(&self) -> Option<f64> {
         None
     }
+    /// The header probe found an alpha plane. Hardware decode can drop it, so decode in software.
+    fn keep_alpha(&mut self) {}
+    /// The LUT file for the picture, or none. The LUT is a view aid: only the picture changes.
+    fn set_lut(&mut self, _path: Option<&std::path::Path>) {}
+    /// Zoom (1 is fit) and the video point at the middle of the view, 0 to 1 on each axis.
+    fn set_framing(&mut self, _zoom: f64, _center: (f64, f64)) {}
+    /// A network stream's numbers. `None` for a file and a camera.
+    fn stream_stats(&self) -> Option<StreamStats> {
+        None
+    }
     fn release(self: Box<Self>) -> Option<JoinHandle<()>>;
 }
 
@@ -141,6 +166,9 @@ pub type Factory = Box<dyn FnMut() -> Result<Box<dyn Player>, String>>;
 
 /// Makes the player of a camera session. The permissions were checked before.
 pub type LiveFactory = Box<dyn FnMut(&LiveRequest, Permissions) -> Result<Box<dyn Player>, String>>;
+
+/// Makes and loads the player of one connection of a network stream.
+pub type StreamFactory = Box<dyn FnMut(&StreamSpec) -> Result<Box<dyn Player>, String>>;
 
 /// The device that the session opened last.
 #[derive(Clone, Debug)]
@@ -165,11 +193,22 @@ struct LiveCtx {
     devices: Devices,
     current: Option<Current>,
     memory: Memory,
+    /// The video input failed to open and the audio input runs alone.
+    video_fault: Option<LiveError>,
+    /// The one clock of every live time.
+    clock: LiveClock,
+    /// The open network stream, across its reconnects.
+    stream: Option<StreamCtx>,
+    stream_factory: Option<StreamFactory>,
 }
 
 pub struct Session {
     state: State,
     player: Option<Box<dyn Player>>,
+    /// The meter rules from the settings. A new player gets them when it is installed.
+    ballistics: anyplay_meters::model::Ballistics,
+    /// Listening volume in dB (SPEC 7.6). Starts at 0 and is not saved.
+    volume_db: f32,
     make: Factory,
     opened_at: Option<Instant>,
     first_frame: Option<Duration>,
@@ -186,10 +225,28 @@ pub struct Session {
     measure: Option<Measure>,
     scan_applied: bool,
     report: Option<VideoReport>,
-    dropped_first_time: Option<f64>,
+    /// Frames mpv dropped since RESET, as events. Never a fault of the file.
+    drops: DropLog,
+    /// A seek command went out since the last `file_view`.
+    seek_sent: bool,
+    epoch: std::time::Instant,
     /// Faults that clear on their own: a kind and when it was noted.
     transient: Vec<(FaultKind, Instant)>,
+    /// The IN and OUT points. Not saved: they last until the file closes.
+    range: Range,
+    /// What INTEGRATED and TRUE PEAK show with a range.
+    range_loudness: RangeLoudness,
     live: LiveCtx,
+    /// A photo skips the ffprobe header probe: LibRaw or libheif reads its header (SPEC 4.1).
+    photo: PhotoCtx,
+}
+
+struct PhotoCtx {
+    reader: PhotoReader,
+    /// Set at open from the extension and the first bytes, before the header is read.
+    kind: Option<anyplay_photo::PhotoKind>,
+    header: Option<PhotoHeader>,
+    facts: Option<anyplay_photo::PhotoFacts>,
 }
 
 /// How long ONE FILE ONLY stays in the strip (SPEC 9).
@@ -200,11 +257,15 @@ pub const TRANSIENT_FAULT: Duration = Duration::from_secs(10);
 pub struct FileView {
     pub summary: Option<String>,
     pub tabs: Tabs,
-    pub badges: Vec<Badge>,
+    pub fact_strip: FactStrip,
     /// Faults that are not the meters' own: probe, color, dropped frames, decode, read, jobs.
     pub faults: Vec<Fault>,
     pub marks: Vec<Mark>,
+    /// Dropped frames, decode errors and the clips of the loudness scan, with their ranges.
+    pub events: Vec<FaultEvent>,
     pub job: Job,
+    /// IN and OUT of the run whose results the tabs show, in seconds. `None` for the whole file.
+    pub analyzed_range: Option<(f64, f64)>,
 }
 
 fn classify(path: &Path) -> Option<Failure> {
@@ -231,6 +292,8 @@ impl Session {
         Self {
             state: State::Empty,
             player: None,
+            ballistics: Default::default(),
+            volume_db: 0.0,
             make,
             opened_at: None,
             first_frame: None,
@@ -245,8 +308,12 @@ impl Session {
             measure: None,
             scan_applied: false,
             report: None,
-            dropped_first_time: None,
+            drops: DropLog::default(),
+            seek_sent: false,
+            epoch: std::time::Instant::now(),
             transient: Vec::new(),
+            range: Range::default(),
+            range_loudness: RangeLoudness::default(),
             live: LiveCtx {
                 capture: Arc::new(live::SystemCapture),
                 access: Arc::new(live::NoAccess),
@@ -255,14 +322,47 @@ impl Session {
                 devices: live::empty_devices(),
                 current: None,
                 memory: Memory::default(),
+                video_fault: None,
+                clock: LiveClock::system(),
+                stream: None,
+                stream_factory: None,
+            },
+            photo: PhotoCtx {
+                reader: crate::photo::system_reader(),
+                kind: None,
+                header: None,
+                facts: None,
             },
         }
+    }
+
+    /// The clock of the live times. The default is the system time of day.
+    pub fn with_live_clock(mut self, clock: LiveClock) -> Self {
+        self.live.clock = clock;
+        self
+    }
+
+    /// Who reads the header of a photo.
+    pub fn with_photo_reader(mut self, reader: PhotoReader) -> Self {
+        self.photo.reader = reader;
+        self
+    }
+
+    /// The camera facts of the open photo, once read.
+    pub fn photo(&self) -> Option<&anyplay_photo::PhotoFacts> {
+        self.photo.facts.as_ref()
     }
 
     /// The camera side of the session: where the device lists come from and how a player is made.
     pub fn with_live(mut self, capture: Arc<dyn Capture>, factory: LiveFactory) -> Self {
         self.live.capture = capture;
         self.live.factory = Some(factory);
+        self
+    }
+
+    /// How a network stream's player is made.
+    pub fn with_streams(mut self, factory: StreamFactory) -> Self {
+        self.live.stream_factory = Some(factory);
         self
     }
 
@@ -289,14 +389,77 @@ impl Session {
         self.player.as_deref().and_then(|p| p.picture())
     }
 
+    /// The open file is a still image: one frame and no time line.
+    pub fn is_still(&self) -> bool {
+        self.photo.kind.is_some() || self.media.as_ref().is_some_and(MediaInfo::is_still)
+    }
+
     /// A transport command. Only a Ready session takes one: before the first frame there is
-    /// nothing to play, and after a failure there is no player.
+    /// nothing to play, and after a failure there is no player. A still takes none.
     pub fn command(&mut self, cmd: Cmd, now: f64) {
+        if matches!(cmd, Cmd::SeekTo(_) | Cmd::Scrub(_)) {
+            self.seek_sent = true;
+        }
         if matches!(self.state, State::Ready { .. })
+            && !self.is_still()
             && let Some(p) = self.player.as_mut()
         {
             p.command(cmd, now);
         }
+    }
+
+    /// Sets or removes the LUT of the picture on the running player.
+    pub fn set_lut(&mut self, path: Option<&std::path::Path>) {
+        if let Some(p) = self.player.as_mut() {
+            p.set_lut(path);
+        }
+    }
+
+    /// Zoom and pan of the picture. Takes effect on the next frame that mpv draws.
+    pub fn set_framing(&mut self, zoom: f64, center: (f64, f64)) {
+        if let Some(p) = self.player.as_mut() {
+            p.set_framing(zoom, center);
+        }
+    }
+
+    pub fn range(&self) -> Range {
+        self.range
+    }
+
+    /// Runs the IN and OUT actions. Only a file that plays has a range. Returns true when
+    /// `action` is one of them.
+    pub fn range_action(&mut self, action: &Action) -> bool {
+        let is_range = matches!(
+            action,
+            Action::MarkIn
+                | Action::MarkOut
+                | Action::SetIn(_)
+                | Action::SetOut(_)
+                | Action::ClearIn
+                | Action::ClearOut
+                | Action::ClearRange
+                | Action::ToggleLoop
+        );
+        if !is_range || !matches!(self.state, State::Ready { .. }) {
+            return is_range;
+        }
+        let st = self.transport();
+        let (before, d) = (self.range, st.duration);
+        match action {
+            Action::MarkIn => self.range.set_in(st.position, d),
+            Action::MarkOut => self.range.set_out(st.position, d),
+            Action::SetIn(t) => self.range.set_in(*t, d),
+            Action::SetOut(t) => self.range.set_out(*t, d),
+            Action::ClearIn => self.range.clear_in(),
+            Action::ClearOut => self.range.clear_out(),
+            Action::ClearRange => self.range.clear(),
+            Action::ToggleLoop => self.range.toggle_loop(),
+            _ => {}
+        }
+        if self.range != before {
+            self.command(Cmd::SetLoop(self.range.loop_bounds(d)), 0.0);
+        }
+        true
     }
 
     /// True when the meters moved, so the window should repaint soon.
@@ -324,6 +487,25 @@ impl Session {
         }
     }
 
+    pub fn set_ballistics(&mut self, ballistics: anyplay_meters::model::Ballistics) {
+        self.ballistics = ballistics;
+        if let Some(p) = self.player.as_mut() {
+            p.audio_command(AudioCmd::SetBallistics(ballistics));
+        }
+    }
+
+    /// Every new player starts with the digital peak rules, so it only needs a command for another choice.
+    fn install(&mut self, mut player: Box<dyn Player>) {
+        if self.ballistics != Default::default() {
+            player.audio_command(AudioCmd::SetBallistics(self.ballistics));
+        }
+        // A new core starts at full volume.
+        if self.volume_db != 0.0 {
+            player.audio_command(AudioCmd::SetVolume(self.volume_db));
+        }
+        self.player = Some(player);
+    }
+
     pub fn toggle_solo(&mut self, n: usize) {
         let m = self.audio.toggle_solo(n);
         self.send_monitor(m);
@@ -334,27 +516,95 @@ impl Session {
         self.send_monitor(m);
     }
 
-    pub fn set_monitor_pair(&mut self, left: usize, right: usize) {
-        let m = self.audio.set_pair(left, right);
+    pub fn cycle_route(&mut self, n: usize) {
+        let m = self.audio.cycle_route(n);
         self.send_monitor(m);
     }
 
-    /// RESET: peaks, clips, audio fault times and the latched true peak. Faults from other sources stay.
+    /// The listening volume in dB. 0 at every launch and for every file: it is never saved.
+    pub fn volume_db(&self) -> f32 {
+        self.volume_db
+    }
+
+    /// The volume fader. Clamped to the range OFF to 0 dB, so monitoring never adds gain.
+    pub fn set_volume(&mut self, db: f32) {
+        let floor = anyplay_ui::model::VOLUME_OFF_DB;
+        self.volume_db = if db.is_nan() {
+            0.0
+        } else {
+            db.clamp(floor, 0.0)
+        };
+        if let Some(p) = self.player.as_mut() {
+            p.audio_command(AudioCmd::SetVolume(self.volume_db));
+        }
+    }
+
+    /// RESET: peaks, clips, audio fault times, the latched true peak and the monitor patching.
+    /// Faults from other sources and the volume stay.
     pub fn reset_meters(&mut self) {
+        let monitor = self.audio.reset_monitor();
+        self.send_monitor(monitor);
         self.audio.reset();
-        self.dropped_first_time = None;
+        self.drops.reset();
         if let Some(p) = self.player.as_mut() {
             p.audio_command(AudioCmd::Reset);
         }
     }
 
+    /// A click on a latched channel (`Some(n)` from 1), or Shift+click (`None`): clears the clip
+    /// latch and the CH n CLIP alarm only. Solo, mute, routes, loudness and volume stay.
+    pub fn clear_clip(&mut self, channel: Option<usize>) {
+        self.audio.clear_clip(channel);
+        if let Some(p) = self.player.as_mut() {
+            p.audio_command(AudioCmd::ClearClip(channel.map(|n| n as u32)));
+        }
+    }
+
     /// The meters, the loudness cells and the audio faults for the view model.
     pub fn audio_view(&mut self, limit_dbtp: f32) -> AudioView {
-        let position = self.transport().position;
-        match self.player.as_ref().and_then(|p| p.audio()) {
-            Some(snap) => self.audio.view(&snap, limit_dbtp, position),
-            None => AudioView::none(),
+        let t = self.transport();
+        let Some(snap) = self.player.as_ref().and_then(|p| p.audio()) else {
+            return AudioView::none();
+        };
+        let live = self.is_live();
+        // One clock for every live time: the meters stamp frames with the stream time of the
+        // device, and the position counts since the first frame. Both go onto the clock here.
+        let (snap, position) = if live {
+            let mut snap = snap;
+            if let Some(pts) = self.player.as_ref().and_then(|p| p.audio_pts()) {
+                self.live.clock.anchor(pts, t.position);
+            }
+            self.live.clock.localize(&mut snap);
+            (snap, self.live.clock.at_position(t.position))
+        } else {
+            (snap, t.position)
+        };
+        let mut view = self.audio.view(&snap, limit_dbtp, position);
+        view.audio.volume_db = self.volume_db;
+        let span = self.range.is_set().then(|| Span {
+            start: self.range.start(),
+            end: self.range.end(t.duration),
+        });
+        let step = self.range_loudness.step(span, t.position);
+        if step.restart_graph
+            && let Some(p) = self.player.as_mut()
+        {
+            p.audio_command(AudioCmd::RestartLoudness);
         }
+        let shown = self.range_loudness.gate(Gated {
+            integrated_lufs: view.loudness.integrated_lufs,
+            true_peak_dbtp: view.loudness.true_peak_dbtp,
+        });
+        view.loudness.integrated_lufs = shown.integrated_lufs;
+        view.loudness.true_peak_dbtp = shown.true_peak_dbtp;
+        view.loudness.counted_from = self.range_loudness.from().map(|from| {
+            if live {
+                self.live.clock.at_position(from)
+            } else {
+                from
+            }
+        });
+        view
     }
 
     pub fn player_ref(&self) -> Option<&(dyn Player + 'static)> {
@@ -373,13 +623,17 @@ impl Session {
     /// Runs the release steps. The state is Empty when this returns.
     pub fn close(&mut self) {
         self.release();
+        self.live.stream = None;
         self.live.current = None;
+        self.live.video_fault = None;
         self.state = State::Empty;
     }
 
     /// The probe, the jobs and what they gave belong to one file.
     fn forget_file(&mut self) {
         self.header = None;
+        self.photo.header = None;
+        self.photo.kind = None;
         self.measure = None;
         self.drop_results();
     }
@@ -387,21 +641,26 @@ impl Session {
     /// Step 5 of the release steps: what the probe and the jobs gave.
     fn drop_results(&mut self) {
         self.media = None;
+        self.photo.facts = None;
         self.probe_failed = false;
         self.scan_applied = false;
         self.report = None;
-        self.dropped_first_time = None;
+        self.drops.reset();
     }
 
     fn release(&mut self) {
+        self.range.clear();
         self.live.waiting = None;
+        self.live.clock.stop();
         self.opened_at = None;
         // Dropping the probe and the jobs kills their children and waits for them.
         let (header, measure) = (self.header.take(), self.measure.take());
+        let photo_header = self.photo.header.take();
         let player = self.player.take();
         let handle = crate::release::run(
             move || {
                 drop(header);
+                drop(photo_header);
                 drop(measure);
             },
             player,
@@ -418,7 +677,9 @@ impl Session {
         self.audio.clear();
         self.forget_file();
         self.transient.clear();
+        self.live.stream = None;
         self.live.current = None;
+        self.live.video_fault = None;
         let path = path.to_path_buf();
         // Nothing runs for a path that cannot open: no core, so no handle to free.
         if let Some(failure) = classify(&path) {
@@ -435,20 +696,31 @@ impl Session {
                 return;
             }
         };
+        // A file that cannot be read was caught by `classify`, so an error here is no photo.
+        self.photo.kind = anyplay_photo::kind(&path).ok().flatten();
         match player.load(&path) {
             Ok(()) => {
-                self.player = Some(player);
-                // The only child that an open starts (SPEC 4.1). The picture does not wait for it.
-                self.header = Some(HeaderProbe::start(
-                    self.tools.clone(),
-                    path.clone(),
-                    self.wake.clone(),
-                ));
+                self.install(player);
+                if self.photo.kind.is_some() {
+                    // A photo has no ffprobe: its header comes from LibRaw or libheif.
+                    self.photo.header = Some(PhotoHeader::start(
+                        self.photo.reader.clone(),
+                        path.clone(),
+                        self.wake.clone(),
+                    ));
+                } else {
+                    // The only child that an open starts (SPEC 4.1). The picture does not wait for it.
+                    self.header = Some(HeaderProbe::start(
+                        self.tools.clone(),
+                        path.clone(),
+                        self.wake.clone(),
+                    ));
+                }
                 self.opened_at = Some(Instant::now());
                 self.state = State::Opening { path };
             }
             Err(e) => {
-                self.player = Some(player);
+                self.install(player);
                 self.fail(path, Failure::new(FailKind::CannotPlay, e));
             }
         }
@@ -472,8 +744,28 @@ impl Session {
                 match (ev, phase) {
                     (PlayerEvent::FirstFrame, LiveState::Opening) => {
                         self.first_frame = self.opened_at.map(|t| t.elapsed());
+                        // The player position counts from this frame, so the clock does.
+                        self.live.clock.start(None);
                         self.state = State::Live(LiveState::Ready);
+                        let clock = self.stream_clock();
+                        if let Some(s) = self.live.stream.as_mut() {
+                            s.playing(clock);
+                        }
                         changed = true;
+                    }
+                    (PlayerEvent::LiveFailed(e), LiveState::Opening | LiveState::Ready)
+                        if self.live.stream.is_some() =>
+                    {
+                        self.stream_lost(e.to_string(), Instant::now());
+                        changed = true;
+                        break;
+                    }
+                    (PlayerEvent::LiveFailed(e), LiveState::Opening)
+                        if self.audio_can_run_alone(&e) =>
+                    {
+                        self.fall_back_to_audio(e);
+                        changed = true;
+                        break;
                     }
                     (PlayerEvent::LiveFailed(e), LiveState::Opening | LiveState::Ready) => {
                         self.fail_live(e);
@@ -512,6 +804,20 @@ impl Session {
     /// The header probe's answer and the job results move the timebase and the tabs.
     fn poll_info(&mut self) -> bool {
         let mut changed = false;
+        if let Some(h) = self.photo.header.as_mut()
+            && let Some(result) = h.poll()
+        {
+            self.photo.header = None;
+            changed = true;
+            match result {
+                Ok(facts) => self.photo.facts = Some(facts),
+                Err(reason) => {
+                    if let Some(path) = self.path().map(Path::to_path_buf) {
+                        self.fail(path, Failure::new(FailKind::CannotPlay, reason));
+                    }
+                }
+            }
+        }
         if let Some(h) = self.header.as_mut()
             && let Some(result) = h.poll()
         {
@@ -521,6 +827,18 @@ impl Session {
                 Ok(media) => {
                     self.time.start = start_timecode(&media);
                     self.time.vfr = info::vfr(Some(&media), None);
+                    if crate::video::media_has_alpha(&media)
+                        && let Some(p) = self.player.as_mut()
+                    {
+                        p.keep_alpha();
+                    }
+                    if let Some(reason) = faults::missing_decoder(&media)
+                        && let Some(path) = self.path().map(Path::to_path_buf)
+                    {
+                        // mpv would play the sound over a blank picture, or the picture with no sound.
+                        self.fail(path, Failure::new(FailKind::CannotPlay, reason));
+                    }
+                    // SPEC 2: the tabs still show the header probe after this failure.
                     self.media = Some(media);
                 }
                 Err(_) => self.probe_failed = true,
@@ -548,9 +866,24 @@ impl Session {
         changed
     }
 
-    /// MEASURE FILE. Runs the jobs again if there are results. Needs the header probe's answer:
+    /// ANALYZE FILE. Runs the jobs again if there are results. Needs the header probe's answer:
     /// its duration and audio tracks.
     pub fn measure_file(&mut self) {
+        self.start_measure(None);
+    }
+
+    /// ANALYZE RANGE: the same jobs over IN to OUT. Needs a range that has a length. The results
+    /// do not feed the time base, because one range cannot give the exact frame times of the file.
+    pub fn measure_range(&mut self) {
+        let range = self.range;
+        let duration = self.transport().duration;
+        let (start, end) = (range.start(), range.end(duration));
+        if range.is_set() && end > start {
+            self.start_measure(Some((start, end)));
+        }
+    }
+
+    fn start_measure(&mut self, range: Option<(f64, f64)>) {
         let (Some(media), Some(path)) = (self.media.as_ref(), self.path().map(Path::to_path_buf))
         else {
             return;
@@ -558,14 +891,16 @@ impl Session {
         if !matches!(self.state, State::Ready { .. }) {
             return;
         }
-        let pair = self.audio.monitor().map(|m| m.pair);
+        // The scan measures a plain pair; a wider mix has no scan value yet.
+        let pair = self.audio.monitor().and_then(|m| m.pair());
         self.measure = None;
-        self.scan_applied = false;
+        self.scan_applied = range.is_some();
         self.measure = Some(Measure::start(
             self.tools.clone(),
             &path,
             media,
             pair,
+            range,
             self.wake.clone(),
         ));
     }
@@ -576,7 +911,7 @@ impl Session {
         self.scan_applied = false;
     }
 
-    /// The jobs of the last MEASURE FILE: how many started.
+    /// The jobs of the last ANALYZE FILE: how many started.
     pub fn measure_job_count(&self) -> usize {
         self.measure.as_ref().map_or(0, Measure::job_count)
     }
@@ -605,21 +940,31 @@ impl Session {
         self.media.as_ref()
     }
 
+    /// The video track has an alpha plane, from the header probe (SPEC 7.15).
+    pub fn has_alpha(&self) -> bool {
+        self.media
+            .as_ref()
+            .is_some_and(crate::video::media_has_alpha)
+    }
+
     /// The file's part of the view model, and the faults that do not come from the meters.
     pub fn file_view(&mut self, display_correction: bool) -> FileView {
         let position = self.transport().position;
-        let (report, dropped, player_faults) = match self.player.as_mut() {
-            Some(p) => (p.video_report(), p.dropped_frames(), p.faults()),
-            None => (None, 0, Vec::new()),
+        let (report, dropped, player_faults, live_rate) = match self.player.as_mut() {
+            Some(p) => (
+                p.video_report(),
+                p.dropped_frames(),
+                p.faults(),
+                p.live_rate(),
+            ),
+            None => (None, 0, Vec::new(), None),
         };
         if report.is_some() {
             self.report = report;
         }
-        if dropped > 0 {
-            self.dropped_first_time.get_or_insert(position);
-        } else {
-            self.dropped_first_time = None;
-        }
+        let seeking = std::mem::take(&mut self.seek_sent);
+        let now = self.epoch.elapsed().as_secs_f64();
+        self.drops.observe_at(dropped, position, seeking, now);
         let ext = self
             .path()
             .and_then(|p| p.extension())
@@ -627,15 +972,25 @@ impl Session {
         let m = self.measure.as_ref().map(Measure::view);
         let packets = m.as_ref().and_then(|m| m.packets.clone());
         let loudness = m.as_ref().and_then(|m| m.loudness.clone());
-        let transient = self.transient_faults(Instant::now());
+        let analyzed_range = m.as_ref().and_then(|m| m.range);
+        let file_gaps = packets
+            .as_deref()
+            .map(faults::video_gaps)
+            .unwrap_or_default();
         let facts = Facts {
             media: self.media.as_ref(),
             probe_failed: self.probe_failed,
             report: self.report.as_ref(),
-            dropped_frames: dropped,
+            player_dropped_frames: dropped,
+            live_rate,
             scan: packets.as_deref(),
+            crop: m.as_ref().and_then(|m| m.active_picture),
             loudness: loudness.as_deref(),
-            pair: self.audio.monitor().map_or((1, 2), |m| m.pair),
+            pair: self
+                .audio
+                .monitor()
+                .and_then(|m| m.pair())
+                .unwrap_or((1, 2)),
             display_correction,
             extension: ext.as_deref(),
         };
@@ -648,8 +1003,7 @@ impl Session {
         let faults = faults::build(&FaultInputs {
             probe_failed: self.probe_failed,
             color_assumed,
-            dropped_frames: dropped,
-            dropped_first_time: self.dropped_first_time,
+            file_gaps: &file_gaps,
             player_faults: &player_faults,
             measurement_failed: failed,
         });
@@ -661,18 +1015,42 @@ impl Session {
             },
             Some(_) => Job::Done,
         };
-        let all_faults = faults.iter().cloned().chain(transient).collect();
-        FileView {
+        let mut view = FileView {
             summary: self
                 .media
                 .as_ref()
                 .and_then(|m| info::summary(m, ext.as_deref())),
             tabs: info::tabs(&facts),
-            badges: info::badges(self.media.as_ref(), self.report.as_ref()),
+            // The strip describes the whole file, so a range result stays out of it.
+            fact_strip: info::fact_strip(&Facts {
+                scan: facts.scan.filter(|_| analyzed_range.is_none()),
+                loudness: facts.loudness.filter(|_| analyzed_range.is_none()),
+                ..facts
+            }),
+            analyzed_range,
+            events: {
+                let mut e = self.drops.events().to_vec();
+                e.extend(
+                    packets
+                        .as_deref()
+                        .map(faults::gap_events)
+                        .unwrap_or_default(),
+                );
+                e.extend(faults::decode_events(&player_faults));
+                if let Some(s) = loudness.as_deref() {
+                    e.extend(faults::scan_clip_events(s));
+                }
+                e.sort_by(|a, b| a.start.total_cmp(&b.start));
+                e
+            },
             marks: faults::marks(&faults, loudness.as_deref()),
-            faults: all_faults,
+            faults,
             job,
+        };
+        if let Some(f) = &self.photo.facts {
+            crate::photo::fill_view(&mut view.tabs, &mut view.fact_strip, f);
         }
+        view
     }
 
     /// Waits for release threads, up to `limit` in all (SPEC 10.2: 2 s at window close).
@@ -780,6 +1158,7 @@ impl Session {
 
     fn reset_for_open(&mut self) {
         self.release();
+        self.live.stream = None;
         self.first_frame = None;
         self.time = TimeBase::default();
         self.audio.clear();
@@ -787,8 +1166,60 @@ impl Session {
         self.transient.clear();
     }
 
+    /// A mode that does not open says nothing about the audio input, so the audio can still
+    /// run. Permission and device loss are other states with their own text (SPEC 5.4).
+    fn audio_can_run_alone(&self, e: &LiveError) -> bool {
+        matches!(e, LiveError::Other(_))
+            && self.live.video_fault.is_none()
+            && self
+                .live
+                .current
+                .as_ref()
+                .is_some_and(|c| c.audio.is_some() && c.mode.is_some())
+    }
+
+    /// Opens the audio input alone after the video input failed. The picture area keeps the
+    /// failure, and the meters and the loudness run on the audio.
+    fn fall_back_to_audio(&mut self, video_error: LiveError) {
+        let Some(audio) = self.live.current.as_ref().and_then(|c| c.audio.clone()) else {
+            return self.fail_live(video_error);
+        };
+        self.release();
+        let Ok(request) = live::audio_only_request(&self.live.devices, &audio) else {
+            return self.fail_live(video_error);
+        };
+        let perms = live::permissions(&self.live.devices);
+        let made = match self.live.factory.as_mut() {
+            Some(make) => make(&request, perms),
+            None => Err("no capture".to_owned()),
+        };
+        let loaded =
+            made.and_then(|mut player| player.load(Path::new(&request.url)).map(|()| player));
+        match loaded {
+            Ok(player) => {
+                self.player = Some(player);
+                self.opened_at = Some(Instant::now());
+                self.live.video_fault = Some(video_error);
+                self.state = State::Live(LiveState::Opening);
+            }
+            // The audio fails as well, so the first failure is the one to show.
+            Err(_) => self.fail_live(video_error),
+        }
+    }
+
+    /// What the player decided for the picture: size, pixel format and color.
+    pub fn video_report(&self) -> Option<&VideoReport> {
+        self.report.as_ref()
+    }
+
+    /// The video failure that the audio-only session shows in the picture area.
+    pub fn live_video_fault(&self) -> Option<&LiveError> {
+        self.live.video_fault.as_ref()
+    }
+
     fn start_live(&mut self, sel: Selection) {
         self.reset_for_open();
+        self.live.video_fault = None;
         let devices = &self.live.devices;
         let camera = devices.cameras[sel.camera].clone();
         let mode = camera.modes.get(sel.mode).copied();
@@ -830,13 +1261,13 @@ impl Session {
         match made {
             Ok(mut player) => match player.load(Path::new(&request.url)) {
                 Ok(()) => {
-                    self.player = Some(player);
+                    self.install(player);
                     self.time.rate = mode.and_then(|m| snap_rate(m.fps));
                     self.opened_at = Some(Instant::now());
                     self.state = State::Live(LiveState::Opening);
                 }
                 Err(e) => {
-                    self.player = Some(player);
+                    self.install(player);
                     self.fail_live(LiveError::Other(e));
                 }
             },
@@ -896,6 +1327,85 @@ impl Session {
         self.state = State::Live(LiveState::Failed(e));
     }
 
+    /// OPEN STREAM: closes the session and connects. A failed connect is a dropout like any
+    /// other: the stream tries again after the backoff.
+    pub fn open_stream(&mut self, spec: StreamSpec) {
+        self.reset_for_open();
+        self.live.current = None;
+        self.live.video_fault = None;
+        self.live.stream = Some(StreamCtx::new(spec));
+        self.connect_stream(Instant::now());
+    }
+
+    fn connect_stream(&mut self, now: Instant) {
+        let Some(ctx) = self.live.stream.as_mut() else {
+            return;
+        };
+        ctx.connecting();
+        let spec = ctx.spec().clone();
+        let made = match self.live.stream_factory.as_mut() {
+            Some(make) => make(&spec),
+            None => Err("no stream player".to_owned()),
+        };
+        match made {
+            Ok(player) => {
+                self.player = Some(player);
+                self.opened_at = Some(Instant::now());
+                self.state = State::Live(LiveState::Opening);
+            }
+            Err(e) => {
+                self.state = State::Live(LiveState::Opening);
+                self.stream_lost(e, now);
+            }
+        }
+    }
+
+    /// The connection ended: free the player, note the NO SIGNAL, wait for the next try.
+    fn stream_lost(&mut self, reason: String, now: Instant) {
+        let clock = self.stream_clock();
+        self.release();
+        if let Some(s) = self.live.stream.as_mut() {
+            // The reason can quote an RTSP or RTMP URL with its password, so it is not printed.
+            eprintln!("stream: {} ended", s.spec().display_url());
+            s.lost(clock, now, reason);
+        }
+        self.state = State::Live(LiveState::Opening);
+    }
+
+    /// The live clock now. A stream carries no timecode, so its clock is the time of day,
+    /// with or without a picture.
+    fn stream_clock(&self) -> f64 {
+        self.live.clock.time_of_day()
+    }
+
+    /// Starts the next try when it is due, and reads the stream's numbers. Returns true when
+    /// the view changed. Call once a frame.
+    pub fn poll_stream(&mut self, now: Instant) -> bool {
+        let Some(s) = self.live.stream.as_ref() else {
+            return false;
+        };
+        if s.retry_due(now) {
+            self.connect_stream(now);
+            return true;
+        }
+        let clock = self.stream_clock();
+        let stats = self.player.as_ref().and_then(|p| p.stream_stats());
+        if let (Some(s), Some(stats)) = (self.live.stream.as_mut(), stats) {
+            s.sample(clock, stats);
+        }
+        // The NO SIGNAL count down moves each second.
+        self.live.stream.as_ref().is_some_and(StreamCtx::is_lost)
+    }
+
+    pub fn stream(&self) -> Option<&StreamCtx> {
+        self.live.stream.as_ref()
+    }
+
+    /// The live clock now, for the stream facts.
+    pub fn live_clock_now(&self) -> f64 {
+        self.stream_clock()
+    }
+
     /// The three selectors of the live input bar, from the lists and the device in use.
     pub fn live_selectors(&self) -> (Selector, Selector, Selector) {
         let devices = &self.live.devices;
@@ -940,6 +1450,11 @@ impl Session {
     }
 
     /// The name of the camera in use, and its mode, for the top bar and the FILE tab.
+    /// The size and rate of the camera mode in use.
+    pub fn live_mode(&self) -> Option<Mode> {
+        self.live.current.as_ref()?.mode
+    }
+
     pub fn live_names(&self) -> Option<(String, Option<String>, Option<String>)> {
         let c = self.live.current.as_ref()?;
         Some((
@@ -947,5 +1462,154 @@ impl Session {
             c.mode.as_ref().map(live::mode_text),
             c.audio.as_ref().map(|a| a.name.clone()),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::measure::LoudnessJob;
+    use anyplay_jobs::CancelToken;
+    use anyplay_meters::scan::{ScanError, ScanOutcome};
+    use anyplay_probe::{PacketScan, ProbeError, parse_ffprobe};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// An AVI whose video codec this build has no decoder for, with a PCM track that plays.
+    const AVI_EVC: &str = r#"{
+        "streams": [
+            {"index": 0, "codec_type": "video", "codec_name": "evc",
+             "codec_long_name": "EVC", "codec_tag_string": "evc1",
+             "width": 320, "height": 240, "disposition": {"attached_pic": 0}},
+            {"index": 1, "codec_type": "audio", "codec_name": "pcm_s16le",
+             "sample_rate": "48000", "channels": 2, "disposition": {"attached_pic": 0}}
+        ],
+        "format": {"format_name": "avi", "duration": "2.000000"}
+    }"#;
+
+    struct Probe(&'static str);
+
+    impl Tools for Probe {
+        fn header(&self, _: &Path, _: &CancelToken) -> Result<MediaInfo, ProbeError> {
+            parse_ffprobe(self.0).map_err(ProbeError::Parse)
+        }
+        fn packets(
+            &self,
+            f: &Path,
+            d: Option<f64>,
+            r: Option<(f64, f64)>,
+            c: &CancelToken,
+            p: &mut dyn FnMut(u8),
+        ) -> Result<PacketScan, ProbeError> {
+            NoTools.packets(f, d, r, c, p)
+        }
+        fn loudness(
+            &self,
+            j: &LoudnessJob,
+            c: &CancelToken,
+            p: &mut dyn FnMut(f32),
+        ) -> Result<ScanOutcome, ScanError> {
+            NoTools.loudness(j, c, p)
+        }
+    }
+
+    /// mpv found the audio and shows a "first frame" for it, as it does with no video decoder.
+    struct AudioOnly {
+        events: Vec<PlayerEvent>,
+        released: Rc<RefCell<bool>>,
+    }
+
+    impl Player for AudioOnly {
+        fn load(&mut self, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn poll(&mut self) -> Vec<PlayerEvent> {
+            std::mem::take(&mut self.events)
+        }
+        fn picture(&self) -> Option<PictureInfo> {
+            None
+        }
+        fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
+            *self.released.borrow_mut() = true;
+            None
+        }
+    }
+
+    fn session(json: &'static str) -> (Session, Rc<RefCell<bool>>) {
+        let released = Rc::new(RefCell::new(false));
+        let r = released.clone();
+        let make: Factory = Box::new(move || {
+            Ok(Box::new(AudioOnly {
+                events: vec![PlayerEvent::FirstFrame],
+                released: r.clone(),
+            }) as Box<dyn Player>)
+        });
+        (
+            Session::with_tools(make, Arc::new(Probe(json)), None),
+            released,
+        )
+    }
+
+    fn poll_until(s: &mut Session, done: impl Fn(&Session) -> bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !done(s) {
+            assert!(Instant::now() < end, "state stays {:?}", s.state());
+            s.poll();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn temp_avi(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("anyplay-{name}-{}.avi", std::process::id()));
+        std::fs::write(&p, b"RIFF").unwrap();
+        p
+    }
+
+    #[test]
+    fn video_track_without_decoder_is_cannot_play() {
+        let path = temp_avi("evc");
+        let (mut s, released) = session(AVI_EVC);
+        s.open(&path);
+        poll_until(&mut s, |s| matches!(s.state(), State::Failed { .. }));
+        let State::Failed { failure, .. } = s.state().clone() else {
+            unreachable!()
+        };
+        assert_eq!(failure.kind, FailKind::CannotPlay);
+        assert!(failure.reason.contains("evc"), "{}", failure.reason);
+        // The sound stops: the player is gone.
+        assert!(*released.borrow());
+        assert!(s.player.is_none());
+        let vm = crate::app::view_model(&mut s, false);
+        assert!(
+            vm.faults
+                .iter()
+                .any(|f| f.kind == FaultKind::CannotPlayThisFile)
+        );
+        let (fault, reason) = vm.picture.error.expect("the picture shows the error");
+        assert_eq!(fault.kind, FaultKind::CannotPlayThisFile);
+        assert!(reason.contains("evc"), "{reason}");
+        // SPEC 2: the tabs still show the header probe.
+        assert!(s.media().is_some());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn decodable_avi_stays_ready() {
+        const AVI_MJPEG: &str = r#"{
+            "streams": [
+                {"index": 0, "codec_type": "video", "codec_name": "mjpeg",
+                 "codec_tag_string": "MJPG", "width": 320, "height": 180},
+                {"index": 1, "codec_type": "audio", "codec_name": "pcm_s16le", "channels": 2}
+            ],
+            "format": {"format_name": "avi"}
+        }"#;
+        let path = temp_avi("mjpeg");
+        let (mut s, released) = session(AVI_MJPEG);
+        s.open(&path);
+        poll_until(&mut s, |s| s.media().is_some());
+        s.poll();
+        assert!(matches!(s.state(), State::Ready { .. }), "{:?}", s.state());
+        assert!(!*released.borrow());
+        let _ = std::fs::remove_file(path);
     }
 }

@@ -188,6 +188,22 @@ mod tests {
         PORTS.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Binds a port that a reader freed. Retries because a child that another test forks keeps a
+    /// copy of every open socket until it execs, which is slow on macOS.
+    fn rebind(port: u16) -> UdpSocket {
+        let t = Instant::now();
+        loop {
+            match UdpSocket::bind((Ipv4Addr::LOCALHOST, port)) {
+                Ok(s) => return s,
+                Err(e) if t.elapsed() < Duration::from_secs(2) => {
+                    assert_eq!(e.kind(), io::ErrorKind::AddrInUse, "{e}");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => panic!("port {port} still in use after 2 s: {e}"),
+            }
+        }
+    }
+
     fn expected(text: &str) -> Vec<TapFrame> {
         let mut p = TapParser::new();
         let mut v = vec![];
@@ -333,7 +349,7 @@ mod tests {
             t.elapsed()
         );
         // The socket is free again.
-        UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+        rebind(port);
     }
 
     #[test]
@@ -345,7 +361,7 @@ mod tests {
         let t = Instant::now();
         r.stop();
         assert!(t.elapsed() < Duration::from_millis(100));
-        UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+        rebind(port);
         // A second stop and a late send do nothing.
         r.stop();
         let s = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -362,7 +378,7 @@ mod tests {
             send_chunks(r.port(), &ASTATS.as_bytes()[..500], 500, &[]);
         }
         for p in ports {
-            UdpSocket::bind((Ipv4Addr::LOCALHOST, p)).unwrap();
+            rebind(p);
         }
     }
 

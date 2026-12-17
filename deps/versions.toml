@@ -11,15 +11,29 @@ macos_deployment_target = "13.0"
 version = "9.1"
 url = "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
 sha256 = "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
-# AVI-era decoders (MPEG-4 Part 2, MS-MPEG4, H.263, DV, uncompressed YUV, ADPCM) cover Xvid/DivX
-# and camera files. No encoders beyond the few the shipped ffmpeg needs for `-f null` and raw
-# PCM output. The udp protocol is required because the meter tap writes
-# ametadata output to udp://127.0.0.1 (ADR 0004). No other network protocol.
-# No GPL parts (no yadif, no postproc), so the libraries stay LGPL.
+# The build holds every decoder, demuxer, parser and bitstream filter that FFmpeg has built in,
+# so AnyPlay plays almost any file. Left out, by name below: protocols other than file, pipe,
+# udp (the meter tap writes ametadata output to udp://127.0.0.1, ADR 0004) and the stream
+# protocols of the note below, devices
+# (a platform adds back its camera input), hardware accelerators (a platform adds back its own),
+# encoders and muxers except for `-f null`, raw and PCM output, and every filter that AnyPlay does
+# not use. `--disable-autodetect` keeps every external library out; libdav1d is asked for by name,
+# because FFmpeg's native av1 decoder needs a hardware decoder, and libsrt for SRT. Nothing here needs
+# the nonfree switch, and no GPL part is on (no yadif, no postproc), so the libraries stay LGPL.
+# crates/probe/src/decoders.txt and demuxers.txt list what the build holds; the long test
+# decoder_list_is_read_from_the_build checks decoders.txt against the built ffprobe.
+# lut3d loads a .cube LUT and colorspace converts between color spaces, both for the view aids of
+# the COLOR tab (docs/adr/0012-lut-path.md).
+# bbox and metadata find the active picture in ANALYZE (SPEC 7.17) with the shipped ffmpeg.
+# cropdetect would do it too, but configure gates it on --enable-gpl.
+# Network streams (SPEC 5.8): the rtsp, rtp, sdp, sap and flv demuxers are in the full set (rtsp
+# also selects the http protocol); the tcp and rtp protocols carry RTSP, rtmp and rtmps carry
+# RTMP, tls comes from the OS (Secure Transport on macOS, Schannel on Windows) so no TLS library
+# ships, and libsrt gives the shipped ffmpeg SRT
+# (the player receives SRT itself through the same libsrt, see [srt]).
 # The fsync filter is there only because configure links libavfilter to libavformat
 # when it is enabled, and ametadata needs avio from libavformat.
 configure = [
-  "--disable-everything",
   "--disable-autodetect",
   "--disable-doc",
   "--disable-debug",
@@ -29,20 +43,25 @@ configure = [
   "--disable-static",
   "--enable-network",
   "--enable-zlib",
-  "--enable-protocol=file,pipe,udp",
-  "--enable-demuxer=mov,matroska,mxf,avi,wav,mp3,flac,aac,ac3,eac3,ogg",
-  "--enable-parser=h264,hevc,aac,aac_latm,ac3,mpegaudio,flac,opus,mjpeg,mpeg4video,h263,dvaudio",
-  "--enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata,mpeg4_unpack_bframes,null",
-  "--enable-decoder=h264,hevc,prores,mjpeg,rawvideo,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,dvvideo,v210,v210x,r210,adpcm_ms,adpcm_ima_wav,aac,ac3,eac3,mp2float,mp3float,alac,flac,opus,pcm_alaw,pcm_mulaw,pcm_s8,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,ass,ssa,subrip,srt,webvtt,mov_text",
+  "--enable-libdav1d",
+  "--enable-libsrt",
+  "--disable-protocols",
+  "--enable-protocol=file,pipe,udp,tcp,rtp,rtmp,rtmps,tls,libsrt",
+  "--disable-encoders",
   "--enable-encoder=pcm_s16le,pcm_f32le,rawvideo,wrapped_avframe",
+  "--disable-muxers",
   "--enable-muxer=null,pcm_f32le,pcm_s16le",
-  "--enable-filter=abuffer,abuffersink,buffer,buffersink,aformat,format,anull,null,anullsink,nullsink,aresample,scale,amerge,astats,ebur128,ametadata,pan,asplit,asetnsamples,volume,atempo,channelmap,channelsplit,setpts,asetpts,trim,atrim,fps,bwdif,hflip,vflip,transpose,crop,fsync",
+  "--disable-devices",
+  "--disable-hwaccels",
+  "--disable-filters",
+  "--enable-filter=abuffer,abuffersink,buffer,buffersink,aformat,format,anull,null,anullsink,nullsink,aresample,scale,amerge,astats,ebur128,ametadata,pan,asplit,asetnsamples,volume,atempo,channelmap,channelsplit,setpts,asetpts,trim,atrim,fps,bwdif,hflip,vflip,transpose,crop,bbox,metadata,fsync,lut3d,colorspace",
 ]
 configure_macos = [
   "--enable-videotoolbox",
   "--enable-avfoundation",
   "--enable-hwaccel=h264_videotoolbox,hevc_videotoolbox,prores_videotoolbox",
   "--enable-indev=avfoundation",
+  "--enable-securetransport",
 ]
 # Windows is cross-built with mingw-w64 (deps/build-windows.sh adds --cross-prefix,
 # --target-os and --arch). w32threads keeps winpthread out of the DLLs.
@@ -53,6 +72,7 @@ configure_windows = [
   "--enable-d3d11va",
   "--enable-hwaccel=h264_dxva2,h264_d3d11va,h264_d3d11va2,hevc_dxva2,hevc_d3d11va,hevc_d3d11va2",
   "--enable-indev=dshow",
+  "--enable-schannel",
 ]
 
 [mpv]
@@ -118,6 +138,101 @@ meson = [
   "-Dtests=false",
 ]
 
+[dav1d]
+# Software AV1 decoder. FFmpeg's native av1 decoder needs a hardware decoder, which most
+# operator PCs and Intel Macs lack. BSD-2-Clause. Linked static into libavcodec.
+version = "1.5.5"
+url = "https://code.videolan.org/videolan/dav1d/-/archive/1.5.5/dav1d-1.5.5.tar.gz"
+sha256 = "76ad07ab121d68407b64a6f50f540c90ca0b066d178bdc9adbea14acf4ce25a9"
+meson = ["-Denable_tools=false", "-Denable_tests=false", "-Denable_examples=false"]
+
+[libraw]
+# Camera RAW photos (ticket 121). LGPL-2.1 (or CDDL-1.0; AnyPlay takes LGPL-2.1), linked
+# dynamically as libraw_r, the thread-safe build. No OpenMP, no libjpeg (lossy DNG), no lcms;
+# zlib for deflate DNG. Windows builds it static and links the DLL itself (build-windows.sh).
+version = "0.22.3"
+url = "https://www.libraw.org/data/LibRaw-0.22.3.tar.gz"
+sha256 = "789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4"
+configure = ["--disable-openmp", "--disable-jpeg", "--enable-zlib", "--disable-lcms", "--disable-examples", "--disable-static", "--enable-shared"]
+configure_windows = ["--disable-openmp", "--disable-jpeg", "--enable-zlib", "--disable-lcms", "--disable-examples", "--enable-static", "--disable-shared"]
+
+[libheif]
+# HEIC, HEIF and AVIF photos (ticket 121). LGPL-3.0, shared. FFmpeg's own HEIF path gives a
+# phone photo as tiles, so libheif decodes the whole picture. Its only decoder is the FFmpeg
+# plugin, built in: HEVC and AV1 come from the libavcodec of this build (AV1 through libdav1d).
+# No encoders, no plugin loading, no examples.
+version = "1.23.7"
+url = "https://github.com/strukturag/libheif/releases/download/v1.23.7/libheif-1.23.7.tar.gz"
+sha256 = "f7483e818503ea6224c8863e4a56ac02c7089021a98472c811c12aa19faf2475"
+cmake = [
+  "-DBUILD_SHARED_LIBS=ON",
+  "-DENABLE_PLUGIN_LOADING=OFF",
+  "-DWITH_FFMPEG_DECODER=ON",
+  "-DWITH_DAV1D=OFF",
+  "-DWITH_LIBDE265=OFF",
+  "-DWITH_X265=OFF",
+  "-DWITH_X264=OFF",
+  "-DWITH_AOM_DECODER=OFF",
+  "-DWITH_AOM_ENCODER=OFF",
+  "-DWITH_RAV1E=OFF",
+  "-DWITH_SvtEnc=OFF",
+  "-DWITH_KVAZAAR=OFF",
+  "-DWITH_JPEG_DECODER=OFF",
+  "-DWITH_JPEG_ENCODER=OFF",
+  "-DWITH_OpenJPEG_DECODER=OFF",
+  "-DWITH_OpenJPEG_ENCODER=OFF",
+  "-DWITH_OPENJPH_DECODER=OFF",
+  "-DWITH_OPENJPH_ENCODER=OFF",
+  "-DWITH_UNCOMPRESSED_CODEC=OFF",
+  "-DWITH_LIBSHARPYUV=OFF",
+  "-DWITH_HEADER_COMPRESSION=OFF",
+  "-DWITH_VVDEC=OFF",
+  "-DWITH_VVENC=OFF",
+  "-DWITH_UVG266=OFF",
+  "-DWITH_WEBCODECS=OFF",
+  "-DWITH_EXAMPLES=OFF",
+  "-DWITH_GDK_PIXBUF=OFF",
+  "-DWITH_FUZZERS=OFF",
+  "-DBUILD_TESTING=OFF",
+  "-DBUILD_DOCUMENTATION=OFF",
+  "-DCMAKE_DISABLE_FIND_PACKAGE_Doxygen=ON",
+]
+
+[srt]
+# SRT receive (SPEC 5.8). MPL-2.0, GPL-compatible. Linked dynamically: the player loads
+# libsrt for its own receiver (round trip, loss and retransmits, no passphrase in a URL) and
+# FFmpeg's libsrt protocol uses the same library. Pinned by commit; the tag is lightweight.
+version = "1.5.7"
+git = "https://github.com/Haivision/srt.git"
+tag = "v1.5.7"
+commit = "899348d8318eb9a3c5a5b6ec43c4a1114288773a"
+cmake = [
+  "-DENABLE_APPS=OFF",
+  "-DENABLE_SHARED=ON",
+  "-DENABLE_STATIC=OFF",
+  "-DENABLE_ENCRYPTION=ON",
+  "-DUSE_ENCLIB=mbedtls",
+  "-DENABLE_UNITTESTS=OFF",
+  "-DENABLE_TESTING=OFF",
+  "-DENABLE_CXX_DEPS=OFF",
+]
+
+[mbedtls]
+# The AES and key wrap of SRT's passphrase encryption. 3.6 is the LTS line. Apache-2.0 or
+# GPL-2.0-or-later; linked static into libsrt only. The release tag carries the generated
+# sources, so no Python step runs.
+version = "3.6.8"
+git = "https://github.com/Mbed-TLS/mbedtls.git"
+tag = "v3.6.8"
+commit = "82e69999f91126589a28b70dd75b69fbcabe2711"
+cmake = [
+  "-DENABLE_TESTING=OFF",
+  "-DENABLE_PROGRAMS=OFF",
+  "-DUSE_SHARED_MBEDTLS_LIBRARY=OFF",
+  "-DUSE_STATIC_MBEDTLS_LIBRARY=ON",
+  "-DMBEDTLS_FATAL_WARNINGS=OFF",
+]
+
 [libass]
 version = "0.17.5"
 url = "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz"
@@ -152,6 +267,28 @@ version = "1.0.18"
 url = "https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz"
 sha256 = "1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f"
 
+[ajantv2]
+# AJA NTV2 SDK, MIT (ticket 122). Built static with only the library, then linked with
+# crates/aja/shim/anyplay_aja.cpp into one shared library `anyplay_aja` that exports a C ABI.
+# macOS only for now: the SDK's Windows headers assume MSVC (`__int8` typedefs), so the mingw
+# cross-build of build-windows.sh cannot compile it. Windows needs an MSVC step (later); until
+# then the Windows build has no AJA layer. Pinned by commit like libplacebo.
+version = "18.0.0"
+git = "https://github.com/aja-video/libajantv2.git"
+tag = "ntv2_18_0_0"
+commit = "4add45239a03960aa36de6fef326ee1b753e8ec9"
+cmake = [
+  "-DCMAKE_BUILD_TYPE=Release",
+  "-DAJANTV2_BUILD_OPENSOURCE=ON",
+  "-DAJANTV2_BUILD_SHARED=OFF",
+  "-DAJANTV2_DISABLE_DEMOS=ON",
+  "-DAJANTV2_DISABLE_TOOLS=ON",
+  "-DAJANTV2_DISABLE_TESTS=ON",
+  "-DAJANTV2_DISABLE_DRIVER=ON",
+  "-DAJANTV2_DISABLE_PLUGIN_LOAD=ON",
+  "-DAJANTV2_DISABLE_RDMA=ON",
+]
+
 # Prebuilt archives that `cargo xtask deps` downloads. The deps workflow builds and
 # uploads them to the release `tag`; paste the printed sha256 here to pin one.
 # An empty sha256 means no archive is pinned yet, so macOS builds from source and
@@ -179,3 +316,20 @@ max_mb = 45
 #   macos-arm64   14.0 MB (libmpv 6.7, libavcodec 3.6, libswscale 1.3, ffmpeg 0.46, ffprobe 0.24)
 #   macos-x86_64  15.5 MB (cross-built on arm64, ran under Rosetta, not a release gate)
 #   windows-x64   16.8 MB (cross-built with mingw-w64 on macOS: libmpv 6.2, avcodec 5.3, swscale 2.2; no MinGW runtime DLLs)
+# The dnxhd decoder and parser add 0.04 MB to libavcodec (FFmpeg 9.1, stripped, measured on
+# Linux x86_64); the other libraries do not change. The totals above predate it.
+# The lut3d filter (the LUT, ADR 0012) leaves macos-arm64 at 14.1 MB in all.
+# libdav1d adds about 2.0 MB (text and data of the stripped static library, 8 and 16 bit, x86_64
+# Linux, measured). That keeps each platform far below max_mb. Measure the real size on the
+# first deps run and replace the figures above.
+# The wide build (every native decoder, demuxer and parser) adds about 9.5 MB to the shared
+# libraries on Linux x86_64: libavcodec 10.0 to 18.3 MB (dav1d included), libavformat 0.8 to
+# 1.9 MB. That is well below max_mb. Measure the real totals on the first deps run.
+# Photos (ticket 121), Windows x64, cross-built with mingw-w64 and stripped: libraw_r.dll 1.29 MB
+# (without zlib, which adds about 0.1 MB), libheif.dll 3.01 MB with the FFmpeg plugin; neither
+# imports a MinGW runtime DLL. About 4.4 MB more, with the headers. macOS is not measured yet.
+# anyplay_aja (libajantv2 18.0.0 static plus the shim, stripped) adds 3.1 MB, measured on Linux
+# x86_64 with GCC 13. macOS is not measured yet: the deps workflow prints the total.
+# Streams (SPEC 5.8), measured on the mingw-w64 cross build, stripped: the stream demuxers,
+# protocols and Schannel add 0.36 MB to avformat; libsrt.dll is 2.21 MB with mbedTLS and the
+# C++ runtime inside. macOS links libc++ from the system, so libsrt.dylib is smaller there.

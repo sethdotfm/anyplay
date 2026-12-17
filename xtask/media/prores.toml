@@ -1,0 +1,143 @@
+# ProRes flavours at real frame sizes. Windows decodes ProRes in software only, so every
+# flavour, sample format and odd width is here. 3 s at 25 fps keeps the set near 250 MB.
+# prores_ks profiles: 0 Proxy, 1 LT, 2 422, 3 HQ, 4 4444, 5 4444 XQ.
+
+[[file]]
+name = "prores_proxy.mov"
+video_size = "1920x1080"
+video_rate = "25"
+duration_s = 3.0
+burn_in = true
+args = ["-c:v", "prores_ks", "-profile:v", "0", "-pix_fmt", "yuv422p10le", "-vendor", "apl0"]
+
+[file.expect]
+frame_count = 75
+frame_rate = "25/1"
+profile = "Proxy"
+pix_fmt = "yuv422p10le"
+interlaced = false
+
+[[file]]
+name = "prores_lt.mov"
+video_size = "1920x1080"
+video_rate = "25"
+duration_s = 3.0
+burn_in = true
+args = ["-c:v", "prores_ks", "-profile:v", "1", "-pix_fmt", "yuv422p10le", "-vendor", "apl0"]
+
+[file.expect]
+frame_count = 75
+frame_rate = "25/1"
+profile = "LT"
+pix_fmt = "yuv422p10le"
+interlaced = false
+
+[[file]]
+name = "prores_422.mov"
+video_size = "1920x1080"
+video_rate = "25"
+duration_s = 3.0
+burn_in = true
+args = ["-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le", "-vendor", "apl0"]
+
+[file.expect]
+frame_count = 75
+frame_rate = "25/1"
+profile = "Standard"
+pix_fmt = "yuv422p10le"
+interlaced = false
+
+[[file]]
+name = "prores_hq.mov"
+video_size = "1920x1080"
+video_rate = "25"
+duration_s = 3.0
+burn_in = true
+args = ["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", "-vendor", "apl0"]
+
+[file.expect]
+frame_count = 75
+frame_rate = "25/1"
+profile = "HQ"
+pix_fmt = "yuv422p10le"
+interlaced = false
+
+# The decoder gives 12-bit samples for 4444, whatever the encoder took.
+[[file]]
+name = "prores_4444.mov"
+video_size = "1920x1080"
+video_rate = "25"
+duration_s = 3.0
+burn_in = true
+args = ["-c:v", "prores_ks", "-profile:v", "4", "-pix_fmt", "yuv444p10le", "-vendor", "apl0"]
+
+[file.expect]
+frame_count = 75
+frame_rate = "25/1"
+profile = "4444"
+pix_fmt = "yuv444p12le"
+interlaced = false
+
+[[file]]
+name = "prores_4444_alpha.mov"
+video_size = "1920x1080"
+video_rate = "25"
+duration_s = 3.0
+burn_in = true
+alpha = true
+args = ["-c:v", "prores_ks", "-profile:v", "4", "-pix_fmt", "yuva444p10le", "-alpha_bits", "16", "-vendor", "apl0"]
+
+[file.expect]
+frame_count = 75
+frame_rate = "25/1"
+profile = "4444"
+pix_fmt = "yuva444p12le"
+interlaced = false
+
+[[file]]
+name = "prores_4444xq.mov"
+video_size = "1920x1080"
+video_rate = "25"
+duration_s = 3.0
+burn_in = true
+args = ["-c:v", "prores_ks", "-profile:v", "5", "-pix_fmt", "yuv444p10le", "-vendor", "apl0"]
+
+[file.expect]
+frame_count = 75
+frame_rate = "25/1"
+profile = "XQ"
+pix_fmt = "yuv444p12le"
+interlaced = false
+
+# Two fields per frame, top field first. 25 frames are 50 fields.
+[[file]]
+name = "prores_hq_interlaced.mov"
+video_size = "1920x1080"
+video_rate = "25"
+duration_s = 3.0
+burn_in = true
+video_filter = "setfield=tff"
+args = ["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", "-flags", "+ildct+ilme", "-vendor", "apl0"]
+
+[file.expect]
+frame_count = 75
+frame_rate = "25/1"
+profile = "HQ"
+pix_fmt = "yuv422p10le"
+interlaced = true
+
+# DCI 2K flat: 1998 is not a multiple of 16, so the last macroblock column is partial.
+[[file]]
+name = "prores_hq_1998x1080.mov"
+video_size = "1998x1080"
+video_rate = "25"
+duration_s = 3.0
+burn_in = true
+args = ["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", "-vendor", "apl0"]
+
+[file.expect]
+frame_count = 75
+frame_rate = "25/1"
+profile = "HQ"
+pix_fmt = "yuv422p10le"
+interlaced = false

@@ -1,0 +1,241 @@
+use anyplay_decklink_client::install::*;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+const BODY: &[u8] = b"pretend this is the helper program";
+
+fn hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+#[derive(Default)]
+struct Fake {
+    files: Mutex<HashMap<String, Vec<u8>>>,
+    calls: AtomicUsize,
+    urls: Mutex<Vec<String>>,
+}
+
+impl Fetch for Fake {
+    fn get(&self, url: &str, _max: u64) -> Result<Vec<u8>, FetchError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.urls.lock().unwrap().push(url.to_owned());
+        self.files
+            .lock()
+            .unwrap()
+            .get(url)
+            .cloned()
+            .ok_or_else(|| FetchError("not found".into()))
+    }
+}
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(tag: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("anyplay-install-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Self(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn release(body: &[u8], published_sum: &str) -> (Arc<Fake>, Release) {
+    let release = Release::new("1.2.3", "macos-aarch64");
+    let fake = Arc::new(Fake::default());
+    fake.files
+        .lock()
+        .unwrap()
+        .insert(release.asset_url(), body.to_vec());
+    fake.files.lock().unwrap().insert(
+        release.checksum_url(),
+        format!("{published_sum}  {}\n", release.asset_name()).into_bytes(),
+    );
+    (fake, release)
+}
+
+fn plugin(dir: &Scratch, fake: &Arc<Fake>, release: Release) -> Plugin {
+    Plugin::new(dir.0.join("decklink"), release, fake.clone())
+}
+
+#[test]
+fn install_downloads_nothing_until_the_box_is_checked() {
+    let dir = Scratch::new("nothing");
+    let (fake, release) = release(BODY, &hex(BODY));
+    let p = plugin(&dir, &fake, release);
+    assert_eq!(p.state(), PluginState::NotInstalled);
+    p.refresh();
+    let _ = p.helper_path();
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+    assert!(!dir.0.exists(), "reading the state made a folder");
+    p.set_checked(false);
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn install_checks_the_sha256_before_it_installs() {
+    let dir = Scratch::new("ok");
+    let (fake, release) = release(BODY, &hex(BODY));
+    let p = plugin(&dir, &fake, release.clone());
+    p.set_checked(true);
+    assert_eq!(
+        p.state(),
+        PluginState::Installed {
+            version: "1.2.3".into()
+        }
+    );
+    let path = p.helper_path().expect("installed");
+    assert_eq!(std::fs::read(&path).unwrap(), BODY);
+    assert!(
+        fake.urls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|u| u.starts_with("https://"))
+    );
+    assert!(
+        release
+            .asset_url()
+            .contains("sethdotfm/anyplay/releases/download/")
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o111,
+            0o111
+        );
+    }
+    // A new Plugin on the same folder sees the install, with no download.
+    let (fake2, release2) = release_with_no_files();
+    let again = plugin(&dir, &fake2, release2);
+    again.refresh();
+    assert_eq!(again.state(), p.state());
+    assert_eq!(fake2.calls.load(Ordering::SeqCst), 0);
+}
+
+fn release_with_no_files() -> (Arc<Fake>, Release) {
+    (
+        Arc::new(Fake::default()),
+        Release::new("1.2.3", "macos-aarch64"),
+    )
+}
+
+#[test]
+fn install_fails_on_a_checksum_mismatch_and_leaves_nothing() {
+    let dir = Scratch::new("bad");
+    let (fake, release) = release(BODY, &hex(b"some other file"));
+    let p = plugin(&dir, &fake, release);
+    p.set_checked(true);
+    match p.state() {
+        PluginState::Failed { reason } => assert!(reason.contains("checksum"), "{reason}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(p.helper_path().is_none());
+    assert!(!dir.0.join("decklink").exists(), "files left behind");
+    let leftovers: Vec<_> = std::fs::read_dir(&dir.0)
+        .map(|d| d.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[test]
+fn install_fails_in_plain_words_when_the_download_fails() {
+    let dir = Scratch::new("net");
+    let fake = Arc::new(Fake::default());
+    let p = plugin(&dir, &fake, Release::new("1.2.3", "macos-aarch64"));
+    p.set_checked(true);
+    match p.state() {
+        PluginState::Failed { reason } => assert!(reason.contains("download"), "{reason}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!dir.0.exists());
+}
+
+#[test]
+fn install_refuses_a_checksum_file_that_is_not_a_sha256() {
+    let dir = Scratch::new("junk");
+    let (fake, release) = release(BODY, "not-hex");
+    let p = plugin(&dir, &fake, release);
+    p.set_checked(true);
+    assert!(matches!(p.state(), PluginState::Failed { .. }));
+    assert!(!dir.0.exists());
+}
+
+#[test]
+fn install_refuses_a_download_that_is_not_https() {
+    assert!(
+        Release::new("1.2.3", "macos-aarch64")
+            .asset_url()
+            .starts_with("https://github.com/")
+    );
+    let err = HttpsFetch.get("http://example.com/x", 10).unwrap_err();
+    assert!(err.0.contains("HTTPS"), "{}", err.0);
+}
+
+#[test]
+fn uncheck_removes_the_helper() {
+    let dir = Scratch::new("remove");
+    let (fake, release) = release(BODY, &hex(BODY));
+    let p = plugin(&dir, &fake, release);
+    p.set_checked(true);
+    assert!(p.helper_path().is_some());
+    p.set_checked(false);
+    assert_eq!(p.state(), PluginState::NotInstalled);
+    assert!(p.helper_path().is_none());
+    assert!(!dir.0.join("decklink").exists());
+    // Removing again is not an error.
+    p.set_checked(false);
+    assert_eq!(p.state(), PluginState::NotInstalled);
+}
+
+#[test]
+fn a_damaged_install_counts_as_not_installed() {
+    let dir = Scratch::new("damaged");
+    let (fake, release) = release(BODY, &hex(BODY));
+    let p = plugin(&dir, &fake, release);
+    p.set_checked(true);
+    std::fs::remove_file(p.helper_path().unwrap()).unwrap();
+    p.refresh();
+    assert_eq!(p.state(), PluginState::NotInstalled);
+}
+
+#[test]
+fn the_data_folder_follows_the_platform() {
+    let env = |pairs: &'static [(&'static str, &'static str)]| {
+        move |k: &str| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| (*v).to_owned())
+        }
+    };
+    let mac = data_dir_for("macos", env(&[("HOME", "/Users/op")])).unwrap();
+    assert_eq!(
+        mac,
+        PathBuf::from("/Users/op/Library/Application Support/AnyPlay/plugins/decklink")
+    );
+    let win = data_dir_for(
+        "windows",
+        env(&[("LOCALAPPDATA", r"C:\Users\op\AppData\Local")]),
+    )
+    .unwrap();
+    assert!(
+        win.ends_with("AnyPlay/plugins/decklink") || win.ends_with(r"AnyPlay\plugins\decklink")
+    );
+    assert_eq!(data_dir_for("macos", env(&[("HOME", "")])), None);
+    assert_eq!(platform_asset("macos", "aarch64"), Some("macos-aarch64"));
+    assert_eq!(platform_asset("windows", "x86_64"), Some("windows-x64"));
+    assert_eq!(platform_asset("linux", "x86_64"), None);
+}

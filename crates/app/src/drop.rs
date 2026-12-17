@@ -23,5 +23,9 @@ pub fn hover(ctx: &Context, pointer: impl FnOnce() -> Option<Pos2>) -> Option<Dr
 pub fn native_pointer(ctx: &Context) -> Option<Pos2> {
     let cursor = pointer::cursor_native()?;
     let (inner, ppp) = ctx.input(|i| (i.viewport().inner_rect, i.pixels_per_point));
-    Some(pointer::in_window(cursor, inner?, ppp))
+    Some(pointer::in_window(
+        cursor,
+        inner?,
+        pointer::native_units_per_point(ppp),
+    ))
 }

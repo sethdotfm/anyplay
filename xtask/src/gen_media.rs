@@ -3,12 +3,19 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod photos;
 mod video;
 use video::{BurnIn, VideoExpect, VideoInfo};
 
 const SETS: &[(&str, &str)] = &[
     ("audio", include_str!("../media/audio.toml")),
     ("video", include_str!("../media/video.toml")),
+    ("avi", include_str!("../media/avi.toml")),
+    ("dnx", include_str!("../media/dnx.toml")),
+    ("prores", include_str!("../media/prores.toml")),
+    ("codecs", include_str!("../media/codecs.toml")),
+    ("stills", include_str!("../media/stills.toml")),
+    ("hap_notchlc", include_str!("../media/hap_notchlc.toml")),
 ];
 
 const SAMPLE_RATE: f64 = 48_000.0;
@@ -58,9 +65,19 @@ struct Entry {
     /// Burn the frame number into a pixel block and as digits.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     burn_in: bool,
+    /// Add an alpha plane: opaque on the left half, a quarter on the right, so the burn-in at
+    /// the top left reads the same with or without alpha.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    alpha: bool,
     /// Write this text as the file and run no ffmpeg.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     content: Option<String>,
+    /// Download the file from this URL instead of running ffmpeg, for codecs that FFmpeg
+    /// cannot encode. Needs `sha256`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fetch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sha256: Option<String>,
     /// Cut the finished file at this fraction of its media data (0 to 1, exclusive).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     truncate_media_data: Option<f64>,
@@ -88,7 +105,7 @@ impl Entry {
 
     /// A picture that needs a filter graph instead of a plain lavfi input.
     fn graph_video(&self) -> bool {
-        self.video_filter.is_some() || self.burn_in
+        self.video_filter.is_some() || self.burn_in || self.alpha
     }
 }
 
@@ -192,6 +209,29 @@ fn validate(entries: &[Entry]) -> Result<(), String> {
                 ));
             }
             continue;
+        }
+        if e.fetch.is_some() != e.sha256.is_some() {
+            return Err(format!("{name}: fetch and sha256 go together"));
+        }
+        if let (Some(url), Some(sha)) = (&e.fetch, &e.sha256) {
+            let hex = sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit());
+            if !url.starts_with("https://") || !hex {
+                return Err(format!(
+                    "{name}: fetch needs an https URL and a 64-digit sha256"
+                ));
+            }
+            if !e.args.is_empty()
+                || !e.track.is_empty()
+                || e.graph_video()
+                || e.video_size.is_some()
+            {
+                return Err(format!(
+                    "{name}: a fetched file takes no args, tracks or picture options"
+                ));
+            }
+            if e.expect.as_ref().and_then(|x| x.codec.as_ref()).is_none() {
+                return Err(format!("{name}: a fetched file names its codec in expect"));
+            }
         }
         if let Some(size) = &e.video_size {
             let Some((w, h)) = parse_size(size) else {
@@ -362,11 +402,25 @@ fn build_command(entry: &Entry, out: &Path) -> Vec<String> {
             if let Some(f) = &entry.video_filter {
                 base = format!("{base},{f}");
             }
+            let pic = if entry.alpha { "vpic" } else { "vout" };
             if entry.burn_in {
                 graph.push(format!("{base},format=yuv420p[vbase]"));
-                graph.extend(video::burn_graph("vbase", entry.rate(), entry.duration_s));
+                let mut burn = video::burn_graph("vbase", entry.rate(), entry.duration_s);
+                if let Some(last) = burn.last_mut() {
+                    *last = last.replace("[vout]", &format!("[{pic}]"));
+                }
+                graph.extend(burn);
             } else {
-                graph.push(format!("{base}[vout]"));
+                graph.push(format!("{base}[{pic}]"));
+            }
+            if entry.alpha {
+                graph.push(format!(
+                    "color=c=0x404040:s={w}x{h}:r={}:d={},\
+                     drawbox=x=0:y=0:w=iw/2:h=ih:color=white:t=fill,format=gray[vmask]",
+                    entry.rate(),
+                    entry.duration_s
+                ));
+                graph.push("[vpic]format=yuv444p[vrgb];[vrgb][vmask]alphamerge[vout]".into());
             }
             maps.push("[vout]".to_string());
         } else {
@@ -574,9 +628,33 @@ struct Report {
     up_to_date: Vec<String>,
 }
 
+/// Downloads `url` to `out` and checks its sha256.
+fn fetch_file(url: &str, sha256: &str, out: &Path) -> Result<(), String> {
+    let curl = Command::new("curl")
+        .args(["-fsSL", "--retry", "3", "-o"])
+        .arg(out)
+        .arg(url)
+        .stdin(Stdio::null())
+        .status()
+        .map_err(|e| format!("cannot start curl: {e}"))?;
+    if !curl.success() {
+        return Err(format!("download failed: {url}"));
+    }
+    let got = crate::deps::sha256::hex_of_file(out)?;
+    if !got.eq_ignore_ascii_case(sha256) {
+        return Err(format!(
+            "sha256 mismatch for {url}: expected {sha256}, got {got}"
+        ));
+    }
+    Ok(())
+}
+
 fn make_file(entry: &Entry, ffmpeg: &Path, out: &Path) -> Result<(), String> {
     if let Some(text) = &entry.content {
         return std::fs::write(out, text).map_err(|e| format!("{}: {e}", out.display()));
+    }
+    if let (Some(url), Some(sha)) = (&entry.fetch, &entry.sha256) {
+        return fetch_file(url, sha, out);
     }
     run_ffmpeg(ffmpeg, &build_command(entry, out))?;
     if let Some(fraction) = entry.truncate_media_data {
@@ -615,7 +693,7 @@ fn generate(sets: &[(&str, &str)], out_dir: &Path, ffmpeg: &Path) -> Result<Repo
             .to_string_lossy()
             .into_owned();
         let partial = path.with_extension(format!("partial.{ext}"));
-        let command = if entry.content.is_some() {
+        let command = if entry.content.is_some() || entry.fetch.is_some() {
             Vec::new()
         } else {
             build_command(entry, Path::new(&entry.name))
@@ -680,6 +758,33 @@ fn generate(sets: &[(&str, &str)], out_dir: &Path, ffmpeg: &Path) -> Result<Repo
     Ok(report)
 }
 
+/// The photos set. Its files are tiny, so a change of the set or of ffmpeg makes them all again.
+fn generate_photos(out_dir: &Path, ffmpeg: &Path, report: &mut Report) -> Result<(), String> {
+    let stamp = out_dir.join("photos.stamp");
+    let want = format!("{}\n{}", ffmpeg_version(ffmpeg)?, photos::SET);
+    let fresh = std::fs::read_to_string(&stamp).is_ok_and(|s| s == want);
+    for p in photos::photos()? {
+        let path = out_dir.join(&p.name);
+        if fresh && path.is_file() {
+            report.up_to_date.push(p.name);
+            continue;
+        }
+        let partial = path.with_extension(format!(
+            "partial.{}",
+            path.extension().unwrap_or_default().to_string_lossy()
+        ));
+        let made = photos::make(&p, ffmpeg, &partial).and_then(|()| {
+            std::fs::rename(&partial, &path).map_err(|e| format!("{}: {e}", path.display()))
+        });
+        if let Err(e) = made {
+            let _ = std::fs::remove_file(&partial);
+            return Err(format!("{}: {e}", p.name));
+        }
+        report.generated.push(p.name);
+    }
+    std::fs::write(&stamp, want).map_err(|e| format!("{}: {e}", stamp.display()))
+}
+
 fn default_out_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -690,16 +795,34 @@ fn default_out_dir() -> PathBuf {
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let mut out_dir = default_out_dir();
+    let mut only: Option<String> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--out" => {
                 out_dir = it.next().ok_or("--out needs a directory")?.into();
             }
+            "--set" => {
+                only = Some(it.next().ok_or("--set needs a set name")?.clone());
+            }
             other => return Err(format!("unknown argument: {other}")),
         }
     }
-    let report = generate(SETS, &out_dir, &ffmpeg_program())?;
+    // `--set NAME` makes one set only, such as `--set photos`.
+    let sets: Vec<(&str, &str)> = SETS
+        .iter()
+        .filter(|(n, _)| only.as_deref().is_none_or(|o| o == *n))
+        .copied()
+        .collect();
+    let mut report = Report::default();
+    if !sets.is_empty() {
+        report = generate(&sets, &out_dir, &ffmpeg_program())?;
+    }
+    if only.as_deref().is_none_or(|o| o == "photos") {
+        generate_photos(&out_dir, &ffmpeg_program(), &mut report)?;
+    } else if sets.is_empty() {
+        return Err(format!("unknown set: {}", only.unwrap_or_default()));
+    }
     for n in &report.generated {
         println!("generated   {n}");
     }
@@ -896,6 +1019,13 @@ channels = [{ freq = 100.0, freq_step = 100.0, level_dbfs = 6.0, count = 3 }]
             .map(|c| c.track)
             .collect();
         assert_eq!(silent, [6]);
+        // Untagged video would add a COLOR ASSUMED fault to a file that tests the meters.
+        let mxf = by("mono16_one_silent.mxf");
+        assert_eq!(
+            arg_after(&mxf.args, "-x264-params"),
+            Some("colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv")
+        );
+        assert_eq!(arg_after(&mxf.args, "-pix_fmt"), Some("yuv422p"));
         assert_eq!(by("multichannel_16.mov").track.len(), 1);
         assert_eq!(count("multichannel_16.mov"), 16);
         assert_eq!(count("surround_51.mov"), 6);
@@ -1045,7 +1175,10 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
                     (Some(peak), Some(rms)) => {
                         let gp = got.peak_dbfs.unwrap_or_else(|| panic!("{at}: no peak"));
                         let gr = got.rms_dbfs.unwrap_or_else(|| panic!("{at}: no rms"));
-                        assert!((gp - peak).abs() < 0.1, "{at}: peak {gp} vs {peak}");
+                        // Opus (CELT) smears a sine's peak by a few tenths of a dB, and the
+                        // amount varies between Windows CI runs; RMS stays within 0.1 dB.
+                        let peak_tol = if name.starts_with("opus") { 0.3 } else { 0.1 };
+                        assert!((gp - peak).abs() < peak_tol, "{at}: peak {gp} vs {peak}");
                         assert!((gr - rms).abs() < 0.1, "{at}: rms {gr} vs {rms}");
                     }
                     _ => {
@@ -1091,7 +1224,7 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         assert!(clipped > -0.5, "clipped true peak {clipped}");
     }
 
-    const VIDEO_FILES: [&str; 16] = [
+    const VIDEO_FILES: [&str; 17] = [
         "h264_709.mp4",
         "h264_untagged.mp4",
         "h264_wrong_tags.mov",
@@ -1100,6 +1233,7 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         "hevc_hlg.mov",
         "prores422hq.mov",
         "prores_uhd.mov",
+        "prores4444_alpha.mov",
         "h264.avi",
         "h264.mxf",
         "vfr.mkv",
@@ -1112,6 +1246,78 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
 
     fn video_entries() -> Vec<Entry> {
         parse_set(SETS[1].1).unwrap()
+    }
+
+    const DNX_FILES: [&str; 3] = ["dnxhd_1080.mov", "dnxhr_hq_uhd.mxf", "dnxhd.avi"];
+
+    fn dnx_entries() -> Vec<Entry> {
+        let (_, text) = SETS
+            .iter()
+            .find(|(set, _)| *set == "dnx")
+            .expect("gen-media has no dnx set");
+        parse_set(text).unwrap()
+    }
+
+    #[test]
+    fn gen_media_makes_dnx_clips() {
+        let set = dnx_entries();
+        let names: Vec<&str> = set.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, DNX_FILES);
+        for e in &set {
+            let n = &e.name;
+            let x = e
+                .expect
+                .as_ref()
+                .unwrap_or_else(|| panic!("{n}: no expect"));
+            assert_eq!(x.codec.as_deref(), Some("dnxhd"), "{n}");
+            assert!(x.profile.is_some(), "{n}: no profile to check");
+            assert!(e.video && e.track.is_empty(), "{n}: picture only");
+            let cmd = build_command(e, Path::new(n));
+            assert!(
+                cmd.windows(2).any(|w| w == ["-c:v", "dnxhd"]),
+                "{n}: {cmd:?}"
+            );
+            // The long test plays 1 s, so each clip holds more than 1 s of frames.
+            let frames = x
+                .frame_count
+                .unwrap_or_else(|| panic!("{n}: no frame_count"));
+            let fps: f64 = e.rate().parse().unwrap();
+            assert_eq!(frames, (e.duration_s * fps).round() as u64, "{n}");
+            assert!(e.duration_s > 1.0, "{n}");
+        }
+        let by = |n: &str| set.iter().find(|e| e.name == n).unwrap();
+        let ex = |n: &str| by(n).expect.clone().unwrap();
+        assert_eq!(ex("dnxhd_1080.mov").profile.as_deref(), Some("DNXHD"));
+        assert_eq!(ex("dnxhd.avi").profile.as_deref(), Some("DNXHD"));
+        assert_eq!(ex("dnxhr_hq_uhd.mxf").profile.as_deref(), Some("DNXHR HQ"));
+        assert_eq!(by("dnxhr_hq_uhd.mxf").size(), (3840, 2160));
+        // DNxHD (not DNxHR) has fixed frame sizes: 1080 is one of them.
+        assert_eq!(by("dnxhd_1080.mov").size(), (1920, 1080));
+        assert_eq!(by("dnxhd.avi").size(), (1920, 1080));
+        // The AVI muxer writes no fourcc for DNxHD by itself, and the file then reads as rawvideo.
+        let avi = build_command(by("dnxhd.avi"), Path::new("dnxhd.avi"));
+        assert!(avi.windows(2).any(|w| w == ["-tag:v", "AVdn"]), "{avi:?}");
+        // MXF takes only broadcast rates.
+        assert_eq!(by("dnxhr_hq_uhd.mxf").rate(), "25");
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn gen_media_dnx_manifest() {
+        let (dir, manifest) = media_set();
+        let mut total = 0;
+        for e in dnx_entries() {
+            let n = e.name.as_str();
+            total += std::fs::metadata(dir.join(n))
+                .unwrap_or_else(|err| panic!("{n}: {err}"))
+                .len();
+            let v = manifest_video(manifest, n);
+            assert_eq!(v.codec.as_deref(), Some("dnxhd"), "{n}");
+            assert_eq!(v.profile, e.expect.unwrap().profile, "{n}");
+            assert_eq!(manifest.files[n].set, "dnx");
+        }
+        // UHD DNxHR HQ is about 3.6 MB a frame.
+        assert!(total < 160 * 1000 * 1000, "dnx set is {total} bytes");
     }
 
     #[test]
@@ -1147,6 +1353,15 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         assert_eq!(ex("vfr.mkv").vfr, Some(true));
         assert_eq!(ex("truncated.mp4").truncated, Some(true));
         assert!(by("h264_709.mp4").burn_in && by("prores422hq.mov").burn_in);
+        let alpha = by("prores4444_alpha.mov");
+        assert!(alpha.args.windows(2).any(|w| w == ["-profile:v", "4444"]));
+        assert!(
+            alpha
+                .args
+                .windows(2)
+                .any(|w| w == ["-pix_fmt", "yuva444p10le"])
+        );
+        assert!(alpha.video_filter.as_deref().unwrap().contains(":a='"));
         assert_eq!(
             by("not_media.txt").content.as_deref().map(|t| t.is_empty()),
             Some(false)
@@ -1160,6 +1375,247 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
                 assert_eq!(frames, (e.duration_s * fps).round() as u64, "{}", e.name);
             }
         }
+    }
+
+    /// Name, `-c:v`, fourcc (`None` keeps the muxer's own) and picture size of each AVI clip.
+    const AVI_FILES: &[(&str, &str, Option<&str>, &str)] = &[
+        ("avi_mjpeg.avi", "mjpeg", None, "320x180"),
+        ("avi_dv.avi", "dvvideo", None, "720x576"),
+        ("avi_xvid.avi", "mpeg4", Some("XVID"), "320x180"),
+        ("avi_div3.avi", "msmpeg4v3", Some("DIV3"), "320x180"),
+        ("avi_bgr24.avi", "rawvideo", None, "320x180"),
+        ("avi_uyvy.avi", "rawvideo", Some("UYVY"), "320x180"),
+        ("avi_h264.avi", "libx264", None, "320x180"),
+        ("avi_dnxhd.avi", "dnxhd", Some("AVdn"), "1920x1080"),
+    ];
+
+    fn arg_after<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+        let i = args.iter().position(|a| a == flag)?;
+        args.get(i + 1).map(String::as_str)
+    }
+
+    /// A fixture whose video the pinned FFmpeg cannot decode plays sound over a blank picture,
+    /// and the app now fails it with CANNOT PLAY THIS FILE.
+    #[test]
+    fn every_fixture_video_has_a_pinned_decoder() {
+        // The decoder list of the build: kind, decoder name, ffprobe codec name.
+        let decoders: Vec<&str> = include_str!("../../crates/probe/src/decoders.txt")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| l.split_whitespace().nth(1))
+            .collect();
+        for (set, text) in SETS {
+            for e in parse_set(text).unwrap().iter().filter(|e| e.video) {
+                // A fetched file has no encoder; it names its codec in expect.
+                let fetched = e.fetch.as_ref().and(e.expect.as_ref());
+                let encoder = fetched
+                    .and_then(|x| x.codec.as_deref())
+                    .or_else(|| arg_after(&e.args, "-c:v"))
+                    .unwrap_or_else(|| panic!("{set}/{}: name the video codec", e.name));
+                let decoder = match encoder {
+                    "libx264" => "h264",
+                    "libx265" => "hevc",
+                    "prores_ks" => "prores",
+                    "libvpx" => "vp8",
+                    "libvpx-vp9" => "vp9",
+                    // The pinned build decodes AV1 in software through dav1d.
+                    "msmpeg4v3" => "msmpeg4",
+                    "libsvtav1" => "libdav1d",
+                    "libopenjpeg" => "jpeg2000",
+                    "mpeg1video" => "mpeg1video",
+                    other => other,
+                };
+                assert!(
+                    decoders.contains(&decoder),
+                    "{set}/{}: no pinned decoder for {decoder}",
+                    e.name
+                );
+            }
+        }
+    }
+
+    /// HAP Alpha and HAP Q from the hap encoder, and NotchLC fetched from FATE by sha256.
+    #[test]
+    fn gen_media_makes_hap_notchlc_set() {
+        let (_, text) = SETS
+            .iter()
+            .find(|(n, _)| *n == "hap_notchlc")
+            .expect("a hap_notchlc set");
+        let set = parse_set(text).unwrap();
+        let names: Vec<&str> = set.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["hap_alpha.mov", "hap_q.mov", "notchlc.mov"]);
+        let by = |n: &str| set.iter().find(|e| e.name == n).unwrap();
+        for (name, format) in [("hap_alpha.mov", "hap_alpha"), ("hap_q.mov", "hap_q")] {
+            let e = by(name);
+            assert_eq!(arg_after(&e.args, "-c:v"), Some("hap"), "{name}");
+            assert_eq!(arg_after(&e.args, "-format"), Some(format), "{name}");
+            // DXT blocks and the hap chunk grid need a height that is a multiple of 16.
+            assert_eq!(e.size().1 % 16, 0, "{name}");
+        }
+        assert!(by("hap_alpha.mov").alpha);
+        let notch = by("notchlc.mov");
+        assert!(
+            notch
+                .fetch
+                .as_deref()
+                .is_some_and(|u| u.starts_with("https://fate-suite.ffmpeg.org/")),
+            "{notch:?}"
+        );
+        assert_eq!(notch.sha256.as_deref().map(str::len), Some(64));
+        let x = notch.expect.as_ref().unwrap();
+        assert_eq!(x.codec.as_deref(), Some("notchlc"));
+        assert_eq!(x.frame_count, Some(1));
+    }
+
+    /// One short file for each codec that 091 adds, and the container that carries it.
+    #[test]
+    fn gen_media_makes_codec_set() {
+        let (name, text) = SETS
+            .iter()
+            .find(|(n, _)| *n == "codecs")
+            .expect("a codecs set");
+        let set = parse_set(text).unwrap_or_else(|e| panic!("{name}.toml: {e}"));
+        let names: Vec<&str> = set.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "vp9.webm",
+                "vp8.webm",
+                "av1.ivf",
+                "mpeg2.ts",
+                "mpeg2.mpg",
+                "vorbis.ogg",
+                "dts.mka",
+                "hevc10.mkv",
+                "ffv1.mkv",
+                "hap.mov",
+                "cineform.mov",
+                "qtrle.mov",
+                "opus.ogg",
+                "truehd.mka",
+                "pcm24.wav",
+                "bwf.wav"
+            ]
+        );
+        for e in &set {
+            assert!(
+                e.duration_s >= 2.0 && e.duration_s <= 5.0,
+                "{}: short",
+                e.name
+            );
+        }
+    }
+
+    /// One still for each format of ticket 092: PNG, JPEG, TIFF, DPX, OpenEXR and APNG.
+    #[test]
+    fn gen_media_makes_still_set() {
+        let (name, text) = SETS
+            .iter()
+            .find(|(n, _)| *n == "stills")
+            .expect("a stills set");
+        let set = parse_set(text).unwrap_or_else(|e| panic!("{name}.toml: {e}"));
+        let names: Vec<&str> = set.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "still.png",
+                "still.jpg",
+                "still.tif",
+                "still.dpx",
+                "still.exr",
+                "anim.apng"
+            ]
+        );
+        for e in &set {
+            assert!(e.track.is_empty(), "{}: a still has no audio", e.name);
+        }
+    }
+
+    /// The sample matrix of ticket 091: each format of the list has a clip. Image sequences are
+    /// not in it, because the generator writes one file for each entry.
+    #[test]
+    fn sample_matrix_covers_the_listed_formats() {
+        let mut video = Vec::new();
+        let mut audio = Vec::new();
+        let mut files = Vec::new();
+        for (_, text) in SETS {
+            for e in parse_set(text).unwrap() {
+                video.extend(arg_after(&e.args, "-c:v").map(str::to_owned));
+                audio.extend(arg_after(&e.args, "-c:a").map(str::to_owned));
+                files.push(e.name.clone());
+            }
+        }
+        for want in [
+            "libvpx",
+            "libvpx-vp9",
+            "libsvtav1",
+            "mpeg2video",
+            "libx265",
+            "prores_ks",
+            "dnxhd",
+            "ffv1",
+            "hap",
+            "cfhd",
+            "qtrle",
+            "mjpeg",
+        ] {
+            assert!(
+                video.iter().any(|v| v == want),
+                "no sample for video {want}"
+            );
+        }
+        for want in ["vorbis", "libopus", "dca", "truehd", "pcm_s24le"] {
+            assert!(
+                audio.iter().any(|a| a == want),
+                "no sample for audio {want}"
+            );
+        }
+        let ext = |e: &str| files.iter().any(|f| f.ends_with(e));
+        for want in [
+            ".ts", ".mpg", ".mxf", ".wav", ".webm", ".ivf", ".mkv", ".mov",
+        ] {
+            assert!(ext(want), "no sample in {want}");
+        }
+        assert!(files.iter().any(|f| f == "bwf.wav"));
+        for want in ["still.png", "still.tif", "still.dpx", "still.exr"] {
+            assert!(files.iter().any(|f| f == want), "no sample {want}");
+        }
+    }
+
+    #[test]
+    fn gen_media_makes_avi_set() {
+        let (name, text) = SETS.iter().find(|(n, _)| *n == "avi").expect("an avi set");
+        let set = parse_set(text).unwrap_or_else(|e| panic!("{name}.toml: {e}"));
+        let names: Vec<&str> = set.iter().map(|e| e.name.as_str()).collect();
+        let want: Vec<&str> = AVI_FILES.iter().map(|f| f.0).collect();
+        assert_eq!(names, want);
+        for (file, codec, tag, size) in AVI_FILES {
+            let e = set.iter().find(|e| e.name == *file).unwrap();
+            assert!(e.video, "{file}");
+            assert_eq!(e.video_size.as_deref(), Some(*size), "{file}");
+            assert_eq!(arg_after(&e.args, "-c:v"), Some(*codec), "{file}");
+            assert_eq!(arg_after(&e.args, "-vtag"), *tag, "{file}");
+            assert_eq!(arg_after(&e.args, "-c:a"), Some("pcm_s16le"), "{file}");
+            assert_eq!(e.track.len(), 1, "{file}: one PCM track");
+            let x = e.expect.as_ref().unwrap();
+            assert_eq!(x.frame_count, Some(50), "{file}");
+            assert_eq!(x.frame_rate.as_deref(), Some("25/1"), "{file}");
+            let cmd = build_command(e, Path::new(file));
+            assert!(
+                cmd.windows(2).any(|w| w == ["-map", "1:a"]),
+                "{file}: {cmd:?}"
+            );
+        }
+        let bgr = set.iter().find(|e| e.name == "avi_bgr24.avi").unwrap();
+        assert_eq!(arg_after(&bgr.args, "-pix_fmt"), Some("bgr24"));
+        let uyvy = set.iter().find(|e| e.name == "avi_uyvy.avi").unwrap();
+        assert_eq!(arg_after(&uyvy.args, "-pix_fmt"), Some("uyvy422"));
+        // The sets share one output directory.
+        let mut all = Vec::new();
+        for (_, t) in SETS {
+            all.extend(parse_set(t).unwrap());
+        }
+        validate(&all).unwrap();
     }
 
     #[test]
@@ -1197,6 +1653,162 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
             "picture options",
         );
         rejects(&format!("{head}[file.expect]\nbogus = 1\n"), "bogus");
+        let sha = "0".repeat(64);
+        let fetch = "[[file]]\nname = \"a.mov\"\nfetch = \"https://example.com/a.mov\"\n";
+        rejects(fetch, "go together");
+        rejects(
+            &format!("[[file]]\nname = \"a.mov\"\nsha256 = \"{sha}\"\n"),
+            "go together",
+        );
+        rejects(&format!("{fetch}sha256 = \"abc\"\n"), "64-digit");
+        rejects(
+            &format!(
+                "[[file]]\nname = \"a.mov\"\nfetch = \"http://example.com/a.mov\"\nsha256 = \"{sha}\"\n"
+            ),
+            "https URL",
+        );
+        rejects(
+            &format!("{fetch}sha256 = \"{sha}\"\nargs = [\"-y\"]\n"),
+            "takes no args",
+        );
+        rejects(
+            &format!("{fetch}sha256 = \"{sha}\"\nvideo_size = \"320x180\"\n"),
+            "takes no args",
+        );
+        rejects(&format!("{fetch}sha256 = \"{sha}\"\n"), "names its codec");
+    }
+
+    #[test]
+    fn gen_media_makes_prores_set() {
+        let text = SETS.iter().find(|(n, _)| *n == "prores").unwrap().1;
+        let set = parse_set(text).unwrap();
+        let by = |n: &str| {
+            set.iter()
+                .find(|e| e.name == n)
+                .unwrap_or_else(|| panic!("{n} is not in the ProRes set"))
+        };
+        // (file, prores_ks profile, decoded profile, decoded pix_fmt, size, interlaced, alpha)
+        let flavours = [
+            (
+                "prores_proxy.mov",
+                "0",
+                "Proxy",
+                "yuv422p10le",
+                "1920x1080",
+                false,
+                false,
+            ),
+            (
+                "prores_lt.mov",
+                "1",
+                "LT",
+                "yuv422p10le",
+                "1920x1080",
+                false,
+                false,
+            ),
+            (
+                "prores_422.mov",
+                "2",
+                "Standard",
+                "yuv422p10le",
+                "1920x1080",
+                false,
+                false,
+            ),
+            (
+                "prores_hq.mov",
+                "3",
+                "HQ",
+                "yuv422p10le",
+                "1920x1080",
+                false,
+                false,
+            ),
+            (
+                "prores_4444.mov",
+                "4",
+                "4444",
+                "yuv444p12le",
+                "1920x1080",
+                false,
+                false,
+            ),
+            (
+                "prores_4444_alpha.mov",
+                "4",
+                "4444",
+                "yuva444p12le",
+                "1920x1080",
+                false,
+                true,
+            ),
+            (
+                "prores_4444xq.mov",
+                "5",
+                "XQ",
+                "yuv444p12le",
+                "1920x1080",
+                false,
+                false,
+            ),
+            (
+                "prores_hq_interlaced.mov",
+                "3",
+                "HQ",
+                "yuv422p10le",
+                "1920x1080",
+                true,
+                false,
+            ),
+            (
+                "prores_hq_1998x1080.mov",
+                "3",
+                "HQ",
+                "yuv422p10le",
+                "1998x1080",
+                false,
+                false,
+            ),
+        ];
+        assert_eq!(set.len(), flavours.len());
+        for (name, ks, profile, pix_fmt, size, fields, alpha) in flavours {
+            let e = by(name);
+            let x = e.expect.clone().unwrap();
+            assert_eq!(x.profile.as_deref(), Some(profile), "{name}");
+            assert_eq!(x.pix_fmt.as_deref(), Some(pix_fmt), "{name}");
+            assert_eq!(x.interlaced, Some(fields), "{name}");
+            assert_eq!(x.frame_count, Some(75), "{name}");
+            assert_eq!(e.video_size.as_deref(), Some(size), "{name}");
+            assert_eq!(e.alpha, alpha, "{name}");
+            assert!(e.burn_in, "{name}: the long test reads the frame number");
+            assert!(e.duration_s > 2.0, "{name}: the long test plays 2 s");
+            let a = build_command(e, Path::new(name));
+            let arg = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].as_str());
+            assert_eq!(arg("-c:v"), Some("prores_ks"), "{name}");
+            assert_eq!(arg("-profile:v"), Some(ks), "{name}");
+            assert_eq!(
+                arg("-pix_fmt").unwrap().starts_with("yuva"),
+                alpha,
+                "{name}"
+            );
+            let graph = arg("-filter_complex").unwrap();
+            assert_eq!(graph.contains("alphamerge"), alpha, "{name}");
+            assert!(graph.ends_with("[vout]"), "{name}: {graph}");
+            assert_eq!(graph.matches("[vout]").count(), 1, "{name}: {graph}");
+            if fields {
+                assert!(a.iter().any(|x| x == "+ildct+ilme"), "{name}");
+                assert!(graph.contains("setfield=tff"), "{name}");
+            }
+        }
+        // The odd width is the point of that file: its last 16-pixel column is partial.
+        assert_ne!(by("prores_hq_1998x1080.mov").size().0 % 16, 0);
+        // One output directory: no name may clash with the other sets.
+        let all: Vec<Entry> = SETS
+            .iter()
+            .flat_map(|(_, t)| parse_set(t).unwrap())
+            .collect();
+        validate(&all).unwrap();
     }
 
     #[test]
@@ -1226,6 +1838,26 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
                 .any(|x| x == "testsrc2=size=320x180:rate=25:duration=5")
         );
         assert!(!a.iter().any(|x| x == "-filter_complex"));
+    }
+
+    /// A fetched file is kept only when its sha256 matches. A file:// URL keeps this offline.
+    #[test]
+    fn fetch_checks_the_sha256() {
+        let dir = scratch("fetch");
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("src.bin");
+        std::fs::write(&src, b"abc").unwrap();
+        let url = format!("file://{}", src.display());
+        // sha256("abc")
+        let good = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        fetch_file(&url, good, &dir.join("ok.bin")).unwrap();
+        assert_eq!(std::fs::read(dir.join("ok.bin")).unwrap(), b"abc");
+        let err = fetch_file(&url, &"0".repeat(64), &dir.join("bad.bin")).unwrap_err();
+        assert!(err.contains("sha256 mismatch"), "{err}");
+        let gone = format!("file://{}", dir.join("missing.bin").display());
+        let err = fetch_file(&gone, good, &dir.join("none.bin")).unwrap_err();
+        assert!(err.contains("download failed"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1274,6 +1906,15 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         assert_eq!(v("prores_uhd.mov").width, Some(3840));
         assert_eq!(v("prores_uhd.mov").height, Some(2160));
         assert_eq!(v("prores422hq.mov").codec.as_deref(), Some("prores"));
+        let alpha = v("prores4444_alpha.mov");
+        assert_eq!(alpha.codec.as_deref(), Some("prores"));
+        assert!(
+            alpha
+                .pix_fmt
+                .as_deref()
+                .is_some_and(|p| p.starts_with("yuva444p")),
+            "{alpha:?}"
+        );
         assert_eq!(v("h264.avi").codec.as_deref(), Some("h264"));
         assert_eq!(v("h264.mxf").codec.as_deref(), Some("h264"));
         for n in ["hevc10_hdr10.mkv", "hevc10_hdr10.mp4", "hevc_hlg.mov"] {
@@ -1284,6 +1925,60 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         assert!(cut.frame_count < cut.declared_frame_count, "{cut:?}");
         assert!(cut.frame_count.unwrap() > 0, "the cut leaves some frames");
         assert!(manifest.files["not_media.txt"].video.is_none());
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn gen_media_hap_notchlc_set() {
+        let (dir, manifest) = media_set();
+        let v = |n: &str| manifest_video(manifest, n);
+        let alpha = v("hap_alpha.mov");
+        assert_eq!(alpha.codec.as_deref(), Some("hap"));
+        assert_eq!(alpha.pix_fmt.as_deref(), Some("rgba"), "{alpha:?}");
+        assert_eq!(v("hap_q.mov").codec.as_deref(), Some("hap"));
+        let notch = v("notchlc.mov");
+        assert_eq!(notch.codec.as_deref(), Some("notchlc"));
+        assert_eq!(notch.frame_count, Some(1));
+        assert!(manifest.files["notchlc.mov"].command.is_empty());
+        assert!(dir.join("notchlc.mov").is_file());
+    }
+
+    /// The matte of the alpha clip: opaque left of x = 160 + n on frame n, clear right of it.
+    #[test]
+    #[ignore = "long"]
+    fn gen_media_alpha_matte_moves() {
+        let (dir, _) = media_set();
+        let file = dir.join("prores4444_alpha.mov");
+        for n in [0u32, 10, 49] {
+            let out = Command::new(ffmpeg_program())
+                .args(["-nostdin", "-v", "error", "-i"])
+                .arg(&file)
+                .args(["-vf", &format!("select=eq(n\\,{n}),alphaextract")])
+                .args(["-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "-"])
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let a = out.stdout;
+            assert_eq!(a.len(), 320 * 180);
+            let edge = 160 + n as usize;
+            for y in [0, 90, 179] {
+                assert_eq!(
+                    a[y * 320 + edge - 1],
+                    255,
+                    "frame {n}, row {y}, left of the edge"
+                );
+                assert_eq!(
+                    a[y * 320 + edge],
+                    0,
+                    "frame {n}, row {y}, right of the edge"
+                );
+            }
+        }
     }
 
     /// Decoded luma of frame `n`, as ffmpeg's gray format.

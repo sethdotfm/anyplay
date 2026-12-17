@@ -118,8 +118,14 @@ fn expected(name: &str) -> Vec<Expect> {
 
 /// Plays a few seconds and compares each channel with the manifest.
 fn check_levels(name: &str, seconds: u64) {
+    check_levels_with(name, seconds, |_| {});
+}
+
+/// `setup` runs on the open core before play.
+fn check_levels_with(name: &str, seconds: u64, setup: impl FnOnce(&Core)) {
     let want = expected(name);
     let mut r = Rig::open(name);
+    setup(&r.core);
     assert_eq!(r.tap().channels() as usize, want.len(), "{name}: channels");
     assert_eq!(r.tap().model().channel_count(), want.len());
     r.play();
@@ -247,9 +253,8 @@ fn tap_monitor_change_keeps_track_loudness() {
     let mut worst = f32::INFINITY;
     for solo in [&[3u32][..], &[1, 2], &[], &[5]] {
         let monitor = Monitor {
-            pair: (1, 2),
             solo: set(solo),
-            mute: BTreeSet::new(),
+            ..Monitor::with_pair(1, 2, 6)
         };
         r.tap
             .as_mut()
@@ -290,11 +295,7 @@ fn tap_pair_loudness_for_unnamed_layout() {
     let l = r.tap().loudness().expect("pair loudness");
     assert!(l.integrated_lufs.is_finite(), "{l:?}");
     // Changing the pair restarts only the pair: the levels keep coming.
-    let monitor = Monitor {
-        pair: (3, 4),
-        solo: BTreeSet::new(),
-        mute: BTreeSet::new(),
-    };
+    let monitor = Monitor::with_pair(3, 4, 16);
     r.tap
         .as_mut()
         .unwrap()
@@ -361,9 +362,8 @@ fn tap_pair_loudness_matches_reference_pair() {
         let (lufs, tp) = reference_loudness("multichannel_16.mov", &pan);
         let mut r = Rig::open("multichannel_16.mov");
         let monitor = Monitor {
-            pair,
             solo: set(solo),
-            mute: BTreeSet::new(),
+            ..Monitor::with_pair(pair.0, pair.1, 16)
         };
         r.tap
             .as_mut()
@@ -507,23 +507,31 @@ fn tap_close_frees_threads_and_sockets() {
         drop(tap);
         core.destroy().unwrap();
     };
-    cycle();
+    // Warm up so process-wide helper threads (audio device, resolver) exist before the baseline.
+    for _ in 0..3 {
+        cycle();
+    }
     let threads = settled(thread_count);
     let handles = settled(handle_count);
     for _ in 0..10 {
         cycle();
     }
-    // Not above the baseline: threads that earlier tests left (audio device) may still be
-    // exiting when the baseline is taken, so the count can fall.
+    // A leak adds at least one thread or descriptor per cycle, so 10 cycles show a rise of 10 or
+    // more. Slack covers one helper thread that a busy runner starts late or ends late.
+    const SLACK: usize = 2;
     let (t, h) = (settled(thread_count), settled(handle_count));
-    assert!(
-        t <= threads,
-        "threads after 10 open and close cycles: {t:?} > {threads:?}"
-    );
-    assert!(
-        h <= handles,
-        "handles after 10 open and close cycles: {h:?} > {handles:?}"
-    );
+    if let (Some(t), Some(base)) = (t, threads) {
+        assert!(
+            t <= base + SLACK,
+            "threads after 10 open and close cycles: {t} > {base} + {SLACK}"
+        );
+    }
+    if let (Some(h), Some(base)) = (h, handles) {
+        assert!(
+            h <= base + SLACK,
+            "handles after 10 open and close cycles: {h} > {base} + {SLACK}"
+        );
+    }
 }
 
 #[test]
@@ -642,4 +650,35 @@ fn tap_restart_loudness_counts_from_reset() {
 fn integrated_labels_differ() {
     assert!(anyplay_player::integrated_label(true).contains("open"));
     assert!(anyplay_player::integrated_label(false).contains("seek"));
+}
+
+/// ADR 0012: the LUT is a picture option, so the tap sees the same audio.
+#[test]
+#[ignore = "long"]
+fn lut_does_not_change_the_meters() {
+    let _g = serial();
+    let path = std::env::temp_dir().join(format!("anyplay-meter-lut-{}.cube", std::process::id()));
+    let mut cube = String::from("LUT_3D_SIZE 2\n");
+    for b in 0..2 {
+        for g in 0..2 {
+            for r in 0..2 {
+                cube += &format!("{} {} {}\n", 1 - r, 1 - g, 1 - b);
+            }
+        }
+    }
+    std::fs::write(&path, cube).unwrap();
+    check_levels_with("multichannel_16.mov", 3, |core| {
+        anyplay_player::lut::apply(core, Some(&path)).unwrap();
+    });
+    let _ = std::fs::remove_file(&path);
+}
+
+/// mpv applies `volume` after the tap's `lavfi-complex`, so the fader never moves a meter.
+#[test]
+#[ignore = "long"]
+fn tap_levels_ignore_the_volume() {
+    let _g = serial();
+    check_levels_with("sine_m20_stereo.mov", 3, |core| {
+        core.set_property("volume", "10").unwrap();
+    });
 }

@@ -116,6 +116,14 @@ pub enum PixelFormat {
     Uyvy422,
     Yuyv422,
     Nv12,
+    Bgr0,
+}
+
+/// Whether the samples are luma and chroma, which need a matrix, or red, green and blue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Family {
+    Yuv,
+    Rgb,
 }
 
 impl PixelFormat {
@@ -124,6 +132,14 @@ impl PixelFormat {
             PixelFormat::Uyvy422 => "uyvy422",
             PixelFormat::Yuyv422 => "yuyv422",
             PixelFormat::Nv12 => "nv12",
+            PixelFormat::Bgr0 => "bgr0",
+        }
+    }
+
+    pub fn family(self) -> Family {
+        match self {
+            PixelFormat::Bgr0 => Family::Rgb,
+            _ => Family::Yuv,
         }
     }
 }

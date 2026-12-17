@@ -1,7 +1,7 @@
 use anyplay_app::audio::{AudioCmd, AudioSnapshot, AudioState, MeterSink, TrackInfo, step_meters};
 use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session};
-use anyplay_meters::graph::{Monitor, af_string};
-use anyplay_meters::model::ChannelMeter;
+use anyplay_meters::graph::{Monitor, Route, af_string};
+use anyplay_meters::model::{ChannelMeter, MeterEvent, MeterEventKind};
 use anyplay_meters::parse::{Loudness, LoudnessSource};
 use anyplay_ui::model::{Fault, FaultKind, Side};
 use std::cell::RefCell;
@@ -31,6 +31,8 @@ fn snapshot(channels: usize) -> AudioSnapshot {
             .collect(),
         channels: vec![quiet(); channels],
         channels_not_shown: 0,
+        events: Vec::new(),
+        uncounted_events: Vec::new(),
         loudness: None,
         source: LoudnessSource::Pair,
     }
@@ -45,18 +47,18 @@ fn solo_mute_monitor_state() {
     let mut st = AudioState::default();
     let _ = st.view(&snapshot(4), -1.0, 0.0);
     let default = st.monitor().unwrap().clone();
-    assert_eq!(default.pair, (1, 2));
+    assert_eq!(default.pair(), Some((1, 2)));
     let base = af(&default, 4);
 
     let solo3 = st.toggle_solo(3).unwrap();
     assert_eq!(solo3.solo.iter().copied().collect::<Vec<_>>(), vec![3]);
     assert_ne!(af(&solo3, 4), base, "solo changes the mix");
-    // Solo replaces the pair: another pair gives the same mix while the set is not empty.
-    let other_pair = st.set_pair(3, 4).unwrap();
-    assert_eq!(other_pair.pair, (3, 4));
-    let mut same = other_pair.clone();
-    same.pair = (1, 2);
-    assert_eq!(af(&other_pair, 4), af(&same, 4));
+    // Solo replaces the routes: other routes give the same mix while the set is not empty.
+    let other = st.cycle_route(3).unwrap();
+    assert_eq!(other.route(3), Route::Left);
+    let mut same = other.clone();
+    same.routes = default.routes.clone();
+    assert_eq!(af(&other, 4), af(&same, 4));
     // A second channel joins the set, a repeat press takes one out.
     let solo34 = st.toggle_solo(4).unwrap();
     assert_eq!(solo34.solo.len(), 2);
@@ -64,9 +66,8 @@ fn solo_mute_monitor_state() {
     let back = st.toggle_solo(4).unwrap();
     assert!(back.solo.is_empty());
     assert_eq!(
-        back.pair,
-        (3, 4),
-        "the pair plays again once the set is empty"
+        back.routes, other.routes,
+        "the routes play again once the set is empty"
     );
     assert_ne!(af(&back, 4), af(&same, 4));
 
@@ -80,17 +81,21 @@ fn solo_mute_monitor_state() {
     // Channels outside the file do nothing.
     assert!(st.toggle_solo(0).is_none());
     assert!(st.toggle_mute(5).is_none());
-    assert!(st.set_pair(1, 9).is_none());
+    assert!(st.cycle_route(5).is_none());
+    assert!(st.cycle_route(0).is_none());
 
-    // The view shows the sets and the pair.
+    // The view shows the sets and the routes.
     st.toggle_solo(2);
     st.toggle_mute(1);
     let v = st.view(&snapshot(4), -1.0, 0.0);
     let ch = &v.audio.channels;
     assert!(ch[1].soloed && !ch[0].soloed);
     assert!(ch[0].muted);
-    assert_eq!(ch[2].monitor, Some(Side::Left));
-    assert_eq!(ch[3].monitor, Some(Side::Right));
+    let tags: Vec<_> = ch.iter().map(|c| c.route).collect();
+    assert_eq!(
+        tags,
+        [Some(Side::Left), Some(Side::Right), Some(Side::Left), None]
+    );
 }
 
 #[derive(Default)]
@@ -185,14 +190,8 @@ fn view_names_the_loudness_source_and_flags_odd_files() {
     let mut st = AudioState::default();
     assert_eq!(
         st.view(&surround, -1.0, 0.0).loudness.source,
-        "TRACK 1 · 5.1"
+        "TRACK 1  \u{2009}  5.1"
     );
-
-    let mut none = snapshot(0);
-    none.tracks.clear();
-    let v = AudioState::default().view(&none, -1.0, 0.0);
-    assert_eq!(v.faults, vec![Fault::new(FaultKind::NoAudioInFile)]);
-    assert!(v.audio.channels.is_empty());
 
     let mut many = snapshot(32);
     many.tracks.push(TrackInfo {
@@ -234,6 +233,16 @@ impl Player for Fake {
                 c.no_signal_pts = None;
                 c.no_signal = false;
             }
+        }
+        if let AudioCmd::ClearClip(ch) = cmd {
+            let mut snap = self.snap.borrow_mut();
+            for (i, c) in snap.channels.iter_mut().enumerate() {
+                if ch.is_none_or(|n| n as usize == i + 1) {
+                    c.clip_pts = None;
+                }
+            }
+            snap.events
+                .retain(|e| e.kind != MeterEventKind::Clip || ch.is_some_and(|n| n != e.channel));
         }
         self.commands.borrow_mut().push(cmd);
     }
@@ -382,12 +391,91 @@ fn app_meters_show_levels() {
         "{:?}",
         vm.faults
     );
+    // A runner that stalls can drop a frame of the file's video; that is not a meter fault.
+    let others: Vec<_> = vm.faults.iter().map(|f| f.kind.clone()).collect();
     assert_eq!(
-        vm.faults.len(),
-        1,
+        others,
+        [FaultKind::ChNoSignal(7)],
         "only channel 7 is a fault: {:?}",
         vm.faults
     );
+    s.close();
+    s.wait_released(Duration::from_secs(2));
+}
+
+/// After a cycle the monitor mix that the tap measures is the new one: routing only the silent
+/// channel gives no loudness, and a channel with a tone brings it back.
+#[test]
+#[ignore = "long"]
+fn route_changes_reach_audio_output() {
+    use anyplay_app::app::view_model;
+    use anyplay_app::mpv_player::MpvPlayer;
+    use anyplay_app::session::State;
+    use anyplay_app::transport::Cmd;
+    use anyplay_player::Options;
+    use std::time::{Duration, Instant};
+
+    let file =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-media/mono16_one_silent.mxf");
+    assert!(file.exists(), "run `cargo xtask gen-media` first");
+    let mut s = Session::with_tools(
+        Box::new(|| MpvPlayer::headless(&Options::null()).map(|p| Box::new(p) as Box<dyn Player>)),
+        std::sync::Arc::new(anyplay_app::measure::RealTools::locate(None)),
+        None,
+    );
+    s.open(&file);
+    let t0 = Instant::now();
+    while !matches!(s.state(), State::Ready { .. }) {
+        assert!(
+            t0.elapsed() < Duration::from_secs(10),
+            "no first frame: {:?}",
+            s.state()
+        );
+        s.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    s.command(Cmd::Toggle, t0.elapsed().as_secs_f64());
+    let run = |s: &mut Session, secs: f64| {
+        let end = Instant::now() + Duration::from_secs_f64(secs);
+        while Instant::now() < end {
+            s.poll();
+            s.tick(t0.elapsed().as_secs_f64());
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        view_model(s, false)
+    };
+
+    // Default routes: channels 1 and 2 have tones.
+    let vm = run(&mut s, 1.5);
+    assert_eq!(vm.loudness.source, "CH 1+2");
+    let m = vm
+        .loudness
+        .momentary_lufs
+        .expect("loudness of channels 1 and 2");
+    assert!(m > -60.0, "{m}");
+
+    // Only channel 7, the silent one: channel 1 L to X, channel 2 R to X, channel 7 X to L.
+    for (n, presses) in [(1, 3), (2, 2), (7, 1)] {
+        for _ in 0..presses {
+            s.cycle_route(n);
+        }
+    }
+    let vm = run(&mut s, 1.5);
+    let tags: Vec<_> = vm.audio.channels.iter().map(|c| c.route).collect();
+    let mut want = vec![None; 16];
+    want[6] = Some(Side::Left);
+    assert_eq!(tags, want);
+    assert_eq!(vm.loudness.source, "MONITOR MIX");
+    assert_eq!(vm.loudness.momentary_lufs, None, "the mix is silent");
+
+    // Channel 8, a -26 dBFS tone, to R: loudness comes back.
+    s.cycle_route(8);
+    s.cycle_route(8);
+    let vm = run(&mut s, 1.5);
+    assert_eq!(vm.audio.channels[7].route, Some(Side::Right));
+    assert_eq!(vm.loudness.source, "CH 7+8");
+    let m = vm.loudness.momentary_lufs.expect("loudness of channel 8");
+    assert!(m > -45.0, "{m}");
     s.close();
     s.wait_released(Duration::from_secs(2));
 }
@@ -437,7 +525,7 @@ fn loudness_floors_show_no_value() {
 
 #[test]
 fn caption_follows_the_monitor_pair_and_hides_internal_layout_names() {
-    use anyplay_meters::graph::{AudioTrack, loudness_source};
+    use anyplay_meters::graph::{AudioTrack, loudness_source, monitor_source};
     let mut snap = snapshot(1);
     snap.tracks = vec![TrackInfo {
         channels: 16,
@@ -454,9 +542,16 @@ fn caption_follows_the_monitor_pair_and_hides_internal_layout_names() {
     let v = st.view(&snap, -1.0, 0.0);
     assert_eq!(v.loudness.source, "CH 1+2");
     assert_eq!(v.audio.tracks[0].layout, "unknown16");
-    // MONITOR mode: the new pair moves the caption and the source with it.
-    let m = st.set_pair(3, 4).unwrap();
-    snap.source = loudness_source(m.pair, &tracks);
+    // The routes move the caption and the source with them.
+    let mut m = None;
+    for (n, presses) in [(3, 1), (4, 2), (1, 3), (2, 2)] {
+        for _ in 0..presses {
+            m = st.cycle_route(n);
+        }
+    }
+    let m = m.unwrap();
+    assert_eq!(m.pair(), Some((3, 4)));
+    snap.source = monitor_source(&m, &tracks);
     assert_eq!(snap.source, LoudnessSource::Pair);
     assert_eq!(st.view(&snap, -1.0, 0.1).loudness.source, "CH 3+4");
 
@@ -473,6 +568,718 @@ fn caption_follows_the_monitor_pair_and_hides_internal_layout_names() {
             .view(&stereo, -1.0, 0.0)
             .loudness
             .source,
-        "TRACK 1 · STEREO"
+        "TRACK 1  \u{2009}  STEREO"
     );
+}
+
+#[test]
+fn no_audio_file_raises_no_fault() {
+    let mut none = snapshot(0);
+    none.tracks.clear();
+    let mut st = AudioState::default();
+    for position in [0.0, 1.0, 5.0] {
+        let v = st.view(&none, -1.0, position);
+        assert!(v.faults.is_empty(), "{:?}", v.faults);
+        assert!(v.audio.channels.is_empty());
+        assert!(v.audio.tracks.is_empty());
+        assert_eq!(v.loudness.integrated_lufs, None);
+    }
+}
+
+#[test]
+fn audio_view_has_events_with_channel_peak_and_range() {
+    use anyplay_ui::model::EventKind;
+    let mut snap = snapshot(2);
+    snap.events = vec![MeterEvent {
+        kind: MeterEventKind::Clip,
+        channel: 2,
+        start: 31.0,
+        end: Some(31.2),
+        peak_db: -0.02,
+        frames: 4,
+    }];
+    snap.loudness = Some(Loudness {
+        momentary_lufs: -20.0,
+        short_term_lufs: -21.0,
+        integrated_lufs: -22.0,
+        range_lu: 3.0,
+        true_peak_dbtp: 0.3,
+    });
+    let mut st = AudioState::default();
+    let v = st.view(&snap, -1.0, 40.0);
+    assert_eq!(v.events.len(), 2, "{:?}", v.events);
+    let clip = &v.events[0];
+    assert_eq!(clip.kind, EventKind::Clip);
+    assert_eq!(clip.data.channels, [2]);
+    assert_eq!(
+        (clip.data.peak_db, clip.data.frames),
+        (Some(-0.02), Some(4))
+    );
+    assert_eq!((clip.start, clip.end), (31.0, Some(31.2)));
+    let tp = &v.events[1];
+    assert_eq!(tp.kind, EventKind::TruePeak);
+    assert_eq!(
+        (tp.start, tp.end, tp.data.channels.clone()),
+        (40.0, None, vec![1, 2])
+    );
+    st.reset();
+    snap.loudness = None;
+    snap.events.clear();
+    assert!(st.view(&snap, -1.0, 41.0).events.is_empty());
+}
+
+#[test]
+fn view_carries_the_events_that_the_cap_dropped() {
+    use anyplay_meters::model::MeterEventKind;
+    use anyplay_ui::model::EventKind;
+    let mut snap = snapshot(2);
+    snap.uncounted_events = vec![
+        (MeterEventKind::Clip, 2, 5),
+        (MeterEventKind::NoSignal, 1, 3),
+    ];
+    let v = AudioState::default().view(&snap, -1.0, 0.0);
+    assert_eq!(
+        v.uncounted,
+        vec![(EventKind::Clip, 2, 5), (EventKind::NoSignal, 1, 3)]
+    );
+}
+
+/// The route marker that the window draws under each meter, after the keys and the presses on tags went
+/// through the shell and their actions to the session, as `App::act` sends them.
+fn drawn_marks(
+    ctx: &eframe::egui::Context,
+    shell: &mut anyplay_ui::shell::Shell,
+    s: &mut Session,
+    keys: &[eframe::egui::Key],
+    clicks: &[usize],
+) -> Vec<String> {
+    use anyplay_ui::action::Action;
+    use eframe::egui::{Event, Modifiers, Pos2, RawInput, Rect, Shape, vec2};
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0));
+    let mut frame = |events: Vec<Event>, s: &mut Session| {
+        let vm = anyplay_app::app::view_model(s, false);
+        let input = RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        let mut actions = Vec::new();
+        let mut out = ctx.run_ui(input, |ui| actions = shell.show(ui, &vm).actions);
+        // No renderer here takes the font atlas.
+        out.textures_delta.clear();
+        for a in actions {
+            match a {
+                Action::CycleRoute(n) => s.cycle_route(n),
+                Action::ToggleSolo(n) => s.toggle_solo(n),
+                Action::ToggleMute(n) => s.toggle_mute(n),
+                _ => {}
+            }
+        }
+        (vm, out)
+    };
+    for key in keys {
+        for pressed in [true, false] {
+            let ev = Event::Key {
+                key: *key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::ALT,
+            };
+            frame(vec![ev], s);
+        }
+    }
+    let regions = anyplay_ui::shell::Regions::of(screen);
+    for &n in clicks {
+        let l = anyplay_ui::panels::meters::layout(regions.meters, 4);
+        let pos = l.channels[n - 1].monitor.center();
+        frame(vec![Event::PointerMoved(pos)], s);
+        for pressed in [true, false] {
+            let ev = Event::PointerButton {
+                pos,
+                button: eframe::egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            frame(vec![ev], s);
+        }
+    }
+    let (vm, out) = frame(Vec::new(), s);
+    let _ = &regions;
+    let regions = anyplay_ui::shell::Regions::of(screen);
+    let l = anyplay_ui::panels::meters::layout(regions.meters, vm.audio.channels.len());
+    l.channels
+        .iter()
+        .map(|c| {
+            out.shapes
+                .iter()
+                .filter_map(|cs| match &cs.shape {
+                    Shape::Text(t) if c.monitor.contains_rect(t.visual_bounding_rect()) => {
+                        Some(t.galley.text().to_string())
+                    }
+                    _ => None,
+                })
+                .collect::<String>()
+        })
+        .collect()
+}
+
+/// Before routes, a pair of one channel (the mono default, or one channel pressed twice in the
+/// old MONITOR mode) played on both outputs but drew only "L": one `Side` per channel could
+/// not say "both". Now the tag and the pan string read the same route.
+#[test]
+fn monitor_marks_follow_pair() {
+    let snap = Rc::new(RefCell::new(snapshot(4)));
+    let commands: Rc<RefCell<Vec<AudioCmd>>> = Rc::default();
+    let (s2, c2) = (snap.clone(), commands.clone());
+    let mut s = Session::new(Box::new(move || {
+        Ok(Box::new(Fake {
+            snap: s2.clone(),
+            commands: c2.clone(),
+        }) as Box<dyn Player>)
+    }));
+    s.open(&temp_file("marks"));
+    s.poll();
+    let ctx = eframe::egui::Context::default();
+    anyplay_ui::fonts::install(&ctx);
+    let mut shell = anyplay_ui::shell::Shell::default();
+    let tags = |s: &mut Session| -> Vec<Option<Side>> {
+        s.audio_view(-1.0)
+            .audio
+            .channels
+            .iter()
+            .map(|c| c.route)
+            .collect()
+    };
+    let sent = |c: &Rc<RefCell<Vec<AudioCmd>>>| match c.borrow().last() {
+        Some(AudioCmd::SetMonitor(m)) => af(m, 4),
+        other => panic!("no monitor change: {other:?}"),
+    };
+    use Side::*;
+    assert_eq!(tags(&mut s), [Some(Left), Some(Right), None, None]);
+    assert_eq!(
+        drawn_marks(&ctx, &mut shell, &mut s, &[], &[]),
+        ["L", "R", "X", "X"]
+    );
+
+    // Channels 3 and 4 become the pair: the audio and the tags move together.
+    let drawn = drawn_marks(&ctx, &mut shell, &mut s, &[], &[3, 4, 4, 1, 1, 1, 2, 2]);
+    assert_eq!(sent(&commands), "lavfi=[pan=stereo|c0=c2|c1=c3]");
+    assert_eq!(tags(&mut s), [None, None, Some(Left), Some(Right)]);
+    assert_eq!(drawn, ["X", "X", "L", "R"]);
+
+    // One channel on both outputs: the audio plays it on both sides and the tag says M.
+    let drawn = drawn_marks(&ctx, &mut shell, &mut s, &[], &[2, 2, 2, 3, 3, 3, 4, 4]);
+    assert_eq!(sent(&commands), "lavfi=[pan=stereo|c0=c1|c1=c1]");
+    assert_eq!(tags(&mut s), [None, Some(Mono), None, None]);
+    assert_eq!(drawn, ["X", "M", "X", "X"]);
+    assert_eq!(s.audio_view(-1.0).loudness.source, "CH 2 MONO");
+
+    // Alt number keys keep their mode action and leave the routes alone.
+    let drawn = drawn_marks(&ctx, &mut shell, &mut s, &[eframe::egui::Key::Num1], &[]);
+    assert!(
+        matches!(commands.borrow().last(), Some(AudioCmd::SetMonitor(m)) if m.solo.contains(&1))
+    );
+    assert_eq!(drawn, ["X", "M", "X", "X"]);
+}
+
+#[test]
+fn loudness_caption_follows_routes() {
+    let mut snap = snapshot(4);
+    let mut st = AudioState::default();
+    let caption =
+        |st: &mut AudioState, snap: &AudioSnapshot| st.view(snap, -1.0, 0.0).loudness.source;
+    // Four mono tracks: the loudness of the routes is measured as a mix of channels.
+    snap.source = LoudnessSource::Pair;
+    assert_eq!(caption(&mut st, &snap), "CH 1+2");
+    // L and R swap places: the caption keeps left first.
+    st.cycle_route(1); // R
+    st.cycle_route(2); // M
+    st.cycle_route(2); // X
+    st.cycle_route(3); // L
+    assert_eq!(caption(&mut st, &snap), "CH 3+1");
+    // Two channels on one side: no pair, so the caption names the mix.
+    st.cycle_route(4); // L
+    assert_eq!(caption(&mut st, &snap), "MONITOR MIX");
+    // One M channel alone.
+    st.cycle_route(1); // M
+    st.cycle_route(1); // X
+    st.cycle_route(3); // R
+    st.cycle_route(3); // M
+    st.cycle_route(4); // R
+    st.cycle_route(4); // M
+    st.cycle_route(4); // X
+    assert_eq!(st.monitor().unwrap().pair(), Some((3, 3)));
+    assert_eq!(caption(&mut st, &snap), "CH 3 MONO");
+    // Every channel off is a mix too.
+    st.cycle_route(3); // X
+    assert_eq!(caption(&mut st, &snap), "MONITOR MIX");
+    // A mono file starts on M.
+    let mut mono = snapshot(1);
+    mono.source = LoudnessSource::Pair;
+    let mut st = AudioState::default();
+    assert_eq!(caption(&mut st, &mono), "CH 1 MONO");
+    assert_eq!(
+        st.view(&mono, -1.0, 0.0).audio.channels[0].route,
+        Some(Side::Mono)
+    );
+    // A whole stereo track keeps its track caption.
+    let mut stereo = snapshot(1);
+    stereo.tracks = vec![TrackInfo {
+        channels: 2,
+        layout: "stereo".into(),
+    }];
+    stereo.channels = vec![quiet(); 2];
+    stereo.source = LoudnessSource::Track(0);
+    assert_eq!(
+        caption(&mut AudioState::default(), &stereo),
+        "TRACK 1  \u{2009}  STEREO"
+    );
+}
+
+fn caption_of(st: &mut AudioState, snap: &AudioSnapshot) -> String {
+    st.view(snap, -1.0, 0.0).loudness.source
+}
+
+#[test]
+fn mono_source_caption_never_reads_ch_1_plus_1() {
+    // A mono file starts on M.
+    let mut mono = snapshot(1);
+    mono.source = LoudnessSource::Pair;
+    let mut st = AudioState::default();
+    assert_eq!(caption_of(&mut st, &mono), "CH 1 MONO");
+    // A 2 channel file: channel 1 goes L, R, M and channel 2 goes R, M, X, so channel 1 alone
+    // is on both outputs.
+    let mut two = snapshot(2);
+    two.source = LoudnessSource::Pair;
+    let mut st = AudioState::default();
+    let _ = st.view(&two, -1.0, 0.0);
+    st.cycle_route(1); // R
+    st.cycle_route(1); // M
+    st.cycle_route(2); // M
+    st.cycle_route(2); // X
+    assert_eq!(st.monitor().unwrap().pair(), Some((1, 1)));
+    assert_eq!(caption_of(&mut st, &two), "CH 1 MONO");
+    // Every route state of a 3 channel file: no caption names one channel twice.
+    for a in 0..4 {
+        for b in 0..4 {
+            for c in 0..4 {
+                let mut snap = snapshot(3);
+                snap.source = LoudnessSource::Pair;
+                let mut st = AudioState::default();
+                let _ = st.view(&snap, -1.0, 0.0);
+                for (n, presses) in [(1, a), (2, b), (3, c)] {
+                    for _ in 0..presses {
+                        st.cycle_route(n);
+                    }
+                }
+                let text = caption_of(&mut st, &snap);
+                for n in 1..=3 {
+                    assert_ne!(text, format!("CH {n}+{n}"), "routes {a}{b}{c}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn sidebar_names_a_mono_source_once() {
+    use anyplay_ui::model::{EventKind, Occurrence, ViewModel};
+    use anyplay_ui::panels::alarm_sidebar::occurrence_entry;
+    let mut snap = snapshot(1);
+    snap.source = LoudnessSource::Pair;
+    snap.loudness = Some(Loudness {
+        momentary_lufs: -20.0,
+        short_term_lufs: -20.0,
+        integrated_lufs: -20.0,
+        range_lu: 5.0,
+        true_peak_dbtp: 0.5,
+    });
+    let mut st = AudioState::default();
+    let view = st.view(&snap, -1.0, 3.0);
+    let event = view
+        .events
+        .iter()
+        .find(|e| e.kind == EventKind::TruePeak)
+        .expect("a true peak event");
+    assert_eq!(event.data.channels, [1], "the mono channel is named once");
+    let o = Occurrence {
+        kind: EventKind::TruePeak,
+        channels: event.data.channels.clone(),
+        count: 1,
+        first_start: event.start,
+        first_end: None,
+        peak_db: event.data.peak_db,
+        frames: None,
+    };
+    let entry = occurrence_entry(&ViewModel::default(), &o);
+    let data = entry.data.expect("data");
+    assert!(data.starts_with("CH 1  \u{2009}  "), "{data}");
+    assert!(!data.contains("1+1"), "{data}");
+}
+
+// Live clock: one clock for every live time.
+
+use anyplay_app::audio::{LiveClock, TimeOfDay};
+
+/// A fixed time of day, 14:32:05.
+struct Fixed(f64);
+
+impl TimeOfDay for Fixed {
+    fn seconds(&self) -> f64 {
+        self.0
+    }
+}
+
+const NOON_ISH: f64 = 14.0 * 3600.0 + 32.0 * 60.0 + 5.0;
+
+#[test]
+fn live_clock_uses_time_of_day_without_timecode() {
+    let mut clock = LiveClock::new(Box::new(Fixed(NOON_ISH)));
+    assert!(!clock.is_running());
+    clock.start(None);
+    assert!(clock.is_running());
+    assert_eq!(clock.at_position(0.0), NOON_ISH);
+    assert_eq!(clock.at_position(12.5), NOON_ISH + 12.5);
+    clock.stop();
+    assert!(!clock.is_running());
+}
+
+#[test]
+fn live_clock_uses_embedded_timecode_when_present() {
+    // The source says 01:00:00:00 at the first frame, so the time of day is not used.
+    let mut clock = LiveClock::new(Box::new(Fixed(NOON_ISH)));
+    clock.start(Some(3600.0));
+    assert_eq!(clock.at_position(0.0), 3600.0);
+    assert_eq!(clock.at_position(10.0), 3610.0);
+}
+
+/// The stream time of the device is far from the time since open.
+const DEVICE_START: f64 = 85_002.0;
+
+fn clipped_snapshot(clip_at_stream: f64) -> AudioSnapshot {
+    let mut snap = snapshot(1);
+    snap.channels[0].clip_pts = Some(clip_at_stream);
+    snap.channels[0].highest_db = 0.0;
+    snap.events = vec![MeterEvent {
+        kind: MeterEventKind::Clip,
+        channel: 1,
+        start: clip_at_stream,
+        end: Some(clip_at_stream + 0.1),
+        peak_db: 0.0,
+        frames: 3,
+    }];
+    snap.loudness = Some(Loudness {
+        momentary_lufs: -20.0,
+        short_term_lufs: -20.0,
+        integrated_lufs: -20.0,
+        range_lu: 0.0,
+        true_peak_dbtp: 1.5,
+    });
+    snap
+}
+
+#[test]
+fn clip_time_and_true_peak_time_use_the_same_clock() {
+    let mut clock = LiveClock::new(Box::new(Fixed(NOON_ISH)));
+    clock.start(None);
+    // 12.0 s after the first frame, with the clip 2.0 s after it. The stream time of the device
+    // started at 85002 s, which is what put CLIP at 23:36:42 beside TRUE PEAK at 00:00:12.
+    clock.anchor(DEVICE_START + 12.0, 12.0);
+    let mut snap = clipped_snapshot(DEVICE_START + 2.0);
+    clock.localize(&mut snap);
+
+    let mut state = AudioState::default();
+    let view = state.view(&snap, -1.0, clock.at_position(12.0));
+    let at = |kind: &FaultKind| {
+        view.faults
+            .iter()
+            .find(|f| &f.kind == kind)
+            .and_then(|f| f.first_time)
+            .unwrap_or_else(|| panic!("{kind:?} in {:?}", view.faults))
+    };
+    let clip = at(&FaultKind::ChClip(1));
+    let peak = at(&FaultKind::TruePeak);
+    assert_eq!(clip, NOON_ISH + 2.0);
+    assert_eq!(peak, NOON_ISH + 12.0);
+    // Both are a time of day, ten seconds apart, and nowhere near the stream time of the device.
+    assert_eq!(peak - clip, 10.0);
+    assert!(clip < 86_400.0 && peak < 86_400.0);
+    // The event ranges that the sidebar lists use the same clock.
+    let event = &view.events[0];
+    assert_eq!(event.start, NOON_ISH + 2.0);
+    assert!((event.end.unwrap() - (NOON_ISH + 2.1)).abs() < 1e-9);
+}
+
+#[test]
+fn a_stream_time_before_the_anchor_is_unchanged_and_one_before_the_open_is_held() {
+    let mut clock = LiveClock::new(Box::new(Fixed(100.0)));
+    clock.start(None);
+    // Not anchored yet: no conversion is known, so nothing is invented.
+    assert_eq!(clock.at_stream(DEVICE_START), DEVICE_START);
+    clock.anchor(DEVICE_START + 5.0, 5.0);
+    // The first anchor holds.
+    clock.anchor(DEVICE_START + 500.0, 6.0);
+    assert_eq!(clock.at_stream(DEVICE_START + 1.0), 101.0);
+    // A frame stamped before the first frame sits at the first frame.
+    assert_eq!(clock.at_stream(DEVICE_START - 3.0), 100.0);
+}
+
+/// An open session over a fake player with `channels` channels, past its first poll.
+type Sent = Rc<RefCell<Vec<AudioCmd>>>;
+
+fn open_fake(channels: usize) -> (Session, Rc<RefCell<AudioSnapshot>>, Sent) {
+    let snap = Rc::new(RefCell::new(snapshot(channels)));
+    let commands: Rc<RefCell<Vec<AudioCmd>>> = Rc::default();
+    let (s2, c2) = (snap.clone(), commands.clone());
+    let mut s = Session::new(Box::new(move || {
+        Ok(Box::new(Fake {
+            snap: s2.clone(),
+            commands: c2.clone(),
+        }) as Box<dyn Player>)
+    }));
+    s.open(&temp_file("volume"));
+    s.poll();
+    (s, snap, commands)
+}
+
+#[test]
+fn volume_fader_sets_the_player_volume() {
+    use anyplay_app::audio::volume_percent;
+    let (mut s, _, commands) = open_fake(2);
+    s.set_volume(-12.0);
+    assert_eq!(s.volume_db(), -12.0);
+    assert_eq!(commands.borrow().last(), Some(&AudioCmd::SetVolume(-12.0)));
+    // mpv takes percent and cubes it into amplitude: -12 dB is 63.1 %, 0 dB is 100 %.
+    assert!((volume_percent(-12.0) - 63.096).abs() < 0.01);
+    assert_eq!(volume_percent(0.0), 100.0);
+    assert!((volume_percent(-6.0) - 79.43).abs() < 0.01);
+    assert_eq!(volume_percent(anyplay_ui::model::VOLUME_OFF_DB), 0.0);
+    // The view shows the value.
+    assert_eq!(s.audio_view(-1.0).audio.volume_db, -12.0);
+    // A new file gets a new player at full volume, so the session sends the fader again.
+    commands.borrow_mut().clear();
+    s.open(&temp_file("volume-again"));
+    s.poll();
+    assert_eq!(commands.borrow().last(), Some(&AudioCmd::SetVolume(-12.0)));
+}
+
+#[test]
+fn volume_fader_does_not_move_the_meters() {
+    let (mut s, snap, _) = open_fake(2);
+    snap.borrow_mut().loudness = Some(anyplay_meters::parse::Loudness {
+        momentary_lufs: -23.0,
+        short_term_lufs: -23.5,
+        integrated_lufs: -24.0,
+        true_peak_dbtp: -3.0,
+        range_lu: 6.0,
+    });
+    let before = s.audio_view(-1.0);
+    s.set_volume(-30.0);
+    s.set_volume(anyplay_ui::model::VOLUME_OFF_DB);
+    let after = s.audio_view(-1.0);
+    assert_eq!(after.audio.channels, before.audio.channels);
+    assert_eq!(after.loudness, before.loudness);
+    assert_eq!(after.faults, before.faults);
+    assert_ne!(after.audio.volume_db, before.audio.volume_db);
+}
+
+#[test]
+fn volume_fader_stops_at_zero_db() {
+    let (mut s, _, commands) = open_fake(2);
+    s.set_volume(6.0);
+    assert_eq!(s.volume_db(), 0.0, "no gain above 0 dB");
+    assert_eq!(commands.borrow().last(), Some(&AudioCmd::SetVolume(0.0)));
+    s.set_volume(-200.0);
+    assert_eq!(s.volume_db(), anyplay_ui::model::VOLUME_OFF_DB);
+    s.set_volume(f32::NAN);
+    assert_eq!(s.volume_db(), 0.0);
+    assert_eq!(anyplay_app::audio::volume_percent(12.0), 100.0);
+}
+
+#[test]
+fn volume_starts_at_zero_db_and_is_not_saved() {
+    use anyplay_app::live::Memory;
+    use anyplay_app::settings::{Settings, Store};
+    let (mut s, _, commands) = open_fake(2);
+    assert_eq!(s.volume_db(), 0.0);
+    assert_eq!(s.audio_view(-1.0).audio.volume_db, 0.0);
+    assert_eq!(anyplay_ui::model::Audio::default().volume_db, 0.0);
+    // A player at 0 dB gets no volume command.
+    assert!(
+        !commands
+            .borrow()
+            .iter()
+            .any(|c| matches!(c, AudioCmd::SetVolume(_)))
+    );
+    s.set_volume(-20.0);
+    let dir = std::env::temp_dir().join(format!("anyplay-volume-{}", std::process::id()));
+    let store = Store::new(dir.join("settings.json"));
+    store
+        .save(&Settings::default(), &Memory::default())
+        .unwrap();
+    let text = std::fs::read_to_string(store.path()).unwrap();
+    assert!(!text.contains("volume"), "the fader is saved: {text}");
+    let _ = std::fs::remove_dir_all(dir);
+    // A new session starts at 0 dB again.
+    let (s2, _, _) = open_fake(2);
+    assert_eq!(s2.volume_db(), 0.0);
+}
+
+#[test]
+fn reset_clears_solo_mute_and_routes() {
+    let (mut s, _, commands) = open_fake(4);
+    let start = s.audio_view(-1.0).audio.channels;
+    s.toggle_solo(1);
+    s.toggle_mute(2);
+    s.cycle_route(3);
+    let moved = s.audio_view(-1.0).audio.channels;
+    assert_ne!(moved, start);
+    assert!(moved[0].soloed && moved[1].muted);
+
+    s.reset_meters();
+    let back = s.audio_view(-1.0).audio.channels;
+    assert!(back.iter().all(|c| !c.soloed && !c.muted));
+    assert_eq!(
+        back.iter().map(|c| c.route).collect::<Vec<_>>(),
+        start.iter().map(|c| c.route).collect::<Vec<_>>()
+    );
+    // The player gets the default mix, then the meter reset.
+    let sent = commands.borrow();
+    let monitor = sent
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            AudioCmd::SetMonitor(m) => Some(m.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(monitor, Monitor::default_for(4));
+    assert_eq!(sent.last(), Some(&AudioCmd::Reset));
+}
+
+#[test]
+fn reset_keeps_the_volume() {
+    let (mut s, _, commands) = open_fake(2);
+    s.set_volume(-12.0);
+    s.toggle_mute(1);
+    s.reset_meters();
+    assert_eq!(s.volume_db(), -12.0);
+    assert_eq!(s.audio_view(-1.0).audio.volume_db, -12.0);
+    let n = commands
+        .borrow()
+        .iter()
+        .filter(|c| matches!(c, AudioCmd::SetVolume(_)))
+        .count();
+    assert_eq!(n, 1, "RESET sent a volume command");
+}
+
+fn clip_at(snap: &Rc<RefCell<AudioSnapshot>>, channel: u32, t: f64) {
+    let mut snap = snap.borrow_mut();
+    snap.channels[channel as usize - 1].clip_pts = Some(t);
+    snap.events.push(MeterEvent {
+        kind: MeterEventKind::Clip,
+        channel,
+        start: t,
+        end: Some(t + 0.1),
+        peak_db: 0.0,
+        frames: 3,
+    });
+}
+
+fn clip_alarms(s: &mut Session) -> Vec<FaultKind> {
+    s.audio_view(-1.0)
+        .faults
+        .into_iter()
+        .map(|f| f.kind)
+        .filter(|k| matches!(k, FaultKind::ChClip(_)))
+        .collect()
+}
+
+#[test]
+fn clear_clip_of_one_channel_clears_its_latch_and_alarm() {
+    let (mut s, snap, commands) = open_fake(3);
+    clip_at(&snap, 1, 1.0);
+    clip_at(&snap, 3, 2.0);
+    assert_eq!(
+        clip_alarms(&mut s),
+        [FaultKind::ChClip(1), FaultKind::ChClip(3)]
+    );
+    s.clear_clip(Some(1));
+    let v = s.audio_view(-1.0);
+    assert!(!v.audio.channels[0].clipped && v.audio.channels[2].clipped);
+    assert_eq!(clip_alarms(&mut s), [FaultKind::ChClip(3)]);
+    assert_eq!(
+        commands.borrow().last(),
+        Some(&AudioCmd::ClearClip(Some(1)))
+    );
+}
+
+#[test]
+fn clear_clip_with_no_channel_clears_every_latch() {
+    let (mut s, snap, commands) = open_fake(3);
+    clip_at(&snap, 1, 1.0);
+    clip_at(&snap, 2, 2.0);
+    let _ = s.audio_view(-1.0);
+    s.clear_clip(None);
+    assert!(clip_alarms(&mut s).is_empty());
+    assert!(s.audio_view(-1.0).audio.channels.iter().all(|c| !c.clipped));
+    assert_eq!(commands.borrow().last(), Some(&AudioCmd::ClearClip(None)));
+}
+
+#[test]
+fn clear_clip_keeps_solo_mute_and_routes() {
+    let (mut s, snap, commands) = open_fake(4);
+    s.toggle_solo(1);
+    s.toggle_mute(2);
+    s.cycle_route(3);
+    s.set_volume(-12.0);
+    clip_at(&snap, 1, 1.0);
+    let before = s.audio_view(-1.0).audio.channels;
+    s.clear_clip(Some(1));
+    s.clear_clip(None);
+    let after = s.audio_view(-1.0);
+    for (b, a) in before.iter().zip(&after.audio.channels) {
+        assert_eq!((b.soloed, b.muted, b.route), (a.soloed, a.muted, a.route));
+    }
+    assert_eq!(after.audio.volume_db, -12.0);
+    // No monitor, reset or volume command goes out after the clears.
+    let sent = commands.borrow();
+    assert!(
+        sent[sent.len() - 2..]
+            .iter()
+            .all(|c| matches!(c, AudioCmd::ClearClip(_)))
+    );
+}
+
+#[test]
+fn cleared_channel_alarm_leaves_the_sidebar() {
+    let (mut s, snap, _) = open_fake(2);
+    clip_at(&snap, 1, 1.0);
+    clip_at(&snap, 2, 2.0);
+    let _ = s.audio_view(-1.0);
+    s.clear_clip(Some(2));
+    let v = s.audio_view(-1.0);
+    // The sidebar lists the faults and the grouped events, so both lose CH 2.
+    assert_eq!(
+        v.faults.iter().map(|f| f.kind.clone()).collect::<Vec<_>>(),
+        [FaultKind::ChClip(1)]
+    );
+    assert!(v.events.iter().all(|e| e.data.channels != [2]));
+    assert!(v.events.iter().any(|e| e.data.channels == [1]));
+}
+
+#[test]
+fn clip_marks_on_the_timeline_stay_after_a_clear() {
+    let (mut s, snap, _) = open_fake(2);
+    clip_at(&snap, 1, 1.5);
+    clip_at(&snap, 2, 2.5);
+    assert!(s.audio_view(-1.0).cleared_clips.is_empty());
+    s.clear_clip(Some(1));
+    assert_eq!(s.audio_view(-1.0).cleared_clips, [1.5]);
+    s.clear_clip(None);
+    assert_eq!(s.audio_view(-1.0).cleared_clips, [1.5, 2.5]);
+    // RESET clears the audio marks as it always did.
+    s.reset_meters();
+    assert!(s.audio_view(-1.0).cleared_clips.is_empty());
 }

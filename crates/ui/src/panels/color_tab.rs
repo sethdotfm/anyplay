@@ -17,11 +17,7 @@ const TAGS: [&str; 4] = [
 
 /// File value, then player value. The player uses the file's value unless it assumed one.
 fn tag_line(row: &Row) -> Line {
-    // SPEC 9: NOT SET with an ASSUMED player value is the caution.
-    let file = match (&row.value, &row.assumed) {
-        (Field::NotSet, Some(_)) => Cell::new(labels::NOT_SET, Tone::Caution),
-        _ => Cell::from_field(&row.value),
-    };
+    let file = Cell::from_field(&row.value);
     let player = match &row.assumed {
         Some(v) => Cell::new(v.clone(), Tone::Caution).tagged(labels::ASSUMED),
         None => match &row.value {
@@ -51,16 +47,21 @@ pub fn lines(tab: &ColorTab) -> (Vec<Line>, Vec<Line>) {
     if tab.tone_mapped {
         rest.push(Line::new(
             labels::DISPLAY,
-            vec![Cell::new(labels::TONE_MAPPED_TO_SDR, Tone::Caution)],
+            vec![Cell::word(labels::TONE_MAPPED_TO_SDR, Tone::Normal)],
         ));
     }
     if tab.display_correction {
         let name = if tab.tone_mapped { "" } else { labels::DISPLAY };
         rest.push(Line::new(
             name,
-            vec![Cell::new(labels::DISPLAY_CORRECTION_ON, Tone::Normal)],
+            vec![Cell::word(labels::DISPLAY_CORRECTION_ON, Tone::Normal)],
         ));
     }
+    let lut = match &tab.lut {
+        Some(name) => Cell::new(name.clone(), Tone::Normal),
+        None => Cell::word(labels::NONE, Tone::Secondary),
+    };
+    rest.push(Line::new(labels::LUT, vec![lut]));
     (tags, rest)
 }
 

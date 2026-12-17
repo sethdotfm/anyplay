@@ -60,14 +60,14 @@ fn live_bar_replaces_timeline() {
         "the timeline track is drawn in live mode"
     );
     assert!(
-        !fill_colors_in(&h, region().timeline).contains(&theme::TEXT_PRIMARY),
+        !fill_colors_in(&h, region().timeline).contains(&theme::TEXT),
         "a playhead is drawn"
     );
 
     let mut h = band(testing::normal_file());
     h.run();
     assert!(!texts(&h).contains(&labels::LIVE.to_string()));
-    assert_eq!(fills_at(&h, track), [theme::CONTROL]);
+    assert_eq!(fills_at(&h, track), [theme::SURFACE_CONTROL]);
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn live_bar_layout_fits_the_band() {
         let l = live_bar::layout(band, 60.0);
         assert!(band.contains_rect(l.tag));
         for pair in l.selectors.windows(2) {
-            assert_eq!(pair[1].left() - pair[0].right(), theme::S2);
+            assert_eq!(pair[1].left() - pair[0].right(), theme::SPACE_4);
         }
         for s in l.selectors {
             assert!(band.contains_rect(s));
@@ -85,7 +85,7 @@ fn live_bar_layout_fits_the_band() {
             assert_eq!(s.center().y, band.center().y);
         }
         assert!(l.selectors[0].left() > l.tag.right());
-        assert!((l.selectors[2].right() - (band.right() - theme::S3)).abs() < 0.01);
+        assert!((l.selectors[2].right() - (band.right() - theme::SPACE_5)).abs() < 0.01);
     }
 }
 
@@ -296,4 +296,54 @@ fn live_bar_waiting_closes_an_open_list() {
     h.state_mut().vm.live_wait = Some(AccessWait::Camera);
     h.run();
     assert_eq!(h.state().view.live_open, None);
+}
+
+#[test]
+fn live_list_opens_above_the_band() {
+    let mut h = band(two_of_each());
+    let band_top = region().timeline.top();
+    for caption in [labels::VIDEO_IN, labels::MODE, labels::AUDIO_IN] {
+        open(&mut h, caption);
+        let mut found = 0;
+        for name in [
+            "Camera A",
+            "Camera B",
+            "Input A",
+            "1080p 30",
+            labels::NO_AUDIO,
+        ] {
+            if let Some(n) = h.query_by_label(name) {
+                found += 1;
+                assert!(
+                    n.rect().bottom() <= band_top,
+                    "{caption}: {name} covers the band"
+                );
+            }
+        }
+        assert!(found > 0, "{caption}: no row found");
+        h.key_press(egui::Key::Escape);
+        h.run();
+    }
+}
+
+#[test]
+fn live_bar_device_name_wraps_instead_of_cutting() {
+    let name = "Elgato Cam Link 4K Front Panel Capture Device";
+    for size in [SIZE, [1280.0, 720.0]] {
+        let mut vm = two_of_each();
+        vm.video_in.options[0] = name.into();
+        let mut h = harness(vm, size, |r| r.timeline, timeline::show);
+        h.run();
+        let field = h.get_by_label(labels::VIDEO_IN).rect();
+        let (_, shown) = text_rects(&h)
+            .into_iter()
+            .find(|(t, _)| t == name)
+            .unwrap_or_else(|| panic!("{size:?}: name cut: {:?}", texts(&h)));
+        assert!(
+            field.contains_rect(shown),
+            "{size:?}: {shown:?} outside {field:?}"
+        );
+        assert!(shown.height() > 24.0, "{size:?}: one line only: {shown:?}");
+        assert_eq!(field.height(), theme::BUTTON_HEIGHT, "{size:?}");
+    }
 }

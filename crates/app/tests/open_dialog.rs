@@ -136,3 +136,62 @@ fn app_uses_no_blocking_file_dialog() {
         }
     }
 }
+
+#[test]
+fn open_dialog_filter_follows_format_table() {
+    use anyplay_app::open_dialog::filters;
+    use anyplay_probe::{FORMATS, Family};
+
+    let filters = filters();
+    assert_eq!(filters[0].name, "All supported files");
+    for f in FORMATS.iter().filter(|f| !f.extensions.is_empty()) {
+        let family = filters.iter().find(|x| x.name == f.family.name());
+        for ext in f.extensions {
+            assert!(filters[0].extensions.contains(ext), "{ext} not in all");
+            assert!(family.is_some_and(|x| x.extensions.contains(ext)), "{ext}");
+        }
+    }
+    // Nothing the table lacks, and no family filter without a row. Photos open without
+    // ffprobe, so their list is `anyplay-photo`'s.
+    let listed: Vec<&str> = FORMATS
+        .iter()
+        .flat_map(|f| f.extensions.iter().copied())
+        .chain(anyplay_photo::extensions())
+        .collect();
+    for f in &filters {
+        assert!(!f.extensions.is_empty(), "{} is empty", f.name);
+        for ext in &f.extensions {
+            assert!(listed.contains(ext), "{ext} is not in the table");
+        }
+    }
+    for f in filters[1..].iter().filter(|f| f.name != "Photos") {
+        assert!(Family::ALL.iter().any(|x| x.name() == f.name), "{}", f.name);
+    }
+    // A built codec such as WebM and TS opens from the dialog.
+    for ext in ["webm", "ts", "ivf", "mpg"] {
+        assert!(filters[0].extensions.contains(&ext), "{ext}");
+    }
+}
+
+#[test]
+fn open_dialog_lists_photo_extensions() {
+    let filters = anyplay_app::open_dialog::filters();
+    let all = &filters[0];
+    let photos = filters
+        .iter()
+        .find(|f| f.name == "Photos")
+        .expect("a Photos filter");
+    for ext in [
+        "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2", "dng", "pef", "srw", "heic", "heif",
+        "avif",
+    ] {
+        assert!(photos.extensions.contains(&ext), "{ext} not in Photos");
+        assert_eq!(
+            all.extensions.iter().filter(|e| **e == ext).count(),
+            1,
+            "{ext} in all files"
+        );
+    }
+    // The still image filter keeps its own formats.
+    assert!(all.extensions.contains(&"png"));
+}

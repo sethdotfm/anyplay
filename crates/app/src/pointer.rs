@@ -13,20 +13,20 @@ pub fn screens_native() -> Vec<Rect> {
     imp::screens()
 }
 
-/// Native units to egui points. macOS already reports points.
-pub fn native_scale(pixels_per_point: f32) -> f32 {
+/// Native units in one egui point: pixels per point on Windows, 1 on macOS, which reports points.
+pub fn native_units_per_point(pixels_per_point: f32) -> f32 {
     if cfg!(windows) {
-        1.0 / pixels_per_point.max(0.1)
+        pixels_per_point.max(0.1)
     } else {
         1.0
     }
 }
 
 /// The pointer in points from the top left of the window's inner area. `inner` is the window's
-/// inner rectangle in screen points, as egui reports it.
-pub fn in_window(cursor: Pos2, inner: Rect, pixels_per_point: f32) -> Pos2 {
-    let s = native_scale(pixels_per_point);
-    pos2(cursor.x * s, cursor.y * s) - inner.min.to_vec2()
+/// inner rectangle in screen points, as egui reports it: native units / `units_per_point`, so a
+/// negative origin or a display with another scale than the primary maps the same way.
+pub fn in_window(cursor: Pos2, inner: Rect, units_per_point: f32) -> Pos2 {
+    cursor / units_per_point - inner.min.to_vec2()
 }
 
 #[cfg(target_os = "macos")]

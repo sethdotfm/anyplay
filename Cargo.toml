@@ -3,16 +3,22 @@ resolver = "3"
 members = [
     "crates/probe",
     "crates/meters",
+    "crates/scopes",
     "crates/jobs",
     "crates/player",
     "crates/capture",
+    "crates/decklink",
+    "crates/ndi",
+    "crates/photo",
+    "crates/aja",
+    "crates/stream",
     "crates/ui",
     "crates/app",
     "xtask",
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0-rc.1"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"

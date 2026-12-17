@@ -1,6 +1,9 @@
 //! What the UI asks `app` to do. The UI never changes the session itself.
 
-use crate::model::{FaultKind, Tab};
+use crate::model::{
+    AlphaBackground, AlphaView, Ballistics, CustomTarget, FaultKind, LoudnessTargetKind, ScrubMode,
+    Smoothing, Tab,
+};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -8,13 +11,27 @@ pub enum Action {
     OpenFileDialog,
     OpenCamera,
     Close,
-    ShowSettings,
-    HideSettings,
-    Play,
-    Stop,
+    /// EXIT with nothing open, and Cmd+W: close this window. Any open file closes with it.
+    Exit,
+    /// Cmd+N: start an empty window as a separate process.
+    NewWindow,
+    /// Cmd+Q: tell every other AnyPlay window to close, then close this one.
+    QuitAll,
+    /// Cmd+, : open the settings panel.
+    OpenSettings,
+    /// Cmd+/ : show or hide the shortcuts panel.
+    ToggleShortcuts,
+    /// The PAUSE button: hold the picture while playing; while paused, STOP to the first frame.
+    Pause,
+    /// A click on the picture, as Space: pause while playing, play while paused. Never moves the playhead.
+    PlayPause,
+    /// BACKWARD and J: backward at 1x, then 2x, 4x and 8x. During a forward play it slows the play.
     PlayBackward,
-    /// L: play forward at 1x, then 2x, 4x and 8x with each more press.
+    /// FORWARD and L: forward at 1x, then 2x, 4x and 8x. During a backward play it slows the play.
     ShuttleForward,
+    /// From the speed button: the speed of the current play, or of the next PLAY while stopped.
+    /// Negative is backward.
+    SetSpeed(f32),
     StepForward,
     StepBack,
     GoToStart,
@@ -23,14 +40,36 @@ pub enum Action {
     SeekTo(f64),
     /// Seconds. Sent while the pointer drags on the timeline.
     Scrub(f64),
+    /// I: IN at the playhead.
+    MarkIn,
+    /// O: OUT at the playhead.
+    MarkOut,
+    /// Seconds. The end of a drag of the IN cap.
+    SetIn(f64),
+    /// Seconds. The end of a drag of the OUT cap.
+    SetOut(f64),
+    /// A double click on the IN cap.
+    ClearIn,
+    /// A double click on the OUT cap.
+    ClearOut,
+    /// X: both points back to the ends of the file.
+    ClearRange,
+    /// LOOP or Shift+L.
+    ToggleLoop,
     ToggleSolo(usize),
     ToggleMute(usize),
-    /// Left and right channel numbers.
-    SetMonitorPair(usize, usize),
+    /// A press on a channel's route tag: the next of L, R, M and X.
+    CycleRoute(usize),
     ResetMeters,
+    /// A press on a latched channel clears its clip (`Some(n)`). Shift clears every channel (`None`).
+    ClearClip(Option<usize>),
+    /// The volume fader, in dB from the OFF floor up to 0. Listening only: the meters never move with it.
+    SetVolume(f32),
     /// The UI also switches its own tab.
     ShowTab(Tab),
-    MeasureFile,
+    AnalyzeFile,
+    /// Only IN to OUT. The row is off with no range.
+    AnalyzeRange,
     CancelJob,
     /// Text for the clipboard. COPY AS JSON sends the full ffprobe JSON.
     CopyText(String),
@@ -50,9 +89,32 @@ pub enum Action {
     /// A state that the UI saw and `app` must add to the fault strip.
     Fault(FaultKind),
     SetSetting(Setting),
+    /// Pixels. Sent when a drag of the right column handle ends, and on the reset by double click.
+    SetRightWidth(f32),
+    /// The meter section's height in pixels, once at the end of a drag. `None` is the shared default.
+    SetMeterHeight(Option<f32>),
+    /// F, F11 or Cmd+Ctrl+F, and Escape to leave: `app` sends the viewport command.
+    SetFullscreen(bool),
+    /// LOAD in the settings: `app` opens the file dialog for a .cube file.
+    LoadLut,
+    ClearLut,
+    /// A built-in transform, by its place in `labels::TRANSFORMS`.
+    SetTransform(usize),
+    /// A press on ALPHA VIEW or its key: the view to show next (SPEC 7.15).
+    SetAlphaView(AlphaView),
+    /// A press on G: the safe-area guides on or off (SPEC 7.17).
+    SetGuides(bool),
+    /// The AUDIO OUTPUT list opened, so `app` reads the output devices again.
+    RefreshAudioOutputs,
+    /// A press on a scope name in the SCOPES tab.
+    SetScopeKind(anyplay_scopes::ScopeKind),
+    /// OVERLAY in the SCOPES tab, or the S key: show or hide the scope on the picture.
+    SetScopeOverlay(bool),
+    /// OPEN in the OPEN STREAM panel. `Debug` masks the passphrase.
+    OpenStream(anyplay_stream::StreamSpec),
 }
 
-/// One change in the settings sheet (SPEC 7.12).
+/// One change from the settings in the top bar (SPEC 7.3, 7.12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
     PlayOnOpen(bool),
@@ -60,4 +122,21 @@ pub enum Setting {
     DisplayColorCorrection(bool),
     /// Index into the audio output options.
     AudioOutput(usize),
+    AlphaBackground(AlphaBackground),
+    Ballistics(Ballistics),
+    Scrub(ScrubMode),
+    /// SMOOTH above the analyze graphs. It is saved and applies to every graph.
+    Smoothing(Smoothing),
+    /// The KEY / FILL / SPLIT switch. It is saved, so the next window opens in it.
+    AlphaView(AlphaView),
+    Theme(crate::theme::ThemeSetting),
+    /// The INSTALL DECKLINK PLUGIN box.
+    InstallDecklink(bool),
+    /// Index into the output options. 0 is NO OUTPUT.
+    Output(usize),
+    /// The INSTALL NDI PLUGIN box.
+    InstallNdi(bool),
+    LoudnessTarget(LoudnessTargetKind),
+    /// The values of the CUSTOM target. Sent with the whole set, as a press on - or + changes one.
+    CustomTarget(CustomTarget),
 }

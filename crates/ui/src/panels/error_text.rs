@@ -4,8 +4,8 @@ use crate::labels;
 use crate::model::FaultKind;
 use crate::shell::Cx;
 use crate::theme;
-use crate::widgets::{font, text};
-use egui::{Pos2, Rect, Ui};
+use crate::widgets::font;
+use egui::{Color32, FontId, Pos2, Rect, Ui};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Os {
@@ -44,31 +44,38 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     };
     let label = fault.label();
     let help = permission_help(&fault.kind, Os::current());
-    let mut lines: Vec<(&str, _, _)> = vec![(label.as_str(), &theme::LABEL, theme::WARNING_RED)];
+    let mut lines: Vec<(&str, FontId, Color32)> = vec![(
+        label.as_str(),
+        scaled(&theme::LABEL, theme::ERROR_LABEL_SCALE),
+        theme::now().status_error,
+    )];
     if !reason.is_empty() {
-        lines.push((reason, &theme::BODY, theme::TEXT_SECONDARY));
+        lines.push((reason, font(&theme::BODY), theme::now().text_muted));
     }
     if let Some(help) = help {
-        lines.push((help, &theme::BODY, theme::TEXT_SECONDARY));
+        lines.push((help, font(&theme::BODY), theme::now().text_muted));
     }
-    let sizes: Vec<_> = lines
+    let galleys: Vec<_> = lines
         .iter()
-        .map(|(t, token, color)| {
+        .map(|(t, font_id, color)| {
             ui.painter()
-                .layout_no_wrap((*t).to_owned(), font(token), *color)
-                .size()
+                .layout_no_wrap((*t).to_owned(), font_id.clone(), *color)
         })
         .collect();
-    let total: f32 = sizes.iter().map(|s| s.y).sum::<f32>() + theme::S2 * (lines.len() - 1) as f32;
+    let total: f32 = galleys.iter().map(|g| g.size().y).sum::<f32>()
+        + theme::SPACE_4 * (galleys.len() - 1) as f32;
     let mut y = rect.center().y - total / 2.0;
-    for ((t, token, color), size) in lines.into_iter().zip(sizes) {
-        text(
-            ui,
-            Pos2::new(rect.center().x - size.x / 2.0, y),
-            t,
-            token,
-            color,
-        );
-        y += size.y + theme::S2;
+    for galley in galleys {
+        let size = galley.size();
+        let color = galley.job.sections[0].format.color;
+        ui.painter()
+            .galley(Pos2::new(rect.center().x - size.x / 2.0, y), galley, color);
+        y += size.y + theme::SPACE_4;
     }
+}
+
+/// The token's font at a multiple of its size.
+fn scaled(token: &theme::TextToken, factor: f32) -> FontId {
+    let base = font(token);
+    FontId::new(base.size * factor, base.family)
 }

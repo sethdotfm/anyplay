@@ -11,6 +11,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=ANYPLAY_REQUIRE_MPV");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rustc-check-cfg=cfg(anyplay_mpv)");
+    println!("cargo:rustc-check-cfg=cfg(anyplay_srt)");
+    println!("cargo:rerun-if-env-changed=SRT_LIB_DIR");
 
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let target_dir = std::env::var_os("CARGO_TARGET_DIR")
@@ -56,6 +58,7 @@ fn main() {
             .iter()
             .find(|d| files.iter().any(|f| d.join(f).exists()))
     };
+    link_srt(&os, &candidates);
     match found {
         Some(dir) => {
             let dir = dir.canonicalize().unwrap_or_else(|_| dir.clone());
@@ -71,6 +74,36 @@ fn main() {
         None => {
             if std::env::var("ANYPLAY_REQUIRE_MPV").is_ok_and(|v| !v.is_empty() && v != "0") {
                 panic!("libmpv not found (set MPV_LIB_DIR or run `cargo xtask deps`)");
+            }
+        }
+    }
+}
+
+// libsrt sits next to libmpv in the deps output. `SRT_LIB_DIR` points elsewhere (a system
+// libsrt for local runs). Without it the SRT receiver is a stub, as libmpv's absence is.
+fn link_srt(os: &str, mpv_dirs: &[PathBuf]) {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(d) = std::env::var_os("SRT_LIB_DIR") {
+        dirs.push(d.into());
+    }
+    dirs.extend(mpv_dirs.iter().cloned());
+    // (file, link name). Debian names its GnuTLS build libsrt-gnutls.
+    let files: &[(&str, &str)] = match os {
+        "macos" => &[("libsrt.dylib", "srt")],
+        "windows" => &[("srt.lib", "srt")],
+        _ => &[("libsrt.so", "srt"), ("libsrt-gnutls.so", "srt-gnutls")],
+    };
+    if std::env::var_os("ANYPLAY_NO_MPV").is_some() {
+        return;
+    }
+    for dir in &dirs {
+        for (file, name) in files {
+            if dir.join(file).exists() {
+                let dir = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+                println!("cargo:rustc-link-search=native={}", dir.display());
+                println!("cargo:rustc-link-lib=dylib={name}");
+                println!("cargo:rustc-cfg=anyplay_srt");
+                return;
             }
         }
     }

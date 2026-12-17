@@ -1,30 +1,53 @@
-//! The timeline of SPEC 7.7: track, played part, playhead and fault marks.
+//! The timeline of SPEC 7.7: track, played part, ruler, playhead and its scrub tag, hover readout,
+//! the to-end readout, and fault marks with their hover box.
 
 use crate::action::Action;
-use crate::model::{Level, Session};
+use crate::model::{
+    EventKind, FaultEvent, Level, Occurrence, Range, Session, Transport, ViewModel,
+};
+use crate::panels::alarm_sidebar::occurrence_entry;
 use crate::panels::live_bar;
-use crate::shell::{Cx, Scrub};
+use crate::shell::{Cx, EventKey, Scrub};
 use crate::theme;
 use crate::widgets::font;
-use egui::{CornerRadius, Pos2, Rect, Sense, Ui, Vec2};
+use crate::{clock, labels};
+use egui::{
+    Color32, CornerRadius, LayerId, Order, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
+    Vec2,
+};
 
-const PLAYHEAD_WIDTH: f32 = 3.0;
-const PLAYHEAD_OVERHANG: f32 = 4.0;
-const MARK_WIDTH: f32 = 3.0;
-const MARK_HEIGHT: f32 = 8.0;
+/// The mark box floats this far over the band.
+const TIP_GAP: f32 = theme::SPACE_2;
 /// Most labels under the track. The step is the smallest round one that fits this many.
 pub const MAX_TICKS: usize = 8;
-const TICK_BOTTOM_PAD: f32 = 3.0;
 
-/// The 40 px track inside the 56 px band.
+/// The track inside the band, under the strip. The to-end readout takes the right end.
 pub fn track_rect(band: Rect) -> Rect {
+    track_rect_with(band, false)
+}
+
+/// As `track_rect`. A `compact` timeline has no to-end readout, so the track takes its width:
+/// the fullscreen band, where the transport readout already shows the time.
+pub fn track_rect_with(band: Rect, compact: bool) -> Rect {
+    let readout = if compact {
+        0.0
+    } else {
+        theme::SPACE_5 + theme::TIMELINE_TO_END_WIDTH
+    };
     Rect::from_min_max(
-        Pos2::new(band.left() + theme::S3, band.top() + theme::S2),
         Pos2::new(
-            band.right() - theme::S3,
-            band.top() + theme::S2 + theme::TIMELINE_HEIGHT,
+            band.left() + theme::SPACE_5,
+            band.top() + theme::TIMELINE_CAP_HEIGHT,
+        ),
+        Pos2::new(
+            band.right() - theme::SPACE_5 - readout,
+            band.top() + theme::TIMELINE_CAP_HEIGHT + theme::TIMELINE_HEIGHT,
         ),
     )
+}
+
+fn valid(duration: f64) -> bool {
+    duration.is_finite() && duration > 0.0
 }
 
 /// Round steps in seconds: 1, 2, 5, 10, 15, 30 s, then minutes, then hours.
@@ -35,7 +58,11 @@ const STEPS: [f64; 15] = [
 
 /// The step between ticks: the smallest round step that gives at most `MAX_TICKS` labels.
 pub fn tick_step(duration: f64) -> f64 {
-    let fits = |step: f64| ((duration / step).floor() as usize) < MAX_TICKS;
+    step_for(duration, MAX_TICKS)
+}
+
+fn step_for(duration: f64, max_ticks: usize) -> f64 {
+    let fits = |step: f64| ((duration / step).floor() as usize) < max_ticks;
     if let Some(s) = STEPS.iter().copied().find(|s| fits(*s)) {
         return s;
     }
@@ -50,48 +77,959 @@ pub fn tick_step(duration: f64) -> f64 {
 /// Ticks at multiples of the step, at their true time, as `MM:SS` or `H:MM:SS` for a file of an
 /// hour or more. Every step is a whole second, so no two labels are the same. Empty with no duration.
 pub fn ticks(duration: f64) -> Vec<(f64, String)> {
-    if duration.is_nan() || duration <= 0.0 || duration.is_infinite() {
+    if !valid(duration) {
         return Vec::new();
     }
-    let step = tick_step(duration);
     let hours = duration >= 3600.0;
+    major_times(duration, tick_step(duration))
+        .into_iter()
+        .map(|t| (t, clock(t as u64, hours)))
+        .collect()
+}
+
+fn major_times(duration: f64, step: f64) -> Vec<f64> {
     (0..)
         .map(|k| k as f64 * step)
         .take_while(|t| *t <= duration)
-        .map(|t| {
-            let n = t as u64;
-            let label = if hours {
-                format!("{}:{:02}:{:02}", n / 3600, n / 60 % 60, n % 60)
-            } else {
-                format!("{:02}:{:02}", n / 60, n % 60)
-            };
-            (t, label)
-        })
         .collect()
+}
+
+/// A ruler label: the file timecode at `seconds`, or `HH:MM:SS` when the file has no timecode or
+/// no frame rate.
+pub fn ruler_label(t: &Transport, seconds: f64) -> String {
+    let has_timecode = t
+        .frame_rate
+        .filter(|r| r.is_finite() && *r >= 1.0)
+        .zip(parse_timecode(&t.timecode))
+        .is_some();
+    if has_timecode {
+        return timecode_at(t, seconds);
+    }
+    let s = seconds.max(0.0).round() as u64;
+    clock::hms(s)
+}
+
+/// The time from `position` to the end with a minus sign, as `HH:MM:SS:FF` when the frame rate is
+/// known and `HH:MM:SS` rounded up otherwise.
+pub fn to_end_text(t: &Transport, position: f64) -> String {
+    format!(
+        "{}{}",
+        labels::MINUS,
+        time_text(t, (t.duration - position).max(0.0))
+    )
+}
+
+/// The whole duration, in the same form as the time left so their digits line up.
+pub fn runtime_text(t: &Transport) -> String {
+    time_text(t, t.duration.max(0.0))
+}
+
+/// `HH:MM:SS:FF`, or `HH:MM:SS` rounded up without a frame rate.
+fn time_text(t: &Transport, left: f64) -> String {
+    let rate = t.frame_rate.filter(|r| r.is_finite() && *r >= 1.0);
+    match rate {
+        Some(rate) => {
+            let nominal = rate.round() as u64;
+            let n = (left * rate).round() as u64;
+            let s = n / nominal;
+            clock::hms_frames(s, ':', n % nominal)
+        }
+        None => clock::hms((left - 1e-6).max(0.0).ceil() as u64),
+    }
+}
+
+/// `MM:SS`, or `H:MM:SS` when `hours`.
+fn clock(n: u64, hours: bool) -> String {
+    if hours {
+        format!("{}:{:02}:{:02}", n / 3600, n / 60 % 60, n % 60)
+    } else {
+        format!("{:02}:{:02}", n / 60, n % 60)
+    }
+}
+
+/// How many parts one major step splits into, so that each minor step is a round time too.
+fn minor_divisions(step: f64) -> u32 {
+    match step as u64 {
+        5 | 10 | 300 | 600 => 5,
+        15 | 30 | 900 | 1800 => 3,
+        1 | 2 | 60 | 120 | 3600 | 7200 => 4,
+        _ => 6,
+    }
+}
+
+/// Times of the unlabelled ticks between the major ticks of `tick_step`. Empty with no duration.
+pub fn minor_ticks(duration: f64) -> Vec<f64> {
+    if !valid(duration) {
+        return Vec::new();
+    }
+    minor_times(duration, tick_step(duration))
+}
+
+fn minor_times(duration: f64, step: f64) -> Vec<f64> {
+    let n = minor_divisions(step);
+    let minor = step / f64::from(n);
+    (1u32..)
+        .map(|k| (k, f64::from(k) * minor))
+        .take_while(|(_, t)| *t <= duration)
+        .filter(|(k, _)| !k.is_multiple_of(n))
+        .map(|(_, t)| t)
+        .collect()
+}
+
+/// The timecode at `seconds` in the file: the play position's timecode moved by the frames
+/// between. Without a timecode or a frame rate it is `HH:MM:SS.mmm` of the file.
+pub fn timecode_at(t: &Transport, seconds: f64) -> String {
+    let seconds = seconds.max(0.0);
+    if t.clock_time {
+        // Live: `seconds` is a time of day from the one live clock. It wraps at midnight.
+        return clock::hms(seconds.rem_euclid(86_400.0) as u64);
+    }
+    let parsed = t
+        .frame_rate
+        .filter(|r| r.is_finite() && *r >= 1.0)
+        .zip(parse_timecode(&t.timecode));
+    let Some((rate, fields)) = parsed else {
+        return clock::hms_millis((seconds * 1000.0).round() as u64);
+    };
+    let nominal = rate.round() as u64;
+    // Drop frame exists only for the 30 and 60 families.
+    let drop = if t.drop_frame && nominal.is_multiple_of(30) {
+        nominal / 15
+    } else {
+        0
+    };
+    let here = to_frames(fields, nominal, drop) as i64;
+    let mark = if t.timecode.starts_with('~') { "~" } else { "" };
+    let at = from_frames(
+        (here + frames_between(t, rate, seconds)).max(0) as u64,
+        nominal,
+        drop,
+    );
+    format!("{mark}{at}")
+}
+
+/// Frames from the shown frame to the frame that holds `seconds`. A seek to `seconds` lands on
+/// that frame (it shows the frame whose time contains it), so the number floors, it does not
+/// round: a pointer 0.7 of the way into a frame is on that frame, not the next. The small lead
+/// keeps a time that sits on a frame start on that frame.
+fn frames_between(t: &Transport, rate: f64, seconds: f64) -> i64 {
+    ((seconds.max(0.0) - t.position) * rate + FRAME_LEAD).floor() as i64
+}
+
+/// Share of a frame, for float noise in a time that sits on a frame start.
+const FRAME_LEAD: f64 = 1e-3;
+
+/// The frame number at `seconds`, moved from the play position's frame number like the timecode.
+fn frame_number_at(t: &Transport, seconds: f64) -> Option<u64> {
+    let n = t.frame_number? as i64;
+    let delta = t
+        .frame_rate
+        .filter(|r| r.is_finite() && *r >= 1.0)
+        .map_or(0, |r| frames_between(t, r, seconds));
+    Some((n + delta).max(0) as u64)
+}
+
+fn parse_timecode(tc: &str) -> Option<[u64; 4]> {
+    let mut out = [0u64; 4];
+    let mut parts = tc.trim_start_matches('~').split([':', ';', '.', ',']);
+    for slot in &mut out {
+        *slot = parts.next()?.parse().ok()?;
+    }
+    parts.next().is_none().then_some(out)
+}
+
+fn to_frames([h, m, s, f]: [u64; 4], nominal: u64, drop: u64) -> u64 {
+    let minutes = h * 60 + m;
+    ((h * 3600 + m * 60 + s) * nominal + f).saturating_sub(drop * (minutes - minutes / 10))
+}
+
+fn from_frames(mut n: u64, nominal: u64, drop: u64) -> String {
+    if drop > 0 {
+        let per_ten = nominal * 600 - drop * 9;
+        let per_minute = nominal * 60 - drop;
+        let (tens, rest) = (n / per_ten, n % per_ten);
+        n += drop * 9 * tens;
+        if rest > drop {
+            n += drop * ((rest - drop) / per_minute);
+        }
+    }
+    let f = n % nominal;
+    let s = n / nominal;
+    let sep = if drop > 0 { ';' } else { ':' };
+    // Timecode wraps at 24 hours.
+    clock::hms_frames(s % (24 * 3600), sep, f)
+}
+
+/// The playhead tag: timecode, then the frame number when known.
+fn playhead_text(t: &Transport, scrub: Option<f64>) -> String {
+    let (timecode, frame) = match scrub {
+        Some(s) => (timecode_at(t, s), frame_number_at(t, s)),
+        None if t.timecode.is_empty() => (timecode_at(t, t.position), t.frame_number),
+        None => (t.timecode.clone(), t.frame_number),
+    };
+    match frame {
+        Some(n) => {
+            let mark = if t.frame_approximate { "~" } else { "" };
+            format!("{timecode}{}{mark}{n}", labels::SEPARATOR)
+        }
+        None => timecode,
+    }
 }
 
 pub fn tick_labels(duration: f64) -> Vec<String> {
     ticks(duration).into_iter().map(|(_, l)| l).collect()
 }
 
-/// Each label starts at its time. One that would run past the right edge is pushed back in, and
-/// one that would touch the label before it is left out.
-fn paint_ticks(ui: &Ui, track: Rect, duration: f64) {
-    let inner = track.shrink2(Vec2::new(theme::S2, 0.0));
-    let mut right_of_last = f32::NEG_INFINITY;
-    for (t, label) in ticks(duration) {
-        let g =
-            ui.painter()
-                .layout_no_wrap(label, font(&theme::METER_SCALE), theme::TEXT_SECONDARY);
+/// A filled triangle whose tip is at `tip_x`, pointing right when `right` is set and left
+/// otherwise, centered on `cy`.
+fn arrow(painter: &egui::Painter, tip_x: f32, cy: f32, right: bool) {
+    let (w, h) = (theme::TIMELINE_ARROW_WIDTH, theme::TIMELINE_ARROW_HEIGHT);
+    let base = if right { tip_x - w } else { tip_x + w };
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            Pos2::new(tip_x, cy),
+            Pos2::new(base, cy - h / 2.0),
+            Pos2::new(base, cy + h / 2.0),
+        ],
+        theme::now().text_muted,
+        Stroke::NONE,
+    ));
+}
+
+/// Major ticks inside the file get a line; minor ticks a shorter one. Each label starts with an
+/// arrow that points at its tick, so the label reads as belonging to that tick. A label that
+/// would run past the right edge goes to the left of its tick and its arrow points right. One
+/// that would touch the label before it is left out. The step leaves room for the widest label.
+fn paint_ticks(ui: &Ui, track: Rect, t: &Transport) {
+    let duration = t.duration;
+    if !valid(duration) {
+        return;
+    }
+    let painter = ui.painter();
+    let widest = painter
+        .layout_no_wrap(
+            "00:00:00:00".to_owned(),
+            font(&theme::METER_SCALE),
+            theme::now().text_muted,
+        )
+        .size()
+        .x;
+    let lead = theme::TIMELINE_ARROW_WIDTH + theme::TIMELINE_ARROW_GAP;
+    let room = (track.width() / (widest + lead + theme::SPACE_4)).floor() as usize;
+    let step = step_for(duration, room.clamp(2, MAX_TICKS));
+    let tick = |t: f64, height: f32, color: Color32| {
+        let x = x_at(track, t, duration);
+        let r = Rect::from_min_max(
+            Pos2::new(
+                x - theme::TIMELINE_TICK_WIDTH / 2.0,
+                track.bottom() - height,
+            ),
+            Pos2::new(x + theme::TIMELINE_TICK_WIDTH / 2.0, track.bottom()),
+        );
+        painter.rect_filled(r, 0.0, color);
+    };
+    for m in minor_times(duration, step) {
+        tick(
+            m,
+            theme::TIMELINE_TICK_MINOR_HEIGHT,
+            theme::now().text_disabled,
+        );
+    }
+    // Labels to draw as (tick x, label x, galley, arrow points right). The label at the end of the
+    // file is kept: where it would touch the one before it, that one goes.
+    type Label = (f32, f32, std::sync::Arc<egui::Galley>, bool);
+    let mut placed: Vec<Label> = Vec::new();
+    for at in major_times(duration, step) {
+        // The ends of the track are its rounded edges, so they get a label only.
+        if at > 0.0 && at < duration {
+            tick(at, theme::TIMELINE_TICK_HEIGHT, theme::now().text_muted);
+        }
+        let g = painter.layout_no_wrap(
+            ruler_label(t, at),
+            font(&theme::METER_SCALE),
+            theme::now().text_muted,
+        );
         let w = g.size().x;
-        let x = (x_at(inner, t, duration)).min(inner.right() - w);
-        if x < right_of_last + theme::S1 {
+        let tick_x = x_at(track, at, duration);
+        let right_edge = track.right() - theme::SPACE_4;
+        let mut x = (tick_x + lead).max(track.left() + theme::SPACE_4);
+        let to_left = x + w > right_edge;
+        if to_left {
+            x = tick_x - lead - w;
+        }
+        let touches = |(_, px, pg, _): &Label| x < px + pg.size().x + theme::SPACE_2;
+        if placed.last().is_some_and(touches) {
+            if at < duration {
+                continue;
+            }
+            placed.pop();
+        }
+        placed.push((tick_x, x, g, to_left));
+    }
+    for (tick_x, x, g, to_left) in placed {
+        let y = track.bottom() - theme::TIMELINE_TICK_BOTTOM_PAD - g.size().y;
+        arrow(painter, tick_x, y + g.size().y / 2.0, to_left);
+        painter.galley(Pos2::new(x, y), g, theme::now().text_muted);
+    }
+}
+
+/// A seek that the operator sent and mpv has not answered. The model still holds the old
+/// position, so the band and the readout show this target until the model catches up.
+#[derive(Clone, Copy, Debug)]
+struct Pending {
+    target: f64,
+    /// egui time of the seek, for the time out.
+    at: f64,
+}
+
+/// How long a seek may stay pending when the model never reaches the target, in seconds.
+const PENDING_SECS: f64 = 1.0;
+
+fn pending_id() -> egui::Id {
+    egui::Id::NULL.with("pending_seek")
+}
+
+fn note_seek(ctx: &egui::Context, target: f64) {
+    let at = ctx.input(|i| i.time);
+    ctx.data_mut(|d| d.insert_temp(pending_id(), Pending { target, at }));
+}
+
+/// The target of a seek that the model has not reached, if any. It clears when the model position
+/// is within one frame of the target, or after a second.
+pub fn pending_target(ctx: &egui::Context, t: &Transport) -> Option<f64> {
+    let p: Pending = ctx.data(|d| d.get_temp(pending_id()))?;
+    let frame = t
+        .frame_rate
+        .filter(|r| r.is_finite() && *r >= 1.0)
+        .map_or(0.04, |r| 1.0 / r);
+    let now = ctx.input(|i| i.time);
+    if (t.position - p.target).abs() < frame || now - p.at > PENDING_SECS {
+        ctx.data_mut(|d| d.remove::<Pending>(pending_id()));
+        return None;
+    }
+    ctx.request_repaint_after(std::time::Duration::from_millis(50));
+    Some(p.target)
+}
+
+/// The transport as the operator should see it: while a seek is pending, the position, timecode
+/// and frame number of its target instead of the old ones.
+pub fn shown_transport(ctx: &egui::Context, t: &Transport) -> Transport {
+    let Some(target) = pending_target(ctx, t) else {
+        return t.clone();
+    };
+    let mut shown = t.clone();
+    shown.timecode = if t.timecode.is_empty() {
+        t.timecode.clone()
+    } else {
+        timecode_at(t, target)
+    };
+    shown.frame_number = frame_number_at(t, target);
+    shown.position = target;
+    shown
+}
+
+/// The runtime over the time left, right-aligned so the minus sign hangs and the digits line up.
+fn paint_to_end(ui: &Ui, band: Rect, track: Rect, t: &Transport, position: f64) {
+    let painter = ui.painter();
+    let ink = theme::now().text_muted;
+    let runtime = painter.layout_no_wrap(runtime_text(t), font(&theme::DATA), ink);
+    let value = painter.layout_no_wrap(to_end_text(t, position), font(&theme::DATA), ink);
+    let right = band.right() - theme::SPACE_5;
+    let top = track.center().y - (runtime.size().y + value.size().y) / 2.0;
+    let value_top = top + runtime.size().y;
+    painter.galley(Pos2::new(right - runtime.size().x, top), runtime, ink);
+    painter.galley(Pos2::new(right - value.size().x, value_top), value, ink);
+}
+
+/// Where a tag centered on `x` sits in the strip above the track, and its text.
+fn tag_layout(
+    ui: &Ui,
+    band: Rect,
+    track: Rect,
+    x: f32,
+    s: String,
+    ink: Color32,
+) -> (Rect, std::sync::Arc<egui::Galley>) {
+    let g = ui
+        .painter()
+        .layout_no_wrap(s, font(&theme::METER_SCALE), ink);
+    let w = g.size().x + 2.0 * theme::TIMELINE_TAG_PAD_X;
+    let left = (x - w / 2.0).min(track.right() - w).max(track.left());
+    let tag = Rect::from_min_size(
+        Pos2::new(left, band.top()),
+        Vec2::new(w, theme::TIMELINE_TAG_HEIGHT),
+    );
+    (tag, g)
+}
+
+/// A tag centered on `x` in the strip above the track. It stops at the track ends.
+fn paint_tag(
+    ui: &Ui,
+    band: Rect,
+    track: Rect,
+    x: f32,
+    s: String,
+    fill: Color32,
+    ink: Color32,
+) -> Rect {
+    let (tag, g) = tag_layout(ui, band, track, x, s, ink);
+    ui.painter()
+        .rect_filled(tag, CornerRadius::same(theme::RADIUS_MARK as u8), fill);
+    let pos = Pos2::new(
+        tag.left() + theme::TIMELINE_TAG_PAD_X,
+        tag.center().y - g.size().y / 2.0,
+    );
+    ui.painter().galley(pos, g, ink);
+    tag
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Point {
+    In,
+    Out,
+}
+
+impl Point {
+    fn label(self) -> &'static str {
+        match self {
+            Point::In => labels::IN,
+            Point::Out => labels::OUT,
+        }
+    }
+
+    fn help(self) -> &'static str {
+        match self {
+            Point::In => labels::HELP_CAP_IN,
+            Point::Out => labels::HELP_CAP_OUT,
+        }
+    }
+}
+
+/// A cap that the pointer holds.
+#[derive(Clone, Copy, Debug)]
+struct CapDrag {
+    point: Point,
+    /// Where the playhead was at the press. A drag is a scrub, and the lift puts it back.
+    origin: f64,
+    /// Pointer x minus the point's x at the press, so the cap does not jump to the pointer.
+    grab: f32,
+}
+
+/// The point's x and its cap. IN grows right of its point and OUT left of it, so both stay inside the band.
+fn cap_geometry(
+    ui: &Ui,
+    band: Rect,
+    track: Rect,
+    range: &Range,
+    duration: f64,
+    point: Point,
+) -> (f32, Rect) {
+    let width = ui
+        .painter()
+        .layout_no_wrap(
+            point.label().to_owned(),
+            font(&theme::CAP),
+            theme::now().text_on_accent,
+        )
+        .size()
+        .x
+        + 2.0 * theme::TIMELINE_CAP_PAD_X;
+    let size = Vec2::new(width, theme::TIMELINE_CAP_HEIGHT);
+    match point {
+        Point::In => {
+            let x = x_at(track, range.start(), duration);
+            (x, Rect::from_min_size(Pos2::new(x, band.top()), size))
+        }
+        Point::Out => {
+            let x = x_at(track, range.end(duration), duration);
+            (
+                x,
+                Rect::from_min_size(Pos2::new(x - width, band.top()), size),
+            )
+        }
+    }
+}
+
+/// The nearest frame, so a cap moves one frame at a time. A file with no rate moves freely.
+fn snap_to_frame(t: &Transport, seconds: f64) -> f64 {
+    match t.frame_rate.filter(|r| r.is_finite() && *r >= 1.0) {
+        Some(rate) => (seconds * rate).round() / rate,
+        None => seconds,
+    }
+}
+
+/// Press, drag and double click on the two caps. A drag sets the point at each step and scrubs, so
+/// the picture follows; the lift seeks back to where the playhead was. Returns true while a cap is held.
+fn caps_input(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64) -> bool {
+    let id = ui.scope_id().with("cap_drag");
+    let mut drag: Option<CapDrag> = ui.data(|d| d.get_temp::<Option<CapDrag>>(id)).flatten();
+    let range = cx.vm.range;
+    let t = &cx.vm.transport;
+    let step = t
+        .frame_rate
+        .filter(|r| r.is_finite() && *r >= 1.0)
+        .map_or(0.001, |r| 1.0 / r);
+    for point in [Point::In, Point::Out] {
+        let (x, rect) = cap_geometry(ui, band, track, &range, duration, point);
+        let response = ui.interact(
+            rect,
+            ui.scope_id().with(("cap", point.label())),
+            Sense::click_and_drag(),
+        );
+        if response.hovered() || response.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        if response.drag_started()
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+        {
+            drag = Some(CapDrag {
+                point,
+                origin: t.position,
+                grab: origin.x - x,
+            });
+        }
+        if response.dragged()
+            && let Some(d) = drag.filter(|d| d.point == point)
+            && let Some(p) = response.interact_pointer_pos()
+        {
+            let raw = snap_to_frame(t, seconds_at(track, p.x - d.grab, duration));
+            let seconds = raw.clamp(step, (duration - step).max(step));
+            // The far end of the file is the resting place of the point, which is no point.
+            let at_rest = match point {
+                Point::In => raw < step,
+                Point::Out => raw > duration - step,
+            };
+            if cx.view.scrub.map(|s| s.last) != Some(seconds) {
+                cx.actions.push(match (point, at_rest) {
+                    (Point::In, true) => Action::ClearIn,
+                    (Point::Out, true) => Action::ClearOut,
+                    (Point::In, false) => Action::SetIn(seconds),
+                    (Point::Out, false) => Action::SetOut(seconds),
+                });
+                cx.actions.push(Action::Scrub(seconds));
+                cx.view.scrub = Some(Scrub {
+                    last: seconds,
+                    moved: true,
+                });
+            }
+        }
+        if response.drag_stopped()
+            && let Some(d) = drag.filter(|d| d.point == point)
+        {
+            cx.actions.push(Action::SeekTo(d.origin));
+            note_seek(ui.ctx(), d.origin);
+            cx.view.scrub = None;
+            drag = None;
+        }
+        let set = match point {
+            Point::In => range.in_point.is_some(),
+            Point::Out => range.out_point.is_some(),
+        };
+        if response.double_clicked() {
+            cx.view.cap_field = None;
+            if set {
+                cx.actions.push(match point {
+                    Point::In => Action::ClearIn,
+                    Point::Out => Action::ClearOut,
+                });
+            }
+        } else if response.clicked() && cx.view.cap_field.as_ref().is_none_or(|f| f.point != point)
+        {
+            cx.view.cap_field = Some(CapField::new(&cx.vm.transport, &range, duration, point));
+        }
+        response.on_hover_text(point.help());
+    }
+    ui.data_mut(|d| d.insert_temp(id, drag));
+    drag.is_some()
+}
+
+/// Why a typed IN or OUT is refused. The field shows the label and stays open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    NotATimecode,
+    BeforeFile,
+    PastEnd,
+    AfterOut,
+    BeforeIn,
+}
+
+impl Refusal {
+    pub fn label(self) -> &'static str {
+        match self {
+            Refusal::NotATimecode => labels::NOT_A_TIMECODE,
+            Refusal::BeforeFile => labels::BEFORE_FILE,
+            Refusal::PastEnd => labels::PAST_END,
+            Refusal::AfterOut => labels::AFTER_OUT,
+            Refusal::BeforeIn => labels::BEFORE_IN,
+        }
+    }
+}
+
+/// The open timecode field of one cap.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CapField {
+    pub point: Point,
+    pub text: String,
+    pub error: Option<Refusal>,
+    /// The first frame of the field selects its text.
+    select_all: bool,
+}
+
+impl CapField {
+    /// Filled with the timecode of the point as it is now.
+    pub fn new(t: &Transport, range: &Range, duration: f64, point: Point) -> Self {
+        let at = match point {
+            Point::In => range.start(),
+            Point::Out => range.end(duration),
+        };
+        Self {
+            point,
+            text: timecode_at(t, at).trim_start_matches('~').to_owned(),
+            error: None,
+            select_all: true,
+        }
+    }
+}
+
+fn frame_step(t: &Transport) -> f64 {
+    t.frame_rate
+        .filter(|r| r.is_finite() && *r >= 1.0)
+        .map_or(0.001, |r| 1.0 / r)
+}
+
+/// The time that a typed value names. A timecode with fewer than four fields takes its missing
+/// leading fields from the point's current timecode, so `12:05` changes only seconds and frames.
+/// `+N` and `Nf` are frames from the start of the file. Without a frame rate or a timecode, the
+/// field takes `SS`, `MM:SS` or `HH:MM:SS`, with an optional `.mmm` on the seconds.
+fn typed_seconds(t: &Transport, current: f64, text: &str) -> Result<f64, Refusal> {
+    let text = text.trim();
+    let digits = |s: &str, max: usize| {
+        (!s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse::<u64>().ok())
+            .flatten()
+    };
+    let rate = t.frame_rate.filter(|r| r.is_finite() && *r >= 1.0);
+    let anchor = rate.zip(parse_timecode(&t.timecode));
+    let Some((rate, here)) = anchor else {
+        let mut parts: Vec<&str> = text.split(':').collect();
+        let (secs, millis) = match parts
+            .pop()
+            .and_then(|s| s.split_once('.').or(Some((s, ""))))
+        {
+            Some((s, m)) => (s, m),
+            None => return Err(Refusal::NotATimecode),
+        };
+        if parts.len() > 2 || (!millis.is_empty() && millis.len() > 3) {
+            return Err(Refusal::NotATimecode);
+        }
+        let mut total = digits(secs, 2).ok_or(Refusal::NotATimecode)? as f64;
+        if !millis.is_empty() {
+            total += digits(millis, 3).ok_or(Refusal::NotATimecode)? as f64
+                / 10f64.powi(millis.len() as i32);
+        }
+        for (i, p) in parts.iter().rev().enumerate() {
+            total += digits(p, 2).ok_or(Refusal::NotATimecode)? as f64 * 60f64.powi(i as i32 + 1);
+        }
+        return Ok(total);
+    };
+    let nominal = rate.round() as u64;
+    let drop = if t.drop_frame && nominal.is_multiple_of(30) {
+        nominal / 15
+    } else {
+        0
+    };
+    let target = if let Some(n) = text.strip_prefix('+') {
+        digits(n, 9).ok_or(Refusal::NotATimecode)?
+    } else if let Some(n) = text.strip_suffix(['f', 'F']) {
+        digits(n, 9).ok_or(Refusal::NotATimecode)?
+    } else {
+        let parts: Vec<&str> = text.split([':', ';', '.']).collect();
+        if !(2..=4).contains(&parts.len()) {
+            return Err(Refusal::NotATimecode);
+        }
+        let base = parse_timecode(&timecode_at(t, current)).ok_or(Refusal::NotATimecode)?;
+        let mut fields = base;
+        let skip = 4 - parts.len();
+        for (slot, p) in fields[skip..].iter_mut().zip(&parts) {
+            *slot = digits(p, 3).ok_or(Refusal::NotATimecode)?;
+        }
+        let n = to_frames(fields, nominal, drop);
+        // A field out of range or a number that drop-frame skips does not come back as typed.
+        if parse_timecode(&from_frames(n, nominal, drop)) != Some(fields) {
+            return Err(Refusal::NotATimecode);
+        }
+        n
+    };
+    let first = to_frames(here, nominal, drop);
+    let start = t.position - first as f64 / rate;
+    // `start` is the time of timecode frame 0, so `+N` counts from the start of the file.
+    let file_start = if t.timecode_not_set { 0.0 } else { start };
+    let seconds = if text.starts_with('+') || text.ends_with(['f', 'F']) {
+        target as f64 / rate
+    } else {
+        file_start + target as f64 / rate
+    };
+    Ok(snap_to_frame(t, seconds))
+}
+
+/// The action that a typed value gives for `point`, or why it does not. A value at the resting
+/// place of the point clears it, as a drag to that end does.
+pub fn parse_point(
+    t: &Transport,
+    range: &Range,
+    point: Point,
+    text: &str,
+) -> Result<Action, Refusal> {
+    let duration = t.duration;
+    let step = frame_step(t);
+    let eps = step * 0.01;
+    let current = match point {
+        Point::In => range.start(),
+        Point::Out => range.end(duration),
+    };
+    let seconds = typed_seconds(t, current, text)?;
+    if seconds < -eps {
+        return Err(Refusal::BeforeFile);
+    }
+    match point {
+        Point::In => {
+            if seconds > duration - step + eps {
+                return Err(Refusal::PastEnd);
+            }
+            if seconds < step - eps {
+                return Ok(Action::ClearIn);
+            }
+            if range.out_point.is_some_and(|o| seconds >= o - eps) {
+                return Err(Refusal::AfterOut);
+            }
+            Ok(Action::SetIn(seconds))
+        }
+        Point::Out => {
+            if seconds > duration + eps {
+                return Err(Refusal::PastEnd);
+            }
+            if seconds < step - eps {
+                return Err(Refusal::BeforeFile);
+            }
+            if seconds > duration - step + eps {
+                return Ok(Action::ClearOut);
+            }
+            if range.in_point.is_some_and(|i| seconds <= i + eps) {
+                return Err(Refusal::BeforeIn);
+            }
+            Ok(Action::SetOut(seconds))
+        }
+    }
+}
+
+/// The open field, over the picture above the cap like the hover tag. Return sets the point and
+/// closes it; a press outside closes it. Escape is in `shell::close_topmost`.
+fn cap_field(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64) {
+    let Some(mut field) = cx.view.cap_field.take() else {
+        return;
+    };
+    let (x, cap) = cap_geometry(ui, band, track, &cx.vm.range, duration, field.point);
+    let edit_id = ui.scope_id().with("cap_field_edit");
+    let text_font = font(&theme::TIMELINE_HOVER_TEXT);
+    let ink = if field.error.is_some() {
+        theme::now().status_warn
+    } else {
+        theme::now().text
+    };
+    let sample = ui
+        .painter()
+        .layout_no_wrap("00:00:00;00".to_owned(), text_font.clone(), ink)
+        .size()
+        .x;
+    let align = match field.point {
+        Point::In => egui::Align2::LEFT_BOTTOM,
+        Point::Out => egui::Align2::RIGHT_BOTTOM,
+    };
+    let border = if field.error.is_some() {
+        theme::now().status_warn
+    } else {
+        theme::now().accent
+    };
+    let mut done = None;
+    let area = egui::Area::new(ui.scope_id().with("cap_field"))
+        .order(Order::Foreground)
+        .pivot(align)
+        .fixed_pos(Pos2::new(x, band.top() - TIP_GAP))
+        .constrain(true)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::new()
+                .fill(theme::now().surface_base)
+                .stroke(Stroke::new(theme::STROKE, border))
+                .corner_radius(CornerRadius::same(theme::RADIUS_MARK as u8))
+                .inner_margin(egui::Margin::symmetric(theme::TIMELINE_TAG_PAD_X as i8, 0))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.set_height(theme::TIMELINE_HOVER_TAG_HEIGHT);
+                        ui.label(
+                            egui::RichText::new(field.point.label())
+                                .font(font(&theme::CAP))
+                                .color(theme::now().text_muted),
+                        );
+                        let edit = ui.add(
+                            egui::TextEdit::singleline(&mut field.text)
+                                .id(edit_id)
+                                .font(text_font.clone())
+                                .text_color(ink)
+                                .frame(egui::Frame::NONE)
+                                .desired_width(sample),
+                        );
+                        // After the first frame with focus: egui resets the cursor when the field takes it.
+                        if field.select_all && edit.has_focus() {
+                            let mut state = egui::text_edit::TextEditState::load(ui.ctx(), edit_id)
+                                .unwrap_or_default();
+                            let end = field.text.chars().count();
+                            state
+                                .cursor
+                                .set_char_range(Some(egui::text::CCursorRange::two(
+                                    egui::text::CCursor::new(0),
+                                    egui::text::CCursor::new(end),
+                                )));
+                            state.store(ui.ctx(), edit_id);
+                            field.select_all = false;
+                            ui.ctx().request_repaint();
+                        }
+                        if edit.changed() {
+                            field.error = None;
+                        }
+                        if let Some(why) = field.error {
+                            ui.label(
+                                egui::RichText::new(why.label())
+                                    .font(font(&theme::CAP))
+                                    .color(theme::now().status_warn),
+                            );
+                        }
+                        if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            match parse_point(
+                                &cx.vm.transport,
+                                &cx.vm.range,
+                                field.point,
+                                &field.text,
+                            ) {
+                                Ok(action) => done = Some(action),
+                                Err(why) => field.error = Some(why),
+                            }
+                        }
+                        // Return gives up the focus, and a refusal keeps the field open.
+                        if !edit.has_focus() {
+                            edit.request_focus();
+                        }
+                    });
+                });
+        });
+    let outside = ui.input(|i| {
+        i.pointer.any_pressed()
+            && i.pointer
+                .interact_pos()
+                .is_some_and(|p| !area.response.rect.contains(p) && !cap.contains(p))
+    });
+    if let Some(action) = done {
+        cx.actions.push(action);
+    } else if !outside {
+        cx.view.cap_field = Some(field);
+    }
+}
+
+/// The track outside the range is darker. Drawn over the played part and under the ruler.
+fn paint_outside(ui: &Ui, track: Rect, range: &Range, duration: f64) {
+    if !range.is_set() {
+        return;
+    }
+    let radius = theme::RADIUS_CONTROL as u8;
+    let (a, b) = (
+        x_at(track, range.start(), duration),
+        x_at(track, range.end(duration), duration),
+    );
+    let side = |left: f32, right: f32, corners: CornerRadius| {
+        if right > left {
+            let r = Rect::from_min_max(
+                Pos2::new(left, track.top()),
+                Pos2::new(right, track.bottom()),
+            );
+            ui.painter()
+                .rect_filled(r, corners, theme::AP_TIMELINE_OUTSIDE);
+        }
+    };
+    side(
+        track.left(),
+        a,
+        CornerRadius {
+            nw: radius,
+            sw: radius,
+            ..CornerRadius::ZERO
+        },
+    );
+    side(
+        b,
+        track.right(),
+        CornerRadius {
+            ne: radius,
+            se: radius,
+            ..CornerRadius::ZERO
+        },
+    );
+}
+
+/// The lines at the points, the line that joins them, and the caps. A cap under a tag is left out,
+/// so the strip above the track never holds two things in one place.
+fn paint_caps(ui: &Ui, band: Rect, track: Rect, range: &Range, duration: f64, tags: &[Rect]) {
+    let painter = ui.painter();
+    let set = range.is_set();
+    let w = theme::TIMELINE_RANGE_WIDTH;
+    let (a, b) = (
+        x_at(track, range.start(), duration),
+        x_at(track, range.end(duration), duration),
+    );
+    if set {
+        let down = |left: f32| {
+            Rect::from_min_max(
+                Pos2::new(left, band.top()),
+                Pos2::new(left + w, track.bottom()),
+            )
+        };
+        painter.rect_filled(down(a), 0.0, theme::now().accent);
+        painter.rect_filled(down(b - w), 0.0, theme::now().accent);
+        let join = Rect::from_min_max(Pos2::new(a, track.top() - w), Pos2::new(b, track.top()));
+        painter.rect_filled(join, 0.0, theme::now().accent);
+    }
+    let fill = if set {
+        theme::now().accent
+    } else {
+        theme::now().text_disabled
+    };
+    let radius = theme::RADIUS_MARK as u8;
+    for point in [Point::In, Point::Out] {
+        let (_, rect) = cap_geometry(ui, band, track, range, duration, point);
+        if tags.iter().any(|t| t.intersects(rect)) {
             continue;
         }
-        right_of_last = x + w;
-        let y = track.bottom() - TICK_BOTTOM_PAD - g.size().y;
-        ui.painter()
-            .galley(Pos2::new(x, y), g, theme::TEXT_SECONDARY);
+        let corners = match point {
+            Point::In => CornerRadius {
+                ne: radius,
+                se: radius,
+                ..CornerRadius::ZERO
+            },
+            Point::Out => CornerRadius {
+                nw: radius,
+                sw: radius,
+                ..CornerRadius::ZERO
+            },
+        };
+        painter.rect_filled(rect, corners, fill);
+        let g = painter.layout_no_wrap(
+            point.label().to_owned(),
+            font(&theme::CAP),
+            theme::now().text_on_accent,
+        );
+        painter.galley(
+            rect.center() - g.size() / 2.0,
+            g,
+            theme::now().text_on_accent,
+        );
     }
 }
 
@@ -107,19 +1045,306 @@ fn seconds_at(track: Rect, x: f32, duration: f64) -> f64 {
     f64::from(fraction) * duration
 }
 
+/// One drawn fault mark. `event` indexes `vm.events`; a mark with no event has no hover box.
+struct MarkBox {
+    rect: Rect,
+    level: Level,
+    start: f64,
+    event: Option<usize>,
+}
+
+/// The marks of the file, cautions first so that a warning draws over them.
+fn mark_boxes(track: Rect, duration: f64, vm: &ViewModel) -> Vec<MarkBox> {
+    let min = theme::TIMELINE_MARK_MIN_WIDTH;
+    let place = |start: f64, end: f64| {
+        let (x0, x1) = (x_at(track, start, duration), x_at(track, end, duration));
+        // A span under the minimum is centered on its time, so a one frame fault sits on its frame.
+        let (left, width) = if x1 - x0 < min {
+            (x0 - min / 2.0, min)
+        } else {
+            (x0, x1 - x0)
+        };
+        let left = left.min(track.right() - width).max(track.left());
+        Rect::from_min_size(
+            Pos2::new(left, track.top()),
+            Vec2::new(width, theme::TIMELINE_MARK_HEIGHT),
+        )
+    };
+    let mut out: Vec<MarkBox> = if vm.events.is_empty() {
+        vm.marks
+            .iter()
+            .map(|m| MarkBox {
+                rect: place(m.seconds, m.seconds),
+                level: m.level,
+                start: m.seconds,
+                event: None,
+            })
+            .collect()
+    } else {
+        vm.events
+            .iter()
+            .enumerate()
+            // A player drop is not a fault of the file, so it leaves no mark.
+            .filter(|(_, e)| e.level() != Level::Info)
+            .map(|(i, e)| MarkBox {
+                rect: place(e.start, e.end.unwrap_or(e.start)),
+                level: e.level(),
+                start: e.start,
+                event: Some(i),
+            })
+            .collect()
+    };
+    out.sort_by_key(|m| m.level == Level::Warning);
+    out
+}
+
+fn event_key(e: &FaultEvent) -> EventKey {
+    EventKey {
+        kind: e.kind,
+        channels: e.data.channels.clone(),
+    }
+}
+
+/// The lines of the hover box for one event: kind, data and time or range.
+fn tip_lines(vm: &ViewModel, e: &FaultEvent) -> Vec<(String, bool)> {
+    let o = Occurrence {
+        kind: e.kind,
+        channels: e.data.channels.clone(),
+        count: 1,
+        first_start: e.start,
+        first_end: e.end,
+        peak_db: e.data.peak_db,
+        frames: e.data.frames,
+    };
+    let entry = occurrence_entry(vm, &o);
+    let mut data = entry.data;
+    // The sidebar groups events and leaves the frames out of a clip; one mark can say them.
+    if matches!(e.kind, EventKind::Clip | EventKind::TruePeak)
+        && let Some(f) = e.data.frames
+    {
+        let frames = labels::frames_count(f);
+        data = Some(match data {
+            Some(d) => format!("{d}{}{frames}", labels::SEPARATOR),
+            None => frames,
+        });
+    }
+    let time = match entry.to {
+        Some(to) => format!("{} {to}", entry.time.unwrap_or_default()),
+        None => entry.time.unwrap_or_default(),
+    };
+    let mut out = vec![(entry.kind, true)];
+    out.extend(data.map(|d| (d, false)));
+    out.push((time, false));
+    out
+}
+
+/// The box over the band: one block for each mark under the pointer, warnings first.
+fn paint_tip(ui: &Ui, vm: &ViewModel, band: Rect, pointer_x: f32, hits: &[usize]) {
+    let painter = ui
+        .ctx()
+        .layer_painter(LayerId::new(Order::Tooltip, ui.scope_id().with("mark_tip")));
+    let pad = theme::SPACE_4;
+    let bar = theme::ALARM_LEVEL_BAR_WIDTH;
+    let mut blocks = Vec::new();
+    for &i in hits {
+        let e = &vm.events[i];
+        let lines: Vec<_> = tip_lines(vm, e)
+            .into_iter()
+            .map(|(text, head)| {
+                let (token, color) = if head {
+                    (&theme::LABEL, theme::now().text)
+                } else {
+                    (&theme::METER_SCALE, theme::now().text_muted)
+                };
+                painter.layout_no_wrap(text, font(token), color)
+            })
+            .collect();
+        blocks.push((e.level(), lines));
+    }
+    let text_w = blocks
+        .iter()
+        .flat_map(|(_, l)| l.iter().map(|g| g.size().x))
+        .fold(0.0, f32::max);
+    let block_h = |lines: &[std::sync::Arc<egui::Galley>]| -> f32 {
+        lines.iter().map(|g| g.size().y).sum::<f32>() + 2.0 * theme::SPACE_3
+    };
+    let width = bar + pad + text_w + pad;
+    let height: f32 = blocks.iter().map(|(_, l)| block_h(l)).sum::<f32>()
+        + theme::SPACE_2 * blocks.len().saturating_sub(1) as f32;
+    let screen = ui.ctx().content_rect();
+    let left = (pointer_x - width / 2.0)
+        .min(screen.right() - theme::MENU_EDGE_MARGIN - width)
+        .max(screen.left() + theme::MENU_EDGE_MARGIN);
+    let top = (band.top() - TIP_GAP - height).max(screen.top() + theme::MENU_EDGE_MARGIN);
+    let outer = Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, height));
+    let radius = CornerRadius::same(theme::RADIUS_PANEL as u8);
+    painter.add(theme::now().overlay_shadow().as_shape(outer, radius));
+    painter.rect_filled(outer, radius, theme::now().surface_overlay);
+    let mut y = top;
+    for (level, lines) in blocks {
+        let h = block_h(&lines);
+        let color = match level {
+            Level::Info => theme::now().text_muted,
+            Level::Caution => theme::now().lamp_warn,
+            Level::Warning => theme::now().lamp_error,
+        };
+        painter.rect_filled(
+            Rect::from_min_size(Pos2::new(left, y), Vec2::new(bar, h)),
+            0.0,
+            color,
+        );
+        let mut ty = y + theme::SPACE_3;
+        for g in lines {
+            let gh = g.size().y;
+            painter.galley(Pos2::new(left + bar + pad, ty), g, theme::now().text);
+            ty += gh;
+        }
+        y += h + theme::SPACE_2;
+    }
+    crate::widgets::border(&painter, outer, radius, theme::now().shadow_rim);
+}
+
+/// The time under the pointer, large, over the picture above the band: a tag in the strip is too
+/// small to read at a glance.
+fn paint_hover_tag(ui: &Ui, band: Rect, x: f32, text: String) {
+    let painter = ui.ctx().layer_painter(LayerId::new(
+        Order::Tooltip,
+        ui.scope_id().with("hover_tag"),
+    ));
+    let g = painter.layout_no_wrap(text, font(&theme::TIMELINE_HOVER_TEXT), theme::now().text);
+    let w = g.size().x + 2.0 * theme::TIMELINE_TAG_PAD_X;
+    let screen = ui.ctx().content_rect();
+    let left = (x - w / 2.0)
+        .min(screen.right() - theme::MENU_EDGE_MARGIN - w)
+        .max(screen.left() + theme::MENU_EDGE_MARGIN);
+    let top = band.top() - TIP_GAP - theme::TIMELINE_HOVER_TAG_HEIGHT;
+    let tag = Rect::from_min_size(
+        Pos2::new(left, top),
+        Vec2::new(w, theme::TIMELINE_HOVER_TAG_HEIGHT),
+    );
+    let radius = CornerRadius::same(theme::RADIUS_MARK as u8);
+    painter.rect_filled(tag, radius, theme::now().surface_base);
+    crate::widgets::border(&painter, tag, radius, theme::now().edge);
+    let pos = Pos2::new(
+        tag.left() + theme::TIMELINE_TAG_PAD_X,
+        tag.center().y - g.size().y / 2.0,
+    );
+    painter.galley(pos, g, theme::now().text);
+}
+
+/// RESET IN and RESET OUT, in the strip over the to-end readout, only for a point that is set.
+/// They are the same size as the caps so the strip keeps one height.
+fn clear_buttons(ui: &mut Ui, cx: &mut Cx, band: Rect) {
+    if !ui.is_enabled() {
+        return;
+    }
+    let range = cx.vm.range;
+    let mut right = band.right() - theme::SPACE_5;
+    for (label, set, action) in [
+        (
+            labels::RESET_OUT,
+            range.out_point.is_some(),
+            Action::ClearOut,
+        ),
+        (labels::RESET_IN, range.in_point.is_some(), Action::ClearIn),
+    ] {
+        if !set {
+            continue;
+        }
+        let g = ui
+            .painter()
+            .layout_no_wrap(label.to_owned(), font(&theme::CAP), theme::now().text);
+        let w = g.size().x + 2.0 * theme::TIMELINE_CAP_PAD_X;
+        let rect = Rect::from_min_size(
+            Pos2::new(right - w, band.top()),
+            Vec2::new(w, theme::TIMELINE_CAP_HEIGHT),
+        );
+        right = rect.left() - theme::SPACE_2;
+        let response = ui.interact(rect, ui.scope_id().with(("clear", label)), Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+        let fill = if response.hovered() {
+            theme::now().surface_hover
+        } else {
+            theme::now().surface_control
+        };
+        let radius = CornerRadius::same(theme::RADIUS_MARK as u8);
+        ui.painter().rect_filled(rect, radius, fill);
+        crate::widgets::border(ui.painter(), rect, radius, theme::now().edge);
+        ui.painter()
+            .galley(rect.center() - g.size() / 2.0, g, theme::now().text);
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if response.clicked() {
+            cx.actions.push(action);
+        }
+    }
+}
+
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
+    show_with(ui, cx, rect, false);
+}
+
+/// As `show`; `compact` drops the to-end readout (see `track_rect_with`).
+pub fn show_with(ui: &mut Ui, cx: &mut Cx, rect: Rect, compact: bool) {
     // In live mode the band holds the input bar instead.
     if cx.vm.session == Session::Live {
         live_bar::show(ui, cx, rect);
         return;
     }
-    let track = track_rect(rect);
+    let track = track_rect_with(rect, compact);
     let duration = cx.vm.transport.duration;
-    let radius = CornerRadius::same(theme::RADIUS_MD as u8);
-    let painter = ui.painter().clone();
-    painter.rect_filled(track, radius, theme::CONTROL);
+    let has_file = duration > 0.0 && duration.is_finite();
+    let boxes = if has_file {
+        mark_boxes(track, duration, cx.vm)
+    } else {
+        Vec::new()
+    };
 
-    let playhead_x = x_at(track, cx.vm.transport.position, duration);
+    // Input first, so this frame already draws the scrub it starts.
+    let mut hover = None;
+    let mut hits: Vec<usize> = Vec::new();
+    if !has_file || !ui.is_enabled() {
+        cx.view.cap_field = None;
+    }
+    let capped = has_file && ui.is_enabled() && caps_input(ui, cx, rect, track, duration);
+    if has_file && ui.is_enabled() {
+        let pointer = ui.input(|i| i.pointer.hover_pos());
+        if cx.view.scrub.is_none()
+            && let Some(p) = pointer
+        {
+            {
+                let mut found: Vec<(bool, f64, usize)> = boxes
+                    .iter()
+                    .filter(|m| m.rect.expand2(Vec2::new(1.0, 0.0)).contains(p))
+                    .filter_map(|m| m.event.map(|i| (m.level == Level::Caution, m.start, i)))
+                    .collect();
+                // Warnings first, then by time.
+                found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+                hits = found.into_iter().map(|f| f.2).collect();
+            }
+        }
+        let press_at = hits.first().map(|&i| cx.vm.events[i].start);
+        if !capped {
+            let response = interact(ui, cx, track, duration, press_at);
+            if cx.view.scrub.is_none() && response.hovered() {
+                hover = pointer.map(|p| p.x);
+            }
+        }
+    }
+    if let Some(&first) = hits.first() {
+        cx.view.hovering_event = Some(event_key(&cx.vm.events[first]));
+    }
+    let scrub = cx.view.scrub.map(|s| s.last);
+    let shown_t = shown_transport(ui.ctx(), &cx.vm.transport);
+    let t = &shown_t;
+    let shown = scrub.unwrap_or(t.position);
+
+    let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
+    let painter = ui.painter().clone();
+    painter.rect_filled(track, radius, theme::now().surface_control);
+
+    let playhead_x = x_at(track, shown, duration);
     let played = Rect::from_min_max(track.min, Pos2::new(playhead_x, track.bottom()));
     if played.width() > 0.0 {
         let left_only = CornerRadius {
@@ -134,44 +1359,112 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             } else {
                 left_only
             },
-            theme::CONTROL_HOVER,
+            theme::now().surface_hover,
         );
     }
 
-    paint_ticks(ui, track, duration);
+    if has_file {
+        paint_outside(ui, track, &cx.vm.range, duration);
+    }
+    paint_ticks(ui, track, t);
+    if has_file && !compact {
+        paint_to_end(ui, rect, track, t, shown);
+    }
 
-    for mark in &cx.vm.marks {
-        let x = x_at(track, mark.seconds, duration);
+    let linked = cx.view.hovered_event.clone();
+    for mark in &boxes {
         let color = match mark.level {
-            Level::Caution => theme::CAUTION_AMBER,
-            Level::Warning => theme::WARNING_RED,
+            Level::Info => theme::now().text_muted,
+            Level::Caution => theme::now().lamp_warn,
+            Level::Warning => theme::now().lamp_error,
         };
-        let r = Rect::from_min_size(
-            Pos2::new(x - MARK_WIDTH / 2.0, track.top()),
-            Vec2::new(MARK_WIDTH, MARK_HEIGHT),
-        );
-        painter.rect_filled(r, 0.0, color);
+        painter.rect_filled(mark.rect, 0.0, color);
+    }
+    // Outlines after all fills, so a red mark does not cover the outline of an amber one.
+    for mark in &boxes {
+        let Some(i) = mark.event else { continue };
+        let key = event_key(&cx.vm.events[i]);
+        if Some(&key) == linked.as_ref()
+            || hits
+                .first()
+                .is_some_and(|&h| event_key(&cx.vm.events[h]) == key)
+        {
+            painter.rect_stroke(
+                mark.rect,
+                0.0,
+                Stroke::new(theme::STROKE, theme::now().accent),
+                StrokeKind::Outside,
+            );
+        }
     }
 
-    let head = Rect::from_min_max(
-        Pos2::new(
-            playhead_x - PLAYHEAD_WIDTH / 2.0,
-            track.top() - PLAYHEAD_OVERHANG,
-        ),
-        Pos2::new(
-            playhead_x + PLAYHEAD_WIDTH / 2.0,
-            track.bottom() + PLAYHEAD_OVERHANG,
-        ),
-    );
-    painter.rect_filled(head, 0.0, theme::TEXT_PRIMARY);
+    if has_file {
+        let mut tags = Vec::new();
+        if scrub.is_some() {
+            let s = playhead_text(t, scrub);
+            tags.push(tag_layout(ui, rect, track, playhead_x, s, theme::now().text).0);
+        }
+        paint_caps(ui, rect, track, &cx.vm.range, duration, &tags);
+        clear_buttons(ui, cx, rect);
+        cap_field(ui, cx, rect, track, duration);
+    }
 
-    if duration > 0.0 && ui.is_enabled() {
-        interact(ui, cx, track, duration);
+    if let Some(px) = hover {
+        let x = px.clamp(track.left(), track.right());
+        let line = Rect::from_min_max(
+            Pos2::new(x - theme::TIMELINE_HOVER_WIDTH / 2.0, track.top()),
+            Pos2::new(x + theme::TIMELINE_HOVER_WIDTH / 2.0, track.bottom()),
+        );
+        painter.rect_filled(line, 0.0, theme::now().text_muted);
+        // A fault box over the same place carries the time of its marks; the big time waits.
+        if hits.is_empty() {
+            let at = timecode_at(t, seconds_at(track, x, duration));
+            paint_hover_tag(ui, rect, x, at);
+        }
+    }
+
+    // The playhead goes last, so its tag covers the hover tag where they meet. The tag shows only
+    // during a scrub: the readout in the transport band says the same number.
+    if has_file && scrub.is_some() {
+        let s = playhead_text(t, scrub);
+        paint_tag(
+            ui,
+            rect,
+            track,
+            playhead_x,
+            s,
+            theme::now().text,
+            theme::now().surface_base,
+        );
+    }
+    if has_file {
+        let head_top = track.top() - theme::TIMELINE_PLAYHEAD_LEAD;
+        let half = theme::TIMELINE_PLAYHEAD_WIDTH / 2.0;
+        let head = Rect::from_min_max(
+            Pos2::new(playhead_x - half, head_top),
+            Pos2::new(
+                playhead_x + half,
+                track.bottom() + theme::TIMELINE_PLAYHEAD_OVERHANG,
+            ),
+        );
+        painter.rect_filled(head, 0.0, theme::now().text);
+    }
+
+    if !hits.is_empty() {
+        let x = hover.unwrap_or(rect.center().x);
+        paint_tip(ui, cx.vm, rect, x, &hits);
     }
 }
 
-/// A press seeks at once. Moves while the button is held scrub, and the lift seeks to where it ended.
-fn interact(ui: &mut Ui, cx: &mut Cx, track: Rect, duration: f64) {
+/// A press seeks at once, to `press_at` when the pointer is on a mark. Moves while the button is
+/// held scrub, and the lift seeks to where it ended.
+fn interact(
+    ui: &mut Ui,
+    cx: &mut Cx,
+    track: Rect,
+    duration: f64,
+    press_at: Option<f64>,
+) -> Response {
     let response = ui.interact(
         track,
         ui.scope_id().with("timeline"),
@@ -186,17 +1479,18 @@ fn interact(ui: &mut Ui, cx: &mut Cx, track: Rect, duration: f64) {
     });
     if pressed && response.hovered() {
         if let Some(pos) = pos {
-            let t = seconds_at(track, pos.x, duration);
+            let t = press_at.unwrap_or_else(|| seconds_at(track, pos.x, duration));
             cx.actions.push(Action::SeekTo(t));
+            note_seek(ui.ctx(), t);
             cx.view.scrub = Some(Scrub {
                 last: t,
                 moved: false,
             });
         }
-        return;
+        return response;
     }
     let Some(mut scrub) = cx.view.scrub else {
-        return;
+        return response;
     };
     if down {
         if let Some(pos) = pos {
@@ -213,7 +1507,9 @@ fn interact(ui: &mut Ui, cx: &mut Cx, track: Rect, duration: f64) {
     } else {
         if scrub.moved {
             cx.actions.push(Action::SeekTo(scrub.last));
+            note_seek(ui.ctx(), scrub.last);
         }
         cx.view.scrub = None;
     }
+    response
 }

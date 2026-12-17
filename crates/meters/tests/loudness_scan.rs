@@ -75,6 +75,7 @@ fn request(file: PathBuf, tracks: Vec<AudioTrack>, duration_s: f64) -> ScanReque
         duration_s,
         pair: None,
         input_args: vec![],
+        range: None,
     }
 }
 
@@ -333,5 +334,55 @@ fn scan_cancel() {
         .elapsed();
     assert!(ended < Duration::from_millis(200), "{ended:?}");
     assert!(t.elapsed() < Duration::from_secs(5));
+    assert_eq!(live_children(), 0);
+}
+
+#[test]
+fn range_input_args_seek_then_limit() {
+    let args: Vec<String> = anyplay_meters::scan::range_input_args((70.0, 80.5))
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(args, ["-ss", "70.000000", "-t", "10.500000"]);
+}
+
+#[test]
+#[ignore = "long"]
+fn audio_over_time_matches_the_scan_totals() {
+    let _lock = serial();
+    let s = scan(&request(
+        media("surround_51.mov"),
+        vec![track(1, 6, true)],
+        10.0,
+    ));
+    assert_eq!(
+        s.series.peaks.len(),
+        s.channels.len(),
+        "a series for each channel"
+    );
+    for (series, total) in s.series.peaks.iter().zip(&s.channels) {
+        let highest = series
+            .values
+            .iter()
+            .copied()
+            .filter(|v| v.is_finite())
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            (highest - total.peak_db).abs() < 0.01,
+            "series peak {highest} vs total {}",
+            total.peak_db
+        );
+        assert!(series.step_s > 0.0 && series.values.len() >= 90);
+    }
+    let (source, momentary) = &s.series.momentary[0];
+    assert_eq!(*source, LoudnessSource::Track(0));
+    let top = momentary
+        .values
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite())
+        .fold(f32::NEG_INFINITY, f32::max);
+    // The loudest momentary value is at or above the whole-file value.
+    assert!(top >= s.sources[0].integrated_lufs - 0.5, "{top}");
     assert_eq!(live_children(), 0);
 }

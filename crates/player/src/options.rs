@@ -117,6 +117,8 @@ const FIXED: &[(&str, &str)] = &[
     ("idle", "yes"),
     ("pause", "yes"),
     ("keep-open", "yes"),
+    // A still image has one frame and holds it; mpv's default shows it for 1 s.
+    ("image-display-duration", "inf"),
     ("sub-auto", "no"),
     ("sid", "no"),
     ("audio-display", "no"),
@@ -128,6 +130,8 @@ const FIXED: &[(&str, &str)] = &[
     // the picture is the same on every run (ADR 0008).
     ("tone-mapping", "bt.2390"),
     ("hdr-compute-peak", "no"),
+    // A track with alpha keeps it, premultiplied: the alpha pass draws the backdrop or the key.
+    ("background", "none"),
     ("cursor-autohide", "no"),
     ("stop-screensaver", "no"),
 ];
@@ -159,9 +163,16 @@ mod tests {
             ("ytdl", "no"),
             ("pause", "yes"),
             ("keep-open", "yes"),
+            ("image-display-duration", "inf"),
         ] {
             assert_eq!(get(&o, k).as_deref(), Some(v), "{k}");
         }
+    }
+
+    #[test]
+    fn alpha_is_kept_for_the_alpha_pass() {
+        assert_eq!(get(&Options::default(), "background").unwrap(), "none");
+        assert_eq!(get(&Options::headless(), "background").unwrap(), "none");
     }
 
     #[test]

@@ -205,7 +205,7 @@ fn fetch_archive(url: &str, sha256: &str, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-mod sha256 {
+pub(crate) mod sha256 {
     use std::path::Path;
 
     const K: [u32; 64] = [
@@ -499,7 +499,6 @@ fn listed_names(ffprobe: &str) -> std::collections::BTreeSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(target_os = "macos")]
     use std::collections::BTreeSet;
 
     #[test]
@@ -508,6 +507,66 @@ mod tests {
         assert_eq!(parse_max_mb(toml), Ok(45));
         assert!(parse_max_mb("[ffmpeg]\nmax_mb = 1\n").is_err());
         assert!(parse_max_mb("[output]\nmax_mb = lots\n").is_err());
+    }
+
+    /// SPEC 5.8: RTSP, RTMP and SRT open in mpv through FFmpeg, TLS from the OS on each target.
+    #[test]
+    fn ffmpeg_build_lists_the_stream_protocols() {
+        let v: toml::Table = toml::from_str(&read_versions().unwrap()).unwrap();
+        let list = |key: &str| -> Vec<String> {
+            v["ffmpeg"][key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_str().unwrap().to_owned())
+                .collect()
+        };
+        let named = |flags: &[String], flag: &str| -> BTreeSet<String> {
+            flags
+                .iter()
+                .filter_map(|f| f.strip_prefix(&format!("--enable-{flag}=")))
+                .flat_map(|v| v.split(',').map(str::to_owned).collect::<Vec<_>>())
+                .collect()
+        };
+        let all = list("configure");
+        let protocols = named(&all, "protocol");
+        for p in [
+            "file", "pipe", "udp", "tcp", "rtp", "rtmp", "rtmps", "tls", "libsrt",
+        ] {
+            assert!(protocols.contains(p), "protocol {p} missing: {protocols:?}");
+        }
+        // Every demuxer is built unless the list says otherwise.
+        let demuxers = named(&all, "demuxer");
+        if all.iter().any(|f| f == "--disable-demuxers") {
+            for d in ["rtsp", "rtp", "sdp", "flv", "mpegts"] {
+                assert!(demuxers.contains(d), "demuxer {d} missing");
+            }
+        }
+        assert!(all.iter().any(|f| f == "--enable-libsrt"));
+        assert!(
+            list("configure_macos")
+                .iter()
+                .any(|f| f == "--enable-securetransport")
+        );
+        assert!(
+            list("configure_windows")
+                .iter()
+                .any(|f| f == "--enable-schannel")
+        );
+        // OpenSSL and GnuTLS would be a second TLS stack to ship.
+        assert!(
+            !all.iter()
+                .any(|f| f.contains("openssl") || f.contains("gnutls"))
+        );
+        for lib in ["srt", "mbedtls"] {
+            let t = v[lib]
+                .as_table()
+                .unwrap_or_else(|| panic!("[{lib}] missing"));
+            for key in ["version", "git", "tag", "commit"] {
+                assert!(t.contains_key(key), "[{lib}] has no {key}");
+            }
+            assert_eq!(t["commit"].as_str().unwrap().len(), 40, "[{lib}] commit");
+        }
     }
 
     #[test]
@@ -528,6 +587,173 @@ mod tests {
         for want in ["mov", "mp4", "mj2", "mp2", "mp2float"] {
             assert!(names.contains(want), "missing {want}");
         }
+    }
+
+    /// Decoder names from `ffmpeg -decoders`: the second word of each line below the legend.
+    fn decoder_names(listing: &str) -> std::collections::BTreeSet<String> {
+        listing
+            .lines()
+            .skip_while(|l| l.trim() != "------")
+            .skip(1)
+            .filter_map(|l| l.split_whitespace().nth(1).map(str::to_string))
+            .collect()
+    }
+
+    #[test]
+    fn decoder_names_read_the_name_column_only() {
+        let out = "Decoders:\n V..... = Video\n A..... = Audio\n ------\n V....D dnxhd                VC3/DNxHD\n A....D pcm_s16le            PCM signed 16-bit little-endian\n";
+        let names = decoder_names(out);
+        let want: std::collections::BTreeSet<String> =
+            ["dnxhd", "pcm_s16le"].map(String::from).into();
+        assert_eq!(names, want);
+        // No separator means no list: a legend alone gives no names.
+        assert!(decoder_names(" V..... = Video\n V....D dnxhd x\n").is_empty());
+    }
+
+    /// The bundled ffmpeg of this host. Linux has no pinned build, so the test reports a skip.
+    #[test]
+    #[ignore = "long"]
+    fn pinned_ffmpeg_has_dnxhd() {
+        let Some(platform) = platform_for(std::env::consts::ARCH, std::env::consts::OS) else {
+            crate::package::report_skip("pinned_ffmpeg_has_dnxhd", "no pinned deps for this OS");
+            return;
+        };
+        let bin = target_dir().join("deps").join(platform).join("bin");
+        let exe = bin.join(if cfg!(windows) {
+            "ffmpeg.exe"
+        } else {
+            "ffmpeg"
+        });
+        assert!(
+            exe.is_file(),
+            "run `cargo xtask deps` first: {} is missing",
+            exe.display()
+        );
+        let out = Command::new(&exe)
+            .args(["-hide_banner", "-decoders"])
+            .output()
+            .unwrap_or_else(|e| panic!("{}: {e}", exe.display()));
+        assert!(out.status.success(), "{}: {}", exe.display(), out.status);
+        let names = decoder_names(&String::from_utf8_lossy(&out.stdout));
+        assert!(names.contains("prores"), "listing not parsed: {names:?}");
+        assert!(names.contains("dnxhd"), "no dnxhd decoder in {names:?}");
+    }
+
+    /// The filters of ticket 104 (a .cube LUT through `vf=lavfi`). Both must stay in the
+    /// whitelist; the other filters of the list are not for this test.
+    #[test]
+    fn filter_whitelist_has_lut3d() {
+        let toml = read_versions().unwrap();
+        let line = toml
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("\"--enable-filter="))
+            .expect("an --enable-filter line");
+        let filters: Vec<&str> = line.trim_end_matches(['"', ',']).split(',').collect();
+        for f in ["lut3d", "colorspace"] {
+            assert!(filters.contains(&f), "{f} is not in --enable-filter");
+        }
+        // The whitelist has no duplicates: a repeated name hides a bad merge.
+        let mut sorted = filters.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), filters.len(), "a filter is listed twice");
+    }
+
+    /// The bundled ffmpeg of this host, or `None` on a host with no pinned build.
+    fn pinned_ffmpeg(test: &str) -> Option<PathBuf> {
+        let Some(platform) = platform_for(std::env::consts::ARCH, std::env::consts::OS) else {
+            crate::package::report_skip(test, "no pinned deps for this OS");
+            return None;
+        };
+        let exe = target_dir()
+            .join("deps")
+            .join(platform)
+            .join(if cfg!(windows) {
+                "bin/ffmpeg.exe"
+            } else {
+                "bin/ffmpeg"
+            });
+        assert!(
+            exe.is_file(),
+            "run `cargo xtask deps` first: {} is missing",
+            exe.display()
+        );
+        Some(exe)
+    }
+
+    /// A 2x2x2 LUT that inverts every color. Red changes fastest in a .cube table.
+    const INVERT_CUBE: &str =
+        "TITLE \"invert\"\nLUT_3D_SIZE 2\n1 1 1\n0 1 1\n1 0 1\n0 0 1\n1 1 0\n0 1 0\n1 0 0\n0 0 0\n";
+
+    /// One frame of the generated PNG goes through `lut3d` in the pinned build. A good table
+    /// runs; a short table fails, so the filter does read the file. The pinned build has no
+    /// raw video muxer, so the changed pixels are checked in the player test of ticket 104.
+    #[test]
+    #[ignore = "long"]
+    fn ffmpeg_applies_a_cube_lut_to_a_frame() {
+        let Some(ffmpeg) = pinned_ffmpeg("ffmpeg_applies_a_cube_lut_to_a_frame") else {
+            return;
+        };
+        let png = target_dir().join("test-media/still.png");
+        assert!(png.is_file(), "run `cargo xtask gen-media` first");
+        let dir = target_dir().join("test-lut");
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = dir.join("invert.cube");
+        let short = dir.join("short.cube");
+        std::fs::write(&good, INVERT_CUBE).unwrap();
+        std::fs::write(&short, "LUT_3D_SIZE 2\n1 1 1\n0 1 1\n").unwrap();
+        let run = |cube: &Path| {
+            // A path in a filter argument needs its colon and backslash escaped (Windows).
+            let file = cube
+                .to_string_lossy()
+                .replace('\\', "/")
+                .replace(':', "\\:");
+            Command::new(&ffmpeg)
+                .args(["-nostdin", "-hide_banner", "-v", "error", "-i"])
+                .arg(&png)
+                .args(["-vf", &format!("format=rgb24,lut3d=file='{file}'")])
+                .args(["-frames:v", "1", "-f", "null", "-"])
+                .output()
+                .unwrap_or_else(|e| panic!("{}: {e}", ffmpeg.display()))
+        };
+        let ok = run(&good);
+        assert!(
+            ok.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ok.stderr)
+        );
+        let bad = run(&short);
+        assert!(!bad.status.success(), "a short LUT must not load");
+        let filters = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-filters"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&filters.stdout);
+        for f in ["lut3d", "colorspace"] {
+            assert!(
+                text.lines().any(|l| l.split_whitespace().nth(1) == Some(f)),
+                "no {f} filter"
+            );
+        }
+    }
+
+    /// The size gate on the host platform, so one name covers the filter and codec additions.
+    #[test]
+    #[ignore = "long"]
+    fn package_size_within_budget() {
+        let Some(platform) = platform_for(std::env::consts::ARCH, std::env::consts::OS) else {
+            crate::package::report_skip("package_size_within_budget", "no pinned deps for this OS");
+            return;
+        };
+        let dir = target_dir().join("deps").join(&platform);
+        let bytes = dir_size(&dir).unwrap();
+        let max = max_output_bytes().unwrap();
+        println!(
+            "{platform} output: {:.1} MB of {:.0} MB",
+            bytes as f64 / 1e6,
+            max as f64 / 1e6
+        );
+        assert!(bytes < max, "{bytes} bytes is over {max}");
     }
 
     #[test]
@@ -767,12 +993,13 @@ mod tests {
                     "h264",
                     "hevc",
                     "prores",
+                    "dnxhd",
                     "mjpeg",
                     "rawvideo",
                     "mpeg4",
                     "msmpeg4v1",
                     "msmpeg4v2",
-                    "msmpeg4v3",
+                    "msmpeg4",
                     "h263",
                     "dvvideo",
                     "v210",
@@ -826,7 +1053,7 @@ mod tests {
         #[ignore = "long"]
         fn deps_macos_protocols() {
             // The tap writes ametadata to udp://127.0.0.1; the scan uses files and `-progress pipe:1`.
-            // Nothing else is built in: v1 has no network streams.
+            // RTSP, RTMP and SRT are the streams of SPEC 5.8; rtsp brings http, TLS brings dtls.
             let ffprobe = out_dir().join("bin/ffprobe");
             let text = run_tool(&ffprobe, &["-hide_banner", "-protocols"]);
             let input: BTreeSet<String> = text
@@ -837,8 +1064,18 @@ mod tests {
                 .map(|l| l.trim().to_string())
                 .filter(|l| !l.is_empty())
                 .collect();
-            let want: BTreeSet<String> = ["file", "pipe", "udp"].map(String::from).into();
-            assert_eq!(input, want);
+            let want = [
+                "file", "pipe", "udp", "tcp", "rtp", "rtmp", "rtmps", "tls", "srt",
+            ];
+            let allowed: BTreeSet<String> = want
+                .iter()
+                .chain(&["http", "dtls"])
+                .map(|p| p.to_string())
+                .collect();
+            for p in want {
+                assert!(input.contains(p), "protocol {p} missing: {input:?}");
+            }
+            assert!(input.is_subset(&allowed), "{input:?}");
         }
 
         #[test]
@@ -908,6 +1145,51 @@ mod fetch_tests {
         for p in ["macos-arm64", "macos-x86_64", "windows-x64"] {
             let file = toml_string(&toml, &format!("prebuilt.{p}"), "file");
             assert!(file.is_some(), "no [prebuilt.{p}] file");
+        }
+    }
+
+    #[test]
+    fn photo_libraries_are_pinned_without_encoders() {
+        let t: toml::Table = read_versions().unwrap().parse().unwrap();
+        for lib in ["libraw", "libheif"] {
+            let c = t.get(lib).unwrap_or_else(|| panic!("no [{lib}]"));
+            let get = |k: &str| c.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+            assert!(!get("version").is_empty(), "{lib} version");
+            assert!(get("url").starts_with("https://"), "{lib} url");
+            let sha = get("sha256");
+            assert!(
+                sha.len() == 64 && sha.chars().all(|c| c.is_ascii_hexdigit()),
+                "{lib} sha256"
+            );
+        }
+        let list = |lib: &str, key: &str| -> Vec<String> {
+            t[lib][key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect()
+        };
+        let heif = list("libheif", "cmake");
+        for want in [
+            "-DWITH_FFMPEG_DECODER=ON",
+            "-DENABLE_PLUGIN_LOADING=OFF",
+            "-DBUILD_SHARED_LIBS=ON",
+        ] {
+            assert!(heif.iter().any(|f| f == want), "libheif: {want}");
+        }
+        // Decode only: every encoder and every codec but the FFmpeg plugin is off.
+        for f in heif.iter().filter(|f| f.ends_with("=ON")) {
+            assert!(
+                !f.contains("ENCODER") && !f.contains("X265") && !f.contains("DAV1D"),
+                "libheif: {f}"
+            );
+        }
+        for key in ["configure", "configure_windows"] {
+            let raw = list("libraw", key);
+            for want in ["--disable-openmp", "--disable-examples"] {
+                assert!(raw.iter().any(|f| f == want), "libraw {key}: {want}");
+            }
         }
     }
 
@@ -1067,6 +1349,9 @@ mod windows_output {
         "dwrite.dll",
         "secur32.dll",
         "crypt32.dll",
+        // Schannel (TLS for RTMPS) and libsrt.
+        "ncrypt.dll",
+        "wsock32.dll",
         "setupapi.dll",
         "version.dll",
         "imm32.dll",
@@ -1158,7 +1443,12 @@ mod windows_output {
                 );
             }
         }
-        for lib in ["lib/mpv.lib", "lib/mpv.def"] {
+        for lib in [
+            "lib/mpv.lib",
+            "lib/mpv.def",
+            "lib/srt.lib",
+            "bin/libsrt.dll",
+        ] {
             assert!(dir.join(lib).is_file(), "{lib} is missing");
         }
     }
@@ -1193,6 +1483,33 @@ mod windows_output {
 
     #[test]
     #[ignore = "long"]
+    fn deps_windows_photo_libraries() {
+        let dir = out_dir();
+        for (dll, lib, sym) in [
+            ("bin/libraw_r.dll", "lib/raw_r.lib", "libraw_init"),
+            ("bin/libheif.dll", "lib/heif.lib", "heif_get_version"),
+        ] {
+            let exports = pe::exports(&std::fs::read(dir.join(dll)).unwrap()).unwrap();
+            assert!(
+                exports.iter().any(|e| e == sym),
+                "{sym} not exported by {dll}"
+            );
+            assert!(dir.join(lib).is_file(), "{lib} is missing");
+        }
+        // The photo crate compiles its shim against these.
+        for h in ["include/libraw/libraw.h", "include/libheif/heif.h"] {
+            assert!(dir.join(h).is_file(), "{h} is missing");
+        }
+        // libheif decodes through this build's libavcodec, not a codec of its own.
+        let imports = imports_of(&dir.join("bin/libheif.dll"));
+        assert!(
+            imports.iter().any(|i| i.starts_with("avcodec-")),
+            "{imports:?}"
+        );
+    }
+
+    #[test]
+    #[ignore = "long"]
     fn deps_windows_no_second_ffmpeg() {
         let dir = out_dir();
         let exporters: Vec<_> = bin_files(&dir)
@@ -1212,17 +1529,7 @@ mod windows_output {
 
     /// The `./configure` arguments that FFmpeg stores in avcodec: `--enable-x=a,b` as a set.
     fn configured(dir: &Path, flag: &str) -> BTreeSet<String> {
-        let dll = std::fs::read(find(dir, "avcodec-", ".dll")).unwrap();
-        let start = dll
-            .windows(20)
-            .position(|w| w == b"--disable-everything")
-            .expect("configure string not found in avcodec");
-        let begin = dll[..start]
-            .iter()
-            .rposition(|&b| b == 0)
-            .map_or(0, |i| i + 1);
-        let end = start + dll[start..].iter().position(|&b| b == 0).unwrap();
-        let config = String::from_utf8_lossy(&dll[begin..end]).into_owned();
+        let config = configured_text(dir);
         let prefix = format!("--enable-{flag}=");
         config
             .split_whitespace()
@@ -1236,12 +1543,32 @@ mod windows_output {
             .collect()
     }
 
+    /// The whole `./configure` string that FFmpeg stores in avcodec.
+    fn configured_text(dir: &Path) -> String {
+        let dll = std::fs::read(find(dir, "avcodec-", ".dll")).unwrap();
+        let start = dll
+            .windows(20)
+            .position(|w| w == b"--disable-autodetect")
+            .expect("configure string not found in avcodec");
+        let begin = dll[..start]
+            .iter()
+            .rposition(|&b| b == 0)
+            .map_or(0, |i| i + 1);
+        let end = start + dll[start..].iter().position(|&b| b == 0).unwrap();
+        String::from_utf8_lossy(&dll[begin..end]).into_owned()
+    }
+
     fn missing(set: &BTreeSet<String>, want: &[&str]) -> Vec<String> {
         want.iter()
             .filter(|n| !set.contains(**n))
             .map(|n| n.to_string())
             .collect()
     }
+
+    /// The meter tap's udp, files and pipes, and the network streams of SPEC 5.8.
+    const STREAM_PROTOCOLS: [&str; 9] = [
+        "file", "pipe", "udp", "tcp", "rtp", "rtmp", "rtmps", "tls", "libsrt",
+    ];
 
     const FILTERS: [&str; 11] = [
         "amerge",
@@ -1256,16 +1583,17 @@ mod windows_output {
         "anullsink",
         "channelmap",
     ];
-    const DECODERS: [&str; 33] = [
+    const DECODERS: [&str; 34] = [
         "h264",
         "hevc",
         "prores",
+        "dnxhd",
         "mjpeg",
         "rawvideo",
         "mpeg4",
         "msmpeg4v1",
         "msmpeg4v2",
-        "msmpeg4v3",
+        "msmpeg4",
         "h263",
         "dvvideo",
         "v210",
@@ -1320,21 +1648,22 @@ mod windows_output {
             missing_all.extend(missing(&list("-filters"), &FILTERS));
             missing_all.extend(missing(&list("-devices"), &["dshow"]));
             let protocols = list("-protocols");
-            for p in ["file", "pipe", "udp"] {
+            for p in STREAM_PROTOCOLS
+                .iter()
+                .map(|p| if *p == "libsrt" { "srt" } else { p })
+            {
                 assert!(protocols.contains(p), "protocol {p} missing");
             }
-            assert!(!protocols.contains("http") && !protocols.contains("tcp"));
         } else {
             // No Windows runtime here: check the configure string stored in avcodec.
-            missing_all.extend(missing(
-                &configured(&dir, "demuxer"),
-                &["mov", "matroska", "mxf", "avi"],
-            ));
-            missing_all.extend(missing(&configured(&dir, "decoder"), &DECODERS));
+            // The wide build has no decoder or demuxer list; every native one is built in.
+            // dav1d is the one library asked for by name.
+            assert!(configured_text(&dir).contains("--enable-libdav1d"));
+            assert!(configured(&dir, "decoder").is_empty());
             missing_all.extend(missing(&configured(&dir, "filter"), &FILTERS));
             missing_all.extend(missing(&configured(&dir, "indev"), &["dshow"]));
             let protocols = configured(&dir, "protocol");
-            let want: BTreeSet<String> = ["file", "pipe", "udp"].map(String::from).into();
+            let want: BTreeSet<String> = STREAM_PROTOCOLS.map(String::from).into();
             assert_eq!(protocols, want);
         }
         assert!(missing_all.is_empty(), "missing: {missing_all:?}");

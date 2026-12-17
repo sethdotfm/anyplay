@@ -1,0 +1,190 @@
+# The common web and broadcast codecs that the pinned build decodes, one short file for each.
+# They come from the reference ffmpeg's encoders (libvpx, libsvtav1, mpeg2video, native vorbis and
+# dca); the pinned build only decodes. The native vorbis and dca encoders are experimental, so
+# they need `-strict -2`. Each clip is 3 s: the player tests play 1 s of it.
+
+[[file]]
+name = "vp9.webm"
+duration_s = 3.0
+args = ["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "40", "-deadline", "realtime", "-cpu-used", "8", "-pix_fmt", "yuv420p", "-c:a", "vorbis", "-strict", "-2", "-ac", "2"]
+
+[file.expect]
+codec = "vp9"
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+[[file]]
+name = "vp8.webm"
+duration_s = 3.0
+args = ["-c:v", "libvpx", "-b:v", "500k", "-deadline", "realtime", "-cpu-used", "8", "-pix_fmt", "yuv420p", "-c:a", "vorbis", "-strict", "-2", "-ac", "2"]
+
+[file.expect]
+codec = "vp8"
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+# IVF holds the picture only.
+[[file]]
+name = "av1.ivf"
+duration_s = 3.0
+args = ["-c:v", "libsvtav1", "-preset", "10", "-crf", "45", "-pix_fmt", "yuv420p", "-f", "ivf"]
+
+[file.expect]
+codec = "av1"
+
+[[file]]
+name = "mpeg2.ts"
+duration_s = 3.0
+args = ["-c:v", "mpeg2video", "-q:v", "5", "-g", "12", "-pix_fmt", "yuv420p", "-c:a", "mp2", "-ac", "2", "-f", "mpegts"]
+
+[file.expect]
+codec = "mpeg2video"
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+[[file]]
+name = "mpeg2.mpg"
+duration_s = 3.0
+args = ["-c:v", "mpeg2video", "-q:v", "5", "-g", "12", "-pix_fmt", "yuv420p", "-c:a", "mp2", "-ac", "2", "-f", "mpeg"]
+
+[file.expect]
+codec = "mpeg2video"
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+[[file]]
+name = "vorbis.ogg"
+video = false
+duration_s = 3.0
+args = ["-c:a", "vorbis", "-strict", "-2", "-ac", "2"]
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+[[file]]
+name = "dts.mka"
+video = false
+duration_s = 3.0
+args = ["-c:a", "dca", "-strict", "-2", "-ar", "48000", "-b:a", "768k", "-ac", "2"]
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+# The wide build (every FFmpeg-native decoder) is checked with the sample matrix below: the codecs
+# that operators meet. A clip is 2 s. HAP and CineForm need a height that is a multiple of 16.
+[[file]]
+name = "hevc10.mkv"
+duration_s = 2.0
+video_size = "160x96"
+args = ["-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-x265-params", "log-level=error", "-c:a", "flac"]
+
+[file.expect]
+codec = "hevc"
+pix_fmt = "yuv420p10le"
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+[[file]]
+name = "ffv1.mkv"
+duration_s = 2.0
+video_size = "160x96"
+args = ["-c:v", "ffv1", "-c:a", "flac"]
+
+[file.expect]
+codec = "ffv1"
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+[[file]]
+name = "hap.mov"
+duration_s = 2.0
+video_size = "160x96"
+args = ["-c:v", "hap", "-format", "hap", "-c:a", "pcm_s16le"]
+
+[file.expect]
+codec = "hap"
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+[[file]]
+name = "cineform.mov"
+duration_s = 2.0
+video_size = "160x96"
+args = ["-c:v", "cfhd", "-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le"]
+
+[file.expect]
+codec = "cfhd"
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+[[file]]
+name = "qtrle.mov"
+duration_s = 2.0
+video_size = "160x96"
+args = ["-c:v", "qtrle", "-c:a", "pcm_s16le"]
+
+[file.expect]
+codec = "qtrle"
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+[[file]]
+name = "opus.ogg"
+video = false
+duration_s = 2.0
+args = ["-c:a", "libopus"]
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+[[file]]
+name = "truehd.mka"
+video = false
+duration_s = 2.0
+args = ["-c:a", "truehd", "-strict", "-2", "-ac", "2"]
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+[[file]]
+name = "pcm24.wav"
+video = false
+duration_s = 2.0
+args = ["-c:a", "pcm_s24le"]
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+# BWF is WAV with a bext chunk.
+[[file]]
+name = "bwf.wav"
+video = false
+duration_s = 2.0
+args = ["-c:a", "pcm_s24le", "-write_bext", "1"]
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]

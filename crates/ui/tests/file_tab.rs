@@ -17,15 +17,16 @@ fn panel<'a>(vm: ViewModel) -> Harness<'a, Panel> {
 
 /// A window tall enough that every row shows without a scroll.
 fn tall<'a>(vm: ViewModel) -> Harness<'a, Panel> {
-    harness(vm, [1440.0, 1500.0], |r| r.tabs, tabs::show)
+    harness(vm, [1440.0, 2000.0], |r| r.tabs, tabs::show)
 }
 
 fn is_state_color(c: Color32) -> bool {
-    [theme::CAUTION_AMBER, theme::WARNING_RED, theme::SELECT_CYAN].contains(&c)
+    [theme::STATUS_WARN, theme::STATUS_ERROR, theme::ACCENT].contains(&c)
 }
 
 fn is_grey(c: Color32) -> bool {
-    c.r() == c.g() && c.g() == c.b()
+    // Belay neutrals lean a little blue, so "grey" means a hue spread of 24 or less.
+    c.r().max(c.g()).max(c.b()) - c.r().min(c.g()).min(c.b()) <= 24
 }
 
 fn field(name: &'static str, value: &str) -> Row {
@@ -72,6 +73,21 @@ fn press_tab(h: &mut Harness<'_, Panel>, label: &str) {
 }
 
 #[test]
+fn range_results_caption_names_in_and_out() {
+    let mut vm = full_file();
+    vm.job = Job::Done;
+    vm.tabs.file.measured = Some(measured(120));
+    vm.analyzed_range = Some((70.0, 80.5));
+    // The times print as file timecode, like the timeline marks.
+    let at = |s| anyplay_ui::panels::timeline::timecode_at(&vm.transport, s);
+    let caption = format!("ANALYZED  \u{2009}  IN {} TO OUT {}", at(70.0), at(80.5));
+    let mut h = tall(vm);
+    h.run();
+    assert!(texts(&h).contains(&caption), "{:?}", texts(&h));
+    assert!(!texts(&h).iter().any(|t| t == labels::ANALYZED));
+}
+
+#[test]
 fn tabs_switch() {
     let mut h = panel(full_file());
     h.run();
@@ -85,22 +101,115 @@ fn tabs_switch() {
     let mut view = anyplay_ui::shell::ViewState::default();
     tabs::apply(&mut view, &Action::ShowTab(Tab::Color));
     assert_eq!(view.tab, Tab::Color);
-    tabs::apply(&mut view, &Action::MeasureFile);
+    tabs::apply(&mut view, &Action::AnalyzeFile);
     assert_eq!(view.tab, Tab::Color);
 }
 
 #[test]
-fn tabs_bar_selected_style() {
+fn selected_tab_has_current_line() {
     let mut h = panel(full_file());
     h.state_mut().view.tab = Tab::Audio;
     h.run();
-    assert_eq!(text_color(&h, labels::TAB_AUDIO), Some(theme::SELECT_CYAN));
-    assert_eq!(text_color(&h, labels::FILE), Some(theme::TEXT_PRIMARY));
+    assert_eq!(text_color(&h, labels::TAB_AUDIO), Some(theme::CURRENT));
+    assert_eq!(text_color(&h, labels::FILE), Some(theme::TEXT));
+    let tab = h.get_by_label(labels::TAB_AUDIO).rect();
+    assert!(!strokes_at(&h, tab).contains(&theme::ACCENT));
+    assert!(!fill_colors_in(&h, tab).contains(&theme::ACCENT));
+    // A 2 px line in `current` marks the location.
+    let line = shapes(&h).into_iter().any(|s| {
+        matches!(s, Shape::Rect(r)
+            if r.fill == theme::CURRENT && r.rect.height() == 2.0 && tab.contains_rect(r.rect))
+    });
+    assert!(line, "no 2 px current line under the selected tab");
+    // The line sits on the bottom edge of the tab.
+    let on_edge = shapes(&h).into_iter().any(|s| {
+        matches!(s, Shape::Rect(r)
+            if r.fill == theme::CURRENT && r.rect.height() == 2.0 && r.rect.bottom() == tab.bottom())
+    });
+    assert!(on_edge, "the line is not on the bottom edge");
+    assert_eq!(tab.height(), theme::TAB_H);
+}
+
+#[test]
+fn tab_labels_fit_at_min_column() {
+    let mut h = harness(
+        full_file(),
+        [theme::RIGHT_COLUMN_MIN_WIDTH, 400.0],
+        |_| Rect::from_min_size(Pos2::ZERO, egui::vec2(theme::RIGHT_COLUMN_MIN_WIDTH, 400.0)),
+        tabs::show,
+    );
+    h.run();
+    let bar = tabs::bar(Rect::from_min_size(
+        Pos2::ZERO,
+        egui::vec2(theme::RIGHT_COLUMN_MIN_WIDTH, 400.0),
+    ));
+    let painted = text_rects(&h);
+    let mut last_right = bar.left();
+    for tab in Tab::ALL {
+        let button = h.get_by_label(tab.label()).rect();
+        let drawn = painted
+            .iter()
+            .find(|(t, r)| t == tab.label() && button.contains_rect(*r))
+            .unwrap_or_else(|| panic!("{} is not drawn whole inside {button:?}", tab.label()));
+        // Label plus 10 px each side is the least a tab takes.
+        assert!(button.width() >= drawn.1.width() + 2.0 * theme::TAB_PAD_X - 0.5);
+        assert!(bar.contains_rect(button), "{button:?} leaves {bar:?}");
+        assert!(button.left() >= last_right - 0.5, "tabs overlap");
+        last_right = button.right();
+    }
+}
+
+#[test]
+fn file_tab_is_disabled_in_live_mode() {
+    let mut h = panel(testing::live());
+    h.run();
+    assert_eq!(text_color(&h, labels::FILE), Some(theme::TEXT_DISABLED));
+    h.get_by_label(labels::FILE).click();
+    h.run();
+    assert!(h.state().actions.is_empty());
+    // The disabled tab never shows its body.
+    assert_ne!(h.state().view.tab, Tab::File);
+    assert_eq!(text_color(&h, labels::TAB_VIDEO), Some(theme::CURRENT));
+}
+
+#[test]
+fn file_tab_shows_full_name() {
+    let name = "A_very_long_camera_original_file_name_with_reel_and_take_numbers_0001_C003_220101_R2D2.mov";
+    let mut vm = full_file();
+    vm.top_bar.name = name.into();
+    let mut h = panel(vm);
+    h.run();
+    assert!(texts(&h).iter().any(|t| t == labels::NAME));
+    let content = tabs::content(
+        anyplay_ui::shell::Regions::of(Rect::from_min_size(
+            Pos2::ZERO,
+            egui::vec2(SIZE[0], SIZE[1]),
+        ))
+        .tabs,
+    );
+    let shown = text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t == name)
+        .expect("the full name is drawn");
+    assert!(
+        content.contains_rect(shown.1),
+        "{:?} vs {content:?}",
+        shown.1
+    );
+    // It wraps to a second line and stays right-aligned.
+    assert!(shown.1.height() > 20.0);
+    // The tab scrolls here, so the value stops at the solid scroll bar's left edge.
+    let bar = theme::SCROLL_BAR_ROOM;
+    assert!(
+        (shown.1.right() - (content.right() - bar)).abs() < 1.0,
+        "{:?} {content:?}",
+        shown.1
+    );
 }
 
 #[test]
 fn file_tab_fields() {
-    let mut h = panel(full_file());
+    let mut h = tall(full_file());
     h.run();
     let shown = texts(&h);
     for name in [
@@ -118,13 +227,9 @@ fn file_tab_fields() {
     for unit in ["1.2 GB", "81.3 Mb/s", "00:02:00"] {
         assert!(shown.iter().any(|t| t == unit), "{unit} missing");
     }
-    h.get_by_label(labels::MEASURE_FILE);
-    assert!(shown.iter().any(|t| t == labels::HELP_MEASURE));
-    assert!(
-        !fill_colors_in(&h, h.get_by_label(labels::MEASURE_FILE).rect())
-            .into_iter()
-            .any(is_state_color)
-    );
+    // The ANALYZE menu is closed, so its rows are not painted.
+    assert!(h.query_by_label(labels::ANALYZE_FILE).is_none());
+    assert!(!shown.iter().any(|t| t == labels::HELP_ANALYZE));
 }
 
 #[test]
@@ -145,28 +250,6 @@ fn file_tab_not_in_header() {
 }
 
 #[test]
-fn measure_button_starts() {
-    let mut h = panel(full_file());
-    h.run();
-    h.get_by_label(labels::MEASURE_FILE).click();
-    h.run();
-    assert_eq!(h.state().actions, [Action::MeasureFile]);
-}
-
-#[test]
-fn measure_progress_and_cancel() {
-    let mut vm = full_file();
-    vm.job = Job::Running { percent: 40.0 };
-    let mut h = panel(vm);
-    h.run();
-    assert!(texts(&h).iter().any(|t| t == "40 %"));
-    assert!(h.query_by_label(labels::MEASURE_FILE).is_none());
-    h.get_by_label(labels::CANCEL).click();
-    h.run();
-    assert_eq!(h.state().actions, [Action::CancelJob]);
-}
-
-#[test]
 fn measure_results_labelled() {
     let mut vm = full_file();
     vm.job = Job::Done;
@@ -176,8 +259,8 @@ fn measure_results_labelled() {
     let rects = text_rects(&h);
     let caption = rects
         .iter()
-        .find(|(t, _)| t == labels::MEASURED)
-        .expect("MEASURED")
+        .find(|(t, _)| t == labels::ANALYZED)
+        .expect("ANALYZED")
         .1;
     for unit in ["60.1 Mb/s", "80.9 Mb/s", "99.9 Mb/s"] {
         let r = rects.iter().find(|(t, _)| t == unit).expect(unit).1;
@@ -193,10 +276,10 @@ fn measure_results_labelled() {
         let r = rects.iter().find(|(t, _)| t == name).expect(name).1;
         assert!(r.top() > caption.bottom());
     }
-    // The header fields stay above, and the button is gone after the scan.
-    assert!(h.query_by_label(labels::MEASURE_FILE).is_none());
+    // The header fields stay above. ANALYZE stays for a new run, and its menu is closed.
+    assert!(h.query_by_label(labels::ANALYZE_FILE).is_none());
     assert_eq!(
-        rects.iter().filter(|(t, _)| t == labels::MEASURED).count(),
+        rects.iter().filter(|(t, _)| t == labels::ANALYZED).count(),
         1
     );
 }
@@ -210,33 +293,30 @@ fn measure_failed() {
     let mut h = tall(vm);
     h.run();
     assert_eq!(
-        text_color(&h, labels::MEASUREMENT_FAILED),
-        Some(theme::WARNING_RED)
+        text_color(&h, labels::ANALYSIS_FAILED),
+        Some(theme::STATUS_ERROR)
     );
     assert_eq!(
         text_color(&h, "ffprobe stopped with code 1"),
-        Some(theme::WARNING_RED)
+        Some(theme::STATUS_ERROR)
     );
-    // The operator can try again.
-    h.get_by_label(labels::MEASURE_FILE).click();
-    h.run();
-    assert_eq!(h.state().actions, [Action::MeasureFile]);
 }
 
 #[test]
 fn measure_hidden_in_live() {
-    let mut h = panel(testing::live());
+    let mut h = tall(testing::live());
     h.run();
-    assert!(h.query_by_label(labels::MEASURE_FILE).is_none());
-    assert!(!texts(&h).iter().any(|t| t == labels::HELP_MEASURE));
+    assert!(h.query_by_label(labels::ANALYZE_FILE).is_none());
+    assert!(!texts(&h).iter().any(|t| t == labels::HELP_ANALYZE));
 }
 
 fn graph_lines(h: &Harness<'_, Panel>) -> Vec<(Vec<Pos2>, Color32)> {
     shapes(h)
         .into_iter()
         .filter_map(|s| match s {
+            // The spinner is an open arc in the text color. It is not a graph line.
             Shape::Path(p) if !p.closed => match &p.stroke.color {
-                ColorMode::Solid(c) => Some((p.points.clone(), *c)),
+                ColorMode::Solid(c) if *c != theme::TEXT => Some((p.points.clone(), *c)),
                 _ => None,
             },
             _ => None,
@@ -250,7 +330,7 @@ fn graph_draws_partial_results() {
     let mut vm = full_file();
     vm.job = Job::Running { percent: 50.0 };
     vm.tabs.file.measured = Some(measured(60));
-    let mut h = panel(vm);
+    let mut h = tall(vm);
     h.run();
     let lines = graph_lines(&h);
     assert_eq!(lines.len(), 2, "one line for each track");
@@ -265,8 +345,12 @@ fn graph_draws_partial_results() {
     ))
     .tabs;
     let content = tabs::content(tabs_rect);
-    let mid = content.center().x;
-    assert!(left < content.left() + 40.0, "starts at the left edge");
+    // The plot sits between the value labels and the right padding of the graph.
+    let mid = (content.left() + theme::GRAPH_AXIS_Y_WIDTH + content.right() - theme::SPACE_5) / 2.0;
+    assert!(
+        left < content.left() + 100.0,
+        "starts at the left edge of the plot"
+    );
     assert!(
         (right - mid).abs() < 20.0,
         "ends near the middle: {right} vs {mid}"
@@ -276,7 +360,7 @@ fn graph_draws_partial_results() {
     }
     // Every color painted by the graph is grey.
     for c in fill_colors_in(&h, content) {
-        assert!(is_grey(c) || c == theme::WINDOW, "{c:?}");
+        assert!(is_grey(c) || c == theme::SURFACE_BASE, "{c:?}");
     }
 }
 
@@ -319,15 +403,16 @@ fn readout_table_layout() {
         let v = find(value).unwrap();
         let nf = &n.galley.job.sections[0].format;
         let vf = &v.galley.job.sections[0].format;
-        assert_eq!(nf.color, theme::TEXT_SECONDARY);
+        assert_eq!(nf.color, theme::TEXT_MUTED);
         assert_eq!(nf.font_id, anyplay_ui::widgets::font(&theme::BODY));
         assert_eq!(
             vf.font_id.family,
             fonts::family(theme::DATA.face, theme::DATA.weight)
         );
-        assert_eq!(vf.color, theme::TEXT_PRIMARY);
-        // Values end at the same right edge, left of which the names start.
-        assert!((v.visual_bounding_rect().right() - content.right()).abs() < 1.5);
+        assert_eq!(vf.color, theme::TEXT);
+        // Values end at the same right edge, the scroll bar's left edge, as the tab scrolls.
+        let bar = theme::SCROLL_BAR_ROOM;
+        assert!((v.visual_bounding_rect().right() - (content.right() - bar)).abs() < 1.5);
         assert!((n.visual_bounding_rect().left() - content.left()).abs() < 1.5);
         checked += 1;
     }
@@ -352,8 +437,8 @@ fn readout_table_cells() {
 }
 
 #[test]
-fn file_tab_missing_metadata_is_not_amber() {
-    // A file with no timecode, reel or creation time: NOT SET is normal, so it is grey.
+fn file_tab_missing_metadata_is_amber() {
+    // NOT SET stands in place of a value, so it is a caution value. Real values stay unchanged.
     let mut vm = testing::normal_file();
     vm.tabs.file.rows = vec![
         field(labels::CONTAINER, "MP4"),
@@ -364,12 +449,8 @@ fn file_tab_missing_metadata_is_not_amber() {
     ];
     let h = tall(vm);
     assert_eq!(count_text(&h, labels::NOT_SET), 3);
-    assert_eq!(text_color(&h, labels::NOT_SET), Some(theme::TEXT_SECONDARY));
-    assert!(
-        !shapes(&h).iter().any(|s| matches!(s, Shape::Text(t)
-            if t.galley.job.sections.iter().any(|sec| sec.format.color == theme::CAUTION_AMBER))),
-        "amber text in the FILE tab"
-    );
+    assert_eq!(text_color(&h, labels::NOT_SET), Some(theme::STATUS_WARN));
+    assert_eq!(text_color(&h, "MP4"), Some(theme::TEXT));
 }
 
 fn count_text<S>(h: &Harness<'_, S>, text: &str) -> usize {

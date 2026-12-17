@@ -1,10 +1,10 @@
-//! The header probe and the two jobs of MEASURE FILE (SPEC 4.1, 8). Every child process goes
+//! The header probe and the two jobs of ANALYZE FILE (SPEC 4.1, 8). Every child process goes
 //! through `anyplay-jobs`. The tools are behind a trait, so tests can count starts and fail them.
 
 use anyplay_jobs::CancelToken;
 use anyplay_meters::graph::AudioTrack;
 use anyplay_meters::scan::{LoudnessScan, ScanError, ScanOutcome, ScanRequest, run_loudness_scan};
-use anyplay_probe::{MediaInfo, PacketScan, ProbeError, scan_packets};
+use anyplay_probe::{CropRect, MediaInfo, PacketScan, ProbeError, parse_bbox, scan_packets_range};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
@@ -19,6 +19,8 @@ pub struct LoudnessJob {
     pub tracks: Vec<AudioTrack>,
     pub duration_s: f64,
     pub pair: Option<(u32, u32)>,
+    /// IN and OUT in seconds from the start of the file. `None` reads the whole file.
+    pub range: Option<(f64, f64)>,
 }
 
 pub trait Tools: Send + Sync {
@@ -27,6 +29,8 @@ pub trait Tools: Send + Sync {
         &self,
         file: &Path,
         duration_s: Option<f64>,
+        // Start and end in the container's own times, which begin at its start time.
+        range: Option<(f64, f64)>,
         cancel: &CancelToken,
         progress: &mut dyn FnMut(u8),
     ) -> Result<PacketScan, ProbeError>;
@@ -36,7 +40,22 @@ pub trait Tools: Send + Sync {
         cancel: &CancelToken,
         progress: &mut dyn FnMut(f32),
     ) -> Result<ScanOutcome, ScanError>;
+    /// The active picture area of a few frames from the middle of the file. `Ok(None)` when the
+    /// tool cannot say. The default starts nothing, so a set of tools without ffmpeg needs no code.
+    fn crop(
+        &self,
+        _file: &Path,
+        _duration_s: Option<f64>,
+        _cancel: &CancelToken,
+    ) -> Result<Option<CropRect>, ProbeError> {
+        Ok(None)
+    }
 }
+
+/// Frames that `bbox` reads. A few are enough: bars do not change.
+const CROP_FRAMES: &str = "30";
+/// The step is a side check, so it never holds ANALYZE for long.
+const CROP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// ffprobe and ffmpeg of this install.
 pub struct RealTools {
@@ -86,10 +105,11 @@ impl Tools for RealTools {
         &self,
         file: &Path,
         duration_s: Option<f64>,
+        range: Option<(f64, f64)>,
         cancel: &CancelToken,
         progress: &mut dyn FnMut(u8),
     ) -> Result<PacketScan, ProbeError> {
-        scan_packets(self.ffprobe()?, file, duration_s, cancel, progress)
+        scan_packets_range(self.ffprobe()?, file, duration_s, range, cancel, progress)
     }
 
     fn loudness(
@@ -106,10 +126,66 @@ impl Tools for RealTools {
                 duration_s: job.duration_s,
                 pair: job.pair,
                 input_args: self.input_args.clone(),
+                range: job.range,
             },
             cancel,
             progress,
         )
+    }
+
+    fn crop(
+        &self,
+        file: &Path,
+        duration_s: Option<f64>,
+        cancel: &CancelToken,
+    ) -> Result<Option<CropRect>, ProbeError> {
+        let spec = anyplay_jobs::JobSpec::new(&self.ffmpeg, Self::crop_args(file, duration_s))
+            .timeout(CROP_TIMEOUT);
+        let mut text = String::new();
+        let result = anyplay_jobs::run_job(&spec, cancel, |line| {
+            text.push_str(line);
+            text.push('\n');
+        })
+        .map_err(|e| ProbeError::Spawn(e.to_string()))?;
+        if result.cancelled {
+            return Err(ProbeError::Cancelled);
+        }
+        if !result.status.success() {
+            return Err(ProbeError::Failed {
+                code: result.status.code(),
+                stderr: result.last_stderr,
+            });
+        }
+        Ok(parse_bbox(&text))
+    }
+}
+
+impl RealTools {
+    fn crop_args(file: &Path, duration_s: Option<f64>) -> Vec<std::ffi::OsString> {
+        let mut args: Vec<std::ffi::OsString> = ["-hide_banner", "-nostdin", "-loglevel", "error"]
+            .map(Into::into)
+            .into();
+        if let Some(d) = duration_s.filter(|d| *d > 2.0) {
+            args.extend(["-ss".into(), format!("{:.3}", d / 2.0).into()]);
+        }
+        args.extend(["-i".into(), file.into()]);
+        args.extend(
+            [
+                "-an",
+                "-sn",
+                "-dn",
+                "-frames:v",
+                CROP_FRAMES,
+                "-vf",
+                // Gray first, so the limit is 8-bit luma at any input depth.
+                "format=gray,bbox=min_val=24,metadata=mode=print:file=-",
+                "-f",
+                "null",
+                "-",
+            ]
+            .map(Into::into),
+        );
+        args
     }
 }
 
@@ -125,6 +201,7 @@ impl Tools for NoTools {
         &self,
         _: &Path,
         _: Option<f64>,
+        _: Option<(f64, f64)>,
         _: &CancelToken,
         _: &mut dyn FnMut(u8),
     ) -> Result<PacketScan, ProbeError> {
@@ -198,6 +275,7 @@ struct Shared {
     loudness_percent: f32,
     packets: Option<Result<Arc<PacketScan>, String>>,
     loudness: Option<Result<Arc<LoudnessScan>, String>>,
+    active_picture: Option<CropRect>,
     /// A job was started and has not ended.
     packet_running: bool,
     loudness_running: bool,
@@ -211,19 +289,24 @@ pub struct MeasureView {
     pub running: bool,
     pub packets: Option<Arc<PacketScan>>,
     pub loudness: Option<Arc<LoudnessScan>>,
+    /// The picture without its letterbox or pillarbox bars. Frame pixels.
+    pub active_picture: Option<CropRect>,
     /// The last error line of each job that failed.
     pub errors: Vec<String>,
+    /// IN and OUT of an ANALYZE RANGE run, in seconds from the start of the file.
+    pub range: Option<(f64, f64)>,
 }
 
-/// MEASURE FILE: the packet scan and, if the file has audio, the loudness scan, as two children
+/// ANALYZE FILE: the packet scan and, if the file has audio, the loudness scan, as two children
 /// at the same time. If one fails the other continues. Dropping it kills both.
 pub struct Measure {
     shared: Arc<Mutex<Shared>>,
     cancel: CancelToken,
     threads: Vec<JoinHandle<()>>,
+    range: Option<(f64, f64)>,
 }
 
-fn audio_tracks(media: &MediaInfo) -> Vec<AudioTrack> {
+pub fn audio_tracks(media: &MediaInfo) -> Vec<AudioTrack> {
     media
         .audio_tracks()
         .filter_map(|t| t.audio())
@@ -245,12 +328,18 @@ impl Measure {
         file: &Path,
         media: &MediaInfo,
         pair: Option<(u32, u32)>,
+        range: Option<(f64, f64)>,
         wake: Option<Wake>,
     ) -> Self {
         let shared = Arc::new(Mutex::new(Shared::default()));
         let cancel = CancelToken::new();
         let duration = media.container.duration_secs;
+        // ffprobe seeks in the container's times, ffmpeg in times from the start of the file.
+        let base = media.container.start_time_secs.unwrap_or(0.0);
+        let packet_range = range.map(|(a, b)| (a + base, b + base));
+        let work = range.map_or(duration, |(a, b)| Some(b - a));
         let mut threads = Vec::new();
+        let has_video = media.video_tracks().next().is_some();
         let ping = move |w: &Option<Wake>| {
             if let Some(w) = w {
                 w();
@@ -275,9 +364,17 @@ impl Measure {
                         s2.lock().unwrap().packet_percent = f32::from(p);
                         ping(&w2);
                     };
-                    let r = tools.packets(&file, duration, &cancel, &mut progress);
+                    let r = tools.packets(&file, work, packet_range, &cancel, &mut progress);
+                    // The crop step follows in this thread, so the job count stays. A failure
+                    // leaves the area unset: the rest of ANALYZE does not depend on it.
+                    let crop = if has_video && !cancel.is_cancelled() {
+                        tools.crop(&file, duration, &cancel).ok().flatten()
+                    } else {
+                        None
+                    };
                     let mut g = shared.lock().unwrap();
                     g.packet_running = false;
+                    g.active_picture = crop;
                     match r {
                         Ok(scan) => {
                             g.packet_percent = 100.0;
@@ -299,8 +396,9 @@ impl Measure {
             let job = LoudnessJob {
                 file: file.to_path_buf(),
                 tracks,
-                duration_s: duration.unwrap_or(0.0),
+                duration_s: work.unwrap_or(0.0),
                 pair,
+                range,
             };
             shared.lock().unwrap().loudness_running = true;
             let (shared, cancel) = (shared.clone(), cancel.clone());
@@ -335,6 +433,7 @@ impl Measure {
             shared,
             cancel,
             threads,
+            range,
         }
     }
 
@@ -369,7 +468,9 @@ impl Measure {
             running: g.packet_running || g.loudness_running,
             packets,
             loudness,
+            active_picture: g.active_picture,
             errors,
+            range: self.range,
         }
     }
 
@@ -385,5 +486,77 @@ impl Drop for Measure {
         for t in self.threads.drain(..) {
             let _ = t.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyplay_probe::{CropRect, parse_ffprobe};
+
+    /// Header and packets answer at once; the crop step answers with a letterboxed rectangle.
+    struct Letterbox;
+
+    impl Tools for Letterbox {
+        fn header(&self, _: &Path, _: &CancelToken) -> Result<MediaInfo, ProbeError> {
+            Err(ProbeError::Cancelled)
+        }
+        fn packets(
+            &self,
+            _: &Path,
+            _: Option<f64>,
+            _: Option<(f64, f64)>,
+            _: &CancelToken,
+            _: &mut dyn FnMut(u8),
+        ) -> Result<PacketScan, ProbeError> {
+            Err(ProbeError::Cancelled)
+        }
+        fn loudness(
+            &self,
+            _: &LoudnessJob,
+            _: &CancelToken,
+            _: &mut dyn FnMut(f32),
+        ) -> Result<ScanOutcome, ScanError> {
+            Ok(ScanOutcome::Cancelled)
+        }
+        fn crop(
+            &self,
+            _: &Path,
+            _: Option<f64>,
+            _: &CancelToken,
+        ) -> Result<Option<CropRect>, ProbeError> {
+            Ok(Some(CropRect {
+                width: 320,
+                height: 136,
+                x: 0,
+                y: 22,
+            }))
+        }
+    }
+
+    #[test]
+    fn analyze_reports_the_active_picture_area() {
+        let json = include_str!("../../probe/tests/fixtures/df.json");
+        let media = parse_ffprobe(json).unwrap();
+        let measure = Measure::start(
+            Arc::new(Letterbox),
+            Path::new("clip.mov"),
+            &media,
+            None,
+            None,
+            None,
+        );
+        // Dropping joins the jobs, so the result is in when the view is read after the wait.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while measure.view().running && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let crop = measure
+            .view()
+            .active_picture
+            .expect("an active picture area");
+        assert_eq!((crop.width, crop.height, crop.x, crop.y), (320, 136, 0, 22));
+        // The crop step runs after the packet scan in the same thread: no extra job.
+        assert_eq!(measure.job_count(), 1);
     }
 }

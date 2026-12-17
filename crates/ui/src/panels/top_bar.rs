@@ -1,30 +1,16 @@
-//! The top bar of SPEC 7.3: OPEN, name, summary, fault strip, SETTINGS, CLOSE.
+//! The top bar of SPEC 7.3: OPEN, CLOSE (EXIT with nothing open), name, summary, SETTINGS. The settings are in their own panel.
 
 use crate::action::Action;
 use crate::labels;
 use crate::model::Session;
-use crate::panels::fault_strip;
+use crate::panels::{settings_panel, stream_panel};
 use crate::shell::Cx;
 use crate::theme;
-use crate::widgets::button::{Button, Size};
-use crate::widgets::{at, font};
+use crate::widgets::button::{Button, Icon, Size, caret_button, caret_width, compact_width};
+use crate::widgets::menu::{Item, Menu};
+use crate::widgets::{Elide, at, elide, font};
 use egui::text::{LayoutJob, TextFormat};
-use egui::{
-    Align2, Area, Color32, CornerRadius, Frame, Order, Pos2, Rect, Sense, Stroke, Ui, Vec2,
-};
-
-/// Marks the cut in an elided name. A character, not a word.
-const ELLIPSIS: char = '\u{2026}';
-
-/// The name and summary need at least this much room before the fault strip takes the rest.
-const NAME_MIN_WIDTH: f32 = 240.0;
-
-fn compact_width(ui: &Ui, label: &str) -> f32 {
-    let g =
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), font(&theme::BUTTON), theme::TEXT_PRIMARY);
-    g.size().x + 2.0 * theme::BUTTON_COMPACT_PAD_X
-}
+use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2};
 
 /// One line of text cut with an ellipsis at `width`.
 fn line(
@@ -43,118 +29,107 @@ fn line(
 }
 
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
-    let h = theme::BUTTON_COMPACT_HEIGHT;
+    let h = theme::CONTROL_H;
     let cy = rect.center().y;
-    let pad = theme::S3;
+    let pad = theme::SPACE_5;
     let row = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, cy - h / 2.0), Vec2::new(w, h));
     let empty = cx.vm.session == Session::Empty;
 
-    // Right end, from the edge inwards: CLOSE, SETTINGS.
-    let close_w = compact_width(ui, labels::CLOSE);
-    let settings_w = compact_width(ui, labels::SETTINGS);
-    let close = row(rect.right() - pad - close_w, close_w);
-    let settings = row(close.left() - theme::S2 - settings_w, settings_w);
-    let key_close = labels::shortcut(&[labels::modifier(), labels::KEY_W]);
-    let key_settings = labels::shortcut(&[labels::modifier(), labels::KEY_COMMA]);
-    if at(ui, settings, |ui| {
-        Button::new(labels::SETTINGS)
-            .size(Size::Compact)
-            .key_hint(&key_settings)
-            .show(ui)
-            .pressed
-    }) {
-        cx.actions.push(Action::ShowSettings);
-    }
-    if at(ui, close, |ui| {
-        Button::new(labels::CLOSE)
-            .size(Size::Compact)
-            .enabled(!empty)
-            .key_hint(&key_close)
-            .show(ui)
-            .pressed
-    }) {
-        cx.actions.push(Action::Close);
-    }
-
-    // Left end: OPEN.
-    let open_w = compact_width(ui, labels::OPEN);
+    // Left end: OPEN, then CLOSE. CLOSE reads EXIT with nothing open and then quits this window.
+    let open_w = caret_width(ui, labels::OPEN);
     let open = row(rect.left() + pad, open_w);
-    let open_pressed = at(ui, open, |ui| {
-        Button::new(labels::OPEN)
-            .size(Size::Compact)
-            .selected(cx.view.open_menu)
-            .show(ui)
-            .pressed
-    });
-    if open_pressed {
+    if caret_button(ui, open, labels::OPEN, cx.view.open_menu, None) {
         cx.view.open_menu = !cx.view.open_menu;
     }
+    // Before the menu, so the press that chooses OPEN STREAM is not a press outside the panel.
+    stream_panel::show(ui, cx, open);
     if cx.view.open_menu {
         open_menu(ui, cx, open);
     }
 
-    // The name and summary take what the fault strip does not need, but never less than the minimum.
-    let text_left = open.right() + pad;
-    let strip_right = settings.left() - pad;
-    let strip_left_limit = text_left + NAME_MIN_WIDTH + pad;
-    // The strip takes the width its annunciators need, and the name and summary take the rest.
-    let needed = fault_strip::needed_width(ui, &cx.vm.faults);
-    let strip_left = (strip_right - needed)
-        .max(strip_left_limit)
-        .min(strip_right);
-    let strip = Rect::from_min_max(
-        Pos2::new(strip_left, rect.top()),
-        Pos2::new(strip_right, rect.bottom()),
-    );
-    if !empty {
-        fault_strip::show(ui, cx, strip);
-    }
-    let text_right = if empty {
-        strip_right
+    let (word, hover, action) = if empty {
+        (labels::EXIT, theme::now().status_error, Action::Exit)
     } else {
-        strip.left() - pad
+        (labels::CLOSE, theme::now().status_warn, Action::Close)
     };
-    name_and_summary(ui, cx, text_left, text_right, cy);
+    let close_w = compact_width(ui, word);
+    let close = row(open.right() + theme::SPACE_4, close_w);
+    // Cmd+W closes the window, so only EXIT carries it.
+    let key_exit = labels::shortcut(&[labels::modifier(), labels::KEY_W]);
+    let mut button = Button::new(word).size(Size::Compact).hover_color(hover);
+    if empty {
+        button = button.key_hint(&key_exit);
+    }
+    if at(ui, close, |ui| button.show(ui).pressed) {
+        cx.actions.push(action);
+    }
+
+    // SETTINGS at the right end. Its panel opens under it.
+    let settings_w = compact_width(ui, labels::SETTINGS);
+    let settings = row(rect.right() - pad - settings_w, settings_w);
+    let settings_open = cx.view.settings_open;
+    if at(ui, settings, |ui| {
+        Button::new(labels::SETTINGS)
+            .size(Size::Compact)
+            .selected(settings_open)
+            .show(ui)
+            .pressed
+    }) {
+        cx.view.settings_open = !settings_open;
+        cx.view.audio_output_open = false;
+        cx.view.output_open = false;
+    }
+    settings_panel::show(ui, cx, settings);
+
+    // FULLSCREEN, an icon beside SETTINGS. With nothing open there is nothing to show.
+    let fullscreen_w = Size::Compact.height();
+    let fullscreen = row(
+        settings.left() - theme::SPACE_4 - fullscreen_w,
+        fullscreen_w,
+    );
+    let hint = format!("{}, {}", labels::KEY_F, labels::KEY_F11);
+    if at(ui, fullscreen, |ui| {
+        Button::new(labels::FULLSCREEN)
+            .size(Size::Compact)
+            .width(fullscreen_w)
+            .icon(Icon::Fullscreen)
+            .enabled(!empty)
+            .key_hint(&hint)
+            .show(ui)
+            .pressed
+    }) {
+        cx.actions.push(Action::SetFullscreen(true));
+    }
+
+    // The name, summary and notice take the width between CLOSE and FULLSCREEN.
+    let right = fullscreen.left() - pad;
+    let notice = cx.vm.top_bar.notice.clone();
+    let notice_w = notice.as_ref().map_or(0.0, |n| {
+        ui.painter()
+            .layout_no_wrap(n.clone(), font(&theme::LABEL), theme::now().status_warn)
+            .size()
+            .x
+            + pad
+    });
+    let end = name_and_summary(ui, cx, close.right() + pad, right - notice_w, cy);
+    if let Some(n) = notice {
+        let g = ui
+            .painter()
+            .layout_no_wrap(n, font(&theme::LABEL), theme::now().status_warn);
+        let x = end.unwrap_or(close.right() - pad) + pad;
+        ui.painter().galley(
+            Pos2::new(x, cy - g.size().y / 2.0),
+            g,
+            theme::now().status_warn,
+        );
+    }
 }
 
-/// `text` cut to `width` with the middle replaced by an ellipsis, so that an extension stays visible.
-fn middle_elide(
-    ui: &Ui,
-    text: &str,
-    token: &theme::TextToken,
-    color: Color32,
-    width: f32,
-) -> std::sync::Arc<egui::Galley> {
-    let full = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), font(token), color);
-    if full.size().x <= width {
-        return full;
-    }
-    let chars: Vec<char> = text.chars().collect();
-    // Keep the end (extension) and as much of the start as fits, one character at a time.
-    let tail = 6.min(chars.len() / 2);
-    let mut head = chars.len() - tail;
-    while head > 0 {
-        let candidate: String = chars[..head]
-            .iter()
-            .chain(std::iter::once(&ELLIPSIS))
-            .chain(chars[chars.len() - tail..].iter())
-            .collect();
-        let g = ui.painter().layout_no_wrap(candidate, font(token), color);
-        if g.size().x <= width {
-            return g;
-        }
-        head -= 1;
-    }
-    ui.painter()
-        .layout_no_wrap(ELLIPSIS.to_string(), font(token), color)
-}
-
-fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) {
+/// Returns the right edge of what it drew, or `None` with no name.
+fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) -> Option<f32> {
     let top_bar = &cx.vm.top_bar;
     if top_bar.name.is_empty() {
-        return;
+        return None;
     }
     let avail = (right - left).max(0.0);
     let natural_name = ui
@@ -162,19 +137,19 @@ fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) {
         .layout_no_wrap(
             top_bar.name.clone(),
             font(&theme::BUTTON),
-            theme::TEXT_PRIMARY,
+            theme::now().text,
         )
         .size()
         .x;
     let natural_summary = top_bar.summary.as_ref().map_or(0.0, |s| {
         ui.painter()
-            .layout_no_wrap(s.clone(), font(&theme::BODY), theme::TEXT_SECONDARY)
+            .layout_no_wrap(s.clone(), font(&theme::BODY), theme::now().text_muted)
             .size()
             .x
     });
     // Both at full width when they fit. Otherwise the name keeps up to 60 % and the summary the rest.
     let gap = if top_bar.summary.is_some() {
-        theme::S3
+        theme::SPACE_5
     } else {
         0.0
     };
@@ -185,74 +160,60 @@ fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) {
     } else {
         avail
     };
-    let name = middle_elide(
+    let name = elide(
         ui,
         &top_bar.name,
         &theme::BUTTON,
-        theme::TEXT_PRIMARY,
+        theme::now().text,
         name_cap,
+        Elide::Middle,
     );
     let name_pos = Pos2::new(left, cy - name.size().y / 2.0);
     let name_rect = Rect::from_min_size(name_pos, name.size());
     ui.painter()
-        .galley(name_pos, name.clone(), theme::TEXT_PRIMARY);
+        .galley(name_pos, name.clone(), theme::now().text);
     if !top_bar.path.is_empty() {
         let id = ui.scope_id().with("name");
         ui.interact(name_rect, id, Sense::hover())
             .on_hover_text(&top_bar.path);
     }
+    let mut end = name_rect.right();
     if let Some(summary) = &top_bar.summary {
-        let x = name_rect.right() + theme::S3;
-        let g = line(ui, summary, &theme::BODY, theme::TEXT_SECONDARY, right - x);
+        let x = name_rect.right() + theme::SPACE_5;
+        let g = line(
+            ui,
+            summary,
+            &theme::BODY,
+            theme::now().text_muted,
+            right - x,
+        );
+        end = x + g.size().x;
         ui.painter().galley(
             Pos2::new(x, cy - g.size().y / 2.0),
             g,
-            theme::TEXT_SECONDARY,
+            theme::now().text_muted,
         );
     }
+    Some(end)
 }
 
-/// FILE and CAMERA under OPEN (SPEC 7.3).
+/// OPEN FILE, OPEN CAMERA and OPEN STREAM under OPEN (SPEC 5.8, 7.3).
 fn open_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
-    let mut menu_rect = None;
-    Area::new(ui.scope_id().with("open_menu"))
-        .order(Order::Foreground)
-        .fixed_pos(Pos2::new(anchor.left(), anchor.bottom() + theme::S1))
-        .pivot(Align2::LEFT_TOP)
-        .show(ui.ctx(), |ui| {
-            let inner = Frame::new()
-                .fill(theme::PANEL)
-                .stroke(Stroke::new(1.0, theme::DIVIDER))
-                .corner_radius(CornerRadius::same(theme::RADIUS_MD as u8))
-                .inner_margin(theme::S2 as i8)
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = Vec2::splat(theme::S2);
-                    if Button::new(labels::FILE)
-                        .size(Size::Compact)
-                        .key_hint(&cx.key_open_file)
-                        .show(ui)
-                        .pressed
-                    {
-                        cx.actions.push(Action::OpenFileDialog);
-                        cx.view.open_menu = false;
-                    }
-                    if Button::new(labels::CAMERA)
-                        .size(Size::Compact)
-                        .key_hint(&cx.key_open_camera)
-                        .show(ui)
-                        .pressed
-                    {
-                        cx.actions.push(Action::OpenCamera);
-                        cx.view.open_menu = false;
-                    }
-                });
-            menu_rect = Some(inner.response.rect);
-        });
-    if let (Some(menu), Some(pos)) = (menu_rect, ui.input(|i| i.pointer.interact_pos()))
-        && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary))
-        && !menu.contains(pos)
-        && !anchor.contains(pos)
-    {
+    let out = Menu::new(ui.scope_id().with("open_menu"), anchor)
+        .size(Size::Compact)
+        .items(vec![
+            Item::new(labels::OPEN_FILE).key_hint(&cx.key_open_file),
+            Item::new(labels::OPEN_CAMERA).key_hint(&cx.key_open_camera),
+            Item::new(labels::OPEN_STREAM),
+        ])
+        .show(ui);
+    match out.chosen {
+        Some(0) => cx.actions.push(Action::OpenFileDialog),
+        Some(1) => cx.actions.push(Action::OpenCamera),
+        Some(_) => cx.view.stream_form.open = true,
+        None => {}
+    }
+    if out.chosen.is_some() || out.dismissed {
         cx.view.open_menu = false;
     }
 }

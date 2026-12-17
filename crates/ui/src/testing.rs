@@ -18,6 +18,9 @@ fn transport_at(position: f64, duration: f64) -> Transport {
         frame_number: Some(300),
         frame_approximate: false,
         frame_rate: Some(25.0),
+        timecode_not_set: false,
+        clock_time: false,
+        still: false,
     }
 }
 
@@ -44,6 +47,7 @@ pub fn mono_audio(count: usize) -> Audio {
         channels,
         tracks,
         true_peak_limit_dbtp: -1.0,
+        volume_db: 0.0,
     }
 }
 
@@ -65,6 +69,7 @@ pub fn loudness() -> Loudness {
         short_term_lufs: Some(-23.0),
         integrated_lufs: Some(-23.1),
         true_peak_dbtp: Some(-4.0),
+        counted_from: Some(0.0),
     }
 }
 
@@ -76,6 +81,7 @@ pub fn normal_file() -> ViewModel {
             name: "sample.mov".into(),
             path: "/synthetic/sample.mov".into(),
             summary: Some("MOV, 00:02:00, 1.2 GB".into()),
+            ..TopBar::default()
         },
         picture: Picture::default(),
         transport: transport_at(12.0, 120.0),
@@ -88,6 +94,7 @@ pub fn normal_file() -> ViewModel {
                     Row::new(labels::REEL_NAME, Field::NotInHeader),
                 ],
                 measured: None,
+                photo: Vec::new(),
             },
             ..Tabs::default()
         },
@@ -121,9 +128,11 @@ pub fn live() -> ViewModel {
             name: "Synthetic camera".into(),
             path: String::new(),
             summary: None,
+            ..TopBar::default()
         },
         transport: Transport {
             timecode: "00:00:07:12".into(),
+            clock_time: true,
             ..Transport::default()
         },
         video_in: Selector {
@@ -144,11 +153,10 @@ pub fn live() -> ViewModel {
     }
 }
 
-/// A file with no audio track.
+/// A file with no audio track. It is not a fault.
 pub fn no_audio_file() -> ViewModel {
     let mut vm = normal_file();
     vm.audio = Audio::default();
     vm.loudness = Loudness::default();
-    vm.faults = vec![Fault::new(FaultKind::NoAudioInFile)];
     vm
 }

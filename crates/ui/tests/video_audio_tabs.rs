@@ -18,7 +18,7 @@ fn show<'a>(vm: ViewModel, tab: Tab, size: [f32; 2]) -> Harness<'a, Panel> {
 }
 
 fn is_state_color(c: Color32) -> bool {
-    [theme::CAUTION_AMBER, theme::WARNING_RED, theme::SELECT_CYAN].contains(&c)
+    [theme::STATUS_WARN, theme::STATUS_ERROR, theme::ACCENT].contains(&c)
 }
 
 fn header(name: &'static str, value: &str) -> Row {
@@ -47,7 +47,8 @@ fn video_vm(tracks: Vec<VideoTrack>) -> ViewModel {
     vm.tabs.video = VideoTab {
         tracks,
         hardware_decoder: None,
-        dropped_frames: 0,
+        file_missing_frames: Some(0),
+        player_dropped_frames: 0,
     };
     vm
 }
@@ -80,7 +81,8 @@ fn video_tab_fields() {
         labels::BIT_RATE,
         labels::PIXEL_FORMAT,
         labels::DECODE,
-        labels::DROPPED_FRAMES,
+        labels::FRAMES_MISSING_IN_FILE,
+        labels::PLAYER_DROPPED_FRAMES,
     ] {
         assert!(shown.iter().any(|t| t == name), "{name} missing");
     }
@@ -115,7 +117,7 @@ fn video_tab_hardware_decoder() {
     assert!(
         texts(&h)
             .iter()
-            .any(|t| t == "HARDWARE \u{00b7} VideoToolbox")
+            .any(|t| t == "HARDWARE  \u{2009}  VideoToolbox")
     );
 }
 
@@ -126,32 +128,45 @@ fn video_tab_vfr_likely() {
         Tab::Video,
         TALL,
     );
-    assert_eq!(
-        text_color(&h, labels::VFR_LIKELY),
-        Some(theme::CAUTION_AMBER)
-    );
+    assert_eq!(text_color(&h, labels::VFR_LIKELY), Some(theme::STATUS_WARN));
     let h = show(
         video_vm(vec![video_track(Field::Measured(labels::VFR.into()))]),
         Tab::Video,
         TALL,
     );
     assert!(!texts(&h).iter().any(|t| t == labels::VFR_LIKELY));
-    assert_eq!(text_color(&h, labels::VFR), Some(theme::TEXT_PRIMARY));
+    assert_eq!(text_color(&h, labels::VFR), Some(theme::STATUS_WARN));
 }
 
 #[test]
-fn video_tab_dropped_frames() {
+fn video_tab_shows_file_and_player_drops_on_separate_rows() {
     let mut vm = video_vm(vec![video_track(Field::Header(labels::CFR.into()))]);
-    vm.tabs.video.dropped_frames = 3;
+    vm.tabs.video.file_missing_frames = Some(3);
+    vm.tabs.video.player_dropped_frames = 7;
     let h = show(vm, Tab::Video, TALL);
-    assert_eq!(text_color(&h, "3"), Some(theme::CAUTION_AMBER));
+    let file = rect_of(&h, labels::FRAMES_MISSING_IN_FILE);
+    let player = rect_of(&h, labels::PLAYER_DROPPED_FRAMES);
+    assert!(file.top() != player.top(), "one row for both counts");
+    let on_row = |row: Rect, text: &str| (rect_of(&h, text).center().y - row.center().y).abs();
+    // Each count sits on its own row.
+    assert!(on_row(file, "3") < 2.0 && on_row(player, "7") < 2.0);
+    // A hole in the file is a caution. A player drop is a fact of this play, so it stays grey.
+    assert_eq!(text_color(&h, "3"), Some(theme::STATUS_WARN));
+    assert!(!is_state_color(text_color(&h, "7").unwrap()));
+}
+
+#[test]
+fn video_tab_file_count_waits_for_analyze() {
+    let mut vm = video_vm(vec![video_track(Field::Header(labels::CFR.into()))]);
+    vm.tabs.video.file_missing_frames = None;
+    let h = show(vm, Tab::Video, TALL);
+    assert!(texts(&h).iter().any(|t| t == labels::NOT_ANALYZED));
     let h = show(
         video_vm(vec![video_track(Field::Header(labels::CFR.into()))]),
         Tab::Video,
         TALL,
     );
-    let c = text_color(&h, "0").unwrap();
-    assert!(!is_state_color(c));
+    assert!(!is_state_color(text_color(&h, "0").unwrap()));
 }
 
 fn audio_rows(channels: u32) -> Vec<Row> {
@@ -194,7 +209,7 @@ fn audio_tab_16_tracks() {
     }
     // In the real window the tab is shorter than the rows: it scrolls.
     let mut small = show(audio_vm(16), Tab::Audio, [1440.0, 900.0]);
-    let before = rect_of(&small, "TRACK 1 \u{00b7} MONO").top();
+    let before = rect_of(&small, "TRACK 1  \u{2009}  MONO").top();
     let center = tabs::content(
         anyplay_ui::shell::Regions::of(Rect::from_min_size(
             egui::Pos2::ZERO,
@@ -217,7 +232,7 @@ fn audio_tab_16_tracks() {
     }
     let after = text_rects(&small)
         .into_iter()
-        .find(|(t, _)| t == "TRACK 1 \u{00b7} MONO")
+        .find(|(t, _)| t == "TRACK 1  \u{2009}  MONO")
         .map(|(_, r)| r.top());
     assert!(
         after.is_none_or(|a| a < before - 50.0),
@@ -249,7 +264,7 @@ fn scanned_vm() -> ViewModel {
 fn audio_tab_measured_values() {
     let h = show(scanned_vm(), Tab::Audio, TALL);
     let rects = text_rects(&h);
-    let measured = rect_of(&h, labels::MEASURED);
+    let measured = rect_of(&h, labels::ANALYZED);
     let header_row = rect_of(&h, "48000 Hz");
     assert!(measured.top() > header_row.bottom());
     for value in [
@@ -266,14 +281,11 @@ fn audio_tab_measured_values() {
         assert!(r.top() > measured.bottom(), "{value} above the caption");
     }
     // A channel with no signal says so in words and in amber.
-    assert_eq!(
-        text_color(&h, labels::NO_SIGNAL),
-        Some(theme::CAUTION_AMBER)
-    );
+    assert_eq!(text_color(&h, labels::NO_SIGNAL), Some(theme::STATUS_WARN));
     assert!(texts(&h).iter().any(|t| t == "SAMPLE PEAK CH 2"));
     // Before the scan there is no MEASURED caption.
     let h = show(audio_vm(2), Tab::Audio, TALL);
-    assert!(!texts(&h).iter().any(|t| t == labels::MEASURED));
+    assert!(!texts(&h).iter().any(|t| t == labels::ANALYZED));
 }
 
 #[test]
@@ -290,7 +302,7 @@ fn audio_tab_true_peak_over_limit() {
     let mut vm = scanned_vm();
     vm.tabs.audio.sources[0].true_peak_dbtp = Some(0.4);
     let h = show(vm, Tab::Audio, TALL);
-    assert_eq!(text_color(&h, "+0.4 dBTP"), Some(theme::WARNING_RED));
+    assert_eq!(text_color(&h, "+0.4 dBTP"), Some(theme::STATUS_ERROR));
 }
 
 #[test]
@@ -310,9 +322,12 @@ fn audio_tab_shows_the_highest_peak_since_reset() {
         assert!(r.top() > caption.bottom(), "{value} under its caption");
     }
     // A peak at the clip level uses the warning color.
-    assert_eq!(text_color(&h, "\u{2212}0.1 dBFS"), Some(theme::WARNING_RED));
     assert_eq!(
-        text_color(&h, "\u{2212}6.5 dBFS").map(|c| c != theme::WARNING_RED),
+        text_color(&h, "\u{2212}0.1 dBFS"),
+        Some(theme::STATUS_ERROR)
+    );
+    assert_eq!(
+        text_color(&h, "\u{2212}6.5 dBFS").map(|c| c != theme::STATUS_ERROR),
         Some(true)
     );
     // After RESET the number is empty again: no value, not minus infinity.
@@ -324,4 +339,53 @@ fn audio_tab_shows_the_highest_peak_since_reset() {
     none.audio.channels.clear();
     let h = show(none, Tab::Audio, TALL);
     assert!(!texts(&h).iter().any(|t| t == labels::HIGHEST_PEAK));
+}
+
+#[test]
+fn tabs_hold_nine_rows_at_1440x900() {
+    let r = anyplay_ui::shell::Regions::of(Rect::from_min_size(
+        egui::Pos2::ZERO,
+        egui::vec2(1440.0, 900.0),
+    ));
+    let rows = tabs::content(r.tabs).height() / anyplay_ui::widgets::readout_table::ROW_HEIGHT;
+    assert!(rows >= 9.0, "{rows} rows");
+}
+
+#[test]
+fn video_tab_shows_sar_dar_and_field_order() {
+    let mut track = video_track(Field::Header(labels::CFR.into()));
+    track.rows.push(header(labels::PIXEL_ASPECT, "4:3"));
+    track.rows[4] = header(labels::DISPLAY_ASPECT, "16:9");
+    track.rows[6] = header(
+        labels::SCAN,
+        &format!("{} {}", labels::INTERLACED, labels::TFF),
+    );
+    track
+        .rows
+        .push(header(labels::ACTIVE_PICTURE, "1920 \u{00d7} 800"));
+    track.rows.push(header(labels::BARS, "TOP 140 BOTTOM 140"));
+    track
+        .rows
+        .push(header(labels::CHECK, labels::ASPECT_CONFLICT));
+    let h = show(video_vm(vec![track]), Tab::Video, TALL);
+    let drawn = texts(&h);
+    for want in [
+        labels::PIXEL_ASPECT,
+        "4:3",
+        labels::DISPLAY_ASPECT,
+        "16:9",
+        "INTERLACED TFF",
+        labels::ACTIVE_PICTURE,
+        labels::BARS,
+    ] {
+        assert!(
+            drawn.iter().any(|t| t == want),
+            "{want} not drawn: {drawn:?}"
+        );
+    }
+    // A conflict is a caution word: amber, with its text.
+    assert_eq!(
+        text_color(&h, labels::ASPECT_CONFLICT),
+        Some(theme::STATUS_WARN)
+    );
 }

@@ -6,16 +6,19 @@ use crate::audio::{AudioCmd, AudioSnapshot, MeterSink, TrackInfo, step_meters};
 use crate::faults::{PlayerFault, PlayerFaultKind};
 use crate::live::Watch;
 use crate::session::{PictureInfo, Player, PlayerEvent};
-use crate::transport::{Cmd, TransportState};
+use crate::transport::{self, Cmd, TransportState};
 use crate::video::Surface;
 use anyplay_player::live::{LiveRequest, OPEN_TIMEOUT, Permissions};
+use anyplay_player::srt::SrtReceiver;
+use anyplay_player::stream::StreamRequest;
 use anyplay_player::video_info::{
-    DropCounter, Fault as LogFault, FaultTracker, VideoReport, read_video_info,
+    DropCounter, Fault as LogFault, FaultTracker, LiveRate, RateMeter, VideoReport, read_video_info,
 };
 use anyplay_player::{
-    Core, Event, Options, Shuttle, TapSession, TrackKind, Transport, Watched, watch_for_display,
+    Core, Event, Options, TapSession, TrackKind, Transport, Watched, watch_for_display,
     watched_audio_position,
 };
+use anyplay_stream::{Protocol, StreamSpec};
 use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -41,6 +44,9 @@ pub struct MpvPlayer {
     window: Option<Window>,
     first_frame_sent: bool,
     tap_due: bool,
+    /// Open from the tap start until mpv has settled after the seek that follows it.
+    tap_settle: Option<TapSettle>,
+    ballistics: anyplay_meters::model::Ballistics,
     loaded_due: bool,
     /// Held until the render context exists.
     pending_load: Option<PathBuf>,
@@ -51,14 +57,36 @@ pub struct MpvPlayer {
     tracks: Option<Vec<TrackInfo>>,
     report: Option<VideoReport>,
     drops: DropCounter,
+    rate: RateMeter,
     tracker: FaultTracker,
     /// Capped: a file that fails on every frame must not grow this without bound.
     faults: Vec<PlayerFault>,
     t0: Instant,
     live: Option<Live>,
+    /// A network stream: its protocol, and for SRT the receiver that feeds the core.
+    stream: Option<Protocol>,
+    srt: Option<SrtReceiver>,
+    /// Deleted once the core is gone, so only a crashed run leaves it.
+    mpv_log: Option<crate::crash::MpvLog>,
+    /// The develop of an open photo (SPEC 4.1). Its failure is reported once.
+    photo: Option<anyplay_player::photo::PhotoLoad>,
+    photo_failed: bool,
 }
 
 const MAX_FAULTS: usize = 200;
+
+/// No seek or restart event for this long (seconds) ends the settle window.
+const SETTLE_QUIET: f64 = 0.15;
+/// The window never stays open longer than this, so a real fault is not hidden for good.
+const SETTLE_MAX: f64 = 2.0;
+
+/// The time of the tap start and of the last event that mpv sent while it reselected the track.
+#[derive(Clone, Copy)]
+struct TapSettle {
+    started: f64,
+    last: f64,
+    seek_seen: bool,
+}
 
 fn complete(r: &VideoReport) -> bool {
     let c = &r.color;
@@ -112,6 +140,73 @@ impl MpvPlayer {
         });
     }
 
+    /// A network stream in the window (SPEC 5.8): live mode with the stream's own options.
+    /// `base` gives the outputs and the settings; the low-latency profile replaces the rest.
+    pub fn windowed_stream(
+        spec: &StreamSpec,
+        base: &Options,
+        surface: &Surface,
+        ctx: &egui::Context,
+    ) -> Result<Self, String> {
+        let (srt, request) = Self::stream_request(spec)?;
+        let options = Options {
+            extra: request.options().extra,
+            ..base.clone()
+        };
+        let mut p = Self::windowed(&options, surface, ctx)?;
+        p.set_stream(spec, srt, &request)?;
+        Ok(p)
+    }
+
+    /// A network stream with no window, with the caller's outputs (`VideoOut::Null`).
+    pub fn headless_stream(spec: &StreamSpec, base: &Options) -> Result<Self, String> {
+        let (srt, request) = Self::stream_request(spec)?;
+        let options = Options {
+            extra: request.options().extra,
+            ..base.clone()
+        };
+        let mut p = Self::create(&options, None)?;
+        p.set_stream(spec, srt, &request)?;
+        Ok(p)
+    }
+
+    fn stream_request(spec: &StreamSpec) -> Result<(Option<SrtReceiver>, StreamRequest), String> {
+        let srt = match spec.protocol {
+            Protocol::Srt => Some(SrtReceiver::start(spec)?),
+            _ => None,
+        };
+        let request = StreamRequest::new(spec, srt.as_ref().map(|r| r.url()).as_deref());
+        Ok((srt, request))
+    }
+
+    fn set_stream(
+        &mut self,
+        spec: &StreamSpec,
+        srt: Option<SrtReceiver>,
+        request: &StreamRequest,
+    ) -> Result<(), String> {
+        anyplay_player::stream::prepare(&self.core, spec.protocol).map_err(|e| e.to_string())?;
+        let granted = Permissions {
+            camera: anyplay_capture::Permission::Granted,
+            audio: anyplay_capture::Permission::Granted,
+        };
+        self.live = Some(Live {
+            watch: Watch::new(
+                request.live.wanted,
+                granted,
+                Instant::now(),
+                request.open_timeout(),
+            ),
+            first_frame_at: None,
+        });
+        self.stream = Some(spec.protocol);
+        self.srt = srt;
+        // The crash report names the stream without its password.
+        crate::crash::set_open_file(Some(Path::new(&spec.display_url())));
+        self.pending_load = Some(PathBuf::from(&request.live.url));
+        self.start_pending_load()
+    }
+
     /// No window: use options with `VideoOut::Null`. The caller polls on its own clock.
     pub fn headless(options: &Options) -> Result<Self, String> {
         Self::create(options, None)
@@ -121,7 +216,8 @@ impl MpvPlayer {
         options: &Options,
         waker: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Result<Self, String> {
-        let core = Arc::new(Core::create(options).map_err(|e| e.to_string())?);
+        let (options, mpv_log) = crate::crash::mpv_log(options);
+        let core = Arc::new(Core::create(&options).map_err(|e| e.to_string())?);
         if let Some(w) = waker {
             core.set_waker(Some(w));
         }
@@ -133,6 +229,8 @@ impl MpvPlayer {
             window: None,
             first_frame_sent: false,
             tap_due: false,
+            tap_settle: None,
+            ballistics: Default::default(),
             loaded_due: false,
             pending_load: None,
             transport: Transport::new(),
@@ -140,10 +238,16 @@ impl MpvPlayer {
             tracks: None,
             report: None,
             drops: DropCounter::default(),
+            rate: RateMeter::default(),
             tracker: FaultTracker::default(),
             faults: Vec::new(),
             t0: Instant::now(),
             live: None,
+            stream: None,
+            srt: None,
+            mpv_log,
+            photo: None,
+            photo_failed: false,
         })
     }
 
@@ -156,6 +260,14 @@ impl MpvPlayer {
             return Ok(());
         }
         match self.pending_load.take() {
+            // A photo is developed here and read by mpv as one picture; ffprobe has no part.
+            Some(p) if anyplay_photo::kind(&p).ok().flatten().is_some() => {
+                self.photo = Some(
+                    anyplay_player::photo::PhotoLoad::start(&self.core, &p)
+                        .map_err(|e| e.to_string())?,
+                );
+                Ok(())
+            }
             Some(p) => self.core.load(&p).map_err(|e| e.to_string()),
             None => Ok(()),
         }
@@ -181,7 +293,39 @@ impl MpvPlayer {
                 None
             }
         };
+        if let Some(t) = self.tap.as_mut() {
+            t.set_ballistics(self.ballistics);
+        }
         self.sync_audio();
+        self.restart_decoding();
+    }
+
+    /// Setting `lavfi-complex` makes mpv reselect the audio track. mpv's Matroska demuxer then
+    /// does a refresh seek, and the video decoder gets frames without their keyframe: a file
+    /// with one keyframe loses every frame. A seek to the current position restarts decoding
+    /// at the keyframe. The decode warnings of the lost frames are not the file's fault, so
+    /// `poll` drops them while `tap_settle` is open. They reach `poll` after the events that
+    /// follow them in time, so the window closes on quiet, not on the first restart.
+    fn restart_decoding(&mut self) {
+        if self.tap.is_none() || self.live.is_some() {
+            return;
+        }
+        let Some(pos) = self.core.property_f64("time-pos") else {
+            return;
+        };
+        let now = self.t0.elapsed().as_secs_f64();
+        let seek = format!("{:.6}", pos.max(0.0));
+        if self
+            .core
+            .command(&["seek", &seek, "absolute+exact"])
+            .is_ok()
+        {
+            self.tap_settle = Some(TapSettle {
+                started: now,
+                last: now,
+                seek_seen: false,
+            });
+        }
     }
 
     fn audio_pts(&self) -> Option<f64> {
@@ -207,6 +351,7 @@ impl MeterSink for TapSession {
 
 impl Player for MpvPlayer {
     fn load(&mut self, path: &Path) -> Result<(), String> {
+        crate::crash::set_open_file(Some(path));
         self.pending_load = Some(path.to_path_buf());
         self.start_pending_load()
     }
@@ -215,6 +360,13 @@ impl Player for MpvPlayer {
         let mut out = Vec::new();
         if let Err(e) = self.start_pending_load() {
             out.push(PlayerEvent::LoadFailed(e));
+        }
+        if !self.photo_failed
+            && let Some(reason) = self.photo.as_ref().and_then(|p| p.error())
+        {
+            // mpv only sees a stream that ended: the reason is the develop's.
+            self.photo_failed = true;
+            out.push(PlayerEvent::LoadFailed(reason));
         }
         let now = self.t0.elapsed().as_secs_f64();
         while let Some(ev) = self.core.next_event(Duration::ZERO) {
@@ -240,8 +392,21 @@ impl Player for MpvPlayer {
                     out.push(PlayerEvent::LiveFailed(e));
                 }
             }
+            if let Some(s) = self.tap_settle.as_mut()
+                && matches!(
+                    ev,
+                    Event::Seek
+                        | Event::PlaybackRestart
+                        | Event::AudioReconfig
+                        | Event::VideoReconfig
+                )
+            {
+                s.last = now;
+                s.seek_seen |= matches!(ev, Event::Seek);
+            }
             if let Some(f) = self.tracker.observe(&ev)
                 && self.faults.len() < MAX_FAULTS
+                && !(self.tap_settle.is_some() && matches!(f, LogFault::Decode(_)))
             {
                 let time = self.core.watched_f64("time-pos").unwrap_or(0.0).max(0.0);
                 self.faults.push(match f {
@@ -272,6 +437,19 @@ impl Player for MpvPlayer {
                     }
                     if !self.first_frame_sent {
                         self.first_frame_sent = true;
+                        if self
+                            .core
+                            .property_string("video-params/pixelformat")
+                            .as_deref()
+                            .is_some_and(anyplay_player::video_info::is_packed_422)
+                        {
+                            // Added, not set, so the labelled LUT filter stays in the chain.
+                            let _ = self.core.command(&[
+                                "vf",
+                                "add",
+                                &format!("@p422:{}", anyplay_player::video_info::PLANAR_422_FILTER),
+                            ]);
+                        }
                         // The load itself drops frames while mpv starts up; only later drops count.
                         self.drops.reset(&Watched(&self.core));
                         if let Some(l) = self.live.as_mut() {
@@ -290,6 +468,12 @@ impl Player for MpvPlayer {
                 _ => {}
             }
         }
+        // The queue is empty here, so the logs of the events above have been read.
+        if let Some(s) = self.tap_settle
+            && ((s.seek_seen && now - s.last > SETTLE_QUIET) || now - s.started > SETTLE_MAX)
+        {
+            self.tap_settle = None;
+        }
         if let Some(l) = self.live.as_mut() {
             let core = &self.core;
             if let Some(e) = l.watch.poll(Instant::now(), &|| core.log_tail()) {
@@ -297,6 +481,36 @@ impl Player for MpvPlayer {
             }
         }
         out
+    }
+
+    fn stream_stats(&self) -> Option<crate::stream::StreamStats> {
+        self.stream?;
+        let rate = |name| self.core.property_f64(name);
+        let bit_rate = match (rate("video-bitrate"), rate("audio-bitrate")) {
+            (None, None) => None,
+            (v, a) => Some(v.unwrap_or(0.0) + a.unwrap_or(0.0)),
+        };
+        Some(crate::stream::StreamStats {
+            bit_rate,
+            srt: self.srt.as_ref().map(SrtReceiver::stats),
+        })
+    }
+
+    fn keep_alpha(&mut self) {
+        let option = self.core.property_string("hwdec");
+        let current = self.core.property_string("hwdec-current");
+        if crate::video::needs_software(option.as_deref(), current.as_deref()) {
+            // mpv applies it at once and keeps the position.
+            let _ = self.core.set_property("hwdec", "no");
+        }
+    }
+
+    fn set_lut(&mut self, path: Option<&std::path::Path>) {
+        let _ = anyplay_player::lut::apply(&self.core, path);
+    }
+
+    fn set_framing(&mut self, zoom: f64, center: (f64, f64)) {
+        let _ = anyplay_player::framing::apply(&self.core, zoom, center);
     }
 
     fn picture(&self) -> Option<PictureInfo> {
@@ -321,22 +535,7 @@ impl Player for MpvPlayer {
         if self.live.is_some() {
             return;
         }
-        let (t, core) = (&mut self.transport, &*self.core);
-        let _ = match cmd {
-            Cmd::Toggle => t.toggle(core, now),
-            Cmd::Play => match t.shuttle() {
-                Shuttle::Forward(_) => Ok(()),
-                _ => t.press_l(core, now),
-            },
-            Cmd::ShuttleForward => t.press_l(core, now),
-            Cmd::PlayBackward => t.press_j(core, now),
-            Cmd::Stop => t.stop(core, now),
-            Cmd::StepForward => t.step_forward(core, now),
-            Cmd::StepBack => t.step_back(core, now),
-            Cmd::GoToStart => t.go_to_start(core, now),
-            Cmd::GoToEnd => t.go_to_end(core, now),
-            Cmd::SeekTo(s) | Cmd::Scrub(s) => t.seek(core, s, now),
-        };
+        let _ = transport::apply(&mut self.transport, &*self.core, cmd, now);
         self.sync_audio();
     }
 
@@ -345,7 +544,21 @@ impl Player for MpvPlayer {
             true
         } else {
             let _ = self.transport.tick(&*self.core, now);
+            self.drops
+                .track(&Watched(&self.core), self.transport.seeking(), now);
             self.sync_audio();
+            // Backward shuttle and speeds above 2x skip frames on purpose, so only plain forward play is judged.
+            let judged =
+                self.first_frame_sent && self.transport.audio_on() && !self.transport.seeking();
+            let target = self
+                .frame_rate()
+                .map(|r| r * f64::from(self.transport.speed().abs()));
+            self.rate.update(
+                now,
+                self.core.watched_f64("estimated-display-fps"),
+                target,
+                judged,
+            );
             self.transport.shuttle().is_playing()
         };
         let pts = self.audio_pts();
@@ -363,16 +576,11 @@ impl Player for MpvPlayer {
                 ..TransportState::default()
             };
         }
-        let sh = self.transport.shuttle();
-        TransportState {
-            playing: sh.is_playing(),
-            speed: match sh {
-                Shuttle::Backward(s) => -(s as f32),
-                other => other.speed() as f32,
-            },
-            position: self.core.watched_f64("time-pos").unwrap_or(0.0).max(0.0),
-            duration: self.core.watched_f64("duration").unwrap_or(0.0).max(0.0),
-        }
+        transport::state_of(
+            &self.transport,
+            self.core.watched_f64("time-pos").unwrap_or(0.0).max(0.0),
+            self.core.watched_f64("duration").unwrap_or(0.0).max(0.0),
+        )
     }
 
     fn frame_rate(&self) -> Option<f64> {
@@ -384,6 +592,10 @@ impl Player for MpvPlayer {
             .or_else(|| self.core.watched_f64("estimated-vf-fps"))
     }
 
+    fn audio_pts(&self) -> Option<f64> {
+        self.tap.as_ref()?.displayed_pts()
+    }
+
     fn audio(&self) -> Option<AudioSnapshot> {
         let tracks = self.tracks.clone()?;
         let Some(tap) = self.tap.as_ref() else {
@@ -391,6 +603,8 @@ impl Player for MpvPlayer {
                 tracks,
                 channels: Vec::new(),
                 channels_not_shown: 0,
+                events: Vec::new(),
+                uncounted_events: Vec::new(),
                 loudness: None,
                 source: anyplay_meters::parse::LoudnessSource::Pair,
             });
@@ -402,6 +616,8 @@ impl Player for MpvPlayer {
                 .filter_map(|i| model.channel(i).copied())
                 .collect(),
             channels_not_shown: tap.channels_not_shown(),
+            events: model.events(),
+            uncounted_events: model.uncounted_events(),
             loudness: tap.loudness(),
             source: tap.source(),
         })
@@ -422,6 +638,10 @@ impl Player for MpvPlayer {
         u64::from(self.drops.read(&Watched(&self.core)).total())
     }
 
+    fn live_rate(&self) -> Option<LiveRate> {
+        self.rate.read()
+    }
+
     fn faults(&self) -> Vec<PlayerFault> {
         self.faults.clone()
     }
@@ -430,6 +650,19 @@ impl Player for MpvPlayer {
         if cmd == AudioCmd::Reset {
             self.drops.reset(&Watched(&self.core));
         }
+        // The player keeps the choice, because the tap starts after the file loads.
+        if let AudioCmd::SetBallistics(b) = cmd {
+            self.ballistics = b;
+        }
+        // mpv applies `volume` in its output stage, after `lavfi-complex` (the tap) and `af`, so
+        // the meters and the loudness numbers read the signal before the fader.
+        if let AudioCmd::SetVolume(db) = cmd {
+            let percent = crate::audio::volume_percent(db);
+            if let Err(e) = self.core.set_property("volume", &percent.to_string()) {
+                eprintln!("volume: {e}");
+            }
+            return;
+        }
         let Some(tap) = self.tap.as_mut() else { return };
         match cmd {
             AudioCmd::SetMonitor(m) => {
@@ -437,17 +670,42 @@ impl Player for MpvPlayer {
                     eprintln!("monitor: {e}");
                 }
             }
+            AudioCmd::SetVolume(_) => {}
+            AudioCmd::SetBallistics(b) => tap.set_ballistics(b),
             AudioCmd::Reset => tap.reset(),
+            AudioCmd::ClearClip(ch) => tap.clear_clip(ch),
+            AudioCmd::RestartLoudness => {
+                let pts = watched_audio_position(&self.core).unwrap_or(0.0);
+                if let Err(e) = tap.restart_loudness(&self.core, pts) {
+                    eprintln!("loudness: {e}");
+                }
+            }
         }
     }
 
     fn release(mut self: Box<Self>) -> Option<JoinHandle<()>> {
-        // Readers first: nothing then waits on a core that is going away.
+        // Readers first: nothing then waits on a core that is going away. The SRT receiver ends
+        // the stream callback's read, so mpv's demuxer thread is not left waiting on it.
         self.tap = None;
+        if let Some(srt) = self.srt.take() {
+            srt.stop();
+        }
         let _ = self.core.unload();
+        crate::crash::set_open_file(None);
         let this = *self;
         let freed = this.window.as_ref().map(|w| w.surface.detach());
+        let log = this.mpv_log;
+        let core = this.core;
+        let photo = this.photo;
         // The last Arc of the core drops after the render context is free.
-        crate::release::destroy_on_release_thread(freed, DETACH_WAIT, move || drop(this.core))
+        crate::release::destroy_on_release_thread(freed, DETACH_WAIT, move || {
+            // The develop thread can hold the core for a moment: it ends first.
+            drop(photo);
+            // A core that someone still holds keeps its log open: leave the file then.
+            let destroyed = Arc::into_inner(core).map(drop).is_some();
+            if destroyed && let Some(l) = log {
+                l.remove();
+            }
+        })
     }
 }

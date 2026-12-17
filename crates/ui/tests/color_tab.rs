@@ -1,7 +1,7 @@
 mod common;
 
 use anyplay_ui::model::*;
-use anyplay_ui::panels::{tabs, video_badges};
+use anyplay_ui::panels::tabs;
 use anyplay_ui::shell::Regions;
 use anyplay_ui::{labels, testing, theme};
 use common::*;
@@ -11,7 +11,7 @@ use egui_kittest::Harness;
 const SIZE: [f32; 2] = [1440.0, 1500.0];
 
 fn is_amber(c: Color32) -> bool {
-    c == theme::CAUTION_AMBER
+    c == theme::STATUS_WARN
 }
 
 fn color_tab<'a>(vm: ViewModel) -> Harness<'a, Panel> {
@@ -41,6 +41,7 @@ fn tagged() -> ViewModel {
         ],
         tone_mapped: false,
         display_correction: false,
+        lut: None,
     };
     vm
 }
@@ -97,9 +98,9 @@ fn color_tab_not_set_and_assumed() {
     let h = color_tab(untagged());
     assert_eq!(count(&h, labels::NOT_SET), 4);
     assert_eq!(count(&h, labels::ASSUMED), 4);
-    assert_eq!(text_color(&h, labels::NOT_SET), Some(theme::CAUTION_AMBER));
-    assert_eq!(text_color(&h, labels::ASSUMED), Some(theme::CAUTION_AMBER));
-    assert_eq!(text_color(&h, "BT.1886"), Some(theme::CAUTION_AMBER));
+    assert_eq!(text_color(&h, labels::NOT_SET), Some(theme::STATUS_WARN));
+    assert_eq!(text_color(&h, labels::ASSUMED), Some(theme::STATUS_WARN));
+    assert_eq!(text_color(&h, "BT.1886"), Some(theme::STATUS_WARN));
     // The player value sits right of the file value, in the same row.
     let rects = text_rects(&h);
     let range = rects.iter().find(|(t, _)| t == labels::RANGE).unwrap().1;
@@ -127,11 +128,12 @@ fn color_tab_hdr_values() {
             .iter()
             .any(|t| t.contains("cd/m2") && t.contains("0.0050"))
     );
-    assert_eq!(count(&h, labels::NONE), 0);
+    // The LUT row says NONE too, so only that one is left.
+    assert_eq!(count(&h, labels::NONE), 1);
     // No side data: the word NONE, in grey.
     let h = color_tab(tagged());
-    assert_eq!(count(&h, labels::NONE), 2);
-    assert_eq!(text_color(&h, labels::NONE), Some(theme::TEXT_SECONDARY));
+    assert_eq!(count(&h, labels::NONE), 3);
+    assert_eq!(text_color(&h, labels::NONE), Some(theme::TEXT_MUTED));
 }
 
 #[test]
@@ -142,7 +144,7 @@ fn color_tab_display_row() {
     assert_eq!(count(&h, labels::DISPLAY), 1);
     assert_eq!(
         text_color(&h, labels::TONE_MAPPED_TO_SDR),
-        Some(theme::CAUTION_AMBER)
+        Some(theme::STATUS_WARN)
     );
     assert_eq!(count(&h, labels::DISPLAY_CORRECTION_ON), 0);
 
@@ -164,94 +166,29 @@ fn color_tab_display_row() {
     assert_eq!(count(&color_tab(tagged()), labels::DISPLAY), 0);
 }
 
-fn badges<'a>(list: Vec<Badge>) -> Harness<'a, Panel> {
-    let mut vm = testing::normal_file();
-    vm.picture.badges = list;
-    let mut h = harness(vm, [1440.0, 900.0], |r| r.picture, video_badges::show);
-    h.run();
-    h
-}
-
-fn badge(text: &str, caution: bool) -> Badge {
-    Badge {
-        text: text.into(),
-        caution,
-    }
-}
-
-fn tag_rect(h: &Harness<'_, Panel>, text: &str) -> Rect {
-    let t = text_rects(h)
-        .into_iter()
-        .find(|(t, _)| t == text)
-        .unwrap()
-        .1;
-    // The outline is the rect around the text.
-    shapes(h)
-        .into_iter()
-        .filter_map(|s| match s {
-            Shape::Rect(r) if r.rect.contains_rect(t) && r.stroke.width > 0.0 => Some(r.rect),
-            _ => None,
-        })
-        .next()
-        .unwrap_or_else(|| panic!("no outline for {text}"))
+#[test]
+fn color_tab_names_the_active_lut() {
+    let rows = |h: &Harness<Panel>| texts(h);
+    // No LUT: the row says NONE.
+    let h = color_tab(tagged());
+    let t = rows(&h);
+    let at = |name: &str| t.iter().position(|x| x == name);
+    let lut = at(labels::LUT).unwrap_or_else(|| panic!("{t:?}"));
+    assert_eq!(t[lut + 1], labels::NONE, "{t:?}");
+    // A LUT: the row names it.
+    let mut vm = tagged();
+    vm.tabs.color.lut = Some("Invert.cube".into());
+    let h = color_tab(vm);
+    let t = rows(&h);
+    let lut = t.iter().position(|x| x == labels::LUT).unwrap();
+    assert_eq!(t[lut + 1], "Invert.cube", "{t:?}");
 }
 
 #[test]
-fn badges_normal() {
-    let h = badges(vec![
-        badge("BT.709", false),
-        badge("LIMITED", false),
-        badge(labels::SDR, false),
-    ]);
-    for text in ["BT.709", "LIMITED", labels::SDR] {
-        assert_eq!(text_color(&h, text), Some(theme::TEXT_SECONDARY));
-        let r = tag_rect(&h, text);
-        assert_eq!(strokes_at(&h, r), [theme::TEXT_SECONDARY]);
-    }
-    // In a row, left to right, from the top left of the picture.
-    let a = tag_rect(&h, "BT.709");
-    let b = tag_rect(&h, "LIMITED");
-    let c = tag_rect(&h, labels::SDR);
-    assert!(a.right() <= b.left() && b.right() <= c.left());
-    assert!(a.left() < 40.0 && a.top() < 80.0);
-}
-
-#[test]
-fn badges_assumed() {
-    let h = badges(vec![
-        badge("BT.709", true),
-        badge("LIMITED", true),
-        badge(labels::SDR, false),
-    ]);
-    assert_eq!(text_color(&h, "BT.709"), Some(theme::CAUTION_AMBER));
-    assert_eq!(
-        strokes_at(&h, tag_rect(&h, "LIMITED")),
-        [theme::CAUTION_AMBER]
-    );
-    assert_eq!(
-        strokes_at(&h, tag_rect(&h, labels::SDR)),
-        [theme::TEXT_SECONDARY]
-    );
-}
-
-#[test]
-fn badges_hdr() {
-    let h = badges(vec![
-        badge("BT.2020", false),
-        badge(labels::HDR_TONE_MAPPED, true),
-    ]);
-    assert_eq!(
-        text_color(&h, labels::HDR_TONE_MAPPED),
-        Some(theme::CAUTION_AMBER)
-    );
-    assert_eq!(
-        strokes_at(&h, tag_rect(&h, labels::HDR_TONE_MAPPED)),
-        [theme::CAUTION_AMBER]
-    );
-}
-
-#[test]
-fn badges_none_draw_nothing() {
-    let h = badges(vec![]);
-    assert!(texts(&h).is_empty());
+fn live_color_tab_says_assumed_in_a_camera_session() {
+    let mut vm = untagged();
+    vm.session = Session::Live;
+    let h = color_tab(vm);
+    assert_eq!(count(&h, labels::NOT_SET), 4);
+    assert_eq!(count(&h, labels::ASSUMED), 4);
 }

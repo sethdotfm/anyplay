@@ -31,7 +31,7 @@ export PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 mkdir -p "$SRC_CACHE" "$WORK/src" "$PREFIX/lib/pkgconfig"
 
-for tool in meson ninja pkg-config python3 curl; do
+for tool in meson ninja cmake pkg-config python3 curl git; do
   command -v "$tool" >/dev/null || { echo "missing build tool: $tool (brew install $tool)"; exit 1; }
 done
 if [ "$ARCH" = x86_64 ]; then
@@ -107,6 +107,37 @@ build_libass() {
   (cd "$bld" && "$src/configure" --prefix="$PREFIX" --host="$ARCH-apple-darwin" \
     $(toml libass.configure | tr '\n' ' ') $(toml_opt libass.configure_macos | tr '\n' ' ') && make -j "$JOBS" && make install)
 }
+build_dav1d() {
+  fetch dav1d
+  # shellcheck disable=SC2046
+  meson_static dav1d $(toml dav1d.meson | tr '\n' ' ')
+}
+cmake_build() { # name extra-args...
+  local name="$1"; shift
+  local src="$WORK/src/$name" bld="$WORK/build/$name"
+  rm -rf "$bld"
+  cmake -S "$src" -B "$bld" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+    -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_OSX_ARCHITECTURES="$ARCH" \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET="$DEPLOY" -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+    -DCMAKE_PREFIX_PATH="$PREFIX" -DCMAKE_INSTALL_NAME_DIR=@rpath "$@"
+  cmake --build "$bld" -j "$JOBS"
+  cmake --install "$bld"
+}
+build_mbedtls() {
+  fetch_git mbedtls
+  # shellcheck disable=SC2046
+  cmake_build mbedtls $(toml mbedtls.cmake | tr '\n' ' ')
+}
+build_srt() {
+  fetch_git srt
+  # The library by its path, so no other mbedTLS can be found instead. SRT needs only the
+  # crypto part; on Windows its CMake adds bcrypt for the entropy source.
+  # shellcheck disable=SC2046
+  cmake_build srt $(toml srt.cmake | tr '\n' ' ') \
+    -DSSL_INCLUDE_DIRS="$PREFIX/include" -DSSL_LIBRARY_DIRS="$PREFIX/lib" \
+    -DSSL_LIBRARIES="$PREFIX/lib/libmbedcrypto.a"
+  drop_private_libs srt
+}
 build_libplacebo() {
   local src="$WORK/src/libplacebo" want
   want="$(toml libplacebo.commit)"
@@ -148,13 +179,69 @@ build_mpv() {
   ninja -C "$bld" install
 }
 
+# LibRaw for camera RAW photos: shared (LGPL-2.1), no OpenMP, zlib from the system for
+# deflate DNG. The app links libraw_r, the thread-safe build.
+build_libraw() {
+  fetch libraw
+  local src="$WORK/src/libraw" bld="$WORK/build/libraw"
+  rm -rf "$bld"; mkdir -p "$bld"
+  # LibRaw's config.sub predates the arm64 name, so give it the GNU one.
+  local host="${ARCH/arm64/aarch64}-apple-darwin"
+  # shellcheck disable=SC2046
+  (cd "$bld" && "$src/configure" --prefix="$PREFIX" --host="$host" \
+    $(toml libraw.configure | tr '\n' ' ') && make -j "$JOBS" && make install)
+  install_name_tool -id "@rpath/$(basename "$(readlink "$PREFIX/lib/libraw_r.dylib")")" \
+    "$PREFIX/lib/libraw_r.dylib"
+}
+# libheif for HEIC and AVIF: shared (LGPL-3.0). Its FFmpeg plugin decodes HEVC and AV1 with the
+# libavcodec above (AV1 through its libdav1d), so it carries no codec of its own. Needs FFmpeg first.
+build_libheif() {
+  fetch libheif
+  # shellcheck disable=SC2046
+  cmake_build libheif $(toml libheif.cmake | tr '\n' ' ')
+}
+# libajantv2 static, then the shim and the library in one dylib that exports only the C ABI.
+build_ajantv2() {
+  command -v cmake >/dev/null || { echo "missing build tool: cmake (brew install cmake)"; exit 1; }
+  fetch_git ajantv2
+  local bld="$WORK/build/ajantv2" sdk ver sysroot
+  rm -rf "$bld"
+  # The SDK's CMake reads the macOS SDK version from the sysroot's folder name
+  # (MacOSX<major>.<minor>.sdk). Recent CMake sets no sysroot, so give it a link with that name.
+  sdk="$(xcrun --sdk macosx --show-sdk-path)"
+  ver="$(xcrun --sdk macosx --show-sdk-version)"
+  case "$ver" in *.*) ;; *) ver="$ver.0" ;; esac
+  sysroot="$WORK/build/MacOSX$ver.sdk"
+  ln -sfn "$sdk" "$sysroot"
+  # shellcheck disable=SC2046
+  cmake -S "$WORK/src/ajantv2" -B "$bld" -G Ninja $(toml ajantv2.cmake) \
+    -DCMAKE_OSX_SYSROOT="$sysroot" \
+    -DCMAKE_OSX_ARCHITECTURES="$ARCH" -DCMAKE_OSX_DEPLOYMENT_TARGET="$DEPLOY" \
+    -DCMAKE_INSTALL_PREFIX="$PREFIX"
+  cmake --build "$bld"
+  cmake --install "$bld"
+  local inc="$PREFIX/include/libajantv2"
+  # shellcheck disable=SC2086
+  clang++ $CXXFLAGS -std=c++11 -DAJA_MAC -DAJAMac -D__STDC_CONSTANT_MACROS -DNTV2_USE_CPLUSPLUS11 -fvisibility=hidden \
+    -I"$inc" -I"$inc/ajantv2/includes" -I"$inc/ajantv2/src/mac" -I"$inc/ajabase" -I"$ROOT/crates/aja/shim" -dynamiclib -install_name @rpath/libanyplay_aja.dylib \
+    "$ROOT/crates/aja/shim/anyplay_aja.cpp" "$PREFIX/lib/libajantv2.a" \
+    -framework CoreFoundation -framework Foundation -framework IOKit \
+    -o "$PREFIX/lib/libanyplay_aja.dylib"
+}
+
 install_output() {
   log "install to $OUT"
   rm -rf "$OUT"; mkdir -p "$OUT/bin" "$OUT/lib"
   # cp -a keeps the version symlinks. Only runtime files go in: no headers, no .a.
-  for lib in "$PREFIX"/lib/libav*.dylib "$PREFIX"/lib/libsw*.dylib "$PREFIX"/lib/libmpv*.dylib; do
+  for lib in "$PREFIX"/lib/libav*.dylib "$PREFIX"/lib/libsw*.dylib "$PREFIX"/lib/libmpv*.dylib \
+    "$PREFIX"/lib/libraw_r*.dylib "$PREFIX"/lib/libheif*.dylib \
+    "$PREFIX/lib/libanyplay_aja.dylib" \
+    "$PREFIX"/lib/libsrt*.dylib; do
     cp -a "$lib" "$OUT/lib/"
   done
+  # The photo crate compiles its LibRaw shim and checks libheif against these headers.
+  mkdir -p "$OUT/include"
+  cp -R "$PREFIX/include/libraw" "$PREFIX/include/libheif" "$OUT/include/"
   cp "$PREFIX/bin/ffmpeg" "$PREFIX/bin/ffprobe" "$OUT/bin/"
   # Resolve the real files once (symlinks are left alone).
   for f in "$OUT"/lib/*.dylib; do
@@ -175,8 +262,8 @@ install_output() {
 }
 
 pack_archive() {
-  # bin/ and lib/ at the top level, version symlinks kept. `cargo xtask deps` unpacks this.
-  tar -czf "$TARGET/deps/anyplay-deps-macos-$ARCH.tar.gz" -C "$OUT" bin lib
+  # bin/, lib/ and include/ at the top level, version symlinks kept. `cargo xtask deps` unpacks this.
+  tar -czf "$TARGET/deps/anyplay-deps-macos-$ARCH.tar.gz" -C "$OUT" bin lib include
   python3 -I -c 'import hashlib,sys;print("sha256", hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest(), sys.argv[1])' \
     "$TARGET/deps/anyplay-deps-macos-$ARCH.tar.gz"
 }
@@ -187,8 +274,14 @@ stamped fribidi build_fribidi
 stamped libass build_libass
 stamped lcms2 build_lcms2
 stamped libplacebo build_libplacebo
+stamped dav1d build_dav1d
+stamped mbedtls build_mbedtls
+stamped srt build_srt
 stamped ffmpeg build_ffmpeg
 stamped mpv build_mpv
+stamped libraw build_libraw
+stamped libheif build_libheif
+stamped ajantv2 build_ajantv2
 install_output
 pack_archive
 log "done"

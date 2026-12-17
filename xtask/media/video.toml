@@ -130,6 +130,19 @@ args = ["-c:v", "prores_ks", "-profile:v", "0", "-pix_fmt", "yuv422p10le", "-ven
 frame_count = 48
 frame_rate = "24/1"
 
+# ProRes 4444 with alpha: a red fill, opaque left of x = 160 + frame number and clear right of it.
+[[file]]
+name = "prores4444_alpha.mov"
+video_size = "320x180"
+video_rate = "25"
+duration_s = 2.0
+video_filter = "drawbox=x=0:y=0:w=iw:h=ih:color=red:t=fill,format=yuva444p,geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='if(lt(X,W/2+N),255,0)'"
+args = ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le", "-alpha_bits", "16", "-vendor", "apl0"]
+
+[file.expect]
+frame_count = 50
+frame_rate = "25/1"
+
 [[file]]
 name = "h264.avi"
 video_size = "320x180"

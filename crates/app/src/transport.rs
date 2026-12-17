@@ -1,7 +1,9 @@
 //! Transport commands, the transport state that the view model shows, and the timecode and
 //! frame number readout of SPEC 4.4.
 
+use anyplay_player::{Backend, Error, ScrubMode, Transport};
 use anyplay_probe::{Rational, Timecode, TimecodeRate, frame_number_at, frame_number_from_time};
+use anyplay_ui::action::Action;
 use std::sync::Arc;
 
 /// What the operator asked for, from a button, a key or the timeline.
@@ -15,15 +17,85 @@ pub enum Cmd {
     ShuttleForward,
     /// J: backward, one speed step faster with each press.
     PlayBackward,
+    /// The PAUSE button: pause, and a press while paused goes to the first frame.
     Stop,
+    /// K: pause only. A press while paused does nothing.
+    Pause,
     StepForward,
     StepBack,
     GoToStart,
     GoToEnd,
+    /// Return: the first frame of the file, with the play state and speed kept.
+    Restart,
     /// Seconds. A press on the timeline, a fault, the end of a drag.
     SeekTo(f64),
     /// Seconds. The pointer drags on the timeline: the seeks are rate limited.
     Scrub(f64),
+    /// The SCRUB setting. Sent before each scrub step, so it needs no state to restore.
+    SetScrub(ScrubMode),
+    /// The speed button. Negative is backward. While stopped it is the speed of the next PLAY.
+    SetSpeed(f32),
+    /// Seconds, IN and OUT. `None` plays through OUT with no loop.
+    SetLoop(Option<(f64, f64)>),
+}
+
+/// The player's scrub mode for the setting in the UI.
+pub fn scrub_mode(m: anyplay_ui::model::ScrubMode) -> ScrubMode {
+    match m {
+        anyplay_ui::model::ScrubMode::Speed => ScrubMode::Speed,
+        anyplay_ui::model::ScrubMode::Quality => ScrubMode::Quality,
+    }
+}
+
+/// The command that a transport button sends. A key sends the same command, so the buttons and
+/// the keys cannot differ in the speed rule.
+pub fn cmd_for(action: &Action) -> Option<Cmd> {
+    Some(match action {
+        Action::Pause => Cmd::Stop,
+        Action::PlayPause => Cmd::Toggle,
+        Action::PlayBackward => Cmd::PlayBackward,
+        Action::ShuttleForward => Cmd::ShuttleForward,
+        Action::StepForward => Cmd::StepForward,
+        Action::StepBack => Cmd::StepBack,
+        Action::GoToStart => Cmd::GoToStart,
+        Action::GoToEnd => Cmd::GoToEnd,
+        _ => return None,
+    })
+}
+
+/// Sends one command to the transport of a file. A camera takes none: the caller checks.
+pub fn apply(t: &mut Transport, b: &impl Backend, cmd: Cmd, now: f64) -> Result<(), Error> {
+    match cmd {
+        Cmd::Toggle => t.toggle(b, now),
+        Cmd::Play => t.play(b, now),
+        Cmd::ShuttleForward => t.press_l(b, now),
+        Cmd::PlayBackward => t.press_j(b, now),
+        Cmd::Stop => t.stop(b, now),
+        Cmd::Pause => t.pause(b, now),
+        Cmd::StepForward => t.step_forward(b, now),
+        Cmd::StepBack => t.step_back(b, now),
+        Cmd::GoToStart => t.go_to_start(b, now),
+        Cmd::GoToEnd => t.go_to_end(b, now),
+        Cmd::Restart => t.restart(b, now),
+        Cmd::SeekTo(s) => t.seek(b, s, now),
+        Cmd::Scrub(s) => t.scrub(b, s, now),
+        Cmd::SetScrub(m) => {
+            t.set_scrub_mode(m);
+            Ok(())
+        }
+        Cmd::SetSpeed(s) => t.set_speed(b, s, now),
+        Cmd::SetLoop(range) => t.set_loop(b, range),
+    }
+}
+
+/// The transport state of a file for the view model.
+pub fn state_of(t: &Transport, position: f64, duration: f64) -> TransportState {
+    TransportState {
+        playing: t.shuttle().is_playing(),
+        speed: t.speed(),
+        position,
+        duration,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,7 +190,9 @@ pub fn readout(tb: &TimeBase, playhead: f64) -> Readout {
     };
     let tcr = TimecodeRate::new(rate);
     let scan = tb.scan_times.as_deref().filter(|t| !t.is_empty());
-    let (frame, approximate) = match scan.and_then(|t| frame_number_at(t, playhead)) {
+    // `aim()` seeks a quarter frame early, so mpv reports a time just before the frame.
+    let lead = 0.25 / rate_f64(rate).max(1.0);
+    let (frame, approximate) = match scan.and_then(|t| frame_number_at(t, playhead + lead)) {
         Some(i) => (i as i64, false),
         None => (
             frame_number_from_time(playhead, tb.first_frame_secs, rate).max(0),

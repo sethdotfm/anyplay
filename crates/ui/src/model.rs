@@ -29,6 +29,8 @@ impl AccessWait {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
+    /// A fact the operator may want, not a fault of the file. Grey.
+    Info,
     Caution,
     Warning,
 }
@@ -41,10 +43,18 @@ pub enum Tab {
     Audio,
     Color,
     Metadata,
+    Scopes,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [Tab::File, Tab::Video, Tab::Audio, Tab::Color, Tab::Metadata];
+    pub const ALL: [Tab; 6] = [
+        Tab::File,
+        Tab::Video,
+        Tab::Audio,
+        Tab::Color,
+        Tab::Metadata,
+        Tab::Scopes,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -53,6 +63,7 @@ impl Tab {
             Tab::Audio => labels::TAB_AUDIO,
             Tab::Color => labels::TAB_COLOR,
             Tab::Metadata => labels::TAB_METADATA,
+            Tab::Scopes => labels::TAB_SCOPES,
         }
     }
 }
@@ -67,26 +78,27 @@ pub enum Mode {
 
 /// Every state of SPEC 9 that has an annunciator in the fault strip.
 /// States without one are in other fields: the level above the true-peak limit in
-/// `Channel::true_peak_dbtp`, HDR tone mapping in `Badge`, VFR in `VideoTrack::frame_rate_type`.
+/// `Channel::true_peak_dbtp`, HDR tone mapping in `FactTag`, VFR in `VideoTrack::frame_rate_type`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FaultKind {
     ChNoSignal(usize),
     ChClip(usize),
     TruePeak,
     ColorAssumed,
-    DroppedFrames,
+    FramesMissingInFile,
     DecodeError,
     CannotPlayThisFile,
     FileNotFound,
     CannotReadFile,
+    /// A live mode that the camera or the decoder would not open. Holds the mode text.
+    CannotOpenMode(String),
     StatsNotAvailable,
-    MeasurementFailed,
+    AnalysisFailed,
     CameraDisconnected,
     NoCameraPermission,
     NoAudioInputPermission,
     NoAudioOutput,
     MoreThan32Channels,
-    NoAudioInFile,
     OneFileOnly,
 }
 
@@ -129,12 +141,13 @@ impl Fault {
             | CannotPlayThisFile
             | FileNotFound
             | CannotReadFile
-            | MeasurementFailed
+            | CannotOpenMode(_)
+            | AnalysisFailed
             | CameraDisconnected
             | NoCameraPermission
             | NoAudioInputPermission => Level::Warning,
-            ChNoSignal(_) | ColorAssumed | DroppedFrames | StatsNotAvailable | NoAudioOutput
-            | MoreThan32Channels | NoAudioInFile | OneFileOnly => Level::Caution,
+            ChNoSignal(_) | ColorAssumed | FramesMissingInFile | StatsNotAvailable
+            | NoAudioOutput | MoreThan32Channels | OneFileOnly => Level::Caution,
         }
     }
 
@@ -145,19 +158,19 @@ impl Fault {
             ChClip(n) => labels::ch_clip(*n),
             TruePeak => labels::TRUE_PEAK_WARNING.into(),
             ColorAssumed => labels::COLOR_ASSUMED.into(),
-            DroppedFrames => labels::DROPPED_FRAMES.into(),
+            FramesMissingInFile => labels::FRAMES_MISSING_IN_FILE.into(),
             DecodeError => labels::DECODE_ERROR.into(),
             CannotPlayThisFile => labels::CANNOT_PLAY_THIS_FILE.into(),
             FileNotFound => labels::FILE_NOT_FOUND.into(),
             CannotReadFile => labels::CANNOT_READ_FILE.into(),
+            CannotOpenMode(mode) => labels::cannot_open_mode(mode),
             StatsNotAvailable => labels::STATS_NOT_AVAILABLE.into(),
-            MeasurementFailed => labels::MEASUREMENT_FAILED.into(),
+            AnalysisFailed => labels::ANALYSIS_FAILED.into(),
             CameraDisconnected => labels::CAMERA_DISCONNECTED.into(),
             NoCameraPermission => labels::NO_CAMERA_PERMISSION.into(),
             NoAudioInputPermission => labels::NO_AUDIO_INPUT_PERMISSION.into(),
             NoAudioOutput => labels::NO_AUDIO_OUTPUT.into(),
             MoreThan32Channels => labels::MORE_THAN_32_CHANNELS.into(),
-            NoAudioInFile => labels::NO_AUDIO_IN_FILE.into(),
             OneFileOnly => labels::ONE_FILE_ONLY.into(),
         }
     }
@@ -166,9 +179,11 @@ impl Fault {
     pub fn evidence(&self) -> Evidence {
         use FaultKind::*;
         match (&self.kind, self.first_time) {
-            (ChClip(_) | TruePeak | DecodeError | DroppedFrames, Some(t)) => Evidence::Time(t),
-            (DroppedFrames, None) => Evidence::Tab(Tab::Video),
-            (ColorAssumed | StatsNotAvailable | MeasurementFailed, _) => {
+            (ChClip(_) | TruePeak | DecodeError | FramesMissingInFile, Some(t)) => {
+                Evidence::Time(t)
+            }
+            (FramesMissingInFile, None) => Evidence::Tab(Tab::Video),
+            (ColorAssumed | StatsNotAvailable | AnalysisFailed, _) => {
                 Evidence::Tab(if self.kind == ColorAssumed {
                     Tab::Color
                 } else {
@@ -178,6 +193,123 @@ impl Fault {
             _ => Evidence::Nothing,
         }
     }
+}
+
+/// The faults that have a place in time (SPEC 9). Each one is a `FaultEvent`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EventKind {
+    Clip,
+    TruePeak,
+    NoSignal,
+    /// The recording has a hole in its video times (a fault of the file).
+    FramesMissingInFile,
+    /// mpv dropped frames while playing (not a fault of the file).
+    PlayerDroppedFrames,
+    DecodeError,
+    /// The integrated loudness is outside the tolerance of the loudness target (SPEC 6.2).
+    OutOfTarget,
+    /// A network stream stopped (SPEC 5.8). The range is from the stop to the first new frame.
+    StreamNoSignal,
+}
+
+impl EventKind {
+    pub fn level(self) -> Level {
+        match self {
+            EventKind::Clip
+            | EventKind::TruePeak
+            | EventKind::DecodeError
+            | EventKind::StreamNoSignal => Level::Warning,
+            EventKind::NoSignal | EventKind::FramesMissingInFile | EventKind::OutOfTarget => {
+                Level::Caution
+            }
+            EventKind::PlayerDroppedFrames => Level::Info,
+        }
+    }
+}
+
+/// What the sidebar entry and the hover box of a mark say about an event.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EventData {
+    /// Channels from 1. Empty for a fault of the picture.
+    pub channels: Vec<usize>,
+    /// Highest level in the range: dBFS for a clip, dBTP for a true peak.
+    pub peak_db: Option<f32>,
+    /// Frames of the range: dropped frames, or frames with a decode error or a clip.
+    pub frames: Option<u64>,
+}
+
+/// One fault over one stretch of time. The sidebar entry and the timeline mark are two views of
+/// it. Times are seconds in the file's own time base: the same value as the playhead position.
+/// The panels print them as file timecode, or as time from zero when the file has none.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FaultEvent {
+    pub kind: EventKind,
+    pub data: EventData,
+    pub start: f64,
+    /// `None` while the fault is still active.
+    pub end: Option<f64>,
+}
+
+impl FaultEvent {
+    pub fn level(&self) -> Level {
+        self.kind.level()
+    }
+}
+
+/// Events of one kind and channel set. The sidebar shows one entry for it and the timeline shows
+/// one mark for each event.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Occurrence {
+    pub kind: EventKind,
+    pub channels: Vec<usize>,
+    pub count: usize,
+    pub first_start: f64,
+    /// End of the first event. `None` when it is still active, or when it has no range.
+    pub first_end: Option<f64>,
+    /// Highest peak and total frames over the group.
+    pub peak_db: Option<f32>,
+    pub frames: Option<u64>,
+}
+
+impl Occurrence {
+    pub fn level(&self) -> Level {
+        self.kind.level()
+    }
+}
+
+/// Groups events by kind and channel set. Entries come in order of their first start.
+pub fn group_occurrences(events: &[FaultEvent]) -> Vec<Occurrence> {
+    let mut sorted: Vec<&FaultEvent> = events.iter().collect();
+    sorted.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut out: Vec<Occurrence> = Vec::new();
+    for e in sorted {
+        match out
+            .iter_mut()
+            .find(|o| o.kind == e.kind && o.channels == e.data.channels)
+        {
+            Some(o) => {
+                o.count += 1;
+                o.peak_db = match (o.peak_db, e.data.peak_db) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (a, b) => a.or(b),
+                };
+                o.frames = match (o.frames, e.data.frames) {
+                    (Some(a), Some(b)) => Some(a + b),
+                    (a, b) => a.or(b),
+                };
+            }
+            None => out.push(Occurrence {
+                kind: e.kind,
+                channels: e.data.channels.clone(),
+                count: 1,
+                first_start: e.start,
+                first_end: e.end,
+                peak_db: e.data.peak_db,
+                frames: e.data.frames,
+            }),
+        }
+    }
+    out
 }
 
 /// A fault mark on the timeline (SPEC 7.7).
@@ -194,30 +326,290 @@ pub struct TopBar {
     pub path: String,
     /// Container, duration and file size. `None` until the header probe returns.
     pub summary: Option<String>,
+    /// File length as timecode from zero, for the ANALYZE FILE row. `None` until the rate is known.
+    pub file_length: Option<String>,
+    /// Length of IN to OUT as timecode from zero, for the ANALYZE RANGE row. `None` with no range.
+    pub range_length: Option<String>,
+    /// A notice about the last action, such as ONE FILE ONLY. Not a fault in the file.
+    pub notice: Option<String>,
+    /// The AnyPlay version at the right end, so that a report names the build. Empty shows nothing.
+    pub version: String,
+    /// Shown on hover over the version. `None` for a build with no git, such as a source zip.
+    pub build: Option<Build>,
 }
 
-/// A small tag on the picture (SPEC 7.9).
+/// Where the running binary came from.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Badge {
+pub struct Build {
+    /// Short git commit hash.
+    pub commit: String,
+    /// UTC build date, YYYY-MM-DD.
+    pub date: String,
+}
+
+/// The eight cells of the fact strip, left to right (SPEC 7.9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FactId {
+    Codec,
+    FrameSize,
+    FrameRate,
+    Scan,
+    Color,
+    Audio,
+    Duration,
+    BitRate,
+}
+
+impl FactId {
+    pub const ALL: [FactId; 8] = [
+        FactId::Codec,
+        FactId::FrameSize,
+        FactId::FrameRate,
+        FactId::Scan,
+        FactId::Color,
+        FactId::Audio,
+        FactId::Duration,
+        FactId::BitRate,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FactId::Codec => labels::CODEC,
+            FactId::FrameSize => labels::FRAME_SIZE,
+            FactId::FrameRate => labels::FRAME_RATE,
+            FactId::Scan => labels::SCAN,
+            FactId::Color => labels::TAB_COLOR,
+            FactId::Audio => labels::TAB_AUDIO,
+            FactId::Duration => labels::DURATION,
+            FactId::BitRate => labels::BIT_RATE,
+        }
+    }
+
+    /// The tab that a press on the cell opens.
+    pub fn tab(self) -> Tab {
+        match self {
+            FactId::Codec | FactId::FrameSize | FactId::FrameRate | FactId::Scan => Tab::Video,
+            FactId::Color => Tab::Color,
+            FactId::Audio => Tab::Audio,
+            FactId::Duration | FactId::BitRate => Tab::File,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum FactValue {
+    Text(String),
+    /// The frame rate while playing: the nominal rate, then the measured display rate.
+    /// `slow` is the red state, and it comes with the SLOW tag.
+    Rate {
+        nominal: String,
+        measured: String,
+        slow: bool,
+    },
+    /// The header gives no value: "--" in `status-warn`.
+    NotInHeader,
+    /// No header exists (live mode, empty state): "--" in secondary text.
+    NoHeader,
+}
+
+/// A word at the right end of a cell's caption row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FactTag {
     pub text: String,
-    /// Caution style: the value is assumed, or the file is HDR and tone-mapped.
-    pub caution: bool,
+}
+
+impl FactTag {
+    /// The color follows `caution::color`: a caution word is `status-warn`, any other tag (ALPHA) is secondary text.
+    pub fn new(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FactCell {
+    pub id: FactId,
+    pub value: FactValue,
+    pub tags: Vec<FactTag>,
+}
+
+/// The strip under the top bar. A cell that the list lacks shows `NoHeader`, so the default is the empty state.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FactStrip {
+    pub cells: Vec<FactCell>,
+}
+
+impl FactStrip {
+    pub fn cell(&self, id: FactId) -> FactCell {
+        self.cells
+            .iter()
+            .find(|c| c.id == id)
+            .cloned()
+            .unwrap_or(FactCell {
+                id,
+                value: FactValue::NoHeader,
+                tags: Vec::new(),
+            })
+    }
+}
+
+/// What the SCOPES tab and the scope overlay show. `app` fills `data` from the displayed frame,
+/// and only while `shell::scopes_wanted` is true.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScopesView {
+    pub kind: anyplay_scopes::ScopeKind,
+    /// One scope shows small on the picture.
+    pub overlay: bool,
+    /// Matrix of the picture, from the probe. It places the vectorscope targets.
+    pub matrix: anyplay_scopes::Matrix,
+    /// Range of the picture, from the probe. It sets the code value scale.
+    pub range: anyplay_scopes::SignalRange,
+    /// `None` until the first frame is binned.
+    pub data: Option<anyplay_scopes::ScopeData>,
+}
+
+impl Default for ScopesView {
+    fn default() -> Self {
+        Self {
+            kind: anyplay_scopes::ScopeKind::Waveform,
+            overlay: false,
+            matrix: anyplay_scopes::Matrix::Bt709,
+            range: anyplay_scopes::SignalRange::Limited,
+            data: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
     pub aspect: f32,
-    pub badges: Vec<Badge>,
     /// Error text in the picture area: a fault and one line of reason (SPEC 7.14).
     pub error: Option<(Fault, String)>,
+    /// The video track has an alpha channel (SPEC 7.15). The ALPHA VIEW control shows only then.
+    pub alpha: bool,
+    pub alpha_view: AlphaView,
+    /// The safe-area guides show on the picture (SPEC 7.17). The G key toggles them.
+    pub guides: bool,
 }
 
 impl Default for Picture {
     fn default() -> Self {
         Self {
             aspect: 16.0 / 9.0,
-            badges: Vec::new(),
             error: None,
+            alpha: false,
+            alpha_view: AlphaView::Fill,
+            guides: false,
+        }
+    }
+}
+
+/// How a drag on the timeline seeks (SPEC 7.12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum ScrubMode {
+    #[default]
+    Speed,
+    Quality,
+}
+
+impl ScrubMode {
+    pub const ALL: [ScrubMode; 2] = [ScrubMode::Speed, ScrubMode::Quality];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ScrubMode::Speed => labels::SPEED,
+            ScrubMode::Quality => labels::QUALITY,
+        }
+    }
+}
+
+/// What shows behind transparent pixels (SPEC 7.12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum AlphaBackground {
+    #[default]
+    Checkerboard,
+    Black,
+    White,
+    Gray,
+}
+
+impl AlphaBackground {
+    pub const ALL: [AlphaBackground; 4] = [
+        AlphaBackground::Checkerboard,
+        AlphaBackground::Black,
+        AlphaBackground::White,
+        AlphaBackground::Gray,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AlphaBackground::Checkerboard => labels::CHECKERBOARD,
+            AlphaBackground::Black => labels::BLACK,
+            AlphaBackground::White => labels::WHITE,
+            AlphaBackground::Gray => labels::GRAY,
+        }
+    }
+}
+
+/// How the meter bars move (SPEC 6.2). The meters crate has the rules; this is the operator's choice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum Ballistics {
+    #[default]
+    DigitalPeak,
+    Vu,
+    PpmI,
+    PpmII,
+}
+
+impl Ballistics {
+    pub const ALL: [Ballistics; 4] = [
+        Ballistics::DigitalPeak,
+        Ballistics::Vu,
+        Ballistics::PpmI,
+        Ballistics::PpmII,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Ballistics::DigitalPeak => labels::DIGITAL_PEAK,
+            Ballistics::Vu => labels::VU,
+            Ballistics::PpmI => labels::PPM_I,
+            Ballistics::PpmII => labels::PPM_II,
+        }
+    }
+}
+
+/// How the picture shows a track with alpha (SPEC 7.15).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum AlphaView {
+    /// The picture over the alpha background.
+    #[default]
+    Fill,
+    /// Alpha as grey: white is opaque, black is transparent.
+    Key,
+    /// Fill on the left half, key on the right half.
+    Split,
+}
+
+impl AlphaView {
+    /// The positions of the switch, left to right.
+    pub const ALL: [AlphaView; 3] = [AlphaView::Fill, AlphaView::Key, AlphaView::Split];
+
+    /// The order of the A key.
+    pub fn next(self) -> Self {
+        match self {
+            AlphaView::Fill => AlphaView::Key,
+            AlphaView::Key => AlphaView::Split,
+            AlphaView::Split => AlphaView::Fill,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AlphaView::Fill => labels::FILL,
+            AlphaView::Key => labels::KEY,
+            AlphaView::Split => labels::SPLIT,
         }
     }
 }
@@ -236,6 +628,14 @@ pub struct Transport {
     /// The frame number is approximate, so it shows "~" (SPEC 4.4).
     pub frame_approximate: bool,
     pub frame_rate: Option<f64>,
+    /// The file has no timecode, so the count starts at zero (SPEC 4.4).
+    pub timecode_not_set: bool,
+    /// Live mode: every time in the panels (sidebar, loudness FROM) is a time of day in seconds,
+    /// from one clock. `position` stays the time since open.
+    pub clock_time: bool,
+    /// The file is a still image: one frame, no time line. PLAY, the speed control and the
+    /// scrub bar are off.
+    pub still: bool,
 }
 
 impl Default for Transport {
@@ -250,7 +650,101 @@ impl Default for Transport {
             frame_number: None,
             frame_approximate: false,
             frame_rate: None,
+            timecode_not_set: false,
+            clock_time: false,
+            still: false,
         }
+    }
+}
+
+/// The IN and OUT points of the open file, in seconds (SPEC 4.3, 7.7). `None` is the end of the
+/// file that the point belongs to: the start for IN, the end for OUT.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Range {
+    pub in_point: Option<f64>,
+    pub out_point: Option<f64>,
+    /// The loop is on. Each new range starts with it on, and clearing the range turns it off.
+    loop_enabled: bool,
+}
+
+impl Range {
+    pub fn is_set(&self) -> bool {
+        self.in_point.is_some() || self.out_point.is_some()
+    }
+
+    /// LOOP is on. With no range it loops the whole file.
+    pub fn looping(&self) -> bool {
+        self.loop_enabled
+    }
+
+    pub fn start(&self) -> f64 {
+        self.in_point.unwrap_or(0.0)
+    }
+
+    pub fn end(&self, duration: f64) -> f64 {
+        self.out_point.unwrap_or(duration)
+    }
+
+    /// The loop points for mpv, or `None` when the loop is off.
+    pub fn loop_bounds(&self, duration: f64) -> Option<(f64, f64)> {
+        self.looping().then(|| (self.start(), self.end(duration)))
+    }
+
+    fn touched(&mut self, was_set: bool) {
+        if !was_set {
+            self.loop_enabled = true;
+        }
+        if !self.is_set() {
+            self.loop_enabled = false;
+        }
+    }
+
+    /// Sets IN. A time at or after OUT sends OUT back to the end. A time at the end is ignored,
+    /// because nothing would play.
+    pub fn set_in(&mut self, seconds: f64, duration: f64) {
+        if !seconds.is_finite() || seconds >= duration {
+            return;
+        }
+        let was = self.is_set();
+        let t = seconds.max(0.0);
+        if self.out_point.is_some_and(|o| t >= o) {
+            self.out_point = None;
+        }
+        self.in_point = Some(t);
+        self.touched(was);
+    }
+
+    /// Sets OUT. A time at or before IN sends IN back to the start.
+    pub fn set_out(&mut self, seconds: f64, duration: f64) {
+        if !seconds.is_finite() || seconds <= 0.0 {
+            return;
+        }
+        let was = self.is_set();
+        let t = seconds.min(duration);
+        if self.in_point.is_some_and(|i| t <= i) {
+            self.in_point = None;
+        }
+        self.out_point = Some(t);
+        self.touched(was);
+    }
+
+    pub fn clear_in(&mut self) {
+        self.in_point = None;
+        self.touched(true);
+    }
+
+    pub fn clear_out(&mut self) {
+        self.out_point = None;
+        self.touched(true);
+    }
+
+    pub fn clear(&mut self) {
+        *self = Range::default();
+    }
+
+    /// LOOP press. With no range the loop is the whole file.
+    pub fn toggle_loop(&mut self) {
+        self.loop_enabled = !self.loop_enabled;
     }
 }
 
@@ -262,9 +756,12 @@ pub struct Selector {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where a channel goes in the monitor mix. A channel with no side is off (X).
 pub enum Side {
     Left,
     Right,
+    /// Both outputs at equal gain.
+    Mono,
 }
 
 /// One audio channel (SPEC 6, 7.5). Levels are dB; `NEG_INFINITY` means no signal yet.
@@ -282,7 +779,8 @@ pub struct Channel {
     pub clipped: bool,
     pub muted: bool,
     pub soloed: bool,
-    pub monitor: Option<Side>,
+    /// The route tag under the meter. `None` is off.
+    pub route: Option<Side>,
 }
 
 impl Channel {
@@ -298,7 +796,7 @@ impl Channel {
             clipped: false,
             muted: false,
             soloed: false,
-            monitor: None,
+            route: None,
         }
     }
 }
@@ -314,11 +812,17 @@ pub struct Track {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Audio {
+    /// Empty when the file or the live input has no audio: a normal state, not a fault.
     pub channels: Vec<Channel>,
     pub tracks: Vec<Track>,
     /// Setting of SPEC 9. Default -1 dBTP.
     pub true_peak_limit_dbtp: f32,
+    /// The listening volume in dB, from `VOLUME_OFF_DB` (OFF) to 0.
+    pub volume_db: f32,
 }
+
+/// The fader value that means OFF. The fader has no gain above 0 dB.
+pub const VOLUME_OFF_DB: f32 = -60.0;
 
 impl Default for Audio {
     fn default() -> Self {
@@ -326,6 +830,7 @@ impl Default for Audio {
             channels: Vec::new(),
             tracks: Vec::new(),
             true_peak_limit_dbtp: -1.0,
+            volume_db: 0.0,
         }
     }
 }
@@ -333,12 +838,15 @@ impl Default for Audio {
 /// SPEC 7.6. `None` shows no value yet.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Loudness {
-    /// Names the source, which follows the monitor pair.
+    /// Names the source, which follows the routes.
     pub source: String,
     pub momentary_lufs: Option<f32>,
     pub short_term_lufs: Option<f32>,
     pub integrated_lufs: Option<f32>,
     pub true_peak_dbtp: Option<f32>,
+    /// Seconds in the file where INTEGRATED and TRUE PEAK start counting: the last seek, reset
+    /// or IN. `None` shows no span line.
+    pub counted_from: Option<f64>,
 }
 
 /// The whole-file loudness of one source, from the loudness scan (SPEC 7.8).
@@ -390,6 +898,8 @@ pub struct Measured {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FileTab {
     pub rows: Vec<Row>,
+    /// The camera facts of a photo, under a PHOTO caption. Empty for any other file.
+    pub photo: Vec<Row>,
     pub measured: Option<Measured>,
 }
 
@@ -405,11 +915,66 @@ pub struct VideoTab {
     pub tracks: Vec<VideoTrack>,
     /// `Some(name)` for hardware decode with the decoder name.
     pub hardware_decoder: Option<String>,
-    pub dropped_frames: u64,
+    /// Frames the packet scan found missing in the file. `None` before ANALYZE.
+    pub file_missing_frames: Option<u64>,
+    /// Frames mpv dropped since the last RESET.
+    pub player_dropped_frames: u64,
+}
+
+/// One line of an analyze graph: value `i` covers `start_s + i * step_s` and the step after it.
+/// A value that is not finite is a gap.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GraphSeries {
+    pub name: String,
+    pub start_s: f64,
+    pub step_s: f64,
+    pub values: Vec<f32>,
+}
+
+/// How much the analyze graphs smooth their lines (SPEC 8). Only the drawn line changes: the
+/// stats, the peaks and the faults stay raw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum Smoothing {
+    Off,
+    #[default]
+    Low,
+    High,
+}
+
+impl Smoothing {
+    pub const ALL: [Smoothing; 3] = [Smoothing::Off, Smoothing::Low, Smoothing::High];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Smoothing::Off => labels::OFF,
+            Smoothing::Low => labels::LOW,
+            Smoothing::High => labels::HIGH,
+        }
+    }
+
+    /// Seconds of the centered moving average.
+    pub fn window_s(self) -> f64 {
+        match self {
+            Smoothing::Off => 0.0,
+            Smoothing::Low => 1.0,
+            Smoothing::High => 5.0,
+        }
+    }
+}
+
+/// The part of the file that the graphs of one tab show, after a zoom. `None` is the whole file,
+/// or the play window while the file plays. It is not saved.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GraphZoom {
+    pub window: Option<(f64, f64)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioTab {
+    /// After the loudness scan: the sample peak of each channel over time, in dBFS.
+    pub peak_series: Vec<GraphSeries>,
+    /// After the loudness scan: the momentary loudness of each source over time, in LUFS.
+    pub momentary_series: Vec<GraphSeries>,
     pub tracks: Vec<Vec<Row>>,
     /// After the loudness scan: channel number from 1, whole-file sample peak in dBFS, and
     /// whether the channel has signal.
@@ -422,10 +987,15 @@ pub struct ColorTab {
     pub rows: Vec<Row>,
     pub tone_mapped: bool,
     pub display_correction: bool,
+    /// The name of the active LUT. `None` shows NONE.
+    pub lut: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MetaGroup {
+    /// The heading row above the groups of one source: FORMAT, a track, a chapter.
+    pub section: String,
+    /// A smaller heading inside the section. Empty for the plain fields, which have none.
     pub name: String,
     pub tags: Vec<(String, String)>,
 }
@@ -446,7 +1016,7 @@ pub struct Tabs {
     pub metadata: MetadataTab,
 }
 
-/// MEASURE FILE (SPEC 7.8, 8).
+/// ANALYZE FILE (SPEC 7.8, 8).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Job {
     #[default]
@@ -455,10 +1025,158 @@ pub enum Job {
         percent: f32,
     },
     Done,
-    /// One line of reason for the FILE tab, under MEASUREMENT FAILED.
+    /// One line of reason for the FILE tab, under ANALYSIS FAILED.
     Failed {
         reason: String,
     },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PluginState {
+    #[default]
+    NotInstalled,
+    Installing,
+    Installed {
+        version: String,
+    },
+    /// The reason in plain words.
+    Failed {
+        reason: String,
+    },
+    /// No helper is published for this build, so ON can do nothing.
+    NotAvailable,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Decklink {
+    pub state: PluginState,
+    /// Blackmagic Desktop Video is not on this computer.
+    pub driver_missing: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Ndi {
+    pub state: PluginState,
+    /// The NDI runtime is not on this computer.
+    pub runtime_missing: bool,
+}
+
+/// The delivery target that the loudness readout and the meters show (SPEC 6.2). NONE is the
+/// default, so nothing changes for an operator who sets nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LoudnessTargetKind {
+    #[default]
+    None,
+    R128,
+    Atsc,
+    Streaming14,
+    Streaming16,
+    Custom,
+}
+
+impl LoudnessTargetKind {
+    pub const ALL: [LoudnessTargetKind; 6] = [
+        LoudnessTargetKind::None,
+        LoudnessTargetKind::R128,
+        LoudnessTargetKind::Atsc,
+        LoudnessTargetKind::Streaming14,
+        LoudnessTargetKind::Streaming16,
+        LoudnessTargetKind::Custom,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LoudnessTargetKind::None => labels::NONE,
+            LoudnessTargetKind::R128 => labels::TARGET_R128,
+            LoudnessTargetKind::Atsc => labels::TARGET_ATSC,
+            LoudnessTargetKind::Streaming14 => labels::TARGET_STREAMING_14,
+            LoudnessTargetKind::Streaming16 => labels::TARGET_STREAMING_16,
+            LoudnessTargetKind::Custom => labels::CUSTOM,
+        }
+    }
+}
+
+/// The values of the CUSTOM target, in tenths of a unit so the settings stay exact and comparable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CustomTarget {
+    /// LUFS.
+    pub integrated_tenths: i32,
+    /// LU.
+    pub tolerance_tenths: i32,
+    /// dBTP.
+    pub true_peak_tenths: i32,
+}
+
+impl Default for CustomTarget {
+    /// The R128 values, so a first CUSTOM starts from a real delivery target.
+    fn default() -> Self {
+        Self {
+            integrated_tenths: -230,
+            tolerance_tenths: 10,
+            true_peak_tenths: -10,
+        }
+    }
+}
+
+impl CustomTarget {
+    /// The step of a press on - or +.
+    pub const STEP_TENTHS: i32 = 5;
+    /// The ranges that a press can reach. They keep a value in the range of a delivery spec.
+    pub const INTEGRATED_RANGE: (i32, i32) = (-700, 0);
+    pub const TOLERANCE_RANGE: (i32, i32) = (0, 100);
+    pub const TRUE_PEAK_RANGE: (i32, i32) = (-200, 0);
+
+    fn stepped(value: i32, direction: i32, (low, high): (i32, i32)) -> i32 {
+        (value + direction.signum() * Self::STEP_TENTHS).clamp(low, high)
+    }
+
+    /// `direction` is -1 for a press on - and 1 for a press on +.
+    pub fn step_integrated(self, direction: i32) -> Self {
+        Self {
+            integrated_tenths: Self::stepped(
+                self.integrated_tenths,
+                direction,
+                Self::INTEGRATED_RANGE,
+            ),
+            ..self
+        }
+    }
+
+    pub fn step_tolerance(self, direction: i32) -> Self {
+        Self {
+            tolerance_tenths: Self::stepped(
+                self.tolerance_tenths,
+                direction,
+                Self::TOLERANCE_RANGE,
+            ),
+            ..self
+        }
+    }
+
+    pub fn step_true_peak(self, direction: i32) -> Self {
+        Self {
+            true_peak_tenths: Self::stepped(
+                self.true_peak_tenths,
+                direction,
+                Self::TRUE_PEAK_RANGE,
+            ),
+            ..self
+        }
+    }
+}
+
+/// What the readout and the meters know of the target in use. `app` builds it from the setting
+/// and checks the readings, so the UI draws marks and labels and holds no loudness rule.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoudnessTargetView {
+    pub name: String,
+    pub integrated_lufs: f32,
+    pub tolerance_lu: f32,
+    pub true_peak_dbtp: f32,
+    /// The integrated value is outside the tolerance.
+    pub integrated_caution: bool,
+    /// The true peak is over the limit.
+    pub true_peak_caution: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -467,6 +1185,31 @@ pub struct Settings {
     pub hardware_decode: bool,
     pub display_color_correction: bool,
     pub audio_output: Selector,
+    pub alpha_background: AlphaBackground,
+    pub loudness_target: LoudnessTargetKind,
+    pub custom_target: CustomTarget,
+    pub decklink: Decklink,
+    /// NO OUTPUT first, then one row for each card output and mode.
+    pub output: Selector,
+    pub ndi: Ndi,
+    pub theme: crate::theme::ThemeSetting,
+    pub ballistics: Ballistics,
+    pub scrub: ScrubMode,
+    /// The analyze graphs, all of them.
+    pub smoothing: Smoothing,
+    pub lut: LutView,
+}
+
+/// The LUT in use, for the settings sheet. A LUT is a view aid: the facts, the scans and the
+/// meters do not change.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LutView {
+    /// The file name, or the label of the built-in transform. `None` is NONE.
+    pub name: Option<String>,
+    /// The place of the active built-in transform in `labels::TRANSFORMS`.
+    pub builtin: Option<usize>,
+    /// Why the last load failed. The old LUT stays active.
+    pub fault: Option<String>,
 }
 
 /// A file hovers over the window. winit does not report the pointer during a drag, so `app`
@@ -479,10 +1222,19 @@ pub struct DropHover {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ViewModel {
     pub session: Session,
+    /// The window is fullscreen: the picture, the transport band and the meter overlay only.
+    pub fullscreen: bool,
     pub top_bar: TopBar,
     pub faults: Vec<Fault>,
+    /// Every fault with a time, one event for each range. Drawn by the sidebar and the timeline.
+    pub events: Vec<FaultEvent>,
+    /// The events grouped by kind and channel set, with a count and the first time.
+    pub occurrences: Vec<Occurrence>,
+    pub fact_strip: FactStrip,
     pub picture: Picture,
     pub transport: Transport,
+    /// The IN and OUT points. Empty in live mode.
+    pub range: Range,
     pub marks: Vec<Mark>,
     pub video_in: Selector,
     pub mode: Selector,
@@ -494,8 +1246,120 @@ pub struct ViewModel {
     pub loudness: Loudness,
     pub tabs: Tabs,
     pub job: Job,
+    /// IN and OUT in seconds of the run that the tabs show. `None` for a run over the whole file.
+    pub analyzed_range: Option<(f64, f64)>,
     /// A file hovers over the window (SPEC 7.10).
     pub drop: Option<DropHover>,
     pub settings: Settings,
     pub settings_open: bool,
+    /// The loudness target in use. `None` when the setting is NONE.
+    pub loudness_target: Option<LoudnessTargetView>,
+    /// The scope of the displayed picture (SPEC 7.8, 7.16).
+    pub scopes: ScopesView,
+    /// One row for each bound key, from the key table in `app`, for the shortcuts panel.
+    pub shortcuts: Vec<ShortcutRow>,
+    /// A network stream is open (SPEC 5.8). `None` for a file and a camera.
+    pub stream: Option<StreamView>,
+    /// OPEN STREAM's list, newest first, never with a passphrase.
+    pub recent_streams: Vec<String>,
+}
+
+/// One line of the shortcuts panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShortcutRow {
+    /// What the key does, as a label.
+    pub what: String,
+    /// The keys with their modifiers, for example "Cmd+W".
+    pub keys: String,
+}
+
+/// Where a stream is: the live bar says it in place of the camera selectors.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StreamStatus {
+    #[default]
+    Connecting,
+    /// A listener with no sender yet. No deadline.
+    WaitingForSender,
+    Playing,
+    /// The stream stopped; the next connect try is in this many seconds.
+    NoSignal {
+        next_try_s: u64,
+    },
+}
+
+/// The stream part of live mode. The facts go into the FILE tab rows and the BIT RATE cell.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StreamView {
+    /// The URL with no secret.
+    pub url: String,
+    pub status: StreamStatus,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clip(channel: usize, start: f64, end: Option<f64>, peak: f32) -> FaultEvent {
+        FaultEvent {
+            kind: EventKind::Clip,
+            data: EventData {
+                channels: vec![channel],
+                peak_db: Some(peak),
+                frames: Some(1),
+            },
+            start,
+            end,
+        }
+    }
+
+    #[test]
+    fn fault_event_has_kind_data_and_time() {
+        let e = clip(2, 31.0, Some(31.5), -0.02);
+        assert_eq!(e.kind, EventKind::Clip);
+        assert_eq!(e.level(), Level::Warning);
+        assert_eq!(e.data.channels, [2]);
+        assert_eq!(e.data.peak_db, Some(-0.02));
+        assert_eq!((e.start, e.end), (31.0, Some(31.5)));
+        let levels = [
+            (EventKind::TruePeak, Level::Warning),
+            (EventKind::DecodeError, Level::Warning),
+            (EventKind::NoSignal, Level::Caution),
+            (EventKind::FramesMissingInFile, Level::Caution),
+            (EventKind::PlayerDroppedFrames, Level::Info),
+        ];
+        for (k, l) in levels {
+            assert_eq!(k.level(), l, "{k:?}");
+        }
+    }
+
+    #[test]
+    fn occurrences_group_by_kind_and_channel() {
+        let mut dropped = clip(0, 5.0, None, 0.0);
+        dropped.kind = EventKind::PlayerDroppedFrames;
+        dropped.data = EventData {
+            frames: Some(12),
+            ..EventData::default()
+        };
+        let events = [
+            clip(2, 40.0, Some(40.1), -0.1),
+            clip(1, 20.0, Some(20.1), -0.5),
+            clip(2, 10.0, None, -0.02),
+            dropped,
+            clip(2, 50.0, Some(50.1), -0.3),
+        ];
+        let o = group_occurrences(&events);
+        assert_eq!(o.len(), 3, "{o:?}");
+        // First start orders the entries.
+        assert_eq!(
+            (o[0].kind, o[0].first_start),
+            (EventKind::PlayerDroppedFrames, 5.0)
+        );
+        assert_eq!(o[0].frames, Some(12));
+        assert_eq!((o[1].channels.clone(), o[1].first_start), (vec![2], 10.0));
+        assert_eq!((o[1].count, o[1].first_end), (3, None));
+        assert_eq!(o[1].peak_db, Some(-0.02));
+        assert_eq!(o[1].frames, Some(3));
+        assert_eq!((o[2].channels.clone(), o[2].count), (vec![1], 1));
+        assert!(group_occurrences(&[]).is_empty());
+    }
 }

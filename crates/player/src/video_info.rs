@@ -9,6 +9,15 @@ use crate::core::{Core, Error};
 use crate::events::{Event, LogLevel, LogLine};
 use anyplay_probe::{ContentLightLevel, MasteringDisplay, PlayerColor, is_hdr_transfer};
 
+/// mpv's OpenGL renderer swaps U and V of packed 4:2:2 (`uyvy422`, `yuyv422`; the macOS camera
+/// format `2vuy` and 8-bit DeckLink), so skin shows blue. Planar 4:2:2 draws right.
+pub fn is_packed_422(pixel_format: &str) -> bool {
+    matches!(pixel_format, "uyvy422" | "yuyv422" | "yvyu422")
+}
+
+/// The `vf` value that converts packed 4:2:2 to planar 4:2:2 before the renderer, with no loss.
+pub const PLANAR_422_FILTER: &str = "format=fmt=yuv422p";
+
 /// The few property reads that this module makes, so that tests can use a fake.
 pub trait PropertySource {
     fn prop_string(&self, name: &str) -> Option<String>;
@@ -56,6 +65,7 @@ pub fn watch_for_display(core: &Core) {
         ("dheight", Int),
         ("container-fps", Double),
         ("estimated-vf-fps", Double),
+        ("estimated-display-fps", Double),
         ("frame-drop-count", Int),
         ("decoder-frame-drop-count", Int),
         ("hwdec-current", Str),
@@ -66,7 +76,7 @@ pub fn watch_for_display(core: &Core) {
         ("video-out-params/gamma", Str),
         ("video-out-params/colormatrix", Str),
         ("video-out-params/colorlevels", Str),
-        ("video-out-params/pixelformat", Str),
+        ("video-params/pixelformat", Str),
         ("video-out-params/prim-red-x", Double),
         ("video-out-params/prim-red-y", Double),
         ("video-out-params/prim-green-x", Double),
@@ -160,7 +170,8 @@ pub fn read_video_info(src: &impl PropertySource) -> Option<VideoReport> {
         mastering_display,
         content_light_level,
         decoder: read_decoder(src),
-        pixel_format: decided(src.prop_string("video-out-params/pixelformat")),
+        // Before the filters: the planar filter below must not hide the camera's own format.
+        pixel_format: decided(src.prop_string("video-params/pixelformat")),
         width,
         height,
     })
@@ -182,11 +193,102 @@ pub fn read_decoder(src: &impl PropertySource) -> Decoder {
     }
 }
 
+/// The measured rate may fall this far under the target before the player counts as behind.
+pub const SLOW_TOLERANCE: f64 = 0.02;
+/// Seconds that the measured rate stays under the limit before the readout turns red.
+pub const SLOW_AFTER_S: f64 = 1.0;
+/// Seconds of samples that the shown rate averages.
+pub const AVERAGE_S: f64 = 1.0;
+
+/// The display rate that the fact strip shows next to the nominal rate.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiveRate {
+    /// Frames per second on the display, averaged over `AVERAGE_S`.
+    pub measured: f64,
+    /// Below the target for more than `SLOW_AFTER_S`.
+    pub slow: bool,
+}
+
+/// Averages the display rate and tells when the player cannot keep up.
+#[derive(Clone, Debug, Default)]
+pub struct RateMeter {
+    samples: std::collections::VecDeque<(f64, f64)>,
+    behind_since: Option<f64>,
+    current: Option<LiveRate>,
+}
+
+impl RateMeter {
+    /// Call on each update. `target` is the nominal rate times the speed. With nothing playing,
+    /// or no rate to compare, the meter starts again so that old samples never show.
+    pub fn update(&mut self, now: f64, measured: Option<f64>, target: Option<f64>, playing: bool) {
+        let (Some(m), Some(t), true) = (measured, target, playing) else {
+            *self = Self::default();
+            return;
+        };
+        if !m.is_finite() || !t.is_finite() || t <= 0.0 {
+            *self = Self::default();
+            return;
+        }
+        self.samples.push_back((now, m));
+        while self.samples.front().is_some_and(|s| now - s.0 > AVERAGE_S) {
+            self.samples.pop_front();
+        }
+        let mean = self.samples.iter().map(|s| s.1).sum::<f64>() / self.samples.len() as f64;
+        if mean < t * (1.0 - SLOW_TOLERANCE) {
+            self.behind_since.get_or_insert(now);
+        } else {
+            self.behind_since = None;
+        }
+        let slow = self.behind_since.is_some_and(|s| now - s > SLOW_AFTER_S);
+        self.current = Some(LiveRate {
+            measured: mean,
+            slow,
+        });
+    }
+
+    pub fn read(&self) -> Option<LiveRate> {
+        self.current
+    }
+}
+
+/// Seconds after a seek or scrub in which dropped frames do not count: the decoder catches
+/// up after a seek and drops frames that were never late in play.
+pub const DROP_SETTLE_S: f64 = 0.5;
+
+/// Tells when dropped frames are from a seek: while one is active, and `DROP_SETTLE_S` after.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SeekGate {
+    seeking: bool,
+    settle_until: f64,
+}
+
+impl SeekGate {
+    /// Call on each update with the time `now` (seconds) and whether a seek is active.
+    pub fn update(&mut self, seeking: bool, now: f64) {
+        if seeking {
+            self.seeking = true;
+        } else if self.seeking {
+            self.seeking = false;
+            self.settle_until = now + DROP_SETTLE_S;
+        }
+    }
+
+    pub fn closed(&self, now: f64) -> bool {
+        self.seeking || now < self.settle_until
+    }
+}
+
 /// Frames dropped since the last reset. mpv's counters only grow, so a reset keeps a baseline.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DropCounter {
     base_vo: i64,
     base_decoder: i64,
+    /// Counters at the last `track`, and the drops that came while the gate was closed.
+    seen_vo: i64,
+    seen_decoder: i64,
+    ignored_vo: i64,
+    ignored_decoder: i64,
+    gate: SeekGate,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -214,24 +316,48 @@ impl DropCounter {
     /// Starts from the counters now. Call it when a file loads, because mpv counts across files.
     pub fn reset(&mut self, src: &impl PropertySource) {
         let (vo, dec) = counters(src);
-        self.base_vo = vo;
-        self.base_decoder = dec;
+        *self = DropCounter {
+            base_vo: vo,
+            base_decoder: dec,
+            seen_vo: vo,
+            seen_decoder: dec,
+            ..DropCounter::default()
+        };
+    }
+
+    /// Call on each update. Drops that come during a seek, or just after, are set aside.
+    pub fn track(&mut self, src: &impl PropertySource, seeking: bool, now: f64) {
+        self.gate.update(seeking, now);
+        let (vo, dec) = counters(src);
+        if self.gate.closed(now) {
+            // A counter that went backwards (a new file) restarted from zero.
+            self.ignored_vo += vo - if vo < self.seen_vo { 0 } else { self.seen_vo };
+            self.ignored_decoder += dec
+                - if dec < self.seen_decoder {
+                    0
+                } else {
+                    self.seen_decoder
+                };
+        }
+        self.seen_vo = vo;
+        self.seen_decoder = dec;
     }
 
     pub fn read(&self, src: &impl PropertySource) -> DroppedFrames {
         let (vo, dec) = counters(src);
         // A counter that went backwards (a new file) counts from zero.
         let since = |now: i64, base: i64| u32::try_from((now - base).max(0)).unwrap_or(u32::MAX);
+        let (vo_base, dec_base) = (
+            if vo < self.base_vo { 0 } else { self.base_vo },
+            if dec < self.base_decoder {
+                0
+            } else {
+                self.base_decoder
+            },
+        );
         DroppedFrames {
-            output: since(vo, if vo < self.base_vo { 0 } else { self.base_vo }),
-            decoder: since(
-                dec,
-                if dec < self.base_decoder {
-                    0
-                } else {
-                    self.base_decoder
-                },
-            ),
+            output: since(vo - self.ignored_vo, vo_base),
+            decoder: since(dec - self.ignored_decoder, dec_base),
         }
     }
 }
@@ -330,6 +456,18 @@ pub fn apply_display_settings(core: &Core, s: &DisplaySettings) -> Result<(), Er
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_422_is_drawn_as_planar() {
+        for f in ["uyvy422", "yuyv422", "yvyu422"] {
+            assert!(is_packed_422(f), "{f}");
+        }
+        // Planar and RGB formats draw right as they are, so they keep no filter.
+        for f in ["yuv422p", "yuv422p10le", "nv12", "yuv420p", "bgr0", "v210"] {
+            assert!(!is_packed_422(f), "{f}");
+        }
+        assert_eq!(PLANAR_422_FILTER, "format=fmt=yuv422p");
+    }
     use std::collections::HashMap;
 
     #[derive(Default)]
@@ -391,6 +529,26 @@ mod tests {
                 decoder: 0
             }
         );
+    }
+
+    #[test]
+    fn counter_sets_aside_drops_from_a_seek_and_its_settle_time() {
+        let f = Fake::default();
+        f.set("frame-drop-count", "0");
+        f.set("decoder-frame-drop-count", "0");
+        let mut c = DropCounter::default();
+        c.reset(&f);
+        c.track(&f, false, 0.0);
+        f.set("frame-drop-count", "4");
+        c.track(&f, true, 1.0);
+        f.set("frame-drop-count", "6");
+        c.track(&f, false, 1.1);
+        f.set("frame-drop-count", "7");
+        c.track(&f, false, 1.5);
+        assert_eq!(c.read(&f).total(), 0, "inside the settle time");
+        f.set("frame-drop-count", "9");
+        c.track(&f, false, 1.7);
+        assert_eq!(c.read(&f).total(), 2, "after the settle time");
     }
 
     #[test]
@@ -583,5 +741,56 @@ mod tests {
         assert_eq!((t.decode_errors, t.read_errors, t.total()), (1, 1, 2));
         t.clear();
         assert_eq!(t, FaultTracker::default());
+    }
+
+    #[test]
+    fn rate_meter_stays_neutral_while_the_player_keeps_up() {
+        let mut m = RateMeter::default();
+        for i in 0..40 {
+            m.update(f64::from(i) * 0.1, Some(24.6), Some(25.0), true);
+        }
+        let r = m.read().unwrap();
+        assert!((r.measured - 24.6).abs() < 1e-9);
+        assert!(!r.slow, "1.6% under is inside the tolerance");
+    }
+
+    #[test]
+    fn rate_meter_turns_slow_only_after_a_second_behind() {
+        let mut m = RateMeter::default();
+        m.update(0.0, Some(20.0), Some(25.0), true);
+        m.update(1.0, Some(20.0), Some(25.0), true);
+        assert!(!m.read().unwrap().slow, "exactly one second is not more");
+        m.update(1.1, Some(20.0), Some(25.0), true);
+        assert!(m.read().unwrap().slow);
+        // One good second clears it.
+        for i in 0..12 {
+            m.update(1.2 + f64::from(i) * 0.1, Some(25.0), Some(25.0), true);
+        }
+        assert!(!m.read().unwrap().slow);
+    }
+
+    #[test]
+    fn rate_meter_follows_the_speed_in_the_target() {
+        let mut m = RateMeter::default();
+        for i in 0..30 {
+            m.update(f64::from(i) * 0.1, Some(25.0), Some(50.0), true);
+        }
+        assert!(m.read().unwrap().slow, "25 fps at 2x is behind");
+    }
+
+    #[test]
+    fn rate_meter_forgets_when_paused_or_without_a_rate() {
+        let mut m = RateMeter::default();
+        m.update(0.0, Some(20.0), Some(25.0), true);
+        m.update(2.0, Some(20.0), Some(25.0), true);
+        assert!(m.read().unwrap().slow);
+        m.update(2.1, Some(20.0), Some(25.0), false);
+        assert_eq!(m.read(), None);
+        m.update(2.2, Some(20.0), Some(25.0), true);
+        assert!(!m.read().unwrap().slow, "the timer starts again");
+        m.update(2.3, None, Some(25.0), true);
+        assert_eq!(m.read(), None);
+        m.update(2.4, Some(f64::NAN), Some(25.0), true);
+        assert_eq!(m.read(), None);
     }
 }

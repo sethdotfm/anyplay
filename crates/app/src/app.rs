@@ -2,20 +2,22 @@
 //! picture, and carries out the actions that the shell returns.
 
 use crate::cli::Cli;
+use crate::faults;
 use crate::keys::{self, Binding};
+use crate::live::Memory;
 use crate::measure::RealTools;
 use crate::mpv_player::MpvPlayer;
 use crate::session::{FailKind, LiveState, Player, Session, State};
 use crate::settings::{self, AudioDevice, Persist, Settings, Store};
-use crate::transport::{Cmd, readout};
+use crate::transport::{Cmd, readout, scrub_mode};
 use crate::video::Surface;
 use anyplay_player::Options;
-use anyplay_ui::action::Action;
+use anyplay_ui::action::{Action, Setting};
 use anyplay_ui::fonts;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AccessWait, Fault, FaultKind, Field, Picture, Row, Session as UiSession, TopBar,
-    Transport as UiTransport, ViewModel,
+    AccessWait, AlphaView, Build, FactId, FactTag, Fault, FaultKind, Field, Level, Mark, Picture,
+    Row, Session as UiSession, TopBar, Transport as UiTransport, ViewModel,
 };
 use anyplay_ui::shell::Shell;
 use anyplay_ui::theme;
@@ -67,7 +69,12 @@ pub struct AnyPlay {
     settled_frames: u64,
     trace: bool,
     trace_printed: bool,
-    settings_open: bool,
+    alpha_view: AlphaView,
+    /// The zoom and pan that the player was last given.
+    framing: anyplay_ui::panels::picture::Framing,
+    guides: bool,
+    /// The scope choice, the overlay and the last bins. Not saved (SPEC 7.16).
+    scopes: anyplay_ui::model::ScopesView,
     persist: Persist,
     /// What the next player is made with. Read when a player is made, never by a running one.
     options: Arc<Mutex<Options>>,
@@ -82,7 +89,11 @@ pub struct AnyPlay {
     shot_asked: bool,
     shot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
     open_dialog: crate::open_dialog::OpenDialog,
+    lut_dialog: crate::open_dialog::OpenDialog,
+    lut: crate::lut::Lut,
     exit: Arc<Mutex<Option<i32>>>,
+    /// Keeps this window in the registry of ADR 0007 while it runs.
+    _ipc: Option<crate::ipc::Instance>,
 }
 
 /// COPY AS JSON and the like: the text goes to the system clipboard.
@@ -90,17 +101,48 @@ pub fn copy_text(ctx: &egui::Context, text: &str) {
     ctx.copy_text(text.to_owned());
 }
 
-/// The picture, then its badges on the same painter: shapes of one layer keep the order they
-/// were added in, so the tags sit on the picture and not under it.
-pub fn paint_picture(
-    painter: &egui::Painter,
-    picture: egui::PaintCallback,
-    badges: &[anyplay_ui::model::Badge],
-    panel: egui::Rect,
+/// The build for the version hover. `None` when `build.rs` found no git: the hover says UNKNOWN BUILD.
+pub fn build(commit: Option<&str>) -> Option<Build> {
+    commit.filter(|c| !c.is_empty()).map(|commit| Build {
+        commit: commit.to_owned(),
+        date: env!("ANYPLAY_BUILD_DATE").to_owned(),
+    })
+}
+
+/// A setting changed in the top bar. There is no sheet to close, so it saves at once; a press
+/// that changes nothing writes nothing.
+pub fn change_setting(
+    persist: &mut Persist,
+    setting: anyplay_ui::action::Setting,
+    devices: &[AudioDevice],
+    memory: &Memory,
 ) {
-    painter.add(picture);
-    // The corner of the panel, as in the mock: in the letterbox when there is one.
-    anyplay_ui::panels::video_badges::paint(painter, badges, panel);
+    persist.set(setting, devices);
+    persist.sheet_closed(memory);
+}
+
+/// The scope view for this frame. Matrix and range come from the probe; a missing tag gives
+/// BT.709 and limited range, as the player assumes.
+pub fn scopes_view(
+    state: &anyplay_ui::model::ScopesView,
+    matrix: Option<&str>,
+    range: Option<&str>,
+) -> anyplay_ui::model::ScopesView {
+    anyplay_ui::model::ScopesView {
+        matrix: matrix.map_or_else(Default::default, anyplay_scopes::Matrix::from_tag),
+        range: range.map_or_else(Default::default, anyplay_scopes::SignalRange::from_tag),
+        ..state.clone()
+    }
+}
+
+/// The bins of one read frame. One waveform column for each frame column.
+pub fn bin_scope(
+    frame: &crate::video::ScopeFrame,
+    kind: anyplay_scopes::ScopeKind,
+    matrix: anyplay_scopes::Matrix,
+) -> Option<anyplay_scopes::ScopeData> {
+    let f = anyplay_scopes::Frame::new(frame.width, frame.height, &frame.rgb)?;
+    anyplay_scopes::analyze(true, matrix, kind, frame.width, &mut || Some(f))
 }
 
 /// The view model for the session as it is now. Public so that the long tests can read it.
@@ -115,17 +157,45 @@ pub fn view_model_for(
     settings: &Settings,
     devices: &[AudioDevice],
 ) -> ViewModel {
+    let mut vm = view_model_base(session, settings_open, settings, devices);
+    faults::apply_target(&mut vm, settings.loudness_target, settings.target());
+    vm
+}
+
+fn view_model_base(
+    session: &mut Session,
+    settings_open: bool,
+    settings: &Settings,
+    devices: &[AudioDevice],
+) -> ViewModel {
     let mut vm = ViewModel {
         settings_open,
         settings: settings.view(devices),
+        shortcuts: crate::keys::shortcut_rows(),
+        // The meters take the limit of the target, so the true peak events use it too.
+        audio: anyplay_ui::model::Audio {
+            true_peak_limit_dbtp: settings.target().map_or(
+                anyplay_ui::model::Audio::default().true_peak_limit_dbtp,
+                |t| t.true_peak_dbtp as f32,
+            ),
+            ..anyplay_ui::model::Audio::default()
+        },
+        top_bar: TopBar {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            build: build(option_env!("ANYPLAY_COMMIT")),
+            // ONE FILE ONLY is a notice about the drop, so it is not a fault of the sidebar.
+            notice: session
+                .transient_faults(std::time::Instant::now())
+                .first()
+                .map(|f| f.label().to_string()),
+            ..TopBar::default()
+        },
+        recent_streams: settings.recent_streams.clone(),
         ..ViewModel::default()
     };
     let correction = settings.display_color_correction;
     let (path, failure) = match session.state() {
-        State::Empty => {
-            vm.faults = session.transient_faults(std::time::Instant::now());
-            return vm;
-        }
+        State::Empty => return vm,
         State::Live(phase) => {
             let phase = phase.clone();
             return live_view_model(session, vm, &phase, correction);
@@ -134,16 +204,16 @@ pub fn view_model_for(
         State::Failed { path, failure } => (path.clone(), Some(failure.clone())),
     };
     vm.session = UiSession::File;
-    vm.top_bar = TopBar {
-        name: path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        path: path.display().to_string(),
-        summary: None,
-    };
+    vm.top_bar.name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    vm.top_bar.path = path.display().to_string();
     let file = session.file_view(correction);
     vm.top_bar.summary = file.summary;
+    vm.top_bar.file_length = file_length(session);
+    vm.top_bar.range_length = range_length(session);
+    vm.analyzed_range = file.analyzed_range;
     vm.tabs = file.tabs;
     vm.job = file.job;
     let mut picture = Picture::default();
@@ -159,12 +229,55 @@ pub fn view_model_for(
         picture.error = Some((Fault::new(kind.clone()), f.reason.clone()));
         vm.faults.push(Fault::new(kind));
     }
-    picture.badges = file.badges;
+    picture.alpha = session.has_alpha();
+    vm.fact_strip = file.fact_strip;
+    if picture.alpha
+        && let Some(codec) = vm
+            .fact_strip
+            .cells
+            .iter_mut()
+            .find(|c| c.id == FactId::Codec)
+    {
+        codec.tags.push(FactTag::new(labels::ALPHA));
+    }
     vm.picture = picture;
     vm.faults.extend(file.faults);
     vm.marks = file.marks;
+    vm.events = file.events;
     fill_playback(session, &mut vm);
     vm
+}
+
+/// The file length as timecode from zero, for the ANALYZE FILE row. Without a frame rate it is
+/// unknown, and the row shows no length.
+fn file_length(session: &Session) -> Option<String> {
+    length_text(session, session.transport().duration)
+}
+
+/// The length of IN to OUT, for the ANALYZE RANGE row. `None` with no range.
+fn range_length(session: &Session) -> Option<String> {
+    let range = session.range();
+    let duration = session.transport().duration;
+    let length = range.end(duration) - range.start();
+    if !range.is_set() || length <= 0.0 {
+        return None;
+    }
+    // With no frame rate the row still works, and shows the length in seconds.
+    length_text(session, length).or_else(|| {
+        Some(anyplay_ui::clock::hms_millis(
+            (length * 1000.0).round() as u64
+        ))
+    })
+}
+
+fn length_text(session: &Session, duration: f64) -> Option<String> {
+    let rate = session.time.rate?;
+    let tcr = anyplay_probe::TimecodeRate::new(rate)?;
+    if !duration.is_finite() || duration <= 0.0 {
+        return None;
+    }
+    let frames = (duration * f64::from(rate.num) / f64::from(rate.den)).round() as u64;
+    Some(tcr.frame_to_timecode(frames, false).to_string())
 }
 
 /// The meters and the timecode readout, which a file and a camera show the same way.
@@ -173,18 +286,36 @@ fn fill_playback(session: &mut Session, vm: &mut ViewModel) {
     vm.audio = av.audio;
     vm.loudness = av.loudness;
     vm.faults.extend(av.faults);
+    vm.marks
+        .extend(av.cleared_clips.iter().map(|&seconds| Mark {
+            seconds,
+            level: Level::Warning,
+        }));
+    vm.marks.sort_by(|a, b| a.seconds.total_cmp(&b.seconds));
+    vm.marks
+        .dedup_by(|a, b| a.seconds == b.seconds && a.level == b.level);
+    let file_events = std::mem::take(&mut vm.events);
+    vm.events = faults::join_events(file_events, av.events);
+    vm.occurrences = anyplay_ui::model::group_occurrences(&vm.events);
+    faults::count_uncounted(&mut vm.occurrences, &av.uncounted);
     let st = session.transport();
     let r = readout(&session.time, st.position);
+    vm.range = session.range();
+    // The image demuxer gives a still a duration of one frame. A still has no length.
+    let still = session.is_still();
     vm.transport = UiTransport {
-        playing: st.playing,
+        playing: st.playing && !still,
         speed: st.speed,
-        position: st.position,
-        duration: st.duration,
+        position: if still { 0.0 } else { st.position },
+        duration: if still { 0.0 } else { st.duration },
         timecode: r.timecode,
         drop_frame: r.drop_frame,
         frame_number: r.frame_number,
         frame_approximate: r.frame_approximate,
         frame_rate: r.frame_rate,
+        timecode_not_set: session.time.start.is_none(),
+        clock_time: session.is_live(),
+        still,
     };
 }
 
@@ -201,12 +332,10 @@ fn live_view_model(
     vm.mode = mode;
     vm.audio_in = audio;
     let names = session.live_names();
+    let failed_names = names.clone();
     if let Some((camera, mode, _)) = &names {
-        vm.top_bar = TopBar {
-            name: camera.clone(),
-            path: String::new(),
-            summary: mode.clone(),
-        };
+        vm.top_bar.name = camera.clone();
+        vm.top_bar.summary = mode.clone();
     }
     let file = session.file_view(correction);
     vm.tabs = file.tabs;
@@ -229,15 +358,50 @@ fn live_view_model(
         anyplay_capture::Media::Camera => AccessWait::Camera,
         anyplay_capture::Media::Microphone => AccessWait::Microphone,
     });
-    if let LiveState::Failed(e) = phase {
-        let (kind, reason) = crate::live::fault(e);
+    let shown = match phase {
+        LiveState::Failed(e) => Some(e),
+        _ => session.live_video_fault(),
+    };
+    if let Some(e) = shown {
+        let camera = failed_names
+            .as_ref()
+            .map_or("", |(camera, _, _)| camera.as_str());
+        let mode = failed_names
+            .as_ref()
+            .and_then(|(_, mode, _)| mode.as_deref());
+        let (kind, reason) = crate::live::fault(e, camera, mode);
         picture.error = Some((Fault::new(kind.clone()), reason));
         vm.faults.push(Fault::new(kind));
     }
-    picture.badges = file.badges;
+    let color = {
+        let report = session.video_report();
+        let none = anyplay_probe::PlayerColor::default();
+        crate::live_color::live_color(&crate::live_color::LiveColorInput {
+            player: report.map_or(&none, |r| &r.color),
+            pixel_format: report.and_then(|r| r.pixel_format.as_deref()),
+            height: report
+                .map(|r| r.height)
+                .or_else(|| session.live_mode().map(|m| m.height)),
+            display_correction: correction,
+        })
+    };
+    vm.tabs.color = color.tab;
+    vm.fact_strip = crate::info::live_fact_strip(session.live_mode());
+    vm.fact_strip.cells.push(color.cell);
     vm.picture = picture;
     vm.faults.extend(file.faults);
     vm.marks = file.marks;
+    vm.events = file.events;
+    if let Some(stream) = session.stream() {
+        let clock = session.live_clock_now();
+        vm.stream = Some(stream.view(std::time::Instant::now()));
+        vm.top_bar.name = stream.spec().display_url();
+        vm.top_bar.summary = None;
+        vm.tabs.file.rows = stream.rows(clock);
+        vm.fact_strip.cells.push(stream.fact_cell(clock));
+        vm.events.extend(stream.events());
+        vm.events.sort_by(|a, b| a.start.total_cmp(&b.start));
+    }
     fill_playback(session, &mut vm);
     vm
 }
@@ -253,6 +417,23 @@ pub fn core_options(
         o.audio_out = anyplay_player::AudioOut::Null;
     }
     o
+}
+
+/// Puts this window in the registry of ADR 0007. A QUIT from another window closes this one the
+/// same way that its close button does, so the release steps run.
+fn register_window(ctx: &egui::Context) -> Option<crate::ipc::Instance> {
+    let ctx = ctx.clone();
+    match crate::ipc::Registry::user().register(&crate::ipc::Registry::own_id(), move || {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        ctx.request_repaint();
+    }) {
+        Ok(instance) => Some(instance),
+        Err(e) => {
+            // Cmd+Q then closes only this window. Nothing else depends on the registry.
+            eprintln!("anyplay: no window registry: {e}");
+            None
+        }
+    }
 }
 
 impl AnyPlay {
@@ -276,6 +457,7 @@ impl AnyPlay {
         let (s, ctx) = (surface.clone(), cc.egui_ctx.clone());
         let wake_ctx = cc.egui_ctx.clone();
         let (ls, lctx) = (surface.clone(), cc.egui_ctx.clone());
+        let (ss, sctx) = (surface.clone(), cc.egui_ctx.clone());
         // The test flags run on the defaults and leave the user's file alone.
         let testing = cli.exit_after_first_frame
             || cli.exit_after_ms.is_some()
@@ -289,6 +471,7 @@ impl AnyPlay {
             Store::default_path().map(Store::new)
         };
         let (persist, memory) = Persist::new(store);
+        theme::apply_setting(&cc.egui_ctx, persist.settings.theme);
         let audio_devices = if persist.settings.audio_output.is_some() {
             settings::audio_devices()
         } else {
@@ -314,11 +497,27 @@ impl AnyPlay {
                 MpvPlayer::windowed_live(request, perms, &ls, &lctx)
                     .map(|p| Box::new(p) as Box<dyn Player>)
             }),
-        );
+        )
+        .with_streams({
+            let options = options.clone();
+            Box::new(move |spec| {
+                let base = options.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                MpvPlayer::windowed_stream(spec, &base, &ss, &sctx)
+                    .map(|p| Box::new(p) as Box<dyn Player>)
+            })
+        });
         *session.memory_mut() = memory;
+        session.set_ballistics(persist.settings.meter_ballistics());
+        let mut shell = Shell::default();
+        shell.view.right_width = persist.settings.right_width();
+        shell.view.meter_height = persist.settings.meter_height();
+        // A test run stays out of the registry, so an operator's Cmd+Q never ends it.
+        let ipc = (!cli.is_test_run())
+            .then(|| register_window(&cc.egui_ctx))
+            .flatten();
         let mut app = Self {
             session,
-            shell: Shell::default(),
+            shell,
             surface,
             cli,
             started: Instant::now(),
@@ -326,7 +525,10 @@ impl AnyPlay {
             settled_frames: 0,
             trace: std::env::var_os("ANYPLAY_TRACE").is_some_and(|v| !v.is_empty() && v != "0"),
             trace_printed: false,
-            settings_open: false,
+            alpha_view: persist.settings.alpha_view,
+            framing: anyplay_ui::panels::picture::Framing::default(),
+            guides: false,
+            scopes: anyplay_ui::model::ScopesView::default(),
             persist,
             options,
             audio_devices,
@@ -338,7 +540,10 @@ impl AnyPlay {
             shot_asked: false,
             shot: Arc::default(),
             open_dialog: Default::default(),
+            lut_dialog: Default::default(),
+            lut: crate::lut::Lut::default(),
             exit,
+            _ipc: ipc,
         };
         if let (Some(total), Some(path)) = (app.cli.release_cycles, app.cli.open.clone()) {
             let (tx, ack) = std::sync::mpsc::channel();
@@ -386,6 +591,19 @@ impl AnyPlay {
         self.session.command(cmd, now);
     }
 
+    /// The next player starts with the settings and the LUT, so a new file keeps the LUT.
+    fn refresh_options(&mut self) {
+        let mut o = core_options(&self.persist.settings, &self.audio_devices, self.cli.play);
+        o.extra.extend(self.lut.options());
+        *self.options.lock().unwrap_or_else(|e| e.into_inner()) = o;
+    }
+
+    /// The running player takes the LUT now, and the next one at its start.
+    fn lut_changed(&mut self) {
+        self.refresh_options();
+        self.session.set_lut(self.lut.path());
+    }
+
     fn act(&mut self, ctx: &egui::Context, action: Action) {
         match action {
             Action::OpenFileDialog => {
@@ -393,21 +611,63 @@ impl AnyPlay {
             }
             Action::OpenFile(path) => self.session.open(&path),
             Action::Close => self.session.close(),
-            Action::Play => self.send(Cmd::Play),
-            Action::Stop => self.send(Cmd::Stop),
-            Action::PlayBackward => self.send(Cmd::PlayBackward),
-            Action::ShuttleForward => self.send(Cmd::ShuttleForward),
+            a @ (Action::Pause
+            | Action::PlayPause
+            | Action::PlayBackward
+            | Action::ShuttleForward) => {
+                if let Some(cmd) = crate::transport::cmd_for(&a) {
+                    self.send(cmd);
+                }
+            }
+            Action::SetFullscreen(on) => {
+                for cmd in fullscreen_commands(on) {
+                    ctx.send_viewport_cmd(cmd);
+                }
+            }
+            // The window close frees the session first (SPEC 10.2), so this serves EXIT and Cmd+W.
+            Action::Exit => self.finish(ctx, 0),
+            Action::NewWindow => {
+                if let Err(e) = crate::spawn::new_empty_window() {
+                    eprintln!("new window: {e}");
+                }
+            }
+            Action::QuitAll => {
+                let registry = crate::ipc::Registry::user();
+                registry.quit_others(&crate::ipc::Registry::own_id());
+                self.finish(ctx, 0);
+            }
+            Action::OpenSettings => self.shell.view.settings_open = true,
+            Action::ToggleShortcuts => {
+                self.shell.view.shortcuts_open = !self.shell.view.shortcuts_open;
+            }
+            Action::SetSpeed(s) => self.send(Cmd::SetSpeed(s)),
             Action::StepForward => self.send(Cmd::StepForward),
             Action::StepBack => self.send(Cmd::StepBack),
             Action::GoToStart => self.send(Cmd::GoToStart),
             Action::GoToEnd => self.send(Cmd::GoToEnd),
             Action::SeekTo(t) => self.send(Cmd::SeekTo(t)),
-            Action::Scrub(t) => self.send(Cmd::Scrub(t)),
+            Action::Scrub(t) => {
+                self.send(Cmd::SetScrub(scrub_mode(self.persist.settings.scrub)));
+                self.send(Cmd::Scrub(t));
+            }
+            a @ (Action::MarkIn
+            | Action::MarkOut
+            | Action::SetIn(_)
+            | Action::SetOut(_)
+            | Action::ClearIn
+            | Action::ClearOut
+            | Action::ClearRange
+            | Action::ToggleLoop) => {
+                self.session.range_action(&a);
+            }
             Action::ToggleSolo(n) => self.session.toggle_solo(n),
             Action::ToggleMute(n) => self.session.toggle_mute(n),
-            Action::SetMonitorPair(l, r) => self.session.set_monitor_pair(l, r),
+            Action::CycleRoute(n) => self.session.cycle_route(n),
             Action::ResetMeters => self.session.reset_meters(),
-            Action::MeasureFile => self.session.measure_file(),
+            Action::ClearClip(ch) => self.session.clear_clip(ch),
+            Action::SetVolume(db) => self.session.set_volume(db),
+            Action::AnalyzeFile => self.session.measure_file(),
+            Action::AnalyzeRange => self.session.measure_range(),
             Action::CancelJob => self.session.cancel_measure(),
             Action::CopyText(text) => copy_text(ctx, &text),
             Action::OpenInNewWindow(path) => {
@@ -417,6 +677,10 @@ impl AnyPlay {
             }
             Action::Fault(kind) => self.session.note_fault(kind, std::time::Instant::now()),
             Action::OpenCamera => self.session.open_camera(),
+            Action::OpenStream(spec) => {
+                self.persist.stream_opened(&spec, self.session.memory());
+                self.session.open_stream(spec);
+            }
             Action::OpenCameraWith {
                 camera,
                 mode,
@@ -426,19 +690,49 @@ impl AnyPlay {
                 self.persist.pairing_changed(self.session.memory());
             }
             Action::RefreshDevices => self.session.refresh_devices(),
-            Action::ShowSettings => {
-                self.audio_devices = settings::audio_devices();
-                self.settings_open = true;
+            Action::RefreshAudioOutputs => self.audio_devices = settings::audio_devices(),
+            // The paint reads the view from here, and the file keeps it for the next window.
+            Action::SetAlphaView(v) => {
+                self.alpha_view = v;
+                change_setting(
+                    &mut self.persist,
+                    Setting::AlphaView(v),
+                    &self.audio_devices,
+                    self.session.memory(),
+                );
             }
-            Action::HideSettings => {
-                self.settings_open = false;
-                self.persist.sheet_closed(self.session.memory());
+            Action::SetGuides(on) => self.guides = on,
+            Action::SetScopeKind(kind) => {
+                // The old bins are of the other scope.
+                self.scopes.kind = kind;
+                self.scopes.data = None;
             }
+            Action::SetScopeOverlay(on) => self.scopes.overlay = on,
             Action::SetSetting(s) => {
-                self.persist.set(s, &self.audio_devices);
-                *self.options.lock().unwrap_or_else(|e| e.into_inner()) =
-                    core_options(&self.persist.settings, &self.audio_devices, self.cli.play);
+                if let anyplay_ui::action::Setting::Theme(t) = s {
+                    theme::apply_setting(ctx, t);
+                }
+                change_setting(
+                    &mut self.persist,
+                    s,
+                    &self.audio_devices,
+                    self.session.memory(),
+                );
+                self.session
+                    .set_ballistics(self.persist.settings.meter_ballistics());
+                self.refresh_options();
             }
+            Action::LoadLut => self.lut_dialog.open_with(crate::lut::pick),
+            Action::ClearLut => {
+                self.lut.clear();
+                self.lut_changed();
+            }
+            Action::SetTransform(i) => {
+                self.lut.select_transform(i);
+                self.lut_changed();
+            }
+            Action::SetRightWidth(w) => self.persist.set_right_width(w, self.session.memory()),
+            Action::SetMeterHeight(h) => self.persist.set_meter_height(h, self.session.memory()),
             // Other actions belong to the tickets that wire them.
             _ => {}
         }
@@ -691,6 +985,7 @@ impl eframe::App for AnyPlay {
         }
         let was_opening = matches!(self.session.state(), State::Opening { .. });
         self.session.poll();
+        self.session.poll_stream(Instant::now());
         self.session.reap();
         if was_opening
             && matches!(self.session.state(), State::Ready { .. })
@@ -714,33 +1009,91 @@ impl eframe::App for AnyPlay {
             match b {
                 Binding::Action(a) => self.act(&ctx, a),
                 Binding::Transport(c) => self.send(c),
-                Binding::Channel(_) => {}
+                Binding::Jump(n) => {
+                    let duration = self.session.transport().duration;
+                    if let Some(c) = keys::jump_cmd(n, duration, self.session.is_live()) {
+                        self.send(c);
+                    }
+                }
+                Binding::Channel(_)
+                | Binding::ResetZoom
+                | Binding::AlphaView
+                | Binding::Fullscreen
+                | Binding::MeterOverlay
+                | Binding::Guides
+                | Binding::ScopeOverlay => {}
             }
         }
         self.meters_moving = self.session.tick(self.started.elapsed().as_secs_f64());
 
         let mut vm = view_model_for(
             &mut self.session,
-            self.settings_open,
+            false,
             &self.persist.settings,
             &self.audio_devices,
         );
         vm.drop = crate::drop::hover(&ctx, || crate::drop::native_pointer(&ctx));
+        vm.picture.alpha_view = self.alpha_view;
+        vm.settings.lut = self.lut.view();
+        vm.tabs.color.lut = self.lut.name();
+        vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        vm.picture.guides = self.guides;
+        // mpv shows the first video track.
+        let video = self
+            .session
+            .media()
+            .and_then(|m| m.video_tracks().next())
+            .and_then(|t| t.video());
+        vm.scopes = scopes_view(
+            &self.scopes,
+            video.and_then(|v| v.color_space.as_deref()),
+            video.and_then(|v| v.color_range.as_deref()),
+        );
         let out = self.shell.show(ui, &vm);
+        self.surface.set_scopes_wanted(out.scopes_wanted);
+        if !out.scopes_wanted {
+            self.scopes.data = None;
+        } else if let Some(frame) = self.surface.take_scope_frame() {
+            self.scopes.data = bin_scope(&frame, self.scopes.kind, vm.scopes.matrix);
+            // The new bins show on the next frame.
+            ctx.request_repaint();
+        }
+        if out.framing != self.framing {
+            self.framing = out.framing;
+            let c = out.framing.center;
+            self.session.set_framing(
+                f64::from(out.framing.zoom),
+                (f64::from(c.x), f64::from(c.y)),
+            );
+        }
         // Above the shell's fills and below its overlays, which are in the Foreground order.
         let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::NULL.with("video"));
-        paint_picture(
-            &ctx.layer_painter(layer).with_clip_rect(out.picture_rect),
-            self.surface.paint_callback(out.video_rect),
-            &vm.picture.badges,
-            out.picture_rect,
-        );
+        let picture = if vm.picture.alpha && vm.picture.error.is_none() {
+            let parts = crate::video::alpha_parts(
+                out.picture_rect,
+                vm.picture.aspect,
+                self.alpha_view,
+                self.persist.settings.alpha_background,
+                ctx.pixels_per_point(),
+            );
+            self.surface.alpha_callback(out.picture_rect, parts)
+        } else {
+            self.surface.paint_callback(out.video_rect)
+        };
+        ctx.layer_painter(layer)
+            .with_clip_rect(out.picture_rect)
+            .add(picture);
 
+        wake_after_actions(&ctx, out.actions.len());
         for action in out.actions {
             self.act(&ctx, action);
         }
         if let Some(path) = self.open_dialog.poll(&ctx) {
             self.session.open(&path);
+        }
+        if let Some(path) = self.lut_dialog.poll(&ctx) {
+            self.lut.load(&path);
+            self.lut_changed();
         }
         self.check_exit(&ctx);
         self.screenshot(&ctx);
@@ -757,16 +1110,42 @@ impl eframe::App for AnyPlay {
     }
 }
 
+/// 256 px is enough for the title bar, taskbar and Dock; the master is 1024 px.
+const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../packaging/brand/anyplay-256.png");
+
+/// The smallest window in a window. Fullscreen has no minimum.
+const MIN_WINDOW: [f32; 2] = [1280.0, 720.0];
+
+/// The viewport commands that enter or leave fullscreen, in the order they are sent: the
+/// minimum size goes first when entering and last when leaving, so the OS never sees a window
+/// that is both fullscreen and under its own minimum.
+pub fn fullscreen_commands(on: bool) -> Vec<egui::ViewportCommand> {
+    let min = |v: [f32; 2]| egui::ViewportCommand::MinInnerSize(egui::vec2(v[0], v[1]));
+    if on {
+        vec![min([0.0, 0.0]), egui::ViewportCommand::Fullscreen(true)]
+    } else {
+        vec![egui::ViewportCommand::Fullscreen(false), min(MIN_WINDOW)]
+    }
+}
+
+/// Without an icon eframe shows its own egui logo.
+fn native_options() -> eframe::NativeOptions {
+    // A build-time asset: the tests decode it, so this cannot fail in a tested build.
+    let icon = eframe::icon_data::from_png_bytes(WINDOW_ICON_PNG).expect("window icon PNG");
+    eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("AnyPlay")
+            .with_icon(icon)
+            .with_inner_size([1440.0, 900.0])
+            .with_min_inner_size(MIN_WINDOW),
+        ..Default::default()
+    }
+}
+
 pub fn run(cli: Cli) -> i32 {
     let exit = Arc::new(Mutex::new(None));
     let exit2 = exit.clone();
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("AnyPlay")
-            .with_inner_size([1440.0, 900.0])
-            .with_min_inner_size([1280.0, 720.0]),
-        ..Default::default()
-    };
+    let options = native_options();
     let quiet_cli = cli.clone();
     let result = eframe::run_native(
         "anyplay",
@@ -789,4 +1168,221 @@ fn save_ppm(path: &Path, img: &egui::ColorImage) -> Result<(), String> {
         data.extend_from_slice(&[p.r(), p.g(), p.b()]);
     }
     std::fs::write(path, data).map_err(|e| e.to_string())
+}
+
+/// Actions run after the frame is drawn, so what they change shows only on the next frame. A
+/// paused window with settled meters asks for no repaint, and the old picture would stay up.
+fn wake_after_actions(ctx: &egui::Context, count: usize) {
+    if count > 0 {
+        ctx.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_wakes_a_paused_window() {
+        let ctx = egui::Context::default();
+        // The first passes lay out fonts and ask for repaints; a few frames settle it.
+        for _ in 0..5 {
+            let mut out = ctx.run_ui(Default::default(), |_| {});
+            out.textures_delta.clear();
+        }
+        assert!(!ctx.has_requested_repaint());
+        wake_after_actions(&ctx, 0);
+        assert!(!ctx.has_requested_repaint(), "no action, no repaint");
+        wake_after_actions(&ctx, 1);
+        assert!(ctx.has_requested_repaint(), "a route press while paused");
+    }
+
+    /// The text that one frame paints.
+    fn painted_text(out: &egui::FullOutput) -> Vec<String> {
+        fn walk(shape: &egui::Shape, into: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => into.push(t.galley.text().to_owned()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, into)),
+                _ => {}
+            }
+        }
+        let mut text = Vec::new();
+        out.shapes.iter().for_each(|s| walk(&s.shape, &mut text));
+        text
+    }
+
+    #[test]
+    fn paused_press_shows_the_new_route_on_the_next_frame() {
+        use crate::audio::{AudioSnapshot, AudioState, TrackInfo};
+        use anyplay_meters::model::ChannelMeter;
+        use anyplay_meters::parse::LoudnessSource;
+        use anyplay_ui::action::Action;
+        use anyplay_ui::panels::meters;
+        use anyplay_ui::shell::{Cx, Regions, ViewState};
+        use anyplay_ui::{labels, testing};
+
+        let quiet = ChannelMeter {
+            bar_db: -20.0,
+            rms_db: -23.0,
+            hold_db: -18.0,
+            highest_db: -18.0,
+            no_signal: false,
+            clip_pts: None,
+            no_signal_pts: None,
+        };
+        let snap = AudioSnapshot {
+            tracks: vec![
+                TrackInfo {
+                    channels: 1,
+                    layout: "mono".into(),
+                };
+                2
+            ],
+            channels: vec![quiet; 2],
+            channels_not_shown: 0,
+            events: Vec::new(),
+            uncounted_events: Vec::new(),
+            loudness: None,
+            source: LoudnessSource::Pair,
+        };
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0));
+        let rect = Regions::of(screen).meters;
+        let ctx = egui::Context::default();
+        let mut audio = AudioState::default();
+        let mut view = ViewState {
+            mode: anyplay_ui::model::Mode::Monitor,
+            ..Default::default()
+        };
+        // One frame of the app: draw, then run the actions, then ask for a repaint as `update` does.
+        let mut frame = |events: Vec<egui::Event>| {
+            let mut vm = testing::normal_file();
+            vm.audio = audio.view(&snap, -1.0, 0.0).audio;
+            let mut actions = Vec::new();
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                meters::show(ui, &mut Cx::new(&vm, &mut view, &mut actions), rect);
+            });
+            out.textures_delta.clear();
+            let text = painted_text(&out);
+            wake_after_actions(&ctx, actions.len());
+            for a in &actions {
+                if let Action::CycleRoute(n) = a {
+                    audio.cycle_route(*n);
+                }
+            }
+            (actions, text)
+        };
+        let key = |pressed| egui::Event::Key {
+            key: egui::Key::Num2,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::ALT,
+        };
+        // Settle: the first passes lay out fonts and ask for repaints.
+        for _ in 0..10 {
+            frame(Vec::new());
+        }
+        assert!(!ctx.has_requested_repaint(), "the paused window is idle");
+        // Channel 2 starts on R.
+        let (_, text) = frame(Vec::new());
+        assert!(text.contains(&labels::ROUTE_RIGHT.to_owned()), "{text:?}");
+        // A key press moves no pointer, so only the app's own request wakes the window.
+        let (actions, _) = frame(vec![key(true)]);
+        assert_eq!(actions, [Action::CycleRoute(2)]);
+        assert!(
+            ctx.has_requested_repaint(),
+            "the press asks for the next frame"
+        );
+        // The next frame draws the new route: M, and no R is left for channel 2.
+        let (_, text) = frame(Vec::new());
+        assert!(text.contains(&labels::ROUTE_MONO.to_owned()), "{text:?}");
+        assert_eq!(
+            text.iter().filter(|t| *t == labels::ROUTE_RIGHT).count(),
+            0,
+            "{text:?}"
+        );
+    }
+
+    // The brand icon keeps its own cyan; it does not follow the UI accent.
+    const ICON_CYAN: egui::Color32 = egui::Color32::from_rgb(0x4c, 0xc2, 0xd9);
+
+    const MASTER_PNG: &[u8] = include_bytes!("../../../packaging/brand/anyplay.png");
+
+    fn icon() -> Arc<egui::IconData> {
+        native_options()
+            .viewport
+            .icon
+            .expect("the window sets an icon")
+    }
+
+    /// RMS per channel (0..255) between `icon` and the master reduced to the icon's side by
+    /// area average. The same measure as the xtask check of the .ico and .icns.
+    fn distance_from_master(icon: &egui::IconData) -> f64 {
+        let master = eframe::icon_data::from_png_bytes(MASTER_PNG).unwrap();
+        let (m, s) = (master.width as usize, icon.width as usize);
+        assert_eq!(master.height as usize, m);
+        assert_eq!(icon.height as usize, s);
+        let span = |i: usize| (i * m / s)..((i + 1) * m / s).max(i * m / s + 1);
+        let mut total = 0.0;
+        for y in 0..s {
+            for x in 0..s {
+                let mut sum = [0u64; 4];
+                let mut n = 0;
+                for my in span(y) {
+                    for mx in span(x) {
+                        let p = 4 * (my * m + mx);
+                        for (c, v) in sum.iter_mut().enumerate() {
+                            *v += u64::from(master.rgba[p + c]);
+                        }
+                        n += 1;
+                    }
+                }
+                for (c, v) in sum.iter().enumerate() {
+                    let e = *v as f64 / f64::from(n) - f64::from(icon.rgba[4 * (y * s + x) + c]);
+                    total += e * e;
+                }
+            }
+        }
+        (total / (4 * s * s) as f64).sqrt()
+    }
+
+    #[test]
+    fn window_icon_is_anyplay() {
+        let icon = icon();
+        assert_eq!((icon.width, icon.height), (256, 256));
+        assert_eq!(icon.rgba.len(), 4 * 256 * 256);
+        let d = distance_from_master(&icon);
+        assert!(d <= 8.0, "the window icon is {d:.2} from the master");
+        // The play triangle sits in the centre, in the icon cyan.
+        let centre = 4 * (128 * 256 + 128);
+        let c = ICON_CYAN;
+        assert_eq!(&icon.rgba[centre..centre + 4], &[c.r(), c.g(), c.b(), 255]);
+    }
+
+    #[test]
+    fn window_icon_is_not_eframe_default() {
+        let icon = icon();
+        // eframe replaces an empty icon with the egui logo.
+        assert_ne!(*icon, egui::IconData::default());
+        assert!(icon.width > 0 && icon.height > 0 && !icon.rgba.is_empty());
+        // The egui logo is a white hexagon; the AnyPlay icon has no opaque near-white pixel.
+        let white = icon
+            .rgba
+            .chunks(4)
+            .filter(|p| p[3] > 128 && p[..3].iter().all(|&v| v > 200))
+            .count();
+        assert_eq!(white, 0, "{white} white pixels");
+        let c = ICON_CYAN;
+        let cyan = icon
+            .rgba
+            .chunks(4)
+            .filter(|p| p == &[c.r(), c.g(), c.b(), 255])
+            .count();
+        assert!(cyan > icon.rgba.len() / 4 / 20, "only {cyan} cyan pixels");
+    }
 }

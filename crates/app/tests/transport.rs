@@ -2,7 +2,8 @@ mod common;
 
 use anyplay_app::keys::{self, Binding, CMD, CMD_SHIFT, NONE};
 use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session, State};
-use anyplay_app::transport::{Cmd, TimeBase, TransportState, readout, snap_rate};
+use anyplay_app::transport::{self, Cmd, TimeBase, TransportState, readout, snap_rate};
+use anyplay_player::{Backend, Error as CoreError, Transport};
 use anyplay_probe::{Rational, parse_timecode};
 use anyplay_ui::action::Action;
 use eframe::egui::{self, Key, Modifiers};
@@ -20,7 +21,9 @@ fn keymap_complete() {
     let find = |key: Key, m: Modifiers| {
         let hits: Vec<_> = t
             .iter()
-            .filter(|(k, km, _)| *k == key && km.command == m.command && km.shift == m.shift)
+            .filter(|(k, km, _)| {
+                *k == key && km.command == m.command && km.shift == m.shift && km.alt == m.alt
+            })
             .collect();
         assert_eq!(hits.len(), 1, "{key:?} {m:?} has {} meanings", hits.len());
         hits[0].2.clone()
@@ -28,7 +31,8 @@ fn keymap_complete() {
     // SPEC 4.3
     assert_eq!(find(Key::Space, NONE), Binding::Transport(Cmd::Toggle));
     assert_eq!(find(Key::L, NONE), Binding::Transport(Cmd::ShuttleForward));
-    assert_eq!(find(Key::K, NONE), Binding::Transport(Cmd::Stop));
+    assert_eq!(find(Key::K, NONE), Binding::Transport(Cmd::Pause));
+    assert_eq!(find(Key::Enter, NONE), Binding::Transport(Cmd::Restart));
     assert_eq!(find(Key::J, NONE), Binding::Transport(Cmd::PlayBackward));
     assert_eq!(
         find(Key::ArrowRight, NONE),
@@ -43,9 +47,26 @@ fn keymap_complete() {
     // SPEC 7.3
     assert_eq!(find(Key::O, CMD), Binding::Action(Action::OpenFileDialog));
     assert_eq!(find(Key::O, CMD_SHIFT), Binding::Action(Action::OpenCamera));
-    assert_eq!(find(Key::Comma, CMD), Binding::Action(Action::ShowSettings));
-    assert_eq!(find(Key::W, CMD), Binding::Action(Action::Close));
-    // SPEC 7.5: 1 to 9 are channels 1 to 9, and 0 is channel 10.
+    // Window keys (SPEC 7.12): Cmd+W closes the window, and the settings and the list of keys have keys.
+    assert_eq!(find(Key::W, CMD), Binding::Action(Action::Exit));
+    assert_eq!(find(Key::N, CMD), Binding::Action(Action::NewWindow));
+    assert_eq!(find(Key::Q, CMD), Binding::Action(Action::QuitAll));
+    assert_eq!(find(Key::Comma, CMD), Binding::Action(Action::OpenSettings));
+    assert_eq!(
+        find(Key::Slash, CMD),
+        Binding::Action(Action::ToggleShortcuts)
+    );
+    // SPEC 7.15: the alpha view key. The picture control reads it, as the meters read 1 to 0.
+    assert_eq!(find(Key::A, NONE), Binding::AlphaView);
+    // SPEC 4.3: the range keys. Shift+L is the loop and plain L is still the shuttle.
+    assert_eq!(find(Key::I, NONE), Binding::Action(Action::MarkIn));
+    assert_eq!(find(Key::O, NONE), Binding::Action(Action::MarkOut));
+    assert_eq!(find(Key::X, NONE), Binding::Action(Action::ClearRange));
+    assert_eq!(
+        find(Key::L, keys::SHIFT),
+        Binding::Action(Action::ToggleLoop)
+    );
+    // SPEC 4.3 and 7.5: 1 to 9 jump to a tenth, 0 to the start, and Alt keeps the channels.
     let numbers = [
         Key::Num1,
         Key::Num2,
@@ -59,12 +80,17 @@ fn keymap_complete() {
         Key::Num0,
     ];
     for (i, k) in numbers.into_iter().enumerate() {
-        assert_eq!(find(k, NONE), Binding::Channel(i + 1));
+        assert_eq!(find(k, NONE), Binding::Jump((i + 1) % 10));
+        assert_eq!(find(k, keys::ALT), Binding::Channel(i + 1));
     }
-    // One key, one action: no two entries share a binding either.
+    assert_eq!(find(Key::Num0, keys::SHIFT), Binding::ResetZoom);
+    // One key, one action: no two entries share a binding either. Fullscreen is the one action
+    // with three keys (F, F11 and Cmd+Ctrl+F), because each platform has its own habit.
     for (i, (_, _, a)) in t.iter().enumerate() {
         for (_, _, b) in &t[i + 1..] {
-            assert_ne!(a, b);
+            if *a != Binding::Fullscreen {
+                assert_ne!(a, b);
+            }
         }
     }
 }
@@ -118,6 +144,7 @@ fn keys_ignored_in_text_field() {
         Key::L,
         Key::ArrowLeft,
         Key::Home,
+        Key::Enter,
     ] {
         assert!(
             frame(&ctx, vec![key_event(k, NONE, false)], true).is_empty(),
@@ -127,7 +154,7 @@ fn keys_ignored_in_text_field() {
     // The shortcuts with Cmd/Ctrl still work while typing.
     assert_eq!(
         frame(&ctx, vec![key_event(Key::W, CMD, false)], true),
-        vec![Binding::Action(Action::Close)]
+        vec![Binding::Action(Action::Exit)]
     );
 
     let plain = egui::Context::default();
@@ -149,12 +176,17 @@ fn held_keys_repeat_only_for_frame_steps() {
     assert_eq!(hold(Key::Space), (1, 0));
     assert_eq!(hold(Key::L), (1, 0));
     assert_eq!(hold(Key::ArrowRight), (1, 1));
-    // Cmd+Shift+O is the camera, not the file dialog; plain O does nothing.
+    // Cmd+Shift+O is the camera, not the file dialog.
     assert_eq!(
         frame(&ctx, vec![key_event(Key::O, CMD_SHIFT, false)], false),
         vec![Binding::Action(Action::OpenCamera)]
     );
-    assert!(frame(&ctx, vec![key_event(Key::O, NONE, false)], false).is_empty());
+    // Plain O is OUT (SPEC 4.3). A new context, because the O key is still down in this one.
+    let fresh = egui::Context::default();
+    assert_eq!(
+        frame(&fresh, vec![key_event(Key::O, NONE, false)], false),
+        vec![Binding::Action(Action::MarkOut)]
+    );
 }
 
 #[test]
@@ -237,6 +269,39 @@ fn frame_number_exact_after_scan() {
         ..tb
     };
     assert!(readout(&empty, 1.0).frame_approximate);
+}
+
+#[test]
+fn click_never_shows_another_frame_than_the_target() {
+    let rate = Rational { num: 25, den: 1 };
+    let times: Vec<f64> = (0..100).map(|i| i as f64 * 0.04).collect();
+    let tb = TimeBase {
+        rate: Some(rate),
+        scan_times: Some(Arc::new(times)),
+        ..TimeBase::default()
+    };
+    let mut t = Transport::new();
+    t.file_loaded(&FakeCore::default());
+    for target in [1.48, 1.5, 1.5199, 0.0, 3.2] {
+        // mpv reports the aim time until the first frame after the seek lands.
+        let shown = readout(&tb, t.aim(target));
+        let want = (target / 0.04 + 1e-3).floor() as u64;
+        assert_eq!(shown.frame_number, Some(want), "{target}");
+    }
+}
+
+#[test]
+fn frame_count_and_timecode_agree_after_a_click() {
+    let tb = TimeBase {
+        rate: Some(Rational { num: 25, den: 1 }),
+        scan_times: Some(Arc::new((0..100).map(|i| i as f64 * 0.04).collect())),
+        ..TimeBase::default()
+    };
+    let mut t = Transport::new();
+    t.file_loaded(&FakeCore::default());
+    let r = readout(&tb, t.aim(2.0));
+    assert_eq!(r.frame_number, Some(50));
+    assert_eq!(r.timecode, "00:00:02:00");
 }
 
 #[test]
@@ -358,4 +423,151 @@ fn app_play_and_stop() {
     }
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert!(text.contains("play check: position"), "{text}");
+}
+
+/// A fake mpv core that records each property set and command.
+#[derive(Default)]
+struct FakeCore(RefCell<Vec<String>>);
+
+impl Backend for FakeCore {
+    fn command(&self, args: &[&str]) -> Result<(), CoreError> {
+        self.0.borrow_mut().push(args.join(" "));
+        Ok(())
+    }
+    fn set_property(&self, name: &str, value: &str) -> Result<(), CoreError> {
+        self.0.borrow_mut().push(format!("set {name} {value}"));
+        Ok(())
+    }
+    fn property_f64(&self, name: &str) -> Option<f64> {
+        (name == "container-fps").then_some(25.0)
+    }
+}
+
+impl FakeCore {
+    fn last(&self, name: &str) -> Option<String> {
+        let p = format!("set {name} ");
+        self.0
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|l| l.strip_prefix(&p).map(str::to_string))
+    }
+}
+
+#[test]
+fn set_speed_action_sets_core_speed() {
+    // The session hands the command to the player as it came.
+    let log: Log = Rc::default();
+    let mut s = fake_session_logged(None, 0.0, log.clone());
+    s.open(&temp_file("speed"));
+    s.poll();
+    s.command(Cmd::SetSpeed(0.5), 0.0);
+    assert_eq!(*log.borrow(), vec![Cmd::SetSpeed(0.5)]);
+
+    // The player sets `speed` on the core, and the view model reads it back.
+    let core = FakeCore::default();
+    let mut t = Transport::new();
+    t.file_loaded(&core);
+    transport::apply(&mut t, &core, Cmd::Play, 0.0).unwrap();
+    assert_eq!(core.last("speed").as_deref(), Some("1"));
+    for (speed, mpv, mute) in [(0.5, "0.5", "no"), (1.75, "1.75", "no"), (4.0, "4", "yes")] {
+        transport::apply(&mut t, &core, Cmd::SetSpeed(speed), 1.0).unwrap();
+        assert_eq!(core.last("speed").as_deref(), Some(mpv), "{speed}");
+        assert_eq!(
+            core.last("mute").as_deref(),
+            Some(mute),
+            "{speed}: audio above 2x is off"
+        );
+        assert_eq!(core.last("pause").as_deref(), Some("no"));
+        let st = transport::state_of(&t, 3.0, 10.0);
+        assert_eq!((st.playing, st.speed), (true, speed));
+    }
+    // L goes on from the set speed in its own steps, and the readout follows.
+    transport::apply(&mut t, &core, Cmd::ShuttleForward, 2.0).unwrap();
+    assert_eq!(transport::state_of(&t, 0.0, 0.0).speed, 8.0);
+    transport::apply(&mut t, &core, Cmd::Stop, 3.0).unwrap();
+    // While stopped the speed waits for PLAY.
+    transport::apply(&mut t, &core, Cmd::SetSpeed(0.25), 4.0).unwrap();
+    assert_eq!(core.last("pause").as_deref(), Some("yes"));
+    let st = transport::state_of(&t, 0.0, 0.0);
+    assert_eq!((st.playing, st.speed), (false, 0.25));
+    transport::apply(&mut t, &core, Cmd::Play, 5.0).unwrap();
+    assert_eq!(core.last("speed").as_deref(), Some("0.25"));
+    assert_eq!(core.last("pause").as_deref(), Some("no"));
+}
+
+/// Presses a key through the key table, as `keys::poll` would, and sends what it is bound to.
+fn key_cmd(key: Key) -> Cmd {
+    keys::table()
+        .into_iter()
+        .find_map(|(k, m, b)| match b {
+            Binding::Transport(cmd) if k == key && m == NONE => Some(cmd),
+            _ => None,
+        })
+        .expect("a transport key")
+}
+
+#[test]
+fn keys_follow_the_same_speed_ladder() {
+    // The same press script by key and by button gives the same speed after every press.
+    let by_key = [
+        Key::L,
+        Key::L,
+        Key::L,
+        Key::J,
+        Key::J,
+        Key::J,
+        Key::J,
+        Key::J,
+        Key::J,
+    ];
+    let by_button = [
+        Action::ShuttleForward,
+        Action::ShuttleForward,
+        Action::ShuttleForward,
+        Action::PlayBackward,
+        Action::PlayBackward,
+        Action::PlayBackward,
+        Action::PlayBackward,
+        Action::PlayBackward,
+        Action::PlayBackward,
+    ];
+    let run = |cmds: Vec<Cmd>| {
+        let core = FakeCore::default();
+        let mut t = Transport::new();
+        t.file_loaded(&core);
+        cmds.into_iter()
+            .enumerate()
+            .map(|(i, cmd)| {
+                transport::apply(&mut t, &core, cmd, i as f64).unwrap();
+                let st = transport::state_of(&t, 0.0, 0.0);
+                (st.playing, st.speed)
+            })
+            .collect::<Vec<_>>()
+    };
+    let keys = run(by_key.iter().map(|k| key_cmd(*k)).collect());
+    let buttons = run(by_button
+        .iter()
+        .map(|a| transport::cmd_for(a).expect("a transport button"))
+        .collect());
+    assert_eq!(keys, buttons);
+    // 1x, 2x, 4x forward; then slower, stop, and the next press goes backward at 1x.
+    let want = [
+        (true, 1.0),
+        (true, 2.0),
+        (true, 4.0),
+        (true, 2.0),
+        (true, 1.0),
+        (false, 1.0),
+        (true, -1.0),
+        (true, -2.0),
+        (true, -4.0),
+    ];
+    assert_eq!(keys, want);
+    // K only pauses; the PAUSE button also stops at the first frame when pressed while paused.
+    assert_eq!(transport::cmd_for(&Action::Pause), Some(Cmd::Stop));
+    assert_eq!(key_cmd(Key::K), Cmd::Pause);
+    assert_eq!(key_cmd(Key::Space), Cmd::Toggle);
+    // A click on the picture pauses and plays as Space does.
+    assert_eq!(transport::cmd_for(&Action::PlayPause), Some(Cmd::Toggle));
 }

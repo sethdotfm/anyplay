@@ -13,6 +13,7 @@ fn iso(brand: Option<&str>) -> Container {
                 .map(|b| vec![("major_brand".to_owned(), b.to_owned())])
                 .unwrap_or_default(),
         ),
+        fields: Vec::new(),
     }
 }
 

@@ -159,8 +159,15 @@ jobs:
           path: target/deps/macos-arm64
           key: native-macos-arm64-${{ hashFiles('deps/**') }}
           fail-on-cache-miss: true
+      # The plain ffmpeg formula has no HAP (snappy) encoder, which the codec set needs.
+      # ffmpeg-full is keg-only, so its bin goes first on PATH and names the reference tools.
       - name: Full FFmpeg for the test media and the reference values
-        run: brew install ffmpeg
+        run: |
+          brew install ffmpeg-full
+          bin="$(brew --prefix ffmpeg-full)/bin"
+          echo "$bin" >> "$GITHUB_PATH"
+          echo "ANYPLAY_REF_FFMPEG=$bin/ffmpeg" >> "$GITHUB_ENV"
+          echo "ANYPLAY_REF_FFPROBE=$bin/ffprobe" >> "$GITHUB_ENV"
       - name: Generate the test media
         run: cargo xtask gen-media
       # Runs every #[ignore = "long"] test, xtask's own included, with ANYPLAY_REQUIRE_MPV=1,
@@ -205,7 +212,8 @@ jobs:
       - name: Full FFmpeg for the test media and the reference values
         shell: pwsh
         run: |
-          choco install ffmpeg -y --no-progress
+          # The essentials build has no HAP encoder, which the codec set needs.
+          choco install ffmpeg-full -y --no-progress
           # The reference tools must stay the full build, so name them before the trimmed ones
           # join PATH for the DLL lookup.
           $ff = (Get-Command ffmpeg).Source
@@ -214,11 +222,20 @@ jobs:
           "ANYPLAY_REF_FFPROBE=$fp" >> $env:GITHUB_ENV
       - name: Generate the test media
         run: cargo xtask gen-media
+      # WiX builds the MSI; it is a build tool only and adds nothing to the package.
+      - name: WiX Toolset for the MSI
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          $tools = Join-Path $env:USERPROFILE '.dotnet\tools'
+          $tools >> $env:GITHUB_PATH
+          & "$tools\wix.exe" extension add -g WixToolset.UI.wixext/5.0.2
       - name: DLL search path for the test binaries
         shell: pwsh
         run: '"$PWD\target\deps\windows-x64\bin" >> $env:GITHUB_PATH'
       # No display tests here: the runner has no GL context. The zip tests build the package
-      # they check and run the unzipped exe from another path.
+      # they check and run the unzipped exe from another path; the MSI tests install it for
+      # this user, run it, upgrade it and uninstall it.
       - name: Long tests
         run: cargo xtask test-long
 
@@ -293,7 +310,15 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force target/deps/windows-x64 | Out-Null
           & "$env:SystemRoot\System32\tar.exe" -xf dl/anyplay-deps-windows-x64.zip -C target/deps/windows-x64
-      # Fails above 80 MB and prints the size. The zip stays on disk for the upload.
+      # WiX builds the MSI; it is a build tool only and adds nothing to the package.
+      - name: WiX Toolset for the MSI
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          $tools = Join-Path $env:USERPROFILE '.dotnet\tools'
+          $tools >> $env:GITHUB_PATH
+          & "$tools\wix.exe" extension add -g WixToolset.UI.wixext/5.0.2
+      # Fails above 80 MB and prints the folder, zip and MSI sizes. Both files stay for the upload.
       - name: Package
         run: cargo xtask package
       - name: Upload the package
@@ -301,6 +326,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: AnyPlay-windows-x64
-          path: target/package/windows/*.zip
+          path: |
+            target/package/windows/*.zip
+            target/package/windows/*.msi
           if-no-files-found: error
           retention-days: 14

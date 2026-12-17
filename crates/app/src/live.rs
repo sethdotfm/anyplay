@@ -27,7 +27,7 @@ pub struct SystemCapture;
 
 impl Capture for SystemCapture {
     fn devices(&self) -> Result<Devices, ListError> {
-        anyplay_capture::list_devices()
+        anyplay_capture::aja::list_devices_with_cards()
     }
 }
 
@@ -288,17 +288,40 @@ pub fn mode_text(m: &Mode) -> String {
         let t = format!("{:.2}", m.fps);
         t.trim_end_matches('0').trim_end_matches('.').to_owned()
     };
-    format!("{}x{} {} fps", m.width, m.height, fps)
+    format!(
+        "{}x{} {}",
+        m.width,
+        m.height,
+        anyplay_ui::labels::with_unit(fps, anyplay_ui::labels::FPS)
+    )
 }
 
 /// The fault for the strip and the picture area, and the line of reason that goes with it.
-pub fn fault(e: &LiveError) -> (FaultKind, String) {
+/// An open that fails for no known reason names the camera and the mode. It never shows the
+/// player's own text, which speaks of files and formats.
+pub fn fault(e: &LiveError, camera: &str, mode: Option<&str>) -> (FaultKind, String) {
     match e {
         LiveError::CameraDisconnected => (FaultKind::CameraDisconnected, String::new()),
         LiveError::NoCameraPermission => (FaultKind::NoCameraPermission, String::new()),
         LiveError::NoAudioInputPermission => (FaultKind::NoAudioInputPermission, String::new()),
-        LiveError::Other(reason) => (FaultKind::CannotPlayThisFile, reason.clone()),
+        LiveError::Other(_) => (
+            FaultKind::CannotOpenMode(mode.unwrap_or("THIS MODE").to_uppercase()),
+            camera.to_owned(),
+        ),
     }
+}
+
+/// The request for the audio input alone, which runs when the video input fails to open.
+pub fn audio_only_request(
+    devices: &Devices,
+    audio: &anyplay_capture::AudioInput,
+) -> Result<LiveRequest, UrlError> {
+    let index = devices
+        .audio_inputs
+        .iter()
+        .position(|a| a.unique_id == audio.unique_id)
+        .unwrap_or(0);
+    LiveRequest::new(Platform::current(), None, Some((audio, index)), None, None)
 }
 
 #[derive(Debug)]

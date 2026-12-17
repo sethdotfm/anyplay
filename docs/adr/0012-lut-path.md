@@ -1,0 +1,30 @@
+# 0012 LUT path: the FFmpeg `lut3d` filter, not mpv `lut`
+
+Status: accepted (revised; the first version chose mpv `lut`, which does nothing on this render path)
+
+## Context
+
+Ticket 104 adds a LUT to the picture. The operator loads a `.cube` file, or picks a built-in log to Rec.709 transform. Two paths can apply it:
+
+- mpv's own `lut` option, applied on the GPU as the last step of the picture.
+- The FFmpeg `lut3d` filter in the video filter chain.
+
+The first version of this record chose `lut`. On macOS the LUT then did nothing. In the pinned mpv (0.42.0) only `vo=gpu-next` reads `lut` (`video/out/vo_gpu_next.c`). The libmpv render API that AnyPlay draws through uses the older `gl_video` renderer, which has no `lut` option, and `vo_libmpv` cannot reach `gpu-next`. mpv still registers the option name, so setting it returns OK and nothing changes. The long test `lut_changes_the_rendered_frame` failed and proved it.
+
+## Decision
+
+Apply the LUT as a labelled `lut3d` filter in the video chain: `@lut:lavfi=[lut3d=file='<path>':interp=tetrahedral]`.
+
+- Changing the LUT removes `@lut` and adds the new one, so other filters in the chain (the packed 4:2:2 `@p422` filter) stay.
+- The path is in single quotes with `/` separators, so a Windows drive colon stays part of the path.
+- A built-in transform is written as a 65 point `.cube` file in a per-process temp folder. One path serves files and built-ins. The folder goes when the window closes.
+- The LUT is a view aid of one window. It is not saved in the settings file.
+- The audio tap does not depend on the video path, so the meters do not change (`lut_does_not_change_the_meters`).
+
+## Consequences
+
+- The filter changes the decoded frames. The scopes, frame grabs and the picture read the LUT, which SPEC already says for the scopes. The packet scan reads packets, not frames, and does not see it.
+- `lut3d` runs on the CPU for each frame. Playback and scrub must stay inside the budgets of SPEC section 11; `cargo xtask bench` checks them. If 4K misses them, the next step is a generated GLSL shader through `glsl-shaders`, which runs on the GPU.
+- Proof is the long tests `lut_changes_the_rendered_frame` (macOS, offscreen GL) and `lut_does_not_change_the_meters`. Windows has no CI proof for the picture, because the CI machine has no GL device for the render test; the Windows path quoting has unit tests.
+- With hardware decode (`auto-copy`), frames come back to the CPU before the filter, so the LUT applies. This is not yet checked by hand on VideoToolbox.
+- The built-in transforms are curve only (no gamut matrices). Their constants need a check against the maker documents.

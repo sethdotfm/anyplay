@@ -221,3 +221,109 @@ fn parse_tolerates_odd_values() {
     assert_eq!(info.tracks[2].audio().unwrap().first_channel, 1);
     assert!(info.tracks[2].audio().unwrap().channel_layout.is_none());
 }
+
+fn pairs<'a>(fields: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    fields
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.as_str())
+}
+
+#[test]
+fn probe_reads_side_data_and_disposition() {
+    let info = fixture("rotated_chapters");
+    let video = &info.tracks[0];
+    // Every side data entry is kept by its ffprobe name, with every field, in file order.
+    let names: Vec<_> = video.side_data.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["Display Matrix", "Content light level metadata"]);
+    assert_eq!(pairs(&video.side_data[0].fields, "rotation"), Some("-90"));
+    assert!(
+        pairs(&video.side_data[0].fields, "displaymatrix").is_some_and(|m| m.contains("65536")),
+        "the matrix text is kept"
+    );
+    assert_eq!(
+        pairs(&video.side_data[1].fields, "max_content"),
+        Some("900")
+    );
+    // Disposition keeps every flag, set or not, in file order.
+    assert_eq!(
+        video.disposition,
+        [
+            ("default".to_owned(), true),
+            ("dub".to_owned(), false),
+            ("forced".to_owned(), false),
+            ("attached_pic".to_owned(), false)
+        ]
+    );
+    // A track with none has empty lists, not a made-up flag.
+    assert!(info.tracks[2].side_data.is_empty());
+    // Plain stream fields that no model field names are kept too.
+    assert_eq!(pairs(&video.fields, "time_base"), Some("1/15360"));
+    assert_eq!(pairs(&info.container.fields, "probe_score"), Some("100"));
+    assert_eq!(pairs(&info.container.fields, "nb_streams"), Some("3"));
+    // Tags are a group of their own, not a field.
+    assert!(pairs(&video.fields, "tags").is_none());
+    assert!(pairs(&video.fields, "disposition").is_none());
+}
+
+#[test]
+fn probe_reads_chapters() {
+    let info = fixture("rotated_chapters");
+    assert_eq!(info.chapters.len(), 2);
+    let first = &info.chapters[0];
+    assert_eq!(first.id, Some(7));
+    assert_eq!(first.start_secs, Some(0.0));
+    assert_eq!(first.end_secs, Some(2.5));
+    assert_eq!(first.tags.get("title"), Some("Cold open"));
+    assert_eq!(pairs(&first.fields, "time_base"), Some("1/1000"));
+    assert_eq!(pairs(&first.fields, "end"), Some("2500"));
+    // A chapter with no title still shows, with its times.
+    let second = &info.chapters[1];
+    assert!(second.tags.is_empty());
+    assert_eq!((second.start_secs, second.end_secs), (Some(2.5), Some(9.0)));
+    // No chapters is an empty list.
+    assert!(fixture("df").chapters.is_empty());
+}
+
+#[test]
+fn probe_reads_timecode_tracks() {
+    let info = fixture("rotated_chapters");
+    let tracks = info.timecode_tracks();
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].track_index, 1);
+    assert_eq!(tracks[0].timecode.as_deref(), Some("10:00:00;00"));
+    // The MOV with a video timecode tag and a tmcd track gives the tmcd track.
+    let mov = fixture("mov_prores_16ch");
+    let tracks = mov.timecode_tracks();
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].track_index, 2);
+    assert_eq!(tracks[0].timecode.as_deref(), Some("01:00:00:00"));
+    // No timecode track, none listed.
+    assert!(fixture("mkv_basic").timecode_tracks().is_empty());
+}
+
+#[test]
+fn probe_reads_mastering_display_and_content_light() {
+    let info = fixture("hdr_hevc");
+    let video = &info.tracks[0];
+    // The typed values stay, and the same side data is also in the raw list with its fields.
+    let v = video.video().unwrap();
+    assert!(v.mastering_display.is_some() && v.content_light_level.is_some());
+    let mastering = video
+        .side_data
+        .iter()
+        .find(|s| s.name == "Mastering display metadata")
+        .expect("mastering display in the list");
+    assert!(pairs(&mastering.fields, "red_x").is_some());
+    assert_eq!(
+        pairs(&mastering.fields, "max_luminance"),
+        Some("10000000/10000")
+    );
+    let light = video
+        .side_data
+        .iter()
+        .find(|s| s.name == "Content light level metadata")
+        .expect("content light in the list");
+    assert_eq!(pairs(&light.fields, "max_content"), Some("1000"));
+    assert_eq!(pairs(&light.fields, "max_average"), Some("400"));
+}

@@ -1,0 +1,39 @@
+# Still images from the reference ffmpeg, one file for each format that the pinned build opens.
+# `-frames:v 1` and `-update 1` make the image2 muxer write one file with no frame number in
+# its name. The APNG has five frames: the app shows the first one.
+
+[[file]]
+name = "still.png"
+video_size = "320x180"
+duration_s = 0.04
+args = ["-c:v", "png", "-frames:v", "1", "-update", "1"]
+
+[[file]]
+name = "still.jpg"
+video_size = "320x180"
+duration_s = 0.04
+args = ["-c:v", "mjpeg", "-q:v", "5", "-pix_fmt", "yuvj420p", "-frames:v", "1", "-update", "1"]
+
+[[file]]
+name = "still.tif"
+video_size = "320x180"
+duration_s = 0.04
+args = ["-c:v", "tiff", "-frames:v", "1", "-update", "1"]
+
+[[file]]
+name = "still.dpx"
+video_size = "320x180"
+duration_s = 0.04
+args = ["-c:v", "dpx", "-frames:v", "1", "-update", "1"]
+
+[[file]]
+name = "still.exr"
+video_size = "320x180"
+duration_s = 0.04
+args = ["-c:v", "exr", "-pix_fmt", "gbrpf32le", "-frames:v", "1", "-update", "1"]
+
+[[file]]
+name = "anim.apng"
+video_size = "320x180"
+duration_s = 0.2
+args = ["-c:v", "apng", "-plays", "0", "-f", "apng"]

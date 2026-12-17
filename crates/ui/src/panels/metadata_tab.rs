@@ -1,7 +1,8 @@
-//! The METADATA tab: FIND and COPY AS JSON above a tree of tags grouped by container, track and
-//! chapter. Only the rows in view are laid out, so a file with thousands of tags stays fast.
+//! The METADATA tab: FIND and COPY AS JSON above everything that the probe reports, in sections
+//! (format, each track, each chapter) with groups of rows inside. FIND is a fuzzy match. Only the rows in view are laid out, so a file with thousands of tags stays fast.
 
 use crate::action::Action;
+use crate::fuzzy::fuzzy_match;
 use crate::labels;
 use crate::model::{MetaGroup, MetadataTab};
 use crate::shell::Cx;
@@ -9,42 +10,97 @@ use crate::theme;
 use crate::widgets::button::{Button, Size};
 use crate::widgets::{at, font};
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Rect, ScrollArea, TextEdit, Ui, pos2, vec2};
+use egui::{Color32, Rect, ScrollArea, Sense, TextEdit, Ui, pos2, vec2};
 
 /// Space above and below the text of a tag row.
-const ROW_PAD: f32 = theme::S1;
-const HEADER_HEIGHT: f32 = 28.0;
+const ROW_PAD: f32 = theme::SPACE_2;
+const HEADER_HEIGHT: f32 = 32.0;
+const GROUP_HEIGHT: f32 = 26.0;
 /// Share of the width that keys take.
 const KEY_FRACTION: f32 = 0.38;
 const LINE_HEIGHT: f32 = 20.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
+    /// The heading row of a section. The index is its first group.
+    Section(usize),
     Group(usize),
     Tag(usize, usize),
 }
 
-/// Case-blind match on key or value. Empty text matches everything.
-pub fn matches(needle_lower: &str, key: &str, value: &str) -> bool {
-    needle_lower.is_empty()
-        || key.to_lowercase().contains(needle_lower)
-        || value.to_lowercase().contains(needle_lower)
+/// A key that matches is worth more than a value that matches equally well.
+const KEY_BONUS: i32 = 10;
+
+/// The best score of a row for `needle`, from its key or its value.
+fn row_score(needle: &str, key: &str, value: &str) -> Option<i32> {
+    let by_key = fuzzy_match(needle, key).map(|m| m.score + KEY_BONUS);
+    let by_value = fuzzy_match(needle, value).map(|m| m.score);
+    by_key.into_iter().chain(by_value).max()
 }
 
-/// The rows to show, in file order. A group stays only with a matching tag in it.
+/// The rows to show. With no FIND text they are in file order. With text, a row stays only if the
+/// needle matches its key or value, rows go best first inside a group, groups best first inside
+/// a section, and sections best first. A group stays only with a matching row in it, and a
+/// section only with a group.
 pub fn visible(tab: &MetadataTab, find: &str) -> Vec<Item> {
-    let needle = find.trim().to_lowercase();
-    let mut out = Vec::new();
+    let needle = find.trim();
+    // Sections are runs of groups with the same section name.
+    /// A group index, its best score and its rows with their scores.
+    type Part = (usize, i32, Vec<(usize, i32)>);
+    struct Sect {
+        first: usize,
+        best: i32,
+        groups: Vec<Part>,
+    }
+    let mut sections: Vec<Sect> = Vec::new();
     for (g, group) in tab.groups.iter().enumerate() {
-        let start = out.len();
-        out.push(Item::Group(g));
-        for (t, (key, value)) in group.tags.iter().enumerate() {
-            if matches(&needle, key, value) {
-                out.push(Item::Tag(g, t));
-            }
+        let mut rows: Vec<(usize, i32)> = group
+            .tags
+            .iter()
+            .enumerate()
+            .filter_map(|(t, (key, value))| {
+                if needle.is_empty() {
+                    Some((t, 0))
+                } else {
+                    row_score(needle, key, value).map(|s| (t, s))
+                }
+            })
+            .collect();
+        if rows.is_empty() {
+            continue;
         }
-        if out.len() == start + 1 {
-            out.pop();
+        // Stable, so equal scores keep the file order.
+        rows.sort_by_key(|(_, s)| std::cmp::Reverse(*s));
+        let best = rows[0].1;
+        let new_section = sections
+            .last()
+            .is_none_or(|s| tab.groups[s.first].section != group.section);
+        if new_section {
+            sections.push(Sect {
+                first: g,
+                best,
+                groups: Vec::new(),
+            });
+        }
+        let sect = sections.last_mut().expect("a section was just made");
+        sect.best = sect.best.max(best);
+        sect.groups.push((g, best, rows));
+    }
+    if !needle.is_empty() {
+        sections.sort_by_key(|s| std::cmp::Reverse(s.best));
+        for s in &mut sections {
+            s.groups
+                .sort_by_key(|(_, best, _)| std::cmp::Reverse(*best));
+        }
+    }
+    let mut out = Vec::new();
+    for s in sections {
+        out.push(Item::Section(s.first));
+        for (g, _, rows) in s.groups {
+            if !tab.groups[g].name.is_empty() {
+                out.push(Item::Group(g));
+            }
+            out.extend(rows.into_iter().map(|(t, _)| Item::Tag(g, t)));
         }
     }
     out
@@ -63,67 +119,118 @@ fn tag_height(value: &str, per_line: usize) -> f32 {
     lines_for(value, per_line) as f32 * LINE_HEIGHT + 2.0 * ROW_PAD
 }
 
-fn paint_group(ui: &Ui, rect: Rect, group: &MetaGroup) {
-    let galley = ui.painter().layout_no_wrap(
-        group.name.clone(),
-        font(&theme::LABEL),
-        theme::TEXT_SECONDARY,
-    );
+fn paint_section(ui: &Ui, rect: Rect, name: &str) {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(name.to_owned(), font(&theme::LABEL), theme::now().text);
     ui.painter().galley(
-        pos2(rect.left(), rect.bottom() - galley.size().y - theme::S1),
+        pos2(
+            rect.left(),
+            rect.bottom() - galley.size().y - theme::SPACE_2,
+        ),
         galley,
-        theme::TEXT_SECONDARY,
+        theme::now().text,
+    );
+    ui.painter().line_segment(
+        [rect.left_bottom(), rect.right_bottom()],
+        egui::Stroke::new(theme::STROKE, theme::now().edge_soft),
     );
 }
 
-fn paint_tag(ui: &Ui, rect: Rect, key: &str, value: &str, key_w: f32) {
-    let mut kjob = LayoutJob::single_section(
-        key.to_owned(),
-        TextFormat::simple(font(&theme::BODY), theme::TEXT_SECONDARY),
+fn paint_group(ui: &Ui, rect: Rect, group: &MetaGroup) {
+    let galley = ui.painter().layout_no_wrap(
+        group.name.clone(),
+        font(&theme::BODY),
+        theme::now().text_muted,
     );
-    kjob.wrap.max_width = key_w - theme::S2;
+    ui.painter().galley(
+        pos2(
+            rect.left(),
+            rect.bottom() - galley.size().y - theme::SPACE_2,
+        ),
+        galley,
+        theme::now().text_muted,
+    );
+}
+
+/// `text` with the characters at `marks` in the accent color, as one job so that it wraps whole.
+fn marked_job(text: &str, marks: &[usize], token: &theme::TextToken, color: Color32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let mut run = String::new();
+    let mut run_marked = false;
+    let flush = |job: &mut LayoutJob, run: &mut String, marked: bool| {
+        if !run.is_empty() {
+            let c = if marked { theme::now().accent } else { color };
+            job.append(run, 0.0, TextFormat::simple(font(token), c));
+            run.clear();
+        }
+    };
+    for (i, ch) in text.chars().enumerate() {
+        let is_marked = marks.binary_search(&i).is_ok();
+        if is_marked != run_marked {
+            flush(&mut job, &mut run, run_marked);
+            run_marked = is_marked;
+        }
+        run.push(ch);
+    }
+    flush(&mut job, &mut run, run_marked);
+    job
+}
+
+/// Paints one row. Returns the rect of the value, which a press copies.
+fn paint_tag(ui: &Ui, rect: Rect, row: (&str, &str), find: &str, key_w: f32) -> Rect {
+    let (key, value) = row;
+    let marks = |text: &str| {
+        fuzzy_match(find, text)
+            .map(|m| m.positions)
+            .unwrap_or_default()
+    };
+    let mut kjob = marked_job(key, &marks(key), &theme::BODY, theme::now().text_muted);
+    kjob.wrap.max_width = key_w - theme::SPACE_4;
     kjob.wrap.max_rows = 1;
     kjob.wrap.break_anywhere = true;
     let kg = ui.painter().layout_job(kjob);
     ui.painter().galley(
         pos2(rect.left(), rect.top() + ROW_PAD),
         kg,
-        theme::TEXT_SECONDARY,
+        theme::now().text_muted,
     );
-    let mut vjob = LayoutJob::single_section(
-        value.to_owned(),
-        TextFormat::simple(font(&theme::DATA), theme::TEXT_PRIMARY),
-    );
+    let mut vjob = marked_job(value, &marks(value), &theme::DATA, theme::now().text);
     vjob.wrap.max_width = rect.width() - key_w;
     vjob.wrap.break_anywhere = true;
     let vg = ui.painter().layout_job(vjob);
     ui.painter().galley(
         pos2(rect.left() + key_w, rect.top() + ROW_PAD),
         vg,
-        theme::TEXT_PRIMARY,
+        theme::now().text,
     );
     ui.painter().line_segment(
         [rect.left_bottom(), rect.right_bottom()],
-        egui::Stroke::new(1.0, theme::METER_TRACK),
+        egui::Stroke::new(theme::STROKE, theme::AP_METER_TRACK),
     );
+    Rect::from_min_max(pos2(rect.left() + key_w, rect.top()), rect.max)
 }
 
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
-    let tab = &cx.vm.tabs.metadata;
+    let vm = cx.vm;
+    let tab = &vm.tabs.metadata;
     // FIND and COPY AS JSON.
-    let bar_h = theme::BUTTON_COMPACT_HEIGHT;
+    let bar_h = theme::CONTROL_H;
     let copy_w = ui
         .painter()
         .layout_no_wrap(
             labels::COPY_AS_JSON.to_owned(),
             font(&theme::BUTTON),
-            theme::TEXT_PRIMARY,
+            theme::now().text,
         )
         .size()
         .x
         + 2.0 * theme::BUTTON_COMPACT_PAD_X;
     let copy = Rect::from_min_size(pos2(rect.right() - copy_w, rect.top()), vec2(copy_w, bar_h));
-    let find = Rect::from_min_max(rect.min, pos2(copy.left() - theme::S2, rect.top() + bar_h));
+    let find = Rect::from_min_max(
+        rect.min,
+        pos2(copy.left() - theme::SPACE_4, rect.top() + bar_h),
+    );
     at(ui, find, |ui| {
         ui.add_sized(
             find.size(),
@@ -142,32 +249,38 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         cx.actions.push(Action::CopyText(tab.raw_json.clone()));
     }
 
-    let list = Rect::from_min_max(pos2(rect.left(), rect.top() + bar_h + theme::S2), rect.max);
+    let list = Rect::from_min_max(
+        pos2(rect.left(), rect.top() + bar_h + theme::SPACE_4),
+        rect.max,
+    );
     let items = visible(tab, &cx.view.find);
     if items.is_empty() && !cx.view.find.trim().is_empty() {
         let galley = ui.painter().layout_no_wrap(
             labels::NO_TAG_FOUND.to_owned(),
             font(&theme::LABEL),
-            theme::TEXT_SECONDARY,
+            theme::now().text_muted,
         );
         ui.painter().galley(
-            list.min + vec2(0.0, theme::S2),
+            list.min + vec2(0.0, theme::SPACE_4),
             galley,
-            theme::TEXT_SECONDARY,
+            theme::now().text_muted,
         );
         return;
     }
-    let key_w = list.width() * KEY_FRACTION;
-    let value_w = list.width() - key_w - theme::S2;
+    // Rows always leave the solid scroll bar's width, so the bar never covers a value.
+    let rows_w = (list.width() - theme::SCROLL_BAR_ROOM).max(1.0);
+    let key_w = rows_w * KEY_FRACTION;
+    let value_w = rows_w - key_w - theme::SPACE_4;
     let char_w = ui
         .painter()
-        .layout_no_wrap("0".to_owned(), font(&theme::DATA), theme::TEXT_PRIMARY)
+        .layout_no_wrap("0".to_owned(), font(&theme::DATA), theme::now().text)
         .size()
         .x
         .max(1.0);
     let per_line = (value_w / char_w).floor() as usize;
     let height = |item: &Item| match *item {
-        Item::Group(_) => HEADER_HEIGHT,
+        Item::Section(_) => HEADER_HEIGHT,
+        Item::Group(_) => GROUP_HEIGHT,
         Item::Tag(g, t) => tag_height(&tab.groups[g].tags[t].1, per_line),
     };
     let total: f32 = items.iter().map(height).sum();
@@ -178,25 +291,40 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
     child.shrink_clip_rect(list);
+    let find = cx.view.find.trim().to_owned();
+    let mut copied = None;
     ScrollArea::vertical()
         .auto_shrink([false, false])
         .show_viewport(&mut child, |ui, viewport| {
-            ui.set_width(list.width());
-            let (area, _) = ui.allocate_exact_size(vec2(list.width(), total), egui::Sense::hover());
+            ui.set_width(rows_w);
+            let (area, _) = ui.allocate_exact_size(vec2(rows_w, total), Sense::hover());
             let mut y = 0.0;
-            for item in &items {
+            for (n, item) in items.iter().enumerate() {
                 let h = height(item);
                 if y + h >= viewport.top() && y <= viewport.bottom() {
                     let row = Rect::from_min_size(area.min + vec2(0.0, y), vec2(area.width(), h));
                     match *item {
+                        Item::Section(g) => paint_section(ui, row, &tab.groups[g].section),
                         Item::Group(g) => paint_group(ui, row, &tab.groups[g]),
                         Item::Tag(g, t) => {
                             let (key, value) = &tab.groups[g].tags[t];
-                            paint_tag(ui, row, key, value, key_w);
+                            let value_rect = paint_tag(ui, row, (key, value), &find, key_w);
+                            // A press on the value copies it.
+                            let id = ui.scope_id().with(("metadata_value", n));
+                            let response = ui.interact(value_rect, id, Sense::click());
+                            if response.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if response.clicked() {
+                                copied = Some(value.clone());
+                            }
                         }
                     }
                 }
                 y += h;
             }
         });
+    if let Some(value) = copied {
+        cx.actions.push(Action::CopyText(value));
+    }
 }

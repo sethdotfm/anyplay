@@ -1,17 +1,17 @@
-//! What the tabs, the top bar summary and the badges show, built from the header probe, the
+//! What the tabs, the top bar summary and the fact strip show, built from the header probe, the
 //! values mpv reports after the first frame, and the two job results (SPEC 7.8, 7.9).
 
 use anyplay_meters::parse::LoudnessSource;
 use anyplay_meters::scan::LoudnessScan;
-use anyplay_player::video_info::VideoReport;
+use anyplay_player::video_info::{LiveRate, VideoReport};
 use anyplay_probe::{
-    ColorReport, Container, FrameRateType, MediaInfo, PacketScan, Rational, Track, TrackKind,
-    color_report, start_timecode,
+    ColorReport, Container, CropRect, FrameRateType, MediaInfo, PacketScan, Rational, TimecodeRate,
+    Track, TrackKind, aspect_conflict, bars, codec_short_name, color_report, start_timecode,
 };
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AudioTab, Badge, ColorTab, Field, FileTab, Measured, MetaGroup, MetadataTab, Row,
-    SourceLoudness, Tabs, VideoTrack,
+    AudioTab, ColorTab, FactCell, FactId, FactStrip, FactTag, FactValue, Field, FileTab,
+    GraphSeries, Measured, MetaGroup, MetadataTab, Row, SourceLoudness, Tabs, VideoTrack,
 };
 
 /// Everything the builders read. A part that is not known yet is `None`.
@@ -21,8 +21,13 @@ pub struct Facts<'a> {
     /// The header probe failed or timed out: its values are NOT IN HEADER, not empty.
     pub probe_failed: bool,
     pub report: Option<&'a VideoReport>,
-    pub dropped_frames: u64,
+    /// Frames mpv dropped since the last RESET.
+    pub player_dropped_frames: u64,
+    /// The measured display rate while the file plays forward.
+    pub live_rate: Option<LiveRate>,
     pub scan: Option<&'a PacketScan>,
+    /// The active picture area of ANALYZE, in frame pixels.
+    pub crop: Option<CropRect>,
     pub loudness: Option<&'a LoudnessScan>,
     /// The monitor pair, for the caption of a pair source.
     pub pair: (u32, u32),
@@ -59,9 +64,9 @@ pub fn bytes_text(n: u64) -> String {
 
 pub fn bit_rate_text(bps: f64) -> String {
     if bps >= 1e6 {
-        format!("{:.1} Mb/s", bps / 1e6)
+        labels::with_unit(format!("{:.1}", bps / 1e6), labels::MBPS)
     } else {
-        format!("{:.0} kb/s", bps / 1e3)
+        labels::with_unit(format!("{:.0}", bps / 1e3), labels::KBPS)
     }
 }
 
@@ -77,12 +82,22 @@ pub fn duration_text(secs: f64) -> String {
     )
 }
 
+/// Frames per second over the whole file, from the times of the packet scan. Needs three timed frames.
+fn measured_frame_rate(v: &anyplay_probe::VideoScan) -> Option<f64> {
+    let (first, last) = (*v.frame_times.first()?, *v.frame_times.last()?);
+    (v.frame_times.len() >= 3 && last > first)
+        .then(|| (v.frame_times.len() - 1) as f64 / (last - first))
+}
+
 fn rate_text(r: Rational) -> String {
-    let v = r.as_f64();
+    rate_text_f64(r.as_f64())
+}
+
+fn rate_text_f64(v: f64) -> String {
     if (v - v.round()).abs() < 0.005 {
-        format!("{} fps", v.round())
+        labels::with_unit(v.round(), labels::FPS)
     } else {
-        format!("{v:.2} fps")
+        labels::with_unit(format!("{v:.2}"), labels::FPS)
     }
 }
 
@@ -112,7 +127,7 @@ pub fn summary(media: &MediaInfo, extension: Option<&str>) -> Option<String> {
     .into_iter()
     .flatten()
     .collect();
-    (!parts.is_empty()).then(|| parts.join(" · "))
+    (!parts.is_empty()).then(|| parts.join(labels::SEPARATOR))
 }
 
 /// The start timecode text for the FILE tab.
@@ -229,18 +244,52 @@ fn measured(media: Option<&MediaInfo>, scan: &PacketScan) -> Measured {
     }
 }
 
-fn video_track(t: &Track, scan: Option<&PacketScan>) -> Option<VideoTrack> {
+/// PROGRESSIVE, or INTERLACED with the field order. A header with no field order is progressive.
+fn scan_field(v: &anyplay_probe::VideoInfo) -> Field {
+    match v.field_order.as_deref() {
+        None | Some("progressive") => Field::Header(labels::PROGRESSIVE.to_owned()),
+        Some("unknown") => Field::NotInHeader,
+        Some("tt") => Field::Header(format!("{} {}", labels::INTERLACED, labels::TFF)),
+        Some("bb") => Field::Header(format!("{} {}", labels::INTERLACED, labels::BFF)),
+        Some(order) => Field::Header(format!("{} {}", labels::INTERLACED, order.to_uppercase())),
+    }
+}
+
+/// The active picture and the bars around it, from the crop step of ANALYZE.
+fn active_picture_rows(width: u32, height: u32, crop: CropRect) -> [Row; 2] {
+    let b = bars(width, height, crop);
+    let sides: Vec<String> = [
+        (labels::TOP, b.top),
+        (labels::BOTTOM, b.bottom),
+        (labels::SIDE_LEFT, b.left),
+        (labels::SIDE_RIGHT, b.right),
+    ]
+    .into_iter()
+    .filter(|(_, px)| *px > 0)
+    .map(|(name, px)| format!("{name} {px}"))
+    .collect();
+    let bars_value = if b.is_none() {
+        Field::None
+    } else {
+        Field::Measured(sides.join(" "))
+    };
+    [
+        Row::new(
+            labels::ACTIVE_PICTURE,
+            Field::Measured(format!("{} \u{d7} {}", crop.width, crop.height)),
+        ),
+        Row::new(labels::BARS, bars_value),
+    ]
+}
+
+fn video_track(t: &Track, scan: Option<&PacketScan>, crop: Option<CropRect>) -> Option<VideoTrack> {
     let v = t.video()?;
     let size = match (v.width, v.height) {
         (Some(w), Some(h)) => Field::Header(format!("{w} \u{d7} {h}")),
         _ => Field::NotInHeader,
     };
-    let scan_text = match v.field_order.as_deref() {
-        None | Some("progressive") => Field::Header(labels::PROGRESSIVE.to_owned()),
-        Some("unknown") => Field::NotInHeader,
-        Some(order) => Field::Header(format!("{} {}", labels::INTERLACED, order.to_uppercase())),
-    };
-    let rows = vec![
+    let scan_text = scan_field(v);
+    let mut rows = vec![
         Row::new(
             labels::CODEC,
             header(t.codec_long_name.clone().or(t.codec_name.clone())),
@@ -256,6 +305,10 @@ fn video_track(t: &Track, scan: Option<&PacketScan>) -> Option<VideoTrack> {
             header(v.display_aspect_ratio.map(aspect_text)),
         ),
         Row::new(
+            labels::PIXEL_ASPECT,
+            header(v.sample_aspect_ratio.map(aspect_text)),
+        ),
+        Row::new(
             labels::FRAME_RATE,
             header(v.avg_frame_rate.or(v.r_frame_rate).map(rate_text)),
         ),
@@ -266,6 +319,16 @@ fn video_track(t: &Track, scan: Option<&PacketScan>) -> Option<VideoTrack> {
         ),
         Row::new(labels::PIXEL_FORMAT, header(v.pix_fmt.clone())),
     ];
+    // The header DAR and the frame size with the SAR disagree: one caution row says so.
+    if aspect_conflict(v) {
+        rows.push(Row::new(
+            labels::CHECK,
+            Field::Header(labels::ASPECT_CONFLICT.to_owned()),
+        ));
+    }
+    if let (Some(c), Some(w), Some(h)) = (crop, v.width, v.height) {
+        rows.extend(active_picture_rows(w, h, c));
+    }
     let measured_type = scan
         .and_then(|s| s.track(t.index))
         .and_then(|s| s.video.as_ref())
@@ -291,11 +354,18 @@ fn audio_rows(t: &Track) -> Vec<Row> {
         ),
         Row::new(
             labels::SAMPLE_RATE,
-            header(a.and_then(|a| a.sample_rate).map(|r| format!("{r} Hz"))),
+            header(
+                a.and_then(|a| a.sample_rate)
+                    .map(|r| labels::with_unit(r, labels::HZ)),
+            ),
         ),
         Row::new(
             labels::BIT_DEPTH,
-            header(t.bit_depth.filter(|b| *b > 0).map(|b| format!("{b} bit"))),
+            header(
+                t.bit_depth
+                    .filter(|b| *b > 0)
+                    .map(|b| labels::with_unit(b, labels::BIT)),
+            ),
         ),
         Row::new(labels::CHANNELS, header(a.map(|a| a.channels.to_string()))),
         Row::new(
@@ -345,6 +415,25 @@ fn audio_tab(f: &Facts) -> AudioTab {
             .enumerate()
             .map(|(i, c)| (i + 1, c.peak_db, c.has_signal))
             .collect();
+        let line = |name: String, s: &anyplay_meters::scan::Series| GraphSeries {
+            name,
+            start_s: s.start_s,
+            step_s: s.step_s,
+            values: s.values.clone(),
+        };
+        tab.peak_series = l
+            .series
+            .peaks
+            .iter()
+            .enumerate()
+            .map(|(i, s)| line(labels::ch(i + 1), s))
+            .collect();
+        tab.momentary_series = l
+            .series
+            .momentary
+            .iter()
+            .map(|(source, s)| line(source_name(*source, f.media, f.pair), s))
+            .collect();
         tab.sources = l
             .sources
             .iter()
@@ -369,7 +458,7 @@ fn nits(v: f64) -> String {
 
 fn mastering_text(m: &anyplay_probe::MasteringDisplay) -> String {
     format!(
-        "R {:.3} {:.3} \u{b7} G {:.3} {:.3} \u{b7} B {:.3} {:.3} \u{b7} WP {:.4} {:.4} \u{b7} {}\u{2013}{} nits",
+        "R {:.3} {:.3}  \u{2009}  G {:.3} {:.3}  \u{2009}  B {:.3} {:.3}  \u{2009}  WP {:.4} {:.4}  \u{2009}  {}\u{2013}{} nits",
         m.red.0,
         m.red.1,
         m.green.0,
@@ -444,7 +533,7 @@ fn color_tab(f: &Facts) -> ColorTab {
     tab.rows.push(Row::new(labels::PIXEL_FORMAT, header(pix)));
     tab.rows.push(Row::new(
         labels::BIT_DEPTH,
-        header(c.bit_depth.map(|b| format!("{b} bit"))),
+        header(c.bit_depth.map(|b| labels::with_unit(b, labels::BIT))),
     ));
     tab.rows.push(Row::new(
         labels::CHROMA_SUBSAMPLING,
@@ -479,27 +568,94 @@ fn tag_list(tags: &anyplay_probe::Tags) -> Vec<(String, String)> {
         .collect()
 }
 
-fn metadata_tab(media: &MediaInfo) -> MetadataTab {
-    let mut groups = Vec::new();
-    let mut add = |name: String, tags: &anyplay_probe::Tags| {
+fn pairs(fields: &[(String, String)]) -> Vec<(String, String)> {
+    fields.to_vec()
+}
+
+/// The key of a side data row: the ffprobe name in snake case, so that FIND can match its letters.
+fn side_data_key(name: &str) -> String {
+    name.trim().to_lowercase().replace(' ', "_")
+}
+
+/// One section, with its groups in order: the plain fields (no heading), then each named group.
+/// A group with no rows is left out.
+fn section(groups: &mut Vec<MetaGroup>, name: &str, parts: Vec<(&str, Vec<(String, String)>)>) {
+    for (group, tags) in parts {
         if !tags.is_empty() {
             groups.push(MetaGroup {
-                name,
-                tags: tag_list(tags),
+                section: name.to_owned(),
+                name: group.to_owned(),
+                tags,
             });
         }
-    };
-    add(labels::CONTAINER.to_owned(), &media.container.tags);
+    }
+}
+
+/// Everything that ffprobe reports: the format, each track with its disposition, side data and
+/// tags, the timecode tracks and the chapters.
+pub fn metadata_tab(media: &MediaInfo) -> MetadataTab {
+    let mut groups = Vec::new();
+    section(
+        &mut groups,
+        labels::META_FORMAT,
+        vec![
+            ("", pairs(&media.container.fields)),
+            (labels::META_TAGS, tag_list(&media.container.tags)),
+        ],
+    );
     for (i, t) in media.tracks.iter().enumerate() {
         let kind = match t.kind {
             TrackKind::Video => labels::TAB_VIDEO,
             TrackKind::Audio => labels::TAB_AUDIO,
             _ => "",
         };
-        add(labels::track(i + 1, kind), &t.tags);
+        let flags = t
+            .disposition
+            .iter()
+            .map(|(k, on)| (k.clone(), u8::from(*on).to_string()))
+            .collect();
+        let side_data = t
+            .side_data
+            .iter()
+            .map(|s| {
+                let value = s
+                    .fields
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                (side_data_key(&s.name), value)
+            })
+            .collect();
+        section(
+            &mut groups,
+            &labels::track(i + 1, kind),
+            vec![
+                ("", pairs(&t.fields)),
+                (labels::META_TAGS, tag_list(&t.tags)),
+                (labels::META_DISPOSITION, flags),
+                (labels::META_SIDE_DATA, side_data),
+            ],
+        );
     }
+    let timecodes = media
+        .timecode_tracks()
+        .into_iter()
+        .filter_map(|t| {
+            t.timecode
+                .map(|tc| (format!("track {}", t.track_index + 1), tc))
+        })
+        .collect();
+    section(&mut groups, labels::TIMECODE, vec![("", timecodes)]);
     for (i, c) in media.chapters.iter().enumerate() {
-        add(format!("CHAPTER {}", i + 1), &c.tags);
+        section(
+            &mut groups,
+            &labels::chapter(i + 1),
+            vec![
+                ("", pairs(&c.fields)),
+                (labels::META_TAGS, tag_list(&c.tags)),
+            ],
+        );
     }
     MetadataTab {
         groups,
@@ -512,6 +668,7 @@ pub fn tabs(f: &Facts) -> Tabs {
         file: FileTab {
             rows: file_rows(f.media, f.probe_failed, f.extension),
             measured: f.scan.map(|s| measured(f.media, s)),
+            photo: Vec::new(),
         },
         audio: audio_tab(f),
         color: color_tab(f),
@@ -520,11 +677,17 @@ pub fn tabs(f: &Facts) -> Tabs {
     if let Some(m) = f.media {
         tabs.video.tracks = m
             .video_tracks()
-            .filter_map(|t| video_track(t, f.scan))
+            .filter_map(|t| video_track(t, f.scan, f.crop))
             .collect();
         tabs.metadata = metadata_tab(m);
     }
-    tabs.video.dropped_frames = f.dropped_frames;
+    tabs.video.player_dropped_frames = f.player_dropped_frames;
+    tabs.video.file_missing_frames = f.scan.map(|s| {
+        s.video_tracks()
+            .filter_map(|t| t.video.as_ref())
+            .map(anyplay_probe::VideoScan::missing_frames)
+            .sum()
+    });
     if let Some(r) = f.report
         && r.decoder.hardware
     {
@@ -533,42 +696,295 @@ pub fn tabs(f: &Facts) -> Tabs {
     tabs
 }
 
-/// The tags on the picture (SPEC 7.9): primaries, range, then SDR or HDR. A value that the player
-/// assumed has the caution style, and an HDR file shows HDR · TONE-MAPPED.
-pub fn badges(media: Option<&MediaInfo>, report: Option<&VideoReport>) -> Vec<Badge> {
-    let (Some(media), Some(_)) = (media, report) else {
-        return Vec::new();
-    };
-    let Some(c) = color(media, report) else {
-        return Vec::new();
-    };
-    let tag = |row: &anyplay_probe::ColorRow| match (&row.file, &row.player) {
-        (anyplay_probe::TagValue::Set { name, .. }, _) => Some(Badge {
-            text: name.clone(),
-            caution: false,
-        }),
-        (_, Some(p)) => Some(Badge {
-            text: p.clone(),
-            caution: row.assumed,
-        }),
+/// The display aspect after the frame size, or CONFLICT when the header's two values differ.
+fn dar_tag(video: Option<&anyplay_probe::VideoInfo>) -> Vec<FactTag> {
+    let Some(v) = video else { return Vec::new() };
+    if aspect_conflict(v) {
+        return vec![FactTag::new(labels::CONFLICT)];
+    }
+    v.display_aspect_ratio
+        .map(|d| vec![FactTag::new(&aspect_text(d))])
+        .unwrap_or_default()
+}
+
+fn fact(id: FactId, value: Option<String>, tags: Vec<FactTag>) -> FactCell {
+    FactCell {
+        id,
+        value: value.map_or(FactValue::NotInHeader, FactValue::Text),
+        tags,
+    }
+}
+
+fn field_text(f: Field) -> Option<String> {
+    match f {
+        Field::Header(t) | Field::Measured(t) => Some(t),
         _ => None,
+    }
+}
+
+/// "BT.709 LIMITED SDR": primaries, range, then SDR or HDR. A value that the player chose shows as
+/// the file's own, and the ASSUMED tag says so. `None` when the header and the player give neither.
+fn color_cell(media: &MediaInfo, report: Option<&VideoReport>) -> FactCell {
+    let Some(c) = color(media, report) else {
+        return fact(FactId::Color, None, Vec::new());
     };
-    let mut out: Vec<Badge> = [&c.primaries, &c.range]
+    let name = |row: &anyplay_probe::ColorRow| match (&row.file, &row.player) {
+        (anyplay_probe::TagValue::Set { name, .. }, _) => Some(name.clone()),
+        (_, p) => p.clone(),
+    };
+    let mut parts: Vec<String> = [&c.primaries, &c.range]
         .into_iter()
-        .filter_map(tag)
+        .filter_map(name)
         .collect();
-    out.push(if c.tone_mapped {
-        Badge {
-            text: labels::HDR_TONE_MAPPED.to_owned(),
-            caution: true,
-        }
-    } else {
-        Badge {
-            text: labels::SDR.to_owned(),
-            caution: false,
+    let value = (!parts.is_empty()).then(|| {
+        parts.push(
+            if c.tone_mapped {
+                labels::HDR
+            } else {
+                labels::SDR
+            }
+            .to_owned(),
+        );
+        parts.join(" ")
+    });
+    let mut tags = Vec::new();
+    if c.any_assumed() {
+        tags.push(FactTag::new(labels::ASSUMED));
+    }
+    if c.tone_mapped {
+        tags.push(FactTag::new(labels::HDR_TONE_MAPPED));
+    }
+    fact(FactId::Color, value, tags)
+}
+
+/// "16 CH 48 kHz 24 bit": channels of all tracks, the rate and depth of the first. NO AUDIO is a fact about the file.
+fn audio_cell(media: &MediaInfo) -> FactCell {
+    let tracks: Vec<&Track> = media.audio_tracks().collect();
+    let Some(first) = tracks.first() else {
+        return fact(FactId::Audio, Some(labels::NO_AUDIO.to_owned()), Vec::new());
+    };
+    let channels: u32 = tracks
+        .iter()
+        .filter_map(|t| t.audio())
+        .map(|a| a.channels)
+        .sum();
+    let khz = first.audio().and_then(|a| a.sample_rate).map(|hz| {
+        let k = f64::from(hz) / 1000.0;
+        if (k - k.round()).abs() < 0.005 {
+            labels::with_unit(k.round(), labels::KHZ)
+        } else {
+            labels::with_unit(format!("{k:.1}"), labels::KHZ)
         }
     });
-    out
+    let parts: Vec<String> = [
+        (channels > 0).then(|| labels::channel_count(channels)),
+        khz,
+        first
+            .bit_depth
+            .filter(|b| *b > 0)
+            .map(|b| labels::with_unit(b, labels::BIT)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    fact(
+        FactId::Audio,
+        (!parts.is_empty()).then(|| parts.join(" ")),
+        Vec::new(),
+    )
+}
+
+fn duration_cell(media: &MediaInfo) -> FactCell {
+    let secs = media.container.duration_secs;
+    let rate = media
+        .video_tracks()
+        .find_map(Track::video)
+        .and_then(|v| v.avg_frame_rate.or(v.r_frame_rate))
+        .and_then(TimecodeRate::new);
+    let text = secs
+        .filter(|s| s.is_finite() && *s >= 0.0)
+        .map(|s| match rate {
+            Some(r) => {
+                let frames = (s * r.rate().as_f64()).round() as u64;
+                r.frame_to_timecode(frames, false).to_string()
+            }
+            None => duration_text(s),
+        });
+    fact(FactId::Duration, text, Vec::new())
+}
+
+/// The strip of a file (SPEC 7.9). Before the header probe returns every cell has no header and
+/// shows grey "--"; when the probe failed each shows amber "--".
+pub fn fact_strip(f: &Facts) -> FactStrip {
+    let Some(media) = f.media else {
+        let value = if f.probe_failed {
+            FactValue::NotInHeader
+        } else {
+            FactValue::NoHeader
+        };
+        return FactStrip {
+            cells: FactId::ALL
+                .into_iter()
+                .map(|id| FactCell {
+                    id,
+                    value: value.clone(),
+                    tags: Vec::new(),
+                })
+                .collect(),
+        };
+    };
+    let track = media.video_tracks().next();
+    let video = track.and_then(Track::video);
+    let measured_type = f
+        .scan
+        .zip(track)
+        .and_then(|(s, t)| s.track(t.index))
+        .and_then(|s| s.video.as_ref())
+        .and_then(|v| v.frame_rate_type);
+    let rate_tags = match measured_type {
+        Some(FrameRateType::Variable) => vec![FactTag::new(labels::VFR)],
+        Some(FrameRateType::Constant) => Vec::new(),
+        None if video.is_some_and(|v| v.vfr_likely) => vec![FactTag::new(labels::VFR_LIKELY)],
+        None => Vec::new(),
+    };
+    // The header's rate, or the mean of the packet scan when the header gives none.
+    let bit_rate = media
+        .container
+        .bit_rate
+        .map(|b| b as f64)
+        .or_else(|| {
+            f.scan
+                .and_then(|s| s.tracks.iter().find_map(|t| t.bitrate))
+                .map(|b| b.mean_bps)
+        })
+        .map(fact_bit_rate);
+    if let Some(still) = media.still_image() {
+        return still_strip(media, &still, f.report);
+    }
+    let scan = video.map(scan_field).and_then(field_text);
+    let measured_rate = f
+        .scan
+        .zip(track)
+        .and_then(|(s, t)| s.track(t.index))
+        .and_then(|s| s.video.as_ref())
+        .and_then(measured_frame_rate);
+    let nominal_rate = measured_rate.map(rate_text_f64).or_else(|| {
+        video
+            .and_then(|v| v.avg_frame_rate.or(v.r_frame_rate))
+            .map(rate_text)
+    });
+    let (rate_cell_value, rate_tags) = rate_cell(nominal_rate, f.live_rate, rate_tags);
+    FactStrip {
+        cells: vec![
+            fact(FactId::Codec, track.and_then(codec_short_name), Vec::new()),
+            fact(
+                FactId::FrameSize,
+                video
+                    .and_then(|v| v.width.zip(v.height))
+                    .map(|(w, h)| format!("{w}\u{d7}{h}")),
+                dar_tag(video),
+            ),
+            FactCell {
+                id: FactId::FrameRate,
+                value: rate_cell_value,
+                tags: rate_tags,
+            },
+            fact(FactId::Scan, scan, Vec::new()),
+            color_cell(media, f.report),
+            audio_cell(media),
+            duration_cell(media),
+            fact(FactId::BitRate, bit_rate, Vec::new()),
+        ],
+    }
+}
+
+/// The FRAME RATE value: the nominal rate alone, or with the measured rate and SLOW while playing.
+fn rate_cell(
+    nominal: Option<String>,
+    live: Option<LiveRate>,
+    mut tags: Vec<FactTag>,
+) -> (FactValue, Vec<FactTag>) {
+    let Some(nominal) = nominal else {
+        return (FactValue::NotInHeader, tags);
+    };
+    let Some(live) = live else {
+        return (FactValue::Text(nominal), tags);
+    };
+    if live.slow {
+        tags.push(FactTag::new(labels::SLOW));
+    }
+    let value = FactValue::Rate {
+        nominal,
+        measured: format!("{:.1}", live.measured),
+        slow: live.slow,
+    };
+    (value, tags)
+}
+
+/// The strip of a still image: size, format and color tags. It has no rate, scan, length or bit
+/// rate, so those cells show grey dashes and the length cell says STILL.
+fn still_strip(
+    media: &MediaInfo,
+    still: &anyplay_probe::StillImage,
+    report: Option<&VideoReport>,
+) -> FactStrip {
+    let none = |id| FactCell {
+        id,
+        value: FactValue::NoHeader,
+        tags: Vec::new(),
+    };
+    FactStrip {
+        cells: vec![
+            fact(
+                FactId::Codec,
+                media.video_tracks().next().and_then(codec_short_name),
+                Vec::new(),
+            ),
+            fact(
+                FactId::FrameSize,
+                Some(format!("{}\u{d7}{}", still.width, still.height)),
+                Vec::new(),
+            ),
+            none(FactId::FrameRate),
+            none(FactId::Scan),
+            color_cell(media, report),
+            audio_cell(media),
+            fact(FactId::Duration, Some(labels::STILL.to_owned()), Vec::new()),
+            none(FactId::BitRate),
+        ],
+    }
+}
+
+/// "184 Mb/s": whole megabits from 100 up, so the cell keeps its 104 px.
+fn fact_bit_rate(bps: f64) -> String {
+    if bps >= 100e6 {
+        labels::with_unit(format!("{:.0}", bps / 1e6), labels::MBPS)
+    } else {
+        bit_rate_text(bps)
+    }
+}
+
+/// The strip of a camera: the mode gives the picture, the rest has no header.
+pub fn live_fact_strip(mode: Option<anyplay_capture::Mode>) -> FactStrip {
+    let Some(m) = mode else {
+        return FactStrip::default();
+    };
+    let rate = if (m.fps - m.fps.round()).abs() < 0.005 {
+        labels::with_unit(m.fps.round(), labels::FPS)
+    } else {
+        labels::with_unit(format!("{:.2}", m.fps), labels::FPS)
+    };
+    let text = |id, t: String| FactCell {
+        id,
+        value: FactValue::Text(t),
+        tags: Vec::new(),
+    };
+    FactStrip {
+        cells: vec![
+            text(FactId::FrameSize, format!("{}\u{d7}{}", m.width, m.height)),
+            text(FactId::FrameRate, rate),
+        ],
+    }
 }
 
 /// The VFR fact for the timecode readout: the header's guess, then the measured fact.

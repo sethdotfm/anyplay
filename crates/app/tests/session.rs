@@ -177,10 +177,11 @@ impl Tools for GatedTools {
         &self,
         f: &Path,
         d: Option<f64>,
+        r: Option<(f64, f64)>,
         c: &CancelToken,
         p: &mut dyn FnMut(u8),
     ) -> Result<PacketScan, ProbeError> {
-        NoTools.packets(f, d, c, p)
+        NoTools.packets(f, d, r, c, p)
     }
     fn loudness(
         &self,
@@ -432,6 +433,9 @@ fn app_reactive_when_empty() {
 /// a repaint the app asked for on its own.
 fn frames_without_input(trace: &str, from_ms: u64) -> usize {
     let mut last_event: Option<u64> = None;
+    // A fade needs a frame to start and one to end. A software renderer can take 350 ms a
+    // frame, so the two frames after an input count as its follow-ups however late they come.
+    let mut follow_ups_left = 0;
     let mut count = 0;
     for line in trace
         .lines()
@@ -447,6 +451,9 @@ fn frames_without_input(trace: &str, from_ms: u64) -> usize {
         };
         if !line.contains("events=[]") {
             last_event = Some(at);
+            follow_ups_left = 2;
+        } else if follow_ups_left > 0 {
+            follow_ups_left -= 1;
         } else if at > from_ms && !last_event.is_some_and(|e| at - e <= 250) {
             count += 1;
         }
@@ -463,6 +470,18 @@ anyplay-trace frame=8 at-ms=2290 causes=[] events=[] focused=true
 anyplay-trace frame=9 at-ms=3000 causes=[] events=[] focused=true
 anyplay-trace frames=9 settled-frames=4";
     assert_eq!(frames_without_input(trace, 2000), 1);
+}
+
+#[test]
+fn frames_without_input_allows_two_slow_follow_ups() {
+    // From a macOS CI run: a software renderer draws the end of a focus fade 350 to 600 ms late.
+    let trace = "anyplay-trace frame=6 at-ms=2042 causes=[] events=[\"WindowFocused\"] focused=true
+anyplay-trace frame=7 at-ms=2390 causes=[] events=[] focused=true
+anyplay-trace frame=8 at-ms=2647 causes=[] events=[] focused=true
+anyplay-trace frame=9 at-ms=2900 causes=[] events=[] focused=true
+anyplay-trace frame=10 at-ms=3200 causes=[] events=[] focused=true
+anyplay-trace frames=10 settled-frames=4";
+    assert_eq!(frames_without_input(trace, 2000), 2);
 }
 
 #[test]

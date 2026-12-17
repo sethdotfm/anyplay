@@ -1,6 +1,7 @@
 //! The readout table of DESIGN.md: field names in secondary text, values right-aligned in Mono,
 //! and a caution tag after a value that the player assumed. The tabs share it.
 
+use crate::caution;
 use crate::labels;
 use crate::model::{Field, Row};
 use crate::theme;
@@ -14,7 +15,7 @@ pub const NAME_FRACTION: f32 = 0.44;
 /// A line with several value columns gives the names less room.
 pub const NAME_FRACTION_MULTI: f32 = 0.26;
 /// Space between a value and the tag after it.
-const TAG_GAP: f32 = theme::S2;
+const TAG_GAP: f32 = theme::SPACE_4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -27,10 +28,10 @@ pub enum Tone {
 impl Tone {
     pub fn color(self) -> Color32 {
         match self {
-            Tone::Normal => theme::TEXT_PRIMARY,
-            Tone::Secondary => theme::TEXT_SECONDARY,
-            Tone::Caution => theme::CAUTION_AMBER,
-            Tone::Warning => theme::WARNING_RED,
+            Tone::Normal => theme::now().text,
+            Tone::Secondary => theme::now().text_muted,
+            Tone::Caution => theme::now().status_warn,
+            Tone::Warning => theme::now().status_error,
         }
     }
 }
@@ -57,6 +58,21 @@ impl Cell {
         self
     }
 
+    /// A value word: a caution word is `Tone::Caution`, any other word is `tone`.
+    pub fn word(text: impl Into<String>, tone: Tone) -> Self {
+        let text = text.into();
+        let tone = if caution::is_caution_value(&text) {
+            Tone::Caution
+        } else {
+            tone
+        };
+        Self {
+            text,
+            tone,
+            tag: None,
+        }
+    }
+
     pub fn empty() -> Self {
         Self::new("", Tone::Normal)
     }
@@ -64,11 +80,10 @@ impl Cell {
     /// A value from the header probe or from a job. The caption of the group says which.
     pub fn from_field(field: &Field) -> Self {
         match field {
-            Field::NotInHeader => Self::new(labels::NOT_IN_HEADER, Tone::Secondary),
-            // Missing optional metadata is normal. Only an assumed color tag is a caution (see the COLOR tab).
-            Field::NotSet => Self::new(labels::NOT_SET, Tone::Secondary),
-            Field::None => Self::new(labels::NONE, Tone::Secondary),
-            Field::Header(v) | Field::Measured(v) => Self::new(v.clone(), Tone::Normal),
+            Field::NotInHeader => Self::word(labels::NOT_IN_HEADER, Tone::Secondary),
+            Field::NotSet => Self::word(labels::NOT_SET, Tone::Secondary),
+            Field::None => Self::word(labels::NONE, Tone::Secondary),
+            Field::Header(v) | Field::Measured(v) => Self::word(v.clone(), Tone::Normal),
         }
     }
 }
@@ -126,14 +141,14 @@ fn paint_line(ui: &Ui, rect: Rect, line: &Line) {
         ui,
         &line.name,
         &theme::BODY,
-        theme::TEXT_SECONDARY,
+        theme::now().text_muted,
         name_width - TAG_GAP,
     );
     let y = |h: f32| rect.center().y - h / 2.0;
     painter.galley(
         Pos2::new(rect.left(), y(name.size().y)),
         name,
-        theme::TEXT_SECONDARY,
+        theme::now().text_muted,
     );
     let columns = line.cells.len().max(1);
     let values = Rect::from_min_max(Pos2::new(rect.left() + name_width, rect.top()), rect.max);
@@ -142,19 +157,19 @@ fn paint_line(ui: &Ui, rect: Rect, line: &Line) {
         let right = values.left() + (i + 1) as f32 * column_width;
         let mut available = column_width - TAG_GAP;
         if let Some(tag) = cell.tag {
-            let t = one_line(ui, tag, &theme::LABEL, theme::CAUTION_AMBER, available);
+            let t = one_line(ui, tag, &theme::LABEL, theme::now().status_warn, available);
             let tag_x = right - t.size().x;
             painter.galley(
                 Pos2::new(tag_x, y(t.size().y)),
                 t.clone(),
-                theme::CAUTION_AMBER,
+                theme::now().status_warn,
             );
             available -= t.size().x + TAG_GAP;
         }
         let color = cell.tone.color();
         let value = one_line(ui, &cell.text, &theme::DATA, color, available);
         let tag_width = cell.tag.map_or(0.0, |tag| {
-            one_line(ui, tag, &theme::LABEL, theme::CAUTION_AMBER, f32::MAX)
+            one_line(ui, tag, &theme::LABEL, theme::now().status_warn, f32::MAX)
                 .size()
                 .x
                 + TAG_GAP
@@ -167,7 +182,7 @@ fn paint_line(ui: &Ui, rect: Rect, line: &Line) {
     }
     painter.line_segment(
         [rect.left_bottom(), rect.right_bottom()],
-        Stroke::new(1.0, theme::METER_TRACK),
+        Stroke::new(theme::STROKE, theme::AP_METER_TRACK),
     );
 }
 
@@ -197,16 +212,19 @@ pub fn show_rows(ui: &mut Ui, rows: &[Row]) -> Vec<Rect> {
     show(ui, &lines)
 }
 
-/// A label-style caption such as MEASURED, with room above it.
+/// A label-style caption such as ANALYZED, with room above it.
 pub fn caption(ui: &mut Ui, text: &str) -> Rect {
-    ui.add_space(theme::S3);
-    let galley =
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), font(&theme::LABEL), theme::TEXT_SECONDARY);
+    ui.add_space(theme::SPACE_5);
+    let galley = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        font(&theme::LABEL),
+        theme::now().text_muted,
+    );
     let (rect, _) = ui.allocate_exact_size(
-        vec2(ui.available_width(), galley.size().y + theme::S1),
+        vec2(ui.available_width(), galley.size().y + theme::SPACE_2),
         Sense::hover(),
     );
-    ui.painter().galley(rect.min, galley, theme::TEXT_SECONDARY);
+    ui.painter()
+        .galley(rect.min, galley, theme::now().text_muted);
     rect
 }

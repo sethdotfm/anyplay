@@ -527,6 +527,9 @@ impl Ctx {
 
         let r = self.close(&clips.h264_1080)?;
         self.rows.push(r);
+        self.rows.extend(live_latency()?);
+        self.rows.extend(scrub_4k()?);
+        self.rows.extend(scope_cost()?);
         self.rows.extend(sizes(&self.bin)?);
         Ok(())
     }
@@ -681,12 +684,11 @@ fn dir_bytes(dir: &Path) -> Result<u64, String> {
     Ok(total)
 }
 
-fn build_release() -> Result<(), String> {
+/// A cargo command that links the pinned libmpv, as the package build does, when it is there.
+fn cargo_with_pinned_mpv() -> Command {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut cmd = Command::new(cargo);
-    cmd.args(["build", "--release", "-p", "anyplay"])
-        .current_dir(workspace_root());
-    // The pinned libmpv, as the package build uses it.
+    cmd.current_dir(workspace_root());
     let platform = if cfg!(windows) {
         "windows-x64"
     } else {
@@ -697,11 +699,179 @@ fn build_release() -> Result<(), String> {
         cmd.env("MPV_LIB_DIR", lib.join("lib"))
             .env("ANYPLAY_REQUIRE_MPV", "1");
     }
+    cmd
+}
+
+fn build_release() -> Result<(), String> {
+    let mut cmd = cargo_with_pinned_mpv();
+    cmd.args(["build", "--release", "-p", "anyplay"]);
     match cmd.status() {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => Err(format!("release build failed: {s}")),
         Err(e) => Err(format!("cannot run cargo: {e}")),
     }
+}
+
+// ---- live latency ----
+
+/// Reads `live latency, <case>: median <n> ms, ...` from the long test's metrics lines.
+fn live_latency_rows(metrics: &str) -> Vec<Row> {
+    metrics
+        .lines()
+        .filter_map(|l| {
+            let (case, rest) = l.strip_prefix("live latency, ")?.split_once(": median ")?;
+            let ms: f64 = rest.split_once(" ms")?.0.parse().ok()?;
+            Some(
+                Row::new(&format!("Live latency, {case}"), ms, "ms", Some(150.0)).note(&format!(
+                    "median, stand-in camera: {}",
+                    rest.split_once(", ")?.1
+                )),
+            )
+        })
+        .collect()
+}
+
+fn scrub_rows(metrics: &str) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for l in metrics.lines() {
+        if let Some(ms) = l
+            .strip_prefix("scrub 4k step: worst ")
+            .and_then(|r| r.split_once(" ms"))
+            .and_then(|(n, _)| n.parse::<f64>().ok())
+        {
+            rows.push(
+                Row::new("Scrub, UHD, worst step", ms, "ms", Some(200.0))
+                    .note("ProRes UHD, 200 steps, keyframe seeks"),
+            );
+        }
+        // "scrub drag scrub_uhd_gop250.mp4 Speed: 3 pictures in 2 s (1.5/s), worst gap 1189 ms, ..."
+        if let Some(rest) = l.strip_prefix("scrub drag scrub_uhd_gop250.mp4 Speed: ")
+            && let Some(ms) = rest
+                .split_once("worst gap ")
+                .and_then(|(_, r)| r.split_once(" ms"))
+                .and_then(|(n, _)| n.parse::<f64>().ok())
+        {
+            rows.push(
+                Row::new(
+                    "Scrub drag, UHD long GOP, worst gap",
+                    ms,
+                    "ms",
+                    Some(2500.0),
+                )
+                .note("H.264 UHD, one keyframe in 250 frames, SPEED, 2 s drag"),
+            );
+        }
+    }
+    rows
+}
+
+/// The player long test moves 200 steps over the UHD clip and reports the worst one.
+fn scrub_4k() -> Result<Vec<Row>, String> {
+    let metrics = std::env::temp_dir().join(format!("anyplay-scrub-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&metrics);
+    let mut cmd = cargo_with_pinned_mpv();
+    cmd.args([
+        "test",
+        "--release",
+        "-p",
+        "anyplay-player",
+        "--test",
+        "transport",
+        "--",
+        "--ignored",
+        "--exact",
+        "scrub_4k_worst_step_within_budget",
+        "scrub_updates_the_picture_during_the_drag",
+    ])
+    .env("ANYPLAY_METRICS_FILE", &metrics)
+    .stdout(Stdio::null());
+    let status = cmd.status().map_err(|e| format!("cannot run cargo: {e}"))?;
+    let text = std::fs::read_to_string(&metrics).unwrap_or_default();
+    let _ = std::fs::remove_file(&metrics);
+    let rows = scrub_rows(&text);
+    if rows.is_empty() {
+        return Err(format!("scrub test measured nothing ({status})"));
+    }
+    Ok(rows)
+}
+
+/// The live latency long test measures it (the app has no camera on CI). Its own assert is
+/// not the verdict here: the rows go through the same gate as the other budgets.
+fn live_latency() -> Result<Vec<Row>, String> {
+    let metrics = std::env::temp_dir().join(format!("anyplay-latency-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&metrics);
+    let mut cmd = cargo_with_pinned_mpv();
+    cmd.args([
+        "test",
+        "--release",
+        "-p",
+        "anyplay-player",
+        "--test",
+        "live_latency",
+        "--",
+        "--ignored",
+        "--exact",
+        "live_latency_under_budget",
+    ])
+    .env("ANYPLAY_METRICS_FILE", &metrics)
+    .stdout(Stdio::null());
+    let status = cmd.status().map_err(|e| format!("cannot run cargo: {e}"))?;
+    let text = std::fs::read_to_string(&metrics).unwrap_or_default();
+    let _ = std::fs::remove_file(&metrics);
+    let rows = live_latency_rows(&text);
+    if rows.is_empty() {
+        return Err(format!("live latency test measured nothing ({status})"));
+    }
+    Ok(rows)
+}
+
+fn scope_cost_rows(metrics: &str) -> Vec<Row> {
+    metrics
+        .lines()
+        .filter_map(|l| {
+            let ms: f64 = l
+                .strip_prefix("scope 4k: median ")?
+                .split_once(" ms")?
+                .0
+                .parse()
+                .ok()?;
+            Some(
+                Row::new("Scope update, UHD frame", ms, "ms", Some(4.0))
+                    .note("reduce and bin one frame, the slowest of the four scopes"),
+            )
+        })
+        .collect()
+}
+
+/// The scopes crate times one scope update for a UHD frame. The frame rate with the player is
+/// a check on a Mac, with a scope on screen while a UHD clip plays.
+fn scope_cost() -> Result<Vec<Row>, String> {
+    let metrics = std::env::temp_dir().join(format!("anyplay-scope-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&metrics);
+    let status = cargo_with_pinned_mpv()
+        .args([
+            "test",
+            "--release",
+            "-p",
+            "anyplay-scopes",
+            "--test",
+            "cost",
+            "--",
+            "--ignored",
+            "--exact",
+            "scope_4k_playback_keeps_its_frame_rate",
+        ])
+        .env("ANYPLAY_METRICS_FILE", &metrics)
+        .stdout(Stdio::null())
+        .status()
+        .map_err(|e| format!("cannot run cargo: {e}"))?;
+    let text = std::fs::read_to_string(&metrics).unwrap_or_default();
+    let _ = std::fs::remove_file(&metrics);
+    let rows = scope_cost_rows(&text);
+    if rows.is_empty() {
+        return Err(format!("scope cost test measured nothing ({status})"));
+    }
+    Ok(rows)
 }
 
 // ---- generated clips ----
@@ -844,6 +1014,33 @@ mod tests {
 
     fn at(base: Instant, ms: u64, text: &str) -> (Instant, String) {
         (base + Duration::from_millis(ms), text.to_owned())
+    }
+
+    #[test]
+    fn live_latency_lines_parse() {
+        let text = "live latency, camera only: median 12 ms, p90 13 ms, max 20 ms, 194 frames\n\
+                    live latency, camera with audio input: median 378 ms, p90 379 ms, max 381 ms, 205 frames\n\
+                    something else\n";
+        let rows = live_latency_rows(text);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].item, "Live latency, camera only");
+        assert_eq!(rows[0].value, 12.0);
+        assert_eq!(rows[0].verdict(), Verdict::Pass);
+        assert!(rows[0].note.contains("p90 13 ms"), "{}", rows[0].note);
+        assert_eq!(rows[1].value, 378.0);
+        assert_eq!(rows[1].verdict(), Verdict::Fail);
+        assert!(live_latency_rows("live latency, x: median ? ms").is_empty());
+    }
+
+    #[test]
+    fn scope_cost_line_parses() {
+        let rows = scope_cost_rows("scope 4k: median 1.25 ms, worst of 4 scopes\nother\n");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].value, 1.25);
+        assert_eq!(rows[0].verdict(), Verdict::Pass);
+        let slow = scope_cost_rows("scope 4k: median 9.50 ms, worst of 4 scopes");
+        assert_eq!(slow[0].verdict(), Verdict::Fail);
+        assert!(scope_cost_rows("scope 4k: median ? ms").is_empty());
     }
 
     #[test]
@@ -1016,6 +1213,26 @@ mod tests {
             }
             Err(e) => panic!("release binary and test media: {e}"),
         }
+    }
+
+    #[test]
+    fn scrub_4k_budget() {
+        let text = "scrub drag scrub_hd_gop250.mp4 Speed: 10 pictures in 2 s (5.0/s), worst gap 100 ms, release to exact picture 386 ms\nscrub drag scrub_uhd_gop250.mp4 Speed: 3 pictures in 2 s (1.5/s), worst gap 1189 ms, release to exact picture 779 ms\n";
+        let rows = scrub_rows(text);
+        assert_eq!(rows.len(), 1, "only the UHD drag is a row");
+        assert_eq!(rows[0].value, 1189.0);
+        assert_eq!(rows[0].verdict(), Verdict::Pass);
+        let slow = scrub_rows(&text.replace("1189", "2600"));
+        assert_eq!(slow[0].verdict(), Verdict::Fail);
+    }
+
+    #[test]
+    fn scrub_rows_read_the_metric_line() {
+        let rows = scrub_rows("scrub 4k step: worst 87.5 ms over 200 steps\nother\n");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].value, 87.5);
+        assert_eq!(rows[0].verdict(), Verdict::Pass);
+        assert!(scrub_rows("nothing").is_empty());
     }
 
     #[test]

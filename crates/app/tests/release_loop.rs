@@ -252,28 +252,74 @@ fn release_loop_handles_flat() {
 fn release_loop_rss_flat() {
     let _g = lock();
     let s = loop_stats().as_ref().unwrap_or_else(|e| panic!("{e}"));
-    let at = |n: u32| s.rss_kb.iter().find(|(i, _)| *i == n).unwrap().1 as f64 / 1024.0;
-    let growth = at(50) - at(10);
+    // The low point of each block of 5 cycles. Windows keeps freed pages in the working set for
+    // a while, so a measure cycle can read several MB high and fall back later; a leak lifts
+    // the low points too.
+    let floors = rss_floors_mb(&s.rss_kb, 10..=50, 5);
+    let growth = floors.last().unwrap().1 - floors[0].1;
     metric(&format!(
-        "release_loop rss_mb_after_10={:.1} rss_mb_after_50={:.1}",
-        at(10),
-        at(50)
+        "release_loop rss_floor_mb_first={:.1} rss_floor_mb_last={:.1}",
+        floors[0].1,
+        floors.last().unwrap().1
     ));
-    assert!(growth < 15.0, "RSS grew {growth:.1} MB from cycle 10 to 50");
-    // Least squares over cycles 10 to 50, in MB for each cycle.
-    let pts: Vec<(f64, f64)> = s
-        .rss_kb
-        .iter()
-        .filter(|(i, _)| (10..=50).contains(i))
-        .map(|(i, kb)| (*i as f64, *kb as f64 / 1024.0))
-        .collect();
+    assert!(
+        growth < 15.0,
+        "RSS floor grew {growth:.1} MB from cycle 10 to 50"
+    );
+    let slope = slope_of(&floors);
+    metric(&format!("release_loop rss_slope_mb_per_cycle={slope:.3}"));
+    // Every sample, so a slope can be traced to the cycles that measure (even) or play (each third).
+    let samples: Vec<String> = s.rss_kb.iter().map(|(i, kb)| format!("{i}:{kb}")).collect();
+    metric(&format!("release_loop rss_kb {}", samples.join(" ")));
+    assert!(slope < 0.1, "RSS slope {slope:.3} MB for each cycle");
+}
+
+/// The lowest sample of each block of `block` cycles in `range`, at the block's middle cycle, in MB.
+fn rss_floors_mb(
+    rss_kb: &[(u32, u64)],
+    range: std::ops::RangeInclusive<u32>,
+    block: u32,
+) -> Vec<(f64, f64)> {
+    let mut floors = Vec::new();
+    let mut start = *range.start();
+    while start + block - 1 <= *range.end() {
+        let low = rss_kb
+            .iter()
+            .filter(|(i, _)| (start..start + block).contains(i))
+            .map(|(_, kb)| *kb)
+            .min();
+        if let Some(kb) = low {
+            floors.push((start as f64 + (block - 1) as f64 / 2.0, kb as f64 / 1024.0));
+        }
+        start += block;
+    }
+    floors
+}
+
+/// Least squares slope of `pts`, in y units for each x unit.
+fn slope_of(pts: &[(f64, f64)]) -> f64 {
     let n = pts.len() as f64;
     let (sx, sy) = pts.iter().fold((0.0, 0.0), |a, p| (a.0 + p.0, a.1 + p.1));
     let (mx, my) = (sx / n, sy / n);
-    let slope = pts.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum::<f64>()
-        / pts.iter().map(|p| (p.0 - mx).powi(2)).sum::<f64>();
-    metric(&format!("release_loop rss_slope_mb_per_cycle={slope:.3}"));
-    assert!(slope < 0.1, "RSS slope {slope:.3} MB for each cycle");
+    pts.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum::<f64>()
+        / pts.iter().map(|p| (p.0 - mx).powi(2)).sum::<f64>()
+}
+
+#[test]
+fn rss_floor_ignores_spikes_and_sees_a_leak() {
+    // Windows CI, cycles 40 to 49: measure cycles spike and fall back.
+    let spiky: Vec<(u32, u64)> = [
+        19836, 24084, 24368, 20408, 32236, 32308, 19696, 23836, 23876, 24704,
+    ]
+    .iter()
+    .zip(40..)
+    .map(|(kb, i)| (i, *kb))
+    .chain((10..40).map(|i| (i, 19600)))
+    .collect();
+    assert!(slope_of(&rss_floors_mb(&spiky, 10..=49, 5)) < 0.1);
+    // 0.2 MB a cycle that stays is a leak.
+    let leak: Vec<(u32, u64)> = (10..=50).map(|i| (i, 19600 + 205 * u64::from(i))).collect();
+    assert!(slope_of(&rss_floors_mb(&leak, 10..=50, 5)) > 0.1);
 }
 
 #[test]

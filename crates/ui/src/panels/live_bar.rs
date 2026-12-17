@@ -2,17 +2,13 @@
 
 use crate::action::Action;
 use crate::labels;
-use crate::model::Selector;
+use crate::model::{Selector, StreamStatus, StreamView};
 use crate::shell::{Cx, LiveSelector};
 use crate::theme;
-use crate::widgets::button::Button;
-use crate::widgets::{focus_ring, font, text};
-use egui::{
-    Align2, Area, CornerRadius, Frame, Order, PointerButton, Pos2, Rect, Role, Sense, Shape,
-    Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2,
-};
-
-const TAG_HEIGHT: f32 = 24.0;
+use crate::widgets::menu::{Item, Menu};
+use crate::widgets::{caret, focus_ring, font, text};
+use egui::text::{LayoutJob, TextFormat};
+use egui::{CornerRadius, PointerButton, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 
 #[derive(Clone, Copy, Debug)]
 pub struct BarLayout {
@@ -23,18 +19,18 @@ pub struct BarLayout {
 
 /// The selectors have the default button height, centered in the 56 px band.
 pub fn layout(band: Rect, tag_width: f32) -> BarLayout {
-    let left = band.left() + theme::S3;
+    let left = band.left() + theme::SPACE_5;
     let cy = band.center().y;
     let tag = Rect::from_min_size(
-        pos2(left, cy - TAG_HEIGHT / 2.0),
-        vec2(tag_width, TAG_HEIGHT),
+        pos2(left, cy - theme::LIVE_TAG_HEIGHT / 2.0),
+        vec2(tag_width, theme::LIVE_TAG_HEIGHT),
     );
-    let first = tag.right() + theme::S3;
-    let width = (band.right() - theme::S3 - first - 2.0 * theme::S2) / 3.0;
+    let first = tag.right() + theme::SPACE_5;
+    let width = (band.right() - theme::SPACE_5 - first - 2.0 * theme::SPACE_4) / 3.0;
     let selectors = std::array::from_fn(|i| {
         Rect::from_min_size(
             pos2(
-                first + i as f32 * (width + theme::S2),
+                first + i as f32 * (width + theme::SPACE_4),
                 cy - theme::BUTTON_HEIGHT / 2.0,
             ),
             vec2(width, theme::BUTTON_HEIGHT),
@@ -74,53 +70,63 @@ fn selector_row(
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, caption));
     let hovered = enabled && response.hovered();
     let fill = if hovered || open {
-        theme::CONTROL_HOVER
+        theme::now().surface_hover
     } else {
-        theme::CONTROL
+        theme::now().surface_control
     };
     let border = if open {
-        theme::SELECT_CYAN
+        theme::now().latch
     } else {
-        theme::DIVIDER
+        theme::now().edge_soft
     };
     let p = ui.painter();
-    let radius = CornerRadius::same(theme::RADIUS_MD as u8);
+    let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     p.rect_filled(rect, radius, fill);
-    p.rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
+    crate::widgets::border(p, rect, radius, border);
     let value_color = if enabled {
-        theme::TEXT_PRIMARY
+        theme::now().text
     } else {
-        theme::TEXT_DISABLED
+        theme::now().text_disabled
     };
-    text(
-        ui,
-        rect.min + vec2(theme::S3, 6.0),
-        caption,
-        &theme::LABEL,
-        theme::TEXT_SECONDARY,
+    // A device name from outside wraps (SPEC 7.11). The row keeps its height, so a name that
+    // does not fit under its caption moves the caption to the left and takes two lines.
+    let room = rect.width() - 2.0 * theme::SPACE_5 - theme::SPACE_6;
+    let one = ui
+        .painter()
+        .layout_no_wrap(value.to_owned(), font(&theme::BODY), value_color);
+    let cap = ui.painter().layout_no_wrap(
+        caption.to_owned(),
+        font(&theme::LABEL),
+        theme::now().text_muted,
     );
-    // The value is cut so that it stays clear of the arrow.
-    let room = rect.width() - 2.0 * theme::S3 - theme::S4;
-    let mut job = egui::text::LayoutJob::single_section(
-        value.to_owned(),
-        egui::text::TextFormat::simple(font(&theme::BODY), value_color),
+    if one.size().x <= room {
+        let x = rect.left() + theme::SPACE_5;
+        ui.painter()
+            .galley(pos2(x, rect.top() + 6.0), cap, theme::now().text_muted);
+        ui.painter()
+            .galley(pos2(x, rect.top() + 24.0), one, value_color);
+    } else {
+        let x = rect.left() + theme::SPACE_5;
+        let value_x = x + cap.size().x + theme::SPACE_4;
+        let mut job = LayoutJob::single_section(
+            value.to_owned(),
+            TextFormat::simple(font(&theme::BODY), value_color),
+        );
+        job.wrap.max_width = rect.right() - theme::SPACE_5 - theme::SPACE_6 - value_x;
+        job.wrap.break_anywhere = true;
+        job.wrap.max_rows = 2;
+        let galley = ui.painter().layout_job(job);
+        let cap_y = rect.center().y - cap.size().y / 2.0;
+        ui.painter()
+            .galley(pos2(x, cap_y), cap, theme::now().text_muted);
+        let y = rect.center().y - galley.size().y / 2.0;
+        ui.painter().galley(pos2(value_x, y), galley, value_color);
+    }
+    let c = pos2(
+        rect.right() - theme::SPACE_5 - theme::CARET_WIDTH / 2.0,
+        rect.center().y,
     );
-    job.wrap.max_width = room.max(0.0);
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    let galley = ui.painter().layout_job(job);
-    ui.painter()
-        .galley(rect.min + vec2(theme::S3, 24.0), galley, value_color);
-    let c = pos2(rect.right() - theme::S3 - 4.0, rect.center().y);
-    ui.painter().add(Shape::convex_polygon(
-        vec![
-            c + vec2(-5.0, -3.0),
-            c + vec2(5.0, -3.0),
-            c + vec2(0.0, 4.0),
-        ],
-        theme::TEXT_SECONDARY,
-        Stroke::NONE,
-    ));
+    caret(ui.painter(), c, theme::now().text_muted);
     if enabled && response.has_focus() {
         focus_ring(ui, rect);
     }
@@ -131,34 +137,45 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let tag_font = &theme::LABEL;
     let tag_width = ui
         .painter()
-        .layout_no_wrap(labels::LIVE.to_owned(), font(tag_font), theme::TEXT_PRIMARY)
+        .layout_no_wrap(labels::LIVE.to_owned(), font(tag_font), theme::now().text)
         .size()
         .x
-        + 2.0 * theme::S2;
+        + 2.0 * theme::SPACE_4;
     let l = layout(rect, tag_width);
     ui.painter().rect_filled(
         l.tag,
-        CornerRadius::same(theme::RADIUS_SM as u8),
-        theme::WINDOW,
+        CornerRadius::same(theme::RADIUS_MARK as u8),
+        theme::now().surface_base,
     );
-    ui.painter().rect_stroke(
+    crate::widgets::border(
+        ui.painter(),
         l.tag,
-        CornerRadius::same(theme::RADIUS_SM as u8),
-        Stroke::new(1.0, theme::DIVIDER),
-        StrokeKind::Inside,
+        CornerRadius::same(theme::RADIUS_MARK as u8),
+        theme::now().edge_soft,
     );
-    let g =
-        ui.painter()
-            .layout_no_wrap(labels::LIVE.to_owned(), font(tag_font), theme::TEXT_PRIMARY);
+    let g = ui
+        .painter()
+        .layout_no_wrap(labels::LIVE.to_owned(), font(tag_font), theme::now().text);
     ui.painter()
-        .galley(l.tag.center() - g.size() / 2.0, g, theme::TEXT_PRIMARY);
+        .galley(l.tag.center() - g.size() / 2.0, g, theme::now().text);
 
     let vm = cx.vm;
     if let Some(wait) = vm.live_wait {
         // No selector works while the prompt is open: a choice would restart the request.
         cx.view.live_open = None;
-        let pos = pos2(l.tag.right() + theme::S3, l.tag.center().y - 8.0);
-        text(ui, pos, wait.label(), &theme::BODY, theme::CAUTION_AMBER);
+        let pos = pos2(l.tag.right() + theme::SPACE_5, l.tag.center().y - 8.0);
+        text(
+            ui,
+            pos,
+            wait.label(),
+            &theme::BODY,
+            theme::now().status_warn,
+        );
+        return;
+    }
+    if let Some(stream) = &vm.stream {
+        cx.view.live_open = None;
+        stream_status(ui, l.tag, rect, stream);
         return;
     }
     let rows = [
@@ -196,11 +213,52 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             LiveSelector::Mode => 1,
             LiveSelector::Audio => 2,
         };
-        list(ui, cx, which, l.selectors[index]);
+        // Anchored on the band, not the selector, so the list never covers the band.
+        let anchor = Rect::from_x_y_ranges(l.selectors[index].x_range(), rect.y_range());
+        list(ui, cx, which, anchor);
     }
 }
 
-/// The choices above the selector. Rows have the default button height.
+/// A stream has no selectors: the URL, then where the stream is. NO SIGNAL is red and says so.
+fn stream_status(ui: &mut Ui, tag: Rect, band: Rect, stream: &StreamView) {
+    let (word, color) = match stream.status {
+        StreamStatus::Connecting => (labels::CONNECTING.to_owned(), theme::now().text_muted),
+        StreamStatus::WaitingForSender => (
+            labels::WAITING_FOR_SENDER.to_owned(),
+            theme::now().text_muted,
+        ),
+        StreamStatus::Playing => (String::new(), theme::now().text_muted),
+        StreamStatus::NoSignal { next_try_s } => {
+            (labels::next_try_in(next_try_s), theme::now().status_error)
+        }
+    };
+    let right = band.right() - theme::SPACE_5;
+    let status = ui
+        .painter()
+        .layout_no_wrap(word, font(&theme::LABEL), color);
+    let status_x = right - status.size().x;
+    ui.painter().galley(
+        pos2(status_x, band.center().y - status.size().y / 2.0),
+        status,
+        color,
+    );
+    let left = tag.right() + theme::SPACE_5;
+    let mut job = LayoutJob::single_section(
+        stream.url.clone(),
+        TextFormat::simple(font(&theme::DATA), theme::now().text),
+    );
+    job.wrap.max_width = (status_x - theme::SPACE_5 - left).max(0.0);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let url = ui.painter().layout_job(job);
+    ui.painter().galley(
+        pos2(left, band.center().y - url.size().y / 2.0),
+        url,
+        theme::now().text,
+    );
+}
+
+/// The choices for one selector, in the shared menu. Rows have the default button height.
 fn list(ui: &mut Ui, cx: &mut Cx, which: LiveSelector, anchor: Rect) {
     let vm = cx.vm;
     let (camera, mode, audio) = (
@@ -213,52 +271,25 @@ fn list(ui: &mut Ui, cx: &mut Cx, which: LiveSelector, anchor: Rect) {
         LiveSelector::Mode => &vm.mode,
         LiveSelector::Audio => &vm.audio_in,
     };
-    let mut choice: Option<Option<usize>> = None;
-    let mut list_rect = None;
-    Area::new(ui.scope_id().with("live_list"))
-        .order(Order::Foreground)
-        // Above the selector: the band sits at the bottom of the left column, with no room below.
-        .fixed_pos(Pos2::new(anchor.left(), anchor.top() - theme::S1))
-        .pivot(Align2::LEFT_BOTTOM)
-        .show(ui.ctx(), |ui| {
-            let inner = Frame::new()
-                .fill(theme::PANEL)
-                .stroke(Stroke::new(1.0, theme::DIVIDER))
-                .corner_radius(CornerRadius::same(theme::RADIUS_MD as u8))
-                .inner_margin(theme::S2 as i8)
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = Vec2::splat(theme::S2);
-                    if which == LiveSelector::Video && selector.options.is_empty() {
-                        Button::new(labels::NO_CAMERA_FOUND)
-                            .width(anchor.width())
-                            .enabled(false)
-                            .show(ui);
-                    }
-                    for (i, name) in selector.options.iter().enumerate() {
-                        let selected = current(selector) == Some(i);
-                        if Button::new(name)
-                            .width(anchor.width())
-                            .selected(selected)
-                            .show(ui)
-                            .pressed
-                        {
-                            choice = Some(Some(i));
-                        }
-                    }
-                    if which == LiveSelector::Audio {
-                        let none = current(selector).is_none();
-                        if Button::new(labels::NO_AUDIO)
-                            .width(anchor.width())
-                            .selected(none)
-                            .show(ui)
-                            .pressed
-                        {
-                            choice = Some(None);
-                        }
-                    }
-                });
-            list_rect = Some(inner.response.rect);
-        });
+    let no_camera = which == LiveSelector::Video && selector.options.is_empty();
+    let mut items: Vec<Item> = Vec::new();
+    if no_camera {
+        items.push(Item::new(labels::NO_CAMERA_FOUND).enabled(false));
+    }
+    items.extend(selector.options.iter().map(|name| Item::new(name)));
+    let n = selector.options.len();
+    let mut selected = current(selector);
+    if which == LiveSelector::Audio {
+        items.push(Item::new(labels::NO_AUDIO));
+        selected = selected.or(Some(n));
+    }
+    // One id per selector, so each list keeps its own scroll position.
+    let out = Menu::new(ui.scope_id().with(("live_list", which as u8)), anchor)
+        .items(items)
+        .selected(selected)
+        .show(ui);
+    // The disabled row never returns a choice, so an index is always a device or NO AUDIO.
+    let choice: Option<Option<usize>> = out.chosen.map(|i| (i < n).then_some(i));
     if let Some(choice) = choice {
         cx.view.live_open = None;
         let action = match which {
@@ -281,11 +312,7 @@ fn list(ui: &mut Ui, cx: &mut Cx, which: LiveSelector, anchor: Rect) {
         cx.actions.extend(action);
         return;
     }
-    if let (Some(area), Some(pos)) = (list_rect, ui.input(|i| i.pointer.interact_pos()))
-        && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary))
-        && !area.contains(pos)
-        && !anchor.contains(pos)
-    {
+    if out.dismissed {
         cx.view.live_open = None;
     }
 }

@@ -14,6 +14,16 @@ mpv (libmpv)
   License: GPL 2 or later. This build sets -Dgpl=true. Used under GPL 3
   with the rest of AnyPlay (GPL-3.0.txt).
 
+LibRaw (libraw_r)
+  License: LGPL 2.1 (LGPL-2.1.txt) or CDDL 1.0, at the licensee's choice. Used
+  under LGPL 2.1. A shared library for camera RAW photos, so you can replace it
+  with your own build of the same major version.
+
+libheif
+  License: LGPL 3.0 or later (LGPL-3.0.txt, with GPL-3.0.txt). A shared
+  library for HEIC, HEIF and AVIF photos, so you can replace it with your own
+  build of the same major version. It decodes through FFmpeg's libavcodec.
+
 libplacebo
   License: LGPL 2.1 or later (LGPL-2.1.txt). Linked into libmpv.
 
@@ -33,8 +43,21 @@ HarfBuzz
 FriBidi
   License: LGPL 2.1 or later (LGPL-2.1.txt). Linked into libmpv through libass.
 
+SRT (libsrt)
+  License: MPL 2.0. A shared library, used by the player for SRT streams and
+  by FFmpeg's libsrt protocol. Its source is at the place named in SOURCES.txt.
+
+Mbed TLS
+  License: Apache 2.0 or GPL 2 or later, at the licensee's choice. Used under
+  Apache 2.0. Linked into libsrt for the SRT passphrase encryption.
+
 zlib
   License: zlib license. Windows package only. macOS uses the system zlib.
+
+libajantv2 (AJA NTV2 SDK)
+  Copyright (c) 2023 AJA Video Systems, Inc.
+  License: MIT. Linked with AnyPlay's C shim into the anyplay_aja library, which
+  reads AJA cards. AnyPlay does not ship the AJA driver.
 
 Atkinson Hyperlegible Next and Atkinson Hyperlegible Mono
   Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors.
@@ -47,6 +70,6 @@ Rust crates
   licenses. The full list comes from `cargo metadata` at the source revision
   named in SOURCES.txt.
 
-The MIT, ISC and zlib licenses require that their notices stay with copies of
+The MIT, ISC, zlib and Apache 2.0 licenses require that their notices stay with copies of
 the software. The upstream license files in the source archives named in
 SOURCES.txt carry the full copyright lines.

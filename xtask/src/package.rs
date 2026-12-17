@@ -13,6 +13,7 @@ pub const LIMIT_BYTES: u64 = 80_000_000;
 pub const NOTICE_FILES: &[(&str, &str)] = &[
     ("packaging/licenses/GPL-3.0.txt", "GPL-3.0.txt"),
     ("packaging/licenses/LGPL-2.1.txt", "LGPL-2.1.txt"),
+    ("packaging/licenses/LGPL-3.0.txt", "LGPL-3.0.txt"),
     (
         "packaging/licenses/THIRD-PARTY-NOTICES.txt",
         "THIRD-PARTY-NOTICES.txt",
@@ -192,6 +193,8 @@ pub fn sources_text(
     for (key, label) in [
         ("ffmpeg", "FFmpeg"),
         ("mpv", "mpv"),
+        ("libraw", "LibRaw"),
+        ("libheif", "libheif"),
         ("libplacebo", "libplacebo"),
         ("libass", "libass"),
         ("lcms2", "Little CMS"),
@@ -199,6 +202,9 @@ pub fn sources_text(
         ("harfbuzz", "HarfBuzz"),
         ("fribidi", "FriBidi"),
         ("zlib", "zlib"),
+        ("ajantv2", "libajantv2 (AJA NTV2 SDK)"),
+        ("srt", "SRT"),
+        ("mbedtls", "Mbed TLS"),
     ] {
         let Some(c) = t.get(key) else { continue };
         let version = c.get("version").and_then(|v| v.as_str()).unwrap_or("?");
@@ -377,6 +383,8 @@ mod tests {
             "HarfBuzz",
             "FriBidi",
             "zlib",
+            "libajantv2 (AJA NTV2 SDK) 18.0.0",
+            "https://github.com/aja-video/libajantv2.git",
             "https://github.com/meyerproinc/anyplay\n",
             "revision abc123",
             "ffmpeg-9.1.tar.xz",

@@ -10,12 +10,12 @@ use anyplay_meters::parse::LoudnessSource;
 use anyplay_meters::scan::{ChannelScan, LoudnessScan, ScanError, ScanOutcome, SourceScan};
 use anyplay_player::video_info::{Decoder, VideoReport};
 use anyplay_probe::{
-    BitrateStats, FrameRateType, KeyframeInterval, MediaInfo, PacketScan, PlayerColor, ProbeError,
-    ScanKind, TrackScan, VideoScan, parse_ffprobe,
+    BitrateStats, FrameGap, FrameRateType, KeyframeInterval, MediaInfo, PacketScan, PlayerColor,
+    ProbeError, ScanKind, TrackScan, VideoScan, parse_ffprobe,
 };
-use anyplay_ui::model::{Fault, FaultKind, Field, Job, Level};
+use anyplay_ui::model::{EventKind, Fault, FaultKind, Field, Job, Level};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -62,6 +62,8 @@ struct Fake {
     packet_calls: AtomicUsize,
     loudness_calls: AtomicUsize,
     loudness_fails: bool,
+    /// Holes in the video times that the packet scan reports.
+    gaps: Vec<FrameGap>,
 }
 
 impl Fake {
@@ -73,7 +75,14 @@ impl Fake {
             packet_calls: AtomicUsize::new(0),
             loudness_calls: AtomicUsize::new(0),
             loudness_fails: false,
+            gaps: Vec::new(),
         })
+    }
+
+    fn gapped(header: Header, gaps: Vec<FrameGap>) -> Arc<Self> {
+        let mut f = Arc::try_unwrap(Self::new(header)).ok().unwrap();
+        f.gaps = gaps;
+        Arc::new(f)
     }
 
     fn failing_loudness(header: Header) -> Arc<Self> {
@@ -88,7 +97,7 @@ impl Fake {
     }
 }
 
-fn scan() -> PacketScan {
+fn scan(gaps: &[FrameGap]) -> PacketScan {
     PacketScan {
         tracks: vec![TrackScan {
             stream_index: 0,
@@ -113,6 +122,7 @@ fn scan() -> PacketScan {
                 }),
                 frame_rate_type: Some(FrameRateType::Constant),
                 untimed_frames: 0,
+                gaps: gaps.to_vec(),
             }),
         }],
         bad_lines: 0,
@@ -140,6 +150,7 @@ fn loudness_scan() -> LoudnessScan {
         clips: Vec::new(),
         clips_truncated: false,
         channels_not_shown: 0,
+        series: Default::default(),
     }
 }
 
@@ -163,12 +174,13 @@ impl Tools for Fake {
         &self,
         _: &Path,
         _: Option<f64>,
+        _: Option<(f64, f64)>,
         _: &CancelToken,
         progress: &mut dyn FnMut(u8),
     ) -> Result<PacketScan, ProbeError> {
         self.packet_calls.fetch_add(1, Ordering::SeqCst);
         progress(50);
-        Ok(scan())
+        Ok(scan(&self.gaps))
     }
 
     fn loudness(
@@ -189,6 +201,8 @@ impl Tools for Fake {
 }
 
 struct FakePlayer {
+    /// Frames dropped since RESET, as mpv counts them.
+    drops: Arc<AtomicU64>,
     report: Option<VideoReport>,
     commands: Arc<Mutex<Vec<String>>>,
 }
@@ -214,11 +228,20 @@ impl Player for FakePlayer {
             }],
             channels: Vec::new(),
             channels_not_shown: 0,
+            events: Vec::new(),
+            uncounted_events: Vec::new(),
             loudness: None,
             source: LoudnessSource::Pair,
         })
     }
-    fn audio_command(&mut self, _: AudioCmd) {}
+    fn audio_command(&mut self, cmd: AudioCmd) {
+        if matches!(cmd, AudioCmd::Reset) {
+            self.drops.store(0, Ordering::SeqCst);
+        }
+    }
+    fn dropped_frames(&self) -> u64 {
+        self.drops.load(Ordering::SeqCst)
+    }
     fn video_report(&mut self) -> Option<VideoReport> {
         self.report.clone()
     }
@@ -256,11 +279,20 @@ fn temp_file(name: &str) -> PathBuf {
 }
 
 fn session(tools: Arc<Fake>, report: Option<VideoReport>) -> (Session, Arc<Mutex<Vec<String>>>) {
+    session_with_drops(tools, report, Arc::default())
+}
+
+fn session_with_drops(
+    tools: Arc<Fake>,
+    report: Option<VideoReport>,
+    drops: Arc<AtomicU64>,
+) -> (Session, Arc<Mutex<Vec<String>>>) {
     let commands: Arc<Mutex<Vec<String>>> = Arc::default();
     let c = commands.clone();
     let s = Session::with_tools(
         Box::new(move || {
             Ok(Box::new(FakePlayer {
+                drops: drops.clone(),
                 report: report.clone(),
                 commands: c.clone(),
             }) as Box<dyn Player>)
@@ -325,7 +357,7 @@ fn picture_does_not_wait_for_probe() {
     assert_eq!(v.tabs.video.tracks.len(), 1);
     assert_eq!(
         v.summary.as_deref(),
-        Some("QuickTime / MOV · 00:00:10 · 6.2 MB")
+        Some("QuickTime / MOV  \u{2009}  00:00:10  \u{2009}  6.2 MB")
     );
 }
 
@@ -361,7 +393,13 @@ fn probe_failure_gives_fault() {
 }
 
 fn finished(s: &mut Session) -> bool {
-    !matches!(s.file_view(false).job, Job::Running { .. })
+    if matches!(s.file_view(false).job, Job::Running { .. }) {
+        return false;
+    }
+    // The job can end between a poll and this check, so one poll more applies its results (the
+    // frame times) before a test reads them.
+    s.poll();
+    true
 }
 
 #[test]
@@ -383,7 +421,7 @@ fn measure_starts_two_jobs() {
             .any(|r| r.value == Field::Measured("250".into()))
     );
     assert_eq!(v.tabs.audio.channel_peaks.len(), 2);
-    assert_eq!(v.tabs.audio.sources[0].source, "TRACK 1 · STEREO");
+    assert_eq!(v.tabs.audio.sources[0].source, "TRACK 1  \u{2009}  STEREO");
     // The scan gave the exact frame times, and the frame type is a fact.
     assert!(s.time.scan_times.is_some());
     assert_eq!(
@@ -416,11 +454,7 @@ fn measure_one_fails_other_continues() {
         panic!("{:?}", v.job)
     };
     assert_eq!(reason, "Invalid data found when processing input");
-    assert!(
-        v.faults
-            .iter()
-            .any(|f| f.kind == FaultKind::MeasurementFailed)
-    );
+    assert!(v.faults.iter().any(|f| f.kind == FaultKind::AnalysisFailed));
     // The packet results arrived.
     assert!(v.tabs.file.measured.is_some());
     assert!(v.tabs.audio.channel_peaks.is_empty());
@@ -428,11 +462,7 @@ fn measure_one_fails_other_continues() {
     s.cancel_measure();
     let v = s.file_view(false);
     assert_eq!(v.job, Job::Idle);
-    assert!(
-        !v.faults
-            .iter()
-            .any(|f| f.kind == FaultKind::MeasurementFailed)
-    );
+    assert!(!v.faults.iter().any(|f| f.kind == FaultKind::AnalysisFailed));
 }
 
 #[test]
@@ -463,16 +493,16 @@ fn color_assumed_comes_from_untagged_file_only_with_a_player_value() {
         .unwrap();
     assert_eq!(primaries.value, Field::NotSet);
     assert_eq!(primaries.assumed.as_deref(), Some("BT.709"));
-    assert_eq!(v.picture_badges_caution(), vec![true, true, false]);
+    assert!(v.assumed_tag());
 
-    // Tagged: no fault, and the badges are plain.
+    // Tagged: no fault, and no tag.
     let mut s = opened(
         Fake::new(Header::Ok(media(true, true))),
         player_report(true),
     );
     let v = s.file_view(false);
     assert!(!v.faults.iter().any(|f| f.kind == FaultKind::ColorAssumed));
-    assert_eq!(v.picture_badges_caution(), vec![false, false, false]);
+    assert!(!v.assumed_tag());
 
     // Before the player has decided anything, an untagged file is not yet assumed.
     let mut s = opened(
@@ -488,27 +518,177 @@ fn color_assumed_comes_from_untagged_file_only_with_a_player_value() {
 }
 
 trait Caution {
-    fn picture_badges_caution(&self) -> Vec<bool>;
+    fn assumed_tag(&self) -> bool;
 }
 
 impl Caution for anyplay_app::session::FileView {
-    fn picture_badges_caution(&self) -> Vec<bool> {
-        self.badges.iter().map(|b| b.caution).collect()
+    fn assumed_tag(&self) -> bool {
+        let color = self.fact_strip.cell(anyplay_ui::model::FactId::Color);
+        color
+            .tags
+            .iter()
+            .any(|t| t.text == anyplay_ui::labels::ASSUMED)
     }
 }
 
 #[test]
-fn hdr_is_a_badge_not_a_fault() {
+fn hdr_is_a_tag_not_a_fault() {
     let m = media(false, true);
     let mut r = player_report(true).unwrap();
     r.color.transfer = Some("pq".into());
     r.tone_mapped = true;
-    let badges = info::badges(Some(&m), Some(&r));
-    let hdr = badges.last().unwrap();
+    let facts = info::Facts {
+        media: Some(&m),
+        report: Some(&r),
+        ..info::Facts::default()
+    };
+    let color = info::fact_strip(&facts).cell(anyplay_ui::model::FactId::Color);
+    let hdr = color.tags.last().unwrap();
     assert_eq!(hdr.text, anyplay_ui::labels::HDR_TONE_MAPPED);
-    assert!(hdr.caution);
+    assert!(anyplay_ui::caution::is_caution_value(&hdr.text));
     let list = faults::build(&FaultInputs::default());
     assert!(list.is_empty());
+}
+
+fn strip_text(strip: &anyplay_ui::model::FactStrip, id: anyplay_ui::model::FactId) -> String {
+    match strip.cell(id).value {
+        anyplay_ui::model::FactValue::Text(t) => t,
+        other => format!("{other:?}"),
+    }
+}
+
+#[test]
+fn fact_strip_cells_come_from_the_header() {
+    use anyplay_ui::model::FactId::*;
+    let m = media(true, true);
+    let strip = info::fact_strip(&info::Facts {
+        media: Some(&m),
+        ..info::Facts::default()
+    });
+    assert_eq!(strip_text(&strip, Codec), "H.264");
+    assert_eq!(strip_text(&strip, FrameSize), "1920\u{d7}1080");
+    assert_eq!(strip_text(&strip, FrameRate), "25 fps");
+    assert_eq!(strip_text(&strip, Scan), "PROGRESSIVE");
+    assert_eq!(strip_text(&strip, Color), "BT.709 LIMITED SDR");
+    assert_eq!(strip_text(&strip, Audio), "2 CH 48 kHz 24 bit");
+    assert_eq!(strip_text(&strip, Duration), "00:00:10:00");
+    assert_eq!(strip_text(&strip, BitRate), "5.0 Mb/s");
+
+    let silent = media(false, true);
+    let strip = info::fact_strip(&info::Facts {
+        media: Some(&silent),
+        ..info::Facts::default()
+    });
+    assert_eq!(strip_text(&strip, Audio), anyplay_ui::labels::NO_AUDIO);
+}
+
+#[test]
+fn fact_strip_frame_rate_shows_the_analyzed_value() {
+    use anyplay_ui::model::FactId::FrameRate;
+    let m = media(false, true);
+    let mut measured = scan(&[]);
+    // The header says 25 fps. The file has 24 frames in each second.
+    if let Some(v) = measured.tracks[0].video.as_mut() {
+        v.frame_times = (0..240).map(|i| f64::from(i) / 24.0).collect();
+        v.frame_count = 240;
+    }
+    let before = info::fact_strip(&info::Facts {
+        media: Some(&m),
+        ..info::Facts::default()
+    });
+    assert_eq!(strip_text(&before, FrameRate), "25 fps");
+    let after = info::fact_strip(&info::Facts {
+        media: Some(&m),
+        scan: Some(&measured),
+        ..info::Facts::default()
+    });
+    assert_eq!(strip_text(&after, FrameRate), "24 fps");
+    // Too few timed frames measure nothing, so the header value stays.
+    if let Some(v) = measured.tracks[0].video.as_mut() {
+        v.frame_times.truncate(2);
+    }
+    let short = info::fact_strip(&info::Facts {
+        media: Some(&m),
+        scan: Some(&measured),
+        ..info::Facts::default()
+    });
+    assert_eq!(strip_text(&short, FrameRate), "25 fps");
+}
+
+#[test]
+fn fact_strip_frame_rate_adds_the_live_rate_and_slow() {
+    use anyplay_player::video_info::LiveRate;
+    use anyplay_ui::labels;
+    use anyplay_ui::model::FactId::FrameRate;
+    use anyplay_ui::model::{FactTag, FactValue};
+    let m = media(false, true);
+    let strip = |live| {
+        info::fact_strip(&info::Facts {
+            media: Some(&m),
+            live_rate: live,
+            ..info::Facts::default()
+        })
+    };
+    let cell = |s: &anyplay_ui::model::FactStrip| s.cell(FrameRate);
+    let ok = cell(&strip(Some(LiveRate {
+        measured: 24.96,
+        slow: false,
+    })));
+    assert_eq!(
+        ok.value,
+        FactValue::Rate {
+            nominal: "25 fps".into(),
+            measured: "25.0".into(),
+            slow: false
+        }
+    );
+    assert!(ok.tags.is_empty());
+    let slow = cell(&strip(Some(LiveRate {
+        measured: 19.0,
+        slow: true,
+    })));
+    assert!(matches!(slow.value, FactValue::Rate { slow: true, .. }));
+    assert_eq!(slow.tags, [FactTag::new(labels::SLOW)]);
+    assert_eq!(strip_text(&strip(None), FrameRate), "25 fps");
+}
+
+#[test]
+fn fact_strip_dashes_follow_the_probe() {
+    use anyplay_ui::model::{FactId, FactValue};
+    // Not back yet: no header to blame. Failed: the header does not give it.
+    let waiting = info::fact_strip(&info::Facts::default());
+    assert_eq!(waiting.cell(FactId::Codec).value, FactValue::NoHeader);
+    let failed = info::fact_strip(&info::Facts {
+        probe_failed: true,
+        ..info::Facts::default()
+    });
+    assert_eq!(failed.cell(FactId::Codec).value, FactValue::NotInHeader);
+    // A track without a size is a missing value in a file that has a header.
+    let m = media(false, true);
+    let mut no_size = m.clone();
+    if let Some(anyplay_probe::TrackDetail::Video(v)) =
+        no_size.tracks.first_mut().map(|t| &mut t.detail)
+    {
+        v.width = None;
+    }
+    let strip = info::fact_strip(&info::Facts {
+        media: Some(&no_size),
+        ..info::Facts::default()
+    });
+    assert_eq!(strip.cell(FactId::FrameSize).value, FactValue::NotInHeader);
+}
+
+#[test]
+fn live_strip_gives_the_mode_and_no_header_for_the_rest() {
+    use anyplay_ui::model::{FactId, FactValue};
+    let strip = info::live_fact_strip(Some(anyplay_capture::Mode {
+        width: 1920,
+        height: 1080,
+        fps: 29.97,
+    }));
+    assert_eq!(strip_text(&strip, FactId::FrameSize), "1920\u{d7}1080");
+    assert_eq!(strip_text(&strip, FactId::FrameRate), "29.97 fps");
+    assert_eq!(strip.cell(FactId::Codec).value, FactValue::NoHeader);
 }
 
 fn kinds(list: &[Fault]) -> Vec<FaultKind> {
@@ -540,19 +720,24 @@ fn fault_list_complete() {
     let list = faults::build(&FaultInputs {
         probe_failed: true,
         color_assumed: true,
-        dropped_frames: 4,
-        dropped_first_time: Some(2.0),
+        file_gaps: &[anyplay_probe::FrameGap {
+            time: 2.0,
+            missing: 3,
+        }],
         player_faults: &player,
         measurement_failed: true,
     });
     let expected = [
         (Fault::new(FaultKind::StatsNotAvailable), Level::Caution),
         (Fault::new(FaultKind::ColorAssumed), Level::Caution),
-        (Fault::at(FaultKind::DroppedFrames, 2.0), Level::Caution),
+        (
+            Fault::at(FaultKind::FramesMissingInFile, 2.0),
+            Level::Caution,
+        ),
         // The first decode error time.
         (Fault::at(FaultKind::DecodeError, 3.0), Level::Warning),
         (Fault::new(FaultKind::CannotReadFile), Level::Warning),
-        (Fault::new(FaultKind::MeasurementFailed), Level::Warning),
+        (Fault::new(FaultKind::AnalysisFailed), Level::Warning),
     ];
     for (fault, level) in &expected {
         assert!(list.contains(fault), "{fault:?} missing from {list:?}");
@@ -569,6 +754,7 @@ fn fault_list_complete() {
         channel: 1,
         start_s: 1.5,
         end_s: 1.7,
+        peak_db: -0.02,
     });
     let marks = faults::marks(&list, Some(&scan));
     let at: Vec<f64> = marks.iter().map(|m| m.seconds).collect();
@@ -742,4 +928,91 @@ fn normal_file_has_no_faults() {
     let f = faults_after(&file, 3.0);
     let _ = std::fs::remove_file(&file);
     assert!(f.is_empty(), "{f:?}");
+}
+
+#[test]
+fn metadata_tab_lists_everything_the_probe_reads() {
+    let json = include_str!("../../probe/tests/fixtures/rotated_chapters.json");
+    let media = parse_ffprobe(json).unwrap();
+    let tab = info::metadata_tab(&media);
+    let rows = |section: &str, group: &str| -> Vec<(String, String)> {
+        tab.groups
+            .iter()
+            .filter(|g| g.section == section && g.name == group)
+            .flat_map(|g| g.tags.clone())
+            .collect()
+    };
+    let has = |rows: &[(String, String)], key: &str, value: &str| {
+        rows.iter().any(|(k, v)| k == key && v == value)
+    };
+    // The format: its plain fields and its tags.
+    assert!(has(&rows("FORMAT", ""), "probe_score", "100"));
+    assert!(has(
+        &rows("FORMAT", "TAGS"),
+        "com.apple.quicktime.model",
+        "Camera A"
+    ));
+    // A track: fields, tags, every disposition flag and the side data.
+    let video = anyplay_ui::labels::track(1, anyplay_ui::labels::TAB_VIDEO);
+    assert!(has(&rows(&video, ""), "time_base", "1/15360"));
+    assert!(has(&rows(&video, "TAGS"), "handler_name", "VideoHandler"));
+    assert!(has(&rows(&video, "DISPOSITION"), "default", "1"));
+    assert!(has(&rows(&video, "DISPOSITION"), "forced", "0"));
+    let side = rows(&video, "SIDE DATA");
+    let keys: Vec<_> = side.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(keys, ["display_matrix", "content_light_level_metadata"]);
+    assert!(side[0].1.contains("rotation=-90"));
+    assert!(side[1].1.contains("max_content=900"));
+    // The timecode track and the chapters.
+    assert!(has(&rows("TIMECODE", ""), "track 2", "10:00:00;00"));
+    assert!(has(&rows("CHAPTER 1", "TAGS"), "title", "Cold open"));
+    assert!(has(&rows("CHAPTER 1", ""), "time_base", "1/1000"));
+    assert!(has(&rows("CHAPTER 2", ""), "end_time", "9.000000"));
+    // A chapter with no tags has no empty TAGS group.
+    assert!(rows("CHAPTER 2", "TAGS").is_empty());
+    assert_eq!(tab.raw_json, json);
+}
+
+#[test]
+fn reset_clears_player_drops_and_keeps_file_gaps() {
+    let gap = FrameGap {
+        time: 3.0,
+        missing: 2,
+    };
+    let tools = Fake::gapped(Header::Ok(media(true, true)), vec![gap]);
+    let drops = Arc::new(AtomicU64::new(0));
+    let (mut s, _) = session_with_drops(tools, None, drops.clone());
+    s.open(&temp_file("reset-drops"));
+    wait(&mut s, "the probe", |s| s.media().is_some());
+    s.measure_file();
+    wait(&mut s, "the jobs", finished);
+
+    drops.store(6, Ordering::SeqCst);
+    let v = s.file_view(false);
+    let kinds =
+        |v: &anyplay_app::session::FileView| v.events.iter().map(|e| e.kind).collect::<Vec<_>>();
+    assert_eq!(v.tabs.video.player_dropped_frames, 6);
+    assert_eq!(v.tabs.video.file_missing_frames, Some(2));
+    assert!(kinds(&v).contains(&EventKind::PlayerDroppedFrames));
+    assert!(kinds(&v).contains(&EventKind::FramesMissingInFile));
+    // The player drop is no fault. The hole is one.
+    assert!(
+        v.faults
+            .iter()
+            .all(|f| f.kind == FaultKind::FramesMissingInFile)
+    );
+
+    s.reset_meters();
+    let v = s.file_view(false);
+    assert_eq!(v.tabs.video.player_dropped_frames, 0);
+    assert!(!kinds(&v).contains(&EventKind::PlayerDroppedFrames));
+    assert_eq!(v.tabs.video.file_missing_frames, Some(2));
+    assert_eq!(v.faults, [Fault::at(FaultKind::FramesMissingInFile, 3.0)]);
+    let gaps: Vec<_> = v
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::FramesMissingInFile)
+        .map(|e| (e.start, e.data.frames))
+        .collect();
+    assert_eq!(gaps, [(3.0, Some(2))]);
 }

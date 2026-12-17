@@ -16,6 +16,10 @@ pub const SPEEDS: [u32; 4] = [1, 2, 4, 8];
 /// Audio plays with pitch correction up to this speed (SPEC section 4.3).
 pub const MAX_AUDIO_SPEED: u32 = 2;
 
+/// Range of a speed set from the speed button (SPEC section 4.3).
+pub const MIN_SET_SPEED: f32 = 0.25;
+pub const MAX_SET_SPEED: f32 = 4.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shuttle {
     Stopped,
@@ -24,27 +28,54 @@ pub enum Shuttle {
 }
 
 fn faster(speed: u32) -> u32 {
+    faster_than(speed as f32)
+}
+
+/// The next shuttle step above a speed, so L from 0.5x goes to 1x.
+fn faster_than(speed: f32) -> u32 {
     SPEEDS
         .iter()
         .copied()
-        .find(|&s| s > speed)
+        .find(|&s| s as f32 > speed)
         .unwrap_or(*SPEEDS.last().unwrap())
 }
 
+/// The next shuttle step below a speed, or `None` when nothing is slower.
+fn slower_than(speed: f32) -> Option<u32> {
+    SPEEDS.iter().copied().rfind(|&s| (s as f32) < speed)
+}
+
+/// The shuttle step at or below a set speed. Only bookkeeping: mpv gets the set speed.
+fn step_at(speed: f32) -> u32 {
+    SPEEDS
+        .iter()
+        .copied()
+        .rfind(|&s| s as f32 <= speed)
+        .unwrap_or(SPEEDS[0])
+}
+
+/// One step slower in the same direction, or a stop when nothing is slower.
+fn slowed(speed: f32, direction: fn(u32) -> Shuttle) -> Shuttle {
+    slower_than(speed).map_or(Shuttle::Stopped, direction)
+}
+
 impl Shuttle {
-    /// L: forward at 1x, then each press doubles up to 8x. From backward it starts at 1x.
+    /// L: forward at 1x, then each press doubles up to 8x. During a backward play it slows
+    /// that play, stops it at 1x, and the press after the stop plays forward.
     pub fn press_l(self) -> Shuttle {
         match self {
+            Shuttle::Stopped => Shuttle::Forward(1),
             Shuttle::Forward(s) => Shuttle::Forward(faster(s)),
-            _ => Shuttle::Forward(1),
+            Shuttle::Backward(s) => slowed(s as f32, Shuttle::Backward),
         }
     }
 
     /// J: the same, backward.
     pub fn press_j(self) -> Shuttle {
         match self {
+            Shuttle::Stopped => Shuttle::Backward(1),
             Shuttle::Backward(s) => Shuttle::Backward(faster(s)),
-            _ => Shuttle::Backward(1),
+            Shuttle::Forward(s) => slowed(s as f32, Shuttle::Forward),
         }
     }
 
@@ -79,23 +110,37 @@ impl Shuttle {
 }
 
 /// Turns a stream of seek requests into few mpv seeks that end on the last request.
-/// A seek goes out when the last one was long enough ago and mpv has finished it (or too long has
-/// passed to wait for it).
+/// Only the newest request waits; an older one is dropped. A seek goes out when the last one
+/// was long enough ago and mpv has finished it. A seek in flight is never cut short for another
+/// scrub step: a seek that takes longer than the step rate would otherwise be cancelled every
+/// time and the picture would never change until the pointer lifts.
 #[derive(Debug, Default)]
 pub struct SeekCoalescer {
     pending: Option<f64>,
+    /// The waiting seek is a scrub step or a shuttle chase, not a click or a release.
+    pending_scrub: bool,
     last_issue: Option<f64>,
     in_flight: bool,
+    /// The seek in flight was a scrub step or a shuttle chase.
+    flight_scrub: bool,
 }
 
 impl SeekCoalescer {
-    /// At most 25 seeks a second.
-    pub const MIN_INTERVAL: f64 = 0.04;
-    /// A lost `PlaybackRestart` must not block scrubbing for good.
-    pub const MAX_WAIT: f64 = 0.25;
+    /// At most 60 seeks a second. The wait for `PlaybackRestart` is the real limit.
+    pub const MIN_INTERVAL: f64 = 0.016;
+    /// Only a lost `PlaybackRestart` ends a wait: a UHD seek of a long GOP takes seconds.
+    pub const MAX_WAIT: f64 = 3.0;
 
+    /// A click or a release: the final target, so it replaces a scrub step in flight.
     pub fn request(&mut self, target: f64) {
         self.pending = Some(target);
+        self.pending_scrub = false;
+    }
+
+    /// One step of a drag or of a shuttle: a newer step makes an older one stale.
+    pub fn request_scrub(&mut self, target: f64) {
+        self.pending = Some(target);
+        self.pending_scrub = true;
     }
 
     /// The seek to send now, if any.
@@ -103,13 +148,18 @@ impl SeekCoalescer {
         let target = self.pending?;
         if let Some(last) = self.last_issue {
             let since = now - last;
-            if since < Self::MIN_INTERVAL || (self.in_flight && since < Self::MAX_WAIT) {
+            // mpv drops the seek in flight when a new one arrives. A final target may do that to a
+            // scrub step, which only costs a picture the operator no longer wants.
+            let preempts = !self.pending_scrub && self.flight_scrub;
+            if since < Self::MIN_INTERVAL || (self.in_flight && since < Self::MAX_WAIT && !preempts)
+            {
                 return None;
             }
         }
         self.pending = None;
         self.last_issue = Some(now);
         self.in_flight = true;
+        self.flight_scrub = self.pending_scrub;
         Some(target)
     }
 
@@ -122,10 +172,26 @@ impl SeekCoalescer {
         self.pending.is_some()
     }
 
+    /// A seek waits to go out or is in flight.
+    pub fn busy(&self) -> bool {
+        self.pending.is_some() || self.in_flight
+    }
+
     pub fn clear(&mut self) {
         self.pending = None;
         self.in_flight = false;
     }
+}
+
+/// How a scrub drag seeks (SPEC 7.12). The release always seeks exact.
+/// SPEED: keyframe seeks. QUALITY: exact seeks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrubMode {
+    /// Keyframe seeks while the pointer drags: smooth on a large file, a nearby frame.
+    #[default]
+    Speed,
+    /// Exact seeks all the way.
+    Quality,
 }
 
 /// The mpv calls that transport makes.
@@ -151,12 +217,23 @@ impl Backend for Core {
 pub struct Transport {
     shuttle: Shuttle,
     seeks: SeekCoalescer,
+    scrub_mode: ScrubMode,
+    /// Kind of the waiting seek in `seeks`; the latest request decides.
+    next_exact: bool,
+    /// Magnitude set from the speed button. `None` plays at the shuttle step. J and L clear it,
+    /// STOP keeps it for the next PLAY.
+    set_speed: Option<f32>,
     /// Seconds in one frame of the loaded file.
     frame_s: Option<f64>,
     /// Backward shuttle: the playhead that the seeks chase.
     back_pos: f64,
+    /// The seek target that the chase asked for last. The same frame is not asked for twice: a
+    /// 1x backward play moves less than a frame between two ticks.
+    last_chase: Option<f64>,
     last_tick: Option<f64>,
     seeks_sent: u64,
+    /// IN and OUT in seconds while the loop is on. A forward play from outside it starts at IN.
+    loop_range: Option<(f64, f64)>,
 }
 
 impl Default for Transport {
@@ -170,10 +247,15 @@ impl Transport {
         Transport {
             shuttle: Shuttle::Stopped,
             seeks: SeekCoalescer::default(),
+            scrub_mode: ScrubMode::default(),
+            next_exact: true,
+            set_speed: None,
             frame_s: None,
             back_pos: 0.0,
+            last_chase: None,
             last_tick: None,
             seeks_sent: 0,
+            loop_range: None,
         }
     }
 
@@ -186,8 +268,21 @@ impl Transport {
         self.shuttle
     }
 
+    /// Sound is on only for forward play up to 2x, also at a set speed.
     pub fn audio_on(&self) -> bool {
-        self.shuttle.audio_on()
+        matches!(self.shuttle, Shuttle::Forward(_)) && self.magnitude() <= MAX_AUDIO_SPEED as f32
+    }
+
+    fn magnitude(&self) -> f32 {
+        self.set_speed.unwrap_or(self.shuttle.speed() as f32)
+    }
+
+    /// The speed the readout shows. Negative is backward. While stopped it is the speed of the next PLAY.
+    pub fn speed(&self) -> f32 {
+        match self.shuttle {
+            Shuttle::Backward(_) => -self.magnitude(),
+            _ => self.magnitude(),
+        }
     }
 
     pub fn frame_duration(&self) -> Option<f64> {
@@ -202,8 +297,10 @@ impl Transport {
     /// Resets for a new file and reads its frame duration.
     pub fn file_loaded(&mut self, b: &impl Backend) {
         self.shuttle = Shuttle::Stopped;
+        self.set_speed = None;
         self.seeks.clear();
         self.last_tick = None;
+        self.loop_range = None;
         self.frame_s = b
             .property_f64("container-fps")
             .or_else(|| b.property_f64("estimated-vf-fps"))
@@ -211,16 +308,103 @@ impl Transport {
             .map(|f| 1.0 / f);
     }
 
+    /// Sets the loop between IN and OUT, or clears it. mpv wraps at OUT only on a play that
+    /// passes it, so `set` seeks to IN when a play starts outside the range.
+    pub fn set_loop(&mut self, b: &impl Backend, range: Option<(f64, f64)>) -> Result<(), Error> {
+        self.loop_range = range.filter(|(a, o)| a.is_finite() && o.is_finite() && a < o);
+        match self.loop_range {
+            Some((a, o)) => {
+                b.set_property("ab-loop-a", &format!("{a:.6}"))?;
+                b.set_property("ab-loop-b", &format!("{o:.6}"))
+            }
+            None => {
+                b.set_property("ab-loop-a", "no")?;
+                b.set_property("ab-loop-b", "no")
+            }
+        }
+    }
+
     pub fn press_l(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
-        self.set(b, self.shuttle.press_l(), now)
+        let new = match (self.shuttle, self.set_speed) {
+            (Shuttle::Forward(_), Some(m)) => Shuttle::Forward(faster_than(m)),
+            (Shuttle::Backward(_), Some(m)) => slowed(m, Shuttle::Backward),
+            (s, _) => s.press_l(),
+        };
+        self.set_speed = None;
+        self.set(b, new, now)
     }
 
     pub fn press_j(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
-        self.set(b, self.shuttle.press_j(), now)
+        let new = match (self.shuttle, self.set_speed) {
+            (Shuttle::Backward(_), Some(m)) => Shuttle::Backward(faster_than(m)),
+            (Shuttle::Forward(_), Some(m)) => slowed(m, Shuttle::Forward),
+            (s, _) => s.press_j(),
+        };
+        self.set_speed = None;
+        self.set(b, new, now)
     }
 
-    pub fn stop(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
+    /// PLAY: forward at the set speed, or 1x. Nothing changes during a forward play.
+    pub fn play(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
+        match self.shuttle {
+            Shuttle::Forward(_) => Ok(()),
+            Shuttle::Stopped => self.set(b, Shuttle::Forward(1), now),
+            Shuttle::Backward(_) => {
+                self.set_speed = None;
+                self.set(b, Shuttle::Forward(1), now)
+            }
+        }
+    }
+
+    /// The speed button. The sign picks the direction of a play that runs. While stopped the
+    /// speed waits for the next PLAY. Clamped to the set range; zero and NaN do nothing.
+    pub fn set_speed(&mut self, b: &impl Backend, speed: f32, now: f64) -> Result<(), Error> {
+        if !speed.is_finite() || speed == 0.0 {
+            return Ok(());
+        }
+        let m = speed.abs().clamp(MIN_SET_SPEED, MAX_SET_SPEED);
+        self.set_speed = Some(m);
+        let new = match self.shuttle {
+            Shuttle::Stopped => return Ok(()),
+            _ if speed < 0.0 => Shuttle::Backward(step_at(m)),
+            _ => Shuttle::Forward(step_at(m)),
+        };
+        self.set(b, new, now)
+    }
+
+    /// K. Never seeks, so a second press leaves the frame where it is.
+    pub fn pause(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
         self.set(b, self.shuttle.stop(), now)
+    }
+
+    /// The PAUSE button. A press while already stopped goes to the first frame (IN with a range)
+    /// and stays paused.
+    pub fn stop(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
+        let was_stopped = self.shuttle == Shuttle::Stopped;
+        self.set(b, self.shuttle.stop(), now)?;
+        if was_stopped {
+            self.seeks_sent += 1;
+            b.command(&["seek", &self.home(), "absolute+exact"])?;
+        }
+        Ok(())
+    }
+
+    /// Where a stop or a restart goes: IN while the loop is on, else the first frame.
+    fn home(&self) -> String {
+        match self.loop_range {
+            Some((a, _)) => format!("{a:.6}"),
+            None => "0".to_owned(),
+        }
+    }
+
+    /// The playhead is on the last frame. A frame and a half of slack covers the early aim of
+    /// a seek and a time-pos that rests on the end.
+    fn at_end(&self, b: &impl Backend) -> bool {
+        let (Some(pos), Some(duration)) = (b.property_f64("time-pos"), b.property_f64("duration"))
+        else {
+            return false;
+        };
+        duration > 0.0 && pos >= duration - 1.5 * self.frame_s.unwrap_or(0.04)
     }
 
     pub fn toggle(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
@@ -230,6 +414,7 @@ impl Transport {
     fn set(&mut self, b: &impl Backend, new: Shuttle, now: f64) -> Result<(), Error> {
         let old = self.shuttle;
         self.shuttle = new;
+        self.last_chase = None;
         if !matches!(new, Shuttle::Backward(_)) {
             // Seeks of a backward shuttle must not land after the stop or the forward play.
             self.seeks.clear();
@@ -240,9 +425,22 @@ impl Transport {
                 b.set_property("speed", "1")?;
                 b.set_property("mute", "no")?;
             }
-            Shuttle::Forward(s) => {
-                b.set_property("speed", &s.to_string())?;
-                b.set_property("mute", if new.audio_on() { "no" } else { "yes" })?;
+            Shuttle::Forward(_) => {
+                if !matches!(old, Shuttle::Forward(_)) {
+                    let restart = match self.loop_range {
+                        Some((a, o)) => {
+                            let at = b.property_f64("time-pos").unwrap_or(a);
+                            at < a || at >= o || self.at_end(b)
+                        }
+                        None => self.at_end(b),
+                    };
+                    if restart {
+                        self.seeks_sent += 1;
+                        b.command(&["seek", &self.home(), "absolute+exact"])?;
+                    }
+                }
+                b.set_property("speed", &self.magnitude().to_string())?;
+                b.set_property("mute", if self.audio_on() { "no" } else { "yes" })?;
                 b.set_property("pause", "no")?;
             }
             Shuttle::Backward(_) => {
@@ -270,25 +468,53 @@ impl Transport {
         }
     }
 
-    /// A scrub request. Many calls in a short time become a few seeks, and the last target is
-    /// always sent.
+    pub fn set_scrub_mode(&mut self, mode: ScrubMode) {
+        self.scrub_mode = mode;
+    }
+
+    /// A seek or scrub is waiting or in flight.
+    pub fn seeking(&self) -> bool {
+        self.seeks.busy()
+    }
+
+    /// An exact seek: a click, or the release of a scrub. Many calls in a short time become a
+    /// few seeks, and the last target is always sent.
     pub fn seek(&mut self, b: &impl Backend, t: f64, now: f64) -> Result<(), Error> {
+        self.request(t, true, false);
+        self.pump(b, now)
+    }
+
+    /// A seek while the pointer drags. SPEED asks for the nearest keyframe, which decodes far
+    /// less than an exact frame; the release then seeks exact.
+    pub fn scrub(&mut self, b: &impl Backend, t: f64, now: f64) -> Result<(), Error> {
+        self.request(t, self.scrub_mode == ScrubMode::Quality, true);
+        self.pump(b, now)
+    }
+
+    fn request(&mut self, t: f64, exact: bool, scrub: bool) {
+        self.last_chase = None;
         if matches!(self.shuttle, Shuttle::Backward(_)) {
             self.back_pos = t.max(0.0);
         }
-        self.seeks.request(self.aim(t));
-        self.pump(b, now)
+        self.next_exact = exact;
+        let target = if exact { self.aim(t) } else { t.max(0.0) };
+        if scrub {
+            self.seeks.request_scrub(target);
+        } else {
+            self.seeks.request(target);
+        }
     }
 
     /// Call on each UI update while the file is open. It sends a waiting seek and moves the
     /// backward shuttle.
     pub fn tick(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
-        if let Shuttle::Backward(s) = self.shuttle {
+        if let Shuttle::Backward(_) = self.shuttle {
             let dt = self.last_tick.map_or(0.0, |l| (now - l).max(0.0));
             self.last_tick = Some(now);
-            self.back_pos -= f64::from(s) * dt;
+            self.back_pos -= f64::from(self.magnitude()) * dt;
             if self.back_pos <= 0.0 {
                 self.back_pos = 0.0;
+                self.next_exact = true;
                 self.seeks.request(0.0);
                 self.pump(b, now)?;
                 // The start is reached: stop there. A rate-limited seek to 0 stays queued.
@@ -299,7 +525,12 @@ impl Transport {
                 }
                 return Ok(());
             }
-            self.seeks.request(self.aim(self.back_pos));
+            let aim = self.aim(self.back_pos);
+            if self.last_chase != Some(aim) {
+                self.last_chase = Some(aim);
+                self.next_exact = true;
+                self.seeks.request_scrub(aim);
+            }
         }
         self.pump(b, now)
     }
@@ -307,7 +538,12 @@ impl Transport {
     fn pump(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
         if let Some(t) = self.seeks.poll(now) {
             self.seeks_sent += 1;
-            b.command(&["seek", &format!("{t:.6}"), "absolute+exact"])?;
+            let how = if self.next_exact {
+                "absolute+exact"
+            } else {
+                "absolute+keyframes"
+            };
+            b.command(&["seek", &format!("{t:.6}"), how])?;
         }
         Ok(())
     }
@@ -324,7 +560,15 @@ impl Transport {
                 name,
                 value: PropValue::Flag(true),
             } if name == "eof-reached" && self.shuttle.is_playing() => {
-                self.set(b, Shuttle::Stopped, now)?;
+                match self.loop_range {
+                    // A loop whose OUT is the end of the file: mpv reaches the end first.
+                    Some((a, _)) if matches!(self.shuttle, Shuttle::Forward(_)) => {
+                        self.seeks_sent += 1;
+                        b.command(&["seek", &format!("{a:.6}"), "absolute+exact"])?;
+                        b.set_property("pause", "no")?;
+                    }
+                    _ => self.set(b, Shuttle::Stopped, now)?,
+                }
             }
             _ => {}
         }
@@ -349,6 +593,16 @@ impl Transport {
         b.command(&["seek", "0", "absolute+exact"])
     }
 
+    /// Return: the first frame of the file (not IN), and the play state and speed stay. A backward
+    /// play is at the start at once, so its next tick stops there.
+    pub fn restart(&mut self, b: &impl Backend, _now: f64) -> Result<(), Error> {
+        self.seeks.clear();
+        self.last_chase = None;
+        self.back_pos = 0.0;
+        self.seeks_sent += 1;
+        b.command(&["seek", "0", "absolute+exact"])
+    }
+
     /// Stops on the last frame. The file stays open (`keep-open`).
     pub fn go_to_end(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
         self.set(b, Shuttle::Stopped, now)?;
@@ -367,6 +621,7 @@ mod tests {
         log: RefCell<Vec<String>>,
         time_pos: f64,
         fps: f64,
+        duration: Option<f64>,
     }
 
     impl Backend for Mock {
@@ -382,6 +637,7 @@ mod tests {
             match name {
                 "time-pos" => Some(self.time_pos),
                 "container-fps" => Some(self.fps),
+                "duration" => self.duration,
                 _ => None,
             }
         }
@@ -444,9 +700,105 @@ mod tests {
     }
 
     #[test]
-    fn shuttle_direction_change_restarts_at_1x() {
-        assert_eq!(Shuttle::Forward(8).press_j(), Shuttle::Backward(1));
-        assert_eq!(Shuttle::Backward(4).press_l(), Shuttle::Forward(1));
+    fn forward_press_steps_1_2_4() {
+        let m = mock();
+        let mut t = Transport::new();
+        let mut seen = Vec::new();
+        for i in 0..4 {
+            t.press_l(&m, f64::from(i)).unwrap();
+            seen.push(t.speed());
+        }
+        assert_eq!(seen, [1.0, 2.0, 4.0, 8.0]);
+        assert_eq!(m.last_set("speed").as_deref(), Some("8"));
+    }
+
+    #[test]
+    fn backward_press_steps_in_reverse() {
+        let m = mock();
+        let mut t = Transport::new();
+        let mut seen = Vec::new();
+        for i in 0..4 {
+            t.press_j(&m, f64::from(i)).unwrap();
+            seen.push(t.speed());
+        }
+        assert_eq!(seen, [-1.0, -2.0, -4.0, -8.0]);
+    }
+
+    #[test]
+    fn opposite_press_slows_then_stops_then_reverses() {
+        // Forward at 4x, then J: 2x, 1x, stopped, and only then backward at 1x.
+        let m = mock();
+        let mut t = Transport::new();
+        for i in 0..3 {
+            t.press_l(&m, f64::from(i)).unwrap();
+        }
+        assert_eq!(t.shuttle(), Shuttle::Forward(4));
+        let mut seen = Vec::new();
+        for i in 0..4 {
+            t.press_j(&m, 3.0 + f64::from(i)).unwrap();
+            seen.push(t.shuttle());
+        }
+        assert_eq!(
+            seen,
+            [
+                Shuttle::Forward(2),
+                Shuttle::Forward(1),
+                Shuttle::Stopped,
+                Shuttle::Backward(1)
+            ]
+        );
+        // The same rule the other way.
+        t.press_j(&m, 8.0).unwrap();
+        t.press_j(&m, 9.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Backward(4));
+        let mut seen = Vec::new();
+        for i in 0..4 {
+            t.press_l(&m, 10.0 + f64::from(i)).unwrap();
+            seen.push(t.shuttle());
+        }
+        assert_eq!(
+            seen,
+            [
+                Shuttle::Backward(2),
+                Shuttle::Backward(1),
+                Shuttle::Stopped,
+                Shuttle::Forward(1)
+            ]
+        );
+    }
+
+    #[test]
+    fn opposite_press_from_a_set_speed_slows_below_it() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.press_l(&m, 0.0).unwrap();
+        t.set_speed(&m, 2.5, 0.0).unwrap();
+        t.press_j(&m, 1.0).unwrap();
+        assert_eq!(t.speed(), 2.0);
+        t.set_speed(&m, 0.5, 2.0).unwrap();
+        t.press_j(&m, 3.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped, "nothing is slower than 0.5x");
+        assert_eq!(t.speed(), 1.0, "a stop clears the set speed");
+    }
+
+    #[test]
+    fn pause_press_while_paused_plays_forward() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.toggle(&m, 0.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Forward(1));
+        t.toggle(&m, 1.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        assert_eq!(m.last_set("pause").as_deref(), Some("yes"));
+        t.toggle(&m, 2.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Forward(1));
+        // A backward play pauses too, and the next press goes forward.
+        t.press_j(&m, 3.0).unwrap();
+        t.press_j(&m, 3.5).unwrap();
+        t.toggle(&m, 4.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        t.toggle(&m, 5.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Forward(1));
     }
 
     #[test]
@@ -521,7 +873,8 @@ mod tests {
             t.tick(&m, now).unwrap();
         }
         assert!(m.seeks().len() <= 3, "seeks in 100 ms: {:?}", m.seeks());
-        // The last request still goes out, and it is the last one asked for.
+        // The last request still goes out once mpv has the picture, and it is the last one asked for.
+        t.on_event(&m, &Event::PlaybackRestart, 0.1).unwrap();
         for i in 0..10 {
             t.tick(&m, 0.1 + f64::from(i) * 0.05).unwrap();
         }
@@ -562,6 +915,147 @@ mod tests {
         c.request(2.0);
         assert_eq!(c.poll(0.01), None);
         assert_eq!(c.poll(SeekCoalescer::MIN_INTERVAL + 0.001), Some(2.0));
+    }
+
+    #[test]
+    fn scrub_drops_stale_seeks() {
+        let (m, mut t) = loaded();
+        t.scrub(&m, 1.0, 0.0).unwrap();
+        // The pointer keeps moving while the first seek runs: 50 steps, none goes out.
+        for i in 1..=50 {
+            t.scrub(&m, 1.0 + f64::from(i) * 0.1, f64::from(i) * 0.01)
+                .unwrap();
+        }
+        assert_eq!(m.seeks().len(), 1, "{:?}", m.seeks());
+        // When mpv has the first picture, only the newest step goes out.
+        t.on_event(&m, &Event::PlaybackRestart, 0.6).unwrap();
+        let seeks = m.seeks();
+        assert_eq!(seeks.len(), 2, "{seeks:?}");
+        assert_eq!(seeks[1], "seek 6.000000 absolute+keyframes");
+        // Nothing older is left behind it.
+        t.on_event(&m, &Event::PlaybackRestart, 0.7).unwrap();
+        assert_eq!(m.seeks().len(), 2);
+    }
+
+    #[test]
+    fn a_slow_scrub_seek_is_not_cut_short() {
+        let mut c = SeekCoalescer::default();
+        c.request_scrub(1.0);
+        assert_eq!(c.poll(0.0), Some(1.0));
+        c.request_scrub(2.0);
+        // A UHD seek of a long GOP: 1.5 s later it still runs, and a new step must not cancel it.
+        assert_eq!(c.poll(1.5), None);
+        c.restarted();
+        assert_eq!(c.poll(1.5), Some(2.0));
+    }
+
+    #[test]
+    fn a_release_replaces_a_scrub_step_in_flight() {
+        let mut c = SeekCoalescer::default();
+        c.request_scrub(1.0);
+        assert_eq!(c.poll(0.0), Some(1.0));
+        c.request(2.0);
+        assert_eq!(c.poll(SeekCoalescer::MIN_INTERVAL + 0.001), Some(2.0));
+        // Two clicks in a row still wait for each other.
+        c.request(3.0);
+        assert_eq!(c.poll(0.1), None);
+    }
+
+    #[test]
+    fn backward_chase_asks_once_for_each_frame() {
+        let (m, mut t) = loaded();
+        t.press_j(&m, 0.0).unwrap();
+        t.seek(&m, 5.0, 0.0).unwrap();
+        t.on_event(&m, &Event::PlaybackRestart, 0.02).unwrap();
+        // 60 ticks a second at 1x backward over one second: 25 frames of 25 fps, not 60 seeks.
+        for i in 1..=60 {
+            let now = f64::from(i) / 60.0;
+            t.tick(&m, now).unwrap();
+            t.on_event(&m, &Event::PlaybackRestart, now).unwrap();
+        }
+        let n = m.seeks().len();
+        assert!((24..=27).contains(&n), "{n} seeks: {:?}", m.seeks());
+        let targets: std::collections::HashSet<_> = m.seeks().into_iter().collect();
+        assert_eq!(targets.len(), n, "no frame twice");
+    }
+
+    fn loaded() -> (Mock, Transport) {
+        let m = mock();
+        let mut t = Transport::new();
+        t.file_loaded(&m);
+        (m, t)
+    }
+
+    #[test]
+    fn scrub_drag_uses_keyframe_seeks() {
+        let (m, mut t) = loaded();
+        for (i, x) in [1.0, 2.0, 3.0].into_iter().enumerate() {
+            t.scrub(&m, x, 1.0 + i as f64).unwrap();
+            t.on_event(&m, &Event::PlaybackRestart, 1.0 + i as f64)
+                .unwrap();
+        }
+        let seeks = m.seeks();
+        assert_eq!(seeks.len(), 3);
+        assert!(
+            seeks.iter().all(|s| s.ends_with("absolute+keyframes")),
+            "{seeks:?}"
+        );
+    }
+
+    #[test]
+    fn scrub_release_does_one_exact_seek() {
+        let (m, mut t) = loaded();
+        t.scrub(&m, 1.0, 1.0).unwrap();
+        t.on_event(&m, &Event::PlaybackRestart, 1.0).unwrap();
+        t.scrub(&m, 2.0, 1.1).unwrap();
+        t.on_event(&m, &Event::PlaybackRestart, 1.1).unwrap();
+        t.seek(&m, 2.5, 1.2).unwrap();
+        let exact: Vec<_> = m
+            .seeks()
+            .into_iter()
+            .filter(|s| s.ends_with("absolute+exact"))
+            .collect();
+        assert_eq!(exact.len(), 1, "{exact:?}");
+        assert!(exact[0].starts_with("seek 2.47"), "{exact:?}");
+    }
+
+    #[test]
+    fn coalescer_limits_hold_during_a_drag() {
+        let (m, mut t) = loaded();
+        t.scrub(&m, 1.0, 0.0).unwrap();
+        // Within the minimum interval nothing goes out, and only the last target is kept.
+        t.scrub(&m, 2.0, 0.01).unwrap();
+        t.scrub(&m, 3.0, 0.02).unwrap();
+        assert_eq!(m.seeks().len(), 1);
+        t.on_event(&m, &Event::PlaybackRestart, 0.01).unwrap();
+        t.tick(&m, 0.015).unwrap();
+        assert_eq!(m.seeks().len(), 1, "16 ms minimum");
+        t.tick(&m, 0.017).unwrap();
+        assert_eq!(m.seeks().len(), 2);
+        assert!(m.seeks()[1].starts_with("seek 3.0"));
+        // A lost restart does not block for ever: 3 s maximum wait.
+        t.scrub(&m, 4.0, 0.1).unwrap();
+        assert_eq!(m.seeks().len(), 2);
+        t.tick(&m, 2.0).unwrap();
+        assert_eq!(m.seeks().len(), 2);
+        t.tick(&m, 3.1).unwrap();
+        assert_eq!(m.seeks().len(), 3);
+    }
+
+    #[test]
+    fn scrub_setting_defaults_to_fast() {
+        assert_eq!(ScrubMode::default(), ScrubMode::Speed);
+        let (m, mut t) = loaded();
+        t.scrub(&m, 1.0, 0.0).unwrap();
+        assert!(m.seeks()[0].ends_with("keyframes"));
+    }
+
+    #[test]
+    fn scrub_setting_exact_uses_exact_seeks() {
+        let (m, mut t) = loaded();
+        t.set_scrub_mode(ScrubMode::Quality);
+        t.scrub(&m, 1.0, 0.0).unwrap();
+        assert!(m.seeks()[0].ends_with("absolute+exact"), "{:?}", m.seeks());
     }
 
     #[test]
@@ -625,5 +1119,348 @@ mod tests {
         assert_eq!(m.log.borrow().last().unwrap(), "frame-step");
         t.step_back(&m, 1.0).unwrap();
         assert_eq!(m.log.borrow().last().unwrap(), "frame-back-step");
+    }
+
+    #[test]
+    fn set_speed_sets_core_speed_and_mute() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.press_l(&m, 0.0).unwrap();
+        for (speed, mpv, mute) in [
+            (0.25, "0.25", "no"),
+            (1.75, "1.75", "no"),
+            (2.0, "2", "no"),
+            (2.25, "2.25", "yes"),
+            (4.0, "4", "yes"),
+        ] {
+            t.set_speed(&m, speed, 1.0).unwrap();
+            assert_eq!(m.last_set("speed").as_deref(), Some(mpv), "{speed}");
+            assert_eq!(m.last_set("mute").as_deref(), Some(mute), "{speed}");
+            assert_eq!(m.last_set("pause").as_deref(), Some("no"), "{speed}");
+            assert_eq!(t.speed(), speed);
+            assert_eq!(t.audio_on(), mute == "no");
+        }
+        // Out of range and not a number: clamped, or ignored.
+        t.set_speed(&m, 99.0, 2.0).unwrap();
+        assert_eq!(t.speed(), MAX_SET_SPEED);
+        t.set_speed(&m, 0.01, 2.0).unwrap();
+        assert_eq!(t.speed(), MIN_SET_SPEED);
+        t.set_speed(&m, f32::NAN, 2.0).unwrap();
+        t.set_speed(&m, 0.0, 2.0).unwrap();
+        assert_eq!(t.speed(), MIN_SET_SPEED);
+    }
+
+    #[test]
+    fn set_speed_while_stopped_waits_for_play() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.set_speed(&m, 0.5, 0.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped, "a speed alone does not play");
+        assert_eq!(
+            t.speed(),
+            0.5,
+            "the readout shows the speed for the next play"
+        );
+        assert_ne!(m.last_set("pause").as_deref(), Some("no"));
+        t.play(&m, 1.0).unwrap();
+        assert_eq!(m.last_set("speed").as_deref(), Some("0.5"));
+        assert_eq!(m.last_set("pause").as_deref(), Some("no"));
+        // STOP and Space keep it.
+        t.stop(&m, 2.0).unwrap();
+        assert_eq!(t.speed(), 0.5);
+        t.toggle(&m, 3.0).unwrap();
+        assert_eq!(m.last_set("speed").as_deref(), Some("0.5"));
+        assert!(t.shuttle().is_playing());
+        // PLAY during a forward play changes nothing.
+        t.play(&m, 4.0).unwrap();
+        assert_eq!(t.speed(), 0.5);
+        // A new file starts at 1x.
+        t.file_loaded(&m);
+        assert_eq!(t.speed(), 1.0);
+    }
+
+    #[test]
+    fn set_speed_backward_moves_the_playhead_at_that_rate() {
+        let m = Mock {
+            time_pos: 10.0,
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.file_loaded(&m);
+        t.press_j(&m, 0.0).unwrap();
+        t.set_speed(&m, -2.5, 0.0).unwrap();
+        assert_eq!(t.speed(), -2.5);
+        assert!(!t.audio_on());
+        t.tick(&m, 1.0).unwrap();
+        // 10 s less 2.5 s is frame 187, aimed a quarter frame early at 25 fps.
+        assert_eq!(m.seeks().last().unwrap(), "seek 7.470000 absolute+exact");
+        // A positive speed during a backward play plays forward.
+        t.set_speed(&m, 1.5, 2.0).unwrap();
+        assert!(matches!(t.shuttle(), Shuttle::Forward(_)));
+        assert_eq!(t.speed(), 1.5);
+        assert_eq!(m.last_set("speed").as_deref(), Some("1.5"));
+    }
+
+    #[test]
+    fn shuttle_keys_update_speed_readout() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.press_l(&m, 0.0).unwrap();
+        t.set_speed(&m, 0.5, 0.0).unwrap();
+        // L keeps its own steps: the next step above the set speed, then on up.
+        let mut seen = Vec::new();
+        for i in 0..4 {
+            t.press_l(&m, f64::from(i)).unwrap();
+            seen.push((t.speed(), m.last_set("speed").unwrap()));
+        }
+        let s = |v: f32, mpv: &str| (v, mpv.to_string());
+        assert_eq!(seen, [s(1.0, "1"), s(2.0, "2"), s(4.0, "4"), s(8.0, "8")]);
+        t.set_speed(&m, 1.5, 5.0).unwrap();
+        t.press_l(&m, 6.0).unwrap();
+        assert_eq!(t.speed(), 2.0);
+        // J slows the forward play to 1x, stops it, then goes backward. The readout follows each.
+        t.press_j(&m, 7.0).unwrap();
+        assert_eq!(t.speed(), 1.0);
+        assert!(t.shuttle().is_playing());
+        t.press_j(&m, 7.5).unwrap();
+        assert!(!t.shuttle().is_playing());
+        t.press_j(&m, 7.8).unwrap();
+        assert_eq!(t.speed(), -1.0);
+        t.press_j(&m, 8.0).unwrap();
+        assert_eq!(t.speed(), -2.0);
+        t.set_speed(&m, -1.25, 9.0).unwrap();
+        t.press_j(&m, 10.0).unwrap();
+        assert_eq!(t.speed(), -2.0);
+        t.stop(&m, 11.0).unwrap();
+        assert_eq!(t.speed(), 1.0);
+        // L from a held speed plays at 1x, as the PLAY row of SPEC 4.3 says.
+        t.set_speed(&m, 0.25, 12.0).unwrap();
+        t.press_l(&m, 13.0).unwrap();
+        assert_eq!(t.speed(), 1.0);
+    }
+
+    #[test]
+    fn loop_points_reach_mpv_and_clear() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.set_loop(&m, Some((10.0, 20.5))).unwrap();
+        assert_eq!(m.last_set("ab-loop-a").as_deref(), Some("10.000000"));
+        assert_eq!(m.last_set("ab-loop-b").as_deref(), Some("20.500000"));
+        t.set_loop(&m, None).unwrap();
+        assert_eq!(m.last_set("ab-loop-a").as_deref(), Some("no"));
+        assert_eq!(m.last_set("ab-loop-b").as_deref(), Some("no"));
+    }
+
+    #[test]
+    fn end_of_file_inside_a_loop_goes_back_to_in() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.set_loop(&m, Some((10.0, 100.0))).unwrap();
+        t.play(&m, 0.0).unwrap();
+        let eof = Event::Property {
+            name: "eof-reached".into(),
+            value: PropValue::Flag(true),
+        };
+        t.on_event(&m, &eof, 1.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Forward(1));
+        assert_eq!(m.last_set("pause").as_deref(), Some("no"));
+        t.set_loop(&m, None).unwrap();
+        t.on_event(&m, &eof, 2.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+    }
+
+    #[test]
+    fn play_outside_the_loop_starts_at_in() {
+        for (pos, starts_at_in) in [
+            (3.0, true),
+            (20.0, true),
+            (25.0, true),
+            (10.0, false),
+            (15.0, false),
+        ] {
+            let m = Mock {
+                time_pos: pos,
+                ..mock()
+            };
+            let mut t = Transport::new();
+            t.set_loop(&m, Some((10.0, 20.0))).unwrap();
+            t.play(&m, 0.0).unwrap();
+            let seeks = m.seeks();
+            if starts_at_in {
+                assert_eq!(seeks, ["seek 10.000000 absolute+exact"], "from {pos}");
+            } else {
+                assert!(seeks.is_empty(), "from {pos}");
+            }
+            assert_eq!(m.last_set("pause").as_deref(), Some("no"));
+        }
+        // With the loop off a play starts where it is.
+        let m = Mock {
+            time_pos: 3.0,
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.set_loop(&m, None).unwrap();
+        t.toggle(&m, 0.0).unwrap();
+        assert!(m.seeks().is_empty());
+    }
+
+    fn at_last_frame() -> (Mock, Transport) {
+        let m = Mock {
+            time_pos: 9.96,
+            duration: Some(10.0),
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.file_loaded(&m);
+        (m, t)
+    }
+
+    #[test]
+    fn play_on_the_last_frame_restarts_from_the_first() {
+        for press in ["play", "toggle", "press_l"] {
+            let (m, mut t) = at_last_frame();
+            match press {
+                "play" => t.play(&m, 0.0),
+                "toggle" => t.toggle(&m, 0.0),
+                _ => t.press_l(&m, 0.0),
+            }
+            .unwrap();
+            assert_eq!(m.seeks(), ["seek 0 absolute+exact"], "{press}");
+            assert_eq!(t.shuttle(), Shuttle::Forward(1), "{press}");
+            assert_eq!(m.last_set("pause").as_deref(), Some("no"), "{press}");
+        }
+        // Two frames before the end is not the last frame.
+        let m = Mock {
+            time_pos: 9.9,
+            duration: Some(10.0),
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.file_loaded(&m);
+        t.play(&m, 0.0).unwrap();
+        assert!(m.seeks().is_empty());
+        // A play that already runs does not restart.
+        let (m, mut t) = at_last_frame();
+        t.play(&m, 0.0).unwrap();
+        t.press_l(&m, 1.0).unwrap();
+        assert_eq!(m.seeks().len(), 1);
+    }
+
+    #[test]
+    fn play_on_the_last_frame_with_a_loop_restarts_from_in() {
+        let (m, mut t) = at_last_frame();
+        // OUT is the end of the file, so the play position is inside the range.
+        t.set_loop(&m, Some((2.0, 10.0))).unwrap();
+        t.play(&m, 0.0).unwrap();
+        assert_eq!(m.seeks(), ["seek 2.000000 absolute+exact"]);
+        assert_eq!(t.shuttle(), Shuttle::Forward(1));
+    }
+
+    #[test]
+    fn pause_while_paused_stops_at_the_first_frame() {
+        let m = Mock {
+            time_pos: 5.0,
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.play(&m, 0.0).unwrap();
+        t.stop(&m, 1.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        assert!(m.seeks().is_empty(), "the first press only pauses");
+        t.stop(&m, 2.0).unwrap();
+        assert_eq!(m.seeks(), ["seek 0 absolute+exact"]);
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        assert_eq!(m.last_set("pause").as_deref(), Some("yes"));
+        // A backward play pauses on the first press as well.
+        t.press_j(&m, 3.0).unwrap();
+        t.stop(&m, 4.0).unwrap();
+        assert_eq!(m.seeks().len(), 1);
+    }
+
+    #[test]
+    fn k_only_pauses_and_never_goes_to_the_first_frame() {
+        let m = Mock {
+            time_pos: 5.0,
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.play(&m, 0.0).unwrap();
+        t.pause(&m, 1.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        t.pause(&m, 2.0).unwrap();
+        assert!(m.seeks().is_empty(), "K never seeks");
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        assert_eq!(m.last_set("pause").as_deref(), Some("yes"));
+    }
+
+    #[test]
+    fn pause_while_paused_with_a_range_stops_at_in() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.set_loop(&m, Some((12.5, 20.0))).unwrap();
+        t.stop(&m, 0.0).unwrap();
+        assert_eq!(m.seeks(), ["seek 12.500000 absolute+exact"]);
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        assert_eq!(m.last_set("pause").as_deref(), Some("yes"));
+    }
+
+    #[test]
+    fn space_still_toggles_pause_and_play() {
+        let m = mock();
+        let mut t = Transport::new();
+        for n in 0..3 {
+            t.toggle(&m, f64::from(n) * 2.0).unwrap();
+            assert_eq!(t.shuttle(), Shuttle::Forward(1));
+            t.toggle(&m, f64::from(n) * 2.0 + 1.0).unwrap();
+            assert_eq!(t.shuttle(), Shuttle::Stopped);
+        }
+        assert!(m.seeks().is_empty(), "Space never goes to the first frame");
+    }
+
+    #[test]
+    fn return_goes_to_the_first_frame_and_keeps_the_play_state() {
+        // Forward at 2x keeps playing at 2x.
+        let m = Mock {
+            time_pos: 7.0,
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.press_l(&m, 0.0).unwrap();
+        t.press_l(&m, 0.5).unwrap();
+        t.restart(&m, 1.0).unwrap();
+        assert_eq!(m.seeks(), ["seek 0 absolute+exact"]);
+        assert_eq!(t.shuttle(), Shuttle::Forward(2));
+        assert_eq!(m.last_set("pause").as_deref(), Some("no"));
+        assert_eq!(m.last_set("speed").as_deref(), Some("2"));
+
+        // Paused stays paused, and a range does not matter: it is frame 1, not IN.
+        let m = mock();
+        let mut t = Transport::new();
+        t.set_loop(&m, Some((12.5, 20.0))).unwrap();
+        t.restart(&m, 0.0).unwrap();
+        assert_eq!(m.seeks(), ["seek 0 absolute+exact"]);
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        assert_eq!(m.last_set("pause"), None);
+
+        // Backward holds at the start on the next tick, by the rule for a backward play.
+        let m = Mock {
+            time_pos: 30.0,
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.press_j(&m, 0.0).unwrap();
+        t.tick(&m, 0.1).unwrap();
+        t.restart(&m, 0.2).unwrap();
+        assert_eq!(
+            t.shuttle(),
+            Shuttle::Backward(1),
+            "still backward until the tick"
+        );
+        t.tick(&m, 0.3).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        assert_eq!(
+            m.seeks().last().map(String::as_str),
+            Some("seek 0.000000 absolute+exact")
+        );
     }
 }

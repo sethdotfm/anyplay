@@ -10,7 +10,7 @@
 use crate::core::{Core, Error};
 use anyplay_meters::graph::{
     AudioTrack, Monitor, TapGraph, TapTarget, TapTargets, af_string, build_lavfi_complex,
-    loudness_source,
+    monitor_source,
 };
 use anyplay_meters::model::MeterModel;
 use anyplay_meters::parse::{Loudness, LoudnessSource, TapFrame};
@@ -202,7 +202,7 @@ impl TapSession {
         track_readers.retain(|(i, _)| graph.sources.iter().any(|s| s.track == *i));
 
         let monitor = Monitor::default_for(graph.channels);
-        let source = loudness_source(monitor.pair, tracks);
+        let source = monitor_source(&monitor, tracks);
         let session = TapSession {
             model: MeterModel::new(graph.channels as usize),
             graph,
@@ -257,15 +257,15 @@ impl TapSession {
         &self.monitor
     }
 
-    /// Where the loudness of the monitor pair comes from.
+    /// Where the loudness of the routes comes from.
     pub fn source(&self) -> LoudnessSource {
         self.source
     }
 
     /// Applies a new monitor mix. Only `af` changes, so the loudness of every track goes on
-    /// counting. The loudness of the pair counts again from this change.
+    /// counting. The loudness of the monitor mix counts again from this change.
     pub fn set_monitor(&mut self, core: &Core, monitor: Monitor) -> Result<(), TapError> {
-        let new_source = loudness_source(monitor.pair, &self.tracks);
+        let new_source = monitor_source(&monitor, &self.tracks);
         let to_pair = new_source == LoudnessSource::Pair;
         self.monitor = monitor;
         self.source = new_source;
@@ -276,7 +276,7 @@ impl TapSession {
         Ok(())
     }
 
-    /// Loudness of the monitor pair's source, as of the audio position.
+    /// Loudness of the routes' source, as of the audio position.
     pub fn loudness(&self) -> Option<Loudness> {
         self.track_or_pair(self.source)
     }
@@ -360,10 +360,20 @@ impl TapSession {
         Ok(())
     }
 
+    /// How the bars move. Hold, clip and the loudness do not change.
+    pub fn set_ballistics(&mut self, ballistics: anyplay_meters::model::Ballistics) {
+        self.model.set_ballistics(ballistics);
+    }
+
     /// RESET: clears highest peaks, clips and fault times. Bars and holds keep following. The
     /// loudness stages restart only when mpv's graph restarts, which a seek does (checked).
     pub fn reset(&mut self) {
         self.model.reset();
+    }
+
+    /// Clears the clip latch of one channel from 1, or of all for `None`.
+    pub fn clear_clip(&mut self, channel: Option<u32>) {
+        self.model.clear_clip(channel);
     }
 
     /// Moves the meters to `now` (monotonic seconds) and the audio position. Call it on each
