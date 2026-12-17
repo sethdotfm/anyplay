@@ -1121,7 +1121,10 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
                     (Some(peak), Some(rms)) => {
                         let gp = got.peak_dbfs.unwrap_or_else(|| panic!("{at}: no peak"));
                         let gr = got.rms_dbfs.unwrap_or_else(|| panic!("{at}: no rms"));
-                        assert!((gp - peak).abs() < 0.1, "{at}: peak {gp} vs {peak}");
+                        // Opus (CELT) smears a sine's peak by a few tenths of a dB, and the
+                        // amount varies between Windows CI runs; RMS stays within 0.1 dB.
+                        let peak_tol = if name.starts_with("opus") { 0.3 } else { 0.1 };
+                        assert!((gp - peak).abs() < peak_tol, "{at}: peak {gp} vs {peak}");
                         assert!((gr - rms).abs() < 0.1, "{at}: rms {gr} vs {rms}");
                     }
                     _ => {
