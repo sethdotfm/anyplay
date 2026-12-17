@@ -223,7 +223,7 @@ build_ajantv2() {
   local inc="$PREFIX/include/libajantv2"
   # shellcheck disable=SC2086
   clang++ $CXXFLAGS -std=c++11 -DAJA_MAC -DAJAMac -D__STDC_CONSTANT_MACROS -DNTV2_USE_CPLUSPLUS11 -fvisibility=hidden \
-    -I"$inc" -I"$inc/ajantv2/includes" -I"$inc/ajabase" -I"$ROOT/crates/aja/shim" -dynamiclib -install_name @rpath/libanyplay_aja.dylib \
+    -I"$inc" -I"$inc/ajantv2/includes" -I"$inc/ajantv2/src/mac" -I"$inc/ajabase" -I"$ROOT/crates/aja/shim" -dynamiclib -install_name @rpath/libanyplay_aja.dylib \
     "$ROOT/crates/aja/shim/anyplay_aja.cpp" "$PREFIX/lib/libajantv2.a" \
     -framework CoreFoundation -framework Foundation -framework IOKit \
     -o "$PREFIX/lib/libanyplay_aja.dylib"
