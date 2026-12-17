@@ -197,7 +197,7 @@ fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) ->
     Some(end)
 }
 
-/// OPEN FILE, OPEN CAMERA and OPEN STREAM under OPEN (SPEC 5.5, 7.3).
+/// OPEN FILE, OPEN CAMERA and OPEN STREAM under OPEN (SPEC 5.8, 7.3).
 fn open_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
     let out = Menu::new(ui.scope_id().with("open_menu"), anchor)
         .size(Size::Compact)

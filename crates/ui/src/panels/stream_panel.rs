@@ -1,4 +1,4 @@
-//! The OPEN STREAM panel of SPEC 5.5: a URL, the choices of its protocol, and the recent URLs.
+//! The OPEN STREAM panel of SPEC 5.8: a URL, the choices of its protocol, and the recent URLs.
 //! It opens from the OPEN menu and closes on Esc, a press outside, or a stream that opens.
 
 use crate::action::Action;

@@ -509,7 +509,7 @@ mod tests {
         assert!(parse_max_mb("[output]\nmax_mb = lots\n").is_err());
     }
 
-    /// SPEC 5.5: RTSP, RTMP and SRT open in mpv through FFmpeg, TLS from the OS on each target.
+    /// SPEC 5.8: RTSP, RTMP and SRT open in mpv through FFmpeg, TLS from the OS on each target.
     #[test]
     fn ffmpeg_build_lists_the_stream_protocols() {
         let v: toml::Table = toml::from_str(&read_versions().unwrap()).unwrap();
@@ -1053,7 +1053,7 @@ mod tests {
         #[ignore = "long"]
         fn deps_macos_protocols() {
             // The tap writes ametadata to udp://127.0.0.1; the scan uses files and `-progress pipe:1`.
-            // RTSP, RTMP and SRT are the streams of SPEC 5.5; rtsp brings http, TLS brings dtls.
+            // RTSP, RTMP and SRT are the streams of SPEC 5.8; rtsp brings http, TLS brings dtls.
             let ffprobe = out_dir().join("bin/ffprobe");
             let text = run_tool(&ffprobe, &["-hide_banner", "-protocols"]);
             let input: BTreeSet<String> = text
@@ -1565,7 +1565,7 @@ mod windows_output {
             .collect()
     }
 
-    /// The meter tap's udp, files and pipes, and the network streams of SPEC 5.5.
+    /// The meter tap's udp, files and pipes, and the network streams of SPEC 5.8.
     const STREAM_PROTOCOLS: [&str; 9] = [
         "file", "pipe", "udp", "tcp", "rtp", "rtmp", "rtmps", "tls", "libsrt",
     ];

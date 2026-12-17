@@ -149,7 +149,6 @@ On macOS, when the system has not yet decided on camera or microphone access, OP
 
 On macOS, if the system denies camera or microphone access, the session goes to Failed with "NO CAMERA PERMISSION" or "NO AUDIO INPUT PERMISSION" and one line that says where the system setting is.
 
-<<<<<<< HEAD
 ### 5.5 DeckLink
 
 DeckLink input and output come from a separate helper program, `anyplay-decklink`, that the operator installs from the settings (ADR 0013). AnyPlay never links the Blackmagic SDK and never ships the Blackmagic Desktop Video driver.
@@ -178,9 +177,8 @@ NDI input comes from a separate helper program, `anyplay-ndi`, that the operator
 - **Format.** An NDI source has no mode list: the sender sets size and rate. The fact strip shows `NDI` or `NDI HX`, the frame rate and the bandwidth (`HIGHEST`, `LOWEST`). AnyPlay asks for the highest bandwidth.
 - **Timecode.** The NDI timecode (100 ns ticks) becomes HH:MM:SS:FF at the source's rate, drop frame at 29.97 and 59.94, and is the live clock. The "no timecode" value keeps the clock of section 5.3.
 - **No runtime.** GET NDI TOOLS always shows and opens https://ndi.video/tools/. Without the NDI runtime, the row also says "The NDI runtime is not installed." The row has the same states, help line and NOT AVAILABLE rule as the DeckLink row.
-||||||| merged common ancestors
-=======
-### 5.5 Network streams
+
+### 5.8 Network streams
 
 OPEN STREAM, the third choice under OPEN, shows a panel under the button: a URL field, the choices of the URL's protocol, the RECENT list, and an OPEN STREAM button. Esc or a press outside closes it. A URL that cannot open keeps the panel open with one line in the warning color that says why, for example "USE SRT, RTSP, RTMP OR RTMPS.".
 
@@ -195,7 +193,6 @@ A stream is live mode (section 5.3), with these differences. The live input bar 
 When the stream stops (the sender ends, the network drops, or no data comes for 5 s), the player is released as at close (section 10.2), a NO SIGNAL event opens in the alarm sidebar at the time of day, and AnyPlay connects again after 1 s, 2 s, 4 s, then every 8 s. The first new frame closes the event, so the sidebar and the timeline show the range of the dropout. A caller that cannot connect at all shows the same NO SIGNAL line and tries on the same steps. CLOSE stops the tries.
 
 The SRT passphrase is never written to the settings file, a log or a crash report, and the panel masks it. The RECENT list (10 URLs, newest first) keeps each URL without its passphrase and without an RTSP or RTMP password. AnyPlay receives SRT itself through libsrt and hands mpv the transport stream through a stream callback, so mpv never sees the passphrase; the same receiver reads round trip, loss and retransmits. RTSP and RTMP open in mpv through FFmpeg, with TLS for RTMPS from the system (Secure Transport on macOS, Schannel on Windows). libsrt and the mbedTLS inside it add about 2.6 MB to the Windows package (libsrt.dll 2.2 MB, the stream parts of libavformat 0.4 MB).
->>>>>>> refs/pr/107
 
 ## 6. Audio and meters
 
@@ -304,7 +301,7 @@ A second drag handle sits on the divider under the meters. The operator drags it
 
 | Control | Action |
 | --- | --- |
-| OPEN | The button has a caret. It shows three choices, OPEN FILE (Cmd/Ctrl+O, the system file dialog), OPEN CAMERA (Cmd/Ctrl+Shift+O) and OPEN STREAM (section 5.5) |
+| OPEN | The button has a caret. It shows three choices, OPEN FILE (Cmd/Ctrl+O, the system file dialog), OPEN CAMERA (Cmd/Ctrl+Shift+O) and OPEN STREAM (section 5.8) |
 | Name | File name, camera name, or the stream URL without its secrets. Hover shows the full path. No action |
 | Summary | Container, duration and file size from the header probe. Empty until the probe returns |
 | ANALYZE | The first control of the FILE tab (the drawer in the right column), in file mode only. The button has a caret and its label is centered in the part left of the caret. It opens a menu with two rows: ANALYZE FILE with the file length at the right (timecode from zero, "00:02:00:00"), which starts the jobs of section 8, and ANALYZE RANGE with the length of IN to OUT at the right (the same format), which starts the same jobs over the range (section 8). The row is off with no range. Hover on ANALYZE FILE gives the help line "Reads the whole file. This can take a long time." Hover on ANALYZE RANGE gives "Reads the file from IN to OUT." The ANALYZE button uses the warning color on hover. During the jobs the row shows a spinner, ANALYZE FILE or ANALYZE RANGE, the percentage and CANCEL, and keeps its height. The row is absent in live mode and in the Empty state. |

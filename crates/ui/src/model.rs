@@ -208,7 +208,7 @@ pub enum EventKind {
     DecodeError,
     /// The integrated loudness is outside the tolerance of the loudness target (SPEC 6.2).
     OutOfTarget,
-    /// A network stream stopped (SPEC 5.5). The range is from the stop to the first new frame.
+    /// A network stream stopped (SPEC 5.8). The range is from the stop to the first new frame.
     StreamNoSignal,
 }
 
@@ -1258,7 +1258,7 @@ pub struct ViewModel {
     pub scopes: ScopesView,
     /// One row for each bound key, from the key table in `app`, for the shortcuts panel.
     pub shortcuts: Vec<ShortcutRow>,
-    /// A network stream is open (SPEC 5.5). `None` for a file and a camera.
+    /// A network stream is open (SPEC 5.8). `None` for a file and a camera.
     pub stream: Option<StreamView>,
     /// OPEN STREAM's list, newest first, never with a passphrase.
     pub recent_streams: Vec<String>,

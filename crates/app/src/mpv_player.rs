@@ -125,7 +125,7 @@ impl MpvPlayer {
         });
     }
 
-    /// A network stream in the window (SPEC 5.5): live mode with the stream's own options.
+    /// A network stream in the window (SPEC 5.8): live mode with the stream's own options.
     /// `base` gives the outputs and the settings; the low-latency profile replaces the rest.
     pub fn windowed_stream(
         spec: &StreamSpec,

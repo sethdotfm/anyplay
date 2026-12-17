@@ -1,4 +1,4 @@
-//! Network streams (SPEC 5.5): the URL model, passphrase masking, the recent list, and the
+//! Network streams (SPEC 5.8): the URL model, passphrase masking, the recent list, and the
 //! measures of a running stream (reconnect waits, dropouts, bit rate, packet loss).
 //! Pure Rust with no native library, so `anyplay-ui` can use the types. The SRT receiver that
 //! calls libsrt is in `anyplay-player`.

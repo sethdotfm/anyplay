@@ -400,7 +400,7 @@ labels! {
         SIDE_RIGHT = "RIGHT";
     }
 
-    // OPEN STREAM and the stream facts (SPEC 5.5).
+    // OPEN STREAM and the stream facts (SPEC 5.8).
     STREAMS {
         OPEN_STREAM = "OPEN STREAM";
         STREAM = "STREAM";

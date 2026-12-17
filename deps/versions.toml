@@ -26,7 +26,7 @@ sha256 = "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
 # the COLOR tab (docs/adr/0012-lut-path.md).
 # bbox and metadata find the active picture in ANALYZE (SPEC 7.17) with the shipped ffmpeg.
 # cropdetect would do it too, but configure gates it on --enable-gpl.
-# Network streams (SPEC 5.5): the rtsp, rtp, sdp, sap and flv demuxers are in the full set (rtsp
+# Network streams (SPEC 5.8): the rtsp, rtp, sdp, sap and flv demuxers are in the full set (rtsp
 # also selects the http protocol); the tcp and rtp protocols carry RTSP, rtmp and rtmps carry
 # RTMP, tls comes from the OS (Secure Transport on macOS, Schannel on Windows) so no TLS library
 # ships, and libsrt gives the shipped ffmpeg SRT
@@ -199,7 +199,7 @@ cmake = [
 ]
 
 [srt]
-# SRT receive (SPEC 5.5). MPL-2.0, GPL-compatible. Linked dynamically: the player loads
+# SRT receive (SPEC 5.8). MPL-2.0, GPL-compatible. Linked dynamically: the player loads
 # libsrt for its own receiver (round trip, loss and retransmits, no passphrase in a URL) and
 # FFmpeg's libsrt protocol uses the same library. Pinned by commit; the tag is lightweight.
 version = "1.5.7"
@@ -330,6 +330,6 @@ max_mb = 45
 # imports a MinGW runtime DLL. About 4.4 MB more, with the headers. macOS is not measured yet.
 # anyplay_aja (libajantv2 18.0.0 static plus the shim, stripped) adds 3.1 MB, measured on Linux
 # x86_64 with GCC 13. macOS is not measured yet: the deps workflow prints the total.
-# Streams (SPEC 5.5), measured on the mingw-w64 cross build, stripped: the stream demuxers,
+# Streams (SPEC 5.8), measured on the mingw-w64 cross build, stripped: the stream demuxers,
 # protocols and Schannel add 0.36 MB to avformat; libsrt.dll is 2.21 MB with mbedTLS and the
 # C++ runtime inside. macOS links libc++ from the system, so libsrt.dylib is smaller there.

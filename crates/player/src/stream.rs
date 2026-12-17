@@ -1,4 +1,4 @@
-//! Network streams in mpv (SPEC 5.5). A stream is a live source: no timeline, the low-latency
+//! Network streams in mpv (SPEC 5.8). A stream is a live source: no timeline, the low-latency
 //! profile of `LiveRequest`, and a picture on its own clock. Each protocol adds its options:
 //! RTSP its transport and socket timeout, RTMP the listen flag, SRT the stream callback of the
 //! receiver in `srt`. The URL that mpv sees never holds the SRT passphrase.

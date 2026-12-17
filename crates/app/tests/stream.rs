@@ -1,4 +1,4 @@
-//! Streams in the session and the settings file (SPEC 5.5), with a fake player: no network.
+//! Streams in the session and the settings file (SPEC 5.8), with a fake player: no network.
 
 use anyplay_app::app::view_model;
 use anyplay_app::audio::{LiveClock, TimeOfDay};

@@ -1,4 +1,4 @@
-//! A network stream in live mode (SPEC 5.5): the reconnect after a dropout, the NO SIGNAL events
+//! A network stream in live mode (SPEC 5.8): the reconnect after a dropout, the NO SIGNAL events
 //! on the live clock, and the facts for the FILE tab and the fact strip.
 
 use anyplay_player::srt::SrtStats;
