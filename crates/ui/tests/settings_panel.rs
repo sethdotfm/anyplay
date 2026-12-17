@@ -11,7 +11,7 @@ use egui_kittest::{Harness, kittest::Queryable};
 const W1440: [f32; 2] = [1440.0, 900.0];
 const W1280: [f32; 2] = [1280.0, 720.0];
 /// Tall enough that every row shows without a scroll (tests of the scroll are in `settings_scroll`).
-const TALL: [f32; 2] = [1440.0, 1400.0];
+const TALL: [f32; 2] = [1440.0, 2000.0];
 
 const NAMES: [&str; 5] = [
     labels::PLAY_ON_OPEN,
@@ -171,9 +171,9 @@ fn settings_panel_names_each_setting() {
 #[test]
 fn switch_shows_off_and_on() {
     let h = open(model(), W1440);
-    // Three switches and the two plugin boxes, each with both words.
-    assert_eq!(h.query_all_by_label(labels::OFF).count(), 5);
-    assert_eq!(h.query_all_by_label(labels::ON).count(), 5);
+    // Three switches, three of the CAPTIONS group and the two plugin boxes, each with both words.
+    assert_eq!(h.query_all_by_label(labels::OFF).count(), 8);
+    assert_eq!(h.query_all_by_label(labels::ON).count(), 8);
     for row in 0..3 {
         let off = nth(&h, labels::OFF, row);
         let on = nth(&h, labels::ON, row);
@@ -217,7 +217,8 @@ fn switch_shows_off_and_on() {
         labels::GRAY,
     ]
     .iter()
-    .map(|l| h.get_by_label(l).rect().width())
+    // WHITE is also a caption TEXT color, lower in the panel.
+    .map(|l| nth(&h, l, 0).width())
     .collect();
     assert_eq!(widths, [128.0, 64.0, 64.0, 64.0]);
     let p = h.get_by_label(labels::GRAY).rect().center();
@@ -288,7 +289,7 @@ fn selected_segment_uses_latch() {
             _ => None,
         })
         .collect();
-    assert_eq!(colors.len(), 5);
+    assert_eq!(colors.len(), 8);
     let mut by_row = colors;
     by_row.sort_by(|a, b| a.0.total_cmp(&b.0));
     assert_eq!(by_row[0].1, theme::TEXT);
@@ -613,10 +614,10 @@ fn row_shows_not_installed_installing_installed_and_failed() {
 
 #[test]
 fn row_sends_the_box_as_a_setting() {
-    let mut h = open(with_plugin(PluginState::NotInstalled, false), W1440);
+    let mut h = open(with_plugin(PluginState::NotInstalled, false), TALL);
     // The third pair of OFF and ON is the plugin row, after the three switches... find it by row.
     let name = painted(&h, labels::INSTALL_DECKLINK_PLUGIN);
-    let on = (0..5)
+    let on = (0..8)
         .map(|n| nth(&h, labels::ON, n))
         .find(|r| (r.center().y - name.center().y).abs() < 20.0)
         .expect("an ON segment in the plugin row");
@@ -763,9 +764,9 @@ fn ndi_row_shows_not_installed_installing_installed_and_failed() {
 
 #[test]
 fn ndi_row_sends_the_box_as_a_setting() {
-    let mut h = open(with_ndi(PluginState::NotInstalled, false), W1440);
+    let mut h = open(with_ndi(PluginState::NotInstalled, false), TALL);
     let name = painted(&h, labels::INSTALL_NDI_PLUGIN);
-    let on = (0..5)
+    let on = (0..8)
         .map(|n| nth(&h, labels::ON, n))
         .find(|r| (r.center().y - name.center().y).abs() < 20.0)
         .expect("an ON segment in the NDI row");

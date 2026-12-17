@@ -1,0 +1,13 @@
+[
+  {"id": 1, "type": "video", "src-id": 0, "image": false, "default": true, "forced": false,
+   "external": false, "selected": true, "codec": "h264", "demux-w": 160, "demux-h": 90},
+  {"id": 1, "type": "audio", "src-id": 1, "default": true, "forced": false, "external": false,
+   "selected": true, "codec": "aac", "lang": "eng", "demux-channel-count": 2},
+  {"id": 1, "type": "sub", "src-id": 256, "default": false, "forced": false, "external": false,
+   "selected": false, "codec": "eia_608", "title": "CC3"},
+  {"id": 2, "type": "sub", "default": false, "forced": true, "external": true,
+   "external-filename": "/media/captions_scc.scc", "selected": true, "codec": "eia_608",
+   "title": "captions_scc.scc", "lang": "eng"},
+  {"id": 3, "type": "sub", "src-id": 3, "ff-index": 3, "default": true, "forced": false, "external": false,
+   "selected": false, "codec": "dvb_teletext", "lang": "deu"}
+]

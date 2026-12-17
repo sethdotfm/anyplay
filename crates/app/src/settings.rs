@@ -10,8 +10,9 @@ use anyplay_stream::{RecentUrls, StreamSpec};
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AlphaBackground, AlphaView, Ballistics, CustomTarget, Decklink, LoudnessTargetKind, Ndi,
-    PluginState, ScrubMode, Selector, Settings as UiSettings, Smoothing,
+    AlphaBackground, AlphaView, Ballistics, BoxOpacity, CaptionColor, CaptionPosition,
+    CaptionSettings, CaptionSize, CustomTarget, Decklink, LoudnessTargetKind, Ndi, PluginState,
+    ScrubMode, Selector, Settings as UiSettings, Smoothing,
 };
 use anyplay_ui::theme::ThemeSetting;
 use serde_json::{Value, json};
@@ -56,6 +57,8 @@ pub struct Settings {
     /// OPEN STREAM's list, newest first. Never a passphrase or a password: each URL is the
     /// stream's `recent_url`, and a loaded entry is cleaned again.
     pub recent_streams: Vec<String>,
+    /// The CAPTIONS group. Style applies at once, CAPTIONS ON or OFF at the next open.
+    pub captions: CaptionSettings,
 }
 
 fn ballistics_word(b: Ballistics) -> &'static str {
@@ -137,6 +140,89 @@ fn loudness_target_word(k: LoudnessTargetKind) -> &'static str {
 }
 
 /// A value of the file that is not a whole number in `range` keeps the default.
+fn caption_size_word(v: CaptionSize) -> &'static str {
+    match v {
+        CaptionSize::S => "s",
+        CaptionSize::M => "m",
+        CaptionSize::L => "l",
+        CaptionSize::Xl => "xl",
+    }
+}
+
+fn caption_color_word(v: CaptionColor) -> &'static str {
+    match v {
+        CaptionColor::White => "white",
+        CaptionColor::Yellow => "yellow",
+        CaptionColor::Green => "green",
+        CaptionColor::Cyan => "cyan",
+    }
+}
+
+fn box_opacity_word(v: BoxOpacity) -> &'static str {
+    match v {
+        BoxOpacity::P25 => "25",
+        BoxOpacity::P50 => "50",
+        BoxOpacity::P75 => "75",
+        BoxOpacity::P100 => "100",
+    }
+}
+
+fn caption_position_word(v: CaptionPosition) -> &'static str {
+    match v {
+        CaptionPosition::File => "file",
+        CaptionPosition::Bottom => "bottom",
+        CaptionPosition::Top => "top",
+    }
+}
+
+/// Each value of the group that is missing or damaged keeps its default.
+fn captions_from_json(v: Option<&Value>) -> CaptionSettings {
+    let d = CaptionSettings::default();
+    let Some(v) = v else {
+        return d;
+    };
+    let flag = |k: &str, default: bool| v.get(k).and_then(Value::as_bool).unwrap_or(default);
+    fn word<T: Copy>(v: &Value, k: &str, all: &[T], name: fn(T) -> &'static str, d: T) -> T {
+        v.get(k)
+            .and_then(Value::as_str)
+            .and_then(|w| all.iter().copied().find(|x| name(*x) == w))
+            .unwrap_or(d)
+    }
+    CaptionSettings {
+        on: flag("on", d.on),
+        size: word(v, "size", &CaptionSize::ALL, caption_size_word, d.size),
+        text: word(v, "text", &CaptionColor::ALL, caption_color_word, d.text),
+        box_on: flag("box", d.box_on),
+        box_opacity: word(
+            v,
+            "box_opacity",
+            &BoxOpacity::ALL,
+            box_opacity_word,
+            d.box_opacity,
+        ),
+        outline: flag("outline", d.outline),
+        position: word(
+            v,
+            "position",
+            &CaptionPosition::ALL,
+            caption_position_word,
+            d.position,
+        ),
+    }
+}
+
+fn captions_to_json(c: &CaptionSettings) -> Value {
+    json!({
+        "on": c.on,
+        "size": caption_size_word(c.size),
+        "text": caption_color_word(c.text),
+        "box": c.box_on,
+        "box_opacity": box_opacity_word(c.box_opacity),
+        "outline": c.outline,
+        "position": caption_position_word(c.position),
+    })
+}
+
 fn tenths(v: &Value, key: &str, range: (i32, i32), default: i32) -> i32 {
     v.get(key)
         .and_then(Value::as_i64)
@@ -254,6 +340,7 @@ impl Settings {
                 })
                 .unwrap_or_default(),
             custom_target: custom_target_from_json(v.get("custom_target")),
+            captions: captions_from_json(v.get("captions")),
             recent_streams: RecentUrls::from_saved(
                 v.get("recent_streams")
                     .and_then(Value::as_array)
@@ -328,6 +415,7 @@ impl Settings {
             // The index means a row of the helper's list, which `apply_output` has.
             Setting::Output(_) => {}
             Setting::LoudnessTarget(k) => self.loudness_target = k,
+            Setting::Captions(c) => self.captions = c,
             Setting::CustomTarget(c) => {
                 self.custom_target = CustomTarget {
                     integrated_tenths: c.integrated_tenths.clamp(
@@ -370,6 +458,10 @@ impl Settings {
         {
             o.extra.push(("audio-device".into(), name.clone()));
         }
+        o.extra.extend(crate::captions::mpv_options(
+            &self.captions,
+            crate::captions::fonts_dir().as_deref(),
+        ));
         o
     }
 
@@ -427,6 +519,7 @@ impl Settings {
             },
             loudness_target: self.loudness_target,
             custom_target: self.custom_target,
+            captions: self.captions,
         }
     }
 }
@@ -555,6 +648,7 @@ impl Store {
                 "true_peak_tenths": settings.custom_target.true_peak_tenths,
             },
             "recent_streams": settings.recent_streams,
+            "captions": captions_to_json(&settings.captions),
             "live": memory.to_json(),
         }))
         .map_err(io::Error::other)?;

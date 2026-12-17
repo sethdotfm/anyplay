@@ -79,6 +79,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         // Tags stack from the right end of the caption row. A tag that would reach the caption
         // is left out, unless it is a caution or SLOW word, which the operator must see.
         let mut tag_right = right;
+        let mut cc_tag = None;
         for tag in cell.tags.iter().rev() {
             let must_show = caution::color(&tag.text).is_some() || tag.text == labels::SLOW;
             let color = if !enabled {
@@ -96,6 +97,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 continue;
             }
             let y = top + (theme::FACT_CAPTION_HEIGHT - galley.size().y) / 2.0;
+            if labels::is_cc_tag(&tag.text) {
+                cc_tag = Some(Rect::from_min_size(pos2(x, y), galley.size()));
+            }
             ui.painter().galley(pos2(x, y), galley, color);
             tag_right = x - TAG_GAP;
         }
@@ -159,6 +163,13 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         if pressed {
             cx.view.tab = id.tab();
             cx.actions.push(Action::ShowTab(id.tab()));
+            // The CC tag opens the VIDEO tab at its CAPTIONS section.
+            let on_cc = ui
+                .input(|i| i.pointer.interact_pos())
+                .is_some_and(|p| cc_tag.is_some_and(|r| r.expand(theme::SPACE_2).contains(p)));
+            if on_cc {
+                crate::panels::video_tab::request_captions(ui.ctx());
+            }
         }
     }
 }

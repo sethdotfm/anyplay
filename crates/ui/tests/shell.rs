@@ -324,6 +324,7 @@ fn view_model_covers_spec() {
         ndi,
         loudness_target, // 6.2, 7.12: NONE is the default
         custom_target,   // 6.2, 7.12: the values of CUSTOM
+        captions,        // 7.12: the CAPTIONS group
     } = Settings::default();
     let _ = (
         play_on_open,
@@ -341,6 +342,7 @@ fn view_model_covers_spec() {
         ndi,
         loudness_target,
         custom_target,
+        captions,
     );
     let Transport {
         playing,

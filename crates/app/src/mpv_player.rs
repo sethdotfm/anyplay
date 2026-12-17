@@ -69,6 +69,8 @@ pub struct MpvPlayer {
     /// The develop of an open photo (SPEC 4.1). Its failure is reported once.
     photo: Option<anyplay_player::photo::PhotoLoad>,
     photo_failed: bool,
+    /// Caption files next to the open file, added as tracks once mpv has loaded it.
+    sidecars: Vec<PathBuf>,
 }
 
 const MAX_FAULTS: usize = 200;
@@ -232,6 +234,7 @@ impl MpvPlayer {
             mpv_log,
             photo: None,
             photo_failed: false,
+            sidecars: Vec::new(),
         })
     }
 
@@ -307,6 +310,7 @@ impl MeterSink for TapSession {
 impl Player for MpvPlayer {
     fn load(&mut self, path: &Path) -> Result<(), String> {
         crate::crash::set_open_file(Some(path));
+        self.sidecars = crate::captions::sidecars(path);
         self.pending_load = Some(path.to_path_buf());
         self.start_pending_load()
     }
@@ -328,7 +332,13 @@ impl Player for MpvPlayer {
             if self.live.is_none() {
                 // FileLoaded reads `container-fps`, which blocks until the first frame is drawn.
                 match ev {
-                    Event::FileLoaded => self.loaded_due = true,
+                    Event::FileLoaded => {
+                        self.loaded_due = true;
+                        // `sub-add` needs a loaded file. A sidecar that fails to load is left out.
+                        for p in std::mem::take(&mut self.sidecars) {
+                            let _ = anyplay_player::captions::add(&self.core, &p);
+                        }
+                    }
                     Event::PlaybackRestart if self.loaded_due => {
                         self.loaded_due = false;
                         let _ = self
@@ -447,6 +457,25 @@ impl Player for MpvPlayer {
 
     fn set_framing(&mut self, zoom: f64, center: (f64, f64)) {
         let _ = anyplay_player::framing::apply(&self.core, zoom, center);
+    }
+
+    fn caption_tracks(&self) -> Vec<anyplay_probe::CaptionTrack> {
+        if self.live.is_some() {
+            return Vec::new();
+        }
+        anyplay_player::captions::tracks(&self.core)
+    }
+
+    fn set_captions(&mut self, sid: Option<u32>, visible: bool) {
+        let _ = anyplay_player::captions::select(&self.core, sid, visible);
+    }
+
+    fn add_captions(&mut self, path: &Path) -> Result<(), String> {
+        anyplay_player::captions::add(&self.core, path).map_err(|e| e.to_string())
+    }
+
+    fn set_caption_style(&mut self, options: &[(String, String)]) {
+        let _ = anyplay_player::captions::apply_style(&self.core, options);
     }
 
     fn picture(&self) -> Option<PictureInfo> {

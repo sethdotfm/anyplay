@@ -120,6 +120,8 @@ const FIXED: &[(&str, &str)] = &[
     // A still image has one frame and holds it; mpv's default shows it for 1 s.
     ("image-display-duration", "inf"),
     ("sub-auto", "no"),
+    // Embedded 608/708 becomes a caption track once mpv decodes the first frames.
+    ("sub-create-cc-track", "yes"),
     ("sid", "no"),
     ("audio-display", "no"),
     ("resume-playback", "no"),

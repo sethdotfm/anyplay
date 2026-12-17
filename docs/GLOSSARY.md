@@ -52,6 +52,18 @@ _Avoid_: Track (for a mono signal), leg
 The file format that holds the tracks (MOV, MP4, MKV, MXF, AVI).
 _Avoid_: Wrapper, format (alone)
 
+**Caption track**:
+A track of timed caption or subtitle text or images: embedded CEA-608/708, a container track, or a sidecar.
+_Avoid_: Subtitle track, CC (alone)
+
+**Cue**:
+One timed caption in a caption track.
+_Avoid_: Subtitle, event, line
+
+**Sidecar**:
+A caption file next to the media file, with the same base name (`.srt`, `.vtt`, `.ass`, `.scc`).
+_Avoid_: External subtitle, companion file
+
 ## Reading the file
 
 **Header probe**:
