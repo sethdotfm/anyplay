@@ -159,8 +159,15 @@ jobs:
           path: target/deps/macos-arm64
           key: native-macos-arm64-${{ hashFiles('deps/**') }}
           fail-on-cache-miss: true
+      # The plain ffmpeg formula has no HAP (snappy) encoder, which the codec set needs.
+      # ffmpeg-full is keg-only, so its bin goes first on PATH and names the reference tools.
       - name: Full FFmpeg for the test media and the reference values
-        run: brew install ffmpeg
+        run: |
+          brew install ffmpeg-full
+          bin="$(brew --prefix ffmpeg-full)/bin"
+          echo "$bin" >> "$GITHUB_PATH"
+          echo "ANYPLAY_REF_FFMPEG=$bin/ffmpeg" >> "$GITHUB_ENV"
+          echo "ANYPLAY_REF_FFPROBE=$bin/ffprobe" >> "$GITHUB_ENV"
       - name: Generate the test media
         run: cargo xtask gen-media
       # Runs every #[ignore = "long"] test, xtask's own included, with ANYPLAY_REQUIRE_MPV=1,
