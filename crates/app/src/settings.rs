@@ -10,7 +10,7 @@ use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
     AlphaBackground, AlphaView, Ballistics, CustomTarget, Decklink, LoudnessTargetKind, Ndi,
-    ScrubMode, Selector, Settings as UiSettings,
+    PluginState, ScrubMode, Selector, Settings as UiSettings,
 };
 use anyplay_ui::theme::ThemeSetting;
 use serde_json::{Value, json};
@@ -341,7 +341,12 @@ impl Settings {
     }
 
     pub fn view(&self, devices: &[AudioDevice]) -> UiSettings {
-        self.view_with(devices, Decklink::default(), &[])
+        // No helper is published and the installers are not wired yet, so both rows say so.
+        let decklink = Decklink {
+            state: PluginState::NotAvailable,
+            ..Decklink::default()
+        };
+        self.view_with(devices, decklink, &[])
     }
 
     pub fn view_with(
@@ -382,7 +387,10 @@ impl Settings {
                 options: output_options,
                 selected: Some(output_selected),
             },
-            ndi: Ndi::default(),
+            ndi: Ndi {
+                state: PluginState::NotAvailable,
+                ..Ndi::default()
+            },
             loudness_target: self.loudness_target,
             custom_target: self.custom_target,
         }

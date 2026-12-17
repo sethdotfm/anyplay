@@ -994,6 +994,8 @@ pub enum PluginState {
     Failed {
         reason: String,
     },
+    /// No helper is published for this build, so ON can do nothing.
+    NotAvailable,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

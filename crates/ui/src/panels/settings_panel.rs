@@ -197,12 +197,13 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
                 .push(Action::SetSetting(Setting::Theme(ThemeSetting::ALL[i])));
         }
     });
+    loudness_target_rows(ui, cx, width, keep);
+    // The plugins come last: few operators use them, and today none is published.
     decklink_row(ui, cx, width);
     ndi_row(ui, cx, width);
     if matches!(cx.vm.settings.decklink.state, PluginState::Installed { .. }) {
         output_row(ui, cx, width, keep);
     }
-    loudness_target_rows(ui, cx, width, keep);
     // The build is the last line, so a report can name it.
     let top_bar = &cx.vm.top_bar;
     if !top_bar.version.is_empty() {
@@ -523,8 +524,12 @@ fn output_row(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
 struct PluginRow<'a> {
     name: &'static str,
     state: &'a PluginState,
-    /// The driver or runtime that the plugin needs is not on this computer.
-    missing: Option<(&'static str, &'static str, &'static str)>,
+    /// What the plugin adds and what to install first.
+    help: &'static str,
+    /// The driver or runtime the plugin needs: its missing line, its button and its download page.
+    needs: (&'static str, &'static str, &'static str),
+    /// That driver or runtime is not on this computer.
+    missing: bool,
     /// A line that always shows under the row (a trademark line).
     note: Option<&'static str>,
 }
@@ -535,11 +540,13 @@ fn decklink_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
     let row = PluginRow {
         name: labels::INSTALL_DECKLINK_PLUGIN,
         state: &d.state,
-        missing: d.driver_missing.then_some((
+        help: labels::DECKLINK_HELP,
+        needs: (
             labels::DECKLINK_NO_DRIVER,
             labels::GET_DESKTOP_VIDEO,
             labels::BLACKMAGIC_DOWNLOAD_URL,
-        )),
+        ),
+        missing: d.driver_missing,
         note: None,
     };
     if let Some(on) = plugin_row(ui, width, &row) {
@@ -554,11 +561,13 @@ fn ndi_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
     let row = PluginRow {
         name: labels::INSTALL_NDI_PLUGIN,
         state: &n.state,
-        missing: n.runtime_missing.then_some((
+        help: labels::NDI_HELP,
+        needs: (
             labels::NDI_NO_RUNTIME,
             labels::GET_NDI_TOOLS,
             labels::NDI_DOWNLOAD_URL,
-        )),
+        ),
+        missing: n.runtime_missing,
         note: Some(labels::NDI_TRADEMARK),
     };
     if let Some(on) = plugin_row(ui, width, &row) {
@@ -574,13 +583,17 @@ fn plugin_row(ui: &mut Ui, width: f32, p: &PluginRow) -> Option<bool> {
         PluginState::Installed { .. } | PluginState::Installing
     );
     let mut pressed = None;
+    let available = *p.state != PluginState::NotAvailable;
     row(ui, width, p.name, None, theme::CONTROL_H, |ui| {
         let segments = SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR;
-        pressed = Segments::new(ui.scope_id().with(p.name), &[labels::OFF, labels::ON])
-            .chosen(Some(on as usize))
-            .widths(&segments)
-            .show(ui)
-            .map(|i| i == 1);
+        // Nothing to install: the switch stays OFF and takes no press.
+        ui.add_enabled_ui(available, |ui| {
+            pressed = Segments::new(ui.scope_id().with(p.name), &[labels::OFF, labels::ON])
+                .chosen(Some(on as usize))
+                .widths(&segments)
+                .show(ui)
+                .map(|i| i == 1);
+        });
         let origin = pos2(
             ui.min_rect().left() + 2.0 * theme::SETTINGS_SWITCH_SEGMENT_WIDTH + theme::SPACE_5,
             ui.min_rect().center().y,
@@ -592,6 +605,9 @@ fn plugin_row(ui: &mut Ui, width: f32, p: &PluginRow) -> Option<bool> {
             PluginState::Installing => (labels::INSTALLING.to_owned(), theme::now().text_muted),
             PluginState::Installed { version } => (labels::installed(version), theme::now().text),
             PluginState::Failed { .. } => (labels::FAILED.to_owned(), theme::now().status_warn),
+            PluginState::NotAvailable => {
+                (labels::NOT_AVAILABLE.to_owned(), theme::now().text_muted)
+            }
         };
         let mut x = origin.x;
         if *p.state == PluginState::Installing {
@@ -610,11 +626,19 @@ fn plugin_row(ui: &mut Ui, width: f32, p: &PluginRow) -> Option<bool> {
     if let PluginState::Failed { reason } = p.state {
         note(ui, width, reason, theme::now().text);
     }
+    if !available {
+        note(ui, width, labels::PLUGIN_NOT_PUBLISHED, theme::now().text);
+    }
+    note(ui, width, p.help, theme::now().text_muted);
     if let Some(line) = p.note {
         note(ui, width, line, theme::now().text_muted);
     }
-    if let Some((reason, button, url)) = p.missing {
-        note(ui, width, reason, theme::now().text);
+    let (missing_line, button, url) = p.needs;
+    // The download button always shows: the driver or runtime comes first.
+    {
+        if p.missing {
+            note(ui, width, missing_line, theme::now().text);
+        }
         let (rect, _) = ui.allocate_exact_size(
             vec2(width, theme::CONTROL_H + theme::SPACE_4),
             Sense::hover(),
