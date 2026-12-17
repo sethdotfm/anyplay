@@ -184,6 +184,10 @@ const EXCEPTIONS: &[(&str, &str)] = &[
     ("clear", "CLEAR"),
     // SPEC 7.3: the build has no commit record, not a file value that is missing.
     ("unknown", "UNKNOWN BUILD"),
+    // SPEC 7.18: a caption track's DEFAULT flag, the file's disposition, never an assumed value.
+    ("default", "DEFAULT"),
+    // SPEC 7.18: a language code that the ISO 639 table does not hold, not a missing value.
+    ("unknown", "UNKNOWN CODE"),
 ];
 
 #[test]

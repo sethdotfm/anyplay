@@ -419,6 +419,13 @@ pub struct FactTag {
 }
 
 impl FactTag {
+    /// "CC 3" on the CODEC cell: the count of caption tracks. Hidden at zero.
+    pub fn cc(count: usize) -> Option<Self> {
+        (count > 0).then(|| Self {
+            text: labels::cc_tag(count),
+        })
+    }
+
     /// The color follows `caution::color`: a caution word is `status-warn`, any other tag (ALPHA) is secondary text.
     pub fn new(text: &str) -> Self {
         Self {
@@ -550,6 +557,218 @@ impl AlphaBackground {
             AlphaBackground::Gray => labels::GRAY,
         }
     }
+}
+
+/// SIZE of the caption text (SPEC 7.12). mpv `sub-scale` on a base of 1.0 at 1080 lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum CaptionSize {
+    S,
+    #[default]
+    M,
+    L,
+    Xl,
+}
+
+impl CaptionSize {
+    pub const ALL: [CaptionSize; 4] = [
+        CaptionSize::S,
+        CaptionSize::M,
+        CaptionSize::L,
+        CaptionSize::Xl,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CaptionSize::S => labels::SIZE_S,
+            CaptionSize::M => labels::SIZE_M,
+            CaptionSize::L => labels::SIZE_L,
+            CaptionSize::Xl => labels::SIZE_XL,
+        }
+    }
+
+    pub fn scale(self) -> f64 {
+        match self {
+            CaptionSize::S => 0.75,
+            CaptionSize::M => 1.0,
+            CaptionSize::L => 1.5,
+            CaptionSize::Xl => 2.0,
+        }
+    }
+}
+
+/// TEXT color of plain text captions. The values are picture content in `theme::CAPTION_*`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum CaptionColor {
+    #[default]
+    White,
+    Yellow,
+    Green,
+    Cyan,
+}
+
+impl CaptionColor {
+    pub const ALL: [CaptionColor; 4] = [
+        CaptionColor::White,
+        CaptionColor::Yellow,
+        CaptionColor::Green,
+        CaptionColor::Cyan,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CaptionColor::White => labels::WHITE,
+            CaptionColor::Yellow => labels::YELLOW,
+            CaptionColor::Green => labels::GREEN,
+            CaptionColor::Cyan => labels::CYAN,
+        }
+    }
+
+    pub fn color(self) -> egui::Color32 {
+        match self {
+            CaptionColor::White => crate::theme::AP_CAPTION_WHITE,
+            CaptionColor::Yellow => crate::theme::AP_CAPTION_YELLOW,
+            CaptionColor::Green => crate::theme::AP_CAPTION_GREEN,
+            CaptionColor::Cyan => crate::theme::AP_CAPTION_CYAN,
+        }
+    }
+}
+
+/// Opacity of the BOX behind plain text captions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum BoxOpacity {
+    P25,
+    P50,
+    #[default]
+    P75,
+    P100,
+}
+
+impl BoxOpacity {
+    pub const ALL: [BoxOpacity; 4] = [
+        BoxOpacity::P25,
+        BoxOpacity::P50,
+        BoxOpacity::P75,
+        BoxOpacity::P100,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BoxOpacity::P25 => labels::PERCENT_25,
+            BoxOpacity::P50 => labels::PERCENT_50,
+            BoxOpacity::P75 => labels::PERCENT_75,
+            BoxOpacity::P100 => labels::PERCENT_100,
+        }
+    }
+
+    /// Alpha from 0 (clear) to 255 (solid).
+    pub fn alpha(self) -> u8 {
+        match self {
+            BoxOpacity::P25 => 64,
+            BoxOpacity::P50 => 128,
+            BoxOpacity::P75 => 191,
+            BoxOpacity::P100 => 255,
+        }
+    }
+}
+
+/// POSITION of text captions. FILE is the only value that leaves 608 positions alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum CaptionPosition {
+    #[default]
+    File,
+    Bottom,
+    Top,
+}
+
+impl CaptionPosition {
+    pub const ALL: [CaptionPosition; 3] = [
+        CaptionPosition::File,
+        CaptionPosition::Bottom,
+        CaptionPosition::Top,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CaptionPosition::File => labels::FILE,
+            CaptionPosition::Bottom => labels::BOTTOM,
+            CaptionPosition::Top => labels::TOP,
+        }
+    }
+}
+
+/// The CAPTIONS group of the settings (SPEC 7.12). Saved in the settings file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CaptionSettings {
+    /// Captions show at the next open, and the SHOW control follows at once.
+    pub on: bool,
+    pub size: CaptionSize,
+    pub text: CaptionColor,
+    pub box_on: bool,
+    pub box_opacity: BoxOpacity,
+    pub outline: bool,
+    pub position: CaptionPosition,
+}
+
+impl Default for CaptionSettings {
+    fn default() -> Self {
+        Self {
+            on: true,
+            size: CaptionSize::M,
+            text: CaptionColor::White,
+            box_on: true,
+            box_opacity: BoxOpacity::P75,
+            outline: true,
+            position: CaptionPosition::File,
+        }
+    }
+}
+
+/// One row of a caption track: a name, a value and an optional caution tag after the value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaptionRow {
+    pub name: &'static str,
+    pub value: Field,
+    /// NO CUES, NOT SUPPORTED or UNKNOWN CODE, in the caution color.
+    pub tag: Option<&'static str>,
+}
+
+impl CaptionRow {
+    pub fn new(name: &'static str, value: Field) -> Self {
+        Self {
+            name,
+            value,
+            tag: None,
+        }
+    }
+
+    pub fn tagged(mut self, tag: &'static str) -> Self {
+        self.tag = Some(tag);
+        self
+    }
+}
+
+/// One caption track in the CAPTIONS section of the VIDEO tab.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaptionTrackView {
+    /// mpv's `sid`, which a press on the row sends.
+    pub id: u32,
+    /// "CAPTIONS 1", the separator and "CC1".
+    pub heading: String,
+    /// FORMAT, LANGUAGE, CHANNEL or SERVICE, DEFAULT, FORCED, SOURCE.
+    pub rows: Vec<CaptionRow>,
+    /// CUES, FIRST CUE and LAST CUE. NOT IN HEADER before ANALYZE FILE.
+    pub cue_rows: Vec<CaptionRow>,
+}
+
+/// The CAPTIONS section (SPEC 7.18). Live mode has no caption tracks and the section is off.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CaptionsView {
+    pub show: bool,
+    pub tracks: Vec<CaptionTrackView>,
+    pub selected: Option<u32>,
+    /// The cue rows come from ANALYZE FILE.
+    pub analyzed: bool,
+    pub enabled: bool,
 }
 
 /// How the meter bars move (SPEC 6.2). The meters crate has the rules; this is the operator's choice.
@@ -919,6 +1138,7 @@ pub struct VideoTab {
     pub file_missing_frames: Option<u64>,
     /// Frames mpv dropped since the last RESET.
     pub player_dropped_frames: u64,
+    pub captions: CaptionsView,
 }
 
 /// One line of an analyze graph: value `i` covers `start_s + i * step_s` and the step after it.
@@ -1198,6 +1418,7 @@ pub struct Settings {
     /// The analyze graphs, all of them.
     pub smoothing: Smoothing,
     pub lut: LutView,
+    pub captions: CaptionSettings,
 }
 
 /// The LUT in use, for the settings sheet. A LUT is a view aid: the facts, the scans and the

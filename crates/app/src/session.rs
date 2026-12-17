@@ -17,7 +17,8 @@ use anyplay_probe::{MediaInfo, start_timecode};
 use anyplay_stream::StreamSpec;
 use anyplay_ui::action::Action;
 use anyplay_ui::model::{
-    FactStrip, Fault, FaultEvent, FaultKind, Job, Mark, Range, Selector, Tabs,
+    CaptionsView, FactStrip, FactTag, Fault, FaultEvent, FaultKind, Job, Mark, Range, Selector,
+    Tabs,
 };
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -159,6 +160,18 @@ pub trait Player {
     fn stream_stats(&self) -> Option<StreamStats> {
         None
     }
+    /// The caption tracks mpv has now; embedded 608/708 joins after the first frames.
+    fn caption_tracks(&self) -> Vec<anyplay_probe::CaptionTrack> {
+        Vec::new()
+    }
+    /// The caption track to show (mpv `sid`) and whether captions show.
+    fn set_captions(&mut self, _sid: Option<u32>, _visible: bool) {}
+    /// OPEN CAPTIONS: adds a caption file as a track.
+    fn add_captions(&mut self, _path: &Path) -> Result<(), String> {
+        Err("this player has no captions".into())
+    }
+    /// The style options of the CAPTIONS settings, applied at once.
+    fn set_caption_style(&mut self, _options: &[(String, String)]) {}
     fn release(self: Box<Self>) -> Option<JoinHandle<()>>;
 }
 
@@ -239,6 +252,12 @@ pub struct Session {
     live: LiveCtx,
     /// A photo skips the ffprobe header probe: LibRaw or libheif reads its header (SPEC 4.1).
     photo: PhotoCtx,
+    /// What the captions show. A new file starts from the CAPTIONS setting.
+    captions: crate::captions::CaptionState,
+    /// The CAPTIONS setting: ON shows the captions at open.
+    captions_on: bool,
+    /// The `sid` and visibility that the player has, so a change goes out once.
+    captions_sent: Option<(Option<u32>, bool)>,
 }
 
 struct PhotoCtx {
@@ -333,6 +352,9 @@ impl Session {
                 header: None,
                 facts: None,
             },
+            captions: crate::captions::CaptionState::new(true),
+            captions_on: true,
+            captions_sent: None,
         }
     }
 
@@ -672,6 +694,8 @@ impl Session {
     /// Opens `path`. An open session is released first.
     pub fn open(&mut self, path: &Path) {
         self.release();
+        self.captions = crate::captions::CaptionState::new(self.captions_on);
+        self.captions_sent = None;
         self.first_frame = None;
         self.time = TimeBase::default();
         self.audio.clear();
@@ -868,6 +892,125 @@ impl Session {
 
     /// ANALYZE FILE. Runs the jobs again if there are results. Needs the header probe's answer:
     /// its duration and audio tracks.
+    /// The CAPTIONS setting: ON shows captions at the next open.
+    pub fn set_captions_default(&mut self, on: bool) {
+        self.captions_on = on;
+    }
+
+    /// The CAPTIONS setting changed. Only a change of OFF or ON moves SHOW, so a change of SIZE or
+    /// STYLE keeps what the C key chose.
+    pub fn change_captions_setting(&mut self, on: bool) {
+        let changed = self.captions_on != on;
+        self.captions_on = on;
+        if changed {
+            self.show_captions(on);
+        }
+    }
+
+    /// The caption tracks: mpv's list once it has one, else the header's, numbered as mpv will.
+    pub fn caption_tracks(&self) -> Vec<anyplay_probe::CaptionTrack> {
+        if self.is_live() {
+            return Vec::new();
+        }
+        let from_player = self
+            .player
+            .as_ref()
+            .map(|p| p.caption_tracks())
+            .unwrap_or_default();
+        if !from_player.is_empty() {
+            return from_player;
+        }
+        self.media
+            .as_ref()
+            .map(|m| crate::captions::header_as_mpv(anyplay_probe::caption_tracks(m)))
+            .unwrap_or_default()
+    }
+
+    /// Reads the tracks and sends a changed choice to the player.
+    fn sync_captions(&mut self) {
+        let ids = self.caption_tracks().iter().map(|t| t.id).collect();
+        self.captions.set_tracks(ids);
+        let want = self.captions.mpv();
+        if self.captions_sent != Some(want)
+            && let Some(p) = self.player.as_mut()
+        {
+            p.set_captions(want.0, want.1);
+            self.captions_sent = Some(want);
+        }
+    }
+
+    pub fn toggle_captions(&mut self) {
+        let live = self.is_live();
+        self.captions.toggle(live);
+        self.sync_captions();
+    }
+
+    pub fn next_caption_track(&mut self) {
+        let live = self.is_live();
+        self.sync_captions();
+        self.captions.next(live);
+        self.sync_captions();
+    }
+
+    pub fn show_captions(&mut self, on: bool) {
+        let live = self.is_live();
+        self.captions.set_show(on, live);
+        self.sync_captions();
+    }
+
+    pub fn select_caption_track(&mut self, sid: u32) {
+        let live = self.is_live();
+        self.sync_captions();
+        self.captions.select(sid, live);
+        self.sync_captions();
+    }
+
+    /// OPEN CAPTIONS: the file becomes a track and shows.
+    pub fn add_captions(&mut self, path: &Path) -> Result<(), String> {
+        if self.is_live() {
+            return Err("live mode has no captions".into());
+        }
+        let p = self.player.as_mut().ok_or("no file is open")?;
+        p.add_captions(path)?;
+        self.sync_captions();
+        if let Some(last) = self.captions.tracks().last().copied() {
+            self.captions.select(last, false);
+            self.sync_captions();
+        }
+        Ok(())
+    }
+
+    /// The style of the CAPTIONS settings goes to the running player.
+    pub fn set_caption_style(&mut self, options: &[(String, String)]) {
+        if let Some(p) = self.player.as_mut() {
+            p.set_caption_style(options);
+        }
+    }
+
+    pub fn caption_state(&self) -> &crate::captions::CaptionState {
+        &self.captions
+    }
+
+    /// The CAPTIONS section and the CC tag. `timecode` makes file timecode from container seconds.
+    pub fn caption_view(
+        &mut self,
+        timecode: &dyn Fn(f64) -> String,
+    ) -> (CaptionsView, Option<FactTag>) {
+        let live = self.is_live();
+        self.sync_captions();
+        let tracks = self.caption_tracks();
+        // A range result does not give the cues of the whole file.
+        let packets = self
+            .measure
+            .as_ref()
+            .map(Measure::view)
+            .filter(|m| m.range.is_none())
+            .and_then(|m| m.packets);
+        let view =
+            crate::captions::view(&self.captions, &tracks, packets.as_deref(), live, timecode);
+        (view, crate::captions::cc_tag(&tracks, live))
+    }
+
     pub fn measure_file(&mut self) {
         self.start_measure(None);
     }

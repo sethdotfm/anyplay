@@ -500,3 +500,37 @@ fn release_loop_window() {
     let growth = rss.last().unwrap() - rss[4];
     assert!(growth < 15.0, "RSS grew {growth:.1} MB from cycle 5 to 20");
 }
+
+/// Sidecars that load with the file, a track that OPEN CAPTIONS adds and the 608 track mpv makes
+/// all leave with the core: no caption file stays open after close.
+#[test]
+#[ignore = "long"]
+fn release_loop_with_captions_frees_everything() {
+    let _g = lock();
+    let mut s = session();
+    let files = ["captions_vtt.mp4", "captions_scc.mp4", "captions_srt.mkv"];
+    let sidecars = ["captions_vtt.vtt", "captions_scc.scc"];
+    let warm = media(files[0]);
+    open_and_wait(&mut s, &warm);
+    close_and_check(&mut s, &warm, None, "warm up");
+    let base = baseline();
+    for i in 0..12 {
+        let file = media(files[i % files.len()]);
+        open_and_wait(&mut s, &file);
+        s.add_captions(&media(sidecars[i % sidecars.len()]))
+            .unwrap();
+        s.toggle_captions();
+        s.next_caption_track();
+        if i % 2 == 0 {
+            s.command(Cmd::Play, 0.0);
+            run_for(&mut s, Duration::from_millis(300));
+        }
+        close_and_check(&mut s, &file, Some(&base), &format!("captions cycle {i}"));
+        for name in sidecars {
+            assert!(
+                !proc_stats::file_open(me(), &media(name)),
+                "captions cycle {i}: {name} is still open"
+            );
+        }
+    }
+}

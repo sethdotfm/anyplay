@@ -388,7 +388,7 @@ Six tabs: FILE, VIDEO, AUDIO, COLOR, METADATA, SCOPES. They are a strip 40 px hi
 
 For a photo, the FILE tab also has the PHOTO group: MAKE, MODEL, LENS, ISO, SHUTTER, APERTURE, FOCAL LENGTH, CAPTURE TIME, RAW SIZE (the sensor size before the develop) and BIT DEPTH (section 4.1).
 
-**VIDEO.** For each video track: codec, profile, level, frame size, pixel aspect (SAR), display aspect (DAR), frame rate, frame rate type (CFR, or "VFR LIKELY" when the two header rates differ, or the measured fact after a packet scan), scan (progressive, or interlaced with field order), bit rate of the track, pixel format. After ANALYZE: the active picture and its bars (section 7.17). A CHECK row with ASPECT CONFLICT shows in amber when the header's DAR and the frame size with the SAR disagree by more than 1%. Then decode (SOFTWARE, or HARDWARE with the decoder name), then two rows for lost frames. FRAMES MISSING IN FILE is the count from the packet scan (NOT ANALYZED before ANALYZE FILE, in the caution color above 0). PLAYER DROPPED FRAMES is the count of frames that mpv dropped since the last RESET (always grey). The two counts never share a row, because the first is a reason to reject the file and the second is not.
+**VIDEO.** For each video track: codec, profile, level, frame size, pixel aspect (SAR), display aspect (DAR), frame rate, frame rate type (CFR, or "VFR LIKELY" when the two header rates differ, or the measured fact after a packet scan), scan (progressive, or interlaced with field order), bit rate of the track, pixel format. After ANALYZE: the active picture and its bars (section 7.17). A CHECK row with ASPECT CONFLICT shows in amber when the header's DAR and the frame size with the SAR disagree by more than 1%. Then decode (SOFTWARE, or HARDWARE with the decoder name), then two rows for lost frames. FRAMES MISSING IN FILE is the count from the packet scan (NOT ANALYZED before ANALYZE FILE, in the caution color above 0). PLAYER DROPPED FRAMES is the count of frames that mpv dropped since the last RESET (always grey). The two counts never share a row, because the first is a reason to reject the file and the second is not. The CAPTIONS section (7.18) ends the tab.
 
 **AUDIO.** For each audio track: codec, sample rate, bit depth, channel count, layout, bit rate of the track. After the loudness scan: for each channel the whole-file sample peak and whether it has signal, and for each loudness source the integrated loudness, loudness range and true peak. SMOOTH and two graphs follow (section 8): the sample peak of each channel over time (dBFS) and the momentary loudness of each source over time (LUFS), one line each (section 8).
 
@@ -419,7 +419,7 @@ A strip of eight cells, 48 px high, under the top bar. A cell has a caption over
 
 | Cell | Value | Tags | A press opens |
 | --- | --- | --- | --- |
-| CODEC | Short name from a fixed table in `anyplay-probe`, at most 20 characters ("ProRes 422 HQ"). A codec not in the table shows its ffprobe name in capitals | ALPHA when the track has alpha (grey) | VIDEO |
+| CODEC | Short name from a fixed table in `anyplay-probe`, at most 20 characters ("ProRes 422 HQ"). A codec not in the table shows its ffprobe name in capitals | ALPHA when the track has alpha (grey). CC 3 with the count of caption tracks (grey, hidden at 0); a press on it opens VIDEO at CAPTIONS | VIDEO |
 | FRAME SIZE | "1920×1080" | The display aspect ("16:9", grey), or CONFLICT (amber) when the header's DAR and the frame size with the SAR disagree | VIDEO |
 | FRAME RATE | "25 fps". While a file plays forward at up to 2x, the measured display rate follows ("25 fps · 25.0"), in grey. The measured rate is the mean of about 1 s of mpv `estimated-display-fps`. It turns red, with the tag SLOW, when it stays more than 2% under the nominal rate times the speed for more than 1 s. Paused, stopped, shuttled and live: the nominal rate only | VFR LIKELY or VFR (amber), SLOW (red) | VIDEO |
 | SCAN | PROGRESSIVE, or INTERLACED TFF or BFF | | VIDEO |
@@ -464,7 +464,7 @@ One SETTINGS button in the top bar (section 7.3) opens one panel under it, 560 p
 
 **Escape.** One rule in the shell: each press of Esc closes the topmost open layer and no other. From top to bottom the layers are the shortcuts panel, the ANALYZE menu, the OPEN menu, the lists inside the settings panel (AUDIO OUTPUT, OUTPUT, LOUDNESS TARGET) and the settings panel.
 
-The panel has one row for each setting. The name is at the left and its state is at the right, so the operator sees both without a press. The last line of the panel is the build: "AnyPlay 0.1.0 · a1b2c3d · 2026-12-01", with "UNKNOWN BUILD" in place of the commit and date for a build with no git (a source zip).  The Empty state does not show the version.
+The panel has one row for each setting. The four caption rows are a block with the heading CAPTIONS. The panel scrolls inside the window when it is taller than the space under the top bar. The name is at the left and its state is at the right, so the operator sees both without a press. The last line of the panel is the build: "AnyPlay 0.1.0 · a1b2c3d · 2026-12-01", with "UNKNOWN BUILD" in place of the commit and date for a build with no git (a source zip).  The Empty state does not show the version.
 
 | Setting | Control | Default | Effect |
 | --- | --- | --- | --- |
@@ -480,6 +480,10 @@ The panel has one row for each setting. The name is at the left and its state is
 | Install DeckLink plugin | OFF and ON, with the state at the right | Off | ON downloads the DeckLink helper and installs it. OFF removes it. See section 5.5 |
 | Output | A button with the output and mode, and a caret | NO OUTPUT | Sends playback to a DeckLink card. Shows only while the plugin is installed |
 | Loudness target | A button with the choice and a caret: NONE, EBU R128, ATSC A/85, STREAMING -14 LUFS, STREAMING -16 LUFS, CUSTOM | NONE | The target of section 6.2. CUSTOM adds three rows, INTEGRATED, TOLERANCE and TRUE PEAK LIMIT, each with - and + around its value. A press changes it by 0.5. INTEGRATED goes from -70 to 0 LUFS, TOLERANCE from 0 to 10 LU, TRUE PEAK LIMIT from -20 to 0 dBTP |
+| Captions | OFF and ON | On | Whether captions show when a file opens. A change also sets SHOW in the CAPTIONS section at once (7.18) |
+| Size | S, M, L and XL, four joined segments | M | mpv `sub-scale` 0.75, 1, 1.5 and 2. Applies at once |
+| Style | Three lines. TEXT: WHITE, YELLOW, GREEN and CYAN. BOX: OFF and ON, then 25%, 50%, 75% and 100% for its opacity. OUTLINE: OFF and ON | White, box on at 75%, outline on | The look of a plain text caption. ASS keeps its own styles, and a bitmap track (DVD, PGS, DVB) is an image, so STYLE and SIZE do not change it. Applies at once |
+| Position | FILE, BOTTOM and TOP | File | FILE keeps the positions that the file gives, 608/708 included. BOTTOM and TOP put every text caption there, inside title safe (`sub-margin-x` and `sub-margin-y` of 5% of the picture). Applies at once |
 
 **Scrub and backward play.** The seeks of a drag and of a backward play go out one at a time: the newest target waits until mpv shows the picture of the seek in flight, and older targets are dropped. A seek in flight is never cancelled by a later drag step, because a seek of a long GOP at 4K takes longer than a step and would never show a picture. The release (and a click) does replace a drag step still in flight. Budgets are in section 11. Backward play stays a chain of exact seeks: `play-direction=backward` of mpv does not play a long GOP (no picture in 2 s on a 250-frame GOP, 600 MB of RSS).
 
@@ -525,6 +529,15 @@ Every label comes from this table, from the field names in section 7.8, from the
 | FILL | The picture of a track with alpha, over the alpha background | Color, foreground |
 | KEY | The alpha shown as grey: white is opaque, black is transparent | Matte, mask |
 | LUT, LOAD, CLEAR | LOAD reads a .cube file as the LUT. CLEAR takes the LUT off | Import, reset |
+| CAPTIONS | The caption tracks of a file, and the setting that shows them | Subtitles, CC (alone) |
+| CUE | One timed caption | Subtitle, event, line |
+| SHOW | Make visible on the picture | Display, enable |
+| SOURCE | The file a sidecar caption track comes from | Origin, path |
+| CHANNEL, SERVICE | The 608 caption channel (CC1 to CC4), and the 708 caption service (SERVICE 1 to 6). CHANNEL is a caption channel only in the CAPTIONS section | Field, stream |
+| DEFAULT, FORCED | The disposition flags of a track: the file asks to show it first, or to show it always | Preferred, burned |
+| UNDEFINED | The file gives no language for the track (`und`, empty or missing) | Unknown, none |
+| UNKNOWN CODE | The language code is not in the ISO 639 table | Invalid, bad |
+| NOT SUPPORTED | The player cannot decode this track | Unknown, failed |
 
 The word list in `crates/ui/approved_words.txt` starts from this table. A person with the ASD-STE100 dictionary reviews it once before release (Open question 8).
 
@@ -578,6 +591,26 @@ The SCOPES tab (7.8) shows one scope of the picture that the operator sees. The 
 - Field order shows in the SCAN row: PROGRESSIVE, or INTERLACED TFF or BFF. A header with two field orders that disagree is a caution (FIELD ORDER CONFLICT in the CHECK row). The probe gives the test (`field_order_conflict`). The header probe alone gives one value, so the row shows only when a second source supplies the other value.
 - ANALYZE runs the `bbox` filter (cropdetect is GPL-only in FFmpeg) over 30 frames from the middle of the file, after the packet scan and in the same job thread, so the job count does not change. It gives the active picture (width × height) and the bars (TOP, BOTTOM, LEFT, RIGHT in frame pixels, or NONE) in the VIDEO tab. A failed step leaves the rows out. It does not fail the analysis. The step ends at once on CANCEL and on close.
 - The safe-area guides are two frames drawn over the video: ACTION SAFE at 90% and TITLE SAFE at 80% of its width and height. The G key toggles them. They are off at start, are not saved, and are hidden for a picture with error text and while the drop overlay or the sheet is open. They need no bar, row or control.
+
+### 7.18 Captions
+
+AnyPlay shows the captions of a file on the picture. The captions are the picture's own content, so they are not an overlay.
+
+| Kind | Source |
+| --- | --- |
+| Embedded CEA-608/708 | A/53 data in H.264, HEVC and MPEG-2 video. mpv makes a track of it when the decoder finds the data in a frame, so only a stream that carries it gets one. It appears after the first frames, not at open, because the header probe cannot see it. `sub-create-cc-track` stays off: it would add an empty track to every video stream at open |
+| Container text | mov_text (MP4, MOV), SRT (Matroska), ASS and SSA, WebVTT. libass draws it with the bundled Atkinson Hyperlegible Next (`sub-fonts-dir`, `sub-font`), so no system font is looked up |
+| Container bitmap | DVD, PGS and DVB, drawn as images |
+| Sidecar | A `.srt`, `.vtt`, `.ass` or `.scc` file with the same base name in the same folder, in that order. It loads at open. mpv's own search (`sub-auto`) stays off, so the rule is in one tested place in `app` |
+| OPEN CAPTIONS | A caption file that the operator picks. It becomes a track named by its file, and it shows |
+
+- The C key shows or hides the captions. Shift+C picks the next track, and after the last track it goes to OFF. Both work in file mode only. In live mode there are no caption tracks: the keys do nothing, the CAPTIONS section is disabled and the CC tag is hidden.
+- A change shows on the picture at once, also when paused. Selecting a track while the captions are off turns them on.
+- The CAPTIONS section of the VIDEO tab starts with SHOW (OFF and ON, latched). Then one heading for each caption track, with its number and short name ("CAPTIONS 1  CC1", "CAPTIONS 2  SRT"). A press on a heading selects the track, and the selected track is latched. Under each heading are the rows FORMAT, LANGUAGE, CHANNEL (CC1 to CC4) or SERVICE (708), DEFAULT, FORCED, SOURCE (a sidecar's file name), CUES, FIRST CUE and LAST CUE. The button OPEN CAPTIONS ends the section.
+- FORMAT is one of CEA-608, CEA-708, SRT, MOV TEXT, ASS, WEBVTT, SCC, DVD BITMAP, PGS BITMAP and DVB BITMAP. A track the player cannot decode shows its codec with NOT SUPPORTED.
+- LANGUAGE is the ISO 639 code and its English name ("eng" and "English"). A missing tag, `und` or an empty value shows UNDEFINED. A code that is not in the table shows the code with UNKNOWN CODE. `zxx` is a value (No linguistic content), not a caution.
+- CUES, FIRST CUE and LAST CUE are NOT IN HEADER until ANALYZE FILE. Then the packet scan counts the subtitle packets that carry text (an empty mov_text sample is not a cue, and a bitmap packet is a cue), and the first and last cue are file timecode, under the caption ANALYZED. A track with no cues shows 0 with NO CUES. A 608/708 track or a sidecar is not in the packet scan, so its cue rows stay NOT IN HEADER.
+- Close frees the sidecar tracks and the 608 track with the core.
 
 ## 8. Jobs
 
@@ -636,7 +669,7 @@ The "~" mark on an approximate frame number is grey. It is not a fault.
 
 ### Caution values
 
-A word that stands in place of a value, or that says the player supplied or doubts the value, shows in the caution color (`status-warn`) in the fact strip, the tabs and the readout caption. The words are NOT SET, NOT IN HEADER, STATS NOT AVAILABLE, TIMECODE NOT SET, ASSUMED, VFR LIKELY, VFR, TONE-MAPPED TO SDR, HDR · TONE-MAPPED and DISPLAY CORRECTION ON. One function in `crates/ui/src/caution.rs` holds the list. NONE, NO AUDIO, real values, the "~" mark and "--" in live mode or the Empty state keep their normal color. A caution value adds no entry to the alarm sidebar; only the states in the table above do.
+A word that stands in place of a value, or that says the player supplied or doubts the value, shows in the caution color (`status-warn`) in the fact strip, the tabs and the readout caption. The words are NOT SET, NOT IN HEADER, STATS NOT AVAILABLE, TIMECODE NOT SET, ASSUMED, VFR LIKELY, VFR, TONE-MAPPED TO SDR, HDR · TONE-MAPPED, DISPLAY CORRECTION ON, and for captions NO CUES, NOT SUPPORTED, UNDEFINED and UNKNOWN CODE. One function in `crates/ui/src/caution.rs` holds the list. NONE, NO AUDIO, real values, the "~" mark and "--" in live mode or the Empty state keep their normal color. A caution value adds no entry to the alarm sidebar; only the states in the table above do.
 
 ### 9.1 Fault events
 
@@ -778,7 +811,6 @@ Test media is generated by `cargo xtask gen-media` and is not in git (ADR 0010).
 - Playlists, file associations, recent files.
 - Vendor binary metadata.
 - HDR output, waveform monitor, vectorscope, histogram.
-- Subtitles and captions.
 - Codecs outside section 2 (AV1, MPEG-2 and others).
 - Image sequences and network streams.
 - Recording from a camera.

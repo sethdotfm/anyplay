@@ -5,7 +5,7 @@ use crate::labels;
 use crate::theme;
 use egui::Color32;
 
-const WORDS: [&str; 14] = [
+const WORDS: [&str; 18] = [
     labels::NOT_SET,
     labels::NOT_IN_HEADER,
     labels::STATS_NOT_AVAILABLE,
@@ -20,6 +20,10 @@ const WORDS: [&str; 14] = [
     labels::ASPECT_CONFLICT,
     labels::FIELD_CONFLICT,
     labels::LOSS,
+    labels::NO_CUES,
+    labels::NOT_SUPPORTED,
+    labels::UNDEFINED,
+    labels::UNKNOWN_CODE,
 ];
 
 /// NONE and NO AUDIO are facts about the file, so they are not here.

@@ -49,6 +49,7 @@ fn video_vm(tracks: Vec<VideoTrack>) -> ViewModel {
         hardware_decoder: None,
         file_missing_frames: Some(0),
         player_dropped_frames: 0,
+        captions: CaptionsView::default(),
     };
     vm
 }

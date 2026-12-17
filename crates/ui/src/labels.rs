@@ -477,6 +477,48 @@ labels! {
         KEY_G = "G";
         KEY_ESCAPE = "Escape";
     }
+
+    // Captions: the VIDEO tab section, the settings group, the fact strip tag and the keys (SPEC 7.18).
+    CAPTION_LABELS {
+        CAPTIONS_NAME = "CAPTIONS";
+        OPEN_CAPTIONS = "OPEN CAPTIONS";
+        SHOW = "SHOW";
+        SIZE = "SIZE";
+        SIZE_S = "S";
+        SIZE_M = "M";
+        SIZE_L = "L";
+        SIZE_XL = "XL";
+        STYLE = "STYLE";
+        TEXT = "TEXT";
+        BOX = "BOX";
+        OUTLINE = "OUTLINE";
+        POSITION = "POSITION";
+        YELLOW = "YELLOW";
+        GREEN = "GREEN";
+        CYAN = "CYAN";
+        PERCENT_25 = "25%";
+        PERCENT_50 = "50%";
+        FORMAT = "FORMAT";
+        LANGUAGE = "LANGUAGE";
+        CHANNEL = "CHANNEL";
+        SERVICE = "SERVICE";
+        CUES = "CUES";
+        FIRST_CUE = "FIRST CUE";
+        LAST_CUE = "LAST CUE";
+        DEFAULT = "DEFAULT";
+        FORCED = "FORCED";
+        SOURCE = "SOURCE";
+        NO_CUES = "NO CUES";
+        NOT_SUPPORTED = "NOT SUPPORTED";
+        UNDEFINED = "UNDEFINED";
+        UNKNOWN_CODE = "UNKNOWN CODE";
+        // The thin space between two spaces is SEPARATOR: the rule plugin draws a vertical rule there.
+        CAPTION_TRACK_HEAD = "CAPTIONS {n}  \u{2009}  {s}";
+        CC_TAG = "CC {n}";
+        SHOW_OR_HIDE_CAPTIONS = "SHOW OR HIDE CAPTIONS";
+        NEXT_CAPTION_TRACK = "NEXT CAPTION TRACK";
+        KEY_C = "C";
+    }
 }
 
 /// The built-in transforms, in the order of `anyplay_probe::Transform::ALL`.
@@ -494,7 +536,15 @@ pub const fn modifier() -> &'static str {
 /// Every label, for the tests.
 pub fn all() -> impl Iterator<Item = (&'static str, &'static str)> {
     [
-        BUTTONS, STATES, CAPTIONS, LINES, SCOPES, GEOMETRY, STREAMS, KEYS,
+        BUTTONS,
+        STATES,
+        CAPTIONS,
+        LINES,
+        SCOPES,
+        GEOMETRY,
+        STREAMS,
+        KEYS,
+        CAPTION_LABELS,
     ]
     .into_iter()
     .flatten()
@@ -716,4 +766,24 @@ pub fn measured_rate_suffix(measured: &str) -> String {
 /// NO SIGNAL, a rule, then "NEXT TRY IN 4 s".
 pub fn next_try_in(seconds: u64) -> String {
     NEXT_TRY_IN.replace("{n}", &seconds.to_string())
+}
+
+/// "CAPTIONS 2", the separator and "SRT": the heading of one caption track, numbered from 1.
+pub fn caption_track_head(n: usize, short: &str) -> String {
+    CAPTION_TRACK_HEAD
+        .replace("{n}", &n.to_string())
+        .replace("{s}", short)
+}
+
+/// "CC 3": the fact strip tag with the count of caption tracks.
+pub fn cc_tag(count: usize) -> String {
+    CC_TAG.replace("{n}", &count.to_string())
+}
+
+/// True for a fact strip tag made by `cc_tag`.
+pub fn is_cc_tag(text: &str) -> bool {
+    CC_TAG
+        .strip_suffix("{n}")
+        .and_then(|prefix| text.strip_prefix(prefix))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }

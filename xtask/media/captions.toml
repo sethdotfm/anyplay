@@ -1,0 +1,151 @@
+# Caption test set. The caption texts are content files; the media files mux them as tracks.
+# A content file named like a media file (captions_scc.scc, captions_vtt.vtt) is its sidecar;
+# the others have a name no media file shares, so the sidecar finder ignores them.
+# Cues: 0.5-1.5 s, 2-3 s and 4-5 s. FFmpeg cannot encode A/53 608 into H.264, PGS or DVB.
+
+[[file]]
+name = "caption_cues.srt"
+video = false
+content = """1
+00:00:00,500 --> 00:00:01,500
+FIRST CUE
+
+2
+00:00:02,000 --> 00:00:03,000
+SECOND CUE
+
+3
+00:00:04,000 --> 00:00:05,000
+THIRD CUE
+"""
+
+# One cue after the end of the file, so the track has no cues.
+[[file]]
+name = "caption_late.srt"
+video = false
+content = """1
+00:01:00,000 --> 00:01:01,000
+LATE CUE
+"""
+
+[[file]]
+name = "caption_cues.ass"
+video = false
+content = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Atkinson Hyperlegible Next,36,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,16,16,16,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.50,0:00:05.00,Default,,0,0,0,,{\\pos(320,60)}POSITIONED CUE
+"""
+
+# Sidecar of captions_scc.mp4: CEA-608 pop-on, the same three cues.
+[[file]]
+name = "captions_scc.scc"
+video = false
+content = """Scenarist_SCC V1.0
+
+00:00:00;15	9420 9420 94ae 94ae 9452 9452 97a2 97a2 4649 5253 5420 4355 c580 942f 942f
+
+00:00:01;15	942c 942c
+
+00:00:02;00	9420 9420 94ae 94ae 9452 9452 97a2 97a2 53c5 434f 4e44 2043 55c5 942f 942f
+
+00:00:03;00	942c 942c
+
+00:00:04;00	9420 9420 94ae 94ae 9452 9452 97a2 97a2 5468 4952 4420 4355 c580 942f 942f
+
+00:00:05;00	942c 942c
+"""
+
+# Sidecar of captions_vtt.mp4.
+[[file]]
+name = "captions_vtt.vtt"
+video = false
+content = """WEBVTT
+
+00:00:00.500 --> 00:00:01.500
+FIRST CUE
+
+00:00:02.000 --> 00:00:03.000
+SECOND CUE
+
+00:00:04.000 --> 00:00:05.000
+THIRD CUE
+"""
+
+[[file]]
+name = "captions_srt.mkv"
+video_size = "640x360"
+duration_s = 6.0
+args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:s", "srt"]
+
+[[file.subtitle]]
+file = "caption_cues.srt"
+language = "eng"
+default = true
+
+[[file]]
+name = "captions_movtext.mp4"
+video_size = "640x360"
+duration_s = 6.0
+args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:s", "mov_text", "-movflags", "+faststart"]
+
+[[file.subtitle]]
+file = "caption_cues.srt"
+language = "fra"
+
+[[file]]
+name = "captions_ass.mkv"
+video_size = "640x360"
+duration_s = 6.0
+args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:s", "ass"]
+
+[[file.subtitle]]
+file = "caption_cues.ass"
+language = "eng"
+
+[[file]]
+name = "captions_scc.mp4"
+video_size = "640x360"
+duration_s = 6.0
+args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+
+[[file]]
+name = "captions_vtt.mp4"
+video_size = "640x360"
+duration_s = 6.0
+args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+
+# Two tracks: English and default, then one with no language tag and forced.
+[[file]]
+name = "captions_two.mkv"
+video_size = "640x360"
+duration_s = 6.0
+args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:s", "srt"]
+
+[[file.subtitle]]
+file = "caption_cues.srt"
+language = "eng"
+default = true
+
+[[file.subtitle]]
+file = "caption_cues.srt"
+forced = true
+
+# The cue of caption_late.srt starts after `-t`, so the track has no packets.
+[[file]]
+name = "captions_empty.mkv"
+video_size = "640x360"
+duration_s = 6.0
+args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:s", "srt", "-t", "6"]
+
+[[file.subtitle]]
+file = "caption_late.srt"
+language = "eng"

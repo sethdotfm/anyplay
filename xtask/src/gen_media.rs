@@ -15,6 +15,7 @@ const SETS: &[(&str, &str)] = &[
     ("prores", include_str!("../media/prores.toml")),
     ("codecs", include_str!("../media/codecs.toml")),
     ("stills", include_str!("../media/stills.toml")),
+    ("captions", include_str!("../media/captions.toml")),
 ];
 
 const SAMPLE_RATE: f64 = 48_000.0;
@@ -76,6 +77,33 @@ struct Entry {
     truncate_media_data: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     expect: Option<VideoExpect>,
+    /// Caption tracks muxed from `content` files listed earlier in the same set, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    subtitle: Vec<Subtitle>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Subtitle {
+    file: String,
+    /// ISO 639-2 tag; without it the track has no language tag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    language: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    default: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    forced: bool,
+}
+
+impl Subtitle {
+    fn disposition(&self) -> &'static str {
+        match (self.default, self.forced) {
+            (true, true) => "default+forced",
+            (true, false) => "default",
+            (false, true) => "forced",
+            (false, false) => "0",
+        }
+    }
 }
 
 fn parse_size(size: &str) -> Option<(u32, u32)> {
@@ -182,6 +210,7 @@ fn parse_set(text: &str) -> Result<Vec<Entry>, String> {
 
 fn validate(entries: &[Entry]) -> Result<(), String> {
     let mut seen = std::collections::BTreeSet::new();
+    let mut texts = std::collections::BTreeSet::new();
     for e in entries {
         let name = &e.name;
         if name.is_empty() || name.contains(['/', '\\']) || Path::new(name).extension().is_none() {
@@ -196,12 +225,24 @@ fn validate(entries: &[Entry]) -> Result<(), String> {
             return Err(format!("{name}: duration_s must be above 0"));
         }
         if let Some(text) = &e.content {
-            if e.video || !e.track.is_empty() || !e.args.is_empty() || text.is_empty() {
+            if e.video
+                || !e.track.is_empty()
+                || !e.args.is_empty()
+                || !e.subtitle.is_empty()
+                || text.is_empty()
+            {
                 return Err(format!(
                     "{name}: content needs video = false, no tracks, no args and some text"
                 ));
             }
+            texts.insert(name.as_str());
             continue;
+        }
+        if let Some(s) = e.subtitle.iter().find(|s| !texts.contains(s.file.as_str())) {
+            return Err(format!(
+                "{name}: subtitle {} must be a content file listed before it",
+                s.file
+            ));
         }
         if let Some(size) = &e.video_size {
             let Some((w, h)) = parse_size(size) else {
@@ -428,11 +469,23 @@ fn build_command(entry: &Entry, out: &Path) -> Vec<String> {
             }
         }
     }
+    for sub in &entry.subtitle {
+        a.push("-i".into());
+        a.push(out.with_file_name(&sub.file).to_string_lossy().into_owned());
+        maps.push(format!("{inputs}:s"));
+        inputs += 1;
+    }
     if !graph.is_empty() {
         a.extend(["-filter_complex".into(), graph.join(";")]);
     }
     for m in maps {
         a.extend(["-map".into(), m]);
+    }
+    for (i, sub) in entry.subtitle.iter().enumerate() {
+        if let Some(lang) = &sub.language {
+            a.extend([format!("-metadata:s:s:{i}"), format!("language={lang}")]);
+        }
+        a.extend([format!("-disposition:s:{i}"), sub.disposition().into()]);
     }
     a.extend(entry.args.iter().cloned());
     a.push(out.to_string_lossy().into_owned());
@@ -645,7 +698,12 @@ fn generate(sets: &[(&str, &str)], out_dir: &Path, ffmpeg: &Path) -> Result<Repo
             build_command(entry, Path::new(&entry.name))
         };
         let spec = serde_json::to_value(entry).map_err(|e| e.to_string())?;
+        // A caption text made again in this run makes the file that carries it again.
         let fresh = !version_changed
+            && !entry
+                .subtitle
+                .iter()
+                .any(|s| report.generated.contains(&s.file))
             && path.is_file()
             && manifest
                 .files
@@ -1522,6 +1580,30 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
             all.extend(parse_set(t).unwrap());
         }
         validate(&all).unwrap();
+    }
+
+    /// Caption tracks come from text files made earlier in the same set, with language and
+    /// disposition on the output stream.
+    #[test]
+    fn caption_entries_mux_text_files() {
+        let set = parse_set(
+            "[[file]]\nname = \"c.srt\"\nvideo = false\ncontent = \"x\"\n\
+             [[file]]\nname = \"c.mkv\"\nargs = [\"-c:s\", \"srt\"]\n\
+             [[file.subtitle]]\nfile = \"c.srt\"\nlanguage = \"eng\"\ndefault = true\n\
+             [[file.subtitle]]\nfile = \"c.srt\"\nforced = true\n",
+        )
+        .unwrap();
+        let a = build_command(&set[1], Path::new("out/c.mkv")).join(" ");
+        let input = Path::new("out/c.srt").to_string_lossy().into_owned();
+        assert!(a.contains(&format!("-i {input} -i {input}")), "{a}");
+        assert!(a.contains("-map 1:s -map 2:s"), "{a}");
+        assert!(a.contains("-metadata:s:s:0 language=eng -disposition:s:0 default"));
+        assert!(a.contains("-disposition:s:1 forced"));
+        assert!(!a.contains("-metadata:s:s:1"));
+        rejects(
+            "[[file]]\nname = \"c.mkv\"\nargs = []\n[[file.subtitle]]\nfile = \"c.srt\"\n",
+            "content file listed before it",
+        );
     }
 
     #[test]

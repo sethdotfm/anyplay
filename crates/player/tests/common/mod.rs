@@ -187,6 +187,15 @@ pub mod sw {
             due
         }
 
+        /// Renders the current frame and gives its RGB0 bytes, `w * 4` to a row.
+        pub fn pixels(&mut self) -> &[u8] {
+            self.rc.update();
+            self.rc
+                .render_sw(&mut self.buf, self.w, self.h, self.w * 4, SwFormat::Rgb0)
+                .unwrap();
+            &self.buf
+        }
+
         /// Renders the current frame and reads its burned-in number.
         pub fn frame_number(&mut self) -> u32 {
             self.rc.update();
