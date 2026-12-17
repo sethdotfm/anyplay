@@ -1,6 +1,6 @@
 # Overnight plan, 2026-12-16 into 2026-12-17
 
-Process: `~/.claude/skills/overnight/RUN.md`. Implementers: `~/.claude/skills/overnight/IMPLEMENTER.md`. Where this plan differs from RUN.md, this plan wins.
+Process: `.scratch/overnight/skill/RUN.md`. Implementers: `.scratch/overnight/skill/IMPLEMENTER.md`. Where this plan differs from RUN.md, this plan wins.
 
 Goal from the user: finish the outstanding wave 11 work, merge it into `main` as **v0.2.0-rc.1**, and clean up the repo. The user reviews the rc in the morning and gives new notes then.
 
@@ -20,8 +20,8 @@ This run is a cloud session, chosen by the user. It cannot see the user's Mac: n
 This repo has no `ready-for-agent` label. Tonight's label is `wave-11`. Always run the check as:
 
 ```
-python3 -I ~/.claude/skills/overnight/check.py --label wave-11
-python3 -I ~/.claude/skills/overnight/check.py --label wave-11 --stop
+python3 -I .scratch/overnight/skill/check.py --label wave-11
+python3 -I .scratch/overnight/skill/check.py --label wave-11 --stop
 ```
 
 Ledger rows `#131` and `#132` are pull requests, not issues: read them with `gh pr view`, and skip them in phase 0's `gh issue view` cache. Issue #133 is ticket 144 and issue #134 is ticket 145; tickets 132 to 134 are other, shipped work. Rows `#22` to `#39` are the UX revision 2 issues, already built, tracked so cleanup closes them.
