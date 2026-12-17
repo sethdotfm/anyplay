@@ -262,6 +262,20 @@ fn row_colored(
     divider(ui, rect);
 }
 
+/// As `row` with no line and no divider: the head of a group whose lines follow under it.
+fn group_head(
+    ui: &mut Ui,
+    width: f32,
+    name: &str,
+    control_height: f32,
+    control: impl FnOnce(&mut Ui),
+) {
+    let height = theme::SETTINGS_ROW_MIN_HEIGHT.max(control_height + 2.0 * theme::SPACE_4);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    paint_name(ui, rect, name, &[]);
+    at(ui, control_column(rect), control);
+}
+
 fn control_column(row: Rect) -> Rect {
     Rect::from_min_max(
         pos2(row.right() - theme::SETTINGS_CONTROL_WIDTH, row.top()),
@@ -584,7 +598,7 @@ fn plugin_row(ui: &mut Ui, width: f32, p: &PluginRow) -> Option<bool> {
     );
     let mut pressed = None;
     let available = *p.state != PluginState::NotAvailable;
-    row(ui, width, p.name, None, theme::CONTROL_H, |ui| {
+    group_head(ui, width, p.name, theme::CONTROL_H, |ui| {
         let segments = SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR;
         // Nothing to install: the switch stays OFF and takes no press.
         ui.add_enabled_ui(available, |ui| {
@@ -640,11 +654,11 @@ fn plugin_row(ui: &mut Ui, width: f32, p: &PluginRow) -> Option<bool> {
             note(ui, width, missing_line, theme::now().text);
         }
         let (rect, _) = ui.allocate_exact_size(
-            vec2(width, theme::CONTROL_H + theme::SPACE_4),
+            vec2(width, theme::SPACE_3 + theme::CONTROL_H + theme::SPACE_8),
             Sense::hover(),
         );
         let button_rect = Rect::from_min_size(
-            pos2(rect.left(), rect.top()),
+            pos2(rect.left(), rect.top() + theme::SPACE_3),
             vec2(theme::SETTINGS_CONTROL_WIDTH, theme::CONTROL_H),
         );
         let out = at(ui, button_rect, |ui| {
@@ -656,6 +670,7 @@ fn plugin_row(ui: &mut Ui, width: f32, p: &PluginRow) -> Option<bool> {
         if out.pressed {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
+        // One divider under the whole group, with the row's own space above it.
         divider(ui, rect);
     }
     pressed
@@ -667,7 +682,7 @@ fn note(ui: &mut Ui, width: f32, text: &str, color: egui::Color32) {
         .painter()
         .layout(text.to_owned(), font(&theme::BODY), color, width);
     let (rect, _) = ui.allocate_exact_size(
-        vec2(width, galley.size().y + theme::SPACE_3),
+        vec2(width, galley.size().y + theme::SPACE_4),
         Sense::hover(),
     );
     ui.painter().galley(rect.left_top(), galley, color);

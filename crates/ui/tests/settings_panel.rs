@@ -870,3 +870,25 @@ fn unpublished_plugin_reads_not_available_and_takes_no_press() {
         h.state().actions
     );
 }
+
+#[test]
+fn plugin_lines_have_room_and_the_next_row_starts_clear_of_the_button() {
+    let h = open(
+        with_plugin(PluginState::NotAvailable, false),
+        [1440.0, 1400.0],
+    );
+    let name = painted(&h, labels::INSTALL_DECKLINK_PLUGIN);
+    let reason = painted(&h, labels::PLUGIN_NOT_PUBLISHED);
+    let button = h.get_by_label(labels::GET_DESKTOP_VIDEO).rect();
+    let next = painted(&h, labels::INSTALL_NDI_PLUGIN);
+    // The lines start below the row's own padding, not on the name.
+    assert!(
+        reason.top() - name.bottom() >= theme::SPACE_4,
+        "{name:?} {reason:?}"
+    );
+    // Space under the button before the next plugin's name.
+    assert!(
+        next.top() - button.bottom() >= theme::SPACE_8,
+        "{button:?} {next:?}"
+    );
+}
