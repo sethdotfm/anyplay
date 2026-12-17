@@ -318,7 +318,13 @@ fn overlay_hide_keeps_the_inset() {
         let h = fullscreen_app(n);
         let r = overlay_of(&h);
         let hide = shell::overlay_hide(r);
-        assert_eq!(hide.top() - r.top(), shell::OVERLAY_INSET, "{n}");
+        // HIDE is smaller than a button and centered in the strip's slot under the inset.
+        assert!(
+            hide.height() < theme::CONTROL_H && hide.width() <= 56.0,
+            "{n}"
+        );
+        let slot = shell::OVERLAY_INSET + theme::CONTROL_H / 2.0;
+        assert_eq!(hide.center().y - r.top(), slot, "{n}");
         assert_eq!(r.right() - hide.right(), theme::SPACE_5, "{n}");
         // The same inset as the mode row's buttons: HIDE lines up with RESET.
         let l = meters::layout(shell::overlay_body(r), n);
@@ -371,6 +377,6 @@ fn overlay_bottom_inset_matches_the_top() {
             shell::OVERLAY_INSET,
             "{n}: the track bracket keeps the top's inset"
         );
-        assert_eq!(shell::overlay_hide(r).top() - r.top(), shell::OVERLAY_INSET);
+        assert!(shell::overlay_hide(r).top() - r.top() >= shell::OVERLAY_INSET);
     }
 }

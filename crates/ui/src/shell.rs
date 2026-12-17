@@ -640,7 +640,9 @@ const OVERLAY_BODY_OVERLAP: f32 = OVERLAY_INSET - theme::SPACE_2;
 /// Added under the meters, which already keep `METER_BOTTOM_PAD` under the brackets.
 const OVERLAY_BOTTOM: f32 = OVERLAY_INSET - theme::METER_BOTTOM_PAD;
 const PIN_WIDTH: f32 = 72.0;
-const HIDE_WIDTH: f32 = 72.0;
+/// HIDE is a quiet text control, smaller than a button: the overlay is a tool, not a page.
+const HIDE_WIDTH: f32 = 52.0;
+const HIDE_HEIGHT: f32 = 24.0;
 const METERS_WIDTH: f32 = 84.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -825,9 +827,9 @@ pub fn overlay_hide(overlay: Rect) -> Rect {
     Rect::from_min_size(
         Pos2::new(
             h.right() - theme::SPACE_5 - HIDE_WIDTH,
-            h.top() + OVERLAY_INSET,
+            h.top() + OVERLAY_INSET + (theme::CONTROL_H - HIDE_HEIGHT) / 2.0,
         ),
-        vec2(HIDE_WIDTH, theme::CONTROL_H),
+        vec2(HIDE_WIDTH, HIDE_HEIGHT),
     )
 }
 
@@ -1134,6 +1136,9 @@ fn meter_overlay(ui: &mut Ui, cx: &mut Cx, window: Rect, presence: f32, on: bool
                 ui.disable();
             }
             ui.set_opacity(menu::fade(presence));
+            // The area is as big as its widgets. Taking the whole panel keeps the strip, where HIDE
+            // is only drawn, inside the layer that the drag looks up.
+            ui.allocate_rect(shown, Sense::hover());
             // First, so the meters and the buttons on top of it win.
             ui.interact(shown, id.with("block"), Sense::click_and_drag());
             ui.painter().rect_filled(
@@ -1156,13 +1161,32 @@ fn meter_overlay(ui: &mut Ui, cx: &mut Cx, window: Rect, presence: f32, on: bool
                 theme::now().text_disabled
             };
             grip_dots(ui, handle, dots);
-            let hide_pressed = crate::widgets::at(ui, hide, |ui| {
-                Button::new(labels::HIDE)
-                    .size(Size::Compact)
-                    .width(HIDE_WIDTH)
-                    .show(ui)
-                    .pressed
-            });
+            let hide_response = ui.interact(hide, id.with("hide"), Sense::click());
+            let hide_pressed = hide_response.clicked();
+            if hide_response.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            let (plate, ink) = if hide_response.is_pointer_button_down_on() {
+                (Some(theme::now().surface_control), theme::now().text)
+            } else if hide_response.hovered() {
+                (Some(theme::now().surface_hover), theme::now().text)
+            } else {
+                (None, theme::now().text_muted)
+            };
+            let radius = egui::CornerRadius::same(theme::RADIUS_CONTROL as u8);
+            if let Some(plate) = plate {
+                ui.painter().rect_filled(hide, radius, plate);
+            }
+            let word = ui.painter().layout_no_wrap(
+                labels::HIDE.to_owned(),
+                crate::widgets::font(&theme::LABEL),
+                ink,
+            );
+            ui.painter()
+                .galley(hide.center() - word.size() / 2.0, word, ink);
+            if hide_response.has_focus() {
+                crate::widgets::focus_ring(ui, hide);
+            }
             if hide_pressed {
                 cx.view.overlay_hidden = true;
             }
