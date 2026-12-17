@@ -37,16 +37,28 @@ pub fn overlay_shows(vm: &ViewModel) -> bool {
     has_picture(vm) && vm.scopes.overlay && !vm.settings_open && vm.drop.is_none()
 }
 
-pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
-    let vm = cx.vm;
-    if !has_picture(vm) {
+/// S shows or hides the overlay, windowed and in fullscreen.
+pub fn key(ui: &Ui, cx: &mut Cx) {
+    if !has_picture(cx.vm) {
         return;
     }
     let key = !ui.ctx().egui_wants_keyboard_input()
         && ui.input(|i| i.modifiers.is_none() && i.key_pressed(Key::S));
     if key {
-        cx.actions.push(Action::SetScopeOverlay(!vm.scopes.overlay));
+        cx.actions
+            .push(Action::SetScopeOverlay(!cx.vm.scopes.overlay));
     }
+}
+
+/// The scope in a fullscreen overlay body. The frame, the drag and HIDE belong to the shell.
+pub fn paint_body(ui: &mut Ui, vm: &ViewModel, body: Rect, id: egui::Id) {
+    ui.set_clip_rect(body);
+    scopes_tab::paint(ui, body, &vm.scopes, id);
+}
+
+pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
+    let vm = cx.vm;
+    key(ui, cx);
     if !overlay_shows(vm) {
         return;
     }

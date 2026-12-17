@@ -68,6 +68,82 @@ fn caption(t: &Transport, live: bool) -> (&'static str, Color32) {
     }
 }
 
+/// Where the readout starts: after the seven buttons, SPEED and LOOP, or at the pad in live mode.
+pub fn readout_left(band: Rect, live: bool) -> f32 {
+    let mut x = band.left() + theme::SPACE_5;
+    if !live {
+        x += 5.0 * theme::BUTTON_TRANSPORT_WIDTH
+            + 2.0 * theme::BUTTON_TRANSPORT_WIDE_WIDTH
+            + theme::BUTTON_SPEED_WIDTH
+            + theme::BUTTON_TRANSPORT_WIDTH
+            + (BUTTON_COUNT + 2) as f32 * GAP;
+    }
+    x
+}
+
+/// The widest the readout gets, measured on a template so that what sits right of it never
+/// moves with the digits.
+pub fn readout_width(ui: &Ui) -> f32 {
+    let width = |text: &str, token: &TextToken| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), font(token), theme::now().text)
+            .size()
+            .x
+    };
+    width("00:00:00:00", &theme::TIMECODE)
+        .max(width(labels::TIMECODE_NOT_SET, &theme::LABEL))
+        .max(width(labels::TIME_SINCE_OPEN, &theme::LABEL))
+}
+
+/// The fullscreen band: the transport on the left, the controls in two rows at the right end,
+/// and the timeline in the width between them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Band {
+    pub meters: Rect,
+    pub scopes: Rect,
+    pub pin: Rect,
+    pub leave: Rect,
+    /// `None` in live mode, which has no timeline.
+    pub timeline: Option<Rect>,
+}
+
+/// METERS and SCOPES share one column; the label decides nothing, so the column never moves.
+pub const BAND_TOGGLE_WIDTH: f32 = 92.0;
+/// PIN and FULLSCREEN are icons, as wide as they are high.
+pub const BAND_ICON_WIDTH: f32 = theme::CONTROL_H;
+
+/// The controls at the right end. Two rows of small buttons fill the height of a transport button.
+pub fn band_controls(band: Rect) -> (Rect, Rect, Rect, Rect) {
+    let h = theme::CONTROL_H_SM;
+    let top = band.center().y - theme::AP_TRANSPORT_H / 2.0;
+    let bottom = band.center().y + theme::AP_TRANSPORT_H / 2.0 - h;
+    let icon_left = band.right() - theme::SPACE_5 - BAND_ICON_WIDTH;
+    let toggle_left = icon_left - theme::SPACE_3 - BAND_TOGGLE_WIDTH;
+    let toggle =
+        |y: f32| Rect::from_min_size(Pos2::new(toggle_left, y), Vec2::new(BAND_TOGGLE_WIDTH, h));
+    let icon = |y: f32| Rect::from_min_size(Pos2::new(icon_left, y), Vec2::new(BAND_ICON_WIDTH, h));
+    (toggle(top), toggle(bottom), icon(top), icon(bottom))
+}
+
+pub fn band_layout(ui: &Ui, band: Rect, live: bool) -> Band {
+    let (meters, scopes, pin, leave) = band_controls(band);
+    let left = readout_left(band, live) + readout_width(ui) + GAP;
+    let right = meters.left() - GAP;
+    let timeline = (!live && right > left).then(|| {
+        Rect::from_center_size(
+            Pos2::new((left + right) / 2.0, band.center().y),
+            Vec2::new(right - left, theme::TIMELINE_BAND_HEIGHT),
+        )
+    });
+    Band {
+        meters,
+        scopes,
+        pin,
+        leave,
+        timeline,
+    }
+}
+
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let live = cx.vm.session == Session::Live;
     // While a seek waits for mpv, the target shows, so a click never flashes the old frame.
@@ -201,6 +277,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     if !live {
         x = loop_rect.right() + GAP;
     }
+    // Keep in step with `readout_left`.
+    debug_assert!((x - readout_left(rect, live)).abs() < 0.01);
 
     // Three rows: caption, timecode, frame line. In live mode the timecode is the time since open.
     let (caption_text, mut caption_color) = caption(&t, live);

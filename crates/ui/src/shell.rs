@@ -79,11 +79,10 @@ pub struct ViewState {
     pub last_move: f64,
     pub last_pointer: Option<Pos2>,
     pub was_fullscreen: bool,
-    pub overlay_pos: OverlayPos,
+    /// The meter overlay in fullscreen. The scope overlay's on and off is `vm.scopes.overlay`.
+    pub meter_float: Floating,
     pub overlay_hidden: bool,
-    pub overlay_drag: Option<OverlayDrag>,
-    /// Where the overlay was let go, while it glides into the corner it snapped to.
-    pub overlay_settle: Option<Pos2>,
+    pub scope_float: Floating,
     /// The meter section's height in pixels, as the operator dragged it. `None` shares the spare
     /// height equally. The window clamps it.
     pub meter_height: Option<f32>,
@@ -277,13 +276,18 @@ pub struct Output {
     pub framing: picture::Framing,
     /// Fullscreen: the meter overlay, `None` while it is hidden.
     pub overlay: Option<Rect>,
+    /// Fullscreen: the scope overlay, `None` while it is hidden.
+    pub scope_overlay: Option<Rect>,
     /// A scope is on screen, so `app` must bin the displayed frame. False means no frame is read.
     pub scopes_wanted: bool,
 }
 
-/// Whether the SCOPES tab or the overlay shows a scope. A hidden overlay reads no frame.
+/// Whether the SCOPES tab or the overlay shows a scope. A hidden overlay reads no frame, and
+/// fullscreen has no tabs.
 pub fn scopes_wanted(vm: &ViewModel, view: &ViewState) -> bool {
-    scope_overlay::has_picture(vm) && (view.tab == Tab::Scopes || scope_overlay::overlay_shows(vm))
+    let fullscreen = vm.fullscreen && vm.session != Session::Empty;
+    scope_overlay::has_picture(vm)
+        && ((view.tab == Tab::Scopes && !fullscreen) || scope_overlay::overlay_shows(vm))
 }
 
 #[derive(Default)]
@@ -578,21 +582,20 @@ impl Shell {
             video_rect: fit(regions.picture, vm.picture.aspect),
             framing: self.view.framing,
             overlay: None,
+            scope_overlay: None,
             scopes_wanted: scopes_wanted(vm, &self.view),
             regions,
         }
     }
 }
 
-/// The band hides this long after the last pointer move.
+/// The band hides this long after the last pointer move, and so does the pointer.
 pub const BAND_HIDE_SECONDS: f64 = 2.0;
-/// The overlay snaps to a corner when it is let go this close to it.
+/// An overlay snaps to a corner when it is let go this close to it.
 pub const OVERLAY_SNAP: f32 = 48.0;
-/// The strip of the meter overlay that moves it, and holds HIDE.
+/// The strip of an overlay that moves it, and holds HIDE.
 pub const OVERLAY_HANDLE_H: f32 = theme::CONTROL_H;
-const PIN_WIDTH: f32 = 72.0;
 const HIDE_WIDTH: f32 = 72.0;
-const METERS_WIDTH: f32 = 84.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Corner {
@@ -602,7 +605,26 @@ pub enum Corner {
     BottomRight,
 }
 
-/// Where the meter overlay sits in fullscreen.
+impl Corner {
+    pub const ALL: [Corner; 4] = [
+        Corner::TopLeft,
+        Corner::TopRight,
+        Corner::BottomLeft,
+        Corner::BottomRight,
+    ];
+
+    /// The next corner clockwise.
+    pub fn next(self) -> Corner {
+        match self {
+            Corner::TopLeft => Corner::TopRight,
+            Corner::TopRight => Corner::BottomRight,
+            Corner::BottomRight => Corner::BottomLeft,
+            Corner::BottomLeft => Corner::TopLeft,
+        }
+    }
+}
+
+/// Where an overlay sits in fullscreen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum OverlayPos {
     Corner(Corner),
@@ -616,53 +638,116 @@ impl Default for OverlayPos {
     }
 }
 
-/// A press on the overlay's strip: where the pointer and the overlay were.
+/// A press on an overlay's strip: where the pointer and the overlay were.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OverlayDrag {
     pub origin: Pos2,
     pub from: Pos2,
 }
 
-/// The pin button, hanging over the right end of the transport band in fullscreen.
-pub fn pin_rect(band: Rect) -> Rect {
-    Rect::from_min_size(
-        Pos2::new(
-            band.right() - theme::SPACE_5 - PIN_WIDTH,
-            band.top() - theme::CONTROL_H - theme::SPACE_3,
-        ),
-        vec2(PIN_WIDTH, theme::CONTROL_H),
+/// One floating overlay in fullscreen.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Floating {
+    pub pos: OverlayPos,
+    pub drag: Option<OverlayDrag>,
+    /// Where the overlay was let go, while it glides into the corner it snapped to.
+    pub settle: Option<Pos2>,
+    /// As the operator sized it. `None` is the default size.
+    pub size: Option<egui::Vec2>,
+    pub resize: Option<OverlayResize>,
+}
+
+/// A press on an overlay's resize grip: where the pointer was, the size then, and the corner
+/// that stays put.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OverlayResize {
+    pub origin: Pos2,
+    pub from: egui::Vec2,
+    pub anchor: Corner,
+    pub fixed: Pos2,
+}
+
+fn left(c: Corner) -> bool {
+    matches!(c, Corner::TopLeft | Corner::BottomLeft)
+}
+
+fn top(c: Corner) -> bool {
+    matches!(c, Corner::TopLeft | Corner::TopRight)
+}
+
+/// The corner of the overlay that stays put while it is sized: the one toward the nearer edges.
+pub fn resize_anchor(overlay: Rect, area: Rect) -> Corner {
+    match (
+        overlay.center().x < area.center().x,
+        overlay.center().y < area.center().y,
+    ) {
+        (true, true) => Corner::TopLeft,
+        (false, true) => Corner::TopRight,
+        (true, false) => Corner::BottomLeft,
+        (false, false) => Corner::BottomRight,
+    }
+}
+
+fn corner_of(r: Rect, c: Corner) -> Pos2 {
+    Pos2::new(
+        if left(c) { r.left() } else { r.right() },
+        if top(c) { r.top() } else { r.bottom() },
     )
 }
 
-/// Where the overlay may sit: the window above the transport band and the buttons that hang over
-/// it, so a bottom corner never lies under the band.
+/// An overlay size kept between `min` and what fits in `area` with the corner inset.
+pub fn clamp_float_size(size: egui::Vec2, min: egui::Vec2, area: Rect) -> egui::Vec2 {
+    let max = (area.size() - egui::Vec2::splat(2.0 * theme::SPACE_5)).max(min);
+    size.clamp(min, max)
+}
+
+/// The smallest scope overlay: the scales still read.
+pub const SCOPE_OVERLAY_MIN: egui::Vec2 = vec2(200.0, OVERLAY_HANDLE_H + 120.0);
+
+impl Floating {
+    pub fn corner(&self) -> Option<Corner> {
+        match self.pos {
+            OverlayPos::Corner(c) => Some(c),
+            OverlayPos::Free(_) => None,
+        }
+    }
+}
+
+/// `want`, or the next corner clockwise when the other shown overlay holds `want`.
+pub fn free_corner(want: Corner, taken: Option<Corner>) -> Corner {
+    if taken == Some(want) {
+        want.next()
+    } else {
+        want
+    }
+}
+
+/// PIN, at the top right of the band's controls.
+pub fn pin_rect(band: Rect) -> Rect {
+    transport::band_controls(band).2
+}
+
+/// The FULLSCREEN button that leaves, under PIN.
+pub fn band_leave_rect(band: Rect) -> Rect {
+    transport::band_controls(band).3
+}
+
+/// METERS, left of PIN.
+pub fn band_meters_rect(band: Rect) -> Rect {
+    transport::band_controls(band).0
+}
+
+/// SCOPES, under METERS.
+pub fn band_scopes_rect(band: Rect) -> Rect {
+    transport::band_controls(band).1
+}
+
+/// Where an overlay may sit: the window above the transport band, so no corner is under it.
 pub fn overlay_area(window: Rect) -> Rect {
-    let lowest = window.bottom()
-        - theme::TRANSPORT_BAND_HEIGHT
-        - theme::CONTROL_H
-        - theme::SPACE_3
-        - theme::SPACE_2;
+    let lowest = window.bottom() - theme::TRANSPORT_BAND_HEIGHT;
     Rect::from_min_max(
         window.min,
         Pos2::new(window.right(), lowest.max(window.top())),
-    )
-}
-
-/// The FULLSCREEN button that leaves, left of PIN on the row that hangs over the band.
-pub fn band_leave_rect(band: Rect) -> Rect {
-    let pin = pin_rect(band);
-    Rect::from_min_size(
-        Pos2::new(pin.left() - theme::SPACE_3 - theme::CONTROL_H, pin.top()),
-        vec2(theme::CONTROL_H, theme::CONTROL_H),
-    )
-}
-
-/// METERS, left of the FULLSCREEN button.
-pub fn band_meters_rect(band: Rect) -> Rect {
-    let leave = band_leave_rect(band);
-    Rect::from_min_size(
-        Pos2::new(leave.left() - theme::SPACE_3 - METERS_WIDTH, leave.top()),
-        vec2(METERS_WIDTH, theme::CONTROL_H),
     )
 }
 
@@ -673,6 +758,7 @@ pub struct FullscreenMotion {
     pub enter: f32,
     pub band: f32,
     pub overlay: f32,
+    pub scope: f32,
 }
 
 #[derive(Hash, Clone, Copy, Debug)]
@@ -680,6 +766,8 @@ enum Motion {
     Enter,
     Band,
     Overlay,
+    Scope,
+    Pinned,
 }
 
 fn motion_id(motion: Motion) -> egui::Id {
@@ -691,16 +779,26 @@ pub fn fullscreen_motion(ctx: &egui::Context) -> FullscreenMotion {
         enter: menu::presence_value(ctx, motion_id(Motion::Enter)),
         band: menu::presence_value(ctx, motion_id(Motion::Band)),
         overlay: menu::presence_value(ctx, motion_id(Motion::Overlay)),
+        scope: menu::presence_value(ctx, motion_id(Motion::Scope)),
     }
 }
 
 /// Fullscreen controls travel this many times the menu slide, from their own edge.
 const EDGE_SLIDE: f32 = 4.0;
 
+/// The meter overlay: the meter section at its smallest, under the strip.
 pub fn overlay_size(area: Rect) -> egui::Vec2 {
     vec2(
         theme::RIGHT_COLUMN_WIDTH.min(area.width() / 2.0),
         OVERLAY_HANDLE_H + meters::section_height(theme::METER_BAR_MIN_HEIGHT),
+    )
+}
+
+/// The scope overlay: the windowed overlay's scope, under the strip.
+pub fn scope_overlay_size(area: Rect) -> egui::Vec2 {
+    vec2(
+        scope_overlay::OVERLAY_WIDTH.min(area.width() / 2.0),
+        OVERLAY_HANDLE_H + scope_overlay::OVERLAY_HEIGHT,
     )
 }
 
@@ -719,9 +817,8 @@ fn corner_min(area: Rect, size: egui::Vec2, corner: Corner) -> Pos2 {
     }
 }
 
-/// The overlay inside `area`. A free position is kept inside the window.
-pub fn overlay_rect(area: Rect, pos: OverlayPos) -> Rect {
-    let size = overlay_size(area);
+/// An overlay of `size` inside `area`. A free position is kept inside the area.
+pub fn float_rect(area: Rect, size: egui::Vec2, pos: OverlayPos) -> Rect {
     let min = match pos {
         OverlayPos::Corner(c) => corner_min(area, size, c),
         OverlayPos::Free(p) => Pos2::new(
@@ -732,34 +829,59 @@ pub fn overlay_rect(area: Rect, pos: OverlayPos) -> Rect {
     Rect::from_min_size(min, size)
 }
 
-/// Where the overlay stays when it is let go with its top left at `min`: in the nearest corner if
-/// it is within `OVERLAY_SNAP` of that corner, else where it is.
+/// The meter overlay inside `area`.
+pub fn overlay_rect(area: Rect, pos: OverlayPos) -> Rect {
+    float_rect(area, overlay_size(area), pos)
+}
+
+/// The scope overlay inside `area`.
+pub fn scope_rect(area: Rect, pos: OverlayPos) -> Rect {
+    float_rect(area, scope_overlay_size(area), pos)
+}
+
+/// Where an overlay of `size` stays when it is let go with its top left at `min`: in the nearest
+/// corner if it is within `OVERLAY_SNAP` of it, else where it is. A corner that the other
+/// overlay holds (`taken`) passes it on to the next free one.
+pub fn snap_float(area: Rect, size: egui::Vec2, min: Pos2, taken: Option<Corner>) -> OverlayPos {
+    Corner::ALL
+        .into_iter()
+        .map(|c| (c, (corner_min(area, size, c) - min).length()))
+        .filter(|(_, d)| *d <= OVERLAY_SNAP)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map_or(OverlayPos::Free(min), |(c, _)| {
+            OverlayPos::Corner(free_corner(c, taken))
+        })
+}
+
+/// The meter overlay's snap, with no other overlay in a corner.
 pub fn snap_overlay(area: Rect, min: Pos2) -> OverlayPos {
-    let size = overlay_size(area);
-    [
-        Corner::TopLeft,
-        Corner::TopRight,
-        Corner::BottomLeft,
-        Corner::BottomRight,
-    ]
-    .into_iter()
-    .map(|c| (c, (corner_min(area, size, c) - min).length()))
-    .filter(|(_, d)| *d <= OVERLAY_SNAP)
-    .min_by(|a, b| a.1.total_cmp(&b.1))
-    .map_or(OverlayPos::Free(min), |(c, _)| OverlayPos::Corner(c))
+    snap_float(area, overlay_size(area), min, None)
 }
 
 fn overlay_header(overlay: Rect) -> Rect {
     Rect::from_min_size(overlay.min, vec2(overlay.width(), OVERLAY_HANDLE_H))
 }
 
-/// HIDE, at the right end of the overlay's strip.
+/// HIDE, at the right end of an overlay's strip.
 pub fn overlay_hide(overlay: Rect) -> Rect {
     let h = overlay_header(overlay);
     Rect::from_min_size(
         Pos2::new(h.right() - theme::SPACE_2 - HIDE_WIDTH, h.top()),
         vec2(HIDE_WIDTH, OVERLAY_HANDLE_H),
     )
+}
+
+/// The grip that sizes the overlay: on the bottom edge (the top holds the strip and HIDE), at
+/// the side that faces the middle of the area. A drag toward the middle grows the overlay, so
+/// an overlay in any corner has room to grow.
+pub fn overlay_resize_grip(overlay: Rect, area: Rect) -> Rect {
+    let s = theme::SPACE_6;
+    let x = if left(resize_anchor(overlay, area)) {
+        overlay.right() - s
+    } else {
+        overlay.left()
+    };
+    Rect::from_min_size(Pos2::new(x, overlay.bottom() - s), egui::Vec2::splat(s))
 }
 
 /// The part of the strip that moves the overlay.
@@ -770,21 +892,20 @@ pub fn overlay_handle(overlay: Rect) -> Rect {
 
 impl Regions {
     /// Fullscreen: the picture takes the window, and the transport band lies over its bottom edge.
-    pub fn fullscreen(window: Rect) -> Self {
+    /// `pinned` (0 to 1) lifts the picture's bottom edge to the band's top, so a pinned band
+    /// covers no video.
+    pub fn fullscreen(window: Rect, pinned: f32) -> Self {
         let none = Rect::from_min_size(window.min, egui::Vec2::ZERO);
+        let band_top = (window.bottom() - theme::TRANSPORT_BAND_HEIGHT).max(window.top());
+        let picture_bottom =
+            window.bottom() + (band_top - window.bottom()) * pinned.clamp(0.0, 1.0);
         Self {
             top_bar: none,
             fact_strip: none,
             alarms: none,
-            picture: window,
+            picture: Rect::from_min_max(window.min, Pos2::new(window.right(), picture_bottom)),
             timeline: none,
-            transport: Rect::from_min_max(
-                Pos2::new(
-                    window.left(),
-                    (window.bottom() - theme::TRANSPORT_BAND_HEIGHT).max(window.top()),
-                ),
-                window.max,
-            ),
+            transport: Rect::from_min_max(Pos2::new(window.left(), band_top), window.max),
             right: none,
             meters: none,
             loudness: none,
@@ -830,13 +951,12 @@ fn fullscreen_keys(ui: &Ui, cx: &mut Cx) {
 }
 
 impl Shell {
-    /// The picture and the transport band, with the meters floating over the picture. The band and
-    /// the overlay are foreground areas, because the picture is painted in a layer over the shell.
-    /// `enter` is the presence of the whole view: the surround fades from the window's own color
-    /// to black while the band and the overlay slide in.
+    /// The picture and the transport band, with the meters and the scope floating over the
+    /// picture. The band and the overlays are foreground areas, because the picture is painted in
+    /// a layer over the shell. `enter` is the presence of the whole view: the surround fades from
+    /// the window's own color to black while the band and the overlays slide in.
     fn show_fullscreen(&mut self, ui: &mut Ui, vm: &ViewModel, enter: f32) -> Output {
         let window = ui.ctx().content_rect();
-        let regions = Regions::fullscreen(window);
         let mut actions = Vec::new();
         let now = ui.input(|i| i.time);
         let pointer = ui.input(|i| i.pointer.latest_pos());
@@ -846,6 +966,12 @@ impl Shell {
         }
         view.was_fullscreen = true;
         view.last_pointer = pointer;
+        let pinned = ui.ctx().animate_bool_with_time(
+            motion_id(Motion::Pinned),
+            view.band_pinned,
+            theme::MENU_OPEN_S,
+        );
+        let mut regions = Regions::fullscreen(window, pinned);
         let mut cx = Cx::new(vm, &mut self.view, &mut actions);
         fullscreen_keys(ui, &mut cx);
         if !ui.ctx().egui_wants_keyboard_input()
@@ -853,6 +979,7 @@ impl Shell {
         {
             cx.view.overlay_hidden = !cx.view.overlay_hidden;
         }
+        scope_overlay::key(ui, &mut cx);
 
         let surround = theme::now()
             .surface_base
@@ -866,39 +993,98 @@ impl Shell {
         let over_band = pointer.is_some_and(|p| regions.transport.contains(p));
         let band_on =
             cx.view.band_pinned || over_band || now - cx.view.last_move < BAND_HIDE_SECONDS;
-        if band_on && !cx.view.band_pinned && !over_band {
-            let left = BAND_HIDE_SECONDS - (now - cx.view.last_move);
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs_f64(left.max(0.0)));
+        let layout = transport::band_layout(ui, regions.transport, vm.session == Session::Live);
+        if let Some(t) = layout.timeline {
+            regions.timeline = t;
         }
         let band_p = menu::presence(ui.ctx(), motion_id(Motion::Band), band_on);
         if band_p > 0.0 {
-            band(ui, &mut cx, regions.transport, band_p, band_on);
+            band(ui, &mut cx, regions.transport, &layout, band_p, band_on);
         }
 
-        let overlay_on = !cx.view.overlay_hidden;
-        let overlay_p = menu::presence(ui.ctx(), motion_id(Motion::Overlay), overlay_on);
-        let overlay =
-            (overlay_p > 0.0).then(|| meter_overlay(ui, &mut cx, window, overlay_p, overlay_on));
+        // Only a shown overlay holds a corner. When both show in one corner, the scope moves on.
+        let meters_on = !cx.view.overlay_hidden;
+        let scope_on = scope_overlay::overlay_shows(vm);
+        let meter_corner = cx.view.meter_float.corner().filter(|_| meters_on);
+        let scope_corner = cx.view.scope_float.corner().filter(|_| scope_on);
+        if let Some(c) = scope_corner {
+            cx.view.scope_float.pos = OverlayPos::Corner(free_corner(c, meter_corner));
+        }
+        let scope_corner = cx.view.scope_float.corner().filter(|_| scope_on);
+        let meters_p = menu::presence(ui.ctx(), motion_id(Motion::Overlay), meters_on);
+        let overlay = (meters_p > 0.0)
+            .then(|| meter_overlay(ui, &mut cx, window, meters_p, meters_on, scope_corner))
+            .filter(|_| meters_on);
+        let scope_p = menu::presence(ui.ctx(), motion_id(Motion::Scope), scope_on);
+        let scope = (scope_p > 0.0)
+            .then(|| scope_float(ui, &mut cx, window, scope_p, scope_on, meter_corner))
+            .filter(|_| scope_on);
+
+        pointer_hide(
+            ui,
+            &mut cx,
+            now,
+            pointer,
+            band_on.then_some(regions.transport),
+            [overlay, scope],
+        );
         Output {
             actions,
             picture_rect: regions.picture,
             video_rect: fit(regions.picture, vm.picture.aspect),
             regions,
             framing: self.view.framing,
-            overlay: overlay.filter(|_| overlay_on),
-            // Minimal fullscreen draws no scope, so no frame is binned.
-            scopes_wanted: false,
+            overlay,
+            scope_overlay: scope,
+            scopes_wanted: scopes_wanted(vm, &self.view),
         }
+    }
+}
+
+/// The pointer hides with the band's timer, unless it is on a control or holds a press. Last in
+/// the frame, because the widgets under it set their own cursor first.
+fn pointer_hide(
+    ui: &Ui,
+    cx: &mut Cx,
+    now: f64,
+    pointer: Option<Pos2>,
+    band: Option<Rect>,
+    overlays: [Option<Rect>; 2],
+) {
+    let idle = now - cx.view.last_move;
+    if idle < BAND_HIDE_SECONDS {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(BAND_HIDE_SECONDS - idle));
+        return;
+    }
+    let busy = ui.input(|i| i.pointer.any_down())
+        || cx.view.scrub.is_some()
+        || cx.view.meter_float.drag.is_some()
+        || cx.view.scope_float.drag.is_some();
+    let on_control = pointer.is_some_and(|p| {
+        band.is_some_and(|b| b.contains(p)) || overlays.iter().flatten().any(|r| r.contains(p))
+    });
+    if !busy && !on_control {
+        ui.ctx().set_cursor_icon(CursorIcon::None);
     }
 }
 
 /// The controls fade and slide with `presence`. While `on` is false they only fade out and take
 /// no input.
-fn band(ui: &mut Ui, cx: &mut Cx, rect: Rect, presence: f32, on: bool) {
+fn band(ui: &mut Ui, cx: &mut Cx, rect: Rect, layout: &transport::Band, presence: f32, on: bool) {
     let off = vec2(0.0, menu::slide(presence) * EDGE_SLIDE);
     let rect = rect.translate(off);
     let opacity = menu::fade(presence);
+    let pinned = cx.view.band_pinned;
+    let meters_shown = !cx.view.overlay_hidden;
+    let scope_shown = cx.vm.scopes.overlay;
+    let has_picture = scope_overlay::has_picture(cx.vm);
+    let leave_hint = format!(
+        "{}, {}, {}",
+        labels::KEY_F,
+        labels::KEY_F11,
+        labels::KEY_ESCAPE
+    );
     egui::Area::new(ui.scope_id().with("band"))
         .order(egui::Order::Foreground)
         .fixed_pos(rect.min)
@@ -917,71 +1103,62 @@ fn band(ui: &mut Ui, cx: &mut Cx, rect: Rect, presence: f32, on: bool) {
             divider(ui, rect.left_top(), rect.right_top());
             let mut band = child_ui(ui, rect, true);
             transport::show(&mut band, cx, rect);
+            if let Some(t) = layout.timeline {
+                let t = t.translate(off);
+                let mut line = child_ui(ui, t, true);
+                timeline::show(&mut line, cx, t);
+            }
+            let small = |ui: &mut Ui, r: Rect, button: Button| {
+                crate::widgets::at(ui, r.translate(off), |ui| {
+                    button.size(Size::Small).width(r.width()).show(ui).pressed
+                })
+            };
+            if small(
+                ui,
+                layout.meters,
+                Button::new(labels::METER_OVERLAY)
+                    .selected(meters_shown)
+                    .key_hint(labels::KEY_M),
+            ) {
+                cx.view.overlay_hidden = meters_shown;
+            }
+            if small(
+                ui,
+                layout.scopes,
+                Button::new(labels::SCOPE_OVERLAY)
+                    .selected(scope_shown && has_picture)
+                    .enabled(has_picture)
+                    .key_hint(labels::KEY_S),
+            ) {
+                cx.actions.push(Action::SetScopeOverlay(!scope_shown));
+            }
+            if small(
+                ui,
+                layout.pin,
+                Button::new(labels::PIN)
+                    .icon(Icon::Pin)
+                    .selected(pinned)
+                    .help(labels::HELP_PIN),
+            ) {
+                cx.view.band_pinned = !pinned;
+            }
+            if small(
+                ui,
+                layout.leave,
+                Button::new(labels::FULLSCREEN)
+                    .icon(Icon::FullscreenLeave)
+                    .key_hint(&leave_hint),
+            ) {
+                cx.actions.push(Action::SetFullscreen(false));
+            }
         });
-    let pin = pin_rect(rect);
-    let leave = band_leave_rect(rect);
-    let meters = band_meters_rect(rect);
-    let pinned = cx.view.band_pinned;
-    let shown = !cx.view.overlay_hidden;
-    let leave_hint = format!(
-        "{}, {}, {}",
-        labels::KEY_F,
-        labels::KEY_F11,
-        labels::KEY_ESCAPE
-    );
-    let (pin_pressed, leave_pressed, meters_pressed) =
-        egui::Area::new(ui.scope_id().with("band_tools"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(meters.min)
-            .show(ui.ctx(), |ui| {
-                if !on {
-                    ui.disable();
-                }
-                ui.set_opacity(opacity);
-                let pin_pressed = crate::widgets::at(ui, pin, |ui| {
-                    Button::new(labels::PIN)
-                        .size(Size::Compact)
-                        .width(PIN_WIDTH)
-                        .selected(pinned)
-                        .show(ui)
-                        .pressed
-                });
-                let leave_pressed = crate::widgets::at(ui, leave, |ui| {
-                    Button::new(labels::FULLSCREEN)
-                        .size(Size::Compact)
-                        .width(leave.width())
-                        .icon(Icon::FullscreenLeave)
-                        .key_hint(&leave_hint)
-                        .show(ui)
-                        .pressed
-                });
-                let meters_pressed = crate::widgets::at(ui, meters, |ui| {
-                    Button::new(labels::METER_OVERLAY)
-                        .size(Size::Compact)
-                        .width(METERS_WIDTH)
-                        .selected(shown)
-                        .key_hint(labels::KEY_M)
-                        .show(ui)
-                        .pressed
-                });
-                (pin_pressed, leave_pressed, meters_pressed)
-            })
-            .inner;
-    if pin_pressed {
-        cx.view.band_pinned = !pinned;
-    }
-    if leave_pressed {
-        cx.actions.push(Action::SetFullscreen(false));
-    }
-    if meters_pressed {
-        cx.view.overlay_hidden = shown;
-    }
 }
 
-/// Mid-point of the drag affordance dots, 3 columns by 2 rows, in the middle of the strip.
-fn grip_dots(ui: &Ui, handle: Rect, color: Color32) {
+/// The drag affordance dots, 6 columns by 2 rows, centered on the whole overlay's width, not on
+/// the strip left of HIDE.
+fn grip_dots(ui: &Ui, overlay: Rect, handle: Rect, color: Color32) {
     let gap = 5.0;
-    let c = handle.center();
+    let c = Pos2::new(overlay.center().x, handle.center().y);
     for i in -2..=3 {
         for j in [-1.0f32, 1.0] {
             let at = Pos2::new(c.x + (i as f32 - 0.5) * gap, c.y + j * gap / 2.0);
@@ -990,17 +1167,130 @@ fn grip_dots(ui: &Ui, handle: Rect, color: Color32) {
     }
 }
 
-/// The meters, with no tabs and no loudness, over a see-through panel. It moves by its strip and
-/// snaps to a corner. Returns where it is, before the slide offset of its fade.
+/// Three rows of dots in a triangle in the grip's outer bottom corner: the sign of a corner that
+/// sizes.
+fn resize_dots(ui: &Ui, grip: Rect, on_right: bool, color: Color32) {
+    let gap = 4.0;
+    let inset = theme::SPACE_2;
+    let (corner, dir) = if on_right {
+        (Pos2::new(grip.right() - inset, grip.bottom() - inset), -1.0)
+    } else {
+        (Pos2::new(grip.left() + inset, grip.bottom() - inset), 1.0)
+    };
+    for row in 0..3 {
+        for col in 0..=row {
+            let at = corner + vec2(dir * col as f32 * gap, -((2 - row) as f32) * gap);
+            ui.painter().circle_filled(at, 1.0, color);
+        }
+    }
+}
+
+/// The meters, with no tabs and no loudness. Returns where the overlay is, before the slide
+/// offset of its fade.
+fn meter_overlay(
+    ui: &mut Ui,
+    cx: &mut Cx,
+    window: Rect,
+    presence: f32,
+    on: bool,
+    taken: Option<Corner>,
+) -> Rect {
+    let area = overlay_area(window);
+    let spec = FloatSpec {
+        id: ui.scope_id().with("overlay"),
+        size: overlay_size(area),
+        // The meter section lays out down to the column's minimum width and its bar minimum.
+        min: vec2(
+            theme::RIGHT_COLUMN_MIN_WIDTH.min(overlay_size(area).x),
+            overlay_size(area).y,
+        ),
+        presence,
+        on,
+    };
+    let mut float = cx.view.meter_float;
+    let (rect, hide) = floating(ui, cx, window, &spec, &mut float, taken, |ui, cx, body| {
+        let mut meters_ui = child_ui(ui, body, true);
+        meters::show(&mut meters_ui, cx, body);
+    });
+    cx.view.meter_float = float;
+    if hide {
+        cx.view.overlay_hidden = true;
+    }
+    rect
+}
+
+/// The scope of the windowed overlay, in the same frame as the meters.
+fn scope_float(
+    ui: &mut Ui,
+    cx: &mut Cx,
+    window: Rect,
+    presence: f32,
+    on: bool,
+    taken: Option<Corner>,
+) -> Rect {
+    let area = overlay_area(window);
+    let id = ui.scope_id().with("scope_overlay");
+    let spec = FloatSpec {
+        id,
+        size: scope_overlay_size(area),
+        min: SCOPE_OVERLAY_MIN,
+        presence,
+        on,
+    };
+    let mut float = cx.view.scope_float;
+    let (rect, hide) = floating(ui, cx, window, &spec, &mut float, taken, |ui, cx, body| {
+        // The scope keeps a margin inside the rim; the strip above already has its own.
+        let body = Rect::from_min_max(
+            body.min + vec2(theme::SPACE_3, 0.0),
+            body.max - vec2(theme::SPACE_3, theme::SPACE_3),
+        );
+        let mut scope_ui = child_ui(ui, body, true);
+        scope_overlay::paint_body(&mut scope_ui, cx.vm, body, id.with("tex"));
+    });
+    cx.view.scope_float = float;
+    if hide {
+        cx.actions.push(Action::SetScopeOverlay(false));
+    }
+    rect
+}
+
+struct FloatSpec {
+    id: egui::Id,
+    /// The default size, and the smallest the operator can make it.
+    size: egui::Vec2,
+    min: egui::Vec2,
+    presence: f32,
+    on: bool,
+}
+
+/// One fullscreen overlay: a see-through panel with the overlay rim and shadow, a strip with grip
+/// dots that drags it, a corner snap with a glide, and HIDE. `body` draws under the strip.
+/// Returns where the overlay is, before the slide offset of its fade, and whether HIDE was pressed.
 ///
 /// The drag is read before the area is placed, so the panel is under the pointer in the same frame.
-fn meter_overlay(ui: &mut Ui, cx: &mut Cx, window: Rect, presence: f32, on: bool) -> Rect {
+#[allow(clippy::too_many_arguments)]
+fn floating(
+    ui: &mut Ui,
+    cx: &mut Cx,
+    window: Rect,
+    spec: &FloatSpec,
+    float: &mut Floating,
+    taken: Option<Corner>,
+    body: impl FnOnce(&mut Ui, &mut Cx, Rect),
+) -> (Rect, bool) {
     let area = overlay_area(window);
-    let id = ui.scope_id().with("overlay");
+    let FloatSpec {
+        id,
+        size: default_size,
+        min,
+        presence,
+        on,
+    } = *spec;
     let layer = egui::LayerId::new(egui::Order::Foreground, id);
     let ctx = ui.ctx().clone();
     let settle_id = id.with("settle");
-    let mut rect = overlay_rect(area, cx.view.overlay_pos);
+    let mut size = clamp_float_size(float.size.unwrap_or(default_size), min, area);
+    let mut rect = float_rect(area, size, float.pos);
     let (pressed, down, latest, origin) = ctx.input(|i| {
         (
             i.pointer.primary_pressed(),
@@ -1010,53 +1300,102 @@ fn meter_overlay(ui: &mut Ui, cx: &mut Cx, window: Rect, presence: f32, on: bool
         )
     });
     if on {
-        if cx.view.overlay_drag.is_none()
-            && pressed
-            && let Some(o) = origin
-            && overlay_handle(rect).contains(o)
-            && ctx.layer_id_at(o) == Some(layer)
+        let press = origin.filter(|o| pressed && ctx.layer_id_at(*o) == Some(layer));
+        if float.drag.is_none()
+            && float.resize.is_none()
+            && let Some(o) = press
         {
-            cx.view.overlay_drag = Some(OverlayDrag {
-                origin: o,
-                from: rect.min,
-            });
-            cx.view.overlay_settle = None;
+            if overlay_resize_grip(rect, area).contains(o) {
+                let anchor = resize_anchor(rect, area);
+                float.resize = Some(OverlayResize {
+                    origin: o,
+                    from: size,
+                    anchor,
+                    fixed: corner_of(rect, anchor),
+                });
+                float.settle = None;
+            } else if overlay_handle(rect).contains(o) {
+                float.drag = Some(OverlayDrag {
+                    origin: o,
+                    from: rect.min,
+                });
+                float.settle = None;
+            }
         }
-        if let Some(drag) = cx.view.overlay_drag {
+        if let Some(r) = float.resize {
             if down {
                 if let Some(now) = latest {
-                    cx.view.overlay_pos = OverlayPos::Free(drag.from + (now - drag.origin));
+                    let d = now - r.origin;
+                    let toward = vec2(
+                        if left(r.anchor) { d.x } else { -d.x },
+                        if top(r.anchor) { d.y } else { -d.y },
+                    );
+                    size = clamp_float_size(r.from + toward, min, area);
+                    float.size = Some(size);
+                    let min_x = if left(r.anchor) {
+                        r.fixed.x
+                    } else {
+                        r.fixed.x - size.x
+                    };
+                    let min_y = if top(r.anchor) {
+                        r.fixed.y
+                    } else {
+                        r.fixed.y - size.y
+                    };
+                    float.pos = OverlayPos::Free(Pos2::new(min_x, min_y));
                 }
-                rect = overlay_rect(area, cx.view.overlay_pos);
+                rect = float_rect(area, size, float.pos);
             } else {
-                cx.view.overlay_drag = None;
-                let dropped = overlay_rect(area, cx.view.overlay_pos).min;
-                cx.view.overlay_pos = snap_overlay(area, dropped);
-                if matches!(cx.view.overlay_pos, OverlayPos::Corner(_)) {
+                float.resize = None;
+                // The same snap as a drag, so a sized overlay keeps its corner.
+                let at = float_rect(area, size, float.pos).min;
+                float.pos = snap_float(area, size, at, taken);
+                if matches!(float.pos, OverlayPos::Corner(_)) {
+                    ctx.animate_value_with_time(settle_id, 0.0, 0.0);
+                    float.settle = Some(at);
+                }
+                rect = float_rect(area, size, float.pos);
+            }
+        }
+        if let Some(drag) = float.drag {
+            if down {
+                if let Some(now) = latest {
+                    float.pos = OverlayPos::Free(drag.from + (now - drag.origin));
+                }
+                rect = float_rect(area, size, float.pos);
+            } else {
+                float.drag = None;
+                let dropped = float_rect(area, size, float.pos).min;
+                float.pos = snap_float(area, size, dropped, taken);
+                if matches!(float.pos, OverlayPos::Corner(_)) {
                     // Seeds the settle animation at 0 so the last pixels glide.
                     ctx.animate_value_with_time(settle_id, 0.0, 0.0);
-                    cx.view.overlay_settle = Some(dropped);
+                    float.settle = Some(dropped);
                 }
-                rect = overlay_rect(area, cx.view.overlay_pos);
+                rect = float_rect(area, size, float.pos);
             }
         }
     }
-    if let Some(from) = cx.view.overlay_settle {
+    if let Some(from) = float.settle {
         let t = ctx.animate_value_with_time(settle_id, 1.0, theme::MENU_OPEN_S);
-        let to = overlay_rect(area, cx.view.overlay_pos).min;
+        let to = float_rect(area, size, float.pos).min;
         rect = Rect::from_min_size(from + (to - from) * menu::fade(t), rect.size());
         if t >= 1.0 {
-            cx.view.overlay_settle = None;
+            float.settle = None;
         }
     }
-    let dragging = cx.view.overlay_drag.is_some();
+    let dragging = float.drag.is_some();
+    let resizing = float.resize.is_some();
+    let anchor = float
+        .resize
+        .map_or_else(|| resize_anchor(rect, area), |r| r.anchor);
     // Fades and slides from the nearer of the top and bottom edges.
     let from_top = rect.center().y < window.center().y;
     let slide = menu::slide(presence) * EDGE_SLIDE * if from_top { -1.0 } else { 1.0 };
     let shown = rect.translate(vec2(0.0, slide));
     let handle = overlay_handle(shown);
     let hide = overlay_hide(shown);
-    egui::Area::new(id)
+    let hide_pressed = egui::Area::new(id)
         .order(egui::Order::Foreground)
         .fixed_pos(shown.min)
         .show(&ctx, |ui| {
@@ -1064,12 +1403,20 @@ fn meter_overlay(ui: &mut Ui, cx: &mut Cx, window: Rect, presence: f32, on: bool
                 ui.disable();
             }
             ui.set_opacity(menu::fade(presence));
-            // First, so the meters and the buttons on top of it win.
+            // The area's hit rect is what its content allocates, so claim the whole panel:
+            // `layer_id_at` must find it at the resize grip.
+            ui.expand_to_include_rect(shown);
+            // First, so the body and the buttons on top of it win.
             ui.interact(shown, id.with("block"), Sense::click_and_drag());
-            ui.painter().rect_filled(
+            let radius = egui::CornerRadius::same(theme::RADIUS_PANEL as u8);
+            let painter = ui.painter();
+            painter.add(theme::now().overlay_shadow().as_shape(shown, radius));
+            painter.rect(
                 shown,
-                theme::RADIUS_PANEL,
+                radius,
                 theme::now().surface_overlay.gamma_multiply(0.82),
+                Stroke::new(theme::STROKE, theme::now().shadow_rim),
+                egui::StrokeKind::Inside,
             );
             let grip = ui.interact(handle, id.with("handle"), Sense::drag());
             let hot = grip.hovered() || dragging;
@@ -1085,7 +1432,7 @@ fn meter_overlay(ui: &mut Ui, cx: &mut Cx, window: Rect, presence: f32, on: bool
             } else {
                 theme::now().text_disabled
             };
-            grip_dots(ui, handle, dots);
+            grip_dots(ui, shown, handle, dots);
             let hide_pressed = crate::widgets::at(ui, hide, |ui| {
                 Button::new(labels::HIDE)
                     .size(Size::Compact)
@@ -1093,12 +1440,34 @@ fn meter_overlay(ui: &mut Ui, cx: &mut Cx, window: Rect, presence: f32, on: bool
                     .show(ui)
                     .pressed
             });
-            if hide_pressed {
-                cx.view.overlay_hidden = true;
+            let inner = Rect::from_min_max(Pos2::new(shown.left(), handle.bottom()), shown.max);
+            body(ui, cx, inner);
+            // After the body, so the grip wins over what the body draws under it.
+            let on_right = left(anchor);
+            let sizer = overlay_resize_grip(rect, area).translate(shown.min - rect.min);
+            let grip = ui.interact(sizer, id.with("resize"), Sense::click_and_drag());
+            if grip.double_clicked() {
+                float.size = None;
             }
-            let body = Rect::from_min_max(Pos2::new(shown.left(), handle.bottom()), shown.max);
-            let mut meters_ui = child_ui(ui, body, true);
-            meters::show(&mut meters_ui, cx, body);
-        });
-    rect
+            let hot = grip.hovered() || resizing;
+            if hot {
+                let nw_se = matches!(anchor, Corner::TopLeft | Corner::BottomRight);
+                ui.ctx().set_cursor_icon(if nw_se {
+                    CursorIcon::ResizeNwSe
+                } else {
+                    CursorIcon::ResizeNeSw
+                });
+            }
+            let ink = if resizing {
+                theme::now().text
+            } else if hot {
+                theme::now().text_muted
+            } else {
+                theme::now().text_disabled
+            };
+            resize_dots(ui, sizer, on_right, ink);
+            hide_pressed
+        })
+        .inner;
+    (rect, hide_pressed)
 }

@@ -188,7 +188,7 @@ fn unpinned_band_hides_after_2_s() {
 fn pin_keeps_the_band_visible() {
     let mut h = app(full());
     let pin = shell::pin_rect(h.state().last.as_ref().unwrap().regions.transport);
-    assert!(shows(&h, labels::PIN));
+    assert!(h.query_by_label(labels::PIN).is_some());
     press(&mut h, pin.center());
     h.run_steps(24); // 6 s with the pointer still
     assert!(band_shows(&h), "a pinned band stays");
@@ -369,7 +369,12 @@ fn band_auto_hide_fades_and_takes_no_input_when_hidden() {
     assert_eq!(shell::fullscreen_motion(&h.ctx).band, 0.0);
     assert!(!band_shows(&h));
     // Gone: no button of the band is left to take a press.
-    for label in [labels::METER_OVERLAY, labels::PIN, labels::FULLSCREEN] {
+    for label in [
+        labels::METER_OVERLAY,
+        labels::SCOPE_OVERLAY,
+        labels::PIN,
+        labels::FULLSCREEN,
+    ] {
         assert!(h.query_by_label(label).is_none(), "{label}");
     }
 }
@@ -427,7 +432,8 @@ fn meter_overlay_never_snaps_under_the_band() {
     h.drop_at(target);
     h.run();
     let s = overlay(&h).unwrap();
-    assert!(s.bottom() <= band.top() - theme::CONTROL_H, "{s:?}");
+    // The inset stays between the overlay and the band, with nothing hanging over the band.
+    assert!(s.bottom() <= band.top() - theme::SPACE_5, "{s:?}");
     // The geometry says the same for every corner and for a free spot.
     let area = shell::overlay_area(window());
     for pos in [
