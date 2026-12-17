@@ -15,6 +15,7 @@ const SETS: &[(&str, &str)] = &[
     ("prores", include_str!("../media/prores.toml")),
     ("codecs", include_str!("../media/codecs.toml")),
     ("stills", include_str!("../media/stills.toml")),
+    ("hap_notchlc", include_str!("../media/hap_notchlc.toml")),
 ];
 
 const SAMPLE_RATE: f64 = 48_000.0;
@@ -71,6 +72,12 @@ struct Entry {
     /// Write this text as the file and run no ffmpeg.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     content: Option<String>,
+    /// Download the file from this URL instead of running ffmpeg, for codecs that FFmpeg
+    /// cannot encode. Needs `sha256`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fetch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sha256: Option<String>,
     /// Cut the finished file at this fraction of its media data (0 to 1, exclusive).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     truncate_media_data: Option<f64>,
@@ -202,6 +209,29 @@ fn validate(entries: &[Entry]) -> Result<(), String> {
                 ));
             }
             continue;
+        }
+        if e.fetch.is_some() != e.sha256.is_some() {
+            return Err(format!("{name}: fetch and sha256 go together"));
+        }
+        if let (Some(url), Some(sha)) = (&e.fetch, &e.sha256) {
+            let hex = sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit());
+            if !url.starts_with("https://") || !hex {
+                return Err(format!(
+                    "{name}: fetch needs an https URL and a 64-digit sha256"
+                ));
+            }
+            if !e.args.is_empty()
+                || !e.track.is_empty()
+                || e.graph_video()
+                || e.video_size.is_some()
+            {
+                return Err(format!(
+                    "{name}: a fetched file takes no args, tracks or picture options"
+                ));
+            }
+            if e.expect.as_ref().and_then(|x| x.codec.as_ref()).is_none() {
+                return Err(format!("{name}: a fetched file names its codec in expect"));
+            }
         }
         if let Some(size) = &e.video_size {
             let Some((w, h)) = parse_size(size) else {
@@ -598,9 +628,33 @@ struct Report {
     up_to_date: Vec<String>,
 }
 
+/// Downloads `url` to `out` and checks its sha256.
+fn fetch_file(url: &str, sha256: &str, out: &Path) -> Result<(), String> {
+    let curl = Command::new("curl")
+        .args(["-fsSL", "--retry", "3", "-o"])
+        .arg(out)
+        .arg(url)
+        .stdin(Stdio::null())
+        .status()
+        .map_err(|e| format!("cannot start curl: {e}"))?;
+    if !curl.success() {
+        return Err(format!("download failed: {url}"));
+    }
+    let got = crate::deps::sha256::hex_of_file(out)?;
+    if !got.eq_ignore_ascii_case(sha256) {
+        return Err(format!(
+            "sha256 mismatch for {url}: expected {sha256}, got {got}"
+        ));
+    }
+    Ok(())
+}
+
 fn make_file(entry: &Entry, ffmpeg: &Path, out: &Path) -> Result<(), String> {
     if let Some(text) = &entry.content {
         return std::fs::write(out, text).map_err(|e| format!("{}: {e}", out.display()));
+    }
+    if let (Some(url), Some(sha)) = (&entry.fetch, &entry.sha256) {
+        return fetch_file(url, sha, out);
     }
     run_ffmpeg(ffmpeg, &build_command(entry, out))?;
     if let Some(fraction) = entry.truncate_media_data {
@@ -639,7 +693,7 @@ fn generate(sets: &[(&str, &str)], out_dir: &Path, ffmpeg: &Path) -> Result<Repo
             .to_string_lossy()
             .into_owned();
         let partial = path.with_extension(format!("partial.{ext}"));
-        let command = if entry.content.is_some() {
+        let command = if entry.content.is_some() || entry.fetch.is_some() {
             Vec::new()
         } else {
             build_command(entry, Path::new(&entry.name))
@@ -1352,7 +1406,11 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
             .collect();
         for (set, text) in SETS {
             for e in parse_set(text).unwrap().iter().filter(|e| e.video) {
-                let encoder = arg_after(&e.args, "-c:v")
+                // A fetched file has no encoder; it names its codec in expect.
+                let fetched = e.fetch.as_ref().and(e.expect.as_ref());
+                let encoder = fetched
+                    .and_then(|x| x.codec.as_deref())
+                    .or_else(|| arg_after(&e.args, "-c:v"))
                     .unwrap_or_else(|| panic!("{set}/{}: name the video codec", e.name));
                 let decoder = match encoder {
                     "libx264" => "h264",
@@ -1374,6 +1432,39 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
                 );
             }
         }
+    }
+
+    /// HAP Alpha and HAP Q from the hap encoder, and NotchLC fetched from FATE by sha256.
+    #[test]
+    fn gen_media_makes_hap_notchlc_set() {
+        let (_, text) = SETS
+            .iter()
+            .find(|(n, _)| *n == "hap_notchlc")
+            .expect("a hap_notchlc set");
+        let set = parse_set(text).unwrap();
+        let names: Vec<&str> = set.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["hap_alpha.mov", "hap_q.mov", "notchlc.mov"]);
+        let by = |n: &str| set.iter().find(|e| e.name == n).unwrap();
+        for (name, format) in [("hap_alpha.mov", "hap_alpha"), ("hap_q.mov", "hap_q")] {
+            let e = by(name);
+            assert_eq!(arg_after(&e.args, "-c:v"), Some("hap"), "{name}");
+            assert_eq!(arg_after(&e.args, "-format"), Some(format), "{name}");
+            // DXT blocks and the hap chunk grid need a height that is a multiple of 16.
+            assert_eq!(e.size().1 % 16, 0, "{name}");
+        }
+        assert!(by("hap_alpha.mov").alpha);
+        let notch = by("notchlc.mov");
+        assert!(
+            notch
+                .fetch
+                .as_deref()
+                .is_some_and(|u| u.starts_with("https://fate-suite.ffmpeg.org/")),
+            "{notch:?}"
+        );
+        assert_eq!(notch.sha256.as_deref().map(str::len), Some(64));
+        let x = notch.expect.as_ref().unwrap();
+        assert_eq!(x.codec.as_deref(), Some("notchlc"));
+        assert_eq!(x.frame_count, Some(1));
     }
 
     /// One short file for each codec that 091 adds, and the container that carries it.
@@ -1562,6 +1653,29 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
             "picture options",
         );
         rejects(&format!("{head}[file.expect]\nbogus = 1\n"), "bogus");
+        let sha = "0".repeat(64);
+        let fetch = "[[file]]\nname = \"a.mov\"\nfetch = \"https://example.com/a.mov\"\n";
+        rejects(fetch, "go together");
+        rejects(
+            &format!("[[file]]\nname = \"a.mov\"\nsha256 = \"{sha}\"\n"),
+            "go together",
+        );
+        rejects(&format!("{fetch}sha256 = \"abc\"\n"), "64-digit");
+        rejects(
+            &format!(
+                "[[file]]\nname = \"a.mov\"\nfetch = \"http://example.com/a.mov\"\nsha256 = \"{sha}\"\n"
+            ),
+            "https URL",
+        );
+        rejects(
+            &format!("{fetch}sha256 = \"{sha}\"\nargs = [\"-y\"]\n"),
+            "takes no args",
+        );
+        rejects(
+            &format!("{fetch}sha256 = \"{sha}\"\nvideo_size = \"320x180\"\n"),
+            "takes no args",
+        );
+        rejects(&format!("{fetch}sha256 = \"{sha}\"\n"), "names its codec");
     }
 
     #[test]
@@ -1726,6 +1840,26 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         assert!(!a.iter().any(|x| x == "-filter_complex"));
     }
 
+    /// A fetched file is kept only when its sha256 matches. A file:// URL keeps this offline.
+    #[test]
+    fn fetch_checks_the_sha256() {
+        let dir = scratch("fetch");
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("src.bin");
+        std::fs::write(&src, b"abc").unwrap();
+        let url = format!("file://{}", src.display());
+        // sha256("abc")
+        let good = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        fetch_file(&url, good, &dir.join("ok.bin")).unwrap();
+        assert_eq!(std::fs::read(dir.join("ok.bin")).unwrap(), b"abc");
+        let err = fetch_file(&url, &"0".repeat(64), &dir.join("bad.bin")).unwrap_err();
+        assert!(err.contains("sha256 mismatch"), "{err}");
+        let gone = format!("file://{}", dir.join("missing.bin").display());
+        let err = fetch_file(&gone, good, &dir.join("none.bin")).unwrap_err();
+        assert!(err.contains("download failed"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn content_entry_has_no_command_and_is_written_as_is() {
         let e = video_entries()
@@ -1791,6 +1925,22 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         assert!(cut.frame_count < cut.declared_frame_count, "{cut:?}");
         assert!(cut.frame_count.unwrap() > 0, "the cut leaves some frames");
         assert!(manifest.files["not_media.txt"].video.is_none());
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn gen_media_hap_notchlc_set() {
+        let (dir, manifest) = media_set();
+        let v = |n: &str| manifest_video(manifest, n);
+        let alpha = v("hap_alpha.mov");
+        assert_eq!(alpha.codec.as_deref(), Some("hap"));
+        assert_eq!(alpha.pix_fmt.as_deref(), Some("rgba"), "{alpha:?}");
+        assert_eq!(v("hap_q.mov").codec.as_deref(), Some("hap"));
+        let notch = v("notchlc.mov");
+        assert_eq!(notch.codec.as_deref(), Some("notchlc"));
+        assert_eq!(notch.frame_count, Some(1));
+        assert!(manifest.files["notchlc.mov"].command.is_empty());
+        assert!(dir.join("notchlc.mov").is_file());
     }
 
     /// The matte of the alpha clip: opaque left of x = 160 + n on frame n, clear right of it.
