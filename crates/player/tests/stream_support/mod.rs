@@ -36,6 +36,14 @@ pub struct Sender(pub Child);
 
 impl Drop for Sender {
     fn drop(&mut self) {
+        // On Windows CI the reference ffmpeg is a Chocolatey shim: killing it alone leaves
+        // the real ffmpeg sending, so kill the whole tree.
+        #[cfg(windows)]
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &self.0.id().to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
