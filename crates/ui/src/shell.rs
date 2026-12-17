@@ -104,6 +104,30 @@ pub fn clamp_meter_height(height: f32, right_height: f32) -> f32 {
     }
 }
 
+/// The meter section height that shares the spare height equally with the tabs, for a right
+/// column `right_height` tall. The layout uses it when the operator set no height.
+pub fn default_meter_height(right_height: f32) -> f32 {
+    let meters_min = meters::section_height(theme::METER_BAR_MIN_HEIGHT);
+    let spare =
+        (right_height - theme::LOUDNESS_SECTION_HEIGHT - meters_min - TABS_MIN_HEIGHT).max(0.0);
+    meters_min + spare / 2.0
+}
+
+/// Pointer distance from the equal share inside which a drag lands on it, in px.
+pub const METER_SNAP: f32 = 6.0;
+
+/// The height a drag to `height` sets: `None` (the equal share) within `METER_SNAP` of it, else
+/// the clamped height. The share is clamped too, so a short column never snaps outside its limits.
+pub fn snap_meter_height(height: f32, right_height: f32) -> Option<f32> {
+    let share = clamp_meter_height(default_meter_height(right_height), right_height);
+    let clamped = clamp_meter_height(height, right_height);
+    if (clamped - share).abs() <= METER_SNAP {
+        None
+    } else {
+        Some(clamped)
+    }
+}
+
 /// The right column width for a window: from the minimum token to half the window, less if the
 /// left column would drop below its minimum, and never wider than the window. A value that is
 /// not finite is the default.
@@ -232,13 +256,9 @@ impl Regions {
         let picture =
             Rect::from_min_max(alarms.right_top(), Pos2::new(left.right(), timeline.top()));
         // The mode row and the loudness band are fixed. Spare height goes half to the bars and half to the tabs.
-        let meters_min = meters::section_height(theme::METER_BAR_MIN_HEIGHT);
-        let spare =
-            (right.height() - theme::LOUDNESS_SECTION_HEIGHT - meters_min - TABS_MIN_HEIGHT)
-                .max(0.0);
         let meters_height = match meter_height {
             Some(h) => clamp_meter_height(h, right.height()),
-            None => meters_min + spare / 2.0,
+            None => default_meter_height(right.height()),
         }
         .min(right.height());
         let meters = Rect::from_min_size(right.min, vec2(right.width(), meters_height));
@@ -367,6 +387,8 @@ fn column_handle(ui: &Ui, cx: &mut Cx, regions: &Regions, window: Rect) {
 }
 
 /// The drag handle under the meters. It only moves the layout, so it works in every state.
+/// The height follows the pointer itself, not the sum of its steps, so a drag past a limit and
+/// back leaves no drift. A drag within `METER_SNAP` of the equal share lands on it.
 fn meter_handle(ui: &Ui, cx: &mut Cx, regions: &Regions) {
     let y = regions.meters.bottom();
     let half = theme::METER_HANDLE_HEIGHT / 2.0;
@@ -374,31 +396,51 @@ fn meter_handle(ui: &Ui, cx: &mut Cx, regions: &Regions) {
         Pos2::new(regions.right.left(), y - half),
         Pos2::new(regions.right.right(), y + half),
     );
-    let response = ui.interact(
-        rect,
-        ui.scope_id().with("meter_handle"),
-        Sense::click_and_drag(),
-    );
+    let id = ui.scope_id().with("meter_handle");
+    let response = ui.interact(rect, id, Sense::click_and_drag());
+    // Where on the handle the press landed, so the divider does not jump to the pointer.
+    let grab = id.with("grab");
+    // The press origin, because egui starts the drag only after the pointer has moved a little.
+    if response.drag_started()
+        && let Some(p) = ui.input(|i| i.pointer.press_origin())
+    {
+        ui.ctx().data_mut(|d| d.insert_temp(grab, p.y - y));
+    }
+    let mut snapped = cx.view.meter_height.is_none();
     if response.double_clicked() {
         cx.view.meter_height = None;
         cx.actions.push(Action::SetMeterHeight(None));
-    } else if response.dragged() {
-        let height = regions.meters.height() + response.drag_delta().y;
-        cx.view.meter_height = Some(clamp_meter_height(height, regions.right.height()));
-    }
-    if response.drag_stopped()
-        && let Some(height) = cx.view.meter_height
+    } else if response.dragged()
+        && let Some(p) = response.interact_pointer_pos()
     {
-        cx.actions.push(Action::SetMeterHeight(Some(height)));
+        let offset = ui.ctx().data(|d| d.get_temp::<f32>(grab)).unwrap_or(0.0);
+        let height = p.y - offset - regions.meters.top();
+        let next = snap_meter_height(height, regions.right.height());
+        snapped = next.is_none();
+        if next != cx.view.meter_height {
+            cx.view.meter_height = next;
+            // The regions of this frame are already laid out, so draw the next one at once.
+            ui.ctx().request_repaint();
+        }
+    }
+    if response.drag_stopped() {
+        cx.actions
+            .push(Action::SetMeterHeight(cx.view.meter_height));
     }
     if response.hovered() || response.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
+        // At the equal share the line is the full text color, so the operator sees the snap.
+        let color = if response.dragged() && snapped {
+            theme::now().text
+        } else {
+            theme::now().text_muted
+        };
         ui.painter().line_segment(
             [
                 Pos2::new(regions.right.left(), y),
                 Pos2::new(regions.right.right(), y),
             ],
-            Stroke::new(theme::STROKE_THICK, theme::now().text_muted),
+            Stroke::new(theme::STROKE_THICK, color),
         );
     }
 }

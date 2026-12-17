@@ -3,6 +3,7 @@
 use crate::action::Action;
 use crate::labels;
 use crate::model::{Channel, LoudnessTargetView, Mode, Session, Side, Track, VOLUME_OFF_DB};
+use crate::panels::loudness;
 use crate::shell::Cx;
 use crate::theme::{self, TextToken};
 use crate::widgets::button::{Button, Size};
@@ -60,11 +61,41 @@ pub struct Layout {
     pub brackets: Rect,
 }
 
-/// Room that the SOLO, MUTE and MONITOR control takes at the left of the mode row.
-const MODES_RESERVE: f32 = 232.0;
+/// Room that the SOLO, MUTE and MONITOR control takes at the left of the mode row: its measured
+/// width (about 194 px) with a little to spare. What it leaves goes to the fader.
+const MODES_RESERVE: f32 = 200.0;
 /// Height of the fader track, and of its handle.
 const VOLUME_TRACK_H: f32 = 4.0;
 const VOLUME_HANDLE_W: f32 = 6.0;
+/// The handle grows by this much while the pointer is on the fader, and again while it is held.
+const VOLUME_HANDLE_GROW: f32 = 2.0;
+/// Opacity of the wash over a channel under the pointer, and while it is pressed. Over the bar, so
+/// it has to stay light enough to leave the level readable.
+const CHANNEL_HOVER_ALPHA: u8 = 18;
+const CHANNEL_PRESS_ALPHA: u8 = 40;
+
+/// The width of the fader handle: wider under the pointer and wider again while held, so the
+/// handle answers before it moves. A disabled fader keeps the rest width.
+pub fn volume_handle_width(enabled: bool, hovered: bool, pressed: bool) -> f32 {
+    if !enabled {
+        VOLUME_HANDLE_W
+    } else if pressed {
+        VOLUME_HANDLE_W + 2.0 * VOLUME_HANDLE_GROW
+    } else if hovered {
+        VOLUME_HANDLE_W + VOLUME_HANDLE_GROW
+    } else {
+        VOLUME_HANDLE_W
+    }
+}
+
+/// The wash over a channel column for the pointer state: none at rest and when disabled.
+pub fn channel_wash(enabled: bool, hovered: bool, pressed: bool) -> Option<u8> {
+    match (enabled, hovered, pressed) {
+        (true, _, true) => Some(CHANNEL_PRESS_ALPHA),
+        (true, true, false) => Some(CHANNEL_HOVER_ALPHA),
+        _ => None,
+    }
+}
 
 /// The height of a meters section whose bars are `bar_height` tall.
 pub fn section_height(bar_height: f32) -> f32 {
@@ -264,8 +295,11 @@ fn volume_fader(ui: &mut Ui, cx: &mut Cx, rect: Rect, enabled: bool) {
         .size()
         .x;
     let g = p.layout_no_wrap(volume_text(db), crate::widgets::font(&theme::DATA), value);
+    // The caption is smaller than the value, so both sit on the value's baseline.
+    let base = top + loudness::baseline_offset(&g);
     if cap.size().x + theme::SPACE_4 + widest <= rect.width() {
-        p.galley(pos2(rect.left(), top), cap, caption);
+        let cap_pos = pos2(rect.left(), base - loudness::baseline_offset(&cap));
+        p.galley(cap_pos, cap, caption);
         p.galley(pos2(rect.right() - g.size().x, top), g, value);
     } else {
         // Too narrow for both: the value shows, and the hover text names the control.
@@ -282,9 +316,14 @@ fn volume_fader(ui: &mut Ui, cx: &mut Cx, rect: Rect, enabled: bool) {
         radius,
         handle,
     );
+    let width = volume_handle_width(
+        enabled,
+        response.hovered(),
+        response.is_pointer_button_down_on(),
+    );
     let h = Rect::from_center_size(
         pos2(x, track.center().y),
-        vec2(VOLUME_HANDLE_W, VOLUME_TRACK_H + 2.0 * theme::SPACE_2),
+        vec2(width, VOLUME_TRACK_H + 2.0 * theme::SPACE_2),
     );
     p.rect_filled(h, radius, handle);
 }
@@ -650,13 +689,40 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     };
     let target = cx.vm.loudness_target.clone();
     for (i, (ch, r)) in channels.iter().zip(&l.channels).enumerate() {
+        // The whole column is the click target.
+        let id = ui.scope_id().with(("channel", ch.number));
+        let response = ui.interact(r.column, id, sense);
+        // The marker cycles the route in every mode. Registered after the column, so it wins.
+        let tag_id = ui.scope_id().with(("route", ch.number));
+        let tag = ui.interact(r.monitor, tag_id, sense);
+        let on_tag = tag.hovered() || tag.is_pointer_button_down_on();
+        if on_tag && enabled {
+            // The marker is its own control, so it gets its own plate under its letter.
+            ui.painter().rect_filled(
+                r.monitor,
+                CornerRadius::same(theme::RADIUS_MARK as u8),
+                theme::now().surface_hover,
+            );
+        }
         paint_channel(ui, r, ch, limit);
         if let Some(t) = &target {
             paint_target_marks(ui, l.scale, r.bar, t, i == 0);
         }
-        // The whole column is the click target.
-        let id = ui.scope_id().with(("channel", ch.number));
-        let response = ui.interact(r.column, id, sense);
+        let wash = channel_wash(
+            enabled,
+            response.hovered() && !on_tag,
+            response.is_pointer_button_down_on() && !on_tag,
+        );
+        if let Some(alpha) = wash {
+            ui.painter().rect_filled(
+                r.column,
+                CornerRadius::same(1),
+                theme::now().text.gamma_multiply(f32::from(alpha) / 255.0),
+            );
+        }
+        if enabled && (response.hovered() || tag.hovered()) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
         response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, labels::ch(ch.number)));
         if enabled && response.has_focus() {
             focus_ring(ui, r.column);
@@ -679,9 +745,6 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             response.on_hover_text(labels::reset_ch_hover(ch.number));
         }
 
-        // The marker cycles the route in every mode. Registered after the column, so it wins.
-        let id = ui.scope_id().with(("route", ch.number));
-        let tag = ui.interact(r.monitor, id, sense);
         tag.widget_info(|| {
             WidgetInfo::labeled(Role::Button, enabled, labels::ch_output(ch.number))
         });

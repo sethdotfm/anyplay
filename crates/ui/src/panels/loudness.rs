@@ -31,6 +31,14 @@ pub fn cells(section: Rect) -> [Rect; 4] {
     })
 }
 
+/// Where the first baseline of `galley` lies below its top. Texts of different sizes sit on one
+/// line when each is placed at the shared baseline minus this.
+pub fn baseline_offset(galley: &egui::Galley) -> f32 {
+    galley.rows.first().map_or(0.0, |row| {
+        row.pos.y + row.row.glyphs.first().map_or(0.0, |g| g.pos.y)
+    })
+}
+
 /// One decimal with a true minus sign. Positive values show "+", which true peak needs.
 pub fn value_text(value: f32, signed: bool) -> String {
     // Adding zero turns -0.0 into 0.0, so a value that rounds to zero never prints a minus.
@@ -209,13 +217,18 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             .rect_filled(*cell, radius, theme::now().surface_base);
         crate::widgets::border(ui.painter(), *cell, radius, theme::now().edge_soft);
         let pad = theme::READOUT_CELL_PAD;
-        let cy = cell.center().y;
+        // The big value is centered in the cell. The caption and the unit sit on its baseline, so
+        // the three read as one line.
+        let reference =
+            ui.painter()
+                .layout_no_wrap("0".to_owned(), font(&theme::READOUT), theme::now().text);
+        let baseline = cell.center().y - reference.size().y / 2.0 + baseline_offset(&reference);
         let paint = |x: f32, align_right: bool, t: &str, token: &TextToken, color: Color32| {
             let g = ui
                 .painter()
                 .layout_no_wrap(t.to_owned(), font(token), color);
             let x = if align_right { x - g.size().x } else { x };
-            let pos = pos2(x, cy - g.size().y / 2.0);
+            let pos = pos2(x, baseline - baseline_offset(&g));
             ui.painter().galley(pos, g, color);
         };
         paint(
