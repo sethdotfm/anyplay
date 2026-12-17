@@ -1073,7 +1073,7 @@ mod tests {
         assert!(manifest.contains("PerMonitorV2"));
     }
 
-    /// The shipped sizes sit under 4; the triangle mirrored is over 20.
+    /// The shipped sizes sit under 6; the meter bars mirrored are over 20.
     const ICON_TOLERANCE: f64 = 8.0;
 
     fn master() -> (u32, Vec<u8>) {
@@ -1132,7 +1132,7 @@ mod tests {
     fn icon_check_refuses_a_different_picture() {
         let (side, master) = master();
         assert_eq!(distance_from_master(&master, side, &master, side), 0.0);
-        // The play triangle mirrored to point left, and an opaque white square (the egui logo
+        // The meter bars mirrored to point left, and an opaque white square (the egui logo
         // is white).
         let mirrored: Vec<u8> = master
             .chunks(4 * side as usize)

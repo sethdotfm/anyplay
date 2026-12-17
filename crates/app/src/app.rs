@@ -1308,8 +1308,11 @@ mod tests {
         );
     }
 
-    // The brand icon keeps its own cyan; it does not follow the UI accent.
-    const ICON_CYAN: egui::Color32 = egui::Color32::from_rgb(0x4c, 0xc2, 0xd9);
+    // The meter bars are cyan glass, a gradient, so a bar pixel is any opaque pixel well bluer
+    // than it is red. The dark tile is not.
+    fn is_bar(p: &[u8]) -> bool {
+        p[3] == 255 && u16::from(p[2]) > u16::from(p[0]) + 60
+    }
 
     const MASTER_PNG: &[u8] = include_bytes!("../../../packaging/brand/anyplay.png");
 
@@ -1358,10 +1361,10 @@ mod tests {
         assert_eq!(icon.rgba.len(), 4 * 256 * 256);
         let d = distance_from_master(&icon);
         assert!(d <= 8.0, "the window icon is {d:.2} from the master");
-        // The play triangle sits in the centre, in the icon cyan.
+        // The centre falls on the second meter bar.
         let centre = 4 * (128 * 256 + 128);
-        let c = ICON_CYAN;
-        assert_eq!(&icon.rgba[centre..centre + 4], &[c.r(), c.g(), c.b(), 255]);
+        let p = &icon.rgba[centre..centre + 4];
+        assert!(is_bar(p), "centre pixel {p:?}");
     }
 
     #[test]
@@ -1370,19 +1373,16 @@ mod tests {
         // eframe replaces an empty icon with the egui logo.
         assert_ne!(*icon, egui::IconData::default());
         assert!(icon.width > 0 && icon.height > 0 && !icon.rgba.is_empty());
-        // The egui logo is a white hexagon; the AnyPlay icon has no opaque near-white pixel.
+        // The egui logo is a white hexagon. The AnyPlay icon's only near-white pixels are the
+        // glass rim highlights, well under 1% of the icon.
+        let pixels = icon.rgba.len() / 4;
         let white = icon
             .rgba
             .chunks(4)
             .filter(|p| p[3] > 128 && p[..3].iter().all(|&v| v > 200))
             .count();
-        assert_eq!(white, 0, "{white} white pixels");
-        let c = ICON_CYAN;
-        let cyan = icon
-            .rgba
-            .chunks(4)
-            .filter(|p| p == &[c.r(), c.g(), c.b(), 255])
-            .count();
-        assert!(cyan > icon.rgba.len() / 4 / 20, "only {cyan} cyan pixels");
+        assert!(white < pixels / 100, "{white} white pixels");
+        let bars = icon.rgba.chunks(4).filter(|p| is_bar(p)).count();
+        assert!(bars > pixels / 20, "only {bars} bar pixels");
     }
 }
