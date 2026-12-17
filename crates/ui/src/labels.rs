@@ -312,7 +312,6 @@ labels! {
         DARK = "DARK";
         LIGHT = "LIGHT";
         INSTALL_DECKLINK_PLUGIN = "INSTALL DECKLINK PLUGIN";
-        GET_DESKTOP_VIDEO = "GET DESKTOP VIDEO";
         OUTPUT = "OUTPUT";
         NO_OUTPUT = "NO OUTPUT";
         NOT_INSTALLED = "NOT INSTALLED";
@@ -321,7 +320,6 @@ labels! {
         INSTALLED = "INSTALLED";
         FAILED = "FAILED";
         INSTALL_NDI_PLUGIN = "INSTALL NDI PLUGIN";
-        GET_NDI_TOOLS = "GET NDI TOOLS";
         NDI = "NDI";
         NDI_HX = "NDI HX";
         HIGHEST = "HIGHEST";
@@ -338,8 +336,13 @@ labels! {
         ZONE_KEEPS_FILE = "Keeps the current file open.";
         ANYPLAY = "AnyPlay";
         DECKLINK_NO_DRIVER = "Blackmagic Desktop Video is not installed.";
-        DECKLINK_HELP = "Shows DeckLink input in VIDEO IN and OUTPUT. Install Blackmagic Desktop Video first, then set ON.";
-        NDI_HELP = "Shows NDI input in VIDEO IN. Install NDI Tools first, then set ON.";
+        // A plugin help line has a link in it: what the plugin adds, then "Install", the link text and the tail.
+        DECKLINK_HELP_HEAD = "Shows DeckLink input in VIDEO IN and OUTPUT.";
+        DECKLINK_LINK = "Blackmagic Desktop Video";
+        NDI_HELP_HEAD = "Shows NDI input in VIDEO IN.";
+        NDI_LINK = "NDI Tools";
+        PLUGIN_HELP_INSTALL = "Install";
+        PLUGIN_HELP_TAIL = "first, then set ON.";
         PLUGIN_NOT_PUBLISHED = "No plugin is available to install in this build.";
         NDI_NO_RUNTIME = "The NDI runtime is not installed.";
         // The attribution line that the NDI SDK license asks for. Not an STE sentence.
@@ -673,6 +676,17 @@ pub fn runtime_load_failed(file: &str) -> String {
 /// The state of the DeckLink plugin row once the plugin is there, with its version.
 pub fn installed(version: &str) -> String {
     [INSTALLED, version].join(" ")
+}
+
+/// The start of a plugin help line: what the plugin adds, then a line that says to install the
+/// link's target first. The link text follows it, then `plugin_help_tail`.
+pub fn plugin_help_head(what: &str) -> String {
+    format!("{what}\n{PLUGIN_HELP_INSTALL} ")
+}
+
+/// The end of a plugin help line, after the link text.
+pub fn plugin_help_tail() -> String {
+    format!(" {PLUGIN_HELP_TAIL}")
 }
 
 /// Where Blackmagic keeps the Desktop Video driver. AnyPlay never ships it (ADR 0013).

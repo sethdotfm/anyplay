@@ -98,7 +98,22 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
                         theme::SETTINGS_PANEL_WIDTH - 2.0 * (theme::SPACE_6 + theme::STROKE);
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     ui.set_width(inner);
-                    rows(ui, cx, inner, &mut keep);
+                    // The window caps the height; the frame's own padding and the gap under the button stay clear.
+                    // The area remembers its last size as its room, so the minimum is the cap too.
+                    let room = ctx.content_rect().bottom()
+                        - (button.bottom() + theme::SPACE_2)
+                        - 2.0 * (theme::SPACE_4 + theme::STROKE)
+                        - theme::SPACE_4;
+                    egui::ScrollArea::vertical()
+                        .max_height(room.max(theme::SETTINGS_ROW_MIN_HEIGHT))
+                        .min_scrolled_height(room.max(theme::SETTINGS_ROW_MIN_HEIGHT))
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                            // The solid bar takes its own width from the rows.
+                            let width = ui.available_width();
+                            rows(ui, cx, width, &mut keep);
+                        });
                 })
                 .response
                 .rect
@@ -538,10 +553,12 @@ fn output_row(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
 struct PluginRow<'a> {
     name: &'static str,
     state: &'a PluginState,
-    /// What the plugin adds and what to install first.
-    help: &'static str,
-    /// The driver or runtime the plugin needs: its missing line, its button and its download page.
-    needs: (&'static str, &'static str, &'static str),
+    /// What the plugin adds and the link text of what to install first. The link opens `url`.
+    help: (&'static str, &'static str),
+    /// The download page of the driver or runtime that the plugin needs.
+    url: &'static str,
+    /// The line that says that driver or runtime is not on this computer.
+    missing_line: &'static str,
     /// That driver or runtime is not on this computer.
     missing: bool,
     /// A line that always shows under the row (a trademark line).
@@ -554,12 +571,9 @@ fn decklink_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
     let row = PluginRow {
         name: labels::INSTALL_DECKLINK_PLUGIN,
         state: &d.state,
-        help: labels::DECKLINK_HELP,
-        needs: (
-            labels::DECKLINK_NO_DRIVER,
-            labels::GET_DESKTOP_VIDEO,
-            labels::BLACKMAGIC_DOWNLOAD_URL,
-        ),
+        help: (labels::DECKLINK_HELP_HEAD, labels::DECKLINK_LINK),
+        url: labels::BLACKMAGIC_DOWNLOAD_URL,
+        missing_line: labels::DECKLINK_NO_DRIVER,
         missing: d.driver_missing,
         note: None,
     };
@@ -575,12 +589,9 @@ fn ndi_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
     let row = PluginRow {
         name: labels::INSTALL_NDI_PLUGIN,
         state: &n.state,
-        help: labels::NDI_HELP,
-        needs: (
-            labels::NDI_NO_RUNTIME,
-            labels::GET_NDI_TOOLS,
-            labels::NDI_DOWNLOAD_URL,
-        ),
+        help: (labels::NDI_HELP_HEAD, labels::NDI_LINK),
+        url: labels::NDI_DOWNLOAD_URL,
+        missing_line: labels::NDI_NO_RUNTIME,
         missing: n.runtime_missing,
         note: Some(labels::NDI_TRADEMARK),
     };
@@ -643,37 +654,76 @@ fn plugin_row(ui: &mut Ui, width: f32, p: &PluginRow) -> Option<bool> {
     if !available {
         note(ui, width, labels::PLUGIN_NOT_PUBLISHED, theme::now().text);
     }
-    note(ui, width, p.help, theme::now().text_muted);
+    if p.missing {
+        note(ui, width, p.missing_line, theme::now().text);
+    }
+    help_with_link(ui, width, p.help, p.url);
     if let Some(line) = p.note {
         note(ui, width, line, theme::now().text_muted);
     }
-    let (missing_line, button, url) = p.needs;
-    // The download button always shows: the driver or runtime comes first.
-    {
-        if p.missing {
-            note(ui, width, missing_line, theme::now().text);
-        }
-        let (rect, _) = ui.allocate_exact_size(
-            vec2(width, theme::SPACE_3 + theme::CONTROL_H + theme::SPACE_8),
-            Sense::hover(),
-        );
-        let button_rect = Rect::from_min_size(
-            pos2(rect.left(), rect.top() + theme::SPACE_3),
-            vec2(theme::SETTINGS_CONTROL_WIDTH, theme::CONTROL_H),
-        );
-        let out = at(ui, button_rect, |ui| {
-            Button::new(button)
-                .size(Size::Compact)
-                .width(theme::SETTINGS_CONTROL_WIDTH)
-                .show(ui)
-        });
-        if out.pressed {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-        }
-        // One divider under the whole group, with the row's own space above it.
-        divider(ui, rect);
-    }
+    // One divider under the whole group, with space above it, so the next group reads as new.
+    let (rect, _) = ui.allocate_exact_size(vec2(width, theme::SPACE_6), Sense::hover());
+    divider(ui, rect);
     pressed
+}
+
+/// A help line with a link in it, at body size, wrapped across the row. The link is underlined,
+/// takes the accent color and opens `url` in the system browser.
+fn help_with_link(ui: &mut Ui, width: f32, (what, link): (&str, &str), url: &str) {
+    use egui::text::{LayoutJob, TextFormat};
+    let plain = |color| TextFormat::simple(font(&theme::BODY), color);
+    let accent = theme::now().accent;
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = width;
+    // The sentence that says what the plugin adds, then a line that names what to install first.
+    let head = labels::plugin_help_head(what);
+    let tail = labels::plugin_help_tail();
+    job.append(&head, 0.0, plain(theme::now().text_muted));
+    job.append(
+        link,
+        0.0,
+        TextFormat {
+            underline: Stroke::new(theme::STROKE, accent),
+            ..plain(accent)
+        },
+    );
+    job.append(&tail, 0.0, plain(theme::now().text_muted));
+    let galley = ui.painter().layout_job(job);
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(width, galley.size().y + theme::SPACE_4),
+        Sense::hover(),
+    );
+    // One hit rect for each row that the link covers; the link is one row unless the row is narrow.
+    let first = head.chars().count();
+    let last = first + link.chars().count();
+    let mut start = 0;
+    for (n, row) in galley.rows.iter().enumerate() {
+        let end = start + row.glyphs.len() + usize::from(row.ends_with_newline);
+        let (from, to) = (first.max(start), last.min(end));
+        if from < to {
+            let x = |i: usize| {
+                row.glyphs
+                    .get(i - start)
+                    .map_or(row.rect().right(), |g| g.pos.x)
+            };
+            let hit = Rect::from_min_max(
+                pos2(rect.left() + x(from), rect.top() + row.min_y()),
+                pos2(rect.left() + x(to), rect.top() + row.max_y()),
+            );
+            let id = ui.scope_id().with(("help_link", link, n));
+            let response = ui.interact(hit, id, Sense::click());
+            response.widget_info(|| WidgetInfo::labeled(Role::Link, true, link));
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if response.clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+        }
+        start = end;
+    }
+    ui.painter()
+        .galley(rect.left_top(), galley, theme::now().text_muted);
 }
 
 /// A wrapped line of text across the whole row, under the row above it.
