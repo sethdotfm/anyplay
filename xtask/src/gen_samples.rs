@@ -12,6 +12,8 @@ use std::process::Command;
 
 const SAMPLES: &str = include_str!("../media/samples.toml");
 const VERSIONS: &str = include_str!("../../deps/versions.toml");
+const BUILD_DECODERS: &str = include_str!("../../crates/probe/src/decoders.txt");
+const BUILD_DEMUXERS: &str = include_str!("../../crates/probe/src/demuxers.txt");
 const HOMEBREW_FFMPEG: &str = "/opt/homebrew/bin/ffmpeg";
 /// Larger samples are deleted and listed as skipped.
 const HEAVY_BYTES: u64 = 20_000_000;
@@ -104,8 +106,22 @@ fn parse_enabled(versions_toml: &str) -> Result<Enabled, String> {
             }
         }
     }
-    if out.decoders.is_empty() || out.demuxers.is_empty() {
-        return Err("deps/versions.toml lists no --enable-decoder or --enable-demuxer".into());
+    // The wide build turns on every native decoder and demuxer by default, so the lists that
+    // probe keeps from the built ffprobe are the truth.
+    if out.decoders.is_empty() {
+        for line in BUILD_DECODERS.lines().filter(|l| !l.starts_with('#')) {
+            // Columns: kind, decoder name, ffprobe codec name. A sample may name either.
+            out.decoders
+                .extend(line.split_whitespace().skip(1).map(str::to_owned));
+        }
+    }
+    if out.demuxers.is_empty() {
+        out.demuxers.extend(
+            BUILD_DEMUXERS
+                .lines()
+                .filter(|l| !l.starts_with('#') && !l.is_empty())
+                .map(str::to_owned),
+        );
     }
     Ok(out)
 }
@@ -489,8 +505,12 @@ mod tests {
         let samples = load_samples().unwrap();
         let find = |n: &str| samples.iter().find(|s| s.name == n).unwrap();
         assert!(missing(find("h264_8bit.mp4"), &enabled).is_empty());
+        // The wide build has every native decoder, VP9 included.
+        assert!(missing(find("vp9.webm"), &enabled).is_empty());
+        let mut no_vp9 = enabled;
+        no_vp9.decoders.remove("vp9");
         assert_eq!(
-            missing(find("vp9.webm"), &enabled),
+            missing(find("vp9.webm"), &no_vp9),
             vec!["decoder vp9".to_string()]
         );
     }

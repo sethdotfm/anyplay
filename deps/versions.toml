@@ -18,7 +18,7 @@ sha256 = "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
 # encoders and muxers except for `-f null`, raw and PCM output, and every filter that AnyPlay does
 # not use. `--disable-autodetect` keeps every external library out; libdav1d is the one asked for
 # by name, because FFmpeg's native av1 decoder needs a hardware decoder. Nothing here needs
-# `--enable-nonfree`, and no GPL part is on (no yadif, no postproc), so the libraries stay LGPL.
+# the nonfree switch, and no GPL part is on (no yadif, no postproc), so the libraries stay LGPL.
 # crates/probe/src/decoders.txt and demuxers.txt list what the build holds; the long test
 # decoder_list_is_read_from_the_build checks decoders.txt against the built ffprobe.
 # The network demuxers (rtsp, sdp, rtp, sap, dash) select the http, rtp and tcp protocols, so those
