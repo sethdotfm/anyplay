@@ -15,5 +15,6 @@ GitHub Actions runs the fast and long groups on macOS and Windows for `github.co
 ## Consequences
 
 - CI needs a full FFmpeg with encoders on both runners, apart from the trimmed build that ships.
+- A codec that FFmpeg cannot encode (NotchLC) gets a small sample from FFmpeg's FATE suite instead. gen-media downloads it and checks its sha256 from the set file, so it is still not in git. Generating media then needs `fate-suite.ffmpeg.org`.
 - Generated files can differ between FFmpeg versions. Tests assert on manifest values and tolerances, not on file hashes.
 - The Windows window, the GL picture, drag and drop, and cameras stay unverified until a person runs `docs/VERIFICATION.md`. The spec and the release notes say this.

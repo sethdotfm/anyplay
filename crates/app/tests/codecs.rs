@@ -152,8 +152,27 @@ fn dts_has_audio_and_meters() {
     check("dts.mka", None, Some("dts"), "matroska");
 }
 
-/// Every clip of the codec, still, DNx, ProRes and AVI sets opens and plays 1 s with no
-/// CANNOT PLAY THIS FILE. The wide build must decode all of them.
+#[test]
+#[ignore = "long"]
+fn hap_alpha_mov_probes_and_plays() {
+    check("hap_alpha.mov", Some("hap"), None, "mov");
+}
+
+#[test]
+#[ignore = "long"]
+fn hap_q_mov_probes_and_plays() {
+    check("hap_q.mov", Some("hap"), None, "mov");
+}
+
+/// One frame from FATE: `keep-open` holds it, so the session stays Ready for the whole second.
+#[test]
+#[ignore = "long"]
+fn notchlc_mov_probes_and_plays() {
+    check("notchlc.mov", Some("notchlc"), None, "mov");
+}
+
+/// Every clip of the codec, HAP and NotchLC, still, DNx, ProRes and AVI sets opens and plays 1 s
+/// with no CANNOT PLAY THIS FILE. The wide build must decode all of them.
 #[test]
 #[ignore = "long"]
 fn every_sample_plays_without_cannot_play() {
@@ -164,7 +183,8 @@ fn every_sample_plays_without_cannot_play() {
         .unwrap()
         .iter()
         .filter(|(_, v)| {
-            ["codecs", "stills", "dnx", "prores", "avi"].contains(&v["set"].as_str().unwrap_or(""))
+            ["codecs", "hap_notchlc", "stills", "dnx", "prores", "avi"]
+                .contains(&v["set"].as_str().unwrap_or(""))
         })
         .map(|(k, _)| k.as_str())
         .collect();
