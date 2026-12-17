@@ -10,7 +10,7 @@ use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
     AlphaBackground, AlphaView, Ballistics, CustomTarget, Decklink, LoudnessTargetKind, Ndi,
-    PluginState, ScrubMode, Selector, Settings as UiSettings,
+    PluginState, ScrubMode, Selector, Settings as UiSettings, Smoothing,
 };
 use anyplay_ui::theme::ThemeSetting;
 use serde_json::{Value, json};
@@ -39,6 +39,8 @@ pub struct Settings {
     pub alpha_view: AlphaView,
     /// Applies at once. FAST is the default.
     pub scrub: ScrubMode,
+    /// The analyze graphs. LOW is the default.
+    pub smoothing: Smoothing,
     /// How the meter bars move. Applies at once.
     pub ballistics: Ballistics,
     /// The meter section height in whole pixels. `None` is the shared default; the window clamps it.
@@ -82,6 +84,14 @@ fn scrub_word(m: ScrubMode) -> &'static str {
     match m {
         ScrubMode::Speed => "speed",
         ScrubMode::Quality => "quality",
+    }
+}
+
+fn smoothing_word(s: Smoothing) -> &'static str {
+    match s {
+        Smoothing::Off => "off",
+        Smoothing::Low => "low",
+        Smoothing::High => "high",
     }
 }
 
@@ -211,6 +221,11 @@ impl Settings {
                 .and_then(Value::as_str)
                 .and_then(|w| ScrubMode::ALL.into_iter().find(|m| scrub_word(*m) == w))
                 .unwrap_or_default(),
+            smoothing: v
+                .get("smoothing")
+                .and_then(Value::as_str)
+                .and_then(|w| Smoothing::ALL.into_iter().find(|s| smoothing_word(*s) == w))
+                .unwrap_or_default(),
             ballistics: v
                 .get("ballistics")
                 .and_then(Value::as_str)
@@ -287,6 +302,7 @@ impl Settings {
             }
             Setting::AlphaBackground(a) => self.alpha_background = a,
             Setting::Scrub(m) => self.scrub = m,
+            Setting::Smoothing(m) => self.smoothing = m,
             Setting::Ballistics(b) => self.ballistics = b,
             Setting::AlphaView(v) => self.alpha_view = v,
             Setting::Theme(t) => self.theme = t,
@@ -379,6 +395,7 @@ impl Settings {
             },
             alpha_background: self.alpha_background,
             scrub: self.scrub,
+            smoothing: self.smoothing,
             ballistics: self.ballistics,
             lut: anyplay_ui::model::LutView::default(),
             theme: self.theme,
@@ -506,6 +523,7 @@ impl Store {
             "right_width": settings.right_width,
             "alpha_background": alpha_background_word(settings.alpha_background),
             "scrub": scrub_word(settings.scrub),
+            "smoothing": smoothing_word(settings.smoothing),
             "ballistics": ballistics_word(settings.ballistics),
             "meter_height": settings.meter_height,
             "alpha_view": alpha_view_word(settings.alpha_view),

@@ -312,6 +312,7 @@ fn view_model_covers_spec() {
         alpha_background, // 7.12
         ballistics,       // 6.2
         scrub,            // 7.12
+        smoothing,        // 8: the analyze graphs
         lut,              // 7.7, 7.12: the LUT in use and the last fault
         theme,            // 7.12
         decklink,
@@ -328,6 +329,7 @@ fn view_model_covers_spec() {
         alpha_background,
         ballistics,
         scrub,
+        smoothing,
         lut,
         theme,
         decklink,

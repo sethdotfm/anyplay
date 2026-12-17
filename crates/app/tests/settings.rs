@@ -9,6 +9,7 @@ use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
     AlphaBackground, AlphaView, Ballistics, CustomTarget, Decklink, LoudnessTargetKind, ScrubMode,
+    Smoothing,
 };
 use anyplay_ui::theme::ThemeSetting;
 use std::cell::RefCell;
@@ -130,6 +131,7 @@ fn settings_round_trip() {
         ballistics: Ballistics::PpmII,
         meter_height: Some(310),
         scrub: ScrubMode::Quality,
+        smoothing: Smoothing::High,
         alpha_view: AlphaView::Split,
         theme: ThemeSetting::Light,
         decklink: true,
@@ -571,6 +573,51 @@ fn scrub_setting_is_saved_and_loaded() {
         assert_eq!(store.load().0.scrub, ScrubMode::Speed, "{text}");
     }
     let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn smoothing_setting_is_saved() {
+    let d = dir("smoothing");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    let store = Store::new(path.clone());
+    for s in Smoothing::ALL {
+        let settings = Settings {
+            smoothing: s,
+            ..Settings::default()
+        };
+        store.save(&settings, &Memory::default()).unwrap();
+        assert_eq!(store.load().0.smoothing, s, "{s:?}");
+    }
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(v["smoothing"], "high");
+    // A file from before the setting, or a bad value, gives LOW.
+    for text in [
+        r#"{"play_on_open": true}"#,
+        r#"{"smoothing": "HIGH"}"#,
+        r#"{"smoothing": 2}"#,
+    ] {
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(store.load().0.smoothing, Smoothing::Low, "{text}");
+    }
+    // A press in a graph tab writes the file at once and reaches the UI's model.
+    std::fs::remove_file(&path).unwrap();
+    let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
+    anyplay_app::app::change_setting(&mut p, Setting::Smoothing(Smoothing::Off), &[], &memory);
+    assert_eq!(Store::new(path.clone()).load().0.smoothing, Smoothing::Off);
+    assert_eq!(p.settings.view(&[]).smoothing, Smoothing::Off);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn smoothing_defaults_to_low() {
+    assert_eq!(Settings::default().smoothing, Smoothing::Low);
+    assert_eq!(
+        anyplay_ui::model::Settings::default().smoothing,
+        Smoothing::Low
+    );
+    assert_eq!(Smoothing::default().window_s(), 1.0);
 }
 
 #[test]

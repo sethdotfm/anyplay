@@ -2,7 +2,7 @@
 
 use crate::model::{
     AlphaBackground, AlphaView, Ballistics, CustomTarget, FaultKind, LoudnessTargetKind, ScrubMode,
-    Tab,
+    Smoothing, Tab,
 };
 use std::path::PathBuf;
 
@@ -123,6 +123,8 @@ pub enum Setting {
     AlphaBackground(AlphaBackground),
     Ballistics(Ballistics),
     Scrub(ScrubMode),
+    /// SMOOTH above the analyze graphs. It is saved and applies to every graph.
+    Smoothing(Smoothing),
     /// The KEY / FILL / SPLIT switch. It is saved, so the next window opens in it.
     AlphaView(AlphaView),
     Theme(crate::theme::ThemeSetting),

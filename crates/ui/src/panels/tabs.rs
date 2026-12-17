@@ -165,6 +165,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             cx.actions.push(Action::ShowTab(tab));
         }
     }
+    crate::widgets::graph::clear_zoom_without_results(ui.ctx(), cx.vm);
     let inner = content(rect);
     match cx.view.tab {
         Tab::File => file_tab::show(ui, cx, inner),

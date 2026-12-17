@@ -82,6 +82,9 @@ labels! {
         SETTINGS = "SETTINGS";
         ON = "ON";
         OFF = "OFF";
+        LOW = "LOW";
+        HIGH = "HIGH";
+        SMOOTH = "SMOOTH";
         COLOR_CORRECTION = "COLOR CORRECTION";
         CHECKERBOARD = "CHECKERBOARD";
         BLACK = "BLACK";
@@ -468,6 +471,11 @@ pub fn channel_key(channel: usize) -> String {
 /// The stats box of an analyze graph: the time, then the line and its value with the unit.
 pub fn graph_stats(time: &str, name: &str, value: &str, unit: &str) -> String {
     format!("{time}\n{name}  {value} {unit}")
+}
+
+/// The part of the file that a zoomed graph shows, for example "00:01:10 \u{2013} 00:01:40".
+pub fn time_range(from: &str, to: &str) -> String {
+    format!("{from} \u{2013} {to}")
 }
 
 pub fn track_name(n: usize) -> String {

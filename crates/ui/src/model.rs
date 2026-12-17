@@ -920,6 +920,44 @@ pub struct GraphSeries {
     pub values: Vec<f32>,
 }
 
+/// How much the analyze graphs smooth their lines (SPEC 8). Only the drawn line changes: the
+/// stats, the peaks and the faults stay raw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum Smoothing {
+    Off,
+    #[default]
+    Low,
+    High,
+}
+
+impl Smoothing {
+    pub const ALL: [Smoothing; 3] = [Smoothing::Off, Smoothing::Low, Smoothing::High];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Smoothing::Off => labels::OFF,
+            Smoothing::Low => labels::LOW,
+            Smoothing::High => labels::HIGH,
+        }
+    }
+
+    /// Seconds of the centered moving average.
+    pub fn window_s(self) -> f64 {
+        match self {
+            Smoothing::Off => 0.0,
+            Smoothing::Low => 1.0,
+            Smoothing::High => 5.0,
+        }
+    }
+}
+
+/// The part of the file that the graphs of one tab show, after a zoom. `None` is the whole file,
+/// or the play window while the file plays. It is not saved.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GraphZoom {
+    pub window: Option<(f64, f64)>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioTab {
     /// After the loudness scan: the sample peak of each channel over time, in dBFS.
@@ -1146,6 +1184,8 @@ pub struct Settings {
     pub theme: crate::theme::ThemeSetting,
     pub ballistics: Ballistics,
     pub scrub: ScrubMode,
+    /// The analyze graphs, all of them.
+    pub smoothing: Smoothing,
     pub lut: LutView,
 }
 
