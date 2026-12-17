@@ -104,6 +104,30 @@ pub fn clamp_meter_height(height: f32, right_height: f32) -> f32 {
     }
 }
 
+/// The meter section height that shares the spare height equally with the tabs, for a right
+/// column `right_height` tall. The layout uses it when the operator set no height.
+pub fn default_meter_height(right_height: f32) -> f32 {
+    let meters_min = meters::section_height(theme::METER_BAR_MIN_HEIGHT);
+    let spare =
+        (right_height - theme::LOUDNESS_SECTION_HEIGHT - meters_min - TABS_MIN_HEIGHT).max(0.0);
+    meters_min + spare / 2.0
+}
+
+/// Pointer distance from the equal share inside which a drag lands on it, in px.
+pub const METER_SNAP: f32 = 6.0;
+
+/// The height a drag to `height` sets: `None` (the equal share) within `METER_SNAP` of it, else
+/// the clamped height. The share is clamped too, so a short column never snaps outside its limits.
+pub fn snap_meter_height(height: f32, right_height: f32) -> Option<f32> {
+    let share = clamp_meter_height(default_meter_height(right_height), right_height);
+    let clamped = clamp_meter_height(height, right_height);
+    if (clamped - share).abs() <= METER_SNAP {
+        None
+    } else {
+        Some(clamped)
+    }
+}
+
 /// The right column width for a window: from the minimum token to half the window, less if the
 /// left column would drop below its minimum, and never wider than the window. A value that is
 /// not finite is the default.
@@ -232,13 +256,9 @@ impl Regions {
         let picture =
             Rect::from_min_max(alarms.right_top(), Pos2::new(left.right(), timeline.top()));
         // The mode row and the loudness band are fixed. Spare height goes half to the bars and half to the tabs.
-        let meters_min = meters::section_height(theme::METER_BAR_MIN_HEIGHT);
-        let spare =
-            (right.height() - theme::LOUDNESS_SECTION_HEIGHT - meters_min - TABS_MIN_HEIGHT)
-                .max(0.0);
         let meters_height = match meter_height {
             Some(h) => clamp_meter_height(h, right.height()),
-            None => meters_min + spare / 2.0,
+            None => default_meter_height(right.height()),
         }
         .min(right.height());
         let meters = Rect::from_min_size(right.min, vec2(right.width(), meters_height));
@@ -367,6 +387,8 @@ fn column_handle(ui: &Ui, cx: &mut Cx, regions: &Regions, window: Rect) {
 }
 
 /// The drag handle under the meters. It only moves the layout, so it works in every state.
+/// The height follows the pointer itself, not the sum of its steps, so a drag past a limit and
+/// back leaves no drift. A drag within `METER_SNAP` of the equal share lands on it.
 fn meter_handle(ui: &Ui, cx: &mut Cx, regions: &Regions) {
     let y = regions.meters.bottom();
     let half = theme::METER_HANDLE_HEIGHT / 2.0;
@@ -374,31 +396,51 @@ fn meter_handle(ui: &Ui, cx: &mut Cx, regions: &Regions) {
         Pos2::new(regions.right.left(), y - half),
         Pos2::new(regions.right.right(), y + half),
     );
-    let response = ui.interact(
-        rect,
-        ui.scope_id().with("meter_handle"),
-        Sense::click_and_drag(),
-    );
+    let id = ui.scope_id().with("meter_handle");
+    let response = ui.interact(rect, id, Sense::click_and_drag());
+    // Where on the handle the press landed, so the divider does not jump to the pointer.
+    let grab = id.with("grab");
+    // The press origin, because egui starts the drag only after the pointer has moved a little.
+    if response.drag_started()
+        && let Some(p) = ui.input(|i| i.pointer.press_origin())
+    {
+        ui.ctx().data_mut(|d| d.insert_temp(grab, p.y - y));
+    }
+    let mut snapped = cx.view.meter_height.is_none();
     if response.double_clicked() {
         cx.view.meter_height = None;
         cx.actions.push(Action::SetMeterHeight(None));
-    } else if response.dragged() {
-        let height = regions.meters.height() + response.drag_delta().y;
-        cx.view.meter_height = Some(clamp_meter_height(height, regions.right.height()));
-    }
-    if response.drag_stopped()
-        && let Some(height) = cx.view.meter_height
+    } else if response.dragged()
+        && let Some(p) = response.interact_pointer_pos()
     {
-        cx.actions.push(Action::SetMeterHeight(Some(height)));
+        let offset = ui.ctx().data(|d| d.get_temp::<f32>(grab)).unwrap_or(0.0);
+        let height = p.y - offset - regions.meters.top();
+        let next = snap_meter_height(height, regions.right.height());
+        snapped = next.is_none();
+        if next != cx.view.meter_height {
+            cx.view.meter_height = next;
+            // The regions of this frame are already laid out, so draw the next one at once.
+            ui.ctx().request_repaint();
+        }
+    }
+    if response.drag_stopped() {
+        cx.actions
+            .push(Action::SetMeterHeight(cx.view.meter_height));
     }
     if response.hovered() || response.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
+        // At the equal share the line is the full text color, so the operator sees the snap.
+        let color = if response.dragged() && snapped {
+            theme::now().text
+        } else {
+            theme::now().text_muted
+        };
         ui.painter().line_segment(
             [
                 Pos2::new(regions.right.left(), y),
                 Pos2::new(regions.right.right(), y),
             ],
-            Stroke::new(theme::STROKE_THICK, theme::now().text_muted),
+            Stroke::new(theme::STROKE_THICK, color),
         );
     }
 }
@@ -588,10 +630,19 @@ impl Shell {
 pub const BAND_HIDE_SECONDS: f64 = 2.0;
 /// The overlay snaps to a corner when it is let go this close to it.
 pub const OVERLAY_SNAP: f32 = 48.0;
-/// The strip of the meter overlay that moves it, and holds HIDE.
-pub const OVERLAY_HANDLE_H: f32 = theme::CONTROL_H;
+/// The gap between the overlay's edge and its first and last content, the same as the mode row's
+/// gap above its buttons in the column. HIDE, the mode row and the track brackets keep it.
+pub const OVERLAY_INSET: f32 = (theme::METER_MODE_BAND - theme::CONTROL_H) / 2.0;
+/// The strip of the meter overlay that moves it, and holds HIDE under the top inset.
+pub const OVERLAY_HANDLE_H: f32 = OVERLAY_INSET + theme::CONTROL_H;
+/// The meters start this far above the strip's bottom, so the mode row sits `SPACE_2` under HIDE.
+const OVERLAY_BODY_OVERLAP: f32 = OVERLAY_INSET - theme::SPACE_2;
+/// Added under the meters, which already keep `METER_BOTTOM_PAD` under the brackets.
+const OVERLAY_BOTTOM: f32 = OVERLAY_INSET - theme::METER_BOTTOM_PAD;
 const PIN_WIDTH: f32 = 72.0;
-const HIDE_WIDTH: f32 = 72.0;
+/// HIDE is a quiet text control, smaller than a button: the overlay is a tool, not a page.
+const HIDE_WIDTH: f32 = 52.0;
+const HIDE_HEIGHT: f32 = 24.0;
 const METERS_WIDTH: f32 = 84.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -697,10 +748,26 @@ pub fn fullscreen_motion(ctx: &egui::Context) -> FullscreenMotion {
 /// Fullscreen controls travel this many times the menu slide, from their own edge.
 const EDGE_SLIDE: f32 = 4.0;
 
-pub fn overlay_size(area: Rect) -> egui::Vec2 {
+/// The overlay for `channels` channels: as wide as its bars need, up to the column width.
+pub fn overlay_size(area: Rect, channels: usize) -> egui::Vec2 {
+    let width =
+        meters::content_width(channels).min(theme::RIGHT_COLUMN_WIDTH.min(area.width() / 2.0));
     vec2(
-        theme::RIGHT_COLUMN_WIDTH.min(area.width() / 2.0),
-        OVERLAY_HANDLE_H + meters::section_height(theme::METER_BAR_MIN_HEIGHT),
+        width,
+        OVERLAY_HANDLE_H - OVERLAY_BODY_OVERLAP
+            + meters::section_height_at(width, theme::METER_BAR_MIN_HEIGHT)
+            + OVERLAY_BOTTOM,
+    )
+}
+
+/// Where the meters go inside the overlay: under the strip, with the bottom inset.
+pub fn overlay_body(overlay: Rect) -> Rect {
+    Rect::from_min_max(
+        Pos2::new(
+            overlay.left(),
+            overlay.top() + OVERLAY_HANDLE_H - OVERLAY_BODY_OVERLAP,
+        ),
+        Pos2::new(overlay.right(), overlay.bottom() - OVERLAY_BOTTOM),
     )
 }
 
@@ -720,8 +787,8 @@ fn corner_min(area: Rect, size: egui::Vec2, corner: Corner) -> Pos2 {
 }
 
 /// The overlay inside `area`. A free position is kept inside the window.
-pub fn overlay_rect(area: Rect, pos: OverlayPos) -> Rect {
-    let size = overlay_size(area);
+pub fn overlay_rect(area: Rect, pos: OverlayPos, channels: usize) -> Rect {
+    let size = overlay_size(area, channels);
     let min = match pos {
         OverlayPos::Corner(c) => corner_min(area, size, c),
         OverlayPos::Free(p) => Pos2::new(
@@ -734,8 +801,8 @@ pub fn overlay_rect(area: Rect, pos: OverlayPos) -> Rect {
 
 /// Where the overlay stays when it is let go with its top left at `min`: in the nearest corner if
 /// it is within `OVERLAY_SNAP` of that corner, else where it is.
-pub fn snap_overlay(area: Rect, min: Pos2) -> OverlayPos {
-    let size = overlay_size(area);
+pub fn snap_overlay(area: Rect, min: Pos2, channels: usize) -> OverlayPos {
+    let size = overlay_size(area, channels);
     [
         Corner::TopLeft,
         Corner::TopRight,
@@ -756,9 +823,13 @@ fn overlay_header(overlay: Rect) -> Rect {
 /// HIDE, at the right end of the overlay's strip.
 pub fn overlay_hide(overlay: Rect) -> Rect {
     let h = overlay_header(overlay);
+    // Inset like the mode row: its right edge lines up with RESET's.
     Rect::from_min_size(
-        Pos2::new(h.right() - theme::SPACE_2 - HIDE_WIDTH, h.top()),
-        vec2(HIDE_WIDTH, OVERLAY_HANDLE_H),
+        Pos2::new(
+            h.right() - theme::SPACE_5 - HIDE_WIDTH,
+            h.top() + OVERLAY_INSET + (theme::CONTROL_H - HIDE_HEIGHT) / 2.0,
+        ),
+        vec2(HIDE_WIDTH, HIDE_HEIGHT),
     )
 }
 
@@ -996,11 +1067,12 @@ fn grip_dots(ui: &Ui, handle: Rect, color: Color32) {
 /// The drag is read before the area is placed, so the panel is under the pointer in the same frame.
 fn meter_overlay(ui: &mut Ui, cx: &mut Cx, window: Rect, presence: f32, on: bool) -> Rect {
     let area = overlay_area(window);
+    let channels = cx.vm.audio.channels.len();
     let id = ui.scope_id().with("overlay");
     let layer = egui::LayerId::new(egui::Order::Foreground, id);
     let ctx = ui.ctx().clone();
     let settle_id = id.with("settle");
-    let mut rect = overlay_rect(area, cx.view.overlay_pos);
+    let mut rect = overlay_rect(area, cx.view.overlay_pos, channels);
     let (pressed, down, latest, origin) = ctx.input(|i| {
         (
             i.pointer.primary_pressed(),
@@ -1027,23 +1099,23 @@ fn meter_overlay(ui: &mut Ui, cx: &mut Cx, window: Rect, presence: f32, on: bool
                 if let Some(now) = latest {
                     cx.view.overlay_pos = OverlayPos::Free(drag.from + (now - drag.origin));
                 }
-                rect = overlay_rect(area, cx.view.overlay_pos);
+                rect = overlay_rect(area, cx.view.overlay_pos, channels);
             } else {
                 cx.view.overlay_drag = None;
-                let dropped = overlay_rect(area, cx.view.overlay_pos).min;
-                cx.view.overlay_pos = snap_overlay(area, dropped);
+                let dropped = overlay_rect(area, cx.view.overlay_pos, channels).min;
+                cx.view.overlay_pos = snap_overlay(area, dropped, channels);
                 if matches!(cx.view.overlay_pos, OverlayPos::Corner(_)) {
                     // Seeds the settle animation at 0 so the last pixels glide.
                     ctx.animate_value_with_time(settle_id, 0.0, 0.0);
                     cx.view.overlay_settle = Some(dropped);
                 }
-                rect = overlay_rect(area, cx.view.overlay_pos);
+                rect = overlay_rect(area, cx.view.overlay_pos, channels);
             }
         }
     }
     if let Some(from) = cx.view.overlay_settle {
         let t = ctx.animate_value_with_time(settle_id, 1.0, theme::MENU_OPEN_S);
-        let to = overlay_rect(area, cx.view.overlay_pos).min;
+        let to = overlay_rect(area, cx.view.overlay_pos, channels).min;
         rect = Rect::from_min_size(from + (to - from) * menu::fade(t), rect.size());
         if t >= 1.0 {
             cx.view.overlay_settle = None;
@@ -1064,6 +1136,9 @@ fn meter_overlay(ui: &mut Ui, cx: &mut Cx, window: Rect, presence: f32, on: bool
                 ui.disable();
             }
             ui.set_opacity(menu::fade(presence));
+            // The area is as big as its widgets. Taking the whole panel keeps the strip, where HIDE
+            // is only drawn, inside the layer that the drag looks up.
+            ui.allocate_rect(shown, Sense::hover());
             // First, so the meters and the buttons on top of it win.
             ui.interact(shown, id.with("block"), Sense::click_and_drag());
             ui.painter().rect_filled(
@@ -1086,17 +1161,36 @@ fn meter_overlay(ui: &mut Ui, cx: &mut Cx, window: Rect, presence: f32, on: bool
                 theme::now().text_disabled
             };
             grip_dots(ui, handle, dots);
-            let hide_pressed = crate::widgets::at(ui, hide, |ui| {
-                Button::new(labels::HIDE)
-                    .size(Size::Compact)
-                    .width(HIDE_WIDTH)
-                    .show(ui)
-                    .pressed
-            });
+            let hide_response = ui.interact(hide, id.with("hide"), Sense::click());
+            let hide_pressed = hide_response.clicked();
+            if hide_response.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            let (plate, ink) = if hide_response.is_pointer_button_down_on() {
+                (Some(theme::now().surface_control), theme::now().text)
+            } else if hide_response.hovered() {
+                (Some(theme::now().surface_hover), theme::now().text)
+            } else {
+                (None, theme::now().text_muted)
+            };
+            let radius = egui::CornerRadius::same(theme::RADIUS_CONTROL as u8);
+            if let Some(plate) = plate {
+                ui.painter().rect_filled(hide, radius, plate);
+            }
+            let word = ui.painter().layout_no_wrap(
+                labels::HIDE.to_owned(),
+                crate::widgets::font(&theme::LABEL),
+                ink,
+            );
+            ui.painter()
+                .galley(hide.center() - word.size() / 2.0, word, ink);
+            if hide_response.has_focus() {
+                crate::widgets::focus_ring(ui, hide);
+            }
             if hide_pressed {
                 cx.view.overlay_hidden = true;
             }
-            let body = Rect::from_min_max(Pos2::new(shown.left(), handle.bottom()), shown.max);
+            let body = overlay_body(shown);
             let mut meters_ui = child_ui(ui, body, true);
             meters::show(&mut meters_ui, cx, body);
         });
