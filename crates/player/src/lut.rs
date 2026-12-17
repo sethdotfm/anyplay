@@ -9,12 +9,15 @@ use std::path::Path;
 
 const LABEL: &str = "lut";
 
-/// Single quotes keep `:` and spaces literal for the FFmpeg parser. A backslash becomes `/` because
-/// the parser reads it as an escape; Windows accepts both.
+/// FFmpeg unescapes the graph twice: the graph parser takes off the quotes, then the filter's
+/// option parser splits on `:`. So `:` and `'` are escaped for the option parser, and the quotes
+/// are for the graph parser. A backslash becomes `/`; Windows accepts both.
 fn graph(path: &Path) -> String {
     let p = path
         .to_string_lossy()
         .replace('\\', "/")
+        .replace('\'', r"\'")
+        .replace(':', r"\:")
         .replace('\'', r"'\''");
     format!("lut3d=file='{p}':interp=tetrahedral")
 }
@@ -52,9 +55,9 @@ mod tests {
     }
 
     #[test]
-    fn a_windows_path_keeps_its_colon_in_quotes_and_uses_slashes() {
+    fn a_windows_path_escapes_its_colon_and_uses_slashes() {
         let g = graph(Path::new(r"C:\luts\it's.cube"));
-        assert_eq!(g, r"lut3d=file='C:/luts/it'\''s.cube':interp=tetrahedral");
+        assert_eq!(g, r"lut3d=file='C\:/luts/it\'\''s.cube':interp=tetrahedral");
     }
 
     #[test]
