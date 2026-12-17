@@ -88,6 +88,7 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | OUT | O | Set the OUT point at the playhead |
 | Clear the range | X | Send both points back to the ends of the file |
 | LOOP | Shift+L, press | Turn the loop on or off. With a range set, PLAY loops from IN to OUT. With no range it loops the whole file (7.7) |
+| NEXT AUDIO TRACK | T, AUDIO TRACK list | Pick the next audio track, ALL TRACKS after the last, then the first again (6.1). File mode with two or more audio tracks; nothing while ANALYZE runs or in live mode |
 | FULLSCREEN | F, F11, Cmd+Ctrl+F (macOS), button | Go to fullscreen, or leave it. Escape also leaves it. The button is a fullscreen icon in the top bar next to SETTINGS, and at the right end of the fullscreen transport band to leave (7.1) |
 | METERS | M, band button | Hide or show the meter overlay in fullscreen. In fullscreen the transport band has a METERS button (7.1) |
 | PIN | band button | Keep the fullscreen transport band on. A pin icon, latched while pinned (7.1) |
@@ -202,6 +203,14 @@ AnyPlay numbers every channel across all audio tracks from 1, in track order. Th
 
 Both layouts are first-class: many mono tracks (MXF) and one multichannel track (MOV).
 
+**Active track.** One audio track, or ALL TRACKS, plays and is measured: the meters, the loudness cells, MONITOR and ANALYZE all follow it.
+
+- At open: if every audio track is mono and there are two or more (the many-mono case), ALL TRACKS; else the first track with the `default` disposition flag, or the first track if none has it. ALL TRACKS exists only with two or more tracks and is the merge of every track, channels numbered across the tracks as above.
+- With one track active its channels count from 1 (CH 1, CH 2), and only its channels can be routed. With ALL TRACKS a channel of any track can take any route.
+- The operator picks it with the AUDIO TRACK control of the AUDIO tab (7.8), a press on a track heading there, or the T key, which goes to the next track and after ALL TRACKS to the first again. The control and the key work in file mode with two or more tracks. They are off while ANALYZE FILE or ANALYZE RANGE runs, with the hover text "STOP THE JOB TO CHANGE THE TRACK.": a job keeps one answer for one track. In live mode the control is disabled.
+- A change restarts the tap with the new track list (mpv plays through `lavfi-complex`, so `aid` does not pick the sound; with no tap the change sets `aid`). The playhead, play or pause, speed and IN and OUT stay; while paused the player seeks to the same time so the meters fill at once. The meters reset as with RESET (peaks, holds, highest peaks, true peak, clip lights, silent channels), the routes go back to their default for the new channels, mute and solo clear, and the mode stays. Integrated loudness, true peak and loudness range count from the playhead; momentary and short-term show no value until 0.4 s and 3 s of playback fill their windows. Clip and no-signal events already raised stay in the alarm record.
+- The choice lasts for the open file. It is not saved, and a new open picks the default again.
+
 ### 6.2 What each meter shows
 
 For each channel:
@@ -220,7 +229,7 @@ For loudness (EBU R 128): momentary, short-term and integrated loudness in LUFS,
 
 - The loudness source follows the monitor pair. If both channels of the pair are in one track with a stereo or surround layout, the source is that whole track, and the caption names the track.
 - In every other case (mono tracks, a pair across two tracks, a track with no standard layout) the source is the monitor pair itself, and the caption names the two channels.
-- Integrated loudness counts from the last seek, the last change of source, or the last RESET. The loudness scan gives the whole-file value in the AUDIO tab.
+- Integrated loudness counts from the last seek, the last change of source, the last change of the active track (6.1), or the last RESET. The loudness scan gives the whole-file value in the AUDIO tab. The caption names the active track by its number in the file ("LOUDNESS · TRACK 2 · STEREO").
 - With a range (section 4.3), integrated loudness and true peak count only audio between IN and OUT. They clear when a point moves and at each pass through IN, so at OUT the cells hold the values for one full pass of the range. During a pass they cover IN to the playhead. With the loop off, the cells keep the values of the pass after the play runs through OUT. A point move or a play across IN restarts the loudness stages (the sound drops for a moment). A seek or a loop wrap restarts them already.
 
 The scale goes from 0 to -60 dBFS with marks at 0, -6, -12, -20, -30, -40 and -60, as in the design mock.
@@ -340,7 +349,7 @@ Alt+1 to Alt+9 and Alt+0 (Option on macOS) do the mode action on channels 1 to 1
 
 Each bar is at most 40 px wide (`meter-bar-max`) and 2 px from the next, so two channels do not become two wide slabs. The scale column has "dBFS" under it, level with the channel numbers, and its labels do not touch at the 120 px minimum bar height. With more than 16 channels the numbers alternate between two lines. The track bracket sits 4 px under the numbers.
 
-Each channel shows the items that DESIGN.md lists for a meter channel. Brackets group the channels of one track and name it, for example "TRACK 2 · 5.1". Mono tracks that are next to each other share one bracket, for example "TRACKS 1-16 · MONO".
+Each channel shows the items that DESIGN.md lists for a meter channel. Brackets group the channels of one track and name it, for example "TRACK 2 · 5.1". Mono tracks that are next to each other share one bracket, for example "TRACKS 1-16 · MONO". The meters show the active track (6.1): with one track active, its bracket keeps the track's number in the file.
 
 When the file or the live input has no audio, the meter area shows "NO AUDIO" in grey secondary text, centred, with no bars. The mode row is disabled, the loudness cells show no value, and the fault strip shows nothing for it.
 
@@ -382,7 +391,7 @@ The loudness section is 128 px high. At the 440 px minimum column the longest li
 
 ### 7.8 Tabs
 
-Six tabs: FILE, VIDEO, AUDIO, COLOR, METADATA, SCOPES. They are a strip 40 px high with a 1 px divider under it. Each tab is as wide as its label plus 10 px each side, and the spare width is shared equally, so all six labels show in full down to the minimum right column of 440 px. The selected tab has white text and a 2 px white line on its bottom edge. In live mode FILE is disabled and the VIDEO tab shows. A value that the header probe cannot give shows "NOT IN HEADER". Values from ANALYZE FILE have the caption "ANALYZED". Values from ANALYZE RANGE have the caption "ANALYZED · IN 01:10:00:00 TO OUT 01:20:00:00", with the two file timecodes of the range that was read.
+Six tabs: FILE, VIDEO, AUDIO, COLOR, METADATA, SCOPES. They are a strip 40 px high with a 1 px divider under it. Each tab is as wide as its label plus 10 px each side, and the spare width is shared equally, so all six labels show in full down to the minimum right column of 440 px. The selected tab has white text and a 2 px white line on its bottom edge. In live mode FILE is disabled and the VIDEO tab shows. A value that the header probe cannot give shows "NOT IN HEADER". Values from ANALYZE FILE have the caption "ANALYZED". Values from ANALYZE RANGE have the caption "ANALYZED · IN 01:10:00:00 TO OUT 01:20:00:00", with the two file timecodes of the range that was read. With audio the caption also names the active track that the run measured ("ANALYZED · TRACK 2", "ANALYZED · ALL TRACKS", "ANALYZED · TRACK 2 · IN 01:10:00:00 TO OUT 01:20:00:00"), and the results keep that name after a change of the active track.
 
 **FILE.** NAME (the full file name, wrapped and right-aligned when it is long), container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. The ANALYZE button is the first control of this tab (section 7.3). After the packet scan: SMOOTH and the bit rate graph (one value for each second, for each track; section 8), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
 
@@ -390,7 +399,7 @@ For a photo, the FILE tab also has the PHOTO group: MAKE, MODEL, LENS, ISO, SHUT
 
 **VIDEO.** For each video track: codec, profile, level, frame size, pixel aspect (SAR), display aspect (DAR), frame rate, frame rate type (CFR, or "VFR LIKELY" when the two header rates differ, or the measured fact after a packet scan), scan (progressive, or interlaced with field order), bit rate of the track, pixel format. After ANALYZE: the active picture and its bars (section 7.17). A CHECK row with ASPECT CONFLICT shows in amber when the header's DAR and the frame size with the SAR disagree by more than 1%. Then decode (SOFTWARE, or HARDWARE with the decoder name), then two rows for lost frames. FRAMES MISSING IN FILE is the count from the packet scan (NOT ANALYZED before ANALYZE FILE, in the caution color above 0). PLAYER DROPPED FRAMES is the count of frames that mpv dropped since the last RESET (always grey). The two counts never share a row, because the first is a reason to reject the file and the second is not. The CAPTIONS section (7.18) ends the tab.
 
-**AUDIO.** For each audio track: codec, sample rate, bit depth, channel count, layout, bit rate of the track. After the loudness scan: for each channel the whole-file sample peak and whether it has signal, and for each loudness source the integrated loudness, loudness range and true peak. SMOOTH and two graphs follow (section 8): the sample peak of each channel over time (dBFS) and the momentary loudness of each source over time (LUFS), one line each (section 8).
+**AUDIO.** At the top, when the file has two or more audio tracks, the AUDIO TRACK row (56 px) with a 320 px button that shows the active track and a caret, and opens the list under it: one row for each track ("TRACK 2 · FRANCAIS · 2 CH") and ALL TRACKS at the end (6.1). Then one block for each audio track. Its heading is "TRACK 2 · FRANCAIS" (the title tag, else the English language name, else the number only); the active track's heading is latched, and a press on another heading picks that track. Rows: TITLE (only the `title` tag; `--` in grey without one, as MOV's `handler_name` is not a title), LANGUAGE ("eng · English" from the ISO 639 table; no tag, an empty tag or `und` is UNDEFINED in amber; a code not in the table shows the code and UNKNOWN CODE in amber), codec, sample rate, bit depth, channel count, layout, bit rate of the track, DEFAULT and FORCED (YES or NO, from the disposition). A run of 4 or more adjacent mono tracks with the same codec, sample rate, bit depth and language is one group, never reordered: its heading is "TRACKS 1 TO 16 · 16 x MONO PCM 24 bit 48 kHz" and it has one row for each track ("TRACK 5", "MONO · UNDEFINED"). A group of 8 or more starts closed, a press on its heading opens or closes it, and the active track's row shows also when it is closed. After the loudness scan, which runs on the active track: for each channel the whole-file sample peak and whether it has signal, and for each loudness source the integrated loudness, loudness range and true peak. SMOOTH and two graphs follow (section 8): the sample peak of each channel over time (dBFS) and the momentary loudness of each source over time (LUFS), one line each (section 8).
 
 **COLOR.** One row for each value. Each row shows what the file says and, if the tag is not set, what the player used.
 
@@ -424,7 +433,7 @@ A strip of eight cells, 48 px high, under the top bar. A cell has a caption over
 | FRAME RATE | "25 fps". While a file plays forward at up to 2x, the measured display rate follows ("25 fps · 25.0"), in grey. The measured rate is the mean of about 1 s of mpv `estimated-display-fps`. It turns red, with the tag SLOW, when it stays more than 2% under the nominal rate times the speed for more than 1 s. Paused, stopped, shuttled and live: the nominal rate only | VFR LIKELY or VFR (amber), SLOW (red) | VIDEO |
 | SCAN | PROGRESSIVE, or INTERLACED TFF or BFF | | VIDEO |
 | COLOR | Primaries, range and SDR or HDR ("BT.709 LIMITED SDR") | ASSUMED when the player chose a value, HDR · TONE-MAPPED for PQ or HLG (amber) | COLOR |
-| AUDIO | Channels of all tracks, sample rate and bit depth of the first track ("16 CH 48 kHz 24 bit"), or NO AUDIO | | AUDIO |
+| AUDIO | One track: channels, sample rate and bit depth ("2 CH 48 kHz 24 bit"). Two or more: the active track and its channels and rate ("T2 · 2 CH 48 kHz", "ALL · 16 CH 48 kHz", at most 18 characters), with the AUDIO TRACK list row of the active track as hover text. NO AUDIO without audio | "2 TRACKS" with two or more audio tracks (grey) | AUDIO |
 | DURATION | Timecode from zero ("00:02:00:00"), or HH:MM:SS.t when the header gives no frame rate | | FILE |
 | BIT RATE | "184 Mb/s" | | FILE |
 

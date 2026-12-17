@@ -1029,11 +1029,42 @@ pub struct Track {
     pub layout: String,
 }
 
+/// The audio track that plays and that the tap measures (GLOSSARY: active track).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ActiveTrack {
+    /// An audio track numbered from 1.
+    Track(usize),
+    /// Every track merged, channels numbered across the tracks. Only with two or more tracks.
+    All,
+}
+
+impl ActiveTrack {
+    /// "TRACK 2" or "ALL TRACKS".
+    pub fn name(self) -> String {
+        match self {
+            ActiveTrack::Track(n) => labels::track_short(n),
+            ActiveTrack::All => labels::ALL_TRACKS.to_owned(),
+        }
+    }
+}
+
+/// One row of the AUDIO TRACK list: `TRACK 2 | FRANCAIS | 2 CH`, or ALL TRACKS.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackChoice {
+    pub pick: ActiveTrack,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Audio {
     /// Empty when the file or the live input has no audio: a normal state, not a fault.
     pub channels: Vec<Channel>,
+    /// The tracks that the meters show: the active track, or every track for ALL TRACKS.
     pub tracks: Vec<Track>,
+    /// `None` with no audio and in live mode.
+    pub active_track: Option<ActiveTrack>,
+    /// The AUDIO TRACK list in its order. Empty hides the control (one track or none).
+    pub track_choices: Vec<TrackChoice>,
     /// Setting of SPEC 9. Default -1 dBTP.
     pub true_peak_limit_dbtp: f32,
     /// The listening volume in dB, from `VOLUME_OFF_DB` (OFF) to 0.
@@ -1048,6 +1079,8 @@ impl Default for Audio {
         Self {
             channels: Vec::new(),
             tracks: Vec::new(),
+            active_track: None,
+            track_choices: Vec::new(),
             true_peak_limit_dbtp: -1.0,
             volume_db: 0.0,
         }
@@ -1189,6 +1222,26 @@ pub struct GraphZoom {
     pub window: Option<(f64, f64)>,
 }
 
+/// What the AUDIO tab shows of one audio track besides its rows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AudioTrackInfo {
+    /// `TRACK 2 | FRANCAIS`.
+    pub heading: String,
+    /// The value of the track's row in a group: `MONO | UNDEFINED`.
+    pub summary: String,
+    /// The language code is not in the table: UNKNOWN CODE after it.
+    pub unknown_code: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackGroup {
+    /// Indexes into `AudioTab::tracks`, from 0.
+    pub first: usize,
+    pub last: usize,
+    /// `TRACKS 1 TO 16 | 16 x MONO PCM 24 bit 48 kHz`.
+    pub heading: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioTab {
     /// After the loudness scan: the sample peak of each channel over time, in dBFS.
@@ -1196,6 +1249,10 @@ pub struct AudioTab {
     /// After the loudness scan: the momentary loudness of each source over time, in LUFS.
     pub momentary_series: Vec<GraphSeries>,
     pub tracks: Vec<Vec<Row>>,
+    /// The heading and group row of each track, in step with `tracks`. Empty gives plain headings.
+    pub track_info: Vec<AudioTrackInfo>,
+    /// Runs of like mono tracks shown as one group: first and last index into `tracks`, heading.
+    pub groups: Vec<TrackGroup>,
     /// After the loudness scan: channel number from 1, whole-file sample peak in dBFS, and
     /// whether the channel has signal.
     pub channel_peaks: Vec<(usize, f32, bool)>,
@@ -1469,6 +1526,8 @@ pub struct ViewModel {
     pub job: Job,
     /// IN and OUT in seconds of the run that the tabs show. `None` for a run over the whole file.
     pub analyzed_range: Option<(f64, f64)>,
+    /// The audio track the shown results measured (`TRACK 2`, `ALL TRACKS`). `None` with no audio.
+    pub analyzed_track: Option<String>,
     /// A file hovers over the window (SPEC 7.10).
     pub drop: Option<DropHover>,
     pub settings: Settings,

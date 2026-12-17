@@ -55,6 +55,11 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             },
         );
         response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, id.label()));
+        // The AUDIO value names the active track in short; the hover gives its full name.
+        let response = match audio_hover(cx, id) {
+            Some(text) if enabled => response.on_hover_text(text),
+            _ => response,
+        };
         let hovered = enabled && response.hovered();
         if hovered {
             ui.painter()
@@ -172,4 +177,18 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             }
         }
     }
+}
+
+/// The AUDIO TRACK list row of the active track, for the AUDIO cell of a file with two or more tracks.
+fn audio_hover(cx: &Cx, id: FactId) -> Option<String> {
+    if id != FactId::Audio {
+        return None;
+    }
+    let audio = &cx.vm.audio;
+    let active = audio.active_track?;
+    audio
+        .track_choices
+        .iter()
+        .find(|c| c.pick == active)
+        .map(|c| c.text.clone())
 }

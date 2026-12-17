@@ -2,6 +2,7 @@
 //! Open, close, a failed load and a playback error all run the same release steps (SPEC 10.2).
 
 use crate::audio::{AudioCmd, AudioSnapshot, AudioState, AudioView, LiveClock};
+use crate::audio_track::{ActiveTracks, Refused, TrackFacts};
 use crate::faults::{self, DropLog, FaultInputs, PlayerFault};
 use crate::info::{self, Facts};
 use crate::live::{self, Capture, Memory, Selection};
@@ -128,6 +129,10 @@ pub trait Player {
     fn audio_command(&mut self, _cmd: AudioCmd) {}
     /// The stream time of the audio that the meters show now. Live mode ties it to the clock.
     fn audio_pts(&self) -> Option<f64> {
+        None
+    }
+    /// mpv's `af` (the monitor mix) as it holds it now, for the checks of the routes.
+    fn audio_filter(&self) -> Option<String> {
         None
     }
     /// What mpv decided for the first frame. `None` until there is one.
@@ -258,6 +263,10 @@ pub struct Session {
     captions_on: bool,
     /// The `sid` and visibility that the player has, so a change goes out once.
     captions_sent: Option<(Option<u32>, bool)>,
+    /// The active audio track of the open file. Not saved: a new open picks the default again.
+    tracks: ActiveTracks,
+    /// The active track when the last ANALYZE started: its results keep this name.
+    measure_track: Option<anyplay_ui::model::ActiveTrack>,
 }
 
 struct PhotoCtx {
@@ -285,6 +294,8 @@ pub struct FileView {
     pub job: Job,
     /// IN and OUT of the run whose results the tabs show, in seconds. `None` for the whole file.
     pub analyzed_range: Option<(f64, f64)>,
+    /// The audio track of that run: `TRACK 2`, `ALL TRACKS`.
+    pub analyzed_track: Option<String>,
 }
 
 fn classify(path: &Path) -> Option<Failure> {
@@ -355,6 +366,8 @@ impl Session {
             captions: crate::captions::CaptionState::new(true),
             captions_on: true,
             captions_sent: None,
+            tracks: ActiveTracks::default(),
+            measure_track: None,
         }
     }
 
@@ -584,6 +597,53 @@ impl Session {
 
     /// The meters, the loudness cells and the audio faults for the view model.
     pub fn audio_view(&mut self, limit_dbtp: f32) -> AudioView {
+        let mut view = self.meters_view(limit_dbtp);
+        if !self.is_live() {
+            view.audio.active_track = self.tracks.pick();
+            view.audio.track_choices = self
+                .media
+                .as_ref()
+                .map(crate::audio_track::track_choices)
+                .unwrap_or_default();
+        }
+        view
+    }
+
+    /// The active audio track: `None` with no audio and in live mode.
+    pub fn active_track(&self) -> Option<anyplay_ui::model::ActiveTrack> {
+        self.tracks.pick()
+    }
+
+    /// A press in the AUDIO TRACK list or on a track heading. The playhead, pause state, speed
+    /// and IN and OUT stay; the meters, loudness, routes, mute and solo start again (SPEC 6.1).
+    /// Refused in live mode and while ANALYZE runs. `Ok(false)` when the track is active already.
+    pub fn pick_audio_track(
+        &mut self,
+        pick: anyplay_ui::model::ActiveTrack,
+    ) -> Result<bool, Refused> {
+        let job = self.measure.as_ref().is_some_and(|m| m.view().running);
+        if !self.tracks.set(pick, self.is_live(), job)? {
+            return Ok(false);
+        }
+        let position = self.transport().position;
+        self.audio.change_track(pick, position);
+        // Integrated loudness and true peak count from the playhead again.
+        self.range_loudness = RangeLoudness::default();
+        if let Some(p) = self.player.as_mut() {
+            p.audio_command(AudioCmd::SetTrack(pick));
+        }
+        Ok(true)
+    }
+
+    /// Key T: the next track of the list, ALL TRACKS after the last, then the first again.
+    pub fn next_audio_track(&mut self) -> Result<bool, Refused> {
+        match self.tracks.next() {
+            Some(pick) => self.pick_audio_track(pick),
+            None => Err(Refused::NotAChoice),
+        }
+    }
+
+    fn meters_view(&mut self, limit_dbtp: f32) -> AudioView {
         let t = self.transport();
         let Some(snap) = self.player.as_ref().and_then(|p| p.audio()) else {
             return AudioView::none();
@@ -696,6 +756,7 @@ impl Session {
         self.release();
         self.captions = crate::captions::CaptionState::new(self.captions_on);
         self.captions_sent = None;
+        self.tracks = ActiveTracks::default();
         self.first_frame = None;
         self.time = TimeBase::default();
         self.audio.clear();
@@ -861,6 +922,11 @@ impl Session {
                     {
                         // mpv would play the sound over a blank picture, or the picture with no sound.
                         self.fail(path, Failure::new(FailKind::CannotPlay, reason));
+                    }
+                    self.tracks = ActiveTracks::for_file(&TrackFacts::of(&media));
+                    self.audio.set_active(self.tracks.pick());
+                    if let (Some(pick), Some(p)) = (self.tracks.pick(), self.player.as_mut()) {
+                        p.audio_command(AudioCmd::SetTrack(pick));
                     }
                     // SPEC 2: the tabs still show the header probe after this failure.
                     self.media = Some(media);
@@ -1028,10 +1094,17 @@ impl Session {
         let pair = self.audio.monitor().and_then(|m| m.pair());
         self.measure = None;
         self.scan_applied = range.is_some();
-        self.measure = Some(Measure::start(
+        // The scan measures the active track, so its results answer for that track only.
+        let tracks = crate::audio_track::tracks_for(
+            &crate::measure::audio_tracks(media),
+            self.tracks.pick(),
+        );
+        self.measure_track = self.tracks.pick();
+        self.measure = Some(Measure::start_on(
             self.tools.clone(),
             &path,
             media,
+            tracks,
             pair,
             range,
             self.wake.clone(),
@@ -1126,6 +1199,8 @@ impl Session {
                 .unwrap_or((1, 2)),
             display_correction,
             extension: ext.as_deref(),
+            active_track: self.tracks.pick(),
+            analyzed_track: m.as_ref().and(self.measure_track),
         };
         let color_assumed = self
             .media
@@ -1161,6 +1236,10 @@ impl Session {
                 ..facts
             }),
             analyzed_range,
+            analyzed_track: m
+                .as_ref()
+                .and(self.measure_track)
+                .map(anyplay_ui::model::ActiveTrack::name),
             events: {
                 let mut e = self.drops.events().to_vec();
                 e.extend(

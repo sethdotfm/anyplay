@@ -53,6 +53,10 @@ pub struct MpvPlayer {
     tap: Option<TapSession>,
     /// `None` until mpv has the track list. Empty for a file with no audio.
     tracks: Option<Vec<TrackInfo>>,
+    /// The active audio track from the session. `None` taps every track, as before the probe.
+    pick: Option<anyplay_ui::model::ActiveTrack>,
+    /// The tracks the running tap measures, so a pick of the same set keeps it running.
+    tapped: Vec<anyplay_meters::graph::AudioTrack>,
     report: Option<VideoReport>,
     drops: DropCounter,
     rate: RateMeter,
@@ -222,6 +226,8 @@ impl MpvPlayer {
             transport: Transport::new(),
             tap: None,
             tracks: None,
+            pick: None,
+            tapped: Vec::new(),
             report: None,
             drops: DropCounter::default(),
             rate: RateMeter::default(),
@@ -273,17 +279,65 @@ impl MpvPlayer {
                 })
                 .collect(),
         );
-        self.tap = match TapSession::start_for_core(&self.core) {
-            Ok(t) => t,
-            Err(e) => {
-                eprintln!("audio tap: {e}");
-                None
+        let tracks =
+            crate::audio_track::tracks_for(&anyplay_player::audio_tracks(&self.core), self.pick);
+        self.start_tap_on(&tracks);
+    }
+
+    fn start_tap_on(&mut self, tracks: &[anyplay_meters::graph::AudioTrack]) {
+        self.tap = if tracks.is_empty() {
+            None
+        } else {
+            match TapSession::start(&self.core, tracks) {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    eprintln!("audio tap: {e}");
+                    None
+                }
             }
         };
         if let Some(t) = self.tap.as_mut() {
             t.set_ballistics(self.ballistics);
         }
+        self.tapped = tracks.to_vec();
         self.sync_audio();
+    }
+
+    /// A change of the active track. Before the track list the pick waits for the tap's start.
+    fn set_track(&mut self, pick: anyplay_ui::model::ActiveTrack) {
+        if self.pick == Some(pick) {
+            return;
+        }
+        self.pick = Some(pick);
+        if self.tracks.is_none() || self.live.is_some() {
+            return;
+        }
+        let all = anyplay_player::audio_tracks(&self.core);
+        // The default pick at open is often the set the tap started with: nothing to restart.
+        if self.tap.is_some() && crate::audio_track::tracks_for(&all, Some(pick)) == self.tapped {
+            return;
+        }
+        let paused = !Player::transport(self).playing;
+        let plan = crate::audio_track::plan_switch(self.tap.is_some(), &all, pick, paused);
+        if let Some(tracks) = plan.restart_tap {
+            // The old readers drop here, so the old tap sockets are free before the new bind.
+            if let Some(old) = self.tap.take()
+                && let Err(e) = old.detach(&self.core)
+            {
+                eprintln!("audio tap: {e}");
+            }
+            self.start_tap_on(&tracks);
+        }
+        if let Some(aid) = plan.aid
+            && let Err(e) = self.core.set_property("aid", &aid)
+        {
+            eprintln!("audio track: {e}");
+        }
+        if plan.refill_seek
+            && let Err(e) = self.core.command(&crate::audio_track::REFILL_SEEK)
+        {
+            eprintln!("audio track: {e}");
+        }
     }
 
     fn audio_pts(&self) -> Option<f64> {
@@ -561,6 +615,10 @@ impl Player for MpvPlayer {
         self.tap.as_ref()?.displayed_pts()
     }
 
+    fn audio_filter(&self) -> Option<String> {
+        self.core.property_string("af")
+    }
+
     fn audio(&self) -> Option<AudioSnapshot> {
         let tracks = self.tracks.clone()?;
         let Some(tap) = self.tap.as_ref() else {
@@ -628,6 +686,10 @@ impl Player for MpvPlayer {
             }
             return;
         }
+        if let AudioCmd::SetTrack(pick) = cmd {
+            self.set_track(pick);
+            return;
+        }
         let Some(tap) = self.tap.as_mut() else { return };
         match cmd {
             AudioCmd::SetMonitor(m) => {
@@ -635,7 +697,7 @@ impl Player for MpvPlayer {
                     eprintln!("monitor: {e}");
                 }
             }
-            AudioCmd::SetVolume(_) => {}
+            AudioCmd::SetVolume(_) | AudioCmd::SetTrack(_) => {}
             AudioCmd::SetBallistics(b) => tap.set_ballistics(b),
             AudioCmd::Reset => tap.reset(),
             AudioCmd::ClearClip(ch) => tap.clear_clip(ch),

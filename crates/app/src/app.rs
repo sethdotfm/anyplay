@@ -215,6 +215,7 @@ fn view_model_base(
     vm.top_bar.file_length = file_length(session);
     vm.top_bar.range_length = range_length(session);
     vm.analyzed_range = file.analyzed_range;
+    vm.analyzed_track = file.analyzed_track;
     vm.tabs = file.tabs;
     vm.job = file.job;
     let mut picture = Picture::default();
@@ -764,6 +765,13 @@ impl AnyPlay {
             Action::LoadLut => self.lut_dialog.open_with(crate::lut::pick),
             Action::ToggleCaptions => self.session.toggle_captions(),
             Action::NextCaptionTrack => self.session.next_caption_track(),
+            // A refused change (live, a job running, one track) leaves everything as it is.
+            Action::PickAudioTrack(pick) => {
+                let _ = self.session.pick_audio_track(pick);
+            }
+            Action::NextAudioTrack => {
+                let _ = self.session.next_audio_track();
+            }
             Action::ShowCaptions(on) => self.session.show_captions(on),
             Action::SelectCaptionTrack(sid) => self.session.select_caption_track(sid),
             Action::OpenCaptionsDialog => self.captions_dialog.open_with(crate::captions::pick),

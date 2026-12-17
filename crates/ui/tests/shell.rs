@@ -260,6 +260,7 @@ fn view_model_covers_spec() {
         tabs,            // 7.8
         job,             // 7.8, 8: ANALYZE FILE progress
         analyzed_range,  // 7.8: IN and OUT of the run that the tabs show
+        analyzed_track,  // 7.8: the audio track of the run that the tabs show
         drop,            // 7.10
         settings,        // 7.12
         settings_open,   // 7.12
@@ -290,6 +291,7 @@ fn view_model_covers_spec() {
         tabs,
         job,
         analyzed_range,
+        analyzed_track,
         drop,
         settings,
         settings_open,
