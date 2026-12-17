@@ -185,8 +185,10 @@ build_libraw() {
   fetch libraw
   local src="$WORK/src/libraw" bld="$WORK/build/libraw"
   rm -rf "$bld"; mkdir -p "$bld"
+  # LibRaw's config.sub predates the arm64 name, so give it the GNU one.
+  local host="${ARCH/arm64/aarch64}-apple-darwin"
   # shellcheck disable=SC2046
-  (cd "$bld" && "$src/configure" --prefix="$PREFIX" --host="$ARCH-apple-darwin" \
+  (cd "$bld" && "$src/configure" --prefix="$PREFIX" --host="$host" \
     $(toml libraw.configure | tr '\n' ' ') && make -j "$JOBS" && make install)
   install_name_tool -id "@rpath/$(basename "$(readlink "$PREFIX/lib/libraw_r.dylib")")" \
     "$PREFIX/lib/libraw_r.dylib"
