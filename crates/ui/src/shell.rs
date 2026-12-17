@@ -1106,11 +1106,11 @@ fn band(ui: &mut Ui, cx: &mut Cx, rect: Rect, layout: &transport::Band, presence
             if let Some(t) = layout.timeline {
                 let t = t.translate(off);
                 let mut line = child_ui(ui, t, true);
-                timeline::show(&mut line, cx, t);
+                timeline::show_with(&mut line, cx, t, true);
             }
             let small = |ui: &mut Ui, r: Rect, button: Button| {
                 crate::widgets::at(ui, r.translate(off), |ui| {
-                    button.size(Size::Small).width(r.width()).show(ui).pressed
+                    button.size(Size::Compact).width(r.width()).show(ui).pressed
                 })
             };
             if small(

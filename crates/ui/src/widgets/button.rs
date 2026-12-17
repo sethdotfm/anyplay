@@ -113,8 +113,6 @@ fn loop_polygons() -> Vec<Vec<(f32, f32)>> {
 pub enum Size {
     Default,
     Compact,
-    /// 30 px high, two of them stacked in the height of a transport button.
-    Small,
     Transport,
     TransportPlay,
     /// 64 px high with the label deciding the width, for the Empty state.
@@ -126,7 +124,7 @@ fn fixed_width(size: Size) -> Option<f32> {
     match size {
         Size::Transport => Some(theme::BUTTON_TRANSPORT_WIDTH),
         Size::TransportPlay => Some(theme::BUTTON_TRANSPORT_PLAY_WIDTH),
-        Size::Default | Size::Compact | Size::Small | Size::Large => None,
+        Size::Default | Size::Compact | Size::Large => None,
     }
 }
 
@@ -135,14 +133,13 @@ impl Size {
         match self {
             Size::Default => theme::BUTTON_HEIGHT,
             Size::Compact => theme::CONTROL_H,
-            Size::Small => theme::CONTROL_H_SM,
             Size::Transport | Size::TransportPlay | Size::Large => theme::AP_TRANSPORT_H,
         }
     }
 
     pub fn pad_x(self) -> f32 {
         match self {
-            Size::Compact | Size::Small => theme::BUTTON_COMPACT_PAD_X,
+            Size::Compact => theme::BUTTON_COMPACT_PAD_X,
             Size::Large => theme::SPACE_8,
             _ => theme::BUTTON_PAD_X,
         }

@@ -23,13 +23,24 @@ pub const MAX_TICKS: usize = 8;
 
 /// The track inside the band, under the strip. The to-end readout takes the right end.
 pub fn track_rect(band: Rect) -> Rect {
+    track_rect_with(band, false)
+}
+
+/// As `track_rect`. A `compact` timeline has no to-end readout, so the track takes its width:
+/// the fullscreen band, where the transport readout already shows the time.
+pub fn track_rect_with(band: Rect, compact: bool) -> Rect {
+    let readout = if compact {
+        0.0
+    } else {
+        theme::SPACE_5 + theme::TIMELINE_TO_END_WIDTH
+    };
     Rect::from_min_max(
         Pos2::new(
             band.left() + theme::SPACE_5,
             band.top() + theme::TIMELINE_CAP_HEIGHT,
         ),
         Pos2::new(
-            band.right() - 2.0 * theme::SPACE_5 - theme::TIMELINE_TO_END_WIDTH,
+            band.right() - theme::SPACE_5 - readout,
             band.top() + theme::TIMELINE_CAP_HEIGHT + theme::TIMELINE_HEIGHT,
         ),
     )
@@ -1271,12 +1282,17 @@ fn clear_buttons(ui: &mut Ui, cx: &mut Cx, band: Rect) {
 }
 
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
+    show_with(ui, cx, rect, false);
+}
+
+/// As `show`; `compact` drops the to-end readout (see `track_rect_with`).
+pub fn show_with(ui: &mut Ui, cx: &mut Cx, rect: Rect, compact: bool) {
     // In live mode the band holds the input bar instead.
     if cx.vm.session == Session::Live {
         live_bar::show(ui, cx, rect);
         return;
     }
-    let track = track_rect(rect);
+    let track = track_rect_with(rect, compact);
     let duration = cx.vm.transport.duration;
     let has_file = duration > 0.0 && duration.is_finite();
     let boxes = if has_file {
@@ -1351,7 +1367,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         paint_outside(ui, track, &cx.vm.range, duration);
     }
     paint_ticks(ui, track, t);
-    if has_file {
+    if has_file && !compact {
         paint_to_end(ui, rect, track, t, shown);
     }
 

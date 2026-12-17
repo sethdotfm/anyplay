@@ -128,14 +128,16 @@ fn fullscreen_band_holds_pin_meters_scopes_and_fullscreen() {
         // In the band, not hanging over it.
         assert!(band.contains_rect(got), "{label} {got:?} not in {band:?}");
     }
-    // At the right end, in the height of a transport button, and right of the timeline.
-    let top = band.center().y - theme::AP_TRANSPORT_H / 2.0;
-    let bottom = band.center().y + theme::AP_TRANSPORT_H / 2.0;
+    // At the right end, in two rows centered on the band, each a full 36 px hit target, and right
+    // of the timeline.
     let left = controls.iter().map(|c| c.1.left()).fold(f32::MAX, f32::min);
     let right = controls.iter().map(|c| c.1.right()).fold(0.0, f32::max);
+    let top = controls.iter().map(|c| c.1.top()).fold(f32::MAX, f32::min);
+    let bottom = controls.iter().map(|c| c.1.bottom()).fold(0.0, f32::max);
     assert_eq!(right, band.right() - theme::SPACE_5);
+    assert!(((top + bottom) / 2.0 - band.center().y).abs() < 0.5);
     for (label, r) in controls {
-        assert!(r.top() >= top && r.bottom() <= bottom, "{label} {r:?}");
+        assert!(r.height() >= theme::CONTROL_H, "{label} {r:?}");
     }
     assert!(out(&h).regions.timeline.right() < left);
     // No two overlap.
@@ -393,7 +395,7 @@ fn fullscreen_band_has_a_timeline() {
     assert!(line.left() > readout_end);
     assert!(line.right() < shell::band_meters_rect(band).left());
     // It draws the timeline: the track and the playhead at the play position.
-    let track = timeline::track_rect(line);
+    let track = timeline::track_rect_with(line, true);
     assert!(track.width() > 0.0);
     let t = &h.state().vm.transport;
     let head_x = timeline::x_at(track, t.position, t.duration);
@@ -459,8 +461,8 @@ fn fullscreen_band_fits_at_1280() {
     }
     // The timeline has a usable track between the readout and the controls.
     let line = out(&h).regions.timeline;
-    let track = timeline::track_rect(line);
-    assert!(track.width() >= 150.0, "track {track:?}");
+    let track = timeline::track_rect_with(line, true);
+    assert!(track.width() >= 300.0, "track {track:?}");
     for (l, r) in &rects {
         assert!(!r.intersects(line), "{l} on the timeline");
     }
@@ -716,5 +718,44 @@ fn overlays_resize_from_their_corner() {
         for b in &rects[i + 1..] {
             assert!(!a.1.intersects(b.1), "{} and {}", a.0, b.0);
         }
+    }
+}
+
+#[test]
+fn fullscreen_band_timeline_has_no_to_end_readout() {
+    let h = app(full());
+    let line = out(&h).regions.timeline;
+    let track = timeline::track_rect_with(line, true);
+    // The track runs to the band's inset: no readout at its right end.
+    assert_eq!(track.right(), line.right() - theme::SPACE_5);
+    let t = &h.state().vm.transport;
+    let to_end = timeline::to_end_text(t, t.position);
+    let texts = common::texts(&h);
+    assert!(!texts.contains(&to_end), "{to_end} in {texts:?}");
+    for (text, r) in common::text_rects(&h) {
+        assert!(
+            !(line.contains(r.center()) && r.left() >= track.right()),
+            "{text} right of the track"
+        );
+    }
+}
+
+#[test]
+fn windowed_timeline_keeps_the_to_end_readout() {
+    let h = app(testing::normal_file());
+    let line = out(&h).regions.timeline;
+    let track = timeline::track_rect(line);
+    assert_eq!(track, timeline::track_rect_with(line, false));
+    assert_eq!(
+        track.right(),
+        line.right() - 2.0 * theme::SPACE_5 - theme::TIMELINE_TO_END_WIDTH
+    );
+    let t = &h.state().vm.transport;
+    let texts = common::texts(&h);
+    for want in [
+        timeline::to_end_text(t, t.position),
+        timeline::runtime_text(t),
+    ] {
+        assert!(texts.contains(&want), "{want} not in {texts:?}");
     }
 }

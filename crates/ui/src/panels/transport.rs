@@ -112,11 +112,12 @@ pub const BAND_TOGGLE_WIDTH: f32 = 92.0;
 /// PIN and FULLSCREEN are icons, as wide as they are high.
 pub const BAND_ICON_WIDTH: f32 = theme::CONTROL_H;
 
-/// The controls at the right end. Two rows of small buttons fill the height of a transport button.
+/// The controls at the right end: two rows of compact buttons, each a full 36 px hit target,
+/// centered on the band.
 pub fn band_controls(band: Rect) -> (Rect, Rect, Rect, Rect) {
-    let h = theme::CONTROL_H_SM;
-    let top = band.center().y - theme::AP_TRANSPORT_H / 2.0;
-    let bottom = band.center().y + theme::AP_TRANSPORT_H / 2.0 - h;
+    let h = theme::CONTROL_H;
+    let top = band.center().y - h - theme::SPACE_2 / 2.0;
+    let bottom = band.center().y + theme::SPACE_2 / 2.0;
     let icon_left = band.right() - theme::SPACE_5 - BAND_ICON_WIDTH;
     let toggle_left = icon_left - theme::SPACE_3 - BAND_TOGGLE_WIDTH;
     let toggle =
