@@ -90,10 +90,11 @@ fn plot_of(rect: Rect) -> Rect {
     )
 }
 
+/// The data lines. The faint raw maxima under smoothed lines are in the edge color and not counted.
 fn line_count(h: &Harness<'_, Panel>) -> usize {
     shapes(h)
         .into_iter()
-        .filter(|s| matches!(s, Shape::Path(p) if !p.closed && matches!(p.stroke.color, ColorMode::Solid(_))))
+        .filter(|s| matches!(s, Shape::Path(p) if !p.closed && matches!(p.stroke.color, ColorMode::Solid(c) if c != theme::EDGE)))
         .count()
 }
 

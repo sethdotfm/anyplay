@@ -1,7 +1,8 @@
 //! The AUDIO tab: rows for each audio track, then the loudness scan results.
 
+use crate::action::{Action, Setting};
 use crate::labels;
-use crate::model::{Channel, Field, GraphSeries};
+use crate::model::{Channel, Field, GraphSeries, Tab};
 use crate::panels::loudness::value_text;
 use crate::panels::tabs::scrolled;
 use crate::shell::Cx;
@@ -129,6 +130,15 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         }
         let (position, playing) = (cx.vm.transport.position, cx.vm.transport.playing);
         let duration = cx.vm.transport.duration;
+        if tab.peak_series.is_empty() && tab.momentary_series.is_empty() {
+            return;
+        }
+        let owner = (cx.vm.session, cx.vm.top_bar.path.as_str());
+        let smoothing = cx.vm.settings.smoothing;
+        if let Some(s) = graph::smoothing_row(ui, smoothing) {
+            cx.actions.push(Action::SetSetting(Setting::Smoothing(s)));
+        }
+        let mut zoom = graph::zoom_of(ui.ctx(), Tab::Audio, owner);
         for (caption, series, unit) in [
             (labels::SAMPLE_PEAK, &tab.peak_series, labels::DBFS),
             (
@@ -153,11 +163,18 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                     duration,
                     position: Some(position),
                     playing,
+                    smoothing,
                 },
+                &mut zoom,
             );
         }
+        graph::set_zoom(ui.ctx(), Tab::Audio, owner, zoom);
     });
 }
+
+/// SPEC 8: the loudness scan keeps one value for each 100 ms. A longer step means it thinned the
+/// series. Keep in step with the scan in the meters crate.
+const SERIES_STEP_S: f64 = 0.1;
 
 /// The bottom of the level graphs. A lower value draws on the bottom line.
 const LEVEL_FLOOR_DB: f32 = -60.0;
@@ -170,6 +187,7 @@ fn lines_of(series: &[GraphSeries]) -> Vec<graph::Line<'_>> {
             start_s: s.start_s,
             step_s: s.step_s,
             values: &s.values,
+            thinned: s.step_s > SERIES_STEP_S * 1.5,
         })
         .collect()
 }

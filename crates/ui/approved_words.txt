@@ -359,3 +359,6 @@ before
 past
 reverse
 escape
+low
+high
+smooth

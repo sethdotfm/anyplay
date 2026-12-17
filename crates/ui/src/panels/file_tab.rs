@@ -1,8 +1,8 @@
 //! The FILE tab: the ANALYZE row, the NAME row, header fields, then the results of ANALYZE FILE.
 
-use crate::action::Action;
+use crate::action::{Action, Setting};
 use crate::labels;
-use crate::model::{Job, Session};
+use crate::model::{Job, Session, Tab};
 use crate::panels::tabs::scrolled;
 use crate::shell::Cx;
 use crate::theme;
@@ -203,7 +203,13 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 .galley(line.min, galley, theme::now().status_error);
         }
         if let Some(m) = &cx.vm.tabs.file.measured {
+            let owner = (cx.vm.session, cx.vm.top_bar.path.as_str());
             caption(ui, &crate::panels::tabs::analyzed_caption(cx.vm));
+            let smoothing = cx.vm.settings.smoothing;
+            if let Some(s) = graph::smoothing_row(ui, smoothing) {
+                cx.actions.push(Action::SetSetting(Setting::Smoothing(s)));
+            }
+            let mut zoom = graph::zoom_of(ui.ctx(), Tab::File, owner);
             let seconds = m.bit_rate_graph.iter().map(Vec::len).max().unwrap_or(0) as f64;
             // A scan in progress gives the first seconds only. The axis keeps the whole file.
             let duration = match &cx.vm.job {
@@ -226,6 +232,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                             start_s: 0.0,
                             step_s: 1.0,
                             values,
+                            thinned: false,
                         })
                         .collect(),
                     axis: graph::Axis {
@@ -236,8 +243,11 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                     duration,
                     position: Some(cx.vm.transport.position),
                     playing: cx.vm.transport.playing,
+                    smoothing,
                 },
+                &mut zoom,
             );
+            graph::set_zoom(ui.ctx(), Tab::File, owner, zoom);
             readout_table::show_rows(ui, &m.rows);
         }
     });
