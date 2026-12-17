@@ -2,7 +2,7 @@
 
 Status is the only truth.
 
-Run notes (cloud, 21:35 PST): GraphQL is refused in this container, so `gh issue view/list` and check.py run through a REST shim on PATH (same JSON fields). The container builds the fast group without libmpv; the long group and native deps are CI only. Clippy cannot run here: winit has no Linux backend enabled, so clippy is CI evidence; fmt and the crate tests run here. Ticket 140 checked: its diff is on review/wave-11 (compact band timeline in shell.rs), no new row. review/wave-11 long (macOS) is red on vp8/vp9 WebM DecodeError, which PR 132 (ticket 142) targets. Owners: #134 implementer-134 (opus), #133 implementer-133 (sonnet); #94 implementer-94 (opus) started after #133 merged. `merged` here means merged into `review/wave-11`; rc cleanup closes the issue once it is on main.
+Run notes (cloud, 21:35 PST): GraphQL is refused in this container, so `gh issue view/list` and check.py run through a REST shim on PATH (same JSON fields). The container builds the fast group without libmpv; the long group and native deps are CI only. Clippy cannot run here: winit has no Linux backend enabled, so clippy is CI evidence; fmt and the crate tests run here. Ticket 140 checked: its diff is on review/wave-11 (compact band timeline in shell.rs), no new row. review/wave-11 long (macOS) is red on vp8/vp9 WebM DecodeError, which PR 132 (ticket 142) targets. Owners: #134 implementer-134 (opus), #133 implementer-133 (sonnet); #94 implementer-94 (opus) done; #95 implementer-95 (opus) on overnight/tracks. `merged` here means merged into `review/wave-11`; rc cleanup closes the issue once it is on main.
 
 | # | stream | status | branch | notes |
 |---|---|---|---|---|
@@ -10,8 +10,8 @@ Run notes (cloud, 21:35 PST): GraphQL is refused in this container, so `gh issue
 | #131 | 0 open PRs | todo | claude/vp9-notchlc-hap-support-5d1f76-5bnmco | PR for ticket 143 (HAP, NotchLC). User said wait for its session; see PLAN stream 0 |
 | #134 | 1 ci | merged | work/134 | ac3a5fe on review/wave-11 (21:30 PST). Cause: forked children (ChildGuard pre_exec) hold the socket fd until exec; tests rebind with a 2 s AddrInUse retry. Linux: 200/200 loops. macOS CI on PR 109 pending. Issue, not ticket 134: this is ticket 145 |
 | #133 | 3 settings | merged | work/133 | 12b2b83 on review/wave-11 (21:36 PST). ScrollArea capped by the window, inline links in the help line, SPEC 5.5/5.7 updated, 4 kittest tests. Group-head styling unchanged: user to judge. Issue, not ticket 133: this is ticket 144 |
-| #94 | 2 tracks | running | overnight/tracks | ticket 114 captions; ticket file docs/tickets/114-*.md on review/wave-11 |
-| #95 | 2 tracks | todo | overnight/tracks | ticket 115 audio tracks; after #94 |
+| #94 | 2 tracks | skipped | overnight/tracks | Ticket 114 built (9236ff5, draft PR 135 into review/wave-11) but held from the rc: the ticket lists DESIGN.md caption tokens and test `caption_tokens_are_in_both_files`, and tonight's rules forbid DESIGN.md edits, so that test is missing. Question: may ticket 114 add the caption tokens to DESIGN.md? Last attempt: work/94, now overnight/tracks |
+| #95 | 2 tracks | running | overnight/tracks | ticket 115 audio tracks; after #94 |
 | #41 | done | merged | review/wave-11 | ticket 091 in review/wave-11 |
 | #42 | done | merged | review/wave-11 | ticket 092 in review/wave-11 |
 | #43 | done | merged | review/wave-11 | ticket 093 in review/wave-11 |
