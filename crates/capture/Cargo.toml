@@ -13,6 +13,8 @@ unsafe_code = "allow"
 # No HTTPS client here: the list needs the protocol and the helper process only.
 anyplay-decklink-client = { path = "../decklink", default-features = false }
 anyplay-ndi-client = { path = "../ndi", default-features = false }
+# AJA cards. The SDK is in a library that loads at run time (ticket 122).
+anyplay-aja = { path = "../aja" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

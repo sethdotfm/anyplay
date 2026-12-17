@@ -86,9 +86,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "anyplay-aja"
+version = "0.1.0"
+dependencies = [
+ "anyplay-probe",
+ "libloading",
+ "toml",
+]
+
+[[package]]
 name = "anyplay-capture"
 version = "0.1.0"
 dependencies = [
+ "anyplay-aja",
  "anyplay-decklink-client",
  "anyplay-ndi-client",
  "block2 0.6.2",

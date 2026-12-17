@@ -226,6 +226,28 @@ version = "1.0.18"
 url = "https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz"
 sha256 = "1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f"
 
+[ajantv2]
+# AJA NTV2 SDK, MIT (ticket 122). Built static with only the library, then linked with
+# crates/aja/shim/anyplay_aja.cpp into one shared library `anyplay_aja` that exports a C ABI.
+# macOS only for now: the SDK's Windows headers assume MSVC (`__int8` typedefs), so the mingw
+# cross-build of build-windows.sh cannot compile it. Windows needs an MSVC step (later); until
+# then the Windows build has no AJA layer. Pinned by commit like libplacebo.
+version = "18.0.0"
+git = "https://github.com/aja-video/libajantv2.git"
+tag = "ntv2_18_0_0"
+commit = "4add45239a03960aa36de6fef326ee1b753e8ec9"
+cmake = [
+  "-DCMAKE_BUILD_TYPE=Release",
+  "-DAJANTV2_BUILD_OPENSOURCE=ON",
+  "-DAJANTV2_BUILD_SHARED=OFF",
+  "-DAJANTV2_DISABLE_DEMOS=ON",
+  "-DAJANTV2_DISABLE_TOOLS=ON",
+  "-DAJANTV2_DISABLE_TESTS=ON",
+  "-DAJANTV2_DISABLE_DRIVER=ON",
+  "-DAJANTV2_DISABLE_PLUGIN_LOAD=ON",
+  "-DAJANTV2_DISABLE_RDMA=ON",
+]
+
 # Prebuilt archives that `cargo xtask deps` downloads. The deps workflow builds and
 # uploads them to the release `tag`; paste the printed sha256 here to pin one.
 # An empty sha256 means no archive is pinned yet, so macOS builds from source and
@@ -265,3 +287,5 @@ max_mb = 45
 # Photos (ticket 121), Windows x64, cross-built with mingw-w64 and stripped: libraw_r.dll 1.29 MB
 # (without zlib, which adds about 0.1 MB), libheif.dll 3.01 MB with the FFmpeg plugin; neither
 # imports a MinGW runtime DLL. About 4.4 MB more, with the headers. macOS is not measured yet.
+# anyplay_aja (libajantv2 18.0.0 static plus the shim, stripped) adds 3.1 MB, measured on Linux
+# x86_64 with GCC 13. macOS is not measured yet: the deps workflow prints the total.

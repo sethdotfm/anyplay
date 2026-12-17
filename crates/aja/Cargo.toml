@@ -1,0 +1,21 @@
+[package]
+name = "anyplay-aja"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints.rust]
+# The SDK layer calls the C shim. Only `src/ntv2.rs` has unsafe code.
+unsafe_code = "allow"
+
+[dependencies]
+anyplay-probe = { path = "../probe" }
+# Loads the `anyplay_aja` library at run time. Already in the app through glutin (same version),
+# so the package does not grow.
+libloading = "0.8"
+
+[dev-dependencies]
+# Reads deps/versions.toml in the pin test. Already in the lock file through xtask.
+toml = "1.2.3"

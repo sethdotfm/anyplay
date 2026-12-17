@@ -7,10 +7,11 @@ AJA cards show up as inputs in OPEN CAMERA next to cameras, with the modes that 
 ## Design
 
 - The AJA NTV2 SDK (`libajantv2`) is MIT, so AnyPlay links it in process. No helper program and no install row: unlike DeckLink (ADR 0013), there is no license boundary to keep.
-- Pin `libajantv2` by release tag and commit in `deps/versions.toml` (`[ajantv2]`). `deps/build-macos.sh` and `deps/build-windows.sh` build it as a static library into `target/deps/<platform>`, with its demos, tools and tests off. Record the measured size change in `[output]`. The MIT notice of `libajantv2` goes into the package notices next to the FFmpeg and libmpv ones.
-- New package `crates/aja` (`anyplay-aja`). It owns a small seam, `CardLayer`, with three answers: the driver is missing, the list of cards (name, serial, input count, modes, embedded audio channels), and for an open input the latest RP 188 timecode. Three layers sit behind it:
-  - `NoDriver`: the default build. It lists nothing.
-  - `Ntv2`: the real layer, behind the cargo feature `ntv2`. A small C++ shim (`crates/aja/shim/`) calls `CNTV2DeviceScanner`, `NTV2DeviceGetSupportedVideoFormats`, `NTV2DeviceGetMaxAudioChannels` and `CNTV2Card::GetRP188Data`, and exposes plain C functions to Rust. The feature turns on only when `cargo xtask deps` built `libajantv2`, so the fast group never needs it.
+- Pin `libajantv2` by release tag and commit in `deps/versions.toml` (`[ajantv2]`). `deps/build-macos.sh` builds it as a static library with its demos, tools, tests, driver and plugin loading off, then links it with a small C++ shim (`crates/aja/shim/anyplay_aja.cpp`) into one shared library, `anyplay_aja`, that exports only a C ABI. Record the measured size in `[output]`. The MIT notice of `libajantv2` goes into `THIRD-PARTY-NOTICES.txt` and `SOURCES.txt`.
+- Windows: the SDK's Windows headers assume MSVC, so the mingw cross-build of `deps/build-windows.sh` cannot compile it. A Windows build needs an MSVC step and is later. Until then the Windows build has no AJA layer and lists no AJA input.
+- New package `crates/aja` (`anyplay-aja`). It owns a small seam, `CardLayer`, with three answers: the driver is missing, the list of cards (name, serial, input count, modes, embedded audio channels), and for an input the latest RP 188 timecode. Three layers sit behind it:
+  - `NoDriver`: when the `anyplay_aja` library is not there. It lists nothing.
+  - `Ntv2`: the real layer. It loads `anyplay_aja` at run time (`libloading`, already in the app through glutin) from the program's folder, the bundle's `Frameworks`, or the deps folder of a dev build, and checks the shim's ABI number. Nothing links it, so no build and no program start needs the SDK.
   - `Fake`: for tests. It holds cards and timecodes in memory.
 - Without the AJA driver, the SDK finds no card. AnyPlay then shows no AJA input and says nothing about it: a computer without a card is the normal case.
 - Device list: `anyplay_capture::aja` adds each card input as a `Camera` with the id prefix `aja:` (so the pairing memory keys on it), and its embedded audio as an `AudioInput` named `<card> · SDI AUDIO · <n> CH`. The name says the input number when a card has more than one input (`KONA 5 · IN 2`). Modes are the card's own list, progressive before interlaced, then sorted like ticket 108 (`normalize_modes`).
@@ -22,8 +23,9 @@ AJA cards show up as inputs in OPEN CAMERA next to cameras, with the modes that 
 
 - `crates/aja/` (new package `anyplay-aja`, with `shim/` for the C++ code)
 - `crates/capture/src/aja.rs`, one `pub mod` line in `crates/capture/src/lib.rs`, `crates/capture/Cargo.toml`
-- `deps/versions.toml` (`[ajantv2]` and the `[output]` note), `deps/build-macos.sh`, `deps/build-windows.sh` (the `ajantv2` step)
-- `xtask/src/package*.rs` (the notice only)
+- `crates/app/src/live.rs` (`SystemCapture` only: the list with the cards)
+- `deps/versions.toml` (`[ajantv2]` and the `[output]` note), `deps/build-macos.sh` (the `ajantv2` step), `deps/common.sh` (`fetch_git`)
+- `xtask/src/package.rs` (`SOURCES.txt` entry), `packaging/licenses/THIRD-PARTY-NOTICES.txt`
 - `docs/SPEC.md` (a short section for AJA input)
 
 ## Depends on
@@ -52,4 +54,4 @@ Listed in the PR, done by the operator: with the AJA driver installed and a KONA
 
 ## Done when
 
-The acceptance tests exist with these names and pass in the fast group on macOS and Windows. The deps scripts build `libajantv2` and the size note is in `versions.toml`. The PR lists the manual check and what is left for later (ST 2110, the frame path with 113).
+The acceptance tests exist with these names and pass in the fast group on macOS and Windows. The macOS deps script builds `libajantv2` and the shim, and the size note is in `versions.toml`. The PR lists the manual check and what is left for later (ST 2110, the Windows MSVC build, the frame path with 113).

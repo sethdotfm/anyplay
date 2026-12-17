@@ -5,6 +5,7 @@ use std::time::Duration;
 mod access;
 pub mod color;
 pub mod decklink;
+pub mod aja;
 #[cfg(target_os = "macos")]
 mod macos;
 mod modes;

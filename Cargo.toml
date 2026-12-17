@@ -10,6 +10,7 @@ members = [
     "crates/decklink",
     "crates/ndi",
     "crates/photo",
+    "crates/aja",
     "crates/ui",
     "crates/app",
     "xtask",

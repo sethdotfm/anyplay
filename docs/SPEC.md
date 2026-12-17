@@ -160,6 +160,15 @@ DeckLink input and output come from a separate helper program, `anyplay-decklink
 - **Helper process.** AnyPlay starts the helper through `anyplay-jobs`, so close ends it. The helper starts only after the operator opens a DeckLink input or output, or opens the VIDEO IN list.
 - **Latency.** The budget of section 11 applies to DeckLink input as it does to cameras.
 
+### 5.6 AJA cards
+
+AJA cards come from the AJA NTV2 SDK (`libajantv2`, MIT), which AnyPlay links in process (ticket 122). AnyPlay never ships the AJA driver. Without the driver the SDK sees no card, and OPEN CAMERA shows no AJA input and no message.
+
+- Each SDI or HDMI input of a card is one entry in the camera list, after the cameras: the card name, and `· IN n` when the card has more than one input. Its modes are the formats that the card reports, progressive before interlaced, sorted like camera modes.
+- The embedded audio is an audio input with the same id, named `<input> · SDI AUDIO · <n> CH`, so pairing picks it by default.
+- The RP 188 timecode of an SDI input is the live clock. An input without RP 188 keeps the clock of section 5.3.
+- ST 2110 on KONA IP and Io IP cards needs a stream setup and is not part of v1.
+
 ### 5.7 NDI
 
 NDI input comes from a separate helper program, `anyplay-ndi`, that the operator installs from the settings with INSTALL NDI PLUGIN (ADR 0013, NDI section). AnyPlay never links the NDI SDK and never ships the NDI runtime. The row shows "NDI® is a registered trademark of Vizrt NDI AB."
