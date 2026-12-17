@@ -1,0 +1,63 @@
+# Overnight ledger, 2026-12-16
+
+Status is the only truth. `merged` here means merged into `review/wave-11`; rc cleanup closes the issue once it is on main.
+
+| # | stream | status | branch | notes |
+|---|---|---|---|---|
+| #132 | 0 open PRs | todo | claude/ticket-142-tap-start-cb8323 | PR for ticket 142 (tap start). Its session t142-tap-start owns it; see PLAN stream 0 |
+| #131 | 0 open PRs | todo | claude/vp9-notchlc-hap-support-5d1f76-5bnmco | PR for ticket 143 (HAP, NotchLC). User said wait for its session; see PLAN stream 0 |
+| #134 | 1 ci | todo | | issue, not ticket 134: this is ticket 145. Flaky pipe socket test; brief in body |
+| #133 | 3 settings | todo | | issue, not ticket 133: this is ticket 144. Settings tidy, inline plugin links, scroll; brief in body |
+| #94 | 2 tracks | todo | | ticket 114 captions; ticket file docs/tickets/114-*.md on review/wave-11 |
+| #95 | 2 tracks | todo | | ticket 115 audio tracks; after #94 |
+| #41 | done | merged | review/wave-11 | ticket 091 in review/wave-11 |
+| #42 | done | merged | review/wave-11 | ticket 092 in review/wave-11 |
+| #43 | done | merged | review/wave-11 | ticket 093 in review/wave-11 |
+| #44 | done | merged | review/wave-11 | ticket 094 in review/wave-11 |
+| #45 | done | merged | review/wave-11 | ticket 095 in review/wave-11 |
+| #46 | done | merged | review/wave-11 | ticket 096 in review/wave-11 |
+| #47 | done | merged | review/wave-11 | ticket 097 in review/wave-11 |
+| #48 | done | merged | review/wave-11 | ticket 098 in review/wave-11 |
+| #49 | done | merged | review/wave-11 | ticket 099 in review/wave-11 |
+| #50 | done | merged | review/wave-11 | ticket 100 in review/wave-11 |
+| #51 | done | merged | review/wave-11 | ticket 101 in review/wave-11 |
+| #52 | done | merged | review/wave-11 | ticket 102 in review/wave-11 |
+| #53 | done | merged | review/wave-11 | ticket 103 in review/wave-11; PR 76 head is not contained, check nothing of it is missing before closing PR 76 |
+| #54 | done | merged | review/wave-11 | ticket 104 in review/wave-11 |
+| #55 | done | merged | review/wave-11 | ticket 105 in review/wave-11 |
+| #56 | done | merged | review/wave-11 | ticket 106 in review/wave-11 |
+| #57 | done | merged | review/wave-11 | ticket 107 in review/wave-11 |
+| #58 | done | merged | review/wave-11 | ticket 108 in review/wave-11 |
+| #59 | done | merged | review/wave-11 | ticket 109 in review/wave-11 |
+| #60 | done | merged | review/wave-11 | ticket 110 in review/wave-11 |
+| #61 | done | merged | review/wave-11 | ticket 111 in review/wave-11 |
+| #63 | done | merged | review/wave-11 | ticket 112 in review/wave-11 |
+| #64 | done | merged | review/wave-11 | ticket 113 in review/wave-11 |
+| #89 | done | merged | review/wave-11 | ticket 116 in review/wave-11 |
+| #90 | done | merged | review/wave-11 | ticket 117 in review/wave-11 |
+| #91 | done | merged | review/wave-11 | ticket 118 in review/wave-11 |
+| #92 | done | merged | review/wave-11 | ticket 119 in review/wave-11 |
+| #98 | done | merged | review/wave-11 | ticket 122 in review/wave-11 |
+| #99 | done | merged | review/wave-11 | ticket 123 in review/wave-11 |
+| #101 | done | merged | review/wave-11 | ticket 120 in review/wave-11 |
+| #102 | done | merged | review/wave-11 | ticket 121 in review/wave-11 |
+| #62 | done | merged | review/wave-11 | spec 23; close after the rc when #94 and #95 are closed or deferred |
+| #22 | done | merged | review/wave-11 | spec UX revision 2 in review/wave-11 |
+| #23 | done | merged | review/wave-11 | ticket 075 in review/wave-11 |
+| #24 | done | merged | review/wave-11 | ticket 076 in review/wave-11 |
+| #25 | done | merged | review/wave-11 | ticket 077 in review/wave-11 |
+| #26 | done | merged | review/wave-11 | ticket 078 in review/wave-11 |
+| #27 | done | merged | review/wave-11 | ticket 079 in review/wave-11 |
+| #28 | done | merged | review/wave-11 | ticket 080 in review/wave-11 |
+| #29 | done | merged | review/wave-11 | ticket 081 in review/wave-11 |
+| #30 | done | merged | review/wave-11 | ticket 082 in review/wave-11 |
+| #31 | done | merged | review/wave-11 | ticket 083 in review/wave-11 |
+| #32 | done | merged | review/wave-11 | ticket 084 in review/wave-11 |
+| #33 | done | merged | review/wave-11 | ticket 085 in review/wave-11 |
+| #34 | done | merged | review/wave-11 | ticket 086 in review/wave-11 |
+| #35 | done | merged | review/wave-11 | ticket 087 in review/wave-11 |
+| #36 | done | merged | review/wave-11 | ticket 088 in review/wave-11 |
+| #37 | done | merged | review/wave-11 | ticket 089 in review/wave-11 |
+| #39 | done | merged | review/wave-11 | ticket 090 in review/wave-11 |
+| #127 | - | deferred | | user 2026-12-16: needs the DeckLink SDK and a release the user publishes. The settings link cleanup is in #133 |
+| #128 | - | deferred | | user 2026-12-16: needs the NDI SDK and a release the user publishes. The settings link cleanup is in #133 |
