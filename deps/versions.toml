@@ -12,7 +12,8 @@ version = "9.1"
 url = "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
 sha256 = "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
 # AVI-era decoders (MPEG-4 Part 2, MS-MPEG4, H.263, DV, uncompressed YUV, ADPCM) cover Xvid/DivX
-# and camera files. No encoders beyond the few the shipped ffmpeg needs for `-f null` and raw
+# and camera files. VP9, HAP and NotchLC need no external library: HAP uses the built-in snappy
+# and NotchLC the built-in lzf. No encoders beyond the few the shipped ffmpeg needs for `-f null` and raw
 # PCM output. The udp protocol is required because the meter tap writes
 # ametadata output to udp://127.0.0.1 (ADR 0004). No other network protocol.
 # No GPL parts (no yadif, no postproc), so the libraries stay LGPL.
@@ -31,9 +32,9 @@ configure = [
   "--enable-zlib",
   "--enable-protocol=file,pipe,udp",
   "--enable-demuxer=mov,matroska,mxf,avi,wav,mp3,flac,aac,ac3,eac3,ogg",
-  "--enable-parser=h264,hevc,aac,aac_latm,ac3,mpegaudio,flac,opus,mjpeg,mpeg4video,h263,dvaudio",
+  "--enable-parser=h264,hevc,vp9,aac,aac_latm,ac3,mpegaudio,flac,opus,mjpeg,mpeg4video,h263,dvaudio",
   "--enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata,mpeg4_unpack_bframes,null",
-  "--enable-decoder=h264,hevc,prores,mjpeg,rawvideo,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,dvvideo,v210,v210x,r210,adpcm_ms,adpcm_ima_wav,aac,ac3,eac3,mp2float,mp3float,alac,flac,opus,pcm_alaw,pcm_mulaw,pcm_s8,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,ass,ssa,subrip,srt,webvtt,mov_text",
+  "--enable-decoder=h264,hevc,prores,vp9,hap,notchlc,mjpeg,rawvideo,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,dvvideo,v210,v210x,r210,adpcm_ms,adpcm_ima_wav,aac,ac3,eac3,mp2float,mp3float,alac,flac,opus,pcm_alaw,pcm_mulaw,pcm_s8,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,ass,ssa,subrip,srt,webvtt,mov_text",
   "--enable-encoder=pcm_s16le,pcm_f32le,rawvideo,wrapped_avframe",
   "--enable-muxer=null,pcm_f32le,pcm_s16le",
   "--enable-filter=abuffer,abuffersink,buffer,buffersink,aformat,format,anull,null,anullsink,nullsink,aresample,scale,amerge,astats,ebur128,ametadata,pan,asplit,asetnsamples,volume,atempo,channelmap,channelsplit,setpts,asetpts,trim,atrim,fps,bwdif,hflip,vflip,transpose,crop,fsync",

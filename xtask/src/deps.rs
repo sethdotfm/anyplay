@@ -205,7 +205,7 @@ fn fetch_archive(url: &str, sha256: &str, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-mod sha256 {
+pub(crate) mod sha256 {
     use std::path::Path;
 
     const K: [u32; 64] = [

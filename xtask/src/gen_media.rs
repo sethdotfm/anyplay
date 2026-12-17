@@ -61,6 +61,12 @@ struct Entry {
     /// Write this text as the file and run no ffmpeg.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     content: Option<String>,
+    /// Download the file from this URL instead of running ffmpeg, for codecs that FFmpeg
+    /// cannot encode. Needs `sha256`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fetch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sha256: Option<String>,
     /// Cut the finished file at this fraction of its media data (0 to 1, exclusive).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     truncate_media_data: Option<f64>,
@@ -192,6 +198,26 @@ fn validate(entries: &[Entry]) -> Result<(), String> {
                 ));
             }
             continue;
+        }
+        if e.fetch.is_some() != e.sha256.is_some() {
+            return Err(format!("{name}: fetch and sha256 go together"));
+        }
+        if let (Some(url), Some(sha)) = (&e.fetch, &e.sha256) {
+            let hex = sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit());
+            if !url.starts_with("https://") || !hex {
+                return Err(format!(
+                    "{name}: fetch needs an https URL and a 64-digit sha256"
+                ));
+            }
+            if !e.args.is_empty()
+                || !e.track.is_empty()
+                || e.graph_video()
+                || e.video_size.is_some()
+            {
+                return Err(format!(
+                    "{name}: a fetched file takes no args, tracks or picture options"
+                ));
+            }
         }
         if let Some(size) = &e.video_size {
             let Some((w, h)) = parse_size(size) else {
@@ -574,9 +600,33 @@ struct Report {
     up_to_date: Vec<String>,
 }
 
+/// Downloads `url` to `out` and checks its sha256.
+fn fetch_file(url: &str, sha256: &str, out: &Path) -> Result<(), String> {
+    let curl = Command::new("curl")
+        .args(["-fsSL", "--retry", "3", "-o"])
+        .arg(out)
+        .arg(url)
+        .stdin(Stdio::null())
+        .status()
+        .map_err(|e| format!("cannot start curl: {e}"))?;
+    if !curl.success() {
+        return Err(format!("download failed: {url}"));
+    }
+    let got = crate::deps::sha256::hex_of_file(out)?;
+    if !got.eq_ignore_ascii_case(sha256) {
+        return Err(format!(
+            "sha256 mismatch for {url}: expected {sha256}, got {got}"
+        ));
+    }
+    Ok(())
+}
+
 fn make_file(entry: &Entry, ffmpeg: &Path, out: &Path) -> Result<(), String> {
     if let Some(text) = &entry.content {
         return std::fs::write(out, text).map_err(|e| format!("{}: {e}", out.display()));
+    }
+    if let (Some(url), Some(sha)) = (&entry.fetch, &entry.sha256) {
+        return fetch_file(url, sha, out);
     }
     run_ffmpeg(ffmpeg, &build_command(entry, out))?;
     if let Some(fraction) = entry.truncate_media_data {
@@ -615,7 +665,7 @@ fn generate(sets: &[(&str, &str)], out_dir: &Path, ffmpeg: &Path) -> Result<Repo
             .to_string_lossy()
             .into_owned();
         let partial = path.with_extension(format!("partial.{ext}"));
-        let command = if entry.content.is_some() {
+        let command = if entry.content.is_some() || entry.fetch.is_some() {
             Vec::new()
         } else {
             build_command(entry, Path::new(&entry.name))
@@ -1091,7 +1141,7 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         assert!(clipped > -0.5, "clipped true peak {clipped}");
     }
 
-    const VIDEO_FILES: [&str; 16] = [
+    const VIDEO_FILES: [&str; 21] = [
         "h264_709.mp4",
         "h264_untagged.mp4",
         "h264_wrong_tags.mov",
@@ -1106,8 +1156,21 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         "tc_df_2997.mov",
         "tc_ndf_25.mxf",
         "gop_30.mp4",
+        "vp9.webm",
+        "hap1.mov",
+        "hap_alpha.mov",
+        "hapq_chunks.mov",
+        "notchlc.mov",
         "truncated.mp4",
         "not_media.txt",
+    ];
+
+    /// Files from FFmpeg's FATE suite, for codecs that FFmpeg cannot encode.
+    const FETCHED: [&str; 4] = [
+        "hap1.mov",
+        "hap_alpha.mov",
+        "hapq_chunks.mov",
+        "notchlc.mov",
     ];
 
     fn video_entries() -> Vec<Entry> {
@@ -1147,6 +1210,14 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         assert_eq!(ex("vfr.mkv").vfr, Some(true));
         assert_eq!(ex("truncated.mp4").truncated, Some(true));
         assert!(by("h264_709.mp4").burn_in && by("prores422hq.mov").burn_in);
+        for n in FETCHED {
+            let url = by(n).fetch.as_deref().unwrap_or_default();
+            assert!(
+                url.starts_with("https://fate-suite.ffmpeg.org/"),
+                "{n}: {url}"
+            );
+            assert!(by(n).sha256.is_some(), "{n}");
+        }
         assert_eq!(
             by("not_media.txt").content.as_deref().map(|t| t.is_empty()),
             Some(false)
@@ -1197,6 +1268,28 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
             "picture options",
         );
         rejects(&format!("{head}[file.expect]\nbogus = 1\n"), "bogus");
+        let sha = "0".repeat(64);
+        let fetch = "[[file]]\nname = \"a.mov\"\nfetch = \"https://example.com/a.mov\"\n";
+        rejects(fetch, "go together");
+        rejects(
+            &format!("[[file]]\nname = \"a.mov\"\nsha256 = \"{sha}\"\n"),
+            "go together",
+        );
+        rejects(&format!("{fetch}sha256 = \"abc\"\n"), "64-digit");
+        rejects(
+            &format!(
+                "[[file]]\nname = \"a.mov\"\nfetch = \"http://example.com/a.mov\"\nsha256 = \"{sha}\"\n"
+            ),
+            "https URL",
+        );
+        rejects(
+            &format!("{fetch}sha256 = \"{sha}\"\nargs = [\"-y\"]\n"),
+            "takes no args",
+        );
+        rejects(
+            &format!("{fetch}sha256 = \"{sha}\"\nvideo_size = \"320x180\"\n"),
+            "takes no args",
+        );
     }
 
     #[test]
@@ -1276,6 +1369,14 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         assert_eq!(v("prores422hq.mov").codec.as_deref(), Some("prores"));
         assert_eq!(v("h264.avi").codec.as_deref(), Some("h264"));
         assert_eq!(v("h264.mxf").codec.as_deref(), Some("h264"));
+        assert_eq!(v("vp9.webm").codec.as_deref(), Some("vp9"));
+        for n in ["hap1.mov", "hap_alpha.mov", "hapq_chunks.mov"] {
+            assert_eq!(v(n).codec.as_deref(), Some("hap"), "{n}");
+        }
+        assert_eq!(v("notchlc.mov").codec.as_deref(), Some("notchlc"));
+        for n in FETCHED {
+            assert!(manifest.files[n].command.is_empty(), "{n}");
+        }
         for n in ["hevc10_hdr10.mkv", "hevc10_hdr10.mp4", "hevc_hlg.mov"] {
             assert_eq!(v(n).codec.as_deref(), Some("hevc"), "{n}");
             assert_eq!(v(n).pix_fmt.as_deref(), Some("yuv420p10le"), "{n}");

@@ -204,6 +204,56 @@ frame_count = 250
 frame_rate = "25/1"
 keyframe_interval = 30
 
+# VP9 in WebM. The webm muxer writes Matroska, so the matroska demuxer reads it.
+[[file]]
+name = "vp9.webm"
+video_size = "320x180"
+video_rate = "25"
+duration_s = 5.0
+args = ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-crf", "32", "-b:v", "0", "-pix_fmt", "yuv420p"]
+
+[file.expect]
+frame_count = 125
+frame_rate = "25/1"
+
+# FFmpeg has no NotchLC encoder, and its HAP encoder needs libsnappy, which the reference
+# builds lack. These come from FFmpeg's FATE sample suite instead (ADR 0010). One frame each.
+# HAP (DXT1).
+[[file]]
+name = "hap1.mov"
+fetch = "https://fate-suite.ffmpeg.org/hap/hap1.mov"
+sha256 = "f25aa154610f99fefc3358881d07d2e4f9c2f4880518dc32d95c9bc731031adc"
+
+[file.expect]
+frame_count = 1
+
+# HAP Alpha (DXT5).
+[[file]]
+name = "hap_alpha.mov"
+fetch = "https://fate-suite.ffmpeg.org/hap/hap5.mov"
+sha256 = "96dda7467caa048b522fc13216e8c7c48fb0b92c2bae09ab1f6651b83232e05b"
+
+[file.expect]
+frame_count = 1
+
+# HAP Q (scaled YCoCg DXT5), in 12 chunks.
+[[file]]
+name = "hapq_chunks.mov"
+fetch = "https://fate-suite.ffmpeg.org/hap/hapy-12-chunks.mov"
+sha256 = "33e84c9141d06523b6cbd52b05be8fee9255f1c2bfb29d1ba435f61d946223fd"
+
+[file.expect]
+frame_count = 1
+
+# NotchLC with an alpha ramp, 12-bit 4:4:4 with alpha.
+[[file]]
+name = "notchlc.mov"
+fetch = "https://fate-suite.ffmpeg.org/notchlc/alpha-ramp.mov"
+sha256 = "9901b098aad823d2502a2e5b0b25f89143e4c4d4aebbf4b743bc8ec5e59fb85e"
+
+[file.expect]
+frame_count = 1
+
 # Index first, then cut in the middle of the media data.
 [[file]]
 name = "truncated.mp4"
