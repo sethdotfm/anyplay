@@ -1,5 +1,5 @@
 # The common web and broadcast codecs that the pinned build decodes, one short file for each.
-# They come from the reference ffmpeg's encoders (libvpx, libaom, mpeg2video, native vorbis and
+# They come from the reference ffmpeg's encoders (libvpx, libsvtav1, mpeg2video, native vorbis and
 # dca); the pinned build only decodes. The native vorbis and dca encoders are experimental, so
 # they need `-strict -2`. Each clip is 3 s: the player tests play 1 s of it.
 
@@ -31,7 +31,7 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
 [[file]]
 name = "av1.ivf"
 duration_s = 3.0
-args = ["-c:v", "libaom-av1", "-b:v", "0", "-crf", "40", "-cpu-used", "8", "-pix_fmt", "yuv420p", "-f", "ivf"]
+args = ["-c:v", "libsvtav1", "-preset", "10", "-crf", "45", "-pix_fmt", "yuv420p", "-f", "ivf"]
 
 [file.expect]
 codec = "av1"

@@ -1359,7 +1359,7 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
                     "libvpx-vp9" => "vp9",
                     // The pinned build decodes AV1 in software through dav1d.
                     "msmpeg4v3" => "msmpeg4",
-                    "libaom-av1" => "libdav1d",
+                    "libsvtav1" => "libdav1d",
                     "libopenjpeg" => "jpeg2000",
                     "mpeg1video" => "mpeg1video",
                     other => other,
@@ -1454,7 +1454,7 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         for want in [
             "libvpx",
             "libvpx-vp9",
-            "libaom-av1",
+            "libsvtav1",
             "mpeg2video",
             "libx265",
             "prores_ks",
