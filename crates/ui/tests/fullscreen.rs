@@ -381,7 +381,11 @@ fn meter_overlay_snaps_into_the_corner_with_an_animation() {
     let r = overlay(&h).unwrap();
     let grab = shell::overlay_handle(r).center();
     let area = shell::overlay_area(window());
-    let corner = shell::overlay_rect(area, shell::OverlayPos::Corner(shell::Corner::TopRight));
+    let corner = shell::overlay_rect(
+        area,
+        shell::OverlayPos::Corner(shell::Corner::TopRight),
+        full().audio.channels.len(),
+    );
     // Let go 30 px short of the top right corner.
     let target = grab + (corner.min - r.min) - vec2(30.0, -10.0);
     h.hover_at(grab);
@@ -435,7 +439,7 @@ fn meter_overlay_never_snaps_under_the_band() {
         shell::OverlayPos::Corner(shell::Corner::BottomRight),
         shell::OverlayPos::Free(pos2(500.0, 5000.0)),
     ] {
-        assert!(shell::overlay_rect(area, pos).bottom() <= band.top());
+        assert!(shell::overlay_rect(area, pos, full().audio.channels.len()).bottom() <= band.top());
     }
 }
 

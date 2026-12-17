@@ -97,35 +97,89 @@ pub fn channel_wash(enabled: bool, hovered: bool, pressed: bool) -> Option<u8> {
     }
 }
 
+/// The shortest fader that still sets whole dB with the pointer.
+const VOLUME_MIN_WIDTH: f32 = 80.0;
+/// The inner width that holds the modes, a fader of that length and RESET on one row. A section
+/// narrower than this, such as the fullscreen overlay of a stereo file, stacks the fader and
+/// RESET under the modes.
+const ONE_ROW_MIN_INNER: f32 =
+    MODES_RESERVE + theme::SPACE_4 + VOLUME_MIN_WIDTH + theme::SPACE_4 + theme::METER_RESET_WIDTH;
+
+fn stacked(section_width: f32) -> bool {
+    section_width - 2.0 * theme::SPACE_5 < ONE_ROW_MIN_INNER
+}
+
+/// The mode band: one row, or two when the section is too narrow for one.
+fn mode_band(section_width: f32) -> f32 {
+    if stacked(section_width) {
+        theme::METER_MODE_BAND + theme::CONTROL_H + theme::SPACE_2
+    } else {
+        theme::METER_MODE_BAND
+    }
+}
+
 /// The height of a meters section whose bars are `bar_height` tall.
 pub fn section_height(bar_height: f32) -> f32 {
     theme::METER_MODE_BAND + METERS_FIXED + bar_height
 }
 
+/// As `section_height`, for a section `width` wide: it is taller when the mode row stacks.
+pub fn section_height_at(width: f32, bar_height: f32) -> f32 {
+    mode_band(width) + METERS_FIXED + bar_height
+}
+
+/// The width that shows `channel_count` bars at their widest, with the scale, the insets and
+/// room for the mode control. Wider sections leave the empty space right of the bars.
+pub fn content_width(channel_count: usize) -> f32 {
+    let n = channel_count.max(1) as f32;
+    let bars = theme::METER_SCALE_WIDTH
+        + n * theme::METER_BAR_MAX_WIDTH
+        + (n - 1.0) * theme::METER_CHANNEL_GAP;
+    2.0 * theme::SPACE_5 + bars.max(MODES_RESERVE)
+}
+
 /// The bar height that fills `section`, never below the token.
 fn bar_height(section: Rect) -> f32 {
-    (section.height() - theme::METER_MODE_BAND - METERS_FIXED).max(theme::METER_BAR_MIN_HEIGHT)
+    (section.height() - mode_band(section.width()) - METERS_FIXED).max(theme::METER_BAR_MIN_HEIGHT)
 }
 
 /// Where everything goes inside the meters section. Pure, so tests can aim at it.
 pub fn layout(section: Rect, channel_count: usize) -> Layout {
     let inner = section.shrink2(vec2(theme::SPACE_5, 0.0));
     let mode_top = section.top() + (theme::METER_MODE_BAND - theme::CONTROL_H) / 2.0;
-    let reset = Rect::from_min_size(
-        pos2(inner.right() - theme::METER_RESET_WIDTH, mode_top),
-        vec2(theme::METER_RESET_WIDTH, theme::CONTROL_H),
-    );
-    let volume_left = inner.left() + MODES_RESERVE + theme::SPACE_4;
-    let modes = Rect::from_min_max(
-        pos2(inner.left(), mode_top),
-        pos2(volume_left - theme::SPACE_4, mode_top + theme::CONTROL_H),
-    );
-    let volume_right = (reset.left() - theme::SPACE_4).max(volume_left);
-    let volume = Rect::from_min_max(
-        pos2(volume_left, mode_top),
-        pos2(volume_right, mode_top + theme::CONTROL_H),
-    );
-    let meters_top = section.top() + theme::METER_MODE_BAND;
+    let (modes, volume, reset);
+    if stacked(section.width()) {
+        let row2 = mode_top + theme::CONTROL_H + theme::SPACE_2;
+        modes = Rect::from_min_size(
+            pos2(inner.left(), mode_top),
+            vec2(MODES_RESERVE, theme::CONTROL_H),
+        );
+        reset = Rect::from_min_size(
+            pos2(inner.right() - theme::METER_RESET_WIDTH, row2),
+            vec2(theme::METER_RESET_WIDTH, theme::CONTROL_H),
+        );
+        let volume_right = (reset.left() - theme::SPACE_4).max(inner.left());
+        volume = Rect::from_min_max(
+            pos2(inner.left(), row2),
+            pos2(volume_right, row2 + theme::CONTROL_H),
+        );
+    } else {
+        reset = Rect::from_min_size(
+            pos2(inner.right() - theme::METER_RESET_WIDTH, mode_top),
+            vec2(theme::METER_RESET_WIDTH, theme::CONTROL_H),
+        );
+        let volume_left = inner.left() + MODES_RESERVE + theme::SPACE_4;
+        modes = Rect::from_min_max(
+            pos2(inner.left(), mode_top),
+            pos2(volume_left - theme::SPACE_4, mode_top + theme::CONTROL_H),
+        );
+        let volume_right = (reset.left() - theme::SPACE_4).max(volume_left);
+        volume = Rect::from_min_max(
+            pos2(volume_left, mode_top),
+            pos2(volume_right, mode_top + theme::CONTROL_H),
+        );
+    }
+    let meters_top = section.top() + mode_band(section.width());
     let bar_height = bar_height(section);
     let meters_height =
         theme::METER_CLIP_ROW + bar_height + theme::METER_NUMBERS_GAP + NUMBERS_HEIGHT;

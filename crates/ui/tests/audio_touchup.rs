@@ -6,7 +6,8 @@ mod common;
 use anyplay_ui::model::*;
 use anyplay_ui::panels::{loudness, meters};
 use anyplay_ui::shell::{
-    METER_SNAP, Output, Regions, Shell, clamp_meter_height, default_meter_height, snap_meter_height,
+    self, METER_SNAP, Output, Regions, Shell, clamp_meter_height, default_meter_height,
+    snap_meter_height,
 };
 use anyplay_ui::{fonts, testing, theme};
 use common::*;
@@ -293,4 +294,83 @@ fn volume_caption_and_value_share_a_baseline() {
         (caption - value).abs() < 0.6,
         "caption {caption} value {value}"
     );
+}
+
+fn fullscreen_app<'a>(channels: usize) -> Harness<'a, App> {
+    let mut h = app(WINDOW, None);
+    h.state_mut().vm.fullscreen = true;
+    h.state_mut().vm.audio = testing::mono_audio(channels);
+    h.run_steps(8);
+    h
+}
+
+fn overlay_of(h: &Harness<App>) -> Rect {
+    h.state()
+        .last
+        .as_ref()
+        .and_then(|o| o.overlay)
+        .expect("the overlay shows in fullscreen")
+}
+
+#[test]
+fn overlay_hide_keeps_the_inset() {
+    for n in [2, 6, 16] {
+        let h = fullscreen_app(n);
+        let r = overlay_of(&h);
+        let hide = shell::overlay_hide(r);
+        assert_eq!(hide.top() - r.top(), shell::OVERLAY_INSET, "{n}");
+        assert_eq!(r.right() - hide.right(), theme::SPACE_5, "{n}");
+        // The same inset as the mode row's buttons: HIDE lines up with RESET.
+        let l = meters::layout(shell::overlay_body(r), n);
+        assert_eq!(hide.right(), l.reset.right(), "{n}");
+        // The mode row clears HIDE.
+        assert!(
+            l.modes.top() >= hide.bottom() + theme::SPACE_2 - 0.01,
+            "{n}"
+        );
+    }
+}
+
+#[test]
+fn overlay_width_follows_channel_count() {
+    let widths: Vec<f32> = [2, 6, 16, 32]
+        .into_iter()
+        .map(|n| overlay_of(&fullscreen_app(n)).width())
+        .collect();
+    assert!(widths[0] < 260.0, "a stereo overlay is narrow: {widths:?}");
+    assert!(widths[0] < widths[1] && widths[1] < widths[2], "{widths:?}");
+    assert_eq!(widths[3], theme::RIGHT_COLUMN_WIDTH, "capped at the column");
+    // Below the cap the width is the bars' width plus the insets, or the mode control's if wider.
+    for n in [6, 16] {
+        let r = overlay_of(&fullscreen_app(n));
+        let l = meters::layout(shell::overlay_body(r), n);
+        let last = l.channels.last().unwrap().column;
+        assert_eq!(r.right() - last.right(), theme::SPACE_5, "{n}");
+    }
+    // A narrow overlay stacks the fader and RESET under the modes, and every part stays inside.
+    let r = overlay_of(&fullscreen_app(2));
+    let body = shell::overlay_body(r);
+    let l = meters::layout(body, 2);
+    assert!(l.volume.top() >= l.modes.bottom());
+    assert!(l.reset.top() >= l.modes.bottom());
+    assert!(l.volume.right() <= l.reset.left());
+    assert!(l.volume.width() >= 80.0);
+    for part in [l.modes, l.volume, l.reset] {
+        assert!(body.contains_rect(part), "{part:?} in {body:?}");
+    }
+    assert!(l.brackets.bottom() <= body.bottom());
+}
+
+#[test]
+fn overlay_bottom_inset_matches_the_top() {
+    for n in [2, 6, 16] {
+        let r = overlay_of(&fullscreen_app(n));
+        let l = meters::layout(shell::overlay_body(r), n);
+        assert_eq!(
+            r.bottom() - l.brackets.bottom(),
+            shell::OVERLAY_INSET,
+            "{n}: the track bracket keeps the top's inset"
+        );
+        assert_eq!(shell::overlay_hide(r).top() - r.top(), shell::OVERLAY_INSET);
+    }
 }

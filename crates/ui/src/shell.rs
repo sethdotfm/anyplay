@@ -630,8 +630,15 @@ impl Shell {
 pub const BAND_HIDE_SECONDS: f64 = 2.0;
 /// The overlay snaps to a corner when it is let go this close to it.
 pub const OVERLAY_SNAP: f32 = 48.0;
-/// The strip of the meter overlay that moves it, and holds HIDE.
-pub const OVERLAY_HANDLE_H: f32 = theme::CONTROL_H;
+/// The gap between the overlay's edge and its first and last content, the same as the mode row's
+/// gap above its buttons in the column. HIDE, the mode row and the track brackets keep it.
+pub const OVERLAY_INSET: f32 = (theme::METER_MODE_BAND - theme::CONTROL_H) / 2.0;
+/// The strip of the meter overlay that moves it, and holds HIDE under the top inset.
+pub const OVERLAY_HANDLE_H: f32 = OVERLAY_INSET + theme::CONTROL_H;
+/// The meters start this far above the strip's bottom, so the mode row sits `SPACE_2` under HIDE.
+const OVERLAY_BODY_OVERLAP: f32 = OVERLAY_INSET - theme::SPACE_2;
+/// Added under the meters, which already keep `METER_BOTTOM_PAD` under the brackets.
+const OVERLAY_BOTTOM: f32 = OVERLAY_INSET - theme::METER_BOTTOM_PAD;
 const PIN_WIDTH: f32 = 72.0;
 const HIDE_WIDTH: f32 = 72.0;
 const METERS_WIDTH: f32 = 84.0;
@@ -739,10 +746,26 @@ pub fn fullscreen_motion(ctx: &egui::Context) -> FullscreenMotion {
 /// Fullscreen controls travel this many times the menu slide, from their own edge.
 const EDGE_SLIDE: f32 = 4.0;
 
-pub fn overlay_size(area: Rect) -> egui::Vec2 {
+/// The overlay for `channels` channels: as wide as its bars need, up to the column width.
+pub fn overlay_size(area: Rect, channels: usize) -> egui::Vec2 {
+    let width =
+        meters::content_width(channels).min(theme::RIGHT_COLUMN_WIDTH.min(area.width() / 2.0));
     vec2(
-        theme::RIGHT_COLUMN_WIDTH.min(area.width() / 2.0),
-        OVERLAY_HANDLE_H + meters::section_height(theme::METER_BAR_MIN_HEIGHT),
+        width,
+        OVERLAY_HANDLE_H - OVERLAY_BODY_OVERLAP
+            + meters::section_height_at(width, theme::METER_BAR_MIN_HEIGHT)
+            + OVERLAY_BOTTOM,
+    )
+}
+
+/// Where the meters go inside the overlay: under the strip, with the bottom inset.
+pub fn overlay_body(overlay: Rect) -> Rect {
+    Rect::from_min_max(
+        Pos2::new(
+            overlay.left(),
+            overlay.top() + OVERLAY_HANDLE_H - OVERLAY_BODY_OVERLAP,
+        ),
+        Pos2::new(overlay.right(), overlay.bottom() - OVERLAY_BOTTOM),
     )
 }
 
@@ -762,8 +785,8 @@ fn corner_min(area: Rect, size: egui::Vec2, corner: Corner) -> Pos2 {
 }
 
 /// The overlay inside `area`. A free position is kept inside the window.
-pub fn overlay_rect(area: Rect, pos: OverlayPos) -> Rect {
-    let size = overlay_size(area);
+pub fn overlay_rect(area: Rect, pos: OverlayPos, channels: usize) -> Rect {
+    let size = overlay_size(area, channels);
     let min = match pos {
         OverlayPos::Corner(c) => corner_min(area, size, c),
         OverlayPos::Free(p) => Pos2::new(
@@ -776,8 +799,8 @@ pub fn overlay_rect(area: Rect, pos: OverlayPos) -> Rect {
 
 /// Where the overlay stays when it is let go with its top left at `min`: in the nearest corner if
 /// it is within `OVERLAY_SNAP` of that corner, else where it is.
-pub fn snap_overlay(area: Rect, min: Pos2) -> OverlayPos {
-    let size = overlay_size(area);
+pub fn snap_overlay(area: Rect, min: Pos2, channels: usize) -> OverlayPos {
+    let size = overlay_size(area, channels);
     [
         Corner::TopLeft,
         Corner::TopRight,
@@ -798,9 +821,13 @@ fn overlay_header(overlay: Rect) -> Rect {
 /// HIDE, at the right end of the overlay's strip.
 pub fn overlay_hide(overlay: Rect) -> Rect {
     let h = overlay_header(overlay);
+    // Inset like the mode row: its right edge lines up with RESET's.
     Rect::from_min_size(
-        Pos2::new(h.right() - theme::SPACE_2 - HIDE_WIDTH, h.top()),
-        vec2(HIDE_WIDTH, OVERLAY_HANDLE_H),
+        Pos2::new(
+            h.right() - theme::SPACE_5 - HIDE_WIDTH,
+            h.top() + OVERLAY_INSET,
+        ),
+        vec2(HIDE_WIDTH, theme::CONTROL_H),
     )
 }
 
@@ -1038,11 +1065,12 @@ fn grip_dots(ui: &Ui, handle: Rect, color: Color32) {
 /// The drag is read before the area is placed, so the panel is under the pointer in the same frame.
 fn meter_overlay(ui: &mut Ui, cx: &mut Cx, window: Rect, presence: f32, on: bool) -> Rect {
     let area = overlay_area(window);
+    let channels = cx.vm.audio.channels.len();
     let id = ui.scope_id().with("overlay");
     let layer = egui::LayerId::new(egui::Order::Foreground, id);
     let ctx = ui.ctx().clone();
     let settle_id = id.with("settle");
-    let mut rect = overlay_rect(area, cx.view.overlay_pos);
+    let mut rect = overlay_rect(area, cx.view.overlay_pos, channels);
     let (pressed, down, latest, origin) = ctx.input(|i| {
         (
             i.pointer.primary_pressed(),
@@ -1069,23 +1097,23 @@ fn meter_overlay(ui: &mut Ui, cx: &mut Cx, window: Rect, presence: f32, on: bool
                 if let Some(now) = latest {
                     cx.view.overlay_pos = OverlayPos::Free(drag.from + (now - drag.origin));
                 }
-                rect = overlay_rect(area, cx.view.overlay_pos);
+                rect = overlay_rect(area, cx.view.overlay_pos, channels);
             } else {
                 cx.view.overlay_drag = None;
-                let dropped = overlay_rect(area, cx.view.overlay_pos).min;
-                cx.view.overlay_pos = snap_overlay(area, dropped);
+                let dropped = overlay_rect(area, cx.view.overlay_pos, channels).min;
+                cx.view.overlay_pos = snap_overlay(area, dropped, channels);
                 if matches!(cx.view.overlay_pos, OverlayPos::Corner(_)) {
                     // Seeds the settle animation at 0 so the last pixels glide.
                     ctx.animate_value_with_time(settle_id, 0.0, 0.0);
                     cx.view.overlay_settle = Some(dropped);
                 }
-                rect = overlay_rect(area, cx.view.overlay_pos);
+                rect = overlay_rect(area, cx.view.overlay_pos, channels);
             }
         }
     }
     if let Some(from) = cx.view.overlay_settle {
         let t = ctx.animate_value_with_time(settle_id, 1.0, theme::MENU_OPEN_S);
-        let to = overlay_rect(area, cx.view.overlay_pos).min;
+        let to = overlay_rect(area, cx.view.overlay_pos, channels).min;
         rect = Rect::from_min_size(from + (to - from) * menu::fade(t), rect.size());
         if t >= 1.0 {
             cx.view.overlay_settle = None;
@@ -1138,7 +1166,7 @@ fn meter_overlay(ui: &mut Ui, cx: &mut Cx, window: Rect, presence: f32, on: bool
             if hide_pressed {
                 cx.view.overlay_hidden = true;
             }
-            let body = Rect::from_min_max(Pos2::new(shown.left(), handle.bottom()), shown.max);
+            let body = overlay_body(shown);
             let mut meters_ui = child_ui(ui, body, true);
             meters::show(&mut meters_ui, cx, body);
         });
