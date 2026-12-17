@@ -117,6 +117,8 @@ const FIXED: &[(&str, &str)] = &[
     ("idle", "yes"),
     ("pause", "yes"),
     ("keep-open", "yes"),
+    // A still image has one frame and holds it; mpv's default shows it for 1 s.
+    ("image-display-duration", "inf"),
     ("sub-auto", "no"),
     ("sid", "no"),
     ("audio-display", "no"),
@@ -161,6 +163,7 @@ mod tests {
             ("ytdl", "no"),
             ("pause", "yes"),
             ("keep-open", "yes"),
+            ("image-display-duration", "inf"),
         ] {
             assert_eq!(get(&o, k).as_deref(), Some(v), "{k}");
         }

@@ -350,6 +350,7 @@ fn view_model_covers_spec() {
         frame_rate,
         timecode_not_set,
         clock_time,
+        still,
     } = Transport::default();
     let _ = (
         playing,
@@ -363,6 +364,7 @@ fn view_model_covers_spec() {
         frame_rate,
         timecode_not_set,
         clock_time,
+        still,
     );
     let Channel {
         number,

@@ -208,6 +208,7 @@ speed
 start
 stats
 stereo
+still
 stop
 subsampling
 system

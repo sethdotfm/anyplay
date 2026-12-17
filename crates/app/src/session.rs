@@ -341,13 +341,19 @@ impl Session {
         self.player.as_deref().and_then(|p| p.picture())
     }
 
+    /// The open file is a still image: one frame and no time line.
+    pub fn is_still(&self) -> bool {
+        self.media.as_ref().is_some_and(MediaInfo::is_still)
+    }
+
     /// A transport command. Only a Ready session takes one: before the first frame there is
-    /// nothing to play, and after a failure there is no player.
+    /// nothing to play, and after a failure there is no player. A still takes none.
     pub fn command(&mut self, cmd: Cmd, now: f64) {
         if matches!(cmd, Cmd::SeekTo(_) | Cmd::Scrub(_)) {
             self.seek_sent = true;
         }
         if matches!(self.state, State::Ready { .. })
+            && !self.is_still()
             && let Some(p) = self.player.as_mut()
         {
             p.command(cmd, now);

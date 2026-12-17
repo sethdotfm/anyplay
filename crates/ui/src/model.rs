@@ -628,6 +628,9 @@ pub struct Transport {
     /// Live mode: every time in the panels (sidebar, loudness FROM) is a time of day in seconds,
     /// from one clock. `position` stays the time since open.
     pub clock_time: bool,
+    /// The file is a still image: one frame, no time line. PLAY, the speed control and the
+    /// scrub bar are off.
+    pub still: bool,
 }
 
 impl Default for Transport {
@@ -644,6 +647,7 @@ impl Default for Transport {
             frame_rate: None,
             timecode_not_set: false,
             clock_time: false,
+            still: false,
         }
     }
 }

@@ -56,7 +56,9 @@ fn clock(timecode: &str) -> &str {
 
 /// The caption and its color, from the state of the timecode (SPEC 4.4).
 fn caption(t: &Transport, live: bool) -> (&'static str, Color32) {
-    if live {
+    if t.still {
+        (labels::STILL, theme::now().text_disabled)
+    } else if live {
         (labels::TIME_SINCE_OPEN, theme::now().text_muted)
     } else if t.timecode_not_set {
         let color = caution::color(labels::TIMECODE_NOT_SET).unwrap_or(theme::now().text_muted);
@@ -173,7 +175,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         (labels::STOP, Icon::Stop, String::new())
     };
     let empty = cx.vm.session == Session::Empty;
-    let enabled = !empty && ui.is_enabled();
+    // A still has one frame: nothing to play, step or scrub.
+    let enabled = !empty && !t.still && ui.is_enabled();
     let small = Size::Transport;
     let step_back_glyph = format!("{}1", labels::MINUS);
     let buttons: [Spec; BUTTON_COUNT] = [
@@ -296,7 +299,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         let y = rows[i] + (READOUT_ROWS[i] - galley.size().y) / 2.0;
         ui.painter().galley(Pos2::new(x, y), galley, color);
     };
-    let (timecode, timecode_color) = if empty {
+    let (timecode, timecode_color) = if empty || t.still {
         caption_color = theme::now().text_disabled;
         (labels::NO_TIMECODE, theme::now().text_disabled)
     } else if live {

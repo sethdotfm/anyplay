@@ -21,6 +21,7 @@ Three constraints shape every section.
 | Decoders and demuxers | Every decoder, demuxer and parser that FFmpeg has built in, in software. Left out: hardware-only decoders, network protocols (only `file`, `pipe` and `udp` stay), devices (except the camera inputs below), encoders and muxers (only those for null, raw and PCM output), and anything that needs `--enable-nonfree`. AV1 decodes through dav1d, the one external library, because FFmpeg's own AV1 decoder needs a hardware decoder. `crates/probe/src/decoders.txt` and `demuxers.txt` list the build and a long test checks them against it |
 | Common video | H.264, HEVC (8 and 10 bit), ProRes (all flavors), DNxHD, DNxHR, MPEG-2, MPEG-1, VP8, VP9, AV1, FFV1, HAP, CineForm, QuickTime Animation, JPEG 2000, Theora, Ut Video, HuffYUV, WMV, MPEG-4 Part 2 (Xvid, DivX), MS-MPEG4 v1 to v3, H.263, MJPEG, DV, uncompressed (rawvideo, v210, v210x, r210) |
 | Common audio | PCM (WAV and BWF too), AAC, AC-3, E-AC-3, DTS, TrueHD, MLP, MP2, MP3, ALAC, FLAC, Opus, Vorbis, WMA, AMR, ADPCM |
+| Still images | PNG, APNG, JPEG, TIFF, DPX, OpenEXR |
 | Containers | MOV, MP4, MKV, WebM, MXF, AVI, ASF, IVF, MPEG-TS, MPEG-PS, Ogg, and the audio files WAV, MP3, FLAC, AAC, AC-3, E-AC-3 |
 | Camera formats | Raw YUV and MJPEG from UVC devices |
 | Signing | None. The Mac bundle is ad-hoc signed at build time |
@@ -58,6 +59,8 @@ On open, AnyPlay does two things in parallel and nothing else.
 The picture does not wait for the header probe. If the probe fails or times out, playback continues and the fault strip shows "STATS NOT AVAILABLE".
 
 AnyPlay sets the audio tap graph (section 6) at the first PlaybackRestart, after the first frame is drawn. The window reads mpv values from property events, never with a call that waits for the mpv core thread, because mpv rebuilds its audio chain for about 200 ms after the graph is set. No audio decode runs while playback is stopped on the first frame.
+
+A still image (PNG, APNG, JPEG or TIFF) opens the same way. It has one frame, no audio and no duration. The picture shows at once and stays. The transport band turns off every button, the speed control and the scrub bar, and shows STILL in place of the timecode. The fact strip shows the format, the size and the color tags, and STILL in the duration cell; the rate, scan and bit rate cells show grey dashes. An APNG shows its first frame. A still never starts a job on open. The image demuxer reads a file by its extension, so a PNG with no extension does not open.
 
 ### 4.2 What open never does
 

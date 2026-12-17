@@ -153,6 +153,7 @@ labels! {
         TIMECODE_DF = "TIMECODE  \u{2009}  DF";
         TIME_SINCE_OPEN = "TIME SINCE OPEN";
         NO_TIMECODE = "--:--:--:--";
+        STILL = "STILL";
         CAPTION_START = "START";
         CAPTION_END = "END";
         CAPTION_BACKWARD = "REVERSE";

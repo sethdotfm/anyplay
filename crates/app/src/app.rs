@@ -300,11 +300,13 @@ fn fill_playback(session: &mut Session, vm: &mut ViewModel) {
     let st = session.transport();
     let r = readout(&session.time, st.position);
     vm.range = session.range();
+    // The image demuxer gives a still a duration of one frame. A still has no length.
+    let still = session.is_still();
     vm.transport = UiTransport {
-        playing: st.playing,
+        playing: st.playing && !still,
         speed: st.speed,
-        position: st.position,
-        duration: st.duration,
+        position: if still { 0.0 } else { st.position },
+        duration: if still { 0.0 } else { st.duration },
         timecode: r.timecode,
         drop_frame: r.drop_frame,
         frame_number: r.frame_number,
@@ -312,6 +314,7 @@ fn fill_playback(session: &mut Session, vm: &mut ViewModel) {
         frame_rate: r.frame_rate,
         timecode_not_set: session.time.start.is_none(),
         clock_time: session.is_live(),
+        still,
     };
 }
 
