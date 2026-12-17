@@ -2,13 +2,16 @@
 
 use crate::action::{Action, Setting};
 use crate::labels;
-use crate::model::{Channel, Field, GraphSeries, Tab};
+use crate::model::{ActiveTrack, AudioTrackInfo, Channel, Field, GraphSeries, Job, Session, Tab};
 use crate::panels::loudness::value_text;
 use crate::panels::tabs::scrolled;
 use crate::shell::Cx;
-use crate::widgets::graph;
+use crate::theme;
+use crate::widgets::button::{Button, Size};
+use crate::widgets::menu::{Item, Menu};
 use crate::widgets::readout_table::{self, Cell, Line, Tone};
-use egui::{Rect, Ui};
+use crate::widgets::{at, font, graph};
+use egui::{Align2, Id, Rect, Sense, Ui, pos2, vec2};
 
 /// SPEC 9: a sample peak at or above this is a clip.
 const CLIP_DBFS: f32 = -0.1;
@@ -63,14 +66,224 @@ fn highest_peaks(ui: &mut Ui, channels: &[Channel]) {
     readout_table::show(ui, &lines);
 }
 
+/// The AUDIO TRACK list is open.
+fn list_id() -> Id {
+    Id::NULL.with("audio_track_list")
+}
+
+/// A group of tracks is open; the default is open below `GROUP_COLLAPSED_FROM` tracks.
+fn group_id(first: usize) -> Id {
+    Id::NULL.with(("audio_track_group", first))
+}
+
+/// A group of this many tracks or more starts collapsed (in step with `anyplay_probe`).
+const GROUP_COLLAPSED_FROM: usize = 8;
+
+/// A track can change: not in live mode and not while a job runs (one answer per track).
+fn pick_enabled(cx: &Cx) -> bool {
+    cx.vm.session != Session::Live && !matches!(cx.vm.job, Job::Running { .. })
+}
+
+/// The 56 px AUDIO TRACK row: the name, and at its right a 320 px button with the active track
+/// and a caret that opens the list. Hidden with one track or none.
+fn track_control(ui: &mut Ui, cx: &mut Cx) {
+    let audio = &cx.vm.audio;
+    if audio.track_choices.is_empty() {
+        return;
+    }
+    let enabled = pick_enabled(cx);
+    let active = audio.active_track;
+    let chosen = audio
+        .track_choices
+        .iter()
+        .position(|c| Some(c.pick) == active);
+    let shown = active.map_or_else(|| labels::NO_VALUE.to_owned(), ActiveTrack::name);
+    let width = ui.available_width();
+    let (row, _) =
+        ui.allocate_exact_size(vec2(width, theme::SETTINGS_ROW_MIN_HEIGHT), Sense::hover());
+    ui.painter().text(
+        pos2(row.left(), row.center().y),
+        Align2::LEFT_CENTER,
+        labels::AUDIO_TRACK,
+        font(&theme::BODY),
+        theme::now().text_muted,
+    );
+    let button_w = theme::SETTINGS_CONTROL_WIDTH.min(row.width());
+    let button = Rect::from_center_size(
+        pos2(row.right() - button_w / 2.0, row.center().y),
+        vec2(button_w, theme::CONTROL_H),
+    );
+    let mut open = enabled
+        && ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(list_id()))
+            .unwrap_or(false);
+    let out = at(ui, button, |ui| {
+        ui.add_enabled_ui(enabled, |ui| {
+            Button::new(&shown)
+                .size(Size::Compact)
+                .width(button.width())
+                .trailing(theme::CARET_ZONE)
+                .selected(open)
+                .show(ui)
+        })
+        .inner
+    });
+    let color = if !enabled {
+        theme::now().text_disabled
+    } else if open {
+        theme::now().text_on_latch
+    } else {
+        theme::now().text
+    };
+    crate::widgets::caret(
+        ui.painter(),
+        pos2(
+            button.right() - theme::SPACE_4 - theme::CARET_WIDTH / 2.0,
+            button.center().y,
+        ),
+        color,
+    );
+    if !enabled && matches!(cx.vm.job, Job::Running { .. }) {
+        out.response.on_disabled_hover_text(labels::STOP_THE_JOB);
+    }
+    if out.pressed {
+        open = !open;
+    } else if open {
+        let texts: Vec<&str> = audio
+            .track_choices
+            .iter()
+            .map(|c| c.text.as_str())
+            .collect();
+        let menu = Menu::new(list_id().with("menu"), button)
+            .size(Size::Compact)
+            .items(texts.iter().map(|t| Item::new(t)).collect())
+            .selected(chosen)
+            .show(ui);
+        if let Some(i) = menu.chosen {
+            cx.actions
+                .push(Action::PickAudioTrack(audio.track_choices[i].pick));
+        }
+        if menu.chosen.is_some() || menu.dismissed {
+            open = false;
+        }
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(list_id(), open));
+}
+
+/// A track heading as a button: latched for the active track, a press picks the track.
+fn heading_button(ui: &mut Ui, text: &str, latched: bool, enabled: bool) -> bool {
+    ui.add_space(theme::SPACE_3);
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), theme::CONTROL_H), Sense::hover());
+    at(ui, rect, |ui| {
+        ui.add_enabled_ui(enabled, |ui| {
+            Button::new(text)
+                .size(Size::Compact)
+                .selected(latched)
+                .width(rect.width())
+                .show(ui)
+                .pressed
+        })
+        .inner
+    })
+}
+
+/// The lines of one track. TITLE with no title is a grey `--`; an unknown language code is
+/// yellow with UNKNOWN CODE after it.
+fn track_lines(rows: &[crate::model::Row], info: Option<&AudioTrackInfo>) -> Vec<Line> {
+    rows.iter()
+        .map(|row| {
+            let mut line = Line::from_row(row);
+            if row.name == labels::TRACK_TITLE && row.value == Field::None {
+                line.cells = vec![Cell::new(labels::NO_VALUE, Tone::Secondary)];
+            }
+            if row.name == labels::LANGUAGE && info.is_some_and(|i| i.unknown_code) {
+                for c in &mut line.cells {
+                    c.tone = Tone::Caution;
+                    c.tag = Some(labels::UNKNOWN_CODE);
+                }
+            }
+            line
+        })
+        .collect()
+}
+
+/// One block for each track, or one group for a run of like mono tracks, in file order.
+fn track_blocks(ui: &mut Ui, cx: &mut Cx) {
+    let tab = &cx.vm.tabs.audio;
+    let active = cx.vm.audio.active_track;
+    let can_pick = !cx.vm.audio.track_choices.is_empty() && pick_enabled(cx);
+    let mut i = 0;
+    while i < tab.tracks.len() {
+        if let Some(g) = tab.groups.iter().find(|g| g.first == i) {
+            let last = g.last.min(tab.tracks.len() - 1);
+            let count = last + 1 - g.first;
+            let id = group_id(g.first);
+            let mut open = ui
+                .ctx()
+                .data(|d| d.get_temp::<bool>(id))
+                .unwrap_or(count < GROUP_COLLAPSED_FROM);
+            if heading_button(ui, &g.heading, active == Some(ActiveTrack::All), true) {
+                open = !open;
+                ui.ctx().data_mut(|d| d.insert_temp(id, open));
+            }
+            let mut lines = Vec::new();
+            let mut latched = None;
+            for t in g.first..=last {
+                let n = t + 1;
+                let is_active = active == Some(ActiveTrack::Track(n));
+                if !open && !is_active {
+                    continue;
+                }
+                if is_active {
+                    latched = Some(lines.len());
+                }
+                let summary = tab.track_info.get(t).map_or("", |x| x.summary.as_str());
+                let tone = if summary.contains(labels::UNDEFINED) {
+                    Tone::Caution
+                } else {
+                    Tone::Normal
+                };
+                lines.push(Line::new(
+                    labels::track_short(n),
+                    vec![Cell::new(summary, tone)],
+                ));
+            }
+            let rects = readout_table::show(ui, &lines);
+            if let Some(r) = latched.and_then(|l| rects.get(l)) {
+                let mark = Rect::from_min_size(r.min, vec2(theme::SPACE_1, r.height()));
+                ui.painter().rect_filled(mark, 0.0, theme::now().latch);
+            }
+            i = last + 1;
+            continue;
+        }
+        let rows = &tab.tracks[i];
+        let info = tab.track_info.get(i);
+        let n = i + 1;
+        match info {
+            Some(info) => {
+                let latched = active == Some(ActiveTrack::Track(n));
+                if heading_button(ui, &info.heading, latched, can_pick) && !latched {
+                    cx.actions
+                        .push(Action::PickAudioTrack(ActiveTrack::Track(n)));
+                }
+            }
+            None => {
+                readout_table::caption(ui, &labels::track(n, &layout(rows)));
+            }
+        }
+        readout_table::show(ui, &track_lines(rows, info));
+        i += 1;
+    }
+}
+
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let tab = &cx.vm.tabs.audio;
     let limit = cx.vm.audio.true_peak_limit_dbtp;
     scrolled(ui, rect, |ui| {
-        for (i, rows) in tab.tracks.iter().enumerate() {
-            readout_table::caption(ui, &labels::track(i + 1, &layout(rows)));
-            readout_table::show_rows(ui, rows);
-        }
+        track_control(ui, cx);
+        track_blocks(ui, cx);
         highest_peaks(ui, &cx.vm.audio.channels);
         if tab.channel_peaks.is_empty() && tab.sources.is_empty() {
             return;

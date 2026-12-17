@@ -122,6 +122,10 @@ pub enum Action {
     SelectCaptionTrack(u32),
     /// OPEN CAPTIONS: `app` opens the file dialog for a sidecar file.
     OpenCaptionsDialog,
+    /// A press in the AUDIO TRACK list or on a track heading of the AUDIO tab.
+    PickAudioTrack(crate::model::ActiveTrack),
+    /// T: the next entry of the AUDIO TRACK list, after ALL TRACKS the first track again.
+    NextAudioTrack,
 }
 
 /// One change from the settings in the top bar (SPEC 7.3, 7.12).

@@ -534,3 +534,32 @@ fn release_loop_with_captions_frees_everything() {
         }
     }
 }
+
+/// Changes of the audio track restart the tap: each old reader and its socket must go with it,
+/// and close frees the rest.
+#[test]
+#[ignore = "long"]
+fn release_loop_with_track_changes_frees_everything() {
+    use anyplay_ui::model::ActiveTrack;
+    let _g = lock();
+    let mut s = session();
+    let files = ["audio_two_langs.mkv", "audio_mono12.mov"];
+    let warm = media(files[0]);
+    open_and_wait(&mut s, &warm);
+    close_and_check(&mut s, &warm, None, "warm up");
+    let base = baseline();
+    for i in 0..12 {
+        let file = media(files[i % files.len()]);
+        open_and_wait(&mut s, &file);
+        s.command(Cmd::Play, 0.0);
+        for pick in [
+            ActiveTrack::Track(2),
+            ActiveTrack::All,
+            ActiveTrack::Track(1),
+        ] {
+            let _ = s.pick_audio_track(pick);
+            run_for(&mut s, Duration::from_millis(150));
+        }
+        close_and_check(&mut s, &file, Some(&base), &format!("track cycle {i}"));
+    }
+}

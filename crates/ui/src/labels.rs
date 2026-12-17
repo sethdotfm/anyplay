@@ -519,6 +519,23 @@ labels! {
         NEXT_CAPTION_TRACK = "NEXT CAPTION TRACK";
         KEY_C = "C";
     }
+
+    // Audio tracks: the AUDIO TRACK control, the AUDIO tab blocks and groups, the key (SPEC 6.1, 7.8).
+    AUDIO_TRACK_LABELS {
+        AUDIO_TRACK = "AUDIO TRACK";
+        ALL_TRACKS = "ALL TRACKS";
+        TRACK_TITLE = "TITLE";
+        YES = "YES";
+        NO = "NO";
+        TRACK_HEAD = "TRACK {n}  \u{2009}  {name}";
+        TRACK_GROUP_HEAD = "TRACKS {a} TO {b}  \u{2009}  {n} x MONO {facts}";
+        TRACK_COUNT = "{n} TRACKS";
+        FACT_TRACK = "T{n}";
+        FACT_ALL = "ALL";
+        STOP_THE_JOB = "STOP THE JOB TO CHANGE THE TRACK.";
+        NEXT_AUDIO_TRACK = "NEXT AUDIO TRACK";
+        KEY_T = "T";
+    }
 }
 
 /// The built-in transforms, in the order of `anyplay_probe::Transform::ALL`.
@@ -545,6 +562,7 @@ pub fn all() -> impl Iterator<Item = (&'static str, &'static str)> {
         STREAMS,
         KEYS,
         CAPTION_LABELS,
+        AUDIO_TRACK_LABELS,
     ]
     .into_iter()
     .flatten()
@@ -786,4 +804,52 @@ pub fn is_cc_tag(text: &str) -> bool {
         .strip_suffix("{n}")
         .and_then(|prefix| text.strip_prefix(prefix))
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// "TRACK 2", then the separator and "FRANCAIS" when the track has a name.
+pub fn track_head(n: usize, name: Option<&str>) -> String {
+    match name.filter(|s| !s.is_empty()) {
+        Some(name) => TRACK_HEAD
+            .replace("{n}", &n.to_string())
+            .replace("{name}", name),
+        None => track_short(n),
+    }
+}
+
+/// "TRACK 2".
+pub fn track_short(n: usize) -> String {
+    TRACK_SHORT.replace("{n}", &n.to_string())
+}
+
+/// "TRACKS 1 TO 16", the separator, then "16 x MONO PCM 24 bit 48 kHz".
+pub fn track_group_head(first: usize, last: usize, facts: &str) -> String {
+    TRACK_GROUP_HEAD
+        .replace("{a}", &first.to_string())
+        .replace("{b}", &last.to_string())
+        .replace("{n}", &(last + 1 - first).to_string())
+        .replace("{facts}", facts)
+        .trim_end()
+        .to_owned()
+}
+
+/// "2 TRACKS": the AUDIO cell tag of a file with two or more audio tracks.
+pub fn track_count(n: usize) -> String {
+    TRACK_COUNT.replace("{n}", &n.to_string())
+}
+
+/// "T2": the active track at the start of the AUDIO cell.
+pub fn fact_track(n: usize) -> String {
+    FACT_TRACK.replace("{n}", &n.to_string())
+}
+
+/// "ANALYZED", the separator and the track the run measured, then IN and OUT for a range.
+pub fn analyzed_track(track: &str, range: Option<(&str, &str)>) -> String {
+    match range {
+        Some((a, b)) => {
+            let r = analyzed_range(a, b);
+            let tail = r.strip_prefix(ANALYZED).unwrap_or(&r);
+            format!("{ANALYZED}{SEPARATOR}{track}{tail}")
+        }
+        None => format!("{ANALYZED}{SEPARATOR}{track}"),
+    }
 }

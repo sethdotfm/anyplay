@@ -92,6 +92,8 @@ pub fn table() -> Vec<(Key, Modifiers, Binding)> {
         // Captions: file mode only; the session does nothing with them in live mode.
         (Key::C, NONE, A(Action::ToggleCaptions)),
         (Key::C, SHIFT, A(Action::NextCaptionTrack)),
+        // The next audio track: file mode with two or more tracks; the session refuses the rest.
+        (Key::T, NONE, A(Action::NextAudioTrack)),
     ];
     let numbers = [
         Key::Num1,
@@ -145,6 +147,7 @@ fn key_name(key: Key) -> String {
         Key::M => l::KEY_M,
         Key::G => l::KEY_G,
         Key::C => l::KEY_C,
+        Key::T => l::KEY_T,
         Key::S => l::KEY_S,
         Key::Num1 => "1",
         Key::Num2 => "2",
@@ -221,6 +224,7 @@ fn what(binding: &Binding) -> String {
             Action::ToggleLoop => l::LOOP,
             Action::ToggleCaptions => l::SHOW_OR_HIDE_CAPTIONS,
             Action::NextCaptionTrack => l::NEXT_CAPTION_TRACK,
+            Action::NextAudioTrack => l::NEXT_AUDIO_TRACK,
             _ => "",
         },
         Binding::Channel(n) => return l::channel_key(*n),

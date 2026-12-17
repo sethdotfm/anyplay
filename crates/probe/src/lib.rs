@@ -1,6 +1,7 @@
 //! Header probe: model, parser, timecode math, colour mapping, and the ffprobe runs.
 //! Only `run` and `scan` start processes, and they do it through `anyplay-jobs`.
 
+mod audio;
 mod captions;
 mod codec;
 mod color;
@@ -15,6 +16,7 @@ mod scan;
 mod still;
 mod timecode;
 
+pub use audio::*;
 pub use captions::*;
 pub use codec::*;
 pub use color::*;

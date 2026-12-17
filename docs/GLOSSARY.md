@@ -48,6 +48,10 @@ _Avoid_: Stream (in UI text), essence
 One mono audio signal. A track has one or more channels. AnyPlay numbers channels across all audio tracks, from 1.
 _Avoid_: Track (for a mono signal), leg
 
+**Active track**:
+The audio track, or ALL TRACKS, that plays and that the tap measures. With one track active its channels count from 1; with ALL TRACKS they count across all tracks.
+_Avoid_: Selected track, current track
+
 **Container**:
 The file format that holds the tracks (MOV, MP4, MKV, MXF, AVI).
 _Avoid_: Wrapper, format (alone)

@@ -309,8 +309,9 @@ pub struct Measure {
 pub fn audio_tracks(media: &MediaInfo) -> Vec<AudioTrack> {
     media
         .audio_tracks()
-        .filter_map(|t| t.audio())
+        // Numbered before the filter, as mpv numbers `aid` and as `TrackFacts::of` counts.
         .enumerate()
+        .filter_map(|(i, t)| Some((i, t.audio()?)))
         .map(|(i, a)| AudioTrack {
             aid: i as u32 + 1,
             channels: a.channels,
@@ -323,10 +324,25 @@ pub fn audio_tracks(media: &MediaInfo) -> Vec<AudioTrack> {
 }
 
 impl Measure {
+    /// ANALYZE over every audio track.
     pub fn start(
         tools: Arc<dyn Tools>,
         file: &Path,
         media: &MediaInfo,
+        pair: Option<(u32, u32)>,
+        range: Option<(f64, f64)>,
+        wake: Option<Wake>,
+    ) -> Self {
+        let tracks = audio_tracks(media);
+        Self::start_on(tools, file, media, tracks, pair, range, wake)
+    }
+
+    /// ANALYZE with the loudness scan on `tracks` (the active track, or all of them).
+    pub fn start_on(
+        tools: Arc<dyn Tools>,
+        file: &Path,
+        media: &MediaInfo,
+        tracks: Vec<AudioTrack>,
         pair: Option<(u32, u32)>,
         range: Option<(f64, f64)>,
         wake: Option<Wake>,
@@ -391,7 +407,6 @@ impl Measure {
             }
         }
 
-        let tracks = audio_tracks(media);
         if !tracks.is_empty() {
             let job = LoudnessJob {
                 file: file.to_path_buf(),
