@@ -6,7 +6,7 @@ Run notes (cloud, 21:35 PST): GraphQL is refused in this container, so `gh issue
 
 | # | stream | status | branch | notes |
 |---|---|---|---|---|
-| #132 | 0 open PRs | todo | claude/ticket-142-tap-start-cb8323 | PR for ticket 142 (tap start). Its session t142-tap-start owns it; see PLAN stream 0 |
+| #132 | 0 open PRs | running | claude/ticket-142-tap-start-cb8323 | PR for ticket 142 (tap start). Idle since 20:26 PST, so the orchestrator took it at 22:20: Windows long failed `mkv_with_one_keyframe_plays_every_frame` ("ffmpeg could not make the clip": test read ANYPLAY_FFMPEG, the trimmed build) - fixed in 8db6376, base merged in (bbbd56f). Will squash-merge as one 142 commit when CI is green. `stream_reconnects_after_the_sender_stops` ("timed out waiting for NO SIGNAL") also failed on Windows; predates 132, watching PR 109 |
 | #131 | 0 open PRs | todo | claude/vp9-notchlc-hap-support-5d1f76-5bnmco | PR for ticket 143 (HAP, NotchLC). User said wait for its session; see PLAN stream 0 |
 | #134 | 1 ci | merged | work/134 | ac3a5fe on review/wave-11 (21:30 PST). Cause: forked children (ChildGuard pre_exec) hold the socket fd until exec; tests rebind with a 2 s AddrInUse retry. Linux: 200/200 loops. macOS CI on PR 109 pending. Issue, not ticket 134: this is ticket 145 |
 | #133 | 3 settings | merged | work/133 | 12b2b83 on review/wave-11 (21:36 PST). ScrollArea capped by the window, inline links in the help line, SPEC 5.5/5.7 updated, 4 kittest tests. Group-head styling unchanged: user to judge. Issue, not ticket 133: this is ticket 144 |
