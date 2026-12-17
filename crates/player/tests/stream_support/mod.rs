@@ -11,8 +11,12 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 /// The full FFmpeg for test media (`FFMPEG` or the one on PATH), never the pinned build.
+/// The full reference build: on Windows CI the trimmed pinned ffmpeg comes first on PATH and
+/// has no libx264.
 pub fn ffmpeg() -> String {
-    std::env::var("FFMPEG").unwrap_or_else(|_| "ffmpeg".into())
+    std::env::var("ANYPLAY_REF_FFMPEG")
+        .or_else(|_| std::env::var("FFMPEG"))
+        .unwrap_or_else(|_| "ffmpeg".into())
 }
 
 /// A port that was free a moment ago.
