@@ -205,7 +205,8 @@ jobs:
       - name: Full FFmpeg for the test media and the reference values
         shell: pwsh
         run: |
-          choco install ffmpeg -y --no-progress
+          # The essentials build has no HAP encoder, which the codec set needs.
+          choco install ffmpeg-full -y --no-progress
           # The reference tools must stay the full build, so name them before the trimmed ones
           # join PATH for the DLL lookup.
           $ff = (Get-Command ffmpeg).Source
