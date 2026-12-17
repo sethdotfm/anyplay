@@ -588,6 +588,7 @@ mod tests {
                     untimed_frames: 0,
                     gaps: gaps.to_vec(),
                 }),
+                cues: None,
             }],
             bad_lines: 0,
         }

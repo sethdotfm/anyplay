@@ -120,6 +120,9 @@ const FIXED: &[(&str, &str)] = &[
     // A still image has one frame and holds it; mpv's default shows it for 1 s.
     ("image-display-duration", "inf"),
     ("sub-auto", "no"),
+    // mpv adds the 608/708 track when the decoder finds A/53 data in a frame. `yes` would add an
+    // empty one to every video stream at open.
+    ("sub-create-cc-track", "no"),
     ("sid", "no"),
     ("audio-display", "no"),
     ("resume-playback", "no"),

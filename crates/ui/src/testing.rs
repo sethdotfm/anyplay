@@ -48,6 +48,7 @@ pub fn mono_audio(count: usize) -> Audio {
         tracks,
         true_peak_limit_dbtp: -1.0,
         volume_db: 0.0,
+        ..Audio::default()
     }
 }
 

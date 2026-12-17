@@ -56,6 +56,14 @@ pub const AP_ALPHA_WHITE: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
 pub const AP_ALPHA_GRAY: Color32 = Color32::from_rgb(0x80, 0x80, 0x80);
 pub const AP_ALPHA_TILE_LIGHT: Color32 = Color32::from_rgb(0x8c, 0x8c, 0x8c);
 pub const AP_ALPHA_TILE_DARK: Color32 = Color32::from_rgb(0x59, 0x59, 0x59);
+/// Caption text colors: picture content that mpv draws, not chrome, so they do not follow the theme.
+/// The 608 set. They are not in `COLORS` until DESIGN.md lists them (design owner's call).
+pub const AP_CAPTION_WHITE: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
+pub const AP_CAPTION_YELLOW: Color32 = Color32::from_rgb(0xff, 0xff, 0x00);
+pub const AP_CAPTION_GREEN: Color32 = Color32::from_rgb(0x00, 0xff, 0x00);
+pub const AP_CAPTION_CYAN: Color32 = Color32::from_rgb(0x00, 0xff, 0xff);
+/// The BOX behind plain text captions; the opacity setting gives its alpha.
+pub const AP_CAPTION_BOX: Color32 = Color32::BLACK;
 
 /// A scope pixel: clear for no pixels, else `ap-meter-hold` with more alpha where more land.
 /// The alpha is derived, so DESIGN.md has the rule and no extra token.

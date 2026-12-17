@@ -48,9 +48,25 @@ _Avoid_: Stream (in UI text), essence
 One mono audio signal. A track has one or more channels. AnyPlay numbers channels across all audio tracks, from 1.
 _Avoid_: Track (for a mono signal), leg
 
+**Active track**:
+The audio track, or ALL TRACKS, that plays and that the tap measures. With one track active its channels count from 1; with ALL TRACKS they count across all tracks.
+_Avoid_: Selected track, current track
+
 **Container**:
 The file format that holds the tracks (MOV, MP4, MKV, MXF, AVI).
 _Avoid_: Wrapper, format (alone)
+
+**Caption track**:
+A track of timed caption or subtitle text or images: embedded CEA-608/708, a container track, or a sidecar.
+_Avoid_: Subtitle track, CC (alone)
+
+**Cue**:
+One timed caption in a caption track.
+_Avoid_: Subtitle, event, line
+
+**Sidecar**:
+A caption file next to the media file, with the same base name (`.srt`, `.vtt`, `.ass`, `.scc`).
+_Avoid_: External subtitle, companion file
 
 ## Reading the file
 

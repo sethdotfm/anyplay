@@ -55,6 +55,11 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             },
         );
         response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, id.label()));
+        // The AUDIO value names the active track in short; the hover gives its full name.
+        let response = match audio_hover(cx, id) {
+            Some(text) if enabled => response.on_hover_text(text),
+            _ => response,
+        };
         let hovered = enabled && response.hovered();
         if hovered {
             ui.painter()
@@ -79,6 +84,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         // Tags stack from the right end of the caption row. A tag that would reach the caption
         // is left out, unless it is a caution or SLOW word, which the operator must see.
         let mut tag_right = right;
+        let mut cc_tag = None;
         for tag in cell.tags.iter().rev() {
             let must_show = caution::color(&tag.text).is_some() || tag.text == labels::SLOW;
             let color = if !enabled {
@@ -96,6 +102,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 continue;
             }
             let y = top + (theme::FACT_CAPTION_HEIGHT - galley.size().y) / 2.0;
+            if labels::is_cc_tag(&tag.text) {
+                cc_tag = Some(Rect::from_min_size(pos2(x, y), galley.size()));
+            }
             ui.painter().galley(pos2(x, y), galley, color);
             tag_right = x - TAG_GAP;
         }
@@ -159,6 +168,27 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         if pressed {
             cx.view.tab = id.tab();
             cx.actions.push(Action::ShowTab(id.tab()));
+            // The CC tag opens the VIDEO tab at its CAPTIONS section.
+            let on_cc = ui
+                .input(|i| i.pointer.interact_pos())
+                .is_some_and(|p| cc_tag.is_some_and(|r| r.expand(theme::SPACE_2).contains(p)));
+            if on_cc {
+                crate::panels::video_tab::request_captions(ui.ctx());
+            }
         }
     }
+}
+
+/// The AUDIO TRACK list row of the active track, for the AUDIO cell of a file with two or more tracks.
+fn audio_hover(cx: &Cx, id: FactId) -> Option<String> {
+    if id != FactId::Audio {
+        return None;
+    }
+    let audio = &cx.vm.audio;
+    let active = audio.active_track?;
+    audio
+        .track_choices
+        .iter()
+        .find(|c| c.pick == active)
+        .map(|c| c.text.clone())
 }

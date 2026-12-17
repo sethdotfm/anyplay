@@ -1,8 +1,8 @@
 //! What the UI asks `app` to do. The UI never changes the session itself.
 
 use crate::model::{
-    AlphaBackground, AlphaView, Ballistics, CustomTarget, FaultKind, LoudnessTargetKind, ScrubMode,
-    Smoothing, Tab,
+    AlphaBackground, AlphaView, Ballistics, CaptionSettings, CustomTarget, FaultKind,
+    LoudnessTargetKind, ScrubMode, Smoothing, Tab,
 };
 use std::path::PathBuf;
 
@@ -112,6 +112,20 @@ pub enum Action {
     SetScopeOverlay(bool),
     /// OPEN in the OPEN STREAM panel. `Debug` masks the passphrase.
     OpenStream(anyplay_stream::StreamSpec),
+    /// C: show or hide the captions. File mode only.
+    ToggleCaptions,
+    /// Shift+C: the next caption track; after the last one the captions are OFF.
+    NextCaptionTrack,
+    /// The SHOW control of the CAPTIONS section.
+    ShowCaptions(bool),
+    /// A press on a caption track row, by mpv `sid`. Turns the captions on.
+    SelectCaptionTrack(u32),
+    /// OPEN CAPTIONS: `app` opens the file dialog for a sidecar file.
+    OpenCaptionsDialog,
+    /// A press in the AUDIO TRACK list or on a track heading of the AUDIO tab.
+    PickAudioTrack(crate::model::ActiveTrack),
+    /// T: the next entry of the AUDIO TRACK list, after ALL TRACKS the first track again.
+    NextAudioTrack,
 }
 
 /// One change from the settings in the top bar (SPEC 7.3, 7.12).
@@ -139,4 +153,6 @@ pub enum Setting {
     LoudnessTarget(LoudnessTargetKind),
     /// The values of the CUSTOM target. Sent with the whole set, as a press on - or + changes one.
     CustomTarget(CustomTarget),
+    /// The CAPTIONS group, sent with the whole set as one press changes one value.
+    Captions(CaptionSettings),
 }
