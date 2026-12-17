@@ -21,9 +21,23 @@ impl Wake for Repaint {
     }
 }
 
-/// The filters of the dialog. The format table of `anyplay-probe` is the one list of what opens.
+/// The filters of the dialog: the format table of `anyplay-probe`, then the photos of
+/// `anyplay-photo` (camera RAW, HEIC, AVIF), which open without ffprobe.
 pub fn filters() -> Vec<anyplay_probe::DialogFilter> {
-    anyplay_probe::dialog_filters()
+    let mut filters = anyplay_probe::dialog_filters();
+    let photos = anyplay_photo::extensions();
+    if let Some(all) = filters.first_mut() {
+        for ext in &photos {
+            if !all.extensions.contains(ext) {
+                all.extensions.push(ext);
+            }
+        }
+    }
+    filters.push(anyplay_probe::DialogFilter {
+        name: "Photos",
+        extensions: photos,
+    });
+    filters
 }
 
 #[derive(Default)]

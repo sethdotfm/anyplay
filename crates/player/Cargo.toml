@@ -12,6 +12,7 @@ unsafe_code = "allow"
 [dependencies]
 anyplay-capture = { path = "../capture" }
 anyplay-meters = { path = "../meters" }
+anyplay-photo = { path = "../photo" }
 anyplay-probe = { path = "../probe" }
 glow = "0.17"
 

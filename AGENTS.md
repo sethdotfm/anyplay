@@ -19,6 +19,7 @@ AnyPlay is a lightweight desktop player that an operator uses to verify recorded
 | `crates/jobs` | `anyplay-jobs` | Child process guard and the cancellable job runner |
 | `crates/player` | `anyplay-player` | libmpv wrapper: core lifecycle, render context, transport, live open |
 | `crates/capture` | `anyplay-capture` | Camera and audio input enumeration, device URL builder |
+| `crates/photo` | `anyplay-photo` | Photo kind, LibRaw and libheif develop, photo facts, EXIF reader |
 | `crates/ui` | `anyplay-ui` | egui widgets and panels. Takes a view model, returns actions. No libmpv dependency |
 | `crates/app` | `anyplay` (binary) | Window, wiring, settings file, new-window launch |
 | `xtask` | `xtask` | Native deps, test media, long tests, packaging, benchmarks |

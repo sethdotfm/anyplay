@@ -17,6 +17,7 @@ pub mod lut;
 pub mod measure;
 pub mod mpv_player;
 pub mod open_dialog;
+pub mod photo;
 pub mod pointer;
 pub mod release;
 pub mod session;

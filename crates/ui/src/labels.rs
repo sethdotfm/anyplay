@@ -272,6 +272,16 @@ labels! {
         DECODE = "DECODE";
         SAMPLE_RATE = "SAMPLE RATE";
         BIT_DEPTH = "BIT DEPTH";
+        PHOTO = "PHOTO";
+        MAKE = "MAKE";
+        MODEL = "MODEL";
+        LENS = "LENS";
+        ISO = "ISO";
+        SHUTTER = "SHUTTER";
+        APERTURE = "APERTURE";
+        FOCAL_LENGTH = "FOCAL LENGTH";
+        CAPTURE_TIME = "CAPTURE TIME";
+        RAW_SIZE = "RAW SIZE";
         CHANNELS = "CHANNELS";
         LAYOUT = "LAYOUT";
         PRIMARIES = "PRIMARIES";

@@ -668,6 +668,7 @@ pub fn tabs(f: &Facts) -> Tabs {
         file: FileTab {
             rows: file_rows(f.media, f.probe_failed, f.extension),
             measured: f.scan.map(|s| measured(f.media, s)),
+            photo: Vec::new(),
         },
         audio: audio_tab(f),
         color: color_tab(f),

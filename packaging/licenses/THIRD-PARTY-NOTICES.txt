@@ -14,6 +14,16 @@ mpv (libmpv)
   License: GPL 2 or later. This build sets -Dgpl=true. Used under GPL 3
   with the rest of AnyPlay (GPL-3.0.txt).
 
+LibRaw (libraw_r)
+  License: LGPL 2.1 (LGPL-2.1.txt) or CDDL 1.0, at the licensee's choice. Used
+  under LGPL 2.1. A shared library for camera RAW photos, so you can replace it
+  with your own build of the same major version.
+
+libheif
+  License: LGPL 3.0 or later (LGPL-3.0.txt, with GPL-3.0.txt). A shared
+  library for HEIC, HEIF and AVIF photos, so you can replace it with your own
+  build of the same major version. It decodes through FFmpeg's libavcodec.
+
 libplacebo
   License: LGPL 2.1 or later (LGPL-2.1.txt). Linked into libmpv.
 

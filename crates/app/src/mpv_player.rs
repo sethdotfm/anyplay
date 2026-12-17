@@ -60,6 +60,9 @@ pub struct MpvPlayer {
     live: Option<Live>,
     /// Deleted once the core is gone, so only a crashed run leaves it.
     mpv_log: Option<crate::crash::MpvLog>,
+    /// The develop of an open photo (SPEC 4.1). Its failure is reported once.
+    photo: Option<anyplay_player::photo::PhotoLoad>,
+    photo_failed: bool,
 }
 
 const MAX_FAULTS: usize = 200;
@@ -152,6 +155,8 @@ impl MpvPlayer {
             t0: Instant::now(),
             live: None,
             mpv_log,
+            photo: None,
+            photo_failed: false,
         })
     }
 
@@ -164,6 +169,14 @@ impl MpvPlayer {
             return Ok(());
         }
         match self.pending_load.take() {
+            // A photo is developed here and read by mpv as one picture; ffprobe has no part.
+            Some(p) if anyplay_photo::kind(&p).ok().flatten().is_some() => {
+                self.photo = Some(
+                    anyplay_player::photo::PhotoLoad::start(&self.core, &p)
+                        .map_err(|e| e.to_string())?,
+                );
+                Ok(())
+            }
             Some(p) => self.core.load(&p).map_err(|e| e.to_string()),
             None => Ok(()),
         }
@@ -227,6 +240,13 @@ impl Player for MpvPlayer {
         let mut out = Vec::new();
         if let Err(e) = self.start_pending_load() {
             out.push(PlayerEvent::LoadFailed(e));
+        }
+        if !self.photo_failed
+            && let Some(reason) = self.photo.as_ref().and_then(|p| p.error())
+        {
+            // mpv only sees a stream that ended: the reason is the develop's.
+            self.photo_failed = true;
+            out.push(PlayerEvent::LoadFailed(reason));
         }
         let now = self.t0.elapsed().as_secs_f64();
         while let Some(ev) = self.core.next_event(Duration::ZERO) {
@@ -520,8 +540,11 @@ impl Player for MpvPlayer {
         let freed = this.window.as_ref().map(|w| w.surface.detach());
         let log = this.mpv_log;
         let core = this.core;
+        let photo = this.photo;
         // The last Arc of the core drops after the render context is free.
         crate::release::destroy_on_release_thread(freed, DETACH_WAIT, move || {
+            // The develop thread can hold the core for a moment: it ends first.
+            drop(photo);
             // A core that someone still holds keeps its log open: leave the file then.
             let destroyed = Arc::into_inner(core).map(drop).is_some();
             if destroyed && let Some(l) = log {
