@@ -1,15 +1,17 @@
 # Overnight ledger, 2026-12-16
 
-Status is the only truth. `merged` here means merged into `review/wave-11`; rc cleanup closes the issue once it is on main.
+Status is the only truth.
+
+Run notes (cloud, 21:35 PST): GraphQL is refused in this container, so `gh issue view/list` and check.py run through a REST shim on PATH (same JSON fields). The container builds the fast group without libmpv; the long group and native deps are CI only. Ticket 140 checked: its diff is on review/wave-11 (compact band timeline in shell.rs), no new row. review/wave-11 long (macOS) is red on vp8/vp9 WebM DecodeError, which PR 132 (ticket 142) targets. Owners: #134 implementer-134 (opus), #133 implementer-133 (sonnet); #94 waits for #133 (both edit labels.rs and the settings panel). `merged` here means merged into `review/wave-11`; rc cleanup closes the issue once it is on main.
 
 | # | stream | status | branch | notes |
 |---|---|---|---|---|
 | #132 | 0 open PRs | todo | claude/ticket-142-tap-start-cb8323 | PR for ticket 142 (tap start). Its session t142-tap-start owns it; see PLAN stream 0 |
 | #131 | 0 open PRs | todo | claude/vp9-notchlc-hap-support-5d1f76-5bnmco | PR for ticket 143 (HAP, NotchLC). User said wait for its session; see PLAN stream 0 |
-| #134 | 1 ci | todo | | issue, not ticket 134: this is ticket 145. Flaky pipe socket test; brief in body |
-| #133 | 3 settings | todo | | issue, not ticket 133: this is ticket 144. Settings tidy, inline plugin links, scroll; brief in body |
-| #94 | 2 tracks | todo | | ticket 114 captions; ticket file docs/tickets/114-*.md on review/wave-11 |
-| #95 | 2 tracks | todo | | ticket 115 audio tracks; after #94 |
+| #134 | 1 ci | running | work/134 | issue, not ticket 134: this is ticket 145. Flaky pipe socket test; brief in body |
+| #133 | 3 settings | running | work/133 | issue, not ticket 133: this is ticket 144. Settings tidy, inline plugin links, scroll; brief in body |
+| #94 | 2 tracks | todo | overnight/tracks | ticket 114 captions; ticket file docs/tickets/114-*.md on review/wave-11 |
+| #95 | 2 tracks | todo | overnight/tracks | ticket 115 audio tracks; after #94 |
 | #41 | done | merged | review/wave-11 | ticket 091 in review/wave-11 |
 | #42 | done | merged | review/wave-11 | ticket 092 in review/wave-11 |
 | #43 | done | merged | review/wave-11 | ticket 093 in review/wave-11 |
