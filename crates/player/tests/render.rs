@@ -338,9 +338,7 @@ mod gl {
         }
         let path = std::env::temp_dir().join(format!("anyplay-invert-{}.cube", std::process::id()));
         std::fs::write(&path, cube).unwrap();
-        for (name, value) in anyplay_player::lut::options(Some(&path)) {
-            core.set_property(name, &value).unwrap();
-        }
+        anyplay_player::lut::apply(&core, Some(&path)).unwrap();
         let inverted = mean();
         for c in 0..3 {
             assert!(
@@ -352,9 +350,7 @@ mod gl {
         }
 
         // No LUT gives the plain picture again.
-        for (name, value) in anyplay_player::lut::options(None) {
-            core.set_property(name, &value).unwrap();
-        }
+        anyplay_player::lut::apply(&core, None).unwrap();
         let back = mean();
         for c in 0..3 {
             assert!((back[c] - plain[c]).abs() < 4.0, "channel {c} after clear");

@@ -1,27 +1,41 @@
-//! The LUT of the picture: mpv's own `lut` option (ADR 0012). The OpenGL renderer applies it on
-//! the GPU as the last step of the picture, so the decoded frames, the audio tap and the scans
-//! never see it. `lut-type=native` hands the LUT the video's own encoded values, which is what a
-//! log to Rec.709 table expects.
+//! The LUT of the picture: the FFmpeg `lut3d` filter in mpv's video chain, under the label `lut`.
+//! mpv's own `lut` option belongs to `vo=gpu-next` only. The libmpv render API draws with the
+//! `gpu` renderer, which has no such option, so the option is accepted and does nothing (ADR 0012).
+//! The filter works on the encoded RGB values, which is what a log to Rec.709 table expects. The
+//! audio tap and the scans read the file, not this chain.
 
 use crate::core::{Core, Error};
 use std::path::Path;
 
-/// The options that set (`Some`) or remove (`None`) the LUT. An empty `lut` is no LUT.
-pub fn options(path: Option<&Path>) -> [(&'static str, String); 2] {
-    [
-        ("lut-type", "native".to_owned()),
-        (
-            "lut",
-            path.map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-        ),
-    ]
+const LABEL: &str = "lut";
+
+/// Single quotes keep `:` and spaces literal for the FFmpeg parser. A backslash becomes `/` because
+/// the parser reads it as an escape; Windows accepts both.
+fn graph(path: &Path) -> String {
+    let p = path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .replace('\'', r"'\''");
+    format!("lut3d=file='{p}':interp=tetrahedral")
 }
 
-/// Sets the LUT on a running core. mpv reloads it at the next frame it draws.
+/// The `vf` entry that applies the LUT. mpv's `%n%` form takes the graph without more quoting.
+pub fn filter(path: &Path) -> String {
+    let g = graph(path);
+    format!("@{LABEL}:lavfi=graph=%{}%{g}", g.len())
+}
+
+/// Options for a core that starts with the LUT already set. No path gives none.
+pub fn options(path: Option<&Path>) -> Vec<(&'static str, String)> {
+    path.map(|p| ("vf-append", filter(p))).into_iter().collect()
+}
+
+/// Sets or removes the LUT on a running core, and leaves the other filters alone. The old filter
+/// goes first, so a failed new one still gives the plain picture.
 pub fn apply(core: &Core, path: Option<&Path>) -> Result<(), Error> {
-    for (name, value) in options(path) {
-        core.set_property(name, &value)?;
+    let _ = core.command(&["vf", "remove", &format!("@{LABEL}")]);
+    if let Some(p) = path {
+        core.command(&["vf", "add", &filter(p)])?;
     }
     Ok(())
 }
@@ -31,15 +45,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_path_sets_lut_and_a_native_type() {
-        let o = options(Some(Path::new("/tmp/a b.cube")));
-        assert_eq!(o[0], ("lut-type", "native".to_owned()));
-        assert_eq!(o[1], ("lut", "/tmp/a b.cube".to_owned()));
+    fn a_path_makes_a_labelled_lut3d_filter() {
+        let f = filter(Path::new("/tmp/a b.cube"));
+        let g = "lut3d=file='/tmp/a b.cube':interp=tetrahedral";
+        assert_eq!(f, format!("@lut:lavfi=graph=%{}%{g}", g.len()));
     }
 
     #[test]
-    fn no_path_empties_lut() {
-        let o = options(None);
-        assert_eq!(o[1], ("lut", String::new()));
+    fn a_windows_path_keeps_its_colon_in_quotes_and_uses_slashes() {
+        let g = graph(Path::new(r"C:\luts\it's.cube"));
+        assert_eq!(g, r"lut3d=file='C:/luts/it'\''s.cube':interp=tetrahedral");
+    }
+
+    #[test]
+    fn no_path_gives_no_option() {
+        assert!(options(None).is_empty());
     }
 }

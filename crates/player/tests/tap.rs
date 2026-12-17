@@ -668,9 +668,7 @@ fn lut_does_not_change_the_meters() {
     }
     std::fs::write(&path, cube).unwrap();
     check_levels_with("multichannel_16.mov", 3, |core| {
-        for (name, value) in anyplay_player::lut::options(Some(&path)) {
-            core.set_property(name, &value).unwrap();
-        }
+        anyplay_player::lut::apply(core, Some(&path)).unwrap();
     });
     let _ = std::fs::remove_file(&path);
 }

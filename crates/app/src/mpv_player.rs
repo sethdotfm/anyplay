@@ -290,9 +290,12 @@ impl Player for MpvPlayer {
                             .as_deref()
                             .is_some_and(anyplay_player::video_info::is_packed_422)
                         {
-                            let _ = self
-                                .core
-                                .set_property("vf", anyplay_player::video_info::PLANAR_422_FILTER);
+                            // Added, not set, so the labelled LUT filter stays in the chain.
+                            let _ = self.core.command(&[
+                                "vf",
+                                "add",
+                                &format!("@p422:{}", anyplay_player::video_info::PLANAR_422_FILTER),
+                            ]);
                         }
                         // The load itself drops frames while mpv starts up; only later drops count.
                         self.drops.reset(&Watched(&self.core));
