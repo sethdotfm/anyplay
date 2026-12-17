@@ -3,6 +3,7 @@
 
 mod codec;
 mod color;
+mod formats;
 mod geometry;
 mod lut;
 mod model;
@@ -13,6 +14,7 @@ mod timecode;
 
 pub use codec::*;
 pub use color::*;
+pub use formats::*;
 pub use geometry::*;
 pub use lut::*;
 pub use model::*;

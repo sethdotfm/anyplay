@@ -11,18 +11,25 @@ macos_deployment_target = "13.0"
 version = "9.1"
 url = "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
 sha256 = "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
-# dnxhd decodes DNxHD and DNxHR (VC-3) in MOV, MXF and AVI.
-# AVI-era decoders (MPEG-4 Part 2, MS-MPEG4, H.263, DV, uncompressed YUV, ADPCM) cover Xvid/DivX
-# and camera files. dnxhd covers Avid AVI (fourcc AVdn) and DNxHD in MOV and MXF. No encoders beyond the few the shipped ffmpeg needs for `-f null` and raw
-# PCM output. The udp protocol is required because the meter tap writes
-# ametadata output to udp://127.0.0.1 (ADR 0004). No other network protocol.
-# No GPL parts (no yadif, no postproc), so the libraries stay LGPL.
+# The build holds every decoder, demuxer, parser and bitstream filter that FFmpeg has built in,
+# so AnyPlay plays almost any file. Left out, by name below: protocols other than file, pipe and
+# udp (udp because the meter tap writes ametadata output to udp://127.0.0.1, ADR 0004), devices
+# (a platform adds back its camera input), hardware accelerators (a platform adds back its own),
+# encoders and muxers except for `-f null`, raw and PCM output, and every filter that AnyPlay does
+# not use. `--disable-autodetect` keeps every external library out; libdav1d is the one asked for
+# by name, because FFmpeg's native av1 decoder needs a hardware decoder. Nothing here needs
+# `--enable-nonfree`, and no GPL part is on (no yadif, no postproc), so the libraries stay LGPL.
+# crates/probe/src/decoders.txt and demuxers.txt list what the build holds; the long test
+# decoder_list_is_read_from_the_build checks decoders.txt against the built ffprobe.
+# The network demuxers (rtsp, sdp, rtp, sap, dash) select the http, rtp and tcp protocols, so those
+# are switched off by name: v1 has no network streams, and configure then drops the demuxers.
+# lut3d loads a .cube LUT and colorspace converts between color spaces, both for the view aids of
+# the COLOR tab (docs/adr/0012-lut-path.md).
 # bbox and metadata find the active picture in ANALYZE (SPEC 7.17) with the shipped ffmpeg.
 # cropdetect would do it too, but configure gates it on --enable-gpl.
 # The fsync filter is there only because configure links libavfilter to libavformat
 # when it is enabled, and ametadata needs avio from libavformat.
 configure = [
-  "--disable-everything",
   "--disable-autodetect",
   "--disable-doc",
   "--disable-debug",
@@ -32,13 +39,17 @@ configure = [
   "--disable-static",
   "--enable-network",
   "--enable-zlib",
+  "--enable-libdav1d",
+  "--disable-protocols",
   "--enable-protocol=file,pipe,udp",
-  "--enable-demuxer=mov,matroska,mxf,avi,wav,mp3,flac,aac,ac3,eac3,ogg",
-  "--enable-parser=h264,hevc,aac,aac_latm,ac3,mpegaudio,flac,opus,mjpeg,mpeg4video,h263,dvaudio,dnxhd",
-  "--enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata,mpeg4_unpack_bframes,null",
-  "--enable-decoder=h264,hevc,prores,mjpeg,rawvideo,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,dvvideo,dnxhd,v210,v210x,r210,adpcm_ms,adpcm_ima_wav,aac,ac3,eac3,mp2float,mp3float,alac,flac,opus,pcm_alaw,pcm_mulaw,pcm_s8,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,ass,ssa,subrip,srt,webvtt,mov_text",
+  "--disable-protocol=http,httpproxy,rtp,tcp",
+  "--disable-encoders",
   "--enable-encoder=pcm_s16le,pcm_f32le,rawvideo,wrapped_avframe",
+  "--disable-muxers",
   "--enable-muxer=null,pcm_f32le,pcm_s16le",
+  "--disable-devices",
+  "--disable-hwaccels",
+  "--disable-filters",
   "--enable-filter=abuffer,abuffersink,buffer,buffersink,aformat,format,anull,null,anullsink,nullsink,aresample,scale,amerge,astats,ebur128,ametadata,pan,asplit,asetnsamples,volume,atempo,channelmap,channelsplit,setpts,asetpts,trim,atrim,fps,bwdif,hflip,vflip,transpose,crop,bbox,metadata,fsync,lut3d",
 ]
 configure_macos = [
@@ -121,6 +132,14 @@ meson = [
   "-Dtests=false",
 ]
 
+[dav1d]
+# Software AV1 decoder. FFmpeg's native av1 decoder needs a hardware decoder, which most
+# operator PCs and Intel Macs lack. BSD-2-Clause. Linked static into libavcodec.
+version = "1.5.5"
+url = "https://code.videolan.org/videolan/dav1d/-/archive/1.5.5/dav1d-1.5.5.tar.gz"
+sha256 = "76ad07ab121d68407b64a6f50f540c90ca0b066d178bdc9adbea14acf4ce25a9"
+meson = ["-Denable_tools=false", "-Denable_tests=false", "-Denable_examples=false"]
+
 [libass]
 version = "0.17.5"
 url = "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz"
@@ -185,3 +204,9 @@ max_mb = 45
 # The dnxhd decoder and parser add 0.04 MB to libavcodec (FFmpeg 9.1, stripped, measured on
 # Linux x86_64); the other libraries do not change. The totals above predate it.
 # The lut3d filter (the LUT, ADR 0012) leaves macos-arm64 at 14.1 MB in all.
+# libdav1d adds about 2.0 MB (text and data of the stripped static library, 8 and 16 bit, x86_64
+# Linux, measured). That keeps each platform far below max_mb. Measure the real size on the
+# first deps run and replace the figures above.
+# The wide build (every native decoder, demuxer and parser) adds about 9.5 MB to the shared
+# libraries on Linux x86_64: libavcodec 10.0 to 18.3 MB (dav1d included), libavformat 0.8 to
+# 1.9 MB. That is well below max_mb. Measure the real totals on the first deps run.

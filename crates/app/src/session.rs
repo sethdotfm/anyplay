@@ -735,10 +735,10 @@ impl Session {
                     {
                         p.keep_alpha();
                     }
-                    if let Some(reason) = faults::missing_video_decoder(&media)
+                    if let Some(reason) = faults::missing_decoder(&media)
                         && let Some(path) = self.path().map(Path::to_path_buf)
                     {
-                        // mpv would play the sound over a blank picture.
+                        // mpv would play the sound over a blank picture, or the picture with no sound.
                         self.fail(path, Failure::new(FailKind::CannotPlay, reason));
                     }
                     // SPEC 2: the tabs still show the header probe after this failure.
@@ -1295,10 +1295,10 @@ mod tests {
     use std::rc::Rc;
 
     /// An AVI whose video codec this build has no decoder for, with a PCM track that plays.
-    const AVI_CINEPAK: &str = r#"{
+    const AVI_EVC: &str = r#"{
         "streams": [
-            {"index": 0, "codec_type": "video", "codec_name": "cinepak",
-             "codec_long_name": "Cinepak", "codec_tag_string": "cvid",
+            {"index": 0, "codec_type": "video", "codec_name": "evc",
+             "codec_long_name": "EVC", "codec_tag_string": "evc1",
              "width": 320, "height": 240, "disposition": {"attached_pic": 0}},
             {"index": 1, "codec_type": "audio", "codec_name": "pcm_s16le",
              "sample_rate": "48000", "channels": 2, "disposition": {"attached_pic": 0}}
@@ -1386,15 +1386,15 @@ mod tests {
 
     #[test]
     fn video_track_without_decoder_is_cannot_play() {
-        let path = temp_avi("cinepak");
-        let (mut s, released) = session(AVI_CINEPAK);
+        let path = temp_avi("evc");
+        let (mut s, released) = session(AVI_EVC);
         s.open(&path);
         poll_until(&mut s, |s| matches!(s.state(), State::Failed { .. }));
         let State::Failed { failure, .. } = s.state().clone() else {
             unreachable!()
         };
         assert_eq!(failure.kind, FailKind::CannotPlay);
-        assert!(failure.reason.contains("cinepak"), "{}", failure.reason);
+        assert!(failure.reason.contains("evc"), "{}", failure.reason);
         // The sound stops: the player is gone.
         assert!(*released.borrow());
         assert!(s.player.is_none());
@@ -1406,7 +1406,7 @@ mod tests {
         );
         let (fault, reason) = vm.picture.error.expect("the picture shows the error");
         assert_eq!(fault.kind, FaultKind::CannotPlayThisFile);
-        assert!(reason.contains("cinepak"), "{reason}");
+        assert!(reason.contains("evc"), "{reason}");
         // SPEC 2: the tabs still show the header probe.
         assert!(s.media().is_some());
         let _ = std::fs::remove_file(path);
