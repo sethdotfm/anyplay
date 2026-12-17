@@ -185,9 +185,9 @@ fn every_sample_plays_without_cannot_play() {
 #[test]
 #[ignore = "long"]
 fn mkv_with_one_keyframe_plays_every_frame() {
-    // The bundled ffmpeg has no lavfi sources: the clip needs the full build.
-    let ffmpeg =
-        std::env::var_os("ANYPLAY_FFMPEG").map_or_else(|| PathBuf::from("ffmpeg"), PathBuf::from);
+    // The bundled ffmpeg has no lavfi sources and is on PATH on Windows: the clip needs the full build.
+    let ffmpeg = std::env::var_os("ANYPLAY_REF_FFMPEG")
+        .map_or_else(|| PathBuf::from("ffmpeg"), PathBuf::from);
     let dir = std::env::temp_dir().join(format!("anyplay-one-key-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("one_key.mkv");
