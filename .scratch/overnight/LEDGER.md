@@ -11,7 +11,7 @@ Run notes (cloud, 21:35 PST): GraphQL is refused in this container, so `gh issue
 | #134 | 1 ci | merged | work/134 | ac3a5fe on review/wave-11 (21:30 PST). Cause: forked children (ChildGuard pre_exec) hold the socket fd until exec; tests rebind with a 2 s AddrInUse retry. Linux: 200/200 loops. macOS CI on PR 109 pending. Issue, not ticket 134: this is ticket 145 |
 | #133 | 3 settings | merged | work/133 | 12b2b83 on review/wave-11 (21:36 PST). ScrollArea capped by the window, inline links in the help line, SPEC 5.5/5.7 updated, 4 kittest tests. Group-head styling unchanged: user to judge. Issue, not ticket 133: this is ticket 144 |
 | #94 | 2 tracks | skipped | overnight/tracks | Ticket 114 built (9236ff5, draft PR 135 into review/wave-11) but held from the rc: the ticket lists DESIGN.md caption tokens and test `caption_tokens_are_in_both_files`, and tonight's rules forbid DESIGN.md edits, so that test is missing. Question: may ticket 114 add the caption tokens to DESIGN.md? Last attempt: work/94, now overnight/tracks |
-| #95 | 2 tracks | running | overnight/tracks | ticket 115 audio tracks; after #94 |
+| #95 | 2 tracks | skipped | overnight/tracks | Ticket 115 built (e792339 on overnight/tracks, draft PR 135) but held with #94: it is built on ticket 114's code (Disposition, language table) and cannot land without it. Fast tests pass on Linux; long tests and release_loop compile only on CI. Question: same as #94 (may 114 add its DESIGN.md caption tokens?); if yes, land PR 135 after CI is green. Last attempt: work/95 |
 | #41 | done | merged | review/wave-11 | ticket 091 in review/wave-11 |
 | #42 | done | merged | review/wave-11 | ticket 092 in review/wave-11 |
 | #43 | done | merged | review/wave-11 | ticket 093 in review/wave-11 |
