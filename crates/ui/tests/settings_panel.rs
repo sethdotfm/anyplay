@@ -617,7 +617,8 @@ fn row_sends_the_box_as_a_setting() {
 fn row_links_to_blackmagic_when_the_driver_is_missing() {
     let h = open(with_plugin(PluginState::NotInstalled, false), W1440);
     assert!(!texts(&h).contains(&labels::DECKLINK_NO_DRIVER.to_owned()));
-    assert!(h.query_by_label(labels::GET_DESKTOP_VIDEO).is_none());
+    // The driver comes first, so its download button shows even when it is there.
+    assert!(h.query_by_label(labels::GET_DESKTOP_VIDEO).is_some());
 
     let mut h = open(with_plugin(PluginState::NotInstalled, true), W1440);
     assert!(texts(&h).contains(&labels::DECKLINK_NO_DRIVER.to_owned()));
@@ -675,7 +676,8 @@ fn output_row_shows_only_with_the_plugin_installed() {
 
 #[test]
 fn output_list_picks_a_card_and_mode() {
-    let mut h = open(with_outputs(), W1440);
+    // The plugin rows are the last rows, so the list needs room under them.
+    let mut h = open(with_outputs(), [1440.0, 1400.0]);
     let button = painted(&h, labels::NO_OUTPUT).center();
     press_at(&mut h, button);
     assert!(h.state().view.output_open);
@@ -767,9 +769,10 @@ fn ndi_row_sends_the_box_as_a_setting() {
 fn ndi_row_links_to_ndi_when_the_runtime_is_missing() {
     let h = open(with_ndi(PluginState::NotInstalled, false), W1440);
     assert!(!texts(&h).contains(&labels::NDI_NO_RUNTIME.to_owned()));
-    assert!(h.query_by_label(labels::GET_NDI_TOOLS).is_none());
+    assert!(h.query_by_label(labels::GET_NDI_TOOLS).is_some());
 
-    let mut h = open(with_ndi(PluginState::NotInstalled, true), W1440);
+    // The NDI row is the last one, so the button needs a taller window to be pressed.
+    let mut h = open(with_ndi(PluginState::NotInstalled, true), [1440.0, 1400.0]);
     assert!(texts(&h).contains(&labels::NDI_NO_RUNTIME.to_owned()));
     let link = h.get_by_label(labels::GET_NDI_TOOLS).rect();
     h.hover_at(link.center());
@@ -825,5 +828,45 @@ fn ndi_format_shows_codec_bandwidth_and_rate() {
     assert_eq!(
         labels::ndi_format(true, 30000.0 / 1001.0, false),
         "NDI HX  \u{2009}  29.97 fps  \u{2009}  HIGHEST"
+    );
+}
+
+#[test]
+fn plugin_rows_say_what_they_do_and_what_comes_first() {
+    let shown = texts(&open(with_plugin(PluginState::NotInstalled, false), W1440));
+    for line in [labels::DECKLINK_HELP, labels::NDI_HELP] {
+        assert!(shown.contains(&line.to_owned()), "{line}: {shown:?}");
+    }
+}
+
+#[test]
+fn unpublished_plugin_reads_not_available_and_takes_no_press() {
+    let mut h = open(with_plugin(PluginState::NotAvailable, false), W1440);
+    let shown = texts(&h);
+    assert!(
+        shown.contains(&labels::NOT_AVAILABLE.to_owned()),
+        "{shown:?}"
+    );
+    assert!(
+        shown.contains(&labels::PLUGIN_NOT_PUBLISHED.to_owned()),
+        "{shown:?}"
+    );
+    let on = h
+        .query_all_by_label(labels::ON)
+        .map(|n| n.rect())
+        .max_by(|a, b| a.top().total_cmp(&b.top()))
+        .expect("ON");
+    h.hover_at(on.center());
+    h.run();
+    h.drag_at(on.center());
+    h.run();
+    h.drop_at(on.center());
+    h.run();
+    assert!(
+        !h.state()
+            .actions
+            .contains(&Action::SetSetting(Setting::InstallDecklink(true))),
+        "{:?}",
+        h.state().actions
     );
 }

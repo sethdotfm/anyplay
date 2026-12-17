@@ -304,6 +304,7 @@ labels! {
         OUTPUT = "OUTPUT";
         NO_OUTPUT = "NO OUTPUT";
         NOT_INSTALLED = "NOT INSTALLED";
+        NOT_AVAILABLE = "NOT AVAILABLE";
         INSTALLING = "INSTALLING";
         INSTALLED = "INSTALLED";
         FAILED = "FAILED";
@@ -325,6 +326,9 @@ labels! {
         ZONE_KEEPS_FILE = "Keeps the current file open.";
         ANYPLAY = "AnyPlay";
         DECKLINK_NO_DRIVER = "Blackmagic Desktop Video is not installed.";
+        DECKLINK_HELP = "Shows DeckLink input in VIDEO IN and OUTPUT. Install Blackmagic Desktop Video first, then set ON.";
+        NDI_HELP = "Shows NDI input in VIDEO IN. Install NDI Tools first, then set ON.";
+        PLUGIN_NOT_PUBLISHED = "No plugin is available to install in this build.";
         NDI_NO_RUNTIME = "The NDI runtime is not installed.";
         // The attribution line that the NDI SDK license asks for. Not an STE sentence.
         NDI_TRADEMARK = "NDI\u{ae} is a registered trademark of Vizrt NDI AB.";
