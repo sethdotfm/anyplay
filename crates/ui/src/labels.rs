@@ -63,6 +63,7 @@ labels! {
         SHORTCUTS = "SHORTCUTS";
         FULLSCREEN = "FULLSCREEN";
         METER_OVERLAY = "METERS";
+        SCOPE_OVERLAY = "SCOPES";
         META_FORMAT = "FORMAT";
         META_TAGS = "TAGS";
         META_DISPOSITION = "DISPOSITION";
@@ -333,6 +334,7 @@ labels! {
         COLOR_NOTE = "Uses the display profile.";
         HELP_CAP_IN = "Drag to set IN. Press to type a timecode. Press two times to reset.";
         HELP_CAP_OUT = "Drag to set OUT. Press to type a timecode. Press two times to reset.";
+        HELP_PIN = "Keeps the band in view.";
         HELP_SPEED = "Press: next speed. Hold or drag: set the speed on a dial. Press two times: set 1.00\u{00d7}.";
         HELP_CAMERA_MAC = "Open System Settings, then Privacy and Security, then Camera.";
         HELP_CAMERA_WINDOWS = "Open Settings, then Privacy and security, then Camera.";

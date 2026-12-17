@@ -27,6 +27,7 @@ at
 audio
 available
 background
+band
 bars
 bff
 blackmagic

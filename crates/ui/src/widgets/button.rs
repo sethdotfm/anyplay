@@ -22,6 +22,8 @@ pub enum Icon {
     Fullscreen,
     /// The same brackets pointing inward: leave fullscreen.
     FullscreenLeave,
+    /// An upright push pin: keep the fullscreen band on.
+    Pin,
 }
 
 impl Icon {
@@ -43,6 +45,12 @@ impl Icon {
             Icon::Loop => loop_polygons(),
             Icon::Fullscreen => bracket_polygons(8.0),
             Icon::FullscreenLeave => bracket_polygons(3.0),
+            // Head, collar and needle: three convex pieces for `convex_polygon`.
+            Icon::Pin => vec![
+                vec![(-3.0, -8.0), (3.0, -8.0), (3.0, -2.0), (-3.0, -2.0)],
+                vec![(-3.0, -2.0), (3.0, -2.0), (7.0, 2.0), (-7.0, 2.0)],
+                vec![(-1.0, 2.0), (1.0, 2.0), (0.0, 9.0)],
+            ],
         }
     }
 }
@@ -240,6 +248,7 @@ pub struct Button<'a> {
     current: bool,
     enabled: bool,
     key_hint: Option<&'a str>,
+    help: Option<&'a str>,
     icon: Option<Icon>,
     width: Option<f32>,
     elide: Elide,
@@ -267,6 +276,7 @@ impl<'a> Button<'a> {
             current: false,
             enabled: true,
             key_hint: None,
+            help: None,
             icon: None,
             width: None,
             elide: Elide::None,
@@ -358,6 +368,13 @@ impl<'a> Button<'a> {
     /// Key names for the hover text, for example from `labels::KEY_HOME`.
     pub fn key_hint(mut self, key_hint: &'a str) -> Self {
         self.key_hint = Some(key_hint);
+        self
+    }
+
+    /// A sentence under the name in the hover text, for a button whose name alone does not say
+    /// what it does.
+    pub fn help(mut self, help: &'a str) -> Self {
+        self.help = Some(help);
         self
     }
 
@@ -533,11 +550,24 @@ impl<'a> Button<'a> {
 
         // An icon or a cut label does not show the whole label, so the hover text has it.
         let hidden = self.icon.is_some() || self.caption.is_some() || cut;
-        let response = match (self.key_hint, hidden) {
-            (Some(hint), true) => response.on_hover_text(format!("{} ({hint})", self.label)),
-            (Some(hint), false) => response.on_hover_text(hint),
-            (None, true) => response.on_hover_text(self.label),
-            (None, false) => response,
+        let hover = match (self.key_hint, hidden) {
+            (Some(hint), true) => Some(format!("{} ({hint})", self.label)),
+            (Some(hint), false) => Some(hint.to_owned()),
+            (None, true) => Some(self.label.to_owned()),
+            (None, false) => None,
+        };
+        let hover = match (hover, self.help) {
+            (Some(mut h), Some(help)) => {
+                h.push('\n');
+                h.push_str(help);
+                Some(h)
+            }
+            (None, Some(help)) => Some(help.to_owned()),
+            (h, None) => h,
+        };
+        let response = match hover {
+            Some(text) => response.on_hover_text(text),
+            None => response,
         };
         Outcome {
             response,
