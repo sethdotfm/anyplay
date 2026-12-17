@@ -39,12 +39,17 @@ fn probed(name: &str) -> (Vec<String>, Vec<String>, String) {
 /// Opens the file with no window and no sound device, plays 1 s, and checks that no fault came
 /// and that every audio channel shows a level. Returns the number of audio channels.
 fn play_one_second(name: &str, want_audio: bool) -> usize {
+    play_file(name, &media(name), want_audio).0
+}
+
+/// As `play_one_second` for any path. Also returns the frame number that the readout shows.
+fn play_file(name: &str, path: &Path, want_audio: bool) -> (usize, Option<u64>) {
     let mut s = Session::with_tools(
         Box::new(|| MpvPlayer::headless(&Options::null()).map(|p| Box::new(p) as Box<dyn Player>)),
         std::sync::Arc::new(anyplay_app::measure::RealTools::locate(None)),
         None,
     );
-    s.open(&media(name));
+    s.open(path);
     let t0 = Instant::now();
     while !matches!(s.state(), State::Ready { .. }) {
         assert!(
@@ -88,9 +93,10 @@ fn play_one_second(name: &str, want_audio: bool) -> usize {
             assert!(!c.silent, "{name}: channel {} has no signal", i + 1);
         }
     }
+    let frame = vm.transport.frame_number;
     s.close();
     s.wait_released(Duration::from_secs(2));
-    channels
+    (channels, frame)
 }
 
 fn check(name: &str, video: Option<&str>, audio: Option<&str>, container: &str) {
@@ -172,4 +178,42 @@ fn every_sample_plays_without_cannot_play() {
         }
     }
     assert!(bad.is_empty(), "these samples did not play: {bad:?}");
+}
+
+/// A Matroska file with one keyframe. Opening it must not lose the frames after the keyframe:
+/// the tap start makes mpv reselect the audio track, and its demuxer then refreshes with a seek.
+#[test]
+#[ignore = "long"]
+fn mkv_with_one_keyframe_plays_every_frame() {
+    // The bundled ffmpeg has no lavfi sources and is on PATH on Windows: the clip needs the full build.
+    let ffmpeg = std::env::var_os("ANYPLAY_REF_FFMPEG")
+        .map_or_else(|| PathBuf::from("ffmpeg"), PathBuf::from);
+    let dir = std::env::temp_dir().join(format!("anyplay-one-key-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("one_key.mkv");
+    let made = std::process::Command::new(&ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=30",
+        ])
+        .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"])
+        .args([
+            "-t", "3", "-c:v", "libvpx", "-g", "1000", "-c:a", "vorbis", "-strict", "-2", "-ac",
+            "2",
+        ])
+        .arg(&path)
+        .status()
+        .expect("ffmpeg");
+    assert!(made.success(), "ffmpeg could not make the clip");
+    let (_, frame) = play_file("one_key.mkv", &path, true);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        frame.is_some_and(|n| n > 20),
+        "the frame number did not move past 20: {frame:?}"
+    );
 }
