@@ -34,6 +34,7 @@ const DELAY_LOADED: &[(&str, &str)] = &[
     ("mpv", LIBMPV),
     ("raw_r", "libraw_r.dll"),
     ("heif", "libheif.dll"),
+    ("srt", "libsrt.dll"),
 ];
 /// Set at compile time of the packaged exe: `main` then requires `runtime\`.
 const PACKAGED_ENV: &str = "ANYPLAY_PACKAGED";
@@ -67,6 +68,9 @@ const SYSTEM_DLLS: &[&str] = &[
     "dwrite.dll",
     "secur32.dll",
     "crypt32.dll",
+    // Schannel (TLS for RTMPS) and libsrt.
+    "ncrypt.dll",
+    "wsock32.dll",
     "setupapi.dll",
     "version.dll",
     "imm32.dll",
@@ -680,7 +684,8 @@ fn rustflags(res: &Path) -> String {
     .join("\x1f")
 }
 
-/// `msvc` holds `lib\` (the lib.exe import libraries) and `include\` (the deps headers).
+/// `msvc` holds `lib\` (the lib.exe import libraries: mpv, srt, raw_r, heif) and `include\`
+/// (the deps headers).
 fn build_env(msvc: &Path) -> Vec<(&'static str, OsString)> {
     vec![
         ("ANYPLAY_REQUIRE_MPV", "1".into()),
@@ -925,6 +930,7 @@ mod tests {
         "libheif.dll",
         "libmpv-2.dll",
         "libraw_r.dll",
+        "libsrt.dll",
         "swresample-7.dll",
         "swscale-10.dll",
     ];
@@ -1024,7 +1030,7 @@ mod tests {
         assert!(parts.contains(&"-Clink-arg=/ENTRY:mainCRTStartup"));
         assert!(parts.contains(&"-Ctarget-feature=+crt-static"));
         assert!(parts.contains(&"-Clink-arg=C:\\a b\\anyplay.res"));
-        for dll in ["libmpv-2.dll", "libraw_r.dll", "libheif.dll"] {
+        for dll in ["libmpv-2.dll", "libraw_r.dll", "libheif.dll", "libsrt.dll"] {
             assert!(
                 parts.contains(&format!("-Clink-arg=/DELAYLOAD:{dll}").as_str()),
                 "{dll}"
@@ -1307,7 +1313,7 @@ mod tests {
         // The loader compares names without case.
         let upper = image_with_delay(
             &["kernel32.dll"],
-            &["LIBMPV-2.DLL", "LIBRAW_R.DLL", "LibHeif.dll"],
+            &["LIBMPV-2.DLL", "LIBRAW_R.DLL", "LibHeif.dll", "LIBSRT.DLL"],
         );
         assert_eq!(check_delay_load(&upper), Ok(()));
         // Every deps DLL that the exe links is delay-loaded, not only libmpv.

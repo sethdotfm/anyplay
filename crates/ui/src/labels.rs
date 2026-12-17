@@ -400,6 +400,48 @@ labels! {
         SIDE_RIGHT = "RIGHT";
     }
 
+    // OPEN STREAM and the stream facts (SPEC 5.5).
+    STREAMS {
+        OPEN_STREAM = "OPEN STREAM";
+        STREAM = "STREAM";
+        URL = "URL";
+        RECENT = "RECENT";
+        CALLER = "CALLER";
+        LISTENER = "LISTENER";
+        PULL = "PULL";
+        LISTEN = "LISTEN";
+        UDP = "UDP";
+        TCP = "TCP";
+        LATENCY = "LATENCY";
+        MS = "ms";
+        STREAM_ID = "STREAM ID";
+        PASSPHRASE = "PASSPHRASE";
+        TRANSPORT = "TRANSPORT";
+        PROTOCOL = "PROTOCOL";
+        REMOTE_ADDRESS = "REMOTE ADDRESS";
+        ROUND_TRIP = "ROUND TRIP";
+        PACKET_LOSS = "PACKET LOSS";
+        RETRANSMITTED = "RETRANSMITTED";
+        LOSS = "LOSS";
+        SRT = "SRT";
+        RTSP = "RTSP";
+        RTMP = "RTMP";
+        RTMPS = "RTMPS";
+        WAITING_FOR_SENDER = "WAITING FOR SENDER";
+        CONNECTING = "CONNECTING";
+        // The thin space between two spaces is SEPARATOR: the rule plugin draws a vertical rule there.
+        NEXT_TRY_IN = "NO SIGNAL  \u{2009}  NEXT TRY IN {n} s";
+        STREAM_ERR_EMPTY = "TYPE A URL.";
+        STREAM_ERR_PROTOCOL = "USE SRT, RTSP, RTMP OR RTMPS.";
+        STREAM_ERR_HOST = "THE URL HAS NO HOST.";
+        STREAM_ERR_PORT = "THE URL HAS NO PORT.";
+        STREAM_ERR_BAD_PORT = "USE A PORT FROM 1 TO 65535.";
+        STREAM_ERR_PATH = "THE URL HAS NO APP NAME.";
+        STREAM_ERR_PASSPHRASE = "USE A PASSPHRASE OF 10 TO 79 CHARACTERS.";
+        STREAM_ERR_VALUE = "THE VALUE OF {key} IS NOT CORRECT.";
+        STREAM_ERR_REPEATED = "{key} IS IN THE URL MORE THAN ONE TIME.";
+    }
+
     // Key names for hover text (SPEC 4.3, 7.1).
     KEYS {
         KEY_SPACE = "Space";
@@ -448,10 +490,12 @@ pub const fn modifier() -> &'static str {
 
 /// Every label, for the tests.
 pub fn all() -> impl Iterator<Item = (&'static str, &'static str)> {
-    [BUTTONS, STATES, CAPTIONS, LINES, SCOPES, GEOMETRY, KEYS]
-        .into_iter()
-        .flatten()
-        .copied()
+    [
+        BUTTONS, STATES, CAPTIONS, LINES, SCOPES, GEOMETRY, STREAMS, KEYS,
+    ]
+    .into_iter()
+    .flatten()
+    .copied()
 }
 
 /// Joins key names with "+", for example `shortcut(&[modifier(), KEY_O])`.
@@ -653,4 +697,9 @@ pub fn ndi_format(hx: bool, fps: f64, lowest: bool) -> String {
 /// The measured rate after the nominal one in the FRAME RATE cell: "  \u{2009}  25.0".
 pub fn measured_rate_suffix(measured: &str) -> String {
     format!("{SEPARATOR}{measured}")
+}
+
+/// NO SIGNAL, a rule, then "NEXT TRY IN 4 s".
+pub fn next_try_in(seconds: u64) -> String {
+    NEXT_TRY_IN.replace("{n}", &seconds.to_string())
 }

@@ -110,6 +110,8 @@ pub enum Action {
     SetScopeKind(anyplay_scopes::ScopeKind),
     /// OVERLAY in the SCOPES tab, or the S key: show or hide the scope on the picture.
     SetScopeOverlay(bool),
+    /// OPEN in the OPEN STREAM panel. `Debug` masks the passphrase.
+    OpenStream(anyplay_stream::StreamSpec),
 }
 
 /// One change from the settings in the top bar (SPEC 7.3, 7.12).

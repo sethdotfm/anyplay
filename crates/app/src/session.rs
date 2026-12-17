@@ -7,12 +7,14 @@ use crate::info::{self, Facts};
 use crate::live::{self, Capture, Memory, Selection};
 use crate::measure::{HeaderProbe, Measure, NoTools, Tools, Wake};
 use crate::photo::{PhotoHeader, PhotoReader};
+use crate::stream::{StreamCtx, StreamStats};
 use crate::transport::{Cmd, TimeBase, TransportState, snap_rate};
 use anyplay_capture::{Camera, Devices, Media, Mode, Pending, Permission, Requester};
 use anyplay_meters::range::{Gated, RangeLoudness, Span};
 use anyplay_player::live::{LiveError, LiveRequest, Permissions};
 use anyplay_player::video_info::{LiveRate, VideoReport};
 use anyplay_probe::{MediaInfo, start_timecode};
+use anyplay_stream::StreamSpec;
 use anyplay_ui::action::Action;
 use anyplay_ui::model::{
     FactStrip, Fault, FaultEvent, FaultKind, Job, Mark, Range, Selector, Tabs,
@@ -153,6 +155,10 @@ pub trait Player {
     fn set_lut(&mut self, _path: Option<&std::path::Path>) {}
     /// Zoom (1 is fit) and the video point at the middle of the view, 0 to 1 on each axis.
     fn set_framing(&mut self, _zoom: f64, _center: (f64, f64)) {}
+    /// A network stream's numbers. `None` for a file and a camera.
+    fn stream_stats(&self) -> Option<StreamStats> {
+        None
+    }
     fn release(self: Box<Self>) -> Option<JoinHandle<()>>;
 }
 
@@ -160,6 +166,9 @@ pub type Factory = Box<dyn FnMut() -> Result<Box<dyn Player>, String>>;
 
 /// Makes the player of a camera session. The permissions were checked before.
 pub type LiveFactory = Box<dyn FnMut(&LiveRequest, Permissions) -> Result<Box<dyn Player>, String>>;
+
+/// Makes and loads the player of one connection of a network stream.
+pub type StreamFactory = Box<dyn FnMut(&StreamSpec) -> Result<Box<dyn Player>, String>>;
 
 /// The device that the session opened last.
 #[derive(Clone, Debug)]
@@ -188,6 +197,9 @@ struct LiveCtx {
     video_fault: Option<LiveError>,
     /// The one clock of every live time.
     clock: LiveClock,
+    /// The open network stream, across its reconnects.
+    stream: Option<StreamCtx>,
+    stream_factory: Option<StreamFactory>,
 }
 
 pub struct Session {
@@ -312,6 +324,8 @@ impl Session {
                 memory: Memory::default(),
                 video_fault: None,
                 clock: LiveClock::system(),
+                stream: None,
+                stream_factory: None,
             },
             photo: PhotoCtx {
                 reader: crate::photo::system_reader(),
@@ -343,6 +357,12 @@ impl Session {
     pub fn with_live(mut self, capture: Arc<dyn Capture>, factory: LiveFactory) -> Self {
         self.live.capture = capture;
         self.live.factory = Some(factory);
+        self
+    }
+
+    /// How a network stream's player is made.
+    pub fn with_streams(mut self, factory: StreamFactory) -> Self {
+        self.live.stream_factory = Some(factory);
         self
     }
 
@@ -603,6 +623,7 @@ impl Session {
     /// Runs the release steps. The state is Empty when this returns.
     pub fn close(&mut self) {
         self.release();
+        self.live.stream = None;
         self.live.current = None;
         self.live.video_fault = None;
         self.state = State::Empty;
@@ -656,6 +677,7 @@ impl Session {
         self.audio.clear();
         self.forget_file();
         self.transient.clear();
+        self.live.stream = None;
         self.live.current = None;
         self.live.video_fault = None;
         let path = path.to_path_buf();
@@ -725,7 +747,18 @@ impl Session {
                         // The player position counts from this frame, so the clock does.
                         self.live.clock.start(None);
                         self.state = State::Live(LiveState::Ready);
+                        let clock = self.stream_clock();
+                        if let Some(s) = self.live.stream.as_mut() {
+                            s.playing(clock);
+                        }
                         changed = true;
+                    }
+                    (PlayerEvent::LiveFailed(e), LiveState::Opening | LiveState::Ready)
+                        if self.live.stream.is_some() =>
+                    {
+                        self.stream_lost(e.to_string(), Instant::now());
+                        changed = true;
+                        break;
                     }
                     (PlayerEvent::LiveFailed(e), LiveState::Opening)
                         if self.audio_can_run_alone(&e) =>
@@ -1125,6 +1158,7 @@ impl Session {
 
     fn reset_for_open(&mut self) {
         self.release();
+        self.live.stream = None;
         self.first_frame = None;
         self.time = TimeBase::default();
         self.audio.clear();
@@ -1291,6 +1325,85 @@ impl Session {
     fn fail_live(&mut self, e: LiveError) {
         self.release();
         self.state = State::Live(LiveState::Failed(e));
+    }
+
+    /// OPEN STREAM: closes the session and connects. A failed connect is a dropout like any
+    /// other: the stream tries again after the backoff.
+    pub fn open_stream(&mut self, spec: StreamSpec) {
+        self.reset_for_open();
+        self.live.current = None;
+        self.live.video_fault = None;
+        self.live.stream = Some(StreamCtx::new(spec));
+        self.connect_stream(Instant::now());
+    }
+
+    fn connect_stream(&mut self, now: Instant) {
+        let Some(ctx) = self.live.stream.as_mut() else {
+            return;
+        };
+        ctx.connecting();
+        let spec = ctx.spec().clone();
+        let made = match self.live.stream_factory.as_mut() {
+            Some(make) => make(&spec),
+            None => Err("no stream player".to_owned()),
+        };
+        match made {
+            Ok(player) => {
+                self.player = Some(player);
+                self.opened_at = Some(Instant::now());
+                self.state = State::Live(LiveState::Opening);
+            }
+            Err(e) => {
+                self.state = State::Live(LiveState::Opening);
+                self.stream_lost(e, now);
+            }
+        }
+    }
+
+    /// The connection ended: free the player, note the NO SIGNAL, wait for the next try.
+    fn stream_lost(&mut self, reason: String, now: Instant) {
+        let clock = self.stream_clock();
+        self.release();
+        if let Some(s) = self.live.stream.as_mut() {
+            // The reason can quote an RTSP or RTMP URL with its password, so it is not printed.
+            eprintln!("stream: {} ended", s.spec().display_url());
+            s.lost(clock, now, reason);
+        }
+        self.state = State::Live(LiveState::Opening);
+    }
+
+    /// The live clock now. A stream carries no timecode, so its clock is the time of day,
+    /// with or without a picture.
+    fn stream_clock(&self) -> f64 {
+        self.live.clock.time_of_day()
+    }
+
+    /// Starts the next try when it is due, and reads the stream's numbers. Returns true when
+    /// the view changed. Call once a frame.
+    pub fn poll_stream(&mut self, now: Instant) -> bool {
+        let Some(s) = self.live.stream.as_ref() else {
+            return false;
+        };
+        if s.retry_due(now) {
+            self.connect_stream(now);
+            return true;
+        }
+        let clock = self.stream_clock();
+        let stats = self.player.as_ref().and_then(|p| p.stream_stats());
+        if let (Some(s), Some(stats)) = (self.live.stream.as_mut(), stats) {
+            s.sample(clock, stats);
+        }
+        // The NO SIGNAL count down moves each second.
+        self.live.stream.as_ref().is_some_and(StreamCtx::is_lost)
+    }
+
+    pub fn stream(&self) -> Option<&StreamCtx> {
+        self.live.stream.as_ref()
+    }
+
+    /// The live clock now, for the stream facts.
+    pub fn live_clock_now(&self) -> f64 {
+        self.stream_clock()
     }
 
     /// The three selectors of the live input bar, from the lists and the device in use.

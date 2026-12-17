@@ -10,6 +10,8 @@ pub mod options;
 pub mod photo;
 pub mod render;
 pub mod scope_frame;
+pub mod srt;
+pub mod stream;
 pub mod stream_cb;
 pub(crate) mod sys;
 pub mod tap;

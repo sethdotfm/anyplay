@@ -14,6 +14,7 @@ anyplay-capture = { path = "../capture" }
 anyplay-meters = { path = "../meters" }
 anyplay-photo = { path = "../photo" }
 anyplay-probe = { path = "../probe" }
+anyplay-stream = { path = "../stream" }
 glow = "0.17"
 
 [dev-dependencies]

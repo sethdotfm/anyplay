@@ -143,6 +143,10 @@ fn settings_round_trip() {
             tolerance_tenths: 5,
             true_peak_tenths: -30,
         },
+        recent_streams: vec![
+            "srt://10.0.0.2:9000".into(),
+            "rtsp://10.0.0.3:554/live".into(),
+        ],
     };
     let dv = devices();
     let mut m = Memory::default();

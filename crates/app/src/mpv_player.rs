@@ -9,6 +9,8 @@ use crate::session::{PictureInfo, Player, PlayerEvent};
 use crate::transport::{self, Cmd, TransportState};
 use crate::video::Surface;
 use anyplay_player::live::{LiveRequest, OPEN_TIMEOUT, Permissions};
+use anyplay_player::srt::SrtReceiver;
+use anyplay_player::stream::StreamRequest;
 use anyplay_player::video_info::{
     DropCounter, Fault as LogFault, FaultTracker, LiveRate, RateMeter, VideoReport, read_video_info,
 };
@@ -16,6 +18,7 @@ use anyplay_player::{
     Core, Event, Options, TapSession, TrackKind, Transport, Watched, watch_for_display,
     watched_audio_position,
 };
+use anyplay_stream::{Protocol, StreamSpec};
 use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -58,6 +61,9 @@ pub struct MpvPlayer {
     faults: Vec<PlayerFault>,
     t0: Instant,
     live: Option<Live>,
+    /// A network stream: its protocol, and for SRT the receiver that feeds the core.
+    stream: Option<Protocol>,
+    srt: Option<SrtReceiver>,
     /// Deleted once the core is gone, so only a crashed run leaves it.
     mpv_log: Option<crate::crash::MpvLog>,
     /// The develop of an open photo (SPEC 4.1). Its failure is reported once.
@@ -119,6 +125,73 @@ impl MpvPlayer {
         });
     }
 
+    /// A network stream in the window (SPEC 5.5): live mode with the stream's own options.
+    /// `base` gives the outputs and the settings; the low-latency profile replaces the rest.
+    pub fn windowed_stream(
+        spec: &StreamSpec,
+        base: &Options,
+        surface: &Surface,
+        ctx: &egui::Context,
+    ) -> Result<Self, String> {
+        let (srt, request) = Self::stream_request(spec)?;
+        let options = Options {
+            extra: request.options().extra,
+            ..base.clone()
+        };
+        let mut p = Self::windowed(&options, surface, ctx)?;
+        p.set_stream(spec, srt, &request)?;
+        Ok(p)
+    }
+
+    /// A network stream with no window, with the caller's outputs (`VideoOut::Null`).
+    pub fn headless_stream(spec: &StreamSpec, base: &Options) -> Result<Self, String> {
+        let (srt, request) = Self::stream_request(spec)?;
+        let options = Options {
+            extra: request.options().extra,
+            ..base.clone()
+        };
+        let mut p = Self::create(&options, None)?;
+        p.set_stream(spec, srt, &request)?;
+        Ok(p)
+    }
+
+    fn stream_request(spec: &StreamSpec) -> Result<(Option<SrtReceiver>, StreamRequest), String> {
+        let srt = match spec.protocol {
+            Protocol::Srt => Some(SrtReceiver::start(spec)?),
+            _ => None,
+        };
+        let request = StreamRequest::new(spec, srt.as_ref().map(|r| r.url()).as_deref());
+        Ok((srt, request))
+    }
+
+    fn set_stream(
+        &mut self,
+        spec: &StreamSpec,
+        srt: Option<SrtReceiver>,
+        request: &StreamRequest,
+    ) -> Result<(), String> {
+        anyplay_player::stream::prepare(&self.core, spec.protocol).map_err(|e| e.to_string())?;
+        let granted = Permissions {
+            camera: anyplay_capture::Permission::Granted,
+            audio: anyplay_capture::Permission::Granted,
+        };
+        self.live = Some(Live {
+            watch: Watch::new(
+                request.live.wanted,
+                granted,
+                Instant::now(),
+                request.open_timeout(),
+            ),
+            first_frame_at: None,
+        });
+        self.stream = Some(spec.protocol);
+        self.srt = srt;
+        // The crash report names the stream without its password.
+        crate::crash::set_open_file(Some(Path::new(&spec.display_url())));
+        self.pending_load = Some(PathBuf::from(&request.live.url));
+        self.start_pending_load()
+    }
+
     /// No window: use options with `VideoOut::Null`. The caller polls on its own clock.
     pub fn headless(options: &Options) -> Result<Self, String> {
         Self::create(options, None)
@@ -154,6 +227,8 @@ impl MpvPlayer {
             faults: Vec::new(),
             t0: Instant::now(),
             live: None,
+            stream: None,
+            srt: None,
             mpv_log,
             photo: None,
             photo_failed: false,
@@ -344,6 +419,19 @@ impl Player for MpvPlayer {
         out
     }
 
+    fn stream_stats(&self) -> Option<crate::stream::StreamStats> {
+        self.stream?;
+        let rate = |name| self.core.property_f64(name);
+        let bit_rate = match (rate("video-bitrate"), rate("audio-bitrate")) {
+            (None, None) => None,
+            (v, a) => Some(v.unwrap_or(0.0) + a.unwrap_or(0.0)),
+        };
+        Some(crate::stream::StreamStats {
+            bit_rate,
+            srt: self.srt.as_ref().map(SrtReceiver::stats),
+        })
+    }
+
     fn keep_alpha(&mut self) {
         let option = self.core.property_string("hwdec");
         let current = self.core.property_string("hwdec-current");
@@ -532,8 +620,12 @@ impl Player for MpvPlayer {
     }
 
     fn release(mut self: Box<Self>) -> Option<JoinHandle<()>> {
-        // Readers first: nothing then waits on a core that is going away.
+        // Readers first: nothing then waits on a core that is going away. The SRT receiver ends
+        // the stream callback's read, so mpv's demuxer thread is not left waiting on it.
         self.tap = None;
+        if let Some(srt) = self.srt.take() {
+            srt.stop();
+        }
         let _ = self.core.unload();
         crate::crash::set_open_file(None);
         let this = *self;

@@ -266,6 +266,8 @@ fn view_model_covers_spec() {
         shortcuts,       // 7.12: the rows of the shortcuts panel
         scopes,          // 7.16: the scope of the displayed picture
         loudness_target, // 6.2: the target in use, with its cautions
+        stream,          // 5.5: a network stream and its status
+        recent_streams,  // 5.5: OPEN STREAM's recent URLs
     } = testing::faulty_file();
     let _ = (
         session,
@@ -294,6 +296,8 @@ fn view_model_covers_spec() {
         shortcuts,
         scopes,
         loudness_target,
+        stream,
+        recent_streams,
     );
 
     let Tabs {

@@ -11,6 +11,7 @@ members = [
     "crates/ndi",
     "crates/photo",
     "crates/aja",
+    "crates/stream",
     "crates/ui",
     "crates/app",
     "xtask",

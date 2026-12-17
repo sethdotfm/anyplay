@@ -18,6 +18,7 @@ pub mod scope_overlay;
 pub mod scopes_tab;
 pub mod settings_panel;
 pub mod shortcuts;
+pub mod stream_panel;
 pub mod tabs;
 pub mod timeline;
 pub mod top_bar;

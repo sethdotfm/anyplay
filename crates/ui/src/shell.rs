@@ -88,6 +88,8 @@ pub struct ViewState {
     pub meter_height: Option<f32>,
     /// The timecode field of an IN or OUT cap, open on the timeline.
     pub cap_field: Option<crate::panels::timeline::CapField>,
+    /// The OPEN STREAM panel under OPEN.
+    pub stream_form: crate::panels::stream_panel::StreamForm,
 }
 
 /// The meter section height for a right column `right_height` tall: the bars keep their minimum

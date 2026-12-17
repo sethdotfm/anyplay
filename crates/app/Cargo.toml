@@ -26,6 +26,7 @@ anyplay-photo = { path = "../photo" }
 anyplay-probe = { path = "../probe" }
 anyplay-scopes = { path = "../scopes" }
 anyplay-player = { path = "../player" }
+anyplay-stream = { path = "../stream" }
 anyplay-ui = { path = "../ui" }
 eframe = { version = "0.38", default-features = false, features = ["glow"] }
 # Native open dialog. Both target OSes use the system dialog; no extra backend is pulled in.

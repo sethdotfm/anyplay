@@ -6,6 +6,7 @@ use crate::session::{Factory, Player};
 use anyplay_meters::model::Ballistics as MeterBallistics;
 use anyplay_meters::targets::{Preset, Target};
 use anyplay_player::{Core, Options};
+use anyplay_stream::{RecentUrls, StreamSpec};
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
@@ -52,6 +53,9 @@ pub struct Settings {
     pub output: Option<String>,
     /// INSTALL NDI PLUGIN is checked. The plugin installs and runs only while it is.
     pub ndi: bool,
+    /// OPEN STREAM's list, newest first. Never a passphrase or a password: each URL is the
+    /// stream's `recent_url`, and a loaded entry is cleaned again.
+    pub recent_streams: Vec<String>,
 }
 
 fn ballistics_word(b: Ballistics) -> &'static str {
@@ -250,6 +254,19 @@ impl Settings {
                 })
                 .unwrap_or_default(),
             custom_target: custom_target_from_json(v.get("custom_target")),
+            recent_streams: RecentUrls::from_saved(
+                v.get("recent_streams")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            )
+            .urls()
+            .to_vec(),
         }
     }
 
@@ -537,6 +554,7 @@ impl Store {
                 "tolerance_tenths": settings.custom_target.tolerance_tenths,
                 "true_peak_tenths": settings.custom_target.true_peak_tenths,
             },
+            "recent_streams": settings.recent_streams,
             "live": memory.to_json(),
         }))
         .map_err(io::Error::other)?;
@@ -610,6 +628,17 @@ impl Persist {
         };
         if self.settings.meter_height != height {
             self.settings.meter_height = height;
+            self.save(memory);
+        }
+    }
+
+    /// OPEN STREAM ran: the URL goes to the top of the list, without its secrets.
+    pub fn stream_opened(&mut self, spec: &StreamSpec, memory: &Memory) {
+        let mut recent = RecentUrls::from_saved(self.settings.recent_streams.clone());
+        recent.push(spec);
+        let urls = recent.urls().to_vec();
+        if urls != self.settings.recent_streams {
+            self.settings.recent_streams = urls;
             self.save(memory);
         }
     }

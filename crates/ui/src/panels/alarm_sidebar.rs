@@ -116,6 +116,7 @@ pub fn occurrence_entry(vm: &ViewModel, o: &Occurrence) -> Entry {
         EventKind::PlayerDroppedFrames => labels::PLAYER_DROPPED_FRAMES,
         EventKind::DecodeError => labels::DECODE_ERROR,
         EventKind::OutOfTarget => labels::OUT_OF_TARGET,
+        EventKind::StreamNoSignal => labels::NO_SIGNAL,
     };
     let peak = o.peak_db.map(|p| {
         let unit = if o.kind == EventKind::TruePeak {
@@ -137,6 +138,7 @@ pub fn occurrence_entry(vm: &ViewModel, o: &Occurrence) -> Entry {
         EventKind::FramesMissingInFile
         | EventKind::PlayerDroppedFrames
         | EventKind::DecodeError => frames.unwrap_or_default(),
+        EventKind::StreamNoSignal => String::new(),
     };
     let start = timecode_at(&vm.transport, o.first_start);
     // The event has no end while it is active. A range shows only when the end differs from the

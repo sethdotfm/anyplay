@@ -123,6 +123,21 @@ cmake_build() { # name extra-args...
   cmake --build "$bld" -j "$JOBS"
   cmake --install "$bld"
 }
+build_mbedtls() {
+  fetch_git mbedtls
+  # shellcheck disable=SC2046
+  cmake_build mbedtls $(toml mbedtls.cmake | tr '\n' ' ')
+}
+build_srt() {
+  fetch_git srt
+  # The library by its path, so no other mbedTLS can be found instead. SRT needs only the
+  # crypto part; on Windows its CMake adds bcrypt for the entropy source.
+  # shellcheck disable=SC2046
+  cmake_build srt $(toml srt.cmake | tr '\n' ' ') \
+    -DSSL_INCLUDE_DIRS="$PREFIX/include" -DSSL_LIBRARY_DIRS="$PREFIX/lib" \
+    -DSSL_LIBRARIES="$PREFIX/lib/libmbedcrypto.a"
+  drop_private_libs srt
+}
 build_libplacebo() {
   local src="$WORK/src/libplacebo" want
   want="$(toml libplacebo.commit)"
@@ -218,7 +233,8 @@ install_output() {
   # cp -a keeps the version symlinks. Only runtime files go in: no headers, no .a.
   for lib in "$PREFIX"/lib/libav*.dylib "$PREFIX"/lib/libsw*.dylib "$PREFIX"/lib/libmpv*.dylib \
     "$PREFIX"/lib/libraw_r*.dylib "$PREFIX"/lib/libheif*.dylib \
-    "$PREFIX/lib/libanyplay_aja.dylib"; do
+    "$PREFIX/lib/libanyplay_aja.dylib" \
+    "$PREFIX"/lib/libsrt*.dylib; do
     cp -a "$lib" "$OUT/lib/"
   done
   # The photo crate compiles its LibRaw shim and checks libheif against these headers.
@@ -257,6 +273,8 @@ stamped libass build_libass
 stamped lcms2 build_lcms2
 stamped libplacebo build_libplacebo
 stamped dav1d build_dav1d
+stamped mbedtls build_mbedtls
+stamped srt build_srt
 stamped ffmpeg build_ffmpeg
 stamped mpv build_mpv
 stamped libraw build_libraw

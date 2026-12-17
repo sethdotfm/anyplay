@@ -137,6 +137,30 @@ cmake_build() { # name extra-args...
   cmake --build "$bld" -j "$JOBS"
   cmake --install "$bld"
 }
+build_mbedtls() {
+  fetch_git mbedtls
+  # shellcheck disable=SC2046
+  cmake_build mbedtls $(toml mbedtls.cmake | tr '\n' ' ')
+}
+build_srt() {
+  fetch_git srt
+  # The library by its path, so no other mbedTLS can be found instead. SRT needs only the
+  # crypto part; on Windows its CMake adds bcrypt for the entropy source.
+  # shellcheck disable=SC2046
+  cmake_build srt $(toml srt.cmake | tr '\n' ' ') \
+    -DSSL_INCLUDE_DIRS="$PREFIX/include" -DSSL_LIBRARY_DIRS="$PREFIX/lib" \
+    -DSSL_LIBRARIES="$PREFIX/lib/libmbedcrypto.a"
+  drop_private_libs srt
+  # Under LDFLAGS=-static, ld maps -lsrt to libsrt.a only; -l: names the import library and
+  # keeps it a library flag, which FFmpeg's configure puts after the test object.
+  python3 -I - "$PREFIX/lib/pkgconfig/srt.pc" <<'PY'
+import sys
+p = sys.argv[1]
+text = open(p).read()
+assert " -lsrt" in text, "srt.pc has no -lsrt"
+open(p, "w").write(text.replace(" -lsrt", " -l:libsrt.dll.a"))
+PY
+}
 build_libplacebo() {
   local src="$WORK/src/libplacebo" want
   want="$(toml libplacebo.commit)"
@@ -265,6 +289,10 @@ install_output() {
   make_import_lib "$OUT/bin/libheif.dll" "$OUT/lib" heif heif_get_version
   mkdir -p "$OUT/include"
   cp -R "$PREFIX/include/libraw" "$PREFIX/include/libheif" "$OUT/include/"
+  # The player links libsrt for its own SRT receiver (crates/player/build.rs looks for srt.lib).
+  cp "$PREFIX/bin/libsrt.dll" "$OUT/bin/"
+  "$TRIPLE-strip" --strip-unneeded "$OUT/bin/libsrt.dll"
+  make_import_lib "$OUT/bin/libsrt.dll" "$OUT/lib" srt srt_startup
   python3 -I - "$OUT" "$TARGET/deps/anyplay-deps-windows-x64.zip" <<'PY'
 import os, sys, zipfile
 root, archive = sys.argv[1:]
@@ -284,6 +312,8 @@ stamped libass build_libass
 stamped lcms2 build_lcms2
 stamped libplacebo build_libplacebo
 stamped dav1d build_dav1d
+stamped mbedtls build_mbedtls
+stamped srt build_srt
 stamped ffmpeg build_ffmpeg
 stamped mpv build_mpv
 stamped libraw build_libraw

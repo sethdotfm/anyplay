@@ -208,12 +208,17 @@ pub enum EventKind {
     DecodeError,
     /// The integrated loudness is outside the tolerance of the loudness target (SPEC 6.2).
     OutOfTarget,
+    /// A network stream stopped (SPEC 5.5). The range is from the stop to the first new frame.
+    StreamNoSignal,
 }
 
 impl EventKind {
     pub fn level(self) -> Level {
         match self {
-            EventKind::Clip | EventKind::TruePeak | EventKind::DecodeError => Level::Warning,
+            EventKind::Clip
+            | EventKind::TruePeak
+            | EventKind::DecodeError
+            | EventKind::StreamNoSignal => Level::Warning,
             EventKind::NoSignal | EventKind::FramesMissingInFile | EventKind::OutOfTarget => {
                 Level::Caution
             }
@@ -1253,6 +1258,10 @@ pub struct ViewModel {
     pub scopes: ScopesView,
     /// One row for each bound key, from the key table in `app`, for the shortcuts panel.
     pub shortcuts: Vec<ShortcutRow>,
+    /// A network stream is open (SPEC 5.5). `None` for a file and a camera.
+    pub stream: Option<StreamView>,
+    /// OPEN STREAM's list, newest first, never with a passphrase.
+    pub recent_streams: Vec<String>,
 }
 
 /// One line of the shortcuts panel.
@@ -1262,6 +1271,28 @@ pub struct ShortcutRow {
     pub what: String,
     /// The keys with their modifiers, for example "Cmd+W".
     pub keys: String,
+}
+
+/// Where a stream is: the live bar says it in place of the camera selectors.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StreamStatus {
+    #[default]
+    Connecting,
+    /// A listener with no sender yet. No deadline.
+    WaitingForSender,
+    Playing,
+    /// The stream stopped; the next connect try is in this many seconds.
+    NoSignal {
+        next_try_s: u64,
+    },
+}
+
+/// The stream part of live mode. The facts go into the FILE tab rows and the BIT RATE cell.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StreamView {
+    /// The URL with no secret.
+    pub url: String,
+    pub status: StreamStatus,
 }
 
 #[cfg(test)]

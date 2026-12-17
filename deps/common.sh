@@ -49,6 +49,28 @@ sys.exit(0 if got == want else "sha256 mismatch for %s: %s" % (path, got))' "$sh
   fi
 }
 
+fetch_git() { # name -> clones the pinned tag into $WORK/src/<name> and checks its commit
+  local name="$1" src="$WORK/src/$1" want
+  want="$(toml "$name.commit")"
+  if [ ! -d "$src/.git" ] || [ "$(git -C "$src" rev-parse HEAD)" != "$want" ]; then
+    rm -rf "$src"
+    git clone --quiet --branch "$(toml "$name.tag")" --depth 1 --recurse-submodules \
+      --shallow-submodules "$(toml "$name.git")" "$src"
+  fi
+  [ "$(git -C "$src" rev-parse HEAD)" = "$want" ] || { echo "$name commit mismatch"; exit 1; }
+}
+
+# libsrt is shared and carries mbedTLS inside, so its .pc must not hand the static mbedTLS
+# and the C++ runtime to FFmpeg's link (pkg-config --static reads Libs.private).
+drop_private_libs() { # name
+  python3 -I - "$PREFIX/lib/pkgconfig/$1.pc" <<'PY'
+import sys
+p = sys.argv[1]
+lines = open(p).read().split("\n")
+open(p, "w").write("\n".join(l for l in lines if not l.startswith(("Libs.private:", "Requires.private:"))))
+PY
+}
+
 stamped() { # name command... : skip when the stamp for the pinned version exists
   local name="$1"; shift
   local stamp="$PREFIX/.stamp-$name-$(toml "$name.version")-$(sect_hash "$name")"

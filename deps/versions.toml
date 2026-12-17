@@ -12,21 +12,25 @@ version = "9.1"
 url = "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
 sha256 = "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
 # The build holds every decoder, demuxer, parser and bitstream filter that FFmpeg has built in,
-# so AnyPlay plays almost any file. Left out, by name below: protocols other than file, pipe and
-# udp (udp because the meter tap writes ametadata output to udp://127.0.0.1, ADR 0004), devices
+# so AnyPlay plays almost any file. Left out, by name below: protocols other than file, pipe,
+# udp (the meter tap writes ametadata output to udp://127.0.0.1, ADR 0004) and the stream
+# protocols of the note below, devices
 # (a platform adds back its camera input), hardware accelerators (a platform adds back its own),
 # encoders and muxers except for `-f null`, raw and PCM output, and every filter that AnyPlay does
-# not use. `--disable-autodetect` keeps every external library out; libdav1d is the one asked for
-# by name, because FFmpeg's native av1 decoder needs a hardware decoder. Nothing here needs
+# not use. `--disable-autodetect` keeps every external library out; libdav1d is asked for by name,
+# because FFmpeg's native av1 decoder needs a hardware decoder, and libsrt for SRT. Nothing here needs
 # the nonfree switch, and no GPL part is on (no yadif, no postproc), so the libraries stay LGPL.
 # crates/probe/src/decoders.txt and demuxers.txt list what the build holds; the long test
 # decoder_list_is_read_from_the_build checks decoders.txt against the built ffprobe.
-# The network demuxers (rtsp, sdp, rtp, sap, dash) select the http, rtp and tcp protocols, so those
-# are switched off by name: v1 has no network streams, and configure then drops the demuxers.
 # lut3d loads a .cube LUT and colorspace converts between color spaces, both for the view aids of
 # the COLOR tab (docs/adr/0012-lut-path.md).
 # bbox and metadata find the active picture in ANALYZE (SPEC 7.17) with the shipped ffmpeg.
 # cropdetect would do it too, but configure gates it on --enable-gpl.
+# Network streams (SPEC 5.5): the rtsp, rtp, sdp, sap and flv demuxers are in the full set (rtsp
+# also selects the http protocol); the tcp and rtp protocols carry RTSP, rtmp and rtmps carry
+# RTMP, tls comes from the OS (Secure Transport on macOS, Schannel on Windows) so no TLS library
+# ships, and libsrt gives the shipped ffmpeg SRT
+# (the player receives SRT itself through the same libsrt, see [srt]).
 # The fsync filter is there only because configure links libavfilter to libavformat
 # when it is enabled, and ametadata needs avio from libavformat.
 configure = [
@@ -40,9 +44,9 @@ configure = [
   "--enable-network",
   "--enable-zlib",
   "--enable-libdav1d",
+  "--enable-libsrt",
   "--disable-protocols",
-  "--enable-protocol=file,pipe,udp",
-  "--disable-protocol=http,httpproxy,rtp,tcp",
+  "--enable-protocol=file,pipe,udp,tcp,rtp,rtmp,rtmps,tls,libsrt",
   "--disable-encoders",
   "--enable-encoder=pcm_s16le,pcm_f32le,rawvideo,wrapped_avframe",
   "--disable-muxers",
@@ -57,6 +61,7 @@ configure_macos = [
   "--enable-avfoundation",
   "--enable-hwaccel=h264_videotoolbox,hevc_videotoolbox,prores_videotoolbox",
   "--enable-indev=avfoundation",
+  "--enable-securetransport",
 ]
 # Windows is cross-built with mingw-w64 (deps/build-windows.sh adds --cross-prefix,
 # --target-os and --arch). w32threads keeps winpthread out of the DLLs.
@@ -67,6 +72,7 @@ configure_windows = [
   "--enable-d3d11va",
   "--enable-hwaccel=h264_dxva2,h264_d3d11va,h264_d3d11va2,hevc_dxva2,hevc_d3d11va,hevc_d3d11va2",
   "--enable-indev=dshow",
+  "--enable-schannel",
 ]
 
 [mpv]
@@ -192,6 +198,41 @@ cmake = [
   "-DCMAKE_DISABLE_FIND_PACKAGE_Doxygen=ON",
 ]
 
+[srt]
+# SRT receive (SPEC 5.5). MPL-2.0, GPL-compatible. Linked dynamically: the player loads
+# libsrt for its own receiver (round trip, loss and retransmits, no passphrase in a URL) and
+# FFmpeg's libsrt protocol uses the same library. Pinned by commit; the tag is lightweight.
+version = "1.5.7"
+git = "https://github.com/Haivision/srt.git"
+tag = "v1.5.7"
+commit = "899348d8318eb9a3c5a5b6ec43c4a1114288773a"
+cmake = [
+  "-DENABLE_APPS=OFF",
+  "-DENABLE_SHARED=ON",
+  "-DENABLE_STATIC=OFF",
+  "-DENABLE_ENCRYPTION=ON",
+  "-DUSE_ENCLIB=mbedtls",
+  "-DENABLE_UNITTESTS=OFF",
+  "-DENABLE_TESTING=OFF",
+  "-DENABLE_CXX_DEPS=OFF",
+]
+
+[mbedtls]
+# The AES and key wrap of SRT's passphrase encryption. 3.6 is the LTS line. Apache-2.0 or
+# GPL-2.0-or-later; linked static into libsrt only. The release tag carries the generated
+# sources, so no Python step runs.
+version = "3.6.8"
+git = "https://github.com/Mbed-TLS/mbedtls.git"
+tag = "v3.6.8"
+commit = "82e69999f91126589a28b70dd75b69fbcabe2711"
+cmake = [
+  "-DENABLE_TESTING=OFF",
+  "-DENABLE_PROGRAMS=OFF",
+  "-DUSE_SHARED_MBEDTLS_LIBRARY=OFF",
+  "-DUSE_STATIC_MBEDTLS_LIBRARY=ON",
+  "-DMBEDTLS_FATAL_WARNINGS=OFF",
+]
+
 [libass]
 version = "0.17.5"
 url = "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz"
@@ -289,3 +330,6 @@ max_mb = 45
 # imports a MinGW runtime DLL. About 4.4 MB more, with the headers. macOS is not measured yet.
 # anyplay_aja (libajantv2 18.0.0 static plus the shim, stripped) adds 3.1 MB, measured on Linux
 # x86_64 with GCC 13. macOS is not measured yet: the deps workflow prints the total.
+# Streams (SPEC 5.5), measured on the mingw-w64 cross build, stripped: the stream demuxers,
+# protocols and Schannel add 0.36 MB to avformat; libsrt.dll is 2.21 MB with mbedTLS and the
+# C++ runtime inside. macOS links libc++ from the system, so libsrt.dylib is smaller there.

@@ -77,6 +77,7 @@ dependencies = [
  "anyplay-player",
  "anyplay-probe",
  "anyplay-scopes",
+ "anyplay-stream",
  "anyplay-ui",
  "eframe",
  "libc",
@@ -166,6 +167,7 @@ dependencies = [
  "anyplay-meters",
  "anyplay-photo",
  "anyplay-probe",
+ "anyplay-stream",
  "eframe",
  "glow",
  "libc",
@@ -185,10 +187,15 @@ name = "anyplay-scopes"
 version = "0.1.0"
 
 [[package]]
+name = "anyplay-stream"
+version = "0.1.0"
+
+[[package]]
 name = "anyplay-ui"
 version = "0.1.0"
 dependencies = [
  "anyplay-scopes",
+ "anyplay-stream",
  "egui",
  "egui_kittest",
  "sha2 0.11.3",

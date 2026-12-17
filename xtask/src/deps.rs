@@ -499,7 +499,6 @@ fn listed_names(ffprobe: &str) -> std::collections::BTreeSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(target_os = "macos")]
     use std::collections::BTreeSet;
 
     #[test]
@@ -508,6 +507,66 @@ mod tests {
         assert_eq!(parse_max_mb(toml), Ok(45));
         assert!(parse_max_mb("[ffmpeg]\nmax_mb = 1\n").is_err());
         assert!(parse_max_mb("[output]\nmax_mb = lots\n").is_err());
+    }
+
+    /// SPEC 5.5: RTSP, RTMP and SRT open in mpv through FFmpeg, TLS from the OS on each target.
+    #[test]
+    fn ffmpeg_build_lists_the_stream_protocols() {
+        let v: toml::Table = toml::from_str(&read_versions().unwrap()).unwrap();
+        let list = |key: &str| -> Vec<String> {
+            v["ffmpeg"][key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_str().unwrap().to_owned())
+                .collect()
+        };
+        let named = |flags: &[String], flag: &str| -> BTreeSet<String> {
+            flags
+                .iter()
+                .filter_map(|f| f.strip_prefix(&format!("--enable-{flag}=")))
+                .flat_map(|v| v.split(',').map(str::to_owned).collect::<Vec<_>>())
+                .collect()
+        };
+        let all = list("configure");
+        let protocols = named(&all, "protocol");
+        for p in [
+            "file", "pipe", "udp", "tcp", "rtp", "rtmp", "rtmps", "tls", "libsrt",
+        ] {
+            assert!(protocols.contains(p), "protocol {p} missing: {protocols:?}");
+        }
+        // Every demuxer is built unless the list says otherwise.
+        let demuxers = named(&all, "demuxer");
+        if all.iter().any(|f| f == "--disable-demuxers") {
+            for d in ["rtsp", "rtp", "sdp", "flv", "mpegts"] {
+                assert!(demuxers.contains(d), "demuxer {d} missing");
+            }
+        }
+        assert!(all.iter().any(|f| f == "--enable-libsrt"));
+        assert!(
+            list("configure_macos")
+                .iter()
+                .any(|f| f == "--enable-securetransport")
+        );
+        assert!(
+            list("configure_windows")
+                .iter()
+                .any(|f| f == "--enable-schannel")
+        );
+        // OpenSSL and GnuTLS would be a second TLS stack to ship.
+        assert!(
+            !all.iter()
+                .any(|f| f.contains("openssl") || f.contains("gnutls"))
+        );
+        for lib in ["srt", "mbedtls"] {
+            let t = v[lib]
+                .as_table()
+                .unwrap_or_else(|| panic!("[{lib}] missing"));
+            for key in ["version", "git", "tag", "commit"] {
+                assert!(t.contains_key(key), "[{lib}] has no {key}");
+            }
+            assert_eq!(t["commit"].as_str().unwrap().len(), 40, "[{lib}] commit");
+        }
     }
 
     #[test]
@@ -994,7 +1053,7 @@ mod tests {
         #[ignore = "long"]
         fn deps_macos_protocols() {
             // The tap writes ametadata to udp://127.0.0.1; the scan uses files and `-progress pipe:1`.
-            // Nothing else is built in: v1 has no network streams.
+            // RTSP, RTMP and SRT are the streams of SPEC 5.5; rtsp brings http, TLS brings dtls.
             let ffprobe = out_dir().join("bin/ffprobe");
             let text = run_tool(&ffprobe, &["-hide_banner", "-protocols"]);
             let input: BTreeSet<String> = text
@@ -1005,8 +1064,18 @@ mod tests {
                 .map(|l| l.trim().to_string())
                 .filter(|l| !l.is_empty())
                 .collect();
-            let want: BTreeSet<String> = ["file", "pipe", "udp"].map(String::from).into();
-            assert_eq!(input, want);
+            let want = [
+                "file", "pipe", "udp", "tcp", "rtp", "rtmp", "rtmps", "tls", "srt",
+            ];
+            let allowed: BTreeSet<String> = want
+                .iter()
+                .chain(&["http", "dtls"])
+                .map(|p| p.to_string())
+                .collect();
+            for p in want {
+                assert!(input.contains(p), "protocol {p} missing: {input:?}");
+            }
+            assert!(input.is_subset(&allowed), "{input:?}");
         }
 
         #[test]
@@ -1280,6 +1349,9 @@ mod windows_output {
         "dwrite.dll",
         "secur32.dll",
         "crypt32.dll",
+        // Schannel (TLS for RTMPS) and libsrt.
+        "ncrypt.dll",
+        "wsock32.dll",
         "setupapi.dll",
         "version.dll",
         "imm32.dll",
@@ -1371,7 +1443,12 @@ mod windows_output {
                 );
             }
         }
-        for lib in ["lib/mpv.lib", "lib/mpv.def"] {
+        for lib in [
+            "lib/mpv.lib",
+            "lib/mpv.def",
+            "lib/srt.lib",
+            "bin/libsrt.dll",
+        ] {
             assert!(dir.join(lib).is_file(), "{lib} is missing");
         }
     }
@@ -1488,6 +1565,11 @@ mod windows_output {
             .collect()
     }
 
+    /// The meter tap's udp, files and pipes, and the network streams of SPEC 5.5.
+    const STREAM_PROTOCOLS: [&str; 9] = [
+        "file", "pipe", "udp", "tcp", "rtp", "rtmp", "rtmps", "tls", "libsrt",
+    ];
+
     const FILTERS: [&str; 11] = [
         "amerge",
         "astats",
@@ -1566,10 +1648,12 @@ mod windows_output {
             missing_all.extend(missing(&list("-filters"), &FILTERS));
             missing_all.extend(missing(&list("-devices"), &["dshow"]));
             let protocols = list("-protocols");
-            for p in ["file", "pipe", "udp"] {
+            for p in STREAM_PROTOCOLS
+                .iter()
+                .map(|p| if *p == "libsrt" { "srt" } else { p })
+            {
                 assert!(protocols.contains(p), "protocol {p} missing");
             }
-            assert!(!protocols.contains("http") && !protocols.contains("tcp"));
         } else {
             // No Windows runtime here: check the configure string stored in avcodec.
             // The wide build has no decoder or demuxer list; every native one is built in.
@@ -1579,7 +1663,7 @@ mod windows_output {
             missing_all.extend(missing(&configured(&dir, "filter"), &FILTERS));
             missing_all.extend(missing(&configured(&dir, "indev"), &["dshow"]));
             let protocols = configured(&dir, "protocol");
-            let want: BTreeSet<String> = ["file", "pipe", "udp"].map(String::from).into();
+            let want: BTreeSet<String> = STREAM_PROTOCOLS.map(String::from).into();
             assert_eq!(protocols, want);
         }
         assert!(missing_all.is_empty(), "missing: {missing_all:?}");

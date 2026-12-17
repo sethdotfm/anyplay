@@ -2,7 +2,7 @@
 
 use crate::action::Action;
 use crate::labels;
-use crate::model::Selector;
+use crate::model::{Selector, StreamStatus, StreamView};
 use crate::shell::{Cx, LiveSelector};
 use crate::theme;
 use crate::widgets::menu::{Item, Menu};
@@ -173,6 +173,11 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         );
         return;
     }
+    if let Some(stream) = &vm.stream {
+        cx.view.live_open = None;
+        stream_status(ui, l.tag, rect, stream);
+        return;
+    }
     let rows = [
         (LiveSelector::Video, labels::VIDEO_IN, &vm.video_in, true),
         (
@@ -212,6 +217,45 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         let anchor = Rect::from_x_y_ranges(l.selectors[index].x_range(), rect.y_range());
         list(ui, cx, which, anchor);
     }
+}
+
+/// A stream has no selectors: the URL, then where the stream is. NO SIGNAL is red and says so.
+fn stream_status(ui: &mut Ui, tag: Rect, band: Rect, stream: &StreamView) {
+    let (word, color) = match stream.status {
+        StreamStatus::Connecting => (labels::CONNECTING.to_owned(), theme::now().text_muted),
+        StreamStatus::WaitingForSender => (
+            labels::WAITING_FOR_SENDER.to_owned(),
+            theme::now().text_muted,
+        ),
+        StreamStatus::Playing => (String::new(), theme::now().text_muted),
+        StreamStatus::NoSignal { next_try_s } => {
+            (labels::next_try_in(next_try_s), theme::now().status_error)
+        }
+    };
+    let right = band.right() - theme::SPACE_5;
+    let status = ui
+        .painter()
+        .layout_no_wrap(word, font(&theme::LABEL), color);
+    let status_x = right - status.size().x;
+    ui.painter().galley(
+        pos2(status_x, band.center().y - status.size().y / 2.0),
+        status,
+        color,
+    );
+    let left = tag.right() + theme::SPACE_5;
+    let mut job = LayoutJob::single_section(
+        stream.url.clone(),
+        TextFormat::simple(font(&theme::DATA), theme::now().text),
+    );
+    job.wrap.max_width = (status_x - theme::SPACE_5 - left).max(0.0);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let url = ui.painter().layout_job(job);
+    ui.painter().galley(
+        pos2(left, band.center().y - url.size().y / 2.0),
+        url,
+        theme::now().text,
+    );
 }
 
 /// The choices for one selector, in the shared menu. Rows have the default button height.

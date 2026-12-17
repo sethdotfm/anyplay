@@ -1,0 +1,339 @@
+//! Streams from a loopback sender. Each test starts its own sender (FFmpeg with a generated clip
+//! of bounded length, or the RTSP relay of `stream_support`) and opens it headless.
+
+mod common;
+mod stream_support;
+
+use anyplay_player::stream::{StreamEvent, StreamSession};
+use anyplay_player::{AudioOut, Options, VideoOut};
+use anyplay_stream::StreamSpec;
+use common::*;
+use std::time::{Duration, Instant};
+use stream_support::*;
+
+/// No space: FFmpeg reads its `srt://` query without percent-decoding.
+const PASS: &str = "correcthorsebattery";
+
+fn headless() -> Options {
+    Options {
+        video_out: VideoOut::Null,
+        audio_out: AudioOut::Null,
+        ..Options::default()
+    }
+}
+
+fn open(url: &str) -> StreamSession {
+    let spec = StreamSpec::parse(url).unwrap();
+    StreamSession::open(&spec, Some(headless())).unwrap()
+}
+
+/// Waits for the first frame, then for the picture and the sound to move on for 1 s.
+fn sees_frames_and_audio(s: &mut StreamSession, within: Duration) {
+    let until = Instant::now() + within;
+    while !s.is_open() {
+        for e in s.poll() {
+            if let StreamEvent::Ended { reason } = e {
+                panic!("stream ended before the first frame: {reason}");
+            }
+        }
+        assert!(Instant::now() < until, "no first frame in {within:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let core = s.core().unwrap();
+    let wait = |name: &str, until: Instant| loop {
+        if let Some(v) = core.property_f64(name) {
+            return v;
+        }
+        assert!(Instant::now() < until, "{name} never came");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let w = core.property_i64("video-params/w");
+    let until = Instant::now() + Duration::from_secs(10);
+    let v0 = wait("time-pos", until);
+    let a0 = wait("audio-pts", until);
+    std::thread::sleep(Duration::from_millis(1200));
+    for e in s.poll() {
+        assert!(!matches!(e, StreamEvent::Ended { .. }), "{e:?}");
+    }
+    let core = s.core().unwrap();
+    let v1 = core.property_f64("time-pos").unwrap();
+    let a1 = core.property_f64("audio-pts").unwrap();
+    assert!(v1 - v0 > 0.5, "picture stood still: {v0} to {v1}");
+    assert!(a1 - a0 > 0.5, "sound stood still: {a0} to {a1}");
+    assert_eq!(w.or(core.property_i64("video-params/w")), Some(320));
+    assert!(core.property_i64("audio-params/channel-count").unwrap_or(0) >= 1);
+}
+
+#[test]
+#[ignore = "long"]
+fn srt_caller_opens_and_shows_frames_and_audio() {
+    let _g = serial();
+    let port = free_port();
+    let _tx = send(
+        &[
+            "-f",
+            "mpegts",
+            &format!("srt://127.0.0.1:{port}?mode=listener"),
+        ],
+        20,
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let mut s = open(&format!("srt://127.0.0.1:{port}"));
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    s.close();
+}
+
+#[test]
+#[ignore = "long"]
+fn srt_listener_opens_and_shows_frames_and_audio() {
+    let _g = serial();
+    let port = free_port();
+    let mut s = open(&format!("srt://127.0.0.1:{port}?mode=listener"));
+    // The listener waits with no deadline; the sender comes later.
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(s.poll().is_empty());
+    let _tx = send(
+        &[
+            "-f",
+            "mpegts",
+            &format!("srt://127.0.0.1:{port}?mode=caller"),
+        ],
+        20,
+    );
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    s.close();
+}
+
+#[test]
+#[ignore = "long"]
+fn srt_with_passphrase_opens() {
+    let _g = serial();
+    let port = free_port();
+    let enc = PASS;
+    let _tx = send(
+        &[
+            "-f",
+            "mpegts",
+            &format!("srt://127.0.0.1:{port}?mode=listener&passphrase={enc}&pbkeylen=16"),
+        ],
+        20,
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let mut s = open(&format!("srt://127.0.0.1:{port}?passphrase={enc}"));
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    // mpv never saw the passphrase.
+    let core = s.core().unwrap();
+    for line in core.log_tail() {
+        assert!(!line.text.contains(PASS), "{}", line.text);
+    }
+    assert!(
+        !core
+            .property_string("path")
+            .unwrap_or_default()
+            .contains(PASS)
+    );
+    s.close();
+
+    // A wrong passphrase does not open.
+    let port = free_port();
+    let _tx = send(
+        &[
+            "-f",
+            "mpegts",
+            &format!("srt://127.0.0.1:{port}?mode=listener&passphrase={enc}"),
+        ],
+        20,
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let mut s = open(&format!(
+        "srt://127.0.0.1:{port}?passphrase=wrong%20passphrase%20here"
+    ));
+    let until = Instant::now() + Duration::from_secs(15);
+    let reason = loop {
+        if let Some(StreamEvent::Ended { reason }) = s.poll().into_iter().next() {
+            break reason;
+        }
+        assert!(!s.is_open(), "opened with the wrong passphrase");
+        assert!(
+            Instant::now() < until,
+            "a wrong passphrase must end the open"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(!reason.contains("wrong"), "{reason}");
+}
+
+#[test]
+#[ignore = "long"]
+fn srt_statistics_read_round_trip_and_loss() {
+    let _g = serial();
+    let port = free_port();
+    let _tx = send(
+        &[
+            "-f",
+            "mpegts",
+            &format!("srt://127.0.0.1:{port}?mode=listener"),
+        ],
+        20,
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let mut s = open(&format!("srt://127.0.0.1:{port}"));
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    std::thread::sleep(Duration::from_millis(1200));
+    let st = s.srt_stats().unwrap();
+    let rtt = st.rtt_ms.expect("a round trip after 2 s");
+    assert!((0.0..100.0).contains(&rtt), "loopback round trip {rtt} ms");
+    // Loopback loses nothing; the counters exist and start at zero.
+    assert_eq!(st.lost, 0);
+    assert_eq!(st.retransmitted, 0);
+    assert!(st.bytes > 50_000, "{} bytes", st.bytes);
+    assert_eq!(
+        st.peer.as_deref(),
+        Some(format!("127.0.0.1:{port}").as_str())
+    );
+    s.close();
+}
+
+fn rtsp(transport: &str) {
+    let _g = serial();
+    let server = RtspServer::start();
+    let _tx = send(
+        &[
+            "-f",
+            "rtp_mpegts",
+            &format!("rtp://127.0.0.1:{}", server.rtp_port),
+        ],
+        20,
+    );
+    let mut s = open(&format!("{}?rtsp_transport={transport}", server.url()));
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    s.close();
+}
+
+#[test]
+#[ignore = "long"]
+fn rtsp_tcp_opens_and_shows_frames_and_audio() {
+    rtsp("tcp");
+}
+
+#[test]
+#[ignore = "long"]
+fn rtsp_udp_opens_and_shows_frames_and_audio() {
+    rtsp("udp");
+}
+
+#[test]
+#[ignore = "long"]
+fn rtmp_pull_opens_and_shows_frames_and_audio() {
+    let _g = serial();
+    let port = free_port();
+    // FFmpeg as a one-client RTMP server that plays to whoever connects.
+    let _tx = send(
+        &[
+            "-f",
+            "flv",
+            "-listen",
+            "1",
+            &format!("rtmp://127.0.0.1:{port}/live/test"),
+        ],
+        20,
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let mut s = open(&format!("rtmp://127.0.0.1:{port}/live/test"));
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    s.close();
+}
+
+#[test]
+#[ignore = "long"]
+fn rtmp_listen_opens_and_shows_frames_and_audio() {
+    let _g = serial();
+    let port = free_port();
+    let mut s = open(&format!("rtmp://127.0.0.1:{port}/live?listen=1"));
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(s.poll().is_empty(), "a listener waits");
+    let _tx = send(
+        &["-f", "flv", &format!("rtmp://127.0.0.1:{port}/live/test")],
+        20,
+    );
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    s.close();
+}
+
+#[test]
+#[ignore = "long"]
+fn stream_ends_when_the_sender_stops() {
+    let _g = serial();
+    let port = free_port();
+    let tx = send(
+        &[
+            "-f",
+            "mpegts",
+            &format!("srt://127.0.0.1:{port}?mode=listener"),
+        ],
+        30,
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let mut s = open(&format!("srt://127.0.0.1:{port}"));
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    tx.stop();
+    let until = Instant::now() + Duration::from_secs(12);
+    loop {
+        if s.poll()
+            .iter()
+            .any(|e| matches!(e, StreamEvent::Ended { .. }))
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "a stopped sender must end the stream"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    s.close();
+}
+
+#[test]
+#[ignore = "long"]
+fn stream_close_frees_everything() {
+    let _g = serial();
+    let port = free_port();
+    let _tx = send(
+        &[
+            "-f",
+            "mpegts",
+            &format!("srt://127.0.0.1:{port}?mode=listener"),
+        ],
+        30,
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    // Warm up: the first core loads libraries and starts threads that stay.
+    let mut s = open(&format!("srt://127.0.0.1:{port}"));
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    s.close();
+    std::thread::sleep(Duration::from_millis(300));
+    let (t0, h0) = (thread_count(), handle_count());
+    for _ in 0..3 {
+        // A listener that never gets a sender, closed while it waits.
+        let s = open(&format!("srt://127.0.0.1:{}?mode=listener", free_port()));
+        std::thread::sleep(Duration::from_millis(300));
+        s.close();
+    }
+    // libsrt's garbage collector frees a closed port's send and receive threads about a
+    // second later, so wait for the counts to settle.
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (t1, h1) = (thread_count(), handle_count());
+        let threads_ok = matches!((t0, t1), (Some(a), Some(b)) if b <= a + 1) || t1.is_none();
+        let handles_ok = matches!((h0, h1), (Some(a), Some(b)) if b <= a + 2) || h1.is_none();
+        if threads_ok && handles_ok {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "threads {t0:?} -> {t1:?}, handles {h0:?} -> {h1:?}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}

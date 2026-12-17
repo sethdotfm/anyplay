@@ -263,6 +263,8 @@ roq
 rpl
 rsd
 rso
+rtp
+rtsp
 rw2_pipe
 s16be
 s16le
@@ -273,11 +275,13 @@ s32le
 s337m
 s8
 sami
+sap
 sbc
 sbg
 scc
 scd
 sdns
+sdp
 sdr2
 sds
 sdx

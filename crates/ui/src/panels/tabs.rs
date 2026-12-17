@@ -92,9 +92,9 @@ fn widths(ui: &Ui, strip: f32) -> Vec<f32> {
 
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let bar = bar(rect);
-    let live = cx.vm.session == Session::Live;
-    // FILE has no body in live mode, so the view never rests on it.
-    if live && cx.view.tab == Tab::File {
+    // A stream has facts for FILE; a camera has none, so the view never rests on it.
+    let no_file = cx.vm.session == Session::Live && cx.vm.stream.is_none();
+    if no_file && cx.view.tab == Tab::File {
         cx.view.tab = Tab::Video;
     }
     ui.painter().line_segment(
@@ -114,7 +114,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         };
         let cell = Rect::from_min_size(pos2(x, bar.top()), vec2(width, bar.height()));
         x += width;
-        let enabled = ui.is_enabled() && !(live && tab == Tab::File);
+        let enabled = ui.is_enabled() && !(no_file && tab == Tab::File);
         let current = cx.view.tab == tab;
         let sense = if enabled {
             Sense::click()

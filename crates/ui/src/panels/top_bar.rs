@@ -3,7 +3,7 @@
 use crate::action::Action;
 use crate::labels;
 use crate::model::Session;
-use crate::panels::settings_panel;
+use crate::panels::{settings_panel, stream_panel};
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::button::{Button, Icon, Size, caret_button, caret_width, compact_width};
@@ -41,6 +41,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     if caret_button(ui, open, labels::OPEN, cx.view.open_menu, None) {
         cx.view.open_menu = !cx.view.open_menu;
     }
+    // Before the menu, so the press that chooses OPEN STREAM is not a press outside the panel.
+    stream_panel::show(ui, cx, open);
     if cx.view.open_menu {
         open_menu(ui, cx, open);
     }
@@ -195,18 +197,20 @@ fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) ->
     Some(end)
 }
 
-/// OPEN FILE and OPEN CAMERA under OPEN (SPEC 7.3).
+/// OPEN FILE, OPEN CAMERA and OPEN STREAM under OPEN (SPEC 5.5, 7.3).
 fn open_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
     let out = Menu::new(ui.scope_id().with("open_menu"), anchor)
         .size(Size::Compact)
         .items(vec![
             Item::new(labels::OPEN_FILE).key_hint(&cx.key_open_file),
             Item::new(labels::OPEN_CAMERA).key_hint(&cx.key_open_camera),
+            Item::new(labels::OPEN_STREAM),
         ])
         .show(ui);
     match out.chosen {
         Some(0) => cx.actions.push(Action::OpenFileDialog),
-        Some(_) => cx.actions.push(Action::OpenCamera),
+        Some(1) => cx.actions.push(Action::OpenCamera),
+        Some(_) => cx.view.stream_form.open = true,
         None => {}
     }
     if out.chosen.is_some() || out.dismissed {
