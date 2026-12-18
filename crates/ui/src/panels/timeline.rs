@@ -307,13 +307,21 @@ pub fn timecode_at(t: &Transport, seconds: f64) -> String {
         .unwrap_or_else(|| clock::hms_millis((seconds * 1000.0).round() as u64))
 }
 
+/// The timecode of the frame on screen at `seconds`. Unlike `timecode_at`, which the ruler uses
+/// for the end of the file, the end and past it name the last frame.
+pub fn frame_timecode_at(t: &Transport, seconds: f64) -> String {
+    Frames::of(t)
+        .and_then(|f| f.timecode(f.shown_index(seconds.max(0.0), t.duration)))
+        .unwrap_or_else(|| timecode_at(t, seconds))
+}
+
 /// Share of a frame, for float noise in a time that sits on a frame start.
 const FRAME_LEAD: f64 = 1e-3;
 
 /// The frame number at `seconds`: the index of the frame that holds it.
 fn frame_number_at(t: &Transport, seconds: f64) -> Option<u64> {
     let n = t.frame_number?;
-    Some(Frames::of(t).map_or(n, |f| f.index_at(seconds).max(0) as u64))
+    Some(Frames::of(t).map_or(n, |f| f.shown_index(seconds, t.duration).max(0) as u64))
 }
 
 /// The frame grid of a file with a frame rate. Index 0 is the first frame of the file, at 0 s,
@@ -364,6 +372,22 @@ impl Frames {
     /// that sits on a frame start on that frame.
     pub fn index_at(&self, seconds: f64) -> i64 {
         (seconds.max(0.0) * self.rate + FRAME_LEAD).floor() as i64
+    }
+
+    /// The index of the last frame of a file of `duration` seconds.
+    pub fn last_index(&self, duration: f64) -> i64 {
+        ((duration * self.rate - FRAME_LEAD).ceil() as i64 - 1).max(0)
+    }
+
+    /// The frame a time names on screen: the end of the file, or a time past it, is on the last
+    /// frame, because no frame starts there.
+    pub fn shown_index(&self, seconds: f64, duration: f64) -> i64 {
+        let i = self.index_at(seconds);
+        if valid(duration) {
+            i.min(self.last_index(duration))
+        } else {
+            i
+        }
     }
 
     /// The start of frame `index`, in seconds.
@@ -461,7 +485,7 @@ fn from_frames(n: u64, nominal: u64, drop: u64) -> String {
 /// The playhead tag: timecode, then the frame number when known.
 fn playhead_text(t: &Transport, scrub: Option<f64>) -> String {
     let (timecode, frame) = match scrub {
-        Some(s) => (timecode_at(t, s), frame_number_at(t, s)),
+        Some(s) => (frame_timecode_at(t, s), frame_number_at(t, s)),
         None if t.timecode.is_empty() => (timecode_at(t, t.position), t.frame_number),
         None => (t.timecode.clone(), t.frame_number),
     };
@@ -637,7 +661,7 @@ pub fn shown_transport(ctx: &egui::Context, t: &Transport) -> Transport {
     shown.timecode = if t.timecode.is_empty() {
         t.timecode.clone()
     } else {
-        timecode_at(t, target)
+        frame_timecode_at(t, target)
     };
     shown.frame_number = frame_number_at(t, target);
     shown.position = target;
@@ -1695,7 +1719,7 @@ pub fn show_with(ui: &mut Ui, cx: &mut Cx, rect: Rect, compact: bool) {
         painter.rect_filled(line, 0.0, theme::now().text_muted);
         // A fault box over the same place carries the time of its marks; the big time waits.
         if hits.is_empty() {
-            let at = timecode_at(t, seconds_at(track, x, duration));
+            let at = frame_timecode_at(t, seconds_at(track, x, duration));
             paint_hover_tag(ui, rect, x, at);
         }
     }

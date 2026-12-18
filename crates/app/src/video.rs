@@ -1360,6 +1360,53 @@ mod tests {
         assert_eq!(reads, 1);
     }
 
+    #[test]
+    fn two_scopes_on_a_paused_picture_read_no_new_frame() {
+        use crate::app::{BinFor, ScopeBinner};
+        use anyplay_scopes::{Matrix, ScopeKind, TraceMode};
+        let wakes = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let w = wakes.clone();
+        let binner = ScopeBinner::new(move || {
+            w.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        let what = BinFor {
+            kinds: vec![ScopeKind::Waveform, ScopeKind::Vectorscope],
+            mode: TraceMode::Color,
+        };
+        let t0 = Instant::now();
+        let mut g = RenderGate::default();
+        let (mut fresh, mut last, mut reads, mut bins) = (false, None, 0, 0);
+        // 2 s of paints at 60 a second while paused: hover, meters, and the binner's wake.
+        for i in 0..120u64 {
+            let now = ms(t0, i * 16);
+            if g.decide(i == 0, 3, 1920, 1080) {
+                fresh = true;
+            }
+            if scope_read(true, fresh, last, false, now) == ScopeRead::Now {
+                reads += 1;
+                fresh = false;
+                last = Some(now);
+                let frame = ScopeFrame {
+                    width: 64,
+                    height: 8,
+                    rgb: vec![128; 64 * 8 * 3],
+                };
+                binner.submit(frame, what.clone(), Matrix::Bt709);
+                // The worker's wake is a repaint like any other.
+                let until = Instant::now() + Duration::from_secs(5);
+                while wakes.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                    assert!(Instant::now() < until, "no bins");
+                    std::thread::yield_now();
+                }
+            }
+            if let Some(data) = binner.take(&what) {
+                assert_eq!(data.len(), 2);
+                bins += 1;
+            }
+        }
+        assert_eq!((reads, bins), (1, 1));
+    }
+
     /// A GPU stand-in: buffers are numbers, a fence is ready when the test says so.
     #[derive(Default)]
     struct FakePack {

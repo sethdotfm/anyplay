@@ -1370,3 +1370,109 @@ fn more_labels_fit_with_short_stamps() {
         assert!(w[0].right() < w[1].left(), "{w:?}");
     }
 }
+
+#[test]
+fn stream_no_signal_beside_silent_audio_shows_one_range_and_a_frame_ruler() {
+    // The app makes no event for a silent channel, so the meters say NO SIGNAL and the
+    // timeline has only the stream range.
+    let size = W1440;
+    let mut vm = with_events(vec![event(EventKind::StreamNoSignal, &[], 2.0, Some(5.0))]);
+    for c in &mut vm.audio.channels {
+        c.silent = true;
+    }
+    vm.transport = framed(NTSC_60, "00:00:00:00", 13.0);
+    let h = line(vm, size);
+    let t = track(size);
+    let red = mark_rects(&h, size, theme::LAMP_ERROR);
+    assert_eq!(red.len(), 1, "{red:?}");
+    assert!((red[0].left() - timeline::x_at(t, 2.0, 13.0)).abs() < 0.01);
+    assert!((red[0].right() - timeline::x_at(t, 5.0, 13.0)).abs() < 0.01);
+    assert!(mark_rects(&h, size, theme::LAMP_WARN).is_empty());
+    // The ruler: short stamps on whole frames.
+    let r = timeline::ruler(&framed(NTSC_60, "00:00:00:00", 13.0), timeline::MAX_TICKS);
+    for (s, label) in &r.majors {
+        let frames = s * NTSC_60;
+        assert!(
+            (frames - frames.round()).abs() < 1e-6,
+            "{s} is not a frame start"
+        );
+        assert_eq!(shape(label), [2, 2], "{label}");
+    }
+    let painted: Vec<String> = text_rects(&h)
+        .into_iter()
+        .filter(|(_, r)| t.contains_rect(*r))
+        .map(|(s, _)| s)
+        .collect();
+    assert!(painted.contains(&"0:12".to_owned()), "{painted:?}");
+    assert!(!painted.iter().any(|l| l.starts_with("00:")), "{painted:?}");
+}
+
+/// The kittest node rect of a labelled widget, such as an X beside a flag.
+fn labelled_rect(h: &Harness<Panel>, label: &str) -> Option<Rect> {
+    h.query_by_label(label).map(|n| n.rect())
+}
+
+#[test]
+fn last_frame_at_59_94_stamps_agree_and_x_icons_stay_inside() {
+    // 600 whole frames: the last is 00:00:09:59.
+    let first = framed(NTSC_60, "00:00:00:00", 600.0 / NTSC_60);
+    let last_frame = 599;
+    let last = on_frame(&first, last_frame, 0.7);
+    let stamp = last.timecode.clone();
+    assert_eq!(stamp, "00:00:09:59");
+    let mut vm = testing::normal_file();
+    vm.transport = last.clone();
+    // IN on the first frame, OUT on the playhead, as I and O set them.
+    vm.range.set_in(0.0, last.duration);
+    vm.range.set_out(last.position, last.duration);
+
+    // The IN and OUT fields agree with the playhead and the ruler.
+    let field = |p| timeline::CapField::new(&last, &vm.range, last.duration, p).text;
+    assert_eq!(field(Point::Out), stamp);
+    assert_eq!(field(Point::In), "00:00:00:00");
+    assert_eq!(timeline::timecode_at(&last, last.position), stamp);
+
+    // Each ruler label is its tick's timecode, short.
+    let r = timeline::ruler(&last, timeline::MAX_TICKS);
+    assert_eq!(r, timeline::ruler(&first, timeline::MAX_TICKS));
+    for (s, label) in &r.majors {
+        let tc = timeline::timecode_at(&last, *s);
+        let fields: Vec<&str> = tc.split(':').collect();
+        assert_eq!(fields[3], "00", "{tc}");
+        let m: u32 = fields[1].parse().unwrap();
+        assert_eq!(*label, format!("{m}:{}", fields[2]), "{tc}");
+    }
+
+    // The playhead tag of a scrub to the end names the last frame.
+    let h = scrubbing(vm.clone(), W1440, 1.0);
+    let tag = texts(&h)
+        .into_iter()
+        .find(|t| t.contains(labels::SEPARATOR))
+        .expect("the playhead tag");
+    assert_eq!(
+        tag,
+        format!("{stamp}{}{last_frame}", labels::SEPARATOR),
+        "a scrub to the end shows the last frame"
+    );
+
+    // Both X icons sit inside the timeline, in the window band and in the compact band.
+    let h = line(vm.clone(), W1440);
+    let band = band_rect(W1440);
+    for label in [labels::RESET_IN, labels::RESET_OUT] {
+        let x = labelled_rect(&h, label).unwrap_or_else(|| panic!("{label}"));
+        assert!(band.contains_rect(x), "{label} {x:?} outside {band:?}");
+    }
+    let compact = |ui: &mut egui::Ui, cx: &mut anyplay_ui::shell::Cx, rect: Rect| {
+        timeline::show_with(ui, cx, rect, true)
+    };
+    let mut h = harness(vm, W1280, |r| r.timeline, compact);
+    h.run();
+    let band = band_rect(W1280);
+    for label in [labels::RESET_IN, labels::RESET_OUT] {
+        let x = labelled_rect(&h, label).unwrap_or_else(|| panic!("{label}"));
+        assert!(
+            band.contains_rect(x),
+            "compact {label} {x:?} outside {band:?}"
+        );
+    }
+}

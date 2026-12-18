@@ -402,3 +402,92 @@ fn split_equals_the_old_fill_plus_key() {
     assert_eq!(AlphaView::ALL.len(), 3);
     assert_eq!(AlphaView::Split.label(), "SPLIT");
 }
+
+#[test]
+fn alpha_switch_and_windowed_scope_overlay_do_not_overlap_at_minimum_width() {
+    use anyplay_scopes::{Frame, Matrix, ScopeData, ScopeKind};
+    use anyplay_ui::shell::{Corner, Floating, ViewState, window_scope_rect};
+    // The app's minimum window.
+    const MIN: [f32; 2] = [1280.0, 720.0];
+    let rgb: Vec<u8> = (0..64 * 8 * 3).map(|i| (i % 251) as u8).collect();
+    let f = Frame::new(64, 8, &rgb).unwrap();
+    let kinds = [
+        ScopeKind::Waveform,
+        ScopeKind::Parade,
+        ScopeKind::Vectorscope,
+        ScopeKind::Histogram,
+    ];
+    let mut vm = model(true, AlphaView::Fill);
+    vm.scopes.kinds = kinds.to_vec();
+    vm.scopes.overlay = true;
+    vm.scopes.data = vec![
+        ScopeData::Waveform(anyplay_scopes::waveform_luma(&f, Matrix::Bt709, 64)),
+        ScopeData::Parade(anyplay_scopes::waveform_parade(&f, 64)),
+        ScopeData::Vectorscope(anyplay_scopes::vectorscope(&f, Matrix::Bt709)),
+        ScopeData::Histogram(Box::new(anyplay_scopes::histogram(&f, Matrix::Bt709))),
+    ];
+    let regions = Regions::of(Rect::from_min_size(Pos2::ZERO, vec2(MIN[0], MIN[1])));
+    // In the top right corner, the nearest place to the switch, and as large as it goes.
+    let view = ViewState {
+        scope_float_window: Some(Floating {
+            size: Some(regions.picture.size()),
+            ..Floating::at(Corner::TopRight)
+        }),
+        ..ViewState::default()
+    };
+    let overlay = window_scope_rect(regions.picture, &view, kinds.len());
+    let mut h = Harness::builder()
+        .with_size(MIN)
+        .with_step_dt(0.25)
+        .with_accessibility_check(false)
+        .with_context_setup(|ctx| {
+            theme::apply(ctx);
+            fonts::install(ctx);
+        })
+        .build_ui_state(
+            |ui, app: &mut App| {
+                let out: Output = app.shell.show(ui, &app.vm);
+                app.actions.extend(out.actions.iter().cloned());
+            },
+            App {
+                shell: Shell { view },
+                vm,
+                actions: Vec::new(),
+            },
+        );
+    h.run();
+    let switch = shell_text_rects(&h)
+        .into_iter()
+        .filter(|(t, _)| AlphaView::ALL.iter().any(|v| v.label() == t))
+        .map(|(_, r)| r)
+        .reduce(|a, b| a.union(b))
+        .expect("the ALPHA VIEW switch");
+    assert!(regions.top_bar.contains_rect(switch), "{switch:?}");
+    assert!(regions.picture.contains_rect(overlay), "{overlay:?}");
+    assert!(!switch.intersects(overlay), "{switch:?} meets {overlay:?}");
+    let hide = shell_text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t == labels::HIDE)
+        .map(|(_, r)| r)
+        .expect("the overlay is drawn");
+    assert!(overlay.contains_rect(hide), "{hide:?} in {overlay:?}");
+    // The overlay does not take a press meant for the switch.
+    let key = shell_text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t == labels::KEY)
+        .map(|(_, r)| r.center())
+        .unwrap();
+    h.hover_at(key);
+    h.run();
+    h.drag_at(key);
+    h.run();
+    h.drop_at(key);
+    h.run();
+    assert!(
+        h.state()
+            .actions
+            .contains(&Action::SetAlphaView(AlphaView::Key)),
+        "{:?}",
+        h.state().actions
+    );
+}

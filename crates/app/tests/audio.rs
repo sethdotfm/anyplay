@@ -725,6 +725,29 @@ fn a_loop_does_not_double_the_clip_ranges() {
     assert_eq!(ch1.count, 1);
 }
 
+#[test]
+fn silent_audio_beside_a_stream_drop_leaves_only_the_stream_range() {
+    use anyplay_ui::model::{EventData, EventKind, FaultEvent};
+    let stream = FaultEvent {
+        kind: EventKind::StreamNoSignal,
+        data: EventData::default(),
+        start: 2.0,
+        end: Some(5.0),
+    };
+    let v = AudioState::default().view(&silent_snapshot(), -1.0, 6.0);
+    // The live view joins the audio events and the stream events, as `view_model_for` does.
+    let events = anyplay_app::faults::join_events(vec![stream.clone()], v.events);
+    assert_eq!(events, [stream]);
+    let mut vm = vm_of(AudioState::default().view(&silent_snapshot(), -1.0, 6.0));
+    vm.events = events;
+    vm.occurrences = anyplay_ui::model::group_occurrences(&vm.events);
+    let kinds: Vec<_> = anyplay_ui::panels::alarm_sidebar::entries(&vm)
+        .into_iter()
+        .map(|e| e.kind)
+        .collect();
+    assert_eq!(kinds, [anyplay_ui::labels::NO_SIGNAL]);
+}
+
 /// The route marker that the window draws under each meter, after the keys and the presses on tags went
 /// through the shell and their actions to the session, as `App::act` sends them.
 fn drawn_marks(
