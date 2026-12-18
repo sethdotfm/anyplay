@@ -119,14 +119,14 @@ fn scope_read(
 /// hover, meter and timer repaints cost no mpv render.
 #[derive(Debug, Default)]
 struct RenderGate {
-    /// The FBO (GL name) and size of the last draw.
-    drawn: Option<(u32, i32, i32)>,
+    /// The FBO (allocation serial) and size of the last draw.
+    drawn: Option<(u64, i32, i32)>,
     forced: bool,
 }
 
 impl RenderGate {
     /// True for a new mpv frame, a new or resized target, or a forced redraw.
-    fn decide(&mut self, new_frame: bool, fbo: u32, w: i32, h: i32) -> bool {
+    fn decide(&mut self, new_frame: bool, fbo: u64, w: i32, h: i32) -> bool {
         let target = Some((fbo, w, h));
         let draw = new_frame || std::mem::take(&mut self.forced) || self.drawn != target;
         if draw {
@@ -404,6 +404,9 @@ enum Cmd {
 
 struct Fbo {
     fbo: glow::NativeFramebuffer,
+    /// Moves on each allocation. A driver often hands back the GL name it just freed, so the
+    /// name alone does not tell a new, empty FBO from the one mpv drew into.
+    serial: u64,
     tex: glow::NativeTexture,
     w: i32,
     h: i32,
@@ -601,7 +604,15 @@ fn alloc_fbo(
             Some(tex),
             0,
         );
-        *slot = Some(Fbo { fbo, tex, w, h });
+        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        *slot = Some(Fbo {
+            fbo,
+            serial,
+            tex,
+            w,
+            h,
+        });
         fbo
     }
 }
@@ -721,7 +732,8 @@ impl Gpu {
             self.shrink_repaint = self
                 .sizer
                 .shrink_pending(self.fbo.as_ref().map(|f| (f.w, f.h)));
-            if self.gate.decide(new_frame, f.0.get(), vw, vh) {
+            let serial = self.fbo.as_ref().map_or(0, |f| f.serial);
+            if self.gate.decide(new_frame, serial, vw, vh) {
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(f));
                 gl.viewport(0, 0, vw, vh);
                 self.swap_to_report = rc.render_gl(f.0.get() as i32, vw, vh).is_ok();
@@ -891,7 +903,8 @@ impl Gpu {
             // The pass samples the whole texture, so this FBO is the exact size.
             self.sizer = FboSizer::default();
             let f = ensure_fbo(gl, &mut self.fbo, w, h);
-            if self.gate.decide(new_frame, f.0.get(), w, h) {
+            let serial = self.fbo.as_ref().map_or(0, |f| f.serial);
+            if self.gate.decide(new_frame, serial, w, h) {
                 let _ = rc.render_gl(f.0.get() as i32, w, h);
                 self.drew();
             }
@@ -1310,6 +1323,17 @@ mod tests {
         assert!(g.decide(false, 3, 1280, 720));
         assert!(!g.decide(false, 3, 1280, 720));
         assert!(g.decide(false, 4, 1280, 720));
+    }
+
+    #[test]
+    fn reallocated_fbo_with_the_same_gl_name_renders() {
+        let mut g = RenderGate::default();
+        assert!(g.decide(true, 7, 1920, 1080));
+        assert!(!g.decide(false, 7, 1920, 1080));
+        // The shrink after a resize frees the FBO and makes a new one, often with the same GL
+        // name and the same viewport: a new serial still draws, also while paused.
+        assert!(g.decide(false, 8, 1920, 1080));
+        assert!(!g.decide(false, 8, 1920, 1080));
     }
 
     #[test]

@@ -1476,3 +1476,13 @@ fn last_frame_at_59_94_stamps_agree_and_x_icons_stay_inside() {
         );
     }
 }
+
+#[test]
+fn a_rounded_container_duration_ends_on_the_last_frame() {
+    // 100 frames at 23.976 with the duration rounded to the millisecond: 100.004 frames.
+    let rate = 24000.0 / 1001.0;
+    let t = framed(rate, "00:00:00:00", 4.171);
+    let last = timeline::timecode_at(&t, 99.0 / rate);
+    assert_eq!(timeline::frame_timecode_at(&t, 4.171), last);
+    assert_eq!(timeline::frame_timecode_at(&t, 9.0), last);
+}

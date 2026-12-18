@@ -35,8 +35,7 @@ pub fn strip_cells(body: Rect, count: usize) -> Vec<Rect> {
         .collect()
 }
 
-/// Where the overlay starts: the bottom left corner of the picture area, clear of the ALPHA VIEW
-/// control at the top right.
+/// Where the overlay starts: the bottom left corner of the picture area.
 pub fn overlay_rect(picture: Rect, count: usize) -> Rect {
     crate::shell::window_scope_rect(picture, &crate::shell::ViewState::default(), count)
 }

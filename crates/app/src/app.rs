@@ -208,8 +208,22 @@ impl ScopeBinner {
         matrix: anyplay_scopes::Matrix,
     ) {
         let (lock, cv) = &*self.shared;
+        if self.worker.is_none() {
+            // No thread could start: bin here, so the scopes still work.
+            let data = bin_scopes(&frame, &what.kinds, what.mode, matrix);
+            lock.lock().unwrap_or_else(|e| e.into_inner()).done = Some((what, data));
+            return;
+        }
         lock.lock().unwrap_or_else(|e| e.into_inner()).job = Some((frame, what, matrix));
         cv.notify_one();
+    }
+
+    /// Drops the frame that waits and the bins not yet taken, so a scope shown again later never
+    /// gets bins of an older picture.
+    pub fn clear(&self) {
+        let mut slot = self.shared.0.lock().unwrap_or_else(|e| e.into_inner());
+        slot.job = None;
+        slot.done = None;
     }
 
     /// The bins made since the last call, if they are for `what`.
@@ -1157,6 +1171,7 @@ impl eframe::App for AnyPlay {
         self.surface.set_scopes_wanted(out.scopes_wanted);
         if !out.scopes_wanted {
             self.scopes.data.clear();
+            self.binner.clear();
         } else {
             let what = BinFor {
                 kinds: self.scopes.kinds.clone(),
@@ -1331,6 +1346,11 @@ mod tests {
         };
         binner.submit(gray_frame(64, 8), other, Matrix::Bt709);
         rx.recv_timeout(Duration::from_secs(5)).expect("binned");
+        assert_eq!(binner.take(&what), None);
+        // Bins not taken when the scopes go off are dropped.
+        binner.submit(gray_frame(64, 8), what.clone(), Matrix::Bt709);
+        rx.recv_timeout(Duration::from_secs(5)).expect("binned");
+        binner.clear();
         assert_eq!(binner.take(&what), None);
         // The drop ends the worker.
         drop(binner);

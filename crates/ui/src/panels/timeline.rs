@@ -374,9 +374,10 @@ impl Frames {
         (seconds.max(0.0) * self.rate + FRAME_LEAD).floor() as i64
     }
 
-    /// The index of the last frame of a file of `duration` seconds.
+    /// The index of the last frame of a file of `duration` seconds. The container duration can
+    /// be rounded to the millisecond or padded by audio, so the count is the nearest whole one.
     pub fn last_index(&self, duration: f64) -> i64 {
-        ((duration * self.rate - FRAME_LEAD).ceil() as i64 - 1).max(0)
+        ((duration * self.rate).round() as i64 - 1).max(0)
     }
 
     /// The frame a time names on screen: the end of the file, or a time past it, is on the last
