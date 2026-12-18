@@ -406,6 +406,15 @@ pub enum ScopeKind {
     Histogram,
 }
 
+impl ScopeKind {
+    pub const ALL: [ScopeKind; 4] = [
+        ScopeKind::Waveform,
+        ScopeKind::Parade,
+        ScopeKind::Vectorscope,
+        ScopeKind::Histogram,
+    ];
+}
+
 /// How a scope draws its trace: MONO is grey, COLOR takes the colors of the picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 pub enum TraceMode {
@@ -422,6 +431,17 @@ pub enum ScopeData {
     Histogram(Box<Histogram>),
 }
 
+impl ScopeData {
+    pub fn kind(&self) -> ScopeKind {
+        match self {
+            ScopeData::Waveform(_) => ScopeKind::Waveform,
+            ScopeData::Parade(_) => ScopeKind::Parade,
+            ScopeData::Vectorscope(_) => ScopeKind::Vectorscope,
+            ScopeData::Histogram(_) => ScopeKind::Histogram,
+        }
+    }
+}
+
 /// The data of one scope for the frame that `grab` gives. A hidden scope does not call `grab`, so
 /// no frame is read for it.
 /// Only the COLOR waveform needs more than counts: the other scopes color at paint time.
@@ -433,17 +453,39 @@ pub fn analyze<'a>(
     columns: usize,
     grab: &mut dyn FnMut() -> Option<Frame<'a>>,
 ) -> Option<ScopeData> {
-    if !visible {
-        return None;
-    }
-    let f = grab()?;
-    Some(match kind {
+    analyze_all(visible, m, &[kind], mode, columns, grab).pop()
+}
+
+fn bin_one(f: &Frame, m: Matrix, kind: ScopeKind, mode: TraceMode, columns: usize) -> ScopeData {
+    match kind {
         ScopeKind::Waveform if mode == TraceMode::Color => {
-            ScopeData::Waveform(waveform_luma_color(&f, m, columns))
+            ScopeData::Waveform(waveform_luma_color(f, m, columns))
         }
-        ScopeKind::Waveform => ScopeData::Waveform(waveform_luma(&f, m, columns)),
-        ScopeKind::Parade => ScopeData::Parade(waveform_parade(&f, columns)),
-        ScopeKind::Vectorscope => ScopeData::Vectorscope(vectorscope(&f, m)),
-        ScopeKind::Histogram => ScopeData::Histogram(Box::new(histogram(&f, m))),
-    })
+        ScopeKind::Waveform => ScopeData::Waveform(waveform_luma(f, m, columns)),
+        ScopeKind::Parade => ScopeData::Parade(waveform_parade(f, columns)),
+        ScopeKind::Vectorscope => ScopeData::Vectorscope(vectorscope(f, m)),
+        ScopeKind::Histogram => ScopeData::Histogram(Box::new(histogram(f, m))),
+    }
+}
+
+/// The data of each scope in `kinds`, in that order, from one call of `grab`: every scope bins
+/// the same reduced frame. With no scope visible, `grab` is not called.
+pub fn analyze_all<'a>(
+    visible: bool,
+    m: Matrix,
+    kinds: &[ScopeKind],
+    mode: TraceMode,
+    columns: usize,
+    grab: &mut dyn FnMut() -> Option<Frame<'a>>,
+) -> Vec<ScopeData> {
+    if !visible || kinds.is_empty() {
+        return Vec::new();
+    }
+    let Some(f) = grab() else {
+        return Vec::new();
+    };
+    kinds
+        .iter()
+        .map(|k| bin_one(&f, m, *k, mode, columns))
+        .collect()
 }

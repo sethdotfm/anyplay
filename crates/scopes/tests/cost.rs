@@ -100,3 +100,35 @@ fn scope_update_uhd_under_4ms() {
         assert!(worst <= BUDGET_MS, "{times:?} over {BUDGET_MS} ms");
     }
 }
+
+/// SPEC 11: the slowest scope gets 4 ms and each other one 2 ms, for one UHD frame.
+const EXTRA_SCOPE_MS: f64 = 2.0;
+
+#[test]
+#[ignore = "long"]
+fn four_scopes_uhd_within_budget() {
+    let rgb: Vec<u8> = (0..W * H * 3).map(|i| (i % 251) as u8).collect();
+    let frame = Frame::new(W, H, &rgb).unwrap();
+    let budget = BUDGET_MS + EXTRA_SCOPE_MS * (ScopeKind::ALL.len() - 1) as f64;
+    let mut worst = 0.0_f64;
+    for mode in [TraceMode::Mono, TraceMode::Color] {
+        let mut ms: Vec<f64> = (0..RUNS)
+            .map(|_| {
+                let start = Instant::now();
+                let small = frame.decimate(480, 270);
+                let mut grab = || Some(Frame::from_owned(&small));
+                let all = analyze_all(true, Matrix::Bt709, &ScopeKind::ALL, mode, 480, &mut grab);
+                assert_eq!(all.len(), 4);
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        ms.sort_by(f64::total_cmp);
+        worst = worst.max(ms[ms.len() / 2]);
+    }
+    report(&format!(
+        "scope 4k four scopes: median {worst:.2} ms, budget {budget:.0} ms"
+    ));
+    if !cfg!(debug_assertions) {
+        assert!(worst <= budget, "{worst:.2} ms over {budget} ms");
+    }
+}

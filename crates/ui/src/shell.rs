@@ -754,8 +754,16 @@ pub fn clamp_float_size(size: egui::Vec2, min: egui::Vec2, area: Rect) -> egui::
     size.clamp(min, max)
 }
 
-/// The smallest scope overlay: the scales still read.
+/// The smallest scope overlay for one scope: the scales still read.
 pub const SCOPE_OVERLAY_MIN: egui::Vec2 = vec2(200.0, OVERLAY_HANDLE_H + 120.0);
+
+/// The smallest scope overlay for `count` scopes side by side: the least size is per scope.
+pub fn scope_overlay_min(count: usize) -> egui::Vec2 {
+    vec2(
+        SCOPE_OVERLAY_MIN.x * count.max(1) as f32,
+        SCOPE_OVERLAY_MIN.y,
+    )
+}
 
 impl Floating {
     pub fn corner(&self) -> Option<Corner> {
@@ -862,10 +870,10 @@ pub fn overlay_body(overlay: Rect) -> Rect {
     )
 }
 
-/// The scope overlay: the windowed overlay's scope, under the strip.
-pub fn scope_overlay_size(area: Rect) -> egui::Vec2 {
+/// The scope overlay of `count` scopes: the windowed overlay's scopes, under the strip.
+pub fn scope_overlay_size(area: Rect, count: usize) -> egui::Vec2 {
     vec2(
-        scope_overlay::OVERLAY_WIDTH.min(area.width() / 2.0),
+        scope_overlay::default_width(count, area.width()),
         OVERLAY_HANDLE_H + scope_overlay::OVERLAY_HEIGHT,
     )
 }
@@ -902,9 +910,9 @@ pub fn overlay_rect(area: Rect, pos: OverlayPos, channels: usize) -> Rect {
     float_rect(area, overlay_size(area, channels), pos)
 }
 
-/// The scope overlay inside `area`.
-pub fn scope_rect(area: Rect, pos: OverlayPos) -> Rect {
-    float_rect(area, scope_overlay_size(area), pos)
+/// The scope overlay of `count` scopes inside `area`.
+pub fn scope_rect(area: Rect, pos: OverlayPos, count: usize) -> Rect {
+    float_rect(area, scope_overlay_size(area, count), pos)
 }
 
 /// Where an overlay of `size` stays when it is let go with its top left at `min`: in the nearest
@@ -1303,8 +1311,8 @@ fn scope_float(
     let id = ui.scope_id().with("scope_overlay");
     let spec = FloatSpec {
         id,
-        size: scope_overlay_size(area),
-        min: SCOPE_OVERLAY_MIN,
+        size: scope_overlay_size(area, cx.vm.scopes.kinds.len()),
+        min: scope_overlay_min(cx.vm.scopes.kinds.len()),
         presence,
         on,
     };

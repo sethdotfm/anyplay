@@ -20,8 +20,10 @@ use egui::{
     ColorImage, CornerRadius, Id, Pos2, Rect, Shape, Stroke, TextureOptions, Ui, pos2, vec2,
 };
 
-/// Height of the scope in the tab.
+/// The least height of one scope in the tab.
 pub const HEIGHT: f32 = 220.0;
+/// The least height of a scope when two or more share the tab: the scales still read.
+pub const CELL_MIN_HEIGHT: f32 = 156.0;
 /// Left and right margin of the plot: three digits of a scale label.
 const SIDE: f32 = 36.0;
 /// The row for the unit captions over the plot.
@@ -31,13 +33,8 @@ const IRE_TICKS: [f32; 6] = [0.0, 20.0, 40.0, 60.0, 80.0, 100.0];
 /// The bins of a histogram axis.
 const LEVEL_TICKS: [usize; 5] = [0, 64, 128, 192, LEVELS - 1];
 
-/// The kinds in the order of the segment row.
-pub const KINDS: [ScopeKind; 4] = [
-    ScopeKind::Waveform,
-    ScopeKind::Parade,
-    ScopeKind::Vectorscope,
-    ScopeKind::Histogram,
-];
+/// The kinds in the order of the name row.
+pub const KINDS: [ScopeKind; 4] = ScopeKind::ALL;
 
 /// The trace modes in the order of the segment row.
 pub const MODES: [TraceMode; 2] = [TraceMode::Color, TraceMode::Mono];
@@ -383,15 +380,66 @@ fn paint_histogram(ui: &Ui, rect: Rect, h: Option<&Histogram>, s: &ScopesView) {
     }
 }
 
+/// Where the scopes that are on go in the tab: one fills `area`, two stack, three or four make a
+/// 2 x 2 grid in the order of the name row (three leave the last cell empty).
+pub fn cells(area: Rect, count: usize) -> Vec<Rect> {
+    let gap = theme::SPACE_2;
+    match count {
+        0 => Vec::new(),
+        1 => vec![area],
+        2 => {
+            let h = (area.height() - gap) / 2.0;
+            (0..2)
+                .map(|i| {
+                    Rect::from_min_size(
+                        pos2(area.left(), area.top() + i as f32 * (h + gap)),
+                        vec2(area.width(), h),
+                    )
+                })
+                .collect()
+        }
+        n => {
+            let size = vec2((area.width() - gap) / 2.0, (area.height() - gap) / 2.0);
+            (0..n.min(4))
+                .map(|i| {
+                    let (col, row) = ((i % 2) as f32, (i / 2) as f32);
+                    Rect::from_min_size(
+                        pos2(
+                            area.left() + col * (size.x + gap),
+                            area.top() + row * (size.y + gap),
+                        ),
+                        size,
+                    )
+                })
+                .collect()
+        }
+    }
+}
+
+/// The least height of the tab's scope area for `count` scopes.
+pub fn area_min_height(count: usize) -> f32 {
+    match count {
+        0 | 1 => HEIGHT,
+        _ => 2.0 * CELL_MIN_HEIGHT + theme::SPACE_2,
+    }
+}
+
+/// Every scope that is on, each in its cell of `cells`.
+pub fn paint_all(ui: &Ui, cells: &[Rect], s: &ScopesView, id: Id) {
+    for (kind, cell) in s.kinds.iter().zip(cells) {
+        paint(ui, *cell, s, *kind, id.with(kind));
+    }
+}
+
 /// Paints one scope in `rect`: its frame, its axes with their units, and the data if there is any.
 /// `id` is unique for each place that paints, so the textures do not fight over a name.
-pub fn paint(ui: &Ui, rect: Rect, s: &ScopesView, id: Id) {
+pub fn paint(ui: &Ui, rect: Rect, s: &ScopesView, kind: ScopeKind, id: Id) {
     let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     ui.painter()
         .rect_filled(rect, radius, theme::now().surface_base);
     border(ui.painter(), rect, radius, theme::now().edge_soft);
-    let data = s.data.as_ref();
-    match s.kind {
+    let data = s.data_of(kind);
+    match kind {
         ScopeKind::Waveform => paint_waveform(
             ui,
             rect,
@@ -437,14 +485,21 @@ pub fn paint(ui: &Ui, rect: Rect, s: &ScopesView, id: Id) {
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let s = &cx.vm.scopes;
     scrolled(ui, rect, |ui| {
-        let names: Vec<&str> = KINDS.iter().map(|k| kind_label(*k)).collect();
-        let chosen = KINDS.iter().position(|k| *k == s.kind);
-        if let Some(i) = Segments::new(ui.scope_id().with("scope_kind"), &names)
-            .chosen(chosen)
-            .show(ui)
-        {
-            cx.actions.push(Action::SetScopeKind(KINDS[i]));
-        }
+        // Toggles: any set of scopes can be on, but not none.
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::SPACE_1;
+            for kind in KINDS {
+                let on = s.is_on(kind);
+                let pressed = Button::new(kind_label(kind))
+                    .size(Size::Compact)
+                    .selected(on)
+                    .show(ui)
+                    .pressed;
+                if pressed && s.toggled(kind) != s.kinds {
+                    cx.actions.push(Action::ToggleScopeKind(kind));
+                }
+            }
+        });
         ui.add_space(theme::SPACE_2);
         ui.horizontal(|ui| {
             let names: Vec<&str> = MODES.iter().map(|m| mode_label(*m)).collect();
@@ -467,8 +522,16 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             }
         });
         ui.add_space(theme::SPACE_2);
-        let (scope, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), egui::Sense::hover());
-        paint(ui, scope, s, ui.scope_id().with("scope_tab"));
+        // The scopes fill the rest of the drawer, and scroll when it is too short for them.
+        let rest = rect.bottom() - ui.cursor().top() - theme::SPACE_2;
+        let height = rest.max(area_min_height(s.kinds.len()));
+        let (area, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
+        paint_all(
+            ui,
+            &cells(area, s.kinds.len()),
+            s,
+            ui.scope_id().with("scope_tab"),
+        );
     });
 }

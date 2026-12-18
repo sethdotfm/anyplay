@@ -246,3 +246,75 @@ fn waveform_color_sums_give_the_mean() {
     };
     assert_eq!(c.mean_rgb(0, 79), Some([17, 100, 50]));
 }
+
+#[test]
+fn one_reduced_frame_feeds_every_scope() {
+    let rgb = frame_of(4, 2, |x, _| [(x * 60) as u8, 20, 200]);
+    let grabs = std::cell::Cell::new(0);
+    let mut grab = || {
+        grabs.set(grabs.get() + 1);
+        Some(Frame::new(4, 2, &rgb).unwrap())
+    };
+    for mode in [TraceMode::Mono, TraceMode::Color] {
+        grabs.set(0);
+        let all = analyze_all(true, Matrix::Bt709, &ScopeKind::ALL, mode, 4, &mut grab);
+        assert_eq!(grabs.get(), 1, "one frame for all four scopes");
+        let kinds: Vec<ScopeKind> = all.iter().map(ScopeData::kind).collect();
+        assert_eq!(kinds, ScopeKind::ALL);
+        // Each entry is what the scope alone would bin from that frame.
+        for (kind, data) in ScopeKind::ALL.into_iter().zip(&all) {
+            let alone = analyze(true, Matrix::Bt709, kind, mode, 4, &mut grab).unwrap();
+            assert_eq!(&alone, data, "{kind:?} {mode:?}");
+        }
+    }
+    // Two of the four, in the order asked.
+    grabs.set(0);
+    let two = analyze_all(
+        true,
+        Matrix::Bt709,
+        &[ScopeKind::Histogram, ScopeKind::Waveform],
+        TraceMode::Mono,
+        4,
+        &mut grab,
+    );
+    assert_eq!(grabs.get(), 1);
+    assert_eq!(
+        two.iter().map(ScopeData::kind).collect::<Vec<_>>(),
+        [ScopeKind::Histogram, ScopeKind::Waveform]
+    );
+    // No frame: no data, and no panic.
+    let mut none = || None;
+    assert!(
+        analyze_all(
+            true,
+            Matrix::Bt709,
+            &ScopeKind::ALL,
+            TraceMode::Mono,
+            4,
+            &mut none
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn no_frame_read_with_no_scope_on_screen() {
+    let rgb = frame_of(2, 2, |_, _| [10, 20, 30]);
+    let grabs = std::cell::Cell::new(0);
+    let mut grab = || {
+        grabs.set(grabs.get() + 1);
+        Some(Frame::new(2, 2, &rgb).unwrap())
+    };
+    let hidden = analyze_all(
+        false,
+        Matrix::Bt709,
+        &ScopeKind::ALL,
+        TraceMode::Color,
+        2,
+        &mut grab,
+    );
+    assert!(hidden.is_empty());
+    let empty = analyze_all(true, Matrix::Bt709, &[], TraceMode::Color, 2, &mut grab);
+    assert!(empty.is_empty());
+    assert_eq!(grabs.get(), 0, "no scope on screen reads no frame");
+}

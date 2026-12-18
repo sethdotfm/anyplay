@@ -30,11 +30,15 @@ fn data(kind: ScopeKind) -> ScopeData {
 }
 
 fn model_with(kind: ScopeKind, range: SignalRange) -> ViewModel {
+    model_of(&[kind], range)
+}
+
+fn model_of(kinds: &[ScopeKind], range: SignalRange) -> ViewModel {
     let mut vm = testing::normal_file();
     vm.scopes = ScopesView {
-        kind,
+        kinds: kinds.to_vec(),
         range,
-        data: Some(data(kind)),
+        data: kinds.iter().map(|k| data(*k)).collect(),
         ..ScopesView::default()
     };
     vm
@@ -160,7 +164,7 @@ fn scopes_tab_picks_the_kind_and_the_overlay() {
     assert!(
         h.state()
             .actions
-            .contains(&Action::SetScopeKind(ScopeKind::Parade)),
+            .contains(&Action::ToggleScopeKind(ScopeKind::Parade)),
         "{:?}",
         h.state().actions
     );
@@ -567,4 +571,257 @@ fn scope_mode_segment_picks_color_and_mono() {
         h.state().actions
     );
     assert!(texts(&h).iter().any(|t| t == labels::SCOPE_MONO));
+}
+
+/// The wells painted, top to bottom then left to right.
+fn wells<S>(h: &Harness<S>) -> Vec<Rect> {
+    let mut w: Vec<Rect> = shapes(h)
+        .into_iter()
+        .filter_map(|s| match s {
+            egui::Shape::Rect(r) if r.fill == theme::AP_SCOPE_WELL => Some(r.rect),
+            _ => None,
+        })
+        .collect();
+    w.sort_by(|a, b| {
+        a.top()
+            .total_cmp(&b.top())
+            .then(a.left().total_cmp(&b.left()))
+    });
+    w
+}
+
+/// The frame of each scope: the theme's base fill around a well, top to bottom then left to right.
+fn frames<S>(h: &Harness<S>) -> Vec<Rect> {
+    let w = wells(h);
+    let mut f: Vec<Rect> = shapes(h)
+        .into_iter()
+        .filter_map(|s| match s {
+            egui::Shape::Rect(r)
+                if r.fill == theme::now().surface_base
+                    && w.iter().any(|well| r.rect.contains_rect(*well)) =>
+            {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .collect();
+    f.sort_by(|a, b| {
+        a.top()
+            .total_cmp(&b.top())
+            .then(a.left().total_cmp(&b.left()))
+    });
+    f.dedup();
+    f
+}
+
+fn press<S>(h: &mut Harness<S>, at: egui::Pos2) {
+    h.hover_at(at);
+    h.run();
+    h.drag_at(at);
+    h.run();
+    h.drop_at(at);
+    h.run();
+}
+
+#[test]
+fn scope_names_toggle_and_keep_one_on() {
+    // The model: a name turns its scope on or off, the set keeps the row order, and the last one
+    // on stays on.
+    let mut s = ScopesView::default();
+    assert_eq!(s.kinds, [ScopeKind::Waveform]);
+    s.kinds = s.toggled(ScopeKind::Histogram);
+    assert_eq!(s.kinds, [ScopeKind::Waveform, ScopeKind::Histogram]);
+    s.kinds = s.toggled(ScopeKind::Vectorscope);
+    assert_eq!(
+        s.kinds,
+        [
+            ScopeKind::Waveform,
+            ScopeKind::Vectorscope,
+            ScopeKind::Histogram
+        ]
+    );
+    s.kinds = s.toggled(ScopeKind::Waveform);
+    s.kinds = s.toggled(ScopeKind::Histogram);
+    assert_eq!(s.kinds, [ScopeKind::Vectorscope]);
+    assert_eq!(s.toggled(ScopeKind::Vectorscope), [ScopeKind::Vectorscope]);
+    // Data follows the kind, not the place in the list.
+    let vm = model_of(
+        &[ScopeKind::Parade, ScopeKind::Histogram],
+        SignalRange::Limited,
+    );
+    assert!(matches!(
+        vm.scopes.data_of(ScopeKind::Histogram),
+        Some(ScopeData::Histogram(_))
+    ));
+    assert!(vm.scopes.data_of(ScopeKind::Waveform).is_none());
+
+    // The tab: a press on a name that is off asks for it, and on one that is on asks to turn it
+    // off, while another is on.
+    let mut h = tab_panel(model_of(
+        &[ScopeKind::Waveform, ScopeKind::Parade],
+        SignalRange::Limited,
+    ));
+    for (name, kind) in [
+        (labels::VECTOR, ScopeKind::Vectorscope),
+        (labels::PARADE, ScopeKind::Parade),
+    ] {
+        let at = text_rects(&h)
+            .into_iter()
+            .find(|(t, _)| t == name)
+            .unwrap_or_else(|| panic!("{name}"))
+            .1
+            .center();
+        press(&mut h, at);
+        assert!(
+            h.state().actions.contains(&Action::ToggleScopeKind(kind)),
+            "{name}: {:?}",
+            h.state().actions
+        );
+    }
+    // The last one on cannot be turned off: its press asks for nothing.
+    let mut one = tab_panel(model_with(ScopeKind::Histogram, SignalRange::Limited));
+    let at = text_rects(&one)
+        .into_iter()
+        .filter(|(t, _)| t == labels::HISTOGRAM)
+        .min_by(|a, b| a.1.top().total_cmp(&b.1.top()))
+        .expect("HISTOGRAM")
+        .1
+        .center();
+    press(&mut one, at);
+    assert!(
+        !one.state()
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::ToggleScopeKind(_))),
+        "{:?}",
+        one.state().actions
+    );
+}
+
+#[test]
+fn two_scopes_stack_in_the_tab() {
+    let area = Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(400.0, 500.0));
+    let c = scopes_tab::cells(area, 2);
+    assert_eq!(c.len(), 2);
+    assert_eq!(c[0].left(), c[1].left());
+    assert_eq!(c[0].width(), area.width());
+    assert!(c[0].bottom() < c[1].top(), "a gap between them");
+    assert_eq!(c[0].top(), area.top());
+    assert_eq!(c[1].bottom(), area.bottom());
+    assert_eq!(c[0].height(), c[1].height());
+    // One fills the area.
+    assert_eq!(scopes_tab::cells(area, 1), vec![area]);
+
+    let h = tab_panel(model_of(
+        &[ScopeKind::Waveform, ScopeKind::Vectorscope],
+        SignalRange::Limited,
+    ));
+    let w = wells(&h);
+    assert_eq!(w.len(), 2, "{w:?}");
+    assert!(w[0].bottom() < w[1].top(), "stacked: {w:?}");
+    // WAVEFORM on top, with its IRE scale; VECTOR under it, its square plot in the middle.
+    let t = text_rects(&h);
+    let ire = t.iter().find(|(s, _)| s == labels::IRE).expect("IRE").1;
+    let skin = t.iter().find(|(s, _)| s == labels::SKIN).expect("SKIN").1;
+    assert!(ire.bottom() <= w[1].top() && skin.top() >= w[1].top());
+    assert!(w[0].height() >= scopes_tab::CELL_MIN_HEIGHT - 2.0 * theme::SPACE_3 - 40.0);
+}
+
+#[test]
+fn four_scopes_make_a_grid() {
+    let area = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 400.0));
+    let c = scopes_tab::cells(area, 4);
+    assert_eq!(c.len(), 4);
+    // Row order: WAVEFORM, PARADE on top; VECTOR, HISTOGRAM below.
+    assert_eq!(c[0].top(), c[1].top());
+    assert_eq!(c[2].top(), c[3].top());
+    assert_eq!(c[0].left(), c[2].left());
+    assert_eq!(c[1].left(), c[3].left());
+    assert!(c[0].right() < c[1].left() && c[0].bottom() < c[2].top());
+    assert!(c.iter().all(|r| area.contains_rect(*r)));
+    // Three use the same grid and leave the last cell empty.
+    assert_eq!(scopes_tab::cells(area, 3), c[..3].to_vec());
+    assert!(scopes_tab::cells(area, 0).is_empty());
+
+    let h = tab_panel(model_of(&ScopeKind::ALL, SignalRange::Limited));
+    assert_eq!(wells(&h).len(), 4);
+    let f = frames(&h);
+    assert_eq!(f.len(), 4, "{f:?}");
+    assert_eq!(f[0].top(), f[1].top());
+    assert_eq!(f[2].top(), f[3].top());
+    assert_eq!(f[0].left(), f[2].left());
+    assert_eq!(f[1].left(), f[3].left());
+    assert!(f[0].right() < f[1].left() && f[0].bottom() < f[2].top());
+    // VECTOR, the third, keeps a square plot centered in its cell: SKIN is drawn inside it.
+    let skin = text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t == labels::SKIN)
+        .expect("SKIN")
+        .1;
+    assert!(f[2].contains_rect(skin), "{skin:?} not in {:?}", f[2]);
+}
+
+#[test]
+fn overlay_shows_every_scope_that_is_on() {
+    let picture = Regions::of(Rect::from_min_size(
+        egui::Pos2::ZERO,
+        egui::vec2(SIZE[0], SIZE[1]),
+    ))
+    .picture;
+    for kinds in [
+        vec![ScopeKind::Waveform],
+        vec![ScopeKind::Waveform, ScopeKind::Vectorscope],
+        ScopeKind::ALL.to_vec(),
+    ] {
+        let mut vm = model_of(&kinds, SignalRange::Limited);
+        vm.scopes.overlay = true;
+        let mut h = harness(vm, SIZE, |r| r.picture, scope_overlay::show);
+        h.run();
+        assert_eq!(wells(&h).len(), kinds.len(), "{kinds:?}");
+        let w = frames(&h);
+        assert_eq!(w.len(), kinds.len(), "{kinds:?}: {w:?}");
+        // One strip: the same top and height, side by side, inside the picture.
+        assert!(
+            w.iter()
+                .all(|r| r.top() == w[0].top() && r.height() == w[0].height())
+        );
+        for pair in w.windows(2) {
+            assert!(pair[0].right() <= pair[1].left(), "{w:?}");
+        }
+        let rect = scope_overlay::overlay_rect(picture, kinds.len());
+        assert!(picture.contains_rect(rect));
+        assert!(w.iter().all(|r| rect.contains_rect(*r)), "{rect:?} {w:?}");
+    }
+    // The default width grows with the count, and never leaves the picture.
+    let one = scope_overlay::overlay_rect(picture, 1).width();
+    let two = scope_overlay::overlay_rect(picture, 2).width();
+    let four = scope_overlay::overlay_rect(picture, 4).width();
+    assert_eq!(one, scope_overlay::OVERLAY_WIDTH);
+    assert!(two > one && four > two, "{one} {two} {four}");
+    let small = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 300.0));
+    assert!(scope_overlay::overlay_rect(small, 4).width() < small.width());
+    // In fullscreen the smallest size is per scope.
+    assert_eq!(
+        anyplay_ui::shell::scope_overlay_min(3).x,
+        3.0 * anyplay_ui::shell::SCOPE_OVERLAY_MIN.x
+    );
+    assert_eq!(
+        anyplay_ui::shell::scope_overlay_min(3).y,
+        anyplay_ui::shell::SCOPE_OVERLAY_MIN.y
+    );
+}
+
+#[test]
+fn no_frame_read_with_no_scope_on_screen() {
+    let mut shell = Shell::default();
+    let mut vm = model_of(&ScopeKind::ALL, SignalRange::Limited);
+    // Four scopes on, but none on screen: no frame.
+    assert!(!scopes_wanted(&vm, &shell.view));
+    shell.view.tab = Tab::Scopes;
+    assert!(scopes_wanted(&vm, &shell.view));
+    shell.view.tab = Tab::Audio;
+    vm.scopes.overlay = true;
+    assert!(scopes_wanted(&vm, &shell.view));
+    vm.settings_open = true;
+    assert!(!scopes_wanted(&vm, &shell.view));
 }
