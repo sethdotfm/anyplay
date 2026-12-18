@@ -267,10 +267,10 @@ fn scope_overlay_drags_and_snaps_like_the_meter_overlay() {
     // The meters hold the top left, so the scope starts in the next corner.
     assert_eq!(
         r,
-        shell::scope_rect(area, OverlayPos::Corner(Corner::TopRight))
+        shell::scope_rect(area, OverlayPos::Corner(Corner::TopRight), 1)
     );
     let grab = shell::overlay_handle(r).center();
-    let corner = shell::scope_rect(area, OverlayPos::Corner(Corner::BottomLeft));
+    let corner = shell::scope_rect(area, OverlayPos::Corner(Corner::BottomLeft), 1);
     // Let go 30 px short of the bottom left corner.
     let target = grab + (corner.min - r.min) + vec2(30.0, -10.0);
     h.hover_at(grab);
@@ -324,7 +324,7 @@ fn two_overlays_never_share_a_corner() {
         Corner::TopLeft
     );
     let area = shell::overlay_area(window(SIZE));
-    let size = shell::scope_overlay_size(area);
+    let size = shell::scope_overlay_size(area, 1);
     let near = shell::float_rect(area, size, OverlayPos::Corner(Corner::BottomRight)).min
         - vec2(10.0, 10.0);
     assert_eq!(
@@ -367,7 +367,7 @@ fn two_overlays_never_share_a_corner() {
     h.run_steps(30);
     assert_eq!(out(&h).overlay, None);
     let s = out(&h).scope_overlay.unwrap();
-    let to = shell::scope_rect(area, OverlayPos::Corner(Corner::BottomRight));
+    let to = shell::scope_rect(area, OverlayPos::Corner(Corner::BottomRight), 1);
     let grab = shell::overlay_handle(s).center();
     drag(&mut h, grab, grab + (to.min - s.min));
     h.run_steps(30);
@@ -666,7 +666,7 @@ fn overlays_resize_from_their_corner() {
     h.run_steps(30);
     assert_eq!(
         out(&h).scope_overlay.unwrap().size(),
-        shell::scope_overlay_size(area)
+        shell::scope_overlay_size(area, 1)
     );
 
     // In a bottom corner a drag up and toward the middle grows it, and it never goes under the
