@@ -329,3 +329,67 @@ fn analyze_is_not_in_the_top_bar() {
     assert!(h.query_by_label(labels::CANCEL).is_none());
     assert!(!texts(&h).contains(&"42 %".to_owned()));
 }
+
+#[test]
+fn top_bar_fits_at_1280_with_the_alpha_switch() {
+    let mut vm = testing::normal_file();
+    vm.picture.alpha = true;
+    vm.top_bar.name = "a-very-long-file-name-".repeat(6) + "final.mov";
+    vm.top_bar.summary =
+        Some("QuickTime / MOV  \u{2009}  ProRes 4444  \u{2009}  01:02:03  \u{2009}  1.2 GB".into());
+    let mut h = bar(vm.clone(), W1280);
+    h.run();
+    let words = [labels::FILL, labels::KEY, labels::SPLIT];
+    let switch = words
+        .iter()
+        .map(|w| painted_rect(&h, w))
+        .reduce(|a, b| a.union(b))
+        .unwrap();
+    let bar_rect = anyplay_ui::shell::Regions::of(egui::Rect::from_min_size(
+        egui::Pos2::ZERO,
+        egui::vec2(W1280[0], W1280[1]),
+    ))
+    .top_bar;
+    assert!(bar_rect.contains_rect(switch), "{switch:?} in {bar_rect:?}");
+    // The name and summary give up the width: they shorten and stop before the switch.
+    let name = texts(&h)
+        .into_iter()
+        .find(|t| t.contains("a-very-long"))
+        .expect("name painted");
+    assert!(name.contains('\u{2026}'), "{name}");
+    let name_rect = painted_rect(&h, &name);
+    assert!(
+        name_rect.right() < switch.left(),
+        "{name_rect:?} {switch:?}"
+    );
+    let summary = text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t.starts_with("QuickTime"))
+        .map(|(_, r)| r);
+    if let Some(s) = summary {
+        assert!(s.right() < switch.left(), "summary {s:?} under {switch:?}");
+    }
+    // Every control keeps its place, in order, with no overlap.
+    let open = rect_of(&h, labels::OPEN);
+    let close = rect_of(&h, labels::CLOSE);
+    let fullscreen = rect_of(&h, labels::FULLSCREEN);
+    let settings = rect_of(&h, labels::SETTINGS);
+    assert!(open.right() < close.left());
+    assert!(close.right() < name_rect.left());
+    assert!(switch.right() < fullscreen.left());
+    assert!(fullscreen.right() < settings.left());
+    assert!(settings.right() <= bar_rect.right());
+
+    // Without alpha the same name has more room.
+    vm.picture.alpha = false;
+    let mut h = bar(vm, W1280);
+    h.run();
+    let wider = texts(&h)
+        .into_iter()
+        .find(|t| t.contains("a-very-long"))
+        .unwrap();
+    assert!(
+        wider.chars().count() > name.chars().count(),
+        "{wider} vs {name}"
+    );
+}
