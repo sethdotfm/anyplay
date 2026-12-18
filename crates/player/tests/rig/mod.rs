@@ -171,9 +171,24 @@ impl Rig {
         (Draws(draws), landed.unwrap_or(3000.0))
     }
 
-    /// A backward play at `speed`x from `from` for `secs`. Returns the pictures drawn.
+    /// A backward play at `speed`x from `from` for `secs`. Returns the pictures drawn, and
+    /// whether it ran on mpv's reverse play (a stop leaves it, so it is read before).
     pub fn rewind(&mut self, from: f64, speed: u32, secs: f64) -> (Draws, bool) {
         self.seek_and_settle(from);
+        // A cold exact seek into a long GOP can outlast the settle: the old picture looks
+        // stable. Time only the backward play, from a playhead that has landed.
+        let end = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < end
+            && (self.t.seeking()
+                || self
+                    .h
+                    .core
+                    .property_f64("time-pos")
+                    .is_none_or(|p| (p - from).abs() > 0.5))
+        {
+            self.pump_drew();
+            std::thread::sleep(Duration::from_millis(8));
+        }
         let now = self.now();
         for _ in 0..speed.ilog2() + 1 {
             self.t.press_j(&self.h.core, now).unwrap();
