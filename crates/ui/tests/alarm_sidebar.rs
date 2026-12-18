@@ -373,17 +373,90 @@ fn player_drop_entry_says_it_is_the_player() {
     let vm = with_occurrences(vec![drops]);
     let entries = alarm_sidebar::entries(&vm);
     assert_eq!(entries[0].level, Level::Info);
+}
 
-    // With hardware decode on, the hint has nothing to offer.
-    let mut vm = with_occurrences(vec![occ(EventKind::PlayerDroppedFrames, &[], 6.0)]);
-    vm.tabs.video.hardware_decoder = Some("videotoolbox".into());
+fn drops_with_setting(hardware_decode: bool, decoder: Option<&str>) -> ViewModel {
+    let mut vm = with_occurrences(vec![Occurrence {
+        frames: Some(5),
+        ..occ(EventKind::PlayerDroppedFrames, &[], 6.0)
+    }]);
+    vm.settings.hardware_decode = hardware_decode;
+    vm.tabs.video.hardware_decoder = decoder.map(str::to_owned);
+    vm
+}
+
+fn shows_hint(vm: ViewModel) -> bool {
     let mut h = sidebar(vm, W1440);
     h.run();
-    assert!(
-        !texts(&h)
-            .iter()
-            .any(|t| t == labels::TURN_ON_HARDWARE_DECODE)
+    texts(&h)
+        .iter()
+        .any(|t| t == labels::TURN_ON_HARDWARE_DECODE)
+}
+
+#[test]
+fn drop_hint_shows_when_hardware_decode_is_off() {
+    assert!(shows_hint(drops_with_setting(false, None)));
+    // The setting decides, not the decoder that a previous file used.
+    assert!(shows_hint(drops_with_setting(false, Some("videotoolbox"))));
+    let entries = alarm_sidebar::entries(&drops_with_setting(false, None));
+    assert_eq!(
+        entries[0].hint.as_deref(),
+        Some(labels::TURN_ON_HARDWARE_DECODE)
     );
+    // Only the drop entry has the hint.
+    let mut vm = drops_with_setting(false, None);
+    vm.occurrences
+        .push(occ(EventKind::FramesMissingInFile, &[], 2.0));
+    let entries = alarm_sidebar::entries(&vm);
+    let missing = entries
+        .iter()
+        .find(|e| e.kind == labels::FRAMES_MISSING_IN_FILE)
+        .unwrap();
+    assert_eq!(missing.hint, None);
+}
+
+#[test]
+fn drop_hint_is_a_caution_line() {
+    let mut h = sidebar(drops_with_setting(false, None), W1440);
+    h.run();
+    assert_eq!(
+        text_color(&h, labels::TURN_ON_HARDWARE_DECODE),
+        Some(theme::STATUS_WARN)
+    );
+    // Only the hint is yellow: the entry stays Info, with a grey bar and plain text.
+    assert_eq!(
+        text_color(&h, labels::PLAYER_DROPPED_FRAMES),
+        Some(theme::TEXT)
+    );
+    let entries = alarm_sidebar::entries(&drops_with_setting(false, None));
+    assert_eq!(entries[0].level, Level::Info);
+    let row = h
+        .get_by_label_contains(labels::PLAYER_DROPPED_FRAMES)
+        .rect();
+    let bar = Rect::from_min_size(row.min, vec2(theme::ALARM_LEVEL_BAR_WIDTH, row.height()));
+    assert_eq!(fills_at(&h, bar), [theme::TEXT_MUTED]);
+    // The hint is the last line, below the entry data.
+    let rects = text_rects(&h);
+    let top = |t: &str| rects.iter().find(|(s, _)| s == t).unwrap().1.top();
+    assert!(top(labels::TURN_ON_HARDWARE_DECODE) > top("5 FRAMES"));
+    assert!(top(labels::TURN_ON_HARDWARE_DECODE) > top("00:00:06.000"));
+}
+
+#[test]
+fn no_drop_hint_when_hardware_decode_is_on() {
+    assert!(!shows_hint(drops_with_setting(true, Some("videotoolbox"))));
+    assert!(!shows_hint(drops_with_setting(true, Some("d3d11va"))));
+    let entries = alarm_sidebar::entries(&drops_with_setting(true, Some("videotoolbox")));
+    assert_eq!(entries[0].hint, None);
+}
+
+#[test]
+fn no_drop_hint_when_alpha_forces_software_decode() {
+    // A track with alpha, or a codec with no hardware decoder, decodes in software with the
+    // setting on: no decoder name, and nothing for the operator to turn on.
+    let mut vm = drops_with_setting(true, None);
+    vm.picture.alpha = true;
+    assert!(!shows_hint(vm));
 }
 
 #[test]

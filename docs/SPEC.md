@@ -618,7 +618,7 @@ Normal is grey. This table is the complete list of states that have amber or red
 | COLOR ASSUMED | Caution | Yes | NOT SET and ASSUMED in the COLOR tab, ASSUMED tag in the fact strip | A color tag is absent or "unspecified" | Never |
 | HDR · TONE-MAPPED | Caution | No | Fact strip tag, COLOR tab | PQ or HLG transfer | Never |
 | FRAMES MISSING IN FILE | Caution | Yes | VIDEO tab count, fault marks, sidebar entry with the count of frames | The packet scan of ANALYZE finds a gap in the video times of a CFR track above 1.5 times the usual frame interval, whole frames long. Each gap is an event at the time of its first missing frame | Next open. RESET keeps it, because it is a fact of the file |
-| PLAYER DROPPED FRAMES | Info (grey) | Yes | VIDEO tab count, sidebar entry with the hint TURN ON HARDWARE DECODE (only while the decode is software) | mpv drops frames or the decoder drops them while the file plays | RESET |
+| PLAYER DROPPED FRAMES | Info (grey) | Yes | VIDEO tab count, sidebar entry with the hint TURN ON HARDWARE DECODE as a caution line in `status-warn` (only while the HARDWARE DECODE setting is off; a codec with no hardware decoder or a track with alpha decodes in software with the setting on, and then there is no hint) | mpv drops frames or the decoder drops them while the file plays | RESET |
 | VFR LIKELY, VFR | Caution | No | VIDEO tab, tag in the fact strip | Header rates differ, or packet scan result | Never |
 | DECODE ERROR | Warning | Yes | Fault marks | mpv reports a decode error | Next open |
 | CANNOT PLAY THIS FILE | Warning | Yes | Picture area, with the reason | mpv cannot load the file | Next open or close |
