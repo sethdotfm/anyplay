@@ -108,6 +108,8 @@ pub enum Action {
     RefreshAudioOutputs,
     /// A press on a scope name in the SCOPES tab.
     SetScopeKind(anyplay_scopes::ScopeKind),
+    /// COLOR or MONO in the SCOPES tab: the trace mode of every scope.
+    SetScopeMode(anyplay_scopes::TraceMode),
     /// OVERLAY in the SCOPES tab, or the S key: show or hide the scope on the picture.
     SetScopeOverlay(bool),
     /// OPEN in the OPEN STREAM panel. `Debug` masks the passphrase.

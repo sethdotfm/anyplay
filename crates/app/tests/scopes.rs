@@ -2,7 +2,7 @@
 
 use anyplay_app::app::{bin_scope, scopes_view};
 use anyplay_app::video::{ScopeFrame, rgb_from_gl_rgba, scope_size};
-use anyplay_scopes::{Matrix, ScopeData, ScopeKind, SignalRange};
+use anyplay_scopes::{Matrix, ScopeData, ScopeKind, SignalRange, TraceMode};
 use anyplay_ui::model::ScopesView;
 
 #[test]
@@ -62,7 +62,7 @@ fn a_read_frame_bins_into_the_chosen_scope() {
         height: h,
         rgb,
     };
-    match bin_scope(&frame, ScopeKind::Waveform, Matrix::Bt709) {
+    match bin_scope(&frame, ScopeKind::Waveform, TraceMode::Mono, Matrix::Bt709) {
         Some(ScopeData::Waveform(wf)) => {
             // One column for each frame column; the ramp rises from left to right.
             assert_eq!(wf.count(0, 0), h as u32);
@@ -71,7 +71,7 @@ fn a_read_frame_bins_into_the_chosen_scope() {
         other => panic!("{other:?}"),
     }
     assert!(matches!(
-        bin_scope(&frame, ScopeKind::Histogram, Matrix::Bt709),
+        bin_scope(&frame, ScopeKind::Histogram, TraceMode::Mono, Matrix::Bt709),
         Some(ScopeData::Histogram(_))
     ));
     let bad = ScopeFrame {
@@ -79,5 +79,56 @@ fn a_read_frame_bins_into_the_chosen_scope() {
         height: 4,
         rgb: vec![0; 5],
     };
-    assert_eq!(bin_scope(&bad, ScopeKind::Waveform, Matrix::Bt709), None);
+    assert_eq!(
+        bin_scope(&bad, ScopeKind::Waveform, TraceMode::Mono, Matrix::Bt709),
+        None
+    );
+}
+
+#[test]
+fn scope_mode_is_not_saved() {
+    use anyplay_app::live::Memory;
+    use anyplay_app::settings::{Settings, Store};
+    // Every session starts in MONO, and the view keeps the mode the operator picked.
+    assert_eq!(ScopesView::default().mode, TraceMode::Mono);
+    let state = ScopesView {
+        mode: TraceMode::Color,
+        ..ScopesView::default()
+    };
+    assert_eq!(scopes_view(&state, None, None).mode, TraceMode::Color);
+    // The settings file has no field for it.
+    let dir = std::env::temp_dir().join(format!("anyplay-scope-mode-{}", std::process::id()));
+    let store = Store::new(dir.join("settings.json"));
+    store
+        .save(&Settings::default(), &Memory::default())
+        .unwrap();
+    let text = std::fs::read_to_string(store.path())
+        .unwrap()
+        .to_lowercase();
+    let _ = std::fs::remove_dir_all(&dir);
+    for word in ["scope", "trace", "mono"] {
+        assert!(!text.contains(word), "{word} is saved: {text}");
+    }
+}
+
+#[test]
+fn color_waveform_bins_carry_the_pixel_color() {
+    let frame = ScopeFrame {
+        width: 1,
+        height: 1,
+        rgb: vec![200, 0, 0],
+    };
+    let Some(ScopeData::Waveform(c)) =
+        bin_scope(&frame, ScopeKind::Waveform, TraceMode::Color, Matrix::Bt709)
+    else {
+        panic!("no waveform")
+    };
+    // BT.709 luma of (200, 0, 0) is 42.5, in bin 43.
+    assert_eq!(c.mean_rgb(0, 43), Some([200, 0, 0]));
+    let Some(ScopeData::Waveform(m)) =
+        bin_scope(&frame, ScopeKind::Waveform, TraceMode::Mono, Matrix::Bt709)
+    else {
+        panic!("no waveform")
+    };
+    assert_eq!(m.mean_rgb(0, 43), None);
 }

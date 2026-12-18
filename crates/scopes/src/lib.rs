@@ -136,6 +136,8 @@ fn cbcr(r: f32, g: f32, b: f32, m: Matrix) -> (f32, f32) {
 pub struct Waveform {
     pub columns: usize,
     counts: Vec<u32>,
+    /// Red, green and blue summed over the pixels of each bin. Empty in MONO.
+    sums: Vec<[u32; 3]>,
 }
 
 impl Waveform {
@@ -151,13 +153,44 @@ impl Waveform {
         self.counts.iter().copied().max().unwrap_or(0)
     }
 
+    /// Mean color of the pixels in the bin. `None` for an empty bin, or one binned in MONO.
+    pub fn mean_rgb(&self, column: usize, level: usize) -> Option<[u8; 3]> {
+        let n = self.count(column, level);
+        let sum = self.sums.get(level * self.columns + column)?;
+        (n > 0).then(|| sum.map(|c| ((c + n / 2) / n) as u8))
+    }
+
     fn bin(f: &Frame, columns: usize, level: impl Fn([u8; 3]) -> usize) -> Self {
         let columns = columns.max(1);
         let mut counts = vec![0; LEVELS * columns];
         for (x, p) in f.pixels() {
             counts[level(p) * columns + x * columns / f.width] += 1;
         }
-        Self { columns, counts }
+        Self {
+            columns,
+            counts,
+            sums: Vec::new(),
+        }
+    }
+
+    /// As `bin`, and also sums the color of each bin. A u32 sum holds 16 million pixels of 255.
+    fn bin_with_color(f: &Frame, columns: usize, level: impl Fn([u8; 3]) -> usize) -> Self {
+        let columns = columns.max(1);
+        let mut counts = vec![0; LEVELS * columns];
+        let mut sums = vec![[0u32; 3]; LEVELS * columns];
+        for (x, p) in f.pixels() {
+            let i = level(p) * columns + x * columns / f.width;
+            counts[i] += 1;
+            let s = &mut sums[i];
+            s[0] += u32::from(p[0]);
+            s[1] += u32::from(p[1]);
+            s[2] += u32::from(p[2]);
+        }
+        Self {
+            columns,
+            counts,
+            sums,
+        }
     }
 }
 
@@ -171,6 +204,11 @@ pub struct Parade {
 /// One column of the scope for each of `columns` slices of the picture width.
 pub fn waveform_luma(f: &Frame, m: Matrix, columns: usize) -> Waveform {
     Waveform::bin(f, columns, |p| luma(p, m))
+}
+
+/// As `waveform_luma`, with the mean color of each bin for the COLOR trace.
+pub fn waveform_luma_color(f: &Frame, m: Matrix, columns: usize) -> Waveform {
+    Waveform::bin_with_color(f, columns, |p| luma(p, m))
 }
 
 /// Three waveforms of the whole width: one for each of red, green and blue.
@@ -368,6 +406,14 @@ pub enum ScopeKind {
     Histogram,
 }
 
+/// How a scope draws its trace: MONO is grey, COLOR takes the colors of the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum TraceMode {
+    #[default]
+    Mono,
+    Color,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ScopeData {
     Waveform(Waveform),
@@ -378,10 +424,12 @@ pub enum ScopeData {
 
 /// The data of one scope for the frame that `grab` gives. A hidden scope does not call `grab`, so
 /// no frame is read for it.
+/// Only the COLOR waveform needs more than counts: the other scopes color at paint time.
 pub fn analyze<'a>(
     visible: bool,
     m: Matrix,
     kind: ScopeKind,
+    mode: TraceMode,
     columns: usize,
     grab: &mut dyn FnMut() -> Option<Frame<'a>>,
 ) -> Option<ScopeData> {
@@ -390,6 +438,9 @@ pub fn analyze<'a>(
     }
     let f = grab()?;
     Some(match kind {
+        ScopeKind::Waveform if mode == TraceMode::Color => {
+            ScopeData::Waveform(waveform_luma_color(&f, m, columns))
+        }
         ScopeKind::Waveform => ScopeData::Waveform(waveform_luma(&f, m, columns)),
         ScopeKind::Parade => ScopeData::Parade(waveform_parade(&f, columns)),
         ScopeKind::Vectorscope => ScopeData::Vectorscope(vectorscope(&f, m)),

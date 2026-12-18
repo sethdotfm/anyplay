@@ -372,6 +372,9 @@ labels! {
         VECTOR = "VECTOR";
         HISTOGRAM = "HISTOGRAM";
         OVERLAY = "OVERLAY";
+        // The trace mode: picture colors or grey.
+        SCOPE_COLOR = "COLOR";
+        SCOPE_MONO = "MONO";
         IRE = "IRE";
         CODE = "CODE";
         LUMA = "LUMA";

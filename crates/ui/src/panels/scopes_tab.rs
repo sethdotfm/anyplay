@@ -1,6 +1,7 @@
 //! The SCOPES tab (SPEC 7.16) and the painting that the picture overlay shares with it. The scope
 //! shows the displayed frame: the data comes from `app`, already binned by `anyplay-scopes`.
-//! All greys: a scope carries no state, and a hue would read as one.
+//! The plot is a dark well in both themes. MONO traces are grey; COLOR traces take picture colors,
+//! never the status colors, so a scope still carries no state.
 
 use crate::action::Action;
 use crate::labels;
@@ -12,8 +13,8 @@ use crate::widgets::button::{Button, Size};
 use crate::widgets::segment::Segments;
 use crate::widgets::{border, text};
 use anyplay_scopes::{
-    Histogram, LEVELS, Parade, Scale, ScopeData, ScopeKind, Target, VECTOR_SIZE, Vectorscope,
-    Waveform, graticule, skin_tone_line,
+    Histogram, LEVELS, Parade, Scale, ScopeData, ScopeKind, Target, TraceMode, VECTOR_SIZE,
+    Vectorscope, Waveform, graticule, skin_tone_line,
 };
 use egui::{
     ColorImage, CornerRadius, Id, Pos2, Rect, Shape, Stroke, TextureOptions, Ui, pos2, vec2,
@@ -38,6 +39,16 @@ pub const KINDS: [ScopeKind; 4] = [
     ScopeKind::Histogram,
 ];
 
+/// The trace modes in the order of the segment row.
+pub const MODES: [TraceMode; 2] = [TraceMode::Color, TraceMode::Mono];
+
+pub fn mode_label(mode: TraceMode) -> &'static str {
+    match mode {
+        TraceMode::Color => labels::SCOPE_COLOR,
+        TraceMode::Mono => labels::SCOPE_MONO,
+    }
+}
+
 pub fn kind_label(kind: ScopeKind) -> &'static str {
     match kind {
         ScopeKind::Waveform => labels::WAVEFORM,
@@ -49,6 +60,16 @@ pub fn kind_label(kind: ScopeKind) -> &'static str {
 
 fn caption(ui: &Ui, pos: Pos2, s: &str) -> Rect {
     text(ui, pos, s, &theme::METER_SCALE, theme::now().text_muted)
+}
+
+/// A caption inside the well: its color does not follow the theme, as the well does not.
+fn well_caption(ui: &Ui, pos: Pos2, s: &str) -> Rect {
+    text(ui, pos, s, &theme::METER_SCALE, theme::AP_SCOPE_TEXT)
+}
+
+fn well(ui: &Ui, plot: Rect) {
+    ui.painter()
+        .rect_filled(plot, CornerRadius::ZERO, theme::AP_SCOPE_WELL);
 }
 
 fn caption_right(ui: &Ui, right: f32, top: f32, s: &str) {
@@ -76,35 +97,83 @@ fn picture_of(ui: &Ui, id: Id, image: ColorImage, rect: Rect) {
     ));
 }
 
-fn waveform_image(w: &Waveform) -> ColorImage {
+/// The color of a waveform trace: grey, one fixed color (a parade part), or the mean pixel color.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tint {
+    Mono,
+    Fixed(egui::Color32),
+    Mean,
+}
+
+/// The waveform as a texture: row 0 is the top of the scope, the highest level.
+pub fn waveform_image(w: &Waveform, tint: Tint) -> ColorImage {
     let max = w.max_count();
     let mut pixels = Vec::with_capacity(w.columns * LEVELS);
-    // Row 0 is the top of the scope: the highest level.
     for row in 0..LEVELS {
         let level = LEVELS - 1 - row;
         for column in 0..w.columns {
-            pixels.push(theme::scope_trace(w.count(column, level), max));
+            let count = w.count(column, level);
+            pixels.push(match tint {
+                Tint::Mono => theme::scope_trace(count, max),
+                Tint::Fixed(c) => theme::scope_trace_in(c, count, max),
+                Tint::Mean => match w.mean_rgb(column, level) {
+                    Some(mean) => theme::scope_trace_mean(mean, count, max),
+                    None => theme::scope_trace(count, max),
+                },
+            });
         }
     }
     ColorImage::new([w.columns, LEVELS], pixels)
 }
 
-fn vector_image(v: &Vectorscope) -> ColorImage {
+/// The hue of each vectorscope bin, by `y * VECTOR_SIZE + x`. Made once: it depends only on the
+/// position, and a fresh one each frame would cost a millisecond or more.
+fn vector_hues() -> &'static [egui::Color32] {
+    static HUES: std::sync::OnceLock<Vec<egui::Color32>> = std::sync::OnceLock::new();
+    HUES.get_or_init(|| {
+        let at = |i: usize| i as f32 / (VECTOR_SIZE - 1) as f32 - 0.5;
+        (0..VECTOR_SIZE * VECTOR_SIZE)
+            .map(|i| theme::scope_hue(at(i % VECTOR_SIZE), at(i / VECTOR_SIZE)))
+            .collect()
+    })
+}
+
+/// The vectorscope as a texture: row 0 is the top, the most red (largest Cr).
+pub fn vector_image(v: &Vectorscope, mode: TraceMode) -> ColorImage {
     let max = v.max_count();
     let mut pixels = Vec::with_capacity(VECTOR_SIZE * VECTOR_SIZE);
     for row in 0..VECTOR_SIZE {
         let cr = VECTOR_SIZE - 1 - row;
         for x in 0..VECTOR_SIZE {
-            pixels.push(theme::scope_trace(v.count(x, cr), max));
+            let count = v.count(x, cr);
+            pixels.push(match mode {
+                TraceMode::Mono => theme::scope_trace(count, max),
+                TraceMode::Color if count == 0 => theme::scope_trace(0, max),
+                TraceMode::Color => {
+                    theme::scope_trace_in(vector_hues()[cr * VECTOR_SIZE + x], count, max)
+                }
+            });
         }
     }
     ColorImage::new([VECTOR_SIZE, VECTOR_SIZE], pixels)
 }
 
+/// The R, G and B parts of the parade and the histogram, in `mode`, and LUMA.
+pub fn part_colors(mode: TraceMode) -> [egui::Color32; 3] {
+    match mode {
+        TraceMode::Mono => [theme::AP_METER_RMS; 3],
+        TraceMode::Color => [
+            theme::AP_SCOPE_RED,
+            theme::AP_SCOPE_GREEN,
+            theme::AP_SCOPE_BLUE,
+        ],
+    }
+}
+
 fn hline(ui: &Ui, plot: Rect, y: f32) {
     ui.painter().line_segment(
         [pos2(plot.left(), y), pos2(plot.right(), y)],
-        Stroke::new(theme::STROKE, theme::now().edge_soft),
+        Stroke::new(theme::STROKE, theme::AP_SCOPE_GRID),
     );
 }
 
@@ -135,23 +204,32 @@ fn level_axes(ui: &Ui, rect: Rect, plot: Rect, scale: Scale) {
     }
 }
 
-fn paint_waveform(ui: &Ui, rect: Rect, w: Option<&Waveform>, scale: Scale, id: Id) {
-    let plot = Rect::from_min_max(
+/// The plot of a waveform or a parade: the well inside the scale margins.
+pub fn level_plot(rect: Rect) -> Rect {
+    Rect::from_min_max(
         pos2(rect.left() + SIDE, rect.top() + TOP + theme::SPACE_3),
         pos2(rect.right() - SIDE, rect.bottom() - theme::SPACE_3),
-    );
-    level_axes(ui, rect, plot, scale);
+    )
+}
+
+fn paint_waveform(ui: &Ui, rect: Rect, w: Option<&Waveform>, s: &ScopesView, id: Id) {
+    let plot = level_plot(rect);
+    well(ui, plot);
+    level_axes(ui, rect, plot, Scale::new(s.range));
     if let Some(w) = w {
-        picture_of(ui, id, waveform_image(w), plot);
+        let tint = match s.mode {
+            TraceMode::Mono => Tint::Mono,
+            TraceMode::Color => Tint::Mean,
+        };
+        picture_of(ui, id, waveform_image(w, tint), plot);
     }
 }
 
-fn paint_parade(ui: &Ui, rect: Rect, p: Option<&Parade>, scale: Scale, id: Id) {
-    let plot = Rect::from_min_max(
-        pos2(rect.left() + SIDE, rect.top() + TOP + theme::SPACE_3),
-        pos2(rect.right() - SIDE, rect.bottom() - theme::SPACE_3),
-    );
-    level_axes(ui, rect, plot, scale);
+fn paint_parade(ui: &Ui, rect: Rect, p: Option<&Parade>, s: &ScopesView, id: Id) {
+    let plot = level_plot(rect);
+    well(ui, plot);
+    level_axes(ui, rect, plot, Scale::new(s.range));
+    let colors = part_colors(s.mode);
     let slot = plot.width() / 3.0;
     let names = [labels::SCOPE_RED, labels::SCOPE_GREEN, labels::SCOPE_BLUE];
     for (i, name) in names.into_iter().enumerate() {
@@ -167,12 +245,16 @@ fn paint_parade(ui: &Ui, rect: Rect, p: Option<&Parade>, scale: Scale, id: Id) {
         if i > 0 {
             ui.painter().line_segment(
                 [part.left_top(), part.left_bottom()],
-                Stroke::new(theme::STROKE, theme::now().edge_soft),
+                Stroke::new(theme::STROKE, theme::AP_SCOPE_GRID),
             );
         }
         if let Some(p) = p {
             let w = [&p.r, &p.g, &p.b][i];
-            picture_of(ui, id.with(i), waveform_image(w), part);
+            let tint = match s.mode {
+                TraceMode::Mono => Tint::Mono,
+                TraceMode::Color => Tint::Fixed(colors[i]),
+            };
+            picture_of(ui, id.with(i), waveform_image(w, tint), part);
         }
     }
 }
@@ -192,57 +274,67 @@ fn paint_vector(ui: &Ui, rect: Rect, v: Option<&Vectorscope>, s: &ScopesView, id
     let side = rect.width().min(rect.height()) - 2.0 * theme::SPACE_3;
     let plot = Rect::from_center_size(rect.center(), vec2(side, side));
     let at = |cb: f32, cr: f32| pos2(plot.center().x + cb * side, plot.center().y - cr * side);
+    // The target names and the legend sit around the circle, so the well fills the frame.
+    well(ui, rect.shrink(theme::SPACE_1));
     let p = ui.painter();
-    let edge = Stroke::new(theme::STROKE, theme::now().edge_soft);
+    let edge = Stroke::new(theme::STROKE, theme::AP_SCOPE_GRID);
     p.circle_stroke(plot.center(), side / 2.0, edge);
     p.line_segment([plot.center_top(), plot.center_bottom()], edge);
     p.line_segment([plot.left_center(), plot.right_center()], edge);
     if let Some(v) = v {
-        picture_of(ui, id, vector_image(v), plot);
+        picture_of(ui, id, vector_image(v, s.mode), plot);
     }
     for mark in graticule(s.matrix) {
         let half = if mark.percent == 100 { 5.0 } else { 3.0 };
         p.rect_stroke(
             Rect::from_center_size(at(mark.cb, mark.cr), vec2(2.0 * half, 2.0 * half)),
             CornerRadius::ZERO,
-            Stroke::new(theme::STROKE, theme::now().edge),
+            Stroke::new(theme::STROKE, theme::AP_SCOPE_MARK),
             egui::StrokeKind::Middle,
         );
         if mark.percent == 100 {
             let name = target_name(mark.target);
             let pos = at(mark.cb, mark.cr) + vec2(half + 2.0, -6.0);
-            caption(ui, pos, name);
+            well_caption(ui, pos, name);
         }
     }
     let skin = skin_tone_line();
     p.line_segment(
         [plot.center(), at(skin.cb, skin.cr)],
-        Stroke::new(theme::STROKE_THICK, theme::now().edge),
+        Stroke::new(theme::STROKE_THICK, theme::AP_SCOPE_MARK),
     );
-    caption(ui, at(skin.cb, skin.cr) + vec2(4.0, -2.0), labels::SKIN);
+    well_caption(ui, at(skin.cb, skin.cr) + vec2(4.0, -2.0), labels::SKIN);
     // What the two boxes mean.
-    caption(
+    well_caption(
         ui,
         pos2(rect.left() + theme::SPACE_2, rect.bottom() - 30.0),
         labels::PERCENT_75,
     );
-    caption(
+    well_caption(
         ui,
         pos2(rect.left() + theme::SPACE_2, rect.bottom() - 17.0),
         labels::PERCENT_100,
     );
 }
 
-fn paint_histogram(ui: &Ui, rect: Rect, h: Option<&Histogram>, scale: Scale) {
-    let plot = Rect::from_min_max(
+/// The plot of a histogram: the well over the code value axis.
+pub fn histogram_plot(rect: Rect) -> Rect {
+    Rect::from_min_max(
         pos2(rect.left() + SIDE, rect.top() + theme::SPACE_3),
         pos2(rect.right() - SIDE, rect.bottom() - TOP - theme::SPACE_3),
-    );
+    )
+}
+
+fn paint_histogram(ui: &Ui, rect: Rect, h: Option<&Histogram>, s: &ScopesView) {
+    let scale = Scale::new(s.range);
+    let plot = histogram_plot(rect);
+    well(ui, plot);
+    let [r, g, b] = part_colors(s.mode);
     let strips = [
         (labels::LUMA, h.map(|h| &h.luma), theme::AP_METER_HOLD),
-        (labels::SCOPE_RED, h.map(|h| &h.r), theme::AP_METER_RMS),
-        (labels::SCOPE_GREEN, h.map(|h| &h.g), theme::AP_METER_RMS),
-        (labels::SCOPE_BLUE, h.map(|h| &h.b), theme::AP_METER_RMS),
+        (labels::SCOPE_RED, h.map(|h| &h.r), r),
+        (labels::SCOPE_GREEN, h.map(|h| &h.g), g),
+        (labels::SCOPE_BLUE, h.map(|h| &h.b), b),
     ];
     let strip_h = plot.height() / strips.len() as f32;
     for (i, (name, bins, color)) in strips.into_iter().enumerate() {
@@ -298,7 +390,6 @@ pub fn paint(ui: &Ui, rect: Rect, s: &ScopesView, id: Id) {
     ui.painter()
         .rect_filled(rect, radius, theme::now().surface_base);
     border(ui.painter(), rect, radius, theme::now().edge_soft);
-    let scale = Scale::new(s.range);
     let data = s.data.as_ref();
     match s.kind {
         ScopeKind::Waveform => paint_waveform(
@@ -308,7 +399,7 @@ pub fn paint(ui: &Ui, rect: Rect, s: &ScopesView, id: Id) {
                 Some(ScopeData::Waveform(w)) => Some(w),
                 _ => None,
             },
-            scale,
+            s,
             id,
         ),
         ScopeKind::Parade => paint_parade(
@@ -318,7 +409,7 @@ pub fn paint(ui: &Ui, rect: Rect, s: &ScopesView, id: Id) {
                 Some(ScopeData::Parade(p)) => Some(p),
                 _ => None,
             },
-            scale,
+            s,
             id,
         ),
         ScopeKind::Vectorscope => paint_vector(
@@ -338,7 +429,7 @@ pub fn paint(ui: &Ui, rect: Rect, s: &ScopesView, id: Id) {
                 Some(ScopeData::Histogram(h)) => Some(h),
                 _ => None,
             },
-            scale,
+            s,
         ),
     }
 }
@@ -355,15 +446,26 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             cx.actions.push(Action::SetScopeKind(KINDS[i]));
         }
         ui.add_space(theme::SPACE_2);
-        let toggled = Button::new(labels::OVERLAY)
-            .size(Size::Compact)
-            .selected(s.overlay)
-            .key_hint(labels::KEY_S)
-            .show(ui)
-            .pressed;
-        if toggled {
-            cx.actions.push(Action::SetScopeOverlay(!s.overlay));
-        }
+        ui.horizontal(|ui| {
+            let names: Vec<&str> = MODES.iter().map(|m| mode_label(*m)).collect();
+            let chosen = MODES.iter().position(|m| *m == s.mode);
+            if let Some(i) = Segments::new(ui.scope_id().with("scope_mode"), &names)
+                .chosen(chosen)
+                .show(ui)
+            {
+                cx.actions.push(Action::SetScopeMode(MODES[i]));
+            }
+            ui.add_space(theme::SPACE_2);
+            let toggled = Button::new(labels::OVERLAY)
+                .size(Size::Compact)
+                .selected(s.overlay)
+                .key_hint(labels::KEY_S)
+                .show(ui)
+                .pressed;
+            if toggled {
+                cx.actions.push(Action::SetScopeOverlay(!s.overlay));
+            }
+        });
         ui.add_space(theme::SPACE_2);
         let (scope, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), egui::Sense::hover());

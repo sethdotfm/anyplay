@@ -154,10 +154,24 @@ fn analyze_runs_only_while_a_scope_is_visible() {
         grabs.set(grabs.get() + 1);
         Some(Frame::new(2, 2, &rgb).unwrap())
     };
-    let hidden = analyze(false, Matrix::Bt709, ScopeKind::Waveform, 2, &mut grab);
+    let hidden = analyze(
+        false,
+        Matrix::Bt709,
+        ScopeKind::Waveform,
+        TraceMode::Mono,
+        2,
+        &mut grab,
+    );
     assert!(hidden.is_none());
     assert_eq!(grabs.get(), 0, "a hidden scope must not read the frame");
-    let shown = analyze(true, Matrix::Bt709, ScopeKind::Waveform, 2, &mut grab);
+    let shown = analyze(
+        true,
+        Matrix::Bt709,
+        ScopeKind::Waveform,
+        TraceMode::Mono,
+        2,
+        &mut grab,
+    );
     assert!(matches!(shown, Some(ScopeData::Waveform(_))));
     assert_eq!(grabs.get(), 1);
 }
@@ -177,7 +191,7 @@ fn analyze_makes_only_the_data_of_the_chosen_kind() {
         }),
     ];
     for (kind, ok) in cases {
-        let d = analyze(true, Matrix::Bt709, kind, 2, &mut grab).unwrap();
+        let d = analyze(true, Matrix::Bt709, kind, TraceMode::Mono, 2, &mut grab).unwrap();
         assert!(ok(&d), "{kind:?}");
     }
 }
@@ -194,4 +208,41 @@ fn frame_rejects_a_wrong_length_and_decimate_keeps_the_ratio() {
     // A frame already smaller than the limit is not changed.
     let tiny = frame(4, 4, &rgb[..48]).decimate(480, 270);
     assert_eq!((tiny.width, tiny.height), (4, 4));
+}
+
+#[test]
+fn waveform_color_sums_give_the_mean() {
+    // Two colors with the same BT.709 luma (79): one bin, two pixels, mean (17, 100, 50).
+    let rgb = frame_of(
+        2,
+        1,
+        |x, _| if x == 0 { [0, 100, 100] } else { [34, 100, 0] },
+    );
+    let f = frame(2, 1, &rgb);
+    let w = waveform_luma_color(&f, Matrix::Bt709, 1);
+    assert_eq!(w.count(0, 79), 2);
+    assert_eq!(w.mean_rgb(0, 79), Some([17, 100, 50]));
+    // An empty bin has no color, and the MONO waveform keeps none at all.
+    assert_eq!(w.mean_rgb(0, 0), None);
+    assert_eq!(w.mean_rgb(5, 79), None);
+    let mono = waveform_luma(&f, Matrix::Bt709, 1);
+    assert_eq!(mono.count(0, 79), 2);
+    assert_eq!(mono.mean_rgb(0, 79), None);
+    // The counts of both modes agree.
+    for level in 0..LEVELS {
+        assert_eq!(w.count(0, level), mono.count(0, level));
+    }
+    // `analyze` sums the color only in COLOR.
+    let mut grab = || Some(frame(2, 1, &rgb));
+    let Some(ScopeData::Waveform(c)) = analyze(
+        true,
+        Matrix::Bt709,
+        ScopeKind::Waveform,
+        TraceMode::Color,
+        1,
+        &mut grab,
+    ) else {
+        panic!("no waveform")
+    };
+    assert_eq!(c.mean_rgb(0, 79), Some([17, 100, 50]));
 }

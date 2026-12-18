@@ -42,7 +42,7 @@ fn scope_4k_playback_keeps_its_frame_rate() {
                 let start = Instant::now();
                 let small = frame.decimate(480, 270);
                 let mut grab = || Some(Frame::from_owned(&small));
-                let data = analyze(true, Matrix::Bt709, kind, 480, &mut grab);
+                let data = analyze(true, Matrix::Bt709, kind, TraceMode::Mono, 480, &mut grab);
                 assert!(data.is_some());
                 start.elapsed().as_secs_f64() * 1000.0
             })
@@ -55,6 +55,47 @@ fn scope_4k_playback_keeps_its_frame_rate() {
         "scope 4k: median {worst:.2} ms, worst of 4 scopes"
     ));
     // A debug build is slow by design, so only a release build is held to the budget.
+    if !cfg!(debug_assertions) {
+        assert!(worst <= BUDGET_MS, "{times:?} over {BUDGET_MS} ms");
+    }
+}
+
+/// The median ms of `RUNS` updates of `kind` in `mode`, reduce and bin.
+fn median_update_ms(frame: &Frame, kind: ScopeKind, mode: TraceMode) -> f64 {
+    let mut ms: Vec<f64> = (0..RUNS)
+        .map(|_| {
+            let start = Instant::now();
+            let small = frame.decimate(480, 270);
+            let mut grab = || Some(Frame::from_owned(&small));
+            let data = analyze(true, Matrix::Bt709, kind, mode, 480, &mut grab);
+            assert!(data.is_some());
+            start.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    ms.sort_by(f64::total_cmp);
+    ms[ms.len() / 2]
+}
+
+#[test]
+#[ignore = "long"]
+fn scope_update_uhd_under_4ms() {
+    let rgb: Vec<u8> = (0..W * H * 3).map(|i| (i % 251) as u8).collect();
+    let frame = Frame::new(W, H, &rgb).unwrap();
+    let mut times = Vec::new();
+    for mode in [TraceMode::Mono, TraceMode::Color] {
+        for kind in [
+            ScopeKind::Waveform,
+            ScopeKind::Parade,
+            ScopeKind::Vectorscope,
+            ScopeKind::Histogram,
+        ] {
+            times.push((mode, kind, median_update_ms(&frame, kind, mode)));
+        }
+    }
+    let worst = times.iter().map(|t| t.2).fold(0.0, f64::max);
+    report(&format!(
+        "scope 4k both modes: median {worst:.2} ms, worst of 4 scopes"
+    ));
     if !cfg!(debug_assertions) {
         assert!(worst <= BUDGET_MS, "{times:?} over {BUDGET_MS} ms");
     }

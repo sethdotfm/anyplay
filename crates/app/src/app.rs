@@ -139,10 +139,11 @@ pub fn scopes_view(
 pub fn bin_scope(
     frame: &crate::video::ScopeFrame,
     kind: anyplay_scopes::ScopeKind,
+    mode: anyplay_scopes::TraceMode,
     matrix: anyplay_scopes::Matrix,
 ) -> Option<anyplay_scopes::ScopeData> {
     let f = anyplay_scopes::Frame::new(frame.width, frame.height, &frame.rgb)?;
-    anyplay_scopes::analyze(true, matrix, kind, frame.width, &mut || Some(f))
+    anyplay_scopes::analyze(true, matrix, kind, mode, frame.width, &mut || Some(f))
 }
 
 /// The view model for the session as it is now. Public so that the long tests can read it.
@@ -707,6 +708,11 @@ impl AnyPlay {
                 self.scopes.kind = kind;
                 self.scopes.data = None;
             }
+            Action::SetScopeMode(mode) => {
+                // MONO bins carry no color, so the next frame bins again.
+                self.scopes.mode = mode;
+                self.scopes.data = None;
+            }
             Action::SetScopeOverlay(on) => self.scopes.overlay = on,
             Action::SetSetting(s) => {
                 if let anyplay_ui::action::Setting::Theme(t) = s {
@@ -1054,7 +1060,8 @@ impl eframe::App for AnyPlay {
         if !out.scopes_wanted {
             self.scopes.data = None;
         } else if let Some(frame) = self.surface.take_scope_frame() {
-            self.scopes.data = bin_scope(&frame, self.scopes.kind, vm.scopes.matrix);
+            self.scopes.data =
+                bin_scope(&frame, self.scopes.kind, self.scopes.mode, vm.scopes.matrix);
             // The new bins show on the next frame.
             ctx.request_repaint();
         }

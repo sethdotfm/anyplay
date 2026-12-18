@@ -3,11 +3,11 @@ mod common;
 use anyplay_scopes::*;
 use anyplay_ui::action::Action;
 use anyplay_ui::model::{ScopesView, Session, Tab, ViewModel};
-use anyplay_ui::panels::{scope_overlay, tabs};
+use anyplay_ui::panels::{scope_overlay, scopes_tab, tabs};
 use anyplay_ui::shell::{Regions, Shell, scopes_wanted};
-use anyplay_ui::{labels, testing};
+use anyplay_ui::{labels, testing, theme};
 use common::*;
-use egui::{Key, Modifiers, Rect};
+use egui::{Color32, Key, Modifiers, Rect};
 use egui_kittest::Harness;
 
 const SIZE: [f32; 2] = [1440.0, 900.0];
@@ -305,4 +305,266 @@ fn six_tab_labels_fit_at_the_narrowest_column() {
             tab.label()
         );
     }
+}
+
+fn luminance(c: Color32) -> f64 {
+    let lin = |v: u8| {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+}
+
+fn contrast(a: Color32, b: Color32) -> f64 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// The opaque color of a trace pixel drawn over the well.
+fn over_well(c: Color32) -> Color32 {
+    let a = f32::from(c.a()) / 255.0;
+    let w = theme::AP_SCOPE_WELL;
+    let mix = |t: u8, b: u8| (f32::from(t) / a * a + f32::from(b) * (1.0 - a)).round() as u8;
+    let u = c.to_srgba_unmultiplied();
+    Color32::from_rgb(mix(u[0], w.r()), mix(u[1], w.g()), mix(u[2], w.b()))
+}
+
+fn tab_in(vm: ViewModel, showing: egui::Theme) -> Harness<'static, Panel> {
+    theme::set_showing(showing);
+    let mut h = harness(vm, SIZE, |r| r.tabs, tabs::show);
+    h.state_mut().view.tab = Tab::Scopes;
+    h.run();
+    h
+}
+
+#[test]
+fn scope_well_is_dark_in_light_mode() {
+    for showing in [egui::Theme::Light, egui::Theme::Dark] {
+        for kind in scopes_tab::KINDS {
+            for mode in scopes_tab::MODES {
+                let mut vm = model_with(kind, SignalRange::Limited);
+                vm.scopes.mode = mode;
+                let h = tab_in(vm, showing);
+                // The scope runs below the fold of the drawer, so the whole window counts.
+                let fills = fill_colors_in(&h, Rect::EVERYTHING);
+                assert!(
+                    fills.contains(&theme::AP_SCOPE_WELL),
+                    "{showing:?} {kind:?} {mode:?} has no well: {fills:?}"
+                );
+                // The frame around the well follows the theme.
+                assert!(fills.contains(&theme::now().surface_base), "{showing:?}");
+            }
+        }
+        // Every trace at its brightest, every grid, mark and caption color, on the well.
+        let well = theme::AP_SCOPE_WELL;
+        assert!(luminance(well) < 0.01, "the well is near black");
+        let mut traces = vec![
+            over_well(theme::scope_trace(1, 1)),
+            over_well(theme::scope_trace_mean([0, 0, 0], 1, 1)),
+            over_well(theme::scope_trace_mean([20, 0, 0], 1, 1)),
+            over_well(theme::scope_trace_mean([0, 0, 30], 1, 1)),
+        ];
+        for c in scopes_tab::part_colors(anyplay_scopes::TraceMode::Color) {
+            traces.push(over_well(theme::scope_trace_in(c, 1, 1)));
+        }
+        for t in anyplay_scopes::Target::ALL {
+            let (x, y) = target_bin(Matrix::Bt709, t, 100);
+            let at = |i: usize| i as f32 / 255.0 - 0.5;
+            traces.push(theme::scope_hue(at(x), at(y)));
+        }
+        for c in traces.iter().chain([&theme::AP_SCOPE_TEXT]) {
+            assert!(
+                contrast(*c, well) >= 4.5,
+                "{c:?} on the well: {}",
+                contrast(*c, well)
+            );
+        }
+        assert!(contrast(theme::AP_SCOPE_MARK, well) >= 3.0);
+        assert!(contrast(theme::AP_SCOPE_GRID, well) > 1.3);
+    }
+    // The light frame and the old light grey trace were the problem: that pair stays below 2:1.
+    assert!(contrast(theme::AP_METER_HOLD, theme::LIGHT.surface_base) < 2.0);
+    theme::set_showing(egui::Theme::Dark);
+}
+
+/// A frame of one column: `pixels` from top to bottom.
+fn column_frame(pixels: &[[u8; 3]]) -> Vec<u8> {
+    pixels.iter().flatten().copied().collect()
+}
+
+#[test]
+fn mono_trace_is_the_present_grey() {
+    let rgb = column_frame(&[[200, 0, 0], [200, 0, 0], [0, 0, 200]]);
+    let f = Frame::new(1, 3, &rgb).unwrap();
+    let w = waveform_luma_color(&f, Matrix::Bt709, 1);
+    let mono = scopes_tab::waveform_image(&w, scopes_tab::Tint::Mono);
+    // Row 0 is level 255. Red lands at 43 (2 pixels), blue at 14 (1 pixel).
+    let px = |img: &egui::ColorImage, level: usize| img.pixels()[(255 - level) * img.width()];
+    assert_eq!(px(&mono, 43), theme::scope_trace(2, 2));
+    assert_eq!(px(&mono, 14), theme::scope_trace(1, 2));
+    assert_eq!(px(&mono, 0), Color32::TRANSPARENT);
+    let grey = px(&mono, 43).to_srgba_unmultiplied();
+    let hold = theme::AP_METER_HOLD;
+    assert_eq!([grey[0], grey[1], grey[2]], [hold.r(), hold.g(), hold.b()]);
+    // MONO paints every scope grey: the parade parts, the histogram and the vectorscope.
+    assert_eq!(
+        scopes_tab::part_colors(TraceMode::Mono),
+        [theme::AP_METER_RMS; 3]
+    );
+    let v = vectorscope(&f, Matrix::Bt709);
+    let img = scopes_tab::vector_image(&v, TraceMode::Mono);
+    for p in img.pixels().iter().filter(|p| p.a() > 0) {
+        let u = p.to_srgba_unmultiplied();
+        assert_eq!([u[0], u[1], u[2]], [hold.r(), hold.g(), hold.b()]);
+    }
+    // A new session is in MONO.
+    assert_eq!(ScopesView::default().mode, TraceMode::Mono);
+}
+
+#[test]
+fn color_parade_traces_red_green_blue() {
+    let [r, g, b] = scopes_tab::part_colors(TraceMode::Color);
+    assert_eq!(
+        [r, g, b],
+        [
+            theme::AP_SCOPE_RED,
+            theme::AP_SCOPE_GREEN,
+            theme::AP_SCOPE_BLUE
+        ]
+    );
+    // Each part is mostly its own primary.
+    assert!(r.r() > r.g() && r.r() > r.b());
+    assert!(g.g() > g.r() && g.g() > g.b());
+    assert!(b.b() > b.r() && b.b() > b.g());
+    // The trace colors are not the status colors, so they do not read as a warning.
+    for c in [r, g, b] {
+        for p in [theme::DARK, theme::LIGHT] {
+            for status in [
+                p.status_warn,
+                p.status_error,
+                p.lamp_warn,
+                p.lamp_error,
+                p.confirm,
+            ] {
+                assert_ne!(c, status);
+            }
+        }
+    }
+    let rgb = column_frame(&[[255, 0, 0]]);
+    let f = Frame::new(1, 1, &rgb).unwrap();
+    let p = waveform_parade(&f, 1);
+    let img = scopes_tab::waveform_image(&p.r, scopes_tab::Tint::Fixed(r));
+    let u = img.pixels()[0].to_srgba_unmultiplied();
+    assert_eq!(
+        [u[0], u[1], u[2]],
+        [r.r(), r.g(), r.b()],
+        "level 255 is row 0"
+    );
+    // The histogram R, G and B strips fill in the same colors; the tab paints them.
+    let mut vm = model_with(ScopeKind::Histogram, SignalRange::Limited);
+    vm.scopes.mode = TraceMode::Color;
+    let h = tab_in(vm, egui::Theme::Dark);
+    let fills = fill_colors_in(&h, Rect::EVERYTHING);
+    for c in [r, g, b, theme::AP_METER_HOLD] {
+        assert!(fills.contains(&c), "{c:?} not in {fills:?}");
+    }
+    let mut vm = model_with(ScopeKind::Histogram, SignalRange::Limited);
+    vm.scopes.mode = TraceMode::Mono;
+    let h = tab_in(vm, egui::Theme::Dark);
+    let fills = fill_colors_in(&h, Rect::EVERYTHING);
+    assert!(!fills.contains(&r) && !fills.contains(&g) && !fills.contains(&b));
+}
+
+#[test]
+fn color_waveform_bin_takes_the_mean_pixel_color() {
+    // Two colors with the same BT.709 luma (79) share one bin: the mean is (17, 100, 50).
+    let rgb = column_frame(&[[0, 100, 100], [34, 100, 0], [200, 0, 0]]);
+    let f = Frame::new(1, 3, &rgb).unwrap();
+    let w = waveform_luma_color(&f, Matrix::Bt709, 1);
+    assert_eq!(w.mean_rgb(0, 79), Some([17, 100, 50]));
+    let img = scopes_tab::waveform_image(&w, scopes_tab::Tint::Mean);
+    let px = |level: usize| img.pixels()[(255 - level) * img.width()];
+    assert_eq!(px(79), theme::scope_trace_mean([17, 100, 50], 2, 2));
+    assert_eq!(px(43), theme::scope_trace_mean([200, 0, 0], 1, 2));
+    assert_eq!(px(0), Color32::TRANSPARENT);
+    // The color keeps the hue of the mean and is lifted to the trace brightness.
+    let u = theme::scope_trace_mean([17, 100, 50], 2, 2).to_srgba_unmultiplied();
+    assert_eq!(
+        u[1],
+        theme::AP_METER_HOLD.g(),
+        "the brightest part is lifted"
+    );
+    assert!(
+        u[1] > u[2] && u[2] > u[0],
+        "green, then blue, then red: {u:?}"
+    );
+    // A dark primary mixes toward the grey only as far as the well needs, and stays its hue.
+    let red = theme::scope_trace_mean([200, 0, 0], 1, 1).to_srgba_unmultiplied();
+    assert!(red[0] > red[1] + 100 && red[1] == red[2], "{red:?}");
+    // Alpha comes from the bin count, as in MONO.
+    assert_eq!(px(79).a(), theme::scope_trace(2, 2).a());
+    assert_eq!(px(43).a(), theme::scope_trace(1, 2).a());
+}
+
+#[test]
+fn color_vector_point_takes_its_hue() {
+    let at = |i: usize| i as f32 / 255.0 - 0.5;
+    let hue = |t: Target| {
+        let (x, y) = target_bin(Matrix::Bt709, t, 100);
+        theme::scope_hue(at(x), at(y))
+    };
+    let r = hue(Target::Red);
+    assert!(r.r() > r.g() && r.r() > r.b(), "{r:?}");
+    let g = hue(Target::Green);
+    assert!(g.g() > g.r() && g.g() > g.b(), "{g:?}");
+    let b = hue(Target::Blue);
+    assert!(b.b() > b.r() && b.b() > b.g(), "{b:?}");
+    let y = hue(Target::Yellow);
+    assert!(y.r() > y.b() && y.g() > y.b(), "{y:?}");
+    // The center has no hue.
+    let c = theme::scope_hue(0.0, 0.0);
+    assert_eq!(c, theme::AP_METER_HOLD);
+    // The texture paints each landed point in the hue of its position.
+    let rgb = column_frame(&[[255, 0, 0], [0, 0, 255]]);
+    let f = Frame::new(1, 2, &rgb).unwrap();
+    let v = vectorscope(&f, Matrix::Bt709);
+    let img = scopes_tab::vector_image(&v, TraceMode::Color);
+    let (rx, ry) = target_bin(Matrix::Bt709, Target::Red, 100);
+    let p = img.pixels()[(255 - ry) * 256 + rx].to_srgba_unmultiplied();
+    let want = theme::scope_hue(at(rx), at(ry));
+    assert_eq!([p[0], p[1], p[2]], [want.r(), want.g(), want.b()]);
+    assert!(p[3] > 0);
+    // Points that no pixel reached stay clear.
+    assert_eq!(img.pixels()[0], Color32::TRANSPARENT);
+}
+
+#[test]
+fn scope_mode_segment_picks_color_and_mono() {
+    let mut h = tab_panel(model_with(ScopeKind::Waveform, SignalRange::Limited));
+    // The COLOR tab name is in the tab bar above; the segment is the lower one.
+    let at = text_rects(&h)
+        .into_iter()
+        .filter(|(t, _)| t == labels::SCOPE_COLOR)
+        .max_by(|a, b| a.1.top().total_cmp(&b.1.top()))
+        .expect("COLOR segment")
+        .1
+        .center();
+    h.hover_at(at);
+    h.run();
+    h.drag_at(at);
+    h.run();
+    h.drop_at(at);
+    h.run();
+    assert!(
+        h.state()
+            .actions
+            .contains(&Action::SetScopeMode(TraceMode::Color)),
+        "{:?}",
+        h.state().actions
+    );
+    assert!(texts(&h).iter().any(|t| t == labels::SCOPE_MONO));
 }

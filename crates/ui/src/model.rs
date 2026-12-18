@@ -459,6 +459,8 @@ impl FactStrip {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScopesView {
     pub kind: anyplay_scopes::ScopeKind,
+    /// COLOR or MONO, for every scope. Not saved.
+    pub mode: anyplay_scopes::TraceMode,
     /// One scope shows small on the picture.
     pub overlay: bool,
     /// Matrix of the picture, from the probe. It places the vectorscope targets.
@@ -473,6 +475,7 @@ impl Default for ScopesView {
     fn default() -> Self {
         Self {
             kind: anyplay_scopes::ScopeKind::Waveform,
+            mode: anyplay_scopes::TraceMode::Mono,
             overlay: false,
             matrix: anyplay_scopes::Matrix::Bt709,
             range: anyplay_scopes::SignalRange::Limited,

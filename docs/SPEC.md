@@ -571,6 +571,8 @@ The SCOPES tab (7.8) shows one scope of the picture that the operator sees. The 
 - The scopes read the frame as displayed, so the color transform of ticket 104 (a LUT) is in the data. Luma and Cb, Cr use the matrix from the probe (BT.601, BT.709 or BT.2020; BT.709 when the tag is not set). The code value scale uses the range from the probe: for limited range, 0 IRE is code 16 and 100 IRE is code 235; for full range, 0 and 255.
 - The player gives a frame that is reduced to at most 480 x 270 before it is binned, so the cost is the same at HD and at 4K.
 - No scope work runs while no scope is on screen. `Output::scopes_wanted` tells `app` when it must read a frame, and a hidden scope does not read one.
+- The plot area of every scope is a dark well in both themes, as on a hardware scope. The frame around it follows the theme.
+- A COLOR / MONO segment in the SCOPES tab picks the trace of every scope. MONO is grey. COLOR: a WAVEFORM point takes the mean color of the picture pixels in its bin, at the bin's brightness; PARADE traces R, G and B in red, green and blue; a VECTOR point takes the hue of its Cb, Cr angle; HISTOGRAM fills R, G and B in their color and LUMA in grey. The trace colors are picture colors, not the status colors, so a red or yellow trace is not a warning. The mode starts at MONO and is not saved.
 
 ### 7.17 Picture geometry
 
