@@ -1,0 +1,195 @@
+//! The transport rig of the player long tests: a core with a software renderer, a `Transport`,
+//! and the helpers that time what it draws.
+#![allow(dead_code)]
+
+use super::common::*;
+use anyplay_player::Transport;
+use std::time::{Duration, Instant};
+
+pub struct Rig {
+    pub h: sw::Harness,
+    pub t: Transport,
+    pub clock: Instant,
+}
+
+impl Rig {
+    pub fn open(name: &str) -> Rig {
+        let h = sw::Harness::open(name);
+        let mut t = Transport::new();
+        Transport::observe(&h.core).unwrap();
+        t.file_loaded(&h.core);
+        Rig {
+            h,
+            t,
+            clock: Instant::now(),
+        }
+    }
+
+    pub fn now(&self) -> f64 {
+        self.clock.elapsed().as_secs_f64()
+    }
+
+    /// Drains events into the transport and ticks it.
+    pub fn pump(&mut self) {
+        self.h.service();
+        while let Some(ev) = self.h.core.next_event(Duration::ZERO) {
+            let now = self.now();
+            self.t.on_event(&self.h.core, &ev, now).unwrap();
+        }
+        let now = self.now();
+        self.t.tick(&self.h.core, now).unwrap();
+    }
+
+    pub fn run_for(&mut self, d: Duration) {
+        let end = Instant::now() + d;
+        while Instant::now() < end {
+            self.pump();
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    }
+
+    pub fn seek_and_settle(&mut self, t: f64) -> u32 {
+        let now = self.now();
+        self.t.seek(&self.h.core, t, now).unwrap();
+        self.run_for(Duration::from_millis(250));
+        self.h.settled_frame()
+    }
+
+    pub fn frame_estimate(&self) -> Option<i64> {
+        self.h.core.property_i64("estimated-frame-number")
+    }
+}
+
+/// Appends one line for `cargo xtask bench`, as the live latency test does.
+pub fn report(line: &str) {
+    use std::io::Write;
+    println!("{line}");
+    if let Some(p) = std::env::var_os("ANYPLAY_METRICS_FILE") {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(p)
+            .unwrap();
+        writeln!(f, "{line}").unwrap();
+    }
+}
+
+/// A long-GOP clip (one keyframe in 250 frames) in the shared media folder, made once.
+/// Every ffmpeg call is bounded by `-t`.
+pub fn long_gop(name: &str, size: &str, secs: u32) -> String {
+    let path = root().join("target/test-media").join(name);
+    if !path.exists() {
+        let tmp = path.with_extension("part.mp4");
+        let status = std::process::Command::new(
+            // CI sets the full FFmpeg here; the shipped one has no libx264.
+            std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+        )
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg(format!("testsrc2=size={size}:rate=25"))
+        .args(["-t", &secs.to_string()])
+        .args(["-c:v", "libx264", "-preset", "veryfast", "-g", "250"])
+        .args(["-keyint_min", "250", "-sc_threshold", "0", "-bf", "2"])
+        .args(["-pix_fmt", "yuv420p", "-an"])
+        .arg(&tmp)
+        .status()
+        .expect("ffmpeg");
+        assert!(status.success(), "ffmpeg failed");
+        std::fs::rename(&tmp, &path).unwrap();
+    }
+    name.to_owned()
+}
+
+/// Times of the pictures that a run drew, in seconds from its start.
+pub struct Draws(pub Vec<f64>);
+
+impl Draws {
+    pub fn intervals(&self) -> Vec<f64> {
+        self.0.windows(2).map(|w| w[1] - w[0]).collect()
+    }
+
+    /// The longest gap between two pictures, in ms.
+    pub fn worst_gap_ms(&self) -> f64 {
+        self.intervals().into_iter().fold(0.0, f64::max) * 1000.0
+    }
+
+    /// Spread of the gaps over their mean: 0 is perfectly even.
+    pub fn gap_spread(&self) -> f64 {
+        let v = self.intervals();
+        if v.len() < 2 {
+            return f64::INFINITY;
+        }
+        let mean = v.iter().sum::<f64>() / v.len() as f64;
+        let var = v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64;
+        var.sqrt() / mean
+    }
+}
+
+impl Rig {
+    /// One UI update: events, a draw if one is due, the tick. Returns true on a new picture.
+    pub fn pump_drew(&mut self) -> bool {
+        let drew = self.h.service();
+        while let Some(ev) = self.h.core.next_event(Duration::ZERO) {
+            let now = self.now();
+            self.t.on_event(&self.h.core, &ev, now).unwrap();
+        }
+        let now = self.now();
+        self.t.tick(&self.h.core, now).unwrap();
+        drew
+    }
+
+    /// The pointer crosses the whole file in `secs`, 60 updates a second, then lifts. Returns the
+    /// pictures drawn during the drag and the time from the lift to the exact picture, in ms.
+    pub fn drag(&mut self, secs: f64) -> (Draws, f64) {
+        let d = self.h.core.property_f64("duration").expect("duration");
+        let start = Instant::now();
+        let mut draws = Vec::new();
+        let mut next = start;
+        let mut last = 0.0;
+        while start.elapsed().as_secs_f64() < secs {
+            let f = start.elapsed().as_secs_f64() / secs;
+            last = d * 0.98 * f;
+            let now = self.now();
+            self.t.scrub(&self.h.core, last, now).unwrap();
+            if self.pump_drew() {
+                draws.push(start.elapsed().as_secs_f64());
+            }
+            next += Duration::from_micros(16_667);
+            std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        }
+        let lift = Instant::now();
+        let now = self.now();
+        self.t.seek(&self.h.core, last, now).unwrap();
+        let mut landed = None;
+        while lift.elapsed() < Duration::from_secs(3) {
+            let drew = self.pump_drew();
+            if drew && !self.t.seeking() {
+                landed = Some(lift.elapsed().as_secs_f64() * 1000.0);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        (Draws(draws), landed.unwrap_or(3000.0))
+    }
+
+    /// A backward play at `speed`x from `from` for `secs`. Returns the pictures drawn.
+    pub fn rewind(&mut self, from: f64, speed: u32, secs: f64) -> (Draws, bool) {
+        self.seek_and_settle(from);
+        let now = self.now();
+        for _ in 0..speed.ilog2() + 1 {
+            self.t.press_j(&self.h.core, now).unwrap();
+        }
+        assert_eq!(self.t.speed(), -(speed as f32));
+        let start = Instant::now();
+        let mut draws = Vec::new();
+        while start.elapsed().as_secs_f64() < secs {
+            if self.pump_drew() {
+                draws.push(start.elapsed().as_secs_f64());
+            }
+            std::thread::sleep(Duration::from_micros(8_000));
+        }
+        let reversed = self.t.mpv_reverse();
+        let now = self.now();
+        self.t.stop(&self.h.core, now).unwrap();
+        (Draws(draws), reversed)
+    }
+}

@@ -2,65 +2,13 @@
 //! and the number burned into the picture, so no window is needed.
 
 mod common;
+mod rig;
 
 use anyplay_player::transport::BackwardMode;
 use anyplay_player::{Core, Event, Options, ScrubMode, Shuttle, Transport};
 use common::*;
+use rig::*;
 use std::time::{Duration, Instant};
-
-struct Rig {
-    h: sw::Harness,
-    t: Transport,
-    clock: Instant,
-}
-
-impl Rig {
-    fn open(name: &str) -> Rig {
-        let h = sw::Harness::open(name);
-        let mut t = Transport::new();
-        Transport::observe(&h.core).unwrap();
-        t.file_loaded(&h.core);
-        Rig {
-            h,
-            t,
-            clock: Instant::now(),
-        }
-    }
-
-    fn now(&self) -> f64 {
-        self.clock.elapsed().as_secs_f64()
-    }
-
-    /// Drains events into the transport and ticks it.
-    fn pump(&mut self) {
-        self.h.service();
-        while let Some(ev) = self.h.core.next_event(Duration::ZERO) {
-            let now = self.now();
-            self.t.on_event(&self.h.core, &ev, now).unwrap();
-        }
-        let now = self.now();
-        self.t.tick(&self.h.core, now).unwrap();
-    }
-
-    fn run_for(&mut self, d: Duration) {
-        let end = Instant::now() + d;
-        while Instant::now() < end {
-            self.pump();
-            std::thread::sleep(Duration::from_millis(8));
-        }
-    }
-
-    fn seek_and_settle(&mut self, t: f64) -> u32 {
-        let now = self.now();
-        self.t.seek(&self.h.core, t, now).unwrap();
-        self.run_for(Duration::from_millis(250));
-        self.h.settled_frame()
-    }
-
-    fn frame_estimate(&self) -> Option<i64> {
-        self.h.core.property_i64("estimated-frame-number")
-    }
-}
 
 #[test]
 #[ignore = "long"]
@@ -369,20 +317,6 @@ fn loop_with_no_range_loops_the_whole_file() {
     assert!(wraps >= 1, "no wrap at the end of the file: {seen:?}");
 }
 
-/// Appends one line for `cargo xtask bench`, as the live latency test does.
-fn report(line: &str) {
-    use std::io::Write;
-    println!("{line}");
-    if let Some(p) = std::env::var_os("ANYPLAY_METRICS_FILE") {
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(p)
-            .unwrap();
-        writeln!(f, "{line}").unwrap();
-    }
-}
-
 /// Budget of SPEC 11: the slowest step of a 4K scrub, in ms.
 const SCRUB_4K_STEP_MS: f64 = 200.0;
 
@@ -420,125 +354,6 @@ fn scrub_4k_worst_step_within_budget() {
         worst <= SCRUB_4K_STEP_MS,
         "worst step {worst:.1} ms, budget {SCRUB_4K_STEP_MS} ms"
     );
-}
-
-/// A long-GOP clip (one keyframe in 250 frames) in the shared media folder, made once.
-/// Every ffmpeg call is bounded by `-t`.
-fn long_gop(name: &str, size: &str, secs: u32) -> String {
-    let path = common::root().join("target/test-media").join(name);
-    if !path.exists() {
-        let tmp = path.with_extension("part.mp4");
-        let status = std::process::Command::new(
-            // CI sets the full FFmpeg here; the shipped one has no libx264.
-            std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
-        )
-        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
-        .arg(format!("testsrc2=size={size}:rate=25"))
-        .args(["-t", &secs.to_string()])
-        .args(["-c:v", "libx264", "-preset", "veryfast", "-g", "250"])
-        .args(["-keyint_min", "250", "-sc_threshold", "0", "-bf", "2"])
-        .args(["-pix_fmt", "yuv420p", "-an"])
-        .arg(&tmp)
-        .status()
-        .expect("ffmpeg");
-        assert!(status.success(), "ffmpeg failed");
-        std::fs::rename(&tmp, &path).unwrap();
-    }
-    name.to_owned()
-}
-
-/// Times of the pictures that a run drew, in seconds from its start.
-struct Draws(Vec<f64>);
-
-impl Draws {
-    fn intervals(&self) -> Vec<f64> {
-        self.0.windows(2).map(|w| w[1] - w[0]).collect()
-    }
-
-    /// The longest gap between two pictures, in ms.
-    fn worst_gap_ms(&self) -> f64 {
-        self.intervals().into_iter().fold(0.0, f64::max) * 1000.0
-    }
-
-    /// Spread of the gaps over their mean: 0 is perfectly even.
-    fn gap_spread(&self) -> f64 {
-        let v = self.intervals();
-        if v.len() < 2 {
-            return f64::INFINITY;
-        }
-        let mean = v.iter().sum::<f64>() / v.len() as f64;
-        let var = v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64;
-        var.sqrt() / mean
-    }
-}
-
-impl Rig {
-    /// One UI update: events, a draw if one is due, the tick. Returns true on a new picture.
-    fn pump_drew(&mut self) -> bool {
-        let drew = self.h.service();
-        while let Some(ev) = self.h.core.next_event(Duration::ZERO) {
-            let now = self.now();
-            self.t.on_event(&self.h.core, &ev, now).unwrap();
-        }
-        let now = self.now();
-        self.t.tick(&self.h.core, now).unwrap();
-        drew
-    }
-
-    /// The pointer crosses the whole file in `secs`, 60 updates a second, then lifts. Returns the
-    /// pictures drawn during the drag and the time from the lift to the exact picture, in ms.
-    fn drag(&mut self, secs: f64) -> (Draws, f64) {
-        let d = self.h.core.property_f64("duration").expect("duration");
-        let start = Instant::now();
-        let mut draws = Vec::new();
-        let mut next = start;
-        let mut last = 0.0;
-        while start.elapsed().as_secs_f64() < secs {
-            let f = start.elapsed().as_secs_f64() / secs;
-            last = d * 0.98 * f;
-            let now = self.now();
-            self.t.scrub(&self.h.core, last, now).unwrap();
-            if self.pump_drew() {
-                draws.push(start.elapsed().as_secs_f64());
-            }
-            next += Duration::from_micros(16_667);
-            std::thread::sleep(next.saturating_duration_since(Instant::now()));
-        }
-        let lift = Instant::now();
-        let now = self.now();
-        self.t.seek(&self.h.core, last, now).unwrap();
-        let mut landed = None;
-        while lift.elapsed() < Duration::from_secs(3) {
-            let drew = self.pump_drew();
-            if drew && !self.t.seeking() {
-                landed = Some(lift.elapsed().as_secs_f64() * 1000.0);
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        (Draws(draws), landed.unwrap_or(3000.0))
-    }
-
-    /// A backward play at `speed`x from `from` for `secs`. Returns the pictures drawn.
-    fn rewind(&mut self, from: f64, speed: u32, secs: f64) -> Draws {
-        self.seek_and_settle(from);
-        let now = self.now();
-        for _ in 0..speed.ilog2() + 1 {
-            self.t.press_j(&self.h.core, now).unwrap();
-        }
-        assert_eq!(self.t.speed(), -(speed as f32));
-        let start = Instant::now();
-        let mut draws = Vec::new();
-        while start.elapsed().as_secs_f64() < secs {
-            if self.pump_drew() {
-                draws.push(start.elapsed().as_secs_f64());
-            }
-            std::thread::sleep(Duration::from_micros(8_000));
-        }
-        let now = self.now();
-        self.t.stop(&self.h.core, now).unwrap();
-        Draws(draws)
-    }
 }
 
 /// Seconds of a measured drag. Long enough to count, short enough for CI.
@@ -593,58 +408,6 @@ fn backward_mode_from_env() -> BackwardMode {
     }
 }
 
-/// A 1x backward play of `secs` in each mode, reported for the bench. Returns the rate of the
-/// seek chain, in pictures a second.
-fn backward_rate(label: &str, file: &str, gop_s: f64, from: f64, secs: f64) -> f64 {
-    let mut seeks_rate = 0.0;
-    for mode in [BackwardMode::Seeks, BackwardMode::Mpv] {
-        let mut r = Rig::open(file);
-        r.t.set_gop(Some(gop_s));
-        r.t.set_backward_mode(mode);
-        let draws = r.rewind(from, 1, secs);
-        let used = if r.t.mpv_reverse() || mode == BackwardMode::Seeks {
-            format!("{mode:?}")
-        } else {
-            "Seeks (GOP over the reversal cap)".to_owned()
-        };
-        let rate = draws.0.len() as f64 / secs;
-        report(&format!(
-            "backward rate {label} {mode:?} 1x: {} pictures in {secs} s ({rate:.1}/s), worst gap {:.0} ms, ran as {used}",
-            draws.0.len(),
-            draws.worst_gap_ms()
-        ));
-        if mode == BackwardMode::Seeks {
-            seeks_rate = rate;
-        }
-    }
-    seeks_rate
-}
-
-/// Bench: the budget (the file rate) is gated by `cargo xtask bench`. Here only a stuck chase fails.
-#[test]
-#[ignore = "long"]
-fn backward_play_rate_all_intra() {
-    let _g = serial();
-    let rate = backward_rate("all-intra UHD", "prores_uhd.mov", 1.0 / 24.0, 1.9, 1.5);
-    assert!(rate >= 1.0, "all-intra UHD backward: {rate:.1} pictures/s");
-}
-
-/// Bench: 24 pictures a second on HD is gated by `cargo xtask bench`; UHD is recorded.
-#[test]
-#[ignore = "long"]
-fn backward_play_rate_long_gop() {
-    let _g = serial();
-    for (label, file, size) in [
-        ("long GOP HD", "scrub_hd_gop250.mp4", "1920x1080"),
-        ("long GOP UHD", "scrub_uhd_gop250.mp4", "3840x2160"),
-    ] {
-        long_gop(file, size, 20);
-        // From 15 s back to 13 s: a keyframe at 10 s, so each exact seek decodes up to 5 s.
-        let rate = backward_rate(label, file, 10.0, 15.0, 2.0);
-        assert!(rate > 0.0, "{label} backward: no picture in 2 s");
-    }
-}
-
 #[test]
 #[ignore = "long"]
 fn backward_play_frame_interval_is_even() {
@@ -653,7 +416,7 @@ fn backward_play_frame_interval_is_even() {
     r.t.set_gop(Some(1.2));
     r.t.set_backward_mode(backward_mode_from_env());
     for speed in [1u32, 2, 4] {
-        let draws = r.rewind(9.0, speed, 2.0);
+        let (draws, _) = r.rewind(9.0, speed, 2.0);
         let rate = draws.0.len() as f64 / 2.0;
         report(&format!(
             "backward play {speed}x: {} pictures in 2 s ({rate:.1}/s), worst gap {:.0} ms, spread {:.2}",

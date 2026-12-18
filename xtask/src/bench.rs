@@ -971,7 +971,7 @@ fn backward_play() -> Result<Vec<Row>, String> {
         "-p",
         "anyplay-player",
         "--test",
-        "transport",
+        "transport_backward",
         "--",
         "--ignored",
         "--exact",
