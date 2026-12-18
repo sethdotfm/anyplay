@@ -5,6 +5,7 @@
 
 use crate::model::{GraphZoom, Session, Smoothing, Tab};
 use crate::panels::picture::{WHEEL_NOTCH_POINTS, WHEEL_STEP};
+use crate::panels::timeline::Frames;
 use crate::theme;
 use crate::widgets::font;
 use egui::{
@@ -30,8 +31,6 @@ const MIN_POINTS: f64 = 20.0;
 /// A thinned line stops zooming where one point is this wide, so it never shows blocks the data
 /// does not have.
 const THINNED_POINT_PX: f64 = 4.0;
-/// Under this span the time labels show tenths, so five labels stay apart.
-const TENTHS_SPAN_S: f64 = 20.0;
 
 /// One line. Point `i` is the value over `start_s + i * step_s` to `start_s + (i + 1) * step_s`.
 #[derive(Clone, Debug)]
@@ -78,6 +77,9 @@ pub struct Graph<'a> {
     pub position: Option<f64>,
     pub playing: bool,
     pub smoothing: Smoothing,
+    /// The frame grid of the file. With it the time axis counts frames and shows timecode;
+    /// without it (audio only) whole seconds.
+    pub frames: Option<Frames>,
 }
 
 /// The stats under the pointer.
@@ -272,15 +274,39 @@ pub fn smoothing_row(ui: &mut Ui, current: Smoothing) -> Option<Smoothing> {
     .map(|i| Smoothing::ALL[i])
 }
 
-/// `HH:MM:SS`, or `HH:MM:SS.t` with `tenths`.
-pub fn time_text(seconds: f64, tenths: bool) -> String {
+/// The time on the axis: the timecode of the frame that holds `seconds`, or `HH:MM:SS` of the
+/// whole second that holds it when the file has no frame rate or no timecode.
+pub fn time_text(frames: Option<&Frames>, seconds: f64) -> String {
     let t = seconds.max(0.0);
-    let whole = t.floor() as u64;
-    let (h, m, s) = (whole / 3600, whole / 60 % 60, whole % 60);
-    if tenths {
-        format!("{h:02}:{m:02}:{s:02}.{}", ((t - whole as f64) * 10.0) as u8)
+    frames
+        .and_then(|f| f.timecode(f.index_at(t)))
+        .unwrap_or_else(|| crate::clock::hms(t.floor() as u64))
+}
+
+/// A zoomed window with both ends on frame starts, at least one frame wide, inside the file.
+pub fn snap_window(window: (f64, f64), frames: &Frames, duration: f64) -> (f64, f64) {
+    let one = frames.seconds_of(1);
+    let start = frames.snap(window.0).max(0.0);
+    let end = frames.snap(window.1).max(start + one).min(duration);
+    ((start.min(end - one)).max(0.0), end)
+}
+
+/// Where a time label at `seconds` goes: the nearest frame start, or the nearest whole second
+/// without a frame rate, inside the window.
+fn label_time(frames: Option<&Frames>, seconds: f64, window: (f64, f64)) -> f64 {
+    let snapped = match frames {
+        Some(f) => f.snap(seconds),
+        None => seconds.round(),
+    };
+    if (window.0..=window.1).contains(&snapped) {
+        snapped
     } else {
-        format!("{h:02}:{m:02}:{s:02}")
+        match frames {
+            Some(f) if snapped < window.0 => f.seconds_of(f.index_at(window.0) + 1),
+            Some(f) => f.seconds_of(f.index_at(window.1)),
+            None if snapped < window.0 => window.0.ceil(),
+            None => window.1.floor(),
+        }
     }
 }
 
@@ -428,6 +454,9 @@ pub fn show(ui: &mut Ui, g: &Graph, zoom: &mut GraphZoom) -> Output {
             });
         }
     }
+    if let (Some(w), Some(f)) = (zoom.window, g.frames.as_ref()) {
+        zoom.window = Some(snap_window(w, f, duration));
+    }
     if *zoom != before {
         // A graph drawn earlier in this frame shows the old window until the next frame.
         ui.ctx().request_repaint();
@@ -439,7 +468,7 @@ pub fn show(ui: &mut Ui, g: &Graph, zoom: &mut GraphZoom) -> Output {
     crate::widgets::border(painter, rect, radius, theme::now().edge_soft);
     let (w0, w1) = zoom.window.unwrap_or(auto);
     let span = (w1 - w0).max(f64::EPSILON);
-    let tenths = span < TENTHS_SPAN_S;
+    let frames = g.frames.as_ref();
     let x_of = |t: f64| plot.left() + ((t - w0) / span) as f32 * plot.width();
     let axis = g.axis;
     let y_of = |v: f32| {
@@ -475,35 +504,33 @@ pub fn show(ui: &mut Ui, g: &Graph, zoom: &mut GraphZoom) -> Output {
         painter.text(
             Pos2::new(plot.right(), rect.top() + theme::SPACE_1),
             Align2::RIGHT_TOP,
-            crate::labels::time_range(&time_text(w0, tenths), &time_text(w1, tenths)),
+            crate::labels::time_range(&time_text(frames, w0), &time_text(frames, w1)),
             label_font.clone(),
             theme::now().text_muted,
         );
     }
-    // Time axis: labels from the start to the end of the part that shows. The ends first, then
-    // the middle ones that fit, so a narrow graph drops a label instead of overlapping two.
+    // Time axis: labels from the start to the end of the part that shows, each on a frame start
+    // (a whole second without a frame rate). The ends first, then the middle ones that fit, so a
+    // narrow graph drops a label instead of overlapping two. A label that repeats one is left out.
     let mut placed: Vec<(Rect, std::sync::Arc<egui::Galley>)> = Vec::new();
     for i in [0, X_LABELS - 1, X_LABELS / 2, 1, X_LABELS - 2] {
         let f = i as f64 / (X_LABELS - 1) as f64;
+        let at_time = label_time(frames, w0 + span * f, (w0, w1));
         let align = match i {
             0 => Align2::LEFT_TOP,
             n if n == X_LABELS - 1 => Align2::RIGHT_TOP,
             _ => Align2::CENTER_TOP,
         };
         let galley = painter.layout_no_wrap(
-            time_text(w0 + span * f, tenths),
+            time_text(frames, at_time),
             label_font.clone(),
             theme::now().text_muted,
         );
-        let at = Pos2::new(
-            plot.left() + f as f32 * plot.width(),
-            plot.bottom() + theme::SPACE_2,
-        );
+        let at = Pos2::new(x_of(at_time), plot.bottom() + theme::SPACE_2);
         let area = align.anchor_size(at, galley.size());
-        if placed
-            .iter()
-            .any(|(r, _)| r.expand2(vec2(theme::SPACE_3, 0.0)).intersects(area))
-        {
+        if placed.iter().any(|(r, g)| {
+            g.text() == galley.text() || r.expand2(vec2(theme::SPACE_3, 0.0)).intersects(area)
+        }) {
             continue;
         }
         placed.push((area, galley));
@@ -586,7 +613,7 @@ pub fn show(ui: &mut Ui, g: &Graph, zoom: &mut GraphZoom) -> Output {
         );
         painter.circle_filled(Pos2::new(x, y), 3.0, theme::now().text);
         let text = crate::labels::graph_stats(
-            &time_text(h.time, true),
+            &time_text(frames, h.time),
             &h.name,
             &signed(format!("{:.1}", h.value)),
             axis.unit,

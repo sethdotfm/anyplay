@@ -6,6 +6,7 @@ mod common;
 use anyplay_ui::action::{Action, Setting};
 use anyplay_ui::model::*;
 use anyplay_ui::panels::tabs;
+use anyplay_ui::panels::timeline::Frames;
 use anyplay_ui::shell::{Cx, Regions, ViewState, child_ui};
 use anyplay_ui::widgets::graph;
 use anyplay_ui::{labels, testing, theme};
@@ -35,6 +36,9 @@ fn audio_vm() -> ViewModel {
     vm.transport.duration = DURATION;
     vm.transport.position = 0.0;
     vm.transport.playing = false;
+    // Frame 0 at 00:00:00:00, so timecode seconds are file seconds.
+    vm.transport.timecode = "00:00:00:00".into();
+    vm.transport.frame_number = Some(0);
     vm.tabs.audio.channel_peaks = vec![(1, -3.0, true), (2, -3.0, true)];
     vm.tabs.audio.peak_series = vec![series("CH 1", -6.0), series("CH 2", -9.0)];
     vm.tabs.audio.momentary_series = vec![series("CH 1+2", -23.0)];
@@ -128,6 +132,7 @@ fn x_at(plot: Rect, shown: (f64, f64), t: f64) -> f32 {
 }
 
 /// `HH:MM:SS` or `HH:MM:SS.t` in seconds.
+/// Seconds of a time label: `HH:MM:SS`, or a 25 fps `HH:MM:SS:FF` that starts at zero.
 fn seconds(text: &str) -> Option<f64> {
     let b = text.as_bytes();
     if b.len() < 8 || b[2] != b':' || b[5] != b':' {
@@ -135,8 +140,11 @@ fn seconds(text: &str) -> Option<f64> {
     }
     let h: f64 = text[0..2].parse().ok()?;
     let m: f64 = text[3..5].parse().ok()?;
-    let s: f64 = text[6..].parse().ok()?;
-    Some(h * 3600.0 + m * 60.0 + s)
+    let (s, f): (f64, f64) = match text[6..].split_once(':') {
+        Some((s, f)) => (s.parse().ok()?, f.parse().ok()?),
+        None => (text[6..].parse().ok()?, 0.0),
+    };
+    Some(h * 3600.0 + m * 60.0 + s + f / 25.0)
 }
 
 /// The five time labels under one graph, left to right.
@@ -249,8 +257,9 @@ fn graph_wheel_zooms_time_around_the_pointer() {
     // The wheel zooms, it does not scroll the tab.
     assert_eq!(graph_rects(&h)[0], rect);
     let l = time_labels(&h, rect);
-    assert_eq!(l.len(), 5, "{l:?}");
-    assert!((l[0] - a).abs() < 1.0 && (l[4] - b).abs() < 1.0, "{l:?}");
+    assert!(l.len() >= 3, "{l:?}");
+    let last = l[l.len() - 1];
+    assert!((l[0] - a).abs() < 1.0 && (last - b).abs() < 1.0, "{l:?}");
 
     // Zooming back out returns to the whole file, not past it.
     wheel(&mut h, at, -30.0);
@@ -432,7 +441,7 @@ fn graph_double_click_shows_the_whole_file() {
     double_click(&mut h, plot_of(rect).center());
     assert_eq!(window(&h, Tab::Audio), None);
     let l = time_labels(&h, rect);
-    assert_eq!((l[0], l[4]), (0.0, DURATION), "{l:?}");
+    assert_eq!((l[0], l[l.len() - 1]), (0.0, DURATION), "{l:?}");
     assert!(corner_text(&h, rect).is_none());
 }
 
@@ -451,7 +460,7 @@ fn graphs_in_one_tab_share_the_time_window() {
     let upper = time_labels(&h, rects[0]);
     let lower = time_labels(&h, rects[1]);
     assert_eq!(upper, lower);
-    assert!(upper[4] - upper[0] < DURATION, "{upper:?}");
+    assert!(upper[upper.len() - 1] - upper[0] < DURATION, "{upper:?}");
     // The play crosshair and the data sit at the same x in both.
     let (upper_lines, _) = paths(&h, plot_of(rects[0]));
     let (lower_lines, _) = paths(&h, plot_of(rects[1]));
@@ -475,18 +484,18 @@ fn zoomed_graph_shows_its_time_range() {
     assert!(corner_text(&h, rect).is_none(), "nothing at the whole file");
     set_window(&mut h, Tab::Audio, Some((70.0, 100.0)));
     let (text, color, pos) = corner_text(&h, rect).expect("the range");
-    assert_eq!(text, labels::time_range("00:01:10", "00:01:40"));
-    assert_eq!(text, "00:01:10 \u{2013} 00:01:40");
+    assert_eq!(text, labels::time_range("00:01:10:00", "00:01:40:00"));
+    assert_eq!(text, "00:01:10:00 \u{2013} 00:01:40:00");
     assert_eq!(color, theme::TEXT_MUTED);
     // Top right, above the plot.
     assert!(
         pos.y < plot_of(rect).top() && pos.x > rect.center().x,
         "{pos:?}"
     );
-    // A short window shows tenths.
+    // A short window shows whole frames: 70.25 s and 72.75 s snap to frames 1756 and 1819.
     set_window(&mut h, Tab::Audio, Some((70.25, 72.75)));
     let (text, ..) = corner_text(&h, rect).unwrap();
-    assert_eq!(text, "00:01:10.2 \u{2013} 00:01:12.7");
+    assert_eq!(text, "00:01:10:06 \u{2013} 00:01:12:19");
     // Another file starts at the whole file, and so does the same file opened again.
     h.state_mut().vm.top_bar.path = "/synthetic/other.mov".into();
     h.run();
@@ -546,6 +555,15 @@ fn graph_zoom_resets_while_another_tab_shows() {
     assert_eq!(window(&h, Tab::File), None);
 }
 
+/// A 25 fps file whose frame 0 is 00:00:00:00.
+fn zero_based() -> Transport {
+    let mut t = testing::normal_file().transport;
+    t.timecode = "00:00:00:00".into();
+    t.frame_number = Some(0);
+    t.position = 0.0;
+    t
+}
+
 /// One graph alone, `width` points wide, zoomed to `window`.
 fn lone_graph<'a>(width: f32, window: (f64, f64)) -> Harness<'a, ()> {
     let values: Vec<f32> = (0..POINTS).map(|i| -20.0 - (i % 10) as f32).collect();
@@ -557,8 +575,10 @@ fn lone_graph<'a>(width: f32, window: (f64, f64)) -> Harness<'a, ()> {
             anyplay_ui::fonts::install(ctx);
         })
         .build_ui(move |ui| {
+            let frames = Frames::of(&zero_based());
+            // A window on frame starts already, so the graph does not move it and repaint.
             let mut zoom = GraphZoom {
-                window: Some(window),
+                window: frames.map(|f| graph::snap_window(window, &f, DURATION)),
             };
             graph::show(
                 ui,
@@ -579,6 +599,7 @@ fn lone_graph<'a>(width: f32, window: (f64, f64)) -> Harness<'a, ()> {
                     position: None,
                     playing: false,
                     smoothing: Smoothing::Low,
+                    frames,
                 },
                 &mut zoom,
             );
@@ -603,8 +624,8 @@ fn graph_time_labels_never_overlap() {
             .collect();
         boxes.sort_by(|a, b| a.0.left().total_cmp(&b.0.left()));
         // The two ends always show.
-        assert_eq!(boxes.first().unwrap().1, "00:01:10.2", "{width}");
-        assert_eq!(boxes.last().unwrap().1, "00:01:12.7", "{width}");
+        assert_eq!(boxes.first().unwrap().1, "00:01:10:06", "{width}");
+        assert_eq!(boxes.last().unwrap().1, "00:01:12:19", "{width}");
         for w in boxes.windows(2) {
             assert!(w[0].0.right() < w[1].0.left(), "{width}: {:?}", w);
         }
@@ -737,10 +758,116 @@ fn smoothing_leaves_stats_and_peaks_raw() {
         let t = texts(&h);
         assert!(
             t.iter()
-                .any(|x| x.starts_with("00:01:00.0") && x.ends_with("\u{2212}2.0 dBFS")),
+                .any(|x| x.starts_with("00:01:00:0") && x.ends_with("\u{2212}2.0 dBFS")),
             "{smoothing:?}: {t:?}"
         );
         // The whole-file sample peak row is the scan's value.
         assert!(t.iter().any(|x| x == "\u{2212}2.0 dBFS"), "{t:?}");
     }
+}
+
+/// The texts under the plot of a graph: its time labels.
+fn axis_texts(h: &Harness<'_, Panel>, rect: Rect) -> Vec<String> {
+    let plot = plot_of(rect);
+    shapes(h)
+        .into_iter()
+        .filter_map(|s| match s {
+            Shape::Text(t) if rect.contains(t.pos) && t.pos.y >= plot.bottom() => {
+                Some(t.galley.text().to_owned())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn graph_axis_shows_no_decimal_seconds() {
+    let mut h = panel(audio_vm(), Tab::Audio);
+    let rect = graph_rects(&h)[0];
+    for w in [
+        None,
+        Some((70.0, 100.0)),
+        Some((70.25, 72.75)),
+        Some((0.0, 2.0)),
+    ] {
+        set_window(&mut h, Tab::Audio, w);
+        let axis = axis_texts(&h, rect);
+        assert!(axis.len() >= 2, "{w:?}: {axis:?}");
+        for t in &axis {
+            assert!(!t.contains('.'), "{w:?}: {t}");
+            assert_eq!(t.matches(':').count(), 3, "{w:?}: timecode {t}");
+        }
+        if let Some((text, ..)) = corner_text(&h, rect) {
+            assert!(!text.contains('.'), "{text}");
+        }
+    }
+    // The stats under the pointer give a timecode too.
+    let plot = plot_of(rect);
+    h.hover_at(Pos2::new(plot.center().x, plot.center().y));
+    h.run();
+    let stats = texts(&h)
+        .into_iter()
+        .find(|t| t.contains('\n'))
+        .expect("the stats box");
+    let time = stats.lines().next().unwrap();
+    assert!(
+        !time.contains('.') && time.matches(':').count() == 3,
+        "{stats}"
+    );
+
+    // Audio only: whole seconds, and a short window never repeats a label.
+    let mut vm = audio_vm();
+    vm.transport.frame_rate = None;
+    vm.transport.frame_number = None;
+    vm.transport.timecode.clear();
+    let mut h = panel(vm, Tab::Audio);
+    set_window(&mut h, Tab::Audio, Some((70.25, 72.75)));
+    let axis = axis_texts(&h, rect);
+    assert_eq!(axis, ["00:01:11", "00:01:12"], "{axis:?}");
+    let (text, ..) = corner_text(&h, rect).unwrap();
+    assert_eq!(text, "00:01:10 \u{2013} 00:01:12");
+}
+
+#[test]
+fn graph_zoom_snaps_to_whole_frames() {
+    let on_frames = |w: (f64, f64)| {
+        for end in [w.0, w.1] {
+            let f = end * 25.0;
+            assert!(
+                (f - f.round()).abs() < 1e-6,
+                "{w:?} is not on 25 fps frames"
+            );
+        }
+    };
+    let mut h = panel(audio_vm(), Tab::Audio);
+    let plot = plot_of(graph_rects(&h)[0]);
+    let at = Pos2::new(x_at(plot, (0.0, DURATION), 33.3), plot.center().y);
+    wheel(&mut h, at, 3.0);
+    let w = window(&h, Tab::Audio).expect("zoomed");
+    on_frames(w);
+    pinch(&mut h, at, 1.37);
+    on_frames(window(&h, Tab::Audio).unwrap());
+    drag(&mut h, plot.center(), plot.center() + vec2(37.3, 0.0));
+    on_frames(window(&h, Tab::Audio).unwrap());
+    // A window from outside snaps on the next frame.
+    set_window(&mut h, Tab::Audio, Some((10.013, 13.019)));
+    h.run();
+    assert_eq!(window(&h, Tab::Audio), Some((10.0, 13.0)));
+    // The helper: at least one frame, inside the file.
+    let f = Frames::of(&zero_based()).unwrap();
+    assert_eq!(
+        graph::snap_window((5.001, 5.002), &f, DURATION),
+        (5.0, 5.04)
+    );
+    assert_eq!(
+        graph::snap_window((119.99, 120.0), &f, DURATION),
+        (119.96, 120.0)
+    );
+    // Audio only: no frames to snap to.
+    let mut vm = audio_vm();
+    vm.transport.frame_rate = None;
+    let mut h = panel(vm, Tab::Audio);
+    set_window(&mut h, Tab::Audio, Some((10.013, 13.019)));
+    h.run();
+    assert_eq!(window(&h, Tab::Audio), Some((10.013, 13.019)));
 }

@@ -104,9 +104,37 @@ struct Counter {
 }
 
 impl MeterSink for Counter {
-    fn update(&mut self, _now: f64, _pts: Option<f64>) {
+    fn update(&mut self, _now: f64, _pts: Option<f64>) -> bool {
         self.updates += 1;
+        true
     }
+}
+
+/// Meters that move only while `moving` says so, as a tap with no new data stays still.
+struct Still {
+    moving: Vec<bool>,
+}
+
+impl MeterSink for Still {
+    fn update(&mut self, _now: f64, _pts: Option<f64>) -> bool {
+        self.moving.remove(0)
+    }
+}
+
+#[test]
+fn meters_wake_only_on_change() {
+    let mut s = Still {
+        moving: vec![true, true, false, false, true],
+    };
+    let wakes: Vec<bool> = (0..5)
+        .map(|i| step_meters(&mut s, true, f64::from(i), Some(0.0)))
+        .collect();
+    // Playing with meters at rest and no new tap data: no wake.
+    assert_eq!(wakes, [true, true, false, false, true]);
+    // A stopped file never wakes, whatever the sink says.
+    let mut s = Still { moving: vec![true] };
+    assert!(!step_meters(&mut s, false, 0.0, None));
+    assert_eq!(s.moving, [true], "not updated while stopped");
 }
 
 #[test]
@@ -131,13 +159,8 @@ fn faults_from_meter_model() {
     let mut st = AudioState::default();
     let v = st.view(&snap, -1.0, 6.0);
     // In order of first occurrence.
-    assert_eq!(
-        v.faults,
-        vec![
-            Fault::at(FaultKind::ChNoSignal(3), 1.0),
-            Fault::at(FaultKind::ChClip(2), 4.5),
-        ]
-    );
+    // A silent channel is a meter state, not a fault.
+    assert_eq!(v.faults, vec![Fault::at(FaultKind::ChClip(2), 4.5)]);
     assert!(v.audio.channels[1].clipped);
     // The highest peak does not follow the falling bar.
     assert_eq!(v.audio.channels[0].highest_dbfs, -18.0);
@@ -383,22 +406,9 @@ fn app_meters_show_levels() {
             c.rms_dbfs
         );
     }
+    // Channel 7 is silent on its meter only; no channel is a fault.
     assert!(vm.audio.channels[6].silent);
-    assert!(
-        vm.faults
-            .iter()
-            .any(|f| f.kind == FaultKind::ChNoSignal(7) && f.first_time.is_some()),
-        "{:?}",
-        vm.faults
-    );
-    // A runner that stalls can drop a frame of the file's video; that is not a meter fault.
-    let others: Vec<_> = vm.faults.iter().map(|f| f.kind.clone()).collect();
-    assert_eq!(
-        others,
-        [FaultKind::ChNoSignal(7)],
-        "only channel 7 is a fault: {:?}",
-        vm.faults
-    );
+    assert!(vm.faults.is_empty(), "{:?}", vm.faults);
     s.close();
     s.wait_released(Duration::from_secs(2));
 }
@@ -638,10 +648,132 @@ fn view_carries_the_events_that_the_cap_dropped() {
         (MeterEventKind::NoSignal, 1, 3),
     ];
     let v = AudioState::default().view(&snap, -1.0, 0.0);
+    // Silence makes no entry, so it has no count to keep.
+    assert_eq!(v.uncounted, vec![(EventKind::Clip, 2, 5)]);
+}
+
+fn meter_event(kind: MeterEventKind, channel: u32, start: f64, end: f64) -> MeterEvent {
+    MeterEvent {
+        kind,
+        channel,
+        start,
+        end: Some(end),
+        peak_db: if kind == MeterEventKind::Clip {
+            -0.02
+        } else {
+            f32::NEG_INFINITY
+        },
+        frames: if kind == MeterEventKind::Clip { 4 } else { 0 },
+    }
+}
+
+/// Channels 1 and 2 silent from 0.44 s, as the meter model reports them.
+fn silent_snapshot() -> AudioSnapshot {
+    let mut snap = snapshot(3);
+    for c in &mut snap.channels[..2] {
+        c.no_signal = true;
+        c.no_signal_pts = Some(0.44);
+        c.bar_db = f32::NEG_INFINITY;
+    }
+    snap.events = vec![
+        meter_event(MeterEventKind::NoSignal, 1, 0.44, 3.68),
+        meter_event(MeterEventKind::NoSignal, 2, 0.44, 3.68),
+    ];
+    snap.uncounted_events = vec![(MeterEventKind::NoSignal, 1, 2)];
+    snap
+}
+
+/// The view model as `app::view_model` joins it: the audio faults and the audio events.
+fn vm_of(v: anyplay_app::audio::AudioView) -> anyplay_ui::model::ViewModel {
+    let mut vm = anyplay_ui::testing::normal_file();
+    vm.transport.timecode.clear();
+    vm.faults = v.faults;
+    vm.events = v.events;
+    vm.occurrences = anyplay_ui::model::group_occurrences(&vm.events);
+    anyplay_app::faults::count_uncounted(&mut vm.occurrences, &v.uncounted);
+    vm
+}
+
+#[test]
+fn silent_channel_makes_no_timeline_event() {
+    let v = AudioState::default().view(&silent_snapshot(), -1.0, 4.0);
+    assert!(v.events.is_empty(), "{:?}", v.events);
+    assert!(v.uncounted.is_empty(), "{:?}", v.uncounted);
+    // No fault either, so no timeline mark and no annunciator.
+    assert!(v.faults.is_empty(), "{:?}", v.faults);
+    assert!(anyplay_app::faults::marks(&v.faults, None).is_empty());
+}
+
+#[test]
+fn silent_channel_makes_no_sidebar_entry() {
+    use anyplay_ui::panels::alarm_sidebar::entries;
+    let mut snap = silent_snapshot();
+    // A clip on channel 3 still makes its entry beside the silence.
+    snap.events
+        .push(meter_event(MeterEventKind::Clip, 3, 2.0, 2.1));
+    snap.channels[2].clip_pts = Some(2.0);
+    let v = AudioState::default().view(&snap, -1.0, 4.0);
+    let list = entries(&vm_of(v));
+    let kinds: Vec<_> = list.iter().map(|e| e.kind.as_str()).collect();
+    assert_eq!(kinds, [anyplay_ui::labels::CLIP], "{list:?}");
+}
+
+#[test]
+fn silent_channel_meter_still_shows_no_signal() {
+    let v = AudioState::default().view(&silent_snapshot(), -1.0, 4.0);
+    let silent: Vec<_> = v.audio.channels.iter().map(|c| c.silent).collect();
+    assert_eq!(silent, [true, true, false]);
+}
+
+#[test]
+fn a_loop_does_not_double_the_clip_ranges() {
+    use anyplay_ui::model::EventKind;
+    // Each pass over the clip gives the meter model a new range with the same start.
+    let mut snap = snapshot(2);
+    snap.events = vec![
+        meter_event(MeterEventKind::Clip, 1, 0.44, 3.68),
+        meter_event(MeterEventKind::Clip, 1, 0.44, 3.76),
+        meter_event(MeterEventKind::Clip, 1, 0.44, 3.72),
+        meter_event(MeterEventKind::Clip, 2, 5.0, 5.5),
+    ];
+    let v = AudioState::default().view(&snap, -1.0, 6.0);
+    let clips: Vec<_> = v
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::Clip)
+        .map(|e| (e.data.channels.clone(), e.start, e.end))
+        .collect();
     assert_eq!(
-        v.uncounted,
-        vec![(EventKind::Clip, 2, 5), (EventKind::NoSignal, 1, 3)]
+        clips,
+        [(vec![1], 0.44, Some(3.76)), (vec![2], 5.0, Some(5.5))]
     );
+    // One pass, one entry, and its count does not grow with each loop.
+    let vm = vm_of(v);
+    let ch1 = vm.occurrences.iter().find(|o| o.channels == [1]).unwrap();
+    assert_eq!(ch1.count, 1);
+}
+
+#[test]
+fn silent_audio_beside_a_stream_drop_leaves_only_the_stream_range() {
+    use anyplay_ui::model::{EventData, EventKind, FaultEvent};
+    let stream = FaultEvent {
+        kind: EventKind::StreamNoSignal,
+        data: EventData::default(),
+        start: 2.0,
+        end: Some(5.0),
+    };
+    let v = AudioState::default().view(&silent_snapshot(), -1.0, 6.0);
+    // The live view joins the audio events and the stream events, as `view_model_for` does.
+    let events = anyplay_app::faults::join_events(vec![stream.clone()], v.events);
+    assert_eq!(events, [stream]);
+    let mut vm = vm_of(AudioState::default().view(&silent_snapshot(), -1.0, 6.0));
+    vm.events = events;
+    vm.occurrences = anyplay_ui::model::group_occurrences(&vm.events);
+    let kinds: Vec<_> = anyplay_ui::panels::alarm_sidebar::entries(&vm)
+        .into_iter()
+        .map(|e| e.kind)
+        .collect();
+    assert_eq!(kinds, [anyplay_ui::labels::NO_SIGNAL]);
 }
 
 /// The route marker that the window draws under each meter, after the keys and the presses on tags went

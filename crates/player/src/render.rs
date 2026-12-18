@@ -47,6 +47,8 @@ pub struct RenderContext {
     /// Passed to mpv as the update callback's data. Freed after the callback is removed.
     waker: *mut Waker,
     loader: *mut GlLoader,
+    /// mpv waits in `render_gl` for the frame's display time. Off: the UI thread never waits.
+    block_for_target_time: bool,
 }
 
 // Created and used on one thread at a time (the GL thread for `Gl`). Not `Sync`.
@@ -139,7 +141,20 @@ impl RenderContext {
             kind,
             waker,
             loader,
+            block_for_target_time: false,
         })
+    }
+
+    /// Lets mpv wait in `render_gl` for the frame's display time, as it does by default. Only to
+    /// measure against the default of not waiting.
+    pub fn set_block_for_target_time(&mut self, block: bool) {
+        self.block_for_target_time = block;
+    }
+
+    /// Tells mpv that the frame drawn last is now on screen, for its frame timing. Call it once
+    /// after each buffer swap that showed a `render_gl` frame.
+    pub fn report_swap(&self) {
+        unsafe { sys::mpv_render_context_report_swap(self.raw) }
     }
 
     /// Takes mpv's state change. True when a new frame is ready to draw. Call it before each
@@ -152,27 +167,8 @@ impl RenderContext {
     /// flipped so that it is upright in a GL texture.
     pub fn render_gl(&self, fbo: i32, width: i32, height: i32) -> Result<(), Error> {
         debug_assert_eq!(self.kind, Kind::Gl);
-        let mut f = sys::mpv_opengl_fbo {
-            fbo,
-            w: width,
-            h: height,
-            internal_format: 0,
-        };
-        let mut flip: c_int = 1;
-        let mut params = [
-            sys::mpv_render_param {
-                ty: sys::RP_GL_FBO,
-                data: &mut f as *mut _ as *mut c_void,
-            },
-            sys::mpv_render_param {
-                ty: sys::RP_FLIP_Y,
-                data: &mut flip as *mut _ as *mut c_void,
-            },
-            sys::mpv_render_param {
-                ty: sys::RP_INVALID,
-                data: std::ptr::null_mut(),
-            },
-        ];
+        let mut args = GlRenderArgs::new(fbo, width, height, self.block_for_target_time);
+        let mut params = args.params();
         check(
             unsafe { sys::mpv_render_context_render(self.raw, params.as_mut_ptr()) },
             || "render".into(),
@@ -222,6 +218,49 @@ impl RenderContext {
     }
 }
 
+/// The values that `render_gl` points mpv at. They live here so the params cannot outlive them.
+struct GlRenderArgs {
+    fbo: sys::mpv_opengl_fbo,
+    flip: c_int,
+    block: c_int,
+}
+
+impl GlRenderArgs {
+    fn new(fbo: i32, width: i32, height: i32, block: bool) -> Self {
+        GlRenderArgs {
+            fbo: sys::mpv_opengl_fbo {
+                fbo,
+                w: width,
+                h: height,
+                internal_format: 0,
+            },
+            flip: 1,
+            block: c_int::from(block),
+        }
+    }
+
+    fn params(&mut self) -> [sys::mpv_render_param; 4] {
+        [
+            sys::mpv_render_param {
+                ty: sys::RP_GL_FBO,
+                data: &mut self.fbo as *mut _ as *mut c_void,
+            },
+            sys::mpv_render_param {
+                ty: sys::RP_FLIP_Y,
+                data: &mut self.flip as *mut _ as *mut c_void,
+            },
+            sys::mpv_render_param {
+                ty: sys::RP_BLOCK_FOR_TARGET_TIME,
+                data: &mut self.block as *mut _ as *mut c_void,
+            },
+            sys::mpv_render_param {
+                ty: sys::RP_INVALID,
+                data: std::ptr::null_mut(),
+            },
+        ]
+    }
+}
+
 impl Drop for RenderContext {
     fn drop(&mut self) {
         unsafe {
@@ -240,5 +279,36 @@ impl std::fmt::Debug for RenderContext {
         f.debug_struct("RenderContext")
             .field("kind", &self.kind)
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn int_param(params: &[sys::mpv_render_param], ty: c_int) -> Option<c_int> {
+        params
+            .iter()
+            .find(|p| p.ty == ty)
+            .map(|p| unsafe { *(p.data as *const c_int) })
+    }
+
+    #[test]
+    fn render_does_not_block_for_target_time() {
+        let mut args = GlRenderArgs::new(7, 1920, 1080, false);
+        let params = args.params();
+        assert_eq!(sys::RP_BLOCK_FOR_TARGET_TIME, 12, "render.h value");
+        assert_eq!(int_param(&params, sys::RP_BLOCK_FOR_TARGET_TIME), Some(0));
+        assert_eq!(int_param(&params, sys::RP_FLIP_Y), Some(1));
+        assert_eq!(params.last().unwrap().ty, sys::RP_INVALID);
+        let fbo = params.iter().find(|p| p.ty == sys::RP_GL_FBO).unwrap();
+        let fbo = unsafe { &*(fbo.data as *const sys::mpv_opengl_fbo) };
+        assert_eq!((fbo.fbo, fbo.w, fbo.h), (7, 1920, 1080));
+        // The measurement seam puts mpv's own wait back.
+        let mut args = GlRenderArgs::new(7, 1920, 1080, true);
+        assert_eq!(
+            int_param(&args.params(), sys::RP_BLOCK_FOR_TARGET_TIME),
+            Some(1)
+        );
     }
 }

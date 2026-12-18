@@ -56,6 +56,7 @@ pub struct MpvPlayer {
     /// `None` until mpv has the track list. Empty for a file with no audio.
     tracks: Option<Vec<TrackInfo>>,
     report: Option<VideoReport>,
+    report_reads: ReportReads,
     drops: DropCounter,
     rate: RateMeter,
     tracker: FaultTracker,
@@ -86,6 +87,38 @@ struct TapSettle {
     started: f64,
     last: f64,
     seek_seen: bool,
+}
+
+/// Reads of the video report after the first frame. mpv can say `auto` for a moment, so it is
+/// read again until it is complete, until two reads agree, or for 2 s: some files keep a tag at
+/// `auto` for good, and each read asks mpv for about 25 properties.
+#[derive(Debug, Default)]
+struct ReportReads {
+    since: Option<f64>,
+    settled: bool,
+}
+
+/// How long after the first frame the report is read again at most, in seconds.
+const REPORT_SETTLE_S: f64 = 2.0;
+
+impl ReportReads {
+    fn update(
+        &mut self,
+        now: f64,
+        report: &mut Option<VideoReport>,
+        read: impl FnOnce() -> Option<VideoReport>,
+    ) {
+        if self.settled || report.as_ref().is_some_and(complete) {
+            return;
+        }
+        let since = *self.since.get_or_insert(now);
+        let new = read();
+        let agree = new.is_some() && new == *report;
+        if new.is_some() {
+            *report = new;
+        }
+        self.settled = agree || now - since >= REPORT_SETTLE_S;
+    }
 }
 
 fn complete(r: &VideoReport) -> bool {
@@ -237,6 +270,7 @@ impl MpvPlayer {
             tap: None,
             tracks: None,
             report: None,
+            report_reads: ReportReads::default(),
             drops: DropCounter::default(),
             rate: RateMeter::default(),
             tracker: FaultTracker::default(),
@@ -344,8 +378,24 @@ impl MpvPlayer {
 }
 
 impl MeterSink for TapSession {
-    fn update(&mut self, now: f64, audio_pts: Option<f64>) {
+    fn update(&mut self, now: f64, audio_pts: Option<f64>) -> bool {
+        // Below the scale floor a bar draws the same, and a falling bar never stops falling.
+        let floor = |db: f32| db.max(anyplay_meters::model::SCALE_FLOOR_DB);
+        let shown = |t: &TapSession| {
+            let m = t.model();
+            (0..m.channel_count())
+                .filter_map(|i| m.channel(i).copied())
+                .map(|c| anyplay_meters::model::ChannelMeter {
+                    bar_db: floor(c.bar_db),
+                    rms_db: floor(c.rms_db),
+                    hold_db: floor(c.hold_db),
+                    ..c
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = shown(self);
         TapSession::update(self, now, audio_pts);
+        self.model().queued() > 0 || shown(self) != before
     }
 }
 
@@ -624,9 +674,11 @@ impl Player for MpvPlayer {
     }
 
     fn video_report(&mut self) -> Option<VideoReport> {
-        if self.first_frame_sent && !self.report.as_ref().is_some_and(complete) {
-            // mpv can still say `auto` for a moment after the first frame, so read again until it decided.
-            self.report = read_video_info(&Watched(&self.core)).or(self.report.take());
+        if self.first_frame_sent {
+            let now = self.t0.elapsed().as_secs_f64();
+            let core = &self.core;
+            self.report_reads
+                .update(now, &mut self.report, || read_video_info(&Watched(core)));
         }
         self.report.clone()
     }
@@ -707,5 +759,81 @@ impl Player for MpvPlayer {
                 l.remove();
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyplay_player::video_info::Decoder;
+
+    fn report(range: Option<&str>) -> VideoReport {
+        VideoReport {
+            color: anyplay_probe::PlayerColor {
+                primaries: Some("bt.709".into()),
+                transfer: Some("bt.1886".into()),
+                matrix: Some("bt.709".into()),
+                range: range.map(Into::into),
+            },
+            mastering_display: None,
+            content_light_level: None,
+            tone_mapped: false,
+            decoder: Decoder {
+                name: "h264".into(),
+                hardware: false,
+            },
+            pixel_format: Some("yuv420p".into()),
+            width: 1920,
+            height: 1080,
+        }
+    }
+
+    #[test]
+    fn color_tags_stop_reading_after_they_settle() {
+        // The range stays `auto` for good: two reads that agree end the reads.
+        let mut r = ReportReads::default();
+        let mut current = None;
+        let mut reads = 0;
+        for i in 0..600 {
+            r.update(f64::from(i) / 60.0, &mut current, || {
+                reads += 1;
+                Some(report(None))
+            });
+        }
+        assert_eq!(reads, 2);
+        assert_eq!(current, Some(report(None)));
+
+        // mpv answers differently each time: the reads end 2 s after the first frame.
+        let mut r = ReportReads::default();
+        let mut current = None;
+        let mut reads = 0;
+        for i in 0..600 {
+            r.update(f64::from(i) / 60.0, &mut current, || {
+                reads += 1;
+                let mut rep = report(None);
+                rep.width = reads;
+                Some(rep)
+            });
+        }
+        assert_eq!(reads, 121, "every frame of the first 2 s at 60 fps");
+
+        // A complete report is not read again, and a first `None` waits for mpv.
+        let mut r = ReportReads::default();
+        let mut current = None;
+        let mut reads = 0;
+        r.update(0.0, &mut current, || {
+            reads += 1;
+            None
+        });
+        r.update(0.1, &mut current, || {
+            reads += 1;
+            Some(report(Some("limited")))
+        });
+        r.update(0.2, &mut current, || {
+            reads += 1;
+            None
+        });
+        assert_eq!(reads, 2);
+        assert_eq!(current, Some(report(Some("limited"))));
     }
 }

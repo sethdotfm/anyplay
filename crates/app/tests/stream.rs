@@ -142,6 +142,29 @@ impl Rig {
 }
 
 #[test]
+fn stream_no_signal_is_still_an_event() {
+    // A silent audio channel makes no event, but a stream that stops is a fault of the input.
+    let mut r = rig(None);
+    r.session.open_stream(srt_with_passphrase());
+    r.send(PlayerEvent::FirstFrame);
+    r.at(36_005.0);
+    r.send(PlayerEvent::LiveFailed(LiveError::CameraDisconnected));
+    let vm = view_model(&mut r.session, false);
+    assert!(
+        vm.events
+            .iter()
+            .any(|e| e.kind == EventKind::StreamNoSignal),
+        "{:?}",
+        vm.events
+    );
+    let entries = anyplay_ui::panels::alarm_sidebar::entries(&vm);
+    assert!(
+        entries.iter().any(|e| e.kind == labels::NO_SIGNAL),
+        "{entries:?}"
+    );
+}
+
+#[test]
 fn dropout_raises_no_signal_with_its_time_range() {
     let mut r = rig(None);
     let t0 = Instant::now();

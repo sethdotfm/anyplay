@@ -237,3 +237,200 @@ fn mkv_with_one_keyframe_plays_every_frame() {
         "the frame number did not move past 20: {frame:?}"
     );
 }
+
+// The decode caution and the opaque fallback, with a fake player: no media, no mpv.
+
+mod fake {
+    use anyplay_app::measure::{LoudnessJob, NoTools, Tools, Wake};
+    use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session};
+    use anyplay_jobs::CancelToken;
+    use anyplay_meters::scan::{ScanError, ScanOutcome};
+    use anyplay_player::video_info::{Decoder, LiveRate, VideoReport};
+    use anyplay_probe::{MediaInfo, PacketScan, ProbeError, parse_ffprobe};
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+    use std::rc::Rc;
+    use std::sync::Arc;
+    use std::sync::mpsc::channel;
+    use std::thread::JoinHandle;
+
+    /// The ProRes header fixture with its pixel format replaced.
+    struct Probe(&'static str);
+
+    impl Tools for Probe {
+        fn header(&self, _: &Path, _: &CancelToken) -> Result<MediaInfo, ProbeError> {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../probe/tests/fixtures/mov_prores_16ch.json");
+            let json = std::fs::read_to_string(path).unwrap();
+            let json = json.replacen("\"yuv422p10le\"", &format!("\"{}\"", self.0), 1);
+            Ok(parse_ffprobe(&json).unwrap())
+        }
+        fn packets(
+            &self,
+            f: &Path,
+            d: Option<f64>,
+            r: Option<(f64, f64)>,
+            c: &CancelToken,
+            p: &mut dyn FnMut(u8),
+        ) -> Result<PacketScan, ProbeError> {
+            NoTools.packets(f, d, r, c, p)
+        }
+        fn loudness(
+            &self,
+            j: &LoudnessJob,
+            c: &CancelToken,
+            p: &mut dyn FnMut(f32),
+        ) -> Result<ScanOutcome, ScanError> {
+            NoTools.loudness(j, c, p)
+        }
+    }
+
+    /// What the fake player reports; the test changes it between frames.
+    #[derive(Default)]
+    pub struct Said {
+        pub pixel_format: Option<&'static str>,
+        pub rate: Option<LiveRate>,
+        pub dropped: u64,
+    }
+
+    struct Fake(Rc<RefCell<Said>>);
+
+    impl Player for Fake {
+        fn load(&mut self, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn poll(&mut self) -> Vec<PlayerEvent> {
+            Vec::new()
+        }
+        fn picture(&self) -> Option<PictureInfo> {
+            None
+        }
+        fn video_report(&mut self) -> Option<VideoReport> {
+            let s = self.0.borrow();
+            s.pixel_format.map(|f| VideoReport {
+                color: Default::default(),
+                mastering_display: None,
+                content_light_level: None,
+                tone_mapped: false,
+                decoder: Decoder {
+                    name: "notchlc".into(),
+                    hardware: false,
+                },
+                pixel_format: Some(f.into()),
+                width: 1920,
+                height: 1080,
+            })
+        }
+        fn dropped_frames(&self) -> u64 {
+            self.0.borrow().dropped
+        }
+        fn live_rate(&self) -> Option<LiveRate> {
+            self.0.borrow().rate
+        }
+        fn frame_rate(&self) -> Option<f64> {
+            Some(60000.0 / 1001.0)
+        }
+        fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
+            None
+        }
+    }
+
+    /// A session with a file whose header has `pix_fmt`, after the probe answered.
+    pub fn opened(pix_fmt: &'static str) -> (Session, Rc<RefCell<Said>>) {
+        let said: Rc<RefCell<Said>> = Rc::default();
+        let s = said.clone();
+        let (tx, rx) = channel();
+        let tx = std::sync::Mutex::new(tx);
+        let wake: Wake = Arc::new(move || {
+            let _ = tx.lock().unwrap().send(());
+        });
+        let mut session = Session::with_tools(
+            Box::new(move || Ok(Box::new(Fake(s.clone())) as Box<dyn Player>)),
+            Arc::new(Probe(pix_fmt)),
+            Some(wake),
+        );
+        let path: PathBuf =
+            std::env::temp_dir().join(format!("anyplay-codecs-{}-{pix_fmt}", std::process::id()));
+        std::fs::write(&path, b"x").unwrap();
+        session.open(&path);
+        rx.recv().unwrap();
+        session.poll();
+        (session, said)
+    }
+}
+
+#[test]
+fn slow_decode_shows_a_caution_with_the_rate() {
+    use anyplay_player::video_info::LiveRate;
+    use anyplay_ui::labels;
+    use anyplay_ui::panels::alarm_sidebar::entries;
+    let (mut session, said) = fake::opened("yuv444p12le");
+    said.borrow_mut().pixel_format = Some("yuv444p12le");
+    said.borrow_mut().dropped = 185;
+    // Playing at the file's rate: drops alone keep the hardware decode hint.
+    said.borrow_mut().rate = Some(LiveRate {
+        measured: 59.9,
+        slow: false,
+    });
+    let vm = view_model(&mut session, false);
+    assert_eq!(vm.slow_decode, None);
+    // The decode falls behind and stays there: the entry says so with the rate.
+    said.borrow_mut().rate = Some(LiveRate {
+        measured: 46.04,
+        slow: true,
+    });
+    let vm = view_model(&mut session, false);
+    let entry = entries(&vm)
+        .into_iter()
+        .find(|e| e.kind == labels::PLAYER_DROPPED_FRAMES)
+        .expect("the drop entry");
+    assert_eq!(
+        entry.hint.as_deref(),
+        Some("DECODE IS SLOW: 46.0 OF 59.94 fps")
+    );
+    // A short recovery does not hide it: the lowest rate stays until the next file.
+    said.borrow_mut().rate = Some(LiveRate {
+        measured: 59.9,
+        slow: false,
+    });
+    let vm = view_model(&mut session, false);
+    assert_eq!(vm.slow_decode.map(|(m, _)| m), Some(46.04));
+}
+
+#[test]
+fn alpha_failure_falls_back_to_opaque_with_a_caution() {
+    let (mut session, said) = fake::opened("yuva444p12le");
+    // Before the first frame the probe decides: the picture has alpha.
+    assert!(session.has_alpha());
+    let vm = view_model(&mut session, false);
+    assert!(vm.picture.alpha);
+    assert!(
+        !vm.faults
+            .iter()
+            .any(|f| f.kind == FaultKind::AlphaNotDecoded)
+    );
+    // The decoder gives the picture without its alpha plane.
+    said.borrow_mut().pixel_format = Some("yuv444p12le");
+    let vm = view_model(&mut session, false);
+    assert!(!session.has_alpha());
+    assert!(!vm.picture.alpha, "the picture shows opaque");
+    let fault = vm
+        .faults
+        .iter()
+        .find(|f| f.kind == FaultKind::AlphaNotDecoded)
+        .expect("ALPHA NOT DECODED");
+    assert_eq!(fault.label(), anyplay_ui::labels::ALPHA_NOT_DECODED);
+    assert_eq!(fault.level(), anyplay_ui::model::Level::Caution);
+    // The picture stays: no failure of the file.
+    assert!(vm.picture.error.is_none());
+    // A decoder that keeps the alpha plane shows no caution.
+    let (mut session, said) = fake::opened("yuva444p12le");
+    said.borrow_mut().pixel_format = Some("yuva444p12le");
+    let vm = view_model(&mut session, false);
+    assert!(vm.picture.alpha);
+    assert!(
+        !vm.faults
+            .iter()
+            .any(|f| f.kind == FaultKind::AlphaNotDecoded)
+    );
+}
