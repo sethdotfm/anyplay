@@ -88,8 +88,8 @@ impl FboSizer {
     }
 }
 
-/// Whether a paint reads the frame for the scopes now. A read stalls the GPU, so none runs while
-/// the window resizes; it waits for a later paint instead.
+/// Whether a paint reads the frame for the scopes now. Only a frame that mpv drew since the
+/// last read is read. A read stalls the GPU, so none runs while the window resizes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ScopeRead {
     Skip,
@@ -97,8 +97,14 @@ enum ScopeRead {
     Later,
 }
 
-fn scope_read(wanted: bool, last: Option<Instant>, resizing: bool, now: Instant) -> ScopeRead {
-    if !wanted {
+fn scope_read(
+    wanted: bool,
+    fresh: bool,
+    last: Option<Instant>,
+    resizing: bool,
+    now: Instant,
+) -> ScopeRead {
+    if !wanted || !fresh {
         ScopeRead::Skip
     } else if resizing
         || last.is_some_and(|t| now.saturating_duration_since(t) < SCOPE_READ_INTERVAL)
@@ -106,6 +112,249 @@ fn scope_read(wanted: bool, last: Option<Instant>, resizing: bool, now: Instant)
         ScopeRead::Later
     } else {
         ScopeRead::Now
+    }
+}
+
+/// Decides if a paint asks mpv to draw. Otherwise the blit shows the FBO from the last draw, so
+/// hover, meter and timer repaints cost no mpv render.
+#[derive(Debug, Default)]
+struct RenderGate {
+    /// The FBO (GL name) and size of the last draw.
+    drawn: Option<(u32, i32, i32)>,
+    forced: bool,
+}
+
+impl RenderGate {
+    /// True for a new mpv frame, a new or resized target, or a forced redraw.
+    fn decide(&mut self, new_frame: bool, fbo: u32, w: i32, h: i32) -> bool {
+        let target = Some((fbo, w, h));
+        let draw = new_frame || std::mem::take(&mut self.forced) || self.drawn != target;
+        if draw {
+            self.drawn = target;
+        }
+        draw
+    }
+}
+
+/// The GL calls of the scope read, so a fast test can count them without a GPU.
+trait PackTarget {
+    type Buf: Copy;
+    type Fence: Copy;
+    /// A pixel pack buffer of `bytes`.
+    fn create(&mut self, bytes: usize) -> Option<Self::Buf>;
+    fn delete(&mut self, buf: Self::Buf);
+    /// Starts the read of `w` by `h` RGBA pixels of the bound read framebuffer into `buf`.
+    fn start(&mut self, buf: Self::Buf, w: i32, h: i32) -> Option<Self::Fence>;
+    fn ready(&mut self, fence: Self::Fence) -> bool;
+    fn copy_out(&mut self, buf: Self::Buf, out: &mut [u8]);
+    fn delete_fence(&mut self, fence: Self::Fence);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StartRead {
+    Started,
+    /// Both buffers still wait for the GPU.
+    Busy,
+    /// The GL has no pixel buffer or fence for it.
+    Failed,
+}
+
+struct PackSlot<B, F> {
+    buf: B,
+    bytes: usize,
+    /// The read in flight: its fence, size and order.
+    read: Option<(F, i32, i32, u64)>,
+}
+
+/// Reads the scope frame through two pixel buffers in turn: a paint starts the read of this
+/// frame and a later paint maps the one that finished, so `read_pixels` never waits for the GPU.
+struct ScopeReader<B, F> {
+    slots: [Option<PackSlot<B, F>>; 2],
+    next: usize,
+    reads: u64,
+    /// The mapped bytes, kept between reads.
+    staging: Vec<u8>,
+}
+
+impl<B, F> Default for ScopeReader<B, F> {
+    fn default() -> Self {
+        ScopeReader {
+            slots: [None, None],
+            next: 0,
+            reads: 0,
+            staging: Vec::new(),
+        }
+    }
+}
+
+impl<B: Copy, F: Copy> ScopeReader<B, F> {
+    fn in_flight(&self) -> bool {
+        self.slots.iter().flatten().any(|s| s.read.is_some())
+    }
+
+    fn start<P: PackTarget<Buf = B, Fence = F>>(&mut self, p: &mut P, w: i32, h: i32) -> StartRead {
+        let need = w.max(1) as usize * h.max(1) as usize * 4;
+        let i = self.next;
+        if self.slots[i].as_ref().is_some_and(|s| s.read.is_some()) {
+            return StartRead::Busy;
+        }
+        if self.slots[i].as_ref().is_none_or(|s| s.bytes < need) {
+            if let Some(old) = self.slots[i].take() {
+                p.delete(old.buf);
+            }
+            let Some(buf) = p.create(need) else {
+                return StartRead::Failed;
+            };
+            self.slots[i] = Some(PackSlot {
+                buf,
+                bytes: need,
+                read: None,
+            });
+        }
+        let Some(slot) = self.slots[i].as_mut() else {
+            return StartRead::Failed;
+        };
+        let Some(fence) = p.start(slot.buf, w, h) else {
+            return StartRead::Failed;
+        };
+        self.reads += 1;
+        slot.read = Some((fence, w, h, self.reads));
+        self.next = 1 - i;
+        StartRead::Started
+    }
+
+    /// Maps the reads that finished, oldest first, and returns the newest frame.
+    fn poll<P: PackTarget<Buf = B, Fence = F>>(&mut self, p: &mut P) -> Option<ScopeFrame> {
+        let mut order: Vec<usize> = (0..2)
+            .filter(|&i| self.slots[i].as_ref().is_some_and(|s| s.read.is_some()))
+            .collect();
+        order.sort_by_key(|&i| self.slots[i].as_ref().and_then(|s| s.read).map(|r| r.3));
+        let mut out = None;
+        for i in order {
+            let Some(slot) = self.slots[i].as_mut() else {
+                continue;
+            };
+            let Some((fence, w, h, _)) = slot.read else {
+                continue;
+            };
+            if !p.ready(fence) {
+                break;
+            }
+            let n = w as usize * h as usize * 4;
+            self.staging.resize(n, 0);
+            p.copy_out(slot.buf, &mut self.staging[..n]);
+            p.delete_fence(fence);
+            slot.read = None;
+            out = rgb_from_gl_rgba(&self.staging, w as usize, h as usize).map(|rgb| ScopeFrame {
+                width: w as usize,
+                height: h as usize,
+                rgb,
+            });
+        }
+        out
+    }
+
+    fn free<P: PackTarget<Buf = B, Fence = F>>(&mut self, p: &mut P) {
+        for slot in self.slots.iter_mut().filter_map(Option::take) {
+            if let Some((fence, ..)) = slot.read {
+                p.delete_fence(fence);
+            }
+            p.delete(slot.buf);
+        }
+        self.next = 0;
+    }
+}
+
+/// The blocking read of the bound read framebuffer, for a GL with no pixel buffers or fences.
+fn read_now(gl: &glow::Context, w: i32, h: i32) -> Option<ScopeFrame> {
+    let mut buf = vec![0u8; w as usize * h as usize * 4];
+    // SAFETY: GL calls with the context current; the read fills exactly `w * h` RGBA pixels.
+    unsafe {
+        gl.pixel_store_i32(glow::PACK_ALIGNMENT, 4);
+        gl.read_pixels(
+            0,
+            0,
+            w,
+            h,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelPackData::Slice(Some(&mut buf)),
+        );
+    }
+    rgb_from_gl_rgba(&buf, w as usize, h as usize).map(|rgb| ScopeFrame {
+        width: w as usize,
+        height: h as usize,
+        rgb,
+    })
+}
+
+struct GlPack<'a>(&'a glow::Context);
+
+/// A GL fence. It is only made, waited on and freed on the GL thread; `Gpu` moves between
+/// threads only inside its mutex.
+#[derive(Clone, Copy, Debug)]
+struct GlFence(glow::NativeFence);
+
+// SAFETY: see `GlFence`. The pointer is never used off the thread that owns the GL context.
+unsafe impl Send for GlFence {}
+
+impl PackTarget for GlPack<'_> {
+    type Buf = glow::NativeBuffer;
+    type Fence = GlFence;
+
+    // SAFETY for each method: GL calls on the thread that owns the context, which is current in
+    // a paint callback. Each leaves no pixel pack buffer bound, as egui expects.
+    fn create(&mut self, bytes: usize) -> Option<Self::Buf> {
+        unsafe {
+            let buf = self.0.create_buffer().ok()?;
+            self.0.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(buf));
+            self.0
+                .buffer_data_size(glow::PIXEL_PACK_BUFFER, bytes as i32, glow::STREAM_READ);
+            self.0.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+            Some(buf)
+        }
+    }
+
+    fn delete(&mut self, buf: Self::Buf) {
+        unsafe { self.0.delete_buffer(buf) }
+    }
+
+    fn start(&mut self, buf: Self::Buf, w: i32, h: i32) -> Option<Self::Fence> {
+        unsafe {
+            self.0.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(buf));
+            self.0.pixel_store_i32(glow::PACK_ALIGNMENT, 4);
+            self.0.read_pixels(
+                0,
+                0,
+                w,
+                h,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelPackData::BufferOffset(0),
+            );
+            self.0.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+            self.0
+                .fence_sync(glow::SYNC_GPU_COMMANDS_COMPLETE, 0)
+                .ok()
+                .map(GlFence)
+        }
+    }
+
+    fn ready(&mut self, fence: Self::Fence) -> bool {
+        let r = unsafe { self.0.client_wait_sync(fence.0, 0, 0) };
+        r == glow::ALREADY_SIGNALED || r == glow::CONDITION_SATISFIED
+    }
+
+    fn copy_out(&mut self, buf: Self::Buf, out: &mut [u8]) {
+        unsafe {
+            self.0.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(buf));
+            self.0.get_buffer_sub_data(glow::PIXEL_PACK_BUFFER, 0, out);
+            self.0.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+        }
+    }
+
+    fn delete_fence(&mut self, fence: Self::Fence) {
+        unsafe { self.0.delete_sync(fence.0) }
     }
 }
 
@@ -190,6 +439,16 @@ struct Gpu {
     scope_read_at: Option<Instant>,
     /// A read was held back by the interval.
     scope_deferred: bool,
+    gate: RenderGate,
+    /// mpv drew into the FBO since the last scope read.
+    scope_fresh: bool,
+    reader: ScopeReader<glow::NativeBuffer, GlFence>,
+    /// A scope read waits for the GPU, so a later paint maps it.
+    scope_mapping: bool,
+    /// mpv renders and scope reads since `counted_since`, for `--trace`.
+    renders: u64,
+    scope_reads: u64,
+    counted_since: Option<Instant>,
 }
 
 /// True for an ffmpeg pixel format with an alpha plane, such as yuva444p12le from ProRes 4444.
@@ -433,6 +692,9 @@ impl Gpu {
                         pass.free(gl);
                     }
                     free_fbo(gl, &mut self.scope_fbo);
+                    self.reader.free(&mut GlPack(gl));
+                    self.gate = RenderGate::default();
+                    self.scope_fresh = false;
                     self.scope_frame = None;
                     self.scope_read_at = None;
                     let _ = ack.send(());
@@ -451,7 +713,7 @@ impl Gpu {
             if std::mem::take(&mut self.swap_to_report) {
                 rc.report_swap();
             }
-            rc.update();
+            let new_frame = rc.update();
             gl.disable(glow::SCISSOR_TEST);
             let vp = info.viewport_in_pixels();
             let (vw, vh) = (vp.width_px.max(1), vp.height_px.max(1));
@@ -459,9 +721,12 @@ impl Gpu {
             self.shrink_repaint = self
                 .sizer
                 .shrink_pending(self.fbo.as_ref().map(|f| (f.w, f.h)));
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(f));
-            gl.viewport(0, 0, vw, vh);
-            self.swap_to_report = rc.render_gl(f.0.get() as i32, vw, vh).is_ok();
+            if self.gate.decide(new_frame, f.0.get(), vw, vh) {
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(f));
+                gl.viewport(0, 0, vw, vh);
+                self.swap_to_report = rc.render_gl(f.0.get() as i32, vw, vh).is_ok();
+                self.drew();
+            }
             self.read_scope(gl, f, vw, vh);
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(f));
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, fbo_of(prev_draw));
@@ -497,62 +762,84 @@ impl Gpu {
 }
 
 impl Gpu {
-    /// Reduces the frame that mpv just drew into `src` and reads it back for the scopes. Leaves
-    /// the read and draw bindings for the caller to set.
+    fn drew(&mut self) {
+        self.renders += 1;
+        self.scope_fresh = true;
+    }
+
+    /// Reduces the frame that mpv drew into `src` and starts its read for the scopes; maps a read
+    /// that finished. Leaves the read and draw bindings for the caller to set.
     fn read_scope(&mut self, gl: &glow::Context, src: glow::NativeFramebuffer, w: i32, h: i32) {
-        let resizing = self.sizer.resizing(Instant::now());
-        match scope_read(
+        let now = Instant::now();
+        let mut pack = GlPack(gl);
+        if let Some(frame) = self.reader.poll(&mut pack)
+            && self.scope_wanted
+        {
+            self.scope_frame = Some(frame);
+        }
+        let read = scope_read(
             self.scope_wanted,
+            self.scope_fresh,
             self.scope_read_at,
-            resizing,
-            Instant::now(),
-        ) {
-            ScopeRead::Skip => return,
-            ScopeRead::Later => {
-                // A paused frame may have changed since the last read, so a later paint reads it.
-                self.scope_deferred = true;
-                return;
+            self.sizer.resizing(now),
+            now,
+        );
+        match read {
+            ScopeRead::Skip => {}
+            // The frame stays fresh, so a later paint reads it.
+            ScopeRead::Later => self.scope_deferred = true,
+            ScopeRead::Now => {
+                let (sw, sh) = scope_size(w, h);
+                let dst = ensure_fbo(gl, &mut self.scope_fbo, sw, sh);
+                // SAFETY: GL calls on the thread that owns the context, with the scissor test off.
+                unsafe {
+                    gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(src));
+                    gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(dst));
+                    gl.blit_framebuffer(
+                        0,
+                        0,
+                        w,
+                        h,
+                        0,
+                        0,
+                        sw,
+                        sh,
+                        glow::COLOR_BUFFER_BIT,
+                        glow::LINEAR,
+                    );
+                    gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(dst));
+                }
+                let started = match self.reader.start(&mut pack, sw, sh) {
+                    StartRead::Started => true,
+                    StartRead::Busy => false,
+                    StartRead::Failed => {
+                        self.scope_frame = read_now(gl, sw, sh);
+                        true
+                    }
+                };
+                if started {
+                    self.scope_fresh = false;
+                    self.scope_read_at = Some(now);
+                    self.scope_reads += 1;
+                } else {
+                    self.scope_deferred = true;
+                }
             }
-            ScopeRead::Now => {}
         }
-        let (sw, sh) = scope_size(w, h);
-        let dst = ensure_fbo(gl, &mut self.scope_fbo, sw, sh);
-        let mut buf = vec![0u8; sw as usize * sh as usize * 4];
-        // SAFETY: GL calls on the thread that owns the context, with the scissor test off. The
-        // read fills a buffer of exactly `sw * sh` RGBA pixels.
-        unsafe {
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(src));
-            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(dst));
-            gl.blit_framebuffer(
-                0,
-                0,
-                w,
-                h,
-                0,
-                0,
-                sw,
-                sh,
-                glow::COLOR_BUFFER_BIT,
-                glow::LINEAR,
-            );
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(dst));
-            gl.pixel_store_i32(glow::PACK_ALIGNMENT, 4);
-            gl.read_pixels(
-                0,
-                0,
-                sw,
-                sh,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelPackData::Slice(Some(&mut buf)),
-            );
+        self.scope_mapping = self.reader.in_flight();
+    }
+
+    /// Renders and scope reads since the last call, once a second has passed.
+    fn take_counts(&mut self, now: Instant) -> Option<(u64, u64)> {
+        let since = *self.counted_since.get_or_insert(now);
+        if now.saturating_duration_since(since) < Duration::from_secs(1) {
+            return None;
         }
-        self.scope_read_at = Some(Instant::now());
-        self.scope_frame = rgb_from_gl_rgba(&buf, sw as usize, sh as usize).map(|rgb| ScopeFrame {
-            width: sw as usize,
-            height: sh as usize,
-            rgb,
-        });
+        self.counted_since = Some(now);
+        Some((
+            std::mem::take(&mut self.renders),
+            std::mem::take(&mut self.scope_reads),
+        ))
     }
 
     fn repaint_for_scope(&mut self, ctx: &egui::Context) {
@@ -561,6 +848,10 @@ impl Gpu {
         }
         if std::mem::take(&mut self.shrink_repaint) {
             ctx.request_repaint_after(FBO_SHRINK_AFTER);
+        }
+        if std::mem::take(&mut self.scope_mapping) {
+            // One frame later the GPU has the pixels, and that paint maps them.
+            ctx.request_repaint_after(Duration::from_millis(16));
         }
     }
 
@@ -595,12 +886,15 @@ impl Gpu {
         unsafe {
             let prev_draw = gl.get_parameter_i32(glow::DRAW_FRAMEBUFFER_BINDING);
             let prev_read = gl.get_parameter_i32(glow::READ_FRAMEBUFFER_BINDING);
-            rc.update();
+            let new_frame = rc.update();
             gl.disable(glow::SCISSOR_TEST);
             // The pass samples the whole texture, so this FBO is the exact size.
             self.sizer = FboSizer::default();
             let f = ensure_fbo(gl, &mut self.fbo, w, h);
-            let _ = rc.render_gl(f.0.get() as i32, w, h);
+            if self.gate.decide(new_frame, f.0.get(), w, h) {
+                let _ = rc.render_gl(f.0.get() as i32, w, h);
+                self.drew();
+            }
             self.read_scope(gl, f, w, h);
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, fbo_of(prev_draw));
             let clip = info.clip_rect_in_pixels();
@@ -708,9 +1002,29 @@ impl Surface {
             g.scope_frame = None;
             g.scope_read_at = None;
             if wanted {
+                // The FBO holds the frame on screen, so it is read with no new render.
+                g.scope_fresh = true;
                 self.ctx.request_repaint();
             }
         }
+    }
+
+    /// Reads the frame on screen again, for a new scope kind of a paused frame.
+    pub fn read_scope_again(&self) {
+        self.lock().scope_fresh = true;
+        self.ctx.request_repaint();
+    }
+
+    /// The next paint asks mpv to draw even with no new frame. For a change that mpv may not
+    /// report as a frame, such as zoom, pan and the LUT.
+    pub fn request_redraw(&self) {
+        self.lock().gate.forced = true;
+        self.ctx.request_repaint();
+    }
+
+    /// For `--trace`: mpv renders and scope reads in the last second or more, once a second.
+    pub fn take_counts(&self) -> Option<(u64, u64)> {
+        self.lock().take_counts(Instant::now())
     }
 
     /// The frame read since the last call, if any.
@@ -942,29 +1256,192 @@ mod tests {
         let mut s = FboSizer::default();
         s.want(None, 1440, 810, t0);
         assert!(!s.resizing(t0), "the first size is not a resize");
-        assert_eq!(scope_read(true, None, s.resizing(t0), t0), ScopeRead::Now);
+        assert_eq!(
+            scope_read(true, true, None, s.resizing(t0), t0),
+            ScopeRead::Now
+        );
         s.want(Some((1536, 1024)), 1500, 850, ms(t0, 100));
         let during = ms(t0, 200);
         assert!(s.resizing(during));
         assert_eq!(
-            scope_read(true, None, s.resizing(during), during),
+            scope_read(true, true, None, s.resizing(during), during),
             ScopeRead::Later
         );
         // Once the size holds, the read runs again.
         let after = ms(t0, 100) + RESIZE_SETTLE;
         assert_eq!(
-            scope_read(true, None, s.resizing(after), after),
+            scope_read(true, true, None, s.resizing(after), after),
             ScopeRead::Now
         );
         // The interval still holds, and no scope on screen reads nothing.
         assert_eq!(
-            scope_read(true, Some(ms(after, 0)), false, ms(after, 10)),
+            scope_read(true, true, Some(ms(after, 0)), false, ms(after, 10)),
             ScopeRead::Later
         );
         assert_eq!(
-            scope_read(true, Some(after), false, ms(after, 50)),
+            scope_read(true, true, Some(after), false, ms(after, 50)),
             ScopeRead::Now
         );
-        assert_eq!(scope_read(false, None, true, after), ScopeRead::Skip);
+        assert_eq!(scope_read(false, true, None, true, after), ScopeRead::Skip);
+    }
+
+    #[test]
+    fn paused_frame_renders_once() {
+        let mut g = RenderGate::default();
+        // The first paint of a new FBO draws; mpv also has its first frame then.
+        assert!(g.decide(true, 3, 1920, 1080));
+        // Hover for 1 s at 60 paints a second while paused: mpv has no new frame.
+        let renders = (0..60).filter(|_| g.decide(false, 3, 1920, 1080)).count();
+        assert_eq!(renders, 0);
+    }
+
+    #[test]
+    fn new_frame_renders() {
+        let mut g = RenderGate::default();
+        g.decide(true, 3, 1920, 1080);
+        // Playing: each new mpv frame draws, the paints between frames do not.
+        let pattern = [true, false, false, true, false, true];
+        let drawn: Vec<bool> = pattern
+            .iter()
+            .map(|&f| g.decide(f, 3, 1920, 1080))
+            .collect();
+        assert_eq!(drawn, pattern);
+        // A resized picture or a new FBO draws with no new frame.
+        assert!(g.decide(false, 3, 1280, 720));
+        assert!(!g.decide(false, 3, 1280, 720));
+        assert!(g.decide(false, 4, 1280, 720));
+    }
+
+    #[test]
+    fn zoom_and_lut_change_render() {
+        let mut g = RenderGate::default();
+        g.decide(true, 3, 1920, 1080);
+        // `request_redraw` after zoom, pan or a LUT: the next paint draws once.
+        g.forced = true;
+        assert!(g.decide(false, 3, 1920, 1080));
+        assert!(!g.decide(false, 3, 1920, 1080));
+    }
+
+    #[test]
+    fn scope_reads_only_new_frames() {
+        let t0 = Instant::now();
+        // No new frame since the last read: nothing is read, however long the wait.
+        assert_eq!(
+            scope_read(true, false, Some(t0), false, ms(t0, 5000)),
+            ScopeRead::Skip
+        );
+        assert_eq!(scope_read(true, false, None, false, t0), ScopeRead::Skip);
+        // A new frame is read, at most every 50 ms.
+        assert_eq!(scope_read(true, true, None, false, t0), ScopeRead::Now);
+        assert_eq!(
+            scope_read(true, true, Some(t0), false, ms(t0, 20)),
+            ScopeRead::Later
+        );
+        assert_eq!(
+            scope_read(true, true, Some(t0), false, ms(t0, 50)),
+            ScopeRead::Now
+        );
+        // A paused frame that was drawn once is read once.
+        let mut g = RenderGate::default();
+        let mut fresh = false;
+        let mut last = None;
+        let mut reads = 0;
+        for i in 0..120u64 {
+            let now = ms(t0, i * 16);
+            if g.decide(i == 0, 3, 1920, 1080) {
+                fresh = true;
+            }
+            if scope_read(true, fresh, last, false, now) == ScopeRead::Now {
+                reads += 1;
+                fresh = false;
+                last = Some(now);
+            }
+        }
+        assert_eq!(reads, 1);
+    }
+
+    /// A GPU stand-in: buffers are numbers, a fence is ready when the test says so.
+    #[derive(Default)]
+    struct FakePack {
+        created: Vec<usize>,
+        deleted: usize,
+        started: u32,
+        ready_up_to: u32,
+        fences_left: i32,
+        no_fences: bool,
+    }
+
+    impl PackTarget for FakePack {
+        type Buf = usize;
+        type Fence = u32;
+        fn create(&mut self, bytes: usize) -> Option<usize> {
+            self.created.push(bytes);
+            Some(self.created.len())
+        }
+        fn delete(&mut self, _buf: usize) {
+            self.deleted += 1;
+        }
+        fn start(&mut self, _buf: usize, _w: i32, _h: i32) -> Option<u32> {
+            if self.no_fences {
+                return None;
+            }
+            self.started += 1;
+            self.fences_left += 1;
+            Some(self.started)
+        }
+        fn ready(&mut self, fence: u32) -> bool {
+            fence <= self.ready_up_to
+        }
+        fn copy_out(&mut self, _buf: usize, out: &mut [u8]) {
+            // The bottom row first, as GL gives it: each frame's first byte is its read number.
+            out.fill(0);
+            out[0] = self.started as u8;
+        }
+        fn delete_fence(&mut self, _fence: u32) {
+            self.fences_left -= 1;
+        }
+    }
+
+    #[test]
+    fn scope_read_uses_reused_buffers() {
+        let mut p = FakePack::default();
+        let mut r: ScopeReader<usize, u32> = ScopeReader::default();
+        let mut staging_at = None;
+        let mut frames = 0;
+        // 20 reads, each mapped one paint later.
+        for _ in 0..20 {
+            assert_eq!(r.start(&mut p, 480, 270), StartRead::Started);
+            p.ready_up_to = p.started;
+            let f = r.poll(&mut p).expect("the read of the last paint maps");
+            assert_eq!((f.width, f.height, f.rgb.len()), (480, 270, 480 * 270 * 3));
+            frames += 1;
+            let at = r.staging.as_ptr();
+            assert_eq!(*staging_at.get_or_insert(at), at, "the map buffer is kept");
+        }
+        assert_eq!(frames, 20);
+        assert_eq!(
+            p.created,
+            [480 * 270 * 4; 2],
+            "two pixel buffers for all reads"
+        );
+        // Two reads may wait on the GPU; a third waits for a buffer and nothing new is made.
+        p.ready_up_to = p.started;
+        assert_eq!(r.start(&mut p, 480, 270), StartRead::Started);
+        assert_eq!(r.start(&mut p, 480, 270), StartRead::Started);
+        assert_eq!(r.start(&mut p, 480, 270), StartRead::Busy);
+        assert_eq!(r.poll(&mut p), None, "not ready: no wait, no frame");
+        p.ready_up_to = p.started;
+        assert!(r.poll(&mut p).is_some());
+        assert!(!r.in_flight());
+        // A larger frame grows a buffer once; a free gives every buffer and fence back.
+        assert_eq!(r.start(&mut p, 480, 360), StartRead::Started);
+        assert_eq!(p.created.len(), 3);
+        r.free(&mut p);
+        assert_eq!(p.deleted, 3);
+        assert_eq!(p.fences_left, 0);
+        // A GL with no fences says so, and the caller reads the blocking way.
+        p.no_fences = true;
+        assert_eq!(r.start(&mut p, 480, 270), StartRead::Failed);
+        assert!(!r.in_flight());
     }
 }
