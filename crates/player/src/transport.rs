@@ -10,6 +10,7 @@
 
 use crate::core::{Core, Error, ObserveFormat};
 use crate::events::{Event, PropValue};
+use crate::options::{DEMUXER_MAX_BACK_BYTES, backward_back_bytes, reversal_buffer_bytes};
 
 pub const SPEEDS: [u32; 4] = [1, 2, 4, 8];
 
@@ -19,6 +20,24 @@ pub const MAX_AUDIO_SPEED: u32 = 2;
 /// Range of a speed set from the speed button (SPEC section 4.3).
 pub const MIN_SET_SPEED: f32 = 0.25;
 pub const MAX_SET_SPEED: f32 = 4.0;
+
+/// A backward play above this speed may chase with keyframe seeks, as a shuttle does.
+pub const MAX_EXACT_BACK_SPEED: f32 = 2.0;
+
+/// Seconds. An exact chase seek slower than this cannot keep 10 pictures a second (SPEC 11), so
+/// a fast backward play changes to keyframe seeks.
+pub const SLOW_CHASE_S: f64 = 0.1;
+
+/// How a backward play makes its pictures.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BackwardMode {
+    /// A chain of seeks that chase the playhead (SPEC 4.3).
+    #[default]
+    Seeks,
+    /// mpv's `play-direction=backward`, only when one decoded GOP fits `REVERSAL_BUFFER_CAP`.
+    /// Off in the app until a measure on the Mac shows it helps; tests and the bench select it.
+    Mpv,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shuttle {
@@ -123,6 +142,9 @@ pub struct SeekCoalescer {
     in_flight: bool,
     /// The seek in flight was a scrub step or a shuttle chase.
     flight_scrub: bool,
+    flight_target: Option<f64>,
+    /// Seconds: the waiting chase target replaces a chase in flight that is further away than this.
+    pending_preempt: Option<f64>,
 }
 
 impl SeekCoalescer {
@@ -135,12 +157,21 @@ impl SeekCoalescer {
     pub fn request(&mut self, target: f64) {
         self.pending = Some(target);
         self.pending_scrub = false;
+        self.pending_preempt = None;
     }
 
     /// One step of a drag or of a shuttle: a newer step makes an older one stale.
     pub fn request_scrub(&mut self, target: f64) {
         self.pending = Some(target);
         self.pending_scrub = true;
+        self.pending_preempt = None;
+    }
+
+    /// One step of a backward chase. With a GOP length in seconds, the step replaces a chase in
+    /// flight once it is more than one GOP away: that seek decodes a GOP the play has left.
+    pub fn request_chase(&mut self, target: f64, gop_s: Option<f64>) {
+        self.request_scrub(target);
+        self.pending_preempt = gop_s.filter(|g| g.is_finite() && *g > 0.0);
     }
 
     /// The seek to send now, if any.
@@ -150,16 +181,22 @@ impl SeekCoalescer {
             let since = now - last;
             // mpv drops the seek in flight when a new one arrives. A final target may do that to a
             // scrub step, which only costs a picture the operator no longer wants.
-            let preempts = !self.pending_scrub && self.flight_scrub;
+            let stale_chase = match (self.pending_preempt, self.flight_target) {
+                (Some(gop), Some(flight)) => self.flight_scrub && (flight - target).abs() > gop,
+                _ => false,
+            };
+            let preempts = (!self.pending_scrub && self.flight_scrub) || stale_chase;
             if since < Self::MIN_INTERVAL || (self.in_flight && since < Self::MAX_WAIT && !preempts)
             {
                 return None;
             }
         }
         self.pending = None;
+        self.pending_preempt = None;
         self.last_issue = Some(now);
         self.in_flight = true;
         self.flight_scrub = self.pending_scrub;
+        self.flight_target = Some(target);
         Some(target)
     }
 
@@ -179,7 +216,9 @@ impl SeekCoalescer {
 
     pub fn clear(&mut self) {
         self.pending = None;
+        self.pending_preempt = None;
         self.in_flight = false;
+        self.flight_target = None;
     }
 }
 
@@ -234,6 +273,17 @@ pub struct Transport {
     seeks_sent: u64,
     /// IN and OUT in seconds while the loop is on. A forward play from outside it starts at IN.
     loop_range: Option<(f64, f64)>,
+    backward_mode: BackwardMode,
+    /// Seconds between two keyframes, when a scan or the caller knows it.
+    gop_s: Option<f64>,
+    /// When the exact chase seek in flight went out; its restart time tells if the chase keeps up.
+    exact_chase_since: Option<f64>,
+    /// An exact chase seek of this file was slower than `SLOW_CHASE_S`.
+    slow_chase: bool,
+    /// The last chase seek was a keyframe seek, so a stop must land on the exact frame.
+    chase_keyframes: bool,
+    /// This backward play runs on mpv's `play-direction=backward`.
+    mpv_reverse: bool,
 }
 
 impl Default for Transport {
@@ -256,7 +306,29 @@ impl Transport {
             last_tick: None,
             seeks_sent: 0,
             loop_range: None,
+            backward_mode: BackwardMode::default(),
+            gop_s: None,
+            exact_chase_since: None,
+            slow_chase: false,
+            chase_keyframes: false,
+            mpv_reverse: false,
         }
+    }
+
+    /// Selects how the next backward play makes its pictures.
+    pub fn set_backward_mode(&mut self, mode: BackwardMode) {
+        self.backward_mode = mode;
+    }
+
+    /// Seconds between two keyframes, from a packet scan. `None` when not known. A new file keeps
+    /// the value, so the caller sets it for each file: mpv's `FileLoaded` may come after the scan.
+    pub fn set_gop(&mut self, seconds: Option<f64>) {
+        self.gop_s = seconds.filter(|g| g.is_finite() && *g > 0.0);
+    }
+
+    /// The backward play runs on mpv's `play-direction=backward`.
+    pub fn mpv_reverse(&self) -> bool {
+        self.mpv_reverse
     }
 
     /// Asks the core for `eof-reached` changes. Call once after the core is created.
@@ -296,6 +368,12 @@ impl Transport {
 
     /// Resets for a new file and reads its frame duration.
     pub fn file_loaded(&mut self, b: &impl Backend) {
+        if matches!(self.shuttle, Shuttle::Backward(_)) {
+            let _ = self.leave_backward(b);
+        }
+        self.slow_chase = false;
+        self.chase_keyframes = false;
+        self.exact_chase_since = None;
         self.shuttle = Shuttle::Stopped;
         self.set_speed = None;
         self.seeks.clear();
@@ -374,14 +452,27 @@ impl Transport {
 
     /// K. Never seeks, so a second press leaves the frame where it is.
     pub fn pause(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
-        self.set(b, self.shuttle.stop(), now)
+        self.halt(b, self.shuttle.stop(), now)
+    }
+
+    /// Stops a play. A backward play that showed keyframes seeks once to the exact frame of the
+    /// playhead, so the picture that stays is the frame the readout names.
+    fn halt(&mut self, b: &impl Backend, new: Shuttle, now: f64) -> Result<(), Error> {
+        let land = matches!(self.shuttle, Shuttle::Backward(_)) && self.chase_keyframes;
+        let at = self.back_pos;
+        self.set(b, new, now)?;
+        if land && new == Shuttle::Stopped {
+            self.request(at, true, false);
+            self.pump(b, now)?;
+        }
+        Ok(())
     }
 
     /// The PAUSE button. A press while already stopped goes to the first frame (IN with a range)
     /// and stays paused.
     pub fn stop(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
         let was_stopped = self.shuttle == Shuttle::Stopped;
-        self.set(b, self.shuttle.stop(), now)?;
+        self.halt(b, self.shuttle.stop(), now)?;
         if was_stopped {
             self.seeks_sent += 1;
             b.command(&["seek", &self.home(), "absolute+exact"])?;
@@ -408,7 +499,7 @@ impl Transport {
     }
 
     pub fn toggle(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
-        self.set(b, self.shuttle.toggle(), now)
+        self.halt(b, self.shuttle.toggle(), now)
     }
 
     fn set(&mut self, b: &impl Backend, new: Shuttle, now: f64) -> Result<(), Error> {
@@ -418,6 +509,9 @@ impl Transport {
         if !matches!(new, Shuttle::Backward(_)) {
             // Seeks of a backward shuttle must not land after the stop or the forward play.
             self.seeks.clear();
+            if matches!(old, Shuttle::Backward(_)) {
+                self.leave_backward(b)?;
+            }
         }
         match new {
             Shuttle::Stopped => {
@@ -444,16 +538,60 @@ impl Transport {
                 b.set_property("pause", "no")?;
             }
             Shuttle::Backward(_) => {
-                b.set_property("pause", "yes")?;
-                b.set_property("speed", "1")?;
                 b.set_property("mute", "yes")?;
                 if !matches!(old, Shuttle::Backward(_)) {
                     self.back_pos = b.property_f64("time-pos").unwrap_or(0.0);
+                    self.enter_backward(b)?;
+                }
+                if self.mpv_reverse {
+                    b.set_property("speed", &self.magnitude().to_string())?;
+                    b.set_property("pause", "no")?;
+                } else {
+                    b.set_property("pause", "yes")?;
+                    b.set_property("speed", "1")?;
                 }
                 self.last_tick = Some(now);
             }
         }
         Ok(())
+    }
+
+    /// Frame size and GOP of the file as mpv decodes them, for the reversal buffer.
+    fn decoded_gop_bytes(&self, b: &impl Backend) -> Option<u64> {
+        let w = b.property_f64("width")?;
+        let h = b.property_f64("height")?;
+        let frames = (self.gop_s? / self.frame_s?).ceil();
+        reversal_buffer_bytes(w, h, frames)
+    }
+
+    /// A seek back reads the GOP from the cache, not the disk. mpv's reverse play is used only
+    /// when selected and one decoded GOP fits its buffer cap.
+    fn enter_backward(&mut self, b: &impl Backend) -> Result<(), Error> {
+        self.chase_keyframes = false;
+        self.exact_chase_since = None;
+        let back = backward_back_bytes(b.property_f64("video-bitrate"), self.gop_s);
+        b.set_property("demuxer-max-back-bytes", &back.to_string())?;
+        if self.backward_mode == BackwardMode::Mpv
+            && let Some(buffer) = self.decoded_gop_bytes(b)
+        {
+            self.seeks.clear();
+            b.set_property("video-reversal-buffer", &buffer.to_string())?;
+            b.set_property("play-direction", "backward")?;
+            self.mpv_reverse = true;
+        }
+        Ok(())
+    }
+
+    fn leave_backward(&mut self, b: &impl Backend) -> Result<(), Error> {
+        if self.mpv_reverse {
+            self.mpv_reverse = false;
+            b.set_property("play-direction", "forward")?;
+        }
+        self.exact_chase_since = None;
+        b.set_property(
+            "demuxer-max-back-bytes",
+            &DEMUXER_MAX_BACK_BYTES.to_string(),
+        )
     }
 
     /// The seek target for a time: the start of the frame that holds it, a quarter frame early.
@@ -508,6 +646,10 @@ impl Transport {
     /// Call on each UI update while the file is open. It sends a waiting seek and moves the
     /// backward shuttle.
     pub fn tick(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
+        if self.mpv_reverse {
+            // mpv moves the playhead itself; the start of the file ends the play as an EOF.
+            return self.pump(b, now);
+        }
         if let Shuttle::Backward(_) = self.shuttle {
             let dt = self.last_tick.map_or(0.0, |l| (now - l).max(0.0));
             self.last_tick = Some(now);
@@ -528,8 +670,11 @@ impl Transport {
             let aim = self.aim(self.back_pos);
             if self.last_chase != Some(aim) {
                 self.last_chase = Some(aim);
-                self.next_exact = true;
-                self.seeks.request_scrub(aim);
+                let keyframes = self.slow_chase && self.magnitude() > MAX_EXACT_BACK_SPEED;
+                self.next_exact = !keyframes;
+                self.chase_keyframes = keyframes;
+                let target = if keyframes { self.back_pos } else { aim };
+                self.seeks.request_chase(target, self.gop_s);
             }
         }
         self.pump(b, now)
@@ -538,6 +683,8 @@ impl Transport {
     fn pump(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
         if let Some(t) = self.seeks.poll(now) {
             self.seeks_sent += 1;
+            let chase = matches!(self.shuttle, Shuttle::Backward(_)) && self.next_exact;
+            self.exact_chase_since = chase.then_some(now);
             let how = if self.next_exact {
                 "absolute+exact"
             } else {
@@ -553,6 +700,11 @@ impl Transport {
         match ev {
             Event::FileLoaded => self.file_loaded(b),
             Event::PlaybackRestart => {
+                if let Some(since) = self.exact_chase_since.take()
+                    && now - since > SLOW_CHASE_S
+                {
+                    self.slow_chase = true;
+                }
                 self.seeks.restarted();
                 self.pump(b, now)?;
             }
@@ -622,6 +774,8 @@ mod tests {
         time_pos: f64,
         fps: f64,
         duration: Option<f64>,
+        /// Other numeric properties, such as `video-bitrate`, `width` and `height`.
+        props: Vec<(&'static str, f64)>,
     }
 
     impl Backend for Mock {
@@ -638,7 +792,7 @@ mod tests {
                 "time-pos" => Some(self.time_pos),
                 "container-fps" => Some(self.fps),
                 "duration" => self.duration,
-                _ => None,
+                n => self.props.iter().find(|(k, _)| *k == n).map(|(_, v)| *v),
             }
         }
     }
@@ -1462,5 +1616,268 @@ mod tests {
             m.seeks().last().map(String::as_str),
             Some("seek 0.000000 absolute+exact")
         );
+    }
+
+    /// A backward play at `speed` whose exact chase seeks each take `seek_s` to restart.
+    fn rewind_with_slow_seeks(m: &Mock, t: &mut Transport, speed: u32, seek_s: f64) -> f64 {
+        for _ in 0..speed.ilog2() + 1 {
+            t.press_j(m, 0.0).unwrap();
+        }
+        let mut now = 0.0;
+        let mut restart_at = f64::INFINITY;
+        let mut sent = t.seeks_sent();
+        while now < 1.0 {
+            now += 0.02;
+            if now >= restart_at {
+                t.on_event(m, &Event::PlaybackRestart, now).unwrap();
+                restart_at = f64::INFINITY;
+            }
+            t.tick(m, now).unwrap();
+            if t.seeks_sent() != sent {
+                sent = t.seeks_sent();
+                restart_at = now + seek_s;
+            }
+        }
+        now
+    }
+
+    #[test]
+    fn backward_fast_shuttle_lands_exact_on_stop() {
+        for stop in ["stop", "pause", "toggle"] {
+            let m = Mock {
+                time_pos: 60.0,
+                ..mock()
+            };
+            let mut t = Transport::new();
+            t.file_loaded(&m);
+            // 4x backward on a file whose exact seeks take 300 ms: the chase goes to keyframes.
+            let now = rewind_with_slow_seeks(&m, &mut t, 4, 0.3);
+            let seeks = m.seeks();
+            assert!(seeks[0].ends_with("absolute+exact"), "{seeks:?}");
+            assert!(
+                seeks.last().unwrap().ends_with("absolute+keyframes"),
+                "{stop}: {seeks:?}"
+            );
+            let before = seeks.len();
+            match stop {
+                "stop" => t.stop(&m, now + 0.5),
+                "pause" => t.pause(&m, now + 0.5),
+                _ => t.toggle(&m, now + 0.5),
+            }
+            .unwrap();
+            assert_eq!(t.shuttle(), Shuttle::Stopped);
+            for i in 0..5 {
+                t.tick(&m, now + 0.6 + f64::from(i) * 0.02).unwrap();
+            }
+            let seeks = m.seeks();
+            assert_eq!(seeks.len(), before + 1, "{stop}: one landing seek");
+            // The playhead moved 4 s a second for a second, from 60 s.
+            let want = t.aim(60.0 - 4.0 * now);
+            assert_eq!(
+                seeks.last().unwrap(),
+                &format!("seek {want:.6} absolute+exact"),
+                "{stop}"
+            );
+        }
+    }
+
+    #[test]
+    fn fast_backward_stays_exact_while_the_chase_keeps_up() {
+        let m = Mock {
+            time_pos: 60.0,
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.file_loaded(&m);
+        rewind_with_slow_seeks(&m, &mut t, 4, 0.03);
+        assert!(m.seeks().iter().all(|s| s.ends_with("absolute+exact")));
+        t.stop(&m, 2.0).unwrap();
+        let n = m.seeks().len();
+        t.tick(&m, 2.1).unwrap();
+        assert_eq!(m.seeks().len(), n, "an exact chase needs no landing seek");
+    }
+
+    #[test]
+    fn slow_backward_at_2x_stays_exact() {
+        let m = Mock {
+            time_pos: 60.0,
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.file_loaded(&m);
+        rewind_with_slow_seeks(&m, &mut t, 2, 0.3);
+        assert!(m.seeks().iter().all(|s| s.ends_with("absolute+exact")));
+    }
+
+    #[test]
+    fn backward_cache_stays_under_cap() {
+        use crate::options::BACKWARD_MAX_BACK_BYTES;
+        for bitrate in [
+            None,
+            Some(1e6),
+            Some(400e6),
+            Some(1e12),
+            Some(f64::NAN),
+            Some(-1.0),
+        ] {
+            for gop in [None, Some(0.04), Some(10.0), Some(1e9)] {
+                let m = Mock {
+                    time_pos: 30.0,
+                    props: bitrate
+                        .map(|b| vec![("video-bitrate", b)])
+                        .unwrap_or_default(),
+                    ..mock()
+                };
+                let mut t = Transport::new();
+                t.file_loaded(&m);
+                t.set_gop(gop);
+                for _ in 0..4 {
+                    t.press_j(&m, 0.0).unwrap();
+                    let back: u64 = m
+                        .last_set("demuxer-max-back-bytes")
+                        .unwrap()
+                        .parse()
+                        .unwrap();
+                    assert!(
+                        (DEMUXER_MAX_BACK_BYTES..=BACKWARD_MAX_BACK_BYTES).contains(&back),
+                        "{bitrate:?} {gop:?}: {back}"
+                    );
+                }
+                // Each way out of the backward play gives the normal size back.
+                t.stop(&m, 1.0).unwrap();
+                assert_eq!(
+                    m.last_set("demuxer-max-back-bytes"),
+                    Some(DEMUXER_MAX_BACK_BYTES.to_string())
+                );
+            }
+        }
+        let m = Mock {
+            time_pos: 30.0,
+            ..mock()
+        };
+        let mut t = Transport::new();
+        for leave in ["play", "file", "start"] {
+            t.file_loaded(&m);
+            t.press_j(&m, 0.0).unwrap();
+            assert_eq!(
+                m.last_set("demuxer-max-back-bytes"),
+                Some(BACKWARD_MAX_BACK_BYTES.to_string())
+            );
+            match leave {
+                "play" => t.play(&m, 1.0).unwrap(),
+                "file" => t.file_loaded(&m),
+                _ => t.restart(&m, 1.0).and_then(|_| t.tick(&m, 1.1)).unwrap(),
+            }
+            assert_eq!(
+                m.last_set("demuxer-max-back-bytes"),
+                Some(DEMUXER_MAX_BACK_BYTES.to_string()),
+                "{leave}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_far_chase_target_replaces_a_stale_seek() {
+        let mut c = SeekCoalescer::default();
+        c.request_chase(20.0, Some(2.0));
+        assert_eq!(c.poll(0.0), Some(20.0));
+        // Inside one GOP the chase in flight is kept.
+        c.request_chase(18.5, Some(2.0));
+        assert_eq!(c.poll(0.5), None);
+        // More than a GOP back it is stale: the new target goes out.
+        c.request_chase(17.9, Some(2.0));
+        assert_eq!(c.poll(0.6), Some(17.9));
+        // Without a GOP length a chase never cuts one in flight.
+        c.request_chase(5.0, None);
+        assert_eq!(c.poll(1.0), None);
+        // A plain scrub step never does either.
+        c.request_scrub(1.0);
+        assert_eq!(c.poll(1.1), None);
+    }
+
+    #[test]
+    fn backward_chase_uses_the_gop_to_drop_a_stale_seek() {
+        let m = Mock {
+            time_pos: 10.0,
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.file_loaded(&m);
+        t.set_gop(Some(1.0));
+        t.seek(&m, 10.0, 0.0).unwrap();
+        t.on_event(&m, &Event::PlaybackRestart, 0.01).unwrap();
+        t.press_j(&m, 0.02).unwrap();
+        t.press_j(&m, 0.02).unwrap();
+        // 2x and no restart: the first chase seek stays in flight until 1 s of play is passed.
+        let mut now = 0.02;
+        while now < 0.5 {
+            now += 0.02;
+            t.tick(&m, now).unwrap();
+        }
+        assert_eq!(m.seeks().len(), 2, "{:?}", m.seeks());
+        while now < 0.7 {
+            now += 0.02;
+            t.tick(&m, now).unwrap();
+        }
+        assert_eq!(m.seeks().len(), 3, "{:?}", m.seeks());
+    }
+
+    fn sized(w: f64, h: f64) -> Mock {
+        Mock {
+            time_pos: 5.0,
+            props: vec![("width", w), ("height", h)],
+            ..mock()
+        }
+    }
+
+    #[test]
+    fn mpv_reverse_mode_plays_backward_and_restores_forward() {
+        let m = sized(1920.0, 1080.0);
+        let mut t = Transport::new();
+        t.file_loaded(&m);
+        t.set_gop(Some(1.2));
+        t.set_backward_mode(BackwardMode::Mpv);
+        t.press_j(&m, 0.0).unwrap();
+        assert!(t.mpv_reverse());
+        assert_eq!(m.last_set("play-direction").as_deref(), Some("backward"));
+        assert_eq!(
+            m.last_set("video-reversal-buffer"),
+            Some((1920 * 1080 * 3 * 31).to_string())
+        );
+        assert_eq!(m.last_set("pause").as_deref(), Some("no"));
+        t.press_j(&m, 0.1).unwrap();
+        assert_eq!(m.last_set("speed").as_deref(), Some("2"));
+        for i in 0..20 {
+            t.tick(&m, 0.2 + f64::from(i) * 0.05).unwrap();
+        }
+        assert!(m.seeks().is_empty(), "mpv moves the playhead: no chase");
+        // The start of the file is an EOF for mpv's reverse play.
+        let eof = Event::Property {
+            name: "eof-reached".into(),
+            value: PropValue::Flag(true),
+        };
+        t.on_event(&m, &eof, 2.0).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        assert!(!t.mpv_reverse());
+        assert_eq!(m.last_set("play-direction").as_deref(), Some("forward"));
+        assert_eq!(m.last_set("pause").as_deref(), Some("yes"));
+    }
+
+    #[test]
+    fn mpv_reverse_mode_falls_back_to_seeks_when_a_gop_does_not_fit() {
+        for (m, gop) in [
+            (sized(3840.0, 2160.0), Some(10.0)),
+            (sized(1920.0, 1080.0), None),
+            (mock(), Some(1.2)),
+        ] {
+            let mut t = Transport::new();
+            t.file_loaded(&m);
+            t.set_gop(gop);
+            t.set_backward_mode(BackwardMode::Mpv);
+            t.press_j(&m, 0.0).unwrap();
+            assert!(!t.mpv_reverse(), "{gop:?}");
+            assert_eq!(m.last_set("play-direction"), None);
+            assert_eq!(m.last_set("pause").as_deref(), Some("yes"));
+        }
     }
 }

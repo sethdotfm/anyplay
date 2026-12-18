@@ -3,6 +3,7 @@
 
 mod common;
 
+use anyplay_player::transport::BackwardMode;
 use anyplay_player::{Core, Event, Options, ScrubMode, Shuttle, Transport};
 use common::*;
 use std::time::{Duration, Instant};
@@ -584,11 +585,73 @@ fn scrub_updates_the_picture_during_the_drag() {
     }
 }
 
+/// `ANYPLAY_BACKWARD_MODE=mpv` measures mpv's reverse play in place of the seek chain.
+fn backward_mode_from_env() -> BackwardMode {
+    match std::env::var("ANYPLAY_BACKWARD_MODE").as_deref() {
+        Ok("mpv") => BackwardMode::Mpv,
+        _ => BackwardMode::Seeks,
+    }
+}
+
+/// A 1x backward play of `secs` in each mode, reported for the bench. Returns the rate of the
+/// seek chain, in pictures a second.
+fn backward_rate(label: &str, file: &str, gop_s: f64, from: f64, secs: f64) -> f64 {
+    let mut seeks_rate = 0.0;
+    for mode in [BackwardMode::Seeks, BackwardMode::Mpv] {
+        let mut r = Rig::open(file);
+        r.t.set_gop(Some(gop_s));
+        r.t.set_backward_mode(mode);
+        let draws = r.rewind(from, 1, secs);
+        let used = if r.t.mpv_reverse() || mode == BackwardMode::Seeks {
+            format!("{mode:?}")
+        } else {
+            "Seeks (GOP over the reversal cap)".to_owned()
+        };
+        let rate = draws.0.len() as f64 / secs;
+        report(&format!(
+            "backward rate {label} {mode:?} 1x: {} pictures in {secs} s ({rate:.1}/s), worst gap {:.0} ms, ran as {used}",
+            draws.0.len(),
+            draws.worst_gap_ms()
+        ));
+        if mode == BackwardMode::Seeks {
+            seeks_rate = rate;
+        }
+    }
+    seeks_rate
+}
+
+/// Bench: the budget (the file rate) is gated by `cargo xtask bench`. Here only a stuck chase fails.
+#[test]
+#[ignore = "long"]
+fn backward_play_rate_all_intra() {
+    let _g = serial();
+    let rate = backward_rate("all-intra UHD", "prores_uhd.mov", 1.0 / 24.0, 1.9, 1.5);
+    assert!(rate >= 1.0, "all-intra UHD backward: {rate:.1} pictures/s");
+}
+
+/// Bench: 24 pictures a second on HD is gated by `cargo xtask bench`; UHD is recorded.
+#[test]
+#[ignore = "long"]
+fn backward_play_rate_long_gop() {
+    let _g = serial();
+    for (label, file, size) in [
+        ("long GOP HD", "scrub_hd_gop250.mp4", "1920x1080"),
+        ("long GOP UHD", "scrub_uhd_gop250.mp4", "3840x2160"),
+    ] {
+        long_gop(file, size, 20);
+        // From 15 s back to 13 s: a keyframe at 10 s, so each exact seek decodes up to 5 s.
+        let rate = backward_rate(label, file, 10.0, 15.0, 2.0);
+        assert!(rate > 0.0, "{label} backward: no picture in 2 s");
+    }
+}
+
 #[test]
 #[ignore = "long"]
 fn backward_play_frame_interval_is_even() {
     let _g = serial();
     let mut r = Rig::open("gop_30.mp4");
+    r.t.set_gop(Some(1.2));
+    r.t.set_backward_mode(backward_mode_from_env());
     for speed in [1u32, 2, 4] {
         let draws = r.rewind(9.0, speed, 2.0);
         let rate = draws.0.len() as f64 / 2.0;
