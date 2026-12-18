@@ -75,6 +75,7 @@ pub struct AnyPlay {
     guides: bool,
     /// The scope choice, the overlay and the last bins. Not saved (SPEC 7.16).
     scopes: anyplay_ui::model::ScopesView,
+    binner: ScopeBinner,
     persist: Persist,
     /// What the next player is made with. Read when a player is made, never by a running one.
     options: Arc<Mutex<Options>>,
@@ -145,6 +146,91 @@ pub fn bin_scopes(
 ) -> Vec<anyplay_scopes::ScopeData> {
     let f = anyplay_scopes::Frame::new(frame.width, frame.height, &frame.rgb);
     anyplay_scopes::analyze_all(true, matrix, kinds, mode, frame.width, &mut || f)
+}
+
+/// The scopes and trace that one set of bins is for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BinFor {
+    pub kinds: Vec<anyplay_scopes::ScopeKind>,
+    pub mode: anyplay_scopes::TraceMode,
+}
+
+/// One frame waiting to bin, and the bins made last. Only the newest frame waits.
+#[derive(Default)]
+struct BinSlot {
+    job: Option<(crate::video::ScopeFrame, BinFor, anyplay_scopes::Matrix)>,
+    done: Option<(BinFor, Vec<anyplay_scopes::ScopeData>)>,
+    closed: bool,
+}
+
+/// Bins scope frames on a worker thread, so a UHD bin never holds the UI thread. The UI hands
+/// over each read frame and takes the newest bins. The drop ends and joins the thread.
+pub struct ScopeBinner {
+    shared: Arc<(Mutex<BinSlot>, std::sync::Condvar)>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl ScopeBinner {
+    /// `done` runs on the worker after each bin, to wake the UI.
+    pub fn new(done: impl Fn() + Send + 'static) -> Self {
+        let shared = Arc::new((Mutex::new(BinSlot::default()), std::sync::Condvar::new()));
+        let theirs = shared.clone();
+        let worker = std::thread::Builder::new()
+            .name("anyplay-scopes".into())
+            .spawn(move || {
+                let (lock, cv) = &*theirs;
+                loop {
+                    let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    while slot.job.is_none() && !slot.closed {
+                        slot = cv.wait(slot).unwrap_or_else(|e| e.into_inner());
+                    }
+                    if slot.closed {
+                        return;
+                    }
+                    let Some((frame, what, matrix)) = slot.job.take() else {
+                        continue;
+                    };
+                    drop(slot);
+                    let data = bin_scopes(&frame, &what.kinds, what.mode, matrix);
+                    lock.lock().unwrap_or_else(|e| e.into_inner()).done = Some((what, data));
+                    done();
+                }
+            })
+            .ok();
+        ScopeBinner { shared, worker }
+    }
+
+    /// Replaces the frame that waits, if any.
+    pub fn submit(
+        &self,
+        frame: crate::video::ScopeFrame,
+        what: BinFor,
+        matrix: anyplay_scopes::Matrix,
+    ) {
+        let (lock, cv) = &*self.shared;
+        lock.lock().unwrap_or_else(|e| e.into_inner()).job = Some((frame, what, matrix));
+        cv.notify_one();
+    }
+
+    /// The bins made since the last call, if they are for `what`.
+    pub fn take(&self, what: &BinFor) -> Option<Vec<anyplay_scopes::ScopeData>> {
+        let mut slot = self.shared.0.lock().unwrap_or_else(|e| e.into_inner());
+        match slot.done.take() {
+            Some((w, data)) if w == *what => Some(data),
+            _ => None,
+        }
+    }
+}
+
+impl Drop for ScopeBinner {
+    fn drop(&mut self) {
+        let (lock, cv) = &*self.shared;
+        lock.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+        cv.notify_one();
+        if let Some(w) = self.worker.take() {
+            let _ = w.join();
+        }
+    }
 }
 
 /// The view model for the session as it is now. Public so that the long tests can read it.
@@ -531,6 +617,10 @@ impl AnyPlay {
             framing: anyplay_ui::panels::picture::Framing::default(),
             guides: false,
             scopes: anyplay_ui::model::ScopesView::default(),
+            binner: {
+                let ctx = cc.egui_ctx.clone();
+                ScopeBinner::new(move || ctx.request_repaint())
+            },
             persist,
             options,
             audio_devices,
@@ -604,6 +694,7 @@ impl AnyPlay {
     fn lut_changed(&mut self) {
         self.refresh_options();
         self.session.set_lut(self.lut.path());
+        self.surface.request_redraw();
     }
 
     fn act(&mut self, ctx: &egui::Context, action: Action) {
@@ -708,11 +799,14 @@ impl AnyPlay {
                 self.scopes.kinds = self.scopes.toggled(kind);
                 let kinds = &self.scopes.kinds;
                 self.scopes.data.retain(|d| kinds.contains(&d.kind()));
+                // A scope just turned on needs a read, also on a paused frame.
+                self.surface.read_scope_again();
             }
             Action::SetScopeMode(mode) => {
-                // MONO bins carry no color, so the next frame bins again.
+                // MONO bins carry no color, so the frame bins again.
                 self.scopes.mode = mode;
                 self.scopes.data.clear();
+                self.surface.read_scope_again();
             }
             Action::SetScopeOverlay(on) => self.scopes.overlay = on,
             Action::SetSetting(s) => {
@@ -986,6 +1080,9 @@ impl eframe::App for AnyPlay {
                 ctx.repaint_causes(),
                 ctx.input(|i| i.raw.focused),
             );
+            if let Some((renders, reads)) = self.surface.take_counts() {
+                eprintln!("anyplay-trace renders-per-s={renders} scope-reads-per-s={reads}");
+            }
         }
         if self.started.elapsed() > SETTLE {
             self.settled_frames += 1;
@@ -1060,15 +1157,18 @@ impl eframe::App for AnyPlay {
         self.surface.set_scopes_wanted(out.scopes_wanted);
         if !out.scopes_wanted {
             self.scopes.data.clear();
-        } else if let Some(frame) = self.surface.take_scope_frame() {
-            self.scopes.data = bin_scopes(
-                &frame,
-                &self.scopes.kinds,
-                self.scopes.mode,
-                vm.scopes.matrix,
-            );
-            // The new bins show on the next frame.
-            ctx.request_repaint();
+        } else {
+            let what = BinFor {
+                kinds: self.scopes.kinds.clone(),
+                mode: self.scopes.mode,
+            };
+            if let Some(frame) = self.surface.take_scope_frame() {
+                self.binner.submit(frame, what.clone(), vm.scopes.matrix);
+            }
+            // The worker wakes the UI when the bins are made; they show on that frame.
+            if let Some(data) = self.binner.take(&what) {
+                self.scopes.data = data;
+            }
         }
         if out.framing != self.framing {
             self.framing = out.framing;
@@ -1077,6 +1177,7 @@ impl eframe::App for AnyPlay {
                 f64::from(out.framing.zoom),
                 (f64::from(c.x), f64::from(c.y)),
             );
+            self.surface.request_redraw();
         }
         // Above the shell's fills and below its overlays, which are in the Foreground order.
         let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::NULL.with("video"));
@@ -1193,6 +1294,48 @@ fn wake_after_actions(ctx: &egui::Context, count: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn gray_frame(w: usize, h: usize) -> crate::video::ScopeFrame {
+        crate::video::ScopeFrame {
+            width: w,
+            height: h,
+            rgb: vec![128; w * h * 3],
+        }
+    }
+
+    #[test]
+    fn scope_binning_off_the_ui_thread() {
+        use anyplay_scopes::{Matrix, ScopeKind, TraceMode};
+        let (tx, rx) = std::sync::mpsc::channel();
+        let binner = ScopeBinner::new(move || {
+            let _ = tx.send(std::thread::current().id());
+        });
+        let what = BinFor {
+            kinds: vec![ScopeKind::Waveform, ScopeKind::Vectorscope],
+            mode: TraceMode::default(),
+        };
+        binner.submit(gray_frame(64, 8), what.clone(), Matrix::Bt709);
+        let on = rx.recv_timeout(Duration::from_secs(5)).expect("binned");
+        assert_ne!(on, std::thread::current().id(), "bins on the worker");
+        let data = binner.take(&what).expect("a result");
+        assert_eq!(
+            data,
+            bin_scopes(&gray_frame(64, 8), &what.kinds, what.mode, Matrix::Bt709)
+        );
+        assert_eq!(data.len(), 2, "one set of bins for each scope that is on");
+        assert_eq!(binner.take(&what), None, "taken once");
+        // Bins for other scopes than the ones on screen are dropped.
+        let other = BinFor {
+            kinds: vec![ScopeKind::Histogram],
+            mode: what.mode,
+        };
+        binner.submit(gray_frame(64, 8), other, Matrix::Bt709);
+        rx.recv_timeout(Duration::from_secs(5)).expect("binned");
+        assert_eq!(binner.take(&what), None);
+        // The drop ends the worker.
+        drop(binner);
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+    }
 
     #[test]
     fn action_wakes_a_paused_window() {
