@@ -135,14 +135,16 @@ pub fn scopes_view(
     }
 }
 
-/// The bins of one read frame. One waveform column for each frame column.
-pub fn bin_scope(
+/// The bins of one read frame for every scope that is on. One waveform column for each frame
+/// column. A frame of the wrong size gives no bins.
+pub fn bin_scopes(
     frame: &crate::video::ScopeFrame,
-    kind: anyplay_scopes::ScopeKind,
+    kinds: &[anyplay_scopes::ScopeKind],
+    mode: anyplay_scopes::TraceMode,
     matrix: anyplay_scopes::Matrix,
-) -> Option<anyplay_scopes::ScopeData> {
-    let f = anyplay_scopes::Frame::new(frame.width, frame.height, &frame.rgb)?;
-    anyplay_scopes::analyze(true, matrix, kind, frame.width, &mut || Some(f))
+) -> Vec<anyplay_scopes::ScopeData> {
+    let f = anyplay_scopes::Frame::new(frame.width, frame.height, &frame.rgb);
+    anyplay_scopes::analyze_all(true, matrix, kinds, mode, frame.width, &mut || f)
 }
 
 /// The view model for the session as it is now. Public so that the long tests can read it.
@@ -702,10 +704,15 @@ impl AnyPlay {
                 );
             }
             Action::SetGuides(on) => self.guides = on,
-            Action::SetScopeKind(kind) => {
-                // The old bins are of the other scope.
-                self.scopes.kind = kind;
-                self.scopes.data = None;
+            Action::ToggleScopeKind(kind) => {
+                self.scopes.kinds = self.scopes.toggled(kind);
+                let kinds = &self.scopes.kinds;
+                self.scopes.data.retain(|d| kinds.contains(&d.kind()));
+            }
+            Action::SetScopeMode(mode) => {
+                // MONO bins carry no color, so the next frame bins again.
+                self.scopes.mode = mode;
+                self.scopes.data.clear();
             }
             Action::SetScopeOverlay(on) => self.scopes.overlay = on,
             Action::SetSetting(s) => {
@@ -1052,9 +1059,14 @@ impl eframe::App for AnyPlay {
         let out = self.shell.show(ui, &vm);
         self.surface.set_scopes_wanted(out.scopes_wanted);
         if !out.scopes_wanted {
-            self.scopes.data = None;
+            self.scopes.data.clear();
         } else if let Some(frame) = self.surface.take_scope_frame() {
-            self.scopes.data = bin_scope(&frame, self.scopes.kind, vm.scopes.matrix);
+            self.scopes.data = bin_scopes(
+                &frame,
+                &self.scopes.kinds,
+                self.scopes.mode,
+                vm.scopes.matrix,
+            );
             // The new bins show on the next frame.
             ctx.request_repaint();
         }
