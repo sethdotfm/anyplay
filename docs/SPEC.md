@@ -611,7 +611,7 @@ Normal is grey. This table is the complete list of states that have amber or red
 
 | State and label | Level | Strip | Also shown | Trigger | Clears |
 | --- | --- | --- | --- | --- | --- |
-| CH n NO SIGNAL | Caution | Yes | Channel number | Sample peak below -90 dBFS for 2 s of playback | RESET (the meter shows the present level) |
+| CH n NO SIGNAL | Caution | No | On the meter of the channel and in the AUDIO tab only: no event, no timeline mark and no sidebar entry, because silence is normal in many files | Sample peak below -90 dBFS for 2 s of playback | The level comes back, or RESET |
 | CH n CLIP | Warning | Yes | Clip light, fault mark | Sample peak at or above -0.1 dBFS | RESET, or a press on its channel (7.5) |
 | Level above true-peak limit | Caution | No | Amber bar segment, true peak cell | True peak above -1 dBTP (setting) | When level falls |
 | TRUE PEAK | Warning | Yes | True peak cell | True peak above 0.0 dBTP | RESET |
@@ -640,10 +640,10 @@ A word that stands in place of a value, or that says the player supplied or doub
 
 ### 9.1 Fault events
 
-Six faults have a place in time: CH n CLIP, TRUE PEAK, CH n NO SIGNAL, FRAMES MISSING IN FILE, PLAYER DROPPED FRAMES and DECODE ERROR. PLAYER DROPPED FRAMES has the level Info: it is a fact of this play, not a fault of the file. It has no mark on the timeline, no annunciator, and the sidebar lists it after the cautions. A seventh event, NOT IN TARGET, is a caution of the loudness target (6.2), not a fault of the file. Each one is an event with a kind, a level, its data, a start and an optional end. The sidebar and the timeline draw the same events.
+Five faults have a place in time: CH n CLIP, TRUE PEAK, FRAMES MISSING IN FILE, PLAYER DROPPED FRAMES and DECODE ERROR. CH n NO SIGNAL has no event. The NO SIGNAL of a stream that stops (section 5.8) is an event. PLAYER DROPPED FRAMES has the level Info: it is a fact of this play, not a fault of the file. It has no mark on the timeline, no annunciator, and the sidebar lists it after the cautions. A seventh event, NOT IN TARGET, is a caution of the loudness target (6.2), not a fault of the file. Each one is an event with a kind, a level, its data, a start and an optional end. The sidebar and the timeline draw the same events.
 
 - **Data.** The channels, the highest peak (dBFS for a clip, dBTP for a true peak) and a frame count. A true peak names the loudness source: the track, or the monitor pair.
-- **Range.** Adjacent frames of one fault join into one event. A clip joins while each frame follows the last (the tap's frame counter) and ends at the first frame below -0.1 dBFS. A lost frame ends a range. NO SIGNAL starts where the silence began and ends at the first frame above -90 dBFS. Decode errors less than 0.5 s apart join. Player drops join until 1 s of playback passes with no new drop. A track with holes in more than a tenth of its gaps, or with gaps that are not whole frames, is VFR and has no FRAMES MISSING IN FILE events. A seek ends the open ranges of the meters.
+- **Range.** Adjacent frames of one fault join into one event. A clip joins while each frame follows the last (the tap's frame counter) and ends at the first frame below -0.1 dBFS. A lost frame ends a range. A loop or a seek back that plays a range again joins it to the range it repeats, so the range shows once and the count does not grow. Decode errors less than 0.5 s apart join. Player drops join until 1 s of playback passes with no new drop. A track with holes in more than a tenth of its gaps, or with gaps that are not whole frames, is VFR and has no FRAMES MISSING IN FILE events. A seek ends the open ranges of the meters.
 - **Open range.** A fault that is still active has no end. TRUE PEAK stays open until RESET, because the tool reports a running maximum.
 - **Time.** Seconds in the file's time base, the same value as the playhead. A panel prints it as file timecode, or as time from zero when the file has none.
 - **Occurrences.** The view model also holds the events grouped by kind and channel set. Each group has a count, the first start and end, the highest peak and the total frames, in order of first start. The clips of ANALYZE FILE replace the live clips that overlap them (within 0.25 s on the same channel). RESET and the next open clear the events.

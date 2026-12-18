@@ -230,13 +230,6 @@ impl AudioState {
                 if let Some(t) = m.clip_pts {
                     faults.push(Fault::at(FaultKind::ChClip(n as usize), t));
                 }
-                if m.no_signal {
-                    let f = match m.no_signal_pts {
-                        Some(t) => Fault::at(FaultKind::ChNoSignal(n as usize), t),
-                        None => Fault::new(FaultKind::ChNoSignal(n as usize)),
-                    };
-                    faults.push(f);
-                }
                 c
             })
             .collect();
@@ -259,8 +252,8 @@ impl AudioState {
         if let Some(t) = self.true_peak_at {
             faults.push(Fault::at(FaultKind::TruePeak, t));
         }
-        let mut events: Vec<FaultEvent> =
-            snap.events.iter().map(crate::faults::meter_event).collect();
+        let mut events =
+            crate::faults::merge_replays(snap.events.iter().filter_map(crate::faults::meter_event));
         if let Some(t) = self.true_peak_at {
             events.push(FaultEvent {
                 kind: EventKind::TruePeak,
@@ -309,13 +302,8 @@ impl AudioState {
             uncounted: snap
                 .uncounted_events
                 .iter()
-                .map(|&(kind, channel, n)| {
-                    let kind = match kind {
-                        MeterEventKind::Clip => EventKind::Clip,
-                        MeterEventKind::NoSignal => EventKind::NoSignal,
-                    };
-                    (kind, channel as usize, n)
-                })
+                .filter(|&&(kind, ..)| kind == MeterEventKind::Clip)
+                .map(|&(_, channel, n)| (EventKind::Clip, channel as usize, n))
                 .collect(),
             cleared_clips: self.cleared_clips.clone(),
         }

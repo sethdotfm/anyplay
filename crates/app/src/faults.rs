@@ -141,20 +141,55 @@ const DROP_QUIET_S: f64 = 1.0;
 /// A live clip and a scan clip on one channel are the same clip when they are this close.
 const SAME_CLIP_S: f64 = 0.25;
 
-pub fn meter_event(e: &MeterEvent) -> FaultEvent {
-    FaultEvent {
-        kind: match e.kind {
-            MeterEventKind::Clip => EventKind::Clip,
-            MeterEventKind::NoSignal => EventKind::NoSignal,
-        },
-        data: EventData {
-            channels: vec![e.channel as usize],
-            peak_db: (e.kind == MeterEventKind::Clip).then_some(e.peak_db),
-            frames: (e.frames > 0).then_some(e.frames),
-        },
-        start: e.start,
-        end: e.end,
+/// The event of a meter fault. A silent channel is `None`: silence is normal in many files, so
+/// the meter and the AUDIO tab show it and the timeline and the sidebar do not.
+pub fn meter_event(e: &MeterEvent) -> Option<FaultEvent> {
+    match e.kind {
+        MeterEventKind::Clip => Some(FaultEvent {
+            kind: EventKind::Clip,
+            data: EventData {
+                channels: vec![e.channel as usize],
+                peak_db: Some(e.peak_db),
+                frames: (e.frames > 0).then_some(e.frames),
+            },
+            start: e.start,
+            end: e.end,
+        }),
+        MeterEventKind::NoSignal => None,
     }
+}
+
+/// Joins the events that cover the same stretch of the file on the same channels, so a loop or a
+/// seek back that plays a fault again does not list it again. The joined range is the union.
+pub fn merge_replays(events: impl IntoIterator<Item = FaultEvent>) -> Vec<FaultEvent> {
+    let mut sorted: Vec<FaultEvent> = events.into_iter().collect();
+    sorted.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut out: Vec<FaultEvent> = Vec::new();
+    for e in sorted {
+        // Adjacent ranges stay apart: a lost frame between two runs ends the first one. An open
+        // range has no known extent yet, so only the same start joins it.
+        let replay = out.iter_mut().rev().find(|o| {
+            o.kind == e.kind
+                && o.data.channels == e.data.channels
+                && (o.start == e.start || o.end.is_some_and(|end| e.start < end))
+        });
+        match replay {
+            Some(o) => {
+                o.end = match (o.end, e.end) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    _ => None,
+                };
+                o.data.peak_db = match (o.data.peak_db, e.data.peak_db) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (a, b) => a.or(b),
+                };
+                // The same frames played twice: the longer pass counts, not the sum.
+                o.data.frames = o.data.frames.max(e.data.frames);
+            }
+            None => out.push(e),
+        }
+    }
+    out
 }
 
 /// Decode errors as ranges: each run of errors less than `DECODE_JOIN_S` apart is one event.
@@ -448,6 +483,71 @@ mod tests {
         );
         let count = |ch: usize| occ.iter().find(|o| o.channels == [ch]).unwrap().count;
         assert_eq!((count(1), count(2)), (7, 1));
+    }
+
+    fn clip_at(ch: usize, start: f64, end: Option<f64>, frames: u64) -> FaultEvent {
+        FaultEvent {
+            kind: EventKind::Clip,
+            data: EventData {
+                channels: vec![ch],
+                peak_db: Some(-0.05),
+                frames: Some(frames),
+            },
+            start,
+            end,
+        }
+    }
+
+    #[test]
+    fn replayed_ranges_join_and_others_stay_apart() {
+        let events = merge_replays([
+            clip_at(1, 0.44, Some(3.68), 78),
+            clip_at(1, 0.44, Some(3.76), 80),
+            // Starts inside the first range: the same clip seen after a seek into it.
+            clip_at(1, 2.0, Some(3.0), 24),
+            // Starts where the first one ended: a separate run.
+            clip_at(1, 3.76, Some(4.0), 6),
+            // The same time on another channel is its own fault.
+            clip_at(2, 0.44, Some(3.68), 78),
+        ]);
+        let ranges: Vec<_> = events
+            .iter()
+            .map(|e| (e.data.channels[0], e.start, e.end, e.data.frames))
+            .collect();
+        assert_eq!(
+            ranges,
+            [
+                (1, 0.44, Some(3.76), Some(80)),
+                (2, 0.44, Some(3.68), Some(78)),
+                (1, 3.76, Some(4.0), Some(6)),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_open_range_joins_only_a_replay_of_its_start() {
+        // The second pass is still in its clip at 1.0; the clip at 5.0 is later in the file.
+        let events = merge_replays([
+            clip_at(1, 1.0, Some(2.0), 24),
+            clip_at(1, 5.0, Some(6.0), 24),
+            clip_at(1, 1.0, None, 3),
+        ]);
+        let ranges: Vec<_> = events.iter().map(|e| (e.start, e.end)).collect();
+        assert_eq!(ranges, [(1.0, None), (5.0, Some(6.0))]);
+    }
+
+    #[test]
+    fn silent_channel_meter_event_is_no_fault_event() {
+        let e = |kind| MeterEvent {
+            kind,
+            channel: 1,
+            start: 1.0,
+            end: Some(4.0),
+            peak_db: f32::NEG_INFINITY,
+            frames: 0,
+        };
+        assert_eq!(meter_event(&e(MeterEventKind::NoSignal)), None);
+        assert!(meter_event(&e(MeterEventKind::Clip)).is_some());
     }
 
     #[test]
