@@ -3,7 +3,7 @@ mod common;
 
 use anyplay_ui::action::Action;
 use anyplay_ui::model::*;
-use anyplay_ui::panels::timeline;
+use anyplay_ui::panels::timeline::{self, Point};
 use anyplay_ui::shell::{Cx, Regions, ViewState, child_ui};
 use anyplay_ui::{fonts, labels, testing, theme};
 use common::*;
@@ -302,25 +302,6 @@ fn double_click(h: &mut Harness<Panel>, p: Pos2) {
 }
 
 #[test]
-fn cap_double_click_clears_its_point() {
-    let mut h = quick_line(ranged(Some(30.0), Some(90.0)));
-    let (in_cap, _) = cap(&h, labels::IN).unwrap();
-    double_click(&mut h, in_cap.center());
-    assert_eq!(h.state().actions, vec![Action::ClearIn]);
-
-    let mut h = quick_line(ranged(Some(30.0), Some(90.0)));
-    let (out_cap, _) = cap(&h, labels::OUT).unwrap();
-    double_click(&mut h, out_cap.center());
-    assert_eq!(h.state().actions, vec![Action::ClearOut]);
-
-    // A point at its end has nothing to clear, and one press only grabs the cap.
-    let mut h = quick_line(testing::normal_file());
-    let (in_cap, _) = cap(&h, labels::IN).unwrap();
-    double_click(&mut h, in_cap.center());
-    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
-}
-
-#[test]
 fn caps_do_not_block_the_track() {
     let mut h = line(ranged(Some(30.0), Some(90.0)));
     let p = Pos2::new(x(60.0), track().center().y);
@@ -406,4 +387,266 @@ fn tag_hides_the_cap_it_covers() {
         "the IN cap shows under the tag"
     );
     assert!(cap(&h, labels::OUT).is_some());
+}
+
+// The reset X beside each set flag.
+
+fn x_rect(h: &Harness<Panel>, label: &str) -> Option<Rect> {
+    use egui_kittest::kittest::Queryable;
+    h.query_by_label(label).map(|n| n.rect())
+}
+
+/// The 2 px accent strokes inside `area`.
+fn strokes_in(h: &Harness<Panel>, area: Rect) -> Vec<[Pos2; 2]> {
+    shapes(h)
+        .into_iter()
+        .filter_map(|s| match s {
+            Shape::LineSegment { points, stroke }
+                if stroke.color == theme::ACCENT
+                    && stroke.width == theme::STROKE_THICK
+                    && area.contains(points[0])
+                    && area.contains(points[1]) =>
+            {
+                Some(*points)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn compact(ui: &mut egui::Ui, cx: &mut Cx, rect: Rect) {
+    timeline::show_with(ui, cx, rect, true);
+}
+
+#[test]
+fn set_flag_shows_an_x_beside_it() {
+    let h = line(testing::normal_file());
+    assert!(x_rect(&h, labels::RESET_IN).is_none());
+    assert!(x_rect(&h, labels::RESET_OUT).is_none());
+
+    let h = line(ranged(Some(30.0), Some(90.0)));
+    let (in_cap, fill) = cap(&h, labels::IN).unwrap();
+    let (out_cap, _) = cap(&h, labels::OUT).unwrap();
+    let a = x_rect(&h, labels::RESET_IN).expect("IN's X");
+    let b = x_rect(&h, labels::RESET_OUT).expect("OUT's X");
+    // IN's X just right of the IN cap, OUT's X just left of the OUT cap.
+    assert!(
+        a.left() >= in_cap.right() - 0.5 && a.left() - in_cap.right() < 2.0,
+        "{a:?}"
+    );
+    assert!(
+        b.right() <= out_cap.left() + 0.5 && out_cap.left() - b.right() < 2.0,
+        "{b:?}"
+    );
+    // Drawn as an icon of two strokes in the color of its cap, inside the strip.
+    for r in [a, b] {
+        let lines = strokes_in(&h, r);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        for l in lines {
+            assert_eq!(fill, theme::ACCENT);
+            for p in l {
+                assert!(p.y >= band().top() && p.y <= band().top() + theme::TIMELINE_CAP_HEIGHT);
+            }
+        }
+    }
+    // Only the point that is set has an X.
+    let h = line(ranged(Some(30.0), None));
+    assert!(x_rect(&h, labels::RESET_IN).is_some());
+    assert!(x_rect(&h, labels::RESET_OUT).is_none());
+}
+
+#[test]
+fn x_hit_area_is_at_least_24px() {
+    let h = line(ranged(Some(30.0), Some(90.0)));
+    for label in [labels::RESET_IN, labels::RESET_OUT] {
+        let r = x_rect(&h, label).unwrap();
+        assert!(r.width() >= 24.0 && r.height() >= 24.0, "{label}: {r:?}");
+        let icon = strokes_in(&h, r)
+            .into_iter()
+            .flatten()
+            .fold(Rect::NOTHING, |b, p| b.union(Rect::from_pos(p)));
+        assert!(
+            icon.width() < r.width() && icon.height() < r.height(),
+            "{icon:?}"
+        );
+        assert_eq!(icon.width(), theme::TIMELINE_RESET_ICON);
+    }
+}
+
+#[test]
+fn press_on_x_resets_only_that_point() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = line(ranged(Some(30.0), Some(90.0)));
+    h.get_by_label(labels::RESET_IN).click();
+    h.run();
+    assert_eq!(h.state().actions, [Action::ClearIn]);
+
+    let mut h = line(ranged(Some(30.0), Some(90.0)));
+    h.get_by_label(labels::RESET_OUT).click();
+    h.run();
+    assert_eq!(h.state().actions, [Action::ClearOut]);
+
+    // A real press on the part of the X over the track does not seek or open a field.
+    let mut h = line(ranged(Some(30.0), Some(90.0)));
+    let r = x_rect(&h, labels::RESET_IN).unwrap();
+    let p = Pos2::new(r.center().x, r.bottom() - 2.0);
+    assert!(track().contains(p));
+    h.hover_at(p);
+    h.run();
+    h.drag_at(p);
+    h.run();
+    h.drop_at(p);
+    h.run();
+    assert_eq!(h.state().actions, [Action::ClearIn]);
+    assert!(h.state().view.cap_field.is_none());
+}
+
+#[test]
+fn press_on_cap_opens_the_field_at_once() {
+    let mut h = quick_line(ranged(Some(30.0), Some(90.0)));
+    let (in_cap, _) = cap(&h, labels::IN).unwrap();
+    h.hover_at(in_cap.center());
+    h.run();
+    h.drag_at(in_cap.center());
+    h.step();
+    h.drop_at(in_cap.center());
+    h.step();
+    // The frame of the release: no wait for a second press.
+    let field = h.state().view.cap_field.clone();
+    assert_eq!(field.map(|f| f.point), Some(Point::In));
+    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
+}
+
+#[test]
+fn x_moves_with_its_flag() {
+    let at = |a: f64, b: Option<f64>| {
+        let h = line(ranged(Some(a), b));
+        x_rect(&h, labels::RESET_IN).unwrap()
+    };
+    let (one, two) = (at(30.0, None), at(40.0, None));
+    assert!(
+        near(two.left() - one.left(), x(40.0) - x(30.0)),
+        "{one:?} {two:?}"
+    );
+    // Setting OUT does not move IN's X.
+    assert_eq!(at(30.0, None), at(30.0, Some(90.0)));
+    let out = |b: f64| {
+        let h = line(ranged(None, Some(b)));
+        x_rect(&h, labels::RESET_OUT).unwrap()
+    };
+    let (one, two) = (out(80.0), out(100.0));
+    assert!(
+        near(two.left() - one.left(), x(100.0) - x(80.0)),
+        "{one:?} {two:?}"
+    );
+}
+
+#[test]
+fn close_flags_put_their_x_outside() {
+    for (a, b) in [(50.0, 50.2), (50.0, 52.0), (60.0, 61.0)] {
+        let h = line(ranged(Some(a), Some(b)));
+        let (in_cap, _) = cap(&h, labels::IN).unwrap();
+        let (out_cap, _) = cap(&h, labels::OUT).unwrap();
+        let xi = x_rect(&h, labels::RESET_IN).unwrap();
+        let xo = x_rect(&h, labels::RESET_OUT).unwrap();
+        assert!(xi.right() <= in_cap.left() + 0.5, "{a}: {xi:?} {in_cap:?}");
+        assert!(
+            xo.left() >= out_cap.right() - 0.5,
+            "{b}: {xo:?} {out_cap:?}"
+        );
+        for r in [xi, xo] {
+            assert!(!r.intersects(in_cap) && !r.intersects(out_cap), "{r:?}");
+        }
+    }
+    // IN alone near the end: its X stays off the resting OUT cap.
+    let h = line(ranged(Some(119.0), None));
+    let (out_cap, _) = cap(&h, labels::OUT).unwrap();
+    let xi = x_rect(&h, labels::RESET_IN).unwrap();
+    assert!(!xi.intersects(out_cap), "{xi:?} {out_cap:?}");
+}
+
+#[test]
+fn fullscreen_band_x_does_not_overlap_the_caps() {
+    let size = [1280.0, 720.0];
+    for (a, b) in [
+        (Some(30.0), Some(90.0)),
+        (Some(30.0), Some(119.5)),
+        (Some(0.5), Some(1.0)),
+        (Some(118.0), Some(119.0)),
+        (None, Some(119.8)),
+        (Some(60.0), Some(60.5)),
+    ] {
+        let mut h = harness(ranged(a, b), size, |r| r.timeline, compact);
+        h.run();
+        let band = Regions::of(Rect::from_min_size(Pos2::ZERO, vec2(size[0], size[1]))).timeline;
+        let caps: Vec<Rect> = [labels::IN, labels::OUT]
+            .iter()
+            .filter_map(|l| cap(&h, l).map(|c| c.0))
+            .collect();
+        assert_eq!(caps.len(), 2);
+        let xs: Vec<Rect> = [labels::RESET_IN, labels::RESET_OUT]
+            .iter()
+            .filter_map(|l| x_rect(&h, l))
+            .collect();
+        assert_eq!(
+            xs.len(),
+            usize::from(a.is_some()) + usize::from(b.is_some())
+        );
+        for r in &xs {
+            assert!(
+                band.contains_rect(*r),
+                "{a:?} {b:?}: {r:?} outside {band:?}"
+            );
+            for c in &caps {
+                assert!(!r.intersects(*c), "{a:?} {b:?}: {r:?} over the cap {c:?}");
+            }
+        }
+        if let [p, q] = xs[..] {
+            assert!(!p.intersects(q), "{p:?} {q:?}");
+        }
+    }
+}
+
+#[test]
+fn strip_has_no_separate_reset_buttons() {
+    for vm in [ranged(Some(30.0), Some(90.0)), ranged(Some(100.0), None)] {
+        let h = line(vm);
+        let shown = texts(&h);
+        assert!(
+            !shown
+                .iter()
+                .any(|t| t == labels::RESET_IN || t == labels::RESET_OUT),
+            "{shown:?}"
+        );
+        // Nothing over the to-end readout: the X sits by its flag.
+        let readout = Rect::from_min_max(
+            Pos2::new(
+                band().right() - theme::SPACE_5 - theme::TIMELINE_TO_END_WIDTH,
+                band().top(),
+            ),
+            band().max,
+        );
+        for label in [labels::RESET_IN, labels::RESET_OUT] {
+            if let Some(r) = x_rect(&h, label) {
+                assert!(!r.intersects(readout), "{label} {r:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn double_press_on_cap_does_not_reset() {
+    for (point, label) in [(Point::In, labels::IN), (Point::Out, labels::OUT)] {
+        let mut h = quick_line(ranged(Some(30.0), Some(90.0)));
+        let (rect, _) = cap(&h, label).unwrap();
+        double_click(&mut h, rect.center());
+        let actions = &h.state().actions;
+        assert!(
+            !actions.contains(&Action::ClearIn) && !actions.contains(&Action::ClearOut),
+            "{actions:?}"
+        );
+        // The field the first press opened stays open: it does not flash.
+        let field = h.state().view.cap_field.clone();
+        assert_eq!(field.map(|f| f.point), Some(point));
+    }
 }

@@ -31,6 +31,9 @@ fn file_vm(seconds: usize, position: f64, playing: bool) -> ViewModel {
     vm.transport.position = position;
     vm.transport.duration = seconds as f64;
     vm.transport.playing = playing;
+    // Frame 0 at 00:00:00:00, so timecode seconds are file seconds.
+    vm.transport.timecode = "00:00:00:00".into();
+    vm.transport.frame_number = Some(0);
     vm
 }
 
@@ -161,7 +164,7 @@ fn hover_crosshair_shows_stats_at_the_point() {
     let t = texts(&h);
     let stats = t
         .iter()
-        .find(|x| x.starts_with("00:00:30.5"))
+        .find(|x| x.starts_with("00:00:30:1"))
         .unwrap_or_else(|| panic!("no stats: {t:?}"));
     assert!(stats.contains(&labels::track_name(1)) || stats.contains(&labels::track_name(2)));
     assert!(stats.ends_with(labels::MBPS), "{stats}");
@@ -238,13 +241,13 @@ fn time_axis_follows_the_video_while_playing() {
     let l = labels_of(&stopped);
     assert_eq!(
         (l.first().unwrap().as_str(), l.last().unwrap().as_str()),
-        ("00:00:00", "00:10:00")
+        ("00:00:00:00", "00:10:00:00")
     );
     let playing = show(file_vm(600, 300.0, true), Tab::File);
     let l = labels_of(&playing);
     assert_eq!(
         (l.first().unwrap().as_str(), l.last().unwrap().as_str()),
-        ("00:04:30", "00:05:30")
+        ("00:04:30:00", "00:05:30:00")
     );
     // The play crosshair is in the middle of the window.
     let plot = plot_of(graph_rect(&playing));
