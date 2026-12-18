@@ -248,6 +248,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                     position: Some(cx.vm.transport.position),
                     playing: cx.vm.transport.playing,
                     smoothing,
+                    frames: crate::panels::timeline::Frames::of(&cx.vm.transport),
                 },
                 &mut zoom,
             );
