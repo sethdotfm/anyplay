@@ -563,3 +563,105 @@ fn one_file_only_is_a_top_bar_notice_and_not_a_fault() {
     );
     assert!(vm.faults.is_empty() && vm.occurrences.is_empty());
 }
+
+mod trace {
+    use anyplay_app::drop::{DropFrame, DropTrace, HOVER_STUCK, STALL};
+    use std::time::Duration;
+
+    fn at(ms: u64) -> DropFrame {
+        DropFrame {
+            at: Duration::from_millis(ms),
+            focused: true,
+            ..DropFrame::default()
+        }
+    }
+
+    fn hovering(ms: u64, files: usize) -> DropFrame {
+        DropFrame {
+            hovered: files,
+            ..at(ms)
+        }
+    }
+
+    #[test]
+    fn drop_trace_logs_hover_drop_and_cancel() {
+        let mut t = DropTrace::default();
+        let first = t.observe(at(0));
+        assert_eq!(first, ["anyplay-drop at-ms=0 focused=true"]);
+        assert!(t.observe(at(16)).is_empty(), "a quiet frame logs nothing");
+        // A drag comes in after 4 s with no frame, and is dropped.
+        assert_eq!(
+            t.observe(hovering(4016, 1)),
+            ["anyplay-drop at-ms=4016 hover-start files=1 idle-ms=4000 hover-count=1"]
+        );
+        assert!(t.observe(hovering(4032, 1)).is_empty());
+        assert_eq!(
+            t.observe(DropFrame {
+                dropped: 1,
+                ..at(4048)
+            }),
+            [
+                "anyplay-drop at-ms=4048 dropped files=1 hovered=0 drop-count=1",
+                "anyplay-drop at-ms=4048 hover-end by=drop held-ms=32",
+            ]
+        );
+        // A second drag leaves the window.
+        t.observe(hovering(9000, 2));
+        assert_eq!(
+            t.observe(at(9100)),
+            ["anyplay-drop at-ms=9100 hover-end by=cancel held-ms=100"]
+        );
+    }
+
+    #[test]
+    fn drop_trace_logs_a_stall_while_hovering() {
+        let mut t = DropTrace::default();
+        t.observe(at(0));
+        t.observe(hovering(100, 1));
+        // Hovering asks for a frame every 16 ms. None ran for STALL: a modal loop or a stall.
+        let late = 100 + STALL.as_millis() as u64;
+        assert_eq!(
+            t.observe(hovering(late, 1)),
+            [format!("anyplay-drop at-ms={late} stall-ms=500 hovering")]
+        );
+        // Not hovering, a long gap is the normal idle of a still window.
+        let mut t = DropTrace::default();
+        t.observe(at(0));
+        assert!(t.observe(at(60_000)).is_empty());
+    }
+
+    #[test]
+    fn drop_trace_logs_focus_dialog_and_stuck_hover() {
+        let mut t = DropTrace::default();
+        t.observe(at(0));
+        assert_eq!(
+            t.observe(DropFrame {
+                dialog: true,
+                focused: false,
+                ..at(10)
+            }),
+            [
+                "anyplay-drop at-ms=10 focused=false",
+                "anyplay-drop at-ms=10 dialog=open",
+            ]
+        );
+        assert_eq!(
+            t.observe(at(20)),
+            [
+                "anyplay-drop at-ms=20 focused=true",
+                "anyplay-drop at-ms=20 dialog=closed",
+            ]
+        );
+        // A hover whose leave never came is logged once.
+        t.observe(hovering(1000, 1));
+        let mut lines = Vec::new();
+        let end = 1000 + HOVER_STUCK.as_millis() as u64 + 100;
+        for ms in (1016..=end).step_by(16) {
+            lines.extend(t.observe(hovering(ms, 1)));
+        }
+        let stuck: Vec<_> = lines.iter().filter(|l| l.contains("hover-stuck")).collect();
+        assert_eq!(stuck.len(), 1, "{lines:?}");
+        // No line carries a file name: only counts.
+        assert!(lines.iter().all(|l| l.starts_with("anyplay-drop at-ms=")));
+    }
+}

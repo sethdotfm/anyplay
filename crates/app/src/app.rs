@@ -68,6 +68,8 @@ pub struct AnyPlay {
     frames: u64,
     settled_frames: u64,
     trace: bool,
+    /// File drag lines for the trace log.
+    drop_trace: crate::drop::DropTrace,
     trace_printed: bool,
     alpha_view: AlphaView,
     /// The zoom and pan that the player was last given.
@@ -636,6 +638,7 @@ impl AnyPlay {
             frames: 0,
             settled_frames: 0,
             trace: std::env::var_os("ANYPLAY_TRACE").is_some_and(|v| !v.is_empty() && v != "0"),
+            drop_trace: crate::drop::DropTrace::default(),
             trace_printed: false,
             alpha_view: persist.settings.alpha_view,
             framing: anyplay_ui::panels::picture::Framing::default(),
@@ -1106,6 +1109,16 @@ impl eframe::App for AnyPlay {
             );
             if let Some((renders, reads)) = self.surface.take_counts() {
                 eprintln!("anyplay-trace renders-per-s={renders} scope-reads-per-s={reads}");
+            }
+            let frame = ctx.input(|i| crate::drop::DropFrame {
+                at: self.started.elapsed(),
+                hovered: i.raw.hovered_files.len(),
+                dropped: i.raw.dropped_files.len(),
+                focused: i.focused,
+                dialog: self.open_dialog.is_pending() || self.lut_dialog.is_pending(),
+            });
+            for line in self.drop_trace.observe(frame) {
+                eprintln!("{line}");
             }
         }
         if self.started.elapsed() > SETTLE {
