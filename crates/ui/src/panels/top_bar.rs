@@ -1,9 +1,10 @@
-//! The top bar of SPEC 7.3: OPEN, CLOSE (EXIT with nothing open), name, summary, SETTINGS. The settings are in their own panel.
+//! The top bar of SPEC 7.3: OPEN, CLOSE (EXIT with nothing open), name, summary, ALPHA VIEW,
+//! FULLSCREEN, SETTINGS. The settings are in their own panel.
 
 use crate::action::Action;
 use crate::labels;
 use crate::model::Session;
-use crate::panels::{settings_panel, stream_panel};
+use crate::panels::{alpha_view, settings_panel, stream_panel};
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::button::{Button, Icon, Size, caret_button, caret_width, compact_width};
@@ -101,8 +102,18 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         cx.actions.push(Action::SetFullscreen(true));
     }
 
-    // The name, summary and notice take the width between CLOSE and FULLSCREEN.
-    let right = fullscreen.left() - pad;
+    // ALPHA VIEW before FULLSCREEN, only for a track with alpha.
+    let mut right = fullscreen.left() - pad;
+    if alpha_view::switch_shows(cx.vm) {
+        let switch = row(
+            fullscreen.left() - theme::SPACE_4 - theme::ALPHA_VIEW_WIDTH,
+            theme::ALPHA_VIEW_WIDTH,
+        );
+        alpha_view::switch(ui, cx, switch);
+        right = switch.left() - pad;
+    }
+
+    // The name, summary and notice take the width that is left after CLOSE.
     let notice = cx.vm.top_bar.notice.clone();
     let notice_w = notice.as_ref().map_or(0.0, |n| {
         ui.painter()

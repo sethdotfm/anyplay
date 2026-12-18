@@ -91,7 +91,7 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | FULLSCREEN | F, F11, Cmd+Ctrl+F (macOS), button | Go to fullscreen, or leave it. Escape also leaves it. The button is a fullscreen icon in the top bar next to SETTINGS, and at the right end of the fullscreen transport band to leave (7.1) |
 | METERS | M, band button | Hide or show the meter overlay in fullscreen. In fullscreen the transport band has a METERS button (7.1) |
 | PIN | band button | Keep the fullscreen transport band on. A pin icon, latched while pinned (7.1) |
-| ALPHA VIEW | A | Go to the next alpha view: FILL, KEY, SPLIT. Only for a track with alpha (7.15) |
+| ALPHA VIEW | A | Go to the next alpha view: FILL, KEY, SPLIT. Only for a track with alpha. Works from anywhere, and in fullscreen a short notice names the new view (7.15) |
 | SAFE FRAMES | G | Show or hide the safe-area guides (7.17) |
 | SCOPES OVERLAY | S, band button | Show or hide the scope overlay on the picture (7.16). In fullscreen the transport band has a SCOPES button, and the overlay floats like the meter overlay (7.1) |
 
@@ -283,10 +283,10 @@ This section says what each region does. It does not repeat the values in DESIGN
 
 | Region | Holds |
 | --- | --- |
-| Top bar | 48 px. OPEN, CLOSE (EXIT with nothing open), file or camera name, one-line summary, SETTINGS at the right end |
+| Top bar | 48 px. OPEN, CLOSE (EXIT with nothing open), file or camera name, one-line summary, then at the right ALPHA VIEW (only for a track with alpha), FULLSCREEN and SETTINGS |
 | Fact strip | 48 px, full width, under the top bar. Eight cells of header facts. Section 7.9 |
 | Alarm sidebar | A column between the left window edge and the picture, from the top bar down to the timeline band. Section 7.4 |
-| Picture | The video, letterboxed and never stretched. The only overlays are ALPHA VIEW, the safe-area guides (7.17), the error text and the zoom minimap |
+| Picture | The video, letterboxed and never stretched. The only overlays are the safe-area guides (7.17), the error text and the zoom minimap |
 | Timeline band | File mode: the timeline. Live mode: the input bar |
 | Transport band | Transport buttons, timecode readout, speed readout |
 | Right column | Meters with the mode row, loudness cells, tabbed readouts |
@@ -544,8 +544,9 @@ The design owner must settle these. Until then the build follows the "build as" 
 A video track has alpha when the header probe gives a pixel format with an alpha plane (for example `yuva444p12le` from ProRes 4444). Then:
 
 - The CODEC cell of the fact strip shows the tag "ALPHA" (7.9).
-- A badge with the word ALPHA shows at the top left of the picture. It is the only badge on the picture, and its word is larger than the tag in the fact strip. It is hidden for a track without alpha and for a picture with error text.
-- The ALPHA VIEW switch shows at the top right of the picture. It has three positions, FILL, KEY and SPLIT, and the chosen one is latched. A press on a position goes there. The A key goes to the next position. It is hidden for a track without alpha, for a picture with error text, and while the drop overlay or the fault list is open.
+- The picture has no badge: the tag in the fact strip is the only sign of alpha, so nothing on the picture looks like a button.
+- The ALPHA VIEW switch shows in the top bar, at the right, before FULLSCREEN and SETTINGS. The name and the summary give up the width that it takes. It has three positions, FILL, KEY and SPLIT, and the chosen one is latched. A press on a position goes there. It is hidden for a track without alpha and for a picture with error text.
+- The A key goes to the next position from anywhere. It waits while the settings sheet or the drop overlay is open. Fullscreen hides the top bar, so there the A key shows a short notice that names the new view (`ALPHA VIEW: KEY`) for 2 s, centered just above the transport band.
 
 | View | Picture |
 | --- | --- |
@@ -611,14 +612,14 @@ Normal is grey. This table is the complete list of states that have amber or red
 
 | State and label | Level | Strip | Also shown | Trigger | Clears |
 | --- | --- | --- | --- | --- | --- |
-| CH n NO SIGNAL | Caution | Yes | Channel number | Sample peak below -90 dBFS for 2 s of playback | RESET (the meter shows the present level) |
+| CH n NO SIGNAL | Caution | No | On the meter of the channel and in the AUDIO tab only: no event, no timeline mark and no sidebar entry, because silence is normal in many files | Sample peak below -90 dBFS for 2 s of playback | The level comes back, or RESET |
 | CH n CLIP | Warning | Yes | Clip light, fault mark | Sample peak at or above -0.1 dBFS | RESET, or a press on its channel (7.5) |
 | Level above true-peak limit | Caution | No | Amber bar segment, true peak cell | True peak above -1 dBTP (setting) | When level falls |
 | TRUE PEAK | Warning | Yes | True peak cell | True peak above 0.0 dBTP | RESET |
 | COLOR ASSUMED | Caution | Yes | NOT SET and ASSUMED in the COLOR tab, ASSUMED tag in the fact strip | A color tag is absent or "unspecified" | Never |
 | HDR · TONE-MAPPED | Caution | No | Fact strip tag, COLOR tab | PQ or HLG transfer | Never |
 | FRAMES MISSING IN FILE | Caution | Yes | VIDEO tab count, fault marks, sidebar entry with the count of frames | The packet scan of ANALYZE finds a gap in the video times of a CFR track above 1.5 times the usual frame interval, whole frames long. Each gap is an event at the time of its first missing frame | Next open. RESET keeps it, because it is a fact of the file |
-| PLAYER DROPPED FRAMES | Info (grey) | Yes | VIDEO tab count, sidebar entry with the hint TURN ON HARDWARE DECODE (only while the decode is software) | mpv drops frames or the decoder drops them while the file plays | RESET |
+| PLAYER DROPPED FRAMES | Info (grey) | Yes | VIDEO tab count, sidebar entry with the hint TURN ON HARDWARE DECODE as a caution line in `status-warn` (only while the HARDWARE DECODE setting is off; a codec with no hardware decoder or a track with alpha decodes in software with the setting on, and then there is no hint) | mpv drops frames or the decoder drops them while the file plays | RESET |
 | VFR LIKELY, VFR | Caution | No | VIDEO tab, tag in the fact strip | Header rates differ, or packet scan result | Never |
 | DECODE ERROR | Warning | Yes | Fault marks | mpv reports a decode error | Next open |
 | CANNOT PLAY THIS FILE | Warning | Yes | Picture area, with the reason | mpv cannot load the file | Next open or close |
@@ -640,10 +641,10 @@ A word that stands in place of a value, or that says the player supplied or doub
 
 ### 9.1 Fault events
 
-Six faults have a place in time: CH n CLIP, TRUE PEAK, CH n NO SIGNAL, FRAMES MISSING IN FILE, PLAYER DROPPED FRAMES and DECODE ERROR. PLAYER DROPPED FRAMES has the level Info: it is a fact of this play, not a fault of the file. It has no mark on the timeline, no annunciator, and the sidebar lists it after the cautions. A seventh event, NOT IN TARGET, is a caution of the loudness target (6.2), not a fault of the file. Each one is an event with a kind, a level, its data, a start and an optional end. The sidebar and the timeline draw the same events.
+Five faults have a place in time: CH n CLIP, TRUE PEAK, FRAMES MISSING IN FILE, PLAYER DROPPED FRAMES and DECODE ERROR. CH n NO SIGNAL has no event. The NO SIGNAL of a stream that stops (section 5.8) is an event. PLAYER DROPPED FRAMES has the level Info: it is a fact of this play, not a fault of the file. It has no mark on the timeline, no annunciator, and the sidebar lists it after the cautions. A seventh event, NOT IN TARGET, is a caution of the loudness target (6.2), not a fault of the file. Each one is an event with a kind, a level, its data, a start and an optional end. The sidebar and the timeline draw the same events.
 
 - **Data.** The channels, the highest peak (dBFS for a clip, dBTP for a true peak) and a frame count. A true peak names the loudness source: the track, or the monitor pair.
-- **Range.** Adjacent frames of one fault join into one event. A clip joins while each frame follows the last (the tap's frame counter) and ends at the first frame below -0.1 dBFS. A lost frame ends a range. NO SIGNAL starts where the silence began and ends at the first frame above -90 dBFS. Decode errors less than 0.5 s apart join. Player drops join until 1 s of playback passes with no new drop. A track with holes in more than a tenth of its gaps, or with gaps that are not whole frames, is VFR and has no FRAMES MISSING IN FILE events. A seek ends the open ranges of the meters.
+- **Range.** Adjacent frames of one fault join into one event. A clip joins while each frame follows the last (the tap's frame counter) and ends at the first frame below -0.1 dBFS. A lost frame ends a range. A loop or a seek back that plays a range again joins it to the range it repeats, so the range shows once and the count does not grow. Decode errors less than 0.5 s apart join. Player drops join until 1 s of playback passes with no new drop. A track with holes in more than a tenth of its gaps, or with gaps that are not whole frames, is VFR and has no FRAMES MISSING IN FILE events. A seek ends the open ranges of the meters.
 - **Open range.** A fault that is still active has no end. TRUE PEAK stays open until RESET, because the tool reports a running maximum.
 - **Time.** Seconds in the file's time base, the same value as the playhead. A panel prints it as file timecode, or as time from zero when the file has none.
 - **Occurrences.** The view model also holds the events grouped by kind and channel set. Each group has a count, the first start and end, the highest peak and the total frames, in order of first start. The clips of ANALYZE FILE replace the live clips that overlap them (within 0.25 s on the same channel). RESET and the next open clear the events.
