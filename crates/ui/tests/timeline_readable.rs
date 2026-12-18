@@ -179,7 +179,8 @@ fn clear_out_button_shows_only_when_out_is_set() {
     h.run();
     assert_eq!(h.state().actions, [Action::ClearOut]);
 
-    // Both set: both buttons, in the band, clear of the track.
+    // Both set: both X targets in the band. The strip is 12 px, so a 24 px target reaches into
+    // the top of the track, never into its lower half.
     let h = line(ranged(Some(30.0), Some(90.0)), W1280);
     let band = regions(W1280).timeline;
     let t = track(W1280);
@@ -189,7 +190,7 @@ fn clear_out_button_shows_only_when_out_is_set() {
     );
     for r in [a, b] {
         assert!(band.contains_rect(r), "{r:?} outside {band:?}");
-        assert!(!r.intersects(t), "{r:?} over the track {t:?}");
+        assert!(r.bottom() < t.center().y, "{r:?} over the track {t:?}");
     }
     assert!(!a.intersects(b));
 }

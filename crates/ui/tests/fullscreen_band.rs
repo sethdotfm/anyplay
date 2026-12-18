@@ -413,8 +413,7 @@ fn fullscreen_band_has_a_timeline() {
     vm.range.in_point = Some(1.0);
     vm.range.out_point = Some(3.0);
     let with_range = app(vm);
-    let texts = common::texts(&with_range);
-    assert!(texts.iter().any(|t| t == labels::RESET_IN), "{texts:?}");
+    assert!(with_range.query_by_label(labels::RESET_IN).is_some());
     // A press on the track seeks there, as on the windowed timeline.
     let at = pos2(track.left() + track.width() / 4.0, track.center().y);
     take_actions(&mut h);

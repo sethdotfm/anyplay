@@ -774,7 +774,7 @@ fn snap_to_frame(t: &Transport, seconds: f64) -> f64 {
     }
 }
 
-/// Press, drag and double click on the two caps. A drag sets the point at each step and scrubs, so
+/// Press and drag on the two caps. A drag sets the point at each step and scrubs, so
 /// the picture follows; the lift seeks back to where the playhead was. Returns true while a cap is held.
 fn caps_input(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64) -> bool {
     let id = ui.scope_id().with("cap_drag");
@@ -837,20 +837,8 @@ fn caps_input(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64) 
             cx.view.scrub = None;
             drag = None;
         }
-        let set = match point {
-            Point::In => range.in_point.is_some(),
-            Point::Out => range.out_point.is_some(),
-        };
-        if response.double_clicked() {
-            cx.view.cap_field = None;
-            if set {
-                cx.actions.push(match point {
-                    Point::In => Action::ClearIn,
-                    Point::Out => Action::ClearOut,
-                });
-            }
-        } else if response.clicked() && cx.view.cap_field.as_ref().is_none_or(|f| f.point != point)
-        {
+        // A press opens the field at once; a second press leaves it open. The X resets.
+        if response.clicked() && cx.view.cap_field.as_ref().is_none_or(|f| f.point != point) {
             cx.view.cap_field = Some(CapField::new(&cx.vm.transport, &range, duration, point));
         }
         response.on_hover_text(point.help());
@@ -1446,52 +1434,120 @@ fn paint_hover_tag(ui: &Ui, band: Rect, x: f32, text: String) {
     painter.galley(pos, g, theme::now().text);
 }
 
-/// RESET IN and RESET OUT, in the strip over the to-end readout, only for a point that is set.
-/// They are the same size as the caps so the strip keeps one height.
-fn clear_buttons(ui: &mut Ui, cx: &mut Cx, band: Rect) {
-    if !ui.is_enabled() {
-        return;
-    }
-    let range = cx.vm.range;
-    let mut right = band.right() - theme::SPACE_5;
-    for (label, set, action) in [
-        (
-            labels::RESET_OUT,
-            range.out_point.is_some(),
-            Action::ClearOut,
-        ),
-        (labels::RESET_IN, range.in_point.is_some(), Action::ClearIn),
+/// The hit area of a reset X: the glyph box of a button, a sure target at any display scale.
+const RESET_HIT: f32 = theme::BUTTON_GLYPH_BOX;
+
+/// The hit area of the reset X of each set point. IN's X sits right of the IN cap and OUT's X
+/// left of the OUT cap, so each moves with its flag. When the two would meet between the caps,
+/// they go outside: IN's X left of both caps, OUT's X right of both. An X with no room there,
+/// inside the band and off both caps and the other X, takes the next free place.
+fn reset_geometry(
+    ui: &Ui,
+    band: Rect,
+    track: Rect,
+    range: &Range,
+    duration: f64,
+) -> Vec<(Point, Rect)> {
+    let (_, in_cap) = cap_geometry(ui, band, track, range, duration, Point::In);
+    let (_, out_cap) = cap_geometry(ui, band, track, range, duration, Point::Out);
+    let at = |center: f32| {
+        Rect::from_min_size(
+            Pos2::new(center - RESET_HIT / 2.0, band.top()),
+            Vec2::splat(RESET_HIT),
+        )
+    };
+    // One stroke apart, so an X never touches a cap or the other X.
+    let off = theme::STROKE + RESET_HIT / 2.0;
+    let next = RESET_HIT + theme::STROKE;
+    let left = in_cap.left().min(out_cap.left()) - off;
+    let right = in_cap.right().max(out_cap.right()) + off;
+    let close = in_cap.right() + off + RESET_HIT / 2.0 > out_cap.left() - off - RESET_HIT / 2.0;
+    // Places in order of choice. The last ones are for caps that crowd an end of the band.
+    let in_places = if close {
+        [left, in_cap.right() + off, right, right + next, left - next]
+    } else {
+        [in_cap.right() + off, left, right, right + next, left - next]
+    };
+    let out_places = if close {
+        [right, out_cap.left() - off, left, left - next, right + next]
+    } else {
+        [out_cap.left() - off, right, left, left - next, right + next]
+    };
+    let mut out: Vec<(Point, Rect)> = Vec::new();
+    for (point, set, places) in [
+        (Point::In, range.in_point.is_some(), in_places),
+        (Point::Out, range.out_point.is_some(), out_places),
     ] {
         if !set {
             continue;
         }
-        let g = ui
-            .painter()
-            .layout_no_wrap(label.to_owned(), font(&theme::CAP), theme::now().text);
-        let w = g.size().x + 2.0 * theme::TIMELINE_CAP_PAD_X;
-        let rect = Rect::from_min_size(
-            Pos2::new(right - w, band.top()),
-            Vec2::new(w, theme::TIMELINE_CAP_HEIGHT),
-        );
-        right = rect.left() - theme::SPACE_2;
-        let response = ui.interact(rect, ui.scope_id().with(("clear", label)), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-        let fill = if response.hovered() {
-            theme::now().surface_hover
-        } else {
-            theme::now().surface_control
+        let free = |r: &Rect| {
+            r.left() >= band.left()
+                && r.right() <= band.right()
+                && !r.intersects(in_cap)
+                && !r.intersects(out_cap)
+                && out.iter().all(|(_, o)| !o.intersects(*r))
         };
-        let radius = CornerRadius::same(theme::RADIUS_MARK as u8);
-        ui.painter().rect_filled(rect, radius, fill);
-        crate::widgets::border(ui.painter(), rect, radius, theme::now().edge);
-        ui.painter()
-            .galley(rect.center() - g.size() / 2.0, g, theme::now().text);
+        let rect = places
+            .iter()
+            .map(|c| at(*c))
+            .find(|r| free(r))
+            .unwrap_or_else(|| {
+                let r = at(places[0]);
+                r.translate(Vec2::new(
+                    (band.left() - r.left()).max(0.0) - (r.right() - band.right()).max(0.0),
+                    0.0,
+                ))
+            });
+        out.push((point, rect));
+    }
+    out
+}
+
+/// The key that resets `point`.
+fn reset_key(point: Point) -> String {
+    let alt = labels::alt_modifier();
+    let key = match point {
+        Point::In => labels::KEY_I,
+        Point::Out => labels::KEY_O,
+    };
+    labels::shortcut(&[alt, key])
+}
+
+/// An X beside each set flag, drawn as two strokes in the color of its cap. A press resets that
+/// point. An X under a tag is left out, as its cap is.
+fn reset_marks(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64, tags: &[Rect]) {
+    let enabled = ui.is_enabled();
+    for (point, hit) in reset_geometry(ui, band, track, &cx.vm.range, duration) {
+        let (label, action) = match point {
+            Point::In => (labels::RESET_IN, Action::ClearIn),
+            Point::Out => (labels::RESET_OUT, Action::ClearOut),
+        };
+        let center = Pos2::new(
+            hit.center().x,
+            band.top() + theme::TIMELINE_CAP_HEIGHT / 2.0,
+        );
+        let icon = Rect::from_center_size(center, Vec2::splat(theme::TIMELINE_RESET_ICON));
+        if tags.iter().any(|t| t.intersects(icon)) {
+            continue;
+        }
+        let stroke = Stroke::new(theme::STROKE_THICK, theme::now().accent);
+        let painter = ui.painter();
+        painter.line_segment([icon.left_top(), icon.right_bottom()], stroke);
+        painter.line_segment([icon.left_bottom(), icon.right_top()], stroke);
+        if !enabled {
+            continue;
+        }
+        let response = ui.interact(hit, ui.scope_id().with(("reset", label)), Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         if response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if response.clicked() {
+            cx.view.cap_field = None;
             cx.actions.push(action);
         }
+        response.on_hover_text(format!("{label} ({})", reset_key(point)));
     }
 }
 
@@ -1524,7 +1580,13 @@ pub fn show_with(ui: &mut Ui, cx: &mut Cx, rect: Rect, compact: bool) {
     let capped = has_file && ui.is_enabled() && caps_input(ui, cx, rect, track, duration);
     if has_file && ui.is_enabled() {
         let pointer = ui.input(|i| i.pointer.hover_pos());
+        let on_reset = pointer.is_some_and(|p| {
+            reset_geometry(ui, rect, track, &cx.vm.range, duration)
+                .iter()
+                .any(|(_, r)| r.contains(p))
+        });
         if cx.view.scrub.is_none()
+            && !on_reset
             && let Some(p) = pointer
         {
             {
@@ -1539,7 +1601,8 @@ pub fn show_with(ui: &mut Ui, cx: &mut Cx, rect: Rect, compact: bool) {
             }
         }
         let press_at = hits.first().map(|&i| cx.vm.events[i].start);
-        if !capped {
+        // egui lets the track drag under a click widget: a press on an X is the X's alone.
+        if !capped && !(on_reset && cx.view.scrub.is_none()) {
             let response = interact(ui, cx, track, duration, press_at);
             if cx.view.scrub.is_none() && response.hovered() {
                 hover = pointer.map(|p| p.x);
@@ -1619,7 +1682,7 @@ pub fn show_with(ui: &mut Ui, cx: &mut Cx, rect: Rect, compact: bool) {
             tags.push(tag_layout(ui, rect, track, playhead_x, s, theme::now().text).0);
         }
         paint_caps(ui, rect, track, &cx.vm.range, duration, &tags);
-        clear_buttons(ui, cx, rect);
+        reset_marks(ui, cx, rect, track, duration, &tags);
         cap_field(ui, cx, rect, track, duration);
     }
 
