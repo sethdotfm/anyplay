@@ -380,7 +380,7 @@ fn ruler_labels_use_file_timecode() {
     let shown = texts(&h);
     // Ticks at whole timecode seconds, 30 s apart. The file starts at 01:00:00:05, so the first
     // tick is 01:00:30:00. The last label stays and takes the room of the one before it.
-    for l in ["01:00:30:00", "01:01:00:00", "01:02:00:00"] {
+    for l in ["1:00:30", "1:01:00", "1:02:00"] {
         assert!(shown.iter().any(|t| t == l), "{l} in {shown:?}");
         assert_eq!(text_color(&h, l), Some(theme::TEXT_MUTED), "{l}");
     }
@@ -389,14 +389,14 @@ fn ruler_labels_use_file_timecode() {
     vm.transport.timecode.clear();
     let h = line(vm, W1440);
     let shown = texts(&h);
-    for l in ["00:00:00", "00:00:30", "00:01:30"] {
+    for l in ["0:00", "0:30", "1:30"] {
         assert!(shown.iter().any(|t| t == l), "{l} in {shown:?}");
     }
     // The widest label never touches the next one at the narrowest window.
     let h = line(testing::normal_file(), W1280);
     let mut rects: Vec<Rect> = text_rects(&h)
         .into_iter()
-        .filter(|(t, _)| t.starts_with("01:0") && !t.contains(labels::SEPARATOR))
+        .filter(|(t, _)| t.starts_with("1:0") && !t.contains(labels::SEPARATOR))
         .map(|(_, r)| r)
         .collect();
     rects.sort_by(|a, b| a.left().total_cmp(&b.left()));
@@ -405,7 +405,7 @@ fn ruler_labels_use_file_timecode() {
         assert!(w[0].right() < w[1].left(), "{w:?}");
     }
     assert!(
-        rect_of(&h, "01:02:00:00").is_some(),
+        rect_of(&h, "1:02:00").is_some(),
         "the end label stays at 1280: {:?}",
         texts(&h)
     );
@@ -956,16 +956,17 @@ fn tick_at_two_seconds_reads_two_seconds_at_59_94() {
         .find(|(s, _)| (s * NTSC_60 - 120.0).abs() < 1e-6)
         .unwrap_or_else(|| panic!("no tick on frame 120: {:?}", r.majors));
     assert_eq!(timeline::timecode_at(&t, two.0), "00:00:02:00");
-    assert_eq!(two.1, "00:00:02:00");
-    for (s, label) in &r.majors {
-        assert!(label.ends_with(":00"), "{label} at {s}");
+    assert_eq!(two.1, "0:02");
+    for (s, _) in &r.majors {
+        let tc = timeline::timecode_at(&t, *s);
+        assert!(tc.ends_with(":00"), "{tc} at {s}");
     }
     // Painted.
     let mut vm = testing::normal_file();
     vm.transport = t;
     let h = line(vm, W1440);
     let shown = texts(&h);
-    assert!(shown.iter().any(|x| x == "00:00:02:00"), "{shown:?}");
+    assert!(shown.iter().any(|x| x == "0:02"), "{shown:?}");
     assert!(!shown.iter().any(|x| x.ends_with(":59")), "{shown:?}");
 }
 
@@ -997,9 +998,17 @@ fn ticks_sit_on_frame_starts() {
                     );
                     assert!(s >= 0.0 && s <= duration + 1e-9, "{s} outside {duration}");
                 }
-                // The label is the timecode of the frame the tick sits on.
-                for (s, label) in &r.majors {
-                    assert_eq!(*label, timeline::timecode_at(&t, *s));
+                // The tick is on the first frame of its timecode second, or of its frame step.
+                for (s, _) in &r.majors {
+                    let tc = timeline::timecode_at(&t, *s);
+                    let frame: f64 = tc[tc.len() - 2..].parse().unwrap();
+                    let per_step = (r.step * rate.round()).round();
+                    let drop_start = tc.contains(';') && frame < 3.0;
+                    assert!(
+                        drop_start || frame % per_step.max(1.0) == 0.0,
+                        "{tc} step {}",
+                        r.step
+                    );
                 }
             }
         }
@@ -1090,7 +1099,11 @@ fn drop_frame_ticks_skip_the_dropped_numbers() {
     // 12 min of timecode at 29.97 drop frame: majors every 2 min, at the first frame of each minute.
     let t = framed(NTSC_30, "00:00:00;00", 21580.0 / NTSC_30);
     let r = timeline::ruler(&t, timeline::MAX_TICKS);
-    let labels: Vec<&str> = r.majors.iter().map(|m| m.1.as_str()).collect();
+    let labels: Vec<String> = r
+        .majors
+        .iter()
+        .map(|m| timeline::timecode_at(&t, m.0))
+        .collect();
     assert_eq!(
         labels,
         [
@@ -1106,24 +1119,29 @@ fn drop_frame_ticks_skip_the_dropped_numbers() {
     // 00:01:00;02 is frame 1800, the frame after 00:00:59;29.
     let t = framed(NTSC_30, "00:00:00;00", 200.0);
     let r = timeline::ruler(&t, timeline::MAX_TICKS);
-    let minute = r
-        .majors
+    let full = |t: &Transport, r: &timeline::Ruler| -> Vec<(f64, String)> {
+        r.majors
+            .iter()
+            .map(|m| (m.0, timeline::timecode_at(t, m.0)))
+            .collect()
+    };
+    let majors = full(&t, &r);
+    let minute = majors
         .iter()
         .find(|m| m.1 == "00:01:00;02")
-        .unwrap_or_else(|| panic!("{:?}", r.majors));
+        .unwrap_or_else(|| panic!("{majors:?}"));
     assert!((minute.0 * NTSC_30 - 1800.0).abs() < 1e-6, "{}", minute.0);
-    for (_, l) in &r.majors {
+    for (_, l) in &majors {
         assert!(!is_dropped(l, 2), "{l}");
     }
+    // The label of that tick is the whole minute.
+    assert!(r.majors.iter().any(|m| m.1 == "1:00"), "{:?}", r.majors);
     // 59.94 drop frame skips four numbers.
     let t = framed(NTSC_60, "00:00:30;00", 120.0);
     let r = timeline::ruler(&t, timeline::MAX_TICKS);
-    assert!(
-        r.majors.iter().any(|m| m.1 == "00:01:00;04"),
-        "{:?}",
-        r.majors
-    );
-    for (_, l) in &r.majors {
+    let majors = full(&t, &r);
+    assert!(majors.iter().any(|m| m.1 == "00:01:00;04"), "{majors:?}");
+    for (_, l) in &majors {
         assert!(!is_dropped(l, 4), "{l}");
     }
 }
@@ -1139,13 +1157,216 @@ fn audio_only_file_keeps_whole_seconds() {
     let labels: Vec<&str> = r.majors.iter().map(|m| m.1.as_str()).collect();
     assert_eq!(
         labels,
-        [
-            "00:00:00", "00:00:02", "00:00:04", "00:00:06", "00:00:08", "00:00:10", "00:00:12"
-        ]
+        ["0:00", "0:02", "0:04", "0:06", "0:08", "0:10", "0:12"]
     );
     for (s, _) in &r.majors {
         assert_eq!(s.fract(), 0.0, "{s}");
     }
     // The hover tag keeps the time in the file.
     assert_eq!(timeline::timecode_at(&t, 3.25), "00:00:03.250");
+}
+
+// Short stamps: a ruler label shows only the digits it needs.
+
+fn ruler_labels(t: &Transport) -> Vec<String> {
+    timeline::ruler(t, timeline::MAX_TICKS)
+        .majors
+        .into_iter()
+        .map(|m| m.1)
+        .collect()
+}
+
+/// The number of fields and the width of each field after the first.
+fn shape(label: &str) -> Vec<usize> {
+    let fields: Vec<&str> = label.split([':', ';']).collect();
+    std::iter::once(fields.len())
+        .chain(fields[1..].iter().map(|f| f.len()))
+        .collect()
+}
+
+#[test]
+fn ruler_drops_zero_leading_fields_for_a_short_file() {
+    let t = framed(25.0, "00:00:00:00", 13.0);
+    assert_eq!(
+        ruler_labels(&t),
+        ["0:00", "0:02", "0:04", "0:06", "0:08", "0:10", "0:12"]
+    );
+    let t = framed(25.0, "00:00:00:00", 240.0);
+    let four = ruler_labels(&t);
+    assert!(four.iter().all(|l| shape(l) == [2, 2]), "{four:?}");
+    assert_eq!(four.first().map(String::as_str), Some("0:00"));
+    assert_eq!(four.last().map(String::as_str), Some("4:00"));
+    // Painted: no label repeats 00:00:.
+    let mut vm = testing::normal_file();
+    vm.transport = framed(25.0, "00:00:00:00", 13.0);
+    let h = line(vm, W1440);
+    let band = track(W1440);
+    let painted: Vec<String> = text_rects(&h)
+        .into_iter()
+        .filter(|(_, r)| band.contains_rect(*r))
+        .map(|(s, _)| s)
+        .collect();
+    assert!(painted.contains(&"0:12".to_owned()), "{painted:?}");
+    assert!(!painted.iter().any(|l| l.starts_with("00:")), "{painted:?}");
+}
+
+#[test]
+fn ruler_labels_share_one_shape() {
+    for (rate, start, duration) in [
+        (25.0, "00:00:00:00", 13.0),
+        (25.0, "00:00:00:00", 240.0),
+        (25.0, "00:00:50:00", 30.0),
+        (25.0, "00:09:00:00", 120.0),
+        (NTSC_30, "00:00:00;00", 900.0),
+        (NTSC_60, "00:59:00:00", 180.0),
+        (25.0, "00:00:00:00", 0.6),
+        (25.0, "01:00:00:00", 0.6),
+    ] {
+        let t = framed(rate, start, duration);
+        for max in [2, 4, timeline::MAX_TICKS] {
+            let r = timeline::ruler(&t, max);
+            let shapes: Vec<Vec<usize>> = r.majors.iter().map(|m| shape(&m.1)).collect();
+            assert!(
+                shapes.windows(2).all(|w| w[0] == w[1]),
+                "{start} {duration}: {:?}",
+                r.majors
+            );
+        }
+    }
+    // A file with no timecode too.
+    let mut t = testing::normal_file().transport;
+    t.timecode.clear();
+    t.frame_rate = None;
+    t.duration = 4000.0;
+    let l = ruler_labels(&t);
+    assert!(l.windows(2).all(|w| shape(&w[0]) == shape(&w[1])), "{l:?}");
+}
+
+#[test]
+fn ruler_shows_hours_only_past_an_hour() {
+    let t = framed(25.0, "01:00:00:00", 3600.0);
+    let l = ruler_labels(&t);
+    assert_eq!(l.first().map(String::as_str), Some("1:00:00"));
+    assert_eq!(l.last().map(String::as_str), Some("2:00:00"));
+    assert!(l.iter().all(|x| shape(x) == [3, 2, 2]), "{l:?}");
+    // A file that runs past an hour shows hours on every label.
+    let t = framed(25.0, "00:59:00:00", 180.0);
+    let l = ruler_labels(&t);
+    assert!(l.contains(&"0:59:00".to_owned()), "{l:?}");
+    assert!(l.contains(&"1:00:00".to_owned()), "{l:?}");
+    // Under an hour, no hours field.
+    let t = framed(25.0, "00:10:00:00", 1800.0);
+    let l = ruler_labels(&t);
+    assert_eq!(l.first().map(String::as_str), Some("10:00"));
+    assert!(l.iter().all(|x| shape(x) == [2, 2]), "{l:?}");
+    // No timecode: the time in the file, the same way.
+    let mut t = testing::normal_file().transport;
+    t.timecode.clear();
+    t.frame_rate = None;
+    t.duration = 7200.0;
+    let l = ruler_labels(&t);
+    assert_eq!(l.first().map(String::as_str), Some("0:00:00"));
+    assert_eq!(l.last().map(String::as_str), Some("2:00:00"));
+}
+
+#[test]
+fn ruler_shows_frames_only_below_one_second_steps() {
+    // Half a second at 25 fps: 5 frame steps, as seconds, colon, two-digit frames.
+    let t = framed(25.0, "00:00:00:00", 0.5);
+    let r = timeline::ruler(&t, timeline::MAX_TICKS);
+    assert!(r.step < 1.0, "{}", r.step);
+    let l: Vec<&str> = r.majors.iter().map(|m| m.1.as_str()).collect();
+    assert_eq!(l, ["0:00", "0:05", "0:10"]);
+    // From 2 s 15 f.
+    let t = framed(25.0, "00:00:02:15", 0.4);
+    let l = ruler_labels(&t);
+    assert_eq!(l.first().map(String::as_str), Some("2:15"), "{l:?}");
+    // Drop frame keeps its separator.
+    let t = framed(NTSC_30, "00:00:05;00", 0.5);
+    let l = ruler_labels(&t);
+    assert!(l.iter().all(|x| x.contains(';')), "{l:?}");
+    // Past the first minute a label with frames is the full timecode: M:SS:FF reads as H:MM:SS.
+    let t = framed(25.0, "01:00:00:00", 0.5);
+    let l = ruler_labels(&t);
+    assert_eq!(l.first().map(String::as_str), Some("01:00:00:00"), "{l:?}");
+    // Whole-second steps never show frames.
+    for (rate, d) in [(25.0, 3.0), (NTSC_60, 13.0), (25.0, 600.0)] {
+        let t = framed(rate, "00:00:00:00", d);
+        let r = timeline::ruler(&t, timeline::MAX_TICKS);
+        assert!(r.step >= 1.0);
+        assert!(
+            r.majors.iter().all(|m| shape(&m.1) == [2, 2]),
+            "{:?}",
+            r.majors
+        );
+    }
+}
+
+#[test]
+fn playhead_tag_keeps_full_timecode() {
+    let mut vm = testing::normal_file();
+    vm.transport = framed(25.0, "00:00:00:00", 13.0);
+    let h = scrubbing(vm.clone(), W1440, 0.5);
+    let tag = texts(&h)
+        .into_iter()
+        .find(|t| t.contains(labels::SEPARATOR))
+        .expect("the playhead tag");
+    let tc = tag.split(labels::SEPARATOR).next().unwrap();
+    assert_eq!(tc.len(), 11, "{tag}");
+    assert!(tc.starts_with("00:00:0"), "{tag}");
+    // The hover tag.
+    let mut h = line(vm.clone(), W1440);
+    h.hover_at(at_fraction(W1440, 0.25));
+    h.run();
+    assert!(
+        texts(&h)
+            .iter()
+            .any(|t| t.len() == 11 && t.starts_with("00:00:03:")),
+        "{:?}",
+        texts(&h)
+    );
+    // The to-end readout and the IN field.
+    let h = line(vm.clone(), W1440);
+    assert!(
+        texts(&h).contains(&"00:00:13:00".to_owned()),
+        "{:?}",
+        texts(&h)
+    );
+    let t = &vm.transport;
+    assert_eq!(
+        timeline::CapField::new(t, &Range::default(), t.duration, Point::In).text,
+        "00:00:00:00"
+    );
+}
+
+#[test]
+fn more_labels_fit_with_short_stamps() {
+    // The fullscreen band is narrow at 1280: the old rule measured "00:00:00:00" for every label.
+    let t = framed(25.0, "00:00:00:00", 13.0);
+    // A mono face: each digit and colon is one cell, plus the arrow and its gap.
+    let cell = theme::METER_SCALE.size * 0.6;
+    let width_of = |s: &str| s.chars().count() as f32 * cell + 8.0;
+    let old = width_of("00:00:00:00");
+    for width in [420.0_f32, 560.0] {
+        let room =
+            ((width / (old + theme::SPACE_4)).floor() as usize).clamp(2, timeline::MAX_TICKS);
+        let before = timeline::ruler(&t, room).majors.len();
+        let after = timeline::fitted_ruler(width, &t, width_of).majors.len();
+        assert!(after > before, "{width}: {after} labels, {before} before");
+    }
+    // Painted at the narrowest window, every label still has room.
+    let mut vm = testing::normal_file();
+    vm.transport = t;
+    let h = line(vm, W1280);
+    let band = track(W1280);
+    let mut rects: Vec<Rect> = text_rects(&h)
+        .into_iter()
+        .filter(|(_, r)| band.contains_rect(*r))
+        .map(|(_, r)| r)
+        .collect();
+    rects.sort_by(|a, b| a.left().total_cmp(&b.left()));
+    assert!(rects.len() >= 7, "{rects:?}");
+    for w in rects.windows(2) {
+        assert!(w[0].right() < w[1].left(), "{w:?}");
+    }
 }

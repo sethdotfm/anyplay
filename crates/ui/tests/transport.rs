@@ -598,8 +598,8 @@ fn timeline_draws_the_tick_labels_in_text_secondary() {
     vm.transport.timecode = "01:00:12:00".into();
     let h = line(vm, W1440);
     let shown = texts(&h);
-    // The label at the end of the file stays and takes the place of 01:10:00:00, which it would touch.
-    for l in ["01:00:00:00", "01:06:00:00", "01:12:00:00"] {
+    // The label at the end of the file stays and takes the place of 1:10:00, which it would touch.
+    for l in ["1:00:00", "1:06:00", "1:12:00"] {
         assert!(shown.iter().any(|t| t == l), "{l} in {shown:?}");
         assert_eq!(text_color(&h, l), Some(theme::TEXT_MUTED), "{l}");
     }
@@ -608,9 +608,9 @@ fn timeline_draws_the_tick_labels_in_text_secondary() {
     let track = timeline::track_rect(r);
     let rects = text_rects(&h);
     let at = |l: &str| rects.iter().find(|(t, _)| t == l).map(|(_, r)| *r).unwrap();
-    assert!(track.contains_rect(at("01:00:00:00")) && track.contains_rect(at("01:12:00:00")));
-    assert!(at("01:00:00:00").right() < at("01:06:00:00").left());
-    assert!(at("01:06:00:00").right() < at("01:12:00:00").left());
+    assert!(track.contains_rect(at("1:00:00")) && track.contains_rect(at("1:12:00")));
+    assert!(at("1:00:00").right() < at("1:06:00").left());
+    assert!(at("1:06:00").right() < at("1:12:00").left());
     // No duration, no labels (the Empty state).
     let h = line(testing::empty(), W1440);
     assert!(!texts(&h).iter().any(|t| t.contains(':')));

@@ -109,7 +109,7 @@ fn ruler_labels_have_arrows_at_the_tick() {
             .into_iter()
             .filter(|(text, px, r)| {
                 *px == OLD_TAG_SIZE
-                    && text.matches(':').count() == 3
+                    && text.contains(':')
                     && r.top() >= t.top()
                     && r.bottom() <= t.bottom()
             })

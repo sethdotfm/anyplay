@@ -120,11 +120,10 @@ pub fn ruler(t: &Transport, max_ticks: usize) -> Ruler {
     }
     let Some(f) = Frames::of(t).filter(Frames::has_timecode) else {
         let step = step_for(duration, max_ticks);
+        let times = major_times(duration, step);
+        let labels = stamps(t, &times, false);
         return Ruler {
-            majors: major_times(duration, step)
-                .into_iter()
-                .map(|s| (s, ruler_label(t, s)))
-                .collect(),
+            majors: times.into_iter().zip(labels).collect(),
             minors: minor_times(duration, step),
             step,
         };
@@ -166,14 +165,10 @@ pub fn ruler(t: &Transport, max_ticks: usize) -> Ruler {
                 .collect()
         })
         .unwrap_or_default();
+    let times: Vec<f64> = majors.into_iter().map(|i| f.seconds_of(i)).collect();
+    let labels = stamps(t, &times, step < nominal);
     Ruler {
-        majors: majors
-            .into_iter()
-            .map(|i| {
-                let s = f.seconds_of(i);
-                (s, ruler_label(t, s))
-            })
-            .collect(),
+        majors: times.into_iter().zip(labels).collect(),
         minors,
         step: step as f64 / nominal as f64,
     }
@@ -193,19 +188,43 @@ fn minor_frames(step: u64, nominal: u64) -> Option<u64> {
         .map(|d| step / d)
 }
 
-/// A ruler label: the file timecode at `seconds`, or `HH:MM:SS` when the file has no timecode or
-/// no frame rate.
-pub fn ruler_label(t: &Transport, seconds: f64) -> String {
-    let has_timecode = t
-        .frame_rate
-        .filter(|r| r.is_finite() && *r >= 1.0)
-        .zip(parse_timecode(&t.timecode))
-        .is_some();
-    if has_timecode {
-        return timecode_at(t, seconds);
-    }
-    let s = seconds.max(0.0).round() as u64;
-    clock::hms(s)
+/// The ruler labels at `times`, all in one shape: the leading fields that are zero in every
+/// label are left out, and the first field that shows has no leading zero. Hours show only
+/// when a label passes an hour. Frames show only with `frames` (steps under a second), as
+/// `S:FF` when hours and minutes are zero in every label, else as the full timecode, because
+/// `M:SS:FF` would read as `H:MM:SS`. The labels come from the file timecode, or from the time in
+/// the file when it has no timecode.
+fn stamps(t: &Transport, times: &[f64], frames: bool) -> Vec<String> {
+    let has_timecode = Frames::of(t).is_some_and(|f| f.has_timecode());
+    let fields: Vec<(String, [u64; 4], char)> = times
+        .iter()
+        .map(|s| {
+            if has_timecode {
+                let tc = timecode_at(t, *s);
+                let mark = if tc.starts_with('~') { "~" } else { "" };
+                let sep = if tc.contains(';') { ';' } else { ':' };
+                (
+                    mark.to_owned(),
+                    parse_timecode(&tc).unwrap_or_default(),
+                    sep,
+                )
+            } else {
+                let n = s.max(0.0).round() as u64;
+                (String::new(), [n / 3600, n / 60 % 60, n % 60, 0], ':')
+            }
+        })
+        .collect();
+    let hours = fields.iter().any(|(_, f, _)| f[0] > 0);
+    let minutes = hours || fields.iter().any(|(_, f, _)| f[1] > 0);
+    fields
+        .into_iter()
+        .map(|(mark, [h, m, s, f], sep)| match (frames, hours, minutes) {
+            (true, false, false) => format!("{mark}{s}{sep}{f:02}"),
+            (true, ..) => format!("{mark}{}", clock::hms_frames(h * 3600 + m * 60 + s, sep, f)),
+            (false, true, _) => format!("{mark}{h}:{m:02}:{s:02}"),
+            (false, false, _) => format!("{mark}{m}:{s:02}"),
+        })
+        .collect()
 }
 
 /// The time from `position` to the end with a minus sign, as `HH:MM:SS:FF` when the frame rate is
@@ -475,6 +494,26 @@ fn arrow(painter: &egui::Painter, tip_x: f32, cy: f32, right: bool) {
     ));
 }
 
+/// The ruler with the most labels that fit in `width`, measured on its own widest label. `width_of`
+/// gives the width of a label with its arrow. Fewer labels can mean a shorter step and a shorter
+/// label, so it tries again until the count fits.
+pub fn fitted_ruler(width: f32, t: &Transport, width_of: impl Fn(&str) -> f32) -> Ruler {
+    let mut max = MAX_TICKS;
+    loop {
+        let r = ruler(t, max);
+        let widest = r
+            .majors
+            .iter()
+            .map(|(_, l)| width_of(l))
+            .fold(0.0, f32::max);
+        let room = ((width / (widest + theme::SPACE_4)).floor() as usize).clamp(2, MAX_TICKS);
+        if max <= room {
+            return r;
+        }
+        max = room;
+    }
+}
+
 /// Major ticks inside the file get a line; minor ticks a shorter one. Each label starts with an
 /// arrow that points at its tick, so the label reads as belonging to that tick. A label that
 /// would run past the right edge goes to the left of its tick and its arrow points right. One
@@ -485,17 +524,18 @@ fn paint_ticks(ui: &Ui, track: Rect, t: &Transport) {
         return;
     }
     let painter = ui.painter();
-    let widest = painter
-        .layout_no_wrap(
-            "00:00:00:00".to_owned(),
-            font(&theme::METER_SCALE),
-            theme::now().text_muted,
-        )
-        .size()
-        .x;
     let lead = theme::TIMELINE_ARROW_WIDTH + theme::TIMELINE_ARROW_GAP;
-    let room = (track.width() / (widest + lead + theme::SPACE_4)).floor() as usize;
-    let ruler = ruler(t, room.clamp(2, MAX_TICKS));
+    let ruler = fitted_ruler(track.width(), t, |s| {
+        painter
+            .layout_no_wrap(
+                s.to_owned(),
+                font(&theme::METER_SCALE),
+                theme::now().text_muted,
+            )
+            .size()
+            .x
+            + lead
+    });
     let tick = |t: f64, height: f32, color: Color32| {
         let x = x_at(track, t, duration);
         let r = Rect::from_min_max(
