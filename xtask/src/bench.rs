@@ -231,6 +231,100 @@ fn frames_in(lines: &[(Instant, String)], from: Instant, to: Instant) -> usize {
         .count()
 }
 
+/// Budget of a fullscreen change: no frame over this, from the press to 2 s after it.
+const FULLSCREEN_MAX_FRAME_MS: f64 = 50.0;
+const FULLSCREEN_WINDOW: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FrameStats {
+    frames: usize,
+    worst_ms: f64,
+    over_33: usize,
+}
+
+/// Frame intervals from the app's own `at-ms` stamps, for frames that arrived in the window.
+/// The gap from the last frame before the press to the first one after it counts too.
+fn frame_stats(lines: &[(Instant, String)], from: Instant, to: Instant) -> Option<FrameStats> {
+    let at_ms = |l: &str| -> Option<f64> {
+        let rest = l.strip_prefix("anyplay-trace frame=")?;
+        rest.split_once("at-ms=")?
+            .1
+            .split_whitespace()
+            .next()?
+            .parse()
+            .ok()
+    };
+    let before = lines
+        .iter()
+        .rev()
+        .filter(|(t, _)| *t < from)
+        .find_map(|(_, l)| at_ms(l));
+    let inside: Vec<f64> = lines
+        .iter()
+        .filter(|(t, _)| *t >= from && *t <= to)
+        .filter_map(|(_, l)| at_ms(l))
+        .collect();
+    if inside.is_empty() {
+        return None;
+    }
+    let stamps: Vec<f64> = before.into_iter().chain(inside.iter().copied()).collect();
+    let gaps: Vec<f64> = stamps.windows(2).map(|w| w[1] - w[0]).collect();
+    Some(FrameStats {
+        frames: inside.len(),
+        worst_ms: gaps.iter().copied().fold(0.0, f64::max),
+        over_33: gaps.iter().filter(|g| **g > 33.0).count(),
+    })
+}
+
+/// Brings the app to the front and presses F, as the operator does.
+#[cfg(any(target_os = "macos", windows))]
+fn press_f(pid: u32) -> Result<(), String> {
+    let out = press_f_cmd(pid)
+        .output()
+        .map_err(|e| format!("cannot press F: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "the OS refused the F press: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn press_f(_pid: u32) -> Result<(), String> {
+    Err("no key press on this OS".into())
+}
+
+#[cfg(target_os = "macos")]
+fn press_f_cmd(pid: u32) -> Command {
+    let mut c = Command::new("osascript");
+    c.args([
+        "-e",
+        &format!(
+            "tell application \"System Events\" to set frontmost of (first process whose unix id is {pid}) to true"
+        ),
+        "-e",
+        "delay 0.3",
+        "-e",
+        "tell application \"System Events\" to keystroke \"f\"",
+    ]);
+    c
+}
+
+#[cfg(windows)]
+fn press_f_cmd(pid: u32) -> Command {
+    let mut c = Command::new("powershell");
+    c.args([
+        "-NoProfile",
+        "-Command",
+        &format!(
+            "$w = New-Object -ComObject WScript.Shell; [void]$w.AppActivate({pid}); Start-Sleep -Milliseconds 300; $w.SendKeys('f')"
+        ),
+    ]);
+    c
+}
+
 // ---- process and paths ----
 
 /// Other work on the machine (a build, another agent) moves every number here, so say so.
@@ -525,6 +619,8 @@ impl Ctx {
             ),
         );
 
+        self.rows
+            .extend(self.fullscreen_toggle_frame_times(&clips.prores_uhd));
         let r = self.close(&clips.h264_1080)?;
         self.rows.push(r);
         self.rows.extend(live_latency()?);
@@ -533,6 +629,60 @@ impl Ctx {
         self.rows.extend(scope_cost()?);
         self.rows.extend(sizes(&self.bin)?);
         Ok(())
+    }
+
+    /// F into fullscreen and F out with UHD playing: the longest frame and the frames over
+    /// 33 ms in the 2 s after each press. The press comes from the OS (System Events on macOS
+    /// needs the Accessibility grant), so a refused press is recorded, not failed.
+    fn fullscreen_toggle_frame_times(&self, file: &Path) -> Vec<Row> {
+        let measured = (|| {
+            let mut p = Proc::start(&self.bin, &[&file.to_string_lossy()], &self.cfg_play)?;
+            let result = (|| {
+                p.wait_for(|l| trace_first_frame_ms(l).is_some(), LAUNCH_TIMEOUT)
+                    .ok_or("no first frame")?;
+                p.hold(Duration::from_secs(2));
+                let mut out = Vec::new();
+                for way in ["enter", "leave"] {
+                    let press = Instant::now();
+                    press_f(p.pid())?;
+                    p.hold(FULLSCREEN_WINDOW + Duration::from_millis(500));
+                    let s = frame_stats(&p.seen, press, press + FULLSCREEN_WINDOW)
+                        .ok_or(format!("no frames after the {way} press"))?;
+                    out.push((way, s));
+                }
+                Ok::<_, String>(out)
+            })();
+            p.kill();
+            result
+        })();
+        match measured {
+            Ok(stats) => stats
+                .into_iter()
+                .map(|(way, s)| {
+                    Row::new(
+                        &format!("Fullscreen {way}, UHD playing, longest frame"),
+                        s.worst_ms,
+                        "ms",
+                        Some(FULLSCREEN_MAX_FRAME_MS),
+                    )
+                    .note(&format!(
+                        "{} frames over 33 ms of {} in {} s after the press",
+                        s.over_33,
+                        s.frames,
+                        FULLSCREEN_WINDOW.as_secs()
+                    ))
+                })
+                .collect(),
+            Err(e) => vec![
+                Row::new(
+                    "Fullscreen toggle, UHD playing, longest frame",
+                    0.0,
+                    "ms",
+                    None,
+                )
+                .note(&format!("not measured: {e}")),
+            ],
+        }
     }
 
     fn launch_to_window(&self) -> Result<Row, String> {
@@ -1242,6 +1392,51 @@ mod tests {
             assert!(a.iter().any(|x| x.contains("duration=")), "{kind}");
         }
         assert!(CLIP_SECS as u64 > (PLAY_WARM + PLAY_WINDOW).as_secs() + 2);
+    }
+
+    #[test]
+    fn fullscreen_toggle_frame_times() {
+        let b = Instant::now();
+        let f = |ms: u64, at: u32| {
+            at_line(
+                b,
+                ms,
+                &format!("anyplay-trace frame={ms} at-ms={at} causes=[]"),
+            )
+        };
+        let lines = vec![
+            f(0, 1000),
+            f(16, 1016),
+            // The press at 20 ms. A stall of 70 ms, then two frames of 40 ms and 16 ms.
+            f(90, 1086),
+            at_line(b, 95, "something else"),
+            f(130, 1126),
+            f(146, 1142),
+            // After the window.
+            f(400, 1500),
+        ];
+        let s = frame_stats(
+            &lines,
+            b + Duration::from_millis(20),
+            b + Duration::from_millis(200),
+        )
+        .unwrap();
+        assert_eq!(s.frames, 3);
+        assert_eq!(s.worst_ms, 70.0, "the gap across the press counts");
+        assert_eq!(s.over_33, 2);
+        assert!(s.worst_ms > FULLSCREEN_MAX_FRAME_MS);
+        assert_eq!(
+            frame_stats(
+                &lines,
+                b + Duration::from_millis(200),
+                b + Duration::from_millis(300)
+            ),
+            None
+        );
+    }
+
+    fn at_line(b: Instant, ms: u64, l: &str) -> (Instant, String) {
+        (b + Duration::from_millis(ms), l.to_string())
     }
 
     #[test]

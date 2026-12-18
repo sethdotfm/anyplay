@@ -23,6 +23,92 @@ const SCOPE_MAX: (i32, i32) = (480, 270);
 /// rate of 4K playback.
 const SCOPE_READ_INTERVAL: Duration = Duration::from_millis(50);
 
+/// The picture FBO grows in steps of this many px, so a window resize reallocates it rarely.
+const FBO_STEP: i32 = 256;
+/// A picture FBO larger than its step size is freed this long after the size last changed.
+const FBO_SHRINK_AFTER: Duration = Duration::from_secs(1);
+/// A size change this recent counts as a resize in progress, as in a fullscreen transition.
+const RESIZE_SETTLE: Duration = Duration::from_millis(250);
+
+/// `ANYPLAY_MPV_BLOCK_RENDER=1` lets mpv wait for the frame's display time, to measure against.
+const BLOCK_RENDER_ENV: &str = "ANYPLAY_MPV_BLOCK_RENDER";
+
+fn step_up(v: i32) -> i32 {
+    (v.max(1) as u32).div_ceil(FBO_STEP as u32) as i32 * FBO_STEP
+}
+
+/// Decides the size of the picture FBO while the picture size changes. It only grows, in
+/// `FBO_STEP` steps, and gives back the extra size once the size has held for `FBO_SHRINK_AFTER`.
+#[derive(Debug, Default)]
+struct FboSizer {
+    size: Option<(i32, i32)>,
+    changed_at: Option<Instant>,
+}
+
+impl FboSizer {
+    /// The size to allocate for a picture of `w` by `h`, or `None` to keep `current`.
+    fn want(
+        &mut self,
+        current: Option<(i32, i32)>,
+        w: i32,
+        h: i32,
+        now: Instant,
+    ) -> Option<(i32, i32)> {
+        if self.size != Some((w, h)) {
+            if self.size.is_some() {
+                self.changed_at = Some(now);
+            }
+            self.size = Some((w, h));
+        }
+        let fit = (step_up(w), step_up(h));
+        match current {
+            None => Some(fit),
+            Some((aw, ah)) if w > aw || h > ah => Some((aw.max(fit.0), ah.max(fit.1))),
+            Some(cur) if cur != fit && self.settled_for(now, FBO_SHRINK_AFTER) => Some(fit),
+            Some(_) => None,
+        }
+    }
+
+    fn settled_for(&self, now: Instant, d: Duration) -> bool {
+        self.changed_at
+            .is_none_or(|t| now.saturating_duration_since(t) >= d)
+    }
+
+    /// The picture size changed within `RESIZE_SETTLE`.
+    fn resizing(&self, now: Instant) -> bool {
+        !self.settled_for(now, RESIZE_SETTLE)
+    }
+
+    /// The FBO holds extra size that a later paint frees.
+    fn shrink_pending(&self, current: Option<(i32, i32)>) -> bool {
+        match (self.size, current) {
+            (Some((w, h)), Some(cur)) => cur != (step_up(w), step_up(h)),
+            _ => false,
+        }
+    }
+}
+
+/// Whether a paint reads the frame for the scopes now. A read stalls the GPU, so none runs while
+/// the window resizes; it waits for a later paint instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScopeRead {
+    Skip,
+    Now,
+    Later,
+}
+
+fn scope_read(wanted: bool, last: Option<Instant>, resizing: bool, now: Instant) -> ScopeRead {
+    if !wanted {
+        ScopeRead::Skip
+    } else if resizing
+        || last.is_some_and(|t| now.saturating_duration_since(t) < SCOPE_READ_INTERVAL)
+    {
+        ScopeRead::Later
+    } else {
+        ScopeRead::Now
+    }
+}
+
 /// The displayed frame for the scopes, reduced to at most `SCOPE_MAX`. RGB8, top row first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScopeFrame {
@@ -82,6 +168,11 @@ struct Gpu {
     next_id: u64,
     pending: VecDeque<Cmd>,
     fbo: Option<Fbo>,
+    sizer: FboSizer,
+    /// The last paint drew a new mpv frame, so the swap that followed showed it.
+    swap_to_report: bool,
+    /// A later paint must run to free the extra size of the picture FBO.
+    shrink_repaint: bool,
     /// Frame size of the file, for the readback check.
     native: (i32, i32),
     check_armed: bool,
@@ -196,6 +287,31 @@ fn ensure_fbo(
     if let Some(f) = slot.as_ref().filter(|f| f.w == w && f.h == h) {
         return f.fbo;
     }
+    alloc_fbo(gl, slot, w, h)
+}
+
+/// The picture FBO at the size `sizer` picks: at least `w` by `h`, so mpv draws into its corner.
+fn sized_fbo(
+    gl: &glow::Context,
+    slot: &mut Option<Fbo>,
+    sizer: &mut FboSizer,
+    w: i32,
+    h: i32,
+) -> glow::NativeFramebuffer {
+    let current = slot.as_ref().map(|f| (f.w, f.h));
+    match (sizer.want(current, w, h, Instant::now()), slot.as_ref()) {
+        (None, Some(f)) => f.fbo,
+        (Some((aw, ah)), _) => alloc_fbo(gl, slot, aw, ah),
+        (None, None) => alloc_fbo(gl, slot, step_up(w), step_up(h)),
+    }
+}
+
+fn alloc_fbo(
+    gl: &glow::Context,
+    slot: &mut Option<Fbo>,
+    w: i32,
+    h: i32,
+) -> glow::NativeFramebuffer {
     // SAFETY: GL calls on the thread that owns the context, which is current in a callback.
     unsafe {
         free_fbo(gl, slot);
@@ -294,7 +410,10 @@ impl Gpu {
                         )
                     };
                     match rc {
-                        Ok(rc) => {
+                        Ok(mut rc) => {
+                            if std::env::var_os(BLOCK_RENDER_ENV).is_some() {
+                                rc.set_block_for_target_time(true);
+                            }
                             self.rc = Some(rc);
                             self.rc_id = Some(id);
                             // The session starts the load on the first poll after this.
@@ -308,6 +427,8 @@ impl Gpu {
                     self.rc_id = None;
                     self.check_read = None;
                     free_fbo(gl, &mut self.fbo);
+                    self.sizer = FboSizer::default();
+                    self.swap_to_report = false;
                     if let Some(pass) = self.pass.take() {
                         pass.free(gl);
                     }
@@ -327,12 +448,20 @@ impl Gpu {
         unsafe {
             let prev_draw = gl.get_parameter_i32(glow::DRAW_FRAMEBUFFER_BINDING);
             let prev_read = gl.get_parameter_i32(glow::READ_FRAMEBUFFER_BINDING);
+            if std::mem::take(&mut self.swap_to_report) {
+                rc.report_swap();
+            }
             rc.update();
             gl.disable(glow::SCISSOR_TEST);
             let vp = info.viewport_in_pixels();
             let (vw, vh) = (vp.width_px.max(1), vp.height_px.max(1));
-            let f = ensure_fbo(gl, &mut self.fbo, vw, vh);
-            let _ = rc.render_gl(f.0.get() as i32, vw, vh);
+            let f = sized_fbo(gl, &mut self.fbo, &mut self.sizer, vw, vh);
+            self.shrink_repaint = self
+                .sizer
+                .shrink_pending(self.fbo.as_ref().map(|f| (f.w, f.h)));
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(f));
+            gl.viewport(0, 0, vw, vh);
+            self.swap_to_report = rc.render_gl(f.0.get() as i32, vw, vh).is_ok();
             self.read_scope(gl, f, vw, vh);
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(f));
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, fbo_of(prev_draw));
@@ -371,16 +500,20 @@ impl Gpu {
     /// Reduces the frame that mpv just drew into `src` and reads it back for the scopes. Leaves
     /// the read and draw bindings for the caller to set.
     fn read_scope(&mut self, gl: &glow::Context, src: glow::NativeFramebuffer, w: i32, h: i32) {
-        if !self.scope_wanted {
-            return;
-        }
-        if self
-            .scope_read_at
-            .is_some_and(|t| t.elapsed() < SCOPE_READ_INTERVAL)
-        {
-            // A paused frame may have changed since the last read, so a later paint reads it.
-            self.scope_deferred = true;
-            return;
+        let resizing = self.sizer.resizing(Instant::now());
+        match scope_read(
+            self.scope_wanted,
+            self.scope_read_at,
+            resizing,
+            Instant::now(),
+        ) {
+            ScopeRead::Skip => return,
+            ScopeRead::Later => {
+                // A paused frame may have changed since the last read, so a later paint reads it.
+                self.scope_deferred = true;
+                return;
+            }
+            ScopeRead::Now => {}
         }
         let (sw, sh) = scope_size(w, h);
         let dst = ensure_fbo(gl, &mut self.scope_fbo, sw, sh);
@@ -426,6 +559,9 @@ impl Gpu {
         if std::mem::take(&mut self.scope_deferred) {
             ctx.request_repaint_after(SCOPE_READ_INTERVAL);
         }
+        if std::mem::take(&mut self.shrink_repaint) {
+            ctx.request_repaint_after(FBO_SHRINK_AFTER);
+        }
     }
 
     /// A track with alpha: mpv draws once into the FBO at the size of one part, then the pass
@@ -461,6 +597,8 @@ impl Gpu {
             let prev_read = gl.get_parameter_i32(glow::READ_FRAMEBUFFER_BINDING);
             rc.update();
             gl.disable(glow::SCISSOR_TEST);
+            // The pass samples the whole texture, so this FBO is the exact size.
+            self.sizer = FboSizer::default();
             let f = ensure_fbo(gl, &mut self.fbo, w, h);
             let _ = rc.render_gl(f.0.get() as i32, w, h);
             self.read_scope(gl, f, w, h);
@@ -737,5 +875,96 @@ mod tests {
         let r = Rect::from_min_max(pos2(10.0, 20.0), pos2(110.0, 70.0));
         // 2 px per point on a 400 px high screen: rows 40 to 140 from the top are 260 to 360 from the bottom.
         assert_eq!(gl_rect(r, 2.0, 400), [20, 260, 200, 100]);
+    }
+
+    fn ms(base: Instant, n: u64) -> Instant {
+        base + Duration::from_millis(n)
+    }
+
+    #[test]
+    fn fbo_grows_in_steps() {
+        let t0 = Instant::now();
+        let mut s = FboSizer::default();
+        assert_eq!(s.want(None, 1440, 810, t0), Some((1536, 1024)));
+        let mut cur = (1536, 1024);
+        // A fullscreen transition: the size grows a little on each frame to 3456 x 2234.
+        let mut allocs = 0;
+        for i in 1..=30 {
+            let (w, h) = (1440 + i * 2016 / 30, 810 + i * 1424 / 30);
+            if let Some(n) = s.want(Some(cur), w, h, ms(t0, i as u64 * 16)) {
+                assert!(n.0 >= w && n.1 >= h, "{n:?} holds {w}x{h}");
+                assert_eq!((n.0 % FBO_STEP, n.1 % FBO_STEP), (0, 0), "{n:?}");
+                assert!(n.0 >= cur.0 && n.1 >= cur.1, "only grows");
+                cur = n;
+                allocs += 1;
+            }
+        }
+        assert_eq!(cur, (3584, 2304));
+        // At most one for each 256 px step on each axis (8 and 5 here), not one a frame.
+        assert!(allocs <= 13, "{allocs} allocations in 30 frames");
+        // A size inside the FBO needs nothing new.
+        assert_eq!(s.want(Some(cur), 3456, 2234, ms(t0, 600)), None);
+        assert_eq!(step_up(0), FBO_STEP);
+        assert_eq!(step_up(256), 256);
+        assert_eq!(step_up(257), 512);
+    }
+
+    #[test]
+    fn fbo_does_not_reallocate_while_shrinking() {
+        let t0 = Instant::now();
+        let mut s = FboSizer::default();
+        let cur = s.want(None, 3456, 2234, t0).unwrap();
+        // Leaving fullscreen: the size falls on each frame, and the FBO stays.
+        for i in 1..=30u64 {
+            let (w, h) = (3456 - i as i32 * 67, 2234 - i as i32 * 47);
+            assert_eq!(s.want(Some(cur), w, h, ms(t0, i * 16)), None, "frame {i}");
+            assert!(s.resizing(ms(t0, i * 16)));
+        }
+        let end = ms(t0, 30 * 16);
+        assert!(s.shrink_pending(Some(cur)));
+        // Still none just before the size has held for a second.
+        assert_eq!(s.want(Some(cur), 1446, 824, ms(t0, 30 * 16 + 999)), None);
+        // Then the extra size is given back, once.
+        let small = s
+            .want(Some(cur), 1446, 824, end + FBO_SHRINK_AFTER)
+            .unwrap();
+        assert_eq!(small, (1536, 1024));
+        assert!(!s.shrink_pending(Some(small)));
+        assert_eq!(
+            s.want(Some(small), 1446, 824, end + 2 * FBO_SHRINK_AFTER),
+            None
+        );
+    }
+
+    #[test]
+    fn scope_read_skips_while_resizing() {
+        let t0 = Instant::now();
+        let mut s = FboSizer::default();
+        s.want(None, 1440, 810, t0);
+        assert!(!s.resizing(t0), "the first size is not a resize");
+        assert_eq!(scope_read(true, None, s.resizing(t0), t0), ScopeRead::Now);
+        s.want(Some((1536, 1024)), 1500, 850, ms(t0, 100));
+        let during = ms(t0, 200);
+        assert!(s.resizing(during));
+        assert_eq!(
+            scope_read(true, None, s.resizing(during), during),
+            ScopeRead::Later
+        );
+        // Once the size holds, the read runs again.
+        let after = ms(t0, 100) + RESIZE_SETTLE;
+        assert_eq!(
+            scope_read(true, None, s.resizing(after), after),
+            ScopeRead::Now
+        );
+        // The interval still holds, and no scope on screen reads nothing.
+        assert_eq!(
+            scope_read(true, Some(ms(after, 0)), false, ms(after, 10)),
+            ScopeRead::Later
+        );
+        assert_eq!(
+            scope_read(true, Some(after), false, ms(after, 50)),
+            ScopeRead::Now
+        );
+        assert_eq!(scope_read(false, None, true, after), ScopeRead::Skip);
     }
 }
