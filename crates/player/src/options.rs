@@ -4,6 +4,44 @@
 pub const DEMUXER_MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const DEMUXER_MAX_BACK_BYTES: u64 = 16 * 1024 * 1024;
 
+/// Back cache cap during a backward play: two GOPs of a UHD long-GOP file, still inside the
+/// 700 MB playing budget of SPEC 11.
+pub const BACKWARD_MAX_BACK_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Seconds of packets the back cache holds during a backward play when the GOP is not known:
+/// one 250-frame GOP at 25 fps.
+const BACKWARD_UNKNOWN_GOP_S: f64 = 10.0;
+
+/// Cap of the decoded frames that mpv's reverse play may hold.
+pub const REVERSAL_BUFFER_CAP: u64 = 1024 * 1024 * 1024;
+
+/// The back cache for a backward play: two GOPs of packets at the video bitrate (bits/s), so a
+/// seek back to the keyframe reads from memory. Never below the normal size or above the cap.
+pub fn backward_back_bytes(video_bitrate: Option<f64>, gop_s: Option<f64>) -> u64 {
+    let Some(bytes_per_s) = video_bitrate
+        .filter(|r| r.is_finite() && *r > 0.0)
+        .map(|r| r / 8.0)
+    else {
+        return BACKWARD_MAX_BACK_BYTES;
+    };
+    let gop = gop_s
+        .filter(|g| g.is_finite() && *g > 0.0)
+        .unwrap_or(BACKWARD_UNKNOWN_GOP_S);
+    let want = bytes_per_s * gop * 2.0;
+    (want.min(BACKWARD_MAX_BACK_BYTES as f64) as u64).max(DEMUXER_MAX_BACK_BYTES)
+}
+
+/// Bytes of one decoded GOP plus a frame, at 2 bytes a sample of 4:2:0 (10-bit is the worst
+/// case). `None` when it does not fit `REVERSAL_BUFFER_CAP` or a value is not usable.
+pub fn reversal_buffer_bytes(width: f64, height: f64, gop_frames: f64) -> Option<u64> {
+    if !(width > 0.0 && height > 0.0 && gop_frames >= 1.0) || !(width * height).is_finite() {
+        return None;
+    }
+    let frame = width * height * 1.5 * 2.0;
+    let bytes = frame * (gop_frames + 1.0);
+    (bytes <= REVERSAL_BUFFER_CAP as f64).then_some(bytes.ceil() as u64)
+}
+
 /// What the picture goes to. Tests and the loudness-only paths use `Null`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoOut {
@@ -166,6 +204,37 @@ mod tests {
             ("image-display-duration", "inf"),
         ] {
             assert_eq!(get(&o, k).as_deref(), Some(v), "{k}");
+        }
+    }
+
+    #[test]
+    fn backward_back_cache_is_sized_from_the_bitrate() {
+        // 50 Mbit/s with a 1 s GOP is 12.5 MB of packets: the normal size is the floor.
+        assert_eq!(
+            backward_back_bytes(Some(50e6), Some(1.0)),
+            DEMUXER_MAX_BACK_BYTES
+        );
+        // 100 Mbit/s with a 10 s GOP: 250 MB.
+        assert_eq!(backward_back_bytes(Some(100e6), Some(10.0)), 250_000_000);
+        // Unknown GOP: 10 s.
+        assert_eq!(backward_back_bytes(Some(80e6), None), 200_000_000);
+    }
+
+    #[test]
+    fn reversal_buffer_holds_one_gop_or_nothing() {
+        // HD, 30 frames: 31 frames of 6.2 MB.
+        assert_eq!(
+            reversal_buffer_bytes(1920.0, 1080.0, 30.0),
+            Some(1920 * 1080 * 3 * 31)
+        );
+        // UHD, 250 frames is about 3.1 GB: not held.
+        assert_eq!(reversal_buffer_bytes(3840.0, 2160.0, 250.0), None);
+        for (w, h, g) in [
+            (0.0, 1080.0, 30.0),
+            (1920.0, f64::NAN, 30.0),
+            (1920.0, 1080.0, 0.0),
+        ] {
+            assert_eq!(reversal_buffer_bytes(w, h, g), None, "{w} {h} {g}");
         }
     }
 
