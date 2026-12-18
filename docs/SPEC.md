@@ -32,6 +32,8 @@ A file with a codec outside this list shows the error "CANNOT PLAY THIS FILE" wi
 
 The CANNOT PLAY THIS FILE check reads the decoder list of the build (`decoders.txt`), so it never refuses a codec that the build has. The OPEN FILE dialog filters come from the short format table in `crates/probe/src/formats.rs`, grouped as video, audio, container and still image; a test keeps the table inside the build lists. The wide build adds about 9.5 MB to the libraries (libavcodec 10.0 to 18.3 MB and libavformat 0.8 to 1.9 MB, Linux x86_64) and stays below the 45 MB limit of the deps. Nothing was dropped. Not tested for lack of a sample: image sequences, and decode-only formats that the reference ffmpeg cannot encode.
 
+NotchLC decodes on the CPU only: it has no hardware decoder, and HARDWARE DECODE does not help. The decoder uses frame threads (mpv's default). On the reference M1 Pro (8 cores), an 8K-wide 59.94 fps NotchLC file decodes at about 46 fps, so it cannot play at its rate there. When plain play at 1x stays below the file's rate, the PLAYER DROPPED FRAMES entry says DECODE IS SLOW with the measured rate (section 9). FFmpeg does not decode the alpha of some NotchLC files; when the decoder gives a picture with no alpha plane for a track that the header probe says has one, the picture shows opaque with the caution ALPHA NOT DECODED.
+
 ## 3. Session model
 
 A window has at most one session. The session states are below.
@@ -622,9 +624,10 @@ Normal is grey. This table is the complete list of states that have amber or red
 | COLOR ASSUMED | Caution | Yes | NOT SET and ASSUMED in the COLOR tab, ASSUMED tag in the fact strip | A color tag is absent or "unspecified" | Never |
 | HDR · TONE-MAPPED | Caution | No | Fact strip tag, COLOR tab | PQ or HLG transfer | Never |
 | FRAMES MISSING IN FILE | Caution | Yes | VIDEO tab count, fault marks, sidebar entry with the count of frames | The packet scan of ANALYZE finds a gap in the video times of a CFR track above 1.5 times the usual frame interval, whole frames long. Each gap is an event at the time of its first missing frame | Next open. RESET keeps it, because it is a fact of the file |
-| PLAYER DROPPED FRAMES | Info (grey) | Yes | VIDEO tab count, sidebar entry with the hint TURN ON HARDWARE DECODE as a caution line in `status-warn` (only while the HARDWARE DECODE setting is off; a codec with no hardware decoder or a track with alpha decodes in software with the setting on, and then there is no hint) | mpv drops frames or the decoder drops them while the file plays | RESET |
+| PLAYER DROPPED FRAMES | Info (grey) | Yes | VIDEO tab count, sidebar entry with a caution line in `status-warn`. When plain play at 1x stayed more than 2 % below the file's frame rate for 1 s, the line is DECODE IS SLOW with the lowest measured rate and the file's rate (for example DECODE IS SLOW: 46.0 OF 59.94 fps), kept until the next file. Otherwise the line is TURN ON HARDWARE DECODE, only while the HARDWARE DECODE setting is off (a codec with no hardware decoder or a track with alpha decodes in software with the setting on, and then there is no hint). The rate is mpv's estimated display rate | mpv drops frames or the decoder drops them while the file plays | RESET |
 | VFR LIKELY, VFR | Caution | No | VIDEO tab, tag in the fact strip | Header rates differ, or packet scan result | Never |
 | DECODE ERROR | Warning | Yes | Fault marks | mpv reports a decode error | Next open |
+| ALPHA NOT DECODED | Caution | Yes | Sidebar entry; the picture shows opaque, with no ALPHA VIEW switch | The header probe finds an alpha plane, and the decoder gives a picture format with none | Next open |
 | CANNOT PLAY THIS FILE | Warning | Yes | Picture area, with the reason | mpv cannot load the file | Next open or close |
 | FILE NOT FOUND, CANNOT READ FILE | Warning | Yes | Picture area | Open fails, or a read fails during playback (the share went away) | Next open or close |
 | STATS NOT AVAILABLE | Caution | Yes | Tabs | Header probe failed or timed out | Next open |

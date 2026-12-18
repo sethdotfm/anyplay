@@ -117,6 +117,8 @@ labels! {
         FRAMES_MISSING_IN_FILE = "FRAMES MISSING IN FILE";
         PLAYER_DROPPED_FRAMES = "PLAYER DROPPED FRAMES";
         TURN_ON_HARDWARE_DECODE = "TURN ON HARDWARE DECODE";
+        DECODE_SLOW = "DECODE IS SLOW: {m} OF {r}";
+        ALPHA_NOT_DECODED = "ALPHA NOT DECODED";
         NOT_ANALYZED = "NOT ANALYZED";
         VFR_LIKELY = "VFR LIKELY";
         VFR = "VFR";
@@ -588,6 +590,16 @@ pub fn cannot_open_mode(mode: &str) -> String {
 
 pub fn ch_no_signal(channel: usize) -> String {
     CH_NO_SIGNAL.replace("{n}", &channel.to_string())
+}
+
+/// "DECODE IS SLOW: 46.0 OF 59.94 fps": the measured rate and the rate of the file.
+pub fn decode_slow(measured: f64, rate: f64) -> String {
+    let rate = format!("{rate:.2}");
+    let rate = rate.trim_end_matches('0').trim_end_matches('.');
+    let text = DECODE_SLOW
+        .replace("{m}", &format!("{measured:.1}"))
+        .replace("{r}", rate);
+    with_unit(text, FPS)
 }
 
 pub fn times_first(count: usize) -> String {

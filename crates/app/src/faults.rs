@@ -98,6 +98,8 @@ pub struct FaultInputs<'a> {
     pub player_faults: &'a [PlayerFault],
     /// A job exited with an error: its last error line. The line goes to the FILE tab.
     pub measurement_failed: bool,
+    /// The probe found an alpha plane that the decoded picture does not have.
+    pub alpha_not_decoded: bool,
 }
 
 pub fn build(i: &FaultInputs) -> Vec<Fault> {
@@ -130,6 +132,9 @@ pub fn build(i: &FaultInputs) -> Vec<Fault> {
     }
     if i.measurement_failed {
         out.push(Fault::new(FaultKind::AnalysisFailed));
+    }
+    if i.alpha_not_decoded {
+        out.push(Fault::new(FaultKind::AlphaNotDecoded));
     }
     out
 }

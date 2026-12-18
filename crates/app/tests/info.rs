@@ -726,6 +726,7 @@ fn fault_list_complete() {
         }],
         player_faults: &player,
         measurement_failed: true,
+        alpha_not_decoded: false,
     });
     let expected = [
         (Fault::new(FaultKind::StatsNotAvailable), Level::Caution),

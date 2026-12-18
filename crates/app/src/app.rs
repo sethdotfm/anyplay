@@ -353,6 +353,7 @@ fn view_model_base(
     }
     vm.picture = picture;
     vm.faults.extend(file.faults);
+    vm.slow_decode = file.slow_decode;
     vm.marks = file.marks;
     vm.events = file.events;
     fill_playback(session, &mut vm);

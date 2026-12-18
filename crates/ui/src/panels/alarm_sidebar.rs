@@ -153,8 +153,17 @@ pub fn occurrence_entry(vm: &ViewModel, o: &Occurrence) -> Entry {
     };
     // Gate on the setting, not the decoder in use: a codec with no hardware decoder or a track
     // with alpha decodes in software with the setting on, and the operator can do nothing.
-    let hint = (o.kind == EventKind::PlayerDroppedFrames && !vm.settings.hardware_decode)
-        .then(|| labels::TURN_ON_HARDWARE_DECODE.to_owned());
+    // A decode that cannot keep up says so with its rate: the setting may not help, as for a
+    // codec with no hardware decoder.
+    let hint = match (o.kind, vm.slow_decode) {
+        (EventKind::PlayerDroppedFrames, Some((measured, rate))) => {
+            Some(labels::decode_slow(measured, rate))
+        }
+        (EventKind::PlayerDroppedFrames, None) if !vm.settings.hardware_decode => {
+            Some(labels::TURN_ON_HARDWARE_DECODE.to_owned())
+        }
+        _ => None,
+    };
     Entry {
         level: o.level(),
         kind: kind.to_owned(),

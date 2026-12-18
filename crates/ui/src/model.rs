@@ -100,6 +100,9 @@ pub enum FaultKind {
     NoAudioOutput,
     MoreThan32Channels,
     OneFileOnly,
+    /// The track has an alpha plane, but the decoder gave a picture without it. The picture
+    /// shows opaque.
+    AlphaNotDecoded,
 }
 
 /// What a press on an annunciator goes to (SPEC 7.4).
@@ -147,7 +150,7 @@ impl Fault {
             | NoCameraPermission
             | NoAudioInputPermission => Level::Warning,
             ChNoSignal(_) | ColorAssumed | FramesMissingInFile | StatsNotAvailable
-            | NoAudioOutput | MoreThan32Channels | OneFileOnly => Level::Caution,
+            | NoAudioOutput | MoreThan32Channels | OneFileOnly | AlphaNotDecoded => Level::Caution,
         }
     }
 
@@ -172,6 +175,7 @@ impl Fault {
             NoAudioOutput => labels::NO_AUDIO_OUTPUT.into(),
             MoreThan32Channels => labels::MORE_THAN_32_CHANNELS.into(),
             OneFileOnly => labels::ONE_FILE_ONLY.into(),
+            AlphaNotDecoded => labels::ALPHA_NOT_DECODED.into(),
         }
     }
 
@@ -182,7 +186,7 @@ impl Fault {
             (ChClip(_) | TruePeak | DecodeError | FramesMissingInFile, Some(t)) => {
                 Evidence::Time(t)
             }
-            (FramesMissingInFile, None) => Evidence::Tab(Tab::Video),
+            (FramesMissingInFile, None) | (AlphaNotDecoded, _) => Evidence::Tab(Tab::Video),
             (ColorAssumed | StatsNotAvailable | AnalysisFailed, _) => {
                 Evidence::Tab(if self.kind == ColorAssumed {
                     Tab::Color
@@ -1251,6 +1255,9 @@ pub struct DropHover {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ViewModel {
     pub session: Session,
+    /// Plain forward play at 1x stayed below the file's frame rate: the measured rate and the
+    /// file's rate, in frames per second.
+    pub slow_decode: Option<(f64, f64)>,
     /// The window is fullscreen: the picture, the transport band and the meter overlay only.
     pub fullscreen: bool,
     pub top_bar: TopBar,
