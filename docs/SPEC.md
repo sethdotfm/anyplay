@@ -91,7 +91,7 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | FULLSCREEN | F, F11, Cmd+Ctrl+F (macOS), button | Go to fullscreen, or leave it. Escape also leaves it. The button is a fullscreen icon in the top bar next to SETTINGS, and at the right end of the fullscreen transport band to leave (7.1) |
 | METERS | M, band button | Hide or show the meter overlay in fullscreen. In fullscreen the transport band has a METERS button (7.1) |
 | PIN | band button | Keep the fullscreen transport band on. A pin icon, latched while pinned (7.1) |
-| ALPHA VIEW | A | Go to the next alpha view: FILL, KEY, SPLIT. Only for a track with alpha (7.15) |
+| ALPHA VIEW | A | Go to the next alpha view: FILL, KEY, SPLIT. Only for a track with alpha. Works from anywhere, and in fullscreen a short notice names the new view (7.15) |
 | SAFE FRAMES | G | Show or hide the safe-area guides (7.17) |
 | SCOPES OVERLAY | S, band button | Show or hide the scope overlay on the picture (7.16). In fullscreen the transport band has a SCOPES button, and the overlay floats like the meter overlay (7.1) |
 
@@ -283,10 +283,10 @@ This section says what each region does. It does not repeat the values in DESIGN
 
 | Region | Holds |
 | --- | --- |
-| Top bar | 48 px. OPEN, CLOSE (EXIT with nothing open), file or camera name, one-line summary, SETTINGS at the right end |
+| Top bar | 48 px. OPEN, CLOSE (EXIT with nothing open), file or camera name, one-line summary, then at the right ALPHA VIEW (only for a track with alpha), FULLSCREEN and SETTINGS |
 | Fact strip | 48 px, full width, under the top bar. Eight cells of header facts. Section 7.9 |
 | Alarm sidebar | A column between the left window edge and the picture, from the top bar down to the timeline band. Section 7.4 |
-| Picture | The video, letterboxed and never stretched. The only overlays are ALPHA VIEW, the safe-area guides (7.17), the error text and the zoom minimap |
+| Picture | The video, letterboxed and never stretched. The only overlays are the safe-area guides (7.17), the error text and the zoom minimap |
 | Timeline band | File mode: the timeline. Live mode: the input bar |
 | Transport band | Transport buttons, timecode readout, speed readout |
 | Right column | Meters with the mode row, loudness cells, tabbed readouts |
@@ -544,8 +544,9 @@ The design owner must settle these. Until then the build follows the "build as" 
 A video track has alpha when the header probe gives a pixel format with an alpha plane (for example `yuva444p12le` from ProRes 4444). Then:
 
 - The CODEC cell of the fact strip shows the tag "ALPHA" (7.9).
-- A badge with the word ALPHA shows at the top left of the picture. It is the only badge on the picture, and its word is larger than the tag in the fact strip. It is hidden for a track without alpha and for a picture with error text.
-- The ALPHA VIEW switch shows at the top right of the picture. It has three positions, FILL, KEY and SPLIT, and the chosen one is latched. A press on a position goes there. The A key goes to the next position. It is hidden for a track without alpha, for a picture with error text, and while the drop overlay or the fault list is open.
+- The picture has no badge: the tag in the fact strip is the only sign of alpha, so nothing on the picture looks like a button.
+- The ALPHA VIEW switch shows in the top bar, at the right, before FULLSCREEN and SETTINGS. The name and the summary give up the width that it takes. It has three positions, FILL, KEY and SPLIT, and the chosen one is latched. A press on a position goes there. It is hidden for a track without alpha and for a picture with error text.
+- The A key goes to the next position from anywhere. It waits while the settings sheet or the drop overlay is open. Fullscreen hides the top bar, so there the A key shows a short notice that names the new view (`ALPHA VIEW: KEY`) for 2 s, centered just above the transport band.
 
 | View | Picture |
 | --- | --- |
