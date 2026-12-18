@@ -94,19 +94,137 @@ fn major_times(duration: f64, step: f64) -> Vec<f64> {
         .collect()
 }
 
-/// A ruler label: the file timecode at `seconds`, or `HH:MM:SS` when the file has no timecode or
-/// no frame rate.
-pub fn ruler_label(t: &Transport, seconds: f64) -> String {
-    let has_timecode = t
-        .frame_rate
-        .filter(|r| r.is_finite() && *r >= 1.0)
-        .zip(parse_timecode(&t.timecode))
-        .is_some();
-    if has_timecode {
-        return timecode_at(t, seconds);
+/// Sub-second ruler steps in frames. Only the ones that split a timecode second evenly count.
+const FRAME_STEPS: [u64; 12] = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 30];
+
+/// The ticks of the ruler: majors as (seconds, label), unlabelled minors, and the major step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ruler {
+    pub majors: Vec<(f64, String)>,
+    pub minors: Vec<f64>,
+    /// Seconds between majors. For a file with a timecode, timecode seconds.
+    pub step: f64,
+}
+
+/// The ruler of the open file with at most `max_ticks` labels. A file with a frame rate and a
+/// timecode has its ticks on frame starts, at whole timecode seconds and minutes, or at whole
+/// frame counts below a second. Other files have ticks at whole seconds.
+pub fn ruler(t: &Transport, max_ticks: usize) -> Ruler {
+    let duration = t.duration;
+    if !valid(duration) {
+        return Ruler {
+            majors: Vec::new(),
+            minors: Vec::new(),
+            step: 0.0,
+        };
     }
-    let s = seconds.max(0.0).round() as u64;
-    clock::hms(s)
+    let Some(f) = Frames::of(t).filter(Frames::has_timecode) else {
+        let step = step_for(duration, max_ticks);
+        let times = major_times(duration, step);
+        let labels = stamps(t, &times, false);
+        return Ruler {
+            majors: times.into_iter().zip(labels).collect(),
+            minors: minor_times(duration, step),
+            step,
+        };
+    };
+    // The end of the file is the start of the frame after the last one.
+    let last = f.index_at(duration);
+    let nominal = f.per_second();
+    let fits = |step: u64| ((last.max(0) as u64 / step) as usize) < max_ticks;
+    let long = step_for(last as f64 / nominal as f64, max_ticks) as u64 * nominal;
+    let candidates: Vec<u64> = FRAME_STEPS
+        .iter()
+        .copied()
+        .filter(|c| *c < nominal && nominal.is_multiple_of(*c))
+        .chain(STEPS.iter().map(|s| *s as u64 * nominal))
+        .chain([long])
+        .collect();
+    // A file shorter than one step may hold no round timecode: then the widest step that has one.
+    // Only steps that fit are aligned: a 1 frame step over a long file is millions of ticks.
+    let (step, majors) = candidates
+        .iter()
+        .filter(|c| fits(**c))
+        .map(|c| (*c, f.aligned(*c, last)))
+        .find(|(_, m)| !m.is_empty())
+        .or_else(|| {
+            candidates
+                .iter()
+                .rev()
+                .map(|c| (*c, f.aligned(*c, last)))
+                .find(|(_, m)| !m.is_empty())
+        })
+        .unwrap_or((long, Vec::new()));
+    let minor_step = minor_frames(step, nominal);
+    let minors = minor_step
+        .map(|m| {
+            f.aligned(m, last)
+                .into_iter()
+                .filter(|i| !majors.contains(i))
+                .map(|i| f.seconds_of(i))
+                .collect()
+        })
+        .unwrap_or_default();
+    let times: Vec<f64> = majors.into_iter().map(|i| f.seconds_of(i)).collect();
+    let labels = stamps(t, &times, step < nominal);
+    Ruler {
+        majors: times.into_iter().zip(labels).collect(),
+        minors,
+        step: step as f64 / nominal as f64,
+    }
+}
+
+/// The minor step in frames for a major step of `step` frames: a whole frame count, or none.
+fn minor_frames(step: u64, nominal: u64) -> Option<u64> {
+    let seconds = if step.is_multiple_of(nominal) {
+        minor_divisions((step / nominal) as f64) as u64
+    } else {
+        0
+    };
+    [seconds, 5, 4, 3, 2]
+        .into_iter()
+        .filter(|d| *d > 1)
+        .find(|d| step.is_multiple_of(*d))
+        .map(|d| step / d)
+}
+
+/// The ruler labels at `times`, all in one shape: the leading fields that are zero in every
+/// label are left out, and the first field that shows has no leading zero. Hours show only
+/// when a label passes an hour. Frames show only with `frames` (steps under a second), as
+/// `S:FF` when hours and minutes are zero in every label, else as the full timecode, because
+/// `M:SS:FF` would read as `H:MM:SS`. The labels come from the file timecode, or from the time in
+/// the file when it has no timecode.
+fn stamps(t: &Transport, times: &[f64], frames: bool) -> Vec<String> {
+    let has_timecode = Frames::of(t).is_some_and(|f| f.has_timecode());
+    let fields: Vec<(String, [u64; 4], char)> = times
+        .iter()
+        .map(|s| {
+            if has_timecode {
+                let tc = timecode_at(t, *s);
+                let mark = if tc.starts_with('~') { "~" } else { "" };
+                let sep = if tc.contains(';') { ';' } else { ':' };
+                (
+                    mark.to_owned(),
+                    parse_timecode(&tc).unwrap_or_default(),
+                    sep,
+                )
+            } else {
+                let n = s.max(0.0).round() as u64;
+                (String::new(), [n / 3600, n / 60 % 60, n % 60, 0], ':')
+            }
+        })
+        .collect();
+    let hours = fields.iter().any(|(_, f, _)| f[0] > 0);
+    let minutes = hours || fields.iter().any(|(_, f, _)| f[1] > 0);
+    fields
+        .into_iter()
+        .map(|(mark, [h, m, s, f], sep)| match (frames, hours, minutes) {
+            (true, false, false) => format!("{mark}{s}{sep}{f:02}"),
+            (true, ..) => format!("{mark}{}", clock::hms_frames(h * 3600 + m * 60 + s, sep, f)),
+            (false, true, _) => format!("{mark}{h}:{m:02}:{s:02}"),
+            (false, false, _) => format!("{mark}{m}:{s:02}"),
+        })
+        .collect()
 }
 
 /// The time from `position` to the end with a minus sign, as `HH:MM:SS:FF` when the frame rate is
@@ -176,57 +294,121 @@ fn minor_times(duration: f64, step: f64) -> Vec<f64> {
         .collect()
 }
 
-/// The timecode at `seconds` in the file: the play position's timecode moved by the frames
-/// between. Without a timecode or a frame rate it is `HH:MM:SS.mmm` of the file.
+/// The timecode at `seconds` in the file: the start timecode plus the frames to the frame that
+/// holds `seconds`. Without a timecode or a frame rate it is `HH:MM:SS.mmm` of the file.
 pub fn timecode_at(t: &Transport, seconds: f64) -> String {
     let seconds = seconds.max(0.0);
     if t.clock_time {
         // Live: `seconds` is a time of day from the one live clock. It wraps at midnight.
         return clock::hms(seconds.rem_euclid(86_400.0) as u64);
     }
-    let parsed = t
-        .frame_rate
-        .filter(|r| r.is_finite() && *r >= 1.0)
-        .zip(parse_timecode(&t.timecode));
-    let Some((rate, fields)) = parsed else {
-        return clock::hms_millis((seconds * 1000.0).round() as u64);
-    };
-    let nominal = rate.round() as u64;
-    // Drop frame exists only for the 30 and 60 families.
-    let drop = if t.drop_frame && nominal.is_multiple_of(30) {
-        nominal / 15
-    } else {
-        0
-    };
-    let here = to_frames(fields, nominal, drop) as i64;
-    let mark = if t.timecode.starts_with('~') { "~" } else { "" };
-    let at = from_frames(
-        (here + frames_between(t, rate, seconds)).max(0) as u64,
-        nominal,
-        drop,
-    );
-    format!("{mark}{at}")
-}
-
-/// Frames from the shown frame to the frame that holds `seconds`. A seek to `seconds` lands on
-/// that frame (it shows the frame whose time contains it), so the number floors, it does not
-/// round: a pointer 0.7 of the way into a frame is on that frame, not the next. The small lead
-/// keeps a time that sits on a frame start on that frame.
-fn frames_between(t: &Transport, rate: f64, seconds: f64) -> i64 {
-    ((seconds.max(0.0) - t.position) * rate + FRAME_LEAD).floor() as i64
+    Frames::of(t)
+        .and_then(|f| f.timecode(f.index_at(seconds)))
+        .unwrap_or_else(|| clock::hms_millis((seconds * 1000.0).round() as u64))
 }
 
 /// Share of a frame, for float noise in a time that sits on a frame start.
 const FRAME_LEAD: f64 = 1e-3;
 
-/// The frame number at `seconds`, moved from the play position's frame number like the timecode.
+/// The frame number at `seconds`: the index of the frame that holds it.
 fn frame_number_at(t: &Transport, seconds: f64) -> Option<u64> {
-    let n = t.frame_number? as i64;
-    let delta = t
-        .frame_rate
-        .filter(|r| r.is_finite() && *r >= 1.0)
-        .map_or(0, |r| frames_between(t, r, seconds));
-    Some((n + delta).max(0) as u64)
+    let n = t.frame_number?;
+    Some(Frames::of(t).map_or(n, |f| f.index_at(seconds).max(0) as u64))
+}
+
+/// The frame grid of a file with a frame rate. Index 0 is the first frame of the file, at 0 s,
+/// and every time on screen is a frame index.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frames {
+    pub rate: f64,
+    nominal: u64,
+    /// Frame numbers that drop frame skips at each minute, 0 without drop frame.
+    drop: u64,
+    /// Timecode frame count of index 0, when the file has a timecode.
+    start: Option<i64>,
+    /// The timecode is approximate, so it shows "~".
+    approximate: bool,
+}
+
+impl Frames {
+    /// The grid of the open file, or `None` without a frame rate or in live mode.
+    pub fn of(t: &Transport) -> Option<Self> {
+        if t.clock_time {
+            return None;
+        }
+        let rate = t.frame_rate.filter(|r| r.is_finite() && *r >= 1.0)?;
+        let nominal = rate.round() as u64;
+        // Drop frame exists only for the 30 and 60 families.
+        let drop = if t.drop_frame && nominal.is_multiple_of(30) {
+            nominal / 15
+        } else {
+            0
+        };
+        // The shown frame comes from the player, not from a floor of a raw time: mpv clamps
+        // the time near the end, off a frame start.
+        let shown = t
+            .frame_number
+            .map_or_else(|| (t.position * rate).round() as i64, |n| n as i64);
+        let start = parse_timecode(&t.timecode).map(|f| to_frames(f, nominal, drop) as i64 - shown);
+        Some(Self {
+            rate,
+            nominal,
+            drop,
+            start,
+            approximate: t.timecode.starts_with('~'),
+        })
+    }
+
+    /// The frame that holds `seconds`, the frame a seek there shows. It floors, it does not
+    /// round: a time 0.7 of the way into a frame is on that frame. The small lead keeps a time
+    /// that sits on a frame start on that frame.
+    pub fn index_at(&self, seconds: f64) -> i64 {
+        (seconds.max(0.0) * self.rate + FRAME_LEAD).floor() as i64
+    }
+
+    /// The start of frame `index`, in seconds.
+    pub fn seconds_of(&self, index: i64) -> f64 {
+        index as f64 / self.rate
+    }
+
+    /// The nearest frame start to `seconds`.
+    pub fn snap(&self, seconds: f64) -> f64 {
+        (seconds * self.rate).round() / self.rate
+    }
+
+    pub fn has_timecode(&self) -> bool {
+        self.start.is_some()
+    }
+
+    /// Frames in one timecode second.
+    pub fn per_second(&self) -> u64 {
+        self.nominal
+    }
+
+    /// The timecode of frame `index`: the start timecode plus `index` frames.
+    pub fn timecode(&self, index: i64) -> Option<String> {
+        let n = (self.start? + index).max(0) as u64;
+        let mark = if self.approximate { "~" } else { "" };
+        Some(format!("{mark}{}", from_frames(n, self.nominal, self.drop)))
+    }
+
+    /// Indices in `0..=last` whose timecode is a whole multiple of `step` timecode frames. Where
+    /// drop frame skips that number, the tick goes on the first frame that exists after it.
+    fn aligned(&self, step: u64, last: i64) -> Vec<i64> {
+        let Some(start) = self.start else {
+            return Vec::new();
+        };
+        let step = step.max(1);
+        let shown = |i: i64| display_number((start + i).max(0) as u64, self.nominal, self.drop);
+        let first = shown(0).div_ceil(step);
+        let end = shown(last) / step;
+        let mut out: Vec<i64> = (first..=end)
+            .map(|k| count_of_display(k * step, self.nominal, self.drop) as i64 - start)
+            .filter(|i| (0..=last).contains(i))
+            .collect();
+        out.dedup();
+        out
+    }
 }
 
 fn parse_timecode(tc: &str) -> Option<[u64; 4]> {
@@ -243,7 +425,8 @@ fn to_frames([h, m, s, f]: [u64; 4], nominal: u64, drop: u64) -> u64 {
     ((h * 3600 + m * 60 + s) * nominal + f).saturating_sub(drop * (minutes - minutes / 10))
 }
 
-fn from_frames(mut n: u64, nominal: u64, drop: u64) -> String {
+/// The number that a timecode frame count shows, with the numbers that drop frame skips.
+fn display_number(mut n: u64, nominal: u64, drop: u64) -> u64 {
     if drop > 0 {
         let per_ten = nominal * 600 - drop * 9;
         let per_minute = nominal * 60 - drop;
@@ -253,6 +436,21 @@ fn from_frames(mut n: u64, nominal: u64, drop: u64) -> String {
             n += drop * ((rest - drop) / per_minute);
         }
     }
+    n
+}
+
+/// The frame count of a shown number. A number that drop frame skips gives the next frame.
+fn count_of_display(d: u64, nominal: u64, drop: u64) -> u64 {
+    let s = d / nominal;
+    let mut f = d % nominal;
+    if drop > 0 && s.is_multiple_of(60) && !(s / 60).is_multiple_of(10) && f < drop {
+        f = drop;
+    }
+    to_frames([s / 3600, s / 60 % 60, s % 60, f], nominal, drop)
+}
+
+fn from_frames(n: u64, nominal: u64, drop: u64) -> String {
+    let n = display_number(n, nominal, drop);
     let f = n % nominal;
     let s = n / nominal;
     let sep = if drop > 0 { ';' } else { ':' };
@@ -296,6 +494,26 @@ fn arrow(painter: &egui::Painter, tip_x: f32, cy: f32, right: bool) {
     ));
 }
 
+/// The ruler with the most labels that fit in `width`, measured on its own widest label. `width_of`
+/// gives the width of a label with its arrow. Fewer labels can mean a shorter step and a shorter
+/// label, so it tries again until the count fits.
+pub fn fitted_ruler(width: f32, t: &Transport, width_of: impl Fn(&str) -> f32) -> Ruler {
+    let mut max = MAX_TICKS;
+    loop {
+        let r = ruler(t, max);
+        let widest = r
+            .majors
+            .iter()
+            .map(|(_, l)| width_of(l))
+            .fold(0.0, f32::max);
+        let room = ((width / (widest + theme::SPACE_4)).floor() as usize).clamp(2, MAX_TICKS);
+        if max <= room {
+            return r;
+        }
+        max = room;
+    }
+}
+
 /// Major ticks inside the file get a line; minor ticks a shorter one. Each label starts with an
 /// arrow that points at its tick, so the label reads as belonging to that tick. A label that
 /// would run past the right edge goes to the left of its tick and its arrow points right. One
@@ -306,17 +524,18 @@ fn paint_ticks(ui: &Ui, track: Rect, t: &Transport) {
         return;
     }
     let painter = ui.painter();
-    let widest = painter
-        .layout_no_wrap(
-            "00:00:00:00".to_owned(),
-            font(&theme::METER_SCALE),
-            theme::now().text_muted,
-        )
-        .size()
-        .x;
     let lead = theme::TIMELINE_ARROW_WIDTH + theme::TIMELINE_ARROW_GAP;
-    let room = (track.width() / (widest + lead + theme::SPACE_4)).floor() as usize;
-    let step = step_for(duration, room.clamp(2, MAX_TICKS));
+    let ruler = fitted_ruler(track.width(), t, |s| {
+        painter
+            .layout_no_wrap(
+                s.to_owned(),
+                font(&theme::METER_SCALE),
+                theme::now().text_muted,
+            )
+            .size()
+            .x
+            + lead
+    });
     let tick = |t: f64, height: f32, color: Color32| {
         let x = x_at(track, t, duration);
         let r = Rect::from_min_max(
@@ -328,27 +547,24 @@ fn paint_ticks(ui: &Ui, track: Rect, t: &Transport) {
         );
         painter.rect_filled(r, 0.0, color);
     };
-    for m in minor_times(duration, step) {
+    for &m in &ruler.minors {
         tick(
             m,
             theme::TIMELINE_TICK_MINOR_HEIGHT,
             theme::now().text_disabled,
         );
     }
-    // Labels to draw as (tick x, label x, galley, arrow points right). The label at the end of the
-    // file is kept: where it would touch the one before it, that one goes.
+    // Labels to draw as (tick x, label x, galley, arrow points right). The last label is kept:
+    // where it would touch the one before it, that one goes.
     type Label = (f32, f32, std::sync::Arc<egui::Galley>, bool);
     let mut placed: Vec<Label> = Vec::new();
-    for at in major_times(duration, step) {
+    let count = ruler.majors.len();
+    for (n, (at, text)) in ruler.majors.into_iter().enumerate() {
         // The ends of the track are its rounded edges, so they get a label only.
         if at > 0.0 && at < duration {
             tick(at, theme::TIMELINE_TICK_HEIGHT, theme::now().text_muted);
         }
-        let g = painter.layout_no_wrap(
-            ruler_label(t, at),
-            font(&theme::METER_SCALE),
-            theme::now().text_muted,
-        );
+        let g = painter.layout_no_wrap(text, font(&theme::METER_SCALE), theme::now().text_muted);
         let w = g.size().x;
         let tick_x = x_at(track, at, duration);
         let right_edge = track.right() - theme::SPACE_4;
@@ -359,7 +575,7 @@ fn paint_ticks(ui: &Ui, track: Rect, t: &Transport) {
         }
         let touches = |(_, px, pg, _): &Label| x < px + pg.size().x + theme::SPACE_2;
         if placed.last().is_some_and(touches) {
-            if at < duration {
+            if n + 1 < count {
                 continue;
             }
             placed.pop();
@@ -558,7 +774,7 @@ fn snap_to_frame(t: &Transport, seconds: f64) -> f64 {
     }
 }
 
-/// Press, drag and double click on the two caps. A drag sets the point at each step and scrubs, so
+/// Press and drag on the two caps. A drag sets the point at each step and scrubs, so
 /// the picture follows; the lift seeks back to where the playhead was. Returns true while a cap is held.
 fn caps_input(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64) -> bool {
     let id = ui.scope_id().with("cap_drag");
@@ -621,20 +837,8 @@ fn caps_input(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64) 
             cx.view.scrub = None;
             drag = None;
         }
-        let set = match point {
-            Point::In => range.in_point.is_some(),
-            Point::Out => range.out_point.is_some(),
-        };
-        if response.double_clicked() {
-            cx.view.cap_field = None;
-            if set {
-                cx.actions.push(match point {
-                    Point::In => Action::ClearIn,
-                    Point::Out => Action::ClearOut,
-                });
-            }
-        } else if response.clicked() && cx.view.cap_field.as_ref().is_none_or(|f| f.point != point)
-        {
+        // A press opens the field at once; a second press leaves it open. The X resets.
+        if response.clicked() && cx.view.cap_field.as_ref().is_none_or(|f| f.point != point) {
             cx.view.cap_field = Some(CapField::new(&cx.vm.transport, &range, duration, point));
         }
         response.on_hover_text(point.help());
@@ -710,7 +914,7 @@ fn typed_seconds(t: &Transport, current: f64, text: &str) -> Result<f64, Refusal
     };
     let rate = t.frame_rate.filter(|r| r.is_finite() && *r >= 1.0);
     let anchor = rate.zip(parse_timecode(&t.timecode));
-    let Some((rate, here)) = anchor else {
+    let Some((rate, _)) = anchor else {
         let mut parts: Vec<&str> = text.split(':').collect();
         let (secs, millis) = match parts
             .pop()
@@ -760,14 +964,12 @@ fn typed_seconds(t: &Transport, current: f64, text: &str) -> Result<f64, Refusal
         }
         n
     };
-    let first = to_frames(here, nominal, drop);
-    let start = t.position - first as f64 / rate;
-    // `start` is the time of timecode frame 0, so `+N` counts from the start of the file.
-    let file_start = if t.timecode_not_set { 0.0 } else { start };
-    let seconds = if text.starts_with('+') || text.ends_with(['f', 'F']) {
+    // Timecode count of frame index 0, so a typed timecode does not depend on the play position.
+    let first = Frames::of(t).and_then(|f| f.start).unwrap_or(0);
+    let seconds = if text.starts_with('+') || text.ends_with(['f', 'F']) || t.timecode_not_set {
         target as f64 / rate
     } else {
-        file_start + target as f64 / rate
+        (target as i64 - first) as f64 / rate
     };
     Ok(snap_to_frame(t, seconds))
 }
@@ -1232,52 +1434,120 @@ fn paint_hover_tag(ui: &Ui, band: Rect, x: f32, text: String) {
     painter.galley(pos, g, theme::now().text);
 }
 
-/// RESET IN and RESET OUT, in the strip over the to-end readout, only for a point that is set.
-/// They are the same size as the caps so the strip keeps one height.
-fn clear_buttons(ui: &mut Ui, cx: &mut Cx, band: Rect) {
-    if !ui.is_enabled() {
-        return;
-    }
-    let range = cx.vm.range;
-    let mut right = band.right() - theme::SPACE_5;
-    for (label, set, action) in [
-        (
-            labels::RESET_OUT,
-            range.out_point.is_some(),
-            Action::ClearOut,
-        ),
-        (labels::RESET_IN, range.in_point.is_some(), Action::ClearIn),
+/// The hit area of a reset X: the glyph box of a button, a sure target at any display scale.
+const RESET_HIT: f32 = theme::BUTTON_GLYPH_BOX;
+
+/// The hit area of the reset X of each set point. IN's X sits right of the IN cap and OUT's X
+/// left of the OUT cap, so each moves with its flag. When the two would meet between the caps,
+/// they go outside: IN's X left of both caps, OUT's X right of both. An X with no room there,
+/// inside the band and off both caps and the other X, takes the next free place.
+fn reset_geometry(
+    ui: &Ui,
+    band: Rect,
+    track: Rect,
+    range: &Range,
+    duration: f64,
+) -> Vec<(Point, Rect)> {
+    let (_, in_cap) = cap_geometry(ui, band, track, range, duration, Point::In);
+    let (_, out_cap) = cap_geometry(ui, band, track, range, duration, Point::Out);
+    let at = |center: f32| {
+        Rect::from_min_size(
+            Pos2::new(center - RESET_HIT / 2.0, band.top()),
+            Vec2::splat(RESET_HIT),
+        )
+    };
+    // One stroke apart, so an X never touches a cap or the other X.
+    let off = theme::STROKE + RESET_HIT / 2.0;
+    let next = RESET_HIT + theme::STROKE;
+    let left = in_cap.left().min(out_cap.left()) - off;
+    let right = in_cap.right().max(out_cap.right()) + off;
+    let close = in_cap.right() + off + RESET_HIT / 2.0 > out_cap.left() - off - RESET_HIT / 2.0;
+    // Places in order of choice. The last ones are for caps that crowd an end of the band.
+    let in_places = if close {
+        [left, in_cap.right() + off, right, right + next, left - next]
+    } else {
+        [in_cap.right() + off, left, right, right + next, left - next]
+    };
+    let out_places = if close {
+        [right, out_cap.left() - off, left, left - next, right + next]
+    } else {
+        [out_cap.left() - off, right, left, left - next, right + next]
+    };
+    let mut out: Vec<(Point, Rect)> = Vec::new();
+    for (point, set, places) in [
+        (Point::In, range.in_point.is_some(), in_places),
+        (Point::Out, range.out_point.is_some(), out_places),
     ] {
         if !set {
             continue;
         }
-        let g = ui
-            .painter()
-            .layout_no_wrap(label.to_owned(), font(&theme::CAP), theme::now().text);
-        let w = g.size().x + 2.0 * theme::TIMELINE_CAP_PAD_X;
-        let rect = Rect::from_min_size(
-            Pos2::new(right - w, band.top()),
-            Vec2::new(w, theme::TIMELINE_CAP_HEIGHT),
-        );
-        right = rect.left() - theme::SPACE_2;
-        let response = ui.interact(rect, ui.scope_id().with(("clear", label)), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-        let fill = if response.hovered() {
-            theme::now().surface_hover
-        } else {
-            theme::now().surface_control
+        let free = |r: &Rect| {
+            r.left() >= band.left()
+                && r.right() <= band.right()
+                && !r.intersects(in_cap)
+                && !r.intersects(out_cap)
+                && out.iter().all(|(_, o)| !o.intersects(*r))
         };
-        let radius = CornerRadius::same(theme::RADIUS_MARK as u8);
-        ui.painter().rect_filled(rect, radius, fill);
-        crate::widgets::border(ui.painter(), rect, radius, theme::now().edge);
-        ui.painter()
-            .galley(rect.center() - g.size() / 2.0, g, theme::now().text);
+        let rect = places
+            .iter()
+            .map(|c| at(*c))
+            .find(|r| free(r))
+            .unwrap_or_else(|| {
+                let r = at(places[0]);
+                r.translate(Vec2::new(
+                    (band.left() - r.left()).max(0.0) - (r.right() - band.right()).max(0.0),
+                    0.0,
+                ))
+            });
+        out.push((point, rect));
+    }
+    out
+}
+
+/// The key that resets `point`.
+fn reset_key(point: Point) -> String {
+    let alt = labels::alt_modifier();
+    let key = match point {
+        Point::In => labels::KEY_I,
+        Point::Out => labels::KEY_O,
+    };
+    labels::shortcut(&[alt, key])
+}
+
+/// An X beside each set flag, drawn as two strokes in the color of its cap. A press resets that
+/// point. An X under a tag is left out, as its cap is.
+fn reset_marks(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64, tags: &[Rect]) {
+    let enabled = ui.is_enabled();
+    for (point, hit) in reset_geometry(ui, band, track, &cx.vm.range, duration) {
+        let (label, action) = match point {
+            Point::In => (labels::RESET_IN, Action::ClearIn),
+            Point::Out => (labels::RESET_OUT, Action::ClearOut),
+        };
+        let center = Pos2::new(
+            hit.center().x,
+            band.top() + theme::TIMELINE_CAP_HEIGHT / 2.0,
+        );
+        let icon = Rect::from_center_size(center, Vec2::splat(theme::TIMELINE_RESET_ICON));
+        if tags.iter().any(|t| t.intersects(icon)) {
+            continue;
+        }
+        let stroke = Stroke::new(theme::STROKE_THICK, theme::now().accent);
+        let painter = ui.painter();
+        painter.line_segment([icon.left_top(), icon.right_bottom()], stroke);
+        painter.line_segment([icon.left_bottom(), icon.right_top()], stroke);
+        if !enabled {
+            continue;
+        }
+        let response = ui.interact(hit, ui.scope_id().with(("reset", label)), Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         if response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if response.clicked() {
+            cx.view.cap_field = None;
             cx.actions.push(action);
         }
+        response.on_hover_text(format!("{label} ({})", reset_key(point)));
     }
 }
 
@@ -1310,7 +1580,13 @@ pub fn show_with(ui: &mut Ui, cx: &mut Cx, rect: Rect, compact: bool) {
     let capped = has_file && ui.is_enabled() && caps_input(ui, cx, rect, track, duration);
     if has_file && ui.is_enabled() {
         let pointer = ui.input(|i| i.pointer.hover_pos());
+        let on_reset = pointer.is_some_and(|p| {
+            reset_geometry(ui, rect, track, &cx.vm.range, duration)
+                .iter()
+                .any(|(_, r)| r.contains(p))
+        });
         if cx.view.scrub.is_none()
+            && !on_reset
             && let Some(p) = pointer
         {
             {
@@ -1325,7 +1601,8 @@ pub fn show_with(ui: &mut Ui, cx: &mut Cx, rect: Rect, compact: bool) {
             }
         }
         let press_at = hits.first().map(|&i| cx.vm.events[i].start);
-        if !capped {
+        // egui lets the track drag under a click widget: a press on an X is the X's alone.
+        if !capped && !(on_reset && cx.view.scrub.is_none()) {
             let response = interact(ui, cx, track, duration, press_at);
             if cx.view.scrub.is_none() && response.hovered() {
                 hover = pointer.map(|p| p.x);
@@ -1405,7 +1682,7 @@ pub fn show_with(ui: &mut Ui, cx: &mut Cx, rect: Rect, compact: bool) {
             tags.push(tag_layout(ui, rect, track, playhead_x, s, theme::now().text).0);
         }
         paint_caps(ui, rect, track, &cx.vm.range, duration, &tags);
-        clear_buttons(ui, cx, rect);
+        reset_marks(ui, cx, rect, track, duration, &tags);
         cap_field(ui, cx, rect, track, duration);
     }
 

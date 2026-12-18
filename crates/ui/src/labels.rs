@@ -349,8 +349,8 @@ labels! {
         NDI_TRADEMARK = "NDI\u{ae} is a registered trademark of Vizrt NDI AB.";
         HWDEC_NOTE = "Applies at the next open.";
         COLOR_NOTE = "Uses the display profile.";
-        HELP_CAP_IN = "Drag to set IN. Press to type a timecode. Press two times to reset.";
-        HELP_CAP_OUT = "Drag to set OUT. Press to type a timecode. Press two times to reset.";
+        HELP_CAP_IN = "Drag to set IN. Press to type a timecode.";
+        HELP_CAP_OUT = "Drag to set OUT. Press to type a timecode.";
         HELP_PIN = "Keeps the band in view.";
         HELP_SPEED = "Press: next speed. Hold or drag: set the speed on a dial. Press two times: set 1.00\u{00d7}.";
         HELP_CAMERA_MAC = "Open System Settings, then Privacy and Security, then Camera.";
@@ -488,6 +488,15 @@ pub const fn modifier() -> &'static str {
         KEY_CMD
     } else {
         KEY_CTRL
+    }
+}
+
+/// The modifier of the IN and OUT reset keys: Option on macOS, Alt elsewhere.
+pub const fn alt_modifier() -> &'static str {
+    if cfg!(target_os = "macos") {
+        KEY_OPTION
+    } else {
+        KEY_ALT
     }
 }
 

@@ -788,6 +788,8 @@ pub const BUTTON_GLYPH_BOX: f32 = 24.0;
 pub const BUTTON_GLYPH_GAP: f32 = 6.0;
 pub const LIVE_TAG_HEIGHT: f32 = 24.0;
 pub const TIMELINE_BAND_HEIGHT: f32 = 60.0;
+/// The reset X beside a set IN or OUT flag. It fits the 12 px strip.
+pub const TIMELINE_RESET_ICON: f32 = 8.0;
 pub const TRANSPORT_BAND_HEIGHT: f32 = 80.0;
 /// Two caption lines and the 2 x 2 grid of cells with their padding.
 pub const LOUDNESS_SECTION_HEIGHT: f32 = 128.0;
@@ -843,6 +845,7 @@ pub const SIZES: &[(&str, f32)] = &[
     ("button-glyph-gap", BUTTON_GLYPH_GAP),
     ("live-tag-height", LIVE_TAG_HEIGHT),
     ("timeline-band-height", TIMELINE_BAND_HEIGHT),
+    ("timeline-reset-icon", TIMELINE_RESET_ICON),
     ("transport-band-height", TRANSPORT_BAND_HEIGHT),
     ("loudness-section-height", LOUDNESS_SECTION_HEIGHT),
     ("tabs-content-min-height", TABS_CONTENT_MIN_HEIGHT),
