@@ -479,15 +479,17 @@ impl LiveClock {
 
 /// Where the meters move. `TapSession` is one; tests use a counter.
 pub trait MeterSink {
-    fn update(&mut self, now: f64, audio_pts: Option<f64>);
+    /// Advances the meters. True when a value on screen changed, or tap frames still wait for
+    /// their time, so a later update has work.
+    fn update(&mut self, now: f64, audio_pts: Option<f64>) -> bool;
 }
 
 /// One UI update of the meters. Only playing audio moves them: a stopped file has no signal
-/// and no repaint is asked for. Returns true when the window should repaint soon.
+/// and no repaint is asked for. Returns true when the window should repaint soon: a playing
+/// file whose meters are at rest with no new tap data asks for none.
 pub fn step_meters(sink: &mut impl MeterSink, playing: bool, now: f64, pts: Option<f64>) -> bool {
     if !playing {
         return false;
     }
-    sink.update(now, pts);
-    true
+    sink.update(now, pts)
 }

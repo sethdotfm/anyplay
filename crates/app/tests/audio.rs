@@ -104,9 +104,37 @@ struct Counter {
 }
 
 impl MeterSink for Counter {
-    fn update(&mut self, _now: f64, _pts: Option<f64>) {
+    fn update(&mut self, _now: f64, _pts: Option<f64>) -> bool {
         self.updates += 1;
+        true
     }
+}
+
+/// Meters that move only while `moving` says so, as a tap with no new data stays still.
+struct Still {
+    moving: Vec<bool>,
+}
+
+impl MeterSink for Still {
+    fn update(&mut self, _now: f64, _pts: Option<f64>) -> bool {
+        self.moving.remove(0)
+    }
+}
+
+#[test]
+fn meters_wake_only_on_change() {
+    let mut s = Still {
+        moving: vec![true, true, false, false, true],
+    };
+    let wakes: Vec<bool> = (0..5)
+        .map(|i| step_meters(&mut s, true, f64::from(i), Some(0.0)))
+        .collect();
+    // Playing with meters at rest and no new tap data: no wake.
+    assert_eq!(wakes, [true, true, false, false, true]);
+    // A stopped file never wakes, whatever the sink says.
+    let mut s = Still { moving: vec![true] };
+    assert!(!step_meters(&mut s, false, 0.0, None));
+    assert_eq!(s.moving, [true], "not updated while stopped");
 }
 
 #[test]

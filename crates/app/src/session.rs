@@ -239,6 +239,51 @@ pub struct Session {
     live: LiveCtx,
     /// A photo skips the ffprobe header probe: LibRaw or libheif reads its header (SPEC 4.1).
     photo: PhotoCtx,
+    /// Moves when the probe, the photo facts or the open file change.
+    file_generation: u64,
+    /// Moves when anything `file_view` reads changes.
+    generation: u64,
+    /// The inputs, the drop events and the result of the last `file_view` build.
+    view_cache: Option<(ViewInputs, Vec<FaultEvent>, FileView)>,
+}
+
+/// Everything `file_view` builds from, kept to tell a frame that changed nothing.
+#[derive(Clone, Debug, PartialEq)]
+struct ViewInputs {
+    file: u64,
+    display_correction: bool,
+    report: Option<VideoReport>,
+    dropped: u64,
+    player_faults: Vec<PlayerFault>,
+    live_rate: Option<LiveRate>,
+    pair: (u32, u32),
+    measure: Option<MeasureKey>,
+}
+
+/// A measure view without its results copied: the scans are compared by their `Arc`.
+#[derive(Clone, Debug, PartialEq)]
+struct MeasureKey {
+    percent: f32,
+    running: bool,
+    packets: Option<usize>,
+    loudness: Option<usize>,
+    active_picture: Option<anyplay_probe::CropRect>,
+    errors: Vec<String>,
+    range: Option<(f64, f64)>,
+}
+
+impl MeasureKey {
+    fn of(m: &crate::measure::MeasureView) -> Self {
+        Self {
+            percent: m.percent,
+            running: m.running,
+            packets: m.packets.as_ref().map(|p| Arc::as_ptr(p) as usize),
+            loudness: m.loudness.as_ref().map(|l| Arc::as_ptr(l) as usize),
+            active_picture: m.active_picture,
+            errors: m.errors.clone(),
+            range: m.range,
+        }
+    }
 }
 
 struct PhotoCtx {
@@ -327,6 +372,9 @@ impl Session {
                 stream: None,
                 stream_factory: None,
             },
+            file_generation: 0,
+            generation: 0,
+            view_cache: None,
             photo: PhotoCtx {
                 reader: crate::photo::system_reader(),
                 kind: None,
@@ -640,6 +688,7 @@ impl Session {
 
     /// Step 5 of the release steps: what the probe and the jobs gave.
     fn drop_results(&mut self) {
+        self.file_generation += 1;
         self.media = None;
         self.photo.facts = None;
         self.probe_failed = false;
@@ -809,6 +858,7 @@ impl Session {
         {
             self.photo.header = None;
             changed = true;
+            self.file_generation += 1;
             match result {
                 Ok(facts) => self.photo.facts = Some(facts),
                 Err(reason) => {
@@ -823,6 +873,7 @@ impl Session {
         {
             self.header = None;
             changed = true;
+            self.file_generation += 1;
             match result {
                 Ok(media) => {
                     self.time.start = start_timecode(&media);
@@ -970,6 +1021,29 @@ impl Session {
             .and_then(|p| p.extension())
             .map(|e| e.to_string_lossy().into_owned());
         let m = self.measure.as_ref().map(Measure::view);
+        let pair = self
+            .audio
+            .monitor()
+            .and_then(|m| m.pair())
+            .unwrap_or((1, 2));
+        let inputs = ViewInputs {
+            file: self.file_generation,
+            display_correction,
+            report: self.report.clone(),
+            dropped,
+            player_faults,
+            live_rate,
+            pair,
+            measure: m.as_ref().map(MeasureKey::of),
+        };
+        if let Some((old, drops, view)) = &self.view_cache
+            && *old == inputs
+            && drops == self.drops.events()
+        {
+            return view.clone();
+        }
+        self.generation += 1;
+        let player_faults = &inputs.player_faults;
         let packets = m.as_ref().and_then(|m| m.packets.clone());
         let loudness = m.as_ref().and_then(|m| m.loudness.clone());
         let analyzed_range = m.as_ref().and_then(|m| m.range);
@@ -986,11 +1060,7 @@ impl Session {
             scan: packets.as_deref(),
             crop: m.as_ref().and_then(|m| m.active_picture),
             loudness: loudness.as_deref(),
-            pair: self
-                .audio
-                .monitor()
-                .and_then(|m| m.pair())
-                .unwrap_or((1, 2)),
+            pair,
             display_correction,
             extension: ext.as_deref(),
         };
@@ -1004,7 +1074,7 @@ impl Session {
             probe_failed: self.probe_failed,
             color_assumed,
             file_gaps: &file_gaps,
-            player_faults: &player_faults,
+            player_faults,
             measurement_failed: failed,
         });
         let job = match &m {
@@ -1036,7 +1106,7 @@ impl Session {
                         .map(faults::gap_events)
                         .unwrap_or_default(),
                 );
-                e.extend(faults::decode_events(&player_faults));
+                e.extend(faults::decode_events(player_faults));
                 if let Some(s) = loudness.as_deref() {
                     e.extend(faults::scan_clip_events(s));
                 }
@@ -1050,7 +1120,13 @@ impl Session {
         if let Some(f) = &self.photo.facts {
             crate::photo::fill_view(&mut view.tabs, &mut view.fact_strip, f);
         }
+        self.view_cache = Some((inputs, self.drops.events().to_vec(), view.clone()));
         view
+    }
+
+    /// Moves each time `file_view` builds the file view again.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// Waits for release threads, up to `limit` in all (SPEC 10.2: 2 s at window close).
@@ -1610,6 +1686,67 @@ mod tests {
         s.poll();
         assert!(matches!(s.state(), State::Ready { .. }), "{:?}", s.state());
         assert!(!*released.borrow());
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A player whose dropped frame count the test sets.
+    struct Dropping(Rc<std::cell::Cell<u64>>);
+
+    impl Player for Dropping {
+        fn load(&mut self, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn poll(&mut self) -> Vec<PlayerEvent> {
+            Vec::new()
+        }
+        fn picture(&self) -> Option<PictureInfo> {
+            None
+        }
+        fn dropped_frames(&self) -> u64 {
+            self.0.get()
+        }
+        fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
+            None
+        }
+    }
+
+    #[test]
+    fn file_view_rebuilds_only_on_a_new_generation() {
+        let dropped = Rc::new(std::cell::Cell::new(0));
+        let d = dropped.clone();
+        let make: Factory = Box::new(move || Ok(Box::new(Dropping(d.clone())) as Box<dyn Player>));
+        const AVI_MJPEG: &str = r#"{
+            "streams": [{"index": 0, "codec_type": "video", "codec_name": "mjpeg",
+                         "width": 320, "height": 180}],
+            "format": {"format_name": "avi"}
+        }"#;
+        let mut s = Session::with_tools(make, Arc::new(Probe(AVI_MJPEG)), None);
+        let path = temp_avi("generation");
+        s.open(&path);
+        poll_until(&mut s, |s| s.media().is_some());
+        let first = s.file_view(false);
+        let g = s.generation();
+        // A paused frame, again and again: nothing changed, nothing is built.
+        for _ in 0..60 {
+            let again = s.file_view(false);
+            assert_eq!(again.tabs, first.tabs);
+        }
+        assert_eq!(s.generation(), g);
+        // Each input that changes the view moves the generation once.
+        s.file_view(true);
+        assert_eq!(s.generation(), g + 1, "display color correction");
+        s.file_view(true);
+        assert_eq!(s.generation(), g + 1);
+        dropped.set(5);
+        let v = s.file_view(true);
+        assert_eq!(s.generation(), g + 2, "player drops");
+        assert!(!v.events.is_empty(), "{:?}", v.events);
+        s.file_view(true);
+        assert_eq!(s.generation(), g + 2);
+        // A new file.
+        s.open(&path);
+        s.file_view(true);
+        assert!(s.generation() > g + 2);
         let _ = std::fs::remove_file(path);
     }
 }

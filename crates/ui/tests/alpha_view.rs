@@ -420,12 +420,15 @@ fn alpha_switch_and_windowed_scope_overlay_do_not_overlap_at_minimum_width() {
     let mut vm = model(true, AlphaView::Fill);
     vm.scopes.kinds = kinds.to_vec();
     vm.scopes.overlay = true;
-    vm.scopes.data = vec![
+    vm.scopes.data = [
         ScopeData::Waveform(anyplay_scopes::waveform_luma(&f, Matrix::Bt709, 64)),
         ScopeData::Parade(anyplay_scopes::waveform_parade(&f, 64)),
         ScopeData::Vectorscope(anyplay_scopes::vectorscope(&f, Matrix::Bt709)),
         ScopeData::Histogram(Box::new(anyplay_scopes::histogram(&f, Matrix::Bt709))),
-    ];
+    ]
+    .into_iter()
+    .map(std::sync::Arc::new)
+    .collect();
     let regions = Regions::of(Rect::from_min_size(Pos2::ZERO, vec2(MIN[0], MIN[1])));
     // In the top right corner, the nearest place to the switch, and as large as it goes.
     let view = ViewState {

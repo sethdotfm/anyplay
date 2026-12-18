@@ -468,8 +468,9 @@ pub struct ScopesView {
     pub matrix: anyplay_scopes::Matrix,
     /// Range of the picture, from the probe. It sets the code value scale.
     pub range: anyplay_scopes::SignalRange,
-    /// One entry for each scope that is on, once the first frame is binned.
-    pub data: Vec<anyplay_scopes::ScopeData>,
+    /// One entry for each scope that is on, once the first frame is binned. Shared, so the view
+    /// model of each frame does not copy the bins (a parade is about 1.5 MB).
+    pub data: Vec<std::sync::Arc<anyplay_scopes::ScopeData>>,
 }
 
 impl Default for ScopesView {
@@ -491,7 +492,7 @@ impl ScopesView {
     }
 
     pub fn data_of(&self, kind: anyplay_scopes::ScopeKind) -> Option<&anyplay_scopes::ScopeData> {
-        self.data.iter().find(|d| d.kind() == kind)
+        self.data.iter().find(|d| d.kind() == kind).map(|d| &**d)
     }
 
     /// The set with `kind` turned on or off, in the order of the name row. The last one on stays.

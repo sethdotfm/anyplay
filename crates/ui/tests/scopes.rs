@@ -38,7 +38,10 @@ fn model_of(kinds: &[ScopeKind], range: SignalRange) -> ViewModel {
     vm.scopes = ScopesView {
         kinds: kinds.to_vec(),
         range,
-        data: kinds.iter().map(|k| data(*k)).collect(),
+        data: kinds
+            .iter()
+            .map(|k| std::sync::Arc::new(data(*k)))
+            .collect(),
         ..ScopesView::default()
     };
     vm

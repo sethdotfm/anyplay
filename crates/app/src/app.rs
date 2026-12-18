@@ -272,8 +272,17 @@ fn view_model_base(
 ) -> ViewModel {
     let mut vm = ViewModel {
         settings_open,
-        settings: settings.view(devices),
-        shortcuts: crate::keys::shortcut_rows(),
+        // Closed, the panels read only the plain values, so the device lists are left out.
+        settings: if settings_open {
+            settings.view(devices)
+        } else {
+            settings.view(&[])
+        },
+        shortcuts: if settings_open {
+            crate::keys::shortcut_rows()
+        } else {
+            Vec::new()
+        },
         // The meters take the limit of the target, so the true peak events use it too.
         audio: anyplay_ui::model::Audio {
             true_peak_limit_dbtp: settings.target().map_or(
@@ -1144,12 +1153,21 @@ impl eframe::App for AnyPlay {
         }
         self.meters_moving = self.session.tick(self.started.elapsed().as_secs_f64());
 
+        let panels_open = (
+            self.shell.view.settings_open,
+            self.shell.view.shortcuts_open,
+        );
         let mut vm = view_model_for(
             &mut self.session,
-            false,
+            panels_open.0,
             &self.persist.settings,
             &self.audio_devices,
         );
+        if panels_open.1 && vm.shortcuts.is_empty() {
+            vm.shortcuts = crate::keys::shortcut_rows();
+        }
+        // The flag only chose what to build: the panels have always seen it false here.
+        vm.settings_open = false;
         vm.drop = crate::drop::hover(&ctx, || crate::drop::native_pointer(&ctx));
         vm.picture.alpha_view = self.alpha_view;
         vm.settings.lut = self.lut.view();
@@ -1168,6 +1186,15 @@ impl eframe::App for AnyPlay {
             video.and_then(|v| v.color_range.as_deref()),
         );
         let out = self.shell.show(ui, &vm);
+        if panels_open
+            != (
+                self.shell.view.settings_open,
+                self.shell.view.shortcuts_open,
+            )
+        {
+            // A panel opened in this frame drew from the closed view; the next frame fills it.
+            ctx.request_repaint();
+        }
         self.surface.set_scopes_wanted(out.scopes_wanted);
         if !out.scopes_wanted {
             self.scopes.data.clear();
@@ -1182,7 +1209,7 @@ impl eframe::App for AnyPlay {
             }
             // The worker wakes the UI when the bins are made; they show on that frame.
             if let Some(data) = self.binner.take(&what) {
-                self.scopes.data = data;
+                self.scopes.data = data.into_iter().map(Arc::new).collect();
             }
         }
         if out.framing != self.framing {
@@ -1355,6 +1382,53 @@ mod tests {
         // The drop ends the worker.
         drop(binner);
         assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+    }
+
+    #[test]
+    fn scope_data_is_shared_not_copied() {
+        use anyplay_scopes::{Matrix, ScopeKind, TraceMode};
+        let state = anyplay_ui::model::ScopesView {
+            kinds: vec![ScopeKind::Parade],
+            data: bin_scopes(
+                &gray_frame(64, 8),
+                &[ScopeKind::Parade],
+                TraceMode::Mono,
+                Matrix::Bt709,
+            )
+            .into_iter()
+            .map(Arc::new)
+            .collect(),
+            ..Default::default()
+        };
+        // Each frame's view model takes the bins of the state, and copies none.
+        let a = scopes_view(&state, Some("bt709"), Some("tv"));
+        let b = scopes_view(&state, None, None);
+        assert_eq!(a.data.len(), 1);
+        assert!(Arc::ptr_eq(&a.data[0], &state.data[0]));
+        assert!(Arc::ptr_eq(&b.data[0], &state.data[0]));
+    }
+
+    #[test]
+    fn settings_view_builds_only_while_open() {
+        let devices = [crate::settings::AudioDevice {
+            name: "coreaudio/desk".into(),
+            description: "Desk speakers".into(),
+        }];
+        let settings = Settings {
+            hardware_decode: false,
+            ..Settings::default()
+        };
+        let mut session = Session::new(Box::new(|| Err("no player".into())));
+        let closed = view_model_for(&mut session, false, &settings, &devices);
+        assert!(closed.shortcuts.is_empty());
+        let has_device = |vm: &ViewModel| format!("{:?}", vm.settings).contains("Desk speakers");
+        assert!(!has_device(&closed));
+        // The values other panels read stay, such as the drop hint's.
+        assert!(!closed.settings.hardware_decode);
+        let open = view_model_for(&mut session, true, &settings, &devices);
+        assert!(!open.shortcuts.is_empty());
+        assert!(has_device(&open));
+        assert!(!open.settings.hardware_decode);
     }
 
     #[test]
