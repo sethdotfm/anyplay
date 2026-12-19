@@ -52,6 +52,22 @@ pub fn missing_audio_decoder(media: &MediaInfo) -> Option<String> {
     })
 }
 
+/// The reason for CANNOT PLAY THIS FILE when mpv could not start any decoder for a track, as
+/// when the libraries next to the app lack one that `decoders.txt` lists. mpv would play on with
+/// no picture or no sound.
+pub fn decoder_start_failure(prefix: &str, text: &str) -> Option<String> {
+    let what = match prefix {
+        "vd" => "video",
+        "ad" => "audio",
+        _ => return None,
+    };
+    let codec = text
+        .strip_prefix("Failed to initialize a decoder for codec '")?
+        .split('\'')
+        .next()?;
+    Some(format!("no decoder for {what} codec {codec}"))
+}
+
 /// The first track that the build cannot decode, video before audio.
 pub fn missing_decoder(media: &MediaInfo) -> Option<String> {
     missing_video_decoder(media).or_else(|| missing_audio_decoder(media))

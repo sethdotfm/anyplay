@@ -342,6 +342,7 @@ fn view_model_base(
             FailKind::CannotPlay => FaultKind::CannotPlayThisFile,
         };
         picture.error = Some((Fault::new(kind.clone()), f.reason.clone()));
+        picture.error_help = f.help.map(str::to_owned);
         vm.faults.push(Fault::new(kind));
     }
     picture.alpha = session.has_alpha();
@@ -1041,9 +1042,10 @@ impl AnyPlay {
                     if self.trace && self.exit.lock().is_ok_and(|e| e.is_none()) {
                         // The frame that ends the run is the deadline timer, not a repaint cause.
                         eprintln!(
-                            "anyplay-trace frames={} settled-frames={}",
+                            "anyplay-trace frames={} settled-frames={} dropped={}",
                             self.frames,
-                            self.settled_frames.saturating_sub(1)
+                            self.settled_frames.saturating_sub(1),
+                            self.session.dropped_frames()
                         );
                     }
                     self.finish(ctx, 0);
@@ -1134,6 +1136,9 @@ impl eframe::App for AnyPlay {
         }
         let was_opening = matches!(self.session.state(), State::Opening { .. });
         self.session.poll();
+        if let Some(left) = self.session.opening_deadline(Instant::now()) {
+            ctx.request_repaint_after(left);
+        }
         self.session.poll_stream(Instant::now());
         self.session.reap();
         if was_opening

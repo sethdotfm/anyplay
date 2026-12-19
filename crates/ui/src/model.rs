@@ -519,6 +519,8 @@ pub struct Picture {
     pub aspect: f32,
     /// Error text in the picture area: a fault and one line of reason (SPEC 7.14).
     pub error: Option<(Fault, String)>,
+    /// What the operator can do about the error, under the reason.
+    pub error_help: Option<String>,
     /// The video track has an alpha channel (SPEC 7.15). The ALPHA VIEW control shows only then.
     pub alpha: bool,
     pub alpha_view: AlphaView,
@@ -531,6 +533,7 @@ impl Default for Picture {
         Self {
             aspect: 16.0 / 9.0,
             error: None,
+            error_help: None,
             alpha: false,
             alpha_view: AlphaView::Fill,
             guides: false,

@@ -38,19 +38,48 @@ pub struct Failure {
     pub kind: FailKind,
     /// One line from the OS or mpv. Never empty.
     pub reason: String,
+    /// What the operator can do about it, when the reason is one that AnyPlay knows.
+    pub help: Option<&'static str>,
 }
 
 impl Failure {
     pub fn new(kind: FailKind, reason: impl Into<String>) -> Self {
         let reason = reason.into();
+        let reason = if reason.is_empty() {
+            "no reason given".into()
+        } else {
+            reason
+        };
         Self {
             kind,
-            reason: if reason.is_empty() {
-                "no reason given".into()
-            } else {
-                reason
-            },
+            help: help_for(&reason),
+            reason,
         }
+    }
+}
+
+/// The reason of a decoder that failed on this many frames before the first picture.
+const DECODE_FAIL_FRAMES: usize = 12;
+/// A file with no picture this long after the open fails, so it never waits with no message.
+/// Long enough for a slow share and an 8K intra frame.
+pub const NO_PICTURE_WAIT: Duration = Duration::from_secs(20);
+
+/// The help line for a reason. Reasons from mpv are its `mpv_error_string` texts.
+pub fn help_for(reason: &str) -> Option<&'static str> {
+    use anyplay_ui::labels as l;
+    let r = reason.to_ascii_lowercase();
+    if r.starts_with("no decoder for") {
+        Some(l::HELP_NO_DECODER)
+    } else if r.contains("decoder failed on") {
+        Some(l::HELP_DECODE_FAILED)
+    } else if r.starts_with("no picture after") {
+        Some(l::HELP_NO_PICTURE)
+    } else if r.contains("no audio or video data played") || r.contains("nothing to play") {
+        Some(l::HELP_NOTHING_PLAYED)
+    } else if r.contains("unrecognized file format") {
+        Some(l::HELP_UNKNOWN_FORMAT)
+    } else {
+        None
     }
 }
 
@@ -783,15 +812,72 @@ impl Session {
         }
     }
 
+    /// SPEC 2: the tabs keep the header probe after a failure, so a probe that has not answered
+    /// keeps running. Close and the next open release it.
     fn fail(&mut self, path: PathBuf, failure: Failure) {
+        let (header, media) = (self.header.take(), self.media.take());
         self.release();
+        self.header = header;
+        self.media = media;
         self.state = State::Failed { path, failure };
+    }
+
+    /// A file that is still opening fails when its decoder fails on every frame, or when no
+    /// picture comes in `NO_PICTURE_WAIT`. Photos develop on their own thread and are not timed.
+    fn check_opening(&mut self, now: Instant) -> bool {
+        let State::Opening { path } = &self.state else {
+            return false;
+        };
+        let path = path.clone();
+        let Some(player) = self.player.as_ref() else {
+            return false;
+        };
+        let decode_faults = player
+            .faults()
+            .iter()
+            .filter(|f| f.kind == faults::PlayerFaultKind::Decode)
+            .count();
+        let codec = self
+            .media
+            .as_ref()
+            .and_then(|m| m.video_tracks().next())
+            .and_then(|t| t.codec_name.clone());
+        let reason = if decode_faults >= DECODE_FAIL_FRAMES {
+            match codec {
+                Some(c) => format!("the {c} decoder failed on {decode_faults} frames"),
+                None => format!("the video decoder failed on {decode_faults} frames"),
+            }
+        } else if self.photo.kind.is_none()
+            && self.opened_at.is_some_and(|t| now - t >= NO_PICTURE_WAIT)
+        {
+            format!("no picture after {} s", NO_PICTURE_WAIT.as_secs())
+        } else {
+            return false;
+        };
+        self.fail(path, Failure::new(FailKind::CannotPlay, reason));
+        true
+    }
+
+    /// How long until `check_opening` must run again with no event, while a file opens.
+    pub fn opening_deadline(&self, now: Instant) -> Option<Duration> {
+        match (&self.state, self.opened_at) {
+            (State::Opening { .. }, Some(t)) if self.photo.kind.is_none() => {
+                Some((t + NO_PICTURE_WAIT).saturating_duration_since(now))
+            }
+            _ => None,
+        }
     }
 
     /// Reads the player's events and moves the state. Returns true when the state changed.
     pub fn poll(&mut self) -> bool {
         let mut changed = self.poll_info();
         changed |= self.poll_access();
+        changed |= self.poll_player();
+        changed | self.check_opening(Instant::now())
+    }
+
+    fn poll_player(&mut self) -> bool {
+        let mut changed = false;
         let Some(player) = self.player.as_mut() else {
             return changed;
         };
@@ -892,6 +978,7 @@ impl Session {
                         p.keep_alpha();
                     }
                     if let Some(reason) = faults::missing_decoder(&media)
+                        && !matches!(self.state, State::Failed { .. })
                         && let Some(path) = self.path().map(Path::to_path_buf)
                     {
                         // mpv would play the sound over a blank picture, or the picture with no sound.
@@ -993,6 +1080,11 @@ impl Session {
             .iter()
             .map(|(k, _)| Fault::new(k.clone()))
             .collect()
+    }
+
+    /// Frames the player dropped since the last RESET, for the trace log.
+    pub fn dropped_frames(&self) -> u64 {
+        self.player.as_ref().map_or(0, |p| p.dropped_frames())
     }
 
     pub fn media(&self) -> Option<&MediaInfo> {
@@ -1663,6 +1755,157 @@ mod tests {
             Session::with_tools(make, Arc::new(Probe(json)), None),
             released,
         )
+    }
+
+    const MP4_H264: &str = r#"{
+        "streams": [
+            {"index": 0, "codec_type": "video", "codec_name": "h264", "width": 320, "height": 180},
+            {"index": 1, "codec_type": "audio", "codec_name": "aac", "channels": 2}
+        ],
+        "format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2"}
+    }"#;
+
+    /// A player that sends `events` on its first poll and reports `decode_faults` decode faults.
+    struct Scripted {
+        events: Vec<PlayerEvent>,
+        decode_faults: usize,
+    }
+
+    impl Player for Scripted {
+        fn load(&mut self, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn poll(&mut self) -> Vec<PlayerEvent> {
+            std::mem::take(&mut self.events)
+        }
+        fn picture(&self) -> Option<PictureInfo> {
+            None
+        }
+        fn faults(&self) -> Vec<PlayerFault> {
+            (0..self.decode_faults)
+                .map(|_| PlayerFault {
+                    kind: faults::PlayerFaultKind::Decode,
+                    time: 0.0,
+                    text: "Error while decoding frame!".into(),
+                })
+                .collect()
+        }
+        fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
+            None
+        }
+    }
+
+    fn scripted(events: Vec<PlayerEvent>, decode_faults: usize) -> Session {
+        let mut events = Some(events);
+        let make: Factory = Box::new(move || {
+            Ok(Box::new(Scripted {
+                events: events.take().unwrap_or_default(),
+                decode_faults,
+            }) as Box<dyn Player>)
+        });
+        Session::with_tools(make, Arc::new(Probe(MP4_H264)), None)
+    }
+
+    fn failure(s: &Session) -> Failure {
+        match s.state() {
+            State::Failed { failure, .. } => failure.clone(),
+            other => panic!("not failed: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn failure_keeps_the_file_facts_and_says_what_to_do() {
+        let path = temp_avi("nothing-played");
+        let mut s = scripted(
+            vec![PlayerEvent::PlaybackFailed(
+                "no audio or video data played".into(),
+            )],
+            0,
+        );
+        s.open(&path);
+        poll_until(&mut s, |s| matches!(s.state(), State::Failed { .. }));
+        assert_eq!(
+            failure(&s).help,
+            Some(anyplay_ui::labels::HELP_NOTHING_PLAYED)
+        );
+        // The probe outlives the player, so the tabs and the fact strip still fill.
+        poll_until(&mut s, |s| s.media().is_some());
+        assert!(matches!(s.state(), State::Failed { .. }));
+        let vm = crate::app::view_model(&mut s, false);
+        assert_eq!(
+            vm.picture.error_help.as_deref(),
+            Some(anyplay_ui::labels::HELP_NOTHING_PLAYED)
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn decode_errors_before_the_first_picture_fail_with_the_codec() {
+        let path = temp_avi("decode-fails");
+        let mut s = scripted(Vec::new(), DECODE_FAIL_FRAMES);
+        s.open(&path);
+        // The codec name comes from the probe, so wait for it before the first check.
+        poll_until(&mut s, |s| {
+            s.media().is_some() || matches!(s.state(), State::Failed { .. })
+        });
+        poll_until(&mut s, |s| matches!(s.state(), State::Failed { .. }));
+        let f = failure(&s);
+        assert_eq!(f.kind, FailKind::CannotPlay);
+        assert!(
+            f.reason.contains("decoder failed on 12 frames"),
+            "{}",
+            f.reason
+        );
+        assert_eq!(f.help, Some(anyplay_ui::labels::HELP_DECODE_FAILED));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_file_with_no_picture_fails_after_the_wait() {
+        let path = temp_avi("no-picture");
+        let mut s = scripted(Vec::new(), 0);
+        s.open(&path);
+        s.poll();
+        assert!(matches!(s.state(), State::Opening { .. }));
+        let now = Instant::now();
+        assert!(
+            s.opening_deadline(now)
+                .is_some_and(|d| d <= NO_PICTURE_WAIT)
+        );
+        s.opened_at = Some(now - NO_PICTURE_WAIT);
+        s.poll();
+        let f = failure(&s);
+        assert_eq!(f.reason, "no picture after 20 s");
+        assert_eq!(f.help, Some(anyplay_ui::labels::HELP_NO_PICTURE));
+        assert_eq!(s.opening_deadline(now), None);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn decoder_start_failure_names_the_codec() {
+        let r = faults::decoder_start_failure(
+            "vd",
+            "Failed to initialize a decoder for codec 'notchlc'.",
+        );
+        assert_eq!(r.as_deref(), Some("no decoder for video codec notchlc"));
+        assert_eq!(
+            help_for(&r.unwrap()),
+            Some(anyplay_ui::labels::HELP_NO_DECODER)
+        );
+        let r =
+            faults::decoder_start_failure("ad", "Failed to initialize a decoder for codec 'opus'.");
+        assert_eq!(r.as_deref(), Some("no decoder for audio codec opus"));
+        assert_eq!(
+            faults::decoder_start_failure("vd", "Selected decoder: h264"),
+            None
+        );
+        assert_eq!(
+            faults::decoder_start_failure(
+                "cplayer",
+                "Failed to initialize a decoder for codec 'x'."
+            ),
+            None
+        );
     }
 
     fn poll_until(s: &mut Session, done: impl Fn(&Session) -> bool) {

@@ -454,6 +454,12 @@ impl Player for MpvPlayer {
                 s.last = now;
                 s.seek_seen |= matches!(ev, Event::Seek);
             }
+            if let Event::Log(line) = &ev
+                && self.live.is_none()
+                && let Some(reason) = crate::faults::decoder_start_failure(&line.prefix, &line.text)
+            {
+                out.push(PlayerEvent::PlaybackFailed(reason));
+            }
             if let Some(f) = self.tracker.observe(&ev)
                 && self.faults.len() < MAX_FAULTS
                 && !(self.tap_settle.is_some() && matches!(f, LogFault::Decode(_)))

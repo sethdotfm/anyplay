@@ -43,7 +43,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         return;
     };
     let label = fault.label();
-    let help = permission_help(&fault.kind, Os::current());
+    let help = permission_help(&fault.kind, Os::current()).or(cx.vm.picture.error_help.as_deref());
     let mut lines: Vec<(&str, FontId, Color32)> = vec![(
         label.as_str(),
         scaled(&theme::LABEL, theme::ERROR_LABEL_SCALE),

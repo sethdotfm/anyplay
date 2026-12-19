@@ -418,3 +418,8 @@ high
 smooth
 shows
 decoded
+# File error help lines (SPEC 9)
+different
+damaged
+source
+gave

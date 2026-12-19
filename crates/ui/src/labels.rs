@@ -355,6 +355,11 @@ labels! {
         HELP_CAP_OUT = "Drag to set OUT. Press to type a timecode.";
         HELP_PIN = "Keeps the band in view.";
         HELP_SPEED = "Press: next speed. Hold or drag: set the speed on a dial. Press two times: set 1.00\u{00d7}.";
+        HELP_NO_DECODER = "This build cannot decode the codec. Make the file again in a different codec.";
+        HELP_DECODE_FAILED = "The file is damaged, or this build cannot read the format. Try the file in the source app.";
+        HELP_NO_PICTURE = "The video track gave no picture. Try the file in the source app.";
+        HELP_NOTHING_PLAYED = "AnyPlay found no audio or video in this file to play.";
+        HELP_UNKNOWN_FORMAT = "AnyPlay cannot read this file format. Use a video, audio or photo file.";
         HELP_CAMERA_MAC = "Open System Settings, then Privacy and Security, then Camera.";
         HELP_CAMERA_WINDOWS = "Open Settings, then Privacy and security, then Camera.";
         HELP_AUDIO_INPUT_MAC = "Open System Settings, then Privacy and Security, then Microphone.";
