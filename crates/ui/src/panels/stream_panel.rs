@@ -151,10 +151,18 @@ pub fn reason(error: &StreamError) -> String {
 
 /// Draws the panel under `anchor` (the OPEN button) when it is open.
 pub fn show(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
+    let ctx = ui.ctx().clone();
+    let shown = egui::Id::NULL.with("stream_panel_shown");
     if !cx.view.stream_form.open {
+        ctx.data_mut(|d| d.remove::<()>(shown));
         return;
     }
-    let ctx = ui.ctx().clone();
+    // The URL field takes the keyboard on the first frame the panel shows.
+    let first = ctx.data_mut(|d| {
+        let first = d.get_temp::<()>(shown).is_none();
+        d.insert_temp(shown, ());
+        first
+    });
     if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         close(cx);
         return;
@@ -179,7 +187,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
                         theme::SETTINGS_PANEL_WIDTH - 2.0 * (theme::SPACE_6 + theme::STROKE);
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     ui.set_width(inner);
-                    rows(ui, cx, inner);
+                    rows(ui, cx, inner, first);
                 })
                 .response
                 .rect
@@ -203,14 +211,17 @@ fn close(cx: &mut Cx) {
     form.error = None;
 }
 
-fn rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
+fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, focus_url: bool) {
     let form = &mut cx.view.stream_form;
-    row(ui, width, labels::URL, |ui, w| {
+    wide_row(ui, width, labels::URL, |ui, w| {
         let before = form.url.clone();
-        ui.add_sized(
+        let field = ui.add_sized(
             vec2(w, theme::CONTROL_H),
             TextEdit::singleline(&mut form.url).font(font(&theme::DATA)),
         );
+        if focus_url {
+            field.request_focus();
+        }
         if form.url != before {
             form.error = None;
         }
@@ -316,11 +327,15 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
             .galley(rect.min, galley, theme::now().status_error);
     }
     let (rect, _) = ui.allocate_exact_size(vec2(width, theme::CONTROL_H), Sense::hover());
-    let submit = Rect::from_min_size(rect.min, vec2(width, theme::CONTROL_H));
+    let w = crate::widgets::button::compact_width(ui, labels::OPEN_STREAM);
+    let submit = Rect::from_min_size(
+        pos2(rect.right() - w, rect.top()),
+        vec2(w, theme::CONTROL_H),
+    );
     let pressed = at(ui, submit, |ui| {
         Button::new(labels::OPEN_STREAM)
             .size(Size::Compact)
-            .width(width)
+            .width(w)
             .show(ui)
             .pressed
     });
@@ -357,17 +372,31 @@ fn caption(ui: &mut Ui, width: f32, text: &str) {
 
 /// One row: the name at the left, the control in the right column, a divider under.
 fn row(ui: &mut Ui, width: f32, name: &str, control: impl FnOnce(&mut Ui, f32)) {
+    row_with(ui, width, name, false, control);
+}
+
+/// A row whose control takes all the width the name leaves, as a URL needs.
+fn wide_row(ui: &mut Ui, width: f32, name: &str, control: impl FnOnce(&mut Ui, f32)) {
+    row_with(ui, width, name, true, control);
+}
+
+fn row_with(ui: &mut Ui, width: f32, name: &str, wide: bool, control: impl FnOnce(&mut Ui, f32)) {
     let height = theme::CONTROL_H + 2.0 * theme::SPACE_4;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let galley =
         ui.painter()
             .layout_no_wrap(name.to_owned(), font(&theme::SEGMENT), theme::now().text);
+    let name_w = galley.size().x;
     ui.painter().galley(
         pos2(rect.left(), rect.center().y - galley.size().y / 2.0),
         galley,
         theme::now().text,
     );
-    let w = theme::SETTINGS_CONTROL_WIDTH;
+    let w = if wide {
+        width - name_w - theme::SPACE_4
+    } else {
+        theme::SETTINGS_CONTROL_WIDTH
+    };
     let column = Rect::from_min_max(pos2(rect.right() - w, rect.top()), rect.max);
     at(ui, column, |ui| control(ui, w));
     ui.painter().hline(

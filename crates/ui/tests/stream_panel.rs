@@ -72,6 +72,31 @@ fn opened(h: &Harness<'_, Panel>) -> Vec<anyplay_stream::StreamSpec> {
 }
 
 #[test]
+fn open_stream_panel_focuses_a_wide_url_field() {
+    let mut h = bar(testing::empty());
+    open_panel(&mut h);
+    let url = h
+        .query_all_by_role(Role::TextInput)
+        .next()
+        .expect("the URL field");
+    assert!(url.is_focused(), "the URL field has the keyboard");
+    let field = url.rect();
+    let submit = h.get_by_label(labels::OPEN_STREAM).rect();
+    assert!(
+        field.width() > theme::SETTINGS_CONTROL_WIDTH,
+        "the URL field is wider than a settings control: {field:?}"
+    );
+    assert!(
+        submit.width() < field.width() / 2.0,
+        "OPEN STREAM is its own width, not the panel's: {submit:?}"
+    );
+    assert!(
+        (submit.right() - field.right()).abs() < 1.0,
+        "OPEN STREAM sits at the right"
+    );
+}
+
+#[test]
 fn open_menu_lists_open_stream() {
     let mut h = bar(testing::empty());
     open_panel(&mut h);
