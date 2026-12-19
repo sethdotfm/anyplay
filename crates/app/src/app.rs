@@ -71,6 +71,8 @@ pub struct AnyPlay {
     /// File drag lines for the trace log.
     drop_trace: crate::drop::DropTrace,
     trace_printed: bool,
+    /// The fullscreen state the last pass saw, for [`release_keys_on_fullscreen_change`].
+    was_fullscreen: Option<bool>,
     alpha_view: AlphaView,
     /// The zoom and pan that the player was last given.
     framing: anyplay_ui::panels::picture::Framing,
@@ -640,6 +642,7 @@ impl AnyPlay {
             trace: std::env::var_os("ANYPLAY_TRACE").is_some_and(|v| !v.is_empty() && v != "0"),
             drop_trace: crate::drop::DropTrace::default(),
             trace_printed: false,
+            was_fullscreen: None,
             alpha_view: persist.settings.alpha_view,
             framing: anyplay_ui::panels::picture::Framing::default(),
             guides: false,
@@ -1082,6 +1085,11 @@ impl AnyPlay {
 }
 
 impl eframe::App for AnyPlay {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        let down = ctx.input(|i| i.keys_down.clone());
+        release_keys_on_fullscreen_change(&mut self.was_fullscreen, raw_input, down);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.frames += 1;
@@ -1295,6 +1303,35 @@ pub fn fullscreen_commands(on: bool) -> Vec<egui::ViewportCommand> {
     } else {
         vec![egui::ViewportCommand::Fullscreen(false), min(MIN_WINDOW)]
     }
+}
+
+/// macOS drops the key-up of a key held as the fullscreen animation starts, and egui then reads
+/// the next press of that key as a repeat, which the toggle ignores. So a fullscreen change
+/// releases every key egui holds down, before this pass's own key events.
+pub fn release_keys_on_fullscreen_change(
+    was: &mut Option<bool>,
+    raw_input: &mut egui::RawInput,
+    down: impl IntoIterator<Item = egui::Key>,
+) {
+    let now = raw_input
+        .viewports
+        .get(&raw_input.viewport_id)
+        .and_then(|v| v.fullscreen);
+    let changed = was.is_some() && now.is_some() && *was != now;
+    if now.is_some() {
+        *was = now;
+    }
+    if !changed {
+        return;
+    }
+    let releases = down.into_iter().map(|key| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    raw_input.events.splice(0..0, releases);
 }
 
 /// Without an icon eframe shows its own egui logo.
