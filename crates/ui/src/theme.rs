@@ -56,8 +56,8 @@ pub const AP_ALPHA_WHITE: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
 pub const AP_ALPHA_GRAY: Color32 = Color32::from_rgb(0x80, 0x80, 0x80);
 pub const AP_ALPHA_TILE_LIGHT: Color32 = Color32::from_rgb(0x8c, 0x8c, 0x8c);
 pub const AP_ALPHA_TILE_DARK: Color32 = Color32::from_rgb(0x59, 0x59, 0x59);
-/// Caption text colors: picture content that mpv draws, not chrome, so they do not follow the theme.
-/// The 608 set. They are not in `COLORS` until DESIGN.md lists them (design owner's call).
+/// Caption text colors: picture content that mpv draws, not chrome, so they do not follow the
+/// theme and may have a hue. The 608 set.
 pub const AP_CAPTION_WHITE: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
 pub const AP_CAPTION_YELLOW: Color32 = Color32::from_rgb(0xff, 0xff, 0x00);
 pub const AP_CAPTION_GREEN: Color32 = Color32::from_rgb(0x00, 0xff, 0x00);
@@ -122,7 +122,16 @@ pub const COLORS: &[(&str, Color32)] = &[
     ("ap-alpha-gray", AP_ALPHA_GRAY),
     ("ap-alpha-tile-light", AP_ALPHA_TILE_LIGHT),
     ("ap-alpha-tile-dark", AP_ALPHA_TILE_DARK),
+    ("ap-caption-white", AP_CAPTION_WHITE),
+    ("ap-caption-yellow", AP_CAPTION_YELLOW),
+    ("ap-caption-green", AP_CAPTION_GREEN),
+    ("ap-caption-cyan", AP_CAPTION_CYAN),
+    ("ap-caption-box", AP_CAPTION_BOX),
 ];
+
+/// Picture colors that may have a hue: mpv draws them on the picture, so the chrome rule skips them.
+pub const PICTURE_CHROMA_COLORS: &[&str] =
+    &["ap-caption-yellow", "ap-caption-green", "ap-caption-cyan"];
 
 /// Colors allowed to have a hue: the accent and the status set with their lamps.
 pub const CHROMA_COLORS: &[&str] = &[

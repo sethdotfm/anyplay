@@ -370,6 +370,9 @@ fn chroma(c: Color32) -> u8 {
 #[test]
 fn theme_only_status_colors_have_a_hue() {
     for (name, c) in theme::COLORS {
+        if theme::PICTURE_CHROMA_COLORS.contains(name) {
+            continue;
+        }
         if theme::CHROMA_COLORS.contains(name) {
             assert!(chroma(*c) > 24, "{name} is listed as chroma but is neutral");
         } else {
@@ -384,6 +387,34 @@ fn theme_only_status_colors_have_a_hue() {
             theme::COLORS.iter().any(|(n, _)| n == name),
             "{name} is not a token"
         );
+    }
+}
+
+#[test]
+fn caption_tokens_are_in_both_files() {
+    let fm = front_matter();
+    let colors = group(&fm, "colors");
+    let want = [
+        ("ap-caption-white", theme::AP_CAPTION_WHITE),
+        ("ap-caption-yellow", theme::AP_CAPTION_YELLOW),
+        ("ap-caption-green", theme::AP_CAPTION_GREEN),
+        ("ap-caption-cyan", theme::AP_CAPTION_CYAN),
+        ("ap-caption-box", theme::AP_CAPTION_BOX),
+    ];
+    for (name, value) in want {
+        let listed = colors
+            .get(name)
+            .unwrap_or_else(|| panic!("DESIGN.md has no {name}"));
+        assert_eq!(parse_hex(listed), value, "{name}");
+        assert!(
+            theme::COLORS.iter().any(|(n, v)| *n == name && *v == value),
+            "theme::COLORS has no {name}"
+        );
+    }
+    // Picture colors with a hue are caption colors only, and each is a token.
+    for name in theme::PICTURE_CHROMA_COLORS {
+        assert!(name.starts_with("ap-caption-"), "{name}");
+        assert!(colors.contains_key(*name), "{name}");
     }
 }
 
