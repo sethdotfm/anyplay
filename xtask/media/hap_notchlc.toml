@@ -1,0 +1,39 @@
+# The HAP variants and NotchLC: the GPU codecs of media servers. The pinned build only decodes.
+# HAP Alpha and HAP Q come from the reference ffmpeg's hap encoder, like hap.mov in codecs.toml.
+# HAP needs a height that is a multiple of 16 (DXT blocks of 4 and a 4x4 chunk grid).
+
+# HAP Alpha (DXT5): the alpha plane is opaque on the left half, a quarter on the right.
+[[file]]
+name = "hap_alpha.mov"
+duration_s = 2.0
+video_size = "160x96"
+alpha = true
+args = ["-c:v", "hap", "-format", "hap_alpha", "-pix_fmt", "rgba"]
+
+[file.expect]
+codec = "hap"
+frame_count = 50
+frame_rate = "25/1"
+
+# HAP Q (scaled YCoCg in DXT5), for a higher picture quality.
+[[file]]
+name = "hap_q.mov"
+duration_s = 2.0
+video_size = "160x96"
+args = ["-c:v", "hap", "-format", "hap_q", "-chunks", "4"]
+
+[file.expect]
+codec = "hap"
+frame_count = 50
+frame_rate = "25/1"
+
+# FFmpeg has no NotchLC encoder, so this one file comes from FFmpeg's FATE sample suite
+# (ADR 0010): a 12-bit 4:4:4 picture with an alpha ramp, one frame.
+[[file]]
+name = "notchlc.mov"
+fetch = "https://fate-suite.ffmpeg.org/notchlc/alpha-ramp.mov"
+sha256 = "9901b098aad823d2502a2e5b0b25f89143e4c4d4aebbf4b743bc8ec5e59fb85e"
+
+[file.expect]
+codec = "notchlc"
+frame_count = 1

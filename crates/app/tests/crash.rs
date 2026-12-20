@@ -168,7 +168,13 @@ fn mpv_log_removed_after_close() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(first, "no first frame");
-    let text = fs::read_to_string(&log).expect("mpv writes its log while the file is open");
+    // mpv writes the log from its own thread, so the line can land just after the first frame.
+    let end = Instant::now() + Duration::from_secs(3);
+    let mut text = String::new();
+    while !text.contains("prores422hq.mov") && Instant::now() < end {
+        text = fs::read_to_string(&log).expect("mpv writes its log while the file is open");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     assert!(text.contains("prores422hq.mov"), "the log names the file");
     if let Some(h) = Box::new(p).release() {
         h.join().unwrap();

@@ -132,6 +132,7 @@ pub const FORMATS: &[Format] = &[
     ),
     video("FFV1", &["ffv1"], &["ffv1"]),
     video("HAP", &["hap"], &["hap"]),
+    video("NotchLC", &["notchlc"], &["notchlc"]),
     video("CineForm", &["cfhd"], &["cfhd"]),
     video("QuickTime Animation", &["qtrle"], &["qtrle"]),
     video("JPEG 2000", &["jpeg2000"], &["jpeg2000"]),
@@ -413,6 +414,19 @@ mod tests {
         }
         for f in FORMATS.iter().filter(|f| f.decoders.is_empty()) {
             assert!(f.codecs.is_empty(), "{} names a codec, no decoder", f.name);
+        }
+    }
+
+    /// The GPU codecs of media servers: HAP (all variants share one decoder) and NotchLC.
+    #[test]
+    fn format_table_lists_hap_and_notchlc() {
+        let video = video_codecs();
+        for c in ["hap", "notchlc"] {
+            assert!(video.contains(&c), "{c}");
+        }
+        let built = build_decoders();
+        for d in ["hap", "notchlc"] {
+            assert!(built.iter().any(|b| b.decoder == d), "{d} not built");
         }
     }
 

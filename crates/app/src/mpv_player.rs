@@ -44,6 +44,8 @@ pub struct MpvPlayer {
     window: Option<Window>,
     first_frame_sent: bool,
     tap_due: bool,
+    /// Open from the tap start until mpv has settled after the seek that follows it.
+    tap_settle: Option<TapSettle>,
     ballistics: anyplay_meters::model::Ballistics,
     loaded_due: bool,
     /// Held until the render context exists.
@@ -78,6 +80,19 @@ pub struct MpvPlayer {
 }
 
 const MAX_FAULTS: usize = 200;
+
+/// No seek or restart event for this long (seconds) ends the settle window.
+const SETTLE_QUIET: f64 = 0.15;
+/// The window never stays open longer than this, so a real fault is not hidden for good.
+const SETTLE_MAX: f64 = 2.0;
+
+/// The time of the tap start and of the last event that mpv sent while it reselected the track.
+#[derive(Clone, Copy)]
+struct TapSettle {
+    started: f64,
+    last: f64,
+    seek_seen: bool,
+}
 
 fn complete(r: &VideoReport) -> bool {
     let c = &r.color;
@@ -220,6 +235,7 @@ impl MpvPlayer {
             window: None,
             first_frame_sent: false,
             tap_due: false,
+            tap_settle: None,
             ballistics: Default::default(),
             loaded_due: false,
             pending_load: None,
@@ -301,6 +317,35 @@ impl MpvPlayer {
         }
         self.tapped = tracks.to_vec();
         self.sync_audio();
+        self.restart_decoding();
+    }
+
+    /// Setting `lavfi-complex` makes mpv reselect the audio track. mpv's Matroska demuxer then
+    /// does a refresh seek, and the video decoder gets frames without their keyframe: a file
+    /// with one keyframe loses every frame. A seek to the current position restarts decoding
+    /// at the keyframe. The decode warnings of the lost frames are not the file's fault, so
+    /// `poll` drops them while `tap_settle` is open. They reach `poll` after the events that
+    /// follow them in time, so the window closes on quiet, not on the first restart.
+    fn restart_decoding(&mut self) {
+        if self.tap.is_none() || self.live.is_some() {
+            return;
+        }
+        let Some(pos) = self.core.property_f64("time-pos") else {
+            return;
+        };
+        let now = self.t0.elapsed().as_secs_f64();
+        let seek = format!("{:.6}", pos.max(0.0));
+        if self
+            .core
+            .command(&["seek", &seek, "absolute+exact"])
+            .is_ok()
+        {
+            self.tap_settle = Some(TapSettle {
+                started: now,
+                last: now,
+                seek_seen: false,
+            });
+        }
     }
 
     /// A change of the active track. Before the track list the pick waits for the tap's start.
@@ -416,8 +461,21 @@ impl Player for MpvPlayer {
                     out.push(PlayerEvent::LiveFailed(e));
                 }
             }
+            if let Some(s) = self.tap_settle.as_mut()
+                && matches!(
+                    ev,
+                    Event::Seek
+                        | Event::PlaybackRestart
+                        | Event::AudioReconfig
+                        | Event::VideoReconfig
+                )
+            {
+                s.last = now;
+                s.seek_seen |= matches!(ev, Event::Seek);
+            }
             if let Some(f) = self.tracker.observe(&ev)
                 && self.faults.len() < MAX_FAULTS
+                && !(self.tap_settle.is_some() && matches!(f, LogFault::Decode(_)))
             {
                 let time = self.core.watched_f64("time-pos").unwrap_or(0.0).max(0.0);
                 self.faults.push(match f {
@@ -478,6 +536,12 @@ impl Player for MpvPlayer {
                 }
                 _ => {}
             }
+        }
+        // The queue is empty here, so the logs of the events above have been read.
+        if let Some(s) = self.tap_settle
+            && ((s.seek_seen && now - s.last > SETTLE_QUIET) || now - s.started > SETTLE_MAX)
+        {
+            self.tap_settle = None;
         }
         if let Some(l) = self.live.as_mut() {
             let core = &self.core;
