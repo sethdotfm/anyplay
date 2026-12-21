@@ -12,7 +12,8 @@ use anyplay_player::live::{LiveRequest, OPEN_TIMEOUT, Permissions};
 use anyplay_player::srt::SrtReceiver;
 use anyplay_player::stream::StreamRequest;
 use anyplay_player::video_info::{
-    DropCounter, Fault as LogFault, FaultTracker, LiveRate, RateMeter, VideoReport, read_video_info,
+    DropCounter, Fault as LogFault, FaultTracker, LiveRate, RateMeter, ShownRate, VideoReport,
+    read_video_info,
 };
 use anyplay_player::{
     Core, Event, Options, TapSession, TrackKind, Transport, Watched, watch_for_display,
@@ -59,6 +60,7 @@ pub struct MpvPlayer {
     report_reads: ReportReads,
     drops: DropCounter,
     rate: RateMeter,
+    shown: ShownRate,
     tracker: FaultTracker,
     /// Capped: a file that fails on every frame must not grow this without bound.
     faults: Vec<PlayerFault>,
@@ -273,6 +275,7 @@ impl MpvPlayer {
             report_reads: ReportReads::default(),
             drops: DropCounter::default(),
             rate: RateMeter::default(),
+            shown: ShownRate::default(),
             tracker: FaultTracker::default(),
             faults: Vec::new(),
             t0: Instant::now(),
@@ -609,12 +612,9 @@ impl Player for MpvPlayer {
             let target = self
                 .frame_rate()
                 .map(|r| r * f64::from(self.transport.speed().abs()));
-            self.rate.update(
-                now,
-                self.core.watched_f64("estimated-display-fps"),
-                target,
-                judged,
-            );
+            let dropped = u64::from(self.drops.read(&Watched(&self.core)).total());
+            let shown = self.shown.update(now, dropped, target, judged);
+            self.rate.update(now, shown, target, judged);
             self.transport.shuttle().is_playing()
         };
         let pts = self.audio_pts();
