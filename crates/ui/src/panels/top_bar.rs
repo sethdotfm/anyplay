@@ -208,20 +208,60 @@ fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) ->
     Some(end)
 }
 
-/// OPEN FILE, OPEN CAMERA and OPEN STREAM under OPEN (SPEC 5.8, 7.3).
+/// The recent files and the recent streams that the OPEN menu lists, each.
+pub const RECENT_IN_MENU: usize = 5;
+
+/// OPEN FILE, OPEN CAMERA and OPEN STREAM under OPEN, then the recent files and streams
+/// (SPEC 5.8, 7.3).
 fn open_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
+    let files: Vec<(String, &std::path::Path)> = cx
+        .vm
+        .recent_files
+        .iter()
+        .take(RECENT_IN_MENU)
+        .map(|p| {
+            let name = p.file_name().map_or_else(
+                || p.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            (name, p.as_path())
+        })
+        .collect();
+    let streams: Vec<&String> = cx.vm.recent_streams.iter().take(RECENT_IN_MENU).collect();
+    let mut items = vec![
+        Item::new(labels::OPEN_FILE).key_hint(&cx.key_open_file),
+        Item::new(labels::OPEN_CAMERA).key_hint(&cx.key_open_camera),
+        Item::new(labels::OPEN_STREAM),
+    ];
+    items.extend(
+        files
+            .iter()
+            .map(|(name, _)| Item::new(name).detail(labels::FILE)),
+    );
+    items.extend(
+        streams
+            .iter()
+            .map(|url| Item::new(url).detail(labels::STREAM)),
+    );
     let out = Menu::new(ui.scope_id().with("open_menu"), anchor)
         .size(Size::Compact)
-        .items(vec![
-            Item::new(labels::OPEN_FILE).key_hint(&cx.key_open_file),
-            Item::new(labels::OPEN_CAMERA).key_hint(&cx.key_open_camera),
-            Item::new(labels::OPEN_STREAM),
-        ])
+        .items(items)
         .show(ui);
     match out.chosen {
         Some(0) => cx.actions.push(Action::OpenFileDialog),
         Some(1) => cx.actions.push(Action::OpenCamera),
-        Some(_) => cx.view.stream_form.open = true,
+        Some(2) => cx.view.stream_form.open = true,
+        Some(i) if i - 3 < files.len() => {
+            cx.actions
+                .push(Action::OpenFile(files[i - 3].1.to_path_buf()));
+        }
+        Some(i) => {
+            // The saved URL has no passphrase or password, so the panel opens for the operator to add them.
+            if let Some(url) = streams.get(i - 3 - files.len()) {
+                cx.view.stream_form.use_url((*url).clone());
+                cx.view.stream_form.open = true;
+            }
+        }
         None => {}
     }
     if out.chosen.is_some() || out.dismissed {

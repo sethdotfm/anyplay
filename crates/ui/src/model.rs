@@ -1293,6 +1293,8 @@ pub struct ViewModel {
     pub stream: Option<StreamView>,
     /// OPEN STREAM's list, newest first, never with a passphrase.
     pub recent_streams: Vec<String>,
+    /// The files that opened, newest first.
+    pub recent_files: Vec<std::path::PathBuf>,
 }
 
 /// One line of the shortcuts panel.

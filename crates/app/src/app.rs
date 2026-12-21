@@ -22,7 +22,7 @@ use anyplay_ui::model::{
 use anyplay_ui::shell::Shell;
 use anyplay_ui::theme;
 use eframe::{egui, glow};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -306,6 +306,7 @@ fn view_model_base(
             ..TopBar::default()
         },
         recent_streams: settings.recent_streams.clone(),
+        recent_files: settings.recent_files.iter().map(PathBuf::from).collect(),
         ..ViewModel::default()
     };
     let correction = settings.display_color_correction;
@@ -1136,6 +1137,10 @@ impl eframe::App for AnyPlay {
         }
         let was_opening = matches!(self.session.state(), State::Opening { .. });
         self.session.poll();
+        if was_opening && let State::Ready { path } = self.session.state() {
+            let path = path.clone();
+            self.persist.file_opened(&path, self.session.memory());
+        }
         if let Some(left) = self.session.opening_deadline(Instant::now()) {
             ctx.request_repaint_after(left);
         }

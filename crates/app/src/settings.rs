@@ -56,6 +56,19 @@ pub struct Settings {
     /// OPEN STREAM's list, newest first. Never a passphrase or a password: each URL is the
     /// stream's `recent_url`, and a loaded entry is cleaned again.
     pub recent_streams: Vec<String>,
+    /// The files that opened, newest first, as full paths. At most `RECENT_FILES`.
+    pub recent_files: Vec<String>,
+}
+
+/// The length of the recent file list in the settings file and in the OPEN menu's source.
+pub const RECENT_FILES: usize = 10;
+
+/// `path` at the top of `list`, once, and the list cut to `RECENT_FILES`.
+pub fn push_recent_file(list: &[String], path: &str) -> Vec<String> {
+    std::iter::once(path.to_owned())
+        .chain(list.iter().filter(|p| p.as_str() != path).cloned())
+        .take(RECENT_FILES)
+        .collect()
 }
 
 fn ballistics_word(b: Ballistics) -> &'static str {
@@ -267,6 +280,18 @@ impl Settings {
             )
             .urls()
             .to_vec(),
+            recent_files: v
+                .get("recent_files")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .filter(|p| !p.is_empty())
+                        .take(RECENT_FILES)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -555,6 +580,7 @@ impl Store {
                 "true_peak_tenths": settings.custom_target.true_peak_tenths,
             },
             "recent_streams": settings.recent_streams,
+            "recent_files": settings.recent_files,
             "live": memory.to_json(),
         }))
         .map_err(io::Error::other)?;
@@ -639,6 +665,15 @@ impl Persist {
         let urls = recent.urls().to_vec();
         if urls != self.settings.recent_streams {
             self.settings.recent_streams = urls;
+            self.save(memory);
+        }
+    }
+
+    /// A file opened: it goes to the top of the recent list.
+    pub fn file_opened(&mut self, path: &Path, memory: &Memory) {
+        let list = push_recent_file(&self.settings.recent_files, &path.display().to_string());
+        if list != self.settings.recent_files {
+            self.settings.recent_files = list;
             self.save(memory);
         }
     }

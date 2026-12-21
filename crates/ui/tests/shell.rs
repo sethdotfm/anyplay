@@ -269,6 +269,7 @@ fn view_model_covers_spec() {
         loudness_target, // 6.2: the target in use, with its cautions
         stream,          // 5.5: a network stream and its status
         recent_streams,  // 5.5: OPEN STREAM's recent URLs
+        recent_files,    // 7.3: the OPEN menu's recent files
     } = testing::faulty_file();
     let _ = (
         session,
@@ -300,6 +301,7 @@ fn view_model_covers_spec() {
         loudness_target,
         stream,
         recent_streams,
+        recent_files,
     );
 
     let Tabs {

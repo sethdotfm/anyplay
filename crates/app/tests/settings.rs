@@ -1,7 +1,8 @@
 use anyplay_app::live::{Memory, choose};
 use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session};
 use anyplay_app::settings::{
-    AudioDevice, FILE_NAME, OutputChoice, Persist, Settings, Store, factory, parse_audio_devices,
+    AudioDevice, FILE_NAME, OutputChoice, Persist, RECENT_FILES, Settings, Store, factory,
+    parse_audio_devices, push_recent_file,
 };
 use anyplay_capture::{AudioInput, Camera, Devices, Mode, Permission};
 use anyplay_player::Options;
@@ -147,6 +148,7 @@ fn settings_round_trip() {
             "srt://10.0.0.2:9000".into(),
             "rtsp://10.0.0.3:554/live".into(),
         ],
+        recent_files: vec!["/Volumes/share/a.mov".into(), "C:\\media\\b.mxf".into()],
     };
     let dv = devices();
     let mut m = Memory::default();
@@ -988,4 +990,29 @@ fn loudness_target_is_saved_and_loaded() {
         atsc.options(&[]).extra,
         Settings::default().options(&[]).extra
     );
+}
+
+#[test]
+fn recent_files_keep_ten_newest_first() {
+    let mut list: Vec<String> = Vec::new();
+    for i in 0..12 {
+        list = push_recent_file(&list, &format!("/m/{i}.mov"));
+    }
+    assert_eq!(list.len(), RECENT_FILES);
+    assert_eq!(list[0], "/m/11.mov");
+    assert_eq!(list[9], "/m/2.mov");
+    // A file that opens again moves to the top, once.
+    let list = push_recent_file(&list, "/m/5.mov");
+    assert_eq!(list[0], "/m/5.mov");
+    assert_eq!(list.iter().filter(|p| *p == "/m/5.mov").count(), 1);
+    assert_eq!(list.len(), RECENT_FILES);
+
+    // Persist keeps the list in the settings file.
+    let d = dir("recent_files");
+    let path = d.join(FILE_NAME);
+    let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
+    p.file_opened(Path::new("/m/x.mov"), &memory);
+    p.file_opened(Path::new("/m/y.mov"), &memory);
+    let (s, _) = Store::new(path).load();
+    assert_eq!(s.recent_files, ["/m/y.mov", "/m/x.mov"]);
 }

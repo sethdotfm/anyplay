@@ -101,7 +101,8 @@ impl StreamForm {
         .find(|p| p.scheme() == scheme)
     }
 
-    fn use_url(&mut self, url: String) {
+    /// Fills the URL, as a press on a RECENT row does. The choices follow the new URL.
+    pub fn use_url(&mut self, url: String) {
         self.url = url;
         self.srt_mode = None;
         self.rtsp_transport = None;

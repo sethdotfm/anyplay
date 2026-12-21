@@ -393,3 +393,35 @@ fn top_bar_fits_at_1280_with_the_alpha_switch() {
         "{wider} vs {name}"
     );
 }
+
+#[test]
+fn open_menu_lists_recent_files_and_streams() {
+    let mut vm = testing::empty();
+    vm.recent_files = (1..=7)
+        .map(|i| std::path::PathBuf::from(format!("/media/clip{i}.mov")))
+        .collect();
+    vm.recent_streams = vec!["srt://10.0.0.2:9000".into()];
+    let mut h = bar(vm, W1440);
+    h.run();
+    h.get_by_label(labels::OPEN).click();
+    h.run();
+    // Five files by name, newest first, then the streams.
+    for i in 1..=top_bar::RECENT_IN_MENU {
+        h.get_by_label_contains(&format!("clip{i}.mov"));
+    }
+    assert!(h.query_by_label_contains("clip6.mov").is_none());
+    h.get_by_label_contains("clip2.mov").click();
+    h.run();
+    assert_eq!(
+        h.state().actions,
+        [Action::OpenFile("/media/clip2.mov".into())]
+    );
+
+    // A recent stream opens the panel with its URL, so the operator can add a passphrase.
+    h.get_by_label(labels::OPEN).click();
+    h.run();
+    h.get_by_label_contains("srt://10.0.0.2:9000").click();
+    h.run();
+    assert!(h.state().view.stream_form.open);
+    assert_eq!(h.state().actions.len(), 1, "no stream opens by itself");
+}
