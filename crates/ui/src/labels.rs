@@ -454,6 +454,12 @@ labels! {
         STREAM_ERR_PASSPHRASE = "USE A PASSPHRASE OF 10 TO 79 CHARACTERS.";
         STREAM_ERR_VALUE = "THE VALUE OF {key} IS NOT CORRECT.";
         STREAM_ERR_REPEATED = "{key} IS IN THE URL MORE THAN ONE TIME.";
+        // The URL forms the panel lists while the URL names no protocol (SPEC 5.8).
+        URL_SRT = "srt://host:port";
+        URL_SRT_LISTEN = "srt://:port";
+        URL_RTSP = "rtsp://user:password@host/path";
+        URL_RTMP = "rtmp://host/app/key";
+        URL_RTMPS = "rtmps://host/app/key";
     }
 
     // Key names for hover text (SPEC 4.3, 7.1).
