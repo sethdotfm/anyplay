@@ -34,7 +34,7 @@ HDR is tone-mapped to SDR and has a badge. AnyPlay does not change the color of 
 
 - Open a file with OPEN, with Cmd/Ctrl+O, or drop it on the window. While you drag a file over the window, it shows two zones: "Play in this window" and "Open new window".
 - From a terminal: `anyplay <path>`.
-- Keys: Space plays and stops. J, K and L shuttle. Left and right arrows step one frame. Home and End go to the start and the end. Keys 1 to 0 do the mode action on channels 1 to 10.
+- Keys: Space plays and stops. J, K and L shuttle. Left and right arrows step one frame. Home and End go to the start and the end. Alt (Option on macOS) with 1 to 0 solos channels 1 to 10.
 - A file opens stopped on the first frame, so no sound plays until you press PLAY. The setting "Play on open" changes this.
 - CLOSE frees everything: the player, the helper processes, the file handle. You can eject a share or delete the file at once.
 

@@ -836,19 +836,21 @@ pub const MINIMAP_WIDTH: f32 = 160.0;
 /// One square of the checkerboard, in points.
 pub const ALPHA_TILE_SIZE: f32 = 16.0;
 
-pub const METER_SCALE_WIDTH: f32 = 36.0;
+/// Wide enough for the MONITOR caption of the channel strip rows.
+pub const METER_SCALE_WIDTH: f32 = 64.0;
 pub const METER_CHANNEL_GAP: f32 = 2.0;
 /// The clip light, and the gap under it down to the bar.
 pub const METER_CLIP_HEIGHT: f32 = 8.0;
 pub const METER_CLIP_ROW: f32 = 12.0;
-/// One line of numbers. Above 16 channels the numbers use two lines, and the monitor marker takes the free one.
-pub const METER_NUMBER_LINE: f32 = 14.0;
+/// One row of the channel strip (SOLO, MUTE, MONITOR), and the gap between two rows.
+pub const METER_STRIP_ROW: f32 = 16.0;
+pub const METER_STRIP_GAP: f32 = 2.0;
 pub const METER_NUMBERS_GAP: f32 = 4.0;
 pub const METER_BRACKET_GAP: f32 = 4.0;
 pub const METER_BRACKET_HEIGHT: f32 = 16.0;
 pub const METER_BOTTOM_PAD: f32 = 2.0;
-/// The mode row band: the control is centered in it.
-pub const METER_MODE_BAND: f32 = 56.0;
+/// The band of the volume fader and RESET: the controls are centered in it.
+pub const METER_CONTROL_BAND: f32 = 50.0;
 pub const METER_RESET_WIDTH: f32 = 88.0;
 /// Labels are 12 px high, so "0" and "-6" are 12 px apart at the minimum bar and do not touch.
 pub const METER_SCALE_LABEL_HEIGHT: f32 = 12.0;
@@ -899,12 +901,13 @@ pub const SIZES: &[(&str, f32)] = &[
     ("meter-channel-gap", METER_CHANNEL_GAP),
     ("meter-clip-height", METER_CLIP_HEIGHT),
     ("meter-clip-row", METER_CLIP_ROW),
-    ("meter-number-line", METER_NUMBER_LINE),
+    ("meter-strip-row", METER_STRIP_ROW),
+    ("meter-strip-gap", METER_STRIP_GAP),
     ("meter-numbers-gap", METER_NUMBERS_GAP),
     ("meter-bracket-gap", METER_BRACKET_GAP),
     ("meter-bracket-height", METER_BRACKET_HEIGHT),
     ("meter-bottom-pad", METER_BOTTOM_PAD),
-    ("meter-mode-band", METER_MODE_BAND),
+    ("meter-control-band", METER_CONTROL_BAND),
     ("meter-reset-width", METER_RESET_WIDTH),
     ("meter-scale-label-height", METER_SCALE_LABEL_HEIGHT),
     ("loudness-caption-height", LOUDNESS_CAPTION_HEIGHT),

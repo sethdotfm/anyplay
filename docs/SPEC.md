@@ -244,10 +244,10 @@ The scale goes from 0 to -60 dBFS with marks at 0, -6, -12, -20, -30, -40 and -6
 
 ### 6.3 Monitor, solo and mute
 
-- Each channel has one route: L (left output), R (right output), M (both outputs at equal gain) or X (off). The default is channel 1 on L and channel 2 on R, or channel 1 on M if there is one channel. Several channels can share a side, and they sum at equal gain. A marker under each meter shows the route, and a press on it moves it in the order L, R, M, X. The marker always shows the route that the audio uses, and it changes on the next frame even when the file is paused. In MONITOR mode a press on the meter or an Alt number key does the same as a press on the marker. A plain pair (one channel on L and one on R, or one channel on M) is the monitor pair of the loudness source; any other mix is the "MONITOR MIX". One channel on M reads "CH 1 MONO", never "CH 1+1".
+- Each channel has one route: L (left output), R (right output), M (both outputs at equal gain) or X (off). The default is channel 1 on L and channel 2 on R, or channel 1 on M if there is one channel. Several channels can share a side, and they sum at equal gain. The MONITOR button under each meter shows the route (blank for X), and a press on it moves it in the order L, R, M, X. The button always shows the route that the audio uses, and it changes on the next frame even when the file is paused. A plain pair (one channel on L and one on R, or one channel on M) is the monitor pair of the loudness source; any other mix is the "MONITOR MIX". One channel on M reads "CH 1 MONO", never "CH 1+1".
 - Soloed channels play on both outputs at equal level and replace the monitor pair until the solo set is empty.
 - Mute removes a channel from the outputs and does not change the meters.
-- The operator does all three with the mode row (section 7.5).
+- The operator does all three with the channel strip under the meters (section 7.5).
 - Solo, mute and pair changes do not reset the per-channel meters or the per-track loudness.
 
 ### 6.4 Meter source
@@ -291,7 +291,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 | Picture | The video, letterboxed and never stretched. The only overlays are the safe-area guides (7.17), the error text and the zoom minimap |
 | Timeline band | File mode: the timeline. Live mode: the input bar |
 | Transport band | Transport buttons, timecode readout, speed readout |
-| Right column | Meters with the mode row, loudness cells, tabbed readouts |
+| Right column | Meters with the volume fader, RESET and the channel strip, loudness cells, tabbed readouts |
 
 In the Empty state the picture area shows OPEN FILE, OPEN CAMERA and one line of help. The other regions keep their place and show as disabled, so that the layout does not move on open.
 
@@ -322,29 +322,31 @@ The alarm sidebar is a record of the cautions and warnings that happened in this
 - A press on an entry with a time moves the playhead to the start of the first occurrence. A press on a state of the whole file opens the related tab.
 - An entry stays until RESET or the next open. The meters show the present state, and the sidebar shows what happened.
 
-### 7.5 Meters and the mode row
+### 7.5 Meters and the channel strip
 
-The mode row has SOLO, MUTE and MONITOR as one joined control at the left, and RESET as a separate button at the right end. SOLO, MUTE and MONITOR are modes, and one of them is always selected. SOLO is selected at open. The whole meter bar of a channel is the click target, and a press does the action of the selected mode.
+The band at the top of the meters has the volume fader at the left and RESET at the right end. Under the bars is the channel strip, three rows of small square buttons as on a mixing console, one button for each channel in each row, centered under its bar. The rows have their names at the left, in the scale column.
 
-| Mode | A press on a channel |
+| Row | A press on a channel's button |
 | --- | --- |
-| SOLO | Toggles solo for the channel. More than one channel can be in the solo set |
+| SOLO | Toggles solo for the channel. More than one channel can be in the solo set. The button carries the channel number |
 | MUTE | Toggles mute for the channel |
-| MONITOR | A press moves the route of the channel one step: L, R, M, X |
+| MONITOR | Moves the route of the channel one step: L, R, M, X. The button shows L, R or M, and is blank for X (no route) |
 
-RESET is an action, not a mode. It clears the peak numbers, the clip lights, the fault marks for audio and the integrated loudness. It also puts the monitor patching back to the state at open: SOLO is the selected mode, no channel is in the solo set or the mute set, and every route is at its default. It does not move the volume fader.
+A soloed or muted channel shows its SOLO or MUTE button latched. A muted channel also shows its bar at 35% and its number in the disabled color. A silent channel shows its number in amber. With more than 16 channels only the odd channels show a number, because two digits do not fit the button. Each button has hover text and an accessible name, for example "CH 14 SOLO".
 
-A press on a channel that shows a clip light resets that clip only: the light and its CH n CLIP alarm go, and the press does not solo, mute or patch. The next press does the mode action. Shift with the press resets the clip light and the alarm of every channel, on any channel: it is the clip part of RESET, and it does not touch solo, mute, the routes, the loudness or the volume. The fault marks of the clips on the timeline stay until RESET. A channel with a clip light has hover text that says what the press does and that Shift does all.
+RESET clears the peak numbers, the clip lights, the fault marks for audio and the integrated loudness. It also puts the monitor patching back to the state at open: no channel is in the solo set or the mute set, and every route is at its default. It does not move the volume fader.
 
-A volume fader sits in the mode row between the mode control and RESET. Its range is OFF to 0 dB in whole dB, with no gain above 0 dB. It sets the volume of the player after the meter tap, so the meters and the loudness cells read the same at any fader value. It is for listening only: it starts at 0 dB at every launch, it is not saved, and live input uses the same fader. The value shows in dB (`-12 dB`, or OFF at the left end). A double click on the fader goes back to 0 dB.
+A press on the bar of a channel that shows a clip light resets that clip only: the light and its CH n CLIP alarm go. A press on a bar with no clip light does nothing. Shift with the press resets the clip light and the alarm of every channel, on any bar: it is the clip part of RESET, and it does not touch solo, mute, the routes, the loudness or the volume. The fault marks of the clips on the timeline stay until RESET. A channel with a clip light has hover text that says what the press does and that Shift does all.
 
-Alt+1 to Alt+9 and Alt+0 (Option on macOS) do the mode action on channels 1 to 10. The plain number keys jump through the file (section 4.3).
+The volume fader's range is OFF to 0 dB in whole dB, with no gain above 0 dB. It sets the volume of the player after the meter tap, so the meters and the loudness cells read the same at any fader value. It is for listening only: it starts at 0 dB at every launch, it is not saved, and live input uses the same fader. The value shows in dB (`-12 dB`, or OFF at the left end). A double click on the fader goes back to 0 dB.
 
-Each bar is at most 40 px wide (`meter-bar-max`) and 2 px from the next, so two channels do not become two wide slabs. The scale column has "dBFS" under it, level with the channel numbers, and its labels do not touch at the 120 px minimum bar height. With more than 16 channels the numbers alternate between two lines. The track bracket sits 4 px under the numbers.
+Alt+1 to Alt+9 and Alt+0 (Option on macOS) toggle solo on channels 1 to 10. The plain number keys jump through the file (section 4.3).
 
-Each channel shows the items that DESIGN.md lists for a meter channel. Brackets group the channels of one track and name it, for example "TRACK 2 · 5.1". Mono tracks that are next to each other share one bracket, for example "TRACKS 1-16 · MONO".
+Each bar is at most 40 px wide (`meter-bar-max`) and 2 px from the next, so two channels do not become two wide slabs. The scale column has "dBFS" at its left on the bottom line, and its labels do not touch at the 120 px minimum bar height. The track bracket sits 4 px under the strip.
 
-When the file or the live input has no audio, the meter area shows "NO AUDIO" in grey secondary text, centred, with no bars. The mode row is disabled, the loudness cells show no value, and the fault strip shows nothing for it.
+Each channel shows the items that DESIGN.md lists for a meter channel and the channel strip. Brackets group the channels of one track and name it, for example "TRACK 2 · 5.1". Mono tracks that are next to each other share one bracket, for example "TRACKS 1-16 · MONO".
+
+When the file or the live input has no audio, the meter area shows "NO AUDIO" in grey secondary text, centred, with no bars and no strip. The fader and RESET are disabled, the loudness cells show no value, and the fault strip shows nothing for it.
 
 ### 7.6 Loudness cells
 

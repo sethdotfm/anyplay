@@ -3,7 +3,7 @@
 use crate::action::Action;
 use crate::empty;
 use crate::labels;
-use crate::model::{EventKind, Mode, Session, Tab, ViewModel};
+use crate::model::{EventKind, Session, Tab, ViewModel};
 use crate::panels::{
     alarm_sidebar, alpha_view, drop_overlay, error_text, fact_strip, guides, loudness, meters,
     picture, scope_overlay, shortcuts, tabs, timeline, top_bar, transport,
@@ -34,7 +34,6 @@ pub struct EventKey {
 #[derive(Clone, Debug, Default)]
 pub struct ViewState {
     pub tab: Tab,
-    pub mode: Mode,
     pub find: String,
     pub open_menu: bool,
     /// The ANALYZE menu in the top bar.
@@ -642,7 +641,7 @@ pub const BAND_HIDE_SECONDS: f64 = 2.0;
 pub const OVERLAY_SNAP: f32 = 48.0;
 /// The gap between the overlay's edge and its first and last content, the same as the mode row's
 /// gap above its buttons in the column. HIDE, the mode row and the track brackets keep it.
-pub const OVERLAY_INSET: f32 = (theme::METER_MODE_BAND - theme::CONTROL_H) / 2.0;
+pub const OVERLAY_INSET: f32 = (theme::METER_CONTROL_BAND - theme::CONTROL_H) / 2.0;
 /// The strip of an overlay that moves it, and holds HIDE under the top inset.
 pub const OVERLAY_HANDLE_H: f32 = OVERLAY_INSET + theme::CONTROL_H;
 /// The meters start this far above the strip's bottom, so the mode row sits `SPACE_2` under HIDE.
@@ -865,7 +864,7 @@ pub fn overlay_size(area: Rect, channels: usize) -> egui::Vec2 {
     vec2(
         width,
         OVERLAY_HANDLE_H - OVERLAY_BODY_OVERLAP
-            + meters::section_height_at(width, theme::METER_BAR_MIN_HEIGHT)
+            + meters::section_height(theme::METER_BAR_MIN_HEIGHT)
             + OVERLAY_BOTTOM,
     )
 }

@@ -891,28 +891,28 @@ fn monitor_marks_follow_pair() {
     assert_eq!(tags(&mut s), [Some(Left), Some(Right), None, None]);
     assert_eq!(
         drawn_marks(&ctx, &mut shell, &mut s, &[], &[]),
-        ["L", "R", "X", "X"]
+        ["L", "R", "", ""]
     );
 
     // Channels 3 and 4 become the pair: the audio and the tags move together.
     let drawn = drawn_marks(&ctx, &mut shell, &mut s, &[], &[3, 4, 4, 1, 1, 1, 2, 2]);
     assert_eq!(sent(&commands), "lavfi=[pan=stereo|c0=c2|c1=c3]");
     assert_eq!(tags(&mut s), [None, None, Some(Left), Some(Right)]);
-    assert_eq!(drawn, ["X", "X", "L", "R"]);
+    assert_eq!(drawn, ["", "", "L", "R"]);
 
     // One channel on both outputs: the audio plays it on both sides and the tag says M.
     let drawn = drawn_marks(&ctx, &mut shell, &mut s, &[], &[2, 2, 2, 3, 3, 3, 4, 4]);
     assert_eq!(sent(&commands), "lavfi=[pan=stereo|c0=c1|c1=c1]");
     assert_eq!(tags(&mut s), [None, Some(Mono), None, None]);
-    assert_eq!(drawn, ["X", "M", "X", "X"]);
+    assert_eq!(drawn, ["", "M", "", ""]);
     assert_eq!(s.audio_view(-1.0).loudness.source, "CH 2 MONO");
 
-    // Alt number keys keep their mode action and leave the routes alone.
+    // Alt number keys solo and leave the routes alone.
     let drawn = drawn_marks(&ctx, &mut shell, &mut s, &[eframe::egui::Key::Num1], &[]);
     assert!(
         matches!(commands.borrow().last(), Some(AudioCmd::SetMonitor(m)) if m.solo.contains(&1))
     );
-    assert_eq!(drawn, ["X", "M", "X", "X"]);
+    assert_eq!(drawn, ["", "M", "", ""]);
 }
 
 #[test]

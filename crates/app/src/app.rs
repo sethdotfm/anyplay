@@ -1554,10 +1554,7 @@ mod tests {
         let rect = Regions::of(screen).meters;
         let ctx = egui::Context::default();
         let mut audio = AudioState::default();
-        let mut view = ViewState {
-            mode: anyplay_ui::model::Mode::Monitor,
-            ..Default::default()
-        };
+        let mut view = ViewState::default();
         // One frame of the app: draw, then run the actions, then ask for a repaint as `update` does.
         let mut frame = |events: Vec<egui::Event>| {
             let mut vm = testing::normal_file();
@@ -1581,12 +1578,12 @@ mod tests {
             }
             (actions, text)
         };
-        let key = |pressed| egui::Event::Key {
-            key: egui::Key::Num2,
-            physical_key: None,
+        let cell = meters::layout(rect, 2).channels[1].monitor.center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: cell,
+            button: egui::PointerButton::Primary,
             pressed,
-            repeat: false,
-            modifiers: egui::Modifiers::ALT,
+            modifiers: egui::Modifiers::NONE,
         };
         // Settle: the first passes lay out fonts and ask for repaints.
         for _ in 0..10 {
@@ -1596,8 +1593,8 @@ mod tests {
         // Channel 2 starts on R.
         let (_, text) = frame(Vec::new());
         assert!(text.contains(&labels::ROUTE_RIGHT.to_owned()), "{text:?}");
-        // A key press moves no pointer, so only the app's own request wakes the window.
-        let (actions, _) = frame(vec![key(true)]);
+        frame(vec![egui::Event::PointerMoved(cell), button(true)]);
+        let (actions, _) = frame(vec![button(false)]);
         assert_eq!(actions, [Action::CycleRoute(2)]);
         assert!(
             ctx.has_requested_repaint(),

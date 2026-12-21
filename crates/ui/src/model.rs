@@ -68,14 +68,6 @@ impl Tab {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Mode {
-    #[default]
-    Solo,
-    Mute,
-    Monitor,
-}
-
 /// Every state of SPEC 9 that has an annunciator in the fault strip.
 /// States without one are in other fields: the level above the true-peak limit in
 /// `Channel::true_peak_dbtp`, HDR tone mapping in `FactTag`, VFR in `VideoTrack::frame_rate_type`.
