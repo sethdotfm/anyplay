@@ -282,8 +282,7 @@ impl ShownRate {
             self.samples.clear();
         }
         self.samples.push_back((now, dropped));
-        while self.samples.len() > 2
-            && self.samples.front().is_some_and(|s| now - s.0 > AVERAGE_S)
+        while self.samples.len() > 2 && self.samples.front().is_some_and(|s| now - s.0 > AVERAGE_S)
         {
             self.samples.pop_front();
         }
