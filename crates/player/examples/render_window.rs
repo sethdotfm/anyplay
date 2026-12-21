@@ -14,6 +14,9 @@ use std::time::{Duration, Instant};
 
 const EXIT_SKIP: i32 = 77;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(8);
+/// A seek still not on screen after this long is taken as lost and sent again.
+const SEEK_RETRY_AFTER: Duration = Duration::from_millis(1500);
+const SEEK_TRIES: u32 = 3;
 
 struct Fbo {
     fbo: glow::NativeFramebuffer,
@@ -35,7 +38,8 @@ struct App {
     gpu: Arc<Mutex<Gpu>>,
     check: Option<u32>,
     ready: bool,
-    seeked: bool,
+    seek_sent: Option<Instant>,
+    seek_tries: u32,
     started: Instant,
     exit: Arc<Mutex<Option<i32>>>,
 }
@@ -123,29 +127,36 @@ impl App {
             })),
             check,
             ready: false,
-            seeked: false,
+            seek_sent: None,
+            seek_tries: 0,
             started: Instant::now(),
             exit,
         })
     }
 }
 
+impl App {
+    fn seek_to(&mut self, n: u32) {
+        let core = self.core.as_ref().unwrap();
+        let fps = core.property_f64("container-fps").unwrap_or(25.0);
+        // mpv shows the first frame at or after the target, so aim a quarter frame early.
+        let t = (f64::from(n) - 0.25) / fps;
+        // Async: this thread renders, and mpv waits for that render before it finishes the seek.
+        let _ = core.command_async(&["seek", &t.to_string(), "absolute+exact"]);
+        self.seek_sent = Some(Instant::now());
+        self.seek_tries += 1;
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        let core = self.core.as_ref().unwrap();
-        while let Some(ev) = core.next_event(Duration::ZERO) {
+        while let Some(ev) = self.core.as_ref().unwrap().next_event(Duration::ZERO) {
             match ev {
                 // Seek after the first restart, as the app does: a seek sent at FileLoaded was lost
                 // on a slow CI runner and the first frame stayed on screen.
                 Event::PlaybackRestart => match self.check {
-                    Some(n) if n > 0 && !self.seeked => {
-                        self.seeked = true;
-                        let fps = core.property_f64("container-fps").unwrap_or(25.0);
-                        // mpv shows the first frame at or after the target, so aim a quarter frame early.
-                        let t = (f64::from(n) - 0.25) / fps;
-                        let _ = core.command(&["seek", &t.to_string(), "absolute+exact"]);
-                    }
+                    Some(n) if n > 0 && self.seek_sent.is_none() => self.seek_to(n),
                     _ => self.ready = true,
                 },
                 Event::LoadFailed { reason, .. } => {
@@ -157,6 +168,7 @@ impl eframe::App for App {
             }
         }
 
+        let core = self.core.as_ref().unwrap();
         let (w, h) = (
             core.property_i64("width").unwrap_or(0) as i32,
             core.property_i64("height").unwrap_or(0) as i32,
@@ -254,6 +266,18 @@ impl eframe::App for App {
                 println!("frame {want} read back from the GL framebuffer: ok");
                 *self.exit.lock().unwrap() = Some(0);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else if self.ready
+                && got.is_some()
+                && want > 0
+                && self.seek_tries < SEEK_TRIES
+                && self
+                    .seek_sent
+                    .is_some_and(|t| t.elapsed() > SEEK_RETRY_AFTER)
+            {
+                // A seek was lost once on a CI runner and frame 0 stayed until the timeout.
+                eprintln!("frame {want} expected, read {got:?}: seek again");
+                self.seek_to(want);
+                ctx.request_repaint_after(Duration::from_millis(15));
             } else if self.started.elapsed() > CHECK_TIMEOUT {
                 eprintln!("frame {want} expected, read {got:?}");
                 *self.exit.lock().unwrap() = Some(1);
