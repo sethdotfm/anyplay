@@ -2083,6 +2083,20 @@ mod tests {
                     .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
             }
 
+            /// The data of a key's default value; a missing key and "(value not set)" are both
+            /// `None`, since writing a subkey creates the parent key with no default.
+            fn default_data(key: &str) -> Option<String> {
+                let out = reg_value(key, None)?;
+                let line = out.lines().find(|l| l.contains("(Default)"))?;
+                let data = line
+                    .split_once("REG_")?
+                    .1
+                    .split_once(char::is_whitespace)?
+                    .1
+                    .trim();
+                (data != "(value not set)").then(|| data.to_string())
+            }
+
             fn reg_key_exists(key: &str) -> bool {
                 let out = run_bounded(
                     Command::new("reg.exe").args(["query", key]),
@@ -2160,7 +2174,7 @@ mod tests {
                 let b = built();
                 assert_clean();
                 let _undo = Uninstall(vec![b.msi.clone()]);
-                let mov_default = reg_value(&format!(r"{CLASSES}\.mov"), None);
+                let mov_default = default_data(&format!(r"{CLASSES}\.mov"));
                 for (what, there) in open_with_entries() {
                     assert!(!there, "{what} is there before the install");
                 }
@@ -2180,7 +2194,7 @@ mod tests {
                     "{command}"
                 );
                 assert_eq!(
-                    reg_value(&format!(r"{CLASSES}\.mov"), None),
+                    default_data(&format!(r"{CLASSES}\.mov")),
                     mov_default,
                     "the install changed the default app of .mov"
                 );
