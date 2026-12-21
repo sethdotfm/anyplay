@@ -273,6 +273,7 @@ The operator tested a local build of wave 10 on 2026-12-16 and sent feedback. Ti
 | 141 Zoom the analyze graphs and smooth their lines | S13 | 112. Separate files from 134 and 140. |
 | 142 Start the meters tap without losing video frames | S13 | The review branch. Edits `mpv_player.rs` and `tap.rs`. |
 | 143 Test the HAP variants and NotchLC | S14 | 091 (wide decoder build, format table). |
+| 144 Open media files from Finder and Explorer with Open With | V1 | 051, 052, 074 (the packages and the MSI). |
 
 Areas: S1 deps and codecs (091 to 093), S2 meters (094 to 096), S3 transport, timeline and analyze graphs (097 to 100, 112), S4 picture (101 to 104), S5 app shell (105 to 107, 111), S6 live camera (108 to 110), S8 DeckLink plugin (113), S9 captions and audio tracks (114, 115; 114 first), S10 scopes, loudness targets, picture geometry and display scaling (116 to 119; the GUI is full, so no ticket adds a permanent bar, row or panel), S11 streams and photo RAW (120, 121; also no new permanent panel), S12 AJA and NDI input (122, 123; either first), S13 operator feedback batch 2 (124 to 140; all but 127 and 131 in parallel; 127 after 124, 131 after 128 and 129, 127 after 124), S14 HAP variants and NotchLC (143, after 091), S7 folded-in packaging check (no ticket: watch the first CI run of 058, 073 and 074 on this branch and fix what it shows).
 

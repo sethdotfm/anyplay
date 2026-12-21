@@ -47,6 +47,27 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// The extensions of `packaging/open-with.txt`, which Info.plist and the MSI register as an
+/// Open With handler and never as the default (ADR 0014).
+pub fn open_with_extensions() -> Result<Vec<String>, String> {
+    let text = std::fs::read_to_string(workspace_root().join("packaging/open-with.txt"))
+        .map_err(|e| format!("cannot read packaging/open-with.txt: {e}"))?;
+    let exts = parse_open_with(&text);
+    if exts.is_empty() {
+        return Err("packaging/open-with.txt lists no extension".into());
+    }
+    Ok(exts)
+}
+
+/// One extension per line, lower case and without the dot; `#` starts a comment line.
+pub fn parse_open_with(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_ascii_lowercase)
+        .collect()
+}
+
 /// `[workspace.package] version` of the root Cargo.toml.
 pub fn version() -> Result<String, String> {
     let text = std::fs::read_to_string(workspace_root().join("Cargo.toml"))

@@ -10,8 +10,8 @@
 //! - `Contents/Resources`: icon, license texts, `SOURCES.txt`
 
 use crate::package::{
-    dir_size, run_checked, run_output, size_verdict, summary, target_dir, version, workspace_root,
-    write_notices,
+    dir_size, open_with_extensions, run_checked, run_output, size_verdict, summary, target_dir,
+    version, workspace_root, write_notices,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -83,8 +83,8 @@ pub fn build() -> Result<Built, String> {
 
     let plist = std::fs::read_to_string(workspace_root().join("packaging/macos/Info.plist"))
         .map_err(|e| format!("cannot read packaging/macos/Info.plist: {e}"))?;
-    std::fs::write(contents.join("Info.plist"), render_plist(&plist, &version))
-        .map_err(|e| e.to_string())?;
+    let plist = render_plist(&plist, &version, &open_with_extensions()?)?;
+    std::fs::write(contents.join("Info.plist"), plist).map_err(|e| e.to_string())?;
     copy(
         &workspace_root().join("packaging/macos/AnyPlay.icns"),
         &resources.join("AnyPlay.icns"),
@@ -328,8 +328,23 @@ pub fn audit_links(app: &Path) -> Result<(), Vec<String>> {
     }
 }
 
-fn render_plist(template: &str, version: &str) -> String {
-    template.replace("@VERSION@", version)
+const OPEN_WITH_MARK: &str = "<!-- @OPEN_WITH_EXTENSIONS@ -->";
+
+/// The template with the version and one `<string>` for each Open With extension, at the
+/// indent of the mark.
+fn render_plist(template: &str, version: &str, extensions: &[String]) -> Result<String, String> {
+    let line = template
+        .lines()
+        .find(|l| l.trim() == OPEN_WITH_MARK)
+        .ok_or("Info.plist has no Open With mark")?;
+    let indent = &line[..line.len() - line.trim_start().len()];
+    let strings: Vec<String> = extensions
+        .iter()
+        .map(|e| format!("{indent}<string>{e}</string>"))
+        .collect();
+    Ok(template
+        .replace(line, &strings.join("\n"))
+        .replace("@VERSION@", version))
 }
 
 /// Each bitmap in an .icns as (type, side, RGBA). Non-bitmap entries (`info`, `TOC `) are left
@@ -484,10 +499,77 @@ mod tests {
 
     #[test]
     fn plist_gets_the_workspace_version() {
+        let template = "<s>@VERSION@</s><t>@VERSION@</t>\n  <!-- @OPEN_WITH_EXTENSIONS@ -->\n";
         assert_eq!(
-            render_plist("<s>@VERSION@</s><t>@VERSION@</t>", "1.2.3"),
-            "<s>1.2.3</s><t>1.2.3</t>"
+            render_plist(template, "1.2.3", &["mov".into()]).unwrap(),
+            "<s>1.2.3</s><t>1.2.3</t>\n  <string>mov</string>\n"
         );
+        assert!(render_plist("<s/>", "1.2.3", &[]).is_err());
+    }
+
+    /// The document types of the rendered Info.plist, as (rank, role, extensions) per entry.
+    fn document_types(plist: &str) -> Vec<(String, String, Vec<String>)> {
+        let body = plist
+            .split("<key>CFBundleDocumentTypes</key>")
+            .nth(1)
+            .expect("no CFBundleDocumentTypes");
+        let after = |s: &str, key: &str| -> String {
+            let at = s.find(&format!("<key>{key}</key>")).unwrap();
+            let rest = &s[at..];
+            let open = rest.find("<string>").unwrap() + "<string>".len();
+            rest[open..open + rest[open..].find("</string>").unwrap()].to_string()
+        };
+        let array_end = body
+            .find("\n\t</array>")
+            .expect("end of the document types");
+        body[..array_end]
+            .split("<dict>")
+            .skip(1)
+            .map(|d| {
+                let exts_at = d.find("<key>CFBundleTypeExtensions</key>").unwrap();
+                let exts = d[exts_at..]
+                    .split("<string>")
+                    .skip(1)
+                    .map(|s| s[..s.find("</string>").unwrap()].to_string())
+                    .collect();
+                (
+                    after(d, "LSHandlerRank"),
+                    after(d, "CFBundleTypeRole"),
+                    exts,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn plist_lists_open_with_types_as_alternate() {
+        let template =
+            std::fs::read_to_string(workspace_root().join("packaging/macos/Info.plist")).unwrap();
+        let exts = open_with_extensions().unwrap();
+        let plist = render_plist(&template, "1.2.3", &exts).unwrap();
+        let types = document_types(&plist);
+        assert!(!types.is_empty());
+        let mut listed = Vec::new();
+        for (rank, role, e) in types {
+            assert_eq!(rank, "Alternate", "never the default app");
+            assert_eq!(role, "Viewer");
+            listed.extend(e);
+        }
+        assert_eq!(listed, exts, "every extension of packaging/open-with.txt");
+        for e in [
+            "mov", "mp4", "mxf", "mkv", "wav", "mpg", "ts", "dng", "heic",
+        ] {
+            assert!(listed.iter().any(|l| l == e), "{e}");
+        }
+        // A declared UTI or a content-type list would claim the type or hide the extensions.
+        for key in [
+            "UTExportedTypeDeclarations",
+            "UTImportedTypeDeclarations",
+            "LSItemContentTypes",
+        ] {
+            assert!(!plist.contains(&format!("<key>{key}")), "{key}");
+        }
+        assert!(!plist.contains("@OPEN_WITH"), "the mark is replaced");
     }
 
     #[test]
@@ -599,6 +681,12 @@ mod tests {
             assert_eq!(read("NSHighResolutionCapable"), "true");
             assert_eq!(read("CFBundleExecutable"), "anyplay");
             assert_eq!(read("CFBundleShortVersionString"), version().unwrap());
+            assert_eq!(read("CFBundleDocumentTypes:0:LSHandlerRank"), "Alternate");
+            assert_eq!(read("CFBundleDocumentTypes:0:CFBundleTypeRole"), "Viewer");
+            let exts = read("CFBundleDocumentTypes:0:CFBundleTypeExtensions");
+            for e in ["mov", "mxf", "dng"] {
+                assert!(exts.lines().any(|l| l.trim() == e), "{e} in {exts}");
+            }
             run_checked(Command::new("plutil").arg("-lint").arg(&path)).unwrap();
         }
 

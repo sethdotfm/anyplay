@@ -49,6 +49,12 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
 ] }
 
+# The Finder open event (Apple Events). Already in the tree through anyplay-capture and rfd.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+
 # The local time of day for the live clock. Already in the tree through eframe.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
