@@ -202,8 +202,10 @@ pub trait Backend {
 }
 
 impl Backend for Core {
+    // Async: transport runs on the thread that renders, and after a seek lands on a new frame the
+    // mpv core waits for that render (200 ms timeout) before it takes the next command.
     fn command(&self, args: &[&str]) -> Result<(), Error> {
-        Core::command(self, args)
+        Core::command_async(self, args)
     }
     fn set_property(&self, name: &str, value: &str) -> Result<(), Error> {
         Core::set_property(self, name, value)

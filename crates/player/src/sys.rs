@@ -111,6 +111,7 @@ unsafe extern "C" {
     pub fn mpv_terminate_destroy(h: *mut mpv_handle);
     pub fn mpv_set_option_string(h: *mut mpv_handle, n: *const c_char, v: *const c_char) -> c_int;
     pub fn mpv_command(h: *mut mpv_handle, args: *const *const c_char) -> c_int;
+    pub fn mpv_command_async(h: *mut mpv_handle, reply: u64, args: *const *const c_char) -> c_int;
     pub fn mpv_get_property_string(h: *mut mpv_handle, n: *const c_char) -> *mut c_char;
     pub fn mpv_set_property_string(h: *mut mpv_handle, n: *const c_char, v: *const c_char)
     -> c_int;
@@ -174,6 +175,7 @@ mod stub {
         mpv_terminate_destroy(h: *mut mpv_handle) = ();
         mpv_set_option_string(h: *mut mpv_handle, n: *const c_char, v: *const c_char) -> c_int = -19;
         mpv_command(h: *mut mpv_handle, a: *const *const c_char) -> c_int = -19;
+        mpv_command_async(h: *mut mpv_handle, r: u64, a: *const *const c_char) -> c_int = -19;
         mpv_get_property_string(h: *mut mpv_handle, n: *const c_char) -> *mut c_char = null_mut();
         mpv_set_property_string(h: *mut mpv_handle, n: *const c_char, v: *const c_char) -> c_int = -19;
         mpv_get_property(h: *mut mpv_handle, n: *const c_char, f: c_int, d: *mut c_void) -> c_int = -19;
