@@ -1,4 +1,4 @@
-# 144 Open media files from Finder and Explorer with Open With
+# 164 Open media files from Finder and Explorer with Open With
 
 ## Goal
 
