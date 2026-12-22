@@ -303,7 +303,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 | Picture | The video, letterboxed and never stretched. The only overlays are the safe-area guides (7.17), the error text and the zoom minimap |
 | Timeline band | File mode: the timeline. Live mode: the input bar |
 | Transport band | Transport buttons, timecode readout, speed readout |
-| Right column | Meters with the volume fader, RESET and the channel strip, loudness cells, tabbed readouts |
+| Right column | Meters with the volume fader, the channel strip and RESET, loudness cells, tabbed readouts |
 
 In the Empty state the picture area shows OPEN FILE, OPEN CAMERA, OPEN STREAM and one line of help. OPEN STREAM opens the panel of section 5.8 under the OPEN button. The other regions keep their place and show as disabled, so that the layout does not move on open.
 
@@ -336,7 +336,7 @@ The alarm sidebar is a record of the cautions and warnings that happened in this
 
 ### 7.5 Meters and the channel strip
 
-The band at the top of the meters has the volume fader at the left and RESET at the right end. Under the bars is the channel strip, three rows of small square buttons as on a mixing console, one button for each channel in each row, centered under its bar. The rows have their names at the left, in the scale column.
+The band at the top of the meters has the volume fader. Under the bars is the channel strip, three rows of small square buttons as on a mixing console, one button for each channel in each row, centered under its bar. The rows have their names at the left, in the scale column. RESET is under these names, beside the track brackets. It is away from the fader because it does not reset the volume.
 
 | Row | A press on a channel's button |
 | --- | --- |

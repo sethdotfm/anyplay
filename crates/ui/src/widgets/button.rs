@@ -115,6 +115,8 @@ pub enum Size {
     Compact,
     /// 30 px high with label type, for the controls of the SETTINGS rows.
     Small,
+    /// One row of the channel strip high, with caption type, for RESET under the strip.
+    Strip,
     Transport,
     TransportPlay,
     /// 64 px high with the label deciding the width, for the Empty state.
@@ -126,7 +128,7 @@ fn fixed_width(size: Size) -> Option<f32> {
     match size {
         Size::Transport => Some(theme::BUTTON_TRANSPORT_WIDTH),
         Size::TransportPlay => Some(theme::BUTTON_TRANSPORT_PLAY_WIDTH),
-        Size::Default | Size::Compact | Size::Small | Size::Large => None,
+        Size::Default | Size::Compact | Size::Small | Size::Strip | Size::Large => None,
     }
 }
 
@@ -136,6 +138,7 @@ impl Size {
             Size::Default => theme::BUTTON_HEIGHT,
             Size::Compact => theme::CONTROL_H,
             Size::Small => theme::CONTROL_H_SM,
+            Size::Strip => theme::METER_STRIP_ROW,
             Size::Transport | Size::TransportPlay | Size::Large => theme::AP_TRANSPORT_H,
         }
     }
@@ -143,6 +146,7 @@ impl Size {
     pub fn pad_x(self) -> f32 {
         match self {
             Size::Compact | Size::Small => theme::BUTTON_COMPACT_PAD_X,
+            Size::Strip => theme::SPACE_2,
             Size::Large => theme::SPACE_8,
             _ => theme::BUTTON_PAD_X,
         }
@@ -402,6 +406,7 @@ impl<'a> Button<'a> {
         self.enabled &= ui.is_enabled();
         let token = match self.size {
             Size::Small => theme::LABEL,
+            Size::Strip => theme::CAP,
             _ => theme::BUTTON,
         };
         let probe = self.look(false, false);
@@ -469,7 +474,11 @@ impl<'a> Button<'a> {
         let look = self.look(hovered, held);
         let cut = self.icon.is_none() && cutting && natural > text_area;
         let painter = ui.painter();
-        let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
+        let radius = match self.size {
+            Size::Strip => theme::RADIUS_MARK,
+            _ => theme::RADIUS_CONTROL,
+        };
+        let radius = CornerRadius::same(radius as u8);
         painter.rect_filled(rect, radius, look.fill);
         crate::widgets::border(painter, rect, radius, look.border);
         if let Some(caption) = self.caption {

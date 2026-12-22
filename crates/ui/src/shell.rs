@@ -982,7 +982,7 @@ fn overlay_header(overlay: Rect) -> Rect {
 /// HIDE, at the right end of an overlay's strip.
 pub fn overlay_hide(overlay: Rect) -> Rect {
     let h = overlay_header(overlay);
-    // Inset like the mode row: its right edge lines up with RESET's.
+    // Inset like the mode row: its right edge lines up with the fader's.
     Rect::from_min_size(
         Pos2::new(
             h.right() - theme::SPACE_5 - HIDE_WIDTH,
