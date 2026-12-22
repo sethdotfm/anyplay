@@ -523,3 +523,27 @@ fn open_menu_holds_every_row() {
         .1;
     assert!(text.right() < file.left(), "{text:?} under {file:?}");
 }
+
+#[test]
+fn open_menu_fits_its_widest_row_on_one_line() {
+    let pad = theme::MENU_PAD + theme::STROKE;
+    // Wider than OPEN CAMERA, narrower than the menu limit, so the recent row sets the width.
+    for n in 14..32 {
+        let name = format!("{}.mov", "a".repeat(n));
+        let url = format!("srt://{}:9000", "a".repeat(n));
+        for (files, streams, label) in [
+            (vec![name.as_str()], vec![], &name),
+            (vec![], vec![url.as_str()], &url),
+        ] {
+            let h = open_menu_with(&files, &streams);
+            let menu = anyplay_ui::widgets::menu::shown(&h.ctx)[0];
+            let row = rect_of(&h, label);
+            assert!(menu.width() < theme::MENU_MAX_WIDTH, "{label}: {menu:?}");
+            assert_eq!(row.height(), theme::CONTROL_H, "{label}");
+            assert!(
+                (menu.bottom() - pad - row.bottom()).abs() < 1.0,
+                "{label}: {menu:?} {row:?}"
+            );
+        }
+    }
+}
