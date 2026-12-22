@@ -185,7 +185,7 @@ NDI input comes from a separate helper program, `anyplay-ndi`, that the operator
 
 ### 5.8 Network streams
 
-OPEN STREAM, the third choice under OPEN, shows a panel under the button: a URL field, the choices of the URL's protocol, the RECENT list, and an OPEN STREAM button. Each row has its name at the left, and every field and segment starts at one x. While the URL names no protocol, the panel lists the URL forms it takes, one line each, under the URL field: `srt://host:port` (CALLER), `srt://:port` (LISTENER), `rtsp://user:password@host/path`, `rtmp://host/app/key` and `rtmps://host/app/key`. Esc or a press outside closes it. A URL that cannot open keeps the panel open with one line in the warning color that says why, for example "USE SRT, RTSP, RTMP OR RTMPS.".
+OPEN STREAM, the third choice under OPEN and the third button of the Empty state, shows a panel under the OPEN button: a URL field, the choices of the URL's protocol, the RECENT list, and an OPEN STREAM button. Each row has its name at the left, and every field and segment starts at one x. While the URL names no protocol, the panel lists the URL forms it takes, one line each, under the URL field: `srt://host:port` (CALLER), `srt://:port` (LISTENER), `rtsp://user:password@host/path`, `rtmp://host/app/key` and `rtmps://host/app/key`. Esc or a press outside closes it. A URL that cannot open keeps the panel open with one line in the warning color that says why, for example "USE SRT, RTSP, RTMP OR RTMPS.".
 
 | Protocol | URL | Choices in the panel |
 | --- | --- | --- |
@@ -305,7 +305,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 | Transport band | Transport buttons, timecode readout, speed readout |
 | Right column | Meters with the volume fader, RESET and the channel strip, loudness cells, tabbed readouts |
 
-In the Empty state the picture area shows OPEN FILE, OPEN CAMERA and one line of help. The other regions keep their place and show as disabled, so that the layout does not move on open.
+In the Empty state the picture area shows OPEN FILE, OPEN CAMERA, OPEN STREAM and one line of help. OPEN STREAM opens the panel of section 5.8 under the OPEN button. The other regions keep their place and show as disabled, so that the layout does not move on open.
 
 The right column has a drag handle on its left edge. The operator drags it to set the column width, from 440 px to half the window, and the left column always keeps 800 px so the transport stays on one row. The default is 560 px (480 px at the 1280 px minimum window). A double click on the handle resets the default. The width saves to the settings file at the end of the drag and comes back at the next start. In the right column the loudness section stays one row; the tab area and the meter bars each have a minimum height (180 px of tab content, 120 px of bar), and the height left over is shared in equal parts between them.
 

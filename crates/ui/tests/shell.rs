@@ -134,16 +134,16 @@ fn shell_empty_state() {
             "regions move in the Empty state"
         );
         let picture = regions(&h).picture;
-        for label in [labels::OPEN_FILE, labels::OPEN_CAMERA] {
+        for label in [labels::OPEN_FILE, labels::OPEN_CAMERA, labels::OPEN_STREAM] {
             let r = h.get_by_label(label).rect();
             assert!(picture.contains_rect(r), "{label} outside the picture area");
             assert_eq!(r.height(), theme::AP_TRANSPORT_H);
         }
-        // Centered as a pair.
+        // Centered as a row.
         let a = h.get_by_label(labels::OPEN_FILE).rect();
-        let b = h.get_by_label(labels::OPEN_CAMERA).rect();
-        let pair_center = (a.left() + b.right()) / 2.0;
-        assert!((pair_center - picture.center().x).abs() < 1.0);
+        let b = h.get_by_label(labels::OPEN_STREAM).rect();
+        let row_center = (a.left() + b.right()) / 2.0;
+        assert!((row_center - picture.center().x).abs() < 1.0);
         assert!(h.query_by_label(labels::HELP_EMPTY).is_some());
     }
 }
@@ -160,6 +160,31 @@ fn shell_empty_actions() {
         h.state().actions,
         [Action::OpenFileDialog, Action::OpenCamera]
     );
+}
+
+#[test]
+fn shell_empty_open_stream_shows_the_panel() {
+    let mut h = harness(testing::empty(), SIZES[1]);
+    h.get_by_label(labels::OPEN_STREAM).click();
+    h.run();
+    h.run();
+    assert!(h.state().shell.view.stream_form.open);
+    assert!(h.state().actions.is_empty());
+    let url = h.get_by_role(egui::accesskit::Role::TextInput);
+    assert!(url.is_focused(), "the URL field has the keyboard");
+}
+
+#[test]
+fn shell_empty_buttons_fit_the_narrowest_picture() {
+    let mut h = harness(testing::empty(), SIZES[1]);
+    h.state_mut().shell.view.right_width = Some(f32::MAX);
+    h.run();
+    let picture = regions(&h).picture;
+    let rects = [labels::OPEN_FILE, labels::OPEN_CAMERA, labels::OPEN_STREAM]
+        .map(|l| h.get_by_label(l).rect());
+    for r in rects {
+        assert!(picture.contains_rect(r), "{rects:?} outside {picture:?}");
+    }
 }
 
 #[test]
