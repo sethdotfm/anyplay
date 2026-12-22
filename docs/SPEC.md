@@ -295,6 +295,8 @@ This section says what each region does. It does not repeat the values in DESIGN
 
 ### 7.2 Regions
 
+A window opens maximized, not in fullscreen: the title bar and the macOS menu bar or the Windows taskbar stay. A new window opens the same way. Restore gives a 1440 x 900 window. A test, bench or CI run opens at 1440 x 900, so its captures and memory figures do not depend on the display.
+
 | Region | Holds |
 | --- | --- |
 | Top bar | 48 px. OPEN, CLOSE (EXIT with nothing open), file or camera name, one-line summary, then at the right the caption selector (only for a file with caption tracks), ALPHA VIEW (only for a track with alpha), SETTINGS, and FULLSCREEN in the corner |
@@ -766,7 +768,7 @@ Reference machine: an M-series MacBook, local SSD. `cargo xtask bench` measures 
 | Launch to window | 700 ms |
 | Idle CPU, Empty state | Under 1% of one core. No repaint without input |
 | CPU, stopped on a frame | Under 2% of one core |
-| RSS, Empty state | 130 MB at the default window size on a Retina display. A bare eframe GL window of the same size measures 104 MB, of which 99 MB are window buffers (IOSurface). AnyPlay's own share is about 12 MB |
+| RSS, Empty state | 130 MB in a 1440 x 900 window on a Retina display. A maximized window uses more, in proportion to its pixels. A bare eframe GL window of the same size measures 104 MB, of which 99 MB are window buffers (IOSurface). AnyPlay's own share is about 12 MB |
 | RSS, 1080p H.264 playing with 16 channels | 300 MB |
 | RSS, UHD HEVC 10-bit or UHD ProRes 422 HQ playing | 700 MB |
 | Open to first frame, 1080p H.264, local | 500 ms |

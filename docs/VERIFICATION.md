@@ -14,7 +14,7 @@ Build with `cargo xtask package`, or take `AnyPlay-macos-arm64` from the CI run.
 | --- | --- | --- | --- |
 | 1 | Unzip the file. | `AnyPlay.app` is in the folder. | |
 | 2 | Run `xattr -dr com.apple.quarantine AnyPlay.app` in Terminal. | No output. (Without this step, Gatekeeper blocks the ad-hoc signed app.) | |
-| 3 | Open `AnyPlay.app` from Finder. | The window shows the Empty state. No dialog. | |
+| 3 | Open `AnyPlay.app` from Finder. | The window opens maximized with the menu bar in view, not in fullscreen, and shows the Empty state. No dialog. | |
 | 4 | Press OPEN CAMERA for the first time. | The macOS camera prompt shows the text from `Info.plist`. The live bar shows "ALLOW CAMERA ACCESS IN THE SYSTEM PROMPT" while the prompt is open. | |
 | 5 | Wait 10 s, then press Allow. | The camera picture shows. The wait did not cause an error. | |
 | 6 | Select a paired audio input. | The microphone prompt shows the text from `Info.plist`. After Allow, the meters move with sound. | |
@@ -60,7 +60,7 @@ Take `AnyPlay-windows-x64` from the CI run. Copy the zip to the PC through the f
 | Step | Do this | Expected result | Result |
 | --- | --- | --- | --- |
 | 1 | Unzip the file. | The AnyPlay folder holds only `AnyPlay.exe`, `runtime` and `licenses`. `runtime` holds `libmpv-2.dll`, the FFmpeg DLLs, `ffprobe.exe` and `ffmpeg.exe`. | |
-| 2 | Start `AnyPlay.exe`. If SmartScreen shows "Windows protected your PC", select More info, then Run anyway. | The window shows the Empty state. No console window. | |
+| 2 | Start `AnyPlay.exe`. If SmartScreen shows "Windows protected your PC", select More info, then Run anyway. | The window opens maximized with the taskbar in view, not in fullscreen, and shows the Empty state. No console window. Restore Down gives a smaller window. | |
 | 3 | Open `h264_709.mp4` from the test media set with OPEN. | The picture shows in the window, not black and not in a separate window. | |
 | 4 | Press each transport key: Space, J, K, L, Left arrow, Right arrow, Home, End. | Each key does the action in SPEC section 4.3. The timecode follows. | |
 | 5 | Open `multichannel_16.mov` and press PLAY with speakers or headphones on. | You hear the tone. The meters move with the sound, with no visible delay. | |
