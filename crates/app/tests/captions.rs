@@ -732,6 +732,22 @@ fn closing_the_file_cancels_the_cue_job() {
 }
 
 #[test]
+fn cancel_ends_the_cue_job_until_the_next_ask() {
+    let tools = Arc::new(CueTools::default());
+    tools.hold.store(true, Ordering::SeqCst);
+    let (mut s, _) = open_with_cues(&tools, vec![track(1)]);
+    s.ask_cues();
+    s.cue_list(true);
+    wait(&mut s, |_| !tools.streams().is_empty());
+    s.cancel_cues();
+    assert!(tools.cancelled.load(Ordering::SeqCst));
+    assert_eq!(s.cue_list(true), CueList::NotRead);
+    tools.hold.store(false, Ordering::SeqCst);
+    s.ask_cues();
+    listed_start(&mut s);
+}
+
+#[test]
 fn a_track_pick_cancels_the_job_of_the_other_track() {
     let tools = Arc::new(CueTools::default());
     tools.hold.store(true, Ordering::SeqCst);

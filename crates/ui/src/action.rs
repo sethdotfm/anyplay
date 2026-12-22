@@ -69,6 +69,8 @@ pub enum Action {
     ShowTab(Tab),
     /// Read the cues of a track that is in the file, on the CAPTIONS tab.
     ReadCues,
+    /// End the read of a track that is in the file.
+    CancelCues,
     AnalyzeFile,
     /// Only IN to OUT. The row is off with no range.
     AnalyzeRange,

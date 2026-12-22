@@ -24,6 +24,8 @@ const GLIDE_TAU: f32 = 0.09;
 const MARK_FADE: f32 = 0.15;
 /// Seconds a cue may start after the frame on screen and still count: millisecond timestamps.
 const TOLERANCE: f64 = 0.002;
+/// Seconds a pressed cue holds the list while the player seeks to it.
+const PRESS_HOLD: f64 = 3.0;
 /// Cues before the last started one that can still be on screen, as overlapping captions are.
 const OVERLAP: usize = 16;
 
@@ -38,6 +40,9 @@ struct State {
     tops: Vec<f32>,
     offset: f32,
     follow: bool,
+    /// The pressed cue, its seek time and when to give up on it. Until the player gets there,
+    /// the list must not go back to the old cue.
+    pressed: Option<(usize, f64, f64)>,
     was_playing: bool,
     /// The pass that drew the tab last, to see it open again.
     pass: u64,
@@ -209,7 +214,13 @@ fn quiet(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 cx.actions.push(Action::ReadCues);
             }
         }
-        CueList::Reading => line(ui, labels::READING_CAPTIONS, muted),
+        CueList::Reading => {
+            line(ui, labels::READING_CAPTIONS, muted);
+            ui.add_space(theme::SPACE_4);
+            if action_button(ui, labels::CANCEL) {
+                cx.actions.push(Action::CancelCues);
+            }
+        }
         CueList::Failed(reason) => {
             line(ui, labels::CANNOT_READ_CAPTIONS, warn);
             ui.add(
@@ -226,7 +237,16 @@ fn quiet(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     }
 }
 
-fn row(ui: &mut Ui, cx: &mut Cx, cols: &Columns, cue: &Cue, rect: Rect, id: Id, on: bool) -> bool {
+/// Draws one row. A press gives the time it seeks to.
+fn row(
+    ui: &mut Ui,
+    cx: &mut Cx,
+    cols: &Columns,
+    cue: &Cue,
+    rect: Rect,
+    id: Id,
+    on: bool,
+) -> Option<f64> {
     let go = seek_time(cue.start, &cx.vm.transport);
     let time = frame_timecode_at(&cx.vm.transport, go);
     let response = ui.interact(rect, id, Sense::click());
@@ -271,7 +291,7 @@ fn row(ui: &mut Ui, cx: &mut Cx, cols: &Columns, cue: &Cue, rect: Rect, id: Id, 
     if pressed {
         cx.actions.push(Action::SeekTo(go));
     }
-    pressed
+    pressed.then_some(go)
 }
 
 /// A wheel or trackpad turn over the list, or a press on its scroll bar.
@@ -305,14 +325,19 @@ fn list(ui: &mut Ui, cx: &mut Cx, rect: Rect, cues: &Cues) {
     let playing = cx.vm.transport.playing;
     let new_list = s.list != cues.id() || s.heights.len() != cues.len();
     // Following starts again with a new list, when the tab opens and when play starts.
+    if new_list {
+        s.pressed = None;
+    }
     if new_list || pass > s.pass + 1 || playing && !s.was_playing {
         s.follow = true;
     }
     let jump = new_list || pass > s.pass + 1;
     s.pass = pass;
     s.was_playing = playing;
-    if scrolled_by_hand(ui, rect) {
+    let hand = scrolled_by_hand(ui, rect);
+    if hand {
         s.follow = false;
+        s.pressed = None;
     }
     let bar = ui.spacing().scroll.bar_width + ui.spacing().scroll.bar_inner_margin;
     let width = rect.width() - bar;
@@ -327,19 +352,31 @@ fn list(ui: &mut Ui, cx: &mut Cx, rect: Rect, cues: &Cues) {
         s.offset = s.tops[top];
     }
     let view = rect.height();
-    let now = current(cues, cx.vm.transport.position);
+    let position = cx.vm.transport.position;
+    let time = ui.input(|i| i.time);
+    let now = current(cues, position);
+    if s.pressed
+        .is_some_and(|(_, go, until)| (position - go).abs() < TOLERANCE * 10.0 || time > until)
+    {
+        s.pressed = None;
+    }
+    // The cue whose place the list keeps.
+    let anchor = s.pressed.map(|p| p.0).or(now);
     // The rows around the current cue first, so that its place is the measured one.
+    let before = s.offset;
     if s.follow {
-        let from = now.map_or(0, |n| n.saturating_sub((view / cols.line) as usize));
+        let from = anchor.map_or(0, |n| n.saturating_sub((view / cols.line) as usize));
         s.measure(ui, &cols, cues, from, 3.0 * view);
     }
-    let from = s.row_at(s.offset);
-    s.measure(ui, &cols, cues, from, 2.0 * view);
+    // A view's height above too: a scroll up must meet measured rows.
+    let from = s.row_at(s.offset - view);
+    s.measure(ui, &cols, cues, from, 3.0 * view);
     // Room under the last cue, so that it too can reach the steady place.
     let total = s.tops[cues.len()] + view * (1.0 - ANCHOR);
-    let mut glide = None;
+    // A row above the view that grew moved the offset: the area must take it.
+    let mut glide = (s.offset != before).then_some(s.offset);
     if s.follow {
-        let target = now
+        let target = anchor
             .map_or(0.0, |n| s.tops[n] - view * ANCHOR)
             .clamp(0.0, (total - view).max(0.0));
         let gap = target - s.offset;
@@ -365,8 +402,7 @@ fn list(ui: &mut Ui, cx: &mut Cx, rect: Rect, cues: &Cues) {
     if let Some(offset) = glide {
         area = area.vertical_scroll_offset(offset);
     }
-    let position = cx.vm.transport.position;
-    let mut pressed = false;
+    let mut pressed = None;
     let out = area.show_viewport(ui, |ui, viewport| {
         let origin = ui.cursor().min;
         ui.set_width(width);
@@ -383,19 +419,15 @@ fn list(ui: &mut Ui, cx: &mut Cx, rect: Rect, cues: &Cues) {
                 now.is_some_and(|n| i <= n && n - i <= OVERLAP && position + TOLERANCE < cue.end);
             let row_rect =
                 Rect::from_min_size(origin + vec2(0.0, s.tops[i]), vec2(width, s.heights[i]));
-            pressed |= row(
-                ui,
-                cx,
-                &cols,
-                cue,
-                row_rect,
-                state_id().with((cues.id(), i)),
-                on,
-            );
+            let id = state_id().with((cues.id(), i));
+            if let Some(go) = row(ui, cx, &cols, cue, row_rect, id, on) {
+                pressed = Some((i, go, time + PRESS_HOLD));
+            }
         }
     });
-    if pressed {
+    if pressed.is_some() {
         s.follow = true;
+        s.pressed = pressed;
     } else if !s.follow {
         s.offset = out.state.unclamped_offset().y;
     }

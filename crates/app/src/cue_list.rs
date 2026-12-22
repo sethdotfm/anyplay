@@ -105,6 +105,11 @@ impl CueCache {
         true
     }
 
+    /// Ends the job. What was read before stays.
+    pub fn cancel(&mut self) {
+        self.load = None;
+    }
+
     /// Forgets the failures, so a new press reads again.
     pub fn retry(&mut self) {
         self.done.retain(|_, l| !matches!(l, CueList::Failed(_)));

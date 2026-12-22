@@ -611,6 +611,7 @@ impl AnyPlay {
             || cli.screenshot.is_some()
             || cli.check_play
             || cli.play
+            || cli.tab.is_some()
             || cli.release_cycles.is_some();
         let store = if testing {
             None
@@ -934,6 +935,7 @@ impl AnyPlay {
                 self.caption_picked();
             }
             Action::ShowTab(Tab::Captions) | Action::ReadCues => self.session.ask_cues(),
+            Action::CancelCues => self.session.cancel_cues(),
             Action::OpenCaptionsDialog => self.captions_dialog.open_with(crate::captions::pick),
             Action::ClearLut => {
                 self.lut.clear();
@@ -1230,6 +1232,14 @@ impl eframe::App for AnyPlay {
             && (self.persist.settings.play_on_open || self.cli.play)
         {
             self.send(Cmd::Play);
+        }
+        // `--tab`: as a press on the tab, once the file is open.
+        if was_opening
+            && matches!(self.session.state(), State::Ready { .. })
+            && let Some(tab) = self.cli.tab
+        {
+            self.shell.view.tab = tab;
+            self.act(&ctx, Action::ShowTab(tab));
         }
         if was_opening
             && !self.trace_printed

@@ -338,3 +338,62 @@ fn captions_tab_buttons_read_or_open_a_caption_file() {
         assert_eq!(h.state().actions, [action]);
     }
 }
+
+/// The player takes a moment to seek. The list must not jump back to the old cue meanwhile.
+#[test]
+fn captions_tab_press_after_a_scroll_stays_on_the_pressed_cue() {
+    let mut h = open(vm(ready(cues(100))));
+    at(&mut h, 20.0);
+    for _ in 0..4 {
+        wheel(&mut h, -120.0);
+    }
+    let i = (15..60)
+        .find(|i| painted(&h, &format!("cue {i}")).is_some())
+        .unwrap();
+    let start = i as f64 * 2.0;
+    h.get_by_label(&row_label(&h, i, start)).click();
+    for _ in 0..6 {
+        h.step();
+        assert!(painted(&h, &format!("cue {i}")).is_some(), "cue {i} left");
+    }
+    at(&mut h, start);
+    steady(&h, i);
+}
+
+/// Wrapped rows are taller than their estimate. A scroll up must not jump when they are measured.
+#[test]
+fn captions_tab_scroll_up_moves_wrapped_rows_only_by_the_wheel() {
+    let mut list = cues(200);
+    for (i, c) in list.iter_mut().enumerate() {
+        c.text = format!("cue {i} {}", "goes on and on and wraps ".repeat(6));
+    }
+    let mut h = open(vm(ready(list)));
+    at(&mut h, 200.0);
+    let top_row = |h: &Harness<'_, Panel>| {
+        let list = list_rect(h);
+        text_rects(h)
+            .into_iter()
+            .filter(|(t, r)| t.starts_with("cue ") && r.top() >= list.top())
+            .min_by(|a, b| a.1.top().total_cmp(&b.1.top()))
+            .map(|(t, r)| (t, r.top()))
+            .unwrap()
+    };
+    for _ in 0..40 {
+        let (name, was) = top_row(&h);
+        wheel(&mut h, 40.0);
+        let now = text_rects(&h)
+            .into_iter()
+            .find(|(t, _)| *t == name)
+            .map(|(_, r)| r.top())
+            .expect("still in view");
+        assert!((now - was - 40.0).abs() < 2.0, "{was} to {now}");
+    }
+}
+
+#[test]
+fn captions_tab_cancel_ends_a_read() {
+    let mut h = open(vm(CueList::Reading));
+    h.get_by_label(labels::CANCEL).click();
+    h.run();
+    assert_eq!(h.state().actions, [Action::CancelCues]);
+}

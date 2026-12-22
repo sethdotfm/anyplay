@@ -1214,6 +1214,12 @@ impl Session {
         self.cues.retry();
     }
 
+    /// CANCEL on the tab: ends the read, and waits for the operator to ask again.
+    pub fn cancel_cues(&mut self) {
+        self.cues_asked = false;
+        self.cues.cancel();
+    }
+
     /// What the CAPTIONS tab lists: the cues of the selected track, also while captions are off.
     /// `shows` starts the job. A sidecar is a small text file and reads at once; a track in the
     /// file needs the whole file, so it waits for `ask_cues`.

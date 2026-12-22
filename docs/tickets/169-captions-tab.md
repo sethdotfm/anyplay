@@ -8,6 +8,7 @@ The operator reads the caption file beside the picture: a CAPTIONS tab lists the
 
 - Cue text comes from an ffprobe packet dump (`crates/probe/src/cues.rs`), for tracks in the file and for sidecars. The pinned FFmpeg has no subtitle encoder, and this way the times are the demuxer's, as the player has them. SCC packets are 608 byte pairs, decoded in `cea608.rs` with FFmpeg's parity rule.
 - The read is a job through `anyplay-jobs` (`crates/app/src/cue_list.rs`).
+- `--tab captions` is a test flag of the app, for `--screenshot`.
 - The CC tag opens this tab. The VIDEO tab keeps the track facts; OPEN CAPTION FILE moved from there to the NO CAPTIONS state of this tab.
 
 ## Owns
@@ -47,9 +48,14 @@ Fast group:
 - `captions_tab_large_list_lays_out_only_the_rows_in_view`
 - `captions_tab_settled_and_paused_asks_for_no_repaint`
 - `captions_tab_rows_stay_inside_the_list_at_1280_by_720`
+- `captions_tab_press_after_a_scroll_stays_on_the_pressed_cue`
+- `captions_tab_scroll_up_moves_wrapped_rows_only_by_the_wheel`
+- `captions_tab_cancel_ends_a_read`
+- `cancel_ends_the_cue_job_until_the_next_ask`
 - `captions_tab_states_with_no_list_say_why`
 - `captions_tab_buttons_read_or_open_a_caption_file`
 - `tab_labels_fit_at_min_column`
+- `tab_flag_takes_a_tab_name`
 
 Long:
 
