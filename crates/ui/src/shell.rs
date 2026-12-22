@@ -3,7 +3,7 @@
 use crate::action::Action;
 use crate::empty;
 use crate::labels;
-use crate::model::{EventKind, Mode, Session, Tab, ViewModel};
+use crate::model::{EventKind, Session, Tab, ViewModel};
 use crate::panels::{
     alarm_sidebar, alpha_view, drop_overlay, error_text, fact_strip, guides, loudness, meters,
     picture, scope_overlay, shortcuts, tabs, timeline, top_bar, transport,
@@ -34,7 +34,6 @@ pub struct EventKey {
 #[derive(Clone, Debug, Default)]
 pub struct ViewState {
     pub tab: Tab,
-    pub mode: Mode,
     pub find: String,
     pub open_menu: bool,
     /// The ANALYZE menu in the top bar.
@@ -59,6 +58,8 @@ pub struct ViewState {
     pub output_open: bool,
     /// The LOUDNESS TARGET list in the SETTINGS panel.
     pub loudness_target_open: bool,
+    /// The LOAD list of the LUT folder in the SETTINGS panel.
+    pub lut_menu_open: bool,
     /// The shortcuts panel.
     pub shortcuts_open: bool,
     /// A press on the speed button is held.
@@ -83,6 +84,9 @@ pub struct ViewState {
     pub meter_float: Floating,
     pub overlay_hidden: bool,
     pub scope_float: Floating,
+    /// The scope overlay over the picture in the window. `None` until it moves or is sized: it
+    /// starts at the bottom left. It keeps its own place, as the picture areas differ a lot.
+    pub scope_float_window: Option<Floating>,
     /// The meter section's height in pixels, as the operator dragged it. `None` shares the spare
     /// height equally. The window clamps it.
     pub meter_height: Option<f32>,
@@ -465,6 +469,7 @@ pub fn close_topmost(view: &mut ViewState) -> bool {
         &mut view.audio_output_open,
         &mut view.output_open,
         &mut view.loudness_target_open,
+        &mut view.lut_menu_open,
         &mut view.settings_open,
     ];
     layers
@@ -639,7 +644,7 @@ pub const BAND_HIDE_SECONDS: f64 = 2.0;
 pub const OVERLAY_SNAP: f32 = 48.0;
 /// The gap between the overlay's edge and its first and last content, the same as the mode row's
 /// gap above its buttons in the column. HIDE, the mode row and the track brackets keep it.
-pub const OVERLAY_INSET: f32 = (theme::METER_MODE_BAND - theme::CONTROL_H) / 2.0;
+pub const OVERLAY_INSET: f32 = (theme::METER_CONTROL_BAND - theme::CONTROL_H) / 2.0;
 /// The strip of an overlay that moves it, and holds HIDE under the top inset.
 pub const OVERLAY_HANDLE_H: f32 = OVERLAY_INSET + theme::CONTROL_H;
 /// The meters start this far above the strip's bottom, so the mode row sits `SPACE_2` under HIDE.
@@ -754,10 +759,26 @@ pub fn clamp_float_size(size: egui::Vec2, min: egui::Vec2, area: Rect) -> egui::
     size.clamp(min, max)
 }
 
-/// The smallest scope overlay: the scales still read.
+/// The smallest scope overlay for one scope: the scales still read.
 pub const SCOPE_OVERLAY_MIN: egui::Vec2 = vec2(200.0, OVERLAY_HANDLE_H + 120.0);
 
+/// The smallest scope overlay for `count` scopes side by side: the least size is per scope.
+pub fn scope_overlay_min(count: usize) -> egui::Vec2 {
+    vec2(
+        SCOPE_OVERLAY_MIN.x * count.max(1) as f32,
+        SCOPE_OVERLAY_MIN.y,
+    )
+}
+
 impl Floating {
+    /// An overlay of the default size in corner `c`.
+    pub fn at(c: Corner) -> Self {
+        Self {
+            pos: OverlayPos::Corner(c),
+            ..Self::default()
+        }
+    }
+
     pub fn corner(&self) -> Option<Corner> {
         match self.pos {
             OverlayPos::Corner(c) => Some(c),
@@ -846,7 +867,7 @@ pub fn overlay_size(area: Rect, channels: usize) -> egui::Vec2 {
     vec2(
         width,
         OVERLAY_HANDLE_H - OVERLAY_BODY_OVERLAP
-            + meters::section_height_at(width, theme::METER_BAR_MIN_HEIGHT)
+            + meters::section_height(theme::METER_BAR_MIN_HEIGHT)
             + OVERLAY_BOTTOM,
     )
 }
@@ -862,10 +883,10 @@ pub fn overlay_body(overlay: Rect) -> Rect {
     )
 }
 
-/// The scope overlay: the windowed overlay's scope, under the strip.
-pub fn scope_overlay_size(area: Rect) -> egui::Vec2 {
+/// The scope overlay of `count` scopes: the windowed overlay's scopes, under the strip.
+pub fn scope_overlay_size(area: Rect, count: usize) -> egui::Vec2 {
     vec2(
-        scope_overlay::OVERLAY_WIDTH.min(area.width() / 2.0),
+        scope_overlay::default_width(count, area.width()),
         OVERLAY_HANDLE_H + scope_overlay::OVERLAY_HEIGHT,
     )
 }
@@ -902,9 +923,34 @@ pub fn overlay_rect(area: Rect, pos: OverlayPos, channels: usize) -> Rect {
     float_rect(area, overlay_size(area, channels), pos)
 }
 
-/// The scope overlay inside `area`.
-pub fn scope_rect(area: Rect, pos: OverlayPos) -> Rect {
-    float_rect(area, scope_overlay_size(area), pos)
+/// The scope overlay of `count` scopes inside `area`.
+pub fn scope_rect(area: Rect, pos: OverlayPos, count: usize) -> Rect {
+    float_rect(area, scope_overlay_size(area, count), pos)
+}
+
+/// The windowed scope overlay's float: where the operator left it, else the bottom left.
+pub fn window_scope_float(view: &ViewState) -> Floating {
+    view.scope_float_window
+        .unwrap_or_else(|| Floating::at(Corner::BottomLeft))
+}
+
+/// The least size of the windowed scope overlay in `picture`: per scope, but never more than
+/// the picture holds, so the overlay stays inside it.
+pub fn window_scope_min(picture: Rect, count: usize) -> egui::Vec2 {
+    let room = (picture.size() - egui::Vec2::splat(2.0 * theme::SPACE_5)).max(egui::Vec2::ZERO);
+    scope_overlay_min(count).min(room)
+}
+
+/// Where the windowed scope overlay of `count` scopes is in `picture`, once it has settled.
+pub fn window_scope_rect(picture: Rect, view: &ViewState, count: usize) -> Rect {
+    let float = window_scope_float(view);
+    let min = window_scope_min(picture, count);
+    let size = clamp_float_size(
+        float.size.unwrap_or(scope_overlay_size(picture, count)),
+        min,
+        picture,
+    );
+    float_rect(picture, size, float.pos)
 }
 
 /// Where an overlay of `size` stays when it is let go with its top left at `min`: in the nearest
@@ -1278,11 +1324,20 @@ fn meter_overlay(
         on,
     };
     let mut float = cx.view.meter_float;
-    let (rect, hide) = floating(ui, cx, window, &spec, &mut float, taken, |ui, cx, body| {
-        let body = overlay_body(body);
-        let mut meters_ui = child_ui(ui, body, true);
-        meters::show(&mut meters_ui, cx, body);
-    });
+    let (rect, hide) = floating(
+        ui,
+        cx,
+        window,
+        area,
+        &spec,
+        &mut float,
+        taken,
+        |ui, cx, body| {
+            let body = overlay_body(body);
+            let mut meters_ui = child_ui(ui, body, true);
+            meters::show(&mut meters_ui, cx, body);
+        },
+    );
     cx.view.meter_float = float;
     if hide {
         cx.view.overlay_hidden = true;
@@ -1290,7 +1345,17 @@ fn meter_overlay(
     rect
 }
 
-/// The scope of the windowed overlay, in the same frame as the meters.
+/// The scopes under an overlay's strip, with the meters' side and bottom inset.
+fn scope_body(ui: &mut Ui, cx: &mut Cx, overlay: Rect, id: egui::Id) {
+    let body = Rect::from_min_max(
+        overlay.min + vec2(OVERLAY_INSET, OVERLAY_HANDLE_H),
+        overlay.max - vec2(OVERLAY_INSET, OVERLAY_INSET),
+    );
+    let mut scope_ui = child_ui(ui, body, true);
+    scope_overlay::paint_body(&mut scope_ui, cx.vm, body, id.with("tex"));
+}
+
+/// The fullscreen scope overlay, in the same frame as the meters.
 fn scope_float(
     ui: &mut Ui,
     cx: &mut Cx,
@@ -1303,22 +1368,53 @@ fn scope_float(
     let id = ui.scope_id().with("scope_overlay");
     let spec = FloatSpec {
         id,
-        size: scope_overlay_size(area),
-        min: SCOPE_OVERLAY_MIN,
+        size: scope_overlay_size(area, cx.vm.scopes.kinds.len()),
+        min: scope_overlay_min(cx.vm.scopes.kinds.len()),
         presence,
         on,
     };
     let mut float = cx.view.scope_float;
-    let (rect, hide) = floating(ui, cx, window, &spec, &mut float, taken, |ui, cx, body| {
-        // Under the strip, with the meters' side and bottom inset.
-        let body = Rect::from_min_max(
-            body.min + vec2(OVERLAY_INSET, OVERLAY_HANDLE_H),
-            body.max - vec2(OVERLAY_INSET, OVERLAY_INSET),
-        );
-        let mut scope_ui = child_ui(ui, body, true);
-        scope_overlay::paint_body(&mut scope_ui, cx.vm, body, id.with("tex"));
-    });
+    let (rect, hide) = floating(
+        ui,
+        cx,
+        window,
+        area,
+        &spec,
+        &mut float,
+        taken,
+        |ui, cx, o| scope_body(ui, cx, o, id),
+    );
     cx.view.scope_float = float;
+    if hide {
+        cx.actions.push(Action::SetScopeOverlay(false));
+    }
+    rect
+}
+
+/// The scope overlay over the picture in the window: the same frame as in fullscreen, kept
+/// inside `picture`, with its own place and size. Returns where it is.
+pub fn scope_float_window(ui: &mut Ui, cx: &mut Cx, picture: Rect) -> Rect {
+    let count = cx.vm.scopes.kinds.len();
+    let id = ui.scope_id().with("scope_overlay_window");
+    let spec = FloatSpec {
+        id,
+        size: scope_overlay_size(picture, count),
+        min: window_scope_min(picture, count),
+        presence: 1.0,
+        on: true,
+    };
+    let mut float = window_scope_float(cx.view);
+    let (rect, hide) = floating(
+        ui,
+        cx,
+        picture,
+        picture,
+        &spec,
+        &mut float,
+        None,
+        |ui, cx, o| scope_body(ui, cx, o, id),
+    );
+    cx.view.scope_float_window = Some(float);
     if hide {
         cx.actions.push(Action::SetScopeOverlay(false));
     }
@@ -1334,8 +1430,9 @@ struct FloatSpec {
     on: bool,
 }
 
-/// One fullscreen overlay: a see-through panel with the overlay rim and shadow, a strip with grip
-/// dots that drags it, a corner snap with a glide, and HIDE. `body` draws under the strip.
+/// One floating overlay: a see-through panel with the overlay rim and shadow, a strip with grip
+/// dots that drags it, a corner snap with a glide, a resize grip, and HIDE. It stays in `area`;
+/// `window` sets the edge it slides from. `body` draws under the strip.
 /// Returns where the overlay is, before the slide offset of its fade, and whether HIDE was pressed.
 ///
 /// The drag is read before the area is placed, so the panel is under the pointer in the same frame.
@@ -1344,12 +1441,12 @@ fn floating(
     ui: &mut Ui,
     cx: &mut Cx,
     window: Rect,
+    area: Rect,
     spec: &FloatSpec,
     float: &mut Floating,
     taken: Option<Corner>,
     body: impl FnOnce(&mut Ui, &mut Cx, Rect),
 ) -> (Rect, bool) {
-    let area = overlay_area(window);
     let FloatSpec {
         id,
         size: default_size,

@@ -231,6 +231,100 @@ fn frames_in(lines: &[(Instant, String)], from: Instant, to: Instant) -> usize {
         .count()
 }
 
+/// Budget of a fullscreen change: no frame over this, from the press to 2 s after it.
+const FULLSCREEN_MAX_FRAME_MS: f64 = 50.0;
+const FULLSCREEN_WINDOW: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FrameStats {
+    frames: usize,
+    worst_ms: f64,
+    over_33: usize,
+}
+
+/// Frame intervals from the app's own `at-ms` stamps, for frames that arrived in the window.
+/// The gap from the last frame before the press to the first one after it counts too.
+fn frame_stats(lines: &[(Instant, String)], from: Instant, to: Instant) -> Option<FrameStats> {
+    let at_ms = |l: &str| -> Option<f64> {
+        let rest = l.strip_prefix("anyplay-trace frame=")?;
+        rest.split_once("at-ms=")?
+            .1
+            .split_whitespace()
+            .next()?
+            .parse()
+            .ok()
+    };
+    let before = lines
+        .iter()
+        .rev()
+        .filter(|(t, _)| *t < from)
+        .find_map(|(_, l)| at_ms(l));
+    let inside: Vec<f64> = lines
+        .iter()
+        .filter(|(t, _)| *t >= from && *t <= to)
+        .filter_map(|(_, l)| at_ms(l))
+        .collect();
+    if inside.is_empty() {
+        return None;
+    }
+    let stamps: Vec<f64> = before.into_iter().chain(inside.iter().copied()).collect();
+    let gaps: Vec<f64> = stamps.windows(2).map(|w| w[1] - w[0]).collect();
+    Some(FrameStats {
+        frames: inside.len(),
+        worst_ms: gaps.iter().copied().fold(0.0, f64::max),
+        over_33: gaps.iter().filter(|g| **g > 33.0).count(),
+    })
+}
+
+/// Brings the app to the front and presses F, as the operator does.
+#[cfg(any(target_os = "macos", windows))]
+fn press_f(pid: u32) -> Result<(), String> {
+    let out = press_f_cmd(pid)
+        .output()
+        .map_err(|e| format!("cannot press F: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "the OS refused the F press: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn press_f(_pid: u32) -> Result<(), String> {
+    Err("no key press on this OS".into())
+}
+
+#[cfg(target_os = "macos")]
+fn press_f_cmd(pid: u32) -> Command {
+    let mut c = Command::new("osascript");
+    c.args([
+        "-e",
+        &format!(
+            "tell application \"System Events\" to set frontmost of (first process whose unix id is {pid}) to true"
+        ),
+        "-e",
+        "delay 0.3",
+        "-e",
+        "tell application \"System Events\" to keystroke \"f\"",
+    ]);
+    c
+}
+
+#[cfg(windows)]
+fn press_f_cmd(pid: u32) -> Command {
+    let mut c = Command::new("powershell");
+    c.args([
+        "-NoProfile",
+        "-Command",
+        &format!(
+            "$w = New-Object -ComObject WScript.Shell; [void]$w.AppActivate({pid}); Start-Sleep -Milliseconds 300; $w.SendKeys('f')"
+        ),
+    ]);
+    c
+}
+
 // ---- process and paths ----
 
 /// Other work on the machine (a build, another agent) moves every number here, so say so.
@@ -525,13 +619,70 @@ impl Ctx {
             ),
         );
 
+        self.rows
+            .extend(self.fullscreen_toggle_frame_times(&clips.prores_uhd));
         let r = self.close(&clips.h264_1080)?;
         self.rows.push(r);
         self.rows.extend(live_latency()?);
         self.rows.extend(scrub_4k()?);
+        self.rows.extend(backward_play()?);
         self.rows.extend(scope_cost()?);
         self.rows.extend(sizes(&self.bin)?);
         Ok(())
+    }
+
+    /// F into fullscreen and F out with UHD playing: the longest frame and the frames over
+    /// 33 ms in the 2 s after each press. The press comes from the OS (System Events on macOS
+    /// needs the Accessibility grant), so a refused press is recorded, not failed.
+    fn fullscreen_toggle_frame_times(&self, file: &Path) -> Vec<Row> {
+        let measured = (|| {
+            let mut p = Proc::start(&self.bin, &[&file.to_string_lossy()], &self.cfg_play)?;
+            let result = (|| {
+                p.wait_for(|l| trace_first_frame_ms(l).is_some(), LAUNCH_TIMEOUT)
+                    .ok_or("no first frame")?;
+                p.hold(Duration::from_secs(2));
+                let mut out = Vec::new();
+                for way in ["enter", "leave"] {
+                    let press = Instant::now();
+                    press_f(p.pid())?;
+                    p.hold(FULLSCREEN_WINDOW + Duration::from_millis(500));
+                    let s = frame_stats(&p.seen, press, press + FULLSCREEN_WINDOW)
+                        .ok_or(format!("no frames after the {way} press"))?;
+                    out.push((way, s));
+                }
+                Ok::<_, String>(out)
+            })();
+            p.kill();
+            result
+        })();
+        match measured {
+            Ok(stats) => stats
+                .into_iter()
+                .map(|(way, s)| {
+                    Row::new(
+                        &format!("Fullscreen {way}, UHD playing, longest frame"),
+                        s.worst_ms,
+                        "ms",
+                        Some(FULLSCREEN_MAX_FRAME_MS),
+                    )
+                    .note(&format!(
+                        "{} frames over 33 ms of {} in {} s after the press",
+                        s.over_33,
+                        s.frames,
+                        FULLSCREEN_WINDOW.as_secs()
+                    ))
+                })
+                .collect(),
+            Err(e) => vec![
+                Row::new(
+                    "Fullscreen toggle, UHD playing, longest frame",
+                    0.0,
+                    "ms",
+                    None,
+                )
+                .note(&format!("not measured: {e}")),
+            ],
+        }
     }
 
     fn launch_to_window(&self) -> Result<Row, String> {
@@ -763,6 +914,80 @@ fn scrub_rows(metrics: &str) -> Vec<Row> {
         }
     }
     rows
+}
+
+/// Budget of a 1x backward play as the mean time between pictures: the file rate of 24 fps.
+const BACKWARD_1X_INTERVAL_MS: f64 = 1000.0 / 24.0;
+
+/// "backward rate long GOP HD Seeks 1x: 9 pictures in 2 s (4.5/s), worst gap 410 ms, ran as Seeks"
+fn backward_rows(metrics: &str) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for l in metrics.lines() {
+        let Some((case, rest)) = l
+            .strip_prefix("backward rate ")
+            .and_then(|r| r.split_once(" 1x: "))
+        else {
+            continue;
+        };
+        let Some(rate) = rest
+            .split_once('(')
+            .and_then(|(_, r)| r.split_once("/s)"))
+            .and_then(|(n, _)| n.parse::<f64>().ok())
+        else {
+            continue;
+        };
+        let Some((label, mode)) = case.rsplit_once(' ') else {
+            continue;
+        };
+        // Only the seek chain on HD and all-intra has a budget; mpv's reverse play and UHD long GOP are recorded.
+        let gated = mode == "Seeks" && label != "long GOP UHD";
+        let ms = if rate > 0.0 {
+            1000.0 / rate
+        } else {
+            f64::INFINITY
+        };
+        let ran_as = rest.split_once("ran as ").map_or("", |(_, r)| r);
+        rows.push(
+            Row::new(
+                &format!("Backward play 1x, {label}, {mode}, mean picture interval"),
+                ms,
+                "ms",
+                gated.then_some(BACKWARD_1X_INTERVAL_MS),
+            )
+            .note(&format!("{rate:.1} pictures/s, ran as {ran_as}")),
+        );
+    }
+    rows
+}
+
+/// The player long tests play backward at 1x in each mode and report the picture rate.
+fn backward_play() -> Result<Vec<Row>, String> {
+    let metrics = std::env::temp_dir().join(format!("anyplay-back-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&metrics);
+    let mut cmd = cargo_with_pinned_mpv();
+    cmd.args([
+        "test",
+        "--release",
+        "-p",
+        "anyplay-player",
+        "--test",
+        "transport_backward",
+        "--",
+        "--ignored",
+        "--exact",
+        "backward_play_rate_all_intra",
+        "backward_play_rate_long_gop",
+    ])
+    .env("ANYPLAY_METRICS_FILE", &metrics)
+    .stdout(Stdio::null());
+    let status = cmd.status().map_err(|e| format!("cannot run cargo: {e}"))?;
+    let text = std::fs::read_to_string(&metrics).unwrap_or_default();
+    let _ = std::fs::remove_file(&metrics);
+    let rows = backward_rows(&text);
+    if rows.is_empty() {
+        return Err(format!("backward play tests measured nothing ({status})"));
+    }
+    Ok(rows)
 }
 
 /// The player long test moves 200 steps over the UHD clip and reports the worst one.
@@ -1167,6 +1392,74 @@ mod tests {
             assert!(a.iter().any(|x| x.contains("duration=")), "{kind}");
         }
         assert!(CLIP_SECS as u64 > (PLAY_WARM + PLAY_WINDOW).as_secs() + 2);
+    }
+
+    #[test]
+    fn fullscreen_toggle_frame_times() {
+        let b = Instant::now();
+        let f = |ms: u64, at: u32| {
+            at_line(
+                b,
+                ms,
+                &format!("anyplay-trace frame={ms} at-ms={at} causes=[]"),
+            )
+        };
+        let lines = vec![
+            f(0, 1000),
+            f(16, 1016),
+            // The press at 20 ms. A stall of 70 ms, then two frames of 40 ms and 16 ms.
+            f(90, 1086),
+            at_line(b, 95, "something else"),
+            f(130, 1126),
+            f(146, 1142),
+            // After the window.
+            f(400, 1500),
+        ];
+        let s = frame_stats(
+            &lines,
+            b + Duration::from_millis(20),
+            b + Duration::from_millis(200),
+        )
+        .unwrap();
+        assert_eq!(s.frames, 3);
+        assert_eq!(s.worst_ms, 70.0, "the gap across the press counts");
+        assert_eq!(s.over_33, 2);
+        assert!(s.worst_ms > FULLSCREEN_MAX_FRAME_MS);
+        assert_eq!(
+            frame_stats(
+                &lines,
+                b + Duration::from_millis(200),
+                b + Duration::from_millis(300)
+            ),
+            None
+        );
+    }
+
+    fn at_line(b: Instant, ms: u64, l: &str) -> (Instant, String) {
+        (b + Duration::from_millis(ms), l.to_string())
+    }
+
+    #[test]
+    fn backward_rows_gate_the_seek_chain_on_hd_and_all_intra() {
+        let text = "\
+backward rate all-intra UHD Seeks 1x: 30 pictures in 1.5 s (20.0/s), worst gap 80 ms, ran as Seeks
+backward rate long GOP HD Mpv 1x: 50 pictures in 2 s (25.0/s), worst gap 41 ms, ran as Mpv
+backward rate long GOP UHD Seeks 1x: 2 pictures in 2 s (1.0/s), worst gap 1500 ms, ran as Seeks
+backward rate long GOP HD Seeks 1x: 0 pictures in 2 s (0.0/s), worst gap 0 ms, ran as Seeks
+scrub 4k step: worst 120 ms";
+        let rows = backward_rows(text);
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].value, 50.0);
+        assert_eq!(
+            rows[0].verdict(),
+            Verdict::Fail,
+            "20 pictures/s is under 24"
+        );
+        assert_eq!(rows[1].verdict(), Verdict::Info);
+        assert_eq!(rows[2].verdict(), Verdict::Info);
+        assert!(rows[2].item.contains("long GOP UHD"));
+        assert_eq!(rows[3].verdict(), Verdict::Fail, "no picture fails");
+        assert!(rows[3].note.contains("ran as Seeks"));
     }
 
     #[test]

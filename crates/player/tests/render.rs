@@ -762,3 +762,71 @@ fn render_example_shows_frame() {
         }
     }
 }
+
+/// Services the context until mpv raises no frame for 300 ms. False if it keeps raising frames.
+fn settle(h: &mut sw::Harness) -> bool {
+    let end = std::time::Instant::now() + Duration::from_secs(3);
+    let mut quiet_since = std::time::Instant::now();
+    while std::time::Instant::now() < end {
+        while h.core.next_event(Duration::ZERO).is_some() {}
+        if h.service() {
+            quiet_since = std::time::Instant::now();
+        } else if quiet_since.elapsed() > Duration::from_millis(300) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+/// mpv raises a new frame within 2 s of the change.
+fn frame_rises(h: &mut sw::Harness) -> bool {
+    let end = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < end {
+        while h.core.next_event(Duration::ZERO).is_some() {}
+        if h.service() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+/// The window draws the picture only when `update` has a new frame, so every change of the
+/// picture must raise one, and a paused frame must not keep raising it.
+#[test]
+#[ignore = "long"]
+fn update_flag_rises_for_each_picture_change() {
+    use anyplay_player::{framing, lut};
+    let _g = serial();
+    let dir = root().join("target/test-media");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cube = dir.join("identity_2.cube");
+    std::fs::write(
+        &cube,
+        "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n",
+    )
+    .unwrap();
+    let mut h = sw::Harness::open("h264_709.mp4");
+    type Change<'a> = &'a dyn Fn(&Core);
+    let cases: [(&str, Change); 7] = [
+        ("zoom", &|c| framing::apply(c, 2.0, (0.5, 0.5)).unwrap()),
+        ("pan", &|c| framing::apply(c, 2.0, (0.3, 0.6)).unwrap()),
+        ("lut", &|c| lut::apply(c, Some(&cube)).unwrap()),
+        ("lut off", &|c| lut::apply(c, None).unwrap()),
+        ("step", &|c| c.command(&["frame-step"]).unwrap()),
+        ("seek", &|c| {
+            c.command(&["seek", "2", "absolute+exact"]).unwrap()
+        }),
+        ("play", &|c| c.set_property("pause", "no").unwrap()),
+    ];
+    for (name, change) in cases {
+        assert!(
+            settle(&mut h),
+            "{name}: a paused frame keeps raising frames"
+        );
+        change(&h.core);
+        assert!(frame_rises(&mut h), "{name}: no new frame from mpv");
+    }
+    h.core.set_property("pause", "yes").unwrap();
+}

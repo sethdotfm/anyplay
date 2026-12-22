@@ -468,6 +468,7 @@ fn lut_model(name: Option<&str>, builtin: Option<usize>, fault: Option<&str>) ->
         name: name.map(Into::into),
         builtin,
         fault: fault.map(Into::into),
+        library: Vec::new(),
     };
     vm
 }
@@ -911,4 +912,31 @@ fn plugin_lines_have_room_and_the_next_row_starts_clear_of_the_button() {
         next.top() - button.bottom() >= theme::SPACE_6,
         "{button:?} {next:?}"
     );
+}
+
+#[test]
+fn load_lists_the_lut_folder() {
+    let mut vm = lut_model(None, None, None);
+    vm.settings.lut.library = vec!["/d/LUTs/A.cube".into(), "/d/LUTs/B.cube".into()];
+    let mut h = open(vm, W1440);
+    let p = painted(&h, labels::LOAD).center();
+    press_at(&mut h, p);
+    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
+    assert!(h.state().view.lut_menu_open);
+    let p = painted(&h, "B.cube").center();
+    press_at(&mut h, p);
+    assert_eq!(
+        h.state().actions,
+        [Action::LoadLutFile("/d/LUTs/B.cube".into())]
+    );
+    assert!(!h.state().view.lut_menu_open);
+    assert!(h.state().view.settings_open, "the panel stays open");
+
+    // The last item is the system dialog.
+    h.state_mut().actions.clear();
+    let p = painted(&h, labels::LOAD).center();
+    press_at(&mut h, p);
+    let p = painted(&h, labels::OPEN_FILE).center();
+    press_at(&mut h, p);
+    assert_eq!(h.state().actions, [Action::LoadLut]);
 }

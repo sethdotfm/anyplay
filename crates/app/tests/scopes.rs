@@ -1,8 +1,8 @@
 //! The scopes in `app`: the frame the GL surface reads back, and the bins made from it.
 
-use anyplay_app::app::{bin_scope, scopes_view};
+use anyplay_app::app::{bin_scopes, scopes_view};
 use anyplay_app::video::{ScopeFrame, rgb_from_gl_rgba, scope_size};
-use anyplay_scopes::{Matrix, ScopeData, ScopeKind, SignalRange};
+use anyplay_scopes::{Matrix, ScopeData, ScopeKind, SignalRange, TraceMode};
 use anyplay_ui::model::ScopesView;
 
 #[test]
@@ -35,14 +35,14 @@ fn gl_readback_drops_alpha_and_puts_the_top_row_first() {
 #[test]
 fn scope_view_takes_matrix_and_range_from_the_probe_tags() {
     let state = ScopesView {
-        kind: ScopeKind::Vectorscope,
+        kinds: vec![ScopeKind::Vectorscope],
         overlay: true,
         ..ScopesView::default()
     };
     let v = scopes_view(&state, Some("bt2020nc"), Some("pc"));
     assert_eq!(v.matrix, Matrix::Bt2020);
     assert_eq!(v.range, SignalRange::Full);
-    assert_eq!(v.kind, ScopeKind::Vectorscope);
+    assert_eq!(v.kinds, [ScopeKind::Vectorscope]);
     assert!(v.overlay);
     // No tags: BT.709 and limited, as the player assumes.
     let v = scopes_view(&state, None, None);
@@ -62,7 +62,14 @@ fn a_read_frame_bins_into_the_chosen_scope() {
         height: h,
         rgb,
     };
-    match bin_scope(&frame, ScopeKind::Waveform, Matrix::Bt709) {
+    match bin_scopes(
+        &frame,
+        &[ScopeKind::Waveform],
+        TraceMode::Mono,
+        Matrix::Bt709,
+    )
+    .pop()
+    {
         Some(ScopeData::Waveform(wf)) => {
             // One column for each frame column; the ramp rises from left to right.
             assert_eq!(wf.count(0, 0), h as u32);
@@ -71,7 +78,13 @@ fn a_read_frame_bins_into_the_chosen_scope() {
         other => panic!("{other:?}"),
     }
     assert!(matches!(
-        bin_scope(&frame, ScopeKind::Histogram, Matrix::Bt709),
+        bin_scopes(
+            &frame,
+            &[ScopeKind::Histogram],
+            TraceMode::Mono,
+            Matrix::Bt709
+        )
+        .pop(),
         Some(ScopeData::Histogram(_))
     ));
     let bad = ScopeFrame {
@@ -79,5 +92,88 @@ fn a_read_frame_bins_into_the_chosen_scope() {
         height: 4,
         rgb: vec![0; 5],
     };
-    assert_eq!(bin_scope(&bad, ScopeKind::Waveform, Matrix::Bt709), None);
+    assert!(bin_scopes(&bad, &[ScopeKind::Waveform], TraceMode::Mono, Matrix::Bt709).is_empty());
+}
+
+#[test]
+fn scope_mode_is_not_saved() {
+    use anyplay_app::live::Memory;
+    use anyplay_app::settings::{Settings, Store};
+    // Every session starts in MONO, and the view keeps the mode the operator picked.
+    assert_eq!(ScopesView::default().mode, TraceMode::Mono);
+    let state = ScopesView {
+        mode: TraceMode::Color,
+        ..ScopesView::default()
+    };
+    assert_eq!(scopes_view(&state, None, None).mode, TraceMode::Color);
+    // The settings file has no field for it.
+    let dir = std::env::temp_dir().join(format!("anyplay-scope-mode-{}", std::process::id()));
+    let store = Store::new(dir.join("settings.json"));
+    store
+        .save(&Settings::default(), &Memory::default())
+        .unwrap();
+    let text = std::fs::read_to_string(store.path())
+        .unwrap()
+        .to_lowercase();
+    let _ = std::fs::remove_dir_all(&dir);
+    for word in ["scope", "trace", "mono"] {
+        assert!(!text.contains(word), "{word} is saved: {text}");
+    }
+}
+
+#[test]
+fn color_waveform_bins_carry_the_pixel_color() {
+    let frame = ScopeFrame {
+        width: 1,
+        height: 1,
+        rgb: vec![200, 0, 0],
+    };
+    let Some(ScopeData::Waveform(c)) = bin_scopes(
+        &frame,
+        &[ScopeKind::Waveform],
+        TraceMode::Color,
+        Matrix::Bt709,
+    )
+    .pop() else {
+        panic!("no waveform")
+    };
+    // BT.709 luma of (200, 0, 0) is 42.5, in bin 43.
+    assert_eq!(c.mean_rgb(0, 43), Some([200, 0, 0]));
+    let Some(ScopeData::Waveform(m)) = bin_scopes(
+        &frame,
+        &[ScopeKind::Waveform],
+        TraceMode::Mono,
+        Matrix::Bt709,
+    )
+    .pop() else {
+        panic!("no waveform")
+    };
+    assert_eq!(m.mean_rgb(0, 43), None);
+}
+
+#[test]
+fn one_read_frame_bins_every_scope_that_is_on() {
+    let (w, h) = (16, 4);
+    let rgb: Vec<u8> = (0..w * h).flat_map(|i| [(i * 4) as u8, 50, 200]).collect();
+    let frame = ScopeFrame {
+        width: w,
+        height: h,
+        rgb,
+    };
+    let all = bin_scopes(&frame, &ScopeKind::ALL, TraceMode::Color, Matrix::Bt709);
+    assert_eq!(
+        all.iter().map(ScopeData::kind).collect::<Vec<_>>(),
+        ScopeKind::ALL
+    );
+    let two = bin_scopes(
+        &frame,
+        &[ScopeKind::Parade, ScopeKind::Vectorscope],
+        TraceMode::Mono,
+        Matrix::Bt709,
+    );
+    assert_eq!(
+        two.iter().map(ScopeData::kind).collect::<Vec<_>>(),
+        [ScopeKind::Parade, ScopeKind::Vectorscope]
+    );
+    assert!(bin_scopes(&frame, &[], TraceMode::Mono, Matrix::Bt709).is_empty());
 }

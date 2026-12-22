@@ -4,7 +4,7 @@ use anyplay_ui::action::Action;
 use anyplay_ui::model::AlphaView;
 use anyplay_ui::panels::picture::{self, Framing};
 use anyplay_ui::shell::{Cx, Regions, ViewState, child_ui};
-use anyplay_ui::{testing, theme};
+use anyplay_ui::{labels, testing, theme};
 use common::*;
 use egui::{
     Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, Rect, TouchPhase, Vec2, pos2,
@@ -507,4 +507,32 @@ fn shift_zero_resets_the_zoom() {
     h.key_press_modifiers(Modifiers::SHIFT, Key::Num0);
     h.run();
     assert_eq!(framing(&h), Framing::default());
+}
+
+#[test]
+fn picture_has_no_alpha_badge() {
+    for view in AlphaView::ALL {
+        let mut vm = testing::normal_file();
+        vm.picture.alpha = true;
+        vm.picture.alpha_view = view;
+        let mut h = harness(vm, SIZE, |r: &Regions| r.picture, picture::show);
+        h.run();
+        // No ALPHA word and no box where the badge was: the CODEC cell carries the ALPHA tag.
+        assert!(
+            !texts(&h).iter().any(|t| t == labels::ALPHA),
+            "{view:?}: {:?}",
+            texts(&h)
+        );
+        let corner = Rect::from_min_size(
+            area().min,
+            Vec2::splat(theme::SPACE_5 * 2.0)
+                + vec2(theme::ALPHA_BADGE_WIDTH, theme::ALPHA_BADGE_HEIGHT),
+        );
+        assert!(fill_colors_in(&h, corner).is_empty(), "{view:?}");
+        assert!(strokes_at(&h, corner).is_empty(), "{view:?}");
+        assert!(
+            !text_rects(&h).iter().any(|(_, r)| corner.intersects(*r)),
+            "{view:?}"
+        );
+    }
 }

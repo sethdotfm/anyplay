@@ -24,7 +24,7 @@ pub struct Entry {
     pub time: Option<String>,
     /// "TO ..." for a range, "FROM ..." (in `time`) for an active fault.
     pub to: Option<String>,
-    /// What the operator can do about it. Muted, last line.
+    /// What the operator can do about it. A caution line in `status-warn`, last.
     pub hint: Option<String>,
     /// Seconds of the first start. `None` for a state of the whole file.
     pub first: Option<f64>,
@@ -45,7 +45,7 @@ impl Entry {
             out.push((l, small, theme::now().text));
         }
         if let Some(h) = &self.hint {
-            out.push((h, small, theme::now().text_muted));
+            out.push((h, small, theme::now().status_warn));
         }
         out
     }
@@ -151,10 +151,19 @@ pub fn occurrence_entry(vm: &ViewModel, o: &Occurrence) -> Entry {
             (start, to)
         }
     };
-    // Hardware decode is the only thing the operator can change, so a hint with it on is noise.
-    let hint = (o.kind == EventKind::PlayerDroppedFrames
-        && vm.tabs.video.hardware_decoder.is_none())
-    .then(|| labels::TURN_ON_HARDWARE_DECODE.to_owned());
+    // Gate on the setting, not the decoder in use: a codec with no hardware decoder or a track
+    // with alpha decodes in software with the setting on, and the operator can do nothing.
+    // A decode that cannot keep up says so with its rate: the setting may not help, as for a
+    // codec with no hardware decoder.
+    let hint = match (o.kind, vm.slow_decode) {
+        (EventKind::PlayerDroppedFrames, Some((measured, rate))) => {
+            Some(labels::decode_slow(measured, rate))
+        }
+        (EventKind::PlayerDroppedFrames, None) if !vm.settings.hardware_decode => {
+            Some(labels::TURN_ON_HARDWARE_DECODE.to_owned())
+        }
+        _ => None,
+    };
     Entry {
         level: o.level(),
         kind: kind.to_owned(),

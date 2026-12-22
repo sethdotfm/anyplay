@@ -22,7 +22,7 @@ use anyplay_ui::model::{
 use anyplay_ui::shell::Shell;
 use anyplay_ui::theme;
 use eframe::{egui, glow};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -68,13 +68,18 @@ pub struct AnyPlay {
     frames: u64,
     settled_frames: u64,
     trace: bool,
+    /// File drag lines for the trace log.
+    drop_trace: crate::drop::DropTrace,
     trace_printed: bool,
+    /// The fullscreen state the last pass saw, for [`release_keys_on_fullscreen_change`].
+    was_fullscreen: Option<bool>,
     alpha_view: AlphaView,
     /// The zoom and pan that the player was last given.
     framing: anyplay_ui::panels::picture::Framing,
     guides: bool,
     /// The scope choice, the overlay and the last bins. Not saved (SPEC 7.16).
     scopes: anyplay_ui::model::ScopesView,
+    binner: ScopeBinner,
     persist: Persist,
     /// What the next player is made with. Read when a player is made, never by a running one.
     options: Arc<Mutex<Options>>,
@@ -91,6 +96,8 @@ pub struct AnyPlay {
     open_dialog: crate::open_dialog::OpenDialog,
     lut_dialog: crate::open_dialog::OpenDialog,
     lut: crate::lut::Lut,
+    /// The `.cube` files of the LUT folder, read when SETTINGS opens.
+    lut_library: Vec<PathBuf>,
     exit: Arc<Mutex<Option<i32>>>,
     /// Keeps this window in the registry of ADR 0007 while it runs.
     _ipc: Option<crate::ipc::Instance>,
@@ -135,14 +142,115 @@ pub fn scopes_view(
     }
 }
 
-/// The bins of one read frame. One waveform column for each frame column.
-pub fn bin_scope(
+/// The bins of one read frame for every scope that is on. One waveform column for each frame
+/// column. A frame of the wrong size gives no bins.
+pub fn bin_scopes(
     frame: &crate::video::ScopeFrame,
-    kind: anyplay_scopes::ScopeKind,
+    kinds: &[anyplay_scopes::ScopeKind],
+    mode: anyplay_scopes::TraceMode,
     matrix: anyplay_scopes::Matrix,
-) -> Option<anyplay_scopes::ScopeData> {
-    let f = anyplay_scopes::Frame::new(frame.width, frame.height, &frame.rgb)?;
-    anyplay_scopes::analyze(true, matrix, kind, frame.width, &mut || Some(f))
+) -> Vec<anyplay_scopes::ScopeData> {
+    let f = anyplay_scopes::Frame::new(frame.width, frame.height, &frame.rgb);
+    anyplay_scopes::analyze_all(true, matrix, kinds, mode, frame.width, &mut || f)
+}
+
+/// The scopes and trace that one set of bins is for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BinFor {
+    pub kinds: Vec<anyplay_scopes::ScopeKind>,
+    pub mode: anyplay_scopes::TraceMode,
+}
+
+/// One frame waiting to bin, and the bins made last. Only the newest frame waits.
+#[derive(Default)]
+struct BinSlot {
+    job: Option<(crate::video::ScopeFrame, BinFor, anyplay_scopes::Matrix)>,
+    done: Option<(BinFor, Vec<anyplay_scopes::ScopeData>)>,
+    closed: bool,
+}
+
+/// Bins scope frames on a worker thread, so a UHD bin never holds the UI thread. The UI hands
+/// over each read frame and takes the newest bins. The drop ends and joins the thread.
+pub struct ScopeBinner {
+    shared: Arc<(Mutex<BinSlot>, std::sync::Condvar)>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl ScopeBinner {
+    /// `done` runs on the worker after each bin, to wake the UI.
+    pub fn new(done: impl Fn() + Send + 'static) -> Self {
+        let shared = Arc::new((Mutex::new(BinSlot::default()), std::sync::Condvar::new()));
+        let theirs = shared.clone();
+        let worker = std::thread::Builder::new()
+            .name("anyplay-scopes".into())
+            .spawn(move || {
+                let (lock, cv) = &*theirs;
+                loop {
+                    let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    while slot.job.is_none() && !slot.closed {
+                        slot = cv.wait(slot).unwrap_or_else(|e| e.into_inner());
+                    }
+                    if slot.closed {
+                        return;
+                    }
+                    let Some((frame, what, matrix)) = slot.job.take() else {
+                        continue;
+                    };
+                    drop(slot);
+                    let data = bin_scopes(&frame, &what.kinds, what.mode, matrix);
+                    lock.lock().unwrap_or_else(|e| e.into_inner()).done = Some((what, data));
+                    done();
+                }
+            })
+            .ok();
+        ScopeBinner { shared, worker }
+    }
+
+    /// Replaces the frame that waits, if any.
+    pub fn submit(
+        &self,
+        frame: crate::video::ScopeFrame,
+        what: BinFor,
+        matrix: anyplay_scopes::Matrix,
+    ) {
+        let (lock, cv) = &*self.shared;
+        if self.worker.is_none() {
+            // No thread could start: bin here, so the scopes still work.
+            let data = bin_scopes(&frame, &what.kinds, what.mode, matrix);
+            lock.lock().unwrap_or_else(|e| e.into_inner()).done = Some((what, data));
+            return;
+        }
+        lock.lock().unwrap_or_else(|e| e.into_inner()).job = Some((frame, what, matrix));
+        cv.notify_one();
+    }
+
+    /// Drops the frame that waits and the bins not yet taken, so a scope shown again later never
+    /// gets bins of an older picture.
+    pub fn clear(&self) {
+        let mut slot = self.shared.0.lock().unwrap_or_else(|e| e.into_inner());
+        slot.job = None;
+        slot.done = None;
+    }
+
+    /// The bins made since the last call, if they are for `what`.
+    pub fn take(&self, what: &BinFor) -> Option<Vec<anyplay_scopes::ScopeData>> {
+        let mut slot = self.shared.0.lock().unwrap_or_else(|e| e.into_inner());
+        match slot.done.take() {
+            Some((w, data)) if w == *what => Some(data),
+            _ => None,
+        }
+    }
+}
+
+impl Drop for ScopeBinner {
+    fn drop(&mut self) {
+        let (lock, cv) = &*self.shared;
+        lock.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+        cv.notify_one();
+        if let Some(w) = self.worker.take() {
+            let _ = w.join();
+        }
+    }
 }
 
 /// The view model for the session as it is now. Public so that the long tests can read it.
@@ -170,8 +278,17 @@ fn view_model_base(
 ) -> ViewModel {
     let mut vm = ViewModel {
         settings_open,
-        settings: settings.view(devices),
-        shortcuts: crate::keys::shortcut_rows(),
+        // Closed, the panels read only the plain values, so the device lists are left out.
+        settings: if settings_open {
+            settings.view(devices)
+        } else {
+            settings.view(&[])
+        },
+        shortcuts: if settings_open {
+            crate::keys::shortcut_rows()
+        } else {
+            Vec::new()
+        },
         // The meters take the limit of the target, so the true peak events use it too.
         audio: anyplay_ui::model::Audio {
             true_peak_limit_dbtp: settings.target().map_or(
@@ -191,6 +308,7 @@ fn view_model_base(
             ..TopBar::default()
         },
         recent_streams: settings.recent_streams.clone(),
+        recent_files: settings.recent_files.iter().map(PathBuf::from).collect(),
         ..ViewModel::default()
     };
     let correction = settings.display_color_correction;
@@ -227,6 +345,7 @@ fn view_model_base(
             FailKind::CannotPlay => FaultKind::CannotPlayThisFile,
         };
         picture.error = Some((Fault::new(kind.clone()), f.reason.clone()));
+        picture.error_help = f.help.map(str::to_owned);
         vm.faults.push(Fault::new(kind));
     }
     picture.alpha = session.has_alpha();
@@ -242,6 +361,7 @@ fn view_model_base(
     }
     vm.picture = picture;
     vm.faults.extend(file.faults);
+    vm.slow_decode = file.slow_decode;
     vm.marks = file.marks;
     vm.events = file.events;
     fill_playback(session, &mut vm);
@@ -524,11 +644,17 @@ impl AnyPlay {
             frames: 0,
             settled_frames: 0,
             trace: std::env::var_os("ANYPLAY_TRACE").is_some_and(|v| !v.is_empty() && v != "0"),
+            drop_trace: crate::drop::DropTrace::default(),
             trace_printed: false,
+            was_fullscreen: None,
             alpha_view: persist.settings.alpha_view,
             framing: anyplay_ui::panels::picture::Framing::default(),
             guides: false,
             scopes: anyplay_ui::model::ScopesView::default(),
+            binner: {
+                let ctx = cc.egui_ctx.clone();
+                ScopeBinner::new(move || ctx.request_repaint())
+            },
             persist,
             options,
             audio_devices,
@@ -542,6 +668,7 @@ impl AnyPlay {
             open_dialog: Default::default(),
             lut_dialog: Default::default(),
             lut: crate::lut::Lut::default(),
+            lut_library: Vec::new(),
             exit,
             _ipc: ipc,
         };
@@ -602,6 +729,7 @@ impl AnyPlay {
     fn lut_changed(&mut self) {
         self.refresh_options();
         self.session.set_lut(self.lut.path());
+        self.surface.request_redraw();
     }
 
     fn act(&mut self, ctx: &egui::Context, action: Action) {
@@ -636,7 +764,15 @@ impl AnyPlay {
                 registry.quit_others(&crate::ipc::Registry::own_id());
                 self.finish(ctx, 0);
             }
-            Action::OpenSettings => self.shell.view.settings_open = true,
+            Action::OpenSettings => {
+                self.shell.view.settings_open = true;
+                // Read the folder once per opening, so a file copied in shows at the next one.
+                self.lut_library = self
+                    .persist
+                    .luts_dir()
+                    .map(|d| crate::lut::library(&d))
+                    .unwrap_or_default();
+            }
             Action::ToggleShortcuts => {
                 self.shell.view.shortcuts_open = !self.shell.view.shortcuts_open;
             }
@@ -702,10 +838,18 @@ impl AnyPlay {
                 );
             }
             Action::SetGuides(on) => self.guides = on,
-            Action::SetScopeKind(kind) => {
-                // The old bins are of the other scope.
-                self.scopes.kind = kind;
-                self.scopes.data = None;
+            Action::ToggleScopeKind(kind) => {
+                self.scopes.kinds = self.scopes.toggled(kind);
+                let kinds = &self.scopes.kinds;
+                self.scopes.data.retain(|d| kinds.contains(&d.kind()));
+                // A scope just turned on needs a read, also on a paused frame.
+                self.surface.read_scope_again();
+            }
+            Action::SetScopeMode(mode) => {
+                // MONO bins carry no color, so the frame bins again.
+                self.scopes.mode = mode;
+                self.scopes.data.clear();
+                self.surface.read_scope_again();
             }
             Action::SetScopeOverlay(on) => self.scopes.overlay = on,
             Action::SetSetting(s) => {
@@ -722,7 +866,14 @@ impl AnyPlay {
                     .set_ballistics(self.persist.settings.meter_ballistics());
                 self.refresh_options();
             }
-            Action::LoadLut => self.lut_dialog.open_with(crate::lut::pick),
+            Action::LoadLut => {
+                let start = self.persist.luts_dir();
+                self.lut_dialog.open_with(move || crate::lut::pick(start));
+            }
+            Action::LoadLutFile(path) => {
+                self.lut.load(&path);
+                self.lut_changed();
+            }
             Action::ClearLut => {
                 self.lut.clear();
                 self.lut_changed();
@@ -910,9 +1061,10 @@ impl AnyPlay {
                     if self.trace && self.exit.lock().is_ok_and(|e| e.is_none()) {
                         // The frame that ends the run is the deadline timer, not a repaint cause.
                         eprintln!(
-                            "anyplay-trace frames={} settled-frames={}",
+                            "anyplay-trace frames={} settled-frames={} dropped={}",
                             self.frames,
-                            self.settled_frames.saturating_sub(1)
+                            self.settled_frames.saturating_sub(1),
+                            self.session.dropped_frames()
                         );
                     }
                     self.finish(ctx, 0);
@@ -954,6 +1106,11 @@ impl AnyPlay {
 }
 
 impl eframe::App for AnyPlay {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        let down = ctx.input(|i| i.keys_down.clone());
+        release_keys_on_fullscreen_change(&mut self.was_fullscreen, raw_input, down);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.frames += 1;
@@ -979,12 +1136,32 @@ impl eframe::App for AnyPlay {
                 ctx.repaint_causes(),
                 ctx.input(|i| i.raw.focused),
             );
+            if let Some((renders, reads)) = self.surface.take_counts() {
+                eprintln!("anyplay-trace renders-per-s={renders} scope-reads-per-s={reads}");
+            }
+            let frame = ctx.input(|i| crate::drop::DropFrame {
+                at: self.started.elapsed(),
+                hovered: i.raw.hovered_files.len(),
+                dropped: i.raw.dropped_files.len(),
+                focused: i.focused,
+                dialog: self.open_dialog.is_pending() || self.lut_dialog.is_pending(),
+            });
+            for line in self.drop_trace.observe(frame) {
+                eprintln!("{line}");
+            }
         }
         if self.started.elapsed() > SETTLE {
             self.settled_frames += 1;
         }
         let was_opening = matches!(self.session.state(), State::Opening { .. });
         self.session.poll();
+        if was_opening && let State::Ready { path } = self.session.state() {
+            let path = path.clone();
+            self.persist.file_opened(&path, self.session.memory());
+        }
+        if let Some(left) = self.session.opening_deadline(Instant::now()) {
+            ctx.request_repaint_after(left);
+        }
         self.session.poll_stream(Instant::now());
         self.session.reap();
         if was_opening
@@ -1026,15 +1203,25 @@ impl eframe::App for AnyPlay {
         }
         self.meters_moving = self.session.tick(self.started.elapsed().as_secs_f64());
 
+        let panels_open = (
+            self.shell.view.settings_open,
+            self.shell.view.shortcuts_open,
+        );
         let mut vm = view_model_for(
             &mut self.session,
-            false,
+            panels_open.0,
             &self.persist.settings,
             &self.audio_devices,
         );
+        if panels_open.1 && vm.shortcuts.is_empty() {
+            vm.shortcuts = crate::keys::shortcut_rows();
+        }
+        // The flag only chose what to build: the panels have always seen it false here.
+        vm.settings_open = false;
         vm.drop = crate::drop::hover(&ctx, || crate::drop::native_pointer(&ctx));
         vm.picture.alpha_view = self.alpha_view;
         vm.settings.lut = self.lut.view();
+        vm.settings.lut.library = self.lut_library.clone();
         vm.tabs.color.lut = self.lut.name();
         vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         vm.picture.guides = self.guides;
@@ -1050,13 +1237,31 @@ impl eframe::App for AnyPlay {
             video.and_then(|v| v.color_range.as_deref()),
         );
         let out = self.shell.show(ui, &vm);
+        if panels_open
+            != (
+                self.shell.view.settings_open,
+                self.shell.view.shortcuts_open,
+            )
+        {
+            // A panel opened in this frame drew from the closed view; the next frame fills it.
+            ctx.request_repaint();
+        }
         self.surface.set_scopes_wanted(out.scopes_wanted);
         if !out.scopes_wanted {
-            self.scopes.data = None;
-        } else if let Some(frame) = self.surface.take_scope_frame() {
-            self.scopes.data = bin_scope(&frame, self.scopes.kind, vm.scopes.matrix);
-            // The new bins show on the next frame.
-            ctx.request_repaint();
+            self.scopes.data.clear();
+            self.binner.clear();
+        } else {
+            let what = BinFor {
+                kinds: self.scopes.kinds.clone(),
+                mode: self.scopes.mode,
+            };
+            if let Some(frame) = self.surface.take_scope_frame() {
+                self.binner.submit(frame, what.clone(), vm.scopes.matrix);
+            }
+            // The worker wakes the UI when the bins are made; they show on that frame.
+            if let Some(data) = self.binner.take(&what) {
+                self.scopes.data = data.into_iter().map(Arc::new).collect();
+            }
         }
         if out.framing != self.framing {
             self.framing = out.framing;
@@ -1065,6 +1270,7 @@ impl eframe::App for AnyPlay {
                 f64::from(out.framing.zoom),
                 (f64::from(c.x), f64::from(c.y)),
             );
+            self.surface.request_redraw();
         }
         // Above the shell's fills and below its overlays, which are in the Foreground order.
         let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::NULL.with("video"));
@@ -1128,6 +1334,35 @@ pub fn fullscreen_commands(on: bool) -> Vec<egui::ViewportCommand> {
     }
 }
 
+/// macOS drops the key-up of a key held as the fullscreen animation starts, and egui then reads
+/// the next press of that key as a repeat, which the toggle ignores. So a fullscreen change
+/// releases every key egui holds down, before this pass's own key events.
+pub fn release_keys_on_fullscreen_change(
+    was: &mut Option<bool>,
+    raw_input: &mut egui::RawInput,
+    down: impl IntoIterator<Item = egui::Key>,
+) {
+    let now = raw_input
+        .viewports
+        .get(&raw_input.viewport_id)
+        .and_then(|v| v.fullscreen);
+    let changed = was.is_some() && now.is_some() && *was != now;
+    if now.is_some() {
+        *was = now;
+    }
+    if !changed {
+        return;
+    }
+    let releases = down.into_iter().map(|key| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    raw_input.events.splice(0..0, releases);
+}
+
 /// Without an icon eframe shows its own egui logo.
 fn native_options() -> eframe::NativeOptions {
     // A build-time asset: the tests decode it, so this cannot fail in a tested build.
@@ -1181,6 +1416,100 @@ fn wake_after_actions(ctx: &egui::Context, count: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn gray_frame(w: usize, h: usize) -> crate::video::ScopeFrame {
+        crate::video::ScopeFrame {
+            width: w,
+            height: h,
+            rgb: vec![128; w * h * 3],
+        }
+    }
+
+    #[test]
+    fn scope_binning_off_the_ui_thread() {
+        use anyplay_scopes::{Matrix, ScopeKind, TraceMode};
+        let (tx, rx) = std::sync::mpsc::channel();
+        let binner = ScopeBinner::new(move || {
+            let _ = tx.send(std::thread::current().id());
+        });
+        let what = BinFor {
+            kinds: vec![ScopeKind::Waveform, ScopeKind::Vectorscope],
+            mode: TraceMode::default(),
+        };
+        binner.submit(gray_frame(64, 8), what.clone(), Matrix::Bt709);
+        let on = rx.recv_timeout(Duration::from_secs(5)).expect("binned");
+        assert_ne!(on, std::thread::current().id(), "bins on the worker");
+        let data = binner.take(&what).expect("a result");
+        assert_eq!(
+            data,
+            bin_scopes(&gray_frame(64, 8), &what.kinds, what.mode, Matrix::Bt709)
+        );
+        assert_eq!(data.len(), 2, "one set of bins for each scope that is on");
+        assert_eq!(binner.take(&what), None, "taken once");
+        // Bins for other scopes than the ones on screen are dropped.
+        let other = BinFor {
+            kinds: vec![ScopeKind::Histogram],
+            mode: what.mode,
+        };
+        binner.submit(gray_frame(64, 8), other, Matrix::Bt709);
+        rx.recv_timeout(Duration::from_secs(5)).expect("binned");
+        assert_eq!(binner.take(&what), None);
+        // Bins not taken when the scopes go off are dropped.
+        binner.submit(gray_frame(64, 8), what.clone(), Matrix::Bt709);
+        rx.recv_timeout(Duration::from_secs(5)).expect("binned");
+        binner.clear();
+        assert_eq!(binner.take(&what), None);
+        // The drop ends the worker.
+        drop(binner);
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+    }
+
+    #[test]
+    fn scope_data_is_shared_not_copied() {
+        use anyplay_scopes::{Matrix, ScopeKind, TraceMode};
+        let state = anyplay_ui::model::ScopesView {
+            kinds: vec![ScopeKind::Parade],
+            data: bin_scopes(
+                &gray_frame(64, 8),
+                &[ScopeKind::Parade],
+                TraceMode::Mono,
+                Matrix::Bt709,
+            )
+            .into_iter()
+            .map(Arc::new)
+            .collect(),
+            ..Default::default()
+        };
+        // Each frame's view model takes the bins of the state, and copies none.
+        let a = scopes_view(&state, Some("bt709"), Some("tv"));
+        let b = scopes_view(&state, None, None);
+        assert_eq!(a.data.len(), 1);
+        assert!(Arc::ptr_eq(&a.data[0], &state.data[0]));
+        assert!(Arc::ptr_eq(&b.data[0], &state.data[0]));
+    }
+
+    #[test]
+    fn settings_view_builds_only_while_open() {
+        let devices = [crate::settings::AudioDevice {
+            name: "coreaudio/desk".into(),
+            description: "Desk speakers".into(),
+        }];
+        let settings = Settings {
+            hardware_decode: false,
+            ..Settings::default()
+        };
+        let mut session = Session::new(Box::new(|| Err("no player".into())));
+        let closed = view_model_for(&mut session, false, &settings, &devices);
+        assert!(closed.shortcuts.is_empty());
+        let has_device = |vm: &ViewModel| format!("{:?}", vm.settings).contains("Desk speakers");
+        assert!(!has_device(&closed));
+        // The values other panels read stay, such as the drop hint's.
+        assert!(!closed.settings.hardware_decode);
+        let open = view_model_for(&mut session, true, &settings, &devices);
+        assert!(!open.shortcuts.is_empty());
+        assert!(has_device(&open));
+        assert!(!open.settings.hardware_decode);
+    }
 
     #[test]
     fn action_wakes_a_paused_window() {
@@ -1249,10 +1578,7 @@ mod tests {
         let rect = Regions::of(screen).meters;
         let ctx = egui::Context::default();
         let mut audio = AudioState::default();
-        let mut view = ViewState {
-            mode: anyplay_ui::model::Mode::Monitor,
-            ..Default::default()
-        };
+        let mut view = ViewState::default();
         // One frame of the app: draw, then run the actions, then ask for a repaint as `update` does.
         let mut frame = |events: Vec<egui::Event>| {
             let mut vm = testing::normal_file();
@@ -1276,12 +1602,12 @@ mod tests {
             }
             (actions, text)
         };
-        let key = |pressed| egui::Event::Key {
-            key: egui::Key::Num2,
-            physical_key: None,
+        let cell = meters::layout(rect, 2).channels[1].monitor.center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: cell,
+            button: egui::PointerButton::Primary,
             pressed,
-            repeat: false,
-            modifiers: egui::Modifiers::ALT,
+            modifiers: egui::Modifiers::NONE,
         };
         // Settle: the first passes lay out fonts and ask for repaints.
         for _ in 0..10 {
@@ -1291,8 +1617,8 @@ mod tests {
         // Channel 2 starts on R.
         let (_, text) = frame(Vec::new());
         assert!(text.contains(&labels::ROUTE_RIGHT.to_owned()), "{text:?}");
-        // A key press moves no pointer, so only the app's own request wakes the window.
-        let (actions, _) = frame(vec![key(true)]);
+        frame(vec![egui::Event::PointerMoved(cell), button(true)]);
+        let (actions, _) = frame(vec![button(false)]);
         assert_eq!(actions, [Action::CycleRoute(2)]);
         assert!(
             ctx.has_requested_repaint(),

@@ -105,8 +105,9 @@ _Avoid_: Programme loudness (unless from a loudness scan)
 The two channels that the operator hears on the left and right outputs.
 _Avoid_: Output pair, listen bus
 
-**Mode row**:
-The row of SOLO, MUTE and MONITOR buttons that selects what a press on a meter does.
+**Channel strip**:
+The three rows of buttons under the meters, SOLO, MUTE and MONITOR, one button for each channel in each row.
+_Avoid_: Mode row
 
 **Solo**:
 To hear only the selected channels, on both outputs.

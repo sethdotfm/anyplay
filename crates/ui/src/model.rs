@@ -68,14 +68,6 @@ impl Tab {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Mode {
-    #[default]
-    Solo,
-    Mute,
-    Monitor,
-}
-
 /// Every state of SPEC 9 that has an annunciator in the fault strip.
 /// States without one are in other fields: the level above the true-peak limit in
 /// `Channel::true_peak_dbtp`, HDR tone mapping in `FactTag`, VFR in `VideoTrack::frame_rate_type`.
@@ -100,6 +92,9 @@ pub enum FaultKind {
     NoAudioOutput,
     MoreThan32Channels,
     OneFileOnly,
+    /// The track has an alpha plane, but the decoder gave a picture without it. The picture
+    /// shows opaque.
+    AlphaNotDecoded,
 }
 
 /// What a press on an annunciator goes to (SPEC 7.4).
@@ -147,7 +142,7 @@ impl Fault {
             | NoCameraPermission
             | NoAudioInputPermission => Level::Warning,
             ChNoSignal(_) | ColorAssumed | FramesMissingInFile | StatsNotAvailable
-            | NoAudioOutput | MoreThan32Channels | OneFileOnly => Level::Caution,
+            | NoAudioOutput | MoreThan32Channels | OneFileOnly | AlphaNotDecoded => Level::Caution,
         }
     }
 
@@ -172,6 +167,7 @@ impl Fault {
             NoAudioOutput => labels::NO_AUDIO_OUTPUT.into(),
             MoreThan32Channels => labels::MORE_THAN_32_CHANNELS.into(),
             OneFileOnly => labels::ONE_FILE_ONLY.into(),
+            AlphaNotDecoded => labels::ALPHA_NOT_DECODED.into(),
         }
     }
 
@@ -182,7 +178,7 @@ impl Fault {
             (ChClip(_) | TruePeak | DecodeError | FramesMissingInFile, Some(t)) => {
                 Evidence::Time(t)
             }
-            (FramesMissingInFile, None) => Evidence::Tab(Tab::Video),
+            (FramesMissingInFile, None) | (AlphaNotDecoded, _) => Evidence::Tab(Tab::Video),
             (ColorAssumed | StatsNotAvailable | AnalysisFailed, _) => {
                 Evidence::Tab(if self.kind == ColorAssumed {
                     Tab::Color
@@ -458,25 +454,54 @@ impl FactStrip {
 /// and only while `shell::scopes_wanted` is true.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScopesView {
-    pub kind: anyplay_scopes::ScopeKind,
-    /// One scope shows small on the picture.
+    /// The scopes that are on, in the order of the name row. Never empty.
+    pub kinds: Vec<anyplay_scopes::ScopeKind>,
+    /// COLOR or MONO, for every scope. Not saved.
+    pub mode: anyplay_scopes::TraceMode,
+    /// The scopes that are on also show small on the picture.
     pub overlay: bool,
     /// Matrix of the picture, from the probe. It places the vectorscope targets.
     pub matrix: anyplay_scopes::Matrix,
     /// Range of the picture, from the probe. It sets the code value scale.
     pub range: anyplay_scopes::SignalRange,
-    /// `None` until the first frame is binned.
-    pub data: Option<anyplay_scopes::ScopeData>,
+    /// One entry for each scope that is on, once the first frame is binned. Shared, so the view
+    /// model of each frame does not copy the bins (a parade is about 1.5 MB).
+    pub data: Vec<std::sync::Arc<anyplay_scopes::ScopeData>>,
 }
 
 impl Default for ScopesView {
     fn default() -> Self {
         Self {
-            kind: anyplay_scopes::ScopeKind::Waveform,
+            kinds: vec![anyplay_scopes::ScopeKind::Waveform],
+            mode: anyplay_scopes::TraceMode::Mono,
             overlay: false,
             matrix: anyplay_scopes::Matrix::Bt709,
             range: anyplay_scopes::SignalRange::Limited,
-            data: None,
+            data: Vec::new(),
+        }
+    }
+}
+
+impl ScopesView {
+    pub fn is_on(&self, kind: anyplay_scopes::ScopeKind) -> bool {
+        self.kinds.contains(&kind)
+    }
+
+    pub fn data_of(&self, kind: anyplay_scopes::ScopeKind) -> Option<&anyplay_scopes::ScopeData> {
+        self.data.iter().find(|d| d.kind() == kind).map(|d| &**d)
+    }
+
+    /// The set with `kind` turned on or off, in the order of the name row. The last one on stays.
+    pub fn toggled(&self, kind: anyplay_scopes::ScopeKind) -> Vec<anyplay_scopes::ScopeKind> {
+        let on = |k: anyplay_scopes::ScopeKind| (k == kind) != self.is_on(k);
+        let kinds: Vec<_> = anyplay_scopes::ScopeKind::ALL
+            .into_iter()
+            .filter(|k| on(*k))
+            .collect();
+        if kinds.is_empty() {
+            self.kinds.clone()
+        } else {
+            kinds
         }
     }
 }
@@ -486,6 +511,8 @@ pub struct Picture {
     pub aspect: f32,
     /// Error text in the picture area: a fault and one line of reason (SPEC 7.14).
     pub error: Option<(Fault, String)>,
+    /// What the operator can do about the error, under the reason.
+    pub error_help: Option<String>,
     /// The video track has an alpha channel (SPEC 7.15). The ALPHA VIEW control shows only then.
     pub alpha: bool,
     pub alpha_view: AlphaView,
@@ -498,6 +525,7 @@ impl Default for Picture {
         Self {
             aspect: 16.0 / 9.0,
             error: None,
+            error_help: None,
             alpha: false,
             alpha_view: AlphaView::Fill,
             guides: false,
@@ -1210,6 +1238,8 @@ pub struct LutView {
     pub builtin: Option<usize>,
     /// Why the last load failed. The old LUT stays active.
     pub fault: Option<String>,
+    /// The `.cube` files of the LUT folder, by name. LOAD lists them when there are any.
+    pub library: Vec<std::path::PathBuf>,
 }
 
 /// A file hovers over the window. winit does not report the pointer during a drag, so `app`
@@ -1222,6 +1252,9 @@ pub struct DropHover {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ViewModel {
     pub session: Session,
+    /// Plain forward play at 1x stayed below the file's frame rate: the measured rate and the
+    /// file's rate, in frames per second.
+    pub slow_decode: Option<(f64, f64)>,
     /// The window is fullscreen: the picture, the transport band and the meter overlay only.
     pub fullscreen: bool,
     pub top_bar: TopBar,
@@ -1262,6 +1295,8 @@ pub struct ViewModel {
     pub stream: Option<StreamView>,
     /// OPEN STREAM's list, newest first, never with a passphrase.
     pub recent_streams: Vec<String>,
+    /// The files that opened, newest first.
+    pub recent_files: Vec<std::path::PathBuf>,
 }
 
 /// One line of the shortcuts panel.

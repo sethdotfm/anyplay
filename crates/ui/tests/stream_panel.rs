@@ -72,6 +72,31 @@ fn opened(h: &Harness<'_, Panel>) -> Vec<anyplay_stream::StreamSpec> {
 }
 
 #[test]
+fn open_stream_panel_focuses_a_wide_url_field() {
+    let mut h = bar(testing::empty());
+    open_panel(&mut h);
+    let url = h
+        .query_all_by_role(Role::TextInput)
+        .next()
+        .expect("the URL field");
+    assert!(url.is_focused(), "the URL field has the keyboard");
+    let field = url.rect();
+    let submit = h.get_by_label(labels::OPEN_STREAM).rect();
+    assert!(
+        field.width() > theme::SETTINGS_CONTROL_WIDTH,
+        "the URL field is wider than a settings control: {field:?}"
+    );
+    assert!(
+        submit.width() < field.width() / 2.0,
+        "OPEN STREAM is its own width, not the panel's: {submit:?}"
+    );
+    assert!(
+        (submit.right() - field.right()).abs() < 1.0,
+        "OPEN STREAM sits at the right"
+    );
+}
+
+#[test]
 fn open_menu_lists_open_stream() {
     let mut h = bar(testing::empty());
     open_panel(&mut h);
@@ -179,4 +204,78 @@ fn open_stream_panel_lists_recent_urls() {
     let spec = &opened(&h)[0];
     assert_eq!(spec.protocol, Protocol::Rtmp);
     assert_eq!(spec.host, "10.0.0.5");
+}
+
+#[test]
+fn open_stream_panel_lists_the_url_forms_until_a_protocol_is_typed() {
+    let mut h = bar(testing::empty());
+    open_panel(&mut h);
+    let forms = [
+        labels::URL_SRT,
+        labels::URL_SRT_LISTEN,
+        labels::URL_RTSP,
+        labels::URL_RTMP,
+        labels::URL_RTMPS,
+    ];
+    let painted = texts(&h);
+    for form in forms {
+        assert!(painted.iter().any(|t| t == form), "{form} not listed");
+    }
+    // The forms start at the URL field's left edge, under it.
+    let url = field(&h, 0);
+    let (_, srt) = text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t == labels::URL_SRT)
+        .unwrap();
+    assert!((srt.left() - url.left()).abs() <= 6.0, "{srt:?} {url:?}");
+    assert!(srt.top() > url.bottom());
+    // Once the URL names a protocol, its own rows take their place.
+    type_into(&mut h, 0, "rtsp://10.0.0.2/live");
+    let painted = texts(&h);
+    assert!(!painted.iter().any(|t| t == labels::URL_RTSP));
+}
+
+#[test]
+fn open_stream_panel_fields_share_one_column() {
+    let mut h = bar(testing::empty());
+    open_panel(&mut h);
+    type_into(&mut h, 0, "srt://10.0.0.2:9000");
+    let mut lefts: Vec<f32> = h
+        .query_all_by_role(Role::TextInput)
+        .chain(h.query_all_by_role(Role::PasswordInput))
+        .map(|f| f.rect().left())
+        .collect();
+    lefts.push(h.get_by_label(labels::CALLER).rect().left());
+    assert_eq!(
+        lefts.len(),
+        5,
+        "URL, LATENCY, STREAM ID, PASSPHRASE, CALLER"
+    );
+    for l in &lefts {
+        assert!((l - lefts[0]).abs() < 1.5, "{lefts:?}");
+    }
+    let rights: Vec<f32> = h
+        .query_all_by_role(Role::TextInput)
+        .chain(h.query_all_by_role(Role::PasswordInput))
+        .map(|f| f.rect().right())
+        .collect();
+    for r in &rights {
+        assert!((r - rights[0]).abs() < 1.5, "{rights:?}");
+    }
+}
+
+#[test]
+fn open_stream_panel_text_sits_mid_field() {
+    let mut h = bar(testing::empty());
+    open_panel(&mut h);
+    type_into(&mut h, 0, "rtmp://10.0.0.5/live/cam");
+    let url = field(&h, 0);
+    let (_, text) = text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t == "rtmp://10.0.0.5/live/cam")
+        .expect("typed URL painted");
+    assert!(
+        (text.center().y - url.center().y).abs() <= 2.0,
+        "{text:?} in {url:?}"
+    );
 }

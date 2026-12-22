@@ -1,7 +1,8 @@
 use anyplay_app::live::{Memory, choose};
 use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session};
 use anyplay_app::settings::{
-    AudioDevice, FILE_NAME, OutputChoice, Persist, Settings, Store, factory, parse_audio_devices,
+    AudioDevice, DATA_DIR, FILE_NAME, LUTS_DIR, OutputChoice, Persist, RECENT_FILES, Settings,
+    Store, config_dir, factory, parse_audio_devices, portable_dir, push_recent_file,
 };
 use anyplay_capture::{AudioInput, Camera, Devices, Mode, Permission};
 use anyplay_player::Options;
@@ -147,6 +148,7 @@ fn settings_round_trip() {
             "srt://10.0.0.2:9000".into(),
             "rtsp://10.0.0.3:554/live".into(),
         ],
+        recent_files: vec!["/Volumes/share/a.mov".into(), "C:\\media\\b.mxf".into()],
     };
     let dv = devices();
     let mut m = Memory::default();
@@ -988,4 +990,100 @@ fn loudness_target_is_saved_and_loaded() {
         atsc.options(&[]).extra,
         Settings::default().options(&[]).extra
     );
+}
+
+#[test]
+fn recent_files_keep_ten_newest_first() {
+    let mut list: Vec<String> = Vec::new();
+    for i in 0..12 {
+        list = push_recent_file(&list, &format!("/m/{i}.mov"));
+    }
+    assert_eq!(list.len(), RECENT_FILES);
+    assert_eq!(list[0], "/m/11.mov");
+    assert_eq!(list[9], "/m/2.mov");
+    // A file that opens again moves to the top, once.
+    let list = push_recent_file(&list, "/m/5.mov");
+    assert_eq!(list[0], "/m/5.mov");
+    assert_eq!(list.iter().filter(|p| *p == "/m/5.mov").count(), 1);
+    assert_eq!(list.len(), RECENT_FILES);
+
+    // Persist keeps the list in the settings file.
+    let d = dir("recent_files");
+    let path = d.join(FILE_NAME);
+    let (mut p, memory) = Persist::new(Some(Store::new(path.clone())));
+    p.file_opened(Path::new("/m/x.mov"), &memory);
+    p.file_opened(Path::new("/m/y.mov"), &memory);
+    let (s, _) = Store::new(path).load();
+    assert_eq!(s.recent_files, ["/m/y.mov", "/m/x.mov"]);
+}
+
+#[test]
+fn portable_folder_beside_the_app_wins() {
+    let d = dir("portable");
+    let env = |pairs: &'static [(&'static str, &'static str)]| {
+        move |k: &str| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| std::ffi::OsString::from(v))
+        }
+    };
+    // macOS: beside AnyPlay.app, never inside it.
+    let exe = d.join("Tools/AnyPlay.app/Contents/MacOS/anyplay");
+    assert_eq!(portable_dir(&exe), Some(d.join("Tools").join(DATA_DIR)));
+    // Windows and a bare binary: beside the exe.
+    let exe_win = d.join("AnyPlay/AnyPlay.exe");
+    assert_eq!(
+        portable_dir(&exe_win),
+        Some(d.join("AnyPlay").join(DATA_DIR))
+    );
+
+    // No folder: the OS folder.
+    let home = env(&[
+        ("HOME", "/Users/op"),
+        ("APPDATA", r"C:\Users\op\AppData\Roaming"),
+    ]);
+    assert_eq!(
+        config_dir(Some(&exe), home, "macos"),
+        Some(PathBuf::from(
+            "/Users/op/Library/Application Support/AnyPlay"
+        ))
+    );
+    assert_eq!(
+        config_dir(Some(&exe_win), home, "windows"),
+        Some(PathBuf::from(r"C:\Users\op\AppData\Roaming").join("AnyPlay"))
+    );
+    // The folder exists: it wins over the OS folder.
+    std::fs::create_dir_all(d.join("Tools").join(DATA_DIR)).unwrap();
+    assert_eq!(
+        config_dir(Some(&exe), home, "macos"),
+        Some(d.join("Tools").join(DATA_DIR))
+    );
+    // The test override wins over both.
+    let over = env(&[("ANYPLAY_CONFIG_DIR", "/tmp/x"), ("HOME", "/Users/op")]);
+    assert_eq!(
+        config_dir(Some(&exe), over, "macos"),
+        Some(PathBuf::from("/tmp/x"))
+    );
+    // The LUT folder sits beside the settings file.
+    let store = Store::new(d.join("Tools").join(DATA_DIR).join(FILE_NAME));
+    assert_eq!(
+        store.luts_dir(),
+        Some(d.join("Tools").join(DATA_DIR).join(LUTS_DIR))
+    );
+}
+
+#[test]
+fn lut_folder_lists_cube_files_by_name() {
+    let d = dir("luts");
+    std::fs::create_dir_all(d.join("sub.cube")).unwrap();
+    for f in ["b.CUBE", "A.cube", "notes.txt", ".cube.bak"] {
+        std::fs::write(d.join(f), "").unwrap();
+    }
+    let names: Vec<String> = anyplay_app::lut::library(&d)
+        .iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["A.cube", "b.CUBE"]);
+    assert!(anyplay_app::lut::library(&d.join("missing")).is_empty());
 }

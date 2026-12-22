@@ -251,6 +251,50 @@ impl RateMeter {
     }
 }
 
+/// The rate of pictures on screen: the target rate less the frames dropped in the last
+/// `AVERAGE_S`. mpv's `estimated-display-fps` exists only in display-sync mode, and files play
+/// with `video-sync=audio`, so the drop counters are the measure that is always there.
+#[derive(Clone, Debug, Default)]
+pub struct ShownRate {
+    samples: std::collections::VecDeque<(f64, u64)>,
+}
+
+impl ShownRate {
+    /// Call on each update with the dropped-frame total since the file loaded. Returns `None`
+    /// while not playing, so the `RateMeter` that takes the result starts again.
+    pub fn update(
+        &mut self,
+        now: f64,
+        dropped: u64,
+        target: Option<f64>,
+        playing: bool,
+    ) -> Option<f64> {
+        let (Some(t), true) = (target, playing) else {
+            self.samples.clear();
+            return None;
+        };
+        if !t.is_finite() || t <= 0.0 {
+            self.samples.clear();
+            return None;
+        }
+        // A total that went down (a reset) starts the window again.
+        if self.samples.back().is_some_and(|s| dropped < s.1) {
+            self.samples.clear();
+        }
+        self.samples.push_back((now, dropped));
+        while self.samples.len() > 2 && self.samples.front().is_some_and(|s| now - s.0 > AVERAGE_S)
+        {
+            self.samples.pop_front();
+        }
+        let &(t0, d0) = self.samples.front()?;
+        let span = now - t0;
+        if span <= 0.0 {
+            return Some(t);
+        }
+        Some((t - (dropped - d0) as f64 / span).max(0.0))
+    }
+}
+
 /// Seconds after a seek or scrub in which dropped frames do not count: the decoder catches
 /// up after a seek and drops frames that were never late in play.
 pub const DROP_SETTLE_S: f64 = 0.5;
@@ -741,6 +785,50 @@ mod tests {
         assert_eq!((t.decode_errors, t.read_errors, t.total()), (1, 1, 2));
         t.clear();
         assert_eq!(t, FaultTracker::default());
+    }
+
+    #[test]
+    fn shown_rate_is_the_target_without_drops() {
+        let mut r = ShownRate::default();
+        let mut last = None;
+        for i in 0..=20 {
+            last = r.update(f64::from(i) * 0.1, 0, Some(59.94), true);
+        }
+        assert_eq!(last, Some(59.94));
+    }
+
+    #[test]
+    fn shown_rate_subtracts_drops_per_second() {
+        let mut r = ShownRate::default();
+        let mut last = None;
+        // 30 drops a second at 59.94 target.
+        for i in 0..=20u32 {
+            last = r.update(f64::from(i) * 0.1, u64::from(i) * 3, Some(59.94), true);
+        }
+        let shown = last.unwrap();
+        assert!((shown - 29.94).abs() < 0.5, "{shown}");
+    }
+
+    #[test]
+    fn shown_rate_feeds_a_slow_rate_meter() {
+        let (mut r, mut m) = (ShownRate::default(), RateMeter::default());
+        for i in 0..=30u32 {
+            let now = f64::from(i) * 0.1;
+            let shown = r.update(now, u64::from(i) * 2, Some(59.94), true);
+            m.update(now, shown, Some(59.94), true);
+        }
+        let live = m.read().unwrap();
+        assert!(live.slow);
+        assert!(live.measured < 45.0, "{}", live.measured);
+    }
+
+    #[test]
+    fn shown_rate_clears_when_not_playing() {
+        let mut r = ShownRate::default();
+        r.update(0.0, 0, Some(25.0), true);
+        r.update(0.5, 10, Some(25.0), true);
+        assert_eq!(r.update(0.6, 10, Some(25.0), false), None);
+        assert_eq!(r.update(0.7, 10, Some(25.0), true), Some(25.0));
     }
 
     #[test]
