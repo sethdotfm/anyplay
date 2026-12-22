@@ -241,6 +241,7 @@ fn shell_error_in_picture_area() {
 fn view_model_covers_spec() {
     let ViewModel {
         session,         // 3, 5.3: Empty, File, Live
+        slow_decode,     // 2, 9: the DECODE IS SLOW line of PLAYER DROPPED FRAMES
         fullscreen,      // 7.1: the picture, the transport band and the meter overlay
         top_bar,         // 7.3: name, path on hover, summary
         faults,          // 7.4, 9: the alarm sidebar
@@ -268,9 +269,11 @@ fn view_model_covers_spec() {
         loudness_target, // 6.2: the target in use, with its cautions
         stream,          // 5.5: a network stream and its status
         recent_streams,  // 5.5: OPEN STREAM's recent URLs
+        recent_files,    // 7.3: the OPEN menu's recent files
     } = testing::faulty_file();
     let _ = (
         session,
+        slow_decode,
         fullscreen,
         top_bar,
         fact_strip,
@@ -298,6 +301,7 @@ fn view_model_covers_spec() {
         loudness_target,
         stream,
         recent_streams,
+        recent_files,
     );
 
     let Tabs {
@@ -434,8 +438,9 @@ fn view_model_covers_spec() {
         FaultKind::NoAudioOutput,
         FaultKind::MoreThan32Channels,
         FaultKind::OneFileOnly,
+        FaultKind::AlphaNotDecoded,
     ];
-    assert_eq!(kinds.len(), 18, "SPEC 9 lists 18 rows with an annunciator");
+    assert_eq!(kinds.len(), 19, "SPEC 9 lists 19 rows with an annunciator");
     for kind in kinds {
         match kind {
             FaultKind::ChNoSignal(_)
@@ -455,7 +460,8 @@ fn view_model_covers_spec() {
             | FaultKind::NoAudioInputPermission
             | FaultKind::NoAudioOutput
             | FaultKind::MoreThan32Channels
-            | FaultKind::OneFileOnly => {}
+            | FaultKind::OneFileOnly
+            | FaultKind::AlphaNotDecoded => {}
         }
         let fault = Fault::new(kind);
         assert!(!fault.label().is_empty());
@@ -487,6 +493,7 @@ fn fault_levels_and_evidence_follow_spec_9_and_7_4() {
         NoAudioOutput,
         MoreThan32Channels,
         OneFileOnly,
+        AlphaNotDecoded,
     ];
     for k in warnings {
         assert_eq!(Fault::new(k).level(), Level::Warning);
@@ -502,6 +509,10 @@ fn fault_levels_and_evidence_follow_spec_9_and_7_4() {
     assert_eq!(Fault::new(ChNoSignal(7)).evidence(), Evidence::Nothing);
     assert_eq!(
         Fault::new(FramesMissingInFile).evidence(),
+        Evidence::Tab(Tab::Video)
+    );
+    assert_eq!(
+        Fault::new(AlphaNotDecoded).evidence(),
         Evidence::Tab(Tab::Video)
     );
     assert_eq!(Fault::new(ChClip(1)).label(), "CH 1 CLIP");
@@ -553,7 +564,8 @@ fn no_audio_is_not_a_fault_kind() {
             | FaultKind::CameraDisconnected
             | FaultKind::NoCameraPermission
             | FaultKind::NoAudioInputPermission
-            | FaultKind::OneFileOnly => false,
+            | FaultKind::OneFileOnly
+            | FaultKind::AlphaNotDecoded => false,
         }
     }
     assert!(!is_audio_alarm(&FaultKind::OneFileOnly));
@@ -859,13 +871,16 @@ fn meter_height_respects_both_minimums() {
         let mut h = harness(testing::normal_file(), size);
         h.run();
         let start = meter_handle_point(&h);
-        // Far up: the bars keep 120 px.
+        // Far up: the bars keep 120 px. Where the equal share is within the snap of the
+        // minimum (1280 x 720), the drag lands on the share.
         drag(&mut h, start, egui::pos2(start.x, 0.0));
         h.run();
         let r = regions(&h);
-        assert_eq!(
-            r.meters.height(),
-            section_height(theme::METER_BAR_MIN_HEIGHT)
+        let min = section_height(theme::METER_BAR_MIN_HEIGHT);
+        assert!(
+            r.meters.height() >= min && r.meters.height() - min <= anyplay_ui::shell::METER_SNAP,
+            "{size:?}: {}",
+            r.meters.height()
         );
         // Far down: the tab content keeps 160 px.
         let start = meter_handle_point(&h);

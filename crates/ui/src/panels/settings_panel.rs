@@ -65,6 +65,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
         cx.view.audio_output_open = false;
         cx.view.output_open = false;
         cx.view.loudness_target_open = false;
+        cx.view.lut_menu_open = false;
     }
     let ctx = ui.ctx().clone();
     let v = menu::presence(&ctx, ui.scope_id().with("settings_presence"), open);
@@ -199,7 +200,7 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
                 .push(Action::SetSetting(Setting::Scrub(ScrubMode::ALL[i])));
         }
     });
-    lut_rows(ui, cx, width);
+    lut_rows(ui, cx, width, keep);
     let current = cx.vm.settings.theme;
     row(ui, width, labels::THEME, None, theme::CONTROL_H, |ui| {
         let names = ThemeSetting::ALL.map(ThemeSetting::label);
@@ -468,9 +469,41 @@ const LUT_BUTTON_WIDTH: f32 = 96.0;
 /// Four built-in transforms share the control column.
 const TRANSFORM_WIDTH: f32 = theme::SETTINGS_CONTROL_WIDTH / 4.0;
 
+/// The files of the LUT folder by name, then OPEN FILE for the system dialog.
+fn lut_menu(
+    ui: &mut Ui,
+    cx: &mut Cx,
+    library: &[std::path::PathBuf],
+    anchor: Rect,
+    keep: &mut Vec<Rect>,
+) {
+    let names: Vec<String> = library
+        .iter()
+        .map(|p| {
+            p.file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+        })
+        .collect();
+    let mut items: Vec<Item> = names.iter().map(|n| Item::new(n)).collect();
+    items.push(Item::new(labels::OPEN_FILE));
+    let menu = Menu::new(ui.scope_id().with("lut_menu"), anchor)
+        .size(Size::Compact)
+        .items(items)
+        .show(ui);
+    keep.push(menu.rect);
+    match menu.chosen {
+        Some(i) if i < library.len() => cx.actions.push(Action::LoadLutFile(library[i].clone())),
+        Some(_) => cx.actions.push(Action::LoadLut),
+        None => {}
+    }
+    if menu.chosen.is_some() || menu.dismissed {
+        cx.view.lut_menu_open = false;
+    }
+}
+
 /// LUT with LOAD and CLEAR, and the built-in transforms. A failed load names its reason in the
 /// warning color under the name, and the old LUT stays in use.
-fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
+fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     let lut = cx.vm.settings.lut.clone();
     let fault = lut
         .fault
@@ -484,6 +517,8 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
     if let Some(f) = &fault {
         lines.push((f.as_str(), theme::now().status_warn));
     }
+    let mut load_rect = Rect::NOTHING;
+    let mut toggled = false;
     row_colored(ui, width, labels::LUT, &lines, theme::CONTROL_H, |ui| {
         let has = lut.name.is_some();
         let load = Button::new(labels::LOAD)
@@ -494,13 +529,25 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
             .width(LUT_BUTTON_WIDTH)
             .enabled(has);
         ui.spacing_mut().item_spacing.x = theme::SPACE_4;
-        if load.show(ui).pressed {
-            cx.actions.push(Action::LoadLut);
+        let menu_open = cx.view.lut_menu_open;
+        let out = load.selected(menu_open).show(ui);
+        load_rect = out.response.rect;
+        if out.pressed {
+            // With an empty LUT folder LOAD goes straight to the file dialog.
+            if lut.library.is_empty() {
+                cx.actions.push(Action::LoadLut);
+            } else {
+                cx.view.lut_menu_open = !menu_open;
+                toggled = true;
+            }
         }
         if clear.show(ui).pressed {
             cx.actions.push(Action::ClearLut);
         }
     });
+    if cx.view.lut_menu_open && !toggled {
+        lut_menu(ui, cx, &lut.library, load_rect, keep);
+    }
     row(
         ui,
         width,

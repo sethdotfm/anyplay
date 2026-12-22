@@ -2,7 +2,7 @@
 
 Until a named person runs the Windows tables below on a Windows PC and signs them, the Windows GUI is unverified. CI builds and tests the Windows logic, the player without a window and the release loop, but CI runners have no GPU, no camera and no audio device (SPEC section 14).
 
-This file covers what no automated test covers: the packaged Mac app, everything on a real Windows PC, and the STE review of the label words. Write the result of each step in its row: PASS, FAIL with a short note, or NOT RUN with the reason.
+This file covers what no automated test covers: the packaged Mac app, network streams from a real sender, everything on a real Windows PC, and the STE review of the label words. Write the result of each step in its row: PASS, FAIL with a short note, or NOT RUN with the reason.
 
 Use files that are like the files you verify at work. For the timing steps, use a large file (10 GB or more) on the SMB share that you use every day.
 
@@ -30,8 +30,28 @@ Build with `cargo xtask package`, or take `AnyPlay-macos-arm64` from the CI run.
 | 16 | Select AnyPlay. | AnyPlay starts and the file opens in its window. No "cannot open files" dialog. | |
 | 17 | With that window still open, use Open With, AnyPlay on an `.mxf` file. | A second window opens with the `.mxf` file. The first window still shows the `.mov` file. | |
 | 18 | Close the second window. In the first window press CLOSE, then use Open With, AnyPlay on a `.dng` file. | The photo opens in the first window. No new window. | |
+| 19 | Quit AnyPlay. Beside `AnyPlay.app`, make a folder named `AnyPlay Data` with a folder `LUTs` in it, and copy two `.cube` files into `LUTs`. Start AnyPlay and open SETTINGS. | `AnyPlay Data/settings.json` appears when you change a setting. LOAD lists the two files; a press on one changes the picture. | |
+| 20 | Open a file, quit, then start AnyPlay and open the OPEN menu. | The file is in the list under OPEN STREAM. | |
 
 Tested by: ______________________  Date: __________  macOS version: __________  Mac model: __________
+
+## Network streams
+
+Run on the Mac with the packaged app. You need a second computer, or the same Mac, with `ffmpeg` to send. Use the commands in `crates/player/tests/stream_support/mod.rs` as the sender (they send the same test picture and tone that CI uses). CI opens every protocol on one machine over loopback; these steps cover a real network and a real sender.
+
+| Step | Do this | Expected result | Result |
+| --- | --- | --- | --- |
+| 1 | OPEN, then OPEN STREAM. | The panel lists the URL forms for SRT, RTSP, RTMP and RTMPS under the URL field. | |
+| 2 | Send SRT as a listener on the sender. Type `srt://<sender IP>:9000` and press OPEN STREAM. | Picture and meters within 3 s. The FILE tab shows PROTOCOL SRT, ROUND TRIP and PACKET LOSS. | |
+| 3 | Repeat step 2 with a passphrase on both sides. Type it in PASSPHRASE. | The stream opens. The settings file and `~/Library/Logs` do not hold the passphrase. The RECENT list shows the URL with no passphrase. | |
+| 4 | Repeat step 3 with a wrong passphrase. | NO SIGNAL and NEXT TRY IN n s in the live bar. No picture. | |
+| 5 | Type `srt://:9000`, press OPEN STREAM, then start a caller on the sender. | WAITING FOR SENDER until the sender starts, then the picture. | |
+| 6 | Open an RTSP camera or server with a user and password in the URL. | The stream opens. The RECENT list shows the URL with no password. | |
+| 7 | Pull from an RTMP server, then from an RTMPS server. | Both open. | |
+| 8 | During a stream, stop the sender for 10 s, then start it again. | A NO SIGNAL event opens in the sidebar, and it closes when the picture comes back. | |
+| 9 | Press CLOSE during NEXT TRY IN. | The tries stop and the Empty state shows. The sender's log shows no new connection attempt. | |
+
+Tested by: ______________________  Date: __________  Sender: __________
 
 ## Windows
 

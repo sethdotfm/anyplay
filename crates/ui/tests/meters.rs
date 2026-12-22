@@ -79,82 +79,37 @@ fn meters_16_and_32_fit() {
         } else {
             assert!((12.0..=14.0).contains(&w), "{w}");
         }
-        // Every bar is a click target over its full height, at the first, middle and last channel.
+        // Every SOLO cell is a click target, at the first, middle and last channel.
         let mut h = panel(model(n), SIZE);
         h.run();
         for number in [1, n / 2, n] {
-            let bar = l.channels[number - 1].bar;
-            for y in [bar.top() + 1.0, bar.center().y, bar.bottom() - 1.0] {
-                h.state_mut().actions.clear();
-                press(&mut h, Pos2::new(bar.center().x, y));
-                assert_eq!(
-                    h.state().actions,
-                    [Action::ToggleSolo(number)],
-                    "channel {number} at y {y}"
-                );
-            }
+            let cell = l.channels[number - 1].solo;
+            h.state_mut().actions.clear();
+            press(&mut h, cell.center());
+            assert_eq!(
+                h.state().actions,
+                [Action::ToggleSolo(number)],
+                "channel {number}"
+            );
         }
     }
 }
 
-/// The joined segments draw the chosen one 1 px wider than its slot, so the stroke is found by its centre.
-fn selected(h: &Harness<Panel>, label: &str) -> bool {
-    let centre = h.get_by_label(label).rect().center();
-    shapes(h).into_iter().any(|s| match s {
-        egui::Shape::Rect(r) => r.stroke.color == theme::LATCH && r.rect.contains(centre),
-        _ => false,
-    })
-}
-
 #[test]
-fn mode_row_default_solo() {
-    let mut h = panel(model(8), SIZE);
-    h.run();
-    assert_eq!(h.state().view.mode, Mode::Solo);
-    assert!(selected(&h, labels::SOLO));
-    assert!(!selected(&h, labels::MUTE));
-    assert!(!selected(&h, labels::MONITOR));
-    assert!(
-        !selected(&h, labels::RESET),
-        "RESET is an action, never a mode"
-    );
-
-    h.get_by_label(labels::MUTE).click();
-    h.run();
-    assert_eq!(h.state().view.mode, Mode::Mute);
-    assert!(selected(&h, labels::MUTE));
-    assert!(!selected(&h, labels::SOLO));
-    assert!(
-        h.state().actions.is_empty(),
-        "choosing a mode is view state"
-    );
-}
-
-#[test]
-fn reset_is_apart_from_the_modes() {
+fn control_band_has_volume_and_reset_only() {
     let h = panel(model(8), SIZE);
-    let rect = |label: &str| h.get_by_label(label).rect();
-    let (solo, mute, monitor, reset) = (
-        rect(labels::SOLO),
-        rect(labels::MUTE),
-        rect(labels::MONITOR),
-        rect(labels::RESET),
-    );
-    // The three modes are one joined control: no gap between them.
-    assert!(
-        (mute.left() - solo.right()).abs() <= 1.0,
-        "{solo:?} {mute:?}"
-    );
-    assert!((monitor.left() - mute.right()).abs() <= 1.0);
-    // RESET is a separate button at the right end of the row.
-    assert!(
-        reset.left() - monitor.right() >= 40.0,
-        "{monitor:?} {reset:?}"
-    );
+    let l = layout(8);
+    let reset = h.get_by_label(labels::RESET).rect();
     let section = regions(SIZE).meters;
     assert!((reset.right() - (section.right() - theme::SPACE_5)).abs() <= 1.0);
-    assert!(!selected(&h, labels::RESET));
-    assert_eq!(layout(8).reset, reset);
+    assert_eq!(l.reset, reset);
+    // The fader takes the band from the left inset to RESET.
+    assert!((l.volume.left() - (section.left() + theme::SPACE_5)).abs() < 0.01);
+    assert!((reset.left() - l.volume.right() - theme::SPACE_4).abs() < 0.01);
+    // SOLO, MUTE and MONITOR are captions of the strip rows now, never buttons in the band.
+    for label in [labels::SOLO, labels::MUTE, labels::MONITOR] {
+        assert!(h.query_by_label(label).is_none(), "{label}");
+    }
 }
 
 #[test]
@@ -186,9 +141,19 @@ fn meter_scale_has_unit() {
         .into_iter()
         .find(|(t, _)| t == labels::DBFS)
         .expect("dBFS under the scale");
-    assert!(unit.top() >= l.channels[0].bar.bottom(), "{unit:?}");
-    assert!(unit.bottom() <= l.brackets.top());
+    // On the bottom line at the left of the scale, clear of the -60 label and of the SOLO row.
+    let bottom = l.channels[0].bar.bottom();
+    assert!(
+        unit.bottom() <= bottom + 1.0 && unit.top() >= bottom - 16.0,
+        "{unit:?} {bottom}"
+    );
+    assert!(unit.bottom() <= l.channels[0].solo.top(), "{unit:?}");
     assert!(unit.left() >= l.scale.left() && unit.right() <= l.scale.right());
+    let (_, sixty) = text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t == "\u{2212}60")
+        .expect("-60");
+    assert!(unit.right() < sixty.left(), "{unit:?} {sixty:?}");
 }
 
 #[test]
@@ -225,58 +190,120 @@ fn scale_labels_do_not_overlap_at_min_height() {
 }
 
 #[test]
-fn channel_numbers_stagger_above_16_channels() {
-    let y = |h: &Harness<Panel>, n: usize| {
+fn channel_numbers_show_odd_channels_above_16() {
+    let numbers = |h: &Harness<Panel>| -> Vec<String> {
         text_rects(h)
             .into_iter()
-            .find(|(t, _)| *t == n.to_string())
-            .unwrap_or_else(|| panic!("number {n}"))
-            .1
-            .top()
+            .map(|(t, _)| t)
+            .filter(|t| t.parse::<usize>().is_ok())
+            .collect()
     };
-    for (count, staggered) in [(16, false), (17, true), (32, true)] {
+    for (count, odd_only) in [(16, false), (17, true), (32, true)] {
         let mut h = panel(model(count), SIZE);
         h.run();
-        let dy = y(&h, 2) - y(&h, 1);
-        if staggered {
-            assert!((dy - 14.0).abs() < 1.0, "{count}: {dy}");
-            assert!((y(&h, 3) - y(&h, 1)).abs() < 0.01);
-        } else {
-            assert!(dy.abs() < 0.01, "{count}: {dy}");
-        }
-        // The track bracket sits 4 px under the numbers.
+        let shown = numbers(&h);
+        assert!(shown.contains(&"1".to_owned()), "{count}");
+        assert_eq!(shown.contains(&"2".to_owned()), !odd_only, "{count}");
         let l = layout(count);
-        assert!((l.brackets.top() - l.channels[0].column.bottom() - 4.0).abs() < 0.01);
+        assert_eq!(l.channels[1].numbered, !odd_only);
+        assert!(l.channels[2].numbered);
+        // Each number sits in its channel's SOLO cell.
+        let (_, one) = text_rects(&h)
+            .into_iter()
+            .find(|(t, _)| t == "1")
+            .expect("channel 1");
+        assert!(l.channels[0].solo.contains_rect(one), "{count}");
     }
 }
 
 #[test]
-fn meter_press_in_solo_mode() {
-    let mut h = panel(model(16), SIZE);
+fn strip_rows_sit_under_the_bars_with_captions_at_the_side() {
+    for n in [2, 16, 32] {
+        let l = layout(n);
+        for c in &l.channels {
+            assert!(
+                c.solo.top() >= c.bar.bottom() + theme::METER_NUMBERS_GAP - 0.01,
+                "{n}"
+            );
+            assert!(c.mute.top() >= c.solo.bottom() + theme::METER_STRIP_GAP - 0.01);
+            assert!(c.monitor.top() >= c.mute.bottom() + theme::METER_STRIP_GAP - 0.01);
+            assert_eq!(c.solo.height(), theme::METER_STRIP_ROW);
+            // Square, or as wide as a narrower bar, and centered under the bar.
+            let side = c.bar.width().min(theme::METER_STRIP_ROW);
+            assert!((c.solo.width() - side).abs() < 0.01, "{n}");
+            assert!((c.solo.center().x - c.bar.center().x).abs() < 0.01, "{n}");
+            assert!(c.monitor.bottom() <= l.brackets.top() - theme::METER_BRACKET_GAP + 0.01);
+        }
+        assert!((l.solo_caption.center().y - l.channels[0].solo.center().y).abs() < 0.01);
+        assert!((l.monitor_caption.center().y - l.channels[0].monitor.center().y).abs() < 0.01);
+    }
+    let mut h = panel(model(32), SIZE);
     h.run();
-    press(&mut h, layout(16).channels[4].column.center());
-    assert_eq!(h.state().actions, [Action::ToggleSolo(5)]);
+    let l = layout(32);
+    for (label, row) in [
+        (labels::SOLO, l.solo_caption),
+        (labels::MUTE, l.mute_caption),
+        (labels::MONITOR, l.monitor_caption),
+    ] {
+        let (_, r) = text_rects(&h)
+            .into_iter()
+            .find(|(t, _)| t == label)
+            .unwrap_or_else(|| panic!("{label} caption"));
+        assert!(
+            r.left() >= l.scale.left() && r.right() <= l.scale.right(),
+            "{label} {r:?}"
+        );
+        assert!(
+            r.right() <= l.channels[0].bar.left(),
+            "{label} clear of the bars"
+        );
+        assert!((r.center().y - row.center().y).abs() < 1.0, "{label}");
+    }
 }
 
 #[test]
-fn meter_press_in_mute_mode() {
+fn strip_cells_solo_mute_and_route() {
     let mut h = panel(model(16), SIZE);
-    h.get_by_label(labels::MUTE).click();
-    h.run();
-    press(&mut h, layout(16).channels[4].column.center());
-    assert_eq!(h.state().actions, [Action::ToggleMute(5)]);
-}
-
-#[test]
-fn meter_press_in_monitor_mode() {
-    let mut h = panel(model(16), SIZE);
-    h.get_by_label(labels::MONITOR).click();
     h.run();
     let l = layout(16);
-    press(&mut h, l.channels[2].column.center());
-    assert_eq!(h.state().actions, [Action::CycleRoute(3)]);
-    press(&mut h, l.channels[2].number.center());
+    press(&mut h, l.channels[4].solo.center());
+    assert_eq!(h.state().actions, [Action::ToggleSolo(5)]);
+    press(&mut h, l.channels[4].mute.center());
+    assert_eq!(h.state().actions.last(), Some(&Action::ToggleMute(5)));
+    press(&mut h, l.channels[2].monitor.center());
     assert_eq!(h.state().actions.last(), Some(&Action::CycleRoute(3)));
+    // The cells are buttons with their channel in the name.
+    h.get_by_label(&labels::ch_solo(16));
+    h.get_by_label(&labels::ch_mute(16));
+    h.get_by_label(&labels::ch_output(16));
+}
+
+#[test]
+fn a_press_on_an_unclipped_bar_does_nothing() {
+    let mut h = panel(model(16), SIZE);
+    h.run();
+    press(&mut h, layout(16).channels[4].bar.center());
+    assert!(h.state().actions.is_empty());
+}
+
+#[test]
+fn latched_strip_cells_take_the_latch_fill() {
+    let mut vm = model(4);
+    vm.audio.channels[1].soloed = true;
+    vm.audio.channels[2].muted = true;
+    let mut h = panel(vm, SIZE);
+    h.run();
+    let l = layout(4);
+    let filled = |h: &Harness<Panel>, r: Rect| {
+        shapes(h).into_iter().any(|s| match s {
+            egui::Shape::Rect(x) => x.fill == theme::now().latch && x.rect == r,
+            _ => false,
+        })
+    };
+    assert!(filled(&h, l.channels[1].solo));
+    assert!(!filled(&h, l.channels[1].mute));
+    assert!(filled(&h, l.channels[2].mute));
+    assert!(!filled(&h, l.channels[0].solo));
 }
 
 fn routes_model() -> ViewModel {
@@ -295,15 +322,19 @@ fn route_marker_shows_route_from_model() {
     h.run();
     let l = layout(4);
     let want = [
-        (labels::ROUTE_LEFT, theme::CURRENT),
-        (labels::ROUTE_RIGHT, theme::CURRENT),
-        (labels::ROUTE_MONO, theme::CURRENT),
-        (labels::ROUTE_OFF, theme::TEXT_MUTED),
+        Some(labels::ROUTE_LEFT),
+        Some(labels::ROUTE_RIGHT),
+        Some(labels::ROUTE_MONO),
+        None,
     ];
-    for (i, (text, color)) in want.iter().enumerate() {
+    for (i, text) in want.iter().enumerate() {
+        let shown: Vec<_> = text
+            .map(|t| (t.to_string(), theme::CURRENT))
+            .into_iter()
+            .collect();
         assert_eq!(
             text_in(&h, l.channels[i].monitor),
-            [(text.to_string(), *color)],
+            shown,
             "channel {}",
             i + 1
         );
@@ -312,43 +343,16 @@ fn route_marker_shows_route_from_model() {
 }
 
 #[test]
-fn route_marker_press_sends_cycle_route() {
-    let mut h = panel(routes_model(), SIZE);
-    h.run();
-    let l = layout(4);
-    // SOLO mode: the marker still changes the route, and the rest of the column solos.
-    press(&mut h, l.channels[2].monitor.center());
-    assert_eq!(h.state().actions, [Action::CycleRoute(3)]);
-    press(&mut h, l.channels[0].bar.center());
-    assert_eq!(h.state().actions.last(), Some(&Action::ToggleSolo(1)));
-    // Number keys do the mode action, never a route change.
-    h.key_press_modifiers(Modifiers::ALT, Key::Num2);
-    h.run();
-    assert_eq!(h.state().actions.last(), Some(&Action::ToggleSolo(2)));
-    let before = h.state().actions.len();
-    h.get_by_label(&labels::ch_output(4)).click();
-    h.run();
-    assert_eq!(h.state().actions.len(), before + 1);
-    assert_eq!(h.state().actions.last(), Some(&Action::CycleRoute(4)));
-}
-
-#[test]
 fn reset_returns_action() {
     let mut h = panel(model(8), SIZE);
-    h.get_by_label(labels::MUTE).click();
     h.run();
     h.get_by_label(labels::RESET).click();
     h.run();
     assert_eq!(h.state().actions, [Action::ResetMeters]);
-    assert_eq!(
-        h.state().view.mode,
-        Mode::Solo,
-        "RESET leaves the mode at SOLO"
-    );
 }
 
 #[test]
-fn number_keys_act_on_channels() {
+fn alt_number_keys_solo_channels() {
     let mut h = panel(model(16), SIZE);
     h.run();
     h.key_press_modifiers(Modifiers::ALT, Key::Num5);
@@ -357,11 +361,6 @@ fn number_keys_act_on_channels() {
     h.key_press_modifiers(Modifiers::ALT, Key::Num0);
     h.run();
     assert_eq!(h.state().actions.last(), Some(&Action::ToggleSolo(10)));
-    h.get_by_label(labels::MUTE).click();
-    h.run();
-    h.key_press_modifiers(Modifiers::ALT, Key::Num1);
-    h.run();
-    assert_eq!(h.state().actions.last(), Some(&Action::ToggleMute(1)));
     // No channel 9 in a six channel file.
     let mut h = panel(
         ViewModel {
@@ -370,32 +369,6 @@ fn number_keys_act_on_channels() {
         },
         SIZE,
     );
-    h.run();
-    h.key_press_modifiers(Modifiers::ALT, Key::Num9);
-    h.run();
-    assert!(h.state().actions.is_empty());
-}
-
-#[test]
-fn monitor_number_keys_cycle_routes() {
-    let mut h = panel(model(16), SIZE);
-    h.get_by_label(labels::MONITOR).click();
-    h.run();
-    h.key_press_modifiers(Modifiers::ALT, Key::Num3);
-    h.run();
-    assert_eq!(h.state().actions, [Action::CycleRoute(3)]);
-    h.key_press_modifiers(Modifiers::ALT, Key::Num0);
-    h.run();
-    assert_eq!(h.state().actions.last(), Some(&Action::CycleRoute(10)));
-    // No channel 9 in a six channel file.
-    let mut h = panel(
-        ViewModel {
-            audio: testing::mono_audio(6),
-            ..testing::normal_file()
-        },
-        SIZE,
-    );
-    h.get_by_label(labels::MONITOR).click();
     h.run();
     h.key_press_modifiers(Modifiers::ALT, Key::Num9);
     h.run();
@@ -438,17 +411,17 @@ fn meter_states_draw() {
     // Normal: number in secondary text, no state color anywhere in the column.
     let normal = &l.channels[0];
     assert_eq!(
-        text_in(&h, normal.number),
+        text_in(&h, normal.solo),
         [("1".to_string(), theme::TEXT_MUTED)]
     );
     assert!(fill_colors_in(&h, normal.column).into_iter().all(is_grey));
     assert_eq!(fills_at(&h, normal.clip), [theme::AP_METER_TRACK]);
 
-    // Soloed: number on the latch fill with its ink.
+    // Soloed: the SOLO cell takes the latch fill, and its number the latch ink.
     let solo = &l.channels[1];
-    assert_eq!(fills_at(&h, solo.number), [theme::LATCH]);
+    assert!(fills_at(&h, solo.solo).contains(&theme::LATCH));
     assert_eq!(
-        text_in(&h, solo.number),
+        text_in(&h, solo.solo),
         [("2".to_string(), theme::TEXT_ON_LATCH)]
     );
 
@@ -461,24 +434,15 @@ fn meter_states_draw() {
     );
     assert!(!fill_colors_in(&h, muted.bar).contains(&theme::AP_METER_PEAK));
     assert_eq!(
-        text_in(&h, muted.number),
+        text_in(&h, muted.solo),
         [("3".to_string(), theme::TEXT_DISABLED)]
     );
-    let struck = shapes(&h).into_iter().any(|s| match s {
-        egui::Shape::LineSegment { points, stroke } => {
-            stroke.color == theme::TEXT_DISABLED
-                && muted.number.contains(points[0])
-                && muted.number.contains(points[1])
-                && points[0].y == points[1].y
-        }
-        _ => false,
-    });
-    assert!(struck, "no strike through the number");
+    assert!(fills_at(&h, muted.mute).contains(&theme::LATCH));
 
     // No signal: the number is amber.
     let silent = &l.channels[3];
     assert_eq!(
-        text_in(&h, silent.number),
+        text_in(&h, silent.solo),
         [("4".to_string(), theme::STATUS_WARN)]
     );
 
@@ -492,9 +456,9 @@ fn meter_states_draw() {
         text_in(&h, l.channels[5].monitor),
         [(labels::ROUTE_RIGHT.to_string(), theme::CURRENT)]
     );
-    assert_eq!(
-        text_in(&h, l.channels[0].monitor),
-        [(labels::ROUTE_OFF.to_string(), theme::TEXT_MUTED)]
+    assert!(
+        text_in(&h, l.channels[0].monitor).is_empty(),
+        "no route is a blank button"
     );
 }
 
@@ -677,7 +641,7 @@ fn meters_show_no_audio_note() {
     let colors = fill_colors_in(&h, section);
     assert!(!colors.contains(&theme::STATUS_WARN), "amber without audio");
     assert!(!colors.contains(&theme::STATUS_ERROR), "red without audio");
-    // Centred across the meter area, below the mode row.
+    // Centred across the meter area, below the control band.
     let (_, r) = text_rects(&h)
         .into_iter()
         .find(|(t, _)| t == labels::NO_AUDIO)
@@ -686,17 +650,17 @@ fn meters_show_no_audio_note() {
         (r.center().x - section.center().x).abs() < 2.0,
         "{r:?} in {section:?}"
     );
-    assert!(r.top() > layout(0).modes.bottom());
+    assert!(r.top() > layout(0).reset.bottom());
     let l = layout(0);
     assert!(l.channels.is_empty());
     assert!(
         !colors.contains(&theme::AP_METER_TRACK),
         "bars drawn without audio"
     );
-    // The mode buttons are disabled, so a press does nothing.
-    h.get_by_label(labels::MUTE).click();
+    // RESET is disabled, so a press does nothing.
+    h.get_by_label(labels::RESET).click();
     h.run();
-    assert_eq!(h.state().view.mode, Mode::Solo);
+    assert!(h.state().actions.is_empty());
     // Live without an audio input shows the same note.
     let mut h = panel(
         ViewModel {
@@ -902,8 +866,11 @@ fn meters_scale_to_min_bar_height() {
     );
     // Never shorter than the token, even in a section that is too small.
     assert_eq!(bar_height(at(small - 40.0)), theme::METER_BAR_MIN_HEIGHT);
-    // The fixed parts are smaller than the old 364 px section with its 212 px bars.
-    assert!(meters::section_height(212.0) < 364.0);
+    // DESIGN.md: 210 px under the control band with bars at the minimum.
+    assert_eq!(
+        meters::section_height(theme::METER_BAR_MIN_HEIGHT),
+        theme::METER_CONTROL_BAND + 210.0
+    );
     for n in [1, 16, 32] {
         let l = meters::layout(at(small), n);
         assert!(l.brackets.bottom() <= at(small).bottom() + 0.01, "{n}");
@@ -931,8 +898,8 @@ fn meters_scale_to_min_bar_height() {
     })
     .collect();
     assert_eq!(bars[0], theme::METER_BAR_MIN_HEIGHT);
-    // At 1280 x 720 only 26 px are spare, and the bars take half of them.
-    assert_eq!(bars[1], theme::METER_BAR_MIN_HEIGHT + 13.0);
+    // At 1280 x 720 only 8 px are spare, and the bars take half of them.
+    assert_eq!(bars[1], theme::METER_BAR_MIN_HEIGHT + 4.0);
     assert!(bars[2] > bars[1], "{bars:?}");
     assert!(bars[3] > bars[2], "{bars:?}");
 }
@@ -1193,10 +1160,9 @@ fn volume_text_shows_db_and_off() {
 }
 
 #[test]
-fn volume_fader_sits_between_modes_and_reset() {
+fn volume_fader_sits_left_of_reset() {
     for size in [[440.0, 900.0], SIZE] {
         let l = layout_at(size, 4);
-        assert!(l.modes.right() <= l.volume.left(), "{size:?}");
         assert!(l.volume.right() <= l.reset.left(), "{size:?}");
         assert!(l.volume.width() >= 60.0, "{size:?} {:?}", l.volume);
     }
@@ -1284,11 +1250,11 @@ fn shift_click_clears_every_clip_latch() {
 }
 
 #[test]
-fn click_on_an_unlatched_channel_keeps_the_mode_action() {
+fn click_on_an_unlatched_channel_does_nothing() {
     let mut h = panel(clipped_model(4, &[2]), SIZE);
     h.run();
     press(&mut h, layout(4).channels[0].column.center());
-    assert_eq!(h.state().actions, [Action::ToggleSolo(1)]);
+    assert!(h.state().actions.is_empty());
 }
 
 #[test]

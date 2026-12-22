@@ -417,3 +417,13 @@ low
 high
 smooth
 shows
+decoded
+# File error help lines (SPEC 9)
+different
+damaged
+source
+gave
+# Stream URL forms (SPEC 5.8)
+user
+password
+path

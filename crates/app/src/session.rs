@@ -38,19 +38,48 @@ pub struct Failure {
     pub kind: FailKind,
     /// One line from the OS or mpv. Never empty.
     pub reason: String,
+    /// What the operator can do about it, when the reason is one that AnyPlay knows.
+    pub help: Option<&'static str>,
 }
 
 impl Failure {
     pub fn new(kind: FailKind, reason: impl Into<String>) -> Self {
         let reason = reason.into();
+        let reason = if reason.is_empty() {
+            "no reason given".into()
+        } else {
+            reason
+        };
         Self {
             kind,
-            reason: if reason.is_empty() {
-                "no reason given".into()
-            } else {
-                reason
-            },
+            help: help_for(&reason),
+            reason,
         }
+    }
+}
+
+/// The reason of a decoder that failed on this many frames before the first picture.
+const DECODE_FAIL_FRAMES: usize = 12;
+/// A file with no picture this long after the open fails, so it never waits with no message.
+/// Long enough for a slow share and an 8K intra frame.
+pub const NO_PICTURE_WAIT: Duration = Duration::from_secs(20);
+
+/// The help line for a reason. Reasons from mpv are its `mpv_error_string` texts.
+pub fn help_for(reason: &str) -> Option<&'static str> {
+    use anyplay_ui::labels as l;
+    let r = reason.to_ascii_lowercase();
+    if r.starts_with("no decoder for") {
+        Some(l::HELP_NO_DECODER)
+    } else if r.contains("decoder failed on") {
+        Some(l::HELP_DECODE_FAILED)
+    } else if r.starts_with("no picture after") {
+        Some(l::HELP_NO_PICTURE)
+    } else if r.contains("no audio or video data played") || r.contains("nothing to play") {
+        Some(l::HELP_NOTHING_PLAYED)
+    } else if r.contains("unrecognized file format") {
+        Some(l::HELP_UNKNOWN_FORMAT)
+    } else {
+        None
     }
 }
 
@@ -239,6 +268,55 @@ pub struct Session {
     live: LiveCtx,
     /// A photo skips the ffprobe header probe: LibRaw or libheif reads its header (SPEC 4.1).
     photo: PhotoCtx,
+    /// The lowest rate that plain forward play at 1x held while it was slow, and the file's
+    /// rate. Kept until the next file, so a short recovery does not hide it.
+    slow_decode: Option<(f64, f64)>,
+    /// Moves when the probe, the photo facts or the open file change.
+    file_generation: u64,
+    /// Moves when anything `file_view` reads changes.
+    generation: u64,
+    /// The inputs, the drop events and the result of the last `file_view` build.
+    view_cache: Option<(ViewInputs, Vec<FaultEvent>, FileView)>,
+}
+
+/// Everything `file_view` builds from, kept to tell a frame that changed nothing.
+#[derive(Clone, Debug, PartialEq)]
+struct ViewInputs {
+    file: u64,
+    slow_decode: Option<(f64, f64)>,
+    display_correction: bool,
+    report: Option<VideoReport>,
+    dropped: u64,
+    player_faults: Vec<PlayerFault>,
+    live_rate: Option<LiveRate>,
+    pair: (u32, u32),
+    measure: Option<MeasureKey>,
+}
+
+/// A measure view without its results copied: the scans are compared by their `Arc`.
+#[derive(Clone, Debug, PartialEq)]
+struct MeasureKey {
+    percent: f32,
+    running: bool,
+    packets: Option<usize>,
+    loudness: Option<usize>,
+    active_picture: Option<anyplay_probe::CropRect>,
+    errors: Vec<String>,
+    range: Option<(f64, f64)>,
+}
+
+impl MeasureKey {
+    fn of(m: &crate::measure::MeasureView) -> Self {
+        Self {
+            percent: m.percent,
+            running: m.running,
+            packets: m.packets.as_ref().map(|p| Arc::as_ptr(p) as usize),
+            loudness: m.loudness.as_ref().map(|l| Arc::as_ptr(l) as usize),
+            active_picture: m.active_picture,
+            errors: m.errors.clone(),
+            range: m.range,
+        }
+    }
 }
 
 struct PhotoCtx {
@@ -260,6 +338,8 @@ pub struct FileView {
     pub fact_strip: FactStrip,
     /// Faults that are not the meters' own: probe, color, dropped frames, decode, read, jobs.
     pub faults: Vec<Fault>,
+    /// Plain forward play at 1x stayed below the file's rate: measured and file rate, in fps.
+    pub slow_decode: Option<(f64, f64)>,
     pub marks: Vec<Mark>,
     /// Dropped frames, decode errors and the clips of the loudness scan, with their ranges.
     pub events: Vec<FaultEvent>,
@@ -327,6 +407,10 @@ impl Session {
                 stream: None,
                 stream_factory: None,
             },
+            slow_decode: None,
+            file_generation: 0,
+            generation: 0,
+            view_cache: None,
             photo: PhotoCtx {
                 reader: crate::photo::system_reader(),
                 kind: None,
@@ -640,6 +724,8 @@ impl Session {
 
     /// Step 5 of the release steps: what the probe and the jobs gave.
     fn drop_results(&mut self) {
+        self.file_generation += 1;
+        self.slow_decode = None;
         self.media = None;
         self.photo.facts = None;
         self.probe_failed = false;
@@ -726,15 +812,72 @@ impl Session {
         }
     }
 
+    /// SPEC 2: the tabs keep the header probe after a failure, so a probe that has not answered
+    /// keeps running. Close and the next open release it.
     fn fail(&mut self, path: PathBuf, failure: Failure) {
+        let (header, media) = (self.header.take(), self.media.take());
         self.release();
+        self.header = header;
+        self.media = media;
         self.state = State::Failed { path, failure };
+    }
+
+    /// A file that is still opening fails when its decoder fails on every frame, or when no
+    /// picture comes in `NO_PICTURE_WAIT`. Photos develop on their own thread and are not timed.
+    fn check_opening(&mut self, now: Instant) -> bool {
+        let State::Opening { path } = &self.state else {
+            return false;
+        };
+        let path = path.clone();
+        let Some(player) = self.player.as_ref() else {
+            return false;
+        };
+        let decode_faults = player
+            .faults()
+            .iter()
+            .filter(|f| f.kind == faults::PlayerFaultKind::Decode)
+            .count();
+        let codec = self
+            .media
+            .as_ref()
+            .and_then(|m| m.video_tracks().next())
+            .and_then(|t| t.codec_name.clone());
+        let reason = if decode_faults >= DECODE_FAIL_FRAMES {
+            match codec {
+                Some(c) => format!("the {c} decoder failed on {decode_faults} frames"),
+                None => format!("the video decoder failed on {decode_faults} frames"),
+            }
+        } else if self.photo.kind.is_none()
+            && self.opened_at.is_some_and(|t| now - t >= NO_PICTURE_WAIT)
+        {
+            format!("no picture after {} s", NO_PICTURE_WAIT.as_secs())
+        } else {
+            return false;
+        };
+        self.fail(path, Failure::new(FailKind::CannotPlay, reason));
+        true
+    }
+
+    /// How long until `check_opening` must run again with no event, while a file opens.
+    pub fn opening_deadline(&self, now: Instant) -> Option<Duration> {
+        match (&self.state, self.opened_at) {
+            (State::Opening { .. }, Some(t)) if self.photo.kind.is_none() => {
+                Some((t + NO_PICTURE_WAIT).saturating_duration_since(now))
+            }
+            _ => None,
+        }
     }
 
     /// Reads the player's events and moves the state. Returns true when the state changed.
     pub fn poll(&mut self) -> bool {
         let mut changed = self.poll_info();
         changed |= self.poll_access();
+        changed |= self.poll_player();
+        changed | self.check_opening(Instant::now())
+    }
+
+    fn poll_player(&mut self) -> bool {
+        let mut changed = false;
         let Some(player) = self.player.as_mut() else {
             return changed;
         };
@@ -809,6 +952,7 @@ impl Session {
         {
             self.photo.header = None;
             changed = true;
+            self.file_generation += 1;
             match result {
                 Ok(facts) => self.photo.facts = Some(facts),
                 Err(reason) => {
@@ -823,6 +967,7 @@ impl Session {
         {
             self.header = None;
             changed = true;
+            self.file_generation += 1;
             match result {
                 Ok(media) => {
                     self.time.start = start_timecode(&media);
@@ -833,6 +978,7 @@ impl Session {
                         p.keep_alpha();
                     }
                     if let Some(reason) = faults::missing_decoder(&media)
+                        && !matches!(self.state, State::Failed { .. })
                         && let Some(path) = self.path().map(Path::to_path_buf)
                     {
                         // mpv would play the sound over a blank picture, or the picture with no sound.
@@ -936,15 +1082,37 @@ impl Session {
             .collect()
     }
 
+    /// Frames the player dropped since the last RESET, for the trace log.
+    pub fn dropped_frames(&self) -> u64 {
+        self.player.as_ref().map_or(0, |p| p.dropped_frames())
+    }
+
     pub fn media(&self) -> Option<&MediaInfo> {
         self.media.as_ref()
     }
 
-    /// The video track has an alpha plane, from the header probe (SPEC 7.15).
+    /// The video track has an alpha plane that the picture shows (SPEC 7.15): the header probe
+    /// found one, and the decoder did not drop it.
     pub fn has_alpha(&self) -> bool {
         self.media
             .as_ref()
             .is_some_and(crate::video::media_has_alpha)
+            && !self.alpha_not_decoded()
+    }
+
+    /// The probe found an alpha plane, but the decoder gave a picture format without one, as a
+    /// decoder that cannot read the alpha of a file does. The picture then shows opaque.
+    pub fn alpha_not_decoded(&self) -> bool {
+        let probed = self
+            .media
+            .as_ref()
+            .is_some_and(crate::video::media_has_alpha);
+        probed
+            && self
+                .report
+                .as_ref()
+                .and_then(|r| r.pixel_format.as_deref())
+                .is_some_and(|f| !crate::video::pix_fmt_has_alpha(f))
     }
 
     /// The file's part of the view model, and the faults that do not come from the meters.
@@ -965,11 +1133,46 @@ impl Session {
         let seeking = std::mem::take(&mut self.seek_sent);
         let now = self.epoch.elapsed().as_secs_f64();
         self.drops.observe_at(dropped, position, seeking, now);
+        // Only plain play at 1x compares with the file's rate.
+        let file_rate = self.player.as_ref().and_then(|p| p.frame_rate());
+        if let (Some(r), Some(fps)) = (live_rate, file_rate)
+            && r.slow
+            && self.transport().speed == 1.0
+        {
+            let lowest = self
+                .slow_decode
+                .map_or(r.measured, |(m, _)| m.min(r.measured));
+            self.slow_decode = Some((lowest, fps));
+        }
         let ext = self
             .path()
             .and_then(|p| p.extension())
             .map(|e| e.to_string_lossy().into_owned());
         let m = self.measure.as_ref().map(Measure::view);
+        let pair = self
+            .audio
+            .monitor()
+            .and_then(|m| m.pair())
+            .unwrap_or((1, 2));
+        let inputs = ViewInputs {
+            file: self.file_generation,
+            slow_decode: self.slow_decode,
+            display_correction,
+            report: self.report.clone(),
+            dropped,
+            player_faults,
+            live_rate,
+            pair,
+            measure: m.as_ref().map(MeasureKey::of),
+        };
+        if let Some((old, drops, view)) = &self.view_cache
+            && *old == inputs
+            && drops == self.drops.events()
+        {
+            return view.clone();
+        }
+        self.generation += 1;
+        let player_faults = &inputs.player_faults;
         let packets = m.as_ref().and_then(|m| m.packets.clone());
         let loudness = m.as_ref().and_then(|m| m.loudness.clone());
         let analyzed_range = m.as_ref().and_then(|m| m.range);
@@ -986,11 +1189,7 @@ impl Session {
             scan: packets.as_deref(),
             crop: m.as_ref().and_then(|m| m.active_picture),
             loudness: loudness.as_deref(),
-            pair: self
-                .audio
-                .monitor()
-                .and_then(|m| m.pair())
-                .unwrap_or((1, 2)),
+            pair,
             display_correction,
             extension: ext.as_deref(),
         };
@@ -1004,8 +1203,9 @@ impl Session {
             probe_failed: self.probe_failed,
             color_assumed,
             file_gaps: &file_gaps,
-            player_faults: &player_faults,
+            player_faults,
             measurement_failed: failed,
+            alpha_not_decoded: self.alpha_not_decoded(),
         });
         let job = match &m {
             None => Job::Idle,
@@ -1036,13 +1236,14 @@ impl Session {
                         .map(faults::gap_events)
                         .unwrap_or_default(),
                 );
-                e.extend(faults::decode_events(&player_faults));
+                e.extend(faults::decode_events(player_faults));
                 if let Some(s) = loudness.as_deref() {
                     e.extend(faults::scan_clip_events(s));
                 }
                 e.sort_by(|a, b| a.start.total_cmp(&b.start));
                 e
             },
+            slow_decode: self.slow_decode,
             marks: faults::marks(&faults, loudness.as_deref()),
             faults,
             job,
@@ -1050,7 +1251,13 @@ impl Session {
         if let Some(f) = &self.photo.facts {
             crate::photo::fill_view(&mut view.tabs, &mut view.fact_strip, f);
         }
+        self.view_cache = Some((inputs, self.drops.events().to_vec(), view.clone()));
         view
+    }
+
+    /// Moves each time `file_view` builds the file view again.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// Waits for release threads, up to `limit` in all (SPEC 10.2: 2 s at window close).
@@ -1550,6 +1757,157 @@ mod tests {
         )
     }
 
+    const MP4_H264: &str = r#"{
+        "streams": [
+            {"index": 0, "codec_type": "video", "codec_name": "h264", "width": 320, "height": 180},
+            {"index": 1, "codec_type": "audio", "codec_name": "aac", "channels": 2}
+        ],
+        "format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2"}
+    }"#;
+
+    /// A player that sends `events` on its first poll and reports `decode_faults` decode faults.
+    struct Scripted {
+        events: Vec<PlayerEvent>,
+        decode_faults: usize,
+    }
+
+    impl Player for Scripted {
+        fn load(&mut self, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn poll(&mut self) -> Vec<PlayerEvent> {
+            std::mem::take(&mut self.events)
+        }
+        fn picture(&self) -> Option<PictureInfo> {
+            None
+        }
+        fn faults(&self) -> Vec<PlayerFault> {
+            (0..self.decode_faults)
+                .map(|_| PlayerFault {
+                    kind: faults::PlayerFaultKind::Decode,
+                    time: 0.0,
+                    text: "Error while decoding frame!".into(),
+                })
+                .collect()
+        }
+        fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
+            None
+        }
+    }
+
+    fn scripted(events: Vec<PlayerEvent>, decode_faults: usize) -> Session {
+        let mut events = Some(events);
+        let make: Factory = Box::new(move || {
+            Ok(Box::new(Scripted {
+                events: events.take().unwrap_or_default(),
+                decode_faults,
+            }) as Box<dyn Player>)
+        });
+        Session::with_tools(make, Arc::new(Probe(MP4_H264)), None)
+    }
+
+    fn failure(s: &Session) -> Failure {
+        match s.state() {
+            State::Failed { failure, .. } => failure.clone(),
+            other => panic!("not failed: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn failure_keeps_the_file_facts_and_says_what_to_do() {
+        let path = temp_avi("nothing-played");
+        let mut s = scripted(
+            vec![PlayerEvent::PlaybackFailed(
+                "no audio or video data played".into(),
+            )],
+            0,
+        );
+        s.open(&path);
+        poll_until(&mut s, |s| matches!(s.state(), State::Failed { .. }));
+        assert_eq!(
+            failure(&s).help,
+            Some(anyplay_ui::labels::HELP_NOTHING_PLAYED)
+        );
+        // The probe outlives the player, so the tabs and the fact strip still fill.
+        poll_until(&mut s, |s| s.media().is_some());
+        assert!(matches!(s.state(), State::Failed { .. }));
+        let vm = crate::app::view_model(&mut s, false);
+        assert_eq!(
+            vm.picture.error_help.as_deref(),
+            Some(anyplay_ui::labels::HELP_NOTHING_PLAYED)
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn decode_errors_before_the_first_picture_fail_with_the_codec() {
+        let path = temp_avi("decode-fails");
+        let mut s = scripted(Vec::new(), DECODE_FAIL_FRAMES);
+        s.open(&path);
+        // The codec name comes from the probe, so wait for it before the first check.
+        poll_until(&mut s, |s| {
+            s.media().is_some() || matches!(s.state(), State::Failed { .. })
+        });
+        poll_until(&mut s, |s| matches!(s.state(), State::Failed { .. }));
+        let f = failure(&s);
+        assert_eq!(f.kind, FailKind::CannotPlay);
+        assert!(
+            f.reason.contains("decoder failed on 12 frames"),
+            "{}",
+            f.reason
+        );
+        assert_eq!(f.help, Some(anyplay_ui::labels::HELP_DECODE_FAILED));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_file_with_no_picture_fails_after_the_wait() {
+        let path = temp_avi("no-picture");
+        let mut s = scripted(Vec::new(), 0);
+        s.open(&path);
+        s.poll();
+        assert!(matches!(s.state(), State::Opening { .. }));
+        let now = Instant::now();
+        assert!(
+            s.opening_deadline(now)
+                .is_some_and(|d| d <= NO_PICTURE_WAIT)
+        );
+        s.opened_at = Some(now - NO_PICTURE_WAIT);
+        s.poll();
+        let f = failure(&s);
+        assert_eq!(f.reason, "no picture after 20 s");
+        assert_eq!(f.help, Some(anyplay_ui::labels::HELP_NO_PICTURE));
+        assert_eq!(s.opening_deadline(now), None);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn decoder_start_failure_names_the_codec() {
+        let r = faults::decoder_start_failure(
+            "vd",
+            "Failed to initialize a decoder for codec 'notchlc'.",
+        );
+        assert_eq!(r.as_deref(), Some("no decoder for video codec notchlc"));
+        assert_eq!(
+            help_for(&r.unwrap()),
+            Some(anyplay_ui::labels::HELP_NO_DECODER)
+        );
+        let r =
+            faults::decoder_start_failure("ad", "Failed to initialize a decoder for codec 'opus'.");
+        assert_eq!(r.as_deref(), Some("no decoder for audio codec opus"));
+        assert_eq!(
+            faults::decoder_start_failure("vd", "Selected decoder: h264"),
+            None
+        );
+        assert_eq!(
+            faults::decoder_start_failure(
+                "cplayer",
+                "Failed to initialize a decoder for codec 'x'."
+            ),
+            None
+        );
+    }
+
     fn poll_until(s: &mut Session, done: impl Fn(&Session) -> bool) {
         let end = Instant::now() + Duration::from_secs(5);
         while !done(s) {
@@ -1610,6 +1968,67 @@ mod tests {
         s.poll();
         assert!(matches!(s.state(), State::Ready { .. }), "{:?}", s.state());
         assert!(!*released.borrow());
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A player whose dropped frame count the test sets.
+    struct Dropping(Rc<std::cell::Cell<u64>>);
+
+    impl Player for Dropping {
+        fn load(&mut self, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn poll(&mut self) -> Vec<PlayerEvent> {
+            Vec::new()
+        }
+        fn picture(&self) -> Option<PictureInfo> {
+            None
+        }
+        fn dropped_frames(&self) -> u64 {
+            self.0.get()
+        }
+        fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
+            None
+        }
+    }
+
+    #[test]
+    fn file_view_rebuilds_only_on_a_new_generation() {
+        let dropped = Rc::new(std::cell::Cell::new(0));
+        let d = dropped.clone();
+        let make: Factory = Box::new(move || Ok(Box::new(Dropping(d.clone())) as Box<dyn Player>));
+        const AVI_MJPEG: &str = r#"{
+            "streams": [{"index": 0, "codec_type": "video", "codec_name": "mjpeg",
+                         "width": 320, "height": 180}],
+            "format": {"format_name": "avi"}
+        }"#;
+        let mut s = Session::with_tools(make, Arc::new(Probe(AVI_MJPEG)), None);
+        let path = temp_avi("generation");
+        s.open(&path);
+        poll_until(&mut s, |s| s.media().is_some());
+        let first = s.file_view(false);
+        let g = s.generation();
+        // A paused frame, again and again: nothing changed, nothing is built.
+        for _ in 0..60 {
+            let again = s.file_view(false);
+            assert_eq!(again.tabs, first.tabs);
+        }
+        assert_eq!(s.generation(), g);
+        // Each input that changes the view moves the generation once.
+        s.file_view(true);
+        assert_eq!(s.generation(), g + 1, "display color correction");
+        s.file_view(true);
+        assert_eq!(s.generation(), g + 1);
+        dropped.set(5);
+        let v = s.file_view(true);
+        assert_eq!(s.generation(), g + 2, "player drops");
+        assert!(!v.events.is_empty(), "{:?}", v.events);
+        s.file_view(true);
+        assert_eq!(s.generation(), g + 2);
+        // A new file.
+        s.open(&path);
+        s.file_view(true);
+        assert!(s.generation() > g + 2);
         let _ = std::fs::remove_file(path);
     }
 }

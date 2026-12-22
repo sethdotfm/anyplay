@@ -273,9 +273,31 @@ The operator tested a local build of wave 10 on 2026-12-16 and sent feedback. Ti
 | 141 Zoom the analyze graphs and smooth their lines | S13 | 112. Separate files from 134 and 140. |
 | 142 Start the meters tap without losing video frames | S13 | The review branch. Edits `mpv_player.rs` and `tap.rs`. |
 | 143 Test the HAP variants and NotchLC | S14 | 091 (wide decoder build, format table). |
+| 146 Find why file drops stop on Windows after a while | S15 | Nothing. |
+| 147 Show the hardware decode hint only when the setting is off | S15 | Nothing. Shares `alarm_sidebar.rs` with 148. |
+| 148 Keep audio NO SIGNAL on the meters only | S15 | Nothing. Shares `alarm_sidebar.rs` with 147. |
+| 149 Decode NotchLC alpha, and say when a NotchLC file is too heavy to play live | S15 | 143, 147. |
+| 150 Add a color mode to the scopes and make them readable in light mode | S16 | Nothing. |
+| 151 Show more than one scope at once | S16 | 150. |
+| 152 Let the operator move and resize the scope overlay in the window | S16 | 151. |
+| 153 Count time in frames on the timeline and the graphs | S16 | Nothing. |
+| 154 Show only the digits a timeline stamp needs | S16 | 153. |
+| 155 Make backward play keep up | S17 | Nothing. |
+| 156 Make entering and leaving fullscreen smooth | S17 | Nothing. Shares `video.rs` with 157. |
+| 157 Render the picture only when mpv has a new frame, and read scopes without a stall | S17 | 156 (same file). |
+| 158 Stop rebuilding the whole view model every frame | S17 | 147, 148, 153. |
+| 159 Move the alpha controls off the picture, into the top bar | S16 | Nothing. |
+| 160 Reset IN and OUT with an X beside each flag | S16 | 153, 154 (same file). |
+| 161 Feed the GOP length to backward play | S18 | 155. |
+| 162 Backward play from a decoded GOP | S18 | 161. |
+| 163 Bring DESIGN.md up to the wave-12 UI | S18 | PR #156 merged. |
 | 164 Open media files from Finder and Explorer with Open With | V1 | 051, 052, 074 (the packages and the MSI). |
+| 165 Replace the mode row with a channel strip | S19 | Nothing. |
+| 166 Tidy the OPEN STREAM panel and list the URLs it takes | S19 | Nothing. |
+| 167 List recent files and streams under OPEN | S19 | 166 (same panel file). |
+| 168 Keep settings and LUTs in a portable data folder | S19 | 167 (same settings file). |
 
-Areas: S1 deps and codecs (091 to 093), S2 meters (094 to 096), S3 transport, timeline and analyze graphs (097 to 100, 112), S4 picture (101 to 104), S5 app shell (105 to 107, 111), S6 live camera (108 to 110), S8 DeckLink plugin (113), S9 captions and audio tracks (114, 115; 114 first), S10 scopes, loudness targets, picture geometry and display scaling (116 to 119; the GUI is full, so no ticket adds a permanent bar, row or panel), S11 streams and photo RAW (120, 121; also no new permanent panel), S12 AJA and NDI input (122, 123; either first), S13 operator feedback batch 2 (124 to 140; all but 127 and 131 in parallel; 127 after 124, 131 after 128 and 129, 127 after 124), S14 HAP variants and NotchLC (143, after 091), S7 folded-in packaging check (no ticket: watch the first CI run of 058, 073 and 074 on this branch and fix what it shows).
+Areas: S1 deps and codecs (091 to 093), S2 meters (094 to 096), S3 transport, timeline and analyze graphs (097 to 100, 112), S4 picture (101 to 104), S5 app shell (105 to 107, 111), S6 live camera (108 to 110), S8 DeckLink plugin (113), S9 captions and audio tracks (114, 115; 114 first), S10 scopes, loudness targets, picture geometry and display scaling (116 to 119; the GUI is full, so no ticket adds a permanent bar, row or panel), S11 streams and photo RAW (120, 121; also no new permanent panel), S12 AJA and NDI input (122, 123; either first), S13 operator feedback batch 2 (124 to 140; all but 127 and 131 in parallel; 127 after 124, 131 after 128 and 129, 127 after 124), S14 HAP variants and NotchLC (143, after 091), S15 operator feedback of 2026-12-17 (146 to 149; 146 to 148 in parallel, 147 and 148 touch the same sidebar file, 149 after 147), S16 scopes, timeline time and picture controls (150 to 154, 159, 160; 159 in parallel with all; 160 after 154; 150, 151, 152 in order, 153 then 154, the two chains in parallel), S17 performance (155 to 158; 155 and 156 in parallel, 157 after 156, 158 last), S18 wave-12 follow-ups (161 to 163; 162 after 161, 163 in parallel with both), S7 folded-in packaging check (no ticket: watch the first CI run of 058, 073 and 074 on this branch and fix what it shows).
 
 Rules for this wave:
 

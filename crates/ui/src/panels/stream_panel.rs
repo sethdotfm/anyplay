@@ -101,7 +101,8 @@ impl StreamForm {
         .find(|p| p.scheme() == scheme)
     }
 
-    fn use_url(&mut self, url: String) {
+    /// Fills the URL, as a press on a RECENT row does. The choices follow the new URL.
+    pub fn use_url(&mut self, url: String) {
         self.url = url;
         self.srt_mode = None;
         self.rtsp_transport = None;
@@ -151,10 +152,18 @@ pub fn reason(error: &StreamError) -> String {
 
 /// Draws the panel under `anchor` (the OPEN button) when it is open.
 pub fn show(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
+    let ctx = ui.ctx().clone();
+    let shown = egui::Id::NULL.with("stream_panel_shown");
     if !cx.view.stream_form.open {
+        ctx.data_mut(|d| d.remove::<()>(shown));
         return;
     }
-    let ctx = ui.ctx().clone();
+    // The URL field takes the keyboard on the first frame the panel shows.
+    let first = ctx.data_mut(|d| {
+        let first = d.get_temp::<()>(shown).is_none();
+        d.insert_temp(shown, ());
+        first
+    });
     if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         close(cx);
         return;
@@ -179,7 +188,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
                         theme::SETTINGS_PANEL_WIDTH - 2.0 * (theme::SPACE_6 + theme::STROKE);
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     ui.set_width(inner);
-                    rows(ui, cx, inner);
+                    rows(ui, cx, inner, first);
                 })
                 .response
                 .rect
@@ -203,14 +212,15 @@ fn close(cx: &mut Cx) {
     form.error = None;
 }
 
-fn rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
+fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, focus_url: bool) {
     let form = &mut cx.view.stream_form;
-    row(ui, width, labels::URL, |ui, w| {
+    let name_col = name_width(ui);
+    row(ui, width, name_col, labels::URL, |ui, w| {
         let before = form.url.clone();
-        ui.add_sized(
-            vec2(w, theme::CONTROL_H),
-            TextEdit::singleline(&mut form.url).font(font(&theme::DATA)),
-        );
+        let field = ui.add_sized(vec2(w, theme::CONTROL_H), text_field(&mut form.url));
+        if focus_url {
+            field.request_focus();
+        }
         if form.url != before {
             form.error = None;
         }
@@ -224,33 +234,27 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
                 .or(parsed.as_ref().map(|s| s.srt_mode))
                 .unwrap_or(SrtMode::Caller);
             let names = [labels::CALLER, labels::LISTENER];
-            if let Some(i) = segment_row(ui, width, labels::STREAM, &names, mode as usize) {
+            if let Some(i) = segment_row(ui, width, name_col, labels::STREAM, &names, mode as usize)
+            {
                 form.srt_mode = Some([SrtMode::Caller, SrtMode::Listener][i]);
             }
-            row(ui, width, labels::LATENCY, |ui, w| {
+            row(ui, width, name_col, labels::LATENCY, |ui, w| {
                 let hint = parsed
                     .as_ref()
                     .map(|s| format!("{} {}", s.srt_latency_ms, labels::MS))
                     .unwrap_or_default();
                 ui.add_sized(
                     vec2(w, theme::CONTROL_H),
-                    TextEdit::singleline(&mut form.latency)
-                        .hint_text(hint)
-                        .font(font(&theme::DATA)),
+                    text_field(&mut form.latency).hint_text(hint),
                 );
             });
-            row(ui, width, labels::STREAM_ID, |ui, w| {
-                ui.add_sized(
-                    vec2(w, theme::CONTROL_H),
-                    TextEdit::singleline(&mut form.stream_id).font(font(&theme::DATA)),
-                );
+            row(ui, width, name_col, labels::STREAM_ID, |ui, w| {
+                ui.add_sized(vec2(w, theme::CONTROL_H), text_field(&mut form.stream_id));
             });
-            row(ui, width, labels::PASSPHRASE, |ui, w| {
+            row(ui, width, name_col, labels::PASSPHRASE, |ui, w| {
                 ui.add_sized(
                     vec2(w, theme::CONTROL_H),
-                    TextEdit::singleline(&mut form.passphrase.0)
-                        .password(true)
-                        .font(font(&theme::DATA)),
+                    text_field(&mut form.passphrase.0).password(true),
                 );
             });
         }
@@ -261,7 +265,7 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
                 .unwrap_or(RtspTransport::Tcp);
             let names = [labels::TCP, labels::UDP];
             let chosen = (t == RtspTransport::Udp) as usize;
-            if let Some(i) = segment_row(ui, width, labels::TRANSPORT, &names, chosen) {
+            if let Some(i) = segment_row(ui, width, name_col, labels::TRANSPORT, &names, chosen) {
                 form.rtsp_transport = Some([RtspTransport::Tcp, RtspTransport::Udp][i]);
             }
         }
@@ -271,11 +275,13 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
                 .or(parsed.as_ref().map(|s| s.listen))
                 .unwrap_or(false);
             let names = [labels::PULL, labels::LISTEN];
-            if let Some(i) = segment_row(ui, width, labels::STREAM, &names, listen as usize) {
+            if let Some(i) =
+                segment_row(ui, width, name_col, labels::STREAM, &names, listen as usize)
+            {
                 form.rtmp_listen = Some(i == 1);
             }
         }
-        None => {}
+        None => url_forms(ui, width, name_col),
     }
 
     let recent = &cx.vm.recent_streams;
@@ -316,11 +322,15 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
             .galley(rect.min, galley, theme::now().status_error);
     }
     let (rect, _) = ui.allocate_exact_size(vec2(width, theme::CONTROL_H), Sense::hover());
-    let submit = Rect::from_min_size(rect.min, vec2(width, theme::CONTROL_H));
+    let w = crate::widgets::button::compact_width(ui, labels::OPEN_STREAM);
+    let submit = Rect::from_min_size(
+        pos2(rect.right() - w, rect.top()),
+        vec2(w, theme::CONTROL_H),
+    );
     let pressed = at(ui, submit, |ui| {
         Button::new(labels::OPEN_STREAM)
             .size(Size::Compact)
-            .width(width)
+            .width(w)
             .show(ui)
             .pressed
     });
@@ -355,8 +365,39 @@ fn caption(ui: &mut Ui, width: f32, text: &str) {
     );
 }
 
-/// One row: the name at the left, the control in the right column, a divider under.
-fn row(ui: &mut Ui, width: f32, name: &str, control: impl FnOnce(&mut Ui, f32)) {
+/// The names of the rows that can show, so every control starts at one x.
+const ROW_NAMES: [&str; 6] = [
+    labels::URL,
+    labels::STREAM,
+    labels::LATENCY,
+    labels::STREAM_ID,
+    labels::PASSPHRASE,
+    labels::TRANSPORT,
+];
+
+/// The width of the name column: the widest name and a gap.
+fn name_width(ui: &Ui) -> f32 {
+    ROW_NAMES
+        .iter()
+        .map(|n| {
+            ui.painter()
+                .layout_no_wrap((*n).to_owned(), font(&theme::SEGMENT), theme::now().text)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max)
+        + theme::SPACE_6
+}
+
+/// A one-line field with its text centered on the height, as the FIND field has it.
+fn text_field(text: &mut String) -> TextEdit<'_> {
+    TextEdit::singleline(text)
+        .font(font(&theme::DATA))
+        .align(egui::Align2::LEFT_CENTER)
+}
+
+/// One row: the name at the left, the control in the column after the names, a divider under.
+fn row(ui: &mut Ui, width: f32, names: f32, name: &str, control: impl FnOnce(&mut Ui, f32)) {
     let height = theme::CONTROL_H + 2.0 * theme::SPACE_4;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let galley =
@@ -367,8 +408,11 @@ fn row(ui: &mut Ui, width: f32, name: &str, control: impl FnOnce(&mut Ui, f32)) 
         galley,
         theme::now().text,
     );
-    let w = theme::SETTINGS_CONTROL_WIDTH;
-    let column = Rect::from_min_max(pos2(rect.right() - w, rect.top()), rect.max);
+    let w = width - names;
+    let column = Rect::from_min_max(
+        pos2(rect.left() + names, rect.top() + theme::SPACE_4),
+        pos2(rect.right(), rect.bottom() - theme::SPACE_4),
+    );
     at(ui, column, |ui| control(ui, w));
     ui.painter().hline(
         rect.x_range(),
@@ -377,15 +421,54 @@ fn row(ui: &mut Ui, width: f32, name: &str, control: impl FnOnce(&mut Ui, f32)) 
     );
 }
 
+/// The URLs the panel takes, shown while the URL names no protocol. Each line has the protocol
+/// in the name column and the form in the control column, so it reads as part of the panel.
+fn url_forms(ui: &mut Ui, width: f32, names: f32) {
+    let lines: [(&str, &str, Option<&str>); 5] = [
+        (labels::SRT, labels::URL_SRT, Some(labels::CALLER)),
+        ("", labels::URL_SRT_LISTEN, Some(labels::LISTENER)),
+        (labels::RTSP, labels::URL_RTSP, None),
+        (labels::RTMP, labels::URL_RTMP, None),
+        (labels::RTMPS, labels::URL_RTMPS, None),
+    ];
+    ui.add_space(theme::SPACE_4);
+    let muted = theme::now().text_muted;
+    for (name, form, tag) in lines {
+        let url = ui
+            .painter()
+            .layout_no_wrap(form.to_owned(), font(&theme::DATA), muted);
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(width, url.size().y + theme::SPACE_3), Sense::hover());
+        let p = ui.painter();
+        let y = rect.center().y;
+        let g = p.layout_no_wrap(name.to_owned(), font(&theme::LABEL), muted);
+        p.galley(pos2(rect.left(), y - g.size().y / 2.0), g, muted);
+        p.galley(
+            pos2(rect.left() + names, y - url.size().y / 2.0),
+            url,
+            muted,
+        );
+        if let Some(tag) = tag {
+            let g = p.layout_no_wrap(tag.to_owned(), font(&theme::TAG), muted);
+            p.galley(
+                pos2(rect.right() - g.size().x, y - g.size().y / 2.0),
+                g,
+                muted,
+            );
+        }
+    }
+}
+
 fn segment_row(
     ui: &mut Ui,
     width: f32,
+    name_col: f32,
     name: &str,
     names: &[&str],
     chosen: usize,
 ) -> Option<usize> {
     let mut out = None;
-    row(ui, width, name, |ui, w| {
+    row(ui, width, name_col, name, |ui, w| {
         let each = [w / names.len() as f32; 2];
         out = Segments::new(ui.scope_id().with(name), names)
             .chosen(Some(chosen))

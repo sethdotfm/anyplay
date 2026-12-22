@@ -56,6 +56,19 @@ pub struct Settings {
     /// OPEN STREAM's list, newest first. Never a passphrase or a password: each URL is the
     /// stream's `recent_url`, and a loaded entry is cleaned again.
     pub recent_streams: Vec<String>,
+    /// The files that opened, newest first, as full paths. At most `RECENT_FILES`.
+    pub recent_files: Vec<String>,
+}
+
+/// The length of the recent file list in the settings file and in the OPEN menu's source.
+pub const RECENT_FILES: usize = 10;
+
+/// `path` at the top of `list`, once, and the list cut to `RECENT_FILES`.
+pub fn push_recent_file(list: &[String], path: &str) -> Vec<String> {
+    std::iter::once(path.to_owned())
+        .chain(list.iter().filter(|p| p.as_str() != path).cloned())
+        .take(RECENT_FILES)
+        .collect()
 }
 
 fn ballistics_word(b: Ballistics) -> &'static str {
@@ -267,6 +280,18 @@ impl Settings {
             )
             .urls()
             .to_vec(),
+            recent_files: v
+                .get("recent_files")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .filter(|p| !p.is_empty())
+                        .take(RECENT_FILES)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -483,6 +508,47 @@ pub fn factory(
 }
 
 pub const FILE_NAME: &str = "settings.json";
+/// The portable data folder: when it is beside the app, the settings live in it (ADR 0014).
+pub const DATA_DIR: &str = "AnyPlay Data";
+/// The folder of `.cube` files that LOAD lists, beside the settings file.
+pub const LUTS_DIR: &str = "LUTs";
+
+/// The settings folder: `ANYPLAY_CONFIG_DIR` (tests), then `AnyPlay Data` beside the app when
+/// it exists, then the OS folder for `os`. AnyPlay never makes the portable folder itself.
+pub fn config_dir(
+    exe: Option<&Path>,
+    var: impl Fn(&str) -> Option<std::ffi::OsString>,
+    os: &str,
+) -> Option<PathBuf> {
+    if let Some(d) = var("ANYPLAY_CONFIG_DIR") {
+        return Some(PathBuf::from(d));
+    }
+    if let Some(d) = exe.and_then(portable_dir).filter(|d| d.is_dir()) {
+        return Some(d);
+    }
+    let home = || var("HOME").map(PathBuf::from);
+    match os {
+        "macos" => Some(home()?.join("Library/Application Support/AnyPlay")),
+        "windows" => Some(PathBuf::from(var("APPDATA")?).join("AnyPlay")),
+        _ => match var("XDG_CONFIG_HOME") {
+            Some(x) => Some(PathBuf::from(x).join("anyplay")),
+            None => Some(home()?.join(".config/anyplay")),
+        },
+    }
+}
+
+/// `AnyPlay Data` in the folder that holds the app: beside `AnyPlay.app` on macOS, never inside
+/// the bundle (a write there breaks its signature), and beside `AnyPlay.exe` elsewhere.
+pub fn portable_dir(exe: &Path) -> Option<PathBuf> {
+    let app = exe
+        .ancestors()
+        .find(|a| a.extension().is_some_and(|e| e == "app"));
+    let holder = match app {
+        Some(app) => app.parent()?,
+        None => exe.parent()?,
+    };
+    Some(holder.join(DATA_DIR))
+}
 
 /// The file, and the rule for when it is written.
 pub struct Store {
@@ -494,20 +560,19 @@ impl Store {
         Self { path }
     }
 
-    /// `ANYPLAY_CONFIG_DIR` first, for tests.
     pub fn default_path() -> Option<PathBuf> {
-        let dir = if let Some(d) = std::env::var_os("ANYPLAY_CONFIG_DIR") {
-            PathBuf::from(d)
-        } else if cfg!(target_os = "macos") {
-            PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/AnyPlay")
-        } else if cfg!(windows) {
-            PathBuf::from(std::env::var_os("APPDATA")?).join("AnyPlay")
-        } else if let Some(x) = std::env::var_os("XDG_CONFIG_HOME") {
-            PathBuf::from(x).join("anyplay")
-        } else {
-            PathBuf::from(std::env::var_os("HOME")?).join(".config/anyplay")
-        };
+        let exe = std::env::current_exe().ok();
+        let dir = config_dir(
+            exe.as_deref(),
+            |k| std::env::var_os(k),
+            std::env::consts::OS,
+        )?;
         Some(dir.join(FILE_NAME))
+    }
+
+    /// The `LUTs` folder beside the settings file (SPEC 7.14).
+    pub fn luts_dir(&self) -> Option<PathBuf> {
+        Some(self.path.parent()?.join(LUTS_DIR))
     }
 
     pub fn path(&self) -> &Path {
@@ -555,6 +620,7 @@ impl Store {
                 "true_peak_tenths": settings.custom_target.true_peak_tenths,
             },
             "recent_streams": settings.recent_streams,
+            "recent_files": settings.recent_files,
             "live": memory.to_json(),
         }))
         .map_err(io::Error::other)?;
@@ -641,6 +707,20 @@ impl Persist {
             self.settings.recent_streams = urls;
             self.save(memory);
         }
+    }
+
+    /// A file opened: it goes to the top of the recent list.
+    pub fn file_opened(&mut self, path: &Path, memory: &Memory) {
+        let list = push_recent_file(&self.settings.recent_files, &path.display().to_string());
+        if list != self.settings.recent_files {
+            self.settings.recent_files = list;
+            self.save(memory);
+        }
+    }
+
+    /// The LUT folder, `None` when nothing is saved (test runs of the binary).
+    pub fn luts_dir(&self) -> Option<PathBuf> {
+        self.store.as_ref()?.luts_dir()
     }
 
     pub fn pairing_changed(&mut self, memory: &Memory) {

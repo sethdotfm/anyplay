@@ -57,16 +57,94 @@ pub const AP_ALPHA_GRAY: Color32 = Color32::from_rgb(0x80, 0x80, 0x80);
 pub const AP_ALPHA_TILE_LIGHT: Color32 = Color32::from_rgb(0x8c, 0x8c, 0x8c);
 pub const AP_ALPHA_TILE_DARK: Color32 = Color32::from_rgb(0x59, 0x59, 0x59);
 
-/// A scope pixel: clear for no pixels, else `ap-meter-hold` with more alpha where more land.
+/// The plot area of a scope: a dark well in both themes, as on a hardware scope.
+pub const AP_SCOPE_WELL: Color32 = Color32::from_rgb(0x0b, 0x0c, 0x0d);
+pub const AP_SCOPE_GRID: Color32 = Color32::from_rgb(0x34, 0x38, 0x3e);
+/// The vectorscope target boxes and the skin tone line.
+pub const AP_SCOPE_MARK: Color32 = Color32::from_rgb(0x6b, 0x72, 0x7c);
+pub const AP_SCOPE_TEXT: Color32 = Color32::from_rgb(0xa9, 0xb0, 0xba);
+// COLOR traces. Picture colors, not the status set: a red trace is not a warning.
+pub const AP_SCOPE_RED: Color32 = Color32::from_rgb(0xff, 0x6a, 0x5c);
+pub const AP_SCOPE_GREEN: Color32 = Color32::from_rgb(0x5c, 0xd6, 0x5c);
+pub const AP_SCOPE_BLUE: Color32 = Color32::from_rgb(0x6b, 0x8c, 0xff);
+
+/// The alpha of a scope pixel: none for no pixels, more where more land.
 /// The alpha is derived, so DESIGN.md has the rule and no extra token.
-pub fn scope_trace(count: u32, max: u32) -> Color32 {
+fn scope_alpha(count: u32, max: u32) -> Option<u8> {
     if count == 0 || max == 0 {
-        return Color32::TRANSPARENT;
+        return None;
     }
-    let level = (count as f32 / max as f32).sqrt();
-    let alpha = (70.0 + 185.0 * level).round() as u8;
-    let c = AP_METER_HOLD;
-    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha)
+    let level = (count as f32 / max as f32).sqrt().min(1.0);
+    Some((70.0 + 185.0 * level).round() as u8)
+}
+
+/// A scope pixel of `color`: clear for no pixels, else more alpha where more land.
+pub fn scope_trace_in(color: Color32, count: u32, max: u32) -> Color32 {
+    scope_alpha(count, max).map_or(Color32::TRANSPARENT, |a| {
+        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), a)
+    })
+}
+
+/// The MONO trace: `ap-meter-hold`.
+pub fn scope_trace(count: u32, max: u32) -> Color32 {
+    scope_trace_in(AP_METER_HOLD, count, max)
+}
+
+fn to_linear(v: f32) -> f32 {
+    let v = v / 255.0;
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn from_linear(v: f32) -> u8 {
+    let v = if v <= 0.003_130_8 {
+        v * 12.92
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    };
+    (v * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// Relative luminance that gives 4.5:1 on `ap-scope-well`, with a margin.
+const SCOPE_TRACE_MIN_LUMINANCE: f32 = 0.2;
+
+/// `rgb` scaled so its brightest part is that of `ap-meter-hold`, then mixed toward that grey in
+/// linear light until it reads on the well at 4.5:1. The hue stays; black becomes the MONO grey.
+pub fn scope_lift(rgb: [f32; 3]) -> Color32 {
+    let top = rgb.iter().copied().fold(0.0_f32, f32::max);
+    if top <= 0.0 {
+        return AP_METER_HOLD;
+    }
+    let hold = f32::from(AP_METER_HOLD.r());
+    let lin = rgb.map(|c| to_linear((c * hold / top).clamp(0.0, 255.0)));
+    let y = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    let grey = to_linear(hold);
+    let t = if y(lin) >= SCOPE_TRACE_MIN_LUMINANCE {
+        0.0
+    } else {
+        (SCOPE_TRACE_MIN_LUMINANCE - y(lin)) / (grey - y(lin))
+    };
+    let [r, g, b] = lin.map(|c| from_linear(c + t * (grey - c)));
+    Color32::from_rgb(r, g, b)
+}
+
+/// A COLOR waveform pixel: the mean color of the bin's pixels, lifted, at the bin's alpha.
+pub fn scope_trace_mean(mean: [u8; 3], count: u32, max: u32) -> Color32 {
+    scope_trace_in(scope_lift(mean.map(f32::from)), count, max)
+}
+
+/// The hue of a vectorscope position. `cb` and `cr` are -0.5 to 0.5; the center is grey.
+/// BT.709 weights: the hue is a guide to the angle, not a measure.
+pub fn scope_hue(cb: f32, cr: f32) -> Color32 {
+    let (kr, kb) = (0.2126, 0.0722);
+    let y = 0.5;
+    let r = y + 2.0 * (1.0 - kr) * cr;
+    let b = y + 2.0 * (1.0 - kb) * cb;
+    let g = (y - kr * r - kb * b) / (1.0 - kr - kb);
+    scope_lift([r, g, b].map(|c| c.clamp(0.0, 1.0)))
 }
 
 /// The tint that leaves a scope texture as it is.
@@ -114,9 +192,17 @@ pub const COLORS: &[(&str, Color32)] = &[
     ("ap-alpha-gray", AP_ALPHA_GRAY),
     ("ap-alpha-tile-light", AP_ALPHA_TILE_LIGHT),
     ("ap-alpha-tile-dark", AP_ALPHA_TILE_DARK),
+    ("ap-scope-well", AP_SCOPE_WELL),
+    ("ap-scope-grid", AP_SCOPE_GRID),
+    ("ap-scope-mark", AP_SCOPE_MARK),
+    ("ap-scope-text", AP_SCOPE_TEXT),
+    ("ap-scope-red", AP_SCOPE_RED),
+    ("ap-scope-green", AP_SCOPE_GREEN),
+    ("ap-scope-blue", AP_SCOPE_BLUE),
 ];
 
-/// Colors allowed to have a hue: the accent and the status set with their lamps.
+/// Colors allowed to have a hue: the accent, the status set with their lamps, and the COLOR
+/// scope traces, which are picture colors.
 pub const CHROMA_COLORS: &[&str] = &[
     "accent",
     "accent-hover",
@@ -129,6 +215,9 @@ pub const CHROMA_COLORS: &[&str] = &[
     "lamp-idle",
     "status-info",
     "confirm",
+    "ap-scope-red",
+    "ap-scope-green",
+    "ap-scope-blue",
 ];
 
 /// The colors that change with the theme. The `ap-` tokens do not: they are picture, not chrome.
@@ -747,19 +836,21 @@ pub const MINIMAP_WIDTH: f32 = 160.0;
 /// One square of the checkerboard, in points.
 pub const ALPHA_TILE_SIZE: f32 = 16.0;
 
-pub const METER_SCALE_WIDTH: f32 = 36.0;
+/// Wide enough for the MONITOR caption of the channel strip rows.
+pub const METER_SCALE_WIDTH: f32 = 64.0;
 pub const METER_CHANNEL_GAP: f32 = 2.0;
 /// The clip light, and the gap under it down to the bar.
 pub const METER_CLIP_HEIGHT: f32 = 8.0;
 pub const METER_CLIP_ROW: f32 = 12.0;
-/// One line of numbers. Above 16 channels the numbers use two lines, and the monitor marker takes the free one.
-pub const METER_NUMBER_LINE: f32 = 14.0;
+/// One row of the channel strip (SOLO, MUTE, MONITOR), and the gap between two rows.
+pub const METER_STRIP_ROW: f32 = 16.0;
+pub const METER_STRIP_GAP: f32 = 2.0;
 pub const METER_NUMBERS_GAP: f32 = 4.0;
 pub const METER_BRACKET_GAP: f32 = 4.0;
 pub const METER_BRACKET_HEIGHT: f32 = 16.0;
 pub const METER_BOTTOM_PAD: f32 = 2.0;
-/// The mode row band: the control is centered in it.
-pub const METER_MODE_BAND: f32 = 56.0;
+/// The band of the volume fader and RESET: the controls are centered in it.
+pub const METER_CONTROL_BAND: f32 = 50.0;
 pub const METER_RESET_WIDTH: f32 = 88.0;
 /// Labels are 12 px high, so "0" and "-6" are 12 px apart at the minimum bar and do not touch.
 pub const METER_SCALE_LABEL_HEIGHT: f32 = 12.0;
@@ -788,6 +879,8 @@ pub const BUTTON_GLYPH_BOX: f32 = 24.0;
 pub const BUTTON_GLYPH_GAP: f32 = 6.0;
 pub const LIVE_TAG_HEIGHT: f32 = 24.0;
 pub const TIMELINE_BAND_HEIGHT: f32 = 60.0;
+/// The reset X beside a set IN or OUT flag. It fits the 12 px strip.
+pub const TIMELINE_RESET_ICON: f32 = 8.0;
 pub const TRANSPORT_BAND_HEIGHT: f32 = 80.0;
 /// Two caption lines and the 2 x 2 grid of cells with their padding.
 pub const LOUDNESS_SECTION_HEIGHT: f32 = 128.0;
@@ -808,12 +901,13 @@ pub const SIZES: &[(&str, f32)] = &[
     ("meter-channel-gap", METER_CHANNEL_GAP),
     ("meter-clip-height", METER_CLIP_HEIGHT),
     ("meter-clip-row", METER_CLIP_ROW),
-    ("meter-number-line", METER_NUMBER_LINE),
+    ("meter-strip-row", METER_STRIP_ROW),
+    ("meter-strip-gap", METER_STRIP_GAP),
     ("meter-numbers-gap", METER_NUMBERS_GAP),
     ("meter-bracket-gap", METER_BRACKET_GAP),
     ("meter-bracket-height", METER_BRACKET_HEIGHT),
     ("meter-bottom-pad", METER_BOTTOM_PAD),
-    ("meter-mode-band", METER_MODE_BAND),
+    ("meter-control-band", METER_CONTROL_BAND),
     ("meter-reset-width", METER_RESET_WIDTH),
     ("meter-scale-label-height", METER_SCALE_LABEL_HEIGHT),
     ("loudness-caption-height", LOUDNESS_CAPTION_HEIGHT),
@@ -843,6 +937,7 @@ pub const SIZES: &[(&str, f32)] = &[
     ("button-glyph-gap", BUTTON_GLYPH_GAP),
     ("live-tag-height", LIVE_TAG_HEIGHT),
     ("timeline-band-height", TIMELINE_BAND_HEIGHT),
+    ("timeline-reset-icon", TIMELINE_RESET_ICON),
     ("transport-band-height", TRANSPORT_BAND_HEIGHT),
     ("loudness-section-height", LOUDNESS_SECTION_HEIGHT),
     ("tabs-content-min-height", TABS_CONTENT_MIN_HEIGHT),
