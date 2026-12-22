@@ -143,6 +143,14 @@ impl Size {
         }
     }
 
+    pub fn token(self) -> theme::TextToken {
+        match self {
+            Size::Small => theme::LABEL,
+            Size::Strip => theme::CAP,
+            _ => theme::BUTTON,
+        }
+    }
+
     pub fn pad_x(self) -> f32 {
         match self {
             Size::Compact | Size::Small => theme::BUTTON_COMPACT_PAD_X,
@@ -412,11 +420,7 @@ impl<'a> Button<'a> {
     pub fn show(mut self, ui: &mut Ui) -> Outcome {
         // A disabled region disables every button in it.
         self.enabled &= ui.is_enabled();
-        let token = match self.size {
-            Size::Small => theme::LABEL,
-            Size::Strip => theme::CAP,
-            _ => theme::BUTTON,
-        };
+        let token = self.size.token();
         let probe = self.look(false, false);
         let natural = ui
             .painter()

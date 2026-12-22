@@ -106,8 +106,12 @@ pub enum Action {
     /// A file from the LUT folder.
     LoadLutFile(std::path::PathBuf),
     ClearLut,
-    /// A built-in transform, by its place in `labels::TRANSFORMS`.
-    SetTransform(usize),
+    /// The LUT of a slot of LOG TO 709, 0 to 3.
+    SetLutSlot(usize),
+    /// The LUT file in use goes into this slot, in place of what it holds.
+    ReplaceLutSlot(usize),
+    /// Each slot goes back to its built-in transform.
+    ResetLutSlots,
     /// A press on ALPHA VIEW or its key: the view to show next (SPEC 7.15).
     SetAlphaView(AlphaView),
     /// A press on G: the safe-area guides on or off (SPEC 7.17).

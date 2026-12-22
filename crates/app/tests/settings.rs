@@ -150,6 +150,12 @@ fn settings_round_trip() {
             "rtsp://10.0.0.3:554/live".into(),
         ],
         recent_files: vec!["/Volumes/share/a.mov".into(), "C:\\media\\b.mxf".into()],
+        lut_slots: [
+            None,
+            Some("Show.cube".into()),
+            None,
+            Some("/luts/B.cube".into()),
+        ],
         captions: CaptionSettings {
             size: CaptionSize::Xl,
             hex: [1, 2, 3],
@@ -1322,4 +1328,90 @@ fn failed_save_is_reported_once() {
     p.sheet_closed(&memory);
     assert!(p.take_save_failed());
     assert!(!p.take_save_failed());
+}
+
+#[test]
+fn lut_slots_are_saved_and_follow_the_folder() {
+    let d = dir("lut-slots");
+    let outside = std::env::temp_dir().join("Elsewhere.cube");
+    let store = |d: &Path| Some(Store::new(d.join("a").join(FILE_NAME)));
+    let (mut p, memory) = Persist::new(store(&d));
+    assert_eq!(p.lut_slots(), [None, None, None, None]);
+    let inside = p.luts_dir().unwrap().join("Show.cube");
+    p.set_lut_slots(&[None, Some(inside), Some(outside.clone()), None], &memory);
+    // A file of the LUT folder is saved by name, so the folder can move to another drive.
+    std::fs::rename(d.join("a"), d.join("b")).unwrap();
+    let (p, _) = Persist::new(Some(Store::new(d.join("b").join(FILE_NAME))));
+    assert_eq!(p.settings.lut_slots[1].as_deref(), Some("Show.cube"));
+    assert_eq!(
+        p.lut_slots(),
+        [
+            None,
+            Some(d.join("b").join(LUTS_DIR).join("Show.cube")),
+            Some(outside),
+            None
+        ]
+    );
+}
+
+#[test]
+fn damaged_lut_slots_give_the_built_ins() {
+    let d = dir("lut-slots-bad");
+    std::fs::create_dir_all(&d).unwrap();
+    let file = d.join(FILE_NAME);
+    let load = |text: &str| {
+        std::fs::write(&file, text).unwrap();
+        Store::new(file.clone()).load().0.lut_slots
+    };
+    assert_eq!(load("{}"), [None, None, None, None]);
+    assert_eq!(load(r#"{"lut_slots": "A.cube"}"#), [None, None, None, None]);
+    // Each good entry stays, and a fifth one has no slot.
+    assert_eq!(
+        load(r#"{"lut_slots": [7, "A.cube", "", null, "E.cube"]}"#),
+        [None, Some("A.cube".into()), None, None]
+    );
+}
+
+#[test]
+fn another_window_does_not_undo_the_lut_slots() {
+    let file = dir("lut-slots-windows").join(FILE_NAME);
+    let window = || Persist::new(Some(Store::new(file.clone())));
+    let (mut old, memory) = window();
+    old.file_opened(Path::new("/m/a.mov"), &memory);
+    let (mut new, _) = window();
+    let slots = [None, None, Some(std::env::temp_dir().join("B.cube")), None];
+    new.set_lut_slots(&slots, &memory);
+    old.file_opened(Path::new("/m/b.mov"), &memory);
+    assert_eq!(window().0.lut_slots(), slots);
+    // The older window has the slots too, and its own RESET ALL still counts.
+    assert_eq!(old.lut_slots(), slots);
+    old.set_lut_slots(&Default::default(), &memory);
+    assert_eq!(window().0.lut_slots(), [None, None, None, None]);
+}
+
+#[test]
+fn portable_folder_shares_the_lut_slots() {
+    let d = dir("portable-lut-slots");
+    let old = d.join("os");
+    std::fs::create_dir_all(old.join(LUTS_DIR)).unwrap();
+    std::fs::write(old.join(LUTS_DIR).join("Show.cube"), "lut").unwrap();
+    std::fs::create_dir_all(d.join("usb")).unwrap();
+    let target = d.join("usb").join(DATA_DIR);
+    let window = || {
+        let mac = Store::for_computer(old.join(FILE_NAME), "mac".into());
+        let (p, memory) = Persist::new(Some(mac));
+        (p.with_portable(Some(target.clone())), memory)
+    };
+    let (mut p, memory) = window();
+    // Another window replaces a slot after this one started.
+    let (mut other, _) = window();
+    let slot = other.luts_dir().unwrap().join("Show.cube");
+    other.set_lut_slots(&[None, Some(slot), None, None], &memory);
+    p.make_portable(&memory).unwrap();
+
+    let moved = target.join(LUTS_DIR).join("Show.cube");
+    assert_eq!(p.lut_slots(), [None, Some(moved.clone()), None, None]);
+    let pc = Store::for_computer(target.join(FILE_NAME), "pc".into());
+    let (p, _) = Persist::new(Some(pc));
+    assert_eq!(p.lut_slots(), [None, Some(moved), None, None]);
 }

@@ -667,6 +667,8 @@ impl AnyPlay {
         let ipc = (!cli.is_test_run())
             .then(|| register_window(&cc.egui_ctx))
             .flatten();
+        let mut lut = crate::lut::Lut::default();
+        lut.set_slots(persist.lut_slots());
         let mut app = Self {
             session,
             shell,
@@ -700,7 +702,7 @@ impl AnyPlay {
             open_dialog: Default::default(),
             lut_dialog: Default::default(),
             captions_dialog: Default::default(),
-            lut: crate::lut::Lut::default(),
+            lut,
             lut_library: Vec::new(),
             exit,
             _ipc: ipc,
@@ -772,6 +774,18 @@ impl AnyPlay {
         }
     }
 
+    /// Once per opening of SETTINGS, so a file copied in, or a slot that another window replaced,
+    /// shows at the next one.
+    fn read_luts(&mut self) {
+        self.persist.reload_lut_slots();
+        self.lut.set_slots(self.persist.lut_slots());
+        self.lut_library = self
+            .persist
+            .luts_dir()
+            .map(|d| crate::lut::library(&d))
+            .unwrap_or_default();
+    }
+
     fn act(&mut self, ctx: &egui::Context, action: Action) {
         match action {
             Action::OpenFileDialog => {
@@ -806,14 +820,13 @@ impl AnyPlay {
             }
             Action::OpenSettings => {
                 self.shell.view.settings_open = true;
-                // Read the folder once per opening, so a file copied in shows at the next one.
-                self.read_lut_folder();
+                self.read_luts();
             }
             Action::MakePortable => {
                 if let Err(e) = self.persist.make_portable(self.session.memory()) {
                     eprintln!("settings: cannot make the portable folder: {e}");
                 }
-                self.read_lut_folder();
+                self.read_luts();
             }
             Action::ToggleShortcuts => {
                 self.shell.view.shortcuts_open = !self.shell.view.shortcuts_open;
@@ -947,23 +960,26 @@ impl AnyPlay {
                 self.lut.clear();
                 self.lut_changed();
             }
-            Action::SetTransform(i) => {
-                self.lut.select_transform(i);
+            Action::SetLutSlot(i) => {
+                self.lut.select_slot(i);
                 self.lut_changed();
+            }
+            // The picture keeps its LUT, so only the file changes.
+            Action::ReplaceLutSlot(i) => {
+                self.lut.replace_slot(i);
+                self.persist
+                    .set_lut_slots(self.lut.slots(), self.session.memory());
+            }
+            Action::ResetLutSlots => {
+                self.lut.reset_slots();
+                self.persist
+                    .set_lut_slots(self.lut.slots(), self.session.memory());
             }
             Action::SetRightWidth(w) => self.persist.set_right_width(w, self.session.memory()),
             Action::SetMeterHeight(h) => self.persist.set_meter_height(h, self.session.memory()),
             // Other actions belong to the tickets that wire them.
             _ => {}
         }
-    }
-
-    fn read_lut_folder(&mut self) {
-        self.lut_library = self
-            .persist
-            .luts_dir()
-            .map(|d| crate::lut::library(&d))
-            .unwrap_or_default();
     }
 
     fn run_cycles(&mut self, ctx: &egui::Context) {
@@ -1328,6 +1344,10 @@ impl eframe::App for AnyPlay {
             video.and_then(|v| v.color_range.as_deref()),
         );
         let out = self.shell.show(ui, &vm);
+        // The SETTINGS button opens the panel in the shell and sends no action.
+        if self.shell.view.settings_open && !panels_open.0 {
+            self.read_luts();
+        }
         if panels_open
             != (
                 self.shell.view.settings_open,
