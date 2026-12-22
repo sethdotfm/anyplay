@@ -309,7 +309,7 @@ A second drag handle sits on the divider under the meters. The operator drags it
 | Name | File name, camera name, or the stream URL without its secrets. Hover shows the full path. No action |
 | Summary | Container, duration and file size from the header probe. Empty until the probe returns |
 | ANALYZE | The first control of the FILE tab (the drawer in the right column), in file mode only. The button has a caret and its label is centered in the part left of the caret. It opens a menu with two rows: ANALYZE FILE with the file length at the right (timecode from zero, "00:02:00:00"), which starts the jobs of section 8, and ANALYZE RANGE with the length of IN to OUT at the right (the same format), which starts the same jobs over the range (section 8). The row is off with no range. Hover on ANALYZE FILE gives the help line "Reads the whole file. This can take a long time." Hover on ANALYZE RANGE gives "Reads the file from IN to OUT." The ANALYZE button uses the warning color on hover. During the jobs the row shows a spinner, ANALYZE FILE or ANALYZE RANGE, the percentage and CANCEL, and keeps its height. The row is absent in live mode and in the Empty state. |
-| Notice | After the summary, a 12 px label in the caution color for 10 s. It says ONE FILE ONLY after a drop of several files. It is a notice about the drop and has no entry in the sidebar |
+| Notice | After the summary, a 12 px label in the caution color for 10 s. It says ONE FILE ONLY after a drop of several files. It is a notice about the drop and has no entry in the sidebar. It says SETTINGS NOT SAVED when a save fails (section 9) |
 | SETTINGS | Opens the settings panel of section 7.12 under the button. A second press closes it. The button is latched while the panel is open |
 | CLOSE | Next to OPEN. With a session open it reads CLOSE, uses the warning color on hover, and closes the session. The window stays open in the Empty state. With nothing open it reads EXIT (Cmd/Ctrl+W), uses the error color on hover, and closes this window |
 
@@ -487,13 +487,14 @@ The panel has one row for each setting. The name is at the left and its state is
 | Install DeckLink plugin | OFF and ON, with the state at the right | Off | ON downloads the DeckLink helper and installs it. OFF removes it. See section 5.5 |
 | Output | A button with the output and mode, and a caret | NO OUTPUT | Sends playback to a DeckLink card. Shows only while the plugin is installed |
 | Loudness target | A button with the choice and a caret: NONE, EBU R128, ATSC A/85, STREAMING -14 LUFS, STREAMING -16 LUFS, CUSTOM | NONE | The target of section 6.2. CUSTOM adds three rows, INTEGRATED, TOLERANCE and TRUE PEAK LIMIT, each with - and + around its value. A press changes it by 0.5. INTEGRATED goes from -70 to 0 LUFS, TOLERANCE from 0 to 10 LU, TRUE PEAK LIMIT from -20 to 0 dBTP |
+| Portable settings | MAKE PORTABLE and ? | Off | The last row. MAKE PORTABLE makes the folder of section 13.1, copies the settings and the LUT files into it, and uses it at once. The row then shows ON and the path. ? opens and closes a help text under the row, with the path that the button uses. A failure shows its reason in the caution color and changes nothing |
 
 **Scrub and backward play.** The seeks of a drag and of a backward play go out one at a time: the newest target waits until mpv shows the picture of the seek in flight, and older targets are dropped. A seek in flight is never cancelled by a later drag step, because a seek of a long GOP at 4K takes longer than a step and would never show a picture. The release (and a click) does replace a drag step still in flight. Budgets are in section 11. Backward play stays a chain of exact seeks: `play-direction=backward` of mpv does not play a long GOP (no picture in 2 s on a 250-frame GOP, 600 MB of RSS). To keep the chain fast: the demuxer back cache grows to two GOPs of packets during a backward play (from the video bitrate, never above 256 MB) and goes back to 16 MB when it ends; when a packet scan gives the GOP length, a chase target more than one GOP from the seek in flight replaces that seek; and above 2x, once an exact chase seek of the file takes over 100 ms, the chase seeks to keyframes and shows what lands, as a shuttle does, and a stop then seeks once to the exact frame of the playhead. mpv's reverse play stays in the code for measurement only, used when one decoded GOP fits 1 GB.
 
 - The chosen segment is latched (neutral fill, never the accent). A press on the other segment changes the setting and saves it at once. A press on the chosen segment does nothing. No setting waits for a device.
 - A press on the AUDIO OUTPUT button reads the devices again and shows them in a list under the button. SYSTEM DEVICE is always the first row, so the list never opens empty. A long device name wraps to a second line, on the button and in the list, and the row grows. The name is not cut. A press on a row selects it and closes the list. Esc closes the list first, then the panel.
 
-Settings live in one small file in the OS config directory. A change saves at once. A missing or damaged file gives the defaults.
+Settings live in one small file (section 13.1). A change saves at once. A missing or damaged file gives the defaults.
 
 ### 7.13 Label vocabulary
 
@@ -531,6 +532,7 @@ Every label comes from this table, from the field names in section 7.8, from the
 | ALPHA | The channel that gives the opacity of each pixel | Matte, transparency |
 | FILL | The picture of a track with alpha, over the alpha background | Color, foreground |
 | KEY | The alpha shown as grey: white is opaque, black is transparent | Matte, mask |
+| PORTABLE | The settings are in a folder beside the app | Export, sync |
 | LUT, LOAD, CLEAR | LOAD reads a .cube file as the LUT. CLEAR takes the LUT off | Import, reset |
 
 The word list in `crates/ui/approved_words.txt` starts from this table. A person with the ASD-STE100 dictionary reviews it once before release (Open question 8).
@@ -641,6 +643,7 @@ Normal is grey. This table is the complete list of states that have amber or red
 | NO CAMERA PERMISSION, NO AUDIO INPUT PERMISSION | Warning | Yes | Picture area | System denied access | Next open |
 | NO AUDIO OUTPUT | Caution | Yes | | No output device | Device returns |
 | MORE THAN 32 CHANNELS | Caution | Yes | Meters | Channel count above 32 | Never |
+| SETTINGS NOT SAVED | Caution | No | Top bar notice after the summary | The settings file could not be written, for example on a read-only or full drive. The change stays in this window only | Next open or 10 s |
 | ONE FILE ONLY | Caution | No | Top bar notice after the summary | A drop had more than one file | Next open or 10 s |
 
 The "~" mark on an approximate frame number is grey. It is not a fault.
@@ -771,8 +774,18 @@ UHD 60 fps 10-bit HEVC with software decode can drop frames on the reference mac
 AnyPlay keeps one settings file, `settings.json`, and a `LUTs` folder beside it. It looks for their folder in this order (ADR 0014):
 
 1. `ANYPLAY_CONFIG_DIR`, for tests.
-2. A folder named `AnyPlay Data` beside the app: beside `AnyPlay.app` on macOS, beside `AnyPlay.exe` on Windows. The operator makes this folder; AnyPlay never does. With it, a copy of AnyPlay on a USB drive or a share keeps its own settings and LUTs. On macOS the app must not be translocated, so step 2 of the packaged-app check (remove the quarantine flag) comes first.
+2. A folder named `AnyPlay Data` beside the app (beside `AnyPlay.app` on macOS, beside `AnyPlay.exe` on Windows), or one folder up from there. The operator makes this folder, by hand or with MAKE PORTABLE (section 7.12); AnyPlay never makes it without a press. With it, a copy of AnyPlay on a USB drive or a share keeps its own settings and LUTs. On macOS the app must not be translocated, so step 2 of the packaged-app check (remove the quarantine flag) comes first.
 3. The OS folder: `~/Library/Application Support/AnyPlay` on macOS, `%APPDATA%\AnyPlay` on Windows.
+
+MAKE PORTABLE puts the folder beside `AnyPlay.app` on macOS and beside the folder that holds `AnyPlay.exe` on Windows. So a drive with `AnyPlay Data`, `AnyPlay.app` and `AnyPlay-<version>-windows-x64` at its top has one set of settings for both, and a new Windows version finds it too. Windows that are already open keep their folder until they close. To stop, the operator removes the folder.
+
+The file has two parts. The top level holds the values that go with the file. `computers` holds one section for each computer, under a hash of the computer's identity:
+
+| Goes with the file | Stays with each computer |
+| --- | --- |
+| Play on open, color correction, alpha background, alpha view, scrub, smoothing, ballistics, theme, loudness target and its CUSTOM values, recent streams, the `LUTs` folder | Hardware decode, audio output, card output, plugins, right column width, meter height, cameras, recent files |
+
+A new setting goes in one of the two parts. A device, a path, a screen size or an installed program is for one computer; any other choice goes with the file. A file from before has everything at the top level: the first computer that saves it takes those values into its section. A save changes only the values that this version knows, so the settings of a newer version stay in the file.
 
 The crash logs stay in the OS folder of section 9 in every case. The settings file is the only saved state; there is no settings editor besides the SETTINGS panel.
 
@@ -820,7 +833,7 @@ Each line gives the assumption that the spec uses until someone answers.
 4. Windows tester. Unknown. Until someone is named, the Windows GUI is unverified and the release notes must say so.
 5. Distribution. Assumed: a zip on the internal file share (and an MSI beside the Windows zip), no signing. macOS Gatekeeper will block a downloaded ad-hoc app until the operator clears the quarantine flag, and Windows SmartScreen can warn about the unsigned MSI and exe. The verification checklist gives the steps. Is that acceptable for operators?
 6. Play on open. Assumed: off, so that a file never makes sound before the operator presses PLAY.
-7. Settings location. Answered: the OS config folder, or `AnyPlay Data` beside the app when the operator makes it (section 13.1, ADR 0014). Crash logs stay in the OS folder.
+7. Settings location. Answered: the OS config folder, or `AnyPlay Data` beside the app or one folder up when the operator makes it (section 13.1, ADR 0014). Crash logs stay in the OS folder.
 8. STE review. Assumed: the label table in section 7.13 is enough for the build, and one person checks it against the ASD-STE100 dictionary before release. Who?
 9. Design gaps. Section 7.14 lists seven places where this spec needs something that DESIGN.md and the mock do not show or define differently. Assumed: the "build as" column.
 10. More than one file in a drop. Assumed: the first file opens and the others are ignored with a message.

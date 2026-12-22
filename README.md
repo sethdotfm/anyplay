@@ -68,7 +68,19 @@ AnyPlay saves its settings in one file, `settings.json`:
 - macOS: `~/Library/Application Support/AnyPlay`
 - Windows: `%APPDATA%\AnyPlay`
 
-To keep settings with the app (on a USB drive or a share), make a folder named `AnyPlay Data` beside `AnyPlay.app` or `AnyPlay.exe`. AnyPlay then uses that folder instead. On macOS, clear the quarantine flag first (see Install), or the app runs from a hidden copy and does not see the folder.
+To keep settings with the app (on a USB drive or a share), open SETTINGS and press MAKE PORTABLE. AnyPlay copies your settings and LUTs to a folder named `AnyPlay Data` and uses that folder instead. You can also make the folder yourself, beside the app or one folder up. To stop, remove the folder.
+
+One drive can serve Macs and PCs. Format it as exFAT, because macOS cannot write to NTFS, and lay it out like this:
+
+```
+AnyPlay Data/
+AnyPlay.app
+AnyPlay-<version>-windows-x64/AnyPlay.exe
+```
+
+Theme, meters, loudness target and similar choices go with the drive. Audio output, hardware decode, panel sizes, cameras and recent files stay with each computer. Use a version newer than 0.2.0-rc.2 for every copy on the drive: older versions remove settings that they do not know.
+
+On macOS, clear the quarantine flag first (see Install), or the app runs from a hidden copy and does not see the folder.
 
 Put your `.cube` files in a folder named `LUTs` beside `settings.json`. In SETTINGS, LOAD lists them by name, and OPEN FILE at the end of the list opens any other file. The LUT you load applies to this window only and is not saved, so a file never opens with a LUT that you did not choose.
 

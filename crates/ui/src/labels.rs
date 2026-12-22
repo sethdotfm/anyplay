@@ -139,6 +139,7 @@ labels! {
         NO_AUDIO_OUTPUT = "NO AUDIO OUTPUT";
         MORE_THAN_32_CHANNELS = "MORE THAN 32 CHANNELS";
         ONE_FILE_ONLY = "ONE FILE ONLY";
+        SETTINGS_NOT_SAVED = "SETTINGS NOT SAVED";
     }
 
     // Captions and field names (SPEC 7.5 to 7.12).
@@ -327,6 +328,10 @@ labels! {
         NDI_HX = "NDI HX";
         HIGHEST = "HIGHEST";
         LOWEST = "LOWEST";
+        PORTABLE_SETTINGS = "PORTABLE SETTINGS";
+        MAKE_PORTABLE = "MAKE PORTABLE";
+        // The help button beside MAKE PORTABLE.
+        HELP_MARK = "?";
     }
 
     // Lines of help and error reasons. One sentence each, STE style.
@@ -352,6 +357,8 @@ labels! {
         NDI_TRADEMARK = "NDI\u{ae} is a registered trademark of Vizrt NDI AB.";
         HWDEC_NOTE = "Applies at the next open.";
         COLOR_NOTE = "Uses the display profile.";
+        PORTABLE_FAILED = "AnyPlay cannot make the folder. The settings stay on this computer.";
+        PORTABLE_HELP = "MAKE PORTABLE copies your settings and LUT files to a folder beside the app. Keep the app and the folder on one USB drive, and each Mac and PC uses the same settings. Audio output, hardware decode, layout, cameras and recent files stay with each computer. To stop, remove the folder.";
         HELP_CAP_IN = "Drag to set IN. Press to type a timecode.";
         HELP_CAP_OUT = "Drag to set OUT. Press to type a timecode.";
         HELP_PIN = "Keeps the band in view.";

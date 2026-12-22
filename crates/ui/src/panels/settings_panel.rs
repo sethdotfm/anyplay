@@ -3,7 +3,8 @@
 use crate::action::{Action, Setting};
 use crate::labels;
 use crate::model::{
-    AlphaBackground, Ballistics, CustomTarget, LoudnessTargetKind, PluginState, ScrubMode,
+    AlphaBackground, Ballistics, CustomTarget, LoudnessTargetKind, PluginState, PortableState,
+    ScrubMode,
 };
 use crate::panels::loudness::value_text;
 use crate::shell::Cx;
@@ -66,6 +67,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
         cx.view.output_open = false;
         cx.view.loudness_target_open = false;
         cx.view.lut_menu_open = false;
+        cx.view.portable_help_open = false;
     }
     let ctx = ui.ctx().clone();
     let v = menu::presence(&ctx, ui.scope_id().with("settings_presence"), open);
@@ -220,6 +222,7 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     if matches!(cx.vm.settings.decklink.state, PluginState::Installed { .. }) {
         output_row(ui, cx, width, keep);
     }
+    portable_row(ui, cx, width);
     // The build is the last line, so a report can name it.
     let top_bar = &cx.vm.top_bar;
     if !top_bar.version.is_empty() {
@@ -565,6 +568,70 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
             }
         },
     );
+}
+
+const HELP_BUTTON_WIDTH: f32 = 40.0;
+
+/// PORTABLE SETTINGS: MAKE PORTABLE until the folder is in use, then ON. The ? opens the help
+/// under the row, in the panel, so it adds no layer to the Escape order.
+fn portable_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
+    let p = cx.vm.settings.portable.clone();
+    if p.state == PortableState::Hidden {
+        return;
+    }
+    let was_open = cx.view.portable_help_open;
+    group_head(
+        ui,
+        width,
+        labels::PORTABLE_SETTINGS,
+        theme::CONTROL_H,
+        |ui| {
+            ui.spacing_mut().item_spacing.x = theme::SPACE_4;
+            let action_width = theme::SETTINGS_CONTROL_WIDTH - HELP_BUTTON_WIDTH - theme::SPACE_4;
+            if p.state == PortableState::On {
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(action_width, theme::CONTROL_H), Sense::hover());
+                let text = theme::now().text;
+                let galley =
+                    ui.painter()
+                        .layout_no_wrap(labels::ON.to_owned(), font(&theme::SEGMENT), text);
+                let top = rect.center().y - galley.size().y / 2.0;
+                ui.painter().galley(pos2(rect.left(), top), galley, text);
+            } else if Button::new(labels::MAKE_PORTABLE)
+                .size(Size::Compact)
+                .width(action_width)
+                .show(ui)
+                .pressed
+            {
+                cx.actions.push(Action::MakePortable);
+            }
+            let open = cx.view.portable_help_open;
+            if Button::new(labels::HELP_MARK)
+                .size(Size::Compact)
+                .width(HELP_BUTTON_WIDTH)
+                .selected(open)
+                .show(ui)
+                .pressed
+            {
+                cx.view.portable_help_open = !open;
+            }
+        },
+    );
+    if p.state == PortableState::Failed {
+        note(ui, width, labels::PORTABLE_FAILED, theme::now().status_warn);
+    }
+    if cx.view.portable_help_open {
+        note(ui, width, labels::PORTABLE_HELP, theme::now().text_muted);
+    }
+    if cx.view.portable_help_open || p.state != PortableState::Off {
+        note(ui, width, &p.folder, theme::now().text_muted);
+    }
+    let (rect, _) = ui.allocate_exact_size(vec2(width, theme::STROKE), Sense::hover());
+    divider(ui, rect);
+    // The row is near the end of the panel, so the help can open below the part that shows.
+    if cx.view.portable_help_open && !was_open {
+        ui.scroll_to_rect(rect, None);
+    }
 }
 
 /// OUTPUT sends the picture to a DeckLink card. It shows only when the plugin is there.

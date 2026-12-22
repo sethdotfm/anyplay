@@ -2,15 +2,16 @@ use anyplay_app::live::{Memory, choose};
 use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session};
 use anyplay_app::settings::{
     AudioDevice, DATA_DIR, FILE_NAME, LUTS_DIR, OutputChoice, Persist, RECENT_FILES, Settings,
-    Store, config_dir, factory, parse_audio_devices, portable_dir, push_recent_file,
+    Store, config_dir, factory, new_portable_dir, parse_audio_devices, portable_dir,
+    portable_target, push_recent_file,
 };
 use anyplay_capture::{AudioInput, Camera, Devices, Mode, Permission};
 use anyplay_player::Options;
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AlphaBackground, AlphaView, Ballistics, CustomTarget, Decklink, LoudnessTargetKind, ScrubMode,
-    Smoothing,
+    AlphaBackground, AlphaView, Ballistics, CustomTarget, Decklink, LoudnessTargetKind,
+    PortableState, ScrubMode, Smoothing,
 };
 use anyplay_ui::theme::ThemeSetting;
 use std::cell::RefCell;
@@ -527,7 +528,10 @@ fn meter_height_is_saved_and_loaded() {
     assert_eq!(store.load().0.meter_height(), Some(333.0));
     let v: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(v["meter_height"], 333);
+    assert_eq!(
+        v["computers"].as_object().unwrap().values().next().unwrap()["meter_height"],
+        333
+    );
 
     // Damage keeps the default and the other values still load.
     for bad in ["0", "-5", "1.5", r#""tall""#, "null", "99999999"] {
@@ -1077,7 +1081,7 @@ fn portable_folder_beside_the_app_wins() {
 fn lut_folder_lists_cube_files_by_name() {
     let d = dir("luts");
     std::fs::create_dir_all(d.join("sub.cube")).unwrap();
-    for f in ["b.CUBE", "A.cube", "notes.txt", ".cube.bak"] {
+    for f in ["b.CUBE", "A.cube", "notes.txt", ".cube.bak", "._A.cube"] {
         std::fs::write(d.join(f), "").unwrap();
     }
     let names: Vec<String> = anyplay_app::lut::library(&d)
@@ -1086,4 +1090,222 @@ fn lut_folder_lists_cube_files_by_name() {
         .collect();
     assert_eq!(names, ["A.cube", "b.CUBE"]);
     assert!(anyplay_app::lut::library(&d.join("missing")).is_empty());
+}
+
+fn json_of(path: &Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn two_computers_share_the_theme_and_keep_their_own_devices() {
+    let d = dir("two_computers");
+    let mac = || Store::for_computer(d.join(FILE_NAME), "mac".into());
+    let pc = || Store::for_computer(d.join(FILE_NAME), "pc".into());
+
+    let (mut p, mut memory) = Persist::new(Some(mac()));
+    memory.remember_camera(&devices().cameras[0]);
+    p.set(Setting::Theme(ThemeSetting::Light), &[]);
+    p.set(Setting::HardwareDecode(true), &[]);
+    p.set(Setting::AudioOutput(1), &[dev("mac-out")]);
+    p.sheet_closed(&memory);
+    p.set_right_width(600.0, &memory);
+    p.file_opened(Path::new("/Volumes/USB/a.mov"), &memory);
+
+    // The PC starts with the shared values and nothing of the Mac's.
+    let (mut p, memory) = Persist::new(Some(pc()));
+    assert_eq!(p.settings.theme, ThemeSetting::Light);
+    assert_eq!(
+        p.settings,
+        Settings {
+            theme: ThemeSetting::Light,
+            ..Settings::default()
+        }
+    );
+    assert_eq!(memory.last_camera(), None);
+    p.set(Setting::Theme(ThemeSetting::Dark), &[]);
+    p.set(Setting::AudioOutput(1), &[dev("pc-out")]);
+    p.sheet_closed(&memory);
+
+    let (s, m) = mac().load();
+    assert_eq!(s.theme, ThemeSetting::Dark);
+    assert_eq!(s.audio_output.as_deref(), Some("mac-out"));
+    assert!(s.hardware_decode);
+    assert_eq!(s.right_width, Some(600));
+    assert_eq!(s.recent_files, ["/Volumes/USB/a.mov"]);
+    assert_eq!(m.last_camera(), Some("id-alpha"));
+    assert_eq!(pc().load().0.audio_output.as_deref(), Some("pc-out"));
+}
+
+#[test]
+fn flat_settings_file_moves_into_the_computer_section() {
+    let d = dir("flat");
+    std::fs::create_dir_all(&d).unwrap();
+    let path = d.join(FILE_NAME);
+    std::fs::write(
+        &path,
+        r#"{"settings_version": 1, "theme": "light", "hardware_decode": true,
+            "audio_output": "out", "recent_files": ["/a.mov"],
+            "live": {"last_camera": "cam", "cameras": {}}}"#,
+    )
+    .unwrap();
+    let mac = Store::for_computer(path.clone(), "mac".into());
+    let (s, m) = mac.load();
+    assert!(s.hardware_decode && s.theme == ThemeSetting::Light);
+    assert_eq!(s.audio_output.as_deref(), Some("out"));
+    assert_eq!(m.last_camera(), Some("cam"));
+
+    mac.save(&s, &m).unwrap();
+    assert_eq!(mac.load().0, s);
+    assert_eq!(mac.load().1.last_camera(), Some("cam"));
+    let v = json_of(&path);
+    for key in ["audio_output", "recent_files", "live", "hardware_decode"] {
+        assert!(v.get(key).is_none(), "{key} is still at the top level");
+        assert!(v["computers"]["mac"].get(key).is_some(), "{key}");
+    }
+    let pc = Store::for_computer(path, "pc".into()).load().0;
+    assert!(pc.recent_files.is_empty() && pc.audio_output.is_none());
+}
+
+#[test]
+fn save_keeps_what_a_newer_version_wrote() {
+    let d = dir("newer");
+    std::fs::create_dir_all(&d).unwrap();
+    let path = d.join(FILE_NAME);
+    std::fs::write(
+        &path,
+        r#"{"settings_version": 9, "theme": "sepia", "new_pref": [1, 2],
+            "recent_streams": ["srt://10.0.0.2:9000?passphrase=secretsecret"],
+            "computers": {"mac": {"new_own": "x"}, "pc": {"audio_output": "pc-out", "new_own": 5}}}"#,
+    )
+    .unwrap();
+    let (mut p, memory) = Persist::new(Some(Store::for_computer(path.clone(), "mac".into())));
+    assert_eq!(p.settings.theme, ThemeSetting::System);
+    p.set(Setting::PlayOnOpen(true), &[]);
+    p.sheet_closed(&memory);
+    let v = json_of(&path);
+    assert_eq!(v["play_on_open"], true);
+    assert_eq!(v["settings_version"], 9);
+    assert_eq!(v["theme"], "sepia");
+    assert_eq!(v["new_pref"], serde_json::json!([1, 2]));
+    assert_eq!(v["computers"]["mac"]["new_own"], "x");
+    assert_eq!(
+        v["computers"]["pc"],
+        serde_json::json!({"audio_output": "pc-out", "new_own": 5})
+    );
+    assert!(!v.to_string().contains("secretsecret"));
+
+    // The operator's own choice replaces the word.
+    p.set(Setting::Theme(ThemeSetting::Dark), &[]);
+    p.sheet_closed(&memory);
+    assert_eq!(json_of(&path)["theme"], "dark");
+}
+
+#[test]
+fn portable_folder_one_level_up_serves_both_apps() {
+    let d = dir("one_up");
+    let mac = d.join("AnyPlay.app/Contents/MacOS/anyplay");
+    let win = d.join("AnyPlay-1.0.0-windows-x64/AnyPlay.exe");
+    let up = d.join(DATA_DIR);
+    let none = |_: &str| None;
+    // Both apps make the folder in the same place.
+    assert_eq!(new_portable_dir(&mac), Some(up.clone()));
+    assert_eq!(new_portable_dir(&win), Some(up.clone()));
+    assert_eq!(portable_target(Some(&win), none), Some(up.clone()));
+    std::fs::create_dir_all(&up).unwrap();
+    assert_eq!(config_dir(Some(&mac), none, "macos"), Some(up.clone()));
+    assert_eq!(config_dir(Some(&win), none, "windows"), Some(up.clone()));
+    // The folder beside the app wins over the one above.
+    let beside = d.join("AnyPlay-1.0.0-windows-x64").join(DATA_DIR);
+    std::fs::create_dir_all(&beside).unwrap();
+    assert_eq!(config_dir(Some(&win), none, "windows"), Some(beside));
+    // The test override leaves nothing to offer.
+    assert_eq!(
+        portable_target(Some(&win), |k| (k == "ANYPLAY_CONFIG_DIR")
+            .then(|| "/tmp/x".into())),
+        None
+    );
+}
+
+#[test]
+fn make_portable_copies_the_settings_and_luts() {
+    let d = dir("make");
+    let old = d.join("os");
+    std::fs::create_dir_all(old.join(LUTS_DIR)).unwrap();
+    std::fs::write(old.join(LUTS_DIR).join("A.cube"), "lut").unwrap();
+    std::fs::write(old.join(FILE_NAME), r#"{"theme": "light", "new_pref": 1}"#).unwrap();
+    let target = d.join("usb").join(DATA_DIR);
+    std::fs::create_dir_all(d.join("usb")).unwrap();
+
+    let (p, memory) = Persist::new(Some(Store::new(old.join(FILE_NAME))));
+    assert_eq!(p.portable_view().state, PortableState::Hidden);
+    let mut p = p.with_portable(Some(target.clone()));
+    assert_eq!(p.portable_view().state, PortableState::Off);
+    assert!(!target.exists(), "nothing is made before the press");
+
+    p.make_portable(&memory).unwrap();
+    assert_eq!(p.portable_view().state, PortableState::On);
+    assert_eq!(p.luts_dir(), Some(target.join(LUTS_DIR)));
+    assert_eq!(
+        std::fs::read_to_string(target.join(LUTS_DIR).join("A.cube")).unwrap(),
+        "lut"
+    );
+    assert_eq!(json_of(&target.join(FILE_NAME))["new_pref"], 1);
+    // The next change goes to the new folder only.
+    p.set(Setting::Theme(ThemeSetting::Dark), &[]);
+    p.sheet_closed(&memory);
+    assert_eq!(json_of(&target.join(FILE_NAME))["theme"], "dark");
+    assert_eq!(json_of(&old.join(FILE_NAME))["theme"], "light");
+
+    // A second window finds the folder made and leaves its file alone.
+    let (p, memory) = Persist::new(Some(Store::new(old.join(FILE_NAME))));
+    let mut p = p.with_portable(Some(target.clone()));
+    p.make_portable(&memory).unwrap();
+    assert_eq!(json_of(&target.join(FILE_NAME))["theme"], "dark");
+}
+
+#[test]
+fn make_portable_failure_keeps_the_old_folder() {
+    let d = dir("make_fails");
+    let old = d.join("os");
+    let usb = d.join("usb");
+    std::fs::create_dir_all(&usb).unwrap();
+    std::fs::create_dir_all(&old).unwrap();
+    // The place for the folder is a file, as it is refused on a read-only drive.
+    let blocked = usb.join(DATA_DIR);
+    std::fs::write(&blocked, "").unwrap();
+    let (p, memory) = Persist::new(Some(Store::new(old.join(FILE_NAME))));
+    let mut p = p.with_portable(Some(blocked.clone()));
+    assert!(p.make_portable(&memory).is_err());
+    assert_eq!(p.portable_view().state, PortableState::Failed);
+    assert_eq!(p.luts_dir(), Some(old.join(LUTS_DIR)));
+    std::fs::remove_file(&blocked).unwrap();
+
+    // A failure after the folder was made takes the folder away again.
+    std::fs::create_dir_all(old.join(FILE_NAME)).unwrap();
+    std::fs::create_dir_all(old.join(LUTS_DIR)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let lut = old.join(LUTS_DIR).join("a.cube");
+        std::fs::write(&lut, "x").unwrap();
+        std::fs::set_permissions(&lut, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(p.make_portable(&memory).is_err());
+        assert!(
+            !blocked.exists(),
+            "an empty folder would win at the next start"
+        );
+    }
+}
+
+#[test]
+fn failed_save_is_reported_once() {
+    let d = dir("save_fails");
+    // The file is a directory, so it cannot be read or replaced.
+    std::fs::create_dir_all(d.join(FILE_NAME).join("sub")).unwrap();
+    let (mut p, memory) = Persist::new(Some(Store::new(d.join(FILE_NAME))));
+    assert!(!p.take_save_failed());
+    p.set(Setting::PlayOnOpen(true), &[]);
+    p.sheet_closed(&memory);
+    assert!(p.take_save_failed());
+    assert!(!p.take_save_failed());
 }

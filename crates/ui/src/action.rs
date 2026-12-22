@@ -95,6 +95,8 @@ pub enum Action {
     SetMeterHeight(Option<f32>),
     /// F, F11 or Cmd+Ctrl+F, and Escape to leave: `app` sends the viewport command.
     SetFullscreen(bool),
+    /// MAKE PORTABLE in the settings: `app` moves the settings into a folder beside the app.
+    MakePortable,
     /// LOAD in the settings: `app` opens the file dialog for a .cube file.
     LoadLut,
     /// A file from the LUT folder.

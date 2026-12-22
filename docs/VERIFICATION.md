@@ -31,6 +31,7 @@ Build with `cargo xtask package`, or take `AnyPlay-macos-arm64` from the CI run.
 | 17 | With that window still open, use Open With, AnyPlay on an `.mxf` file. | A second window opens with the `.mxf` file. The first window still shows the `.mov` file. | |
 | 18 | Close the second window. In the first window press CLOSE, then use Open With, AnyPlay on a `.dng` file. | The photo opens in the first window. No new window. | |
 | 19 | Quit AnyPlay. Beside `AnyPlay.app`, make a folder named `AnyPlay Data` with a folder `LUTs` in it, and copy two `.cube` files into `LUTs`. Start AnyPlay and open SETTINGS. | `AnyPlay Data/settings.json` appears when you change a setting. LOAD lists the two files; a press on one changes the picture. | |
+| 19a | On an exFAT USB drive, put `AnyPlay.app` and the unzipped Windows folder at the top. Start the Mac app, open SETTINGS, press ?, then MAKE PORTABLE. Set THEME to LIGHT and select an audio output. Quit, and start `AnyPlay.exe` from the drive on a PC. | ? shows the help. `AnyPlay Data` appears at the top of the drive and the row shows ON. The PC opens in LIGHT with SYSTEM DEVICE. After a choice on the PC, the Mac still has its own audio output. | |
 | 20 | Open a file, quit, then start AnyPlay and open the OPEN menu. | The file is in the list under OPEN STREAM. | |
 
 Tested by: ______________________  Date: __________  macOS version: __________  Mac model: __________
