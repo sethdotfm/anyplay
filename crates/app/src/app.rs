@@ -1366,15 +1366,19 @@ pub fn release_keys_on_fullscreen_change(
     raw_input.events.splice(0..0, releases);
 }
 
+/// The size when the operator restores the maximized window, and the size of a quiet run.
+const RESTORED_WINDOW: [f32; 2] = [1440.0, 900.0];
+
 /// Without an icon eframe shows its own egui logo.
-fn native_options() -> eframe::NativeOptions {
+fn native_options(maximized: bool) -> eframe::NativeOptions {
     // A build-time asset: the tests decode it, so this cannot fail in a tested build.
     let icon = eframe::icon_data::from_png_bytes(WINDOW_ICON_PNG).expect("window icon PNG");
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("AnyPlay")
             .with_icon(icon)
-            .with_inner_size([1440.0, 900.0])
+            .with_inner_size(RESTORED_WINDOW)
+            .with_maximized(maximized)
             .with_min_inner_size(MIN_WINDOW),
         ..Default::default()
     }
@@ -1383,7 +1387,8 @@ fn native_options() -> eframe::NativeOptions {
 pub fn run(cli: Cli) -> i32 {
     let exit = Arc::new(Mutex::new(None));
     let exit2 = exit.clone();
-    let options = native_options();
+    // A quiet run keeps one size, so captures and memory figures do not follow the display.
+    let options = native_options(!crate::dialog::is_quiet(&cli));
     let quiet_cli = cli.clone();
     crate::open_with::install();
     let result = eframe::run_native(
@@ -1644,10 +1649,25 @@ mod tests {
         p[3] == 255 && u16::from(p[2]) > u16::from(p[0]) + 60
     }
 
+    #[test]
+    fn window_opens_maximized_and_not_fullscreen() {
+        let viewport = native_options(true).viewport;
+        assert_eq!(viewport.maximized, Some(true));
+        assert_eq!(viewport.fullscreen, None);
+        assert_eq!(viewport.inner_size, Some(RESTORED_WINDOW.into()));
+    }
+
+    #[test]
+    fn quiet_run_opens_at_the_restored_size() {
+        let viewport = native_options(false).viewport;
+        assert_ne!(viewport.maximized, Some(true));
+        assert_eq!(viewport.inner_size, Some(RESTORED_WINDOW.into()));
+    }
+
     const MASTER_PNG: &[u8] = include_bytes!("../../../packaging/brand/anyplay.png");
 
     fn icon() -> Arc<egui::IconData> {
-        native_options()
+        native_options(false)
             .viewport
             .icon
             .expect("the window sets an icon")
