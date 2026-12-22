@@ -383,18 +383,50 @@ fn minimap_shows_the_zoom_factor() {
         Some(theme::now().status_warn),
         "a zoomed factor is a caution"
     );
+    zoomed(&mut h, 2.0);
     let (_, at) = text_rects(&h)
         .into_iter()
-        .find(|(t, _)| t == "4.0\u{d7}")
+        .find(|(t, _)| t == "2.0\u{d7}")
         .unwrap();
     assert!(map().contains_rect(at), "{at:?}");
-    // It sits on the reticle's top left corner.
+    // It sits in the top left corner of a reticle that can hold it.
     let view = picture::minimap_view(&framing(&h), map());
     assert!(
         (at.left() - view.left()).abs() < 12.0 && (at.top() - view.top()).abs() < 12.0,
         "{at:?} {view:?}"
     );
     assert_eq!(picture::zoom_text(16.0), "16.0\u{d7}");
+}
+
+#[test]
+fn zoom_factor_has_no_fill_and_clears_the_reticle() {
+    let mut h = panel();
+    let map = map();
+    for zoom in [1.0, 2.0, 4.0, 10.7, 16.0] {
+        for center in [Vec2::ZERO, Vec2::splat(0.5), Vec2::splat(1.0)] {
+            h.state_mut().view.framing = Framing::default()
+                .zoom_at(Vec2::splat(0.5), zoom)
+                .centered_on(center);
+            h.run();
+            let label = picture::zoom_text(zoom);
+            let (_, at) = text_rects(&h)
+                .into_iter()
+                .find(|(t, _)| *t == label)
+                .unwrap();
+            let view = picture::minimap_view(&framing(&h), map);
+            let inside = view.shrink(theme::STROKE_THICK).contains_rect(at);
+            assert!(
+                inside || !view.intersects(at),
+                "{label} crosses the reticle: {at:?} {view:?}"
+            );
+            assert!(map.contains_rect(at), "{label} leaves the map: {at:?}");
+            let chip = shapes(&h).into_iter().any(|s| {
+                matches!(s, egui::Shape::Rect(r) if r.fill.a() > 0
+                    && r.rect != map && map.contains_rect(r.rect) && r.rect.intersects(at))
+            });
+            assert!(!chip, "{label} has a fill behind it");
+        }
+    }
 }
 
 #[test]

@@ -283,6 +283,22 @@ pub fn zoom_text(zoom: f32) -> String {
     format!("{zoom:.1}{}", labels::TIMES)
 }
 
+/// The text has no fill, so it must stay clear of the reticle's stroke: in the top left corner
+/// when it fits inside the reticle, else below it, or above it at the bottom of the map.
+fn zoom_text_pos(view: Rect, map: Rect, text: Vec2) -> Pos2 {
+    let pad = theme::SPACE_1;
+    let inner = view.shrink(theme::STROKE_THICK);
+    let min = if text.x <= inner.width() && text.y <= inner.height() {
+        inner.min + Vec2::splat(pad).min(inner.size() - text)
+    } else if view.bottom() + pad + text.y <= map.bottom() {
+        pos2(view.left(), view.bottom() + pad)
+    } else {
+        pos2(view.left(), view.top() - pad - text.y)
+    };
+    min.min(map.max - Vec2::splat(pad) - text)
+        .max(map.min + Vec2::splat(pad))
+}
+
 fn minimap(ui: &mut Ui, cx: &mut Cx, map: Rect) {
     let framing = cx.view.framing;
     let response = Area::new(ui.scope_id().with("minimap"))
@@ -310,16 +326,8 @@ fn minimap(ui: &mut Ui, cx: &mut Cx, map: Rect) {
             let galley =
                 ui.painter()
                     .layout_no_wrap(zoom_text(framing.zoom), font(&theme::DATA), ink);
-            // Rides on the reticle's top left corner, inside the map, over the reticle's stroke.
-            let pad = Vec2::splat(theme::SPACE_1);
-            let size = galley.size() + 2.0 * pad;
-            let min = (view.left_top() + Vec2::splat(theme::STROKE_THICK))
-                .min(map.right_bottom() - size)
-                .max(map.left_top());
-            let chip = Rect::from_min_size(min, size);
-            ui.painter()
-                .rect_filled(chip, 0.0, theme::now().surface_overlay);
-            ui.painter().galley(chip.min + pad, galley, ink);
+            let at = zoom_text_pos(view, map, galley.size());
+            ui.painter().galley(at, galley, ink);
             response
         })
         .inner;
