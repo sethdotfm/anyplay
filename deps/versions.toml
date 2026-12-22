@@ -82,8 +82,11 @@ sha256 = "bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd"
 # libmpv only, OpenGL render API with VideoToolbox zero-copy, CoreAudio, no Lua,
 # no cplayer. Swift stays on because the cocoa feature (needed by videotoolbox-gl)
 # does not compile without it; the window, media-key and touch-bar parts are off. auto_features=disabled keeps Homebrew libraries out.
-# deps/patches/mpv-*.patch is applied to the source: it lets the Swift view code build
-# without Vulkan (MoltenVK would add a loader and a libplacebo Vulkan build).
+# The patches in deps/patches are applied to the source. The Swift one lets the view code build
+# without Vulkan (MoltenVK would add a loader and a libplacebo Vulkan build). The other keeps
+# subtitles in place while video-zoom and video-pan move the picture.
+# Listed here so that a new patch changes the stamp and rebuilds mpv.
+patches = ["mpv-0.42.0-swift-without-vulkan.patch", "mpv-0.42.0-subtitles-ignore-zoom.patch"]
 meson = [
   "-Dauto_features=disabled",
   "-Dlibmpv=true",
