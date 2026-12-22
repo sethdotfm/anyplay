@@ -15,6 +15,7 @@ pub struct Segments<'a> {
     widths: Option<&'a [f32]>,
     /// Full names, for labels that come from outside AnyPlay.
     names: Option<&'a [&'a str]>,
+    small: bool,
 }
 
 impl<'a> Segments<'a> {
@@ -26,6 +27,21 @@ impl<'a> Segments<'a> {
             chosen: None,
             widths: None,
             names: None,
+            small: false,
+        }
+    }
+
+    /// 30 px high with label type, for the SETTINGS rows.
+    pub fn small(mut self) -> Self {
+        self.small = true;
+        self
+    }
+
+    fn token(&self) -> &'static theme::TextToken {
+        if self.small {
+            &theme::LABEL
+        } else {
+            &theme::SEGMENT
         }
     }
 
@@ -59,7 +75,7 @@ impl<'a> Segments<'a> {
         let cut = |text: &str, width: f32| {
             let room = width - 2.0 * theme::SEGMENT_PAD_X;
             let color = theme::now().text;
-            let g = elide(ui, text, &theme::SEGMENT, color, room, Elide::End);
+            let g = elide(ui, text, self.token(), color, room, Elide::End);
             g.text().to_owned()
         };
         let first: Vec<String> = whole().zip(widths).map(|(l, w)| cut(&l, *w)).collect();
@@ -95,7 +111,7 @@ impl<'a> Segments<'a> {
                 }
                 let natural = ui
                     .painter()
-                    .layout_no_wrap(label.to_string(), font(&theme::SEGMENT), theme::now().text)
+                    .layout_no_wrap(label.to_string(), font(self.token()), theme::now().text)
                     .size()
                     .x;
                 min.max(natural + 2.0 * theme::SEGMENT_PAD_X)
@@ -110,7 +126,12 @@ impl<'a> Segments<'a> {
         let shown = self.shown(ui, &widths);
         let enabled = ui.is_enabled();
         let total: f32 = widths.iter().sum();
-        let (row, _) = ui.allocate_exact_size(Vec2::new(total, theme::CONTROL_H), Sense::hover());
+        let height = if self.small {
+            theme::CONTROL_H_SM
+        } else {
+            theme::CONTROL_H
+        };
+        let (row, _) = ui.allocate_exact_size(Vec2::new(total, height), Sense::hover());
         let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
         let last = self.labels.len() - 1;
         let mut pressed = None;
@@ -196,7 +217,7 @@ impl<'a> Segments<'a> {
             let painter = ui.painter();
             painter.rect_filled(paint, outer, fill);
             crate::widgets::border(painter, paint, outer, border);
-            let galley = painter.layout_no_wrap(shown[i].clone(), font(&theme::SEGMENT), text);
+            let galley = painter.layout_no_wrap(shown[i].clone(), font(self.token()), text);
             painter.galley(slot.center() - galley.size() / 2.0, galley, text);
             if focused {
                 super::focus_ring(ui, slot);

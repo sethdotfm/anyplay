@@ -56,6 +56,16 @@ pub const AP_ALPHA_WHITE: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
 pub const AP_ALPHA_GRAY: Color32 = Color32::from_rgb(0x80, 0x80, 0x80);
 pub const AP_ALPHA_TILE_LIGHT: Color32 = Color32::from_rgb(0x8c, 0x8c, 0x8c);
 pub const AP_ALPHA_TILE_DARK: Color32 = Color32::from_rgb(0x59, 0x59, 0x59);
+/// Caption text colors: picture content that mpv draws, not chrome, so they do not follow the
+/// theme and may have a hue.
+pub const AP_CAPTION_WHITE: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
+pub const AP_CAPTION_YELLOW: Color32 = Color32::from_rgb(0xff, 0xff, 0x00);
+/// The operator's hex color for caption text.
+pub fn caption_hex([r, g, b]: [u8; 3]) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+/// The BOX behind plain text captions; the opacity setting gives its alpha.
+pub const AP_CAPTION_BOX: Color32 = Color32::BLACK;
 
 /// The plot area of a scope: a dark well in both themes, as on a hardware scope.
 pub const AP_SCOPE_WELL: Color32 = Color32::from_rgb(0x0b, 0x0c, 0x0d);
@@ -199,7 +209,13 @@ pub const COLORS: &[(&str, Color32)] = &[
     ("ap-scope-red", AP_SCOPE_RED),
     ("ap-scope-green", AP_SCOPE_GREEN),
     ("ap-scope-blue", AP_SCOPE_BLUE),
+    ("ap-caption-white", AP_CAPTION_WHITE),
+    ("ap-caption-yellow", AP_CAPTION_YELLOW),
+    ("ap-caption-box", AP_CAPTION_BOX),
 ];
+
+/// Picture colors that may have a hue: mpv draws them on the picture, so the chrome rule skips them.
+pub const PICTURE_CHROMA_COLORS: &[&str] = &["ap-caption-yellow"];
 
 /// Colors allowed to have a hue: the accent, the status set with their lamps, and the COLOR
 /// scope traces, which are picture colors.
@@ -792,7 +808,7 @@ pub const SETTINGS_PANEL_WIDTH: f32 = 560.0;
 /// The column at the right of each settings row: the segments or the AUDIO OUTPUT button.
 pub const SETTINGS_CONTROL_WIDTH: f32 = 320.0;
 /// A settings row is at least this high and grows with its text.
-pub const SETTINGS_ROW_MIN_HEIGHT: f32 = 56.0;
+pub const SETTINGS_ROW_MIN_HEIGHT: f32 = 48.0;
 pub const TOP_BAR_HEIGHT: f32 = 48.0;
 pub const FACT_STRIP_HEIGHT: f32 = 48.0;
 /// Widths of the seven cells after CODEC, which takes the rest (revision section C).
@@ -868,7 +884,7 @@ pub const RULE_GAP: f32 = 6.0;
 pub const FACT_CAPTION_HEIGHT: f32 = 14.0;
 pub const FACT_VALUE_HEIGHT: f32 = 18.0;
 /// Width of one OFF or ON segment.
-pub const SETTINGS_SWITCH_SEGMENT_WIDTH: f32 = 72.0;
+pub const SETTINGS_SWITCH_SEGMENT_WIDTH: f32 = 60.0;
 /// Below the track.
 pub const TIMELINE_PLAYHEAD_OVERHANG: f32 = 4.0;
 /// Above the track. The tag during a scrub sits in the strip over this part of the line.
@@ -1132,6 +1148,7 @@ pub const COMPONENTS: &[(&str, Component)] = &[
         "settings-control",
         Component {
             width: Some(SETTINGS_CONTROL_WIDTH),
+            height: Some(CONTROL_H_SM),
             ..NONE
         },
     ),

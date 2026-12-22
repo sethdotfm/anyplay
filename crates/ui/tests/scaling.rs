@@ -3,7 +3,8 @@
 //! them: the window minimum is 1280 x 720 points at every scale.
 
 use anyplay_ui::model::ViewModel;
-use anyplay_ui::shell::{Output, Shell};
+use anyplay_ui::panels::tabs;
+use anyplay_ui::shell::{Output, Regions, Shell};
 use anyplay_ui::{fonts, labels, testing, theme};
 use egui::{Rect, Role, Shape, pos2, vec2};
 use egui_kittest::Harness;
@@ -88,10 +89,19 @@ fn texts(h: &Harness<App>) -> Vec<(String, Rect, Rect)> {
 
 fn clipped_labels(vm: ViewModel, size: [f32; 2], scale: f32) -> Vec<String> {
     let h = run(vm, size, scale);
+    let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(size[0], size[1]));
+    let tab_body = tabs::content(Regions::of(screen).tabs);
     let mut bad = Vec::new();
     for (text, bounds, clip) in texts(&h) {
         if text.trim().is_empty() || bounds.width() <= 0.0 {
             continue;
+        }
+        let mut clip = clip;
+        // A row at the scroll edge of the tab body is not cut by the layout: it scrolls into view.
+        // Its sides still count.
+        if clip.y_range() == tab_body.y_range() && tab_body.expand(SLACK).contains_rect(clip) {
+            clip.min.y = bounds.min.y;
+            clip.max.y = bounds.max.y;
         }
         let whole = clip.expand(SLACK).contains_rect(bounds);
         let cut = text.contains(ELLIPSIS) && !labels::all().any(|(_, l)| l == text);

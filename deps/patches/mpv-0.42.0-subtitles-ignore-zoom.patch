@@ -1,0 +1,24 @@
+--- a/video/out/aspect.c
++++ b/video/out/aspect.c
+@@ -184,6 +184,21 @@
+                               opts->recenter,
+                               &src.y0, &src.y1, &dst.y0, &dst.y1,
+                               &osd.mt, &osd.mb);
++
++        // AnyPlay: the margins of the video at fit, so that subtitles keep
++        // their place and size while the video zooms and pans under them.
++        struct mp_rect fit_src = {0, 0, src_w, src_h};
++        struct mp_rect fit_dst;
++        src_dst_split_scaling(src_w, vid_window_w, scaled_width,
++                              0, opts->align_x, 0, opts->scale_x,
++                              opts->recenter,
++                              &fit_src.x0, &fit_src.x1, &fit_dst.x0, &fit_dst.x1,
++                              &osd.ml, &osd.mr);
++        src_dst_split_scaling(src_h, vid_window_h, scaled_height,
++                              0, opts->align_y, 0, opts->scale_y,
++                              opts->recenter,
++                              &fit_src.y0, &fit_src.y1, &fit_dst.y0, &fit_dst.y1,
++                              &osd.mt, &osd.mb);
+     }
+ 
+     dst.x0 += margin_x[0];

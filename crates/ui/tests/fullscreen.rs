@@ -309,9 +309,9 @@ fn fullscreen_button_in_the_top_bar_enters_fullscreen() {
     let r = h.get_by_label(labels::FULLSCREEN).rect();
     click(&mut h, r.center());
     assert_eq!(actions(&h), [Action::SetFullscreen(true)]);
-    // It sits left of SETTINGS, and with nothing open it does nothing.
+    // It sits right of SETTINGS, and with nothing open it does nothing.
     let settings = h.get_by_label(labels::SETTINGS).rect();
-    assert!(r.right() < settings.left());
+    assert!(settings.right() < r.left());
     let mut h = app(testing::empty());
     let r = h.get_by_label(labels::FULLSCREEN).rect();
     click(&mut h, r.center());

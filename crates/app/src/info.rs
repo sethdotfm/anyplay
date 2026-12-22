@@ -5,13 +5,15 @@ use anyplay_meters::parse::LoudnessSource;
 use anyplay_meters::scan::LoudnessScan;
 use anyplay_player::video_info::{LiveRate, VideoReport};
 use anyplay_probe::{
-    ColorReport, Container, CropRect, FrameRateType, MediaInfo, PacketScan, Rational, TimecodeRate,
-    Track, TrackKind, aspect_conflict, bars, codec_short_name, color_report, start_timecode,
+    AudioItem, ColorReport, Container, CropRect, FrameRateType, Language, MediaInfo, PacketScan,
+    Rational, TimecodeRate, Track, TrackKind, aspect_conflict, audio_items, bars, codec_short_name,
+    color_report, start_timecode,
 };
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AudioTab, ColorTab, FactCell, FactId, FactStrip, FactTag, FactValue, Field, FileTab,
-    GraphSeries, Measured, MetaGroup, MetadataTab, Row, SourceLoudness, Tabs, VideoTrack,
+    ActiveTrack, AudioTab, AudioTrackInfo, ColorTab, FactCell, FactId, FactStrip, FactTag,
+    FactValue, Field, FileTab, GraphSeries, Measured, MetaGroup, MetadataTab, Row, SourceLoudness,
+    Tabs, TrackGroup, VideoTrack,
 };
 
 /// Everything the builders read. A part that is not known yet is `None`.
@@ -34,6 +36,10 @@ pub struct Facts<'a> {
     pub display_correction: bool,
     /// Extension of the file, for a container whose brand says nothing.
     pub extension: Option<&'a str>,
+    /// The active audio track: the AUDIO cell names it and the AUDIO tab latches it.
+    pub active_track: Option<ActiveTrack>,
+    /// The audio track that the loudness scan measured, for the names of its sources.
+    pub analyzed_track: Option<ActiveTrack>,
 }
 
 fn header(v: Option<String>) -> Field {
@@ -345,9 +351,30 @@ fn video_track(t: &Track, scan: Option<&PacketScan>, crop: Option<CropRect>) -> 
     })
 }
 
+/// LANGUAGE: `eng | English`, the caution word UNDEFINED, or an unknown code (the tab adds UNKNOWN CODE).
+fn language_text(t: &Track) -> String {
+    match t.language() {
+        Language::Named { code, name } => format!("{code}{}{name}", labels::SEPARATOR),
+        Language::Undefined => labels::UNDEFINED.to_owned(),
+        Language::UnknownCode(code) => code,
+    }
+}
+
+fn yes_no(on: bool) -> Field {
+    Field::Header(if on { labels::YES } else { labels::NO }.to_owned())
+}
+
 fn audio_rows(t: &Track) -> Vec<Row> {
     let a = t.audio();
+    let flags = t.flags();
     vec![
+        // No title is a fact about the file, shown as a grey dash.
+        Row::new(
+            labels::TRACK_TITLE,
+            t.title()
+                .map_or(Field::None, |v| Field::Header(v.to_owned())),
+        ),
+        Row::new(labels::LANGUAGE, Field::Header(language_text(t))),
         Row::new(
             labels::CODEC,
             header(t.codec_long_name.clone().or(t.codec_name.clone())),
@@ -376,13 +403,85 @@ fn audio_rows(t: &Track) -> Vec<Row> {
             labels::BIT_RATE,
             header(t.bit_rate.map(|b| bit_rate_text(b as f64))),
         ),
+        Row::new(labels::DEFAULT, yes_no(flags.default)),
+        Row::new(labels::FORCED, yes_no(flags.forced)),
     ]
 }
 
+/// "48 kHz", with one decimal when the rate is not whole kHz.
+fn khz_text(hz: u32) -> String {
+    let k = f64::from(hz) / 1000.0;
+    if (k - k.round()).abs() < 0.005 {
+        labels::with_unit(k.round(), labels::KHZ)
+    } else {
+        labels::with_unit(format!("{k:.1}"), labels::KHZ)
+    }
+}
+
+/// The heading, group row value and language flag of each audio track.
+fn track_info(tracks: &[&Track]) -> Vec<AudioTrackInfo> {
+    tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let layout = t.audio().map_or_else(String::new, |a| {
+                labels::layout_name(
+                    a.channel_layout.as_deref().unwrap_or(""),
+                    a.channels as usize,
+                )
+            });
+            let language = match t.language() {
+                Language::Named { code, .. } | Language::UnknownCode(code) => code,
+                Language::Undefined => labels::UNDEFINED.to_owned(),
+            };
+            AudioTrackInfo {
+                heading: labels::track_head(i + 1, crate::audio_track::track_name(t).as_deref()),
+                summary: format!("{layout}{}{language}", labels::SEPARATOR),
+                unknown_code: matches!(t.language(), Language::UnknownCode(_)),
+            }
+        })
+        .collect()
+}
+
+/// Runs of like mono tracks: `TRACKS 1 TO 16 | 16 x MONO PCM 24 bit 48 kHz`.
+fn track_groups(tracks: &[&Track]) -> Vec<TrackGroup> {
+    audio_items(tracks)
+        .into_iter()
+        .filter_map(|item| match item {
+            AudioItem::Group { first, last } => {
+                let t = tracks[first];
+                let facts: Vec<String> = [
+                    codec_short_name(t),
+                    t.audio().and_then(|a| a.sample_rate).map(khz_text),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                Some(TrackGroup {
+                    first,
+                    last,
+                    heading: labels::track_group_head(first + 1, last + 1, &facts.join(" ")),
+                })
+            }
+            AudioItem::Track(_) => None,
+        })
+        .collect()
+}
+
 /// A source of the loudness scan, named like the live loudness cells.
-fn source_name(source: LoudnessSource, media: Option<&MediaInfo>, pair: (u32, u32)) -> String {
+fn source_name(
+    source: LoudnessSource,
+    media: Option<&MediaInfo>,
+    pair: (u32, u32),
+    analyzed: Option<ActiveTrack>,
+) -> String {
     match source {
         LoudnessSource::Track(i) => {
+            // A scan of one track numbers its only source 0.
+            let i = match analyzed {
+                Some(ActiveTrack::Track(n)) => n as u32 - 1 + u32::from(i),
+                _ => u32::from(i),
+            };
             let audio = media
                 .and_then(|m| m.audio_tracks().nth(i as usize))
                 .and_then(Track::audio);
@@ -406,7 +505,10 @@ fn finite(v: f32) -> Option<f32> {
 fn audio_tab(f: &Facts) -> AudioTab {
     let mut tab = AudioTab::default();
     if let Some(m) = f.media {
-        tab.tracks = m.audio_tracks().map(audio_rows).collect();
+        let tracks: Vec<&Track> = m.audio_tracks().collect();
+        tab.tracks = tracks.iter().map(|t| audio_rows(t)).collect();
+        tab.track_info = track_info(&tracks);
+        tab.groups = track_groups(&tracks);
     }
     if let Some(l) = f.loudness {
         tab.channel_peaks = l
@@ -432,13 +534,13 @@ fn audio_tab(f: &Facts) -> AudioTab {
             .series
             .momentary
             .iter()
-            .map(|(source, s)| line(source_name(*source, f.media, f.pair), s))
+            .map(|(source, s)| line(source_name(*source, f.media, f.pair, f.analyzed_track), s))
             .collect();
         tab.sources = l
             .sources
             .iter()
             .map(|s| SourceLoudness {
-                source: source_name(s.source, f.media, f.pair),
+                source: source_name(s.source, f.media, f.pair, f.analyzed_track),
                 integrated_lufs: anyplay_meters::parse::integrated_reading(s.integrated_lufs),
                 loudness_range_lu: finite(s.range_lu),
                 true_peak_dbtp: finite(s.true_peak_dbtp),
@@ -757,40 +859,53 @@ fn color_cell(media: &MediaInfo, report: Option<&VideoReport>) -> FactCell {
     fact(FactId::Color, value, tags)
 }
 
-/// "16 CH 48 kHz 24 bit": channels of all tracks, the rate and depth of the first. NO AUDIO is a fact about the file.
-fn audio_cell(media: &MediaInfo) -> FactCell {
+/// "16 CH 48 kHz 24 bit": channels of all tracks, the rate and depth of the first. NO AUDIO is a
+/// fact about the file. With two or more tracks the tag says how many, and the value names the
+/// active track and drops the depth to fit the cell: `T2 | 2 CH 48 kHz`, `ALL | 16 CH 48 kHz`.
+fn audio_cell(media: &MediaInfo, active: Option<ActiveTrack>) -> FactCell {
     let tracks: Vec<&Track> = media.audio_tracks().collect();
     let Some(first) = tracks.first() else {
         return fact(FactId::Audio, Some(labels::NO_AUDIO.to_owned()), Vec::new());
     };
-    let channels: u32 = tracks
+    let several = tracks.len() >= 2;
+    let shown: Vec<&Track> = match active {
+        Some(ActiveTrack::Track(n)) if several && n >= 1 && n <= tracks.len() => {
+            vec![tracks[n - 1]]
+        }
+        _ => tracks.clone(),
+    };
+    let lead = shown.first().copied().unwrap_or(first);
+    let channels: u32 = shown
         .iter()
         .filter_map(|t| t.audio())
         .map(|a| a.channels)
         .sum();
-    let khz = first.audio().and_then(|a| a.sample_rate).map(|hz| {
-        let k = f64::from(hz) / 1000.0;
-        if (k - k.round()).abs() < 0.005 {
-            labels::with_unit(k.round(), labels::KHZ)
-        } else {
-            labels::with_unit(format!("{k:.1}"), labels::KHZ)
-        }
-    });
+    let khz = lead.audio().and_then(|a| a.sample_rate).map(khz_text);
+    let depth = lead
+        .bit_depth
+        .filter(|b| *b > 0 && !several)
+        .map(|b| labels::with_unit(b, labels::BIT));
     let parts: Vec<String> = [
         (channels > 0).then(|| labels::channel_count(channels)),
         khz,
-        first
-            .bit_depth
-            .filter(|b| *b > 0)
-            .map(|b| labels::with_unit(b, labels::BIT)),
+        depth,
     ]
     .into_iter()
     .flatten()
     .collect();
+    let value = (!parts.is_empty()).then(|| parts.join(" "));
+    if !several {
+        return fact(FactId::Audio, value, Vec::new());
+    }
+    let name = match active {
+        Some(ActiveTrack::Track(n)) => labels::fact_track(n),
+        _ => labels::FACT_ALL.to_owned(),
+    };
+    let value = value.map(|v| format!("{name}{}{v}", labels::SEPARATOR));
     fact(
         FactId::Audio,
-        (!parts.is_empty()).then(|| parts.join(" ")),
-        Vec::new(),
+        value,
+        vec![FactTag::new(&labels::track_count(tracks.len()))],
     )
 }
 
@@ -891,7 +1006,7 @@ pub fn fact_strip(f: &Facts) -> FactStrip {
             },
             fact(FactId::Scan, scan, Vec::new()),
             color_cell(media, f.report),
-            audio_cell(media),
+            audio_cell(media, f.active_track),
             duration_cell(media),
             fact(FactId::BitRate, bit_rate, Vec::new()),
         ],
@@ -948,7 +1063,7 @@ fn still_strip(
             none(FactId::FrameRate),
             none(FactId::Scan),
             color_cell(media, report),
-            audio_cell(media),
+            audio_cell(media, None),
             fact(FactId::Duration, Some(labels::STILL.to_owned()), Vec::new()),
             none(FactId::BitRate),
         ],

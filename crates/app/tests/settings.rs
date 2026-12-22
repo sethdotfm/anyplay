@@ -9,8 +9,8 @@ use anyplay_player::Options;
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AlphaBackground, AlphaView, Ballistics, CustomTarget, Decklink, LoudnessTargetKind, ScrubMode,
-    Smoothing,
+    AlphaBackground, AlphaView, Ballistics, CaptionSettings, CaptionSize, CustomTarget, Decklink,
+    LoudnessTargetKind, ScrubMode, Smoothing,
 };
 use anyplay_ui::theme::ThemeSetting;
 use std::cell::RefCell;
@@ -155,6 +155,11 @@ fn settings_round_trip() {
             None,
             Some("/luts/B.cube".into()),
         ],
+        captions: CaptionSettings {
+            size: CaptionSize::Xl,
+            hex: [1, 2, 3],
+            ..CaptionSettings::default()
+        },
     };
     let dv = devices();
     let mut m = Memory::default();
@@ -349,8 +354,14 @@ fn options_follow_the_settings() {
         audio_output: Some("coreaudio/unplugged".into()),
         ..Settings::default()
     };
-    assert!(gone.options(&list).extra.is_empty());
-    assert!(Settings::default().options(&list).extra.is_empty());
+    let no_device = |s: &Settings| {
+        s.options(&list)
+            .extra
+            .iter()
+            .all(|(k, _)| k != "audio-device")
+    };
+    assert!(no_device(&gone));
+    assert!(no_device(&Settings::default()));
 }
 
 #[test]

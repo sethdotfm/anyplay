@@ -68,6 +68,7 @@ pub fn watch_for_display(core: &Core) {
         ("estimated-display-fps", Double),
         ("frame-drop-count", Int),
         ("decoder-frame-drop-count", Int),
+        ("track-list", Str),
         ("hwdec-current", Str),
         ("video-codec", Str),
         ("video-out-params/w", Int),

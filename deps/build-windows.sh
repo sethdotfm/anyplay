@@ -205,6 +205,7 @@ build_mpv() {
   fix_libplacebo_pc
   local src="$WORK/src/mpv" bld="$WORK/build/mpv"
   rm -rf "$bld"
+  patch_mpv "$src"
   local -a flags
   while IFS= read -r f; do flags+=("$f"); done < <(toml mpv.meson; toml_opt mpv.meson_windows)
   meson setup "$bld" "$src" --cross-file "$WORK/cross.ini" --prefix "$PREFIX" --libdir lib \

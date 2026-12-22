@@ -2,7 +2,8 @@ use crate::theme::Face;
 use egui::epaint::text::VariationCoords;
 use egui::{Context, FontData, FontDefinitions, FontFamily, FontTweak};
 
-const NEXT_TTF: &[u8] = include_bytes!("../../../assets/fonts/AtkinsonHyperlegibleNext-VF.ttf");
+/// Also written out for mpv, which draws the captions with it.
+pub const NEXT_TTF: &[u8] = include_bytes!("../../../assets/fonts/AtkinsonHyperlegibleNext-VF.ttf");
 const MONO_TTF: &[u8] = include_bytes!("../../../assets/fonts/AtkinsonHyperlegibleMono-VF.ttf");
 
 pub const REGULAR: u16 = 400;

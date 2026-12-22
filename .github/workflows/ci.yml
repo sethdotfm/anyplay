@@ -22,7 +22,8 @@ jobs:
   fast:
     name: fast (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # A change of deps/ or Cargo.lock starts with a cold cache: 20 min was too short on Windows.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
