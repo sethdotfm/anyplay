@@ -68,14 +68,6 @@ impl Tab {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Mode {
-    #[default]
-    Solo,
-    Mute,
-    Monitor,
-}
-
 /// Every state of SPEC 9 that has an annunciator in the fault strip.
 /// States without one are in other fields: the level above the true-peak limit in
 /// `Channel::true_peak_dbtp`, HDR tone mapping in `FactTag`, VFR in `VideoTrack::frame_rate_type`.
@@ -1246,6 +1238,8 @@ pub struct LutView {
     pub builtin: Option<usize>,
     /// Why the last load failed. The old LUT stays active.
     pub fault: Option<String>,
+    /// The `.cube` files of the LUT folder, by name. LOAD lists them when there are any.
+    pub library: Vec<std::path::PathBuf>,
 }
 
 /// A file hovers over the window. winit does not report the pointer during a drag, so `app`
@@ -1301,6 +1295,8 @@ pub struct ViewModel {
     pub stream: Option<StreamView>,
     /// OPEN STREAM's list, newest first, never with a passphrase.
     pub recent_streams: Vec<String>,
+    /// The files that opened, newest first.
+    pub recent_files: Vec<std::path::PathBuf>,
 }
 
 /// One line of the shortcuts panel.

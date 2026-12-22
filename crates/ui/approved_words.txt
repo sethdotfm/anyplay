@@ -423,3 +423,7 @@ different
 damaged
 source
 gave
+# Stream URL forms (SPEC 5.8)
+user
+password
+path

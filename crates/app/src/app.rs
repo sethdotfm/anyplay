@@ -22,7 +22,7 @@ use anyplay_ui::model::{
 use anyplay_ui::shell::Shell;
 use anyplay_ui::theme;
 use eframe::{egui, glow};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -96,6 +96,8 @@ pub struct AnyPlay {
     open_dialog: crate::open_dialog::OpenDialog,
     lut_dialog: crate::open_dialog::OpenDialog,
     lut: crate::lut::Lut,
+    /// The `.cube` files of the LUT folder, read when SETTINGS opens.
+    lut_library: Vec<PathBuf>,
     exit: Arc<Mutex<Option<i32>>>,
     /// Keeps this window in the registry of ADR 0007 while it runs.
     _ipc: Option<crate::ipc::Instance>,
@@ -306,6 +308,7 @@ fn view_model_base(
             ..TopBar::default()
         },
         recent_streams: settings.recent_streams.clone(),
+        recent_files: settings.recent_files.iter().map(PathBuf::from).collect(),
         ..ViewModel::default()
     };
     let correction = settings.display_color_correction;
@@ -665,6 +668,7 @@ impl AnyPlay {
             open_dialog: Default::default(),
             lut_dialog: Default::default(),
             lut: crate::lut::Lut::default(),
+            lut_library: Vec::new(),
             exit,
             _ipc: ipc,
         };
@@ -760,7 +764,15 @@ impl AnyPlay {
                 registry.quit_others(&crate::ipc::Registry::own_id());
                 self.finish(ctx, 0);
             }
-            Action::OpenSettings => self.shell.view.settings_open = true,
+            Action::OpenSettings => {
+                self.shell.view.settings_open = true;
+                // Read the folder once per opening, so a file copied in shows at the next one.
+                self.lut_library = self
+                    .persist
+                    .luts_dir()
+                    .map(|d| crate::lut::library(&d))
+                    .unwrap_or_default();
+            }
             Action::ToggleShortcuts => {
                 self.shell.view.shortcuts_open = !self.shell.view.shortcuts_open;
             }
@@ -854,7 +866,14 @@ impl AnyPlay {
                     .set_ballistics(self.persist.settings.meter_ballistics());
                 self.refresh_options();
             }
-            Action::LoadLut => self.lut_dialog.open_with(crate::lut::pick),
+            Action::LoadLut => {
+                let start = self.persist.luts_dir();
+                self.lut_dialog.open_with(move || crate::lut::pick(start));
+            }
+            Action::LoadLutFile(path) => {
+                self.lut.load(&path);
+                self.lut_changed();
+            }
             Action::ClearLut => {
                 self.lut.clear();
                 self.lut_changed();
@@ -1136,6 +1155,10 @@ impl eframe::App for AnyPlay {
         }
         let was_opening = matches!(self.session.state(), State::Opening { .. });
         self.session.poll();
+        if was_opening && let State::Ready { path } = self.session.state() {
+            let path = path.clone();
+            self.persist.file_opened(&path, self.session.memory());
+        }
         if let Some(left) = self.session.opening_deadline(Instant::now()) {
             ctx.request_repaint_after(left);
         }
@@ -1198,6 +1221,7 @@ impl eframe::App for AnyPlay {
         vm.drop = crate::drop::hover(&ctx, || crate::drop::native_pointer(&ctx));
         vm.picture.alpha_view = self.alpha_view;
         vm.settings.lut = self.lut.view();
+        vm.settings.lut.library = self.lut_library.clone();
         vm.tabs.color.lut = self.lut.name();
         vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         vm.picture.guides = self.guides;
@@ -1554,10 +1578,7 @@ mod tests {
         let rect = Regions::of(screen).meters;
         let ctx = egui::Context::default();
         let mut audio = AudioState::default();
-        let mut view = ViewState {
-            mode: anyplay_ui::model::Mode::Monitor,
-            ..Default::default()
-        };
+        let mut view = ViewState::default();
         // One frame of the app: draw, then run the actions, then ask for a repaint as `update` does.
         let mut frame = |events: Vec<egui::Event>| {
             let mut vm = testing::normal_file();
@@ -1581,12 +1602,12 @@ mod tests {
             }
             (actions, text)
         };
-        let key = |pressed| egui::Event::Key {
-            key: egui::Key::Num2,
-            physical_key: None,
+        let cell = meters::layout(rect, 2).channels[1].monitor.center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: cell,
+            button: egui::PointerButton::Primary,
             pressed,
-            repeat: false,
-            modifiers: egui::Modifiers::ALT,
+            modifiers: egui::Modifiers::NONE,
         };
         // Settle: the first passes lay out fonts and ask for repaints.
         for _ in 0..10 {
@@ -1596,8 +1617,8 @@ mod tests {
         // Channel 2 starts on R.
         let (_, text) = frame(Vec::new());
         assert!(text.contains(&labels::ROUTE_RIGHT.to_owned()), "{text:?}");
-        // A key press moves no pointer, so only the app's own request wakes the window.
-        let (actions, _) = frame(vec![key(true)]);
+        frame(vec![egui::Event::PointerMoved(cell), button(true)]);
+        let (actions, _) = frame(vec![button(false)]);
         assert_eq!(actions, [Action::CycleRoute(2)]);
         assert!(
             ctx.has_requested_repaint(),

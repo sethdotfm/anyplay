@@ -19,13 +19,32 @@ pub struct Lut {
     dir: Option<PathBuf>,
 }
 
-/// The file dialog for a LUT.
-pub async fn pick() -> Option<PathBuf> {
-    let file = rfd::AsyncFileDialog::new()
-        .add_filter("LUT", &["cube"])
-        .pick_file()
-        .await?;
+/// The file dialog for a LUT. It starts in `start` when that folder exists.
+pub async fn pick(start: Option<PathBuf>) -> Option<PathBuf> {
+    let mut dialog = rfd::AsyncFileDialog::new().add_filter("LUT", &["cube"]);
+    if let Some(dir) = start.filter(|d| d.is_dir()) {
+        dialog = dialog.set_directory(dir);
+    }
+    let file = dialog.pick_file().await?;
     Some(file.path().to_path_buf())
+}
+
+/// The `.cube` files in `dir`, by name. Reads the folder only; a file is parsed when chosen.
+pub fn library(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("cube"))
+        })
+        .collect();
+    files.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    files
 }
 
 impl Lut {
@@ -53,6 +72,7 @@ impl Lut {
                 _ => None,
             },
             fault: self.state.fault().map(str::to_owned),
+            library: Vec::new(),
         }
     }
 

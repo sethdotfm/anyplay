@@ -12,7 +12,7 @@ It is an internal MeyerPro tool for macOS (Apple Silicon) and Windows x64. The b
 
 - **Picture.** Frame-accurate scrub, frame step, and J/K/L shuttle. The readout shows the timecode and the frame number.
 - **Meters.** Up to 32 channels from all audio tracks: sample peak with peak hold, RMS, and the highest peak since RESET. Loudness to EBU R 128: momentary, short-term and integrated LUFS, and true peak in dBTP.
-- **Monitor.** SOLO, MUTE and MONITOR select which channels you hear. They do not change the meters.
+- **Channel strip.** Under the meters, one row each of SOLO, MUTE and MONITOR buttons per channel, as on a mixing console. They select which channels you hear and do not change the meters. A MONITOR button shows L, R or M, and is blank for a channel you do not hear.
 - **Tabs.** FILE, VIDEO, AUDIO, COLOR and METADATA show the values from the file header.
 - **MEASURE FILE.** This reads the whole file and gives the bit rate graph, the real frame rate, and the whole-file loudness. The loudness source is the same as for the meters: the whole track for a stereo or surround track, otherwise the monitor pair. It runs only when you press it.
 - **Fault strip.** The top bar is grey when there is no fault. A caution is amber and a warning is red. Each one has a text label. Press it to go to the evidence.
@@ -34,7 +34,18 @@ HDR is tone-mapped to SDR and has a badge. AnyPlay does not change the color of 
 
 - Open a file with OPEN, with Cmd/Ctrl+O, or drop it on the window. While you drag a file over the window, it shows two zones: "Play in this window" and "Open new window".
 - From a terminal: `anyplay <path>`.
-- Keys: Space plays and stops. J, K and L shuttle. Left and right arrows step one frame. Home and End go to the start and the end. Keys 1 to 0 do the mode action on channels 1 to 10.
+- OPEN lists your five newest files and five newest streams under its three choices.
+- OPEN STREAM plays a network stream. The panel lists the URL forms it takes:
+
+  | Protocol | URL | Notes |
+  | --- | --- | --- |
+  | SRT caller | `srt://host:port` | Optional LATENCY, STREAM ID and PASSPHRASE (AES encryption). |
+  | SRT listener | `srt://:port` | Waits for a sender. |
+  | RTSP | `rtsp://user:password@host/path` | TCP or UDP. |
+  | RTMP, RTMPS | `rtmp://host/app/key`, `rtmps://host/app/key` | RTMPS uses the system TLS. |
+
+  AnyPlay never saves a passphrase or password. The RECENT list keeps each URL without them.
+- Keys: Space plays and stops. J, K and L shuttle. Left and right arrows step one frame. Home and End go to the start and the end. Alt (Option on macOS) with 1 to 0 solos channels 1 to 10.
 - A file opens stopped on the first frame, so no sound plays until you press PLAY. The setting "Play on open" changes this.
 - CLOSE frees everything: the player, the helper processes, the file handle. You can eject a share or delete the file at once.
 
@@ -49,6 +60,17 @@ xattr -dr com.apple.quarantine AnyPlay.app
 ```
 
 Windows: run the MSI from the `AnyPlay-windows-x64` artifact. It installs for you only, to `%LOCALAPPDATA%\Programs\AnyPlay`, with no admin prompt, and adds AnyPlay to the Start menu. Select Advanced to install for all users (needs admin) or to add a desktop shortcut. For IT deployment, `msiexec /i AnyPlay-<version>-windows-x64.msi /qn` installs per user; add `ALLUSERS=1` for all users and `ADDLOCAL=ALL` for the desktop shortcut. Uninstall from Settings > Apps; it keeps your settings and crash logs. The MSI is not signed, so SmartScreen can warn. You can also unzip `AnyPlay-windows-x64.zip` and start `AnyPlay.exe` with no install. AnyPlay needs an OpenGL 2 graphics driver. On a PC without one (some virtual machines and remote sessions), it shows a message and does not open.
+
+## Settings and LUTs
+
+AnyPlay saves its settings in one file, `settings.json`:
+
+- macOS: `~/Library/Application Support/AnyPlay`
+- Windows: `%APPDATA%\AnyPlay`
+
+To keep settings with the app (on a USB drive or a share), make a folder named `AnyPlay Data` beside `AnyPlay.app` or `AnyPlay.exe`. AnyPlay then uses that folder instead. On macOS, clear the quarantine flag first (see Install), or the app runs from a hidden copy and does not see the folder.
+
+Put your `.cube` files in a folder named `LUTs` beside `settings.json`. In SETTINGS, LOAD lists them by name, and OPEN FILE at the end of the list opens any other file. The LUT you load applies to this window only and is not saved, so a file never opens with a LUT that you did not choose.
 
 ## Build
 
@@ -82,6 +104,7 @@ Tests: `cargo test --workspace` is the fast group. `cargo xtask gen-media` makes
 - `DESIGN.md`: how the UI looks.
 - `docs/adr/`: the decisions and their reasons.
 - `docs/VERIFICATION.md`: the manual checks.
+- `docs/REVIEW.md`: a guide for peer review of v1.
 - `AGENTS.md`: rules for people and agents who change the code.
 
 Most of this code and these documents were written with AI help (Claude). A person must review them before anyone relies on the tool.

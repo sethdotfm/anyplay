@@ -269,6 +269,7 @@ fn view_model_covers_spec() {
         loudness_target, // 6.2: the target in use, with its cautions
         stream,          // 5.5: a network stream and its status
         recent_streams,  // 5.5: OPEN STREAM's recent URLs
+        recent_files,    // 7.3: the OPEN menu's recent files
     } = testing::faulty_file();
     let _ = (
         session,
@@ -300,6 +301,7 @@ fn view_model_covers_spec() {
         loudness_target,
         stream,
         recent_streams,
+        recent_files,
     );
 
     let Tabs {
@@ -869,13 +871,16 @@ fn meter_height_respects_both_minimums() {
         let mut h = harness(testing::normal_file(), size);
         h.run();
         let start = meter_handle_point(&h);
-        // Far up: the bars keep 120 px.
+        // Far up: the bars keep 120 px. Where the equal share is within the snap of the
+        // minimum (1280 x 720), the drag lands on the share.
         drag(&mut h, start, egui::pos2(start.x, 0.0));
         h.run();
         let r = regions(&h);
-        assert_eq!(
-            r.meters.height(),
-            section_height(theme::METER_BAR_MIN_HEIGHT)
+        let min = section_height(theme::METER_BAR_MIN_HEIGHT);
+        assert!(
+            r.meters.height() >= min && r.meters.height() - min <= anyplay_ui::shell::METER_SNAP,
+            "{size:?}: {}",
+            r.meters.height()
         );
         // Far down: the tab content keeps 160 px.
         let start = meter_handle_point(&h);

@@ -152,9 +152,8 @@ fn meters_panel_fits_at_440_px_in_both_themes() {
             assert_eq!(r.right.width(), theme::RIGHT_COLUMN_MIN_WIDTH);
             let l = meters::layout(r.meters, n);
             let inner = r.meters.shrink2(vec2(theme::SPACE_5, 0.0));
-            // The mode row is three parts that stay in the column and apart from each other.
-            assert!(l.modes.left() >= inner.left() - 0.01);
-            assert!(l.modes.right() <= l.volume.left(), "{pref:?} {n}");
+            // The control band is two parts that stay in the column and apart from each other.
+            assert!(l.volume.left() >= inner.left() - 0.01);
             assert!(l.volume.right() <= l.reset.left(), "{pref:?} {n}");
             assert!(l.reset.right() <= inner.right() + 0.01);
             assert!(l.volume.width() >= 80.0, "the fader keeps a usable length");
@@ -171,32 +170,6 @@ fn meters_panel_fits_at_440_px_in_both_themes() {
             assert!(cells[1].right() <= r.loudness.right() - theme::SPACE_5 + 0.01);
         }
     }
-}
-
-#[test]
-fn mode_control_fits_its_reserve() {
-    use egui_kittest::kittest::Queryable;
-    let mut h = harness(
-        ViewModel {
-            audio: testing::mono_audio(2),
-            ..testing::normal_file()
-        },
-        WINDOW,
-        |r| r.meters,
-        meters::show,
-    );
-    h.run();
-    let section = Regions::of(Rect::from_min_size(Pos2::ZERO, vec2(WINDOW[0], WINDOW[1]))).meters;
-    let l = meters::layout(section, 2);
-    let (solo, monitor) = (
-        h.get_by_label("SOLO").rect(),
-        h.get_by_label("MONITOR").rect(),
-    );
-    assert!(solo.left() >= l.modes.left() - 0.01);
-    assert!(
-        monitor.right() <= l.modes.right(),
-        "the control outgrew its reserve"
-    );
 }
 
 #[test]
@@ -224,10 +197,12 @@ fn channel_bar_answers_the_pointer() {
 }
 
 #[test]
-fn channel_bar_washes_under_the_pointer_and_not_at_rest() {
+fn only_a_clipped_bar_washes_under_the_pointer() {
+    let mut audio = testing::mono_audio(6);
+    audio.channels[2].clipped = true;
     let mut h = harness(
         ViewModel {
-            audio: testing::mono_audio(6),
+            audio,
             ..testing::normal_file()
         },
         WINDOW,
@@ -239,16 +214,19 @@ fn channel_bar_washes_under_the_pointer_and_not_at_rest() {
         Regions::of(Rect::from_min_size(Pos2::ZERO, vec2(WINDOW[0], WINDOW[1]))).meters,
         6,
     );
-    let column = l.channels[2].column;
-    let washed = |h: &Harness<Panel>| {
+    let washed = |h: &Harness<Panel>, column: Rect| {
         shapes(h).into_iter().any(|s| {
             matches!(s, egui::Shape::Rect(r) if r.rect == column && r.fill.a() > 0 && r.fill.a() < 64)
         })
     };
-    assert!(!washed(&h), "no wash at rest");
-    h.hover_at(column.center());
+    let (clipped, plain) = (l.channels[2].column, l.channels[3].column);
+    assert!(!washed(&h, clipped), "no wash at rest");
+    h.hover_at(clipped.center());
     h.run();
-    assert!(washed(&h), "wash under the pointer");
+    assert!(washed(&h, clipped), "a press would clear the clip");
+    h.hover_at(plain.center());
+    h.run();
+    assert!(!washed(&h, plain), "a press on a plain bar does nothing");
 }
 
 fn text_top_and_ascent<S>(h: &Harness<S>, text: &str) -> Option<f32> {
@@ -326,12 +304,12 @@ fn overlay_hide_keeps_the_inset() {
         let slot = shell::OVERLAY_INSET + theme::CONTROL_H / 2.0;
         assert_eq!(hide.center().y - r.top(), slot, "{n}");
         assert_eq!(r.right() - hide.right(), theme::SPACE_5, "{n}");
-        // The same inset as the mode row's buttons: HIDE lines up with RESET.
+        // The same inset as the control band: HIDE lines up with RESET.
         let l = meters::layout(shell::overlay_body(r), n);
         assert_eq!(hide.right(), l.reset.right(), "{n}");
-        // The mode row clears HIDE.
+        // The control band clears HIDE.
         assert!(
-            l.modes.top() >= hide.bottom() + theme::SPACE_2 - 0.01,
+            l.volume.top() >= hide.bottom() + theme::SPACE_2 - 0.01,
             "{n}"
         );
     }
@@ -346,22 +324,21 @@ fn overlay_width_follows_channel_count() {
     assert!(widths[0] < 260.0, "a stereo overlay is narrow: {widths:?}");
     assert!(widths[0] < widths[1] && widths[1] < widths[2], "{widths:?}");
     assert_eq!(widths[3], theme::RIGHT_COLUMN_WIDTH, "capped at the column");
-    // Below the cap the width is the bars' width plus the insets, or the mode control's if wider.
+    // Below the cap the width is the bars' width plus the insets, or the control band's if wider.
     for n in [6, 16] {
         let r = overlay_of(&fullscreen_app(n));
         let l = meters::layout(shell::overlay_body(r), n);
         let last = l.channels.last().unwrap().column;
         assert_eq!(r.right() - last.right(), theme::SPACE_5, "{n}");
     }
-    // A narrow overlay stacks the fader and RESET under the modes, and every part stays inside.
+    // A narrow overlay keeps the fader and RESET on one row, and every part stays inside.
     let r = overlay_of(&fullscreen_app(2));
     let body = shell::overlay_body(r);
     let l = meters::layout(body, 2);
-    assert!(l.volume.top() >= l.modes.bottom());
-    assert!(l.reset.top() >= l.modes.bottom());
+    assert_eq!(l.volume.top(), l.reset.top());
     assert!(l.volume.right() <= l.reset.left());
     assert!(l.volume.width() >= 80.0);
-    for part in [l.modes, l.volume, l.reset] {
+    for part in [l.volume, l.reset] {
         assert!(body.contains_rect(part), "{part:?} in {body:?}");
     }
     assert!(l.brackets.bottom() <= body.bottom());
