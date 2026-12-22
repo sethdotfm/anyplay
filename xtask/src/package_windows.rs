@@ -1795,6 +1795,7 @@ mod tests {
                 "THIRD-PARTY-NOTICES.txt",
                 "OFL.txt",
                 "OFL-Mono.txt",
+                "OFL-Unifont.txt",
                 "SOURCES.txt",
             ] {
                 assert!(

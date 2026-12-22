@@ -7,6 +7,7 @@ pub mod build_stamp;
 pub mod captions;
 pub mod cli;
 pub mod crash;
+pub mod cue_list;
 pub mod dialog;
 pub mod drop;
 pub mod faults;

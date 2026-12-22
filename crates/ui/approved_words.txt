@@ -472,3 +472,9 @@ same
 cameras
 with
 remove
+# CAPTIONS tab
+bitmap
+embedded
+have
+list
+reading

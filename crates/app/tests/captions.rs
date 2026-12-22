@@ -4,16 +4,25 @@
 use anyplay_app::captions::{self, CaptionState, TITLE_SAFE_FRACTION, mpv_options, sidecars};
 use anyplay_app::keys::{self, Binding, NONE, SHIFT};
 use anyplay_app::live::Memory;
-use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session};
+use anyplay_app::measure::{LoudnessJob, Tools};
+use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session, State};
 use anyplay_app::settings::{FILE_NAME, Settings, Store};
-use anyplay_probe::{CaptionFormat, CaptionTrack, Disposition};
+use anyplay_app::transport::Cmd;
+use anyplay_jobs::CancelToken;
+use anyplay_meters::scan::{ScanError, ScanOutcome};
+use anyplay_probe::{
+    CaptionFormat, CaptionTrack, Disposition, MediaInfo, PacketScan, ProbeError, parse_ffprobe,
+};
 use anyplay_ui::action::Action;
-use anyplay_ui::model::{CaptionColor, CaptionPosition, CaptionSettings, CaptionSize};
+use anyplay_ui::model::{CaptionColor, CaptionPosition, CaptionSettings, CaptionSize, CueList};
 use eframe::egui::{self, Key, Modifiers};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 fn dir(name: &str) -> PathBuf {
     // Two tests can ask for one name at the same time.
@@ -99,6 +108,7 @@ fn caption_settings_map_to_mpv_options() {
         ("sub-border-style", "background-box"),
         ("sub-back-color", "#BF000000"),
         ("sub-outline-size", "1.65"),
+        ("sub-shadow-offset", "8"),
     ] {
         assert_eq!(get(&d, k).as_deref(), Some(v), "{k}");
     }
@@ -154,6 +164,8 @@ fn caption_settings_map_to_mpv_options() {
     );
     assert_eq!(get(&plain, "sub-back-color").as_deref(), Some("#00000000"));
     assert_eq!(get(&plain, "sub-outline-size").as_deref(), Some("0"));
+    // No box, so no shadow either.
+    assert_eq!(get(&plain, "sub-shadow-offset").as_deref(), Some("0"));
     assert_eq!(get(&plain, "sub-fonts-dir"), None);
     // The options reach the core of the next open.
     let o = Settings::default().options(&[]);
@@ -293,6 +305,7 @@ fn track(id: u32) -> CaptionTrack {
         disposition: Disposition::default(),
         channel: None,
         sidecar: None,
+        path: None,
     }
 }
 
@@ -524,7 +537,6 @@ fn a_sidecar_loads_with_its_file() {
 #[test]
 #[ignore = "long"]
 fn a_track_picked_while_paused_in_a_cue_shows_at_once() {
-    use anyplay_app::session::State;
     let mut s = real_session();
     s.open(&media("captions_two.mkv"));
     poll_until(&mut s, "both tracks", |s| {
@@ -544,4 +556,300 @@ fn a_track_picked_while_paused_in_a_cue_shows_at_once() {
     assert!(!s.transport().playing);
     s.close();
     s.wait_released(std::time::Duration::from_secs(2));
+}
+
+/// Counts the cue jobs, and can hold one until it is cancelled.
+#[derive(Default)]
+struct CueTools {
+    read: Mutex<Vec<(PathBuf, Option<u32>)>>,
+    hold: AtomicBool,
+    cancelled: AtomicBool,
+}
+
+impl Tools for CueTools {
+    fn header(&self, _: &Path, _: &CancelToken) -> Result<MediaInfo, ProbeError> {
+        Ok(parse_ffprobe(r#"{"format":{"start_time":"10.000000"},"streams":[]}"#).unwrap())
+    }
+    fn packets(
+        &self,
+        _: &Path,
+        _: Option<f64>,
+        _: Option<(f64, f64)>,
+        _: &CancelToken,
+        _: &mut dyn FnMut(u8),
+    ) -> Result<PacketScan, ProbeError> {
+        Err(ProbeError::Cancelled)
+    }
+    fn loudness(
+        &self,
+        _: &LoudnessJob,
+        _: &CancelToken,
+        _: &mut dyn FnMut(f32),
+    ) -> Result<ScanOutcome, ScanError> {
+        Err(ScanError::Failed { last_error: None })
+    }
+    fn cues(
+        &self,
+        file: &Path,
+        stream: Option<u32>,
+        _: CaptionFormat,
+        cancel: &CancelToken,
+    ) -> Result<Vec<anyplay_probe::Cue>, ProbeError> {
+        self.read.lock().unwrap().push((file.to_path_buf(), stream));
+        while self.hold.load(Ordering::SeqCst) {
+            if cancel.is_cancelled() {
+                self.cancelled.store(true, Ordering::SeqCst);
+                return Err(ProbeError::Cancelled);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(vec![anyplay_probe::Cue {
+            start: 11.0,
+            end: 12.0,
+            text: "one".into(),
+        }])
+    }
+}
+
+impl CueTools {
+    fn streams(&self) -> Vec<Option<u32>> {
+        self.read.lock().unwrap().iter().map(|r| r.1).collect()
+    }
+}
+
+fn open_with_cues(tools: &Arc<CueTools>, tracks: Vec<CaptionTrack>) -> (Session, PathBuf) {
+    let tracks = Rc::new(RefCell::new(tracks));
+    let mut s = Session::with_tools(
+        Box::new(move || {
+            Ok(Box::new(Fake {
+                sent: Sent::default(),
+                tracks: tracks.clone(),
+            }) as Box<dyn Player>)
+        }),
+        tools.clone(),
+        None,
+    );
+    let file = touch(&dir("cues"), "clip.mkv");
+    s.open(&file);
+    wait(&mut s, |s| s.media().is_some());
+    (s, file)
+}
+
+fn wait(s: &mut Session, mut done: impl FnMut(&mut Session) -> bool) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !done(s) {
+        assert!(Instant::now() < end, "timed out");
+        s.poll();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// The cue start the tab gets once the job ends.
+fn listed_start(s: &mut Session) -> f64 {
+    wait(s, |s| matches!(s.cue_list(true), CueList::Ready(_)));
+    let CueList::Ready(cues) = s.cue_list(true) else {
+        unreachable!()
+    };
+    cues[0].start
+}
+
+#[test]
+fn cue_job_waits_for_the_operator_for_a_track_in_the_file() {
+    let tools = Arc::new(CueTools::default());
+    let (mut s, file) = open_with_cues(&tools, vec![track(1)]);
+    // The tab already shows as the file opens: nothing reads the container.
+    assert_eq!(s.cue_list(true), CueList::NotRead);
+    assert!(tools.streams().is_empty());
+    s.ask_cues();
+    // Times in the file count from its start at 10 s.
+    assert_eq!(listed_start(&mut s), 1.0);
+    assert_eq!(*tools.read.lock().unwrap(), [(file.clone(), Some(2))]);
+    // Read once, then kept.
+    s.cue_list(true);
+    assert_eq!(tools.streams().len(), 1);
+    // The next open asks again.
+    s.open(&file);
+    wait(&mut s, |s| s.media().is_some());
+    assert_eq!(s.cue_list(true), CueList::NotRead);
+}
+
+#[test]
+fn cue_job_reads_a_sidecar_as_the_tab_shows() {
+    let tools = Arc::new(CueTools::default());
+    let mut sidecar = track(1);
+    sidecar.stream = None;
+    sidecar.sidecar = Some("clip.srt".into());
+    sidecar.path = Some("/x/clip.srt".into());
+    let (mut s, _) = open_with_cues(&tools, vec![sidecar]);
+    assert_eq!(s.cue_list(false), CueList::NotRead, "not while hidden");
+    // A sidecar counts from its own zero.
+    assert_eq!(listed_start(&mut s), 11.0);
+    assert_eq!(*tools.read.lock().unwrap(), [("/x/clip.srt".into(), None)]);
+}
+
+#[test]
+fn cue_list_follows_the_track_pick_also_while_off() {
+    let tools = Arc::new(CueTools::default());
+    let (mut s, _) = open_with_cues(&tools, vec![track(1), track(2)]);
+    s.ask_cues();
+    listed_start(&mut s);
+    s.show_captions(false);
+    assert!(
+        matches!(s.cue_list(true), CueList::Ready(_)),
+        "OFF still reads"
+    );
+    s.select_caption_track(2);
+    listed_start(&mut s);
+    assert_eq!(tools.streams(), [Some(2), Some(3)]);
+}
+
+#[test]
+fn cue_list_states_with_no_text() {
+    let tools = Arc::new(CueTools::default());
+    let with = |format: Option<CaptionFormat>| {
+        let mut t = track(1);
+        t.format = format;
+        let (mut s, _) = open_with_cues(&tools, vec![t]);
+        s.ask_cues();
+        s.cue_list(true)
+    };
+    assert_eq!(with(Some(CaptionFormat::PgsBitmap)), CueList::Bitmap);
+    assert_eq!(with(Some(CaptionFormat::Cea608)), CueList::Embedded);
+    assert_eq!(with(None), CueList::NotSupported);
+    let (mut s, _) = open_with_cues(&tools, Vec::new());
+    assert_eq!(s.cue_list(true), CueList::NoCaptions);
+    assert!(tools.streams().is_empty());
+}
+
+#[test]
+fn closing_the_file_cancels_the_cue_job() {
+    let tools = Arc::new(CueTools::default());
+    tools.hold.store(true, Ordering::SeqCst);
+    let (mut s, _) = open_with_cues(&tools, vec![track(1)]);
+    s.ask_cues();
+    assert_eq!(s.cue_list(true), CueList::Reading);
+    wait(&mut s, |_| !tools.streams().is_empty());
+    s.close();
+    s.wait_released(Duration::from_secs(10));
+    assert!(tools.cancelled.load(Ordering::SeqCst));
+}
+
+#[test]
+fn cancel_ends_the_cue_job_until_the_next_ask() {
+    let tools = Arc::new(CueTools::default());
+    tools.hold.store(true, Ordering::SeqCst);
+    let (mut s, _) = open_with_cues(&tools, vec![track(1)]);
+    s.ask_cues();
+    s.cue_list(true);
+    wait(&mut s, |_| !tools.streams().is_empty());
+    s.cancel_cues();
+    assert!(tools.cancelled.load(Ordering::SeqCst));
+    assert_eq!(s.cue_list(true), CueList::NotRead);
+    tools.hold.store(false, Ordering::SeqCst);
+    s.ask_cues();
+    listed_start(&mut s);
+}
+
+#[test]
+fn a_track_pick_cancels_the_job_of_the_other_track() {
+    let tools = Arc::new(CueTools::default());
+    tools.hold.store(true, Ordering::SeqCst);
+    let (mut s, _) = open_with_cues(&tools, vec![track(1), track(2)]);
+    s.ask_cues();
+    s.cue_list(true);
+    wait(&mut s, |_| !tools.streams().is_empty());
+    s.select_caption_track(2);
+    assert_eq!(s.cue_list(true), CueList::Reading);
+    assert!(tools.cancelled.load(Ordering::SeqCst), "the drop joins it");
+    tools.hold.store(false, Ordering::SeqCst);
+    listed_start(&mut s);
+}
+
+/// Seeks as a press on each listed cue does, and waits for that cue on screen. The tab's times
+/// must be the player's times.
+fn each_cue_shows_on_a_press(file: &Path, sid: u32) {
+    let mut s = real_session();
+    s.open(file);
+    poll_until(&mut s, "the track", |s| {
+        matches!(s.state(), State::Ready { .. }) && s.caption_tracks().len() >= sid as usize
+    });
+    poll_until(&mut s, "the header", |s| s.media().is_some());
+    let _ = s.caption_view(&|t| t.to_string());
+    s.select_caption_track(sid);
+    s.ask_cues();
+    wait(&mut s, |s| !matches!(s.cue_list(true), CueList::Reading));
+    let CueList::Ready(cues) = s.cue_list(true) else {
+        panic!("{file:?}: {:?}", s.cue_list(true));
+    };
+    let ui = anyplay_app::app::view_model(&mut s, false).transport;
+    let started = Instant::now();
+    // Backward too, so that a cue is not on screen only because it was the next one.
+    for cue in cues.iter().chain(cues.iter().rev()) {
+        let to = anyplay_ui::panels::captions_tab::seek_time(cue.start, &ui);
+        s.command(Cmd::SeekTo(to), started.elapsed().as_secs_f64());
+        let want = cue.text.clone();
+        let t0 = Instant::now();
+        loop {
+            s.poll();
+            s.tick(started.elapsed().as_secs_f64());
+            let got = s.caption_text().unwrap_or_default();
+            let at = s.transport().position;
+            // mpv keeps markup in `sub-text` for some formats.
+            if got.contains(&want) && (at - to).abs() < 0.05 {
+                break;
+            }
+            assert!(
+                t0.elapsed() < Duration::from_secs(10),
+                "{file:?}: press on {want:?} at {to} gives {got:?} at {at}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    s.close();
+    s.wait_released(Duration::from_secs(2));
+}
+
+#[test]
+#[ignore = "long"]
+fn pressing_a_listed_cue_shows_that_cue() {
+    for name in [
+        "captions_srt.mkv",
+        "captions_two.mkv",
+        "captions_ass.mkv",
+        "captions_movtext.mp4",
+        "captions_vtt.mp4",
+        "captions_scc.mp4",
+    ] {
+        each_cue_shows_on_a_press(&media(name), 1);
+    }
+}
+
+/// A container that starts at 10 s plays from 0, and so does a sidecar's own clock.
+#[test]
+#[ignore = "long"]
+fn cue_times_match_the_player_when_the_file_does_not_start_at_zero() {
+    let d = dir("offset");
+    let file = d.join("offset.mkv");
+    let ffmpeg = std::env::var_os("ANYPLAY_REF_FFMPEG")
+        .map_or_else(|| PathBuf::from("ffmpeg"), PathBuf::from);
+    let made = std::process::Command::new(ffmpeg)
+        .args(["-v", "error", "-y", "-i"])
+        .arg(media("captions_srt.mkv"))
+        .args([
+            "-map",
+            "0",
+            "-c",
+            "copy",
+            "-output_ts_offset",
+            "10",
+            "-t",
+            "30",
+        ])
+        .arg(&file)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    std::fs::copy(media("captions_vtt.vtt"), d.join("offset.vtt")).unwrap();
+    each_cue_shows_on_a_press(&file, 1);
+    each_cue_shows_on_a_press(&file, 2);
 }

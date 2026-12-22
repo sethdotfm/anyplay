@@ -1,5 +1,6 @@
 //! Command line: `anyplay [PATH]`, plus two flags that the long tests use.
 
+use anyplay_ui::model::Tab;
 use std::path::PathBuf;
 
 pub const USAGE: &str = "usage: anyplay [PATH | --camera] [--exit-after-first-frame] [--exit-after-ms N] [--screenshot FILE.ppm] [--play] [--check-play] [--release-cycles N] | --version";
@@ -16,6 +17,8 @@ pub struct Cli {
     pub screenshot: Option<PathBuf>,
     /// Plays once the picture shows, with no sound, so that `--screenshot` can catch moving meters.
     pub play: bool,
+    /// Opens this tab once the file is open, so that `--screenshot` can catch it.
+    pub tab: Option<Tab>,
     /// Presses Space, waits, presses Space, and exits 0 if the playhead moved and playback stopped.
     pub check_play: bool,
     /// Opens the camera at start, as OPEN CAMERA does. A path wins over it.
@@ -85,6 +88,15 @@ impl Cli {
                         .next()
                         .ok_or_else(|| CliError::MissingValue(a.clone()))?;
                     cli.release_cycles = Some(v.parse().map_err(|_| CliError::BadValue(a))?);
+                }
+                "--tab" => {
+                    let v = args
+                        .next()
+                        .ok_or_else(|| CliError::MissingValue(a.clone()))?;
+                    let tab = Tab::ALL
+                        .into_iter()
+                        .find(|t| t.label().eq_ignore_ascii_case(&v));
+                    cli.tab = Some(tab.ok_or(CliError::BadValue(a))?);
                 }
                 "--screenshot" => {
                     let v = args

@@ -688,3 +688,11 @@ fn play_flag_saves_a_screenshot_of_playback() {
     assert!(bytes.starts_with(b"P6"), "not a PPM");
     assert!(bytes.len() > 1_000_000, "{} bytes", bytes.len());
 }
+
+#[test]
+fn tab_flag_takes_a_tab_name() {
+    let cli = Cli::parse(["--tab", "captions", "a.mkv"]).unwrap();
+    assert_eq!(cli.tab, Some(anyplay_ui::model::Tab::Captions));
+    assert!(Cli::parse(["--tab", "nothing"]).is_err());
+    assert!(Cli::parse(["--tab"]).is_err());
+}

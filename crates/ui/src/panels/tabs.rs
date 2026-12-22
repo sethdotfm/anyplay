@@ -3,7 +3,9 @@
 use crate::action::Action;
 use crate::labels;
 use crate::model::{Session, Tab};
-use crate::panels::{audio_tab, color_tab, file_tab, metadata_tab, scopes_tab, video_tab};
+use crate::panels::{
+    audio_tab, captions_tab, color_tab, file_tab, metadata_tab, scopes_tab, video_tab,
+};
 use crate::shell::{Cx, ViewState};
 use crate::theme;
 use crate::widgets::{focus_ring, font};
@@ -81,20 +83,22 @@ pub fn scrolled(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui)) {
         });
 }
 
-/// Widths of the six tabs: each label plus its padding, and the spare width shared equally.
+/// Widths of the tabs: each label plus its padding, and the spare width shared equally. A narrow
+/// column has no room for the full padding of seven labels, so there the padding shrinks.
 fn widths(ui: &Ui, strip: f32) -> Vec<f32> {
-    let own: Vec<f32> = Tab::ALL
+    let text: Vec<f32> = Tab::ALL
         .iter()
         .map(|t| {
             ui.painter()
                 .layout_no_wrap(t.label().to_owned(), font(&theme::TAB), theme::now().text)
                 .size()
                 .x
-                + 2.0 * theme::TAB_PAD_X
         })
         .collect();
-    let spare = (strip - own.iter().sum::<f32>()).max(0.0) / own.len() as f32;
-    own.into_iter().map(|w| w + spare).collect()
+    let room = (strip - text.iter().sum::<f32>()).max(0.0) / text.len() as f32;
+    let pad = (room / 2.0).min(theme::TAB_PAD_X);
+    let spare = room - 2.0 * pad;
+    text.into_iter().map(|w| w + 2.0 * pad + spare).collect()
 }
 
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
@@ -181,5 +185,6 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         Tab::Color => color_tab::show(ui, cx, inner),
         Tab::Metadata => metadata_tab::show(ui, cx, inner),
         Tab::Scopes => scopes_tab::show(ui, cx, inner),
+        Tab::Captions => captions_tab::show(ui, cx, inner),
     }
 }
