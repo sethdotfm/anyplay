@@ -398,7 +398,7 @@ fn top_bar_fits_at_1280_with_the_alpha_switch() {
 #[test]
 fn open_menu_lists_recent_files_and_streams() {
     let mut vm = testing::empty();
-    vm.recent_files = (1..=7)
+    vm.recent_files = (1..=10)
         .map(|i| std::path::PathBuf::from(format!("/media/clip{i}.mov")))
         .collect();
     vm.recent_streams = vec!["srt://10.0.0.2:9000".into()];
@@ -406,11 +406,11 @@ fn open_menu_lists_recent_files_and_streams() {
     h.run();
     h.get_by_label(labels::OPEN).click();
     h.run();
-    // Five files by name, newest first, then the streams.
-    for i in 1..=top_bar::RECENT_IN_MENU {
+    // Eight files by name, newest first, then the streams.
+    for i in 1..=8 {
         h.get_by_label_contains(&format!("clip{i}.mov"));
     }
-    assert!(h.query_by_label_contains("clip6.mov").is_none());
+    assert!(h.query_by_label_contains("clip9.mov").is_none());
     h.get_by_label_contains("clip2.mov").click();
     h.run();
     assert_eq!(
@@ -425,4 +425,126 @@ fn open_menu_lists_recent_files_and_streams() {
     h.run();
     assert!(h.state().view.stream_form.open);
     assert_eq!(h.state().actions.len(), 1, "no stream opens by itself");
+}
+
+/// The y of each horizontal rule in the open OPEN menu.
+fn menu_rules(h: &Harness<Panel>) -> Vec<f32> {
+    let menu = anyplay_ui::widgets::menu::shown(&h.ctx)[0];
+    shapes(h)
+        .into_iter()
+        .filter_map(|s| match s {
+            egui::Shape::LineSegment { points, stroke }
+                if points[0].y == points[1].y
+                    && stroke.color == theme::EDGE_SOFT
+                    && menu.contains(points[0]) =>
+            {
+                Some(points[0].y)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn open_menu_with(files: &[&str], streams: &[&str]) -> Harness<'static, Panel> {
+    let mut vm = testing::empty();
+    vm.recent_files = files.iter().map(std::path::PathBuf::from).collect();
+    vm.recent_streams = streams.iter().map(|s| s.to_string()).collect();
+    let mut h = bar(vm, W1440);
+    h.run();
+    h.get_by_label(labels::OPEN).click();
+    h.run();
+    h
+}
+
+#[test]
+fn open_menu_rule_is_above_the_first_recent_row() {
+    let file = ["/media/clip.mov"];
+    let stream = ["srt://10.0.0.2:9000"];
+    for (files, streams, first) in [
+        (&file[..], &stream[..], "clip.mov"),
+        (&file[..], &[][..], "clip.mov"),
+        (&[][..], &stream[..], stream[0]),
+    ] {
+        let h = open_menu_with(files, streams);
+        let rules = menu_rules(&h);
+        assert_eq!(rules.len(), 1, "{first}: {rules:?}");
+        assert!(rules[0] > rect_of(&h, labels::OPEN_STREAM).bottom());
+        assert!(rules[0] < rect_of(&h, first).top());
+    }
+    assert!(menu_rules(&open_menu_with(&[], &[])).is_empty());
+}
+
+#[test]
+fn open_menu_recent_rows_are_link_text() {
+    let mut h = open_menu_with(&["/media/clip.mov"], &["srt://10.0.0.2:9000"]);
+    for hover in [false, true] {
+        let row = rect_of(&h, "clip.mov");
+        if hover {
+            h.hover_at(row.center());
+            h.run();
+        }
+        let boxed = |r: egui::Rect| {
+            shapes(&h).into_iter().any(|s| {
+                matches!(s, egui::Shape::Rect(q) if q.rect == r
+                    && (q.fill.a() > 0 || (q.stroke.width > 0.0 && q.stroke.color.a() > 0)))
+            })
+        };
+        assert!(boxed(rect_of(&h, labels::OPEN_FILE)), "a button has a box");
+        assert!(!boxed(row), "a link has no box, hover {hover}");
+        let underlined = shapes(&h).into_iter().any(|s| {
+            matches!(s, egui::Shape::LineSegment { points, stroke }
+                if stroke.color == theme::TEXT && row.contains(points[0]) && points[0].y == points[1].y)
+        });
+        assert_eq!(underlined, hover);
+    }
+}
+
+#[test]
+fn open_menu_holds_every_row() {
+    let long = format!("/media/{}.mov", "a_long_camera_original_name_".repeat(4));
+    let h = open_menu_with(&[&long, "/media/b.mov"], &["srt://10.0.0.2:9000"]);
+    let menu = anyplay_ui::widgets::menu::shown(&h.ctx)[0];
+    let last = rect_of(&h, "srt://10.0.0.2:9000");
+    let pad = theme::MENU_PAD + theme::STROKE;
+    assert!(
+        (menu.bottom() - pad - last.bottom()).abs() < 1.0,
+        "{menu:?} {last:?}"
+    );
+
+    // A name wider than the menu wraps, clear of FILE and inside its own row.
+    let name = long.trim_start_matches("/media/");
+    let row = rect_of(&h, name);
+    let text = painted_rect(&h, name);
+    assert!(row.height() > theme::CONTROL_H);
+    assert!(row.contains_rect(text), "{text:?} in {row:?}");
+    let file = text_rects(&h)
+        .into_iter()
+        .find(|(t, r)| t == labels::FILE && row.contains_rect(*r))
+        .unwrap()
+        .1;
+    assert!(text.right() < file.left(), "{text:?} under {file:?}");
+}
+
+#[test]
+fn open_menu_fits_its_widest_row_on_one_line() {
+    let pad = theme::MENU_PAD + theme::STROKE;
+    // Wider than OPEN CAMERA, narrower than the menu limit, so the recent row sets the width.
+    for n in 14..32 {
+        let name = format!("{}.mov", "a".repeat(n));
+        let url = format!("srt://{}:9000", "a".repeat(n));
+        for (files, streams, label) in [
+            (vec![name.as_str()], vec![], &name),
+            (vec![], vec![url.as_str()], &url),
+        ] {
+            let h = open_menu_with(&files, &streams);
+            let menu = anyplay_ui::widgets::menu::shown(&h.ctx)[0];
+            let row = rect_of(&h, label);
+            assert!(menu.width() < theme::MENU_MAX_WIDTH, "{label}: {menu:?}");
+            assert_eq!(row.height(), theme::CONTROL_H, "{label}");
+            assert!(
+                (menu.bottom() - pad - row.bottom()).abs() < 1.0,
+                "{label}: {menu:?} {row:?}"
+            );
+        }
+    }
 }
