@@ -454,3 +454,9 @@ t
 plugins
 hex
 opacity
+# CAPTIONS tab
+bitmap
+embedded
+have
+list
+reading

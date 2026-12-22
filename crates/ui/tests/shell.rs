@@ -312,8 +312,9 @@ fn view_model_covers_spec() {
         audio,
         color,
         metadata,
+        captions,
     } = Tabs::default();
-    let _ = (file, video, audio, color, metadata);
+    let _ = (file, video, audio, color, metadata, captions);
     let Settings {
         play_on_open,
         hardware_decode,

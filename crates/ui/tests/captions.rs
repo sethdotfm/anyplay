@@ -6,7 +6,7 @@ mod common;
 use anyplay_ui::action::{Action, Setting};
 use anyplay_ui::caution;
 use anyplay_ui::model::*;
-use anyplay_ui::panels::{fact_strip, tabs, top_bar, video_tab};
+use anyplay_ui::panels::{fact_strip, tabs, top_bar};
 use anyplay_ui::shell::{Cx, Regions, ViewState, child_ui};
 use anyplay_ui::{fonts, labels, testing, theme};
 use common::*;
@@ -143,37 +143,8 @@ fn fact_strip_cc_tag_press_opens_captions_section() {
         modifiers: egui::Modifiers::NONE,
     });
     h.step();
-    assert_eq!(h.state().view.tab, Tab::Video);
-    assert!(h.state().actions.contains(&Action::ShowTab(Tab::Video)));
-    assert!(video_tab::captions_requested(&h.ctx));
-
-    // The VIDEO tab, with many rows above the section, scrolls CAPTIONS into view.
-    let mut vm = captions_vm(vec![srt_track(1, 1, header("eng"))]);
-    vm.tabs.video.tracks = (0..12)
-        .map(|_| VideoTrack {
-            rows: vec![Row::new(labels::FRAME_RATE, header("25 fps"))],
-            frame_rate_type: Field::Header("CFR".into()),
-        })
-        .collect();
-    let mut h = harness(vm, [1280.0, 720.0], |r| r.tabs, tabs::show);
-    h.state_mut().view.tab = Tab::Video;
-    h.run();
-    let tabs_rect = Regions::of(h.ctx.content_rect()).tabs;
-    let head = |h: &Harness<'_, Panel>| {
-        text_rects(h)
-            .into_iter()
-            .find(|(t, _)| t == labels::CAPTIONS_NAME)
-            .map(|(_, r)| r)
-    };
-    assert!(
-        head(&h).is_none_or(|r| !tabs_rect.contains_rect(r)),
-        "CAPTIONS starts out of view"
-    );
-    video_tab::request_captions(&h.ctx);
-    h.run_steps(4);
-    let r = head(&h).expect("CAPTIONS painted");
-    assert!(tabs_rect.contains_rect(r), "{r:?} not in {tabs_rect:?}");
-    assert!(!video_tab::captions_requested(&h.ctx));
+    assert_eq!(h.state().view.tab, Tab::Captions);
+    assert!(h.state().actions.contains(&Action::ShowTab(Tab::Captions)));
 }
 
 #[test]
@@ -196,7 +167,6 @@ fn captions_section_lists_every_track() {
         labels::CHANNEL,
         labels::SOURCE,
         "clip.srt",
-        labels::OPEN_CAPTION_FILE,
     ] {
         assert!(all.iter().any(|t| t == want), "{want} not in {all:?}");
     }
@@ -426,16 +396,18 @@ fn captions_section_has_facts_and_no_selector() {
 
 #[test]
 fn captions_section_open_captions_button_sends_action() {
-    let mut h = video_tab(captions_vm(Vec::new()));
+    let mut h = harness(captions_vm(Vec::new()), TALL, |r| r.tabs, tabs::show);
+    h.state_mut().view.tab = Tab::Captions;
+    h.run();
     h.get_by_label(labels::OPEN_CAPTION_FILE).click();
     h.run();
     assert_eq!(h.state().actions, [Action::OpenCaptionsDialog]);
 
-    // Live mode has no captions, so no section.
+    // Live mode has no captions, so no button and no VIDEO section.
     let mut vm = captions_vm(Vec::new());
     vm.tabs.video.captions.enabled = false;
     let h = video_tab(vm);
-    assert!(!texts(&h).iter().any(|t| t.contains("CAPTIONS")));
+    assert!(!texts(&h).iter().any(|t| t == labels::OPEN_CAPTION_FILE));
 }
 
 fn settings<'a>(vm: ViewModel) -> Harness<'a, Panel> {

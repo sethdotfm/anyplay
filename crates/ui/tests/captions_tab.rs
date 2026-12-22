@@ -1,0 +1,340 @@
+//! The CAPTIONS tab (SPEC 7.19): the list, follow and hand scroll, press to seek, and the states
+//! with no list.
+
+mod common;
+
+use anyplay_ui::action::Action;
+use anyplay_ui::model::*;
+use anyplay_ui::panels::captions_tab::seek_time;
+use anyplay_ui::panels::tabs;
+use anyplay_ui::panels::timeline::frame_timecode_at;
+use anyplay_ui::shell::Regions;
+use anyplay_ui::{labels, testing, theme};
+use common::*;
+use egui::{Rect, vec2};
+use egui_kittest::{Harness, kittest::Queryable};
+
+const WINDOW: [f32; 2] = [1280.0, 720.0];
+
+/// One cue every 2 s, on screen for 1.5 s.
+fn cues(n: usize) -> Vec<Cue> {
+    (0..n)
+        .map(|i| Cue {
+            start: i as f64 * 2.0,
+            end: i as f64 * 2.0 + 1.5,
+            text: format!("cue {i}"),
+        })
+        .collect()
+}
+
+fn vm(list: CueList) -> ViewModel {
+    let mut vm = testing::normal_file();
+    vm.transport.duration = 100_000.0;
+    vm.transport.position = 0.0;
+    vm.transport.playing = false;
+    vm.tabs.captions = list;
+    vm.tabs.video.captions.enabled = true;
+    vm
+}
+
+fn open<'a>(vm: ViewModel) -> Harness<'a, Panel> {
+    let mut h = harness(vm, WINDOW, |r| r.tabs, tabs::show);
+    h.state_mut().view.tab = Tab::Captions;
+    h.run();
+    h
+}
+
+fn ready(cues: Vec<Cue>) -> CueList {
+    CueList::Ready(Cues::new(cues))
+}
+
+fn at(h: &mut Harness<'_, Panel>, position: f64) {
+    h.state_mut().vm.transport.position = position;
+    // The glide takes a few frames to settle.
+    h.run_steps(20);
+}
+
+fn list_rect(h: &Harness<'_, Panel>) -> Rect {
+    tabs::content(Regions::of(h.ctx.content_rect()).tabs)
+}
+
+fn painted(h: &Harness<'_, Panel>, text: &str) -> Option<Rect> {
+    let list = list_rect(h);
+    text_rects(h)
+        .into_iter()
+        .find(|(t, r)| t == text && list.intersects(*r))
+        .map(|(_, r)| r)
+}
+
+/// How far down the list the text of cue `i` sits.
+fn depth(h: &Harness<'_, Panel>, i: usize) -> f32 {
+    let name = format!("cue {i}");
+    painted(h, &name)
+        .unwrap_or_else(|| panic!("{name} is not in view"))
+        .top()
+        - list_rect(h).top()
+}
+
+fn marked(h: &Harness<'_, Panel>, i: usize) -> bool {
+    text_color(h, &format!("cue {i}")) == Some(theme::now().text_on_latch)
+}
+
+fn steady(h: &Harness<'_, Panel>, i: usize) {
+    let want = list_rect(h).height() / 3.0;
+    let got = depth(h, i);
+    // The text starts a little under the top of its row.
+    assert!(
+        got >= want - 1.0 && got - want < 2.0 * theme::SPACE_4,
+        "cue {i} at {got}, steady place {want}"
+    );
+}
+
+fn wheel(h: &mut Harness<'_, Panel>, dy: f32) {
+    let at = list_rect(h).center();
+    h.hover_at(at);
+    h.run();
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, dy),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(30);
+}
+
+fn row_label(h: &Harness<'_, Panel>, i: usize, start: f64) -> String {
+    let t = &h.state().vm.transport;
+    format!("{} cue {i}", frame_timecode_at(t, seek_time(start, t)))
+}
+
+#[test]
+fn captions_tab_lists_each_cue_with_timecode_and_line_breaks() {
+    let mut list = cues(3);
+    list[1].text = "first line\nsecond line".into();
+    let h = open(vm(ready(list)));
+    let t = &h.state().vm.transport;
+    let timecode = frame_timecode_at(t, seek_time(2.0, t));
+    let tc = painted(&h, &timecode).expect("the timecode of cue 1");
+    let text = painted(&h, "first line\nsecond line").expect("both lines, kept apart");
+    assert!(tc.right() < text.left(), "time at the left");
+    // Two lines are taller than one, and no row covers the next.
+    let below = painted(&h, "cue 2").unwrap();
+    assert!(text.height() > below.height() * 1.5);
+    assert!(text.bottom() < below.top());
+}
+
+#[test]
+fn captions_tab_press_seeks_to_the_first_frame_of_the_cue() {
+    let mut list = cues(3);
+    list[1].start = 0.5;
+    let mut h = open(vm(ready(list)));
+    h.get_by_label(&row_label(&h, 1, 0.5)).click();
+    h.run();
+    // 0.5 s is half way into frame 12 at 25 fps: frame 13 is the first that shows the cue.
+    let [Action::SeekTo(t)] = h.state().actions[..] else {
+        panic!("{:?}", h.state().actions);
+    };
+    assert!((t - 0.52).abs() < 1e-9, "{t}");
+}
+
+#[test]
+fn captions_tab_press_marks_that_cue_at_29_97() {
+    let fps = 30000.0 / 1001.0;
+    // Times as a Matroska file keeps them, in milliseconds, some on a frame start and some not.
+    let starts = [0.5, 1.001, 2.002, 10.01, 3600.597];
+    let list: Vec<Cue> = starts
+        .iter()
+        .enumerate()
+        .map(|(i, &start)| Cue {
+            start,
+            end: start + 0.4,
+            text: format!("cue {i}"),
+        })
+        .collect();
+    let mut v = vm(ready(list));
+    v.transport.frame_rate = Some(fps);
+    let mut h = open(v);
+    for (i, start) in starts.into_iter().enumerate() {
+        let go = seek_time(start, &h.state().vm.transport);
+        assert!(
+            go >= start - 0.002 && go < start + 1.0 / fps,
+            "{start} {go}"
+        );
+        at(&mut h, go);
+        assert!(marked(&h, i), "cue {i} at {go}");
+    }
+}
+
+#[test]
+fn captions_tab_marks_only_what_is_on_screen_and_holds_its_place_between() {
+    let mut h = open(vm(ready(cues(40))));
+    at(&mut h, 20.5);
+    assert!(marked(&h, 10) && !marked(&h, 9) && !marked(&h, 11));
+    steady(&h, 10);
+    let held = depth(&h, 10);
+    // Between cue 10 and cue 11 nothing is on screen: no mark, and no move.
+    at(&mut h, 21.7);
+    assert!(!marked(&h, 10) && !marked(&h, 11));
+    assert!((depth(&h, 10) - held).abs() < 0.5);
+}
+
+#[test]
+fn captions_tab_follows_during_play_and_glides() {
+    let mut h = open(vm(ready(cues(40))));
+    h.state_mut().vm.transport.playing = true;
+    at(&mut h, 30.0);
+    steady(&h, 15);
+    let before = depth(&h, 16);
+    h.state_mut().vm.transport.position = 32.0;
+    h.step();
+    let during = depth(&h, 16);
+    h.run_steps(60);
+    let after = depth(&h, 16);
+    steady(&h, 16);
+    assert!(
+        after < during && during < before,
+        "it moves over frames: {before} {during} {after}"
+    );
+    assert!(marked(&h, 16));
+}
+
+#[test]
+fn captions_tab_jumps_over_a_long_seek() {
+    let mut h = open(vm(ready(cues(500))));
+    h.state_mut().vm.transport.position = 700.0;
+    h.step();
+    h.step();
+    steady(&h, 350);
+}
+
+#[test]
+fn captions_tab_hand_scroll_stops_following_until_play() {
+    let mut h = open(vm(ready(cues(100))));
+    at(&mut h, 60.0);
+    steady(&h, 30);
+    wheel(&mut h, -30.0);
+    let scrolled = depth(&h, 30);
+    assert!(scrolled < list_rect(&h).height() / 3.0 - 15.0, "{scrolled}");
+    // A seek while paused does not take the list back.
+    at(&mut h, 64.0);
+    assert!((depth(&h, 30) - scrolled).abs() < 0.5);
+    h.state_mut().vm.transport.playing = true;
+    h.run();
+    steady(&h, 32);
+}
+
+#[test]
+fn captions_tab_press_on_a_cue_follows_again() {
+    let mut h = open(vm(ready(cues(100))));
+    at(&mut h, 60.0);
+    wheel(&mut h, -30.0);
+    h.get_by_label(&row_label(&h, 34, 68.0)).click();
+    h.run_steps(10);
+    assert_eq!(h.state().actions, [Action::SeekTo(68.0)]);
+    at(&mut h, 68.0);
+    steady(&h, 34);
+}
+
+#[test]
+fn captions_tab_new_track_and_reopened_tab_follow_again() {
+    let mut h = open(vm(ready(cues(100))));
+    at(&mut h, 60.0);
+    wheel(&mut h, -30.0);
+    h.state_mut().vm.tabs.captions = ready(cues(100));
+    h.run();
+    steady(&h, 30);
+    wheel(&mut h, -30.0);
+    h.state_mut().view.tab = Tab::Audio;
+    h.run();
+    h.state_mut().view.tab = Tab::Captions;
+    h.run();
+    steady(&h, 30);
+}
+
+#[test]
+fn captions_tab_large_list_lays_out_only_the_rows_in_view() {
+    let mut h = open(vm(ready(cues(20_000))));
+    at(&mut h, 30_000.0);
+    steady(&h, 15_000);
+    assert!(marked(&h, 15_000));
+    let rows = texts(&h).iter().filter(|t| t.starts_with("cue ")).count();
+    assert!(rows > 3 && rows < 40, "{rows} rows laid out");
+}
+
+#[test]
+fn captions_tab_settled_and_paused_asks_for_no_repaint() {
+    let mut h = open(vm(ready(cues(100))));
+    at(&mut h, 60.0);
+    h.run_steps(5);
+    h.step();
+    assert!(!h.ctx.has_requested_repaint());
+}
+
+#[test]
+fn captions_tab_rows_stay_inside_the_list_at_1280_by_720() {
+    let mut list = cues(30);
+    for c in &mut list {
+        c.text = "A long caption line that has to wrap inside the right column, \
+                  and then to wrap once more because it goes on and on.\n- Who?"
+            .into();
+    }
+    let mut h = harness(vm(ready(list)), WINDOW, |r| r.tabs, tabs::show);
+    // The narrowest column the window can have at this size.
+    h.state_mut().view.tab = Tab::Captions;
+    h.run();
+    let area = list_rect(&h);
+    let mut rows: Vec<Rect> = text_rects(&h)
+        .into_iter()
+        .filter(|(t, r)| t.starts_with("A long") && area.intersects(*r))
+        .map(|(_, r)| r)
+        .collect();
+    assert!(rows.len() >= 2);
+    rows.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    for r in &rows {
+        assert!(
+            r.left() >= area.left() && r.right() <= area.right(),
+            "{r:?}"
+        );
+    }
+    for pair in rows.windows(2) {
+        assert!(pair[0].bottom() <= pair[1].top(), "{pair:?}");
+    }
+}
+
+#[test]
+fn captions_tab_states_with_no_list_say_why() {
+    for (state, want) in [
+        (CueList::NoCaptions, labels::NO_CAPTIONS),
+        (CueList::Live, labels::NO_CAPTIONS_LIVE),
+        (CueList::Bitmap, labels::BITMAP_CAPTIONS),
+        (CueList::Embedded, labels::EMBEDDED_CAPTIONS),
+        (CueList::NotSupported, labels::NOT_SUPPORTED),
+        (CueList::Reading, labels::READING_CAPTIONS),
+        (
+            CueList::Failed("bad data".into()),
+            labels::CANNOT_READ_CAPTIONS,
+        ),
+        (CueList::Empty, labels::NO_CUES),
+    ] {
+        let h = open(vm(state.clone()));
+        assert!(painted(&h, want).is_some(), "{state:?}: {:?}", texts(&h));
+    }
+}
+
+#[test]
+fn captions_tab_buttons_read_or_open_a_caption_file() {
+    for (state, button, action) in [
+        (CueList::NotRead, labels::READ_CAPTIONS, Action::ReadCues),
+        (
+            CueList::NoCaptions,
+            labels::OPEN_CAPTION_FILE,
+            Action::OpenCaptionsDialog,
+        ),
+    ] {
+        let mut h = open(vm(state));
+        h.get_by_label(button).click();
+        h.run();
+        assert_eq!(h.state().actions, [action]);
+    }
+}

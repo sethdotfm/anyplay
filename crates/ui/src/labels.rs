@@ -531,6 +531,14 @@ labels! {
         // The thin space between two spaces is SEPARATOR: the rule plugin draws a vertical rule there.
         CAPTION_TRACK_HEAD = "CAPTIONS {n}  \u{2009}  {s}";
         CC_TAG = "CC {n}";
+        // The CAPTIONS tab (SPEC 7.19).
+        NO_CAPTIONS = "NO CAPTIONS";
+        NO_CAPTIONS_LIVE = "NO CAPTIONS IN LIVE MODE";
+        BITMAP_CAPTIONS = "BITMAP CAPTIONS HAVE NO TEXT";
+        EMBEDDED_CAPTIONS = "NO LIST FOR EMBEDDED CAPTIONS";
+        READ_CAPTIONS = "READ CAPTIONS";
+        READING_CAPTIONS = "READING CAPTIONS";
+        CANNOT_READ_CAPTIONS = "CANNOT READ CAPTIONS";
         SHOW_OR_HIDE_CAPTIONS = "SHOW OR HIDE CAPTIONS";
         NEXT_CAPTION_TRACK = "NEXT CAPTION TRACK";
         KEY_C = "C";

@@ -4,7 +4,10 @@
 use anyplay_jobs::CancelToken;
 use anyplay_meters::graph::AudioTrack;
 use anyplay_meters::scan::{LoudnessScan, ScanError, ScanOutcome, ScanRequest, run_loudness_scan};
-use anyplay_probe::{CropRect, MediaInfo, PacketScan, ProbeError, parse_bbox, scan_packets_range};
+use anyplay_probe::{
+    CaptionFormat, CropRect, Cue, MediaInfo, PacketScan, ProbeError, parse_bbox, read_cues,
+    scan_packets_range,
+};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
@@ -49,6 +52,16 @@ pub trait Tools: Send + Sync {
         _cancel: &CancelToken,
     ) -> Result<Option<CropRect>, ProbeError> {
         Ok(None)
+    }
+    /// The cues of one caption track: `stream` in `file`, or the first one of a sidecar.
+    fn cues(
+        &self,
+        _file: &Path,
+        _stream: Option<u32>,
+        _format: CaptionFormat,
+        _cancel: &CancelToken,
+    ) -> Result<Vec<Cue>, ProbeError> {
+        Err(ProbeError::ToolNotFound { tried: Vec::new() })
     }
 }
 
@@ -131,6 +144,16 @@ impl Tools for RealTools {
             cancel,
             progress,
         )
+    }
+
+    fn cues(
+        &self,
+        file: &Path,
+        stream: Option<u32>,
+        format: CaptionFormat,
+        cancel: &CancelToken,
+    ) -> Result<Vec<Cue>, ProbeError> {
+        read_cues(self.ffprobe()?, file, stream, format, cancel)
     }
 
     fn crop(

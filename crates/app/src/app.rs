@@ -17,7 +17,7 @@ use anyplay_ui::fonts;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
     AccessWait, AlphaView, Build, FactId, FactTag, Fault, FaultKind, Field, Level, Mark, Picture,
-    Row, Session as UiSession, TopBar, Transport as UiTransport, ViewModel,
+    Row, Session as UiSession, Tab, TopBar, Transport as UiTransport, ViewModel,
 };
 use anyplay_ui::shell::Shell;
 use anyplay_ui::theme;
@@ -760,6 +760,13 @@ impl AnyPlay {
         self.surface.request_redraw();
     }
 
+    /// A track picked while the CAPTIONS tab shows asks for its cues.
+    fn caption_picked(&mut self) {
+        if self.shell.view.tab == Tab::Captions {
+            self.session.ask_cues();
+        }
+    }
+
     fn act(&mut self, ctx: &egui::Context, action: Action) {
         match action {
             Action::OpenFileDialog => {
@@ -910,7 +917,10 @@ impl AnyPlay {
                 self.lut_changed();
             }
             Action::ToggleCaptions => self.session.toggle_captions(),
-            Action::NextCaptionTrack => self.session.next_caption_track(),
+            Action::NextCaptionTrack => {
+                self.session.next_caption_track();
+                self.caption_picked();
+            }
             // A refused change (live, a job running, one track) leaves everything as it is.
             Action::PickAudioTrack(pick) => {
                 let _ = self.session.pick_audio_track(pick);
@@ -919,7 +929,11 @@ impl AnyPlay {
                 let _ = self.session.next_audio_track();
             }
             Action::ShowCaptions(on) => self.session.show_captions(on),
-            Action::SelectCaptionTrack(sid) => self.session.select_caption_track(sid),
+            Action::SelectCaptionTrack(sid) => {
+                self.session.select_caption_track(sid);
+                self.caption_picked();
+            }
+            Action::ShowTab(Tab::Captions) | Action::ReadCues => self.session.ask_cues(),
             Action::OpenCaptionsDialog => self.captions_dialog.open_with(crate::captions::pick),
             Action::ClearLut => {
                 self.lut.clear();
@@ -1275,6 +1289,8 @@ impl eframe::App for AnyPlay {
         vm.tabs.color.lut = self.lut.name();
         vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         vm.picture.guides = self.guides;
+        let cue_tab = self.shell.view.tab == Tab::Captions && !vm.fullscreen;
+        vm.tabs.captions = self.session.cue_list(cue_tab);
         // mpv shows the first video track.
         let video = self
             .session
@@ -1351,10 +1367,11 @@ impl eframe::App for AnyPlay {
             self.lut.load(&path);
             self.lut_changed();
         }
-        if let Some(path) = self.captions_dialog.poll(&ctx)
-            && let Err(e) = self.session.add_captions(&path)
-        {
-            eprintln!("open captions: {e}");
+        if let Some(path) = self.captions_dialog.poll(&ctx) {
+            match self.session.add_captions(&path) {
+                Ok(()) => self.caption_picked(),
+                Err(e) => eprintln!("open captions: {e}"),
+            }
         }
         self.check_exit(&ctx);
         self.screenshot(&ctx);

@@ -3,8 +3,10 @@
 
 mod audio;
 mod captions;
+mod cea608;
 mod codec;
 mod color;
+mod cues;
 mod formats;
 mod geometry;
 mod language;
@@ -20,6 +22,7 @@ pub use audio::*;
 pub use captions::*;
 pub use codec::*;
 pub use color::*;
+pub use cues::*;
 pub use formats::*;
 pub use geometry::*;
 pub use language::*;

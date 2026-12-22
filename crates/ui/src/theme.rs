@@ -762,7 +762,7 @@ pub const ALARM_ENTRY_GAP: f32 = SPACE_4;
 pub const TAB_LINE_HEIGHT: f32 = 2.0;
 /// The tab strip, divider included.
 pub const TAB_H: f32 = 40.0;
-/// Each side of a tab label. The spare strip width is shared on top of it.
+/// Each side of a tab label, less in a narrow column. The spare strip width is shared on top of it.
 pub const TAB_PAD_X: f32 = 10.0;
 pub const TIMELINE_HEIGHT: f32 = 44.0;
 /// Free strip above the track, for the tags and the IN and OUT caps.

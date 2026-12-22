@@ -2,6 +2,7 @@
 //! (selected tab and mode, FIND text, open menus). Each field names the SPEC section it serves.
 
 use crate::labels;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Session {
@@ -44,16 +45,18 @@ pub enum Tab {
     Color,
     Metadata,
     Scopes,
+    Captions,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] = [
+    pub const ALL: [Tab; 7] = [
         Tab::File,
         Tab::Video,
         Tab::Audio,
         Tab::Color,
         Tab::Metadata,
         Tab::Scopes,
+        Tab::Captions,
     ];
 
     pub fn label(self) -> &'static str {
@@ -64,6 +67,7 @@ impl Tab {
             Tab::Color => labels::TAB_COLOR,
             Tab::Metadata => labels::TAB_METADATA,
             Tab::Scopes => labels::TAB_SCOPES,
+            Tab::Captions => labels::CAPTIONS_NAME,
         }
     }
 }
@@ -782,6 +786,65 @@ pub struct CaptionsView {
     pub enabled: bool,
 }
 
+/// One caption of the CAPTIONS tab. Times are seconds of play, as `Transport::position`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cue {
+    pub start: f64,
+    pub end: f64,
+    /// Lines are split with `\n`.
+    pub text: String,
+}
+
+/// The cues of one track in time order. Shared, and equal only to itself: a file can have
+/// thousands of cues, and a view model is compared and cloned each frame.
+#[derive(Clone, Debug)]
+pub struct Cues(Arc<[Cue]>);
+
+impl Cues {
+    pub fn new(cues: Vec<Cue>) -> Self {
+        Self(cues.into())
+    }
+
+    /// Changes with the list, for state that belongs to one list.
+    pub fn id(&self) -> usize {
+        self.0.as_ptr() as usize
+    }
+}
+
+impl std::ops::Deref for Cues {
+    type Target = [Cue];
+    fn deref(&self) -> &[Cue] {
+        &self.0
+    }
+}
+
+impl PartialEq for Cues {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// What the CAPTIONS tab shows for the selected track (SPEC 7.19).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum CueList {
+    #[default]
+    NoCaptions,
+    Live,
+    /// The track is pictures of text.
+    Bitmap,
+    /// 608/708 in the video frames: the player learns each caption only as it plays.
+    Embedded,
+    NotSupported,
+    /// The track is in the file, and the operator has not asked for a read of it.
+    NotRead,
+    Reading,
+    /// The tool's last error line, which can be empty.
+    Failed(String),
+    /// The track has no captions.
+    Empty,
+    Ready(Cues),
+}
+
 /// How the meter bars move (SPEC 6.2). The meters crate has the rules; this is the operator's choice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 pub enum Ballistics {
@@ -1302,6 +1365,7 @@ pub struct Tabs {
     pub audio: AudioTab,
     pub color: ColorTab,
     pub metadata: MetadataTab,
+    pub captions: CueList,
 }
 
 /// ANALYZE FILE (SPEC 7.8, 8).

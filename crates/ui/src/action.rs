@@ -67,6 +67,8 @@ pub enum Action {
     SetVolume(f32),
     /// The UI also switches its own tab.
     ShowTab(Tab),
+    /// Read the cues of a track that is in the file, on the CAPTIONS tab.
+    ReadCues,
     AnalyzeFile,
     /// Only IN to OUT. The row is off with no range.
     AnalyzeRange,

@@ -3,6 +3,7 @@
 
 use crate::audio::{AudioCmd, AudioSnapshot, AudioState, AudioView, LiveClock};
 use crate::audio_track::{ActiveTracks, Refused, TrackFacts};
+use crate::cue_list::CueSource;
 use crate::faults::{self, DropLog, FaultInputs, PlayerFault};
 use crate::info::{self, Facts};
 use crate::live::{self, Capture, Memory, Selection};
@@ -18,8 +19,8 @@ use anyplay_probe::{MediaInfo, start_timecode};
 use anyplay_stream::StreamSpec;
 use anyplay_ui::action::Action;
 use anyplay_ui::model::{
-    CaptionsView, FactStrip, FactTag, Fault, FaultEvent, FaultKind, Job, Mark, Range, Selector,
-    Tabs,
+    CaptionsView, CueList, FactStrip, FactTag, Fault, FaultEvent, FaultKind, Job, Mark, Range,
+    Selector, Tabs,
 };
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -303,6 +304,10 @@ pub struct Session {
     captions: crate::captions::CaptionState,
     /// The `sid` and visibility that the player has, so a change goes out once.
     captions_sent: Option<(Option<u32>, bool)>,
+    /// The cues the CAPTIONS tab read.
+    cues: crate::cue_list::CueCache,
+    /// The operator asked for the cues of this file, so the job may read the container.
+    cues_asked: bool,
     /// The active audio track of the open file. Not saved: a new open picks the default again.
     tracks: ActiveTracks,
     /// The active track when the last ANALYZE started: its results keep this name.
@@ -453,6 +458,8 @@ impl Session {
             },
             captions: crate::captions::CaptionState::default(),
             captions_sent: None,
+            cues: Default::default(),
+            cues_asked: false,
             tracks: ActiveTracks::default(),
             measure_track: None,
         }
@@ -827,12 +834,15 @@ impl Session {
         // Dropping the probe and the jobs kills their children and waits for them.
         let (header, measure) = (self.header.take(), self.measure.take());
         let photo_header = self.photo.header.take();
+        let cues = std::mem::take(&mut self.cues);
+        self.cues_asked = false;
         let player = self.player.take();
         let handle = crate::release::run(
             move || {
                 drop(header);
                 drop(photo_header);
                 drop(measure);
+                drop(cues);
             },
             player,
             || self.drop_results(),
@@ -960,6 +970,7 @@ impl Session {
     pub fn poll(&mut self) -> bool {
         let mut changed = self.poll_info();
         changed |= self.poll_access();
+        changed |= self.cues.poll();
         changed |= self.poll_player();
         changed | self.check_opening(Instant::now())
     }
@@ -1194,6 +1205,77 @@ impl Session {
 
     pub fn caption_state(&self) -> &crate::captions::CaptionState {
         &self.captions
+    }
+
+    /// The operator opened the CAPTIONS tab, or picked a track while it shows: the cues of an
+    /// embedded track may be read from now to the next open.
+    pub fn ask_cues(&mut self) {
+        self.cues_asked = true;
+        self.cues.retry();
+    }
+
+    /// What the CAPTIONS tab lists: the cues of the selected track, also while captions are off.
+    /// `shows` starts the job. A sidecar is a small text file and reads at once; a track in the
+    /// file needs the whole file, so it waits for `ask_cues`.
+    pub fn cue_list(&mut self, shows: bool) -> CueList {
+        if self.is_live() {
+            return CueList::Live;
+        }
+        self.sync_captions();
+        let tracks = self.caption_tracks();
+        let Some(track) = self
+            .captions
+            .mpv()
+            .0
+            .and_then(|sid| tracks.iter().find(|t| t.id == sid))
+        else {
+            return CueList::NoCaptions;
+        };
+        let Some(format) = track.format else {
+            return CueList::NotSupported;
+        };
+        if format.is_bitmap() {
+            return CueList::Bitmap;
+        }
+        if !anyplay_probe::has_cue_text(format) {
+            return CueList::Embedded;
+        }
+        let (source, base) = match (&track.path, track.stream, self.path()) {
+            // A sidecar counts from its own zero, as the player shows it.
+            (Some(sidecar), _, _) => (
+                CueSource {
+                    file: sidecar.into(),
+                    stream: None,
+                },
+                0.0,
+            ),
+            (None, Some(stream), Some(file)) => (
+                CueSource {
+                    file: file.to_path_buf(),
+                    stream: Some(stream),
+                },
+                // ffprobe gives container times; playback counts from the container start.
+                self.media
+                    .as_ref()
+                    .and_then(|m| m.container.start_time_secs)
+                    .unwrap_or(0.0),
+            ),
+            _ => return CueList::Embedded,
+        };
+        if let Some(list) = self.cues.get(&source) {
+            return list;
+        }
+        let sidecar = source.stream.is_none();
+        if !shows || !(sidecar || self.cues_asked) {
+            return CueList::NotRead;
+        }
+        // The start time of the file comes with the header probe.
+        if !sidecar && self.media.is_none() && !self.probe_failed {
+            return CueList::Reading;
+        }
+        self.cues
+            .start(self.tools.clone(), source, format, base, self.wake.clone());
+        CueList::Reading
     }
 
     /// The CAPTIONS section and the CC tag. `timecode` makes file timecode from container seconds.

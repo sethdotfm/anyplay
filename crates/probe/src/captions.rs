@@ -143,6 +143,8 @@ pub struct CaptionTrack {
     pub channel: Option<String>,
     /// The file name of a sidecar track.
     pub sidecar: Option<String>,
+    /// The full path of a sidecar track, to read its cues.
+    pub path: Option<String>,
 }
 
 /// A 608 channel or 708 service named in a title, such as `CC3` or `Service 2`.
@@ -185,6 +187,7 @@ pub fn caption_tracks(info: &MediaInfo) -> Vec<CaptionTrack> {
                 title,
                 disposition: t.flags(),
                 sidecar: None,
+                path: None,
             }
         })
         .collect()
@@ -203,15 +206,12 @@ pub fn caption_tracks_from_mpv(json: &str) -> Vec<CaptionTrack> {
             let flag = |k: &str| t.get(k).and_then(Value::as_bool).unwrap_or(false);
             let id = u32::try_from(t.get("id")?.as_u64()?).ok()?;
             let codec = text("codec").unwrap_or_default();
-            let sidecar = flag("external")
+            let path = flag("external")
                 .then(|| text("external-filename"))
-                .flatten()
-                .map(|p| {
-                    p.rsplit(['/', '\\'])
-                        .next()
-                        .unwrap_or(p.as_str())
-                        .to_owned()
-                });
+                .flatten();
+            let sidecar = path
+                .as_deref()
+                .map(|p| p.rsplit(['/', '\\']).next().unwrap_or(p).to_owned());
             let by_ext = sidecar
                 .as_deref()
                 .and_then(|n| n.rsplit_once('.'))
@@ -236,6 +236,7 @@ pub fn caption_tracks_from_mpv(json: &str) -> Vec<CaptionTrack> {
                     forced: flag("forced"),
                 },
                 sidecar,
+                path,
             })
         })
         .collect()
