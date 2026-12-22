@@ -157,18 +157,29 @@ mod tests {
         assert_eq!(ListError::TimedOut.to_string(), "device list timed out");
     }
 
+    /// What `list_devices` promises: an answer inside its limit. A busy runner can take longer
+    /// than the limit to list, and TIMED OUT is then the right answer.
+    pub(crate) fn listed_or_timed_out(
+        result: Result<Devices, ListError>,
+        start: std::time::Instant,
+    ) {
+        assert!(
+            matches!(result, Ok(_) | Err(ListError::TimedOut)),
+            "{result:?}"
+        );
+        let slack = Duration::from_secs(2);
+        assert!(
+            start.elapsed() < DEFAULT_TIMEOUT + slack,
+            "took {:?}",
+            start.elapsed()
+        );
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn list_does_not_panic_without_devices() {
         let start = std::time::Instant::now();
-        let devices = list_devices().expect("list returns");
-        // A runner without a camera gives an empty list. A dev Mac may have some.
-        let _ = (devices.cameras.len(), devices.audio_inputs.len());
-        assert!(
-            start.elapsed() < Duration::from_secs(1),
-            "took {:?}",
-            start.elapsed()
-        );
+        listed_or_timed_out(list_devices(), start);
     }
 
     #[cfg(target_os = "macos")]

@@ -376,9 +376,10 @@ fn top_bar_fits_at_1280_with_the_alpha_switch() {
     let settings = rect_of(&h, labels::SETTINGS);
     assert!(open.right() < close.left());
     assert!(close.right() < name_rect.left());
-    assert!(switch.right() < fullscreen.left());
-    assert!(fullscreen.right() < settings.left());
-    assert!(settings.right() <= bar_rect.right());
+    assert!(switch.right() < settings.left());
+    assert!(settings.right() < fullscreen.left());
+    // FULLSCREEN is in the corner.
+    assert_eq!(fullscreen.right(), bar_rect.right() - theme::SPACE_5);
 
     // Without alpha the same name has more room.
     vm.picture.alpha = false;

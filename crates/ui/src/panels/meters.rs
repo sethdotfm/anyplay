@@ -70,8 +70,8 @@ pub struct Layout {
 }
 
 /// Height of the fader track, and of its handle.
-const VOLUME_TRACK_H: f32 = 4.0;
-const VOLUME_HANDLE_W: f32 = 6.0;
+pub const VOLUME_TRACK_H: f32 = 4.0;
+pub const VOLUME_HANDLE_W: f32 = 6.0;
 /// The handle grows by this much while the pointer is on the fader, and again while it is held.
 const VOLUME_HANDLE_GROW: f32 = 2.0;
 /// Opacity of the wash over a strip cell or a clipped bar under the pointer, and while pressed.

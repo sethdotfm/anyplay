@@ -70,11 +70,11 @@ fn alpha_view_switch_is_in_the_top_bar() {
     let span = span.unwrap();
     let top = regions().top_bar;
     assert!(top.contains_rect(span), "{span:?} not in {top:?}");
-    // At the right, before FULLSCREEN and SETTINGS.
+    // At the right, before SETTINGS and FULLSCREEN.
     let fullscreen = h.get_by_label(labels::FULLSCREEN).rect();
     let settings = h.get_by_label(labels::SETTINGS).rect();
-    assert!(span.right() < fullscreen.left(), "{span:?} {fullscreen:?}");
-    assert!(fullscreen.right() < settings.left());
+    assert!(span.right() < settings.left(), "{span:?} {settings:?}");
+    assert!(settings.right() < fullscreen.left());
     let close = h.get_by_label(labels::CLOSE).rect();
     assert!(span.left() > close.right());
     // The name stops before the switch.

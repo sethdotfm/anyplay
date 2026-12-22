@@ -61,6 +61,14 @@ fetch_git() { # name -> clones the pinned tag into $WORK/src/<name> and checks i
   [ "$(git -C "$src" rev-parse HEAD)" = "$want" ] || { echo "$name commit mismatch"; exit 1; }
 }
 
+patch_mpv() { # source dir : a patch that is in already is skipped, one that does not fit stops the build
+  local src="$1" name
+  while IFS= read -r name; do
+    if patch -p1 -R -s -f --dry-run -d "$src" <"$HERE/patches/$name" >/dev/null 2>&1; then continue; fi
+    patch -p1 -N -s -d "$src" <"$HERE/patches/$name"
+  done < <(toml mpv.patches)
+}
+
 # libsrt is shared and carries mbedTLS inside, so its .pc must not hand the static mbedTLS
 # and the C++ runtime to FFmpeg's link (pkg-config --static reads Libs.private).
 drop_private_libs() { # name

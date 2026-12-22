@@ -98,3 +98,91 @@ channels = [{ freq = 100.0, freq_step = 100.0, level_dbfs = -40.0, level_step_db
 [[file]]
 name = "no_audio.mp4"
 args = ["-c:v", "mpeg4", "-q:v", "5", "-pix_fmt", "yuv420p"]
+
+# Audio tracks (SPEC 6.1): two languages with different levels, untagged and `und` languages,
+# a forced flag, and 12 mono tracks with no tags (the many-mono case).
+[[file]]
+name = "audio_two_langs.mkv"
+args = ["-c:v", "mpeg4", "-q:v", "5", "-pix_fmt", "yuv420p", "-c:a", "pcm_s24le"]
+
+[[file.track]]
+layout = "stereo"
+language = "eng"
+title = "English"
+default = true
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+[[file.track]]
+layout = "stereo"
+language = "fre"
+title = "Francais"
+channels = [{ freq = 440.0, level_dbfs = -30.0, count = 2 }]
+
+[[file]]
+name = "audio_untagged.mkv"
+args = ["-c:v", "mpeg4", "-q:v", "5", "-pix_fmt", "yuv420p", "-c:a", "pcm_s24le"]
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+[[file.track]]
+layout = "stereo"
+language = "und"
+channels = [{ freq = 500.0, level_dbfs = -24.0, count = 2 }]
+
+[[file]]
+name = "audio_forced.mkv"
+args = ["-c:v", "mpeg4", "-q:v", "5", "-pix_fmt", "yuv420p", "-c:a", "pcm_s24le"]
+
+[[file.track]]
+layout = "stereo"
+language = "eng"
+default = true
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+[[file.track]]
+layout = "stereo"
+language = "eng"
+forced = true
+channels = [{ freq = 600.0, level_dbfs = -26.0, count = 2 }]
+
+[[file]]
+name = "audio_mono12.mov"
+args = ["-c:v", "mpeg4", "-q:v", "5", "-pix_fmt", "yuv420p", "-c:a", "pcm_s24le"]
+
+[[file.track]]
+channels = [{ freq = 200.0, level_dbfs = -40.0 }]
+
+[[file.track]]
+channels = [{ freq = 300.0, level_dbfs = -38.0 }]
+
+[[file.track]]
+channels = [{ freq = 400.0, level_dbfs = -36.0 }]
+
+[[file.track]]
+channels = [{ freq = 500.0, level_dbfs = -34.0 }]
+
+[[file.track]]
+channels = [{ freq = 600.0, level_dbfs = -32.0 }]
+
+[[file.track]]
+channels = [{ freq = 700.0, level_dbfs = -30.0 }]
+
+[[file.track]]
+channels = [{ freq = 800.0, level_dbfs = -28.0 }]
+
+[[file.track]]
+channels = [{ freq = 900.0, level_dbfs = -26.0 }]
+
+[[file.track]]
+channels = [{ freq = 1000.0, level_dbfs = -24.0 }]
+
+[[file.track]]
+channels = [{ freq = 1100.0, level_dbfs = -22.0 }]
+
+[[file.track]]
+channels = [{ freq = 1200.0, level_dbfs = -20.0 }]
+
+[[file.track]]
+channels = [{ freq = 1300.0, level_dbfs = -18.0 }]

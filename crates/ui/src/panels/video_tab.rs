@@ -1,11 +1,98 @@
 //! The VIDEO tab: one block of rows for each video track, then decode, frames missing in the file and frames the player dropped.
 
+use crate::action::Action;
 use crate::labels;
-use crate::model::VideoTrack;
+use crate::model::{CaptionRow, CaptionsView, VideoTrack};
 use crate::panels::tabs::scrolled;
 use crate::shell::Cx;
+use crate::theme;
+use crate::widgets::button::{Button, Size};
 use crate::widgets::readout_table::{self, Cell, Line, Tone};
-use egui::{Rect, Ui};
+use crate::widgets::{at, font};
+use egui::{Align, Context, Id, Rect, Sense, Ui, vec2};
+
+/// Set by a press on the CC tag of the fact strip: the next frame of this tab scrolls to CAPTIONS.
+fn scroll_id() -> Id {
+    Id::NULL.with("video_tab_scroll_to_captions")
+}
+
+/// Asks the VIDEO tab to bring the CAPTIONS section into view.
+pub fn request_captions(ctx: &Context) {
+    ctx.data_mut(|d| d.insert_temp(scroll_id(), true));
+}
+
+/// True while a scroll to CAPTIONS waits for the tab to draw.
+pub fn captions_requested(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(scroll_id()).unwrap_or(false))
+}
+
+fn caption_line(row: &CaptionRow) -> Line {
+    let cell = Cell::from_field(&row.value);
+    let cell = match row.tag {
+        Some(tag) => cell.tagged(tag),
+        None => cell,
+    };
+    Line::new(row.name, vec![cell])
+}
+
+/// `readout_table::caption`, or the same room with nothing painted when it is off screen.
+fn caption_line_head(ui: &mut Ui, text: &str) -> Rect {
+    let h = ui
+        .painter()
+        .layout_no_wrap(
+            text.to_owned(),
+            font(&theme::LABEL),
+            theme::now().text_muted,
+        )
+        .size()
+        .y
+        + theme::SPACE_2
+        + theme::SPACE_5;
+    let next = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), h));
+    if ui.is_rect_visible(next) {
+        readout_table::caption(ui, text)
+    } else {
+        ui.allocate_exact_size(next.size(), Sense::hover()).0
+    }
+}
+
+/// The CAPTIONS section: the facts of each caption track, and OPEN CAPTION FILE, which the top bar
+/// cannot offer for a file with no captions. The pick is in the top bar.
+fn captions(ui: &mut Ui, cx: &mut Cx) {
+    let view: &CaptionsView = &cx.vm.tabs.video.captions;
+    // A camera or a stream has no caption tracks and takes no caption file.
+    if !view.enabled {
+        return;
+    }
+    let head = caption_line_head(ui, labels::CAPTIONS_NAME);
+    if captions_requested(ui.ctx()) {
+        ui.scroll_to_rect(head, Some(Align::Min));
+        ui.ctx().data_mut(|d| d.remove::<bool>(scroll_id()));
+    }
+    for track in &view.tracks {
+        caption_line_head(ui, &track.heading);
+        let lines: Vec<Line> = track.rows.iter().map(caption_line).collect();
+        readout_table::show(ui, &lines);
+        if view.analyzed {
+            caption_line_head(ui, labels::ANALYZED);
+        }
+        let cues: Vec<Line> = track.cue_rows.iter().map(caption_line).collect();
+        readout_table::show(ui, &cues);
+    }
+    ui.add_space(theme::SPACE_4);
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), theme::CONTROL_H), Sense::hover());
+    let pressed = ui.is_rect_visible(rect)
+        && at(ui, rect, |ui| {
+            Button::new(labels::OPEN_CAPTION_FILE)
+                .size(Size::Compact)
+                .show(ui)
+                .pressed
+        });
+    if pressed {
+        cx.actions.push(Action::OpenCaptionsDialog);
+    }
+}
 
 /// The rows of one track, with the frame rate type after the frame rate.
 pub fn track_lines(track: &VideoTrack) -> Vec<Line> {
@@ -69,5 +156,6 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 ),
             ],
         );
+        captions(ui, cx);
     });
 }

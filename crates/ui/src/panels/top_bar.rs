@@ -1,10 +1,10 @@
-//! The top bar of SPEC 7.3: OPEN, CLOSE (EXIT with nothing open), name, summary, ALPHA VIEW,
-//! FULLSCREEN, SETTINGS. The settings are in their own panel.
+//! The top bar of SPEC 7.3: OPEN, CLOSE (EXIT with nothing open), name, summary, the caption
+//! selector, ALPHA VIEW, SETTINGS, FULLSCREEN. The settings are in their own panel.
 
 use crate::action::Action;
 use crate::labels;
 use crate::model::Session;
-use crate::panels::{alpha_view, settings_panel, stream_panel};
+use crate::panels::{alpha_view, caption_menu, settings_panel, stream_panel};
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::button::{Button, Icon, Size, caret_button, caret_width, compact_width};
@@ -65,29 +65,12 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         cx.actions.push(action);
     }
 
-    // SETTINGS at the right end. Its panel opens under it.
-    let settings_w = compact_width(ui, labels::SETTINGS);
-    let settings = row(rect.right() - pad - settings_w, settings_w);
-    let settings_open = cx.view.settings_open;
-    if at(ui, settings, |ui| {
-        Button::new(labels::SETTINGS)
-            .size(Size::Compact)
-            .selected(settings_open)
-            .show(ui)
-            .pressed
-    }) {
-        cx.view.settings_open = !settings_open;
-        cx.view.audio_output_open = false;
-        cx.view.output_open = false;
-    }
-    settings_panel::show(ui, cx, settings);
+    // The right end holds unlike controls, so the gap is wider than between OPEN and CLOSE.
+    let gap = theme::SPACE_5;
 
-    // FULLSCREEN, an icon beside SETTINGS. With nothing open there is nothing to show.
+    // FULLSCREEN, an icon in the corner. With nothing open there is nothing to show.
     let fullscreen_w = Size::Compact.height();
-    let fullscreen = row(
-        settings.left() - theme::SPACE_4 - fullscreen_w,
-        fullscreen_w,
-    );
+    let fullscreen = row(rect.right() - pad - fullscreen_w, fullscreen_w);
     let hint = format!("{}, {}", labels::KEY_F, labels::KEY_F11);
     if at(ui, fullscreen, |ui| {
         Button::new(labels::FULLSCREEN)
@@ -102,16 +85,44 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         cx.actions.push(Action::SetFullscreen(true));
     }
 
-    // ALPHA VIEW before FULLSCREEN, only for a track with alpha.
-    let mut right = fullscreen.left() - pad;
+    // SETTINGS beside it. Its panel opens under it, out to the end of the bar.
+    let settings_w = compact_width(ui, labels::SETTINGS);
+    let settings = row(fullscreen.left() - gap - settings_w, settings_w);
+    let settings_open = cx.view.settings_open;
+    if at(ui, settings, |ui| {
+        Button::new(labels::SETTINGS)
+            .size(Size::Compact)
+            .selected(settings_open)
+            .show(ui)
+            .pressed
+    }) {
+        cx.view.settings_open = !settings_open;
+        cx.view.audio_output_open = false;
+        cx.view.output_open = false;
+    }
+    settings_panel::show(ui, cx, settings, fullscreen.right());
+
+    // ALPHA VIEW before SETTINGS, only for a track with alpha.
+    let mut group = settings.left();
     if alpha_view::switch_shows(cx.vm) {
         let switch = row(
-            fullscreen.left() - theme::SPACE_4 - theme::ALPHA_VIEW_WIDTH,
+            settings.left() - gap - theme::ALPHA_VIEW_WIDTH,
             theme::ALPHA_VIEW_WIDTH,
         );
         alpha_view::switch(ui, cx, switch);
-        right = switch.left() - pad;
+        group = switch.left();
     }
+
+    // The caption selector beside it, only for a file with caption tracks.
+    if caption_menu::shows(cx.vm) {
+        let w = caption_menu::width(ui, cx.vm);
+        let selector = row(group - gap - w, w);
+        caption_menu::show(ui, cx, selector);
+        group = selector.left();
+    } else {
+        cx.view.caption_menu = false;
+    }
+    let right = group - pad;
 
     // The name, summary and notice take the width that is left after CLOSE.
     let notice = cx.vm.top_bar.notice.clone();

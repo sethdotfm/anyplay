@@ -424,3 +424,35 @@ fn fact_cells_keep_their_padding() {
         assert!(at(labels::FRAME_SIZE).right() < tag.left());
     }
 }
+
+#[test]
+fn fact_strip_draws_a_rule_between_two_tags() {
+    // The x of each vertical rule in the caption row of CODEC.
+    let rules = |tags: &[FactTag]| -> (Vec<f32>, Vec<(String, egui::Rect)>) {
+        let facts = FactStrip {
+            cells: vec![cell(FactId::Codec, "ProRes 4444", tags)],
+        };
+        let h = strip(file_with(facts), W1280);
+        let codec = fact_strip::cell_rects(region(W1280).fact_strip)[0].shrink(4.0);
+        let xs = shapes(&h)
+            .into_iter()
+            .filter_map(|s| match s {
+                egui::Shape::LineSegment { points: [a, b], .. }
+                    if a.x == b.x && codec.contains(*a) && codec.contains(*b) =>
+                {
+                    Some(a.x)
+                }
+                _ => None,
+            })
+            .collect();
+        (xs, text_rects(&h))
+    };
+    let alpha = FactTag::new(labels::ALPHA);
+    let cc = FactTag::cc(2).unwrap();
+    let (xs, texts) = rules(&[alpha.clone(), cc]);
+    let rect = |t: &str| texts.iter().find(|(x, _)| x == t).unwrap().1;
+    assert_eq!(xs.len(), 1, "{xs:?}");
+    assert!(rect(labels::ALPHA).right() < xs[0] && xs[0] < rect("CC 2").left());
+    // One tag has nothing to be divided from.
+    assert!(rules(&[alpha]).0.is_empty());
+}

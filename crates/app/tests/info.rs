@@ -124,6 +124,7 @@ fn scan(gaps: &[FrameGap]) -> PacketScan {
                 untimed_frames: 0,
                 gaps: gaps.to_vec(),
             }),
+            cues: None,
         }],
         bad_lines: 0,
     }

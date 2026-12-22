@@ -9,8 +9,8 @@ use anyplay_meters::parse::{
 };
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    Audio, Channel, EventData, EventKind, Fault, FaultEvent, FaultKind, Loudness, Side,
-    Track as UiTrack,
+    ActiveTrack, Audio, Channel, EventData, EventKind, Fault, FaultEvent, FaultKind, Loudness,
+    Side, Track as UiTrack,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,7 +50,14 @@ pub enum AudioCmd {
     /// Restart the loudness stages so INTEGRATED and TRUE PEAK count from here. A seek does it
     /// already, so only a point move or a pass through IN by play asks for it.
     RestartLoudness,
+    /// The active track: the tap starts again on it, or on all tracks (SPEC 6.1).
+    SetTrack(ActiveTrack),
 }
+
+/// Momentary loudness needs this much playback after a change of track (its window).
+pub const MOMENTARY_WINDOW_S: f64 = 0.4;
+/// Short-term loudness needs this much.
+pub const SHORT_TERM_WINDOW_S: f64 = 3.0;
 
 /// mpv's `volume` in percent for a gain in dB. mpv applies `(volume / 100)^3` as amplitude, so
 /// the percent that gives `db` is `100 * 10^(db / 60)`. 100 is no gain and the fader never goes above it.
@@ -103,6 +110,14 @@ pub struct AudioState {
     /// The clip time of each channel in the last view, so a clear can keep its timeline mark.
     clip_times: Vec<Option<f64>>,
     cleared_clips: Vec<f64>,
+    /// The active track. `None` shows every track, as with ALL TRACKS.
+    pick: Option<ActiveTrack>,
+    /// The playhead at the last change of track: the loudness windows fill again from there.
+    changed_at: Option<f64>,
+    /// Meter events of the tracks played before a change: history of this session until RESET.
+    kept_events: Vec<FaultEvent>,
+    /// Meter events of the last view, kept by a change.
+    last_events: Vec<FaultEvent>,
 }
 
 impl AudioState {
@@ -159,6 +174,30 @@ impl AudioState {
         self.true_peak_at = None;
         self.true_peak_max = 0.0;
         self.cleared_clips.clear();
+        self.kept_events.clear();
+        self.last_events.clear();
+    }
+
+    /// The active track at open. No reset: nothing was measured yet.
+    pub fn set_active(&mut self, pick: Option<ActiveTrack>) {
+        self.pick = pick;
+    }
+
+    pub fn active(&self) -> Option<ActiveTrack> {
+        self.pick
+    }
+
+    /// A change of the active track at playhead `position`: the channels are a new set, so the
+    /// meters, the latched true peak and the monitor patching start again (as RESET), and the
+    /// loudness counts from here. Clip and no-signal events stay in the record.
+    pub fn change_track(&mut self, pick: ActiveTrack, position: f64) {
+        let kept = std::mem::take(&mut self.last_events);
+        self.reset();
+        self.kept_events = kept;
+        self.pick = Some(pick);
+        self.monitor = None;
+        self.clip_times.clear();
+        self.changed_at = Some(position);
     }
 
     /// A click on a latched channel (`Some(n)` from 1), or Shift+click (`None`). The latch and
@@ -189,6 +228,8 @@ impl AudioState {
     /// The view of one snapshot. `limit_dbtp` is the true-peak limit setting, `position` the
     /// playhead in seconds.
     pub fn view(&mut self, snap: &AudioSnapshot, limit_dbtp: f32, position: f64) -> AudioView {
+        // The tap measures the active track only: its channels count from 1.
+        let (snap, numbers) = &self.active_snapshot(snap);
         let total: u32 = snap.tracks.iter().map(|t| t.channels).sum();
         let shown = snap.channels.len() as u32;
         self.ensure(shown);
@@ -234,10 +275,26 @@ impl AudioState {
             })
             .collect();
 
-        let l = snap.loudness;
+        let mut l = snap.loudness;
+        // A track change never shows a value of the old track: each window fills again first.
+        let since = self.changed_at.map(|at| position - at);
+        if since.is_some_and(|s| s < 0.0) {
+            self.changed_at = None;
+        }
+        let since = since.filter(|s| *s >= 0.0);
+        if let (Some(s), Some(v)) = (since, l.as_mut()) {
+            if s < MOMENTARY_WINDOW_S {
+                v.momentary_lufs = f32::NEG_INFINITY;
+                v.integrated_lufs = f32::NEG_INFINITY;
+                v.true_peak_dbtp = f32::NEG_INFINITY;
+            }
+            if s < SHORT_TERM_WINDOW_S {
+                v.short_term_lufs = f32::NEG_INFINITY;
+            }
+        }
         let value = |v: f32| (v.is_finite()).then_some(v);
         let loudness = Loudness {
-            source: source_caption(snap, &monitor),
+            source: source_caption(snap, &monitor, numbers),
             momentary_lufs: l.and_then(|l| window_reading(l.momentary_lufs)),
             short_term_lufs: l.and_then(|l| window_reading(l.short_term_lufs)),
             integrated_lufs: l.and_then(|l| integrated_reading(l.integrated_lufs)),
@@ -254,6 +311,10 @@ impl AudioState {
         }
         let mut events =
             crate::faults::merge_replays(snap.events.iter().filter_map(crate::faults::meter_event));
+        self.last_events = events.clone();
+        // Not merged with the new events: the same channel number is another track's channel.
+        self.last_events.extend(self.kept_events.iter().cloned());
+        events.extend(self.kept_events.iter().cloned());
         if let Some(t) = self.true_peak_at {
             events.push(FaultEvent {
                 kind: EventKind::TruePeak,
@@ -282,7 +343,7 @@ impl AudioState {
                 let _ = first;
                 first += t.channels;
                 UiTrack {
-                    number: i + 1,
+                    number: numbers.get(i).copied().unwrap_or(i + 1),
                     channel_count: t.channels as usize,
                     layout: t.layout.clone(),
                 }
@@ -292,6 +353,9 @@ impl AudioState {
             audio: Audio {
                 channels,
                 tracks,
+                active_track: self.pick,
+                // The session knows the file's tracks and fills the list in.
+                track_choices: Vec::new(),
                 true_peak_limit_dbtp: limit_dbtp,
                 // The session owns the fader and fills it in.
                 volume_db: 0.0,
@@ -306,6 +370,20 @@ impl AudioState {
                 .map(|&(_, channel, n)| (EventKind::Clip, channel as usize, n))
                 .collect(),
             cleared_clips: self.cleared_clips.clone(),
+        }
+    }
+}
+
+impl AudioState {
+    /// The snapshot with the tracks of the active track only, and their numbers in the file.
+    fn active_snapshot(&self, snap: &AudioSnapshot) -> (AudioSnapshot, Vec<usize>) {
+        match self.pick {
+            Some(ActiveTrack::Track(n)) if n >= 1 && n <= snap.tracks.len() => {
+                let mut one = snap.clone();
+                one.tracks = vec![snap.tracks[n - 1].clone()];
+                (one, vec![n])
+            }
+            _ => (snap.clone(), (1..=snap.tracks.len()).collect()),
         }
     }
 }
@@ -331,14 +409,15 @@ fn source_channels(snap: &AudioSnapshot, monitor: &Monitor) -> Vec<usize> {
 }
 
 /// Names the loudness source: the whole track, a plain pair, one channel on M, or the mix (SPEC 6.2).
-fn source_caption(snap: &AudioSnapshot, monitor: &Monitor) -> String {
+fn source_caption(snap: &AudioSnapshot, monitor: &Monitor, numbers: &[usize]) -> String {
     match snap.source {
         LoudnessSource::Track(i) => {
             let name = snap.tracks.get(i as usize).map_or_else(
                 || labels::layout_name("", 0),
                 |t| labels::layout_name(&t.layout, t.channels as usize),
             );
-            labels::track(i as usize + 1, &name)
+            let n = numbers.get(i as usize).copied().unwrap_or(i as usize + 1);
+            labels::track(n, &name)
         }
         LoudnessSource::Pair => match monitor.pair() {
             Some((l, r)) if l == r => labels::ch_mono(l as usize),

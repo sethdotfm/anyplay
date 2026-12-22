@@ -2,6 +2,7 @@
 //! Open, close, a failed load and a playback error all run the same release steps (SPEC 10.2).
 
 use crate::audio::{AudioCmd, AudioSnapshot, AudioState, AudioView, LiveClock};
+use crate::audio_track::{ActiveTracks, Refused, TrackFacts};
 use crate::faults::{self, DropLog, FaultInputs, PlayerFault};
 use crate::info::{self, Facts};
 use crate::live::{self, Capture, Memory, Selection};
@@ -17,7 +18,8 @@ use anyplay_probe::{MediaInfo, start_timecode};
 use anyplay_stream::StreamSpec;
 use anyplay_ui::action::Action;
 use anyplay_ui::model::{
-    FactStrip, Fault, FaultEvent, FaultKind, Job, Mark, Range, Selector, Tabs,
+    CaptionsView, FactStrip, FactTag, Fault, FaultEvent, FaultKind, Job, Mark, Range, Selector,
+    Tabs,
 };
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -158,6 +160,14 @@ pub trait Player {
     fn audio_pts(&self) -> Option<f64> {
         None
     }
+    /// The text of the cue on screen now, for the checks of the captions.
+    fn caption_text(&self) -> Option<String> {
+        None
+    }
+    /// mpv's `af` (the monitor mix) as it holds it now, for the checks of the routes.
+    fn audio_filter(&self) -> Option<String> {
+        None
+    }
     /// What mpv decided for the first frame. `None` until there is one.
     fn video_report(&mut self) -> Option<VideoReport> {
         None
@@ -188,6 +198,18 @@ pub trait Player {
     fn stream_stats(&self) -> Option<StreamStats> {
         None
     }
+    /// The caption tracks mpv has now; embedded 608/708 joins after the first frames.
+    fn caption_tracks(&self) -> Vec<anyplay_probe::CaptionTrack> {
+        Vec::new()
+    }
+    /// The caption track to show (mpv `sid`) and whether captions show.
+    fn set_captions(&mut self, _sid: Option<u32>, _visible: bool) {}
+    /// OPEN CAPTION FILE: adds a caption file as a track.
+    fn add_captions(&mut self, _path: &Path) -> Result<(), String> {
+        Err("this player has no captions".into())
+    }
+    /// The style options of the CAPTIONS settings, applied at once.
+    fn set_caption_style(&mut self, _options: &[(String, String)]) {}
     fn release(self: Box<Self>) -> Option<JoinHandle<()>>;
 }
 
@@ -277,6 +299,14 @@ pub struct Session {
     generation: u64,
     /// The inputs, the drop events and the result of the last `file_view` build.
     view_cache: Option<(ViewInputs, Vec<FaultEvent>, FileView)>,
+    /// What the captions show. A new file starts with them on.
+    captions: crate::captions::CaptionState,
+    /// The `sid` and visibility that the player has, so a change goes out once.
+    captions_sent: Option<(Option<u32>, bool)>,
+    /// The active audio track of the open file. Not saved: a new open picks the default again.
+    tracks: ActiveTracks,
+    /// The active track when the last ANALYZE started: its results keep this name.
+    measure_track: Option<anyplay_ui::model::ActiveTrack>,
 }
 
 /// Everything `file_view` builds from, kept to tell a frame that changed nothing.
@@ -291,6 +321,8 @@ struct ViewInputs {
     live_rate: Option<LiveRate>,
     pair: (u32, u32),
     measure: Option<MeasureKey>,
+    active_track: Option<anyplay_ui::model::ActiveTrack>,
+    analyzed_track: Option<anyplay_ui::model::ActiveTrack>,
 }
 
 /// A measure view without its results copied: the scans are compared by their `Arc`.
@@ -346,6 +378,8 @@ pub struct FileView {
     pub job: Job,
     /// IN and OUT of the run whose results the tabs show, in seconds. `None` for the whole file.
     pub analyzed_range: Option<(f64, f64)>,
+    /// The audio track of that run: `TRACK 2`, `ALL TRACKS`.
+    pub analyzed_track: Option<String>,
 }
 
 fn classify(path: &Path) -> Option<Failure> {
@@ -417,6 +451,10 @@ impl Session {
                 header: None,
                 facts: None,
             },
+            captions: crate::captions::CaptionState::default(),
+            captions_sent: None,
+            tracks: ActiveTracks::default(),
+            measure_track: None,
         }
     }
 
@@ -646,6 +684,53 @@ impl Session {
 
     /// The meters, the loudness cells and the audio faults for the view model.
     pub fn audio_view(&mut self, limit_dbtp: f32) -> AudioView {
+        let mut view = self.meters_view(limit_dbtp);
+        if !self.is_live() {
+            view.audio.active_track = self.tracks.pick();
+            view.audio.track_choices = self
+                .media
+                .as_ref()
+                .map(crate::audio_track::track_choices)
+                .unwrap_or_default();
+        }
+        view
+    }
+
+    /// The active audio track: `None` with no audio and in live mode.
+    pub fn active_track(&self) -> Option<anyplay_ui::model::ActiveTrack> {
+        self.tracks.pick()
+    }
+
+    /// A press in the AUDIO TRACK list or on a track heading. The playhead, pause state, speed
+    /// and IN and OUT stay; the meters, loudness, routes, mute and solo start again (SPEC 6.1).
+    /// Refused in live mode and while ANALYZE runs. `Ok(false)` when the track is active already.
+    pub fn pick_audio_track(
+        &mut self,
+        pick: anyplay_ui::model::ActiveTrack,
+    ) -> Result<bool, Refused> {
+        let job = self.measure.as_ref().is_some_and(|m| m.view().running);
+        if !self.tracks.set(pick, self.is_live(), job)? {
+            return Ok(false);
+        }
+        let position = self.transport().position;
+        self.audio.change_track(pick, position);
+        // Integrated loudness and true peak count from the playhead again.
+        self.range_loudness = RangeLoudness::default();
+        if let Some(p) = self.player.as_mut() {
+            p.audio_command(AudioCmd::SetTrack(pick));
+        }
+        Ok(true)
+    }
+
+    /// Key T: the next track of the list, ALL TRACKS after the last, then the first again.
+    pub fn next_audio_track(&mut self) -> Result<bool, Refused> {
+        match self.tracks.next() {
+            Some(pick) => self.pick_audio_track(pick),
+            None => Err(Refused::NotAChoice),
+        }
+    }
+
+    fn meters_view(&mut self, limit_dbtp: f32) -> AudioView {
         let t = self.transport();
         let Some(snap) = self.player.as_ref().and_then(|p| p.audio()) else {
             return AudioView::none();
@@ -758,6 +843,9 @@ impl Session {
     /// Opens `path`. An open session is released first.
     pub fn open(&mut self, path: &Path) {
         self.release();
+        self.captions = crate::captions::CaptionState::default();
+        self.captions_sent = None;
+        self.tracks = ActiveTracks::default();
         self.first_frame = None;
         self.time = TimeBase::default();
         self.audio.clear();
@@ -984,6 +1072,11 @@ impl Session {
                         // mpv would play the sound over a blank picture, or the picture with no sound.
                         self.fail(path, Failure::new(FailKind::CannotPlay, reason));
                     }
+                    self.tracks = ActiveTracks::for_file(&TrackFacts::of(&media));
+                    self.audio.set_active(self.tracks.pick());
+                    if let (Some(pick), Some(p)) = (self.tracks.pick(), self.player.as_mut()) {
+                        p.audio_command(AudioCmd::SetTrack(pick));
+                    }
                     // SPEC 2: the tabs still show the header probe after this failure.
                     self.media = Some(media);
                 }
@@ -1010,6 +1103,117 @@ impl Session {
             }
         }
         changed
+    }
+
+    /// The caption tracks: mpv's list once it has one, else the header's, numbered as mpv will.
+    pub fn caption_tracks(&self) -> Vec<anyplay_probe::CaptionTrack> {
+        if self.is_live() {
+            return Vec::new();
+        }
+        let from_player = self
+            .player
+            .as_ref()
+            .map(|p| p.caption_tracks())
+            .unwrap_or_default();
+        if !from_player.is_empty() {
+            return from_player;
+        }
+        self.media
+            .as_ref()
+            .map(|m| crate::captions::header_as_mpv(anyplay_probe::caption_tracks(m)))
+            .unwrap_or_default()
+    }
+
+    /// Reads the tracks and sends a changed choice to the player.
+    fn sync_captions(&mut self) {
+        let ids = self.caption_tracks().iter().map(|t| t.id).collect();
+        self.captions.set_tracks(ids);
+        let want = self.captions.mpv();
+        if self.captions_sent != Some(want)
+            && let Some(p) = self.player.as_mut()
+        {
+            p.set_captions(want.0, want.1);
+            // A new track can seek to the frame on screen: a drop from it is not a fault.
+            self.seek_sent = true;
+            self.captions_sent = Some(want);
+        }
+    }
+
+    pub fn toggle_captions(&mut self) {
+        let live = self.is_live();
+        self.captions.toggle(live);
+        self.sync_captions();
+    }
+
+    pub fn next_caption_track(&mut self) {
+        let live = self.is_live();
+        self.sync_captions();
+        self.captions.next(live);
+        self.sync_captions();
+    }
+
+    pub fn show_captions(&mut self, on: bool) {
+        let live = self.is_live();
+        self.captions.set_show(on, live);
+        self.sync_captions();
+    }
+
+    pub fn select_caption_track(&mut self, sid: u32) {
+        let live = self.is_live();
+        self.sync_captions();
+        self.captions.select(sid, live);
+        self.sync_captions();
+    }
+
+    /// OPEN CAPTION FILE: the file becomes a track and shows.
+    pub fn add_captions(&mut self, path: &Path) -> Result<(), String> {
+        if self.is_live() {
+            return Err("live mode has no captions".into());
+        }
+        let p = self.player.as_mut().ok_or("no file is open")?;
+        p.add_captions(path)?;
+        self.sync_captions();
+        if let Some(last) = self.captions.tracks().last().copied() {
+            self.captions.select(last, false);
+            self.sync_captions();
+        }
+        Ok(())
+    }
+
+    /// The style of the CAPTIONS settings goes to the running player.
+    pub fn set_caption_style(&mut self, options: &[(String, String)]) {
+        if let Some(p) = self.player.as_mut() {
+            p.set_caption_style(options);
+        }
+    }
+
+    /// The text of the cue on screen now.
+    pub fn caption_text(&self) -> Option<String> {
+        self.player.as_ref()?.caption_text()
+    }
+
+    pub fn caption_state(&self) -> &crate::captions::CaptionState {
+        &self.captions
+    }
+
+    /// The CAPTIONS section and the CC tag. `timecode` makes file timecode from container seconds.
+    pub fn caption_view(
+        &mut self,
+        timecode: &dyn Fn(f64) -> String,
+    ) -> (CaptionsView, Option<FactTag>) {
+        let live = self.is_live();
+        self.sync_captions();
+        let tracks = self.caption_tracks();
+        // A range result does not give the cues of the whole file.
+        let packets = self
+            .measure
+            .as_ref()
+            .map(Measure::view)
+            .filter(|m| m.range.is_none())
+            .and_then(|m| m.packets);
+        let view =
+            crate::captions::view(&self.captions, &tracks, packets.as_deref(), live, timecode);
+        (view, crate::captions::cc_tag(&tracks, live))
     }
 
     /// ANALYZE FILE. Runs the jobs again if there are results. Needs the header probe's answer:
@@ -1041,10 +1245,17 @@ impl Session {
         let pair = self.audio.monitor().and_then(|m| m.pair());
         self.measure = None;
         self.scan_applied = range.is_some();
-        self.measure = Some(Measure::start(
+        // The scan measures the active track, so its results answer for that track only.
+        let tracks = crate::audio_track::tracks_for(
+            &crate::measure::audio_tracks(media),
+            self.tracks.pick(),
+        );
+        self.measure_track = self.tracks.pick();
+        self.measure = Some(Measure::start_on(
             self.tools.clone(),
             &path,
             media,
+            tracks,
             pair,
             range,
             self.wake.clone(),
@@ -1164,6 +1375,8 @@ impl Session {
             live_rate,
             pair,
             measure: m.as_ref().map(MeasureKey::of),
+            active_track: self.tracks.pick(),
+            analyzed_track: m.as_ref().and(self.measure_track),
         };
         if let Some((old, drops, view)) = &self.view_cache
             && *old == inputs
@@ -1192,6 +1405,8 @@ impl Session {
             pair,
             display_correction,
             extension: ext.as_deref(),
+            active_track: self.tracks.pick(),
+            analyzed_track: m.as_ref().and(self.measure_track),
         };
         let color_assumed = self
             .media
@@ -1228,6 +1443,10 @@ impl Session {
                 ..facts
             }),
             analyzed_range,
+            analyzed_track: m
+                .as_ref()
+                .and(self.measure_track)
+                .map(anyplay_ui::model::ActiveTrack::name),
             events: {
                 let mut e = self.drops.events().to_vec();
                 e.extend(

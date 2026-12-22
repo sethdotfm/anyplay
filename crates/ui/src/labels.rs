@@ -494,6 +494,64 @@ labels! {
         KEY_G = "G";
         KEY_ESCAPE = "Escape";
     }
+
+    // Captions: the VIDEO tab section, the settings group, the fact strip tag and the keys (SPEC 7.18).
+    CAPTION_LABELS {
+        CAPTIONS_NAME = "CAPTIONS";
+        PLUGINS = "PLUGINS";
+        CAPTIONS_OFF = "CAPTIONS OFF";
+        CAPTIONS_NUMBER = "CAPTIONS {n}";
+        OPEN_CAPTION_FILE = "OPEN CAPTION FILE";
+        SIZE = "SIZE";
+        SIZE_S = "S";
+        SIZE_M = "M";
+        SIZE_L = "L";
+        SIZE_XL = "XL";
+        TEXT = "TEXT";
+        BOX = "BOX";
+        OUTLINE = "OUTLINE";
+        POSITION = "POSITION";
+        YELLOW = "YELLOW";
+        HEX = "HEX";
+        BOX_OPACITY = "BOX OPACITY";
+        FORMAT = "FORMAT";
+        LANGUAGE = "LANGUAGE";
+        CHANNEL = "CHANNEL";
+        SERVICE = "SERVICE";
+        CUES = "CUES";
+        FIRST_CUE = "FIRST CUE";
+        LAST_CUE = "LAST CUE";
+        DEFAULT = "DEFAULT";
+        FORCED = "FORCED";
+        SOURCE = "SOURCE";
+        NO_CUES = "NO CUES";
+        NOT_SUPPORTED = "NOT SUPPORTED";
+        UNDEFINED = "UNDEFINED";
+        UNKNOWN_CODE = "UNKNOWN CODE";
+        // The thin space between two spaces is SEPARATOR: the rule plugin draws a vertical rule there.
+        CAPTION_TRACK_HEAD = "CAPTIONS {n}  \u{2009}  {s}";
+        CC_TAG = "CC {n}";
+        SHOW_OR_HIDE_CAPTIONS = "SHOW OR HIDE CAPTIONS";
+        NEXT_CAPTION_TRACK = "NEXT CAPTION TRACK";
+        KEY_C = "C";
+    }
+
+    // Audio tracks: the AUDIO TRACK control, the AUDIO tab blocks and groups, the key (SPEC 6.1, 7.8).
+    AUDIO_TRACK_LABELS {
+        AUDIO_TRACK = "AUDIO TRACK";
+        ALL_TRACKS = "ALL TRACKS";
+        TRACK_TITLE = "TITLE";
+        YES = "YES";
+        NO = "NO";
+        TRACK_HEAD = "TRACK {n}  \u{2009}  {name}";
+        TRACK_GROUP_HEAD = "TRACKS {a} TO {b}  \u{2009}  {n} x MONO {facts}";
+        TRACK_COUNT = "{n} TRACKS";
+        FACT_TRACK = "T{n}";
+        FACT_ALL = "ALL";
+        STOP_THE_JOB = "STOP THE JOB TO CHANGE THE TRACK.";
+        NEXT_AUDIO_TRACK = "NEXT AUDIO TRACK";
+        KEY_T = "T";
+    }
 }
 
 /// The built-in transforms, in the order of `anyplay_probe::Transform::ALL`.
@@ -520,7 +578,16 @@ pub const fn alt_modifier() -> &'static str {
 /// Every label, for the tests.
 pub fn all() -> impl Iterator<Item = (&'static str, &'static str)> {
     [
-        BUTTONS, STATES, CAPTIONS, LINES, SCOPES, GEOMETRY, STREAMS, KEYS,
+        BUTTONS,
+        STATES,
+        CAPTIONS,
+        LINES,
+        SCOPES,
+        GEOMETRY,
+        STREAMS,
+        KEYS,
+        CAPTION_LABELS,
+        AUDIO_TRACK_LABELS,
     ]
     .into_iter()
     .flatten()
@@ -760,4 +827,77 @@ pub fn measured_rate_suffix(measured: &str) -> String {
 /// NO SIGNAL, a rule, then "NEXT TRY IN 4 s".
 pub fn next_try_in(seconds: u64) -> String {
     NEXT_TRY_IN.replace("{n}", &seconds.to_string())
+}
+
+/// "CAPTIONS 2", the separator and "SRT": the heading of one caption track, numbered from 1.
+pub fn caption_track_head(n: usize, short: &str) -> String {
+    CAPTION_TRACK_HEAD
+        .replace("{n}", &n.to_string())
+        .replace("{s}", short)
+}
+
+/// "CAPTIONS 2": the caption selector with a track chosen, numbered from 1.
+pub fn captions_number(n: usize) -> String {
+    CAPTIONS_NUMBER.replace("{n}", &n.to_string())
+}
+
+/// "CC 3": the fact strip tag with the count of caption tracks.
+pub fn cc_tag(count: usize) -> String {
+    CC_TAG.replace("{n}", &count.to_string())
+}
+
+/// True for a fact strip tag made by `cc_tag`.
+pub fn is_cc_tag(text: &str) -> bool {
+    CC_TAG
+        .strip_suffix("{n}")
+        .and_then(|prefix| text.strip_prefix(prefix))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// "TRACK 2", then the separator and "FRANCAIS" when the track has a name.
+pub fn track_head(n: usize, name: Option<&str>) -> String {
+    match name.filter(|s| !s.is_empty()) {
+        Some(name) => TRACK_HEAD
+            .replace("{n}", &n.to_string())
+            .replace("{name}", name),
+        None => track_short(n),
+    }
+}
+
+/// "TRACK 2".
+pub fn track_short(n: usize) -> String {
+    TRACK_SHORT.replace("{n}", &n.to_string())
+}
+
+/// "TRACKS 1 TO 16", the separator, then "16 x MONO PCM 24 bit 48 kHz".
+pub fn track_group_head(first: usize, last: usize, facts: &str) -> String {
+    TRACK_GROUP_HEAD
+        .replace("{a}", &first.to_string())
+        .replace("{b}", &last.to_string())
+        .replace("{n}", &(last + 1 - first).to_string())
+        .replace("{facts}", facts)
+        .trim_end()
+        .to_owned()
+}
+
+/// "2 TRACKS": the AUDIO cell tag of a file with two or more audio tracks.
+pub fn track_count(n: usize) -> String {
+    TRACK_COUNT.replace("{n}", &n.to_string())
+}
+
+/// "T2": the active track at the start of the AUDIO cell.
+pub fn fact_track(n: usize) -> String {
+    FACT_TRACK.replace("{n}", &n.to_string())
+}
+
+/// "ANALYZED", the separator and the track the run measured, then IN and OUT for a range.
+pub fn analyzed_track(track: &str, range: Option<(&str, &str)>) -> String {
+    match range {
+        Some((a, b)) => {
+            let r = analyzed_range(a, b);
+            let tail = r.strip_prefix(ANALYZED).unwrap_or(&r);
+            format!("{ANALYZED}{SEPARATOR}{track}{tail}")
+        }
+        None => format!("{ANALYZED}{SEPARATOR}{track}"),
+    }
 }
