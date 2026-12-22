@@ -531,7 +531,10 @@ fn rail_input(
     });
     let time = pointer.map(|p| {
         let y = p.y.clamp(rect.top(), rect.bottom()) - rect.top() + offset - cols.rail.lead;
-        time_at(cues, |i| s.point(i), y)
+        let time = time_at(cues, |i| s.point(i), y);
+        // A frame start, as the player lands on one.
+        let t = &cx.vm.transport;
+        Frames::of(t).map_or(time, |f| f.seconds_of(f.shown_index(time, t.duration)))
     });
     if pressed && response.hovered() {
         if let Some(t) = time {

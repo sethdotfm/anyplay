@@ -55,6 +55,7 @@ Fast group:
 - `captions_tab_rows_stay_readable_while_the_mark_fades`
 - `captions_tab_rail_playhead_moves_down_between_cues`
 - `captions_tab_rail_press_seeks_and_drag_scrubs`
+- `captions_tab_rail_press_holds_only_until_the_player_arrives`
 - `captions_tab_rail_shows_seconds_and_frames_under_a_minute_mark`
 - `captions_tab_pins_the_minute_of_the_top_row`
 - `captions_tab_hover_gives_the_first_and_last_timecode`

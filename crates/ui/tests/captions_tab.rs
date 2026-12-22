@@ -528,3 +528,24 @@ fn captions_tab_hover_gives_the_first_and_last_timecode() {
         assert!(shown.iter().any(|x| x.contains(&want)), "{want}: {shown:?}");
     }
 }
+
+/// The player lands on a frame start. A rail press must ask for one, or the list waits for a time
+/// that never comes.
+#[test]
+fn captions_tab_rail_press_holds_only_until_the_player_arrives() {
+    let mut h = open(vm(ready(cues(100))));
+    let x = list_rect(&h).left() + 10.0;
+    let y = painted(&h, "cue 1").unwrap().center().y + 3.0;
+    pointer(&mut h, egui::pos2(x, y), true);
+    pointer(&mut h, egui::pos2(x, y), false);
+    let Some(&Action::SeekTo(t)) = h.state().actions.last() else {
+        panic!("{:?}", h.state().actions);
+    };
+    assert!(
+        (t * 25.0 - (t * 25.0).round()).abs() < 1e-6,
+        "not a frame start: {t}"
+    );
+    at(&mut h, t);
+    at(&mut h, 60.0);
+    steady(&h, 30);
+}
