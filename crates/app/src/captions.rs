@@ -18,6 +18,8 @@ const MPV_SCALED_HEIGHT: f64 = 720.0;
 const MPV_SCALED_WIDTH: f64 = 1280.0;
 /// mpv's own outline width, in scaled pixels.
 const OUTLINE_SIZE: &str = "1.65";
+/// Room between the text and the edge of its box, in scaled pixels.
+const BOX_PADDING: &str = "8";
 /// The face of the cue list, so the two read alike. Bundled, so no system font lookup.
 pub const CAPTION_FONT: &str = "Unifont";
 const FONT_FILE: &str = "Unifont.otf";
@@ -92,7 +94,11 @@ pub fn mpv_options(s: &CaptionSettings, fonts_dir: Option<&Path>) -> Vec<(String
         "sub-outline-size",
         if s.outline { OUTLINE_SIZE } else { "0" }.into(),
     );
-    set("sub-shadow-offset", "0".into());
+    // With `background-box`, mpv takes the padding of the box from the shadow offset.
+    set(
+        "sub-shadow-offset",
+        if s.box_on { BOX_PADDING } else { "0" }.into(),
+    );
     let margin_y = (MPV_SCALED_HEIGHT * TITLE_SAFE_FRACTION).round() as i64;
     let margin_x = (MPV_SCALED_WIDTH * TITLE_SAFE_FRACTION).round() as i64;
     match s.position {

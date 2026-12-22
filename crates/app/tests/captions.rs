@@ -108,6 +108,7 @@ fn caption_settings_map_to_mpv_options() {
         ("sub-border-style", "background-box"),
         ("sub-back-color", "#BF000000"),
         ("sub-outline-size", "1.65"),
+        ("sub-shadow-offset", "8"),
     ] {
         assert_eq!(get(&d, k).as_deref(), Some(v), "{k}");
     }
@@ -163,6 +164,8 @@ fn caption_settings_map_to_mpv_options() {
     );
     assert_eq!(get(&plain, "sub-back-color").as_deref(), Some("#00000000"));
     assert_eq!(get(&plain, "sub-outline-size").as_deref(), Some("0"));
+    // No box, so no shadow either.
+    assert_eq!(get(&plain, "sub-shadow-offset").as_deref(), Some("0"));
     assert_eq!(get(&plain, "sub-fonts-dir"), None);
     // The options reach the core of the next open.
     let o = Settings::default().options(&[]);
