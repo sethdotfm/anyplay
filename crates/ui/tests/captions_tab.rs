@@ -549,3 +549,23 @@ fn captions_tab_rail_press_holds_only_until_the_player_arrives() {
     at(&mut h, 60.0);
     steady(&h, 30);
 }
+
+#[test]
+fn captions_tab_row_times_do_not_run_into_the_pinned_time() {
+    let mut h = open(vm(ready(cues(100))));
+    // Every step of the scroll over one row, so that a label passes under the pinned time.
+    for _ in 0..16 {
+        wheel(&mut h, -2.0);
+        let left = list_rect(&h).left();
+        let gutter: Vec<Rect> = text_rects(&h)
+            .into_iter()
+            .filter(|(t, r)| t.len() == 5 && t.contains(':') && r.left() < left + 60.0)
+            .map(|(_, r)| r)
+            .collect();
+        for (i, a) in gutter.iter().enumerate() {
+            for b in &gutter[i + 1..] {
+                assert!(!a.intersects(*b), "{a:?} on {b:?}");
+            }
+        }
+    }
+}

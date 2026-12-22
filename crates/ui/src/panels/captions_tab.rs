@@ -480,7 +480,9 @@ fn list(ui: &mut Ui, cx: &mut Cx, rect: Rect, cues: &Cues) {
                 vec2(width, s.heights[i] - head),
             );
             let id = state_id().with((cues.id(), i));
-            cols.rail.row(ui, &cx.vm.transport, cues, i, row_rect, on);
+            let clear = rect.top() + cols.rail.mark;
+            cols.rail
+                .row(ui, &cx.vm.transport, cues, i, row_rect, on, clear);
             if let Some(go) = row(ui, cx, &cols, cue, row_rect, id, on) {
                 pressed = Some((i, go, time + PRESS_HOLD));
             }

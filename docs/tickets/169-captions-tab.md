@@ -58,6 +58,7 @@ Fast group:
 - `captions_tab_rail_press_holds_only_until_the_player_arrives`
 - `captions_tab_rail_shows_seconds_and_frames_under_a_minute_mark`
 - `captions_tab_pins_the_minute_of_the_top_row`
+- `captions_tab_row_times_do_not_run_into_the_pinned_time`
 - `captions_tab_hover_gives_the_first_and_last_timecode`
 - `fonts_fall_back_for_caption_characters`
 - `captions_tab_states_with_no_list_say_why`

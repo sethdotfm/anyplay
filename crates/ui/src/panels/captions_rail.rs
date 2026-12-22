@@ -56,8 +56,19 @@ impl Rail {
         );
     }
 
-    /// The label, tick and cue bar of row `i`.
-    pub fn row(&self, ui: &Ui, t: &Transport, cues: &[Cue], i: usize, row: Rect, on: bool) {
+    /// The label, tick and cue bar of row `i`. A label that would reach above `clear`, under
+    /// the pinned time, is left out.
+    #[allow(clippy::too_many_arguments)]
+    pub fn row(
+        &self,
+        ui: &Ui,
+        t: &Transport,
+        cues: &[Cue],
+        i: usize,
+        row: Rect,
+        on: bool,
+        clear: f32,
+    ) {
         let colors = theme::now();
         let x = self.x(row.left());
         let start = row.top() + self.lead;
@@ -74,7 +85,9 @@ impl Rail {
             row.left() + self.label - galley.size().x,
             start - galley.size().y / 2.0,
         );
-        ui.painter().galley(at, galley, colors.text_muted);
+        if at.y >= clear {
+            ui.painter().galley(at, galley, colors.text_muted);
+        }
         let (from, next) = span(cues, i);
         let share = ((cues[i].end - from) / (next - from).max(MIN_SPAN)).clamp(0.0, 1.0);
         let length = (row.height() * share as f32 - theme::SPACE_1).max(theme::SPACE_2);
