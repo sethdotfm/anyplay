@@ -22,6 +22,8 @@ const ANCHOR: f32 = 1.0 / 3.0;
 const GLIDE_TAU: f32 = 0.09;
 /// Seconds for the mark to fade between cues.
 const MARK_FADE: f32 = 0.15;
+/// The ink flips here in the fade. A blend of both inks would match the fill half way.
+const INK_FLIP: f32 = 0.66;
 /// Seconds a cue may start after the frame on screen and still count: millisecond timestamps.
 const TOLERANCE: f64 = 0.002;
 /// Seconds a pressed cue holds the list while the player seeks to it.
@@ -237,6 +239,18 @@ fn quiet(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     }
 }
 
+/// Timecode and text ink over a `latch` fill at `mark` of its strength.
+fn inks(colors: &theme::Palette, mark: f32) -> (Color32, Color32) {
+    if mark >= INK_FLIP {
+        (colors.text_on_latch, colors.text_on_latch)
+    } else if mark > 0.0 {
+        // The muted ink is too near the fill once it starts to show.
+        (colors.text, colors.text)
+    } else {
+        (colors.text_muted, colors.text)
+    }
+}
+
 /// Draws one row. A press gives the time it seeks to.
 fn row(
     ui: &mut Ui,
@@ -265,7 +279,7 @@ fn row(
             .rect_filled(rect, radius, colors.latch.gamma_multiply(mark));
     }
     let top = rect.top() + theme::SPACE_2;
-    let time_color = colors.text_muted.lerp_to_gamma(colors.text_on_latch, mark);
+    let (time_color, text_color) = inks(&colors, mark);
     let time = ui
         .painter()
         .layout_no_wrap(time, font(&theme::DATA), time_color);
@@ -275,7 +289,6 @@ fn row(
         top + (cols.line - time.size().y) / 2.0,
     );
     ui.painter().galley(time_at, time, time_color);
-    let text_color = colors.text.lerp_to_gamma(colors.text_on_latch, mark);
     let text = ui
         .painter()
         .layout(cue.text.clone(), font(&theme::BODY), text_color, cols.text);
@@ -440,5 +453,45 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             list(ui, cx, rect, &cues);
         }
         _ => quiet(ui, cx, rect),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(c: Color32) -> f32 {
+        let lin = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+    }
+
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn captions_tab_rows_stay_readable_while_the_mark_fades() {
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            let colors = theme::palette(theme);
+            for surface in [colors.surface_base, colors.surface_raised] {
+                for step in 0..=100 {
+                    let mark = step as f32 / 100.0;
+                    let fill = surface.lerp_to_gamma(colors.latch, mark);
+                    let (time, text) = inks(colors, mark);
+                    for ink in [time, text] {
+                        let got = contrast(ink, fill);
+                        assert!(got >= 3.5, "{theme:?} mark {mark}: {got}");
+                    }
+                }
+            }
+        }
     }
 }

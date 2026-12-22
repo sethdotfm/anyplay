@@ -52,6 +52,7 @@ Fast group:
 - `captions_tab_scroll_up_moves_wrapped_rows_only_by_the_wheel`
 - `captions_tab_cancel_ends_a_read`
 - `cancel_ends_the_cue_job_until_the_next_ask`
+- `captions_tab_rows_stay_readable_while_the_mark_fades`
 - `captions_tab_states_with_no_list_say_why`
 - `captions_tab_buttons_read_or_open_a_caption_file`
 - `tab_labels_fit_at_min_column`

@@ -635,7 +635,7 @@ AnyPlay shows the captions of a file on the picture. The captions are the pictur
 
 ### 7.19 CAPTIONS tab
 
-A list of the cues of the selected caption track, in time order. Each row is the file timecode of the first frame that shows the cue, in Mono, and the cue text, wrapped, with its line breaks. Markup and positions are left out. The tab follows the selected track (the top bar selector, Shift+C, OPEN CAPTION FILE), and it lists the track also while captions are off.
+A list of the cues of the selected caption track, in time order. Each row is the file timecode of the first frame that shows the cue, in Mono, and the cue text, wrapped, with its line breaks. Markup and positions are left out. A character that the bundled font does not have (for example a solid block, ♫ or CJK text) shows as a box in the list, also when the picture draws it. The tab follows the selected track (the top bar selector, Shift+C, OPEN CAPTION FILE), and it lists the track also while captions are off.
 
 - **Press.** A press on a row, or Enter on it, seeks exact to the first frame that shows the cue, playing or paused.
 - **Mark.** The cue on screen at the playhead is latched. Overlapping cues are all latched. Between cues nothing is latched. The mark fades from cue to cue.
