@@ -2,7 +2,9 @@
 
 pub mod app;
 pub mod audio;
+pub mod audio_track;
 pub mod build_stamp;
+pub mod captions;
 pub mod cli;
 pub mod crash;
 pub mod dialog;

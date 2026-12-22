@@ -3,7 +3,8 @@
 use crate::action::{Action, Setting};
 use crate::labels;
 use crate::model::{
-    AlphaBackground, Ballistics, CustomTarget, LoudnessTargetKind, PluginState, ScrubMode,
+    AlphaBackground, Ballistics, BoxOpacity, CaptionColor, CaptionPosition, CaptionSettings,
+    CaptionSize, CustomTarget, LoudnessTargetKind, PluginState, ScrubMode,
 };
 use crate::panels::loudness::value_text;
 use crate::shell::Cx;
@@ -214,6 +215,7 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         }
     });
     loudness_target_rows(ui, cx, width, keep);
+    caption_rows(ui, cx, width);
     // The plugins come last: few operators use them, and today none is published.
     decklink_row(ui, cx, width);
     ndi_row(ui, cx, width);
@@ -240,6 +242,151 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
             galley,
             theme::now().text_muted,
         );
+    }
+}
+
+/// SIZE: four letters. The four add up to the control width.
+const CAPTION_SIZE_WIDTHS: [f32; 4] = [80.0; 4];
+const CAPTION_TEXT_WIDTHS: [f32; 4] = [80.0; 4];
+const CAPTION_POSITION_WIDTHS: [f32; 3] = [96.0, 112.0, 112.0];
+/// BOX: OFF and ON, a gap, then the four opacities, inside the control width.
+const BOX_SWITCH_WIDTHS: [f32; 2] = [48.0; 2];
+const BOX_OPACITY_WIDTHS: [f32; 4] = [52.0; 4];
+
+/// One joined control of the CAPTIONS group: draws `names` with `chosen` latched and gives the
+/// new settings for a press.
+fn caption_segments(
+    ui: &mut Ui,
+    salt: &str,
+    names: &[&str],
+    widths: &[f32],
+    chosen: usize,
+) -> Option<usize> {
+    Segments::new(ui.scope_id().with(("captions", salt)), names)
+        .chosen(Some(chosen))
+        .widths(widths)
+        .show(ui)
+}
+
+/// The CAPTIONS group (SPEC 7.12): CAPTIONS, SIZE, STYLE with TEXT, BOX and OUTLINE, POSITION.
+/// Each press sends the whole set.
+fn caption_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
+    let c = cx.vm.settings.captions;
+    let mut next: Option<CaptionSettings> = None;
+    let switch = [labels::OFF, labels::ON];
+    row(
+        ui,
+        width,
+        labels::CAPTIONS_NAME,
+        None,
+        theme::CONTROL_H,
+        |ui| {
+            if let Some(i) = caption_segments(
+                ui,
+                labels::CAPTIONS_NAME,
+                &switch,
+                &SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR,
+                usize::from(c.on),
+            ) {
+                next = Some(CaptionSettings { on: i == 1, ..c });
+            }
+        },
+    );
+    row(ui, width, labels::SIZE, None, theme::CONTROL_H, |ui| {
+        let names = CaptionSize::ALL.map(CaptionSize::label);
+        let at = CaptionSize::ALL.iter().position(|v| *v == c.size);
+        if let Some(i) = caption_segments(
+            ui,
+            labels::SIZE,
+            &names,
+            &CAPTION_SIZE_WIDTHS,
+            at.unwrap_or(0),
+        ) {
+            next = Some(CaptionSettings {
+                size: CaptionSize::ALL[i],
+                ..c
+            });
+        }
+    });
+    // STYLE heads three lines; it applies to plain text only (ASS keeps its own styles).
+    group_head(ui, width, labels::STYLE, theme::CONTROL_H, |_| {});
+    row(ui, width, labels::TEXT, None, theme::CONTROL_H, |ui| {
+        let names = CaptionColor::ALL.map(CaptionColor::label);
+        let at = CaptionColor::ALL.iter().position(|v| *v == c.text);
+        if let Some(i) = caption_segments(
+            ui,
+            labels::TEXT,
+            &names,
+            &CAPTION_TEXT_WIDTHS,
+            at.unwrap_or(0),
+        ) {
+            next = Some(CaptionSettings {
+                text: CaptionColor::ALL[i],
+                ..c
+            });
+        }
+    });
+    row(ui, width, labels::BOX, None, theme::CONTROL_H, |ui| {
+        if let Some(i) = caption_segments(
+            ui,
+            labels::BOX,
+            &switch,
+            &BOX_SWITCH_WIDTHS,
+            usize::from(c.box_on),
+        ) {
+            next = Some(CaptionSettings {
+                box_on: i == 1,
+                ..c
+            });
+        }
+        ui.add_space(theme::SPACE_2);
+        let names = BoxOpacity::ALL.map(BoxOpacity::label);
+        let at = BoxOpacity::ALL.iter().position(|v| *v == c.box_opacity);
+        if let Some(i) = caption_segments(
+            ui,
+            labels::PERCENT_25,
+            &names,
+            &BOX_OPACITY_WIDTHS,
+            at.unwrap_or(0),
+        ) {
+            next = Some(CaptionSettings {
+                box_opacity: BoxOpacity::ALL[i],
+                ..c
+            });
+        }
+    });
+    row(ui, width, labels::OUTLINE, None, theme::CONTROL_H, |ui| {
+        if let Some(i) = caption_segments(
+            ui,
+            labels::OUTLINE,
+            &switch,
+            &SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR,
+            usize::from(c.outline),
+        ) {
+            next = Some(CaptionSettings {
+                outline: i == 1,
+                ..c
+            });
+        }
+    });
+    row(ui, width, labels::POSITION, None, theme::CONTROL_H, |ui| {
+        let names = CaptionPosition::ALL.map(CaptionPosition::label);
+        let at = CaptionPosition::ALL.iter().position(|v| *v == c.position);
+        if let Some(i) = caption_segments(
+            ui,
+            labels::POSITION,
+            &names,
+            &CAPTION_POSITION_WIDTHS,
+            at.unwrap_or(0),
+        ) {
+            next = Some(CaptionSettings {
+                position: CaptionPosition::ALL[i],
+                ..c
+            });
+        }
+    });
+    if let Some(n) = next {
+        cx.actions.push(Action::SetSetting(Setting::Captions(n)));
     }
 }
 

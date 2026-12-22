@@ -14,12 +14,19 @@ use egui::{
 
 /// The caption over analyzed results: ANALYZED, with IN and OUT when the run read a range.
 pub fn analyzed_caption(vm: &crate::model::ViewModel) -> String {
-    match vm.analyzed_range {
-        Some((a, b)) => labels::analyzed_range(
-            &crate::panels::timeline::timecode_at(&vm.transport, a),
-            &crate::panels::timeline::timecode_at(&vm.transport, b),
-        ),
-        None => labels::ANALYZED.to_owned(),
+    let range = vm.analyzed_range.map(|(a, b)| {
+        (
+            crate::panels::timeline::timecode_at(&vm.transport, a),
+            crate::panels::timeline::timecode_at(&vm.transport, b),
+        )
+    });
+    // The results keep the name of the track they measured, also after a change of track.
+    match (&vm.analyzed_track, &range) {
+        (Some(t), r) => {
+            labels::analyzed_track(t, r.as_ref().map(|(a, b)| (a.as_str(), b.as_str())))
+        }
+        (None, Some((a, b))) => labels::analyzed_range(a, b),
+        (None, None) => labels::ANALYZED.to_owned(),
     }
 }
 

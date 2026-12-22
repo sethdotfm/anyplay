@@ -49,6 +49,11 @@ colors:
   ap-scope-red: "#ff6a5c"
   ap-scope-green: "#5cd65c"
   ap-scope-blue: "#6b8cff"
+  ap-caption-white: "#ffffff"
+  ap-caption-yellow: "#ffff00"
+  ap-caption-green: "#00ff00"
+  ap-caption-cyan: "#00ffff"
+  ap-caption-box: "#000000"
 colors-light:
   surface-base: "#f3f4f5"
   surface-sunken: "#ffffff"
@@ -458,6 +463,11 @@ App tokens, because the kit has no meter colours. **Track** (`ap-meter-track` #1
 What shows behind the transparent pixels of a picture with alpha. These are part of the picture, not the chrome, so they may be lighter than any chrome grey.
 - **Checkerboard** (default): 16px squares of **tile light** (`ap-alpha-tile-light` #8c8c8c) and **tile dark** (`ap-alpha-tile-dark` #595959). Mid greys, so neither a light nor a dark edge hides in it, and the dim room stays dim.
 - **Black** (#000000), **White** (#ffffff, pure white so an edge can be checked against it), **Gray** (#808080, half code value).
+
+### Caption colors
+The text colors of plain text captions (SRT, WebVTT, mov_text, converted SCC), set in the CAPTIONS settings. mpv draws them on the picture, so they are picture content, not chrome: the theme does not change them, and the rule that only status colors have a hue does not apply to them. They are the CEA-608 text colors at full value so a caption reads the same as on a broadcast monitor.
+- **White** (`ap-caption-white` #ffffff, default), **Yellow** (`ap-caption-yellow` #ffff00), **Green** (`ap-caption-green` #00ff00), **Cyan** (`ap-caption-cyan` #00ffff).
+- **Box** (`ap-caption-box` #000000): the BOX behind the text and the OUTLINE color. The opacity setting gives its alpha.
 
 ### Named rules
 **The dark cockpit rule.** With a normal file no red is on screen, and no warn control or mark is on screen. Colored value text appears only where the file gives no value or the player supplied it (a caution value, in `status-warn`). The accent shows focus and items the operator selected to act on. If a screenshot of a good file shows red, a warn control or a warn mark, it is a bug.

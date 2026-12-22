@@ -1,6 +1,7 @@
 //! libmpv wrapper for AnyPlay: core lifecycle, render context, transport, live open.
 
 pub mod alpha;
+pub mod captions;
 pub mod core;
 pub mod events;
 pub mod framing;

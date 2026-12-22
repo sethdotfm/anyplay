@@ -37,6 +37,7 @@ bff
 blackmagic
 black
 bottom
+box
 build
 black
 build
@@ -45,7 +46,10 @@ camera
 can
 cancel
 cannot
+caption
+captions
 capture
+cc
 cfr
 ch
 channel
@@ -70,10 +74,14 @@ correction
 count
 creation
 ctrl
+cue
+cues
 current
+cyan
 data
 decklink
 decode
+default
 depth
 desktop
 device
@@ -99,6 +107,7 @@ first
 folder
 focal
 for
+forced
 format
 forward
 found
@@ -109,6 +118,7 @@ g
 go
 graphics
 gray
+green
 hardware
 has
 hdr
@@ -134,6 +144,8 @@ keeps
 key
 keyframe
 l
+language
+last
 latency
 layout
 left
@@ -186,6 +198,7 @@ opengl
 or
 order
 out
+outline
 output
 packet
 passphrase
@@ -202,6 +215,7 @@ dial
 player
 plugin
 port
+position
 press
 primaries
 privacy
@@ -232,11 +246,13 @@ scan
 sdr
 security
 sender
+service
 set
 settings
 shift
 short
 shortcuts
+show
 side
 shutter
 signal
@@ -244,6 +260,7 @@ since
 size
 software
 solo
+source
 space
 speed
 srt
@@ -253,13 +270,16 @@ stereo
 still
 stop
 stream
+style
 subsampling
+supported
 system
 tag
 tags
 take
 tcp
 term
+text
 tff
 than
 the
@@ -281,6 +301,7 @@ true
 try
 two
 type
+undefined
 unknown
 udp
 unknown
@@ -390,6 +411,8 @@ luma
 skin
 g
 b
+xl
+yellow
 yl
 cy
 mg
@@ -427,3 +450,7 @@ gave
 user
 password
 path
+yes
+job
+change
+t
