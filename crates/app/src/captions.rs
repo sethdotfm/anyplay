@@ -144,7 +144,7 @@ pub fn fonts_dir() -> Option<PathBuf> {
     .clone()
 }
 
-/// The OPEN CAPTIONS dialog: one caption file of a sidecar kind.
+/// The OPEN CAPTION FILE dialog: one caption file of a sidecar kind.
 pub async fn pick() -> Option<PathBuf> {
     let file = rfd::AsyncFileDialog::new()
         .add_filter(labels::CAPTIONS_NAME, &SIDECAR_EXTENSIONS)

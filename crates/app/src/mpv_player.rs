@@ -82,7 +82,7 @@ pub struct MpvPlayer {
     sidecars: Vec<PathBuf>,
     /// From mpv's `track-list` events: a read of the property waits for the core thread.
     captions: Vec<anyplay_probe::CaptionTrack>,
-    /// The track that OPEN CAPTIONS added, until an event lists it.
+    /// The track that OPEN CAPTION FILE added, until an event lists it.
     caption_added: Option<u32>,
 }
 
@@ -562,7 +562,7 @@ impl Player for MpvPlayer {
                     value: anyplay_player::PropValue::Str(ref json),
                 } if name == "track-list" && self.live.is_none() => {
                     let list = anyplay_probe::caption_tracks_from_mpv(json);
-                    // An event from before OPEN CAPTIONS lacks its track and must not drop it.
+                    // An event from before OPEN CAPTION FILE lacks its track and must not drop it.
                     if self
                         .caption_added
                         .is_none_or(|id| list.iter().any(|t| t.id == id))

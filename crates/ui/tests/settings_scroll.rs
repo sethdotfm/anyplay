@@ -279,7 +279,7 @@ fn settings_panel_scrolls_at_1280_by_720() {
 
     // A step at a time, each caption row comes fully into the panel.
     let mut seen = [false; 3];
-    let wanted = [labels::CAPTIONS_NAME, labels::STYLE, labels::POSITION];
+    let wanted = [labels::CAPTIONS_NAME, labels::OUTLINE, labels::POSITION];
     for _ in 0..40 {
         let panel = panel_rect(&h);
         for (i, label) in wanted.iter().enumerate() {

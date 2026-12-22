@@ -190,14 +190,13 @@ fn captions_section_lists_every_track() {
     let all = texts(&h);
     for want in [
         labels::CAPTIONS_NAME,
-        labels::SHOW,
         "CAPTIONS 1  \u{2009}  CC1",
         "CAPTIONS 2  \u{2009}  SRT",
         "CEA-608",
         labels::CHANNEL,
         labels::SOURCE,
         "clip.srt",
-        labels::OPEN_CAPTIONS,
+        labels::OPEN_CAPTION_FILE,
     ] {
         assert!(all.iter().any(|t| t == want), "{want} not in {all:?}");
     }
@@ -301,73 +300,142 @@ fn captions_section_not_supported_is_a_yellow_caution() {
     assert_eq!(text_color(&h, "dvb_teletext"), Some(theme::now().text));
 }
 
-#[test]
-fn captions_section_row_press_selects_track() {
-    let mut h = video_tab(captions_vm(vec![
-        srt_track(1, 1, header("eng")),
-        srt_track(2, 2, Field::Header(labels::UNDEFINED.into())),
-    ]));
-    h.get_by_label(&labels::caption_track_head(2, "SRT"))
-        .click();
+fn bar<'a>(vm: ViewModel) -> Harness<'a, Panel> {
+    let mut h = harness(vm, [1280.0, 720.0], |r| r.top_bar, top_bar::show);
     h.run();
-    assert_eq!(h.state().actions, [Action::SelectCaptionTrack(2)]);
-    // The selected track is latched, the other is not.
-    let fills = |h: &Harness<'_, Panel>, label: &str| {
-        let r = h.get_by_label(label).rect();
-        fills_at(h, r)
+    h
+}
+
+fn two_tracks() -> ViewModel {
+    captions_vm(vec![
+        srt_track(1, 1, header("eng")),
+        srt_track(7, 2, header(labels::UNDEFINED)),
+    ])
+}
+
+/// Presses the selector that reads `face`, then the row `choice`, and gives the actions.
+fn choose(vm: ViewModel, face: &str, choice: &str) -> Vec<Action> {
+    let mut h = bar(vm);
+    h.get_by_label(face).click();
+    h.run();
+    h.get_by_label(choice).click();
+    h.run();
+    assert!(!h.state().view.caption_menu, "a choice closes the menu");
+    h.state().actions.clone()
+}
+
+#[test]
+fn caption_selector_picks_a_track_off_or_a_file() {
+    let second = labels::caption_track_head(2, "SRT");
+    assert_eq!(
+        choose(two_tracks(), "CAPTIONS 1", &second),
+        [Action::SelectCaptionTrack(7)],
+        "the action has mpv's id, not the row number"
+    );
+    assert_eq!(
+        choose(two_tracks(), "CAPTIONS 1", labels::OFF),
+        [Action::ShowCaptions(false)]
+    );
+    assert_eq!(
+        choose(two_tracks(), "CAPTIONS 1", labels::OPEN_CAPTION_FILE),
+        [Action::OpenCaptionsDialog]
+    );
+}
+
+#[test]
+fn caption_selector_language_reads_on_the_latched_row() {
+    let mut h = bar(two_tracks());
+    h.get_by_label("CAPTIONS 1").click();
+    h.run();
+    assert_eq!(text_color(&h, "eng"), Some(theme::now().text_on_latch));
+    assert!(!texts(&h).iter().any(|t| t == labels::UNDEFINED));
+}
+
+#[test]
+fn caption_selector_is_latched_while_captions_show() {
+    let fills = |vm: ViewModel, face: &str| {
+        let h = bar(vm);
+        let r = h.get_by_label(face).rect();
+        fills_at(&h, r)
     };
     let latch = theme::now().latch;
-    assert!(fills(&h, &labels::caption_track_head(1, "SRT")).contains(&latch));
-    assert!(!fills(&h, &labels::caption_track_head(2, "SRT")).contains(&latch));
-}
-
-/// A latch fill painted over `rect`.
-fn latched(h: &Harness<'_, Panel>, rect: Rect) -> bool {
-    shapes(h).into_iter().any(|s| {
-        matches!(s, egui::Shape::Rect(r)
-            if r.rect.intersects(rect.shrink(2.0)) && r.fill == theme::now().latch)
-    })
+    assert!(fills(two_tracks(), "CAPTIONS 1").contains(&latch));
+    let mut off = two_tracks();
+    off.tabs.video.captions.show = false;
+    assert!(!fills(off, labels::CAPTIONS_OFF).contains(&latch));
 }
 
 #[test]
-fn captions_section_show_segment_latches() {
-    let vm = captions_vm(vec![srt_track(1, 1, header("eng"))]);
-    let h = video_tab(vm.clone());
-    assert!(latched(&h, h.get_by_label(labels::ON).rect()));
-    assert!(!latched(&h, h.get_by_label(labels::OFF).rect()));
-    let on_ink = shapes(&h).into_iter().any(|s| {
-        matches!(s, egui::Shape::Text(t) if t.galley.text() == labels::ON
-            && t.galley.job.sections[0].format.color == theme::now().text_on_latch)
-    });
-    assert!(on_ink, "ON has the ink of the latch");
+fn caption_selector_names_the_choice_and_keeps_its_width() {
+    let on = bar(two_tracks());
+    let mut vm = two_tracks();
+    vm.tabs.video.captions.show = false;
+    let off = bar(vm);
+    assert_eq!(
+        on.get_by_label("CAPTIONS 1").rect(),
+        off.get_by_label(labels::CAPTIONS_OFF).rect()
+    );
+}
 
-    let mut off = vm;
-    off.tabs.video.captions.show = false;
-    let mut h = video_tab(off);
-    assert!(latched(&h, h.get_by_label(labels::OFF).rect()));
-    assert!(!latched(&h, h.get_by_label(labels::ON).rect()));
-    // With captions OFF no track has the latch mark.
-    let head = h.get_by_label(&labels::caption_track_head(1, "SRT")).rect();
-    assert!(!fills_at(&h, head).contains(&theme::now().latch));
-    h.get_by_label(labels::ON).click();
-    h.run();
-    assert_eq!(h.state().actions, [Action::ShowCaptions(true)]);
+#[test]
+fn caption_selector_shows_only_for_a_file_with_tracks() {
+    let mut error = two_tracks();
+    error.picture.error = Some((Fault::new(FaultKind::CannotPlayThisFile), String::new()));
+    for vm in [
+        captions_vm(Vec::new()),
+        testing::live(),
+        testing::empty(),
+        error,
+    ] {
+        let mut h = bar(vm);
+        h.state_mut().view.caption_menu = true;
+        h.run();
+        assert!(!texts(&h).iter().any(|t| t.starts_with("CAPTIONS")));
+        assert!(!h.state().view.caption_menu, "no open menu is left behind");
+    }
+}
+
+#[test]
+fn caption_selector_sits_left_of_alpha_view_at_1280() {
+    let mut vm = two_tracks();
+    vm.picture.alpha = true;
+    vm.top_bar.name = "a_very_long_file_name_".repeat(12);
+    let h = bar(vm);
+    let selector = h.get_by_label("CAPTIONS 1").rect();
+    let alpha = h.get_by_label(AlphaView::Fill.label()).rect();
+    assert!(selector.right() < alpha.left(), "{selector:?} {alpha:?}");
+    let name = text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t.starts_with("a_very"))
+        .expect("the name")
+        .1;
+    assert!(name.right() < selector.left(), "{name:?} {selector:?}");
+}
+
+#[test]
+fn captions_section_has_facts_and_no_selector() {
+    let h = video_tab(two_tracks());
+    let head = labels::caption_track_head(1, "SRT");
+    assert!(texts(&h).contains(&head));
+    assert!(
+        h.query_by_role_and_label(egui::Role::Button, &head)
+            .is_none(),
+        "the pick is in the top bar"
+    );
 }
 
 #[test]
 fn captions_section_open_captions_button_sends_action() {
     let mut h = video_tab(captions_vm(Vec::new()));
-    h.get_by_label(labels::OPEN_CAPTIONS).click();
+    h.get_by_label(labels::OPEN_CAPTION_FILE).click();
     h.run();
     assert_eq!(h.state().actions, [Action::OpenCaptionsDialog]);
 
-    // Live mode: the section is there but off, and sends nothing.
+    // Live mode has no captions, so no section.
     let mut vm = captions_vm(Vec::new());
     vm.tabs.video.captions.enabled = false;
-    let mut h = video_tab(vm);
-    h.get_by_label(labels::OPEN_CAPTIONS).click();
-    h.run();
-    assert!(h.state().actions.is_empty());
+    let h = video_tab(vm);
+    assert!(!texts(&h).iter().any(|t| t.contains("CAPTIONS")));
 }
 
 fn settings<'a>(vm: ViewModel) -> Harness<'a, Panel> {
@@ -404,13 +472,49 @@ fn settings<'a>(vm: ViewModel) -> Harness<'a, Panel> {
 }
 
 #[test]
+fn settings_sections_stand_out_from_the_rows() {
+    let h = settings(testing::normal_file());
+    let size = |label: &str| {
+        shapes(&h)
+            .into_iter()
+            .find_map(|s| match s {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.galley.job.sections[0].format.font_id.size)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{label} not painted"))
+    };
+    // Heading over row name over control.
+    for head in [labels::CAPTIONS_NAME, labels::PLUGINS] {
+        assert!(size(head) > size(labels::POSITION), "{head}");
+    }
+    assert!(size(labels::POSITION) > size(labels::BOTTOM));
+    // The switch of the section is in its heading row.
+    let y = |label: &str| {
+        text_rects(&h)
+            .into_iter()
+            .find(|(t, _)| t == label)
+            .unwrap()
+            .1
+            .center()
+            .y
+    };
+    let head = y(labels::CAPTIONS_NAME);
+    assert!(
+        text_rects(&h)
+            .iter()
+            .any(|(t, r)| t == labels::ON && (r.center().y - head).abs() < 2.0)
+    );
+}
+
+#[test]
 fn settings_panel_has_caption_rows() {
     let h = settings(testing::normal_file());
     let all = texts(&h);
     for want in [
         labels::CAPTIONS_NAME,
         labels::SIZE,
-        labels::STYLE,
         labels::TEXT,
         labels::BOX,
         labels::OUTLINE,
@@ -453,7 +557,7 @@ fn settings_panel_has_caption_rows() {
     };
     assert!(top(labels::LOUDNESS_TARGET) < top(labels::CAPTIONS_NAME));
     assert!(top(labels::CAPTIONS_NAME) < top(labels::SIZE));
-    assert!(top(labels::SIZE) < top(labels::STYLE));
+    assert!(top(labels::SIZE) < top(labels::TEXT));
     assert!(top(labels::OUTLINE) < top(labels::POSITION));
 }
 

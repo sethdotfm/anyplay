@@ -124,7 +124,7 @@ pub enum Action {
     ShowCaptions(bool),
     /// A press on a caption track row, by mpv `sid`. Turns the captions on.
     SelectCaptionTrack(u32),
-    /// OPEN CAPTIONS: `app` opens the file dialog for a sidecar file.
+    /// OPEN CAPTION FILE: `app` opens the file dialog for a sidecar file.
     OpenCaptionsDialog,
     /// A press in the AUDIO TRACK list or on a track heading of the AUDIO tab.
     PickAudioTrack(crate::model::ActiveTrack),

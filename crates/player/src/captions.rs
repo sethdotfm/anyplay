@@ -13,7 +13,7 @@ pub fn tracks(core: &Core) -> Vec<CaptionTrack> {
         .unwrap_or_default()
 }
 
-/// Adds a sidecar or a file from OPEN CAPTIONS as a track named by its file, without selecting it.
+/// Adds a sidecar or a file from OPEN CAPTION FILE as a track named by its file, without selecting it.
 pub fn add(core: &Core, path: &Path) -> Result<(), Error> {
     let p = path.to_string_lossy();
     core.command(&["sub-add", &p, "auto"])

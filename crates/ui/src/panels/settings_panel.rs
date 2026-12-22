@@ -21,10 +21,15 @@ use egui::{
 
 const SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR: [f32; 2] = [theme::SETTINGS_SWITCH_SEGMENT_WIDTH; 2];
 
+fn segments<'a>(id: egui::Id, names: &'a [&'a str]) -> Segments<'a> {
+    Segments::new(id, names).small()
+}
+
 /// ALPHA BACKGROUND: CHECKERBOARD is wider than the other three, which share the rest.
 const ALPHA_WIDTHS: [f32; 4] = [128.0, 64.0, 64.0, 64.0];
 /// BALLISTICS: DIGITAL PEAK is the widest word. The four add up to the control width.
 const BALLISTICS_WIDTHS: [f32; 4] = [128.0, 48.0, 72.0, 72.0];
+const SCRUB_WIDTHS: [f32; 2] = [80.0; 2];
 const THEME_WIDTHS: [f32; 3] = [96.0, 80.0, 80.0];
 
 struct Switch {
@@ -60,7 +65,8 @@ fn switches(cx: &Cx) -> [Switch; 3] {
 }
 
 /// Draws the panel under `button` when it is open, and closes it on a press outside (Esc is in `shell::close_topmost`).
-pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
+/// `right` is where its right edge goes.
+pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect, right: f32) {
     let open = cx.view.settings_open;
     if !open {
         cx.view.audio_output_open = false;
@@ -78,7 +84,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
     let area = Area::new(ui.scope_id().with("settings_panel"))
         .order(Order::Foreground)
         .fixed_pos(Pos2::new(
-            button.right(),
+            right,
             button.bottom() + theme::SPACE_2 - menu::slide(v),
         ))
         .pivot(Align2::RIGHT_TOP)
@@ -139,8 +145,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
 
 fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     for sw in switches(cx) {
-        row(ui, width, sw.name, sw.line, theme::CONTROL_H, |ui| {
-            let pressed = Segments::new(ui.scope_id().with(sw.name), &[labels::OFF, labels::ON])
+        row(ui, width, sw.name, sw.line, theme::CONTROL_H_SM, |ui| {
+            let pressed = segments(ui.scope_id().with(sw.name), &[labels::OFF, labels::ON])
                 .chosen(Some(sw.on as usize))
                 .widths(&[theme::SETTINGS_SWITCH_SEGMENT_WIDTH; 2])
                 .show(ui);
@@ -156,10 +162,10 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         width,
         labels::ALPHA_BACKGROUND,
         None,
-        theme::CONTROL_H,
+        theme::CONTROL_H_SM,
         |ui| {
             let names = AlphaBackground::ALL.map(AlphaBackground::label);
-            let pressed = Segments::new(ui.scope_id().with(labels::ALPHA_BACKGROUND), &names)
+            let pressed = segments(ui.scope_id().with(labels::ALPHA_BACKGROUND), &names)
                 .chosen(AlphaBackground::ALL.iter().position(|a| *a == current))
                 .widths(&ALPHA_WIDTHS)
                 .show(ui);
@@ -176,10 +182,10 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         width,
         labels::BALLISTICS,
         None,
-        theme::CONTROL_H,
+        theme::CONTROL_H_SM,
         |ui| {
             let names = Ballistics::ALL.map(Ballistics::label);
-            let pressed = Segments::new(ui.scope_id().with(labels::BALLISTICS), &names)
+            let pressed = segments(ui.scope_id().with(labels::BALLISTICS), &names)
                 .chosen(Ballistics::ALL.iter().position(|b| *b == current))
                 .widths(&BALLISTICS_WIDTHS)
                 .show(ui);
@@ -190,11 +196,11 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         },
     );
     let scrub = cx.vm.settings.scrub;
-    row(ui, width, labels::SCRUB, None, theme::CONTROL_H, |ui| {
+    row(ui, width, labels::SCRUB, None, theme::CONTROL_H_SM, |ui| {
         let names = ScrubMode::ALL.map(ScrubMode::label);
-        let pressed = Segments::new(ui.scope_id().with(labels::SCRUB), &names)
+        let pressed = segments(ui.scope_id().with(labels::SCRUB), &names)
             .chosen(ScrubMode::ALL.iter().position(|m| *m == scrub))
-            .widths(&[theme::SETTINGS_SWITCH_SEGMENT_WIDTH; 2])
+            .widths(&SCRUB_WIDTHS)
             .show(ui);
         if let Some(i) = pressed {
             cx.actions
@@ -203,9 +209,9 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     });
     lut_rows(ui, cx, width, keep);
     let current = cx.vm.settings.theme;
-    row(ui, width, labels::THEME, None, theme::CONTROL_H, |ui| {
+    row(ui, width, labels::THEME, None, theme::CONTROL_H_SM, |ui| {
         let names = ThemeSetting::ALL.map(ThemeSetting::label);
-        let pressed = Segments::new(ui.scope_id().with(labels::THEME), &names)
+        let pressed = segments(ui.scope_id().with(labels::THEME), &names)
             .chosen(ThemeSetting::ALL.iter().position(|t| *t == current))
             .widths(&THEME_WIDTHS)
             .show(ui);
@@ -217,6 +223,7 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     loudness_target_rows(ui, cx, width, keep);
     caption_rows(ui, cx, width);
     // The plugins come last: few operators use them, and today none is published.
+    section(ui, width, labels::PLUGINS, |_| {});
     decklink_row(ui, cx, width);
     ndi_row(ui, cx, width);
     if matches!(cx.vm.settings.decklink.state, PluginState::Installed { .. }) {
@@ -262,37 +269,31 @@ fn caption_segments(
     widths: &[f32],
     chosen: usize,
 ) -> Option<usize> {
-    Segments::new(ui.scope_id().with(("captions", salt)), names)
+    segments(ui.scope_id().with(("captions", salt)), names)
         .chosen(Some(chosen))
         .widths(widths)
         .show(ui)
 }
 
-/// The CAPTIONS group (SPEC 7.12): CAPTIONS, SIZE, STYLE with TEXT, BOX and OUTLINE, POSITION.
+/// The CAPTIONS section (SPEC 7.12): OFF and ON in the heading, then SIZE, TEXT, BOX, OUTLINE
+/// and POSITION.
 /// Each press sends the whole set.
 fn caption_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
     let c = cx.vm.settings.captions;
     let mut next: Option<CaptionSettings> = None;
     let switch = [labels::OFF, labels::ON];
-    row(
-        ui,
-        width,
-        labels::CAPTIONS_NAME,
-        None,
-        theme::CONTROL_H,
-        |ui| {
-            if let Some(i) = caption_segments(
-                ui,
-                labels::CAPTIONS_NAME,
-                &switch,
-                &SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR,
-                usize::from(c.on),
-            ) {
-                next = Some(CaptionSettings { on: i == 1, ..c });
-            }
-        },
-    );
-    row(ui, width, labels::SIZE, None, theme::CONTROL_H, |ui| {
+    section(ui, width, labels::CAPTIONS_NAME, |ui| {
+        if let Some(i) = caption_segments(
+            ui,
+            labels::CAPTIONS_NAME,
+            &switch,
+            &SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR,
+            usize::from(c.on),
+        ) {
+            next = Some(CaptionSettings { on: i == 1, ..c });
+        }
+    });
+    row(ui, width, labels::SIZE, None, theme::CONTROL_H_SM, |ui| {
         let names = CaptionSize::ALL.map(CaptionSize::label);
         let at = CaptionSize::ALL.iter().position(|v| *v == c.size);
         if let Some(i) = caption_segments(
@@ -308,9 +309,7 @@ fn caption_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
             });
         }
     });
-    // STYLE heads three lines; it applies to plain text only (ASS keeps its own styles).
-    group_head(ui, width, labels::STYLE, theme::CONTROL_H, |_| {});
-    row(ui, width, labels::TEXT, None, theme::CONTROL_H, |ui| {
+    row(ui, width, labels::TEXT, None, theme::CONTROL_H_SM, |ui| {
         let names = CaptionColor::ALL.map(CaptionColor::label);
         let at = CaptionColor::ALL.iter().position(|v| *v == c.text);
         if let Some(i) = caption_segments(
@@ -326,7 +325,7 @@ fn caption_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
             });
         }
     });
-    row(ui, width, labels::BOX, None, theme::CONTROL_H, |ui| {
+    row(ui, width, labels::BOX, None, theme::CONTROL_H_SM, |ui| {
         if let Some(i) = caption_segments(
             ui,
             labels::BOX,
@@ -355,36 +354,50 @@ fn caption_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
             });
         }
     });
-    row(ui, width, labels::OUTLINE, None, theme::CONTROL_H, |ui| {
-        if let Some(i) = caption_segments(
-            ui,
-            labels::OUTLINE,
-            &switch,
-            &SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR,
-            usize::from(c.outline),
-        ) {
-            next = Some(CaptionSettings {
-                outline: i == 1,
-                ..c
-            });
-        }
-    });
-    row(ui, width, labels::POSITION, None, theme::CONTROL_H, |ui| {
-        let names = CaptionPosition::ALL.map(CaptionPosition::label);
-        let at = CaptionPosition::ALL.iter().position(|v| *v == c.position);
-        if let Some(i) = caption_segments(
-            ui,
-            labels::POSITION,
-            &names,
-            &CAPTION_POSITION_WIDTHS,
-            at.unwrap_or(0),
-        ) {
-            next = Some(CaptionSettings {
-                position: CaptionPosition::ALL[i],
-                ..c
-            });
-        }
-    });
+    row(
+        ui,
+        width,
+        labels::OUTLINE,
+        None,
+        theme::CONTROL_H_SM,
+        |ui| {
+            if let Some(i) = caption_segments(
+                ui,
+                labels::OUTLINE,
+                &switch,
+                &SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR,
+                usize::from(c.outline),
+            ) {
+                next = Some(CaptionSettings {
+                    outline: i == 1,
+                    ..c
+                });
+            }
+        },
+    );
+    row(
+        ui,
+        width,
+        labels::POSITION,
+        None,
+        theme::CONTROL_H_SM,
+        |ui| {
+            let names = CaptionPosition::ALL.map(CaptionPosition::label);
+            let at = CaptionPosition::ALL.iter().position(|v| *v == c.position);
+            if let Some(i) = caption_segments(
+                ui,
+                labels::POSITION,
+                &names,
+                &CAPTION_POSITION_WIDTHS,
+                at.unwrap_or(0),
+            ) {
+                next = Some(CaptionSettings {
+                    position: CaptionPosition::ALL[i],
+                    ..c
+                });
+            }
+        },
+    );
     if let Some(n) = next {
         cx.actions.push(Action::SetSetting(Setting::Captions(n)));
     }
@@ -437,6 +450,29 @@ fn group_head(
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     paint_name(ui, rect, name, &[]);
     at(ui, control_column(rect), control);
+}
+
+/// The heading of a section: space above it, larger type than the row names, and a strong line
+/// under it that the rows hang from.
+fn section(ui: &mut Ui, width: f32, name: &str, control: impl FnOnce(&mut Ui)) {
+    ui.add_space(theme::SPACE_8);
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(width, theme::SETTINGS_ROW_MIN_HEIGHT), Sense::hover());
+    let color = theme::now().text;
+    let name = ui
+        .painter()
+        .layout_no_wrap(name.to_owned(), font(&theme::BUTTON), color);
+    ui.painter().galley(
+        pos2(rect.left(), rect.center().y - name.size().y / 2.0),
+        name,
+        color,
+    );
+    at(ui, control_column(rect), control);
+    ui.painter().hline(
+        rect.x_range(),
+        rect.bottom() - theme::STROKE_THICK / 2.0,
+        Stroke::new(theme::STROKE_THICK, theme::now().edge),
+    );
 }
 
 fn control_column(row: Rect) -> Rect {
@@ -527,11 +563,11 @@ fn list_row(
     let text_width = theme::SETTINGS_CONTROL_WIDTH - 3.0 * pad - theme::CARET_WIDTH;
     let galley = ui.painter().layout(
         shown.clone(),
-        font(&theme::SEGMENT),
+        font(&theme::LABEL),
         theme::now().text,
         text_width,
     );
-    let button_h = theme::CONTROL_H.max(galley.size().y + 2.0 * theme::SPACE_3);
+    let button_h = theme::CONTROL_H_SM.max(galley.size().y + 2.0 * theme::SPACE_3);
     let mut button = Rect::NOTHING;
     let mut toggled = false;
     row(ui, width, name, None, button_h, |ui| {
@@ -550,7 +586,7 @@ fn list_row(
         let painter = ui.painter();
         painter.rect_filled(rect, radius, look.fill);
         crate::widgets::border(painter, rect, radius, look.border);
-        let galley = painter.layout(shown.clone(), font(&theme::SEGMENT), look.text, text_width);
+        let galley = painter.layout(shown.clone(), font(&theme::LABEL), look.text, text_width);
         painter.galley(
             pos2(rect.left() + pad, rect.center().y - galley.size().y / 2.0),
             galley,
@@ -573,7 +609,7 @@ fn list_row(
     };
     if open && !toggled {
         let menu = Menu::new(ui.scope_id().with(("list_row", name)), button)
-            .size(Size::Compact)
+            .size(Size::Small)
             .items(rows.iter().map(|d| Item::new(d)).collect())
             .selected(chosen)
             .show(ui);
@@ -634,7 +670,7 @@ fn lut_menu(
     let mut items: Vec<Item> = names.iter().map(|n| Item::new(n)).collect();
     items.push(Item::new(labels::OPEN_FILE));
     let menu = Menu::new(ui.scope_id().with("lut_menu"), anchor)
-        .size(Size::Compact)
+        .size(Size::Small)
         .items(items)
         .show(ui);
     keep.push(menu.rect);
@@ -666,13 +702,13 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     }
     let mut load_rect = Rect::NOTHING;
     let mut toggled = false;
-    row_colored(ui, width, labels::LUT, &lines, theme::CONTROL_H, |ui| {
+    row_colored(ui, width, labels::LUT, &lines, theme::CONTROL_H_SM, |ui| {
         let has = lut.name.is_some();
         let load = Button::new(labels::LOAD)
-            .size(Size::Compact)
+            .size(Size::Small)
             .width(LUT_BUTTON_WIDTH);
         let clear = Button::new(labels::CLEAR)
-            .size(Size::Compact)
+            .size(Size::Small)
             .width(LUT_BUTTON_WIDTH)
             .enabled(has);
         ui.spacing_mut().item_spacing.x = theme::SPACE_4;
@@ -700,13 +736,12 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         width,
         labels::LOG_TO_709,
         None,
-        theme::CONTROL_H,
+        theme::CONTROL_H_SM,
         |ui| {
-            let pressed =
-                Segments::new(ui.scope_id().with(labels::LOG_TO_709), &labels::TRANSFORMS)
-                    .chosen(lut.builtin)
-                    .widths(&[TRANSFORM_WIDTH; 4])
-                    .show(ui);
+            let pressed = segments(ui.scope_id().with(labels::LOG_TO_709), &labels::TRANSFORMS)
+                .chosen(lut.builtin)
+                .widths(&[TRANSFORM_WIDTH; 4])
+                .show(ui);
             if let Some(i) = pressed {
                 cx.actions.push(Action::SetTransform(i));
             }
@@ -803,13 +838,12 @@ fn plugin_row(ui: &mut Ui, width: f32, p: &PluginRow) -> Option<bool> {
     );
     let mut pressed = None;
     let available = *p.state != PluginState::NotAvailable;
-    group_head(ui, width, p.name, theme::CONTROL_H, |ui| {
-        let segments = SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR;
+    group_head(ui, width, p.name, theme::CONTROL_H_SM, |ui| {
         // Nothing to install: the switch stays OFF and takes no press.
         ui.add_enabled_ui(available, |ui| {
-            pressed = Segments::new(ui.scope_id().with(p.name), &[labels::OFF, labels::ON])
+            pressed = segments(ui.scope_id().with(p.name), &[labels::OFF, labels::ON])
                 .chosen(Some(on as usize))
-                .widths(&segments)
+                .widths(&SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR)
                 .show(ui)
                 .map(|i| i == 1);
         });
@@ -830,7 +864,7 @@ fn plugin_row(ui: &mut Ui, width: f32, p: &PluginRow) -> Option<bool> {
         };
         let mut x = origin.x;
         if *p.state == PluginState::Installing {
-            let size = theme::CONTROL_H / 2.0;
+            let size = theme::CONTROL_H_SM / 2.0;
             let rect = Rect::from_center_size(pos2(x + size / 2.0, origin.y), vec2(size, size));
             egui::Spinner::new().size(size).paint_at(ui, rect);
             ui.ctx().request_repaint();
@@ -838,7 +872,7 @@ fn plugin_row(ui: &mut Ui, width: f32, p: &PluginRow) -> Option<bool> {
         }
         let galley = ui
             .painter()
-            .layout_no_wrap(text, font(&theme::SEGMENT), color);
+            .layout_no_wrap(text, font(&theme::LABEL), color);
         let top = origin.y - galley.size().y / 2.0;
         ui.painter().galley(pos2(x, top), galley, color);
     });
@@ -945,10 +979,10 @@ fn loudness_target_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rec
         width,
         labels::LOUDNESS_TARGET,
         None,
-        theme::CONTROL_H,
+        theme::CONTROL_H_SM,
         |ui| {
             let (rect, response) = ui.allocate_exact_size(
-                vec2(theme::SETTINGS_CONTROL_WIDTH, theme::CONTROL_H),
+                vec2(theme::SETTINGS_CONTROL_WIDTH, theme::CONTROL_H_SM),
                 Sense::click(),
             );
             response.widget_info(|| WidgetInfo::labeled(Role::Button, true, current.label()));
@@ -962,11 +996,8 @@ fn loudness_target_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rec
             let painter = ui.painter();
             painter.rect_filled(rect, radius, look.fill);
             crate::widgets::border(painter, rect, radius, look.border);
-            let galley = painter.layout_no_wrap(
-                current.label().to_owned(),
-                font(&theme::SEGMENT),
-                look.text,
-            );
+            let galley =
+                painter.layout_no_wrap(current.label().to_owned(), font(&theme::LABEL), look.text);
             painter.galley(
                 pos2(rect.left() + pad, rect.center().y - galley.size().y / 2.0),
                 galley,
@@ -988,7 +1019,7 @@ fn loudness_target_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rec
     }
     if cx.view.loudness_target_open {
         let out = Menu::new(ui.scope_id().with("loudness_target_menu"), button)
-            .size(Size::Compact)
+            .size(Size::Small)
             .items(
                 LoudnessTargetKind::ALL
                     .iter()
@@ -1042,9 +1073,9 @@ fn loudness_target_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rec
         ),
     ];
     for (name, value, step) in rows {
-        row(ui, width, name, None, theme::CONTROL_H, |ui| {
+        row(ui, width, name, None, theme::CONTROL_H_SM, |ui| {
             let names = [labels::DECREASE, value.as_str(), labels::INCREASE];
-            let pressed = Segments::new(ui.scope_id().with(("custom", name)), &names)
+            let pressed = segments(ui.scope_id().with(("custom", name)), &names)
                 .widths(&[56.0, theme::SETTINGS_CONTROL_WIDTH - 112.0, 56.0])
                 .show(ui);
             let direction = match pressed {

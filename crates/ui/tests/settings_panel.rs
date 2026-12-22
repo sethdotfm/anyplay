@@ -133,7 +133,8 @@ fn settings_panel_names_each_setting() {
     let off = nth(&h, labels::OFF, 0);
     assert!(painted(&h, labels::PLAY_ON_OPEN).right() < off.left());
     assert!(off.top() < tops[1]);
-    // The panel hangs under the button, right-aligned to it.
+    // The panel hangs under the button, right-aligned to FULLSCREEN in the corner.
+    let corner = h.get_by_label(labels::FULLSCREEN).rect();
     let panel = shapes(&h)
         .into_iter()
         .filter_map(|s| match s {
@@ -145,8 +146,8 @@ fn settings_panel_names_each_setting() {
         .next()
         .expect("a 560 px panel is painted");
     assert!(
-        (panel.right() - button.right()).abs() < 1.0,
-        "{panel:?} {button:?}"
+        (panel.right() - corner.right()).abs() < 1.0,
+        "{panel:?} {corner:?}"
     );
     assert!(panel.top() >= button.bottom());
     // The last line is the build.
@@ -177,9 +178,9 @@ fn switch_shows_off_and_on() {
     for row in 0..3 {
         let off = nth(&h, labels::OFF, row);
         let on = nth(&h, labels::ON, row);
-        assert_eq!(off.width(), 72.0);
-        assert_eq!(on.width(), 72.0);
-        assert_eq!(off.height(), theme::CONTROL_H);
+        assert_eq!(off.width(), theme::SETTINGS_SWITCH_SEGMENT_WIDTH);
+        assert_eq!(on.width(), theme::SETTINGS_SWITCH_SEGMENT_WIDTH);
+        assert_eq!(off.height(), theme::CONTROL_H_SM);
         // Joined: the two segments share an edge, OFF first.
         assert_eq!(off.right(), on.left());
         assert_eq!(off.top(), on.top());
@@ -355,7 +356,7 @@ fn audio_output_list_always_has_system_device() {
     let h = open(vm, W1440);
     let b = h.get_by_label(long).rect();
     assert_eq!(b.width(), 320.0);
-    assert!(b.height() > theme::CONTROL_H, "{b:?}");
+    assert!(b.height() > theme::CONTROL_H_SM, "{b:?}");
 }
 
 #[test]

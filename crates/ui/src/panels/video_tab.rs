@@ -8,9 +8,8 @@ use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::button::{Button, Size};
 use crate::widgets::readout_table::{self, Cell, Line, Tone};
-use crate::widgets::segment::Segments;
 use crate::widgets::{at, font};
-use egui::{Align, Align2, Context, Id, Rect, Sense, Ui, pos2, vec2};
+use egui::{Align, Context, Id, Rect, Sense, Ui, vec2};
 
 /// Set by a press on the CC tag of the fact strip: the next frame of this tab scrolls to CAPTIONS.
 fn scroll_id() -> Id {
@@ -36,17 +35,6 @@ fn caption_line(row: &CaptionRow) -> Line {
     Line::new(row.name, vec![cell])
 }
 
-/// Room for `height` at the cursor; `add` draws in it only when it is on screen, so a long tab
-/// paints nothing outside its scroll window.
-fn slot<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui, Rect) -> Option<R>) -> Option<R> {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    if ui.is_rect_visible(rect) {
-        add(ui, rect)
-    } else {
-        None
-    }
-}
-
 /// `readout_table::caption`, or the same room with nothing painted when it is off screen.
 fn caption_line_head(ui: &mut Ui, text: &str) -> Rect {
     let h = ui
@@ -68,75 +56,42 @@ fn caption_line_head(ui: &mut Ui, text: &str) -> Rect {
     }
 }
 
-/// The CAPTIONS section: SHOW, one block for each caption track, and OPEN CAPTIONS.
+/// The CAPTIONS section: the facts of each caption track, and OPEN CAPTION FILE, which the top bar
+/// cannot offer for a file with no captions. The pick is in the top bar.
 fn captions(ui: &mut Ui, cx: &mut Cx) {
     let view: &CaptionsView = &cx.vm.tabs.video.captions;
+    // A camera or a stream has no caption tracks and takes no caption file.
+    if !view.enabled {
+        return;
+    }
     let head = caption_line_head(ui, labels::CAPTIONS_NAME);
     if captions_requested(ui.ctx()) {
         ui.scroll_to_rect(head, Some(Align::Min));
         ui.ctx().data_mut(|d| d.remove::<bool>(scroll_id()));
     }
-    let mut actions = Vec::new();
-    ui.add_enabled_ui(view.enabled, |ui| {
-        let shown = slot(ui, theme::CONTROL_H + theme::SPACE_3, |ui, row| {
-            ui.painter().text(
-                pos2(row.left(), row.center().y),
-                Align2::LEFT_CENTER,
-                labels::SHOW,
-                font(&theme::BODY),
-                theme::now().text_muted,
-            );
-            let names = [labels::OFF, labels::ON];
-            let seg = Segments::new(ui.scope_id().with("captions_show"), &names)
-                .chosen(Some(usize::from(view.show)))
-                .widths(&[theme::SETTINGS_SWITCH_SEGMENT_WIDTH; 2]);
-            let width: f32 = seg.measure(ui).iter().sum();
-            let slot = Rect::from_min_max(pos2(row.right() - width, row.top()), row.max);
-            at(ui, slot, |ui| seg.show(ui))
+    for track in &view.tracks {
+        caption_line_head(ui, &track.heading);
+        let lines: Vec<Line> = track.rows.iter().map(caption_line).collect();
+        readout_table::show(ui, &lines);
+        if view.analyzed {
+            caption_line_head(ui, labels::ANALYZED);
+        }
+        let cues: Vec<Line> = track.cue_rows.iter().map(caption_line).collect();
+        readout_table::show(ui, &cues);
+    }
+    ui.add_space(theme::SPACE_4);
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), theme::CONTROL_H), Sense::hover());
+    let pressed = ui.is_rect_visible(rect)
+        && at(ui, rect, |ui| {
+            Button::new(labels::OPEN_CAPTION_FILE)
+                .size(Size::Compact)
+                .show(ui)
+                .pressed
         });
-        if let Some(i) = shown {
-            actions.push(Action::ShowCaptions(i == 1));
-        }
-        for track in &view.tracks {
-            ui.add_space(theme::SPACE_3);
-            let selected = view.show && view.selected == Some(track.id);
-            let pressed = slot(ui, theme::CONTROL_H, |ui, rect| {
-                at(ui, rect, |ui| {
-                    Button::new(&track.heading)
-                        .size(Size::Compact)
-                        .selected(selected)
-                        .width(rect.width())
-                        .show(ui)
-                        .pressed
-                })
-                .then_some(())
-            });
-            if pressed.is_some() {
-                actions.push(Action::SelectCaptionTrack(track.id));
-            }
-            let lines: Vec<Line> = track.rows.iter().map(caption_line).collect();
-            readout_table::show(ui, &lines);
-            if view.analyzed {
-                caption_line_head(ui, labels::ANALYZED);
-            }
-            let cues: Vec<Line> = track.cue_rows.iter().map(caption_line).collect();
-            readout_table::show(ui, &cues);
-        }
-        ui.add_space(theme::SPACE_4);
-        let open = slot(ui, theme::CONTROL_H, |ui, rect| {
-            at(ui, rect, |ui| {
-                Button::new(labels::OPEN_CAPTIONS)
-                    .size(Size::Compact)
-                    .show(ui)
-                    .pressed
-            })
-            .then_some(())
-        });
-        if open.is_some() {
-            actions.push(Action::OpenCaptionsDialog);
-        }
-    });
-    cx.actions.extend(actions);
+    if pressed {
+        cx.actions.push(Action::OpenCaptionsDialog);
+    }
 }
 
 /// The rows of one track, with the frame rate type after the frame rate.

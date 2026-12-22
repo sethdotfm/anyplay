@@ -809,7 +809,7 @@ pub const SETTINGS_PANEL_WIDTH: f32 = 560.0;
 /// The column at the right of each settings row: the segments or the AUDIO OUTPUT button.
 pub const SETTINGS_CONTROL_WIDTH: f32 = 320.0;
 /// A settings row is at least this high and grows with its text.
-pub const SETTINGS_ROW_MIN_HEIGHT: f32 = 56.0;
+pub const SETTINGS_ROW_MIN_HEIGHT: f32 = 48.0;
 pub const TOP_BAR_HEIGHT: f32 = 48.0;
 pub const FACT_STRIP_HEIGHT: f32 = 48.0;
 /// Widths of the seven cells after CODEC, which takes the rest (revision section C).
@@ -885,7 +885,7 @@ pub const RULE_GAP: f32 = 6.0;
 pub const FACT_CAPTION_HEIGHT: f32 = 14.0;
 pub const FACT_VALUE_HEIGHT: f32 = 18.0;
 /// Width of one OFF or ON segment.
-pub const SETTINGS_SWITCH_SEGMENT_WIDTH: f32 = 72.0;
+pub const SETTINGS_SWITCH_SEGMENT_WIDTH: f32 = 60.0;
 /// Below the track.
 pub const TIMELINE_PLAYHEAD_OVERHANG: f32 = 4.0;
 /// Above the track. The tag during a scrub sits in the strip over this part of the line.
@@ -1149,6 +1149,7 @@ pub const COMPONENTS: &[(&str, Component)] = &[
         "settings-control",
         Component {
             width: Some(SETTINGS_CONTROL_WIDTH),
+            height: Some(CONTROL_H_SM),
             ..NONE
         },
     ),

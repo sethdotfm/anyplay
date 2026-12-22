@@ -270,7 +270,6 @@ stereo
 still
 stop
 stream
-style
 subsampling
 supported
 system
@@ -454,3 +453,4 @@ yes
 job
 change
 t
+plugins

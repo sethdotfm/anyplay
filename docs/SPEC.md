@@ -296,7 +296,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 
 | Region | Holds |
 | --- | --- |
-| Top bar | 48 px. OPEN, CLOSE (EXIT with nothing open), file or camera name, one-line summary, then at the right ALPHA VIEW (only for a track with alpha), FULLSCREEN and SETTINGS |
+| Top bar | 48 px. OPEN, CLOSE (EXIT with nothing open), file or camera name, one-line summary, then at the right the caption selector (only for a file with caption tracks), ALPHA VIEW (only for a track with alpha), SETTINGS, and FULLSCREEN in the corner |
 | Fact strip | 48 px, full width, under the top bar. Eight cells of header facts. Section 7.9 |
 | Alarm sidebar | A column between the left window edge and the picture, from the top bar down to the timeline band. Section 7.4 |
 | Picture | The video, letterboxed and never stretched. The only overlays are the safe-area guides (7.17), the error text and the zoom minimap |
@@ -480,7 +480,7 @@ One SETTINGS button in the top bar (section 7.3) opens one panel under it, 560 p
 
 **Escape.** One rule in the shell: each press of Esc closes the topmost open layer and no other. From top to bottom the layers are the shortcuts panel, the ANALYZE menu, the OPEN menu, the lists inside the settings panel (AUDIO OUTPUT, OUTPUT, LOUDNESS TARGET) and the settings panel.
 
-The panel has one row for each setting. The four caption rows are a block with the heading CAPTIONS. The panel scrolls inside the window when it is taller than the space under the top bar. The name is at the left and its state is at the right, so the operator sees both without a press. The last line of the panel is the build: "AnyPlay 0.1.0 · a1b2c3d · 2026-12-01", with "UNKNOWN BUILD" in place of the commit and date for a build with no git (a source zip).  The Empty state does not show the version.
+The panel has one row for each setting. CAPTIONS and PLUGINS are sections at the end, each under a heading in larger type with a strong line. The CAPTIONS heading has the OFF and ON of the captions, and SIZE, TEXT, BOX, OUTLINE and POSITION are its rows. The panel scrolls inside the window when it is taller than the space under the top bar. The name is at the left and its state is at the right, so the operator sees both without a press. The last line of the panel is the build: "AnyPlay 0.1.0 · a1b2c3d · 2026-12-01", with "UNKNOWN BUILD" in place of the commit and date for a build with no git (a source zip).  The Empty state does not show the version.
 
 | Setting | Control | Default | Effect |
 | --- | --- | --- | --- |
@@ -496,9 +496,9 @@ The panel has one row for each setting. The four caption rows are a block with t
 | Install DeckLink plugin | OFF and ON, with the state at the right | Off | ON downloads the DeckLink helper and installs it. OFF removes it. See section 5.5 |
 | Output | A button with the output and mode, and a caret | NO OUTPUT | Sends playback to a DeckLink card. Shows only while the plugin is installed |
 | Loudness target | A button with the choice and a caret: NONE, EBU R128, ATSC A/85, STREAMING -14 LUFS, STREAMING -16 LUFS, CUSTOM | NONE | The target of section 6.2. CUSTOM adds three rows, INTEGRATED, TOLERANCE and TRUE PEAK LIMIT, each with - and + around its value. A press changes it by 0.5. INTEGRATED goes from -70 to 0 LUFS, TOLERANCE from 0 to 10 LU, TRUE PEAK LIMIT from -20 to 0 dBTP |
-| Captions | OFF and ON | On | Whether captions show when a file opens. A change also sets SHOW in the CAPTIONS section at once (7.18) |
+| Captions | OFF and ON | On | Whether captions show when a file opens. A change also shows or hides the captions of the open file at once (7.18) |
 | Size | S, M, L and XL, four joined segments | M | mpv `sub-scale` 0.75, 1, 1.5 and 2. Applies at once |
-| Style | Three lines. TEXT: WHITE, YELLOW, GREEN and CYAN. BOX: OFF and ON, then 25%, 50%, 75% and 100% for its opacity. OUTLINE: OFF and ON | White, box on at 75%, outline on | The look of a plain text caption. ASS keeps its own styles, and a bitmap track (DVD, PGS, DVB) is an image, so STYLE and SIZE do not change it. Applies at once |
+| Text, Box, Outline | TEXT: WHITE, YELLOW, GREEN and CYAN. BOX: OFF and ON, then 25%, 50%, 75% and 100% for its opacity. OUTLINE: OFF and ON | White, box on at 75%, outline on | The look of a plain text caption. ASS keeps its own styles, and a bitmap track (DVD, PGS, DVB) is an image, so these rows and SIZE do not change it. Applies at once |
 | Position | FILE, BOTTOM and TOP | File | FILE keeps the positions that the file gives, 608/708 included. BOTTOM and TOP put every text caption there, inside title safe (`sub-margin-x` and `sub-margin-y` of 5% of the picture). Applies at once |
 
 **Scrub and backward play.** The seeks of a drag and of a backward play go out one at a time: the newest target waits until mpv shows the picture of the seek in flight, and older targets are dropped. A seek in flight is never cancelled by a later drag step, because a seek of a long GOP at 4K takes longer than a step and would never show a picture. The release (and a click) does replace a drag step still in flight. Budgets are in section 11. Backward play stays a chain of exact seeks: `play-direction=backward` of mpv does not play a long GOP (no picture in 2 s on a 250-frame GOP, 600 MB of RSS). To keep the chain fast: the demuxer back cache grows to two GOPs of packets during a backward play (from the video bitrate, never above 256 MB) and goes back to 16 MB when it ends; when a packet scan gives the GOP length, a chase target more than one GOP from the seek in flight replaces that seek; and above 2x, once an exact chase seek of the file takes over 100 ms, the chase seeks to keyframes and shows what lands, as a shuttle does, and a stop then seeks once to the exact frame of the playhead. mpv's reverse play stays in the code for measurement only, used when one decoded GOP fits 1 GB.
@@ -574,7 +574,7 @@ A video track has alpha when the header probe gives a pixel format with an alpha
 
 - The CODEC cell of the fact strip shows the tag "ALPHA" (7.9).
 - The picture has no badge: the tag in the fact strip is the only sign of alpha, so nothing on the picture looks like a button.
-- The ALPHA VIEW switch shows in the top bar, at the right, before FULLSCREEN and SETTINGS. The name and the summary give up the width that it takes. It has three positions, FILL, KEY and SPLIT, and the chosen one is latched. A press on a position goes there. It is hidden for a track without alpha and for a picture with error text.
+- The ALPHA VIEW switch shows in the top bar, at the right, before SETTINGS and FULLSCREEN. The name and the summary give up the width that it takes. It has three positions, FILL, KEY and SPLIT, and the chosen one is latched. A press on a position goes there. It is hidden for a track without alpha and for a picture with error text.
 - The A key goes to the next position from anywhere. It waits while the settings sheet or the drop overlay is open. Fullscreen hides the top bar, so there the A key shows a short notice that names the new view (`ALPHA VIEW: KEY`) for 2 s, centered just above the transport band.
 
 | View | Picture |
@@ -621,11 +621,12 @@ AnyPlay shows the captions of a file on the picture. The captions are the pictur
 | Container text | mov_text (MP4, MOV), SRT (Matroska), ASS and SSA, WebVTT. libass draws it with the bundled Atkinson Hyperlegible Next (`sub-fonts-dir`, `sub-font`), so no system font is looked up |
 | Container bitmap | DVD, PGS and DVB, drawn as images |
 | Sidecar | A `.srt`, `.vtt`, `.ass` or `.scc` file with the same base name in the same folder, in that order. It loads at open. mpv's own search (`sub-auto`) stays off, so the rule is in one tested place in `app` |
-| OPEN CAPTIONS | A caption file that the operator picks. It becomes a track named by its file, and it shows |
+| OPEN CAPTION FILE | A caption file that the operator picks. It becomes a track named by its file, and it shows |
 
-- The C key shows or hides the captions. Shift+C picks the next track, and after the last track it goes to OFF. Both work in file mode only. In live mode there are no caption tracks: the keys do nothing, the CAPTIONS section is disabled and the CC tag is hidden.
+- The C key shows or hides the captions. Shift+C picks the next track, and after the last track it goes to OFF. Both work in file mode only. In live mode there are no caption tracks: the keys do nothing, and the caption selector, the CAPTIONS section and the CC tag are hidden.
 - A change shows on the picture at once, also when paused. Selecting a track while the captions are off turns them on.
-- The CAPTIONS section of the VIDEO tab starts with SHOW (OFF and ON, latched). Then one heading for each caption track, with its number and short name ("CAPTIONS 1  CC1", "CAPTIONS 2  SRT"). A press on a heading selects the track, and the selected track is latched. Under each heading are the rows FORMAT, LANGUAGE, CHANNEL (CC1 to CC4) or SERVICE (708), DEFAULT, FORCED, SOURCE (a sidecar's file name), CUES, FIRST CUE and LAST CUE. The button OPEN CAPTIONS ends the section.
+- The caption selector is in the top bar, left of ALPHA VIEW. It shows only for a file with caption tracks, and not with error text. Its button reads CAPTIONS OFF, or CAPTIONS and the number of the track that shows, and keeps one width. It is latched while captions show, because they change the picture that the operator checks; it has no caution color, because that is a choice and not a fault. It opens a menu: OFF, one row for each track with its number, short name and language (when the file gives one), and OPEN CAPTION FILE. The choice that applies is latched.
+- The CAPTIONS section of the VIDEO tab has the facts of each track and no selector. Each track has a heading with its number and short name ("CAPTIONS 1  CC1", "CAPTIONS 2  SRT"), then the rows FORMAT, LANGUAGE, CHANNEL (CC1 to CC4) or SERVICE (708), DEFAULT, FORCED, SOURCE (a sidecar's file name), CUES, FIRST CUE and LAST CUE. The button OPEN CAPTION FILE ends the section, so a file with no captions can get one.
 - FORMAT is one of CEA-608, CEA-708, SRT, MOV TEXT, ASS, WEBVTT, SCC, DVD BITMAP, PGS BITMAP and DVB BITMAP. A track the player cannot decode shows its codec with NOT SUPPORTED.
 - LANGUAGE is the ISO 639 code and its English name ("eng" and "English"). A missing tag, `und` or an empty value shows UNDEFINED. A code that is not in the table shows the code with UNKNOWN CODE. `zxx` is a value (No linguistic content), not a caution.
 - CUES, FIRST CUE and LAST CUE are NOT IN HEADER until ANALYZE FILE. Then the packet scan counts the subtitle packets that carry text (an empty mov_text sample is not a cue, and a bitmap packet is a cue), and the first and last cue are file timecode, under the caption ANALYZED. A track with no cues shows 0 with NO CUES. A 608/708 track or a sidecar is not in the packet scan, so its cue rows stay NOT IN HEADER.

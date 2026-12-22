@@ -1,5 +1,5 @@
 //! Captions in the app (SPEC 7.18): sidecars, the settings as mpv options and in the settings
-//! file, the C and Shift+C keys, and with a real core the track list, OPEN CAPTIONS and close.
+//! file, the C and Shift+C keys, and with a real core the track list, OPEN CAPTION FILE and close.
 
 use anyplay_app::captions::{self, CaptionState, TITLE_SAFE_FRACTION, mpv_options, sidecars};
 use anyplay_app::keys::{self, Binding, NONE, SHIFT};
@@ -16,7 +16,13 @@ use std::rc::Rc;
 use std::thread::JoinHandle;
 
 fn dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("anyplay-captions-{}-{name}", std::process::id()));
+    // Two tests can ask for one name at the same time.
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!(
+        "anyplay-captions-{}-{n}-{name}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -456,7 +462,7 @@ fn selecting_a_track_while_off_turns_captions_on() {
     s.show_captions(false);
     s.select_caption_track(9);
     assert_eq!(last(&sent), (Some(2), false));
-    // OPEN CAPTIONS adds a track and shows it.
+    // OPEN CAPTION FILE adds a track and shows it.
     let d = dir("open-captions");
     s.add_captions(&touch(&d, "extra.srt")).unwrap();
     assert_eq!(last(&sent), (Some(3), true));

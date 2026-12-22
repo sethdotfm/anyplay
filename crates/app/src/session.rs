@@ -200,7 +200,7 @@ pub trait Player {
     }
     /// The caption track to show (mpv `sid`) and whether captions show.
     fn set_captions(&mut self, _sid: Option<u32>, _visible: bool) {}
-    /// OPEN CAPTIONS: adds a caption file as a track.
+    /// OPEN CAPTION FILE: adds a caption file as a track.
     fn add_captions(&mut self, _path: &Path) -> Result<(), String> {
         Err("this player has no captions".into())
     }
@@ -1177,7 +1177,7 @@ impl Session {
         self.sync_captions();
     }
 
-    /// OPEN CAPTIONS: the file becomes a track and shows.
+    /// OPEN CAPTION FILE: the file becomes a track and shows.
     pub fn add_captions(&mut self, path: &Path) -> Result<(), String> {
         if self.is_live() {
             return Err("live mode has no captions".into());

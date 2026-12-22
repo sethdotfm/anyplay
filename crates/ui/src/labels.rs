@@ -498,14 +498,15 @@ labels! {
     // Captions: the VIDEO tab section, the settings group, the fact strip tag and the keys (SPEC 7.18).
     CAPTION_LABELS {
         CAPTIONS_NAME = "CAPTIONS";
-        OPEN_CAPTIONS = "OPEN CAPTIONS";
-        SHOW = "SHOW";
+        PLUGINS = "PLUGINS";
+        CAPTIONS_OFF = "CAPTIONS OFF";
+        CAPTIONS_NUMBER = "CAPTIONS {n}";
+        OPEN_CAPTION_FILE = "OPEN CAPTION FILE";
         SIZE = "SIZE";
         SIZE_S = "S";
         SIZE_M = "M";
         SIZE_L = "L";
         SIZE_XL = "XL";
-        STYLE = "STYLE";
         TEXT = "TEXT";
         BOX = "BOX";
         OUTLINE = "OUTLINE";
@@ -835,6 +836,11 @@ pub fn caption_track_head(n: usize, short: &str) -> String {
     CAPTION_TRACK_HEAD
         .replace("{n}", &n.to_string())
         .replace("{s}", short)
+}
+
+/// "CAPTIONS 2": the caption selector with a track chosen, numbered from 1.
+pub fn captions_number(n: usize) -> String {
+    CAPTIONS_NUMBER.replace("{n}", &n.to_string())
 }
 
 /// "CC 3": the fact strip tag with the count of caption tracks.

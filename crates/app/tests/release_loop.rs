@@ -501,7 +501,7 @@ fn release_loop_window() {
     assert!(growth < 15.0, "RSS grew {growth:.1} MB from cycle 5 to 20");
 }
 
-/// Sidecars that load with the file, a track that OPEN CAPTIONS adds and the 608 track mpv makes
+/// Sidecars that load with the file, a track that OPEN CAPTION FILE adds and the 608 track mpv makes
 /// all leave with the core: no caption file stays open after close.
 #[test]
 #[ignore = "long"]
