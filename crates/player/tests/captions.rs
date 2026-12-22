@@ -155,11 +155,14 @@ fn style_settings_change_the_rendered_caption() {
     let id = tracks(&mut h, 1)[0].id;
     let hidden = frame(&mut h, id, false);
     let white = frame(&mut h, id, true);
-    let yellow_pixels = |f: &[u8]| {
+    // The test pattern has a yellow bar, which the BOX can cover: count new yellow only.
+    let yellow = |p: &[u8; 4]| p[0] > 200 && p[1] > 200 && p[2] < 60;
+    let new_yellow = |f: &[u8]| {
         f.as_chunks::<4>()
             .0
             .iter()
-            .filter(|p| p[0] > 200 && p[1] > 200 && p[2] < 60)
+            .zip(hidden.as_chunks::<4>().0)
+            .filter(|(p, was)| yellow(p) && !yellow(was))
             .count()
     };
     let style = |k: &str, v: &str| (k.to_owned(), v.to_owned());
@@ -175,7 +178,7 @@ fn style_settings_change_the_rendered_caption() {
     .unwrap();
     settle(&mut h);
     let styled = h.pixels().to_vec();
-    assert!(yellow_pixels(&styled) > yellow_pixels(&white) + 100);
+    assert!(new_yellow(&styled) > new_yellow(&white) + 100);
     // Scale 2 and a box cover more of the picture than the plain caption.
     let (plain, _) = changed(&hidden, &white, h.w);
     let (big, _) = changed(&hidden, &styled, h.w);
