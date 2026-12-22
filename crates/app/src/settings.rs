@@ -1,5 +1,5 @@
-//! The settings of SPEC 7.12 and the camera memory, in one small JSON file in the OS config
-//! directory. A missing or damaged file gives the defaults.
+//! The settings of SPEC 7.12 and the camera memory, in one small JSON file in the folder of
+//! SPEC 13.1. A missing or damaged file gives the defaults.
 
 use crate::live::Memory;
 use crate::session::{Factory, Player};
@@ -11,11 +11,12 @@ use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
     AlphaBackground, AlphaView, Ballistics, CaptionColor, CaptionPosition, CaptionSettings,
-    CaptionSize, CustomTarget, Decklink, LoudnessTargetKind, Ndi, PluginState, ScrubMode, Selector,
-    Settings as UiSettings, Smoothing, hex_color_text, parse_hex_color,
+    CaptionSize, CustomTarget, Decklink, LoudnessTargetKind, Ndi, PluginState, PortableState,
+    PortableView, ScrubMode, Selector, Settings as UiSettings, Smoothing, hex_color_text,
+    parse_hex_color,
 };
 use anyplay_ui::theme::ThemeSetting;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -274,18 +275,20 @@ pub struct AudioDevice {
 }
 
 impl Settings {
-    /// Each value that has the wrong type keeps its default.
-    fn from_json(v: &Value) -> Settings {
-        let flag = |k: &str| v.get(k).and_then(Value::as_bool).unwrap_or(false);
+    /// Each value that has the wrong type keeps its default. `own` holds the `OWN_KEYS`.
+    fn from_json(v: &Value, own: &Value) -> Settings {
+        let bool_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_bool).unwrap_or(false);
+        let flag = |k: &str| bool_of(v, k);
+        let own_flag = |k: &str| bool_of(own, k);
         Settings {
             play_on_open: flag("play_on_open"),
-            hardware_decode: flag("hardware_decode"),
+            hardware_decode: own_flag("hardware_decode"),
             display_color_correction: flag("display_color_correction"),
-            audio_output: v
+            audio_output: own
                 .get("audio_output")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
-            right_width: v
+            right_width: own
                 .get("right_width")
                 .and_then(Value::as_u64)
                 .filter(|w| (1..=RIGHT_WIDTH_LIMIT).contains(w))
@@ -299,9 +302,9 @@ impl Settings {
                         .find(|a| alpha_background_word(*a) == w)
                 })
                 .unwrap_or_default(),
-            decklink: flag("decklink"),
-            output: v.get("output").and_then(Value::as_str).map(str::to_owned),
-            ndi: flag("ndi"),
+            decklink: own_flag("decklink"),
+            output: own.get("output").and_then(Value::as_str).map(str::to_owned),
+            ndi: own_flag("ndi"),
             theme: v
                 .get("theme")
                 .and_then(Value::as_str)
@@ -331,7 +334,7 @@ impl Settings {
                         .find(|b| ballistics_word(*b) == w)
                 })
                 .unwrap_or_default(),
-            meter_height: v
+            meter_height: own
                 .get("meter_height")
                 .and_then(Value::as_u64)
                 .filter(|h| (1..=RIGHT_WIDTH_LIMIT).contains(h))
@@ -360,7 +363,7 @@ impl Settings {
             )
             .urls()
             .to_vec(),
-            recent_files: v
+            recent_files: own
                 .get("recent_files")
                 .and_then(Value::as_array)
                 .map(|a| {
@@ -373,6 +376,44 @@ impl Settings {
                 })
                 .unwrap_or_default(),
         }
+    }
+
+    /// The values that follow the settings file from computer to computer.
+    fn shared_json(&self) -> Value {
+        json!({
+            "play_on_open": self.play_on_open,
+            "display_color_correction": self.display_color_correction,
+            "alpha_background": alpha_background_word(self.alpha_background),
+            "scrub": scrub_word(self.scrub),
+            "smoothing": smoothing_word(self.smoothing),
+            "ballistics": ballistics_word(self.ballistics),
+            "alpha_view": alpha_view_word(self.alpha_view),
+            "theme": theme_word(self.theme),
+            "loudness_target": loudness_target_word(self.loudness_target),
+            "custom_target": {
+                "integrated_tenths": self.custom_target.integrated_tenths,
+                "tolerance_tenths": self.custom_target.tolerance_tenths,
+                "true_peak_tenths": self.custom_target.true_peak_tenths,
+            },
+            "recent_streams": self.recent_streams,
+            "captions": captions_to_json(&self.captions),
+        })
+    }
+
+    /// The values that stay with one computer: its devices, screen, plugins and paths. The keys
+    /// are `OWN_KEYS`.
+    fn own_json(&self, memory: &Memory) -> Value {
+        json!({
+            "hardware_decode": self.hardware_decode,
+            "audio_output": self.audio_output,
+            "right_width": self.right_width,
+            "meter_height": self.meter_height,
+            "decklink": self.decklink,
+            "output": self.output,
+            "ndi": self.ndi,
+            "recent_files": self.recent_files,
+            "live": memory.to_json(),
+        })
     }
 
     pub fn meter_height(&self) -> Option<f32> {
@@ -537,6 +578,7 @@ impl Settings {
             },
             loudness_target: self.loudness_target,
             custom_target: self.custom_target,
+            portable: PortableView::default(),
             captions: self.captions,
         }
     }
@@ -599,8 +641,25 @@ pub const DATA_DIR: &str = "AnyPlay Data";
 /// The folder of `.cube` files that LOAD lists, beside the settings file.
 pub const LUTS_DIR: &str = "LUTs";
 
-/// The settings folder: `ANYPLAY_CONFIG_DIR` (tests), then `AnyPlay Data` beside the app when
-/// it exists, then the OS folder for `os`. AnyPlay never makes the portable folder itself.
+/// `settings.json` holds one section for each computer under this key.
+const COMPUTERS: &str = "computers";
+const SETTINGS_VERSION: u64 = 2;
+/// The keys of a computer's section. A version 1 file has them at the top level.
+const OWN_KEYS: [&str; 9] = [
+    "hardware_decode",
+    "audio_output",
+    "right_width",
+    "meter_height",
+    "decklink",
+    "output",
+    "ndi",
+    "recent_files",
+    "live",
+];
+
+/// The settings folder: `ANYPLAY_CONFIG_DIR` (tests), then `AnyPlay Data` beside the app or one
+/// folder up when it exists, then the OS folder for `os`. Only `Persist::make_portable` makes
+/// the portable folder.
 pub fn config_dir(
     exe: Option<&Path>,
     var: impl Fn(&str) -> Option<std::ffi::OsString>,
@@ -609,7 +668,7 @@ pub fn config_dir(
     if let Some(d) = var("ANYPLAY_CONFIG_DIR") {
         return Some(PathBuf::from(d));
     }
-    if let Some(d) = exe.and_then(portable_dir).filter(|d| d.is_dir()) {
+    if let Some(d) = exe.and_then(existing_portable_dir) {
         return Some(d);
     }
     let home = || var("HOME").map(PathBuf::from);
@@ -623,27 +682,102 @@ pub fn config_dir(
     }
 }
 
-/// `AnyPlay Data` in the folder that holds the app: beside `AnyPlay.app` on macOS, never inside
-/// the bundle (a write there breaks its signature), and beside `AnyPlay.exe` elsewhere.
+/// The folder that holds the app: that of `AnyPlay.app` on macOS, never inside the bundle (a
+/// write there breaks its signature), and that of `AnyPlay.exe` elsewhere.
+fn holder(exe: &Path) -> Option<&Path> {
+    exe.ancestors()
+        .find(|a| a.extension().is_some_and(|e| e == "app"))
+        .unwrap_or(exe)
+        .parent()
+}
+
+/// `AnyPlay Data` beside the app.
 pub fn portable_dir(exe: &Path) -> Option<PathBuf> {
-    let app = exe
-        .ancestors()
-        .find(|a| a.extension().is_some_and(|e| e == "app"));
-    let holder = match app {
-        Some(app) => app.parent()?,
-        None => exe.parent()?,
+    Some(holder(exe)?.join(DATA_DIR))
+}
+
+/// The portable folder in use: beside the app, then one folder up, where a Mac copy and a
+/// Windows copy on one drive both find it.
+fn existing_portable_dir(exe: &Path) -> Option<PathBuf> {
+    let beside = holder(exe)?;
+    [Some(beside), beside.parent()]
+        .into_iter()
+        .flatten()
+        .map(|d| d.join(DATA_DIR))
+        .find(|d| d.is_dir())
+}
+
+/// Where MAKE PORTABLE puts the folder. The Windows package is a folder whose name has the
+/// version, so there it goes beside that folder: the next version and a Mac copy find it too.
+pub fn new_portable_dir(exe: &Path) -> Option<PathBuf> {
+    let beside = holder(exe)?;
+    let bare_exe = exe.parent() == Some(beside);
+    let place = beside.parent().filter(|_| bare_exe).unwrap_or(beside);
+    Some(place.join(DATA_DIR))
+}
+
+/// The portable folder in use or to make. `None` when `ANYPLAY_CONFIG_DIR` rules.
+pub fn portable_target(
+    exe: Option<&Path>,
+    var: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    if var("ANYPLAY_CONFIG_DIR").is_some() {
+        return None;
+    }
+    let exe = exe?;
+    existing_portable_dir(exe).or_else(|| new_portable_dir(exe))
+}
+
+/// FNV-1a. The file keeps the result, so it must not change with the Rust version.
+fn hash(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// The hardware UUID: a Mac's host name can change with the network.
+#[cfg(target_os = "macos")]
+fn computer_name() -> Option<Vec<u8>> {
+    let mut id = [0u8; 16];
+    let wait = libc::timespec {
+        tv_sec: 1,
+        tv_nsec: 0,
     };
-    Some(holder.join(DATA_DIR))
+    // SAFETY: `id` is the 16 bytes of a uuid_t, and both pointers live through the call.
+    let ok = unsafe { libc::gethostuuid(id.as_mut_ptr(), &wait) } == 0;
+    ok.then(|| id.to_vec())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn computer_name() -> Option<Vec<u8>> {
+    let name = std::env::var_os("COMPUTERNAME")?;
+    Some(name.to_string_lossy().into_owned().into_bytes())
+}
+
+/// Names this computer in the settings file. A hash, so a USB drive does not carry the names of
+/// the computers it was in.
+fn computer_id() -> String {
+    let os = std::env::consts::OS;
+    match computer_name() {
+        Some(n) => format!("{os}-{:016x}", hash(&n)),
+        None => os.to_owned(),
+    }
 }
 
 /// The file, and the rule for when it is written.
 pub struct Store {
     path: PathBuf,
+    computer: String,
 }
 
 impl Store {
     pub fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self::for_computer(path, computer_id())
+    }
+
+    /// As `new` on the computer `computer`, so a test can be two computers.
+    pub fn for_computer(path: PathBuf, computer: String) -> Self {
+        Self { path, computer }
     }
 
     pub fn default_path() -> Option<PathBuf> {
@@ -666,51 +800,62 @@ impl Store {
     }
 
     pub fn load(&self) -> (Settings, Memory) {
-        let parsed = std::fs::read_to_string(&self.path)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .filter(Value::is_object);
-        match parsed {
-            Some(v) => (
-                Settings::from_json(&v),
-                v.get("live").map(Memory::from_json).unwrap_or_default(),
-            ),
-            None => (Settings::default(), Memory::default()),
-        }
+        let v = Value::Object(self.read().unwrap_or_default());
+        let own = self.own(&v);
+        (
+            Settings::from_json(&v, own),
+            own.get("live").map(Memory::from_json).unwrap_or_default(),
+        )
     }
 
-    /// Writes a temporary file beside the target and renames it, so a reader or a crash never
-    /// sees half a file.
+    /// The section of this computer, or the top level of a file that has none for it.
+    fn own<'a>(&self, v: &'a Value) -> &'a Value {
+        v.get(COMPUTERS)
+            .and_then(|c| c.get(&self.computer))
+            .filter(|o| o.is_object())
+            .unwrap_or(v)
+    }
+
+    /// A missing or damaged file is empty. A file that is there but cannot be read is an error,
+    /// so a save never replaces what it did not see.
+    fn read(&self) -> io::Result<Map<String, Value>> {
+        let bytes = match std::fs::read(&self.path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Map::new()),
+            Err(e) => return Err(e),
+        };
+        Ok(match serde_json::from_slice(&bytes) {
+            Ok(Value::Object(o)) => o,
+            _ => Map::new(),
+        })
+    }
+
+    /// Changes only what this version knows: another version's keys and words and the other
+    /// computers' sections stay. Writes a temporary file beside the target and renames it, so a
+    /// reader or a crash never sees half a file.
     pub fn save(&self, settings: &Settings, memory: &Memory) -> io::Result<()> {
-        let text = serde_json::to_string_pretty(&json!({
-            "settings_version": 1,
-            "play_on_open": settings.play_on_open,
-            "hardware_decode": settings.hardware_decode,
-            "display_color_correction": settings.display_color_correction,
-            "audio_output": settings.audio_output,
-            "right_width": settings.right_width,
-            "alpha_background": alpha_background_word(settings.alpha_background),
-            "scrub": scrub_word(settings.scrub),
-            "smoothing": smoothing_word(settings.smoothing),
-            "ballistics": ballistics_word(settings.ballistics),
-            "meter_height": settings.meter_height,
-            "alpha_view": alpha_view_word(settings.alpha_view),
-            "theme": theme_word(settings.theme),
-            "decklink": settings.decklink,
-            "output": settings.output,
-            "ndi": settings.ndi,
-            "loudness_target": loudness_target_word(settings.loudness_target),
-            "custom_target": {
-                "integrated_tenths": settings.custom_target.integrated_tenths,
-                "tolerance_tenths": settings.custom_target.tolerance_tenths,
-                "true_peak_tenths": settings.custom_target.true_peak_tenths,
-            },
-            "recent_streams": settings.recent_streams,
-            "recent_files": settings.recent_files,
-            "captions": captions_to_json(&settings.captions),
-            "live": memory.to_json(),
-        }))
-        .map_err(io::Error::other)?;
+        let mut disk = Value::Object(self.read()?);
+        let read_as = Settings::from_json(&disk, self.own(&disk)).shared_json();
+        merge(&mut disk, &read_as, settings.shared_json());
+        let mut file = object(disk);
+        for k in OWN_KEYS {
+            file.remove(k);
+        }
+        let version = file
+            .get("settings_version")
+            .and_then(Value::as_u64)
+            .map_or(SETTINGS_VERSION, |v| v.max(SETTINGS_VERSION));
+        file.insert("settings_version".into(), version.into());
+        let mut computers = file.remove(COMPUTERS).map(object).unwrap_or_default();
+        let mut own = computers
+            .remove(&self.computer)
+            .map(object)
+            .unwrap_or_default();
+        own.extend(object(settings.own_json(memory)));
+        computers.insert(self.computer.clone(), own.into());
+        file.insert(COMPUTERS.into(), computers.into());
+
+        let text = serde_json::to_string_pretty(&file).map_err(io::Error::other)?;
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -723,6 +868,33 @@ impl Store {
     }
 }
 
+/// Puts `new` over `disk` and leaves what `new` does not name. `read_as` is what this version
+/// read from `disk`: a word of a newer version reads as the default, and it stays until the
+/// operator picks another. Only words: a list is always written, because loading cleans it.
+fn merge(disk: &mut Value, read_as: &Value, new: Value) {
+    match (disk, new) {
+        (Value::Object(disk), Value::Object(new)) => {
+            for (k, v) in new {
+                match disk.get_mut(&k) {
+                    Some(old) => merge(old, &read_as[&k], v),
+                    None => {
+                        disk.insert(k, v);
+                    }
+                }
+            }
+        }
+        (Value::String(_), new) if new.is_string() && *read_as == new => {}
+        (disk, new) => *disk = new,
+    }
+}
+
+fn object(v: Value) -> Map<String, Value> {
+    match v {
+        Value::Object(o) => o,
+        _ => Map::new(),
+    }
+}
+
 /// The settings in use, and the one rule for the file: it is written when the sheet closes after
 /// a change, when a camera pairing changes, and when a drag of the right column ends with a new
 /// width. Nothing else writes it.
@@ -730,6 +902,10 @@ pub struct Persist {
     store: Option<Store>,
     pub settings: Settings,
     dirty: bool,
+    save_failed: bool,
+    /// The portable folder in use or to make (`portable_target`).
+    portable: Option<PathBuf>,
+    portable_failed: bool,
 }
 
 impl Persist {
@@ -741,9 +917,54 @@ impl Persist {
                 store,
                 settings,
                 dirty: false,
+                save_failed: false,
+                portable: None,
+                portable_failed: false,
             },
             memory,
         )
+    }
+
+    /// Offers `target` as the portable folder. Without a store there is nothing to move.
+    pub fn with_portable(mut self, target: Option<PathBuf>) -> Self {
+        self.portable = target.filter(|_| self.store.is_some());
+        self
+    }
+
+    pub fn portable_view(&self) -> PortableView {
+        let (Some(store), Some(target)) = (&self.store, &self.portable) else {
+            return PortableView::default();
+        };
+        let state = if store.path().parent() == Some(target) {
+            PortableState::On
+        } else if self.portable_failed {
+            PortableState::Failed
+        } else {
+            PortableState::Off
+        };
+        PortableView {
+            state,
+            folder: target.display().to_string(),
+        }
+    }
+
+    /// MAKE PORTABLE: makes the folder, copies the settings and the LUT files into it and uses
+    /// it from now on. After an error nothing changed: an empty folder left behind would win at
+    /// the next start and look like lost settings.
+    pub fn make_portable(&mut self, memory: &Memory) -> io::Result<()> {
+        let (Some(store), Some(target)) = (&self.store, &self.portable) else {
+            return Ok(());
+        };
+        let result = copy_to_portable(store, target, &self.settings, memory);
+        self.portable_failed = result.is_err();
+        self.store = Some(result?);
+        self.dirty = false;
+        Ok(())
+    }
+
+    /// True once after a save that failed.
+    pub fn take_save_failed(&mut self) -> bool {
+        std::mem::take(&mut self.save_failed)
     }
 
     pub fn set(&mut self, s: Setting, devices: &[AudioDevice]) {
@@ -818,7 +1039,54 @@ impl Persist {
         let Some(store) = &self.store else { return };
         match store.save(&self.settings, memory) {
             Ok(()) => self.dirty = false,
-            Err(e) => eprintln!("settings: cannot save {}: {e}", store.path().display()),
+            Err(e) => {
+                self.save_failed = true;
+                eprintln!("settings: cannot save {}: {e}", store.path().display());
+            }
         }
     }
+}
+
+fn copy_to_portable(
+    from: &Store,
+    dir: &Path,
+    settings: &Settings,
+    memory: &Memory,
+) -> io::Result<Store> {
+    let to = Store::for_computer(dir.join(FILE_NAME), from.computer.clone());
+    let made = match std::fs::create_dir(dir) {
+        Ok(()) => true,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && dir.is_dir() => false,
+        Err(e) => return Err(e),
+    };
+    // Another window made it since this one started. Its files stay as they are.
+    if to.path().is_file() {
+        return Ok(to);
+    }
+    let fill = || {
+        let luts = dir.join(LUTS_DIR);
+        std::fs::create_dir_all(&luts)?;
+        for file in from
+            .luts_dir()
+            .map(|d| crate::lut::library(&d))
+            .unwrap_or_default()
+        {
+            let copy = luts.join(file.file_name().unwrap_or_default());
+            if !copy.exists() {
+                std::fs::copy(&file, copy)?;
+            }
+        }
+        // The whole file, so the settings of another version come along too.
+        if from.path().is_file() {
+            std::fs::copy(from.path(), to.path())?;
+        }
+        to.save(settings, memory)
+    };
+    if let Err(e) = fill() {
+        if made {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        return Err(e);
+    }
+    Ok(to)
 }

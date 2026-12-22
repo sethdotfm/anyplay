@@ -618,6 +618,10 @@ impl AnyPlay {
             Store::default_path().map(Store::new)
         };
         let (persist, memory) = Persist::new(store);
+        let exe = std::env::current_exe().ok();
+        let persist = persist.with_portable(settings::portable_target(exe.as_deref(), |k| {
+            std::env::var_os(k)
+        }));
         theme::apply_setting(&cc.egui_ctx, persist.settings.theme);
         let audio_devices = if persist.settings.audio_output.is_some() {
             settings::audio_devices()
@@ -795,11 +799,13 @@ impl AnyPlay {
             Action::OpenSettings => {
                 self.shell.view.settings_open = true;
                 // Read the folder once per opening, so a file copied in shows at the next one.
-                self.lut_library = self
-                    .persist
-                    .luts_dir()
-                    .map(|d| crate::lut::library(&d))
-                    .unwrap_or_default();
+                self.read_lut_folder();
+            }
+            Action::MakePortable => {
+                if let Err(e) = self.persist.make_portable(self.session.memory()) {
+                    eprintln!("settings: cannot make the portable folder: {e}");
+                }
+                self.read_lut_folder();
             }
             Action::ToggleShortcuts => {
                 self.shell.view.shortcuts_open = !self.shell.view.shortcuts_open;
@@ -934,6 +940,14 @@ impl AnyPlay {
             // Other actions belong to the tickets that wire them.
             _ => {}
         }
+    }
+
+    fn read_lut_folder(&mut self) {
+        self.lut_library = self
+            .persist
+            .luts_dir()
+            .map(|d| crate::lut::library(&d))
+            .unwrap_or_default();
     }
 
     fn run_cycles(&mut self, ctx: &egui::Context) {
@@ -1272,6 +1286,7 @@ impl eframe::App for AnyPlay {
         vm.picture.alpha_view = self.alpha_view;
         vm.settings.lut = self.lut.view();
         vm.settings.lut.library = self.lut_library.clone();
+        vm.settings.portable = self.persist.portable_view();
         vm.tabs.color.lut = self.lut.name();
         vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         vm.picture.guides = self.guides;
@@ -1343,6 +1358,11 @@ impl eframe::App for AnyPlay {
         wake_after_actions(&ctx, out.actions.len());
         for action in out.actions {
             self.act(&ctx, action);
+        }
+        if self.persist.take_save_failed() {
+            self.session
+                .note_fault(FaultKind::SettingsNotSaved, Instant::now());
+            ctx.request_repaint();
         }
         if let Some(path) = self.open_dialog.poll(&ctx) {
             self.session.open(&path);

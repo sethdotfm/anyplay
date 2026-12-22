@@ -95,6 +95,8 @@ pub enum FaultKind {
     /// The track has an alpha plane, but the decoder gave a picture without it. The picture
     /// shows opaque.
     AlphaNotDecoded,
+    /// The settings file could not be written: a read-only or full drive.
+    SettingsNotSaved,
 }
 
 /// What a press on an annunciator goes to (SPEC 7.4).
@@ -142,7 +144,8 @@ impl Fault {
             | NoCameraPermission
             | NoAudioInputPermission => Level::Warning,
             ChNoSignal(_) | ColorAssumed | FramesMissingInFile | StatsNotAvailable
-            | NoAudioOutput | MoreThan32Channels | OneFileOnly | AlphaNotDecoded => Level::Caution,
+            | NoAudioOutput | MoreThan32Channels | OneFileOnly | AlphaNotDecoded
+            | SettingsNotSaved => Level::Caution,
         }
     }
 
@@ -167,6 +170,7 @@ impl Fault {
             NoAudioOutput => labels::NO_AUDIO_OUTPUT.into(),
             MoreThan32Channels => labels::MORE_THAN_32_CHANNELS.into(),
             OneFileOnly => labels::ONE_FILE_ONLY.into(),
+            SettingsNotSaved => labels::SETTINGS_NOT_SAVED.into(),
             AlphaNotDecoded => labels::ALPHA_NOT_DECODED.into(),
         }
     }
@@ -1486,7 +1490,27 @@ pub struct Settings {
     /// The analyze graphs, all of them.
     pub smoothing: Smoothing,
     pub lut: LutView,
+    pub portable: PortableView,
     pub captions: CaptionSettings,
+}
+
+/// The PORTABLE SETTINGS row (SPEC 13.1).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PortableView {
+    pub state: PortableState,
+    /// The path of the portable folder, in use or to make.
+    pub folder: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PortableState {
+    /// No row: a test folder rules, or nothing is saved.
+    #[default]
+    Hidden,
+    Off,
+    On,
+    /// The folder could not be made. The old folder stays in use.
+    Failed,
 }
 
 /// The LUT in use, for the settings sheet. A LUT is a view aid: the facts, the scans and the

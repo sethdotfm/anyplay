@@ -454,3 +454,21 @@ t
 plugins
 hex
 opacity
+# Portable settings (SPEC 13.1)
+portable
+saved
+stay
+computer
+copies
+your
+files
+beside
+keep
+usb
+drive
+each
+mac
+same
+cameras
+with
+remove

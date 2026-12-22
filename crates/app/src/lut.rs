@@ -30,6 +30,7 @@ pub async fn pick(start: Option<PathBuf>) -> Option<PathBuf> {
 }
 
 /// The `.cube` files in `dir`, by name. Reads the folder only; a file is parsed when chosen.
+/// macOS writes a `._` file beside each file on an exFAT drive. It is not a LUT.
 pub fn library(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -39,6 +40,9 @@ pub fn library(dir: &Path) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| {
             p.is_file()
+                && !p
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with("._"))
                 && p.extension()
                     .is_some_and(|e| e.eq_ignore_ascii_case("cube"))
         })

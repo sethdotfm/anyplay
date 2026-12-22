@@ -62,6 +62,8 @@ pub struct ViewState {
     pub loudness_target_open: bool,
     /// The LOAD list of the LUT folder in the SETTINGS panel.
     pub lut_menu_open: bool,
+    /// The help line of PORTABLE SETTINGS in the SETTINGS panel.
+    pub portable_help_open: bool,
     /// The shortcuts panel.
     pub shortcuts_open: bool,
     /// A press on the speed button is held.

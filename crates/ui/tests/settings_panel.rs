@@ -942,3 +942,71 @@ fn load_lists_the_lut_folder() {
     press_at(&mut h, p);
     assert_eq!(h.state().actions, [Action::LoadLut]);
 }
+
+fn with_portable(state: PortableState) -> ViewModel {
+    let mut vm = model();
+    vm.settings.portable = PortableView {
+        state,
+        folder: "/Volumes/USB/AnyPlay Data".into(),
+    };
+    vm
+}
+
+#[test]
+fn make_portable_sends_the_action_and_the_help_opens_under_it() {
+    let mut h = open(with_portable(PortableState::Off), TALL);
+    let p = painted(&h, labels::MAKE_PORTABLE).center();
+    press_at(&mut h, p);
+    assert_eq!(h.state().actions, [Action::MakePortable]);
+
+    assert!(!texts(&h).iter().any(|t| t == labels::PORTABLE_HELP));
+    let mark = painted(&h, labels::HELP_MARK).center();
+    press_at(&mut h, mark);
+    let help = painted(&h, labels::PORTABLE_HELP);
+    assert!(help.top() > mark.y);
+    painted(&h, "/Volumes/USB/AnyPlay Data");
+    assert_eq!(h.state().actions.len(), 1, "the help changes nothing");
+    let mark = painted(&h, labels::HELP_MARK).center();
+    press_at(&mut h, mark);
+    assert!(!texts(&h).iter().any(|t| t == labels::PORTABLE_HELP));
+}
+
+#[test]
+fn portable_row_shows_on_failed_or_nothing() {
+    let h = open(with_portable(PortableState::On), TALL);
+    painted(&h, labels::PORTABLE_SETTINGS);
+    painted(&h, "/Volumes/USB/AnyPlay Data");
+    assert!(!texts(&h).iter().any(|t| t == labels::MAKE_PORTABLE));
+
+    let h = open(with_portable(PortableState::Failed), TALL);
+    painted(&h, labels::PORTABLE_FAILED);
+    painted(&h, labels::MAKE_PORTABLE);
+
+    let h = open(model(), TALL);
+    assert!(!texts(&h).iter().any(|t| t == labels::PORTABLE_SETTINGS));
+}
+
+#[test]
+fn portable_help_scrolls_into_view_in_a_short_window() {
+    let mut h = open(with_portable(PortableState::Off), W1280);
+    h.hover_at(painted(&h, labels::PLAY_ON_OPEN).center());
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -5000.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    for _ in 0..60 {
+        h.step();
+    }
+    let mark = painted(&h, labels::HELP_MARK).center();
+    assert!(mark.y < W1280[1], "the row is in view first");
+    // `press_at` waits for the scroll to end, so this sends the press by hand.
+    release_on(&mut h, mark);
+    for _ in 0..60 {
+        h.step();
+    }
+    let path = painted(&h, "/Volumes/USB/AnyPlay Data");
+    assert!(path.bottom() < W1280[1], "{path:?}");
+}
