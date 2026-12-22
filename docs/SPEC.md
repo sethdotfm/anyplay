@@ -619,7 +619,7 @@ AnyPlay shows the captions of a file on the picture. The captions are the pictur
 | Kind | Source |
 | --- | --- |
 | Embedded CEA-608/708 | A/53 data in H.264, HEVC and MPEG-2 video. mpv makes a track of it when the decoder finds the data in a frame, so only a stream that carries it gets one. It appears after the first frames, not at open, because the header probe cannot see it. `sub-create-cc-track` stays off: it would add an empty track to every video stream at open |
-| Container text | mov_text (MP4, MOV), SRT (Matroska), ASS and SSA, WebVTT. libass draws it with the bundled Unifont, the face of the cue list (`sub-fonts-dir`, `sub-font`); ASS keeps the fonts it names |
+| Container text | mov_text (MP4, MOV), SRT (Matroska), ASS and SSA, WebVTT. libass draws it with the bundled Unifont, the face of the cue list (`sub-fonts-dir`, `sub-font`); ASS keeps the fonts it names, unless POSITION TOP or BOTTOM forces the caption style |
 | Container bitmap | DVD, PGS and DVB, drawn as images |
 | Sidecar | A `.srt`, `.vtt`, `.ass` or `.scc` file with the same base name in the same folder, in that order. It loads at open. mpv's own search (`sub-auto`) stays off, so the rule is in one tested place in `app` |
 | OPEN CAPTION FILE | A caption file that the operator picks. It becomes a track named by its file, and it shows |

@@ -61,6 +61,7 @@ Fast group:
 - `captions_tab_minute_mark_scrolls_up_and_parks`
 - `captions_tab_row_times_sit_under_the_same_digits_of_the_mark`
 - `captions_tab_slides_with_a_timeline_scrub`
+- `captions_tab_rail_press_holds_while_the_player_is_slow`
 - `captions_tab_hover_gives_the_first_and_last_timecode`
 - `fonts_fall_back_for_caption_characters`
 - `captions_tab_states_with_no_list_say_why`

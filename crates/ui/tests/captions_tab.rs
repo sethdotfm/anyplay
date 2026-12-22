@@ -612,3 +612,16 @@ fn captions_tab_slides_with_a_timeline_scrub() {
         last = y;
     }
 }
+
+#[test]
+fn captions_tab_rail_press_holds_while_the_player_is_slow() {
+    let mut h = open(vm(ready(cues(100))));
+    let x = list_rect(&h).left() + 10.0;
+    let y = painted(&h, "cue 5").unwrap().center().y + 3.0;
+    pointer(&mut h, egui::pos2(x, y), true);
+    pointer(&mut h, egui::pos2(x, y), false);
+    // Past the time the timeline holds a seek, and short of the time the list does.
+    h.run_steps(7);
+    let held = depth(&h, 5);
+    assert!(held < y - list_rect(&h).top() - 20.0, "{held}");
+}

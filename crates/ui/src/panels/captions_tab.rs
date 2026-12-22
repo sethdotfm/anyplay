@@ -425,9 +425,10 @@ fn list(ui: &mut Ui, cx: &mut Cx, rect: Rect, cues: &Cues) {
     let position = sought.unwrap_or(cx.vm.transport.position);
     let time = ui.input(|i| i.time);
     let now = current(cues, position);
-    if s.pressed
-        .is_some_and(|(_, go, until)| (position - go).abs() < TOLERANCE * 10.0 || time > until)
-    {
+    if s.pressed.is_some_and(|(_, go, until)| {
+        // The player's own position: a pending seek is at `go` before the player is.
+        (cx.vm.transport.position - go).abs() < TOLERANCE * 10.0 || time > until
+    }) {
         s.pressed = None;
     }
     // The cue whose place the list keeps.
