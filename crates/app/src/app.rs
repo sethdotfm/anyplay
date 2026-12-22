@@ -1201,6 +1201,9 @@ impl eframe::App for AnyPlay {
                 | Binding::ScopeOverlay => {}
             }
         }
+        for a in crate::open_with::take(&ctx, self.session.state()) {
+            self.act(&ctx, a);
+        }
         self.meters_moving = self.session.tick(self.started.elapsed().as_secs_f64());
 
         let panels_open = (
@@ -1382,6 +1385,7 @@ pub fn run(cli: Cli) -> i32 {
     let exit2 = exit.clone();
     let options = native_options();
     let quiet_cli = cli.clone();
+    crate::open_with::install();
     let result = eframe::run_native(
         "anyplay",
         options,

@@ -2,7 +2,9 @@
 <!--
   The AnyPlay MSI, built by `cargo xtask package` on Windows with WiX Toolset v5.
   xtask passes Version and LicenseRtf with -d, and a generated files.wxs that holds one
-  component for each file of the portable folder (component group PackageFiles).
+  component for each file of the portable folder (component group PackageFiles), and a generated
+  openwith.wxs (component group OpenWith) that offers AnyPlay under Open With and sets no
+  default app (ADR 0014).
   Per user by default, to %LOCALAPPDATA%\Programs\AnyPlay with no admin prompt. The scope page
   of WixUI_Advanced offers "all users", which installs to Program Files and needs admin.
 -->
@@ -48,6 +50,7 @@
 
     <Feature Id="Main" Title="AnyPlay" AllowAbsent="no" Display="expand">
       <ComponentGroupRef Id="PackageFiles" />
+      <ComponentGroupRef Id="OpenWith" />
       <ComponentRef Id="StartMenuShortcut" />
       <!-- Level 2 is above INSTALLLEVEL 1: off unless the operator ticks it (or ADDLOCAL=DesktopShortcut). -->
       <Feature Id="DesktopShortcut" Title="Desktop shortcut" Level="2">
