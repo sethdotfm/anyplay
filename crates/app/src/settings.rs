@@ -58,6 +58,9 @@ pub struct Settings {
     pub recent_streams: Vec<String>,
     /// The files that opened, newest first, as full paths. At most `RECENT_FILES`.
     pub recent_files: Vec<String>,
+    /// The operator's file in each slot of LOG TO 709. `None` is the built-in. A file of the LUT
+    /// folder is its name alone, so a portable folder works from any drive (ADR 0014).
+    pub lut_slots: [Option<String>; 4],
 }
 
 /// The length of the recent file list in the settings file and in the OPEN menu's source.
@@ -69,6 +72,16 @@ pub fn push_recent_file(list: &[String], path: &str) -> Vec<String> {
         .chain(list.iter().filter(|p| p.as_str() != path).cloned())
         .take(RECENT_FILES)
         .collect()
+}
+
+/// A slot that is not a string is its built-in, and the others keep their files.
+fn lut_slots_from_json(v: Option<&Value>) -> [Option<String>; 4] {
+    std::array::from_fn(|i| {
+        v?.get(i)?
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    })
 }
 
 fn ballistics_word(b: Ballistics) -> &'static str {
@@ -292,6 +305,7 @@ impl Settings {
                         .collect()
                 })
                 .unwrap_or_default(),
+            lut_slots: lut_slots_from_json(v.get("lut_slots")),
         }
     }
 
@@ -593,6 +607,14 @@ impl Store {
         }
     }
 
+    /// The slots in the file now. `None` when the file is missing or damaged.
+    fn saved_lut_slots(&self) -> Option<[Option<String>; 4]> {
+        let text = std::fs::read_to_string(&self.path).ok()?;
+        let v = serde_json::from_str::<Value>(&text).ok()?;
+        v.is_object()
+            .then(|| lut_slots_from_json(v.get("lut_slots")))
+    }
+
     /// Writes a temporary file beside the target and renames it, so a reader or a crash never
     /// sees half a file.
     pub fn save(&self, settings: &Settings, memory: &Memory) -> io::Result<()> {
@@ -621,6 +643,7 @@ impl Store {
             },
             "recent_streams": settings.recent_streams,
             "recent_files": settings.recent_files,
+            "lut_slots": settings.lut_slots,
             "live": memory.to_json(),
         }))
         .map_err(io::Error::other)?;
@@ -718,6 +741,43 @@ impl Persist {
         }
     }
 
+    /// The slots of LOG TO 709 as full paths.
+    pub fn lut_slots(&self) -> [Option<PathBuf>; 4] {
+        let dir = self.luts_dir();
+        self.settings.lut_slots.each_ref().map(|s| {
+            let path = PathBuf::from(s.as_ref()?);
+            match &dir {
+                Some(d) if path.components().count() == 1 => Some(d.join(path)),
+                _ => Some(path),
+            }
+        })
+    }
+
+    /// Takes the slots that another window saved.
+    pub fn reload_lut_slots(&mut self) {
+        if let Some(slots) = self.store.as_ref().and_then(Store::saved_lut_slots) {
+            self.settings.lut_slots = slots;
+        }
+    }
+
+    /// REPLACE or RESET ALL ran, so it writes at once.
+    pub fn set_lut_slots(&mut self, slots: &[Option<PathBuf>; 4], memory: &Memory) {
+        let dir = self.luts_dir();
+        let saved = slots.each_ref().map(|s| {
+            let path = s.as_ref()?;
+            let in_folder = dir.is_some() && path.parent() == dir.as_deref();
+            let kept = match path.file_name() {
+                Some(name) if in_folder => Path::new(name),
+                _ => path,
+            };
+            Some(kept.display().to_string())
+        });
+        if self.settings.lut_slots != saved {
+            self.settings.lut_slots = saved;
+            self.write(memory);
+        }
+    }
+
     /// The LUT folder, `None` when nothing is saved (test runs of the binary).
     pub fn luts_dir(&self) -> Option<PathBuf> {
         self.store.as_ref()?.luts_dir()
@@ -727,7 +787,14 @@ impl Persist {
         self.save(memory);
     }
 
+    /// Each window has its own copy of the settings, and opening a file saves them all. The slots
+    /// come from the file, so an older window does not undo a REPLACE in a newer one.
     fn save(&mut self, memory: &Memory) {
+        self.reload_lut_slots();
+        self.write(memory);
+    }
+
+    fn write(&mut self, memory: &Memory) {
         let Some(store) = &self.store else { return };
         match store.save(&self.settings, memory) {
             Ok(()) => self.dirty = false,

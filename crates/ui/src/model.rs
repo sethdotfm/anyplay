@@ -1234,8 +1234,12 @@ pub struct Settings {
 pub struct LutView {
     /// The file name, or the label of the built-in transform. `None` is NONE.
     pub name: Option<String>,
-    /// The place of the active built-in transform in `labels::TRANSFORMS`.
-    pub builtin: Option<usize>,
+    /// The LUT in use is a `.cube` file, so it can go into a slot.
+    pub is_file: bool,
+    /// The slot of LOG TO 709 that is in use.
+    pub slot: Option<usize>,
+    /// The file name in each slot. `None` is the built-in at that place in `labels::TRANSFORMS`.
+    pub slots: [Option<String>; 4],
     /// Why the last load failed. The old LUT stays active.
     pub fault: Option<String>,
     /// The `.cube` files of the LUT folder, by name. LOAD lists them when there are any.

@@ -12,7 +12,7 @@ use crate::theme::ThemeSetting;
 use crate::widgets::button::{Button, Size, look};
 use crate::widgets::menu::{Item, Menu};
 use crate::widgets::segment::Segments;
-use crate::widgets::{at, font, menu};
+use crate::widgets::{Elide, at, elide, font, menu};
 use egui::{
     Align2, Area, Color32, CornerRadius, CursorIcon, Frame, Margin, Order, PointerButton, Pos2,
     Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
@@ -66,6 +66,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect) {
         cx.view.output_open = false;
         cx.view.loudness_target_open = false;
         cx.view.lut_menu_open = false;
+        cx.view.lut_replace_open = false;
     }
     let ctx = ui.ctx().clone();
     let v = menu::presence(&ctx, ui.scope_id().with("settings_presence"), open);
@@ -464,10 +465,10 @@ fn audio_output_row(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) 
     }
 }
 
-/// The two buttons of the LUT row.
+/// The buttons of the LUT row.
 const LUT_BUTTON_WIDTH: f32 = 96.0;
-/// Four built-in transforms share the control column.
-const TRANSFORM_WIDTH: f32 = theme::SETTINGS_CONTROL_WIDTH / 4.0;
+/// The four slots share the control column.
+const SLOT_WIDTH: f32 = theme::SETTINGS_CONTROL_WIDTH / 4.0;
 
 /// The files of the LUT folder by name, then OPEN FILE for the system dialog.
 fn lut_menu(
@@ -501,7 +502,40 @@ fn lut_menu(
     }
 }
 
-/// LUT with LOAD and CLEAR, and the built-in transforms. A failed load names its reason in the
+/// The four slots by full name, then RESET ALL when one of them holds a file. With no file in use
+/// only RESET ALL works: it is the way back from a slot whose file is gone.
+fn replace_menu(
+    ui: &mut Ui,
+    cx: &mut Cx,
+    names: &[&str],
+    lut: &crate::model::LutView,
+    anchor: Rect,
+    keep: &mut Vec<Rect>,
+) {
+    let mut items: Vec<Item> = names
+        .iter()
+        .map(|n| Item::new(n).enabled(lut.is_file))
+        .collect();
+    if lut.slots.iter().any(Option::is_some) {
+        items.push(Item::new(labels::RESET_ALL));
+    }
+    let menu = Menu::new(ui.scope_id().with("lut_replace_menu"), anchor)
+        .size(Size::Compact)
+        .items(items)
+        .selected(lut.slot)
+        .show(ui);
+    keep.push(menu.rect);
+    match menu.chosen {
+        Some(i) if i < names.len() => cx.actions.push(Action::ReplaceLutSlot(i)),
+        Some(_) => cx.actions.push(Action::ResetLutSlots),
+        None => {}
+    }
+    if menu.chosen.is_some() || menu.dismissed {
+        cx.view.lut_replace_open = false;
+    }
+}
+
+/// LUT with LOAD and CLEAR, and REPLACE when it has something to do, then the four slots. A failed load names its reason in the
 /// warning color under the name, and the old LUT stays in use.
 fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     let lut = cx.vm.settings.lut.clone();
@@ -511,14 +545,26 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         .map(|reason| format!("{}. {reason}", labels::BAD_LUT_FILE));
     // The active name stays, and a fault goes under it.
     let mut lines: Vec<(&str, Color32)> = Vec::new();
-    if let Some(name) = &lut.name {
-        lines.push((name.as_str(), theme::now().text_muted));
+    let room = width - theme::SETTINGS_CONTROL_WIDTH - theme::SPACE_4;
+    let muted = theme::now().text_muted;
+    let name = lut
+        .name
+        .as_ref()
+        .map(|n| elide(ui, n, &theme::BODY, muted, room, Elide::Middle));
+    if let Some(name) = &name {
+        lines.push((name.text(), muted));
     }
     if let Some(f) = &fault {
         lines.push((f.as_str(), theme::now().status_warn));
     }
     let mut load_rect = Rect::NOTHING;
     let mut toggled = false;
+    let mut replace_rect = Rect::NOTHING;
+    let mut replace_toggled = false;
+    let can_replace = lut.is_file || lut.slots.iter().any(Option::is_some);
+    if !can_replace {
+        cx.view.lut_replace_open = false;
+    }
     row_colored(ui, width, labels::LUT, &lines, theme::CONTROL_H, |ui| {
         let has = lut.name.is_some();
         let load = Button::new(labels::LOAD)
@@ -544,9 +590,29 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         if clear.show(ui).pressed {
             cx.actions.push(Action::ClearLut);
         }
+        // Last in the row, so LOAD and CLEAR stay put when it shows.
+        if can_replace {
+            let open = cx.view.lut_replace_open;
+            let out = Button::new(labels::REPLACE)
+                .size(Size::Compact)
+                .width(LUT_BUTTON_WIDTH)
+                .help(labels::HELP_REPLACE)
+                .selected(open)
+                .show(ui);
+            replace_rect = out.response.rect;
+            if out.pressed {
+                cx.view.lut_replace_open = !open;
+                replace_toggled = true;
+            }
+        }
     });
     if cx.view.lut_menu_open && !toggled {
         lut_menu(ui, cx, &lut.library, load_rect, keep);
+    }
+    let names: [&str; 4] =
+        std::array::from_fn(|i| lut.slots[i].as_deref().unwrap_or(labels::TRANSFORMS[i]));
+    if cx.view.lut_replace_open && !replace_toggled {
+        replace_menu(ui, cx, &names, &lut, replace_rect, keep);
     }
     row(
         ui,
@@ -555,13 +621,20 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         None,
         theme::CONTROL_H,
         |ui| {
-            let pressed =
-                Segments::new(ui.scope_id().with(labels::LOG_TO_709), &labels::TRANSFORMS)
-                    .chosen(lut.builtin)
-                    .widths(&[TRANSFORM_WIDTH; 4])
-                    .show(ui);
+            // A slot has room for a few characters, so the extension goes.
+            let short = names.map(|n| {
+                std::path::Path::new(n)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(n)
+            });
+            let pressed = Segments::new(ui.scope_id().with(labels::LOG_TO_709), &short)
+                .names(&names)
+                .chosen(lut.slot)
+                .widths(&[SLOT_WIDTH; 4])
+                .show(ui);
             if let Some(i) = pressed {
-                cx.actions.push(Action::SetTransform(i));
+                cx.actions.push(Action::SetLutSlot(i));
             }
         },
     );

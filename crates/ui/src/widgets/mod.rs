@@ -106,7 +106,7 @@ pub fn text(
 }
 
 /// Whether a label that does not fit is cut. The fit rule: AnyPlay labels are never cut, so only
-/// the file name in the top bar uses `Middle`. Other names grow their control or wrap.
+/// the name of a file is. Other names grow their control or wrap.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Elide {
     /// The control grows to the label.
@@ -114,6 +114,8 @@ pub enum Elide {
     None,
     /// The end of a file name tells two of them apart.
     Middle,
+    /// For a room of a few characters, where a kept end leaves no start.
+    End,
 }
 
 /// Marks the cut in an elided label. A character, not a word.
@@ -138,7 +140,10 @@ pub fn elide(
         return full;
     }
     let chars: Vec<char> = text.chars().collect();
-    let tail = MIDDLE_TAIL.min(chars.len() / 2);
+    let tail = match how {
+        Elide::End => 0,
+        _ => MIDDLE_TAIL.min(chars.len() / 2),
+    };
     let candidate = |head: usize| -> String {
         chars[..head]
             .iter()

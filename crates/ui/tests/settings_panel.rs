@@ -462,13 +462,14 @@ fn settings_panel_closes_on_escape_outside_and_settings_press() {
     assert!(h.state().view.settings_open);
 }
 
-fn lut_model(name: Option<&str>, builtin: Option<usize>, fault: Option<&str>) -> ViewModel {
+fn lut_model(name: Option<&str>, slot: Option<usize>, fault: Option<&str>) -> ViewModel {
     let mut vm = model();
     vm.settings.lut = LutView {
         name: name.map(Into::into),
-        builtin,
+        is_file: name.is_some_and(|n| n.ends_with(".cube")),
+        slot,
         fault: fault.map(Into::into),
-        library: Vec::new(),
+        ..LutView::default()
     };
     vm
 }
@@ -508,7 +509,7 @@ fn settings_panel_has_a_lut_row() {
     h.state_mut().actions.clear();
     let p = at(&h, labels::LOGC3);
     press_at(&mut h, p);
-    assert_eq!(h.state().actions, [Action::SetTransform(1)]);
+    assert_eq!(h.state().actions, [Action::SetLutSlot(1)]);
 }
 
 #[test]
@@ -939,4 +940,142 @@ fn load_lists_the_lut_folder() {
     let p = painted(&h, labels::OPEN_FILE).center();
     press_at(&mut h, p);
     assert_eq!(h.state().actions, [Action::LoadLut]);
+}
+
+const LONG: &str = "SLog3SGamut3.CineToLC-709_TypeA_v2.cube";
+
+#[test]
+fn replace_shows_for_a_loaded_file() {
+    for vm in [
+        lut_model(None, None, None),
+        lut_model(Some("slog3"), Some(0), None),
+    ] {
+        let h = open(vm, W1440);
+        assert!(!texts(&h).contains(&labels::REPLACE.to_string()));
+    }
+    // LOAD and CLEAR do not move when it shows, and it stays in the control column.
+    let h = open(lut_model(None, None, None), TALL);
+    let before = [labels::LOAD, labels::CLEAR].map(|l| h.get_by_label(l).rect());
+    let slots = h.get_by_label(labels::S_LOG3).rect().left()
+        ..=h.get_by_label(labels::C_LOG3).rect().right();
+    let h = open(lut_model(Some("Invert.cube"), None, None), TALL);
+    assert_eq!(
+        before,
+        [labels::LOAD, labels::CLEAR].map(|l| h.get_by_label(l).rect())
+    );
+    let r = h.get_by_label(labels::REPLACE).rect();
+    assert!(
+        slots.contains(&r.left()) && slots.contains(&r.right()),
+        "{r:?} {slots:?}"
+    );
+}
+
+#[test]
+fn replace_puts_the_loaded_file_in_the_chosen_slot() {
+    let mut h = open(lut_model(Some("Invert.cube"), None, None), TALL);
+    let p = painted(&h, labels::REPLACE).center();
+    press_at(&mut h, p);
+    assert!(h.state().view.lut_replace_open);
+    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
+    // Every slot is a built-in: there is nothing to reset.
+    assert!(!texts(&h).contains(&labels::RESET_ALL.to_string()));
+    // Esc closes the list, not the panel.
+    assert!(anyplay_ui::shell::close_topmost(&mut h.state_mut().view));
+    assert!(!h.state().view.lut_replace_open && h.state().view.settings_open);
+    h.run();
+    press_at(&mut h, p);
+    // The list draws over the slots, so the last V-LOG painted is its row.
+    let row = |h: &Harness<Panel>, t: &str| {
+        text_rects(h)
+            .into_iter()
+            .rfind(|(x, _)| x == t)
+            .unwrap()
+            .1
+            .center()
+    };
+    let p = row(&h, labels::V_LOG);
+    press_at(&mut h, p);
+    assert_eq!(h.state().actions, [Action::ReplaceLutSlot(2)]);
+    assert!(!h.state().view.lut_replace_open);
+    assert!(h.state().view.settings_open, "the panel stays open");
+}
+
+#[test]
+fn replace_offers_reset_all_once_a_slot_holds_a_file() {
+    let mut vm = lut_model(Some("Invert.cube"), None, None);
+    vm.settings.lut.slots[1] = Some(LONG.into());
+    let mut h = open(vm, TALL);
+    let p = painted(&h, labels::REPLACE).center();
+    press_at(&mut h, p);
+    // The list has the full name of what the press replaces.
+    painted(&h, LONG);
+    let p = painted(&h, labels::RESET_ALL).center();
+    press_at(&mut h, p);
+    assert_eq!(h.state().actions, [Action::ResetLutSlots]);
+}
+
+#[test]
+fn a_replaced_slot_shows_its_file_and_keeps_its_width() {
+    let plain = open(lut_model(None, None, None), TALL);
+    let mut vm = lut_model(Some(LONG), Some(1), None);
+    vm.settings.lut.slots[1] = Some(LONG.into());
+    let mut h = open(vm, TALL);
+    let slot = h.get_by_label(LONG).rect();
+    assert_eq!(slot, plain.get_by_label(labels::LOGC3).rect());
+    let cut = |(t, r): &(String, Rect)| t.starts_with("SLog3") && slot.contains_rect(*r);
+    let shown = text_rects(&h);
+    assert!(shown.iter().any(cut), "{shown:?}");
+    assert!(!shown.iter().any(|(t, _)| t == labels::LOGC3), "{shown:?}");
+    // The name under LUT stops before the buttons.
+    let load = h.get_by_label(labels::LOAD).rect();
+    for (t, r) in &shown {
+        assert!(
+            !t.ends_with(".cube") || r.right() <= load.left(),
+            "{t} {r:?}"
+        );
+    }
+    let p = h.get_by_label(labels::V_LOG).rect().center();
+    press_at(&mut h, p);
+    assert_eq!(h.state().actions, [Action::SetLutSlot(2)]);
+}
+
+#[test]
+fn reset_all_works_when_the_file_of_a_slot_is_gone() {
+    // No file in use, as after a press on the slot of a file that is gone.
+    let mut vm = lut_model(None, None, Some("No such file"));
+    vm.settings.lut.slots[1] = Some("Gone.cube".into());
+    let mut h = open(vm, TALL);
+    let p = painted(&h, labels::REPLACE).center();
+    press_at(&mut h, p);
+    // There is no file to put in a slot.
+    let p = painted(&h, "Gone.cube").center();
+    press_at(&mut h, p);
+    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
+    let p = painted(&h, labels::RESET_ALL).center();
+    press_at(&mut h, p);
+    assert_eq!(h.state().actions, [Action::ResetLutSlots]);
+}
+
+#[test]
+fn slots_with_similar_names_show_where_they_differ() {
+    let names = [
+        "SLog3SGamut3.CineToLC-709.cube",
+        "SLog3SGamut3.CineToLC-709TypeA.cube",
+        "SLog3SGamut3.CineToSLog2-709.cube",
+        "SLog3SGamut3.CineToCine+709.cube",
+    ];
+    let mut vm = lut_model(Some(names[0]), Some(0), None);
+    vm.settings.lut.slots = names.map(|n| Some(n.into()));
+    let h = open(vm, TALL);
+    let shown = names.map(|n| {
+        let slot = h.get_by_label(n).rect();
+        text_rects(&h)
+            .into_iter()
+            .find(|(_, r)| slot.contains_rect(*r))
+            .unwrap_or_else(|| panic!("{n}: {:?}", texts(&h)))
+            .0
+    });
+    for (i, a) in shown.iter().enumerate() {
+        assert!(!shown[i + 1..].contains(a), "{shown:?}");
+    }
 }

@@ -469,7 +469,7 @@ One SETTINGS button in the top bar (section 7.3) opens one panel under it, 560 p
 
 **Windows and keys.** Cmd on macOS, Ctrl on Windows. Cmd+W closes this window, and the open file with it. Cmd+N starts a new, empty window as a separate process (ADR 0007). Cmd+, opens the settings panel. Cmd+/ shows the shortcuts panel: one row for each bound key, with what it does, built from the key table of the app, so the list cannot drift from the handlers. Cmd+Q closes every AnyPlay window of this user: each window registers in a small local registry (a socket in a private per-user folder on macOS, a named pipe on Windows), and Cmd+Q sends QUIT to the others and then closes its own window. A window that gets QUIT closes the same way as with its close button, so the release steps of section 10.2 run.
 
-**Escape.** One rule in the shell: each press of Esc closes the topmost open layer and no other. From top to bottom the layers are the shortcuts panel, the ANALYZE menu, the OPEN menu, the lists inside the settings panel (AUDIO OUTPUT, OUTPUT, LOUDNESS TARGET) and the settings panel.
+**Escape.** One rule in the shell: each press of Esc closes the topmost open layer and no other. From top to bottom the layers are the shortcuts panel, the ANALYZE menu, the OPEN menu, the lists inside the settings panel (AUDIO OUTPUT, OUTPUT, LOUDNESS TARGET, LOAD, REPLACE) and the settings panel.
 
 The panel has one row for each setting. The name is at the left and its state is at the right, so the operator sees both without a press. The last line of the panel is the build: "AnyPlay 0.1.0 · a1b2c3d · 2026-12-01", with "UNKNOWN BUILD" in place of the commit and date for a build with no git (a source zip).  The Empty state does not show the version.
 
@@ -482,7 +482,7 @@ The panel has one row for each setting. The name is at the left and its state is
 | Scrub | SPEED and QUALITY, two joined segments | Speed | SPEED: keyframe seeks while the pointer drags, one exact seek on release. QUALITY: exact seeks all the way. Applies at once. SPEED also names the playback speed control; the operator chose the word |
 | Alpha background | CHECKERBOARD, BLACK, WHITE and GRAY, four joined segments | Checkerboard | What shows behind transparent pixels. Applies to the picture at once |
 | Ballistics | DIGITAL PEAK, VU, PPM I and PPM II, four joined segments | Digital peak | How the meter bars move (section 6.2). Applies at once |
-| LUT | LOAD and CLEAR buttons, and LOG TO 709 with S-LOG3, LOGC3, V-LOG and C-LOG3 as four joined segments | None | LOAD opens the system file dialog in the `LUTs` folder of section 13.1. When that folder has `.cube` files, LOAD shows them by name with OPEN FILE (the dialog) last. AnyPlay reads the folder when SETTINGS opens and parses a file only when the operator chooses it. A `.cube` file or a built-in log to Rec.709 curve changes the picture at once, as a `lut3d` filter in the video chain (ADR 0012). The row shows the name. A bad file keeps the old LUT and shows BAD LUT FILE with the reason. Only the picture changes: the meters, the scans and the facts do not. It is not saved in the settings file. The COLOR tab shows the name. The built-ins are curves only, with no gamut change |
+| LUT | LOAD and CLEAR buttons, and LOG TO 709 with four slots as joined segments: S-LOG3, LOGC3, V-LOG and C-LOG3 until the operator replaces them. REPLACE shows after CLEAR while a `.cube` file is in use or a slot holds one | None | LOAD opens the system file dialog in the `LUTs` folder of section 13.1. When that folder has `.cube` files, LOAD shows them by name with OPEN FILE (the dialog) last. AnyPlay reads the folder when SETTINGS opens and parses a file only when the operator chooses it. A `.cube` file or a built-in log to Rec.709 curve changes the picture at once, as a `lut3d` filter in the video chain (ADR 0012). The row shows the name. A bad file keeps the old LUT and shows BAD LUT FILE with the reason. Only the picture changes: the meters, the scans and the facts do not. The LUT in use is not saved in the settings file. The COLOR tab shows the name. The built-ins are curves only, with no gamut change. REPLACE lists the four slots by full name; a press puts the LUT file in use into that slot, latches it and saves the slots at once. The segment shows the start of the file name, or the part that differs when two names start the same, and its hover text the full name. RESET ALL, last in the list when a slot holds a file, brings the four built-ins back and leaves the picture as it is. With no LUT file in use only RESET ALL works. A press on a slot whose file is gone keeps the old LUT and shows BAD LUT FILE. An open window reads the slots of the other windows when SETTINGS opens |
 | Theme | SYSTEM, DARK and LIGHT, three joined segments | System | SYSTEM follows the OS and changes with it, with no restart. The picture surround and the alpha backgrounds stay dark in LIGHT. Applies at once |
 | Install DeckLink plugin | OFF and ON, with the state at the right | Off | ON downloads the DeckLink helper and installs it. OFF removes it. See section 5.5 |
 | Output | A button with the output and mode, and a caret | NO OUTPUT | Sends playback to a DeckLink card. Shows only while the plugin is installed |
@@ -509,7 +509,7 @@ Every label comes from this table, from the field names in section 7.8, from the
 | GO TO | Move the playhead to a named place. On a transport button the caption is the short form: START, END | Jump, skip, seek |
 | ANALYZE | Start the jobs. ANALYZE FILE reads the whole file | Scan, measure, calculate |
 | CANCEL | End the jobs or a sheet with no result | Stop, abort |
-| RESET | Clear held values, or send a range point back to its end | Clear, zero |
+| RESET | Clear held values, send a range point back to its end, or bring the built-in LUTs back | Clear, zero |
 | IN, OUT | The start and the end of the range | Start, end, A, B |
 | LOOP | Play the range again and again | Repeat, cycle |
 | FIND | Show the rows that match the typed letters | Search, filter |
@@ -532,6 +532,7 @@ Every label comes from this table, from the field names in section 7.8, from the
 | FILL | The picture of a track with alpha, over the alpha background | Color, foreground |
 | KEY | The alpha shown as grey: white is opaque, black is transparent | Matte, mask |
 | LUT, LOAD, CLEAR | LOAD reads a .cube file as the LUT. CLEAR takes the LUT off | Import, reset |
+| REPLACE | Put the LUT file in use into a slot of LOG TO 709, in place of what it holds | Save, overwrite, swap |
 
 The word list in `crates/ui/approved_words.txt` starts from this table. A person with the ASD-STE100 dictionary reviews it once before release (Open question 8).
 
@@ -773,6 +774,8 @@ AnyPlay keeps one settings file, `settings.json`, and a `LUTs` folder beside it.
 1. `ANYPLAY_CONFIG_DIR`, for tests.
 2. A folder named `AnyPlay Data` beside the app: beside `AnyPlay.app` on macOS, beside `AnyPlay.exe` on Windows. The operator makes this folder; AnyPlay never does. With it, a copy of AnyPlay on a USB drive or a share keeps its own settings and LUTs. On macOS the app must not be translocated, so step 2 of the packaged-app check (remove the quarantine flag) comes first.
 3. The OS folder: `~/Library/Application Support/AnyPlay` on macOS, `%APPDATA%\AnyPlay` on Windows.
+
+A LUT slot (7.12) that holds a file directly in the `LUTs` folder is saved by file name, so it works when the drive letter or the mount changes. Any other file is saved by its full path.
 
 The crash logs stay in the OS folder of section 9 in every case. The settings file is the only saved state; there is no settings editor besides the SETTINGS panel.
 

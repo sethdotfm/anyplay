@@ -72,6 +72,8 @@ To keep settings with the app (on a USB drive or a share), make a folder named `
 
 Put your `.cube` files in a folder named `LUTs` beside `settings.json`. In SETTINGS, LOAD lists them by name, and OPEN FILE at the end of the list opens any other file. The LUT you load applies to this window only and is not saved, so a file never opens with a LUT that you did not choose.
 
+To keep the LUTs you use most one press away, load a `.cube` file, press REPLACE, and choose which of the four LOG TO 709 buttons it takes. AnyPlay saves the four buttons. RESET ALL, at the end of the REPLACE list, brings the built-in ones back.
+
 ## Build
 
 You need Rust (stable). The native libraries (one shared FFmpeg and libmpv) are pinned in `deps/versions.toml`.
