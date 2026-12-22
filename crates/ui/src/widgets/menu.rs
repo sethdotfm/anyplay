@@ -139,6 +139,7 @@ struct Ghost {
     /// +1 when the menu is below its anchor, so it slides up on close.
     below: f32,
     pad_x: f32,
+    token: theme::TextToken,
     rows: Vec<GhostRow>,
 }
 
@@ -218,7 +219,7 @@ fn paint_ghost(ctx: &Context, g: &Ghost, v: f32) {
             pos2(row_rect.left() + g.pad_x, row_rect.center().y),
             Align2::LEFT_CENTER,
             &row.label,
-            super::font(&theme::BUTTON),
+            super::font(&g.token),
             ink,
         );
         if let Some(detail) = &row.detail {
@@ -288,11 +289,12 @@ impl<'a> Menu<'a> {
         let gap = theme::SPACE_4;
         let base = self.size.height();
         let pad_x = self.size.pad_x();
+        let token = self.size.token();
         let label_width = |text: &str, wrap: f32| {
             ui.painter()
                 .layout(
                     text.to_owned(),
-                    super::font(&theme::BUTTON),
+                    super::font(&token),
                     theme::now().text,
                     wrap,
                 )
@@ -452,6 +454,7 @@ impl<'a> Menu<'a> {
             rect,
             below,
             pad_x,
+            token,
             rows,
         };
         ctx.data_mut(|d| {

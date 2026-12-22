@@ -1082,3 +1082,17 @@ fn slots_with_similar_names_show_where_they_differ() {
         assert!(!shown[i + 1..].contains(a), "{shown:?}");
     }
 }
+
+#[test]
+fn a_small_menu_ends_under_its_last_row() {
+    let mut vm = lut_model(Some("Invert.cube"), None, None);
+    vm.settings.lut.slots[1] = Some(LONG.into());
+    let mut h = open(vm, TALL);
+    let p = painted(&h, labels::REPLACE).center();
+    press_at(&mut h, p);
+    let menu = *anyplay_ui::widgets::menu::shown(&h.ctx).last().unwrap();
+    let last = h.get_by_label(labels::RESET_ALL).rect();
+    let gap = menu.bottom() - last.bottom();
+    let edge = theme::MENU_PAD + theme::STROKE;
+    assert!((gap - edge).abs() < 1.0, "{gap} {menu:?} {last:?}");
+}
