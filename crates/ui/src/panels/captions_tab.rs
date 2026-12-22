@@ -473,7 +473,9 @@ fn list(ui: &mut Ui, cx: &mut Cx, rect: Rect, cues: &Cues) {
             let head = s.head[i];
             if head > 0.0 {
                 let above = Rect::from_min_size(origin + vec2(0.0, s.tops[i]), vec2(width, head));
-                cols.rail.minute_mark(ui, &cx.vm.transport, cue, above);
+                let clear = rect.top() + cols.rail.mark;
+                cols.rail
+                    .minute_mark(ui, &cx.vm.transport, cue, above, clear);
             }
             let row_rect = Rect::from_min_size(
                 origin + vec2(0.0, s.point(i)),
@@ -493,7 +495,12 @@ fn list(ui: &mut Ui, cx: &mut Cx, rect: Rect, cues: &Cues) {
     let offset = out.state.unclamped_offset().y;
     // The row under the pinned time.
     let top = s.row_at(offset + cols.rail.mark);
-    cols.rail.pinned(ui, &cx.vm.transport, &cues[top], rect);
+    cols.rail.pinned(
+        ui,
+        &cx.vm.transport,
+        &cues[top],
+        rect.with_max_x(rect.left() + width),
+    );
     rail_input(
         ui,
         cx,

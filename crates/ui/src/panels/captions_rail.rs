@@ -1,7 +1,7 @@
 //! The vertical timeline beside the cue list (SPEC 7.19). A row covers the time from its cue to
 //! the next one, so the playhead moves down the list without a jump, and silence shows as bare
 //! track. A row has seconds and frames only; the hour and minute come from the mark above the
-//! first cue of each minute and from the one pinned at the top.
+//! first cue of each minute, the latest of which stays at the top.
 
 use crate::clock;
 use crate::labels;
@@ -104,7 +104,11 @@ impl Rail {
     }
 
     /// The full timecode of a new minute, on a line across the list above its first cue.
-    pub fn minute_mark(&self, ui: &Ui, t: &Transport, cue: &Cue, area: Rect) {
+    pub fn minute_mark(&self, ui: &Ui, t: &Transport, cue: &Cue, area: Rect, clear: f32) {
+        // Left out whole under the pinned time, which shows the same.
+        if area.top() < clear {
+            return;
+        }
         let colors = theme::now();
         let y = area.center().y;
         let galley = ui.painter().layout_no_wrap(
@@ -123,20 +127,18 @@ impl Rail {
         );
     }
 
-    /// The hour and minute of the rows at the top of the view, over the head of the track.
-    pub fn pinned(&self, ui: &Ui, t: &Transport, cue: &Cue, rect: Rect) {
+    /// The latest minute mark, held at the top of the list while its rows are in view.
+    pub fn pinned(&self, ui: &Ui, t: &Transport, cue: &Cue, list: Rect) {
         let colors = theme::now();
-        let area = Rect::from_min_size(rect.min, vec2(self.width, self.mark));
+        let area = Rect::from_min_size(list.min, vec2(list.width(), self.mark));
         ui.painter()
             .rect_filled(area, CornerRadius::ZERO, colors.surface_raised);
-        let (minute, _) = clock_parts(t, cue);
-        let galley = ui
-            .painter()
-            .layout_no_wrap(minute, font(&theme::CUE_TIME), colors.text);
-        let at = pos2(
-            area.left() + self.label - galley.size().x,
-            area.center().y - galley.size().y / 2.0,
+        let galley = ui.painter().layout_no_wrap(
+            minute_timecode(t, cue),
+            font(&theme::CUE_TIME),
+            colors.text,
         );
+        let at = pos2(area.left(), area.center().y - galley.size().y / 2.0);
         ui.painter().galley(at, galley, colors.text);
         ui.painter().hline(
             area.x_range(),
@@ -145,10 +147,11 @@ impl Rail {
         );
     }
 
-    /// The playhead line across the gutter at height `y`.
+    /// The playhead line over the track at height `y`. It starts after the row times, so that
+    /// it strikes none of them through.
     pub fn playhead(&self, ui: &Ui, left: f32, y: f32) {
         ui.painter().hline(
-            left..=self.x(left) + theme::SPACE_3,
+            left + self.label + theme::SPACE_1..=self.x(left) + theme::SPACE_3,
             y,
             (theme::TIMELINE_PLAYHEAD_WIDTH, theme::now().text),
         );

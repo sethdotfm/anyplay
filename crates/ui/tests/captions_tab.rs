@@ -139,6 +139,7 @@ fn captions_tab_rail_shows_seconds_and_frames_under_a_minute_mark() {
         assert!(shown.iter().any(|t| t == want), "{want}: {shown:?}");
     }
     // One mark for each minute, above its first cue.
+    // The first mark is under the pinned time, which stands for it.
     assert_eq!(shown.iter().filter(|t| *t == "01:00:00:00").count(), 1);
     let mark = painted(&h, "01:01:00:00").unwrap();
     assert!(painted(&h, "cue 1").unwrap().bottom() < mark.top());
@@ -157,13 +158,13 @@ fn captions_tab_pins_the_minute_of_the_top_row() {
         let top = list_rect(h).top();
         text_rects(h)
             .into_iter()
-            .find(|(t, r)| t.len() == 5 && t.starts_with("01:") && r.top() < top + 16.0)
+            .find(|(t, r)| t.len() == 11 && t.starts_with("01:") && r.top() < top + 16.0)
             .map(|(t, _)| t)
     };
-    assert_eq!(pinned(&h).as_deref(), Some("01:00"));
+    assert_eq!(pinned(&h).as_deref(), Some("01:00:00:00"));
     // Cue 60 starts at 2:00, and it sits a third of the way down.
     at(&mut h, 150.0);
-    assert_eq!(pinned(&h).as_deref(), Some("01:02"));
+    assert_eq!(pinned(&h).as_deref(), Some("01:02:00:00"));
 }
 
 #[test]
@@ -442,14 +443,14 @@ fn captions_tab_cancel_ends_a_read() {
     assert_eq!(h.state().actions, [Action::CancelCues]);
 }
 
-/// Height of the playhead line: the dark hairline that starts at the left edge of the list.
+/// Height of the playhead line: the short line in the text colour over the track.
 fn playhead_y(h: &Harness<'_, Panel>) -> f32 {
     let (left, ink) = (list_rect(h).left(), theme::now().text);
     shapes(h)
         .into_iter()
         .find_map(|s| match s {
             egui::Shape::LineSegment { points, stroke }
-                if stroke.color == ink && points[0].x == left =>
+                if stroke.color == ink && points[0].x > left && points[1].x < left + 70.0 =>
             {
                 Some(points[0].y)
             }
@@ -559,7 +560,7 @@ fn captions_tab_row_times_do_not_run_into_the_pinned_time() {
         let left = list_rect(&h).left();
         let gutter: Vec<Rect> = text_rects(&h)
             .into_iter()
-            .filter(|(t, r)| t.len() == 5 && t.contains(':') && r.left() < left + 60.0)
+            .filter(|(t, r)| t.contains(':') && r.left() < left + 60.0)
             .map(|(_, r)| r)
             .collect();
         for (i, a) in gutter.iter().enumerate() {
