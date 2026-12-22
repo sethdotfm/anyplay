@@ -97,6 +97,8 @@ pub enum Action {
     SetFullscreen(bool),
     /// LOAD in the settings: `app` opens the file dialog for a .cube file.
     LoadLut,
+    /// A file from the LUT folder.
+    LoadLutFile(std::path::PathBuf),
     ClearLut,
     /// A built-in transform, by its place in `labels::TRANSFORMS`.
     SetTransform(usize),

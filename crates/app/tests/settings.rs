@@ -1,8 +1,8 @@
 use anyplay_app::live::{Memory, choose};
 use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session};
 use anyplay_app::settings::{
-    AudioDevice, FILE_NAME, OutputChoice, Persist, RECENT_FILES, Settings, Store, factory,
-    parse_audio_devices, push_recent_file,
+    AudioDevice, DATA_DIR, FILE_NAME, LUTS_DIR, OutputChoice, Persist, RECENT_FILES, Settings,
+    Store, config_dir, factory, parse_audio_devices, portable_dir, push_recent_file,
 };
 use anyplay_capture::{AudioInput, Camera, Devices, Mode, Permission};
 use anyplay_player::Options;
@@ -1015,4 +1015,75 @@ fn recent_files_keep_ten_newest_first() {
     p.file_opened(Path::new("/m/y.mov"), &memory);
     let (s, _) = Store::new(path).load();
     assert_eq!(s.recent_files, ["/m/y.mov", "/m/x.mov"]);
+}
+
+#[test]
+fn portable_folder_beside_the_app_wins() {
+    let d = dir("portable");
+    let env = |pairs: &'static [(&'static str, &'static str)]| {
+        move |k: &str| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| std::ffi::OsString::from(v))
+        }
+    };
+    // macOS: beside AnyPlay.app, never inside it.
+    let exe = d.join("Tools/AnyPlay.app/Contents/MacOS/anyplay");
+    assert_eq!(portable_dir(&exe), Some(d.join("Tools").join(DATA_DIR)));
+    // Windows and a bare binary: beside the exe.
+    let exe_win = d.join("AnyPlay/AnyPlay.exe");
+    assert_eq!(
+        portable_dir(&exe_win),
+        Some(d.join("AnyPlay").join(DATA_DIR))
+    );
+
+    // No folder: the OS folder.
+    let home = env(&[
+        ("HOME", "/Users/op"),
+        ("APPDATA", r"C:\Users\op\AppData\Roaming"),
+    ]);
+    assert_eq!(
+        config_dir(Some(&exe), home, "macos"),
+        Some(PathBuf::from(
+            "/Users/op/Library/Application Support/AnyPlay"
+        ))
+    );
+    assert_eq!(
+        config_dir(Some(&exe_win), home, "windows"),
+        Some(PathBuf::from(r"C:\Users\op\AppData\Roaming").join("AnyPlay"))
+    );
+    // The folder exists: it wins over the OS folder.
+    std::fs::create_dir_all(d.join("Tools").join(DATA_DIR)).unwrap();
+    assert_eq!(
+        config_dir(Some(&exe), home, "macos"),
+        Some(d.join("Tools").join(DATA_DIR))
+    );
+    // The test override wins over both.
+    let over = env(&[("ANYPLAY_CONFIG_DIR", "/tmp/x"), ("HOME", "/Users/op")]);
+    assert_eq!(
+        config_dir(Some(&exe), over, "macos"),
+        Some(PathBuf::from("/tmp/x"))
+    );
+    // The LUT folder sits beside the settings file.
+    let store = Store::new(d.join("Tools").join(DATA_DIR).join(FILE_NAME));
+    assert_eq!(
+        store.luts_dir(),
+        Some(d.join("Tools").join(DATA_DIR).join(LUTS_DIR))
+    );
+}
+
+#[test]
+fn lut_folder_lists_cube_files_by_name() {
+    let d = dir("luts");
+    std::fs::create_dir_all(d.join("sub.cube")).unwrap();
+    for f in ["b.CUBE", "A.cube", "notes.txt", ".cube.bak"] {
+        std::fs::write(d.join(f), "").unwrap();
+    }
+    let names: Vec<String> = anyplay_app::lut::library(&d)
+        .iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["A.cube", "b.CUBE"]);
+    assert!(anyplay_app::lut::library(&d.join("missing")).is_empty());
 }

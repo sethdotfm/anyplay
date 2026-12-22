@@ -26,6 +26,8 @@ Build with `cargo xtask package`, or take `AnyPlay-macos-arm64` from the CI run.
 | 12 | Press CLOSE, then eject the share in Finder. | The share ejects. No "in use" message. | |
 | 13 | Close all windows. In Activity Monitor, search for `anyplay`, `ffprobe` and `ffmpeg`. | No process is found. | |
 | 14 | To check the denied path: in System Settings, Privacy and Security, Camera, turn AnyPlay off. Press OPEN CAMERA. | The live bar shows NO CAMERA PERMISSION and the help line. | |
+| 15 | Quit AnyPlay. Beside `AnyPlay.app`, make a folder named `AnyPlay Data` with a folder `LUTs` in it, and copy two `.cube` files into `LUTs`. Start AnyPlay and open SETTINGS. | `AnyPlay Data/settings.json` appears when you change a setting. LOAD lists the two files; a press on one changes the picture. | |
+| 16 | Open a file, quit, then start AnyPlay and open the OPEN menu. | The file is in the list under OPEN STREAM. | |
 
 Tested by: ______________________  Date: __________  macOS version: __________  Mac model: __________
 

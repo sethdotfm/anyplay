@@ -96,6 +96,8 @@ pub struct AnyPlay {
     open_dialog: crate::open_dialog::OpenDialog,
     lut_dialog: crate::open_dialog::OpenDialog,
     lut: crate::lut::Lut,
+    /// The `.cube` files of the LUT folder, read when SETTINGS opens.
+    lut_library: Vec<PathBuf>,
     exit: Arc<Mutex<Option<i32>>>,
     /// Keeps this window in the registry of ADR 0007 while it runs.
     _ipc: Option<crate::ipc::Instance>,
@@ -666,6 +668,7 @@ impl AnyPlay {
             open_dialog: Default::default(),
             lut_dialog: Default::default(),
             lut: crate::lut::Lut::default(),
+            lut_library: Vec::new(),
             exit,
             _ipc: ipc,
         };
@@ -761,7 +764,15 @@ impl AnyPlay {
                 registry.quit_others(&crate::ipc::Registry::own_id());
                 self.finish(ctx, 0);
             }
-            Action::OpenSettings => self.shell.view.settings_open = true,
+            Action::OpenSettings => {
+                self.shell.view.settings_open = true;
+                // Read the folder once per opening, so a file copied in shows at the next one.
+                self.lut_library = self
+                    .persist
+                    .luts_dir()
+                    .map(|d| crate::lut::library(&d))
+                    .unwrap_or_default();
+            }
             Action::ToggleShortcuts => {
                 self.shell.view.shortcuts_open = !self.shell.view.shortcuts_open;
             }
@@ -855,7 +866,14 @@ impl AnyPlay {
                     .set_ballistics(self.persist.settings.meter_ballistics());
                 self.refresh_options();
             }
-            Action::LoadLut => self.lut_dialog.open_with(crate::lut::pick),
+            Action::LoadLut => {
+                let start = self.persist.luts_dir();
+                self.lut_dialog.open_with(move || crate::lut::pick(start));
+            }
+            Action::LoadLutFile(path) => {
+                self.lut.load(&path);
+                self.lut_changed();
+            }
             Action::ClearLut => {
                 self.lut.clear();
                 self.lut_changed();
@@ -1203,6 +1221,7 @@ impl eframe::App for AnyPlay {
         vm.drop = crate::drop::hover(&ctx, || crate::drop::native_pointer(&ctx));
         vm.picture.alpha_view = self.alpha_view;
         vm.settings.lut = self.lut.view();
+        vm.settings.lut.library = self.lut_library.clone();
         vm.tabs.color.lut = self.lut.name();
         vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         vm.picture.guides = self.guides;

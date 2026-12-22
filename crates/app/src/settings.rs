@@ -508,6 +508,47 @@ pub fn factory(
 }
 
 pub const FILE_NAME: &str = "settings.json";
+/// The portable data folder: when it is beside the app, the settings live in it (ADR 0014).
+pub const DATA_DIR: &str = "AnyPlay Data";
+/// The folder of `.cube` files that LOAD lists, beside the settings file.
+pub const LUTS_DIR: &str = "LUTs";
+
+/// The settings folder: `ANYPLAY_CONFIG_DIR` (tests), then `AnyPlay Data` beside the app when
+/// it exists, then the OS folder for `os`. AnyPlay never makes the portable folder itself.
+pub fn config_dir(
+    exe: Option<&Path>,
+    var: impl Fn(&str) -> Option<std::ffi::OsString>,
+    os: &str,
+) -> Option<PathBuf> {
+    if let Some(d) = var("ANYPLAY_CONFIG_DIR") {
+        return Some(PathBuf::from(d));
+    }
+    if let Some(d) = exe.and_then(portable_dir).filter(|d| d.is_dir()) {
+        return Some(d);
+    }
+    let home = || var("HOME").map(PathBuf::from);
+    match os {
+        "macos" => Some(home()?.join("Library/Application Support/AnyPlay")),
+        "windows" => Some(PathBuf::from(var("APPDATA")?).join("AnyPlay")),
+        _ => match var("XDG_CONFIG_HOME") {
+            Some(x) => Some(PathBuf::from(x).join("anyplay")),
+            None => Some(home()?.join(".config/anyplay")),
+        },
+    }
+}
+
+/// `AnyPlay Data` in the folder that holds the app: beside `AnyPlay.app` on macOS, never inside
+/// the bundle (a write there breaks its signature), and beside `AnyPlay.exe` elsewhere.
+pub fn portable_dir(exe: &Path) -> Option<PathBuf> {
+    let app = exe
+        .ancestors()
+        .find(|a| a.extension().is_some_and(|e| e == "app"));
+    let holder = match app {
+        Some(app) => app.parent()?,
+        None => exe.parent()?,
+    };
+    Some(holder.join(DATA_DIR))
+}
 
 /// The file, and the rule for when it is written.
 pub struct Store {
@@ -519,20 +560,19 @@ impl Store {
         Self { path }
     }
 
-    /// `ANYPLAY_CONFIG_DIR` first, for tests.
     pub fn default_path() -> Option<PathBuf> {
-        let dir = if let Some(d) = std::env::var_os("ANYPLAY_CONFIG_DIR") {
-            PathBuf::from(d)
-        } else if cfg!(target_os = "macos") {
-            PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/AnyPlay")
-        } else if cfg!(windows) {
-            PathBuf::from(std::env::var_os("APPDATA")?).join("AnyPlay")
-        } else if let Some(x) = std::env::var_os("XDG_CONFIG_HOME") {
-            PathBuf::from(x).join("anyplay")
-        } else {
-            PathBuf::from(std::env::var_os("HOME")?).join(".config/anyplay")
-        };
+        let exe = std::env::current_exe().ok();
+        let dir = config_dir(
+            exe.as_deref(),
+            |k| std::env::var_os(k),
+            std::env::consts::OS,
+        )?;
         Some(dir.join(FILE_NAME))
+    }
+
+    /// The `LUTs` folder beside the settings file (SPEC 7.14).
+    pub fn luts_dir(&self) -> Option<PathBuf> {
+        Some(self.path.parent()?.join(LUTS_DIR))
     }
 
     pub fn path(&self) -> &Path {
@@ -676,6 +716,11 @@ impl Persist {
             self.settings.recent_files = list;
             self.save(memory);
         }
+    }
+
+    /// The LUT folder, `None` when nothing is saved (test runs of the binary).
+    pub fn luts_dir(&self) -> Option<PathBuf> {
+        self.store.as_ref()?.luts_dir()
     }
 
     pub fn pairing_changed(&mut self, memory: &Memory) {

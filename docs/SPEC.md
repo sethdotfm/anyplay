@@ -480,7 +480,7 @@ The panel has one row for each setting. The name is at the left and its state is
 | Scrub | SPEED and QUALITY, two joined segments | Speed | SPEED: keyframe seeks while the pointer drags, one exact seek on release. QUALITY: exact seeks all the way. Applies at once. SPEED also names the playback speed control; the operator chose the word |
 | Alpha background | CHECKERBOARD, BLACK, WHITE and GRAY, four joined segments | Checkerboard | What shows behind transparent pixels. Applies to the picture at once |
 | Ballistics | DIGITAL PEAK, VU, PPM I and PPM II, four joined segments | Digital peak | How the meter bars move (section 6.2). Applies at once |
-| LUT | LOAD and CLEAR buttons, and LOG TO 709 with S-LOG3, LOGC3, V-LOG and C-LOG3 as four joined segments | None | A `.cube` file or a built-in log to Rec.709 curve changes the picture at once, as a `lut3d` filter in the video chain (ADR 0012). The row shows the name. A bad file keeps the old LUT and shows BAD LUT FILE with the reason. Only the picture changes: the meters, the scans and the facts do not. It is not saved in the settings file. The COLOR tab shows the name. The built-ins are curves only, with no gamut change |
+| LUT | LOAD and CLEAR buttons, and LOG TO 709 with S-LOG3, LOGC3, V-LOG and C-LOG3 as four joined segments | None | LOAD opens the system file dialog in the `LUTs` folder of section 13.1. When that folder has `.cube` files, LOAD shows them by name with OPEN FILE (the dialog) last. AnyPlay reads the folder when SETTINGS opens and parses a file only when the operator chooses it. A `.cube` file or a built-in log to Rec.709 curve changes the picture at once, as a `lut3d` filter in the video chain (ADR 0012). The row shows the name. A bad file keeps the old LUT and shows BAD LUT FILE with the reason. Only the picture changes: the meters, the scans and the facts do not. It is not saved in the settings file. The COLOR tab shows the name. The built-ins are curves only, with no gamut change |
 | Theme | SYSTEM, DARK and LIGHT, three joined segments | System | SYSTEM follows the OS and changes with it, with no restart. The picture surround and the alpha backgrounds stay dark in LIGHT. Applies at once |
 | Install DeckLink plugin | OFF and ON, with the state at the right | Off | ON downloads the DeckLink helper and installs it. OFF removes it. See section 5.5 |
 | Output | A button with the output and mode, and a caret | NO OUTPUT | Sends playback to a DeckLink card. Shows only while the plugin is installed |
@@ -762,6 +762,16 @@ UHD 60 fps 10-bit HEVC with software decode can drop frames on the reference mac
 - Windows: an MSI (WiX Toolset v5) beside the zip that installs the same files, nothing more. It installs per user to `%LOCALAPPDATA%\Programs\AnyPlay` with no admin prompt by default; "all users" installs to `C:\Program Files\AnyPlay` and needs admin. It adds a Start menu shortcut, and a desktop shortcut only when the operator ticks it. A newer MSI replaces an older one (one fixed UpgradeCode). Uninstall removes every installed file and the shortcuts, and keeps the settings file (`%APPDATA%\AnyPlay`) and the crash logs (`%LOCALAPPDATA%\AnyPlay\crash`). The MSI is not signed. No file associations.
 - There is one copy of FFmpeg in the package. libmpv, ffprobe and ffmpeg all link to the same shared libraries (ADR 0005).
 - A binary that Terminal starts gets Terminal's camera permission. The packaged app must be checked on its own (ticket 054).
+
+### 13.1 Where the settings live
+
+AnyPlay keeps one settings file, `settings.json`, and a `LUTs` folder beside it. It looks for their folder in this order (ADR 0014):
+
+1. `ANYPLAY_CONFIG_DIR`, for tests.
+2. A folder named `AnyPlay Data` beside the app: beside `AnyPlay.app` on macOS, beside `AnyPlay.exe` on Windows. The operator makes this folder; AnyPlay never does. With it, a copy of AnyPlay on a USB drive or a share keeps its own settings and LUTs. On macOS the app must not be translocated, so step 2 of the packaged-app check (remove the quarantine flag) comes first.
+3. The OS folder: `~/Library/Application Support/AnyPlay` on macOS, `%APPDATA%\AnyPlay` on Windows.
+
+The crash logs stay in the OS folder of section 9 in every case. The settings file is the only saved state; there is no settings editor besides the SETTINGS panel.
 
 ## 14. Test evidence
 

@@ -58,6 +58,8 @@ pub struct ViewState {
     pub output_open: bool,
     /// The LOUDNESS TARGET list in the SETTINGS panel.
     pub loudness_target_open: bool,
+    /// The LOAD list of the LUT folder in the SETTINGS panel.
+    pub lut_menu_open: bool,
     /// The shortcuts panel.
     pub shortcuts_open: bool,
     /// A press on the speed button is held.
@@ -467,6 +469,7 @@ pub fn close_topmost(view: &mut ViewState) -> bool {
         &mut view.audio_output_open,
         &mut view.output_open,
         &mut view.loudness_target_open,
+        &mut view.lut_menu_open,
         &mut view.settings_open,
     ];
     layers

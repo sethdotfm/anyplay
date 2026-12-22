@@ -1238,6 +1238,8 @@ pub struct LutView {
     pub builtin: Option<usize>,
     /// Why the last load failed. The old LUT stays active.
     pub fault: Option<String>,
+    /// The `.cube` files of the LUT folder, by name. LOAD lists them when there are any.
+    pub library: Vec<std::path::PathBuf>,
 }
 
 /// A file hovers over the window. winit does not report the pointer during a drag, so `app`
