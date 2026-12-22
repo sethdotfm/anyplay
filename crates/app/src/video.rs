@@ -421,8 +421,6 @@ struct Gpu {
     pending: VecDeque<Cmd>,
     fbo: Option<Fbo>,
     sizer: FboSizer,
-    /// The last paint drew a new mpv frame, so the swap that followed showed it.
-    swap_to_report: bool,
     /// A later paint must run to free the extra size of the picture FBO.
     shrink_repaint: bool,
     /// Frame size of the file, for the readback check.
@@ -698,7 +696,6 @@ impl Gpu {
                     self.check_read = None;
                     free_fbo(gl, &mut self.fbo);
                     self.sizer = FboSizer::default();
-                    self.swap_to_report = false;
                     if let Some(pass) = self.pass.take() {
                         pass.free(gl);
                     }
@@ -721,9 +718,6 @@ impl Gpu {
         unsafe {
             let prev_draw = gl.get_parameter_i32(glow::DRAW_FRAMEBUFFER_BINDING);
             let prev_read = gl.get_parameter_i32(glow::READ_FRAMEBUFFER_BINDING);
-            if std::mem::take(&mut self.swap_to_report) {
-                rc.report_swap();
-            }
             let new_frame = rc.update();
             gl.disable(glow::SCISSOR_TEST);
             let vp = info.viewport_in_pixels();
@@ -736,7 +730,7 @@ impl Gpu {
             if self.gate.decide(new_frame, serial, vw, vh) {
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(f));
                 gl.viewport(0, 0, vw, vh);
-                self.swap_to_report = rc.render_gl(f.0.get() as i32, vw, vh).is_ok();
+                let _ = rc.render_gl(f.0.get() as i32, vw, vh);
                 self.drew();
             }
             self.read_scope(gl, f, vw, vh);

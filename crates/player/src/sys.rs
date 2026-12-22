@@ -152,7 +152,6 @@ unsafe extern "C" {
         r: *mut mpv_render_context,
         params: *mut mpv_render_param,
     ) -> c_int;
-    pub fn mpv_render_context_report_swap(r: *mut mpv_render_context);
     pub fn mpv_render_context_free(r: *mut mpv_render_context);
     pub fn setlocale(category: c_int, locale: *const c_char) -> *const c_char;
 }
@@ -191,7 +190,6 @@ mod stub {
         mpv_render_context_set_update_callback(r: *mut mpv_render_context, cb: Option<extern "C" fn(*mut c_void)>, d: *mut c_void) = ();
         mpv_render_context_update(r: *mut mpv_render_context) -> u64 = 0;
         mpv_render_context_render(r: *mut mpv_render_context, p: *mut mpv_render_param) -> c_int = -19;
-        mpv_render_context_report_swap(r: *mut mpv_render_context) = ();
         mpv_render_context_free(r: *mut mpv_render_context) = ();
         setlocale(c: c_int, l: *const c_char) -> *const c_char = std::ptr::null();
     }
