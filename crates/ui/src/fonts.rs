@@ -5,6 +5,9 @@ use egui::{Context, FontData, FontDefinitions, FontFamily, FontTweak};
 /// Also written out for mpv, which draws the captions with it.
 pub const NEXT_TTF: &[u8] = include_bytes!("../../../assets/fonts/AtkinsonHyperlegibleNext-VF.ttf");
 const MONO_TTF: &[u8] = include_bytes!("../../../assets/fonts/AtkinsonHyperlegibleMono-VF.ttf");
+/// Last fallback of every family, so that file text shows no missing-glyph box. Basic plane only.
+const FALLBACK_OTF: &[u8] = include_bytes!("../../../assets/fonts/Unifont.otf");
+const FALLBACK: &str = "Unifont";
 
 pub const REGULAR: u16 = 400;
 pub const SEMIBOLD: u16 = 600;
@@ -22,6 +25,7 @@ pub fn family(face: Face, weight: u16) -> FontFamily {
         (Face::Mono, false) => FontFamily::Monospace,
         (Face::Next, true) => FontFamily::Name(NEXT_SEMIBOLD.into()),
         (Face::Mono, true) => FontFamily::Name(MONO_SEMIBOLD.into()),
+        (Face::Unifont, _) => face.family(),
     }
 }
 
@@ -51,11 +55,18 @@ fn definitions() -> FontDefinitions {
             family(Face::Mono, SEMIBOLD),
         ),
     ];
+    defs.font_data.insert(
+        FALLBACK.to_owned(),
+        FontData::from_static(FALLBACK_OTF).into(),
+    );
     for (name, ttf, weight, fam) in faces {
         defs.font_data
             .insert(name.to_owned(), variable(ttf, weight).into());
-        defs.families.insert(fam, vec![name.to_owned()]);
+        defs.families
+            .insert(fam, vec![name.to_owned(), FALLBACK.to_owned()]);
     }
+    defs.families
+        .insert(Face::Unifont.family(), vec![FALLBACK.to_owned()]);
     defs
 }
 
@@ -184,6 +195,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn fonts_fall_back_for_caption_characters() {
+        let ctx = ctx();
+        for (face, weight) in ALL {
+            let id = FontId::new(14.0, family(face, weight));
+            let missing: Vec<char> = ctx.fonts_mut(|f| {
+                "\u{266a}\u{266b}\u{2588}\u{2665}\u{2190}\u{250c}\u{3042}\u{97f3}\u{d55c}\u{0434}\u{03b1}\u{0627}\u{05d0}\u{0e01}"
+                    .chars()
+                    .filter(|c| !f.has_glyph(&id, *c))
+                    .collect()
+            });
+            assert!(missing.is_empty(), "{face:?} {weight}: missing {missing:?}");
+        }
+    }
+
     fn sha256(path: &Path) -> String {
         let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         Sha256::digest(&bytes)
@@ -195,7 +221,7 @@ mod tests {
     #[test]
     fn fonts_license_present() {
         let dir = assets();
-        for name in ["OFL.txt", "OFL-Mono.txt"] {
+        for name in ["OFL.txt", "OFL-Mono.txt", "OFL-Unifont.txt"] {
             let text = std::fs::read_to_string(dir.join(name)).unwrap();
             assert!(text.contains("SIL OPEN FONT LICENSE Version 1.1"), "{name}");
         }
@@ -219,6 +245,8 @@ mod tests {
             "AtkinsonHyperlegibleMono-VF.ttf",
             "OFL.txt",
             "OFL-Mono.txt",
+            "Unifont.otf",
+            "OFL-Unifont.txt",
         ] {
             assert!(
                 checked.iter().any(|c| c == want),
@@ -238,6 +266,10 @@ mod tests {
             std::fs::read(dir.join("AtkinsonHyperlegibleMono-VF.ttf")).unwrap(),
             MONO_TTF
         );
+        assert_eq!(
+            std::fs::read(dir.join("Unifont.otf")).unwrap(),
+            FALLBACK_OTF
+        );
     }
 
     #[test]
@@ -245,10 +277,10 @@ mod tests {
         let total: u64 = std::fs::read_dir(assets())
             .unwrap()
             .map(|e| e.unwrap().path())
-            .filter(|p| p.extension().is_some_and(|e| e == "ttf"))
+            .filter(|p| p.extension().is_some_and(|e| e == "ttf" || e == "otf"))
             .map(|p| std::fs::metadata(p).unwrap().len())
             .sum();
-        assert!(total > 0 && total < 1_500_000, "fonts total {total} bytes");
+        assert!(total > 0 && total < 6_000_000, "fonts total {total} bytes");
     }
 
     #[test]

@@ -4,6 +4,7 @@ pub mod alarm_sidebar;
 pub mod alpha_view;
 pub mod audio_tab;
 pub mod caption_menu;
+mod captions_rail;
 pub mod captions_tab;
 pub mod color_tab;
 pub mod drop_overlay;

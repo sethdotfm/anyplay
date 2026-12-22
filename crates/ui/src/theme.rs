@@ -535,6 +535,8 @@ pub enum Face {
     Next,
     /// Atkinson Hyperlegible Mono.
     Mono,
+    /// GNU Unifont, for caption text: one look for every script. It has one weight.
+    Unifont,
 }
 
 impl Face {
@@ -542,6 +544,7 @@ impl Face {
         match self {
             Face::Next => "Atkinson Hyperlegible Next",
             Face::Mono => "Atkinson Hyperlegible Mono",
+            Face::Unifont => "Unifont",
         }
     }
 
@@ -550,6 +553,7 @@ impl Face {
         match self {
             Face::Next => FontFamily::Proportional,
             Face::Mono => FontFamily::Monospace,
+            Face::Unifont => FontFamily::Name(self.name().into()),
         }
     }
 }
@@ -645,6 +649,23 @@ pub const METER_SCALE: TextToken = TextToken {
     line_height: None,
 };
 
+/// The text of a cue in the CAPTIONS tab. 16 px is the pixel grid of the face.
+pub const CUE: TextToken = TextToken {
+    face: Face::Unifont,
+    size: 16.0,
+    weight: 400,
+    letter_spacing: 0.0,
+    line_height: None,
+};
+/// The times beside the cue list and its hover text.
+pub const CUE_TIME: TextToken = TextToken {
+    face: Face::Unifont,
+    size: 12.0,
+    weight: 400,
+    letter_spacing: 0.0,
+    line_height: None,
+};
+
 /// A word at the right end of a fact-strip caption.
 pub const TAG: TextToken = TextToken {
     face: Face::Next,
@@ -676,6 +697,8 @@ pub const TYPOGRAPHY: &[(&str, TextToken)] = &[
     ("tag", TAG),
     ("transport-caption", TRANSPORT_CAPTION),
     ("meter-scale", METER_SCALE),
+    ("cue", CUE),
+    ("cue-time", CUE_TIME),
     ("timeline-hover", TIMELINE_HOVER_TEXT),
 ];
 

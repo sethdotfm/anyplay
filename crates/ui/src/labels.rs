@@ -175,6 +175,8 @@ labels! {
         HDR = "HDR";
         DF = "DF";
         FRAME = "FRAME";
+        FRAME_FROM = "FROM";
+        FRAME_TO = "TO";
         SPEED = "SPEED";
         FPS = "fps";
         TIMES = "\u{00d7}";

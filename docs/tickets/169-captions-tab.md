@@ -53,6 +53,12 @@ Fast group:
 - `captions_tab_cancel_ends_a_read`
 - `cancel_ends_the_cue_job_until_the_next_ask`
 - `captions_tab_rows_stay_readable_while_the_mark_fades`
+- `captions_tab_rail_playhead_moves_down_between_cues`
+- `captions_tab_rail_press_seeks_and_drag_scrubs`
+- `captions_tab_rail_shows_seconds_and_frames_under_a_minute_mark`
+- `captions_tab_pins_the_minute_of_the_top_row`
+- `captions_tab_hover_gives_the_first_and_last_timecode`
+- `fonts_fall_back_for_caption_characters`
 - `captions_tab_states_with_no_list_say_why`
 - `captions_tab_buttons_read_or_open_a_caption_file`
 - `tab_labels_fit_at_min_column`

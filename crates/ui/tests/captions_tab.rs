@@ -30,6 +30,9 @@ fn cues(n: usize) -> Vec<Cue> {
 fn vm(list: CueList) -> ViewModel {
     let mut vm = testing::normal_file();
     vm.transport.duration = 100_000.0;
+    // Frame 0 is on screen, so the file timecode starts at this.
+    vm.transport.timecode = "01:00:00:00".into();
+    vm.transport.frame_number = Some(0);
     vm.transport.position = 0.0;
     vm.transport.playing = false;
     vm.tabs.captions = list;
@@ -113,15 +116,54 @@ fn captions_tab_lists_each_cue_with_timecode_and_line_breaks() {
     let mut list = cues(3);
     list[1].text = "first line\nsecond line".into();
     let h = open(vm(ready(list)));
-    let t = &h.state().vm.transport;
-    let timecode = frame_timecode_at(t, seek_time(2.0, t));
-    let tc = painted(&h, &timecode).expect("the timecode of cue 1");
     let text = painted(&h, "first line\nsecond line").expect("both lines, kept apart");
-    assert!(tc.right() < text.left(), "time at the left");
+    let time = painted(&h, "02:00").expect("seconds and frames of cue 1");
+    assert!(time.right() < text.left(), "time at the left");
+    // The full timecode takes no room in the row.
+    let t = &h.state().vm.transport;
+    assert!(painted(&h, &frame_timecode_at(t, seek_time(2.0, t))).is_none());
     // Two lines are taller than one, and no row covers the next.
     let below = painted(&h, "cue 2").unwrap();
     assert!(text.height() > below.height() * 1.5);
     assert!(text.bottom() < below.top());
+}
+
+#[test]
+fn captions_tab_rail_shows_seconds_and_frames_under_a_minute_mark() {
+    let mut list = cues(3);
+    list[2].start = 65.0;
+    list[2].end = 66.0;
+    let h = open(vm(ready(list)));
+    let shown = texts(&h);
+    for want in ["00:00", "02:00", "05:00", "01:00:00:00", "01:01:00:00"] {
+        assert!(shown.iter().any(|t| t == want), "{want}: {shown:?}");
+    }
+    // One mark for each minute, above its first cue.
+    assert_eq!(shown.iter().filter(|t| *t == "01:00:00:00").count(), 1);
+    let mark = painted(&h, "01:01:00:00").unwrap();
+    assert!(painted(&h, "cue 1").unwrap().bottom() < mark.top());
+    assert!(mark.bottom() < painted(&h, "cue 2").unwrap().top());
+    let text = painted(&h, "cue 1").unwrap();
+    assert!(
+        text.left() - list_rect(&h).left() < 65.0,
+        "the rail is narrow"
+    );
+}
+
+#[test]
+fn captions_tab_pins_the_minute_of_the_top_row() {
+    let mut h = open(vm(ready(cues(100))));
+    let pinned = |h: &Harness<'_, Panel>| {
+        let top = list_rect(h).top();
+        text_rects(h)
+            .into_iter()
+            .find(|(t, r)| t.len() == 5 && t.starts_with("01:") && r.top() < top + 16.0)
+            .map(|(t, _)| t)
+    };
+    assert_eq!(pinned(&h).as_deref(), Some("01:00"));
+    // Cue 60 starts at 2:00, and it sits a third of the way down.
+    at(&mut h, 150.0);
+    assert_eq!(pinned(&h).as_deref(), Some("01:02"));
 }
 
 #[test]
@@ -220,7 +262,7 @@ fn captions_tab_hand_scroll_stops_following_until_play() {
     at(&mut h, 64.0);
     assert!((depth(&h, 30) - scrolled).abs() < 0.5);
     h.state_mut().vm.transport.playing = true;
-    h.run();
+    h.run_steps(20);
     steady(&h, 32);
 }
 
@@ -347,8 +389,10 @@ fn captions_tab_press_after_a_scroll_stays_on_the_pressed_cue() {
     for _ in 0..4 {
         wheel(&mut h, -120.0);
     }
+    // Wholly in the list: the click lands on the middle of the row.
+    let top = list_rect(&h).top() + theme::CONTROL_H;
     let i = (15..60)
-        .find(|i| painted(&h, &format!("cue {i}")).is_some())
+        .find(|i| painted(&h, &format!("cue {i}")).is_some_and(|r| r.top() > top))
         .unwrap();
     let start = i as f64 * 2.0;
     h.get_by_label(&row_label(&h, i, start)).click();
@@ -396,4 +440,91 @@ fn captions_tab_cancel_ends_a_read() {
     h.get_by_label(labels::CANCEL).click();
     h.run();
     assert_eq!(h.state().actions, [Action::CancelCues]);
+}
+
+/// Height of the playhead line: the dark hairline that starts at the left edge of the list.
+fn playhead_y(h: &Harness<'_, Panel>) -> f32 {
+    let (left, ink) = (list_rect(h).left(), theme::now().text);
+    shapes(h)
+        .into_iter()
+        .find_map(|s| match s {
+            egui::Shape::LineSegment { points, stroke }
+                if stroke.color == ink && points[0].x == left =>
+            {
+                Some(points[0].y)
+            }
+            _ => None,
+        })
+        .expect("a playhead")
+}
+
+fn pointer(h: &mut Harness<'_, Panel>, pos: egui::Pos2, pressed: bool) {
+    h.event(egui::Event::PointerMoved(pos));
+    h.event(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.step();
+}
+
+#[test]
+fn captions_tab_rail_playhead_moves_down_between_cues() {
+    let mut h = open(vm(ready(cues(3))));
+    let mut last = f32::MIN;
+    // In a cue, in the silence after it, at the next cue and past it.
+    for position in [0.0, 0.7, 1.7, 2.0, 2.9] {
+        at(&mut h, position);
+        let y = playhead_y(&h);
+        assert!(y > last, "{position} s at {y}, before {last}");
+        last = y;
+    }
+    at(&mut h, 2.0);
+    let cue = painted(&h, "cue 1").unwrap();
+    assert!((playhead_y(&h) - cue.center().y).abs() < 4.0);
+}
+
+#[test]
+fn captions_tab_rail_press_seeks_and_drag_scrubs() {
+    let mut h = open(vm(ready(cues(3))));
+    let x = list_rect(&h).left() + 10.0;
+    let first = painted(&h, "cue 0").unwrap().center().y;
+    let second = painted(&h, "cue 1").unwrap().center().y;
+    pointer(&mut h, egui::pos2(x, second), true);
+    let [Action::SeekTo(t)] = h.state().actions[..] else {
+        panic!("{:?}", h.state().actions);
+    };
+    assert!((t - 2.0).abs() < 0.2, "{t}");
+    // Half a row up is half way between the two cue times.
+    h.event(egui::Event::PointerMoved(egui::pos2(
+        x,
+        (first + second) / 2.0,
+    )));
+    h.step();
+    let Some(&Action::Scrub(t)) = h.state().actions.last() else {
+        panic!("{:?}", h.state().actions);
+    };
+    assert!((t - 1.0).abs() < 0.2, "{t}");
+    pointer(&mut h, egui::pos2(x, (first + second) / 2.0), false);
+    assert_eq!(h.state().actions.last(), Some(&Action::SeekTo(t)));
+}
+
+#[test]
+fn captions_tab_hover_gives_the_first_and_last_timecode() {
+    let mut list = cues(3);
+    list[1].start = 2.0;
+    list[1].end = 3.5;
+    let mut h = open(vm(ready(list)));
+    let over = painted(&h, "cue 1").unwrap().center();
+    h.hover_at(over);
+    h.run_steps(30);
+    let t = &h.state().vm.transport;
+    // 25 fps: on screen from frame 50 up to, not on, the frame at 3.5 s.
+    for (word, frame) in [(labels::FRAME_FROM, 50), (labels::FRAME_TO, 87)] {
+        let time = frame_timecode_at(t, f64::from(frame) / 25.0);
+        let want = format!("{word} {time}");
+        let shown = texts(&h);
+        assert!(shown.iter().any(|x| x.contains(&want)), "{want}: {shown:?}");
+    }
 }

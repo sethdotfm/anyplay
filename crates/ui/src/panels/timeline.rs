@@ -630,7 +630,7 @@ fn pending_id() -> egui::Id {
     egui::Id::NULL.with("pending_seek")
 }
 
-fn note_seek(ctx: &egui::Context, target: f64) {
+pub(crate) fn note_seek(ctx: &egui::Context, target: f64) {
     let at = ctx.input(|i| i.time);
     ctx.data_mut(|d| d.insert_temp(pending_id(), Pending { target, at }));
 }
