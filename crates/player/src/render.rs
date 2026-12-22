@@ -151,11 +151,9 @@ impl RenderContext {
         self.block_for_target_time = block;
     }
 
-    /// Tells mpv that the frame drawn last is now on screen, for its frame timing. Call it once
-    /// after each buffer swap that showed a `render_gl` frame.
-    pub fn report_swap(&self) {
-        unsafe { sys::mpv_render_context_report_swap(self.raw) }
-    }
+    // `mpv_render_context_report_swap` is left out on purpose. After one call mpv holds the next
+    // frame until each later swap is reported, and egui has no hook right after its swap: a report
+    // from the next paint halves the frame rate, and a paint path that never reports gets 5 fps.
 
     /// Takes mpv's state change. True when a new frame is ready to draw. Call it before each
     /// render, from the render thread.
