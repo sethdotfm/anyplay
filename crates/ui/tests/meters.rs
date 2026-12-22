@@ -96,16 +96,14 @@ fn meters_16_and_32_fit() {
 }
 
 #[test]
-fn control_band_has_volume_and_reset_only() {
+fn control_band_has_the_volume_only() {
     let h = panel(model(8), SIZE);
     let l = layout(8);
-    let reset = h.get_by_label(labels::RESET).rect();
     let section = regions(SIZE).meters;
-    assert!((reset.right() - (section.right() - theme::SPACE_5)).abs() <= 1.0);
-    assert_eq!(l.reset, reset);
-    // The fader takes the band from the left inset to RESET.
+    // The fader takes the band from inset to inset.
     assert!((l.volume.left() - (section.left() + theme::SPACE_5)).abs() < 0.01);
-    assert!((reset.left() - l.volume.right() - theme::SPACE_4).abs() < 0.01);
+    assert!((l.volume.right() - (section.right() - theme::SPACE_5)).abs() < 0.01);
+    assert!(l.reset.top() > section.top() + theme::METER_CONTROL_BAND);
     // SOLO, MUTE and MONITOR are captions of the strip rows now, never buttons in the band.
     for label in [labels::SOLO, labels::MUTE, labels::MONITOR] {
         assert!(h.query_by_label(label).is_none(), "{label}");
@@ -650,7 +648,8 @@ fn meters_show_no_audio_note() {
         (r.center().x - section.center().x).abs() < 2.0,
         "{r:?} in {section:?}"
     );
-    assert!(r.top() > layout(0).reset.bottom());
+    assert!(r.top() > layout(0).volume.bottom());
+    assert!(r.bottom() < layout(0).reset.top());
     let l = layout(0);
     assert!(l.channels.is_empty());
     assert!(
@@ -1160,11 +1159,26 @@ fn volume_text_shows_db_and_off() {
 }
 
 #[test]
-fn volume_fader_sits_left_of_reset() {
-    for size in [[440.0, 900.0], SIZE] {
-        let l = layout_at(size, 4);
-        assert!(l.volume.right() <= l.reset.left(), "{size:?}");
-        assert!(l.volume.width() >= 60.0, "{size:?} {:?}", l.volume);
+fn reset_sits_under_the_strip_names_away_from_the_fader() {
+    for size in [[440.0, 900.0], [1280.0, 720.0], SIZE] {
+        for n in [0, 1, 2, 16, 32] {
+            let l = layout_at(size, n);
+            let section = regions(size).meters;
+            let mut h = panel(model(n), size);
+            h.run();
+            // The drawn button has the planned size: its label did not widen it.
+            assert_eq!(
+                h.get_by_label(labels::RESET).rect(),
+                l.reset,
+                "{size:?} {n}"
+            );
+            assert!(l.reset.top() >= l.monitor_caption.bottom());
+            assert!(l.reset.right() < l.brackets.left(), "{size:?} {n}");
+            // The meter handle covers the last pixels of the section.
+            let handle_top = section.bottom() - theme::METER_HANDLE_HEIGHT / 2.0;
+            assert!(l.reset.bottom() <= handle_top + 0.01, "{size:?} {n}");
+            assert!(l.volume.width() >= 60.0, "{size:?} {:?}", l.volume);
+        }
     }
 }
 

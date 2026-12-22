@@ -867,7 +867,7 @@ pub const METER_BRACKET_HEIGHT: f32 = 16.0;
 pub const METER_BOTTOM_PAD: f32 = 2.0;
 /// The band of the volume fader and RESET: the controls are centered in it.
 pub const METER_CONTROL_BAND: f32 = 50.0;
-pub const METER_RESET_WIDTH: f32 = 88.0;
+pub const METER_RESET_WIDTH: f32 = 52.0;
 /// Labels are 12 px high, so "0" and "-6" are 12 px apart at the minimum bar and do not touch.
 pub const METER_SCALE_LABEL_HEIGHT: f32 = 12.0;
 /// Height of each of the two caption lines.
