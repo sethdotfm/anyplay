@@ -62,11 +62,11 @@ fn hex_alpha(c: eframe::egui::Color32, alpha: u8) -> String {
 }
 
 /// The CAPTIONS settings as mpv options, in the order they are set. One pure function, so a
-/// test checks it without libmpv. `fonts_dir` holds the caption font, when it could be written.
+/// test checks it without libmpv. No `sub-visibility`: `CaptionState` owns it, and a style change
+/// must not undo the C key. `fonts_dir` holds the caption font, when it could be written.
 pub fn mpv_options(s: &CaptionSettings, fonts_dir: Option<&Path>) -> Vec<(String, String)> {
     let mut o: Vec<(String, String)> = Vec::new();
     let mut set = |k: &str, v: String| o.push((k.to_owned(), v));
-    set("sub-visibility", if s.on { "yes" } else { "no" }.into());
     if let Some(dir) = fonts_dir {
         set("sub-fonts-dir", dir.to_string_lossy().into_owned());
     }

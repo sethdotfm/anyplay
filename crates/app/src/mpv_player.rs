@@ -80,8 +80,10 @@ pub struct MpvPlayer {
     photo_failed: bool,
     /// Caption files next to the open file, added as tracks once mpv has loaded it.
     sidecars: Vec<PathBuf>,
-    /// Read again only when mpv reports a new `track-list`: a read waits for the core thread.
+    /// From mpv's `track-list` events: a read of the property waits for the core thread.
     captions: Vec<anyplay_probe::CaptionTrack>,
+    /// The track that OPEN CAPTIONS added, until an event lists it.
+    caption_added: Option<u32>,
 }
 
 const MAX_FAULTS: usize = 200;
@@ -297,6 +299,7 @@ impl MpvPlayer {
             photo_failed: false,
             sidecars: Vec::new(),
             captions: Vec::new(),
+            caption_added: None,
         })
     }
 
@@ -492,19 +495,18 @@ impl Player for MpvPlayer {
             if self.live.is_none() {
                 // FileLoaded reads `container-fps`, which blocks until the first frame is drawn.
                 match ev {
-                    Event::FileLoaded => {
-                        self.loaded_due = true;
-                        // `sub-add` needs a loaded file. A sidecar that fails to load is left out.
-                        for p in std::mem::take(&mut self.sidecars) {
-                            let _ = anyplay_player::captions::add(&self.core, &p);
-                        }
-                    }
+                    Event::FileLoaded => self.loaded_due = true,
                     Event::PlaybackRestart if self.loaded_due => {
                         self.loaded_due = false;
                         let _ = self
                             .transport
                             .on_event(&*self.core, &Event::FileLoaded, now);
                         let _ = self.transport.on_event(&*self.core, &ev, now);
+                        // After the first frame, as `sub-add` waits for the core thread too. A
+                        // sidecar that fails to load is left out.
+                        for p in std::mem::take(&mut self.sidecars) {
+                            let _ = anyplay_player::captions::add(&self.core, &p);
+                        }
                     }
                     _ => {
                         let _ = self.transport.on_event(&*self.core, &ev, now);
@@ -555,9 +557,19 @@ impl Player for MpvPlayer {
             }
             match ev {
                 Event::FileLoaded => self.tap_due = true,
-                // Not the event's own value: it can be older than a track that OPEN CAPTIONS added.
-                Event::Property { ref name, .. } if name == "track-list" && self.live.is_none() => {
-                    self.captions = anyplay_player::captions::tracks(&self.core);
+                Event::Property {
+                    ref name,
+                    value: anyplay_player::PropValue::Str(ref json),
+                } if name == "track-list" && self.live.is_none() => {
+                    let list = anyplay_probe::caption_tracks_from_mpv(json);
+                    // An event from before OPEN CAPTIONS lacks its track and must not drop it.
+                    if self
+                        .caption_added
+                        .is_none_or(|id| list.iter().any(|t| t.id == id))
+                    {
+                        self.caption_added = None;
+                        self.captions = list;
+                    }
                 }
                 Event::PlaybackRestart => {
                     // A seek settled: frames of the old position are stale.
@@ -659,6 +671,7 @@ impl Player for MpvPlayer {
     fn add_captions(&mut self, path: &Path) -> Result<(), String> {
         anyplay_player::captions::add(&self.core, path).map_err(|e| e.to_string())?;
         self.captions = anyplay_player::captions::tracks(&self.core);
+        self.caption_added = self.captions.last().map(|t| t.id);
         Ok(())
     }
 

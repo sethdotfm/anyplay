@@ -86,7 +86,6 @@ fn get(o: &[(String, String)], k: &str) -> Option<String> {
 fn caption_settings_map_to_mpv_options() {
     let d = mpv_options(&CaptionSettings::default(), Some(Path::new("/fonts")));
     for (k, v) in [
-        ("sub-visibility", "yes"),
         ("sub-fonts-dir", "/fonts"),
         ("sub-font", captions::CAPTION_FONT),
         ("sub-scale", "1"),
@@ -148,7 +147,7 @@ fn caption_settings_map_to_mpv_options() {
         },
         None,
     );
-    assert_eq!(get(&plain, "sub-visibility").as_deref(), Some("no"));
+    assert_eq!(get(&plain, "sub-visibility"), None);
     assert_eq!(
         get(&plain, "sub-border-style").as_deref(),
         Some("outline-and-shadow")
@@ -390,6 +389,18 @@ fn caption_style_change_keeps_the_c_key_choice() {
     assert_eq!(last(&sent), (Some(1), true));
 }
 
+/// A SIZE change sends these options to a running player, so SHOW must stay out of them.
+#[test]
+fn caption_style_options_never_set_the_visibility() {
+    for on in [false, true] {
+        let s = CaptionSettings {
+            on,
+            ..CaptionSettings::default()
+        };
+        assert_eq!(get(&mpv_options(&s, None), "sub-visibility"), None);
+    }
+}
+
 #[test]
 fn captions_key_shift_c_cycles_tracks_then_off() {
     assert_eq!(
@@ -509,6 +520,22 @@ fn open_captions_adds_a_track() {
     // The file the operator picked is the one that shows.
     assert_eq!(s.caption_state().selected, Some(added.id));
     assert!(s.caption_state().show);
+    s.close();
+    s.wait_released(std::time::Duration::from_secs(2));
+}
+
+#[test]
+#[ignore = "long"]
+fn a_sidecar_loads_with_its_file() {
+    let mut s = real_session();
+    s.open(&media("captions_vtt.mp4"));
+    poll_until(&mut s, "the sidecar track", |s| {
+        s.caption_tracks().len() == 1
+    });
+    assert_eq!(
+        s.caption_tracks()[0].sidecar.as_deref(),
+        Some("captions_vtt.vtt")
+    );
     s.close();
     s.wait_released(std::time::Duration::from_secs(2));
 }
