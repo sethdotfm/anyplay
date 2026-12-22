@@ -172,9 +172,9 @@ fn settings_panel_names_each_setting() {
 #[test]
 fn switch_shows_off_and_on() {
     let h = open(model(), W1440);
-    // Three switches, three of the CAPTIONS group and the two plugin boxes, each with both words.
-    assert_eq!(h.query_all_by_label(labels::OFF).count(), 8);
-    assert_eq!(h.query_all_by_label(labels::ON).count(), 8);
+    // Three switches, BOX and OUTLINE, and the two plugin boxes, each with both words.
+    assert_eq!(h.query_all_by_label(labels::OFF).count(), 7);
+    assert_eq!(h.query_all_by_label(labels::ON).count(), 7);
     for row in 0..3 {
         let off = nth(&h, labels::OFF, row);
         let on = nth(&h, labels::ON, row);
@@ -290,7 +290,7 @@ fn selected_segment_uses_latch() {
             _ => None,
         })
         .collect();
-    assert_eq!(colors.len(), 8);
+    assert_eq!(colors.len(), 7);
     let mut by_row = colors;
     by_row.sort_by(|a, b| a.0.total_cmp(&b.0));
     assert_eq!(by_row[0].1, theme::TEXT);

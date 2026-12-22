@@ -10,9 +10,9 @@ use anyplay_stream::{RecentUrls, StreamSpec};
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AlphaBackground, AlphaView, Ballistics, BoxOpacity, CaptionColor, CaptionPosition,
-    CaptionSettings, CaptionSize, CustomTarget, Decklink, LoudnessTargetKind, Ndi, PluginState,
-    ScrubMode, Selector, Settings as UiSettings, Smoothing,
+    AlphaBackground, AlphaView, Ballistics, CaptionColor, CaptionPosition, CaptionSettings,
+    CaptionSize, CustomTarget, Decklink, LoudnessTargetKind, Ndi, PluginState, ScrubMode, Selector,
+    Settings as UiSettings, Smoothing, hex_color_text, parse_hex_color,
 };
 use anyplay_ui::theme::ThemeSetting;
 use serde_json::{Value, json};
@@ -59,7 +59,7 @@ pub struct Settings {
     pub recent_streams: Vec<String>,
     /// The files that opened, newest first, as full paths. At most `RECENT_FILES`.
     pub recent_files: Vec<String>,
-    /// The CAPTIONS group. Style applies at once, CAPTIONS ON or OFF at the next open.
+    /// The CAPTIONS section. Applies at once.
     pub captions: CaptionSettings,
 }
 
@@ -166,17 +166,7 @@ fn caption_color_word(v: CaptionColor) -> &'static str {
     match v {
         CaptionColor::White => "white",
         CaptionColor::Yellow => "yellow",
-        CaptionColor::Green => "green",
-        CaptionColor::Cyan => "cyan",
-    }
-}
-
-fn box_opacity_word(v: BoxOpacity) -> &'static str {
-    match v {
-        BoxOpacity::P25 => "25",
-        BoxOpacity::P50 => "50",
-        BoxOpacity::P75 => "75",
-        BoxOpacity::P100 => "100",
+        CaptionColor::Hex => "hex",
     }
 }
 
@@ -202,17 +192,20 @@ fn captions_from_json(v: Option<&Value>) -> CaptionSettings {
             .unwrap_or(d)
     }
     CaptionSettings {
-        on: flag("on", d.on),
         size: word(v, "size", &CaptionSize::ALL, caption_size_word, d.size),
         text: word(v, "text", &CaptionColor::ALL, caption_color_word, d.text),
         box_on: flag("box", d.box_on),
-        box_opacity: word(
-            v,
-            "box_opacity",
-            &BoxOpacity::ALL,
-            box_opacity_word,
-            d.box_opacity,
-        ),
+        hex: v
+            .get("hex")
+            .and_then(Value::as_str)
+            .and_then(parse_hex_color)
+            .unwrap_or(d.hex),
+        box_opacity: v
+            .get("box_opacity")
+            .and_then(Value::as_u64)
+            .and_then(|n| u8::try_from(n).ok())
+            .filter(|n| *n <= 100)
+            .unwrap_or(d.box_opacity),
         outline: flag("outline", d.outline),
         position: word(
             v,
@@ -226,11 +219,11 @@ fn captions_from_json(v: Option<&Value>) -> CaptionSettings {
 
 fn captions_to_json(c: &CaptionSettings) -> Value {
     json!({
-        "on": c.on,
         "size": caption_size_word(c.size),
         "text": caption_color_word(c.text),
         "box": c.box_on,
-        "box_opacity": box_opacity_word(c.box_opacity),
+        "hex": hex_color_text(c.hex),
+        "box_opacity": c.box_opacity,
         "outline": c.outline,
         "position": caption_position_word(c.position),
     })

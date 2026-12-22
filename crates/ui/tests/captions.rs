@@ -490,22 +490,6 @@ fn settings_sections_stand_out_from_the_rows() {
         assert!(size(head) > size(labels::POSITION), "{head}");
     }
     assert!(size(labels::POSITION) > size(labels::BOTTOM));
-    // The switch of the section is in its heading row.
-    let y = |label: &str| {
-        text_rects(&h)
-            .into_iter()
-            .find(|(t, _)| t == label)
-            .unwrap()
-            .1
-            .center()
-            .y
-    };
-    let head = y(labels::CAPTIONS_NAME);
-    assert!(
-        text_rects(&h)
-            .iter()
-            .any(|(t, r)| t == labels::ON && (r.center().y - head).abs() < 2.0)
-    );
 }
 
 #[test]
@@ -521,31 +505,18 @@ fn settings_panel_has_caption_rows() {
         labels::POSITION,
         labels::SIZE_XL,
         labels::YELLOW,
-        labels::CYAN,
-        labels::PERCENT_25,
+        labels::HEX,
+        "#FFFFFF",
+        "75%",
         labels::BOTTOM,
     ] {
         assert!(all.iter().any(|t| t == want), "{want} not in {all:?}");
     }
-    // The defaults are latched: ON, M, WHITE, BOX ON 75%, OUTLINE ON, FILE.
-    let d = CaptionSettings::default();
-    assert!(d.on && d.box_on && d.outline);
     assert_eq!(
-        (d.size, d.text, d.box_opacity, d.position),
-        (
-            CaptionSize::M,
-            CaptionColor::White,
-            BoxOpacity::P75,
-            CaptionPosition::File
-        )
+        text_color(&h, labels::SIZE_M),
+        Some(theme::now().text_on_latch),
+        "the default is latched"
     );
-    for word in [labels::SIZE_M, labels::PERCENT_75] {
-        assert_eq!(
-            text_color(&h, word),
-            Some(theme::now().text_on_latch),
-            "{word}"
-        );
-    }
     // The CAPTIONS rows come after the existing rows and before the plugins.
     let top = |label: &str| {
         text_rects(&h)
@@ -556,15 +527,23 @@ fn settings_panel_has_caption_rows() {
             .top()
     };
     assert!(top(labels::LOUDNESS_TARGET) < top(labels::CAPTIONS_NAME));
-    assert!(top(labels::CAPTIONS_NAME) < top(labels::SIZE));
-    assert!(top(labels::SIZE) < top(labels::TEXT));
-    assert!(top(labels::OUTLINE) < top(labels::POSITION));
+    let order = [
+        labels::CAPTIONS_NAME,
+        labels::POSITION,
+        labels::SIZE,
+        labels::TEXT,
+        labels::BOX,
+        labels::OUTLINE,
+        labels::PLUGINS,
+    ]
+    .map(top);
+    assert!(order.is_sorted(), "{order:?}");
 }
 
 #[test]
 fn settings_panel_caption_controls_send_actions() {
     let d = CaptionSettings::default();
-    let cases: [(&str, CaptionSettings); 5] = [
+    let cases = [
         (
             labels::SIZE_XL,
             CaptionSettings {
@@ -580,9 +559,9 @@ fn settings_panel_caption_controls_send_actions() {
             },
         ),
         (
-            labels::PERCENT_25,
+            labels::HEX,
             CaptionSettings {
-                box_opacity: BoxOpacity::P25,
+                text: CaptionColor::Hex,
                 ..d
             },
         ),
@@ -590,13 +569,6 @@ fn settings_panel_caption_controls_send_actions() {
             labels::TOP,
             CaptionSettings {
                 position: CaptionPosition::Top,
-                ..d
-            },
-        ),
-        (
-            labels::GREEN,
-            CaptionSettings {
-                text: CaptionColor::Green,
                 ..d
             },
         ),
@@ -611,36 +583,88 @@ fn settings_panel_caption_controls_send_actions() {
             "{label}"
         );
     }
-    // OFF in the CAPTIONS row turns the captions off; the other OFF buttons are other settings.
+}
+
+#[test]
+fn hex_color_text_reads_six_digits_only() {
+    assert_eq!(parse_hex_color("#FF8800"), Some([0xff, 0x88, 0]));
+    assert_eq!(parse_hex_color("ff8800"), Some([0xff, 0x88, 0]));
+    for bad in ["", "#", "#FF880", "#FF88000", "#GG8800", "\u{e9}8800"] {
+        assert_eq!(parse_hex_color(bad), None, "{bad}");
+    }
+    assert_eq!(hex_color_text([0xff, 0x08, 0]), "#FF0800");
+}
+
+#[test]
+fn hex_field_lines_up_with_the_text_segments() {
+    let h = settings(testing::normal_file());
+    let field = h.get_by_role(egui::Role::TextInput).rect();
+    let segment = h.get_by_label(labels::HEX).rect();
+    assert_eq!(field.y_range(), segment.y_range());
+    assert!(segment.right() < field.left());
+}
+
+#[test]
+fn hex_field_replaces_the_color_and_drops_bad_text() {
     let mut h = settings(testing::normal_file());
-    let caption_off = h
-        .get_all_by_label(labels::OFF)
-        .map(|n| n.rect())
-        .find(|r| {
-            let name = text_rects(&h)
-                .into_iter()
-                .find(|(t, _)| t == labels::CAPTIONS_NAME)
-                .unwrap()
-                .1;
-            (r.center().y - name.center().y).abs() < theme::CONTROL_H
-        })
-        .expect("OFF on the CAPTIONS row");
-    h.hover_at(caption_off.center());
+    h.get_by_role(egui::Role::TextInput).focus();
     h.run();
-    h.event(egui::Event::PointerButton {
-        pos: caption_off.center(),
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
+    // The old color is selected, so typing replaces it. Not a color yet: nothing goes out.
+    h.event(egui::Event::Text("ff88".into()));
     h.run();
+    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
+    h.event(egui::Event::Text("00".into()));
+    h.run();
+    let want = CaptionSettings {
+        text: CaptionColor::Hex,
+        hex: [0xff, 0x88, 0],
+        ..CaptionSettings::default()
+    };
     assert_eq!(
-        h.state().actions,
-        [Action::SetSetting(Setting::Captions(CaptionSettings {
-            on: false,
-            ..d
-        }))]
+        h.state().actions.last(),
+        Some(&Action::SetSetting(Setting::Captions(want)))
     );
+
+    let mut h = settings(testing::normal_file());
+    h.get_by_role(egui::Role::TextInput).focus();
+    h.run();
+    h.event(egui::Event::Text("12".into()));
+    h.run();
+    assert!(texts(&h).iter().any(|t| t == "12"));
+    h.ctx.memory_mut(|m| m.stop_text_input());
+    h.run();
+    assert!(texts(&h).iter().any(|t| t == "#FFFFFF"), "{:?}", texts(&h));
+    assert!(h.state().actions.is_empty());
+}
+
+#[test]
+fn opacity_slider_steps_by_five_and_waits_for_the_box() {
+    let press = |vm: ViewModel, fraction: f32| {
+        let mut h = settings(vm);
+        let r = h.get_by_label(labels::BOX_OPACITY).rect();
+        let at = egui::pos2(r.left() + fraction * r.width(), r.center().y);
+        h.hover_at(at);
+        h.run();
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run();
+        h.state().actions.clone()
+    };
+    let sent = |a: &[Action]| match a.last() {
+        Some(Action::SetSetting(Setting::Captions(c))) => c.box_opacity,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(sent(&press(testing::normal_file(), 0.0)), 0);
+    assert_eq!(sent(&press(testing::normal_file(), 1.0)), 100);
+    let part = sent(&press(testing::normal_file(), 0.2));
+    assert!(part > 0 && part < 75 && part % 5 == 0, "{part}");
+    let mut off = testing::normal_file();
+    off.settings.captions.box_on = false;
+    assert!(press(off, 0.2).is_empty(), "no box, so no opacity to set");
 }
 
 #[test]

@@ -57,11 +57,13 @@ pub const AP_ALPHA_GRAY: Color32 = Color32::from_rgb(0x80, 0x80, 0x80);
 pub const AP_ALPHA_TILE_LIGHT: Color32 = Color32::from_rgb(0x8c, 0x8c, 0x8c);
 pub const AP_ALPHA_TILE_DARK: Color32 = Color32::from_rgb(0x59, 0x59, 0x59);
 /// Caption text colors: picture content that mpv draws, not chrome, so they do not follow the
-/// theme and may have a hue. The 608 set.
+/// theme and may have a hue.
 pub const AP_CAPTION_WHITE: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
 pub const AP_CAPTION_YELLOW: Color32 = Color32::from_rgb(0xff, 0xff, 0x00);
-pub const AP_CAPTION_GREEN: Color32 = Color32::from_rgb(0x00, 0xff, 0x00);
-pub const AP_CAPTION_CYAN: Color32 = Color32::from_rgb(0x00, 0xff, 0xff);
+/// The operator's hex color for caption text.
+pub fn caption_hex([r, g, b]: [u8; 3]) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
 /// The BOX behind plain text captions; the opacity setting gives its alpha.
 pub const AP_CAPTION_BOX: Color32 = Color32::BLACK;
 
@@ -209,14 +211,11 @@ pub const COLORS: &[(&str, Color32)] = &[
     ("ap-scope-blue", AP_SCOPE_BLUE),
     ("ap-caption-white", AP_CAPTION_WHITE),
     ("ap-caption-yellow", AP_CAPTION_YELLOW),
-    ("ap-caption-green", AP_CAPTION_GREEN),
-    ("ap-caption-cyan", AP_CAPTION_CYAN),
     ("ap-caption-box", AP_CAPTION_BOX),
 ];
 
 /// Picture colors that may have a hue: mpv draws them on the picture, so the chrome rule skips them.
-pub const PICTURE_CHROMA_COLORS: &[&str] =
-    &["ap-caption-yellow", "ap-caption-green", "ap-caption-cyan"];
+pub const PICTURE_CHROMA_COLORS: &[&str] = &["ap-caption-yellow"];
 
 /// Colors allowed to have a hue: the accent, the status set with their lamps, and the COLOR
 /// scope traces, which are picture colors.

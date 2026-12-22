@@ -150,8 +150,8 @@ fn settings_round_trip() {
         ],
         recent_files: vec!["/Volumes/share/a.mov".into(), "C:\\media\\b.mxf".into()],
         captions: CaptionSettings {
-            on: false,
             size: CaptionSize::Xl,
+            hex: [1, 2, 3],
             ..CaptionSettings::default()
         },
     };

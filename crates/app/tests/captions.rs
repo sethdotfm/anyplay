@@ -8,7 +8,7 @@ use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session};
 use anyplay_app::settings::{FILE_NAME, Settings, Store};
 use anyplay_probe::{CaptionFormat, CaptionTrack, Disposition};
 use anyplay_ui::action::Action;
-use anyplay_ui::model::{BoxOpacity, CaptionColor, CaptionPosition, CaptionSettings, CaptionSize};
+use anyplay_ui::model::{CaptionColor, CaptionPosition, CaptionSettings, CaptionSize};
 use eframe::egui::{self, Key, Modifiers};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -116,37 +116,31 @@ fn caption_settings_map_to_mpv_options() {
         })
         .collect();
     assert_eq!(sizes, ["0.75", "1", "1.5", "2"]);
-    let colors: Vec<String> = CaptionColor::ALL
-        .into_iter()
-        .map(|text| {
-            let o = mpv_options(
-                &CaptionSettings {
-                    text,
-                    ..Default::default()
-                },
-                None,
-            );
-            get(&o, "sub-color").unwrap()
-        })
-        .collect();
-    assert_eq!(colors, ["#FFFFFF", "#FFFF00", "#00FF00", "#00FFFF"]);
-    let boxes: Vec<String> = BoxOpacity::ALL
-        .into_iter()
-        .map(|box_opacity| {
-            let o = mpv_options(
-                &CaptionSettings {
-                    box_opacity,
-                    ..Default::default()
-                },
-                None,
-            );
-            get(&o, "sub-back-color").unwrap()
-        })
-        .collect();
-    assert_eq!(boxes, ["#40000000", "#80000000", "#BF000000", "#FF000000"]);
+    let color = |text| {
+        let s = CaptionSettings {
+            text,
+            hex: [0xff, 0x88, 0x00],
+            ..Default::default()
+        };
+        get(&mpv_options(&s, None), "sub-color").unwrap()
+    };
+    assert_eq!(
+        CaptionColor::ALL.map(color),
+        ["#FFFFFF", "#FFFF00", "#FF8800"]
+    );
+    let back = |box_opacity| {
+        let s = CaptionSettings {
+            box_opacity,
+            ..Default::default()
+        };
+        get(&mpv_options(&s, None), "sub-back-color").unwrap()
+    };
+    assert_eq!(
+        [0, 50, 75, 100].map(back),
+        ["#00000000", "#80000000", "#BF000000", "#FF000000"]
+    );
     let plain = mpv_options(
         &CaptionSettings {
-            on: false,
             box_on: false,
             outline: false,
             ..Default::default()
@@ -226,11 +220,12 @@ fn caption_settings_persist_and_reload() {
     let mut s = Settings::default();
     assert_eq!(s.captions, CaptionSettings::default());
     s.captions = CaptionSettings {
-        on: false,
         size: CaptionSize::Xl,
-        text: CaptionColor::Cyan,
+        // The hex color is kept while another color is in use.
+        text: CaptionColor::Yellow,
+        hex: [0x12, 0xab, 0xef],
         box_on: false,
-        box_opacity: BoxOpacity::P25,
+        box_opacity: 35,
         outline: false,
         position: CaptionPosition::Top,
     };
@@ -250,16 +245,19 @@ fn caption_settings_damaged_value_gives_default() {
     let path = d.join(FILE_NAME);
     std::fs::write(
         &path,
-        r#"{"settings_version": 1, "captions": {"on": "yes", "size": "huge", "text": "cyan",
-            "box": false, "box_opacity": 12, "outline": null, "position": "TOP"}}"#,
+        r##"{"settings_version": 1, "captions": {"on": false, "size": "huge", "text": "yellow",
+            "hex": "#12", "box": false, "box_opacity": 101, "outline": null, "position": "TOP"}}"##,
     )
     .unwrap();
     let c = Store::new(path.clone()).load().0.captions;
     let d = CaptionSettings::default();
     // The good values stay; each bad one is its default.
-    assert_eq!(c.text, CaptionColor::Cyan);
+    assert_eq!(c.text, CaptionColor::Yellow);
     assert!(!c.box_on);
-    assert_eq!((c.on, c.size, c.box_opacity), (d.on, d.size, d.box_opacity));
+    assert_eq!(
+        (c.hex, c.size, c.box_opacity),
+        (d.hex, d.size, d.box_opacity)
+    );
     assert_eq!((c.outline, c.position), (d.outline, d.position));
     // A group that is not an object gives the defaults.
     std::fs::write(&path, r#"{"captions": [1, 2]}"#).unwrap();
@@ -334,7 +332,7 @@ impl Player for Fake {
 
 type Sent = Rc<RefCell<Vec<(Option<u32>, bool)>>>;
 
-fn open_with_tracks(n: u32, captions_on: bool) -> (Session, Sent) {
+fn open_with_tracks(n: u32) -> (Session, Sent) {
     let sent: Sent = Rc::default();
     let tracks = Rc::new(RefCell::new((1..=n).map(track).collect::<Vec<_>>()));
     let (s2, t2) = (sent.clone(), tracks.clone());
@@ -344,8 +342,7 @@ fn open_with_tracks(n: u32, captions_on: bool) -> (Session, Sent) {
             tracks: t2.clone(),
         }) as Box<dyn Player>)
     }));
-    s.set_captions_default(captions_on);
-    let d = dir(&format!("open-{n}-{captions_on}"));
+    let d = dir(&format!("open-{n}"));
     s.open(&touch(&d, "clip.mkv"));
     let _ = s.caption_view(&|t| t.to_string());
     (s, sent)
@@ -358,16 +355,13 @@ fn last(sent: &Sent) -> (Option<u32>, bool) {
 #[test]
 fn captions_key_c_toggles_show() {
     assert_eq!(key(Key::C, NONE), [Binding::Action(Action::ToggleCaptions)]);
-    let (mut s, sent) = open_with_tracks(2, true);
+    let (mut s, sent) = open_with_tracks(2);
     assert_eq!(last(&sent), (Some(1), true), "ON at open shows track 1");
     s.toggle_captions();
     assert_eq!(last(&sent), (Some(1), false));
     assert!(!s.caption_state().show);
     s.toggle_captions();
     assert_eq!(last(&sent), (Some(1), true));
-    // The setting OFF opens with the captions hidden.
-    let (_, sent) = open_with_tracks(2, false);
-    assert_eq!(last(&sent), (Some(1), false));
     // The shortcuts panel names the keys.
     let rows = keys::shortcut_rows();
     assert!(
@@ -380,31 +374,11 @@ fn captions_key_c_toggles_show() {
     );
 }
 
-#[test]
-fn caption_style_change_keeps_the_c_key_choice() {
-    let (mut s, sent) = open_with_tracks(2, true);
-    s.toggle_captions();
-    assert_eq!(last(&sent), (Some(1), false));
-    // SIZE or STYLE sends the same ON: the captions stay hidden.
-    s.change_captions_setting(true);
-    assert_eq!(last(&sent), (Some(1), false));
-    assert!(!s.caption_state().show);
-    // OFF and then ON is a change: SHOW follows it.
-    s.change_captions_setting(false);
-    s.change_captions_setting(true);
-    assert_eq!(last(&sent), (Some(1), true));
-}
-
 /// A SIZE change sends these options to a running player, so SHOW must stay out of them.
 #[test]
 fn caption_style_options_never_set_the_visibility() {
-    for on in [false, true] {
-        let s = CaptionSettings {
-            on,
-            ..CaptionSettings::default()
-        };
-        assert_eq!(get(&mpv_options(&s, None), "sub-visibility"), None);
-    }
+    let o = mpv_options(&CaptionSettings::default(), None);
+    assert_eq!(get(&o, "sub-visibility"), None);
 }
 
 #[test]
@@ -413,7 +387,7 @@ fn captions_key_shift_c_cycles_tracks_then_off() {
         key(Key::C, SHIFT),
         [Binding::Action(Action::NextCaptionTrack)]
     );
-    let (mut s, sent) = open_with_tracks(3, true);
+    let (mut s, sent) = open_with_tracks(3);
     let mut seen = vec![last(&sent)];
     for _ in 0..4 {
         s.next_caption_track();
@@ -430,14 +404,14 @@ fn captions_key_shift_c_cycles_tracks_then_off() {
         ]
     );
     // No tracks: nothing to pick.
-    let mut st = CaptionState::new(true);
+    let mut st = CaptionState::default();
     st.next(false);
     assert_eq!(st.mpv(), (None, false));
 }
 
 #[test]
 fn caption_keys_do_nothing_in_live_mode() {
-    let mut st = CaptionState::new(true);
+    let mut st = CaptionState::default();
     st.set_tracks(vec![1, 2]);
     let before = st.clone();
     st.toggle(true);
@@ -453,7 +427,8 @@ fn caption_keys_do_nothing_in_live_mode() {
 
 #[test]
 fn selecting_a_track_while_off_turns_captions_on() {
-    let (mut s, sent) = open_with_tracks(2, false);
+    let (mut s, sent) = open_with_tracks(2);
+    s.toggle_captions();
     assert_eq!(last(&sent), (Some(1), false));
     s.select_caption_track(2);
     assert_eq!(last(&sent), (Some(2), true));
@@ -542,6 +517,31 @@ fn a_sidecar_loads_with_its_file() {
         s.caption_tracks()[0].sidecar.as_deref(),
         Some("captions_vtt.vtt")
     );
+    s.close();
+    s.wait_released(std::time::Duration::from_secs(2));
+}
+
+#[test]
+#[ignore = "long"]
+fn a_track_picked_while_paused_in_a_cue_shows_at_once() {
+    use anyplay_app::session::State;
+    let mut s = real_session();
+    s.open(&media("captions_two.mkv"));
+    poll_until(&mut s, "both tracks", |s| {
+        matches!(s.state(), State::Ready { .. }) && s.caption_tracks().len() == 2
+    });
+    // Inside the first cue, 0.5 to 1.5 s.
+    s.command(anyplay_app::transport::Cmd::SeekTo(1.0), 0.0);
+    // mpv alone misses the cue now and then, so one pick proves little.
+    for round in 0..8 {
+        for id in [2, 1] {
+            s.select_caption_track(id);
+            poll_until(&mut s, &format!("the cue of track {id}, {round}"), |s| {
+                s.caption_text().is_some_and(|t| !t.is_empty())
+            });
+        }
+    }
+    assert!(!s.transport().playing);
     s.close();
     s.wait_released(std::time::Duration::from_secs(2));
 }

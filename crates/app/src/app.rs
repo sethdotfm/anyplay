@@ -700,8 +700,6 @@ impl AnyPlay {
             exit,
             _ipc: ipc,
         };
-        app.session
-            .set_captions_default(app.persist.settings.captions.on);
         if let (Some(total), Some(path)) = (app.cli.release_cycles, app.cli.open.clone()) {
             let (tx, ack) = std::sync::mpsc::channel();
             let wake = cc.egui_ctx.clone();
@@ -895,8 +893,6 @@ impl AnyPlay {
                 self.session
                     .set_ballistics(self.persist.settings.meter_ballistics());
                 if let anyplay_ui::action::Setting::Captions(c) = s {
-                    // ON or OFF is for the next open and the SHOW control; the style shows at once.
-                    self.session.change_captions_setting(c.on);
                     self.session
                         .set_caption_style(&crate::captions::mpv_options(
                             &c,

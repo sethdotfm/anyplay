@@ -624,79 +624,40 @@ impl CaptionSize {
     }
 }
 
-/// TEXT color of plain text captions. The values are picture content in `theme::CAPTION_*`.
+/// TEXT color of plain text captions: two fixed colors, or the operator's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 pub enum CaptionColor {
     #[default]
     White,
     Yellow,
-    Green,
-    Cyan,
+    Hex,
 }
 
 impl CaptionColor {
-    pub const ALL: [CaptionColor; 4] = [
-        CaptionColor::White,
-        CaptionColor::Yellow,
-        CaptionColor::Green,
-        CaptionColor::Cyan,
-    ];
+    pub const ALL: [CaptionColor; 3] =
+        [CaptionColor::White, CaptionColor::Yellow, CaptionColor::Hex];
 
     pub fn label(self) -> &'static str {
         match self {
             CaptionColor::White => labels::WHITE,
             CaptionColor::Yellow => labels::YELLOW,
-            CaptionColor::Green => labels::GREEN,
-            CaptionColor::Cyan => labels::CYAN,
-        }
-    }
-
-    pub fn color(self) -> egui::Color32 {
-        match self {
-            CaptionColor::White => crate::theme::AP_CAPTION_WHITE,
-            CaptionColor::Yellow => crate::theme::AP_CAPTION_YELLOW,
-            CaptionColor::Green => crate::theme::AP_CAPTION_GREEN,
-            CaptionColor::Cyan => crate::theme::AP_CAPTION_CYAN,
+            CaptionColor::Hex => labels::HEX,
         }
     }
 }
 
-/// Opacity of the BOX behind plain text captions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
-pub enum BoxOpacity {
-    P25,
-    P50,
-    #[default]
-    P75,
-    P100,
+/// `#RRGGBB`, with or without the `#`, in either case.
+pub fn parse_hex_color(text: &str) -> Option<[u8; 3]> {
+    let digits = text.strip_prefix('#').unwrap_or(text);
+    if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let n = u32::from_str_radix(digits, 16).ok()?;
+    Some([(n >> 16) as u8, (n >> 8) as u8, n as u8])
 }
 
-impl BoxOpacity {
-    pub const ALL: [BoxOpacity; 4] = [
-        BoxOpacity::P25,
-        BoxOpacity::P50,
-        BoxOpacity::P75,
-        BoxOpacity::P100,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            BoxOpacity::P25 => labels::PERCENT_25,
-            BoxOpacity::P50 => labels::PERCENT_50,
-            BoxOpacity::P75 => labels::PERCENT_75,
-            BoxOpacity::P100 => labels::PERCENT_100,
-        }
-    }
-
-    /// Alpha from 0 (clear) to 255 (solid).
-    pub fn alpha(self) -> u8 {
-        match self {
-            BoxOpacity::P25 => 64,
-            BoxOpacity::P50 => 128,
-            BoxOpacity::P75 => 191,
-            BoxOpacity::P100 => 255,
-        }
-    }
+pub fn hex_color_text([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
 }
 
 /// POSITION of text captions. FILE is the only value that leaves 608 positions alone.
@@ -724,29 +685,51 @@ impl CaptionPosition {
     }
 }
 
-/// The CAPTIONS group of the settings (SPEC 7.12). Saved in the settings file.
+/// The CAPTIONS section of the settings (SPEC 7.12). Saved in the settings file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CaptionSettings {
-    /// Captions show at the next open, and the SHOW control follows at once.
-    pub on: bool,
+    pub position: CaptionPosition,
     pub size: CaptionSize,
     pub text: CaptionColor,
+    /// The operator's color. Kept while TEXT is WHITE or YELLOW.
+    pub hex: [u8; 3],
     pub box_on: bool,
-    pub box_opacity: BoxOpacity,
+    /// Percent, 0 to 100 in steps of `BOX_OPACITY_STEP`.
+    pub box_opacity: u8,
     pub outline: bool,
-    pub position: CaptionPosition,
+}
+
+impl CaptionSettings {
+    pub const BOX_OPACITY_STEP: u8 = 5;
+
+    pub fn text_color(&self) -> egui::Color32 {
+        match self.text {
+            CaptionColor::White => crate::theme::AP_CAPTION_WHITE,
+            CaptionColor::Yellow => crate::theme::AP_CAPTION_YELLOW,
+            CaptionColor::Hex => crate::theme::caption_hex(self.hex),
+        }
+    }
+
+    /// Alpha of the BOX from 0 (clear) to 255 (solid).
+    pub fn box_alpha(&self) -> u8 {
+        if self.box_on {
+            (f32::from(self.box_opacity.min(100)) * 2.55).round() as u8
+        } else {
+            0
+        }
+    }
 }
 
 impl Default for CaptionSettings {
     fn default() -> Self {
         Self {
-            on: true,
+            position: CaptionPosition::File,
             size: CaptionSize::M,
             text: CaptionColor::White,
+            hex: [0xff; 3],
             box_on: true,
-            box_opacity: BoxOpacity::P75,
+            box_opacity: 75,
             outline: true,
-            position: CaptionPosition::File,
         }
     }
 }

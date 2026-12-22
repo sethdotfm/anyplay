@@ -4,12 +4,13 @@
 
 mod common;
 
-use anyplay_player::captions;
+use anyplay_player::{Event, captions};
 use anyplay_probe::{CaptionFormat, CaptionTrack};
 use common::sw::Harness;
 use common::*;
 use std::time::{Duration, Instant};
 
+const PATIENCE: Duration = Duration::from_secs(15);
 /// Inside the first cue.
 const CUE_SECS: &str = "1.0";
 
@@ -28,8 +29,40 @@ fn open_at_cue(name: &str) -> Harness {
     h.core
         .command(&["seek", CUE_SECS, "absolute+exact"])
         .unwrap();
+    let end = Instant::now() + PATIENCE;
+    let mut seeking = false;
+    loop {
+        assert!(Instant::now() < end, "{name}: the seek did not finish");
+        match h.core.next_event(Duration::from_millis(15)) {
+            Some(Event::Seek) => seeking = true,
+            Some(Event::PlaybackRestart) if seeking => break,
+            _ => {}
+        }
+        h.service();
+    }
     settle(&mut h);
     h
+}
+
+/// The first frame that `ready` accepts, or the last one: the caller's check then says what is
+/// wrong. A busy runner can take longer than one `settle` to draw a caption.
+fn frame_when(h: &mut Harness, ready: impl Fn(&[u8]) -> bool) -> Vec<u8> {
+    let end = Instant::now() + PATIENCE;
+    loop {
+        settle(h);
+        let f = h.pixels().to_vec();
+        if ready(&f) || Instant::now() >= end {
+            return f;
+        }
+    }
+}
+
+/// The frame with the track shown, once it differs from `hidden`.
+fn shown_frame(h: &mut Harness, sid: u32, hidden: &[u8]) -> Vec<u8> {
+    captions::select(&h.core, Some(sid), true).unwrap();
+    captions::refill(&h.core).unwrap();
+    let w = h.w;
+    frame_when(h, |f| changed(hidden, f, w).0 > 200)
 }
 
 /// Waits for mpv to list a caption track, as it does for a sidecar some moments after `sub-add`.
@@ -44,9 +77,9 @@ fn tracks(h: &mut Harness, want: usize) -> Vec<CaptionTrack> {
     }
 }
 
-/// The frame with the track shown.
-fn frame(h: &mut Harness, sid: u32, visible: bool) -> Vec<u8> {
-    captions::select(&h.core, Some(sid), visible).unwrap();
+/// The frame with the track selected and hidden.
+fn hidden_frame(h: &mut Harness, sid: u32) -> Vec<u8> {
+    captions::select(&h.core, Some(sid), false).unwrap();
     settle(h);
     h.pixels().to_vec()
 }
@@ -72,8 +105,8 @@ fn changed(a: &[u8], b: &[u8], w: usize) -> (usize, f64) {
 
 /// Shows the only caption track of `h` and checks that a caption appears in the picture.
 fn renders_a_cue(h: &mut Harness, track: &CaptionTrack) {
-    let hidden = frame(h, track.id, false);
-    let shown = frame(h, track.id, true);
+    let hidden = hidden_frame(h, track.id);
+    let shown = shown_frame(h, track.id, &hidden);
     let (n, row) = changed(&hidden, &shown, h.w);
     assert!(n > 200, "no caption in the picture: {n} pixels changed");
     // A plain cue is in the lower half.
@@ -123,8 +156,8 @@ fn ass_mkv_lists_a_track_and_renders_a_cue() {
     let t = tracks(&mut h, 1);
     assert_eq!(t.len(), 1, "{t:?}");
     assert_eq!(t[0].format, Some(CaptionFormat::Ass));
-    let hidden = frame(&mut h, t[0].id, false);
-    let shown = frame(&mut h, t[0].id, true);
+    let hidden = hidden_frame(&mut h, t[0].id);
+    let shown = shown_frame(&mut h, t[0].id, &hidden);
     let (n, row) = changed(&hidden, &shown, h.w);
     assert!(n > 200, "{n} pixels changed");
     // The cue has its own position near the top, and the default FILE position keeps it.
@@ -153,8 +186,8 @@ fn style_settings_change_the_rendered_caption() {
     let _g = serial();
     let mut h = open_at_cue("captions_srt.mkv");
     let id = tracks(&mut h, 1)[0].id;
-    let hidden = frame(&mut h, id, false);
-    let white = frame(&mut h, id, true);
+    let hidden = hidden_frame(&mut h, id);
+    let white = shown_frame(&mut h, id, &hidden);
     // The test pattern has a yellow bar, which the BOX can cover: count new yellow only.
     let yellow = |p: &[u8; 4]| p[0] > 200 && p[1] > 200 && p[2] < 60;
     let new_yellow = |f: &[u8]| {
@@ -176,8 +209,7 @@ fn style_settings_change_the_rendered_caption() {
         ],
     )
     .unwrap();
-    settle(&mut h);
-    let styled = h.pixels().to_vec();
+    let styled = frame_when(&mut h, |f| new_yellow(f) > new_yellow(&white) + 100);
     assert!(new_yellow(&styled) > new_yellow(&white) + 100);
     // Scale 2 and a box cover more of the picture than the plain caption.
     let (plain, _) = changed(&hidden, &white, h.w);
@@ -191,8 +223,8 @@ fn position_top_moves_the_caption_up() {
     let _g = serial();
     let mut h = open_at_cue("captions_srt.mkv");
     let id = tracks(&mut h, 1)[0].id;
-    let hidden = frame(&mut h, id, false);
-    let bottom = frame(&mut h, id, true);
+    let hidden = hidden_frame(&mut h, id);
+    let bottom = shown_frame(&mut h, id, &hidden);
     let options: Vec<(String, String)> = [
         ("sub-ass-override", "force"),
         ("sub-align-y", "top"),
@@ -203,8 +235,11 @@ fn position_top_moves_the_caption_up() {
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .collect();
     captions::apply_style(&h.core, &options).unwrap();
-    settle(&mut h);
-    let top = h.pixels().to_vec();
+    let (w, middle) = (h.w, h.h as f64 / 2.0);
+    let top = frame_when(&mut h, |f| {
+        let (n, row) = changed(&hidden, f, w);
+        n > 200 && row < middle
+    });
     let (_, low) = changed(&hidden, &bottom, h.w);
     let (n, high) = changed(&hidden, &top, h.w);
     assert!(n > 200);

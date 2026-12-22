@@ -512,10 +512,8 @@ labels! {
         OUTLINE = "OUTLINE";
         POSITION = "POSITION";
         YELLOW = "YELLOW";
-        GREEN = "GREEN";
-        CYAN = "CYAN";
-        PERCENT_25 = "25%";
-        PERCENT_50 = "50%";
+        HEX = "HEX";
+        BOX_OPACITY = "BOX OPACITY";
         FORMAT = "FORMAT";
         LANGUAGE = "LANGUAGE";
         CHANNEL = "CHANNEL";

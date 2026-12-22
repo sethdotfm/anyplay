@@ -84,6 +84,10 @@ pub struct MpvPlayer {
     captions: Vec<anyplay_probe::CaptionTrack>,
     /// The track that OPEN CAPTION FILE added, until an event lists it.
     caption_added: Option<u32>,
+    caption_sid: Option<u32>,
+    captions_shown: bool,
+    /// The selected track is new, and nothing has read its cue under the playhead yet.
+    captions_unread: bool,
 }
 
 const MAX_FAULTS: usize = 200;
@@ -300,6 +304,9 @@ impl MpvPlayer {
             sidecars: Vec::new(),
             captions: Vec::new(),
             caption_added: None,
+            caption_sid: None,
+            captions_shown: false,
+            captions_unread: false,
         })
     }
 
@@ -388,6 +395,22 @@ impl MpvPlayer {
                 last: now,
                 seek_seen: false,
             });
+        }
+    }
+
+    /// Shows the cue under the playhead of a new track. Play reads it by itself.
+    fn refill_captions(&mut self) {
+        // During a seek the position is not the final one: the next poll tries again.
+        if !self.captions_unread
+            || !self.captions_shown
+            || !self.first_frame_sent
+            || self.transport.seeking()
+        {
+            return;
+        }
+        self.captions_unread = false;
+        if !Player::transport(self).playing {
+            let _ = anyplay_player::captions::refill(&self.core);
         }
     }
 
@@ -615,6 +638,7 @@ impl Player for MpvPlayer {
                 _ => {}
             }
         }
+        self.refill_captions();
         // The queue is empty here, so the logs of the events above have been read.
         if let Some(s) = self.tap_settle
             && ((s.seek_seen && now - s.last > SETTLE_QUIET) || now - s.started > SETTLE_MAX)
@@ -666,6 +690,10 @@ impl Player for MpvPlayer {
 
     fn set_captions(&mut self, sid: Option<u32>, visible: bool) {
         let _ = anyplay_player::captions::select(&self.core, sid, visible);
+        self.captions_unread |= sid != self.caption_sid;
+        self.caption_sid = sid;
+        self.captions_shown = visible;
+        self.refill_captions();
     }
 
     fn add_captions(&mut self, path: &Path) -> Result<(), String> {
@@ -757,6 +785,10 @@ impl Player for MpvPlayer {
 
     fn audio_pts(&self) -> Option<f64> {
         self.tap.as_ref()?.displayed_pts()
+    }
+
+    fn caption_text(&self) -> Option<String> {
+        anyplay_player::captions::text(&self.core)
     }
 
     fn audio_filter(&self) -> Option<String> {

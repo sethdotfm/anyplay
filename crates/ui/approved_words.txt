@@ -77,7 +77,6 @@ ctrl
 cue
 cues
 current
-cyan
 data
 decklink
 decode
@@ -118,7 +117,6 @@ g
 go
 graphics
 gray
-green
 hardware
 has
 hdr
@@ -454,3 +452,5 @@ job
 change
 t
 plugins
+hex
+opacity

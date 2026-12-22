@@ -397,8 +397,6 @@ fn caption_tokens_are_in_both_files() {
     let want = [
         ("ap-caption-white", theme::AP_CAPTION_WHITE),
         ("ap-caption-yellow", theme::AP_CAPTION_YELLOW),
-        ("ap-caption-green", theme::AP_CAPTION_GREEN),
-        ("ap-caption-cyan", theme::AP_CAPTION_CYAN),
         ("ap-caption-box", theme::AP_CAPTION_BOX),
     ];
     for (name, value) in want {

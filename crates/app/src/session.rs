@@ -160,6 +160,10 @@ pub trait Player {
     fn audio_pts(&self) -> Option<f64> {
         None
     }
+    /// The text of the cue on screen now, for the checks of the captions.
+    fn caption_text(&self) -> Option<String> {
+        None
+    }
     /// mpv's `af` (the monitor mix) as it holds it now, for the checks of the routes.
     fn audio_filter(&self) -> Option<String> {
         None
@@ -295,10 +299,8 @@ pub struct Session {
     generation: u64,
     /// The inputs, the drop events and the result of the last `file_view` build.
     view_cache: Option<(ViewInputs, Vec<FaultEvent>, FileView)>,
-    /// What the captions show. A new file starts from the CAPTIONS setting.
+    /// What the captions show. A new file starts with them on.
     captions: crate::captions::CaptionState,
-    /// The CAPTIONS setting: ON shows the captions at open.
-    captions_on: bool,
     /// The `sid` and visibility that the player has, so a change goes out once.
     captions_sent: Option<(Option<u32>, bool)>,
     /// The active audio track of the open file. Not saved: a new open picks the default again.
@@ -449,8 +451,7 @@ impl Session {
                 header: None,
                 facts: None,
             },
-            captions: crate::captions::CaptionState::new(true),
-            captions_on: true,
+            captions: crate::captions::CaptionState::default(),
             captions_sent: None,
             tracks: ActiveTracks::default(),
             measure_track: None,
@@ -842,7 +843,7 @@ impl Session {
     /// Opens `path`. An open session is released first.
     pub fn open(&mut self, path: &Path) {
         self.release();
-        self.captions = crate::captions::CaptionState::new(self.captions_on);
+        self.captions = crate::captions::CaptionState::default();
         self.captions_sent = None;
         self.tracks = ActiveTracks::default();
         self.first_frame = None;
@@ -1104,21 +1105,6 @@ impl Session {
         changed
     }
 
-    /// The CAPTIONS setting: ON shows captions at the next open.
-    pub fn set_captions_default(&mut self, on: bool) {
-        self.captions_on = on;
-    }
-
-    /// The CAPTIONS setting changed. Only a change of OFF or ON moves SHOW, so a change of SIZE or
-    /// STYLE keeps what the C key chose.
-    pub fn change_captions_setting(&mut self, on: bool) {
-        let changed = self.captions_on != on;
-        self.captions_on = on;
-        if changed {
-            self.show_captions(on);
-        }
-    }
-
     /// The caption tracks: mpv's list once it has one, else the header's, numbered as mpv will.
     pub fn caption_tracks(&self) -> Vec<anyplay_probe::CaptionTrack> {
         if self.is_live() {
@@ -1147,6 +1133,8 @@ impl Session {
             && let Some(p) = self.player.as_mut()
         {
             p.set_captions(want.0, want.1);
+            // A new track can seek to the frame on screen: a drop from it is not a fault.
+            self.seek_sent = true;
             self.captions_sent = Some(want);
         }
     }
@@ -1197,6 +1185,11 @@ impl Session {
         if let Some(p) = self.player.as_mut() {
             p.set_caption_style(options);
         }
+    }
+
+    /// The text of the cue on screen now.
+    pub fn caption_text(&self) -> Option<String> {
+        self.player.as_ref()?.caption_text()
     }
 
     pub fn caption_state(&self) -> &crate::captions::CaptionState {

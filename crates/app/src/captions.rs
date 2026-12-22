@@ -73,7 +73,7 @@ pub fn mpv_options(s: &CaptionSettings, fonts_dir: Option<&Path>) -> Vec<(String
     set("sub-font", CAPTION_FONT.into());
     // Size and style are for plain text; ASS keeps its own unless a POSITION forces it.
     set("sub-scale", format!("{}", s.size.scale()));
-    set("sub-color", hex(s.text.color()));
+    set("sub-color", hex(s.text_color()));
     set(
         "sub-border-style",
         if s.box_on {
@@ -85,10 +85,7 @@ pub fn mpv_options(s: &CaptionSettings, fonts_dir: Option<&Path>) -> Vec<(String
     );
     set(
         "sub-back-color",
-        hex_alpha(
-            anyplay_ui::theme::AP_CAPTION_BOX,
-            if s.box_on { s.box_opacity.alpha() } else { 0 },
-        ),
+        hex_alpha(anyplay_ui::theme::AP_CAPTION_BOX, s.box_alpha()),
     );
     set("sub-outline-color", hex(anyplay_ui::theme::AP_CAPTION_BOX));
     set(
@@ -163,16 +160,18 @@ pub struct CaptionState {
     tracks: Vec<u32>,
 }
 
-impl CaptionState {
-    /// `on` is the CAPTIONS setting: captions show at open when it is ON.
-    pub fn new(on: bool) -> Self {
+impl Default for CaptionState {
+    /// A file opens with its captions on, so the operator sees that it has them.
+    fn default() -> Self {
         Self {
-            show: on,
+            show: true,
             selected: None,
             tracks: Vec::new(),
         }
     }
+}
 
+impl CaptionState {
     /// The tracks that mpv reports now. A selection that went away goes to the first track.
     pub fn set_tracks(&mut self, ids: Vec<u32>) {
         if self.selected.is_none_or(|s| !ids.contains(&s)) {

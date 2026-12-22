@@ -3,10 +3,11 @@
 use crate::action::{Action, Setting};
 use crate::labels;
 use crate::model::{
-    AlphaBackground, Ballistics, BoxOpacity, CaptionColor, CaptionPosition, CaptionSettings,
-    CaptionSize, CustomTarget, LoudnessTargetKind, PluginState, ScrubMode,
+    AlphaBackground, Ballistics, CaptionColor, CaptionPosition, CaptionSettings, CaptionSize,
+    CustomTarget, LoudnessTargetKind, PluginState, ScrubMode, hex_color_text, parse_hex_color,
 };
 use crate::panels::loudness::value_text;
+use crate::panels::meters::{VOLUME_HANDLE_W, VOLUME_TRACK_H, volume_handle_width};
 use crate::shell::Cx;
 use crate::theme;
 use crate::theme::ThemeSetting;
@@ -14,9 +15,11 @@ use crate::widgets::button::{Button, Size, look};
 use crate::widgets::menu::{Item, Menu};
 use crate::widgets::segment::Segments;
 use crate::widgets::{at, font, menu};
+use egui::text::{CCursor, CCursorRange};
+use egui::text_edit::TextEditState;
 use egui::{
-    Align2, Area, Color32, CornerRadius, CursorIcon, Frame, Margin, Order, PointerButton, Pos2,
-    Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
+    Align2, Area, Color32, CornerRadius, CursorIcon, Frame, Key, Margin, Order, PointerButton,
+    Pos2, Rect, Role, Sense, Stroke, TextEdit, Ui, WidgetInfo, pos2, vec2,
 };
 
 const SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR: [f32; 2] = [theme::SETTINGS_SWITCH_SEGMENT_WIDTH; 2];
@@ -223,7 +226,7 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     loudness_target_rows(ui, cx, width, keep);
     caption_rows(ui, cx, width);
     // The plugins come last: few operators use them, and today none is published.
-    section(ui, width, labels::PLUGINS, |_| {});
+    section(ui, width, labels::PLUGINS);
     decklink_row(ui, cx, width);
     ndi_row(ui, cx, width);
     if matches!(cx.vm.settings.decklink.state, PluginState::Installed { .. }) {
@@ -254,153 +257,216 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
 
 /// SIZE: four letters. The four add up to the control width.
 const CAPTION_SIZE_WIDTHS: [f32; 4] = [80.0; 4];
-const CAPTION_TEXT_WIDTHS: [f32; 4] = [80.0; 4];
+const CAPTION_TEXT_WIDTHS: [f32; 3] = [64.0, 68.0, 48.0];
 const CAPTION_POSITION_WIDTHS: [f32; 3] = [96.0, 112.0, 112.0];
-/// BOX: OFF and ON, a gap, then the four opacities, inside the control width.
 const BOX_SWITCH_WIDTHS: [f32; 2] = [48.0; 2];
-const BOX_OPACITY_WIDTHS: [f32; 4] = [52.0; 4];
+/// "100%" in the data type, at the right of the slider.
+const PERCENT_WIDTH: f32 = 36.0;
+const SWATCH: f32 = 14.0;
 
-/// One joined control of the CAPTIONS group: draws `names` with `chosen` latched and gives the
-/// new settings for a press.
+/// One joined control of the CAPTIONS section: draws `names` with `chosen` latched and gives the
+/// segment pressed.
 fn caption_segments(
     ui: &mut Ui,
     salt: &str,
     names: &[&str],
     widths: &[f32],
-    chosen: usize,
+    chosen: Option<usize>,
 ) -> Option<usize> {
     segments(ui.scope_id().with(("captions", salt)), names)
-        .chosen(Some(chosen))
+        .chosen(chosen)
         .widths(widths)
         .show(ui)
 }
 
-/// The CAPTIONS section (SPEC 7.12): OFF and ON in the heading, then SIZE, TEXT, BOX, OUTLINE
-/// and POSITION.
-/// Each press sends the whole set.
+/// The CAPTIONS section (SPEC 7.12). Each press sends the whole set.
 fn caption_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
     let c = cx.vm.settings.captions;
     let mut next: Option<CaptionSettings> = None;
     let switch = [labels::OFF, labels::ON];
-    section(ui, width, labels::CAPTIONS_NAME, |ui| {
-        if let Some(i) = caption_segments(
-            ui,
-            labels::CAPTIONS_NAME,
-            &switch,
-            &SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR,
-            usize::from(c.on),
-        ) {
-            next = Some(CaptionSettings { on: i == 1, ..c });
+    let h = theme::CONTROL_H_SM;
+    section(ui, width, labels::CAPTIONS_NAME);
+    row(ui, width, labels::POSITION, None, h, |ui| {
+        let all = CaptionPosition::ALL;
+        let at = all.iter().position(|v| *v == c.position);
+        let names = all.map(CaptionPosition::label);
+        let widths = &CAPTION_POSITION_WIDTHS;
+        if let Some(i) = caption_segments(ui, labels::POSITION, &names, widths, at) {
+            let position = all[i];
+            next = Some(CaptionSettings { position, ..c });
         }
     });
-    row(ui, width, labels::SIZE, None, theme::CONTROL_H_SM, |ui| {
-        let names = CaptionSize::ALL.map(CaptionSize::label);
-        let at = CaptionSize::ALL.iter().position(|v| *v == c.size);
-        if let Some(i) = caption_segments(
-            ui,
-            labels::SIZE,
-            &names,
-            &CAPTION_SIZE_WIDTHS,
-            at.unwrap_or(0),
-        ) {
-            next = Some(CaptionSettings {
-                size: CaptionSize::ALL[i],
-                ..c
-            });
+    row(ui, width, labels::SIZE, None, h, |ui| {
+        let all = CaptionSize::ALL;
+        let at = all.iter().position(|v| *v == c.size);
+        let names = all.map(CaptionSize::label);
+        if let Some(i) = caption_segments(ui, labels::SIZE, &names, &CAPTION_SIZE_WIDTHS, at) {
+            let size = all[i];
+            next = Some(CaptionSettings { size, ..c });
         }
     });
-    row(ui, width, labels::TEXT, None, theme::CONTROL_H_SM, |ui| {
-        let names = CaptionColor::ALL.map(CaptionColor::label);
-        let at = CaptionColor::ALL.iter().position(|v| *v == c.text);
-        if let Some(i) = caption_segments(
-            ui,
-            labels::TEXT,
-            &names,
-            &CAPTION_TEXT_WIDTHS,
-            at.unwrap_or(0),
-        ) {
-            next = Some(CaptionSettings {
-                text: CaptionColor::ALL[i],
-                ..c
-            });
+    row(ui, width, labels::TEXT, None, h, |ui| {
+        let all = CaptionColor::ALL;
+        let at = all.iter().position(|v| *v == c.text);
+        let names = all.map(CaptionColor::label);
+        if let Some(i) = caption_segments(ui, labels::TEXT, &names, &CAPTION_TEXT_WIDTHS, at) {
+            let text = all[i];
+            next = Some(CaptionSettings { text, ..c });
+        }
+        ui.add_space(theme::SPACE_4);
+        if let Some(hex) = hex_field(ui, c.hex) {
+            let text = CaptionColor::Hex;
+            next = Some(CaptionSettings { text, hex, ..c });
         }
     });
-    row(ui, width, labels::BOX, None, theme::CONTROL_H_SM, |ui| {
-        if let Some(i) = caption_segments(
-            ui,
-            labels::BOX,
-            &switch,
-            &BOX_SWITCH_WIDTHS,
-            usize::from(c.box_on),
-        ) {
-            next = Some(CaptionSettings {
-                box_on: i == 1,
-                ..c
-            });
+    row(ui, width, labels::BOX, None, h, |ui| {
+        let at = Some(usize::from(c.box_on));
+        if let Some(i) = caption_segments(ui, labels::BOX, &switch, &BOX_SWITCH_WIDTHS, at) {
+            let box_on = i == 1;
+            next = Some(CaptionSettings { box_on, ..c });
         }
-        ui.add_space(theme::SPACE_2);
-        let names = BoxOpacity::ALL.map(BoxOpacity::label);
-        let at = BoxOpacity::ALL.iter().position(|v| *v == c.box_opacity);
-        if let Some(i) = caption_segments(
-            ui,
-            labels::PERCENT_25,
-            &names,
-            &BOX_OPACITY_WIDTHS,
-            at.unwrap_or(0),
-        ) {
-            next = Some(CaptionSettings {
-                box_opacity: BoxOpacity::ALL[i],
-                ..c
-            });
+        ui.add_space(theme::SPACE_5);
+        if let Some(box_opacity) = opacity_slider(ui, c.box_opacity, c.box_on) {
+            next = Some(CaptionSettings { box_opacity, ..c });
         }
     });
-    row(
-        ui,
-        width,
-        labels::OUTLINE,
-        None,
-        theme::CONTROL_H_SM,
-        |ui| {
-            if let Some(i) = caption_segments(
-                ui,
-                labels::OUTLINE,
-                &switch,
-                &SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR,
-                usize::from(c.outline),
-            ) {
-                next = Some(CaptionSettings {
-                    outline: i == 1,
-                    ..c
-                });
-            }
-        },
-    );
-    row(
-        ui,
-        width,
-        labels::POSITION,
-        None,
-        theme::CONTROL_H_SM,
-        |ui| {
-            let names = CaptionPosition::ALL.map(CaptionPosition::label);
-            let at = CaptionPosition::ALL.iter().position(|v| *v == c.position);
-            if let Some(i) = caption_segments(
-                ui,
-                labels::POSITION,
-                &names,
-                &CAPTION_POSITION_WIDTHS,
-                at.unwrap_or(0),
-            ) {
-                next = Some(CaptionSettings {
-                    position: CaptionPosition::ALL[i],
-                    ..c
-                });
-            }
-        },
-    );
+    row(ui, width, labels::OUTLINE, None, h, |ui| {
+        let at = Some(usize::from(c.outline));
+        let widths = &SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR;
+        if let Some(i) = caption_segments(ui, labels::OUTLINE, &switch, widths, at) {
+            let outline = i == 1;
+            next = Some(CaptionSettings { outline, ..c });
+        }
+    });
     if let Some(n) = next {
         cx.actions.push(Action::SetSetting(Setting::Captions(n)));
     }
+}
+
+/// The operator's color as `#RRGGBB`, with its swatch. Gives a color as soon as the text is one;
+/// text that is not a color goes back to the saved one when the field loses the focus.
+fn hex_field(ui: &mut Ui, saved: [u8; 3]) -> Option<[u8; 3]> {
+    let id = ui.scope_id().with("caption_hex");
+    let mut text = ui
+        .data(|d| d.get_temp::<String>(id))
+        .unwrap_or_else(|| hex_color_text(saved));
+    let size = vec2(ui.available_width(), theme::CONTROL_H_SM);
+    // The theme's smallest widget is 36 px, taller than the controls of this panel.
+    ui.spacing_mut().interact_size.y = theme::CONTROL_H_SM;
+    let response = ui.add_sized(
+        size,
+        TextEdit::singleline(&mut text)
+            .id(id)
+            .margin(Margin::symmetric(theme::SPACE_4 as i8, 0))
+            .font(font(&theme::DATA))
+            .align(Align2::LEFT_CENTER),
+    );
+    let swatch = Rect::from_center_size(
+        pos2(
+            response.rect.right() - theme::SPACE_4 - SWATCH / 2.0,
+            response.rect.center().y,
+        ),
+        vec2(SWATCH, SWATCH),
+    );
+    let radius = CornerRadius::same(2);
+    ui.painter()
+        .rect_filled(swatch, radius, theme::caption_hex(saved));
+    crate::widgets::border(ui.painter(), swatch, radius, theme::now().edge);
+    let mut out = None;
+    if response.changed() {
+        text = text
+            .to_uppercase()
+            .chars()
+            .filter(|c| c.is_ascii_hexdigit() || *c == '#')
+            .take(7)
+            .collect();
+        out = parse_hex_color(&text).filter(|hex| *hex != saved);
+    }
+    if response.gained_focus()
+        && let Some(mut state) = TextEditState::load(ui.ctx(), id)
+    {
+        // All of it, so the next key or a paste replaces the old color.
+        state.cursor.set_char_range(Some(CCursorRange::two(
+            CCursor::new(0),
+            CCursor::new(text.chars().count()),
+        )));
+        state.store(ui.ctx(), id);
+    }
+    if response.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, text));
+    } else if ui.data_mut(|d| d.remove_temp::<String>(id)).is_some() {
+        // This frame painted the edit; the next one paints the saved color.
+        ui.ctx().request_repaint();
+    }
+    out
+}
+
+/// BOX opacity in percent, drawn as the volume fader is. Gives the new value in whole steps.
+fn opacity_slider(ui: &mut Ui, percent: u8, box_on: bool) -> Option<u8> {
+    let enabled = box_on && ui.is_enabled();
+    let size = vec2(ui.available_width(), theme::CONTROL_H_SM);
+    let sense = if enabled {
+        Sense::click_and_drag()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    response.widget_info(|| WidgetInfo::labeled(Role::Slider, enabled, labels::BOX_OPACITY));
+    if enabled && response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let half = VOLUME_HANDLE_W / 2.0;
+    let track = Rect::from_center_size(rect.center(), vec2(rect.width(), VOLUME_TRACK_H))
+        .with_min_x(rect.left() + half)
+        .with_max_x(rect.right() - PERCENT_WIDTH - theme::SPACE_4 - half);
+    let step = i32::from(CaptionSettings::BOX_OPACITY_STEP);
+    let mut next = i32::from(percent);
+    if enabled
+        && (response.dragged() || response.is_pointer_button_down_on())
+        && let Some(p) = response.interact_pointer_pos()
+    {
+        let fraction = ((p.x - track.left()) / track.width()).clamp(0.0, 1.0);
+        next = (fraction * 100.0 / step as f32).round() as i32 * step;
+    }
+    if enabled && response.has_focus() {
+        next += step
+            * ui.input(|i| {
+                i.key_pressed(Key::ArrowRight) as i32 - i.key_pressed(Key::ArrowLeft) as i32
+            });
+        crate::widgets::focus_ring(ui, rect);
+    }
+    let next = next.clamp(0, 100) as u8;
+    let ink = if enabled {
+        theme::now().text
+    } else {
+        theme::now().text_disabled
+    };
+    let p = ui.painter();
+    let radius = CornerRadius::same(2);
+    let x = track.left() + f32::from(percent.min(100)) / 100.0 * track.width();
+    p.rect_filled(track, radius, theme::now().edge);
+    p.rect_filled(track.with_max_x(x), radius, ink);
+    let grip = volume_handle_width(
+        enabled,
+        response.hovered(),
+        response.is_pointer_button_down_on(),
+    );
+    p.rect_filled(
+        Rect::from_center_size(
+            pos2(x, track.center().y),
+            vec2(grip, VOLUME_TRACK_H + 2.0 * theme::SPACE_2),
+        ),
+        radius,
+        ink,
+    );
+    p.text(
+        pos2(rect.right(), rect.center().y),
+        Align2::RIGHT_CENTER,
+        format!("{percent}%"),
+        font(&theme::DATA),
+        ink,
+    );
+    (next != percent).then_some(next)
 }
 
 /// One row: the name (and its line) at the left, `control` in the 320 px column at the right, a divider under.
@@ -454,7 +520,7 @@ fn group_head(
 
 /// The heading of a section: space above it, larger type than the row names, and a strong line
 /// under it that the rows hang from.
-fn section(ui: &mut Ui, width: f32, name: &str, control: impl FnOnce(&mut Ui)) {
+fn section(ui: &mut Ui, width: f32, name: &str) {
     ui.add_space(theme::SPACE_8);
     let (rect, _) =
         ui.allocate_exact_size(vec2(width, theme::SETTINGS_ROW_MIN_HEIGHT), Sense::hover());
@@ -467,7 +533,6 @@ fn section(ui: &mut Ui, width: f32, name: &str, control: impl FnOnce(&mut Ui)) {
         name,
         color,
     );
-    at(ui, control_column(rect), control);
     ui.painter().hline(
         rect.x_range(),
         rect.bottom() - theme::STROKE_THICK / 2.0,
