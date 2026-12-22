@@ -95,6 +95,7 @@ pub struct AnyPlay {
     shot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
     open_dialog: crate::open_dialog::OpenDialog,
     lut_dialog: crate::open_dialog::OpenDialog,
+    captions_dialog: crate::open_dialog::OpenDialog,
     lut: crate::lut::Lut,
     /// The `.cube` files of the LUT folder, read when SETTINGS opens.
     lut_library: Vec<PathBuf>,
@@ -332,6 +333,7 @@ fn view_model_base(
     vm.top_bar.file_length = file_length(session);
     vm.top_bar.range_length = range_length(session);
     vm.analyzed_range = file.analyzed_range;
+    vm.analyzed_track = file.analyzed_track;
     vm.tabs = file.tabs;
     vm.job = file.job;
     let mut picture = Picture::default();
@@ -365,7 +367,32 @@ fn view_model_base(
     vm.marks = file.marks;
     vm.events = file.events;
     fill_playback(session, &mut vm);
+    fill_captions(session, &mut vm);
     vm
+}
+
+/// The CAPTIONS section and the CC tag. Cue times are container seconds; the file timecode
+/// counts from the container start.
+fn fill_captions(session: &mut Session, vm: &mut ViewModel) {
+    let start = session
+        .media()
+        .and_then(|m| m.container.start_time_secs)
+        .unwrap_or(0.0);
+    let transport = vm.transport.clone();
+    let tc = move |secs: f64| {
+        anyplay_ui::panels::timeline::timecode_at(&transport, (secs - start).max(0.0))
+    };
+    let (view, tag) = session.caption_view(&tc);
+    vm.tabs.video.captions = view;
+    if let Some(tag) = tag
+        && let Some(codec) = vm
+            .fact_strip
+            .cells
+            .iter_mut()
+            .find(|c| c.id == FactId::Codec)
+    {
+        codec.tags.push(tag);
+    }
 }
 
 /// The file length as timecode from zero, for the ANALYZE FILE row. Without a frame rate it is
@@ -671,6 +698,7 @@ impl AnyPlay {
             shot: Arc::default(),
             open_dialog: Default::default(),
             lut_dialog: Default::default(),
+            captions_dialog: Default::default(),
             lut: crate::lut::Lut::default(),
             lut_library: Vec::new(),
             exit,
@@ -870,6 +898,13 @@ impl AnyPlay {
                 );
                 self.session
                     .set_ballistics(self.persist.settings.meter_ballistics());
+                if let anyplay_ui::action::Setting::Captions(c) = s {
+                    self.session
+                        .set_caption_style(&crate::captions::mpv_options(
+                            &c,
+                            crate::captions::fonts_dir().as_deref(),
+                        ));
+                }
                 self.refresh_options();
             }
             Action::LoadLut => {
@@ -880,6 +915,18 @@ impl AnyPlay {
                 self.lut.load(&path);
                 self.lut_changed();
             }
+            Action::ToggleCaptions => self.session.toggle_captions(),
+            Action::NextCaptionTrack => self.session.next_caption_track(),
+            // A refused change (live, a job running, one track) leaves everything as it is.
+            Action::PickAudioTrack(pick) => {
+                let _ = self.session.pick_audio_track(pick);
+            }
+            Action::NextAudioTrack => {
+                let _ = self.session.next_audio_track();
+            }
+            Action::ShowCaptions(on) => self.session.show_captions(on),
+            Action::SelectCaptionTrack(sid) => self.session.select_caption_track(sid),
+            Action::OpenCaptionsDialog => self.captions_dialog.open_with(crate::captions::pick),
             Action::ClearLut => {
                 self.lut.clear();
                 self.lut_changed();
@@ -1323,6 +1370,11 @@ impl eframe::App for AnyPlay {
         if let Some(path) = self.lut_dialog.poll(&ctx) {
             self.lut.load(&path);
             self.lut_changed();
+        }
+        if let Some(path) = self.captions_dialog.poll(&ctx)
+            && let Err(e) = self.session.add_captions(&path)
+        {
+            eprintln!("open captions: {e}");
         }
         self.check_exit(&ctx);
         self.screenshot(&ctx);

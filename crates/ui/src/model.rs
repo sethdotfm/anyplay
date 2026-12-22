@@ -419,6 +419,13 @@ pub struct FactTag {
 }
 
 impl FactTag {
+    /// "CC 3" on the CODEC cell: the count of caption tracks. Hidden at zero.
+    pub fn cc(count: usize) -> Option<Self> {
+        (count > 0).then(|| Self {
+            text: labels::cc_tag(count),
+        })
+    }
+
     /// The color follows `caution::color`: a caution word is `status-warn`, any other tag (ALPHA) is secondary text.
     pub fn new(text: &str) -> Self {
         Self {
@@ -582,6 +589,201 @@ impl AlphaBackground {
             AlphaBackground::Gray => labels::GRAY,
         }
     }
+}
+
+/// SIZE of the caption text (SPEC 7.12). mpv `sub-scale` on a base of 1.0 at 1080 lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum CaptionSize {
+    S,
+    #[default]
+    M,
+    L,
+    Xl,
+}
+
+impl CaptionSize {
+    pub const ALL: [CaptionSize; 4] = [
+        CaptionSize::S,
+        CaptionSize::M,
+        CaptionSize::L,
+        CaptionSize::Xl,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CaptionSize::S => labels::SIZE_S,
+            CaptionSize::M => labels::SIZE_M,
+            CaptionSize::L => labels::SIZE_L,
+            CaptionSize::Xl => labels::SIZE_XL,
+        }
+    }
+
+    pub fn scale(self) -> f64 {
+        match self {
+            CaptionSize::S => 0.75,
+            CaptionSize::M => 1.0,
+            CaptionSize::L => 1.5,
+            CaptionSize::Xl => 2.0,
+        }
+    }
+}
+
+/// TEXT color of plain text captions: two fixed colors, or the operator's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum CaptionColor {
+    #[default]
+    White,
+    Yellow,
+    Hex,
+}
+
+impl CaptionColor {
+    pub const ALL: [CaptionColor; 3] =
+        [CaptionColor::White, CaptionColor::Yellow, CaptionColor::Hex];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CaptionColor::White => labels::WHITE,
+            CaptionColor::Yellow => labels::YELLOW,
+            CaptionColor::Hex => labels::HEX,
+        }
+    }
+}
+
+/// `#RRGGBB`, with or without the `#`, in either case.
+pub fn parse_hex_color(text: &str) -> Option<[u8; 3]> {
+    let digits = text.strip_prefix('#').unwrap_or(text);
+    if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let n = u32::from_str_radix(digits, 16).ok()?;
+    Some([(n >> 16) as u8, (n >> 8) as u8, n as u8])
+}
+
+pub fn hex_color_text([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
+/// POSITION of text captions. FILE is the only value that leaves 608 positions alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum CaptionPosition {
+    #[default]
+    File,
+    Bottom,
+    Top,
+}
+
+impl CaptionPosition {
+    pub const ALL: [CaptionPosition; 3] = [
+        CaptionPosition::File,
+        CaptionPosition::Bottom,
+        CaptionPosition::Top,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CaptionPosition::File => labels::FILE,
+            CaptionPosition::Bottom => labels::BOTTOM,
+            CaptionPosition::Top => labels::TOP,
+        }
+    }
+}
+
+/// The CAPTIONS section of the settings (SPEC 7.12). Saved in the settings file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CaptionSettings {
+    pub position: CaptionPosition,
+    pub size: CaptionSize,
+    pub text: CaptionColor,
+    /// The operator's color. Kept while TEXT is WHITE or YELLOW.
+    pub hex: [u8; 3],
+    pub box_on: bool,
+    /// Percent, 0 to 100 in steps of `BOX_OPACITY_STEP`.
+    pub box_opacity: u8,
+    pub outline: bool,
+}
+
+impl CaptionSettings {
+    pub const BOX_OPACITY_STEP: u8 = 5;
+
+    pub fn text_color(&self) -> egui::Color32 {
+        match self.text {
+            CaptionColor::White => crate::theme::AP_CAPTION_WHITE,
+            CaptionColor::Yellow => crate::theme::AP_CAPTION_YELLOW,
+            CaptionColor::Hex => crate::theme::caption_hex(self.hex),
+        }
+    }
+
+    /// Alpha of the BOX from 0 (clear) to 255 (solid).
+    pub fn box_alpha(&self) -> u8 {
+        if self.box_on {
+            (f32::from(self.box_opacity.min(100)) * 2.55).round() as u8
+        } else {
+            0
+        }
+    }
+}
+
+impl Default for CaptionSettings {
+    fn default() -> Self {
+        Self {
+            position: CaptionPosition::File,
+            size: CaptionSize::M,
+            text: CaptionColor::White,
+            hex: [0xff; 3],
+            box_on: true,
+            box_opacity: 75,
+            outline: true,
+        }
+    }
+}
+
+/// One row of a caption track: a name, a value and an optional caution tag after the value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaptionRow {
+    pub name: &'static str,
+    pub value: Field,
+    /// NO CUES, NOT SUPPORTED or UNKNOWN CODE, in the caution color.
+    pub tag: Option<&'static str>,
+}
+
+impl CaptionRow {
+    pub fn new(name: &'static str, value: Field) -> Self {
+        Self {
+            name,
+            value,
+            tag: None,
+        }
+    }
+
+    pub fn tagged(mut self, tag: &'static str) -> Self {
+        self.tag = Some(tag);
+        self
+    }
+}
+
+/// One caption track in the CAPTIONS section of the VIDEO tab.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaptionTrackView {
+    /// mpv's `sid`, which a press on the row sends.
+    pub id: u32,
+    /// "CAPTIONS 1", the separator and "CC1".
+    pub heading: String,
+    /// FORMAT, LANGUAGE, CHANNEL or SERVICE, DEFAULT, FORCED, SOURCE.
+    pub rows: Vec<CaptionRow>,
+    /// CUES, FIRST CUE and LAST CUE. NOT IN HEADER before ANALYZE FILE.
+    pub cue_rows: Vec<CaptionRow>,
+}
+
+/// The CAPTIONS section (SPEC 7.18). Live mode has no caption tracks and the section is off.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CaptionsView {
+    pub show: bool,
+    pub tracks: Vec<CaptionTrackView>,
+    pub selected: Option<u32>,
+    /// The cue rows come from ANALYZE FILE.
+    pub analyzed: bool,
+    pub enabled: bool,
 }
 
 /// How the meter bars move (SPEC 6.2). The meters crate has the rules; this is the operator's choice.
@@ -842,11 +1044,42 @@ pub struct Track {
     pub layout: String,
 }
 
+/// The audio track that plays and that the tap measures (GLOSSARY: active track).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ActiveTrack {
+    /// An audio track numbered from 1.
+    Track(usize),
+    /// Every track merged, channels numbered across the tracks. Only with two or more tracks.
+    All,
+}
+
+impl ActiveTrack {
+    /// "TRACK 2" or "ALL TRACKS".
+    pub fn name(self) -> String {
+        match self {
+            ActiveTrack::Track(n) => labels::track_short(n),
+            ActiveTrack::All => labels::ALL_TRACKS.to_owned(),
+        }
+    }
+}
+
+/// One row of the AUDIO TRACK list: `TRACK 2 | FRANCAIS | 2 CH`, or ALL TRACKS.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackChoice {
+    pub pick: ActiveTrack,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Audio {
     /// Empty when the file or the live input has no audio: a normal state, not a fault.
     pub channels: Vec<Channel>,
+    /// The tracks that the meters show: the active track, or every track for ALL TRACKS.
     pub tracks: Vec<Track>,
+    /// `None` with no audio and in live mode.
+    pub active_track: Option<ActiveTrack>,
+    /// The AUDIO TRACK list in its order. Empty hides the control (one track or none).
+    pub track_choices: Vec<TrackChoice>,
     /// Setting of SPEC 9. Default -1 dBTP.
     pub true_peak_limit_dbtp: f32,
     /// The listening volume in dB, from `VOLUME_OFF_DB` (OFF) to 0.
@@ -861,6 +1094,8 @@ impl Default for Audio {
         Self {
             channels: Vec::new(),
             tracks: Vec::new(),
+            active_track: None,
+            track_choices: Vec::new(),
             true_peak_limit_dbtp: -1.0,
             volume_db: 0.0,
         }
@@ -951,6 +1186,7 @@ pub struct VideoTab {
     pub file_missing_frames: Option<u64>,
     /// Frames mpv dropped since the last RESET.
     pub player_dropped_frames: u64,
+    pub captions: CaptionsView,
 }
 
 /// One line of an analyze graph: value `i` covers `start_s + i * step_s` and the step after it.
@@ -1001,6 +1237,26 @@ pub struct GraphZoom {
     pub window: Option<(f64, f64)>,
 }
 
+/// What the AUDIO tab shows of one audio track besides its rows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AudioTrackInfo {
+    /// `TRACK 2 | FRANCAIS`.
+    pub heading: String,
+    /// The value of the track's row in a group: `MONO | UNDEFINED`.
+    pub summary: String,
+    /// The language code is not in the table: UNKNOWN CODE after it.
+    pub unknown_code: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackGroup {
+    /// Indexes into `AudioTab::tracks`, from 0.
+    pub first: usize,
+    pub last: usize,
+    /// `TRACKS 1 TO 16 | 16 x MONO PCM 24 bit 48 kHz`.
+    pub heading: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioTab {
     /// After the loudness scan: the sample peak of each channel over time, in dBFS.
@@ -1008,6 +1264,10 @@ pub struct AudioTab {
     /// After the loudness scan: the momentary loudness of each source over time, in LUFS.
     pub momentary_series: Vec<GraphSeries>,
     pub tracks: Vec<Vec<Row>>,
+    /// The heading and group row of each track, in step with `tracks`. Empty gives plain headings.
+    pub track_info: Vec<AudioTrackInfo>,
+    /// Runs of like mono tracks shown as one group: first and last index into `tracks`, heading.
+    pub groups: Vec<TrackGroup>,
     /// After the loudness scan: channel number from 1, whole-file sample peak in dBFS, and
     /// whether the channel has signal.
     pub channel_peaks: Vec<(usize, f32, bool)>,
@@ -1231,6 +1491,7 @@ pub struct Settings {
     pub smoothing: Smoothing,
     pub lut: LutView,
     pub portable: PortableView,
+    pub captions: CaptionSettings,
 }
 
 /// The PORTABLE SETTINGS row (SPEC 13.1).
@@ -1305,6 +1566,8 @@ pub struct ViewModel {
     pub job: Job,
     /// IN and OUT in seconds of the run that the tabs show. `None` for a run over the whole file.
     pub analyzed_range: Option<(f64, f64)>,
+    /// The audio track the shown results measured (`TRACK 2`, `ALL TRACKS`). `None` with no audio.
+    pub analyzed_track: Option<String>,
     /// A file hovers over the window (SPEC 7.10).
     pub drop: Option<DropHover>,
     pub settings: Settings,

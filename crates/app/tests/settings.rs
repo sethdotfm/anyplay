@@ -10,8 +10,8 @@ use anyplay_player::Options;
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AlphaBackground, AlphaView, Ballistics, CustomTarget, Decklink, LoudnessTargetKind,
-    PortableState, ScrubMode, Smoothing,
+    AlphaBackground, AlphaView, Ballistics, CaptionSettings, CaptionSize, CustomTarget, Decklink,
+    LoudnessTargetKind, PortableState, ScrubMode, Smoothing,
 };
 use anyplay_ui::theme::ThemeSetting;
 use std::cell::RefCell;
@@ -150,6 +150,11 @@ fn settings_round_trip() {
             "rtsp://10.0.0.3:554/live".into(),
         ],
         recent_files: vec!["/Volumes/share/a.mov".into(), "C:\\media\\b.mxf".into()],
+        captions: CaptionSettings {
+            size: CaptionSize::Xl,
+            hex: [1, 2, 3],
+            ..CaptionSettings::default()
+        },
     };
     let dv = devices();
     let mut m = Memory::default();
@@ -344,8 +349,14 @@ fn options_follow_the_settings() {
         audio_output: Some("coreaudio/unplugged".into()),
         ..Settings::default()
     };
-    assert!(gone.options(&list).extra.is_empty());
-    assert!(Settings::default().options(&list).extra.is_empty());
+    let no_device = |s: &Settings| {
+        s.options(&list)
+            .extra
+            .iter()
+            .all(|(k, _)| k != "audio-device")
+    };
+    assert!(no_device(&gone));
+    assert!(no_device(&Settings::default()));
 }
 
 #[test]
@@ -1174,6 +1185,7 @@ fn save_keeps_what_a_newer_version_wrote() {
     std::fs::write(
         &path,
         r#"{"settings_version": 9, "theme": "sepia", "new_pref": [1, 2],
+            "captions": {"size": "huge", "new_look": 3},
             "recent_streams": ["srt://10.0.0.2:9000?passphrase=secretsecret"],
             "computers": {"mac": {"new_own": "x"}, "pc": {"audio_output": "pc-out", "new_own": 5}}}"#,
     )
@@ -1186,6 +1198,8 @@ fn save_keeps_what_a_newer_version_wrote() {
     assert_eq!(v["play_on_open"], true);
     assert_eq!(v["settings_version"], 9);
     assert_eq!(v["theme"], "sepia");
+    assert_eq!(v["captions"]["size"], "huge");
+    assert_eq!(v["captions"]["new_look"], 3);
     assert_eq!(v["new_pref"], serde_json::json!([1, 2]));
     assert_eq!(v["computers"]["mac"]["new_own"], "x");
     assert_eq!(

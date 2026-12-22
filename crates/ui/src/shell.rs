@@ -36,6 +36,8 @@ pub struct ViewState {
     pub tab: Tab,
     pub find: String,
     pub open_menu: bool,
+    /// The caption selector in the top bar.
+    pub caption_menu: bool,
     /// The ANALYZE menu in the top bar.
     pub analyze_menu: bool,
     /// The event that the panels outline and fill this frame. It is last frame's `hovering_event`,
@@ -458,7 +460,7 @@ fn meter_handle(ui: &Ui, cx: &mut Cx, regions: &Regions) {
 }
 
 /// The one Escape rule: closes the topmost open layer and nothing else. Top to bottom: the
-/// timecode field of a cap, the shortcuts panel, the ANALYZE menu, the OPEN menu, the lists inside the settings panel, the
+/// timecode field of a cap, the shortcuts panel, the ANALYZE menu, the OPEN menu, the caption selector, the lists inside the settings panel, the
 /// settings panel. Returns whether it closed one.
 pub fn close_topmost(view: &mut ViewState) -> bool {
     if view.cap_field.take().is_some() {
@@ -468,6 +470,7 @@ pub fn close_topmost(view: &mut ViewState) -> bool {
         &mut view.shortcuts_open,
         &mut view.analyze_menu,
         &mut view.open_menu,
+        &mut view.caption_menu,
         &mut view.audio_output_open,
         &mut view.output_open,
         &mut view.loudness_target_open,

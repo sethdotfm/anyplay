@@ -5,3 +5,6 @@ Captured with Ubuntu ffprobe 6.1.1 (same command) for still_png, still_jpeg and 
 homebrew build was not at hand. Sources are 160x90 testsrc2 frames made with ffmpeg 6.1.1.
 The pinned build has only the image2 demuxer, so its format_name for a PNG is image2, not
 png_pipe; the still check accepts both.
+captions_two.json, packets_captions.csv: Ubuntu ffprobe 6.1.1 on a 6 s testsrc2 clip with two
+SRT tracks (eng and default; no language and forced). mpv_track_list_captions.json is written by
+hand in the shape of mpv's `track-list` property: an embedded 608 track and an SCC sidecar.

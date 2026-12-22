@@ -13,6 +13,7 @@ pub struct Segments<'a> {
     chosen: Option<usize>,
     /// Smallest width of each segment. A label wider than its width widens the segment.
     widths: Option<&'a [f32]>,
+    small: bool,
 }
 
 impl<'a> Segments<'a> {
@@ -23,6 +24,21 @@ impl<'a> Segments<'a> {
             labels,
             chosen: None,
             widths: None,
+            small: false,
+        }
+    }
+
+    /// 30 px high with label type, for the SETTINGS rows.
+    pub fn small(mut self) -> Self {
+        self.small = true;
+        self
+    }
+
+    fn token(&self) -> &'static theme::TextToken {
+        if self.small {
+            &theme::LABEL
+        } else {
+            &theme::SEGMENT
         }
     }
 
@@ -45,7 +61,7 @@ impl<'a> Segments<'a> {
             .map(|(i, label)| {
                 let natural = ui
                     .painter()
-                    .layout_no_wrap(label.to_string(), font(&theme::SEGMENT), theme::now().text)
+                    .layout_no_wrap(label.to_string(), font(self.token()), theme::now().text)
                     .size()
                     .x;
                 let min = self.widths.and_then(|w| w.get(i)).copied().unwrap_or(0.0);
@@ -60,7 +76,12 @@ impl<'a> Segments<'a> {
         let widths = self.measure(ui);
         let enabled = ui.is_enabled();
         let total: f32 = widths.iter().sum();
-        let (row, _) = ui.allocate_exact_size(Vec2::new(total, theme::CONTROL_H), Sense::hover());
+        let height = if self.small {
+            theme::CONTROL_H_SM
+        } else {
+            theme::CONTROL_H
+        };
+        let (row, _) = ui.allocate_exact_size(Vec2::new(total, height), Sense::hover());
         let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
         let last = self.labels.len() - 1;
         let mut pressed = None;
@@ -143,7 +164,7 @@ impl<'a> Segments<'a> {
             painter.rect_filled(paint, outer, fill);
             crate::widgets::border(painter, paint, outer, border);
             let galley =
-                painter.layout_no_wrap(self.labels[i].to_owned(), font(&theme::SEGMENT), text);
+                painter.layout_no_wrap(self.labels[i].to_owned(), font(self.token()), text);
             painter.galley(slot.center() - galley.size() / 2.0, galley, text);
             if focused {
                 super::focus_ring(ui, slot);

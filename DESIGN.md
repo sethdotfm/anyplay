@@ -49,6 +49,9 @@ colors:
   ap-scope-red: "#ff6a5c"
   ap-scope-green: "#5cd65c"
   ap-scope-blue: "#6b8cff"
+  ap-caption-white: "#ffffff"
+  ap-caption-yellow: "#ffff00"
+  ap-caption-box: "#000000"
 colors-light:
   surface-base: "#f3f4f5"
   surface-sunken: "#ffffff"
@@ -185,7 +188,7 @@ sizes:
   rule-gap: "6px"
   fact-caption-height: "14px"
   fact-value-height: "18px"
-  settings-switch-segment-width: "72px"
+  settings-switch-segment-width: "60px"
   timeline-playhead-overhang: "4px"
   timeline-playhead-lead: "6px"
   timeline-tick-bottom-pad: "3px"
@@ -275,9 +278,10 @@ components:
     width: "560px"
     padding: "9px 16px"
   settings-row:
-    height: "56px"
+    height: "48px"
   settings-control:
     width: "320px"
+    height: "30px"
   annunciator-off:
     backgroundColor: "{colors.surface-base}"
     textColor: "{colors.text-disabled}"
@@ -459,6 +463,11 @@ What shows behind the transparent pixels of a picture with alpha. These are part
 - **Checkerboard** (default): 16px squares of **tile light** (`ap-alpha-tile-light` #8c8c8c) and **tile dark** (`ap-alpha-tile-dark` #595959). Mid greys, so neither a light nor a dark edge hides in it, and the dim room stays dim.
 - **Black** (#000000), **White** (#ffffff, pure white so an edge can be checked against it), **Gray** (#808080, half code value).
 
+### Caption colors
+The text colors of plain text captions (SRT, WebVTT, mov_text, converted SCC), set in the CAPTIONS settings. mpv draws them on the picture, so they are picture content, not chrome: the theme does not change them, and the rule that only status colors have a hue does not apply to them. White and yellow are the CEA-608 text colors at full value so a caption reads the same as on a broadcast monitor.
+- **White** (`ap-caption-white` #ffffff, default), **Yellow** (`ap-caption-yellow` #ffff00), or a hex color that the operator types.
+- **Box** (`ap-caption-box` #000000): the BOX behind the text and the OUTLINE color. The opacity setting gives its alpha.
+
 ### Named rules
 **The dark cockpit rule.** With a normal file no red is on screen, and no warn control or mark is on screen. Colored value text appears only where the file gives no value or the player supplied it (a caution value, in `status-warn`). The accent shows focus and items the operator selected to act on. If a screenshot of a good file shows red, a warn control or a warn mark, it is a bug.
 
@@ -487,21 +496,21 @@ What shows behind the transparent pixels of a picture with alpha. These are part
 
 Reference window 1440 × 900; minimum 1280 × 720.
 
-- **Top bar** (48px, `top-bar`): OPEN, CLOSE next to it, file name, file summary, and SETTINGS at the right end. CLOSE uses `status-warn` on hover. With nothing open it reads EXIT and uses `status-error` on hover. A notice such as ONE FILE ONLY shows after the summary in `status-warn` for 10 s. The name and summary take the width between CLOSE and SETTINGS. SETTINGS opens the settings panel under it at every window size; the settings are not in the bar and nothing folds. ANALYZE is not in the bar: it is the first control of the FILE tab, a caret button whose label is centered in the part left of the caret, with `status-warn` on hover. During the jobs the same row shows a spinner, the job name, the percentage and CANCEL.
+- **Top bar** (48px, `top-bar`): OPEN, CLOSE next to it, file name, file summary, and at the right end the caption selector, the alpha view switch, SETTINGS and FULLSCREEN in the corner, 14px apart. CLOSE uses `status-warn` on hover. With nothing open it reads EXIT and uses `status-error` on hover. A notice such as ONE FILE ONLY shows after the summary in `status-warn` for 10 s. The name and summary take the width between CLOSE and SETTINGS. SETTINGS opens the settings panel under it at every window size; the settings are not in the bar and nothing folds. ANALYZE is not in the bar: it is the first control of the FILE tab, a caret button whose label is centered in the part left of the caret, with `status-warn` on hover. During the jobs the same row shows a spinner, the job name, the percentage and CANCEL.
 - **Fact strip** (`fact-strip`, 48px, under the top bar, full width): eight cells on `surface-raised` with 1px `edge-soft` dividers between them and 14px padding at the ends and inside each cell (`fact-cell`). A cell has a caption (`label`, `text-muted`) over a value (`data`, `text`), 4px apart. A tag in the `tag` type sits at the right end of the caption row: `status-warn` for ASSUMED, VFR LIKELY, VFR and HDR · TONE-MAPPED, `text-muted` for ALPHA. Widths at 1280: CODEC fills (186px, with the strip's end padding), then FRAME SIZE 128, FRAME RATE 192, SCAN 144, COLOR 208, AUDIO 184, DURATION 120, BIT RATE 104; at 1440 the spare width goes to CODEC. A value that the header does not give is "--" in `status-warn`; in live mode it is `text-muted`, and in the empty state it is `text-disabled` (the cells are disabled there, with `text-disabled` captions). Hover fills a cell with `surface-hover`; a press opens VIDEO (CODEC, FRAME SIZE, FRAME RATE, SCAN), COLOR, AUDIO or FILE (DURATION, BIT RATE). The picture has no badges.
 - **Scopes** (`scopes`, in the SCOPES tab, and as an overlay at the bottom left of the picture, 320 by 200px at most, inset 14px): the frame is a `surface-base` field with a 1px `edge-soft` border and the control radius, and it follows the theme. Scale numbers and unit words (IRE, CODE) on the frame are `text-muted` in the meter scale type. The plot area is a dark well in both themes, as on a hardware scope (`ap-scope-well` #0b0c0d): its grid and axis lines are 1px `ap-scope-grid` (#34383e), the vectorscope targets are `ap-scope-mark` (#6b727c) boxes, 10px for 100% and 6px for 75%, the skin tone line is a 2px `ap-scope-mark` line, and captions in the well are `ap-scope-text` (#a9b0ba). A COLOR / MONO segment picks the trace. MONO is grey (`ap-meter-hold`, brighter where more pixels land). COLOR: a waveform point takes the mean color of its pixels, the parade and the histogram R, G and B use `ap-scope-red` (#ff6a5c), `ap-scope-green` (#5cd65c) and `ap-scope-blue` (#6b8cff), and a vectorscope point takes the hue of its position. These are picture colors, not status colors, so a red trace is not a warning. Each trace color is lifted to the brightness of `ap-meter-hold` so it reads on the well at 4.5:1 or more.
-- **Settings panel** (`settings-panel`, 560px wide, right-aligned to SETTINGS): an overlay with the menu's rim, radius and shadow. Six rows of at least 56px (`settings-row`) with a 1px `edge-soft` divider under each. The name is at the left (`segment` type), with a body-size secondary line under it where the setting has one. The control sits in a 320px column (`settings-control`): OFF and ON as two 72px segments, SCRUB as two 72px segments (SPEED, QUALITY), ALPHA BACKGROUND as four segments (128, 64, 64 and 64px), AUDIO OUTPUT as a 320px button with the device name and a caret. A long device name wraps and the row grows. The last line is the build in body secondary text. Esc, a press outside, or a press on SETTINGS closes it. The empty state repeats the version under its help line.
+- **Settings panel** (`settings-panel`, 560px wide, under SETTINGS, right-aligned to FULLSCREEN): an overlay with the menu's rim, radius and shadow. Rows of at least 48px (`settings-row`) with a 1px `edge-soft` divider under each. The name is at the left (`segment` type), with a body-size secondary line under it where the setting has one. The control sits in a 320px column (`settings-control`), 30px high with `label` type, smaller than the name so the names lead. CAPTIONS and PLUGINS are sections: 22px of space, then the heading in `button` type, then a 2px `edge` line over its rows. CAPTIONS has a 131px hex field with a 14px swatch at its right end, and an opacity slider with the volume fader's 4px track and 6px handle and its value at the right in `data`. OFF and ON are two 60px segments, SCRUB two 80px segments (SPEED, QUALITY), ALPHA BACKGROUND as four segments (128, 64, 64 and 64px), AUDIO OUTPUT as a 320px button with the device name and a caret. A long device name wraps and the row grows. The last line is the build in body secondary text. Esc, a press outside, or a press on SETTINGS closes it. The empty state repeats the version under its help line.
 - **Left column** (fills): alarm sidebar (168px, left of the video, from the top bar down to the timeline band), video (16:9, letterboxed in black), timeline (60px band, 44px track), transport (80px band, 64px buttons, speed, loop, timecode). The timeline and transport keep the full width of the left column.
 - **Right column** (560px default): audio meters (volume and RESET, all channels with their strip rows, track brackets), loudness readouts (4 cells), tabbed readouts FILE, VIDEO, AUDIO, COLOR, METADATA. A handle on its left edge (8px hit area over the divider) drags the width from 440px to half the window; a double click resets it to 560px. The left column keeps at least 800px (`left-column-min`), so the transport buttons, the timecode and the speed button stay on one row: at the minimum window the column is 480px. The width saves to the settings file.
 - **Right column heights**: the control band (50px) and the loudness section (128px) are fixed. The meter section needs 210px under the control band (bars of at least 120px, `meter-bar-min`, at most 40px wide, `meter-bar-max`) and the tab area needs 220px. Spare height is shared equally between the bars and the tab area.
 - **Live mode**: the timeline band becomes the input bar (LIVE tag, VIDEO IN, MODE, AUDIO IN selectors); their lists open above the band. The transport band has no buttons and no SPEED box, only the readout block with TIME SINCE OPEN as `HH:MM:SS`. The analyze slot is empty.
-- **Empty state**: the regions keep their places. The picture area holds OPEN FILE and OPEN CAMERA (64px), the help line and the version. Fact cells show "--" in `text-disabled`. The sidebar shows NO ALARM. The track has no caps. The transport is disabled, the readout shows "--:--:--:--" and SPEED shows "--". The meter area is blank, loudness cells show "--", and the tab labels are disabled.
+- **Empty state**: the regions keep their places. The picture area holds OPEN FILE, OPEN CAMERA and OPEN STREAM (64px), the help line and the version. Fact cells show "--" in `text-disabled`. The sidebar shows NO ALARM. The track has no caps. The transport is disabled, the readout shows "--:--:--:--" and SPEED shows "--". The meter area is blank, loudness cells show "--", and the tab labels are disabled.
 - **Drop overlay**: the whole window splits into two equal zones, PLAY IN THIS WINDOW and OPEN NEW WINDOW.
-- **Empty state**: OPEN FILE and OPEN CAMERA buttons (64px), one line of help.
+- **Empty state**: OPEN FILE, OPEN CAMERA and OPEN STREAM buttons (64px), one line of help.
 
 Spacing follows the Belay scale at density 2: `space-1` to `space-10` are 2, 4, 7, 9, 14, 16, 18, 22, 28 and 38px. The old 4, 8, 12, 16, 24 map to `space-2`, `space-4`, `space-5`, `space-6` and `space-8` (4, 9, 14, 16, 22px). Meter bars share the column width, 2px apart and at most 40px wide: 16 channels at about 29px each, 32 channels at about 13px each at the default width; a press on a bar only clears its clip light; SOLO, MUTE and MONITOR have their own strip rows.
 
-The vertical rule (`rule-width`, `rule-height`, `rule-gap`) joins the parts of a line in `edge`: the file line in the top bar, the frame rate and its measured rate, track and loudness captions, the alarm list and the build line. It replaces the middle dot. It is drawn, not set in a glyph, because the bundled font has no U+2502. Plain text that cannot hold a drawn rule (hover text, copied text) uses `|`.
+The vertical rule (`rule-width`, `rule-height`, `rule-gap`) joins the parts of a line in `edge`: the file line in the top bar, the frame rate and its measured rate, two tags in a fact cell, track and loudness captions, the alarm list and the build line. It replaces the middle dot. It is drawn, not set in a glyph, because the bundled font has no U+2502. Plain text that cannot hold a drawn rule (hover text, copied text) uses `|`.
 
 The `sizes` map holds the plain sizes that no component owns: the 1px and 2px strokes, the caret, the spinner, and the fixed heights and widths inside the meters, loudness cells, fact strip, settings panel, timeline and bands. `crates/ui/src/theme.rs` has the same values and `theme_matches_design_md` checks them.
 
@@ -542,6 +551,7 @@ Radius 8px (`control`) on buttons, cells and inputs, 10px (`panel`) on menus and
 - **Analyze graph** (`graph`): 220px high (`graph-height`) on `surface-base` with an `edge-soft` outline. The value axis has a 64px label column (`graph-axis-y-width`, Mono 11, `text-muted`), four gridlines in `edge-soft` and the unit at the top left. The time axis has five `HH:MM:SS` labels in a 22px band (`graph-axis-x-height`). Lines are 1.5px greys. The play position is a 1px `text-muted` line. The pointer crosshair is a 1px `text` line pair with a dot, and a box (`surface-raised`, `edge` outline, `data` type) with the stats. It draws over the play line.
 - **Alpha view**: a three-position switch (152 × 36px) at the top right of the picture, 12px in from both edges, shown only for a track with alpha. Its positions are FILL (default), KEY and SPLIT, and the chosen one is latched. A press goes to a position, and the A key goes to the next one. SPLIT splits the picture area into two equal halves, fill left and key right, each letterboxed in black. The key is the alpha as grey: white is opaque, black is transparent.
 - **Fullscreen**: the picture fills the window. The transport band lies over its bottom edge and hides 2 s after the last pointer move. PIN (compact button, 72px wide) hangs over the right end of the band. The meter overlay is the meters section on a see-through panel (`surface-overlay` at 82%) with a 36px strip on top that moves it and holds HIDE. It sits 14px from the window edges in the corner.
+- **Caption selector**: a compact caret button in the top bar, left of the alpha view switch, shown only for a file with caption tracks. It reads CAPTIONS OFF, or CAPTIONS and the track number, at one width, so the C key does not move it. It is latched while captions show and default grey when they are off. Captions and alpha are unusual but not faults, so their controls appear only when they apply and stay neutral. Its menu has OFF, the tracks with the language at the right, and OPEN CAPTION FILE; the choice that applies is latched.
 - **Alpha badge**: the word ALPHA in the 16px button type, in an 88 × 36px box at the top left of the picture, 14px in from both edges. It shows only for a track with alpha and is the only badge on the picture.
 - **Segment** (`segment`): joined buttons that share their edges, 36px high, with the `segment` type and 9px side padding. A segment is as wide as its label or its set width, whichever is more. The chosen segment is latched (`latch` fill and border, `text-on-latch` ink, no accent); the others are default grey. The outer corners have the control radius and the inner corners none. A press on another segment changes the value at once and saves it; a press on the chosen one does nothing. The settings panel uses segments for every switch, and a switch always shows both words, OFF and ON.
 

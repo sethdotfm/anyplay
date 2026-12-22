@@ -92,6 +92,7 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | OUT | O | Set the OUT point at the playhead |
 | Clear the range | X | Send both points back to the ends of the file |
 | LOOP | Shift+L, press | Turn the loop on or off. With a range set, PLAY loops from IN to OUT. With no range it loops the whole file (7.7) |
+| NEXT AUDIO TRACK | T, AUDIO TRACK list | Pick the next audio track, ALL TRACKS after the last, then the first again (6.1). File mode with two or more audio tracks; nothing while ANALYZE runs or in live mode |
 | FULLSCREEN | F, F11, Cmd+Ctrl+F (macOS), button | Go to fullscreen, or leave it. Escape also leaves it. The button is a fullscreen icon in the top bar next to SETTINGS, and at the right end of the fullscreen transport band to leave (7.1) |
 | METERS | M, band button | Hide or show the meter overlay in fullscreen. In fullscreen the transport band has a METERS button (7.1) |
 | PIN | band button | Keep the fullscreen transport band on. A pin icon, latched while pinned (7.1) |
@@ -184,7 +185,7 @@ NDI input comes from a separate helper program, `anyplay-ndi`, that the operator
 
 ### 5.8 Network streams
 
-OPEN STREAM, the third choice under OPEN, shows a panel under the button: a URL field, the choices of the URL's protocol, the RECENT list, and an OPEN STREAM button. Each row has its name at the left, and every field and segment starts at one x. While the URL names no protocol, the panel lists the URL forms it takes, one line each, under the URL field: `srt://host:port` (CALLER), `srt://:port` (LISTENER), `rtsp://user:password@host/path`, `rtmp://host/app/key` and `rtmps://host/app/key`. Esc or a press outside closes it. A URL that cannot open keeps the panel open with one line in the warning color that says why, for example "USE SRT, RTSP, RTMP OR RTMPS.".
+OPEN STREAM, the third choice under OPEN and the third button of the Empty state, shows a panel under the OPEN button: a URL field, the choices of the URL's protocol, the RECENT list, and an OPEN STREAM button. Each row has its name at the left, and every field and segment starts at one x. While the URL names no protocol, the panel lists the URL forms it takes, one line each, under the URL field: `srt://host:port` (CALLER), `srt://:port` (LISTENER), `rtsp://user:password@host/path`, `rtmp://host/app/key` and `rtmps://host/app/key`. Esc or a press outside closes it. A URL that cannot open keeps the panel open with one line in the warning color that says why, for example "USE SRT, RTSP, RTMP OR RTMPS.".
 
 | Protocol | URL | Choices in the panel |
 | --- | --- | --- |
@@ -206,6 +207,14 @@ AnyPlay numbers every channel across all audio tracks from 1, in track order. Th
 
 Both layouts are first-class: many mono tracks (MXF) and one multichannel track (MOV).
 
+**Active track.** One audio track, or ALL TRACKS, plays and is measured: the meters, the loudness cells, MONITOR and ANALYZE all follow it.
+
+- At open: if every audio track is mono and there are two or more (the many-mono case), ALL TRACKS; else the first track with the `default` disposition flag, or the first track if none has it. ALL TRACKS exists only with two or more tracks and is the merge of every track, channels numbered across the tracks as above.
+- With one track active its channels count from 1 (CH 1, CH 2), and only its channels can be routed. With ALL TRACKS a channel of any track can take any route.
+- The operator picks it with the AUDIO TRACK control of the AUDIO tab (7.8), a press on a track heading there, or the T key, which goes to the next track and after ALL TRACKS to the first again. The control and the key work in file mode with two or more tracks. They are off while ANALYZE FILE or ANALYZE RANGE runs, with the hover text "STOP THE JOB TO CHANGE THE TRACK.": a job keeps one answer for one track. In live mode the control is disabled.
+- A change restarts the tap with the new track list (mpv plays through `lavfi-complex`, so `aid` does not pick the sound; with no tap the change sets `aid`). The playhead, play or pause, speed and IN and OUT stay; while paused the player seeks to the same time so the meters fill at once. The meters reset as with RESET (peaks, holds, highest peaks, true peak, clip lights, silent channels), the routes go back to their default for the new channels, and mute and solo clear. Integrated loudness, true peak and loudness range count from the playhead; momentary and short-term show no value until 0.4 s and 3 s of playback fill their windows. Clip and no-signal events already raised stay in the alarm record.
+- The choice lasts for the open file. It is not saved, and a new open picks the default again.
+
 ### 6.2 What each meter shows
 
 For each channel:
@@ -224,7 +233,7 @@ For loudness (EBU R 128): momentary, short-term and integrated loudness in LUFS,
 
 - The loudness source follows the monitor pair. If both channels of the pair are in one track with a stereo or surround layout, the source is that whole track, and the caption names the track.
 - In every other case (mono tracks, a pair across two tracks, a track with no standard layout) the source is the monitor pair itself, and the caption names the two channels.
-- Integrated loudness counts from the last seek, the last change of source, or the last RESET. The loudness scan gives the whole-file value in the AUDIO tab.
+- Integrated loudness counts from the last seek, the last change of source, the last change of the active track (6.1), or the last RESET. The loudness scan gives the whole-file value in the AUDIO tab. The caption names the active track by its number in the file ("LOUDNESS · TRACK 2 · STEREO").
 - With a range (section 4.3), integrated loudness and true peak count only audio between IN and OUT. They clear when a point moves and at each pass through IN, so at OUT the cells hold the values for one full pass of the range. During a pass they cover IN to the playhead. With the loop off, the cells keep the values of the pass after the play runs through OUT. A point move or a play across IN restarts the loudness stages (the sound drops for a moment). A seek or a loop wrap restarts them already.
 
 The scale goes from 0 to -60 dBFS with marks at 0, -6, -12, -20, -30, -40 and -60, as in the design mock.
@@ -281,13 +290,14 @@ This section says what each region does. It does not repeat the values in DESIGN
 - In fullscreen the meters float over the picture with no tabs and no loudness band. The overlay starts at the top left. The operator moves it by its top strip, which shows grip dots centered on the overlay's whole width. The overlay follows the pointer in the same frame, and when it is let go within 48 px of a corner it glides the last pixels into that corner. It stays above the transport band, so no corner is under the band. HIDE fades it out. M or the METERS button in the band brings it back. A grip on its bottom edge, at the side that faces the middle of the picture, sizes it: a drag toward the middle grows it, the overlay's own corner stays put and it keeps its snap, it is never smaller than its default size, which is already as compact as the meters for its channel count lay out, nor larger than the area above the band, and a double click on the grip goes back to the default size.
 - The scope overlay (7.16) floats in fullscreen the same way, in the same frame: the overlay surface with its rim and soft shadow, the strip with grip dots, the drag, the corner snap with the glide, the resize grip, and HIDE. Its smallest size is 200 x 156 px for each scope that is on, side by side. S or the SCOPES button shows and hides it. It starts in the top left, or in the top right while the meters are there. The two overlays never share a corner: an overlay that would snap into the corner of the other shown one takes the next free corner clockwise, and when both show in one corner the scope moves on. A hidden overlay holds no corner and bins no frame.
 - The area around the video in the windowed picture region is a mid-dark grey, and the video sits on it with no outline. Fullscreen keeps a black surround.
+- Captions do not zoom or pan. They keep the place and size that they have at fit, also a cue with its own position (a patch of mpv, `deps/patches`).
 - The zoom applies to the plain picture and to each alpha view. It goes back to fit when a file opens or closes. It is not saved.
 
 ### 7.2 Regions
 
 | Region | Holds |
 | --- | --- |
-| Top bar | 48 px. OPEN, CLOSE (EXIT with nothing open), file or camera name, one-line summary, then at the right ALPHA VIEW (only for a track with alpha), FULLSCREEN and SETTINGS |
+| Top bar | 48 px. OPEN, CLOSE (EXIT with nothing open), file or camera name, one-line summary, then at the right the caption selector (only for a file with caption tracks), ALPHA VIEW (only for a track with alpha), SETTINGS, and FULLSCREEN in the corner |
 | Fact strip | 48 px, full width, under the top bar. Eight cells of header facts. Section 7.9 |
 | Alarm sidebar | A column between the left window edge and the picture, from the top bar down to the timeline band. Section 7.4 |
 | Picture | The video, letterboxed and never stretched. The only overlays are the safe-area guides (7.17), the error text and the zoom minimap |
@@ -295,7 +305,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 | Transport band | Transport buttons, timecode readout, speed readout |
 | Right column | Meters with the volume fader, RESET and the channel strip, loudness cells, tabbed readouts |
 
-In the Empty state the picture area shows OPEN FILE, OPEN CAMERA and one line of help. The other regions keep their place and show as disabled, so that the layout does not move on open.
+In the Empty state the picture area shows OPEN FILE, OPEN CAMERA, OPEN STREAM and one line of help. OPEN STREAM opens the panel of section 5.8 under the OPEN button. The other regions keep their place and show as disabled, so that the layout does not move on open.
 
 The right column has a drag handle on its left edge. The operator drags it to set the column width, from 440 px to half the window, and the left column always keeps 800 px so the transport stays on one row. The default is 560 px (480 px at the 1280 px minimum window). A double click on the handle resets the default. The width saves to the settings file at the end of the drag and comes back at the next start. In the right column the loudness section stays one row; the tab area and the meter bars each have a minimum height (180 px of tab content, 120 px of bar), and the height left over is shared in equal parts between them.
 
@@ -346,7 +356,7 @@ Alt+1 to Alt+9 and Alt+0 (Option on macOS) toggle solo on channels 1 to 10. The 
 
 Each bar is at most 40 px wide (`meter-bar-max`) and 2 px from the next, so two channels do not become two wide slabs. The scale column has "dBFS" at its left on the bottom line, and its labels do not touch at the 120 px minimum bar height. The track bracket sits 4 px under the strip.
 
-Each channel shows the items that DESIGN.md lists for a meter channel and the channel strip. Brackets group the channels of one track and name it, for example "TRACK 2 · 5.1". Mono tracks that are next to each other share one bracket, for example "TRACKS 1-16 · MONO".
+Each channel shows the items that DESIGN.md lists for a meter channel and the channel strip. Brackets group the channels of one track and name it, for example "TRACK 2 · 5.1". Mono tracks that are next to each other share one bracket, for example "TRACKS 1-16 · MONO". The meters show the active track (6.1): with one track active, its bracket keeps the track's number in the file.
 
 When the file or the live input has no audio, the meter area shows "NO AUDIO" in grey secondary text, centred, with no bars and no strip. The fader and RESET are disabled, the loudness cells show no value, and the fault strip shows nothing for it.
 
@@ -389,15 +399,15 @@ The loudness section is 128 px high. At the 440 px minimum column the longest li
 
 ### 7.8 Tabs
 
-Six tabs: FILE, VIDEO, AUDIO, COLOR, METADATA, SCOPES. They are a strip 40 px high with a 1 px divider under it. Each tab is as wide as its label plus 10 px each side, and the spare width is shared equally, so all six labels show in full down to the minimum right column of 440 px. The selected tab has white text and a 2 px white line on its bottom edge. In live mode FILE is disabled and the VIDEO tab shows. A value that the header probe cannot give shows "NOT IN HEADER". Values from ANALYZE FILE have the caption "ANALYZED". Values from ANALYZE RANGE have the caption "ANALYZED · IN 01:10:00:00 TO OUT 01:20:00:00", with the two file timecodes of the range that was read.
+Six tabs: FILE, VIDEO, AUDIO, COLOR, METADATA, SCOPES. They are a strip 40 px high with a 1 px divider under it. Each tab is as wide as its label plus 10 px each side, and the spare width is shared equally, so all six labels show in full down to the minimum right column of 440 px. The selected tab has white text and a 2 px white line on its bottom edge. In live mode FILE is disabled and the VIDEO tab shows. A value that the header probe cannot give shows "NOT IN HEADER". Values from ANALYZE FILE have the caption "ANALYZED". Values from ANALYZE RANGE have the caption "ANALYZED · IN 01:10:00:00 TO OUT 01:20:00:00", with the two file timecodes of the range that was read. With audio the caption also names the active track that the run measured ("ANALYZED · TRACK 2", "ANALYZED · ALL TRACKS", "ANALYZED · TRACK 2 · IN 01:10:00:00 TO OUT 01:20:00:00"), and the results keep that name after a change of the active track.
 
 **FILE.** NAME (the full file name, wrapped and right-aligned when it is long), container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. The ANALYZE button is the first control of this tab (section 7.3). After the packet scan: SMOOTH and the bit rate graph (one value for each second, for each track; section 8), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
 
 For a photo, the FILE tab also has the PHOTO group: MAKE, MODEL, LENS, ISO, SHUTTER, APERTURE, FOCAL LENGTH, CAPTURE TIME, RAW SIZE (the sensor size before the develop) and BIT DEPTH (section 4.1).
 
-**VIDEO.** For each video track: codec, profile, level, frame size, pixel aspect (SAR), display aspect (DAR), frame rate, frame rate type (CFR, or "VFR LIKELY" when the two header rates differ, or the measured fact after a packet scan), scan (progressive, or interlaced with field order), bit rate of the track, pixel format. After ANALYZE: the active picture and its bars (section 7.17). A CHECK row with ASPECT CONFLICT shows in amber when the header's DAR and the frame size with the SAR disagree by more than 1%. Then decode (SOFTWARE, or HARDWARE with the decoder name), then two rows for lost frames. FRAMES MISSING IN FILE is the count from the packet scan (NOT ANALYZED before ANALYZE FILE, in the caution color above 0). PLAYER DROPPED FRAMES is the count of frames that mpv dropped since the last RESET (always grey). The two counts never share a row, because the first is a reason to reject the file and the second is not.
+**VIDEO.** For each video track: codec, profile, level, frame size, pixel aspect (SAR), display aspect (DAR), frame rate, frame rate type (CFR, or "VFR LIKELY" when the two header rates differ, or the measured fact after a packet scan), scan (progressive, or interlaced with field order), bit rate of the track, pixel format. After ANALYZE: the active picture and its bars (section 7.17). A CHECK row with ASPECT CONFLICT shows in amber when the header's DAR and the frame size with the SAR disagree by more than 1%. Then decode (SOFTWARE, or HARDWARE with the decoder name), then two rows for lost frames. FRAMES MISSING IN FILE is the count from the packet scan (NOT ANALYZED before ANALYZE FILE, in the caution color above 0). PLAYER DROPPED FRAMES is the count of frames that mpv dropped since the last RESET (always grey). The two counts never share a row, because the first is a reason to reject the file and the second is not. The CAPTIONS section (7.18) ends the tab.
 
-**AUDIO.** For each audio track: codec, sample rate, bit depth, channel count, layout, bit rate of the track. After the loudness scan: for each channel the whole-file sample peak and whether it has signal, and for each loudness source the integrated loudness, loudness range and true peak. SMOOTH and two graphs follow (section 8): the sample peak of each channel over time (dBFS) and the momentary loudness of each source over time (LUFS), one line each (section 8).
+**AUDIO.** At the top, when the file has two or more audio tracks, the AUDIO TRACK row (36 px) with a 320 px button that shows the active track and a caret, and opens the list under it: one row for each track ("TRACK 2 · FRANCAIS · 2 CH") and ALL TRACKS at the end (6.1). Then one block for each audio track. Its heading is "TRACK 2 · FRANCAIS" (the title tag, else the English language name, else the number only); the active track's heading is latched, and a press on another heading picks that track. Rows: TITLE (only the `title` tag; `--` in grey without one, as MOV's `handler_name` is not a title), LANGUAGE ("eng · English" from the ISO 639 table; no tag, an empty tag or `und` is UNDEFINED in amber; a code not in the table shows the code and UNKNOWN CODE in amber), codec, sample rate, bit depth, channel count, layout, bit rate of the track, DEFAULT and FORCED (YES or NO, from the disposition). A run of 4 or more adjacent mono tracks with the same codec, sample rate, bit depth and language is one group, never reordered: its heading is "TRACKS 1 TO 16 · 16 x MONO PCM 24 bit 48 kHz" and it has one row for each track ("TRACK 5", "MONO · UNDEFINED"). A group of 8 or more starts closed, a press on its heading opens or closes it, and the active track's row shows also when it is closed. After the loudness scan, which runs on the active track: for each channel the whole-file sample peak and whether it has signal, and for each loudness source the integrated loudness, loudness range and true peak. SMOOTH and two graphs follow (section 8): the sample peak of each channel over time (dBFS) and the momentary loudness of each source over time (LUFS), one line each (section 8).
 
 **COLOR.** One row for each value. Each row shows what the file says and, if the tag is not set, what the player used.
 
@@ -426,18 +436,19 @@ A strip of eight cells, 48 px high, under the top bar. A cell has a caption over
 
 | Cell | Value | Tags | A press opens |
 | --- | --- | --- | --- |
-| CODEC | Short name from a fixed table in `anyplay-probe`, at most 20 characters ("ProRes 422 HQ"). A codec not in the table shows its ffprobe name in capitals | ALPHA when the track has alpha (grey) | VIDEO |
+| CODEC | Short name from a fixed table in `anyplay-probe`, at most 20 characters ("ProRes 422 HQ"). A codec not in the table shows its ffprobe name in capitals | ALPHA when the track has alpha (grey). CC 3 with the count of caption tracks (grey, hidden at 0); a press on it opens VIDEO at CAPTIONS | VIDEO |
 | FRAME SIZE | "1920×1080" | The display aspect ("16:9", grey), or CONFLICT (amber) when the header's DAR and the frame size with the SAR disagree | VIDEO |
 | FRAME RATE | "25 fps". While a file plays forward at up to 2x, the measured display rate follows ("25 fps · 25.0"), in grey. The measured rate is the nominal rate times the speed, less the frames dropped in about the last 1 s (mpv's output and decoder drop counters, without drops from a seek). mpv's `estimated-display-fps` is not used: it exists only in display-sync mode, and files play with `video-sync=audio`. It turns red, with the tag SLOW, when it stays more than 2% under the nominal rate times the speed for more than 1 s. Paused, stopped, shuttled and live: the nominal rate only | VFR LIKELY or VFR (amber), SLOW (red) | VIDEO |
 | SCAN | PROGRESSIVE, or INTERLACED TFF or BFF | | VIDEO |
 | COLOR | Primaries, range and SDR or HDR ("BT.709 LIMITED SDR") | ASSUMED when the player chose a value, HDR · TONE-MAPPED for PQ or HLG (amber) | COLOR |
-| AUDIO | Channels of all tracks, sample rate and bit depth of the first track ("16 CH 48 kHz 24 bit"), or NO AUDIO | | AUDIO |
+| AUDIO | One track: channels, sample rate and bit depth ("2 CH 48 kHz 24 bit"). Two or more: the active track and its channels and rate ("T2 · 2 CH 48 kHz", "ALL · 16 CH 48 kHz", at most 18 characters), with the AUDIO TRACK list row of the active track as hover text. NO AUDIO without audio | "2 TRACKS" with two or more audio tracks (grey) | AUDIO |
 | DURATION | Timecode from zero ("00:02:00:00"), or HH:MM:SS.t when the header gives no frame rate | | FILE |
 | BIT RATE | "184 Mb/s" | | FILE |
 
 - A value that the header does not give shows "--" in the caution color. In live mode and in the Empty state no header exists, and "--" is grey. In the Empty state the cells are disabled.
 - After ANALYZE FILE a cell shows the analyzed value (the VFR tag from the packet scan, and the mean bit rate when the header gives none). ANALYZE RANGE does not change the strip, because the strip describes the file.
 - Widths at 1280: FRAME SIZE 112, FRAME RATE 192, SCAN 144, COLOR 208, AUDIO 184, DURATION 120, BIT RATE 104, and CODEC the rest. At wider windows the spare width goes to CODEC. A cell never cuts its value.
+- A vertical rule divides two tags in one cell, for example ALPHA and CC 2.
 - A tag that does not fit beside its caption is left out, except a caution word or SLOW. A narrow cell (FRAME SIZE) lets the first tag use 11 px of the right padding, so the DAR does not meet the caption.
 - The picture has no badges. The tags above are the only place that shows the color assumptions and the HDR state, besides the COLOR tab.
 
@@ -471,7 +482,7 @@ One SETTINGS button in the top bar (section 7.3) opens one panel under it, 560 p
 
 **Escape.** One rule in the shell: each press of Esc closes the topmost open layer and no other. From top to bottom the layers are the shortcuts panel, the ANALYZE menu, the OPEN menu, the lists inside the settings panel (AUDIO OUTPUT, OUTPUT, LOUDNESS TARGET) and the settings panel.
 
-The panel has one row for each setting. The name is at the left and its state is at the right, so the operator sees both without a press. The last line of the panel is the build: "AnyPlay 0.1.0 · a1b2c3d · 2026-12-01", with "UNKNOWN BUILD" in place of the commit and date for a build with no git (a source zip).  The Empty state does not show the version.
+The panel has one row for each setting. CAPTIONS, PLUGINS and PORTABLE are sections at the end, each under a heading in larger type with a strong line. The rows of CAPTIONS are POSITION, SIZE, TEXT, BOX and OUTLINE. The panel scrolls inside the window when it is taller than the space under the top bar. The name is at the left and its state is at the right, so the operator sees both without a press. The last line of the panel is the build: "AnyPlay 0.1.0 · a1b2c3d · 2026-12-01", with "UNKNOWN BUILD" in place of the commit and date for a build with no git (a source zip).  The Empty state does not show the version.
 
 | Setting | Control | Default | Effect |
 | --- | --- | --- | --- |
@@ -487,7 +498,10 @@ The panel has one row for each setting. The name is at the left and its state is
 | Install DeckLink plugin | OFF and ON, with the state at the right | Off | ON downloads the DeckLink helper and installs it. OFF removes it. See section 5.5 |
 | Output | A button with the output and mode, and a caret | NO OUTPUT | Sends playback to a DeckLink card. Shows only while the plugin is installed |
 | Loudness target | A button with the choice and a caret: NONE, EBU R128, ATSC A/85, STREAMING -14 LUFS, STREAMING -16 LUFS, CUSTOM | NONE | The target of section 6.2. CUSTOM adds three rows, INTEGRATED, TOLERANCE and TRUE PEAK LIMIT, each with - and + around its value. A press changes it by 0.5. INTEGRATED goes from -70 to 0 LUFS, TOLERANCE from 0 to 10 LU, TRUE PEAK LIMIT from -20 to 0 dBTP |
-| Portable settings | MAKE PORTABLE and ? | Off | The last row. MAKE PORTABLE makes the folder of section 13.1, copies the settings and the LUT files into it, and uses it at once. The row then shows ON and the path. ? opens and closes a help text under the row, with the path that the button uses. A failure shows its reason in the caution color and changes nothing |
+| Position | FILE, BOTTOM and TOP | File | FILE keeps the positions that the file gives, 608/708 included. BOTTOM and TOP put every text caption there, inside title safe (`sub-margin-x` and `sub-margin-y` of 5% of the picture). Applies at once |
+| Size | S, M, L and XL, four joined segments | M | mpv `sub-scale` 0.75, 1, 1.5 and 2. Applies at once |
+| Text, Box, Outline | TEXT: WHITE, YELLOW and HEX, then a field for the hex color (`#RRGGBB`) with a swatch. BOX: OFF and ON, then a slider for its opacity, 0 to 100% in steps of 5. OUTLINE: OFF and ON | White, box on at 75%, outline on | The look of a plain text caption. A color typed in the field applies when it has six digits, and selects HEX. Text that is not a color goes back to the saved one. The settings file keeps the hex color, also while WHITE or YELLOW is in use. ASS keeps its own styles, and a bitmap track (DVD, PGS, DVB) is an image, so these rows and SIZE do not change it. Applies at once |
+| Portable settings | MAKE PORTABLE and ? | Off | The only row of PORTABLE, the last section. MAKE PORTABLE makes the folder of section 13.1, copies the settings and the LUT files into it, and uses it at once. The row then shows ON and the path. ? opens and closes a help text under the row, with the path that the button uses. A failure shows its reason in the caution color and changes nothing |
 
 **Scrub and backward play.** The seeks of a drag and of a backward play go out one at a time: the newest target waits until mpv shows the picture of the seek in flight, and older targets are dropped. A seek in flight is never cancelled by a later drag step, because a seek of a long GOP at 4K takes longer than a step and would never show a picture. The release (and a click) does replace a drag step still in flight. Budgets are in section 11. Backward play stays a chain of exact seeks: `play-direction=backward` of mpv does not play a long GOP (no picture in 2 s on a 250-frame GOP, 600 MB of RSS). To keep the chain fast: the demuxer back cache grows to two GOPs of packets during a backward play (from the video bitrate, never above 256 MB) and goes back to 16 MB when it ends; when a packet scan gives the GOP length, a chase target more than one GOP from the seek in flight replaces that seek; and above 2x, once an exact chase seek of the file takes over 100 ms, the chase seeks to keyframes and shows what lands, as a shuttle does, and a stop then seeks once to the exact frame of the playhead. mpv's reverse play stays in the code for measurement only, used when one decoded GOP fits 1 GB.
 
@@ -534,6 +548,15 @@ Every label comes from this table, from the field names in section 7.8, from the
 | KEY | The alpha shown as grey: white is opaque, black is transparent | Matte, mask |
 | PORTABLE | The settings are in a folder beside the app | Export, sync |
 | LUT, LOAD, CLEAR | LOAD reads a .cube file as the LUT. CLEAR takes the LUT off | Import, reset |
+| CAPTIONS | The caption tracks of a file, and the setting that shows them | Subtitles, CC (alone) |
+| CUE | One timed caption | Subtitle, event, line |
+| SHOW | Make visible on the picture | Display, enable |
+| SOURCE | The file a sidecar caption track comes from | Origin, path |
+| CHANNEL, SERVICE | The 608 caption channel (CC1 to CC4), and the 708 caption service (SERVICE 1 to 6). CHANNEL is a caption channel only in the CAPTIONS section | Field, stream |
+| DEFAULT, FORCED | The disposition flags of a track: the file asks to show it first, or to show it always | Preferred, burned |
+| UNDEFINED | The file gives no language for the track (`und`, empty or missing) | Unknown, none |
+| UNKNOWN CODE | The language code is not in the ISO 639 table | Invalid, bad |
+| NOT SUPPORTED | The player cannot decode this track | Unknown, failed |
 
 The word list in `crates/ui/approved_words.txt` starts from this table. A person with the ASD-STE100 dictionary reviews it once before release (Open question 8).
 
@@ -554,7 +577,7 @@ A video track has alpha when the header probe gives a pixel format with an alpha
 
 - The CODEC cell of the fact strip shows the tag "ALPHA" (7.9).
 - The picture has no badge: the tag in the fact strip is the only sign of alpha, so nothing on the picture looks like a button.
-- The ALPHA VIEW switch shows in the top bar, at the right, before FULLSCREEN and SETTINGS. The name and the summary give up the width that it takes. It has three positions, FILL, KEY and SPLIT, and the chosen one is latched. A press on a position goes there. It is hidden for a track without alpha and for a picture with error text.
+- The ALPHA VIEW switch shows in the top bar, at the right, before SETTINGS and FULLSCREEN. The name and the summary give up the width that it takes. It has three positions, FILL, KEY and SPLIT, and the chosen one is latched. A press on a position goes there. It is hidden for a track without alpha and for a picture with error text.
 - The A key goes to the next position from anywhere. It waits while the settings sheet or the drop overlay is open. Fullscreen hides the top bar, so there the A key shows a short notice that names the new view (`ALPHA VIEW: KEY`) for 2 s, centered just above the transport band.
 
 | View | Picture |
@@ -590,6 +613,27 @@ The SCOPES tab (7.8) shows the scopes of the picture that the operator sees. The
 - Field order shows in the SCAN row: PROGRESSIVE, or INTERLACED TFF or BFF. A header with two field orders that disagree is a caution (FIELD ORDER CONFLICT in the CHECK row). The probe gives the test (`field_order_conflict`). The header probe alone gives one value, so the row shows only when a second source supplies the other value.
 - ANALYZE runs the `bbox` filter (cropdetect is GPL-only in FFmpeg) over 30 frames from the middle of the file, after the packet scan and in the same job thread, so the job count does not change. It gives the active picture (width × height) and the bars (TOP, BOTTOM, LEFT, RIGHT in frame pixels, or NONE) in the VIDEO tab. A failed step leaves the rows out. It does not fail the analysis. The step ends at once on CANCEL and on close.
 - The safe-area guides are two frames drawn over the video: ACTION SAFE at 90% and TITLE SAFE at 80% of its width and height. The G key toggles them. They are off at start, are not saved, and are hidden for a picture with error text and while the drop overlay or the sheet is open. They need no bar, row or control.
+
+### 7.18 Captions
+
+AnyPlay shows the captions of a file on the picture. The captions are the picture's own content, so they are not an overlay.
+
+| Kind | Source |
+| --- | --- |
+| Embedded CEA-608/708 | A/53 data in H.264, HEVC and MPEG-2 video. mpv makes a track of it when the decoder finds the data in a frame, so only a stream that carries it gets one. It appears after the first frames, not at open, because the header probe cannot see it. `sub-create-cc-track` stays off: it would add an empty track to every video stream at open |
+| Container text | mov_text (MP4, MOV), SRT (Matroska), ASS and SSA, WebVTT. libass draws it with the bundled Atkinson Hyperlegible Next (`sub-fonts-dir`, `sub-font`), so no system font is looked up |
+| Container bitmap | DVD, PGS and DVB, drawn as images |
+| Sidecar | A `.srt`, `.vtt`, `.ass` or `.scc` file with the same base name in the same folder, in that order. It loads at open. mpv's own search (`sub-auto`) stays off, so the rule is in one tested place in `app` |
+| OPEN CAPTION FILE | A caption file that the operator picks. It becomes a track named by its file, and it shows |
+
+- A file with captions opens with them on. The C key shows or hides the captions, until the next open. Shift+C picks the next track, and after the last track it goes to OFF. Both work in file mode only. In live mode there are no caption tracks: the keys do nothing, and the caption selector, the CAPTIONS section and the CC tag are hidden.
+- A change shows on the picture at once, also when paused. Selecting a track while the captions are off turns them on.
+- The caption selector is in the top bar, left of ALPHA VIEW. It shows only for a file with caption tracks, and not with error text. Its button reads CAPTIONS OFF, or CAPTIONS and the number of the track that shows, and keeps one width. It is latched while captions show, because they change the picture that the operator checks; it has no caution color, because that is a choice and not a fault. It opens a menu: OFF, one row for each track with its number, short name and language (when the file gives one), and OPEN CAPTION FILE. The choice that applies is latched.
+- The CAPTIONS section of the VIDEO tab has the facts of each track and no selector. Each track has a heading with its number and short name ("CAPTIONS 1  CC1", "CAPTIONS 2  SRT"), then the rows FORMAT, LANGUAGE, CHANNEL (CC1 to CC4) or SERVICE (708), DEFAULT, FORCED, SOURCE (a sidecar's file name), CUES, FIRST CUE and LAST CUE. The button OPEN CAPTION FILE ends the section, so a file with no captions can get one.
+- FORMAT is one of CEA-608, CEA-708, SRT, MOV TEXT, ASS, WEBVTT, SCC, DVD BITMAP, PGS BITMAP and DVB BITMAP. A track the player cannot decode shows its codec with NOT SUPPORTED.
+- LANGUAGE is the ISO 639 code and its English name ("eng" and "English"). A missing tag, `und` or an empty value shows UNDEFINED. A code that is not in the table shows the code with UNKNOWN CODE. `zxx` is a value (No linguistic content), not a caution.
+- CUES, FIRST CUE and LAST CUE are NOT IN HEADER until ANALYZE FILE. Then the packet scan counts the subtitle packets that carry text (an empty mov_text sample is not a cue, and a bitmap packet is a cue), and the first and last cue are file timecode, under the caption ANALYZED. A track with no cues shows 0 with NO CUES. A 608/708 track or a sidecar is not in the packet scan, so its cue rows stay NOT IN HEADER.
+- Close frees the sidecar tracks and the 608 track with the core.
 
 ## 8. Jobs
 
@@ -650,7 +694,7 @@ The "~" mark on an approximate frame number is grey. It is not a fault.
 
 ### Caution values
 
-A word that stands in place of a value, or that says the player supplied or doubts the value, shows in the caution color (`status-warn`) in the fact strip, the tabs and the readout caption. The words are NOT SET, NOT IN HEADER, STATS NOT AVAILABLE, TIMECODE NOT SET, ASSUMED, VFR LIKELY, VFR, TONE-MAPPED TO SDR, HDR · TONE-MAPPED and DISPLAY CORRECTION ON. One function in `crates/ui/src/caution.rs` holds the list. NONE, NO AUDIO, real values, the "~" mark and "--" in live mode or the Empty state keep their normal color. A caution value adds no entry to the alarm sidebar; only the states in the table above do.
+A word that stands in place of a value, or that says the player supplied or doubts the value, shows in the caution color (`status-warn`) in the fact strip, the tabs and the readout caption. The words are NOT SET, NOT IN HEADER, STATS NOT AVAILABLE, TIMECODE NOT SET, ASSUMED, VFR LIKELY, VFR, TONE-MAPPED TO SDR, HDR · TONE-MAPPED, DISPLAY CORRECTION ON, and for captions NO CUES, NOT SUPPORTED, UNDEFINED and UNKNOWN CODE. One function in `crates/ui/src/caution.rs` holds the list. NONE, NO AUDIO, real values, the "~" mark and "--" in live mode or the Empty state keep their normal color. A caution value adds no entry to the alarm sidebar; only the states in the table above do.
 
 ### 9.1 Fault events
 
@@ -783,7 +827,7 @@ The file has two parts. The top level holds the values that go with the file. `c
 
 | Goes with the file | Stays with each computer |
 | --- | --- |
-| Play on open, color correction, alpha background, alpha view, scrub, smoothing, ballistics, theme, loudness target and its CUSTOM values, recent streams, the `LUTs` folder | Hardware decode, audio output, card output, plugins, right column width, meter height, cameras, recent files |
+| Play on open, color correction, alpha background, alpha view, scrub, smoothing, ballistics, theme, captions, loudness target and its CUSTOM values, recent streams, the `LUTs` folder | Hardware decode, audio output, card output, plugins, right column width, meter height, cameras, recent files |
 
 A new setting goes in one of the two parts. A device, a path, a screen size or an installed program is for one computer; any other choice goes with the file. A file from before has everything at the top level: the first computer that saves it takes those values into its section. A save changes only the values that this version knows, so the settings of a newer version stay in the file.
 
@@ -815,7 +859,6 @@ Test media is generated by `cargo xtask gen-media` and is not in git (ADR 0010).
 - Playlists.
 - Vendor binary metadata.
 - HDR output, waveform monitor, vectorscope, histogram.
-- Subtitles and captions.
 - Codecs outside section 2 (AV1, MPEG-2 and others).
 - Image sequences.
 - Network streams other than SRT, RTSP, RTMP and RTMPS (for example HLS and DASH; NDI is section 5.7), and RTSP or RTMP sign-in other than a user and password in the URL.

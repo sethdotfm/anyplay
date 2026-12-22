@@ -10,9 +10,10 @@ use anyplay_stream::{RecentUrls, StreamSpec};
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AlphaBackground, AlphaView, Ballistics, CustomTarget, Decklink, LoudnessTargetKind, Ndi,
-    PluginState, PortableState, PortableView, ScrubMode, Selector, Settings as UiSettings,
-    Smoothing,
+    AlphaBackground, AlphaView, Ballistics, CaptionColor, CaptionPosition, CaptionSettings,
+    CaptionSize, CustomTarget, Decklink, LoudnessTargetKind, Ndi, PluginState, PortableState,
+    PortableView, ScrubMode, Selector, Settings as UiSettings, Smoothing, hex_color_text,
+    parse_hex_color,
 };
 use anyplay_ui::theme::ThemeSetting;
 use serde_json::{Map, Value, json};
@@ -59,6 +60,8 @@ pub struct Settings {
     pub recent_streams: Vec<String>,
     /// The files that opened, newest first, as full paths. At most `RECENT_FILES`.
     pub recent_files: Vec<String>,
+    /// The CAPTIONS section. Applies at once.
+    pub captions: CaptionSettings,
 }
 
 /// The length of the recent file list in the settings file and in the OPEN menu's source.
@@ -151,6 +154,82 @@ fn loudness_target_word(k: LoudnessTargetKind) -> &'static str {
 }
 
 /// A value of the file that is not a whole number in `range` keeps the default.
+fn caption_size_word(v: CaptionSize) -> &'static str {
+    match v {
+        CaptionSize::S => "s",
+        CaptionSize::M => "m",
+        CaptionSize::L => "l",
+        CaptionSize::Xl => "xl",
+    }
+}
+
+fn caption_color_word(v: CaptionColor) -> &'static str {
+    match v {
+        CaptionColor::White => "white",
+        CaptionColor::Yellow => "yellow",
+        CaptionColor::Hex => "hex",
+    }
+}
+
+fn caption_position_word(v: CaptionPosition) -> &'static str {
+    match v {
+        CaptionPosition::File => "file",
+        CaptionPosition::Bottom => "bottom",
+        CaptionPosition::Top => "top",
+    }
+}
+
+/// Each value of the group that is missing or damaged keeps its default.
+fn captions_from_json(v: Option<&Value>) -> CaptionSettings {
+    let d = CaptionSettings::default();
+    let Some(v) = v else {
+        return d;
+    };
+    let flag = |k: &str, default: bool| v.get(k).and_then(Value::as_bool).unwrap_or(default);
+    fn word<T: Copy>(v: &Value, k: &str, all: &[T], name: fn(T) -> &'static str, d: T) -> T {
+        v.get(k)
+            .and_then(Value::as_str)
+            .and_then(|w| all.iter().copied().find(|x| name(*x) == w))
+            .unwrap_or(d)
+    }
+    CaptionSettings {
+        size: word(v, "size", &CaptionSize::ALL, caption_size_word, d.size),
+        text: word(v, "text", &CaptionColor::ALL, caption_color_word, d.text),
+        box_on: flag("box", d.box_on),
+        hex: v
+            .get("hex")
+            .and_then(Value::as_str)
+            .and_then(parse_hex_color)
+            .unwrap_or(d.hex),
+        box_opacity: v
+            .get("box_opacity")
+            .and_then(Value::as_u64)
+            .and_then(|n| u8::try_from(n).ok())
+            .filter(|n| *n <= 100)
+            .unwrap_or(d.box_opacity),
+        outline: flag("outline", d.outline),
+        position: word(
+            v,
+            "position",
+            &CaptionPosition::ALL,
+            caption_position_word,
+            d.position,
+        ),
+    }
+}
+
+fn captions_to_json(c: &CaptionSettings) -> Value {
+    json!({
+        "size": caption_size_word(c.size),
+        "text": caption_color_word(c.text),
+        "box": c.box_on,
+        "hex": hex_color_text(c.hex),
+        "box_opacity": c.box_opacity,
+        "outline": c.outline,
+        "position": caption_position_word(c.position),
+    })
+}
+
 fn tenths(v: &Value, key: &str, range: (i32, i32), default: i32) -> i32 {
     v.get(key)
         .and_then(Value::as_i64)
@@ -270,6 +349,7 @@ impl Settings {
                 })
                 .unwrap_or_default(),
             custom_target: custom_target_from_json(v.get("custom_target")),
+            captions: captions_from_json(v.get("captions")),
             recent_streams: RecentUrls::from_saved(
                 v.get("recent_streams")
                     .and_then(Value::as_array)
@@ -316,6 +396,7 @@ impl Settings {
                 "true_peak_tenths": self.custom_target.true_peak_tenths,
             },
             "recent_streams": self.recent_streams,
+            "captions": captions_to_json(&self.captions),
         })
     }
 
@@ -393,6 +474,7 @@ impl Settings {
             // The index means a row of the helper's list, which `apply_output` has.
             Setting::Output(_) => {}
             Setting::LoudnessTarget(k) => self.loudness_target = k,
+            Setting::Captions(c) => self.captions = c,
             Setting::CustomTarget(c) => {
                 self.custom_target = CustomTarget {
                     integrated_tenths: c.integrated_tenths.clamp(
@@ -435,6 +517,10 @@ impl Settings {
         {
             o.extra.push(("audio-device".into(), name.clone()));
         }
+        o.extra.extend(crate::captions::mpv_options(
+            &self.captions,
+            crate::captions::fonts_dir().as_deref(),
+        ));
         o
     }
 
@@ -493,6 +579,7 @@ impl Settings {
             loudness_target: self.loudness_target,
             custom_target: self.custom_target,
             portable: PortableView::default(),
+            captions: self.captions,
         }
     }
 }
@@ -747,19 +834,10 @@ impl Store {
     /// computers' sections stay. Writes a temporary file beside the target and renames it, so a
     /// reader or a crash never sees half a file.
     pub fn save(&self, settings: &Settings, memory: &Memory) -> io::Result<()> {
-        let mut file = self.read()?;
-        let disk = Value::Object(file.clone());
+        let mut disk = Value::Object(self.read()?);
         let read_as = Settings::from_json(&disk, self.own(&disk)).shared_json();
-        for (k, new) in object(settings.shared_json()) {
-            // A word of a newer version reads as the default here. It stays until the operator
-            // picks another. Only words: a list is always written, because loading cleans it.
-            let keep = new.is_string()
-                && read_as.get(&k) == Some(&new)
-                && disk.get(&k).is_some_and(Value::is_string);
-            if !keep {
-                file.insert(k, new);
-            }
-        }
+        merge(&mut disk, &read_as, settings.shared_json());
+        let mut file = object(disk);
         for k in OWN_KEYS {
             file.remove(k);
         }
@@ -787,6 +865,26 @@ impl Store {
             let _ = std::fs::remove_file(&tmp);
         }
         result
+    }
+}
+
+/// Puts `new` over `disk` and leaves what `new` does not name. `read_as` is what this version
+/// read from `disk`: a word of a newer version reads as the default, and it stays until the
+/// operator picks another. Only words: a list is always written, because loading cleans it.
+fn merge(disk: &mut Value, read_as: &Value, new: Value) {
+    match (disk, new) {
+        (Value::Object(disk), Value::Object(new)) => {
+            for (k, v) in new {
+                match disk.get_mut(&k) {
+                    Some(old) => merge(old, &read_as[&k], v),
+                    None => {
+                        disk.insert(k, v);
+                    }
+                }
+            }
+        }
+        (Value::String(_), new) if new.is_string() && *read_as == new => {}
+        (disk, new) => *disk = new,
     }
 }
 

@@ -56,6 +56,10 @@ pub struct MpvPlayer {
     tap: Option<TapSession>,
     /// `None` until mpv has the track list. Empty for a file with no audio.
     tracks: Option<Vec<TrackInfo>>,
+    /// The active audio track from the session. `None` taps every track, as before the probe.
+    pick: Option<anyplay_ui::model::ActiveTrack>,
+    /// The tracks the running tap measures, so a pick of the same set keeps it running.
+    tapped: Vec<anyplay_meters::graph::AudioTrack>,
     report: Option<VideoReport>,
     report_reads: ReportReads,
     drops: DropCounter,
@@ -74,6 +78,16 @@ pub struct MpvPlayer {
     /// The develop of an open photo (SPEC 4.1). Its failure is reported once.
     photo: Option<anyplay_player::photo::PhotoLoad>,
     photo_failed: bool,
+    /// Caption files next to the open file, added as tracks once mpv has loaded it.
+    sidecars: Vec<PathBuf>,
+    /// From mpv's `track-list` events: a read of the property waits for the core thread.
+    captions: Vec<anyplay_probe::CaptionTrack>,
+    /// The track that OPEN CAPTION FILE added, until an event lists it.
+    caption_added: Option<u32>,
+    caption_sid: Option<u32>,
+    captions_shown: bool,
+    /// The selected track is new, and nothing has read its cue under the playhead yet.
+    captions_unread: bool,
 }
 
 const MAX_FAULTS: usize = 200;
@@ -271,6 +285,8 @@ impl MpvPlayer {
             transport: Transport::new(),
             tap: None,
             tracks: None,
+            pick: None,
+            tapped: Vec::new(),
             report: None,
             report_reads: ReportReads::default(),
             drops: DropCounter::default(),
@@ -285,6 +301,12 @@ impl MpvPlayer {
             mpv_log,
             photo: None,
             photo_failed: false,
+            sidecars: Vec::new(),
+            captions: Vec::new(),
+            caption_added: None,
+            caption_sid: None,
+            captions_shown: false,
+            captions_unread: false,
         })
     }
 
@@ -323,16 +345,27 @@ impl MpvPlayer {
                 })
                 .collect(),
         );
-        self.tap = match TapSession::start_for_core(&self.core) {
-            Ok(t) => t,
-            Err(e) => {
-                eprintln!("audio tap: {e}");
-                None
+        let tracks =
+            crate::audio_track::tracks_for(&anyplay_player::audio_tracks(&self.core), self.pick);
+        self.start_tap_on(&tracks);
+    }
+
+    fn start_tap_on(&mut self, tracks: &[anyplay_meters::graph::AudioTrack]) {
+        self.tap = if tracks.is_empty() {
+            None
+        } else {
+            match TapSession::start(&self.core, tracks) {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    eprintln!("audio tap: {e}");
+                    None
+                }
             }
         };
         if let Some(t) = self.tap.as_mut() {
             t.set_ballistics(self.ballistics);
         }
+        self.tapped = tracks.to_vec();
         self.sync_audio();
         self.restart_decoding();
     }
@@ -362,6 +395,64 @@ impl MpvPlayer {
                 last: now,
                 seek_seen: false,
             });
+        }
+    }
+
+    /// Shows the cue under the playhead of a new track. Play reads it by itself.
+    fn refill_captions(&mut self) {
+        // During a seek the position is not the final one: the next poll tries again.
+        if !self.captions_unread
+            || !self.captions_shown
+            || !self.first_frame_sent
+            || self.transport.seeking()
+        {
+            return;
+        }
+        self.captions_unread = false;
+        if !Player::transport(self).playing {
+            let _ = anyplay_player::captions::refill(&self.core);
+        }
+    }
+
+    /// A change of the active track. Before the track list the pick waits for the tap's start.
+    fn set_track(&mut self, pick: anyplay_ui::model::ActiveTrack) {
+        if self.pick == Some(pick) {
+            return;
+        }
+        self.pick = Some(pick);
+        if self.tracks.is_none() || self.live.is_some() {
+            return;
+        }
+        let all = anyplay_player::audio_tracks(&self.core);
+        // The default pick at open is often the set the tap started with: nothing to restart.
+        if self.tap.is_some() && crate::audio_track::tracks_for(&all, Some(pick)) == self.tapped {
+            return;
+        }
+        let paused = !Player::transport(self).playing;
+        let plan = crate::audio_track::plan_switch(self.tap.is_some(), &all, pick, paused);
+        let mut aid = plan.aid;
+        if let Some(tracks) = plan.restart_tap {
+            // The old readers drop here, so the old tap sockets are free before the new bind.
+            if let Some(old) = self.tap.take()
+                && let Err(e) = old.detach(&self.core)
+            {
+                eprintln!("audio tap: {e}");
+            }
+            self.start_tap_on(&tracks);
+            // A tap that did not start (its error is printed) leaves mpv's `aid` to play the pick.
+            if self.tap.is_none() {
+                aid = Some(crate::audio_track::aid_for(pick));
+            }
+        }
+        if let Some(aid) = aid
+            && let Err(e) = self.core.set_property("aid", &aid)
+        {
+            eprintln!("audio track: {e}");
+        }
+        if plan.refill_seek
+            && let Err(e) = self.core.command(&crate::audio_track::REFILL_SEEK)
+        {
+            eprintln!("audio track: {e}");
         }
     }
 
@@ -405,6 +496,7 @@ impl MeterSink for TapSession {
 impl Player for MpvPlayer {
     fn load(&mut self, path: &Path) -> Result<(), String> {
         crate::crash::set_open_file(Some(path));
+        self.sidecars = crate::captions::sidecars(path);
         self.pending_load = Some(path.to_path_buf());
         self.start_pending_load()
     }
@@ -433,6 +525,11 @@ impl Player for MpvPlayer {
                             .transport
                             .on_event(&*self.core, &Event::FileLoaded, now);
                         let _ = self.transport.on_event(&*self.core, &ev, now);
+                        // After the first frame, as `sub-add` waits for the core thread too. A
+                        // sidecar that fails to load is left out.
+                        for p in std::mem::take(&mut self.sidecars) {
+                            let _ = anyplay_player::captions::add(&self.core, &p);
+                        }
                     }
                     _ => {
                         let _ = self.transport.on_event(&*self.core, &ev, now);
@@ -483,6 +580,20 @@ impl Player for MpvPlayer {
             }
             match ev {
                 Event::FileLoaded => self.tap_due = true,
+                Event::Property {
+                    ref name,
+                    value: anyplay_player::PropValue::Str(ref json),
+                } if name == "track-list" && self.live.is_none() => {
+                    let list = anyplay_probe::caption_tracks_from_mpv(json);
+                    // An event from before OPEN CAPTION FILE lacks its track and must not drop it.
+                    if self
+                        .caption_added
+                        .is_none_or(|id| list.iter().any(|t| t.id == id))
+                    {
+                        self.caption_added = None;
+                        self.captions = list;
+                    }
+                }
                 Event::PlaybackRestart => {
                     // A seek settled: frames of the old position are stale.
                     let pts = watched_audio_position(&self.core).unwrap_or(0.0);
@@ -527,6 +638,7 @@ impl Player for MpvPlayer {
                 _ => {}
             }
         }
+        self.refill_captions();
         // The queue is empty here, so the logs of the events above have been read.
         if let Some(s) = self.tap_settle
             && ((s.seek_seen && now - s.last > SETTLE_QUIET) || now - s.started > SETTLE_MAX)
@@ -570,6 +682,29 @@ impl Player for MpvPlayer {
 
     fn set_framing(&mut self, zoom: f64, center: (f64, f64)) {
         let _ = anyplay_player::framing::apply(&self.core, zoom, center);
+    }
+
+    fn caption_tracks(&self) -> Vec<anyplay_probe::CaptionTrack> {
+        self.captions.clone()
+    }
+
+    fn set_captions(&mut self, sid: Option<u32>, visible: bool) {
+        let _ = anyplay_player::captions::select(&self.core, sid, visible);
+        self.captions_unread |= sid != self.caption_sid;
+        self.caption_sid = sid;
+        self.captions_shown = visible;
+        self.refill_captions();
+    }
+
+    fn add_captions(&mut self, path: &Path) -> Result<(), String> {
+        anyplay_player::captions::add(&self.core, path).map_err(|e| e.to_string())?;
+        self.captions = anyplay_player::captions::tracks(&self.core);
+        self.caption_added = self.captions.last().map(|t| t.id);
+        Ok(())
+    }
+
+    fn set_caption_style(&mut self, options: &[(String, String)]) {
+        let _ = anyplay_player::captions::apply_style(&self.core, options);
     }
 
     fn picture(&self) -> Option<PictureInfo> {
@@ -652,6 +787,14 @@ impl Player for MpvPlayer {
         self.tap.as_ref()?.displayed_pts()
     }
 
+    fn caption_text(&self) -> Option<String> {
+        anyplay_player::captions::text(&self.core)
+    }
+
+    fn audio_filter(&self) -> Option<String> {
+        self.core.property_string("af")
+    }
+
     fn audio(&self) -> Option<AudioSnapshot> {
         let tracks = self.tracks.clone()?;
         let Some(tap) = self.tap.as_ref() else {
@@ -721,6 +864,10 @@ impl Player for MpvPlayer {
             }
             return;
         }
+        if let AudioCmd::SetTrack(pick) = cmd {
+            self.set_track(pick);
+            return;
+        }
         let Some(tap) = self.tap.as_mut() else { return };
         match cmd {
             AudioCmd::SetMonitor(m) => {
@@ -728,7 +875,7 @@ impl Player for MpvPlayer {
                     eprintln!("monitor: {e}");
                 }
             }
-            AudioCmd::SetVolume(_) => {}
+            AudioCmd::SetVolume(_) | AudioCmd::SetTrack(_) => {}
             AudioCmd::SetBallistics(b) => tap.set_ballistics(b),
             AudioCmd::Reset => tap.reset(),
             AudioCmd::ClearClip(ch) => tap.clear_clip(ch),

@@ -312,11 +312,6 @@ mod tests {
     #[test]
     fn windows_list_does_not_panic_without_devices() {
         let start = std::time::Instant::now();
-        let _ = crate::list_devices().expect("list returns");
-        assert!(
-            start.elapsed() < std::time::Duration::from_secs(1),
-            "took {:?}",
-            start.elapsed()
-        );
+        crate::tests::listed_or_timed_out(crate::list_devices(), start);
     }
 }

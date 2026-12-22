@@ -165,12 +165,9 @@ build_ffmpeg() {
 
 build_mpv() {
   fetch mpv
-  local src="$WORK/src/mpv" bld="$WORK/build/mpv" patch_file
+  local src="$WORK/src/mpv" bld="$WORK/build/mpv"
   rm -rf "$bld"
-  # mpv 0.42 builds its Swift view code only with Vulkan on. See the patch header.
-  for patch_file in "$HERE"/patches/mpv-*.patch; do
-    patch -p1 -N -s -d "$src" <"$patch_file" || true
-  done
+  patch_mpv "$src"
   local -a flags
   while IFS= read -r f; do flags+=("$f"); done < <(toml mpv.meson; toml_opt mpv.meson_macos)
   meson setup "$bld" "$src" "${MESON_FILE[@]}" --prefix "$PREFIX" --libdir lib \

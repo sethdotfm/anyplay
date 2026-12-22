@@ -122,7 +122,8 @@ fn settings_panel_scrolls_to_last_row() {
 
 #[test]
 fn settings_plugin_links_are_inline_text() {
-    let mut h = open(full_model(), [1440.0, 1400.0], 1.0);
+    // Tall enough that every row shows with no scroll, the CAPTIONS group included.
+    let mut h = open(full_model(), [1440.0, 2000.0], 1.0);
     for (head, link, url) in [
         (
             labels::DECKLINK_HELP_HEAD,
@@ -258,5 +259,83 @@ fn settings_controls_share_one_column_and_rows_one_height() {
             (w[1] - w[0] - theme::SETTINGS_ROW_MIN_HEIGHT).abs() < 1.0,
             "{tops:?}"
         );
+    }
+}
+
+#[test]
+fn settings_panel_scrolls_at_1280_by_720() {
+    // The CAPTIONS group makes the panel taller still; every row stays reachable at the minimum window.
+    let mut h = open(full_model(), MIN_WINDOW, 1.0);
+    let window = Rect::from_min_size(egui::Pos2::ZERO, vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
+    assert!(window.contains_rect(panel_rect(&h)));
+    let row = |h: &Harness<'_, Panel>, label: &str| {
+        text_rects(h)
+            .into_iter()
+            .find(|(t, _)| t == label)
+            .map(|(_, r)| r)
+            .unwrap_or_else(|| panic!("{label} not painted"))
+    };
+    assert!(row(&h, labels::OUTLINE).top() >= panel_rect(&h).bottom() - theme::SPACE_4);
+
+    // A step at a time, each caption row comes fully into the panel.
+    let mut seen = [false; 3];
+    let wanted = [labels::CAPTIONS_NAME, labels::POSITION, labels::OUTLINE];
+    for _ in 0..40 {
+        let panel = panel_rect(&h);
+        for (i, label) in wanted.iter().enumerate() {
+            seen[i] |= panel.contains_rect(row(&h, label));
+        }
+        h.hover_at(panel.center());
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -60.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        h.run_steps(4);
+    }
+    assert_eq!(seen, [true; 3], "{wanted:?}");
+    scroll_to_end(&mut h);
+    let panel = panel_rect(&h);
+    assert!(panel.contains_rect(build_line(&h)));
+    // The joined BOX controls stay inside the panel.
+    for (text, r) in text_rects(&h) {
+        if text == "75%" || text == labels::SIZE_XL {
+            assert!(r.right() <= panel.right(), "{text} {r:?}");
+        }
+    }
+}
+
+#[test]
+fn settings_text_never_overlaps_text_or_a_line() {
+    let mut plain = full_model();
+    plain.settings.decklink.state = PluginState::NotAvailable;
+    plain.settings.ndi.state = PluginState::NotAvailable;
+    for vm in [full_model(), plain] {
+        let h = open(vm, [1440.0, 2400.0], 1.0);
+        let panel = panel_rect(&h);
+        let inside: Vec<(String, Rect)> = text_rects(&h)
+            .into_iter()
+            .filter(|(t, r)| !t.trim().is_empty() && panel.contains_rect(*r))
+            .map(|(t, r)| (t, r.shrink(1.0)))
+            .collect();
+        assert!(inside.iter().any(|(t, _)| t == labels::PLUGINS));
+        for (i, (a, ra)) in inside.iter().enumerate() {
+            for (b, rb) in &inside[i + 1..] {
+                assert!(!ra.intersects(*rb), "{a:?} {ra:?} over {b:?} {rb:?}");
+            }
+        }
+        for s in shapes(&h) {
+            if let Shape::LineSegment { points: [p, q], .. } = s
+                && p.y == q.y
+                && panel.contains(*p)
+            {
+                let line = Rect::from_two_pos(*p, *q);
+                for (t, r) in &inside {
+                    assert!(!line.intersects(*r), "a line at {} cuts {t:?} {r:?}", p.y);
+                }
+            }
+        }
     }
 }

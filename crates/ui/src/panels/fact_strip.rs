@@ -15,6 +15,8 @@ use egui::{
 const ROW_GAP: f32 = theme::SPACE_2;
 /// Between the caption and its tag, so two long words never touch.
 const TAG_GAP: f32 = theme::SPACE_2;
+/// Between two tags: the vertical rule with its gap on each side.
+const TAG_RULE_GAP: f32 = 2.0 * theme::RULE_GAP + theme::RULE_WIDTH;
 const DASHES: &str = "--";
 
 /// The eight cells in `FactId::ALL` order. CODEC takes the width the others leave.
@@ -55,6 +57,11 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             },
         );
         response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, id.label()));
+        // The AUDIO value names the active track in short; the hover gives its full name.
+        let response = match audio_hover(cx, id) {
+            Some(text) if enabled => response.on_hover_text(text),
+            _ => response,
+        };
         let hovered = enabled && response.hovered();
         if hovered {
             ui.painter()
@@ -79,6 +86,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         // Tags stack from the right end of the caption row. A tag that would reach the caption
         // is left out, unless it is a caution or SLOW word, which the operator must see.
         let mut tag_right = right;
+        let mut first = true;
+        let mut cc_tag = None;
         for tag in cell.tags.iter().rev() {
             let must_show = caution::color(&tag.text).is_some() || tag.text == labels::SLOW;
             let color = if !enabled {
@@ -91,13 +100,36 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             let galley = ui
                 .painter()
                 .layout_no_wrap(tag.text.clone(), font(&theme::TAG), color);
-            let x = tag_right - galley.size().x;
-            if x < caption_end + TAG_GAP && !must_show {
+            let fits = |x: f32| x >= caption_end + TAG_GAP;
+            let mut x = tag_right - galley.size().x;
+            if !first {
+                x -= TAG_RULE_GAP;
+            }
+            if !fits(x) && !must_show {
                 continue;
             }
+            if !first {
+                if fits(x) {
+                    let mid = tag_right - TAG_RULE_GAP / 2.0;
+                    let y = top + theme::FACT_CAPTION_HEIGHT / 2.0;
+                    let half = theme::RULE_HEIGHT / 2.0;
+                    ui.painter().vline(
+                        mid.floor() + theme::RULE_WIDTH / 2.0,
+                        y - half..=y + half,
+                        Stroke::new(theme::RULE_WIDTH, theme::now().edge),
+                    );
+                } else {
+                    // A caution word shows even in a full cell: the rule gives up its room.
+                    x += TAG_RULE_GAP - TAG_GAP;
+                }
+            }
+            first = false;
             let y = top + (theme::FACT_CAPTION_HEIGHT - galley.size().y) / 2.0;
+            if labels::is_cc_tag(&tag.text) {
+                cc_tag = Some(Rect::from_min_size(pos2(x, y), galley.size()));
+            }
             ui.painter().galley(pos2(x, y), galley, color);
-            tag_right = x - TAG_GAP;
+            tag_right = x;
         }
 
         let value_font = font(&theme::DATA);
@@ -159,6 +191,27 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         if pressed {
             cx.view.tab = id.tab();
             cx.actions.push(Action::ShowTab(id.tab()));
+            // The CC tag opens the VIDEO tab at its CAPTIONS section.
+            let on_cc = ui
+                .input(|i| i.pointer.interact_pos())
+                .is_some_and(|p| cc_tag.is_some_and(|r| r.expand(theme::SPACE_2).contains(p)));
+            if on_cc {
+                crate::panels::video_tab::request_captions(ui.ctx());
+            }
         }
     }
+}
+
+/// The AUDIO TRACK list row of the active track, for the AUDIO cell of a file with two or more tracks.
+fn audio_hover(cx: &Cx, id: FactId) -> Option<String> {
+    if id != FactId::Audio {
+        return None;
+    }
+    let audio = &cx.vm.audio;
+    let active = audio.active_track?;
+    audio
+        .track_choices
+        .iter()
+        .find(|c| c.pick == active)
+        .map(|c| c.text.clone())
 }
