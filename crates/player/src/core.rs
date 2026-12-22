@@ -8,7 +8,7 @@ use crate::events::{self, Event, LogLine, PropValue};
 use crate::options::Options;
 use crate::sys;
 use std::collections::{HashMap, VecDeque};
-use std::ffi::{CString, c_char, c_void};
+use std::ffi::{CString, c_char, c_int, c_void};
 use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -174,13 +174,26 @@ impl Core {
 
     /// Runs `args` as one mpv command. Arguments are passed as an array, so no quoting applies.
     pub fn command(&self, args: &[&str]) -> Result<(), Error> {
+        self.send(args, |h, a| unsafe { sys::mpv_command(h, a) })
+    }
+
+    /// As `command`, but returns once mpv has queued it. Only a malformed command fails here; the
+    /// outcome arrives as a reply event, which `next_event` drops.
+    pub fn command_async(&self, args: &[&str]) -> Result<(), Error> {
+        self.send(args, |h, a| unsafe { sys::mpv_command_async(h, 0, a) })
+    }
+
+    fn send(
+        &self,
+        args: &[&str],
+        call: impl FnOnce(*mut sys::mpv_handle, *const *const c_char) -> c_int,
+    ) -> Result<(), Error> {
         let owned: Vec<CString> = args.iter().map(|a| cstring(a)).collect::<Result<_, _>>()?;
         let mut ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
         ptrs.push(std::ptr::null());
-        check(
-            unsafe { sys::mpv_command(self.raw(), ptrs.as_ptr()) },
-            || format!("command {}", args.first().copied().unwrap_or("")),
-        )
+        check(call(self.raw(), ptrs.as_ptr()), || {
+            format!("command {}", args.first().copied().unwrap_or(""))
+        })
     }
 
     /// Starts loading `path`. The result arrives as events (`FileLoaded` or `LoadFailed`).
