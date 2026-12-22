@@ -512,7 +512,7 @@ Reference window 1440 × 900; minimum 1280 × 720.
 
 Spacing follows the Belay scale at density 2: `space-1` to `space-10` are 2, 4, 7, 9, 14, 16, 18, 22, 28 and 38px. The old 4, 8, 12, 16, 24 map to `space-2`, `space-4`, `space-5`, `space-6` and `space-8` (4, 9, 14, 16, 22px). Meter bars share the column width, 2px apart and at most 40px wide: 16 channels at about 29px each, 32 channels at about 13px each at the default width; a press on a bar only clears its clip light; SOLO, MUTE and MONITOR have their own strip rows.
 
-The vertical rule (`rule-width`, `rule-height`, `rule-gap`) joins the parts of a line in `edge`: the file line in the top bar, the frame rate and its measured rate, track and loudness captions, the alarm list and the build line. It replaces the middle dot. It is drawn, not set in a glyph, because the bundled font has no U+2502. Plain text that cannot hold a drawn rule (hover text, copied text) uses `|`.
+The vertical rule (`rule-width`, `rule-height`, `rule-gap`) joins the parts of a line in `edge`: the file line in the top bar, the frame rate and its measured rate, two tags in a fact cell, track and loudness captions, the alarm list and the build line. It replaces the middle dot. It is drawn, not set in a glyph, because the bundled font has no U+2502. Plain text that cannot hold a drawn rule (hover text, copied text) uses `|`.
 
 The `sizes` map holds the plain sizes that no component owns: the 1px and 2px strokes, the caret, the spinner, and the fixed heights and widths inside the meters, loudness cells, fact strip, settings panel, timeline and bands. `crates/ui/src/theme.rs` has the same values and `theme_matches_design_md` checks them.
 

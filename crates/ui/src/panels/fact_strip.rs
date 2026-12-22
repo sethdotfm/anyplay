@@ -15,6 +15,8 @@ use egui::{
 const ROW_GAP: f32 = theme::SPACE_2;
 /// Between the caption and its tag, so two long words never touch.
 const TAG_GAP: f32 = theme::SPACE_2;
+/// Between two tags: the vertical rule with its gap on each side.
+const TAG_RULE_GAP: f32 = 2.0 * theme::RULE_GAP + theme::RULE_WIDTH;
 const DASHES: &str = "--";
 
 /// The eight cells in `FactId::ALL` order. CODEC takes the width the others leave.
@@ -84,6 +86,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         // Tags stack from the right end of the caption row. A tag that would reach the caption
         // is left out, unless it is a caution or SLOW word, which the operator must see.
         let mut tag_right = right;
+        let mut first = true;
         let mut cc_tag = None;
         for tag in cell.tags.iter().rev() {
             let must_show = caution::color(&tag.text).is_some() || tag.text == labels::SLOW;
@@ -97,16 +100,36 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             let galley = ui
                 .painter()
                 .layout_no_wrap(tag.text.clone(), font(&theme::TAG), color);
-            let x = tag_right - galley.size().x;
-            if x < caption_end + TAG_GAP && !must_show {
+            let fits = |x: f32| x >= caption_end + TAG_GAP;
+            let mut x = tag_right - galley.size().x;
+            if !first {
+                x -= TAG_RULE_GAP;
+            }
+            if !fits(x) && !must_show {
                 continue;
             }
+            if !first {
+                if fits(x) {
+                    let mid = tag_right - TAG_RULE_GAP / 2.0;
+                    let y = top + theme::FACT_CAPTION_HEIGHT / 2.0;
+                    let half = theme::RULE_HEIGHT / 2.0;
+                    ui.painter().vline(
+                        mid.floor() + theme::RULE_WIDTH / 2.0,
+                        y - half..=y + half,
+                        Stroke::new(theme::RULE_WIDTH, theme::now().edge),
+                    );
+                } else {
+                    // A caution word shows even in a full cell: the rule gives up its room.
+                    x += TAG_RULE_GAP - TAG_GAP;
+                }
+            }
+            first = false;
             let y = top + (theme::FACT_CAPTION_HEIGHT - galley.size().y) / 2.0;
             if labels::is_cc_tag(&tag.text) {
                 cc_tag = Some(Rect::from_min_size(pos2(x, y), galley.size()));
             }
             ui.painter().galley(pos2(x, y), galley, color);
-            tag_right = x - TAG_GAP;
+            tag_right = x;
         }
 
         let value_font = font(&theme::DATA);
