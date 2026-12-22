@@ -2,11 +2,11 @@ use crate::theme::Face;
 use egui::epaint::text::VariationCoords;
 use egui::{Context, FontData, FontDefinitions, FontFamily, FontTweak};
 
-/// Also written out for mpv, which draws the captions with it.
 pub const NEXT_TTF: &[u8] = include_bytes!("../../../assets/fonts/AtkinsonHyperlegibleNext-VF.ttf");
 const MONO_TTF: &[u8] = include_bytes!("../../../assets/fonts/AtkinsonHyperlegibleMono-VF.ttf");
 /// Last fallback of every family, so that file text shows no missing-glyph box. Basic plane only.
-const FALLBACK_OTF: &[u8] = include_bytes!("../../../assets/fonts/Unifont.otf");
+/// Also written out for mpv, which draws the captions with it.
+pub const FALLBACK_OTF: &[u8] = include_bytes!("../../../assets/fonts/Unifont.otf");
 const FALLBACK: &str = "Unifont";
 
 pub const REGULAR: u16 = 400;

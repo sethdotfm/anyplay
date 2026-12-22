@@ -18,9 +18,9 @@ const MPV_SCALED_HEIGHT: f64 = 720.0;
 const MPV_SCALED_WIDTH: f64 = 1280.0;
 /// mpv's own outline width, in scaled pixels.
 const OUTLINE_SIZE: &str = "1.65";
-/// The caption font is the bundled one, so no system font lookup is needed.
-pub const CAPTION_FONT: &str = "Atkinson Hyperlegible Next";
-const FONT_FILE: &str = "AtkinsonHyperlegibleNext-VF.ttf";
+/// The face of the cue list, so the two read alike. Bundled, so no system font lookup.
+pub const CAPTION_FONT: &str = "Unifont";
+const FONT_FILE: &str = "Unifont.otf";
 
 /// The caption files next to `media` with the same base name, in `SIDECAR_EXTENSIONS` order.
 /// The extension matches in any case; a different name or kind is not a sidecar.
@@ -125,15 +125,15 @@ pub fn fonts_dir() -> Option<PathBuf> {
         let dir = std::env::temp_dir().join(format!(
             "anyplay-fonts-{}-{}",
             env!("CARGO_PKG_VERSION"),
-            anyplay_ui::fonts::NEXT_TTF.len()
+            anyplay_ui::fonts::FALLBACK_OTF.len()
         ));
         let file = dir.join(FONT_FILE);
         let fresh = std::fs::metadata(&file)
-            .is_ok_and(|m| m.len() == anyplay_ui::fonts::NEXT_TTF.len() as u64);
+            .is_ok_and(|m| m.len() == anyplay_ui::fonts::FALLBACK_OTF.len() as u64);
         if !fresh {
             std::fs::create_dir_all(&dir).ok()?;
             let tmp = dir.join(format!("{FONT_FILE}.{}", std::process::id()));
-            std::fs::write(&tmp, anyplay_ui::fonts::NEXT_TTF).ok()?;
+            std::fs::write(&tmp, anyplay_ui::fonts::FALLBACK_OTF).ok()?;
             std::fs::rename(&tmp, &file).ok()?;
         }
         Some(dir)

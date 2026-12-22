@@ -8,7 +8,7 @@ use anyplay_ui::model::*;
 use anyplay_ui::panels::captions_tab::seek_time;
 use anyplay_ui::panels::tabs;
 use anyplay_ui::panels::timeline::frame_timecode_at;
-use anyplay_ui::shell::Regions;
+use anyplay_ui::shell::{Regions, Scrub};
 use anyplay_ui::{labels, testing, theme};
 use common::*;
 use egui::{Rect, vec2};
@@ -139,15 +139,15 @@ fn captions_tab_rail_shows_seconds_and_frames_under_a_minute_mark() {
         assert!(shown.iter().any(|t| t == want), "{want}: {shown:?}");
     }
     // One mark for each minute, above its first cue.
-    // The first mark is under the pinned time, which stands for it.
-    assert_eq!(shown.iter().filter(|t| *t == "01:00:00:00").count(), 1);
+    // The first mark, and the same one parked over it.
+    assert_eq!(shown.iter().filter(|t| *t == "01:00:00:00").count(), 2);
     let mark = painted(&h, "01:01:00:00").unwrap();
     assert!(painted(&h, "cue 1").unwrap().bottom() < mark.top());
     assert!(mark.bottom() < painted(&h, "cue 2").unwrap().top());
     let text = painted(&h, "cue 1").unwrap();
     assert!(
-        text.left() - list_rect(&h).left() < 65.0,
-        "the rail is narrow"
+        text.left() - list_rect(&h).left() < 100.0,
+        "the rail leaves the text its room"
     );
 }
 
@@ -450,7 +450,7 @@ fn playhead_y(h: &Harness<'_, Panel>) -> f32 {
         .into_iter()
         .find_map(|s| match s {
             egui::Shape::LineSegment { points, stroke }
-                if stroke.color == ink && points[0].x > left && points[1].x < left + 70.0 =>
+                if stroke.color == ink && points[0].x > left && points[1].x < left + 100.0 =>
             {
                 Some(points[0].y)
             }
@@ -552,21 +552,63 @@ fn captions_tab_rail_press_holds_only_until_the_player_arrives() {
 }
 
 #[test]
-fn captions_tab_row_times_do_not_run_into_the_pinned_time() {
+fn captions_tab_minute_mark_scrolls_up_and_parks() {
     let mut h = open(vm(ready(cues(100))));
-    // Every step of the scroll over one row, so that a label passes under the pinned time.
-    for _ in 0..16 {
-        wheel(&mut h, -2.0);
-        let left = list_rect(&h).left();
-        let gutter: Vec<Rect> = text_rects(&h)
+    let tops = |h: &Harness<'_, Panel>, text: &str| -> Vec<f32> {
+        let top = list_rect(h).top();
+        text_rects(h)
             .into_iter()
-            .filter(|(t, r)| t.contains(':') && r.left() < left + 60.0)
-            .map(|(_, r)| r)
-            .collect();
-        for (i, a) in gutter.iter().enumerate() {
-            for b in &gutter[i + 1..] {
-                assert!(!a.intersects(*b), "{a:?} on {b:?}");
-            }
+            .filter(|(t, _)| t == text)
+            .map(|(_, r)| r.top() - top)
+            .collect()
+    };
+    let parked = tops(&h, "01:00:00:00")[0];
+    // Cue 30 starts the second minute. Its mark comes up from below and stops at the same place.
+    let mut last = f32::MAX;
+    for _ in 0..300 {
+        wheel(&mut h, -8.0);
+        let Some(&y) = tops(&h, "01:01:00:00").first() else {
+            continue;
+        };
+        assert!(y <= last + 0.5, "moved down: {y} after {last}");
+        assert!(y >= parked - 0.5, "went past the top: {y}");
+        last = y;
+        if y - parked < 0.5 {
+            break;
         }
+    }
+    assert!((last - parked).abs() < 0.5, "{last} against {parked}");
+    wheel(&mut h, -40.0);
+    assert!((tops(&h, "01:01:00:00")[0] - parked).abs() < 0.5);
+}
+
+#[test]
+fn captions_tab_row_times_sit_under_the_same_digits_of_the_mark() {
+    let h = open(vm(ready(cues(3))));
+    let mark = painted(&h, "01:00:00:00").unwrap();
+    let time = painted(&h, "02:00").unwrap();
+    assert!(
+        (time.right() - mark.right()).abs() < 1.0,
+        "{time:?} {mark:?}"
+    );
+}
+
+#[test]
+fn captions_tab_slides_with_a_timeline_scrub() {
+    let mut h = open(vm(ready(cues(100))));
+    at(&mut h, 60.0);
+    let mut last = f32::MAX;
+    for step in 1..=6 {
+        let to = 60.0 + f64::from(step) * 0.3;
+        h.state_mut().view.scrub = Some(Scrub {
+            last: to,
+            moved: true,
+        });
+        // The player lags and jumps; the list goes by the scrub.
+        h.state_mut().vm.transport.position = if step % 2 == 0 { 40.0 } else { 80.0 };
+        h.run_steps(8);
+        let y = depth(&h, 31);
+        assert!(y < last, "step {step}: {y} after {last}");
+        last = y;
     }
 }

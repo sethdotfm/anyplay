@@ -6,7 +6,7 @@ use crate::action::Action;
 use crate::labels;
 use crate::model::{Cue, CueList, Cues, Transport};
 use crate::panels::captions_rail::{Rail, hover_lines, starts_minute, time_at, y_of};
-use crate::panels::timeline::{Frames, frame_timecode_at, note_seek};
+use crate::panels::timeline::{Frames, frame_timecode_at, note_seek, pending_target};
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::button::{Button, Size};
@@ -23,6 +23,8 @@ const ANCHOR: f32 = 1.0 / 3.0;
 const GLIDE_TAU: f32 = 0.09;
 /// Seconds for the mark to fade between cues.
 const MARK_FADE: f32 = 0.15;
+/// Slower under a scrub, so that cues that pass quickly only tint.
+const SCRUB_FADE: f32 = 0.35;
 /// The ink flips here in the fade. A blend of both inks would match the fill half way.
 const INK_FLIP: f32 = 0.66;
 /// Seconds a cue may start after the frame on screen and still count: millisecond timestamps.
@@ -127,6 +129,20 @@ impl Columns {
 }
 
 impl State {
+    /// The row whose minute mark is parked at the top, and how far the next one has pushed it
+    /// up.
+    fn parked(&self, offset: f32, mark: f32) -> (usize, f32) {
+        let mut marked = self.row_at(offset);
+        while marked > 0 && self.head[marked] == 0.0 {
+            marked -= 1;
+        }
+        let lift = (marked + 1..self.head.len())
+            .take_while(|&i| self.tops[i] - offset < mark)
+            .find(|&i| self.head[i] > 0.0)
+            .map_or(0.0, |i| mark - (self.tops[i] - offset));
+        (marked, lift)
+    }
+
     /// Where row `i` starts in time: its top, under any minute mark. `i == len` is the end.
     fn point(&self, i: usize) -> f32 {
         self.tops[i] + self.head.get(i).copied().unwrap_or_default()
@@ -274,6 +290,7 @@ fn hover_text(response: &Response, t: &Transport, cue: &Cue, colors: &theme::Pal
 }
 
 /// Draws one row. A press gives the time it seeks to.
+#[allow(clippy::too_many_arguments)]
 fn row(
     ui: &mut Ui,
     cx: &mut Cx,
@@ -282,6 +299,7 @@ fn row(
     rect: Rect,
     id: Id,
     on: bool,
+    fade: f32,
 ) -> Option<f64> {
     let go = seek_time(cue.start, &cx.vm.transport);
     let time = frame_timecode_at(&cx.vm.transport, go);
@@ -291,7 +309,7 @@ fn row(
     response.widget_info(|| {
         WidgetInfo::selected(Role::Button, true, on, format!("{time} {}", cue.text))
     });
-    let mark = ui.ctx().animate_bool_with_time(id, on, MARK_FADE);
+    let mark = ui.ctx().animate_bool_with_time(id, on, fade);
     let colors = theme::now();
     let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     if response.hovered() {
@@ -397,7 +415,14 @@ fn list(ui: &mut Ui, cx: &mut Cx, rect: Rect, cues: &Cues) {
         s.offset = s.tops[top];
     }
     let view = rect.height();
-    let position = cx.vm.transport.position;
+    // Under a scrub on the timeline the player reports keyframes, which jump back and forth, so
+    // the list goes by where the operator is.
+    let sought = cx
+        .view
+        .scrub
+        .map(|scrub| scrub.last)
+        .or_else(|| pending_target(ui.ctx(), &cx.vm.transport));
+    let position = sought.unwrap_or(cx.vm.transport.position);
     let time = ui.input(|i| i.time);
     let now = current(cues, position);
     if s.pressed
@@ -428,9 +453,18 @@ fn list(ui: &mut Ui, cx: &mut Cx, rect: Rect, cues: &Cues) {
     let mut glide = (s.offset != before).then_some(s.offset);
     // The rows must hold still under a press on the rail.
     if s.follow && s.drag.is_none() {
-        let target = anchor
-            .map_or(0.0, |n| s.point(n) - view * ANCHOR)
-            .clamp(0.0, (total - view).max(0.0));
+        // Under a scrub the list slides with the time itself, not from cue to cue.
+        let want = if sought.is_some() {
+            y_of(cues, |i| s.point(i), position)
+        } else {
+            anchor.map_or(0.0, |n| s.point(n))
+        };
+        let target = (want - view * ANCHOR).clamp(0.0, (total - view).max(0.0));
+        // A scrub keeps the last screen of a long way, so that the list is seen to move one
+        // way.
+        if sought.is_some() && (target - s.offset).abs() > view {
+            s.offset = target - view * (target - s.offset).signum();
+        }
         let gap = target - s.offset;
         // A long way is a jump: thousands of rows must not roll past.
         if jump || gap.abs() > view {
@@ -473,19 +507,20 @@ fn list(ui: &mut Ui, cx: &mut Cx, rect: Rect, cues: &Cues) {
             let head = s.head[i];
             if head > 0.0 {
                 let above = Rect::from_min_size(origin + vec2(0.0, s.tops[i]), vec2(width, head));
-                let clear = rect.top() + cols.rail.mark;
-                cols.rail
-                    .minute_mark(ui, &cx.vm.transport, cue, above, clear);
+                cols.rail.minute_mark(ui, &cx.vm.transport, cue, above);
             }
             let row_rect = Rect::from_min_size(
                 origin + vec2(0.0, s.point(i)),
                 vec2(width, s.heights[i] - head),
             );
             let id = state_id().with((cues.id(), i));
-            let clear = rect.top() + cols.rail.mark;
-            cols.rail
-                .row(ui, &cx.vm.transport, cues, i, row_rect, on, clear);
-            if let Some(go) = row(ui, cx, &cols, cue, row_rect, id, on) {
+            cols.rail.row(ui, &cx.vm.transport, cues, i, row_rect, on);
+            let fade = if sought.is_some() {
+                SCRUB_FADE
+            } else {
+                MARK_FADE
+            };
+            if let Some(go) = row(ui, cx, &cols, cue, row_rect, id, on, fade) {
                 pressed = Some((i, go, time + PRESS_HOLD));
             }
         }
@@ -493,14 +528,10 @@ fn list(ui: &mut Ui, cx: &mut Cx, rect: Rect, cues: &Cues) {
         cols.rail.playhead(ui, origin.x, y);
     });
     let offset = out.state.unclamped_offset().y;
-    // The row under the pinned time.
-    let top = s.row_at(offset + cols.rail.mark);
-    cols.rail.pinned(
-        ui,
-        &cx.vm.transport,
-        &cues[top],
-        rect.with_max_x(rect.left() + width),
-    );
+    let (marked, lift) = s.parked(offset, cols.rail.mark);
+    let parked = Rect::from_min_size(rect.min - vec2(0.0, lift), vec2(width, cols.rail.mark));
+    cols.rail
+        .minute_mark(ui, &cx.vm.transport, &cues[marked], parked);
     rail_input(
         ui,
         cx,

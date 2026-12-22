@@ -1,6 +1,6 @@
 # Bundled fonts
 
-GNU Unifont 16.0.04 is the last fallback of every family, for characters the Atkinson files lack. It is dual licensed (OFL 1.1, and GPL 2 or later with the font exception); it ships here under the OFL. `OFL-Unifont.txt` is the OFL text with the copyright line from the font's name table.
+GNU Unifont 16.0.04 sets the captions, on the picture and in the cue list, and is the last fallback of every family, for characters the Atkinson files lack. It is dual licensed (OFL 1.1, and GPL 2 or later with the font exception); it ships here under the OFL. `OFL-Unifont.txt` is the OFL text with the copyright line from the font's name table.
 
 Atkinson Hyperlegible Next and Atkinson Hyperlegible Mono, version 2.001 (head.fontRevision), SIL Open Font License 1.1. Both are variable fonts with a `wght` axis of 200 to 800. egui sets the axis per font, so the app loads each file twice: weight 400 and weight 600 (`crates/ui/src/fonts.rs`).
 

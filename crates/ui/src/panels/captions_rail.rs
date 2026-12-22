@@ -1,7 +1,7 @@
 //! The vertical timeline beside the cue list (SPEC 7.19). A row covers the time from its cue to
 //! the next one, so the playhead moves down the list without a jump, and silence shows as bare
 //! track. A row has seconds and frames only; the hour and minute come from the mark above the
-//! first cue of each minute, the latest of which stays at the top.
+//! first cue of each minute, the latest of which parks at the top.
 
 use crate::clock;
 use crate::labels;
@@ -25,11 +25,12 @@ pub(super) struct Rail {
 
 impl Rail {
     pub fn new(ui: &Ui, t: &Transport, line: f32) -> Self {
-        // The widest a row label gets: seconds and frames, or milliseconds without a frame rate.
+        // As wide as a whole timecode: a row's seconds and frames then sit under their place in
+        // the minute mark.
         let widest = if Frames::of(t).is_some() {
-            split(&clock::hms_frames(0, ':', 0)).1
+            clock::hms_frames(0, ':', 0)
         } else {
-            split(&clock::hms_millis(0)).1
+            clock::hms_millis(0)
         };
         let galley =
             ui.painter()
@@ -56,19 +57,8 @@ impl Rail {
         );
     }
 
-    /// The label, tick and cue bar of row `i`. A label that would reach above `clear`, under
-    /// the pinned time, is left out.
-    #[allow(clippy::too_many_arguments)]
-    pub fn row(
-        &self,
-        ui: &Ui,
-        t: &Transport,
-        cues: &[Cue],
-        i: usize,
-        row: Rect,
-        on: bool,
-        clear: f32,
-    ) {
+    /// The label, tick and cue bar of row `i`.
+    pub fn row(&self, ui: &Ui, t: &Transport, cues: &[Cue], i: usize, row: Rect, on: bool) {
         let colors = theme::now();
         let x = self.x(row.left());
         let start = row.top() + self.lead;
@@ -85,9 +75,7 @@ impl Rail {
             row.left() + self.label - galley.size().x,
             start - galley.size().y / 2.0,
         );
-        if at.y >= clear {
-            ui.painter().galley(at, galley, colors.text_muted);
-        }
+        ui.painter().galley(at, galley, colors.text_muted);
         let (from, next) = span(cues, i);
         let share = ((cues[i].end - from) / (next - from).max(MIN_SPAN)).clamp(0.0, 1.0);
         let length = (row.height() * share as f32 - theme::SPACE_1).max(theme::SPACE_2);
@@ -103,34 +91,10 @@ impl Rail {
         ui.painter().rect_filled(bar, CornerRadius::ZERO, color);
     }
 
-    /// The full timecode of a new minute, on a line across the list above its first cue.
-    pub fn minute_mark(&self, ui: &Ui, t: &Transport, cue: &Cue, area: Rect, clear: f32) {
-        // Left out whole under the pinned time, which shows the same.
-        if area.top() < clear {
-            return;
-        }
+    /// The full timecode of a new minute on a line across the list. It scrolls with its first
+    /// cue, and the list draws it again where it parks, at the top.
+    pub fn minute_mark(&self, ui: &Ui, t: &Transport, cue: &Cue, area: Rect) {
         let colors = theme::now();
-        let y = area.center().y;
-        let galley = ui.painter().layout_no_wrap(
-            minute_timecode(t, cue),
-            font(&theme::CUE_TIME),
-            colors.text,
-        );
-        let left = area.left() + self.width + theme::SPACE_3;
-        let text = pos2(left, y - galley.size().y / 2.0);
-        let after = left + galley.size().x + theme::SPACE_3;
-        ui.painter().galley(text, galley, colors.text);
-        ui.painter().hline(
-            after..=area.right(),
-            y,
-            (theme::TIMELINE_TICK_WIDTH, colors.edge),
-        );
-    }
-
-    /// The latest minute mark, held at the top of the list while its rows are in view.
-    pub fn pinned(&self, ui: &Ui, t: &Transport, cue: &Cue, list: Rect) {
-        let colors = theme::now();
-        let area = Rect::from_min_size(list.min, vec2(list.width(), self.mark));
         ui.painter()
             .rect_filled(area, CornerRadius::ZERO, colors.surface_raised);
         let galley = ui.painter().layout_no_wrap(
@@ -138,11 +102,13 @@ impl Rail {
             font(&theme::CUE_TIME),
             colors.text,
         );
-        let at = pos2(area.left(), area.center().y - galley.size().y / 2.0);
+        let y = area.center().y;
+        let after = area.left() + galley.size().x + theme::SPACE_3;
+        let at = pos2(area.left(), y - galley.size().y / 2.0);
         ui.painter().galley(at, galley, colors.text);
         ui.painter().hline(
-            area.x_range(),
-            area.bottom(),
+            after..=area.right(),
+            y,
             (theme::TIMELINE_TICK_WIDTH, colors.edge),
         );
     }
