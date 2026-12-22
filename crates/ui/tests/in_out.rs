@@ -396,13 +396,13 @@ fn x_rect(h: &Harness<Panel>, label: &str) -> Option<Rect> {
     h.query_by_label(label).map(|n| n.rect())
 }
 
-/// The 2 px accent strokes inside `area`.
+/// The 2 px strokes of an X inside `area`.
 fn strokes_in(h: &Harness<Panel>, area: Rect) -> Vec<[Pos2; 2]> {
     shapes(h)
         .into_iter()
         .filter_map(|s| match s {
             Shape::LineSegment { points, stroke }
-                if stroke.color == theme::ACCENT
+                if stroke.color == theme::TEXT_ON_ACCENT
                     && stroke.width == theme::STROKE_THICK
                     && area.contains(points[0])
                     && area.contains(points[1]) =>
@@ -412,6 +412,11 @@ fn strokes_in(h: &Harness<Panel>, area: Rect) -> Vec<[Pos2; 2]> {
             _ => None,
         })
         .collect()
+}
+
+/// The painted part of the button whose hit area is `hit`.
+fn chip_of(hit: Rect) -> Rect {
+    Rect::from_min_size(hit.min, vec2(hit.width(), theme::TIMELINE_CAP_HEIGHT))
 }
 
 fn compact(ui: &mut egui::Ui, cx: &mut Cx, rect: Rect) {
@@ -438,12 +443,13 @@ fn set_flag_shows_an_x_beside_it() {
         b.right() <= out_cap.left() + 0.5 && out_cap.left() - b.right() < 2.0,
         "{b:?}"
     );
-    // Drawn as an icon of two strokes in the color of its cap, inside the strip.
+    // A button filled as its cap, with an X of two strokes, inside the strip.
+    assert_eq!(fill, theme::ACCENT);
     for r in [a, b] {
+        assert_eq!(fills_at(&h, chip_of(r)), [fill]);
         let lines = strokes_in(&h, r);
         assert_eq!(lines.len(), 2, "{lines:?}");
         for l in lines {
-            assert_eq!(fill, theme::ACCENT);
             for p in l {
                 assert!(p.y >= band().top() && p.y <= band().top() + theme::TIMELINE_CAP_HEIGHT);
             }
@@ -471,6 +477,18 @@ fn x_hit_area_is_at_least_24px() {
         );
         assert_eq!(icon.width(), theme::TIMELINE_RESET_ICON);
     }
+}
+
+#[test]
+fn x_button_changes_under_the_pointer() {
+    let mut h = line(ranged(Some(30.0), Some(90.0)));
+    let a = x_rect(&h, labels::RESET_IN).unwrap();
+    let b = x_rect(&h, labels::RESET_OUT).unwrap();
+    // Over the part of the hit area that is not painted, too.
+    h.hover_at(Pos2::new(a.center().x, a.bottom() - 2.0));
+    h.run();
+    assert_eq!(fills_at(&h, chip_of(a)), [theme::ACCENT_HOVER]);
+    assert_eq!(fills_at(&h, chip_of(b)), [theme::ACCENT]);
 }
 
 #[test]
@@ -549,11 +567,12 @@ fn close_flags_put_their_x_outside() {
         let (out_cap, _) = cap(&h, labels::OUT).unwrap();
         let xi = x_rect(&h, labels::RESET_IN).unwrap();
         let xo = x_rect(&h, labels::RESET_OUT).unwrap();
-        assert!(xi.right() <= in_cap.left() + 0.5, "{a}: {xi:?} {in_cap:?}");
-        assert!(
-            xo.left() >= out_cap.right() - 0.5,
-            "{b}: {xo:?} {out_cap:?}"
-        );
+        // The two are outside the caps, and each is next to its own cap.
+        let gap = |r: Rect, c: Rect| (r.left() - c.right()).max(c.left() - r.right());
+        assert!(gap(xi, in_cap) < 2.0, "{a}: {xi:?} {in_cap:?}");
+        assert!(gap(xo, out_cap) < 2.0, "{b}: {xo:?} {out_cap:?}");
+        let caps = in_cap.union(out_cap);
+        assert!(!xi.intersects(caps) && !xo.intersects(caps), "{a} {b}");
         for r in [xi, xo] {
             assert!(!r.intersects(in_cap) && !r.intersects(out_cap), "{r:?}");
         }
