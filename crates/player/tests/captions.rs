@@ -270,3 +270,49 @@ fn a_caption_change_while_paused_raises_a_new_frame() {
         settle(&mut h);
     }
 }
+
+/// The box around the pixels that the caption changes.
+fn caption_box(hidden: &[u8], shown: &[u8], w: usize) -> [usize; 4] {
+    let mut b = [usize::MAX, usize::MAX, 0, 0];
+    for (i, (a, c)) in hidden
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(shown.as_chunks::<4>().0)
+        .enumerate()
+    {
+        if (0..3).any(|k| a[k].abs_diff(c[k]) > 48) {
+            let (x, y) = (i % w, i / w);
+            b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+        }
+    }
+    b
+}
+
+#[test]
+#[ignore = "long"]
+fn zoom_and_pan_leave_the_caption_in_place() {
+    let _g = serial();
+    // A plain cue, and an ASS cue with its own position in the picture.
+    for name in ["captions_srt.mkv", "captions_ass.mkv"] {
+        let mut h = open_at_cue(name);
+        let id = tracks(&mut h, 1)[0].id;
+        // As the app sets it: the caption area is the picture, not the window.
+        h.core.set_property("sub-use-margins", "no").unwrap();
+        // A gray picture, so that only the caption differs between two frames.
+        h.core.set_property("saturation", "-100").unwrap();
+        h.core.set_property("contrast", "-100").unwrap();
+        let mut boxes = Vec::new();
+        for (zoom, center) in [(1.0, (0.5, 0.5)), (3.0, (0.5, 0.5)), (8.0, (0.2, 0.7))] {
+            anyplay_player::framing::apply(&h.core, zoom, center).unwrap();
+            let hidden = hidden_frame(&mut h, id);
+            let shown = shown_frame(&mut h, id, &hidden);
+            boxes.push(caption_box(&hidden, &shown, h.w));
+        }
+        for b in &boxes[1..] {
+            for (at_fit, zoomed) in boxes[0].iter().zip(b) {
+                assert!(at_fit.abs_diff(*zoomed) <= 2, "{name}: {boxes:?}");
+            }
+        }
+    }
+}
