@@ -95,6 +95,39 @@ fn render_update_callback_wakes() {
     core.destroy().unwrap();
 }
 
+/// Longer than the 200 ms that mpv waits for a frame to be drawn, for the frame and its redraw.
+const STALL: Duration = Duration::from_millis(600);
+
+#[test]
+#[ignore = "long"]
+fn frame_that_mpv_stopped_waiting_for_is_still_drawn() {
+    let _g = serial();
+    let mut h = sw::Harness::open("h264_709.mp4");
+    let serve = |h: &mut sw::Harness, want: u32, what: &str| {
+        std::thread::sleep(STALL);
+        let end = std::time::Instant::now() + Duration::from_secs(2);
+        while h.shown_frame() != Some(want) {
+            assert!(
+                std::time::Instant::now() < end,
+                "{what}: frame {want} expected, {:?} shown",
+                h.shown_frame()
+            );
+            while h.core.next_event(Duration::ZERO).is_some() {}
+            h.service();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Nothing else is due, so the next action's frame is its own.
+        h.settled_frame();
+    };
+    serve(&mut h, 0, "open");
+    h.core
+        .command_async(&["seek", "2.0", "absolute+exact"])
+        .unwrap();
+    serve(&mut h, 50, "seek");
+    h.core.command_async(&["frame-step"]).unwrap();
+    serve(&mut h, 51, "step");
+}
+
 #[test]
 #[ignore = "long"]
 fn render_sw_shows_frame_number() {

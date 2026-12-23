@@ -9,6 +9,7 @@ use crate::core::{Core, Error, Handle, check};
 use crate::sys;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
@@ -39,13 +40,20 @@ enum Kind {
     Sw,
 }
 
+struct Notify {
+    waker: Waker,
+    /// mpv has handed over a frame since the last `update`. mpv drops its own flag when a frame
+    /// is not drawn within 200 ms, but still draws that frame when asked.
+    frame_due: AtomicBool,
+}
+
 pub struct RenderContext {
     // Dropped after `Drop::drop` has freed the context: this keeps the core alive until then.
     _core: Arc<Handle>,
     raw: *mut sys::mpv_render_context,
     kind: Kind,
     /// Passed to mpv as the update callback's data. Freed after the callback is removed.
-    waker: *mut Waker,
+    notify: *mut Notify,
     loader: *mut GlLoader,
     /// mpv waits in `render_gl` for the frame's display time. Off: the UI thread never waits.
     block_for_target_time: bool,
@@ -56,8 +64,9 @@ unsafe impl Send for RenderContext {}
 
 extern "C" fn update_trampoline(data: *mut c_void) {
     // An mpv thread calls this. No mpv calls and no locks: only the caller's waker runs.
-    let w = unsafe { &*(data as *const Waker) };
-    w();
+    let n = unsafe { &*(data as *const Notify) };
+    n.frame_due.store(true, Ordering::Release);
+    (n.waker)();
 }
 
 extern "C" fn gl_proc_trampoline(ctx: *mut c_void, name: *const c_char) -> *mut c_void {
@@ -127,19 +136,26 @@ impl RenderContext {
             unsafe { sys::mpv_render_context_create(&mut raw, core.raw(), params.as_mut_ptr()) },
             || "render context".into(),
         )?;
-        let waker = Box::into_raw(Box::new(waker));
+        let notify = Box::into_raw(Box::new(Notify {
+            waker,
+            frame_due: AtomicBool::new(false),
+        }));
         unsafe {
             sys::mpv_render_context_set_update_callback(
                 raw,
                 Some(update_trampoline),
-                waker as *mut c_void,
+                notify as *mut c_void,
             )
         };
+        // mpv also calls back once when the callback is set, with no frame.
+        unsafe { &*notify }
+            .frame_due
+            .store(false, Ordering::Release);
         Ok(RenderContext {
             _core: Arc::clone(&core.handle),
             raw,
             kind,
-            waker,
+            notify,
             loader,
             block_for_target_time: false,
         })
@@ -158,7 +174,13 @@ impl RenderContext {
     /// Takes mpv's state change. True when a new frame is ready to draw. Call it before each
     /// render, from the render thread.
     pub fn update(&self) -> bool {
-        unsafe { sys::mpv_render_context_update(self.raw) & sys::RENDER_UPDATE_FRAME != 0 }
+        // Taken before mpv's flag, so a frame that arrives in between is drawn again, not lost.
+        let due = unsafe { &*self.notify }
+            .frame_due
+            .swap(false, Ordering::AcqRel);
+        let flag =
+            unsafe { sys::mpv_render_context_update(self.raw) & sys::RENDER_UPDATE_FRAME != 0 };
+        due || flag
     }
 
     /// Draws the current frame into `fbo` (0 for the window's framebuffer). The image is
@@ -264,7 +286,7 @@ impl Drop for RenderContext {
         unsafe {
             sys::mpv_render_context_set_update_callback(self.raw, None, std::ptr::null_mut());
             sys::mpv_render_context_free(self.raw);
-            drop(Box::from_raw(self.waker));
+            drop(Box::from_raw(self.notify));
             if !self.loader.is_null() {
                 drop(Box::from_raw(self.loader));
             }

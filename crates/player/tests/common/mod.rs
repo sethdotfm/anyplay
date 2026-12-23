@@ -187,6 +187,14 @@ pub mod sw {
             due
         }
 
+        /// The number in the last picture that `service` drew. `None` while nothing was drawn.
+        pub fn shown_frame(&self) -> Option<u32> {
+            self.buf
+                .iter()
+                .any(|b| *b != 0)
+                .then(|| read_burn_in(&self.buf, self.w * 4))
+        }
+
         /// Renders the current frame and gives its RGB0 bytes, `w * 4` to a row.
         pub fn pixels(&mut self) -> &[u8] {
             self.rc.update();
