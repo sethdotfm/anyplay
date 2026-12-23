@@ -28,6 +28,8 @@ labels! {
         LUT = "LUT";
         LOAD = "LOAD";
         CLEAR = "CLEAR";
+        REPLACE = "REPLACE";
+        RESET_ALL = "RESET ALL";
         LOG_TO_709 = "LOG TO 709";
         S_LOG3 = "S-LOG3";
         LOGC3 = "LOGC3";
@@ -139,6 +141,7 @@ labels! {
         NO_AUDIO_OUTPUT = "NO AUDIO OUTPUT";
         MORE_THAN_32_CHANNELS = "MORE THAN 32 CHANNELS";
         ONE_FILE_ONLY = "ONE FILE ONLY";
+        SETTINGS_NOT_SAVED = "SETTINGS NOT SAVED";
     }
 
     // Captions and field names (SPEC 7.5 to 7.12).
@@ -175,6 +178,8 @@ labels! {
         HDR = "HDR";
         DF = "DF";
         FRAME = "FRAME";
+        FRAME_FROM = "FROM";
+        FRAME_TO = "TO";
         SPEED = "SPEED";
         FPS = "fps";
         TIMES = "\u{00d7}";
@@ -327,12 +332,18 @@ labels! {
         NDI_HX = "NDI HX";
         HIGHEST = "HIGHEST";
         LOWEST = "LOWEST";
+        PORTABLE = "PORTABLE";
+        PORTABLE_SETTINGS = "PORTABLE SETTINGS";
+        MAKE_PORTABLE = "MAKE PORTABLE";
+        // The help button beside MAKE PORTABLE.
+        HELP_MARK = "?";
     }
 
     // Lines of help and error reasons. One sentence each, STE style.
     LINES {
         HELP_EMPTY = "Drop a file on this window, or press OPEN FILE.";
         HELP_ANALYZE = "Reads the whole file. This can take a long time.";
+        HELP_REPLACE = "Set this LUT in LOG TO 709.";
         HELP_ANALYZE_RANGE = "Reads the file from IN to OUT.";
         ANALYZED_RANGE = "ANALYZED  \u{2009}  IN {a} TO OUT {b}";
         ZONE_CLOSES_FILE = "Closes the current file.";
@@ -352,6 +363,8 @@ labels! {
         NDI_TRADEMARK = "NDI\u{ae} is a registered trademark of Vizrt NDI AB.";
         HWDEC_NOTE = "Applies at the next open.";
         COLOR_NOTE = "Uses the display profile.";
+        PORTABLE_FAILED = "AnyPlay cannot make the folder. The settings stay on this computer.";
+        PORTABLE_HELP = "MAKE PORTABLE copies your settings and LUT files to a folder beside the app. Keep the app and the folder on one USB drive, and each Mac and PC uses the same settings. Audio output, hardware decode, layout, cameras and recent files stay with each computer. To stop, remove the folder.";
         HELP_CAP_IN = "Drag to set IN. Press to type a timecode.";
         HELP_CAP_OUT = "Drag to set OUT. Press to type a timecode.";
         HELP_PIN = "Keeps the band in view.";
@@ -531,6 +544,14 @@ labels! {
         // The thin space between two spaces is SEPARATOR: the rule plugin draws a vertical rule there.
         CAPTION_TRACK_HEAD = "CAPTIONS {n}  \u{2009}  {s}";
         CC_TAG = "CC {n}";
+        // The CAPTIONS tab (SPEC 7.19).
+        NO_CAPTIONS = "NO CAPTIONS";
+        NO_CAPTIONS_LIVE = "NO CAPTIONS IN LIVE MODE";
+        BITMAP_CAPTIONS = "BITMAP CAPTIONS HAVE NO TEXT";
+        EMBEDDED_CAPTIONS = "NO LIST FOR EMBEDDED CAPTIONS";
+        READ_CAPTIONS = "READ CAPTIONS";
+        READING_CAPTIONS = "READING CAPTIONS";
+        CANNOT_READ_CAPTIONS = "CANNOT READ CAPTIONS";
         SHOW_OR_HIDE_CAPTIONS = "SHOW OR HIDE CAPTIONS";
         NEXT_CAPTION_TRACK = "NEXT CAPTION TRACK";
         KEY_C = "C";

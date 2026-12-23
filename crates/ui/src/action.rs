@@ -67,6 +67,10 @@ pub enum Action {
     SetVolume(f32),
     /// The UI also switches its own tab.
     ShowTab(Tab),
+    /// Read the cues of a track that is in the file, on the CAPTIONS tab.
+    ReadCues,
+    /// End the read of a track that is in the file.
+    CancelCues,
     AnalyzeFile,
     /// Only IN to OUT. The row is off with no range.
     AnalyzeRange,
@@ -95,13 +99,19 @@ pub enum Action {
     SetMeterHeight(Option<f32>),
     /// F, F11 or Cmd+Ctrl+F, and Escape to leave: `app` sends the viewport command.
     SetFullscreen(bool),
+    /// MAKE PORTABLE in the settings: `app` moves the settings into a folder beside the app.
+    MakePortable,
     /// LOAD in the settings: `app` opens the file dialog for a .cube file.
     LoadLut,
     /// A file from the LUT folder.
     LoadLutFile(std::path::PathBuf),
     ClearLut,
-    /// A built-in transform, by its place in `labels::TRANSFORMS`.
-    SetTransform(usize),
+    /// The LUT of a slot of LOG TO 709, 0 to 3.
+    SetLutSlot(usize),
+    /// The LUT file in use goes into this slot, in place of what it holds.
+    ReplaceLutSlot(usize),
+    /// Each slot goes back to its built-in transform.
+    ResetLutSlots,
     /// A press on ALPHA VIEW or its key: the view to show next (SPEC 7.15).
     SetAlphaView(AlphaView),
     /// A press on G: the safe-area guides on or off (SPEC 7.17).

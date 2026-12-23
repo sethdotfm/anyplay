@@ -20,6 +20,7 @@ pub const NOTICE_FILES: &[(&str, &str)] = &[
     ),
     ("assets/fonts/OFL.txt", "OFL.txt"),
     ("assets/fonts/OFL-Mono.txt", "OFL-Mono.txt"),
+    ("assets/fonts/OFL-Unifont.txt", "OFL-Unifont.txt"),
 ];
 
 pub fn workspace_root() -> PathBuf {

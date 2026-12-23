@@ -4,7 +4,8 @@ use crate::action::{Action, Setting};
 use crate::labels;
 use crate::model::{
     AlphaBackground, Ballistics, CaptionColor, CaptionPosition, CaptionSettings, CaptionSize,
-    CustomTarget, LoudnessTargetKind, PluginState, ScrubMode, hex_color_text, parse_hex_color,
+    CustomTarget, LoudnessTargetKind, PluginState, PortableState, ScrubMode, hex_color_text,
+    parse_hex_color,
 };
 use crate::panels::loudness::value_text;
 use crate::panels::meters::{VOLUME_HANDLE_W, VOLUME_TRACK_H, volume_handle_width};
@@ -14,7 +15,7 @@ use crate::theme::ThemeSetting;
 use crate::widgets::button::{Button, Size, look};
 use crate::widgets::menu::{Item, Menu};
 use crate::widgets::segment::Segments;
-use crate::widgets::{at, font, menu};
+use crate::widgets::{Elide, at, elide, font, menu};
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
 use egui::{
@@ -76,6 +77,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect, right: f32) {
         cx.view.output_open = false;
         cx.view.loudness_target_open = false;
         cx.view.lut_menu_open = false;
+        cx.view.portable_help_open = false;
+        cx.view.lut_replace_open = false;
     }
     let ctx = ui.ctx().clone();
     let v = menu::presence(&ctx, ui.scope_id().with("settings_presence"), open);
@@ -232,6 +235,7 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     if matches!(cx.vm.settings.decklink.state, PluginState::Installed { .. }) {
         output_row(ui, cx, width, keep);
     }
+    portable_row(ui, cx, width);
     // The build is the last line, so a report can name it.
     let top_bar = &cx.vm.top_bar;
     if !top_bar.version.is_empty() {
@@ -712,10 +716,10 @@ fn audio_output_row(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) 
     }
 }
 
-/// The two buttons of the LUT row.
+/// The buttons of the LUT row.
 const LUT_BUTTON_WIDTH: f32 = 96.0;
-/// Four built-in transforms share the control column.
-const TRANSFORM_WIDTH: f32 = theme::SETTINGS_CONTROL_WIDTH / 4.0;
+/// The four slots share the control column.
+const SLOT_WIDTH: f32 = theme::SETTINGS_CONTROL_WIDTH / 4.0;
 
 /// The files of the LUT folder by name, then OPEN FILE for the system dialog.
 fn lut_menu(
@@ -749,7 +753,40 @@ fn lut_menu(
     }
 }
 
-/// LUT with LOAD and CLEAR, and the built-in transforms. A failed load names its reason in the
+/// The four slots by full name, then RESET ALL when one of them holds a file. With no file in use
+/// only RESET ALL works: it is the way back from a slot whose file is gone.
+fn replace_menu(
+    ui: &mut Ui,
+    cx: &mut Cx,
+    names: &[&str],
+    lut: &crate::model::LutView,
+    anchor: Rect,
+    keep: &mut Vec<Rect>,
+) {
+    let mut items: Vec<Item> = names
+        .iter()
+        .map(|n| Item::new(n).enabled(lut.is_file))
+        .collect();
+    if lut.slots.iter().any(Option::is_some) {
+        items.push(Item::new(labels::RESET_ALL));
+    }
+    let menu = Menu::new(ui.scope_id().with("lut_replace_menu"), anchor)
+        .size(Size::Small)
+        .items(items)
+        .selected(lut.slot)
+        .show(ui);
+    keep.push(menu.rect);
+    match menu.chosen {
+        Some(i) if i < names.len() => cx.actions.push(Action::ReplaceLutSlot(i)),
+        Some(_) => cx.actions.push(Action::ResetLutSlots),
+        None => {}
+    }
+    if menu.chosen.is_some() || menu.dismissed {
+        cx.view.lut_replace_open = false;
+    }
+}
+
+/// LUT with LOAD and CLEAR, and REPLACE when it has something to do, then the four slots. A failed load names its reason in the
 /// warning color under the name, and the old LUT stays in use.
 fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     let lut = cx.vm.settings.lut.clone();
@@ -759,14 +796,26 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         .map(|reason| format!("{}. {reason}", labels::BAD_LUT_FILE));
     // The active name stays, and a fault goes under it.
     let mut lines: Vec<(&str, Color32)> = Vec::new();
-    if let Some(name) = &lut.name {
-        lines.push((name.as_str(), theme::now().text_muted));
+    let room = width - theme::SETTINGS_CONTROL_WIDTH - theme::SPACE_4;
+    let muted = theme::now().text_muted;
+    let name = lut
+        .name
+        .as_ref()
+        .map(|n| elide(ui, n, &theme::BODY, muted, room, Elide::Middle));
+    if let Some(name) = &name {
+        lines.push((name.text(), muted));
     }
     if let Some(f) = &fault {
         lines.push((f.as_str(), theme::now().status_warn));
     }
     let mut load_rect = Rect::NOTHING;
     let mut toggled = false;
+    let mut replace_rect = Rect::NOTHING;
+    let mut replace_toggled = false;
+    let can_replace = lut.is_file || lut.slots.iter().any(Option::is_some);
+    if !can_replace {
+        cx.view.lut_replace_open = false;
+    }
     row_colored(ui, width, labels::LUT, &lines, theme::CONTROL_H_SM, |ui| {
         let has = lut.name.is_some();
         let load = Button::new(labels::LOAD)
@@ -792,9 +841,29 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         if clear.show(ui).pressed {
             cx.actions.push(Action::ClearLut);
         }
+        // Last in the row, so LOAD and CLEAR stay put when it shows.
+        if can_replace {
+            let open = cx.view.lut_replace_open;
+            let out = Button::new(labels::REPLACE)
+                .size(Size::Small)
+                .width(LUT_BUTTON_WIDTH)
+                .help(labels::HELP_REPLACE)
+                .selected(open)
+                .show(ui);
+            replace_rect = out.response.rect;
+            if out.pressed {
+                cx.view.lut_replace_open = !open;
+                replace_toggled = true;
+            }
+        }
     });
     if cx.view.lut_menu_open && !toggled {
         lut_menu(ui, cx, &lut.library, load_rect, keep);
+    }
+    let names: [&str; 4] =
+        std::array::from_fn(|i| lut.slots[i].as_deref().unwrap_or(labels::TRANSFORMS[i]));
+    if cx.view.lut_replace_open && !replace_toggled {
+        replace_menu(ui, cx, &names, &lut, replace_rect, keep);
     }
     row(
         ui,
@@ -803,15 +872,88 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         None,
         theme::CONTROL_H_SM,
         |ui| {
-            let pressed = segments(ui.scope_id().with(labels::LOG_TO_709), &labels::TRANSFORMS)
-                .chosen(lut.builtin)
-                .widths(&[TRANSFORM_WIDTH; 4])
+            // A slot has room for a few characters, so the extension goes.
+            let short = names.map(|n| {
+                std::path::Path::new(n)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(n)
+            });
+            let pressed = segments(ui.scope_id().with(labels::LOG_TO_709), &short)
+                .names(&names)
+                .chosen(lut.slot)
+                .widths(&[SLOT_WIDTH; 4])
                 .show(ui);
             if let Some(i) = pressed {
-                cx.actions.push(Action::SetTransform(i));
+                cx.actions.push(Action::SetLutSlot(i));
             }
         },
     );
+}
+
+const HELP_BUTTON_WIDTH: f32 = 40.0;
+
+/// PORTABLE SETTINGS: MAKE PORTABLE until the folder is in use, then ON. The ? opens the help
+/// under the row, in the panel, so it adds no layer to the Escape order.
+fn portable_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
+    let p = cx.vm.settings.portable.clone();
+    if p.state == PortableState::Hidden {
+        return;
+    }
+    section(ui, width, labels::PORTABLE);
+    let was_open = cx.view.portable_help_open;
+    group_head(
+        ui,
+        width,
+        labels::PORTABLE_SETTINGS,
+        theme::CONTROL_H_SM,
+        |ui| {
+            ui.spacing_mut().item_spacing.x = theme::SPACE_4;
+            let action_width = theme::SETTINGS_CONTROL_WIDTH - HELP_BUTTON_WIDTH - theme::SPACE_4;
+            if p.state == PortableState::On {
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(action_width, theme::CONTROL_H_SM), Sense::hover());
+                let text = theme::now().text;
+                let galley =
+                    ui.painter()
+                        .layout_no_wrap(labels::ON.to_owned(), font(&theme::SEGMENT), text);
+                let top = rect.center().y - galley.size().y / 2.0;
+                ui.painter().galley(pos2(rect.left(), top), galley, text);
+            } else if Button::new(labels::MAKE_PORTABLE)
+                .size(Size::Small)
+                .width(action_width)
+                .show(ui)
+                .pressed
+            {
+                cx.actions.push(Action::MakePortable);
+            }
+            let open = cx.view.portable_help_open;
+            if Button::new(labels::HELP_MARK)
+                .size(Size::Small)
+                .width(HELP_BUTTON_WIDTH)
+                .selected(open)
+                .show(ui)
+                .pressed
+            {
+                cx.view.portable_help_open = !open;
+            }
+        },
+    );
+    if p.state == PortableState::Failed {
+        note(ui, width, labels::PORTABLE_FAILED, theme::now().status_warn);
+    }
+    if cx.view.portable_help_open {
+        note(ui, width, labels::PORTABLE_HELP, theme::now().text_muted);
+    }
+    if cx.view.portable_help_open || p.state != PortableState::Off {
+        note(ui, width, &p.folder, theme::now().text_muted);
+    }
+    let (rect, _) = ui.allocate_exact_size(vec2(width, theme::STROKE), Sense::hover());
+    divider(ui, rect);
+    // The row is near the end of the panel, so the help can open below the part that shows.
+    if cx.view.portable_help_open && !was_open {
+        ui.scroll_to_rect(rect, None);
+    }
 }
 
 /// OUTPUT sends the picture to a DeckLink card. It shows only when the plugin is there.

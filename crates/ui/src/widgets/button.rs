@@ -115,6 +115,8 @@ pub enum Size {
     Compact,
     /// 30 px high with label type, for the controls of the SETTINGS rows.
     Small,
+    /// One row of the channel strip high, with caption type, for RESET under the strip.
+    Strip,
     Transport,
     TransportPlay,
     /// 64 px high with the label deciding the width, for the Empty state.
@@ -126,7 +128,7 @@ fn fixed_width(size: Size) -> Option<f32> {
     match size {
         Size::Transport => Some(theme::BUTTON_TRANSPORT_WIDTH),
         Size::TransportPlay => Some(theme::BUTTON_TRANSPORT_PLAY_WIDTH),
-        Size::Default | Size::Compact | Size::Small | Size::Large => None,
+        Size::Default | Size::Compact | Size::Small | Size::Strip | Size::Large => None,
     }
 }
 
@@ -136,13 +138,23 @@ impl Size {
             Size::Default => theme::BUTTON_HEIGHT,
             Size::Compact => theme::CONTROL_H,
             Size::Small => theme::CONTROL_H_SM,
+            Size::Strip => theme::METER_STRIP_ROW,
             Size::Transport | Size::TransportPlay | Size::Large => theme::AP_TRANSPORT_H,
+        }
+    }
+
+    pub fn token(self) -> theme::TextToken {
+        match self {
+            Size::Small => theme::LABEL,
+            Size::Strip => theme::CAP,
+            _ => theme::BUTTON,
         }
     }
 
     pub fn pad_x(self) -> f32 {
         match self {
             Size::Compact | Size::Small => theme::BUTTON_COMPACT_PAD_X,
+            Size::Strip => theme::SPACE_2,
             Size::Large => theme::SPACE_8,
             _ => theme::BUTTON_PAD_X,
         }
@@ -261,6 +273,7 @@ pub struct Button<'a> {
     glyph: Option<&'a str>,
     trailing: f32,
     hover_color: Option<Color32>,
+    link: bool,
 }
 
 pub struct Outcome {
@@ -289,6 +302,7 @@ impl<'a> Button<'a> {
             glyph: None,
             trailing: 0.0,
             hover_color: None,
+            link: false,
         }
     }
 
@@ -363,6 +377,12 @@ impl<'a> Button<'a> {
         self
     }
 
+    /// Flat text with no fill or border, underlined under the pointer.
+    pub fn link(mut self, link: bool) -> Self {
+        self.link = link;
+        self
+    }
+
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
         self
@@ -400,10 +420,7 @@ impl<'a> Button<'a> {
     pub fn show(mut self, ui: &mut Ui) -> Outcome {
         // A disabled region disables every button in it.
         self.enabled &= ui.is_enabled();
-        let token = match self.size {
-            Size::Small => theme::LABEL,
-            _ => theme::BUTTON,
-        };
+        let token = self.size.token();
         let probe = self.look(false, false);
         let natural = ui
             .painter()
@@ -424,7 +441,8 @@ impl<'a> Button<'a> {
                 },
             )
         });
-        let natural = natural + detail.as_ref().map_or(0.0, |d| d.size().x + theme::SPACE_5);
+        let detail_room = detail.as_ref().map_or(0.0, |d| d.size().x + theme::SPACE_5);
+        let natural = natural + detail_room;
         let cutting = self.elide == Elide::Middle;
         // The fit rule: a label wider than a requested width widens the control, unless it wraps
         // or is a file name. The transport sizes keep their fixed width: their labels are icons.
@@ -444,7 +462,7 @@ impl<'a> Button<'a> {
                 self.label.to_owned(),
                 super::font(&token),
                 probe.text,
-                text_area,
+                (text_area - detail_room).max(1.0),
             )
         });
         let height = wrapped.as_ref().map_or(self.size.height(), |g| {
@@ -469,9 +487,15 @@ impl<'a> Button<'a> {
         let look = self.look(hovered, held);
         let cut = self.icon.is_none() && cutting && natural > text_area;
         let painter = ui.painter();
-        let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
-        painter.rect_filled(rect, radius, look.fill);
-        crate::widgets::border(painter, rect, radius, look.border);
+        let radius = match self.size {
+            Size::Strip => theme::RADIUS_MARK,
+            _ => theme::RADIUS_CONTROL,
+        };
+        let radius = CornerRadius::same(radius as u8);
+        if !self.link {
+            painter.rect_filled(rect, radius, look.fill);
+            crate::widgets::border(painter, rect, radius, look.border);
+        }
         if let Some(caption) = self.caption {
             let caption_color = if look.text == theme::now().text {
                 theme::now().text_muted
@@ -511,13 +535,23 @@ impl<'a> Button<'a> {
             );
             painter.galley(at, caption, caption_color);
         } else if let (Some(d), None) = (&detail, self.icon) {
-            let label = super::elide(ui, self.label, &token, look.text, text_area, self.elide);
+            let label = wrapped.unwrap_or_else(|| {
+                let room = text_area - detail_room;
+                super::elide(ui, self.label, &token, look.text, room, self.elide)
+            });
             let y = rect.center().y;
-            painter.galley(
-                pos2(rect.left() + pad, y - label.size().y / 2.0),
-                label,
-                look.text,
-            );
+            let at = pos2(rect.left() + pad, y - label.size().y / 2.0);
+            if self.link && hovered {
+                for row in &label.rows {
+                    let r = row.rect().translate(at.to_vec2());
+                    painter.hline(
+                        r.x_range(),
+                        r.bottom(),
+                        Stroke::new(theme::STROKE, look.text),
+                    );
+                }
+            }
+            painter.galley(at, label, look.text);
             let color = if self.enabled {
                 theme::now().text_muted
             } else {

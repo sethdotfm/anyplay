@@ -17,6 +17,8 @@ pub struct Item<'a> {
     enabled: bool,
     key_hint: Option<&'a str>,
     detail: Option<&'a str>,
+    link: bool,
+    rule_above: bool,
 }
 
 impl<'a> Item<'a> {
@@ -26,6 +28,8 @@ impl<'a> Item<'a> {
             enabled: true,
             key_hint: None,
             detail: None,
+            link: false,
+            rule_above: false,
         }
     }
 
@@ -40,10 +44,44 @@ impl<'a> Item<'a> {
         self
     }
 
+    /// Drawn as link text, not as a raised button.
+    pub fn link(mut self) -> Self {
+        self.link = true;
+        self
+    }
+
+    /// A horizontal rule between this row and the one above it.
+    pub fn rule_above(mut self, rule: bool) -> Self {
+        self.rule_above = rule;
+        self
+    }
+
     pub fn key_hint(mut self, key_hint: &'a str) -> Self {
         self.key_hint = Some(key_hint);
         self
     }
+}
+
+/// The height between row `i` and the row above it. Link rows have no edges, so they touch.
+fn space_above(items: &[Item], i: usize) -> f32 {
+    if i == 0 {
+        0.0
+    } else if items[i].rule_above {
+        2.0 * theme::SPACE_4 + theme::STROKE
+    } else if items[i].link && items[i - 1].link {
+        0.0
+    } else {
+        theme::SPACE_4
+    }
+}
+
+/// The rule in the space over `row`.
+fn paint_rule(painter: &egui::Painter, row: Rect) {
+    painter.hline(
+        row.x_range(),
+        row.top() - theme::SPACE_4 - theme::STROKE / 2.0,
+        Stroke::new(theme::STROKE, theme::now().edge_soft),
+    );
 }
 
 pub struct Menu<'a> {
@@ -139,6 +177,7 @@ struct Ghost {
     /// +1 when the menu is below its anchor, so it slides up on close.
     below: f32,
     pad_x: f32,
+    token: theme::TextToken,
     rows: Vec<GhostRow>,
 }
 
@@ -149,6 +188,7 @@ struct GhostRow {
     detail: Option<String>,
     selected: bool,
     enabled: bool,
+    rule_above: bool,
 }
 
 fn ghosts_id() -> Id {
@@ -202,6 +242,9 @@ fn paint_ghost(ctx: &Context, g: &Ghost, v: f32) {
     let painter = painter.with_clip_rect(rect);
     for row in &g.rows {
         let row_rect = row.rect.translate(shift);
+        if row.rule_above {
+            paint_rule(&painter, row_rect);
+        }
         let ink = match (row.selected, row.enabled) {
             (true, _) => theme::now().text_on_latch,
             (false, true) => theme::now().text,
@@ -218,7 +261,7 @@ fn paint_ghost(ctx: &Context, g: &Ghost, v: f32) {
             pos2(row_rect.left() + g.pad_x, row_rect.center().y),
             Align2::LEFT_CENTER,
             &row.label,
-            super::font(&theme::BUTTON),
+            super::font(&g.token),
             ink,
         );
         if let Some(detail) = &row.detail {
@@ -285,32 +328,32 @@ impl<'a> Menu<'a> {
     pub fn show(self, ui: &mut Ui) -> Outcome {
         let ctx = ui.ctx().clone();
         let edge = theme::MENU_PAD + theme::STROKE;
-        let gap = theme::SPACE_4;
         let base = self.size.height();
         let pad_x = self.size.pad_x();
+        let token = self.size.token();
         let label_width = |text: &str, wrap: f32| {
             ui.painter()
                 .layout(
                     text.to_owned(),
-                    super::font(&theme::BUTTON),
+                    super::font(&token),
                     theme::now().text,
                     wrap,
                 )
                 .size()
         };
+        let detail_width = |item: &Item| {
+            item.detail.map_or(0.0, |d| {
+                ui.painter()
+                    .layout_no_wrap(d.to_owned(), super::font(&theme::DATA), theme::now().text)
+                    .size()
+                    .x
+                    + theme::SPACE_5
+            })
+        };
         let widest = self
             .items
             .iter()
-            .map(|item| {
-                let detail = item.detail.map_or(0.0, |d| {
-                    ui.painter()
-                        .layout_no_wrap(d.to_owned(), super::font(&theme::DATA), theme::now().text)
-                        .size()
-                        .x
-                        + theme::SPACE_5
-                });
-                label_width(item.label, f32::INFINITY).x + detail
-            })
+            .map(|item| label_width(item.label, f32::INFINITY).x + detail_width(item))
             .fold(0.0, f32::max)
             + 2.0 * pad_x;
         let window = ctx.content_rect();
@@ -321,12 +364,16 @@ impl<'a> Menu<'a> {
             self.items
                 .iter()
                 .map(|item| {
-                    let text = label_width(item.label, (row_width - 2.0 * pad_x).max(1.0));
+                    let room = row_width - 2.0 * pad_x - detail_width(item);
+                    let text = label_width(item.label, room.max(1.0));
                     base.max(text.y + 2.0 * theme::SPACE_3)
                 })
                 .collect()
         };
-        let total = |h: &[f32]| h.iter().sum::<f32>() + (h.len() as f32 - 1.0).max(0.0) * gap;
+        let spaces: Vec<f32> = (0..self.items.len())
+            .map(|i| space_above(&self.items, i))
+            .collect();
+        let total = |h: &[f32]| h.iter().chain(&spaces).sum::<f32>();
         let mut row_heights = heights(width - 2.0 * edge);
         let mut rows_height = total(&row_heights);
         let natural = vec2(widest + 2.0 * edge, rows_height + 2.0 * edge);
@@ -359,7 +406,7 @@ impl<'a> Menu<'a> {
             .auto_shrink([false, true]);
         if let (true, Some(i)) = (opening, self.selected) {
             // Center the selected row; the scroll area clamps the ends.
-            let above: f32 = row_heights[..i].iter().map(|h| h + gap).sum();
+            let above: f32 = row_heights[..i].iter().chain(&spaces[..=i]).sum();
             let row_center = above + row_heights[i] / 2.0;
             let max = (rows_height - view_height).max(0.0);
             scroll =
@@ -403,23 +450,28 @@ impl<'a> Menu<'a> {
                         ui.set_max_size(size);
                         ui.set_min_size(size);
                         style_scroll_bar(ui);
-                        ui.spacing_mut().item_spacing = vec2(gap, gap);
                         let shown = scroll.show(ui, |ui| {
-                            ui.spacing_mut().item_spacing = vec2(gap, gap);
+                            ui.spacing_mut().item_spacing = Vec2::ZERO;
                             for (i, item) in self.items.iter().enumerate() {
+                                ui.add_space(spaces[i]);
                                 let mut button = Button::new(item.label)
                                     .size(self.size)
                                     .width(row_width)
                                     .wrap(true)
                                     .selected(self.selected == Some(i))
-                                    .enabled(item.enabled);
+                                    .enabled(item.enabled)
+                                    .link(item.link);
                                 if let Some(detail) = item.detail {
                                     button = button.detail(detail);
                                 }
                                 if let Some(hint) = item.key_hint {
                                     button = button.key_hint(hint);
                                 }
-                                if button.show(ui).pressed {
+                                let out = button.show(ui);
+                                if item.rule_above {
+                                    paint_rule(ui.painter(), out.response.rect);
+                                }
+                                if out.pressed {
                                     chosen = Some(i);
                                 }
                             }
@@ -435,14 +487,16 @@ impl<'a> Menu<'a> {
             .zip(&row_heights)
             .enumerate()
             .map(|(i, (item, h))| {
+                top += spaces[i];
                 let row = Rect::from_min_size(pos2(rect.left() + edge, top), vec2(row_width, *h));
-                top += h + gap;
+                top += h;
                 GhostRow {
                     rect: row,
                     label: item.label.to_owned(),
                     detail: item.detail.map(str::to_owned),
                     selected: self.selected == Some(i),
                     enabled: item.enabled,
+                    rule_above: item.rule_above,
                 }
             })
             .collect();
@@ -452,6 +506,7 @@ impl<'a> Menu<'a> {
             rect,
             below,
             pad_x,
+            token,
             rows,
         };
         ctx.data_mut(|d| {

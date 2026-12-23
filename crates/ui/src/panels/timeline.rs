@@ -630,7 +630,7 @@ fn pending_id() -> egui::Id {
     egui::Id::NULL.with("pending_seek")
 }
 
-fn note_seek(ctx: &egui::Context, target: f64) {
+pub(crate) fn note_seek(ctx: &egui::Context, target: f64) {
     let at = ctx.input(|i| i.time);
     ctx.data_mut(|d| d.insert_temp(pending_id(), Pending { target, at }));
 }
@@ -1464,8 +1464,8 @@ const RESET_HIT: f32 = theme::BUTTON_GLYPH_BOX;
 
 /// The hit area of the reset X of each set point. IN's X sits right of the IN cap and OUT's X
 /// left of the OUT cap, so each moves with its flag. When the two would meet between the caps,
-/// they go outside: IN's X left of both caps, OUT's X right of both. An X with no room there,
-/// inside the band and off both caps and the other X, takes the next free place.
+/// they go outside, each on the side of its own cap. An X with no room there, inside the band and
+/// off both caps and the other X, takes the next free place.
 fn reset_geometry(
     ui: &Ui,
     band: Rect,
@@ -1487,13 +1487,19 @@ fn reset_geometry(
     let left = in_cap.left().min(out_cap.left()) - off;
     let right = in_cap.right().max(out_cap.right()) + off;
     let close = in_cap.right() + off + RESET_HIT / 2.0 > out_cap.left() - off - RESET_HIT / 2.0;
+    // A range narrower than the caps puts the OUT cap left of the IN cap.
+    let crossed = in_cap.center().x > out_cap.center().x;
     // Places in order of choice. The last ones are for caps that crowd an end of the band.
-    let in_places = if close {
+    let in_places = if crossed {
+        [right, left, right + next, left - next, right]
+    } else if close {
         [left, in_cap.right() + off, right, right + next, left - next]
     } else {
         [in_cap.right() + off, left, right, right + next, left - next]
     };
-    let out_places = if close {
+    let out_places = if crossed {
+        [left, right, left - next, right + next, left]
+    } else if close {
         [right, out_cap.left() - off, left, left - next, right + next]
     } else {
         [out_cap.left() - off, right, left, left - next, right + next]
@@ -1539,8 +1545,8 @@ fn reset_key(point: Point) -> String {
     labels::shortcut(&[alt, key])
 }
 
-/// An X beside each set flag, drawn as two strokes in the color of its cap. A press resets that
-/// point. An X under a tag is left out, as its cap is.
+/// A button with an X beside each set flag, filled as its cap. A press resets that point. A button
+/// under a tag is left out, as its cap is.
 fn reset_marks(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64, tags: &[Rect]) {
     let enabled = ui.is_enabled();
     for (point, hit) in reset_geometry(ui, band, track, &cx.vm.range, duration) {
@@ -1548,24 +1554,30 @@ fn reset_marks(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64,
             Point::In => (labels::RESET_IN, Action::ClearIn),
             Point::Out => (labels::RESET_OUT, Action::ClearOut),
         };
-        let center = Pos2::new(
-            hit.center().x,
-            band.top() + theme::TIMELINE_CAP_HEIGHT / 2.0,
-        );
-        let icon = Rect::from_center_size(center, Vec2::splat(theme::TIMELINE_RESET_ICON));
-        if tags.iter().any(|t| t.intersects(icon)) {
+        // Only the strip is painted: the hit area below it lies over the fault marks.
+        let chip = Rect::from_min_size(hit.min, Vec2::new(hit.width(), theme::TIMELINE_CAP_HEIGHT));
+        if tags.iter().any(|t| t.intersects(chip)) {
             continue;
         }
-        let stroke = Stroke::new(theme::STROKE_THICK, theme::now().accent);
+        let response =
+            enabled.then(|| ui.interact(hit, ui.scope_id().with(("reset", label)), Sense::click()));
+        let hovered = response.as_ref().is_some_and(|r| r.hovered());
+        let fill = if hovered {
+            theme::now().accent_hover
+        } else {
+            theme::now().accent
+        };
         let painter = ui.painter();
+        painter.rect_filled(chip, CornerRadius::same(theme::RADIUS_MARK as u8), fill);
+        let icon = Rect::from_center_size(chip.center(), Vec2::splat(theme::TIMELINE_RESET_ICON));
+        let stroke = Stroke::new(theme::STROKE_THICK, theme::now().text_on_accent);
         painter.line_segment([icon.left_top(), icon.right_bottom()], stroke);
         painter.line_segment([icon.left_bottom(), icon.right_top()], stroke);
-        if !enabled {
+        let Some(response) = response else {
             continue;
-        }
-        let response = ui.interact(hit, ui.scope_id().with(("reset", label)), Sense::click());
+        };
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-        if response.hovered() {
+        if hovered {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if response.clicked() {

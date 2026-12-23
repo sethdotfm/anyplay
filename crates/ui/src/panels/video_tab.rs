@@ -1,30 +1,13 @@
 //! The VIDEO tab: one block of rows for each video track, then decode, frames missing in the file and frames the player dropped.
 
-use crate::action::Action;
 use crate::labels;
 use crate::model::{CaptionRow, CaptionsView, VideoTrack};
 use crate::panels::tabs::scrolled;
 use crate::shell::Cx;
 use crate::theme;
-use crate::widgets::button::{Button, Size};
+use crate::widgets::font;
 use crate::widgets::readout_table::{self, Cell, Line, Tone};
-use crate::widgets::{at, font};
-use egui::{Align, Context, Id, Rect, Sense, Ui, vec2};
-
-/// Set by a press on the CC tag of the fact strip: the next frame of this tab scrolls to CAPTIONS.
-fn scroll_id() -> Id {
-    Id::NULL.with("video_tab_scroll_to_captions")
-}
-
-/// Asks the VIDEO tab to bring the CAPTIONS section into view.
-pub fn request_captions(ctx: &Context) {
-    ctx.data_mut(|d| d.insert_temp(scroll_id(), true));
-}
-
-/// True while a scroll to CAPTIONS waits for the tab to draw.
-pub fn captions_requested(ctx: &Context) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(scroll_id()).unwrap_or(false))
-}
+use egui::{Rect, Sense, Ui, vec2};
 
 fn caption_line(row: &CaptionRow) -> Line {
     let cell = Cell::from_field(&row.value);
@@ -56,19 +39,14 @@ fn caption_line_head(ui: &mut Ui, text: &str) -> Rect {
     }
 }
 
-/// The CAPTIONS section: the facts of each caption track, and OPEN CAPTION FILE, which the top bar
-/// cannot offer for a file with no captions. The pick is in the top bar.
+/// The CAPTIONS section: the facts of each caption track. The cues and OPEN CAPTION FILE are on
+/// the CAPTIONS tab, the pick is in the top bar.
 fn captions(ui: &mut Ui, cx: &mut Cx) {
     let view: &CaptionsView = &cx.vm.tabs.video.captions;
-    // A camera or a stream has no caption tracks and takes no caption file.
-    if !view.enabled {
+    if !view.enabled || view.tracks.is_empty() {
         return;
     }
-    let head = caption_line_head(ui, labels::CAPTIONS_NAME);
-    if captions_requested(ui.ctx()) {
-        ui.scroll_to_rect(head, Some(Align::Min));
-        ui.ctx().data_mut(|d| d.remove::<bool>(scroll_id()));
-    }
+    caption_line_head(ui, labels::CAPTIONS_NAME);
     for track in &view.tracks {
         caption_line_head(ui, &track.heading);
         let lines: Vec<Line> = track.rows.iter().map(caption_line).collect();
@@ -78,19 +56,6 @@ fn captions(ui: &mut Ui, cx: &mut Cx) {
         }
         let cues: Vec<Line> = track.cue_rows.iter().map(caption_line).collect();
         readout_table::show(ui, &cues);
-    }
-    ui.add_space(theme::SPACE_4);
-    let (rect, _) =
-        ui.allocate_exact_size(vec2(ui.available_width(), theme::CONTROL_H), Sense::hover());
-    let pressed = ui.is_rect_visible(rect)
-        && at(ui, rect, |ui| {
-            Button::new(labels::OPEN_CAPTION_FILE)
-                .size(Size::Compact)
-                .show(ui)
-                .pressed
-        });
-    if pressed {
-        cx.actions.push(Action::OpenCaptionsDialog);
     }
 }
 

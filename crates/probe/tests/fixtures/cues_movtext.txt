@@ -1,0 +1,42 @@
+[PACKET]
+pts_time=0.000000
+duration_time=0.500000
+data=
+00000000: 0000                                     ..
+
+[/PACKET]
+[PACKET]
+pts_time=0.500000
+duration_time=1.000000
+data=
+00000000: 0009 4649 5253 5420 4355 45              ..FIRST CUE
+
+[/PACKET]
+[PACKET]
+pts_time=1.500000
+duration_time=0.500000
+data=
+00000000: 0000                                     ..
+
+[/PACKET]
+[PACKET]
+pts_time=2.000000
+duration_time=1.000000
+data=
+00000000: 000a 5345 434f 4e44 2043 5545            ..SECOND CUE
+
+[/PACKET]
+[PACKET]
+pts_time=3.000000
+duration_time=1.000000
+data=
+00000000: 0000                                     ..
+
+[/PACKET]
+[PACKET]
+pts_time=4.000000
+duration_time=1.000000
+data=
+00000000: 0009 5448 4952 4420 4355 45              ..THIRD CUE
+
+[/PACKET]

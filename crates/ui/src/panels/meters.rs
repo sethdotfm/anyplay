@@ -14,6 +14,8 @@ use egui::{
 
 /// The SOLO, MUTE and MONITOR rows under the channel numbers.
 const STRIP_ROWS: usize = 3;
+/// From the right end of the scale labels, the row captions and RESET to the first channel.
+const CAPTION_INSET: f32 = 8.0;
 const STRIP_HEIGHT: f32 =
     STRIP_ROWS as f32 * theme::METER_STRIP_ROW + (STRIP_ROWS - 1) as f32 * theme::METER_STRIP_GAP;
 /// Everything under the control band except the bars. With 120 px bars it is the 210 px that the section needs.
@@ -57,6 +59,7 @@ pub struct ChannelRects {
 #[derive(Clone, Debug)]
 pub struct Layout {
     pub volume: Rect,
+    /// At the foot of the scale column, away from the fader: RESET does not touch the volume.
     pub reset: Rect,
     pub scale: Rect,
     /// "dBFS", at the left of the scale, standing on the bottom line beside -60.
@@ -102,10 +105,8 @@ pub fn channel_wash(enabled: bool, hovered: bool, pressed: bool) -> Option<u8> {
     }
 }
 
-/// The shortest fader that still sets whole dB with the pointer.
-const VOLUME_MIN_WIDTH: f32 = 80.0;
-/// The fader and RESET on one row.
-const CONTROLS_MIN: f32 = VOLUME_MIN_WIDTH + theme::SPACE_4 + theme::METER_RESET_WIDTH;
+/// About 3 px for each whole dB, and room for the strip of the fullscreen overlay above it.
+const VOLUME_MIN_WIDTH: f32 = 176.0;
 
 /// The height of a meters section whose bars are `bar_height` tall.
 pub fn section_height(bar_height: f32) -> f32 {
@@ -113,13 +114,13 @@ pub fn section_height(bar_height: f32) -> f32 {
 }
 
 /// The width that shows `channel_count` bars at their widest, with the scale, the insets and
-/// room for the fader and RESET. Wider sections leave the empty space right of the bars.
+/// room for the fader. Wider sections leave the empty space right of the bars.
 pub fn content_width(channel_count: usize) -> f32 {
     let n = channel_count.max(1) as f32;
     let bars = theme::METER_SCALE_WIDTH
         + n * theme::METER_BAR_MAX_WIDTH
         + (n - 1.0) * theme::METER_CHANNEL_GAP;
-    2.0 * theme::SPACE_5 + bars.max(CONTROLS_MIN)
+    2.0 * theme::SPACE_5 + bars.max(VOLUME_MIN_WIDTH)
 }
 
 /// The bar height that fills `section`, never below the token.
@@ -131,16 +132,9 @@ fn bar_height(section: Rect) -> f32 {
 pub fn layout(section: Rect, channel_count: usize) -> Layout {
     let inner = section.shrink2(vec2(theme::SPACE_5, 0.0));
     let control_top = section.top() + (theme::METER_CONTROL_BAND - theme::CONTROL_H) / 2.0;
-    let reset = Rect::from_min_size(
-        pos2(inner.right() - theme::METER_RESET_WIDTH, control_top),
-        vec2(theme::METER_RESET_WIDTH, theme::CONTROL_H),
-    );
-    let volume = Rect::from_min_max(
+    let volume = Rect::from_min_size(
         pos2(inner.left(), control_top),
-        pos2(
-            (reset.left() - theme::SPACE_4).max(inner.left()),
-            control_top + theme::CONTROL_H,
-        ),
+        vec2(inner.width(), theme::CONTROL_H),
     );
     let meters_top = section.top() + theme::METER_CONTROL_BAND;
     let bar_height = bar_height(section);
@@ -152,6 +146,15 @@ pub fn layout(section: Rect, channel_count: usize) -> Layout {
     let scale = Rect::from_min_size(
         pos2(inner.left(), meters_top),
         vec2(theme::METER_SCALE_WIDTH, strip_bottom - meters_top),
+    );
+    // One more row of the strip. It ends above the meter handle, which covers the last 4 px of the
+    // section, and its left edge clears the resize grip in the corner of the fullscreen overlay.
+    let reset = Rect::from_min_size(
+        pos2(
+            scale.right() - CAPTION_INSET - theme::METER_RESET_WIDTH,
+            row_top(STRIP_ROWS),
+        ),
+        vec2(theme::METER_RESET_WIDTH, theme::METER_STRIP_ROW),
     );
     let caption = |row: usize| {
         Rect::from_min_size(
@@ -548,7 +551,7 @@ fn paint_strip_captions(ui: &Ui, l: &Layout, enabled: bool) {
     } else {
         theme::now().text_disabled
     };
-    let right = l.scale.right() - 8.0;
+    let right = l.scale.right() - CAPTION_INSET;
     for (text, rect) in [
         (labels::SOLO, l.solo_caption),
         (labels::MUTE, l.mute_caption),
@@ -649,7 +652,7 @@ fn strip_cell(
 
 fn paint_scale(ui: &Ui, l: &Layout) {
     let bar = l.channels[0].bar;
-    let right = l.scale.right() - 8.0;
+    let right = l.scale.right() - CAPTION_INSET;
     let p = ui.painter();
     for db in SCALE_DB {
         let label = if db == 0.0 {
@@ -718,11 +721,11 @@ const NUMBER_KEYS: [Key; 10] = [
     Key::Num0,
 ];
 
-fn control_band(ui: &mut Ui, cx: &mut Cx, l: &Layout, enabled: bool) {
+fn controls(ui: &mut Ui, cx: &mut Cx, l: &Layout, enabled: bool) {
     volume_fader(ui, cx, l.volume, enabled);
     let out = at(ui, l.reset, |ui| {
         Button::new(labels::RESET)
-            .size(Size::Compact)
+            .size(Size::Strip)
             .width(l.reset.width())
             .enabled(enabled)
             .show(ui)
@@ -736,7 +739,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let count = cx.vm.audio.channels.len();
     let l = layout(rect, count);
     let has_audio = count > 0;
-    control_band(ui, cx, &l, has_audio && ui.is_enabled());
+    controls(ui, cx, &l, has_audio && ui.is_enabled());
 
     if !has_audio {
         // No file, no note: NO AUDIO is a fact about an open file.

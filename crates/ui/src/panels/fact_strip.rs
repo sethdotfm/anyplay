@@ -3,7 +3,7 @@
 use crate::action::Action;
 use crate::caution;
 use crate::labels;
-use crate::model::{FactId, FactValue, Session};
+use crate::model::{FactId, FactValue, Session, Tab};
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::{focus_ring, font};
@@ -189,15 +189,13 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 && response.has_focus()
                 && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
         if pressed {
-            cx.view.tab = id.tab();
-            cx.actions.push(Action::ShowTab(id.tab()));
-            // The CC tag opens the VIDEO tab at its CAPTIONS section.
+            // The CC tag opens the CAPTIONS tab.
             let on_cc = ui
                 .input(|i| i.pointer.interact_pos())
                 .is_some_and(|p| cc_tag.is_some_and(|r| r.expand(theme::SPACE_2).contains(p)));
-            if on_cc {
-                crate::panels::video_tab::request_captions(ui.ctx());
-            }
+            let tab = if on_cc { Tab::Captions } else { id.tab() };
+            cx.view.tab = tab;
+            cx.actions.push(Action::ShowTab(tab));
         }
     }
 }

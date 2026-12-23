@@ -1,6 +1,6 @@
 //! Joined segments: one row of buttons that share their edges, one of them chosen.
 
-use super::font;
+use super::{ELLIPSIS, Elide, elide, font};
 use crate::theme;
 use egui::{
     Color32, CornerRadius, CursorIcon, Id, PointerButton, Rect, Role, Sense, Ui, Vec2, WidgetInfo,
@@ -13,6 +13,8 @@ pub struct Segments<'a> {
     chosen: Option<usize>,
     /// Smallest width of each segment. A label wider than its width widens the segment.
     widths: Option<&'a [f32]>,
+    /// Full names, for labels that come from outside AnyPlay.
+    names: Option<&'a [&'a str]>,
     small: bool,
 }
 
@@ -24,6 +26,7 @@ impl<'a> Segments<'a> {
             labels,
             chosen: None,
             widths: None,
+            names: None,
             small: false,
         }
     }
@@ -53,18 +56,64 @@ impl<'a> Segments<'a> {
         self
     }
 
+    /// Cuts a label at its width in place of a wider segment. The entry of `names` is then the
+    /// accessible name, and the hover text of a label that does not show it.
+    pub fn names(mut self, names: &'a [&'a str]) -> Self {
+        self.names = Some(names);
+        self
+    }
+
+    /// The text of each segment. Names of one family ("SLog3SGamut3.CineTo...") cut to the same
+    /// few characters, so those start where they differ from each other.
+    fn shown(&self, ui: &Ui, widths: &[f32]) -> Vec<String> {
+        /// Kept when one name is the start of another.
+        const LEAST: usize = 4;
+        let whole = || self.labels.iter().map(|l| l.to_string());
+        if self.names.is_none() {
+            return whole().collect();
+        }
+        let cut = |text: &str, width: f32| {
+            let room = width - 2.0 * theme::SEGMENT_PAD_X;
+            let color = theme::now().text;
+            let g = elide(ui, text, self.token(), color, room, Elide::End);
+            g.text().to_owned()
+        };
+        let first: Vec<String> = whole().zip(widths).map(|(l, w)| cut(&l, *w)).collect();
+        (0..first.len())
+            .map(|i| {
+                let label = self.labels[i];
+                let shared = (0..first.len())
+                    .filter(|j| first[*j] == first[i] && self.labels[*j] != label)
+                    .map(|j| {
+                        let pairs = label.chars().zip(self.labels[j].chars());
+                        pairs.take_while(|(a, b)| a == b).count()
+                    })
+                    .max();
+                let Some(shared) = shared else {
+                    return first[i].clone();
+                };
+                let from = shared.min(label.chars().count().saturating_sub(LEAST));
+                let rest: String = label.chars().skip(from).collect();
+                cut(&format!("{ELLIPSIS}{rest}"), widths[i])
+            })
+            .collect()
+    }
+
     /// The width of every segment, the label deciding when it is wider than the minimum.
     pub fn measure(&self, ui: &Ui) -> Vec<f32> {
         self.labels
             .iter()
             .enumerate()
             .map(|(i, label)| {
+                let min = self.widths.and_then(|w| w.get(i)).copied().unwrap_or(0.0);
+                if self.names.is_some() {
+                    return min;
+                }
                 let natural = ui
                     .painter()
                     .layout_no_wrap(label.to_string(), font(self.token()), theme::now().text)
                     .size()
                     .x;
-                let min = self.widths.and_then(|w| w.get(i)).copied().unwrap_or(0.0);
                 min.max(natural + 2.0 * theme::SEGMENT_PAD_X)
             })
             .collect()
@@ -74,6 +123,7 @@ impl<'a> Segments<'a> {
     /// the chosen segment is not a change, so it returns `None` too.
     pub fn show(self, ui: &mut Ui) -> Option<usize> {
         let widths = self.measure(ui);
+        let shown = self.shown(ui, &widths);
         let enabled = ui.is_enabled();
         let total: f32 = widths.iter().sum();
         let height = if self.small {
@@ -101,7 +151,8 @@ impl<'a> Segments<'a> {
                 },
             );
             let on = self.chosen == Some(i);
-            response.widget_info(|| WidgetInfo::selected(Role::RadioButton, enabled, on, *label));
+            let name = self.names.and_then(|n| n.get(i)).unwrap_or(label);
+            response.widget_info(|| WidgetInfo::selected(Role::RadioButton, enabled, on, *name));
             let hovered = enabled && response.hovered();
             if hovered {
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -116,6 +167,9 @@ impl<'a> Segments<'a> {
                 response.is_pointer_button_down_on(),
                 enabled && response.has_focus(),
             ));
+            if name != label {
+                response.on_hover_text(*name);
+            }
         }
         // The chosen segment draws last, so its border covers the shared edge.
         let order = (0..slots.len())
@@ -163,8 +217,7 @@ impl<'a> Segments<'a> {
             let painter = ui.painter();
             painter.rect_filled(paint, outer, fill);
             crate::widgets::border(painter, paint, outer, border);
-            let galley =
-                painter.layout_no_wrap(self.labels[i].to_owned(), font(self.token()), text);
+            let galley = painter.layout_no_wrap(shown[i].clone(), font(self.token()), text);
             painter.galley(slot.center() - galley.size() / 2.0, galley, text);
             if focused {
                 super::focus_ring(ui, slot);

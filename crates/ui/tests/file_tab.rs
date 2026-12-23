@@ -151,8 +151,8 @@ fn tab_labels_fit_at_min_column() {
             .iter()
             .find(|(t, r)| t == tab.label() && button.contains_rect(*r))
             .unwrap_or_else(|| panic!("{} is not drawn whole inside {button:?}", tab.label()));
-        // Label plus 10 px each side is the least a tab takes.
-        assert!(button.width() >= drawn.1.width() + 2.0 * theme::TAB_PAD_X - 0.5);
+        // At the narrowest column the padding shrinks, but labels keep a gap between them.
+        assert!(button.width() >= drawn.1.width() + 2.0 * theme::SPACE_2 - 1.0);
         assert!(bar.contains_rect(button), "{button:?} leaves {bar:?}");
         assert!(button.left() >= last_right - 0.5, "tabs overlap");
         last_right = button.right();

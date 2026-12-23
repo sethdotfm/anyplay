@@ -337,8 +337,9 @@ fn view_model_covers_spec() {
         audio,
         color,
         metadata,
+        captions,
     } = Tabs::default();
-    let _ = (file, video, audio, color, metadata);
+    let _ = (file, video, audio, color, metadata, captions);
     let Settings {
         play_on_open,
         hardware_decode,
@@ -355,6 +356,7 @@ fn view_model_covers_spec() {
         ndi,
         loudness_target, // 6.2, 7.12: NONE is the default
         custom_target,   // 6.2, 7.12: the values of CUSTOM
+        portable: _,     // 7.12, 13.1: the portable folder
         captions,        // 7.12: the CAPTIONS group
     } = Settings::default();
     let _ = (
@@ -468,8 +470,9 @@ fn view_model_covers_spec() {
         FaultKind::MoreThan32Channels,
         FaultKind::OneFileOnly,
         FaultKind::AlphaNotDecoded,
+        FaultKind::SettingsNotSaved,
     ];
-    assert_eq!(kinds.len(), 19, "SPEC 9 lists 19 rows with an annunciator");
+    assert_eq!(kinds.len(), 20, "SPEC 9 lists 20 rows with an annunciator");
     for kind in kinds {
         match kind {
             FaultKind::ChNoSignal(_)
@@ -490,7 +493,8 @@ fn view_model_covers_spec() {
             | FaultKind::NoAudioOutput
             | FaultKind::MoreThan32Channels
             | FaultKind::OneFileOnly
-            | FaultKind::AlphaNotDecoded => {}
+            | FaultKind::AlphaNotDecoded
+            | FaultKind::SettingsNotSaved => {}
         }
         let fault = Fault::new(kind);
         assert!(!fault.label().is_empty());
@@ -523,6 +527,7 @@ fn fault_levels_and_evidence_follow_spec_9_and_7_4() {
         MoreThan32Channels,
         OneFileOnly,
         AlphaNotDecoded,
+        SettingsNotSaved,
     ];
     for k in warnings {
         assert_eq!(Fault::new(k).level(), Level::Warning);
@@ -594,7 +599,8 @@ fn no_audio_is_not_a_fault_kind() {
             | FaultKind::NoCameraPermission
             | FaultKind::NoAudioInputPermission
             | FaultKind::OneFileOnly
-            | FaultKind::AlphaNotDecoded => false,
+            | FaultKind::AlphaNotDecoded
+            | FaultKind::SettingsNotSaved => false,
         }
     }
     assert!(!is_audio_alarm(&FaultKind::OneFileOnly));

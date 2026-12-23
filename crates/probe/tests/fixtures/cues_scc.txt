@@ -1,0 +1,48 @@
+[PACKET]
+pts_time=0.495000
+duration_time=1.000000
+data=
+00000000: fc94 20fc 9420 fc94 aefc 94ae fc94 52fc  .. .. ........R.
+00000010: 9452 fc97 a2fc 97a2 fc46 49fc 5253 fc54  .R.......FI.RS.T
+00000020: 20fc 4355 fcc5 80fc 942f fc94 2f          .CU...../../
+
+[/PACKET]
+[PACKET]
+pts_time=1.495000
+duration_time=0.505000
+data=
+00000000: fc94 2cfc 942c                           ..,..,
+
+[/PACKET]
+[PACKET]
+pts_time=2.000000
+duration_time=1.000000
+data=
+00000000: fc94 20fc 9420 fc94 aefc 94ae fc94 52fc  .. .. ........R.
+00000010: 9452 fc97 a2fc 97a2 fc53 c5fc 434f fc4e  .R.......S..CO.N
+00000020: 44fc 2043 fc55 c5fc 942f fc94 2f         D. C.U.../../
+
+[/PACKET]
+[PACKET]
+pts_time=3.000000
+duration_time=1.000000
+data=
+00000000: fc94 2cfc 942c                           ..,..,
+
+[/PACKET]
+[PACKET]
+pts_time=4.000000
+duration_time=1.000000
+data=
+00000000: fc94 20fc 9420 fc94 aefc 94ae fc94 52fc  .. .. ........R.
+00000010: 9452 fc97 a2fc 97a2 fc54 68fc 4952 fc44  .R.......Th.IR.D
+00000020: 20fc 4355 fcc5 80fc 942f fc94 2f          .CU...../../
+
+[/PACKET]
+[PACKET]
+pts_time=5.000000
+duration_time=N/A
+data=
+00000000: fc94 2cfc 942c                           ..,..,
+
+[/PACKET]

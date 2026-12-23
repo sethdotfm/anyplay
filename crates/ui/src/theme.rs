@@ -535,6 +535,8 @@ pub enum Face {
     Next,
     /// Atkinson Hyperlegible Mono.
     Mono,
+    /// GNU Unifont, for caption text: one look for every script. It has one weight.
+    Unifont,
 }
 
 impl Face {
@@ -542,6 +544,7 @@ impl Face {
         match self {
             Face::Next => "Atkinson Hyperlegible Next",
             Face::Mono => "Atkinson Hyperlegible Mono",
+            Face::Unifont => "Unifont",
         }
     }
 
@@ -550,6 +553,7 @@ impl Face {
         match self {
             Face::Next => FontFamily::Proportional,
             Face::Mono => FontFamily::Monospace,
+            Face::Unifont => FontFamily::Name(self.name().into()),
         }
     }
 }
@@ -645,6 +649,23 @@ pub const METER_SCALE: TextToken = TextToken {
     line_height: None,
 };
 
+/// The text of a cue in the CAPTIONS tab. 16 px is the pixel grid of the face.
+pub const CUE: TextToken = TextToken {
+    face: Face::Unifont,
+    size: 16.0,
+    weight: 400,
+    letter_spacing: 0.0,
+    line_height: None,
+};
+/// The times beside the cue list and its hover text.
+pub const CUE_TIME: TextToken = TextToken {
+    face: Face::Unifont,
+    size: 12.0,
+    weight: 400,
+    letter_spacing: 0.0,
+    line_height: None,
+};
+
 /// A word at the right end of a fact-strip caption.
 pub const TAG: TextToken = TextToken {
     face: Face::Next,
@@ -676,6 +697,8 @@ pub const TYPOGRAPHY: &[(&str, TextToken)] = &[
     ("tag", TAG),
     ("transport-caption", TRANSPORT_CAPTION),
     ("meter-scale", METER_SCALE),
+    ("cue", CUE),
+    ("cue-time", CUE_TIME),
     ("timeline-hover", TIMELINE_HOVER_TEXT),
 ];
 
@@ -762,7 +785,7 @@ pub const ALARM_ENTRY_GAP: f32 = SPACE_4;
 pub const TAB_LINE_HEIGHT: f32 = 2.0;
 /// The tab strip, divider included.
 pub const TAB_H: f32 = 40.0;
-/// Each side of a tab label. The spare strip width is shared on top of it.
+/// Each side of a tab label, less in a narrow column. The spare strip width is shared on top of it.
 pub const TAB_PAD_X: f32 = 10.0;
 pub const TIMELINE_HEIGHT: f32 = 44.0;
 /// Free strip above the track, for the tags and the IN and OUT caps.
@@ -867,7 +890,7 @@ pub const METER_BRACKET_HEIGHT: f32 = 16.0;
 pub const METER_BOTTOM_PAD: f32 = 2.0;
 /// The band of the volume fader and RESET: the controls are centered in it.
 pub const METER_CONTROL_BAND: f32 = 50.0;
-pub const METER_RESET_WIDTH: f32 = 88.0;
+pub const METER_RESET_WIDTH: f32 = 52.0;
 /// Labels are 12 px high, so "0" and "-6" are 12 px apart at the minimum bar and do not touch.
 pub const METER_SCALE_LABEL_HEIGHT: f32 = 12.0;
 /// Height of each of the two caption lines.

@@ -26,7 +26,7 @@ fn quiet(cli: &Cli, env: impl Fn(&str) -> bool) -> bool {
             .any(|k| env(k))
 }
 
-/// True when no box may show: a test run, or one of the variables that CI sets.
+/// True for a test, bench or CI run: no box may show, and the window opens at its fixed size.
 pub fn is_quiet(cli: &Cli) -> bool {
     quiet(cli, env_flag)
 }

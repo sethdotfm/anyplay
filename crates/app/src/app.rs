@@ -17,7 +17,7 @@ use anyplay_ui::fonts;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
     AccessWait, AlphaView, Build, FactId, FactTag, Fault, FaultKind, Field, Level, Mark, Picture,
-    Row, Session as UiSession, TopBar, Transport as UiTransport, ViewModel,
+    Row, Session as UiSession, Tab, TopBar, Transport as UiTransport, ViewModel,
 };
 use anyplay_ui::shell::Shell;
 use anyplay_ui::theme;
@@ -611,6 +611,7 @@ impl AnyPlay {
             || cli.screenshot.is_some()
             || cli.check_play
             || cli.play
+            || cli.tab.is_some()
             || cli.release_cycles.is_some();
         let store = if testing {
             None
@@ -618,6 +619,10 @@ impl AnyPlay {
             Store::default_path().map(Store::new)
         };
         let (persist, memory) = Persist::new(store);
+        let exe = std::env::current_exe().ok();
+        let persist = persist.with_portable(settings::portable_target(exe.as_deref(), |k| {
+            std::env::var_os(k)
+        }));
         theme::apply_setting(&cc.egui_ctx, persist.settings.theme);
         let audio_devices = if persist.settings.audio_output.is_some() {
             settings::audio_devices()
@@ -662,6 +667,8 @@ impl AnyPlay {
         let ipc = (!cli.is_test_run())
             .then(|| register_window(&cc.egui_ctx))
             .flatten();
+        let mut lut = crate::lut::Lut::default();
+        lut.set_slots(persist.lut_slots());
         let mut app = Self {
             session,
             shell,
@@ -695,7 +702,7 @@ impl AnyPlay {
             open_dialog: Default::default(),
             lut_dialog: Default::default(),
             captions_dialog: Default::default(),
-            lut: crate::lut::Lut::default(),
+            lut,
             lut_library: Vec::new(),
             exit,
             _ipc: ipc,
@@ -760,6 +767,25 @@ impl AnyPlay {
         self.surface.request_redraw();
     }
 
+    /// A track picked while the CAPTIONS tab shows asks for its cues.
+    fn caption_picked(&mut self) {
+        if self.shell.view.tab == Tab::Captions {
+            self.session.ask_cues();
+        }
+    }
+
+    /// Once per opening of SETTINGS, so a file copied in, or a slot that another window replaced,
+    /// shows at the next one.
+    fn read_luts(&mut self) {
+        self.persist.reload_lut_slots();
+        self.lut.set_slots(self.persist.lut_slots());
+        self.lut_library = self
+            .persist
+            .luts_dir()
+            .map(|d| crate::lut::library(&d))
+            .unwrap_or_default();
+    }
+
     fn act(&mut self, ctx: &egui::Context, action: Action) {
         match action {
             Action::OpenFileDialog => {
@@ -794,12 +820,13 @@ impl AnyPlay {
             }
             Action::OpenSettings => {
                 self.shell.view.settings_open = true;
-                // Read the folder once per opening, so a file copied in shows at the next one.
-                self.lut_library = self
-                    .persist
-                    .luts_dir()
-                    .map(|d| crate::lut::library(&d))
-                    .unwrap_or_default();
+                self.read_luts();
+            }
+            Action::MakePortable => {
+                if let Err(e) = self.persist.make_portable(self.session.memory()) {
+                    eprintln!("settings: cannot make the portable folder: {e}");
+                }
+                self.read_luts();
             }
             Action::ToggleShortcuts => {
                 self.shell.view.shortcuts_open = !self.shell.view.shortcuts_open;
@@ -910,7 +937,10 @@ impl AnyPlay {
                 self.lut_changed();
             }
             Action::ToggleCaptions => self.session.toggle_captions(),
-            Action::NextCaptionTrack => self.session.next_caption_track(),
+            Action::NextCaptionTrack => {
+                self.session.next_caption_track();
+                self.caption_picked();
+            }
             // A refused change (live, a job running, one track) leaves everything as it is.
             Action::PickAudioTrack(pick) => {
                 let _ = self.session.pick_audio_track(pick);
@@ -919,15 +949,31 @@ impl AnyPlay {
                 let _ = self.session.next_audio_track();
             }
             Action::ShowCaptions(on) => self.session.show_captions(on),
-            Action::SelectCaptionTrack(sid) => self.session.select_caption_track(sid),
+            Action::SelectCaptionTrack(sid) => {
+                self.session.select_caption_track(sid);
+                self.caption_picked();
+            }
+            Action::ShowTab(Tab::Captions) | Action::ReadCues => self.session.ask_cues(),
+            Action::CancelCues => self.session.cancel_cues(),
             Action::OpenCaptionsDialog => self.captions_dialog.open_with(crate::captions::pick),
             Action::ClearLut => {
                 self.lut.clear();
                 self.lut_changed();
             }
-            Action::SetTransform(i) => {
-                self.lut.select_transform(i);
+            Action::SetLutSlot(i) => {
+                self.lut.select_slot(i);
                 self.lut_changed();
+            }
+            // The picture keeps its LUT, so only the file changes.
+            Action::ReplaceLutSlot(i) => {
+                self.lut.replace_slot(i);
+                self.persist
+                    .set_lut_slots(self.lut.slots(), self.session.memory());
+            }
+            Action::ResetLutSlots => {
+                self.lut.reset_slots();
+                self.persist
+                    .set_lut_slots(self.lut.slots(), self.session.memory());
             }
             Action::SetRightWidth(w) => self.persist.set_right_width(w, self.session.memory()),
             Action::SetMeterHeight(h) => self.persist.set_meter_height(h, self.session.memory()),
@@ -1217,6 +1263,14 @@ impl eframe::App for AnyPlay {
         {
             self.send(Cmd::Play);
         }
+        // `--tab`: as a press on the tab, once the file is open.
+        if was_opening
+            && matches!(self.session.state(), State::Ready { .. })
+            && let Some(tab) = self.cli.tab
+        {
+            self.shell.view.tab = tab;
+            self.act(&ctx, Action::ShowTab(tab));
+        }
         if was_opening
             && !self.trace_printed
             && let Some(t) = self.session.first_frame_time()
@@ -1272,9 +1326,12 @@ impl eframe::App for AnyPlay {
         vm.picture.alpha_view = self.alpha_view;
         vm.settings.lut = self.lut.view();
         vm.settings.lut.library = self.lut_library.clone();
+        vm.settings.portable = self.persist.portable_view();
         vm.tabs.color.lut = self.lut.name();
         vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         vm.picture.guides = self.guides;
+        let cue_tab = self.shell.view.tab == Tab::Captions && !vm.fullscreen;
+        vm.tabs.captions = self.session.cue_list(cue_tab);
         // mpv shows the first video track.
         let video = self
             .session
@@ -1287,6 +1344,10 @@ impl eframe::App for AnyPlay {
             video.and_then(|v| v.color_range.as_deref()),
         );
         let out = self.shell.show(ui, &vm);
+        // The SETTINGS button opens the panel in the shell and sends no action.
+        if self.shell.view.settings_open && !panels_open.0 {
+            self.read_luts();
+        }
         if panels_open
             != (
                 self.shell.view.settings_open,
@@ -1344,6 +1405,11 @@ impl eframe::App for AnyPlay {
         for action in out.actions {
             self.act(&ctx, action);
         }
+        if self.persist.take_save_failed() {
+            self.session
+                .note_fault(FaultKind::SettingsNotSaved, Instant::now());
+            ctx.request_repaint();
+        }
         if let Some(path) = self.open_dialog.poll(&ctx) {
             self.session.open(&path);
         }
@@ -1351,10 +1417,11 @@ impl eframe::App for AnyPlay {
             self.lut.load(&path);
             self.lut_changed();
         }
-        if let Some(path) = self.captions_dialog.poll(&ctx)
-            && let Err(e) = self.session.add_captions(&path)
-        {
-            eprintln!("open captions: {e}");
+        if let Some(path) = self.captions_dialog.poll(&ctx) {
+            match self.session.add_captions(&path) {
+                Ok(()) => self.caption_picked(),
+                Err(e) => eprintln!("open captions: {e}"),
+            }
         }
         self.check_exit(&ctx);
         self.screenshot(&ctx);
@@ -1418,15 +1485,19 @@ pub fn release_keys_on_fullscreen_change(
     raw_input.events.splice(0..0, releases);
 }
 
+/// The size when the operator restores the maximized window, and the size of a quiet run.
+const RESTORED_WINDOW: [f32; 2] = [1440.0, 900.0];
+
 /// Without an icon eframe shows its own egui logo.
-fn native_options() -> eframe::NativeOptions {
+fn native_options(maximized: bool) -> eframe::NativeOptions {
     // A build-time asset: the tests decode it, so this cannot fail in a tested build.
     let icon = eframe::icon_data::from_png_bytes(WINDOW_ICON_PNG).expect("window icon PNG");
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("AnyPlay")
             .with_icon(icon)
-            .with_inner_size([1440.0, 900.0])
+            .with_inner_size(RESTORED_WINDOW)
+            .with_maximized(maximized)
             .with_min_inner_size(MIN_WINDOW),
         ..Default::default()
     }
@@ -1435,7 +1506,8 @@ fn native_options() -> eframe::NativeOptions {
 pub fn run(cli: Cli) -> i32 {
     let exit = Arc::new(Mutex::new(None));
     let exit2 = exit.clone();
-    let options = native_options();
+    // A quiet run keeps one size, so captures and memory figures do not follow the display.
+    let options = native_options(!crate::dialog::is_quiet(&cli));
     let quiet_cli = cli.clone();
     crate::open_with::install();
     let result = eframe::run_native(
@@ -1696,10 +1768,25 @@ mod tests {
         p[3] == 255 && u16::from(p[2]) > u16::from(p[0]) + 60
     }
 
+    #[test]
+    fn window_opens_maximized_and_not_fullscreen() {
+        let viewport = native_options(true).viewport;
+        assert_eq!(viewport.maximized, Some(true));
+        assert_eq!(viewport.fullscreen, None);
+        assert_eq!(viewport.inner_size, Some(RESTORED_WINDOW.into()));
+    }
+
+    #[test]
+    fn quiet_run_opens_at_the_restored_size() {
+        let viewport = native_options(false).viewport;
+        assert_ne!(viewport.maximized, Some(true));
+        assert_eq!(viewport.inner_size, Some(RESTORED_WINDOW.into()));
+    }
+
     const MASTER_PNG: &[u8] = include_bytes!("../../../packaging/brand/anyplay.png");
 
     fn icon() -> Arc<egui::IconData> {
-        native_options()
+        native_options(false)
             .viewport
             .icon
             .expect("the window sets an icon")

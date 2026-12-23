@@ -152,10 +152,10 @@ fn meters_panel_fits_at_440_px_in_both_themes() {
             assert_eq!(r.right.width(), theme::RIGHT_COLUMN_MIN_WIDTH);
             let l = meters::layout(r.meters, n);
             let inner = r.meters.shrink2(vec2(theme::SPACE_5, 0.0));
-            // The control band is two parts that stay in the column and apart from each other.
+            // The fader and RESET stay in the column.
             assert!(l.volume.left() >= inner.left() - 0.01);
-            assert!(l.volume.right() <= l.reset.left(), "{pref:?} {n}");
-            assert!(l.reset.right() <= inner.right() + 0.01);
+            assert!(l.volume.right() <= inner.right() + 0.01, "{pref:?} {n}");
+            assert!(l.reset.left() >= inner.left() - 0.01, "{pref:?} {n}");
             assert!(l.volume.width() >= 80.0, "the fader keeps a usable length");
             let last = l.channels.last().unwrap().column;
             assert!(last.right() <= inner.right() + 0.01, "{n} channels at 440");
@@ -304,9 +304,9 @@ fn overlay_hide_keeps_the_inset() {
         let slot = shell::OVERLAY_INSET + theme::CONTROL_H / 2.0;
         assert_eq!(hide.center().y - r.top(), slot, "{n}");
         assert_eq!(r.right() - hide.right(), theme::SPACE_5, "{n}");
-        // The same inset as the control band: HIDE lines up with RESET.
+        // The same inset as the control band: HIDE lines up with the fader.
         let l = meters::layout(shell::overlay_body(r), n);
-        assert_eq!(hide.right(), l.reset.right(), "{n}");
+        assert_eq!(hide.right(), l.volume.right(), "{n}");
         // The control band clears HIDE.
         assert!(
             l.volume.top() >= hide.bottom() + theme::SPACE_2 - 0.01,
@@ -331,17 +331,31 @@ fn overlay_width_follows_channel_count() {
         let last = l.channels.last().unwrap().column;
         assert_eq!(r.right() - last.right(), theme::SPACE_5, "{n}");
     }
-    // A narrow overlay keeps the fader and RESET on one row, and every part stays inside.
+    // A narrow overlay keeps every part inside.
     let r = overlay_of(&fullscreen_app(2));
     let body = shell::overlay_body(r);
     let l = meters::layout(body, 2);
-    assert_eq!(l.volume.top(), l.reset.top());
-    assert!(l.volume.right() <= l.reset.left());
     assert!(l.volume.width() >= 80.0);
     for part in [l.volume, l.reset] {
         assert!(body.contains_rect(part), "{part:?} in {body:?}");
     }
     assert!(l.brackets.bottom() <= body.bottom());
+}
+
+#[test]
+fn overlay_reset_clears_the_resize_grip() {
+    let area = shell::overlay_area(Rect::from_min_size(Pos2::ZERO, vec2(WINDOW[0], WINDOW[1])));
+    for n in [1, 2, 16, 32] {
+        let r = overlay_of(&fullscreen_app(n));
+        let reset = meters::layout(shell::overlay_body(r), n).reset;
+        // The grip changes sides with the corner that the overlay is in.
+        for min in [area.min, r.min] {
+            let at = Rect::from_min_size(min, r.size());
+            let grip = shell::overlay_resize_grip(at, area);
+            let reset = reset.translate(at.min - r.min);
+            assert!(!grip.intersects(reset), "{n}: {grip:?} {reset:?}");
+        }
+    }
 }
 
 #[test]

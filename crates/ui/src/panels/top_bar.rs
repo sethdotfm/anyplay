@@ -219,8 +219,9 @@ fn name_and_summary(ui: &mut Ui, cx: &mut Cx, left: f32, right: f32, cy: f32) ->
     Some(end)
 }
 
-/// The recent files and the recent streams that the OPEN menu lists, each.
-pub const RECENT_IN_MENU: usize = 5;
+/// The most recent files and recent streams that the OPEN menu lists.
+pub const RECENT_FILES_IN_MENU: usize = 8;
+pub const RECENT_STREAMS_IN_MENU: usize = 5;
 
 /// OPEN FILE, OPEN CAMERA and OPEN STREAM under OPEN, then the recent files and streams
 /// (SPEC 5.8, 7.3).
@@ -229,7 +230,7 @@ fn open_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
         .vm
         .recent_files
         .iter()
-        .take(RECENT_IN_MENU)
+        .take(RECENT_FILES_IN_MENU)
         .map(|p| {
             let name = p.file_name().map_or_else(
                 || p.display().to_string(),
@@ -238,21 +239,29 @@ fn open_menu(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
             (name, p.as_path())
         })
         .collect();
-    let streams: Vec<&String> = cx.vm.recent_streams.iter().take(RECENT_IN_MENU).collect();
+    let streams: Vec<&String> = cx
+        .vm
+        .recent_streams
+        .iter()
+        .take(RECENT_STREAMS_IN_MENU)
+        .collect();
     let mut items = vec![
         Item::new(labels::OPEN_FILE).key_hint(&cx.key_open_file),
         Item::new(labels::OPEN_CAMERA).key_hint(&cx.key_open_camera),
         Item::new(labels::OPEN_STREAM),
     ];
+    let recent = files
+        .iter()
+        .map(|(name, _)| Item::new(name).detail(labels::FILE))
+        .chain(
+            streams
+                .iter()
+                .map(|url| Item::new(url).detail(labels::STREAM)),
+        );
     items.extend(
-        files
-            .iter()
-            .map(|(name, _)| Item::new(name).detail(labels::FILE)),
-    );
-    items.extend(
-        streams
-            .iter()
-            .map(|url| Item::new(url).detail(labels::STREAM)),
+        recent
+            .enumerate()
+            .map(|(i, item)| item.link().rule_above(i == 0)),
     );
     let out = Menu::new(ui.scope_id().with("open_menu"), anchor)
         .size(Size::Compact)

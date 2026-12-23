@@ -62,6 +62,10 @@ pub struct ViewState {
     pub loudness_target_open: bool,
     /// The LOAD list of the LUT folder in the SETTINGS panel.
     pub lut_menu_open: bool,
+    /// The help line of PORTABLE SETTINGS in the SETTINGS panel.
+    pub portable_help_open: bool,
+    /// The REPLACE list of the LUT row.
+    pub lut_replace_open: bool,
     /// The shortcuts panel.
     pub shortcuts_open: bool,
     /// A press on the speed button is held.
@@ -473,6 +477,7 @@ pub fn close_topmost(view: &mut ViewState) -> bool {
         &mut view.output_open,
         &mut view.loudness_target_open,
         &mut view.lut_menu_open,
+        &mut view.lut_replace_open,
         &mut view.settings_open,
     ];
     layers
@@ -982,7 +987,7 @@ fn overlay_header(overlay: Rect) -> Rect {
 /// HIDE, at the right end of an overlay's strip.
 pub fn overlay_hide(overlay: Rect) -> Rect {
     let h = overlay_header(overlay);
-    // Inset like the mode row: its right edge lines up with RESET's.
+    // Inset like the mode row: its right edge lines up with the fader's.
     Rect::from_min_size(
         Pos2::new(
             h.right() - theme::SPACE_5 - HIDE_WIDTH,

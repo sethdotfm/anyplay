@@ -61,7 +61,7 @@ A track of timed caption or subtitle text or images: embedded CEA-608/708, a con
 _Avoid_: Subtitle track, CC (alone)
 
 **Cue**:
-One timed caption in a caption track.
+One timed caption in a caption track. The CAPTIONS tab lists the cues of the selected track.
 _Avoid_: Subtitle, event, line
 
 **Sidecar**:

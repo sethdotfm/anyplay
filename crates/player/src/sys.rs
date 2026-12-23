@@ -112,6 +112,7 @@ unsafe extern "C" {
     pub fn mpv_terminate_destroy(h: *mut mpv_handle);
     pub fn mpv_set_option_string(h: *mut mpv_handle, n: *const c_char, v: *const c_char) -> c_int;
     pub fn mpv_command(h: *mut mpv_handle, args: *const *const c_char) -> c_int;
+    pub fn mpv_command_async(h: *mut mpv_handle, reply: u64, args: *const *const c_char) -> c_int;
     pub fn mpv_get_property_string(h: *mut mpv_handle, n: *const c_char) -> *mut c_char;
     pub fn mpv_set_property_string(h: *mut mpv_handle, n: *const c_char, v: *const c_char)
     -> c_int;
@@ -151,7 +152,6 @@ unsafe extern "C" {
         r: *mut mpv_render_context,
         params: *mut mpv_render_param,
     ) -> c_int;
-    pub fn mpv_render_context_report_swap(r: *mut mpv_render_context);
     pub fn mpv_render_context_free(r: *mut mpv_render_context);
     pub fn setlocale(category: c_int, locale: *const c_char) -> *const c_char;
 }
@@ -176,6 +176,7 @@ mod stub {
         mpv_terminate_destroy(h: *mut mpv_handle) = ();
         mpv_set_option_string(h: *mut mpv_handle, n: *const c_char, v: *const c_char) -> c_int = -19;
         mpv_command(h: *mut mpv_handle, a: *const *const c_char) -> c_int = -19;
+        mpv_command_async(h: *mut mpv_handle, r: u64, a: *const *const c_char) -> c_int = -19;
         mpv_get_property_string(h: *mut mpv_handle, n: *const c_char) -> *mut c_char = null_mut();
         mpv_set_property_string(h: *mut mpv_handle, n: *const c_char, v: *const c_char) -> c_int = -19;
         mpv_get_property(h: *mut mpv_handle, n: *const c_char, f: c_int, d: *mut c_void) -> c_int = -19;
@@ -189,7 +190,6 @@ mod stub {
         mpv_render_context_set_update_callback(r: *mut mpv_render_context, cb: Option<extern "C" fn(*mut c_void)>, d: *mut c_void) = ();
         mpv_render_context_update(r: *mut mpv_render_context) -> u64 = 0;
         mpv_render_context_render(r: *mut mpv_render_context, p: *mut mpv_render_param) -> c_int = -19;
-        mpv_render_context_report_swap(r: *mut mpv_render_context) = ();
         mpv_render_context_free(r: *mut mpv_render_context) = ();
         setlocale(c: c_int, l: *const c_char) -> *const c_char = std::ptr::null();
     }
