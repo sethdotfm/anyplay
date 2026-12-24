@@ -1,5 +1,7 @@
 //! The fixed mpv options. Kept as data so a fast test can check them without libmpv.
 
+use std::path::PathBuf;
+
 /// 64 MiB forward and 16 MiB back (SPEC section 11), so a 200 GB file costs the RAM of a small one.
 pub const DEMUXER_MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const DEMUXER_MAX_BACK_BYTES: u64 = 16 * 1024 * 1024;
@@ -69,6 +71,8 @@ pub struct Options {
     /// The app may keep a log of this core for a crash report. Off where the log would hold the
     /// address of a stream.
     pub keep_log: bool,
+    /// The `.cube` file of the LUT, so that a new core starts with it.
+    pub lut: Option<PathBuf>,
     /// Extra `name=value` pairs applied last, for live mode and tests. Never from a config file.
     pub extra: Vec<(String, String)>,
 }
@@ -81,6 +85,7 @@ impl Default for Options {
             hwdec: false,
             icc_profile: false,
             keep_log: true,
+            lut: None,
             extra: Vec::new(),
         }
     }
@@ -143,6 +148,11 @@ impl Options {
             if self.icc_profile { "yes" } else { "no" },
         );
         v.retain(|(k, val)| !(k == "ao" && val.is_empty()));
+        v.extend(
+            crate::lut::options(self.lut.as_deref())
+                .into_iter()
+                .map(|(k, val)| (k.to_owned(), val)),
+        );
         v.extend(self.extra.iter().cloned());
         v
     }

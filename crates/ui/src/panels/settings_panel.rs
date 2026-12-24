@@ -878,6 +878,10 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     if let Some(name) = &name {
         lines.push((name.text(), muted));
     }
+    let status = lut.status.as_ref().map(super::color_tab::lut_status_text);
+    if let Some((text, tone)) = &status {
+        lines.push((text.as_str(), tone.color()));
+    }
     if let Some(f) = &fault {
         lines.push((f.as_str(), theme::now().status_warn));
     }

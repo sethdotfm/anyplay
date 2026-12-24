@@ -41,7 +41,7 @@ SPEED shows keyframes while you drag on the timeline and the exact frame when yo
 
 ## LUT
 
-LOAD opens a `.cube` file. If the `LUTs` folder beside the settings file has `.cube` files, LOAD lists them, and OPEN FILE opens a different one. CLEAR removes the LUT. If a file is not correct, AnyPlay keeps the old LUT and shows BAD LUT FILE with the reason.
+LOAD opens a `.cube` file. If the `LUTs` folder beside the settings file has `.cube` files, LOAD lists them, and OPEN FILE opens a different one. CLEAR removes the LUT. If a file is not correct, AnyPlay keeps the old LUT and shows BAD LUT FILE with the reason. The line under the name tells what the picture does with the LUT: see [color](color.md#lut).
 
 ## LOG TO 709
 

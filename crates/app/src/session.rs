@@ -269,6 +269,10 @@ pub trait Player {
     }
     /// The LUT file for the picture, or none. The LUT is a view aid: only the picture changes.
     fn set_lut(&mut self, _path: Option<&std::path::Path>) {}
+    /// What the picture does with the LUT. `None` with no LUT or before the first picture.
+    fn lut_status(&self) -> Option<anyplay_ui::model::LutStatus> {
+        None
+    }
     /// Zoom (1 is fit) and the video point at the middle of the view, 0 to 1 on each axis.
     fn set_framing(&mut self, _zoom: f64, _center: (f64, f64)) {}
     /// A network stream's numbers. `None` for a file and a camera.
@@ -665,6 +669,10 @@ impl Session {
             let t = p.transport();
             self.reading.forward_at = (t.playing && t.speed > 0.0).then_some(t.position);
         }
+    }
+
+    pub fn lut_status(&self) -> Option<anyplay_ui::model::LutStatus> {
+        self.player.as_ref()?.lut_status()
     }
 
     /// Sets or removes the LUT of the picture on the running player.

@@ -779,7 +779,7 @@ impl AnyPlay {
     /// The next player starts with the settings and the LUT, so a new file keeps the LUT.
     fn refresh_options(&mut self) {
         let mut o = core_options(&self.persist.settings, &self.audio_devices, self.cli.play);
-        o.extra.extend(self.lut.options());
+        o.lut = self.lut.path().map(std::path::Path::to_path_buf);
         *self.options.lock().unwrap_or_else(|e| e.into_inner()) = o;
     }
 
@@ -1447,8 +1447,11 @@ impl eframe::App for AnyPlay {
         vm.picture.alpha_view = self.alpha_view;
         vm.settings.lut = self.lut.view();
         vm.settings.lut.library = self.lut_library.clone();
+        vm.settings.lut.status = self.session.lut_status();
         vm.settings.portable = self.persist.portable_view();
         vm.tabs.color.lut = self.lut.name();
+        vm.tabs.color.lut_status = vm.settings.lut.status.clone();
+        vm.tabs.color.lut_fault = vm.settings.lut.fault.clone();
         vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         vm.picture.guides = self.guides;
         let captions = Unit::Tab(Tab::Captions);

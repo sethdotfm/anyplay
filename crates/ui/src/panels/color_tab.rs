@@ -1,7 +1,7 @@
 //! The COLOR tab: the four color tags as a file column and a player column, then the rest.
 
 use crate::labels;
-use crate::model::{ColorTab, Field, Row};
+use crate::model::{ColorTab, Field, LutStatus, Row};
 use crate::panels::tabs::scrolled;
 use crate::shell::Cx;
 use crate::widgets::readout_table::{self, Cell, Line, Tone};
@@ -26,6 +26,15 @@ fn tag_line(row: &Row) -> Line {
         },
     };
     Line::new(row.name, vec![file, player])
+}
+
+/// Grey while the LUT works. The other states say what is wrong.
+pub fn lut_status_text(status: &LutStatus) -> (String, Tone) {
+    match status {
+        LutStatus::Applied => (labels::APPLIED.into(), Tone::Secondary),
+        LutStatus::NotAvailable => (labels::NOT_AVAILABLE_NO_PICTURE.into(), Tone::Caution),
+        LutStatus::Fault(reason) => (format!("{}. {reason}", labels::FAULT), Tone::Warning),
+    }
 }
 
 pub fn lines(tab: &ColorTab) -> (Vec<Line>, Vec<Line>) {
@@ -62,6 +71,15 @@ pub fn lines(tab: &ColorTab) -> (Vec<Line>, Vec<Line>) {
         None => Cell::word(labels::NONE, Tone::Secondary),
     };
     rest.push(Line::new(labels::LUT, vec![lut]));
+    // Under the name, so a long reason has the value column to itself.
+    if let Some(status) = &tab.lut_status {
+        let (text, tone) = lut_status_text(status);
+        rest.push(Line::new("", vec![Cell::new(text, tone)]));
+    }
+    if let Some(reason) = &tab.lut_fault {
+        let text = format!("{}. {reason}", labels::BAD_LUT_FILE);
+        rest.push(Line::new("", vec![Cell::new(text, Tone::Caution)]));
+    }
     (tags, rest)
 }
 
