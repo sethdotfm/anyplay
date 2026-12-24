@@ -49,6 +49,8 @@ pub struct MpvPlayer {
     /// Open from the tap start until mpv has settled after the seek that follows it.
     tap_settle: Option<TapSettle>,
     ballistics: anyplay_meters::model::Ballistics,
+    /// The meters moved at the last tick, so a stop still gets its last values.
+    meters_ran: bool,
     loaded_due: bool,
     /// Held until the render context exists.
     pending_load: Option<PathBuf>,
@@ -295,6 +297,7 @@ impl MpvPlayer {
             tap_due: false,
             tap_settle: None,
             ballistics: Default::default(),
+            meters_ran: false,
             loaded_due: false,
             pending_load: None,
             transport: Transport::new(),
@@ -476,9 +479,12 @@ impl MpvPlayer {
         watched_audio_position(&self.core)
     }
 
-    /// Audio is on only for forward play up to 2x, and the meters follow.
+    /// Audio is on only for forward play up to 2x, and the meters follow. A stop keeps them on:
+    /// mpv has measured the sound after the playhead and does not measure it again at play.
     fn sync_audio(&mut self) {
-        let on = self.live.is_some() || self.transport.audio_on();
+        let on = self.live.is_some()
+            || !self.transport.shuttle().is_playing()
+            || self.transport.audio_on();
         let pts = self.audio_pts().unwrap_or(0.0);
         if let Some(t) = self.tap.as_mut() {
             t.set_audio_on(on, pts);
@@ -790,9 +796,17 @@ impl Player for MpvPlayer {
             self.rate.update(now, shown, target, judged);
             self.transport.shuttle().is_playing()
         };
-        let pts = self.audio_pts();
+        let mut pts = self.audio_pts();
+        // At the end of the file the position stops at the last frame, before the last values.
+        if !playing && self.meters_ran && self.core.watched_bool("eof-reached") == Some(true) {
+            pts = Some(f64::INFINITY);
+        }
+        let ran = std::mem::replace(&mut self.meters_ran, playing);
         match self.tap.as_mut() {
-            Some(tap) => step_meters(tap, playing, now, pts),
+            Some(tap) => {
+                let waits = !playing && tap.waits_for_place(now);
+                step_meters(tap, playing || ran || waits, now, pts) && (playing || waits)
+            }
             None => false,
         }
     }

@@ -73,3 +73,83 @@ fn reset_counts_integrated_loudness_and_true_peak_again() {
         assert!(after.counted_from.is_some_and(|t| t > 3.0), "{after:?}");
     }
 }
+
+#[test]
+#[ignore = "long"]
+fn a_clip_just_after_a_pause_is_found() {
+    // One full scale burst at 3.00 s, 20 ms long, in a quiet tone.
+    let tone = "aevalsrc='if(between(t,3,3.02),1,0.05)*sin(1000*2*PI*t)':s=48000:d=6";
+    let mut r = Rig::av("burst.mkv", 6, tone, &[]);
+    r.command(Cmd::Play);
+    r.play_to(2.7);
+    r.command(Cmd::Pause);
+    r.run_until(0.5, |_| false);
+    let paused = r.session.transport().position;
+    assert!(paused < 3.0, "paused at {paused}, after the burst");
+    r.command(Cmd::Play);
+    r.play_to(4.0);
+    let highest = r.highest();
+    assert!(
+        highest > -0.2,
+        "paused at {paused}: highest peak {highest} dBFS"
+    );
+}
+
+#[test]
+#[ignore = "long"]
+fn loudness_stays_at_the_end_of_the_file() {
+    let tone = "aevalsrc='0.1*sin(1000*2*PI*t)':s=48000:d=3";
+    let mut r = Rig::av("end.mkv", 3, tone, &[]);
+    r.command(Cmd::Play);
+    assert!(r.run_until(LIMIT, |s| s.transport().playing));
+    assert!(r.run_until(LIMIT, |s| !s.transport().playing));
+    r.run_until(0.5, |_| false);
+    let shown = r.loudness();
+    assert!(shown.integrated_lufs.is_some(), "{shown:?}");
+}
+
+#[test]
+#[ignore = "long"]
+fn a_pause_keeps_the_loudness_cells() {
+    let tone = "aevalsrc='0.1*sin(1000*2*PI*t)':s=48000:d=12";
+    let mut r = Rig::av("pause.mkv", 12, tone, &["-ac", "2"]);
+    r.command(Cmd::Play);
+    r.play_to(4.0);
+    r.command(Cmd::Pause);
+    let mut blank = false;
+    let mut see = |l: &anyplay_ui::model::Loudness| {
+        blank |= l.momentary_lufs.is_none()
+            || l.short_term_lufs.is_none()
+            || l.integrated_lufs.is_none()
+            || l.true_peak_dbtp.is_none();
+    };
+    r.run_until_view(1.0, |_, l| {
+        see(l);
+        false
+    });
+    r.command(Cmd::Play);
+    r.run_until_view(LIMIT, |s, l| {
+        see(l);
+        s.transport().position >= 6.0
+    });
+    assert!(!blank, "{:?}", r.loudness());
+    assert!(r.loudness().counted_from.is_some_and(|t| t < 0.1));
+}
+
+#[test]
+#[ignore = "long"]
+fn a_play_after_a_reverse_play_finds_a_clip_near_the_stop() {
+    let tone = "aevalsrc='if(between(t,3,3.02),1,0.05)*sin(1000*2*PI*t)':s=48000:d=8";
+    let mut r = Rig::av("reverse.mkv", 8, tone, &[]);
+    r.command(Cmd::SeekTo(3.6));
+    assert!(r.run_until(LIMIT, |s| (s.transport().position - 3.6).abs() < 0.1));
+    r.command(Cmd::PlayBackward);
+    assert!(r.run_until(LIMIT, |s| s.transport().position < 2.95));
+    r.command(Cmd::Pause);
+    r.run_until(0.5, |_| false);
+    r.session.reset_meters();
+    let stopped = r.session.transport().position;
+    r.command(Cmd::Play);
+    r.play_to(4.0);
+    assert!(r.highest() > -0.2, "stopped at {stopped}: {}", r.highest());
+}
