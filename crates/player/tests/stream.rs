@@ -84,6 +84,36 @@ fn srt_caller_opens_and_shows_frames_and_audio() {
     s.close();
 }
 
+/// SPEC 4.1: the window asks for the rate on each frame, so it reads the last event.
+#[test]
+#[ignore = "long"]
+fn stream_bit_rates_come_from_events() {
+    let _g = serial();
+    let port = free_port();
+    let _tx = send(
+        &[
+            "-f",
+            "mpegts",
+            &format!("srt://127.0.0.1:{port}?mode=listener"),
+        ],
+        20,
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let mut s = open(&format!("srt://127.0.0.1:{port}"));
+    anyplay_player::watch_for_display(s.core().unwrap());
+    let until = Instant::now() + Duration::from_secs(15);
+    let rate = |s: &StreamSession, name| s.core().and_then(|c| c.watched_f64(name));
+    while rate(&s, "video-bitrate").is_none() || rate(&s, "audio-bitrate").is_none() {
+        for e in s.poll() {
+            assert!(!matches!(e, StreamEvent::Ended { .. }), "{e:?}");
+        }
+        assert!(Instant::now() < until, "no bit rate event");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(rate(&s, "video-bitrate") > Some(0.0));
+    s.close();
+}
+
 #[test]
 #[ignore = "long"]
 fn srt_listener_opens_and_shows_frames_and_audio() {

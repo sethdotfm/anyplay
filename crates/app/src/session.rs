@@ -926,8 +926,10 @@ impl Session {
         self.opened_at = None;
         // Dropping the probe and the jobs kills their children and waits for them.
         let (header, measure) = (self.header.take(), self.measure.take());
+        // A read of a slow or lost share can take minutes, so the window does not wait for it.
         let photo_header = self.photo.header.take();
-        // A read of a lost share can take minutes, so the window does not wait for its thread.
+        self.releasing
+            .extend(photo_header.and_then(PhotoHeader::into_thread));
         let reading = std::mem::take(&mut self.reading);
         self.releasing.extend(reading.check.and_then(|c| c.thread));
         let cues = std::mem::take(&mut self.cues);
@@ -936,7 +938,6 @@ impl Session {
         let handle = crate::release::run(
             move || {
                 drop(header);
-                drop(photo_header);
                 drop(measure);
                 drop(cues);
             },
@@ -1206,7 +1207,9 @@ impl Session {
         if let Some(h) = self.photo.header.as_mut()
             && let Some(result) = h.poll()
         {
-            self.photo.header = None;
+            let header = self.photo.header.take();
+            self.releasing
+                .extend(header.and_then(PhotoHeader::into_thread));
             changed = true;
             self.file_generation += 1;
             match result {

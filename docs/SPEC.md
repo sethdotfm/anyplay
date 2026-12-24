@@ -787,7 +787,7 @@ Close, open-over, window close, device loss and read error all run the same step
 4. The reader thread sees end of stream and ends. Remove the pipe.
 5. Drop probe and job results.
 
-The UI shows the Empty state as soon as step 1 starts. Steps 3 and 4 run on a release thread so that a slow share cannot freeze the window. The SRT receiver of a stream is told to stop before step 2, and its thread is joined on the release thread, because a connect can take 3 s. At window close, the process waits up to 2 seconds for the release thread, then exits.
+The UI shows the Empty state as soon as step 1 starts. Steps 3 and 4 run on a release thread so that a slow share cannot freeze the window. The SRT receiver of a stream is told to stop before step 2, and its thread is joined on the release thread, because a connect can take 3 s. The header read of a photo and the read check of section 9.1 cannot be stopped, so they end on their own threads, and the window does not wait for them. At window close, the process waits up to 2 seconds for these threads, then exits.
 
 ### 10.3 Limits
 

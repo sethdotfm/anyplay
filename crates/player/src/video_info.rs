@@ -66,6 +66,8 @@ pub fn watch_for_display(core: &Core) {
         ("dheight", Int),
         ("container-fps", Double),
         ("estimated-vf-fps", Double),
+        ("video-bitrate", Double),
+        ("audio-bitrate", Double),
         ("estimated-display-fps", Double),
         ("frame-drop-count", Int),
         ("decoder-frame-drop-count", Int),

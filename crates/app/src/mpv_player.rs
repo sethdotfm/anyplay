@@ -670,7 +670,7 @@ impl Player for MpvPlayer {
 
     fn stream_stats(&self) -> Option<crate::stream::StreamStats> {
         self.stream?;
-        let rate = |name| self.core.property_f64(name);
+        let rate = |name| self.core.watched_f64(name);
         let bit_rate = match (rate("video-bitrate"), rate("audio-bitrate")) {
             (None, None) => None,
             (v, a) => Some(v.unwrap_or(0.0) + a.unwrap_or(0.0)),

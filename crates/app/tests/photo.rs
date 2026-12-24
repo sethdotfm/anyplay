@@ -212,4 +212,29 @@ mod session {
         }
         std::fs::remove_file(path).unwrap();
     }
+
+    /// SPEC 10.2: a header read on a share that does not answer cannot hold the window.
+    #[test]
+    fn close_does_not_wait_for_a_photo_header() {
+        let path = file("slow.cr2");
+        let (answer, share) = std::sync::mpsc::channel::<()>();
+        let share = std::sync::Mutex::new(share);
+        let mut s = Session::new(Box::new(|| Ok(Box::new(Fake) as Box<dyn Player>)))
+            .with_photo_reader(Arc::new(move |_| {
+                let _ = share.lock().unwrap().recv_timeout(Duration::from_secs(3));
+                Ok(cr2())
+            }));
+        s.open(&path);
+        let t = Instant::now();
+        s.close();
+        let took = t.elapsed();
+        assert!(took < Duration::from_secs(1), "close took {took:?}");
+        // The thread still counts as a part of the release until its read ends.
+        assert!(s.release_pending());
+        answer.send(()).unwrap();
+        s.wait_released(Duration::from_secs(2));
+        assert!(!s.release_pending());
+        assert!(s.photo().is_none());
+        std::fs::remove_file(path).unwrap();
+    }
 }

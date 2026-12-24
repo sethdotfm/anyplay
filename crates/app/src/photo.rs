@@ -18,7 +18,7 @@ pub fn system_reader() -> PhotoReader {
 }
 
 /// The header read of a photo, in place of the ffprobe header probe. LibRaw and libheif read
-/// the header only; dropping this waits for the read to end.
+/// the header only. Nothing can stop a read, so the owner hands `into_thread` to the release.
 pub struct PhotoHeader {
     rx: Receiver<Result<PhotoFacts, String>>,
     thread: Option<JoinHandle<()>>,
@@ -42,13 +42,10 @@ impl PhotoHeader {
     pub fn poll(&mut self) -> Option<Result<PhotoFacts, String>> {
         self.rx.try_recv().ok()
     }
-}
 
-impl Drop for PhotoHeader {
-    fn drop(&mut self) {
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
+    /// The thread that holds the file until its read ends.
+    pub fn into_thread(self) -> Option<JoinHandle<()>> {
+        self.thread
     }
 }
 
