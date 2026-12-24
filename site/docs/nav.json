@@ -1,1 +1,7 @@
-[{ "title": "Start", "pages": ["index"] }]
+[
+  { "title": "Start", "pages": ["index", "install", "open"] },
+  { "title": "Play", "pages": ["transport", "timeline", "picture"] },
+  { "title": "Check", "pages": ["facts", "alarms", "meters", "loudness", "analyze", "color", "scopes", "captions"] },
+  { "title": "Live", "pages": ["cameras", "streams"] },
+  { "title": "Reference", "pages": ["settings", "portable", "shortcuts", "formats", "troubleshooting"] }
+]

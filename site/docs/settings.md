@@ -1,0 +1,129 @@
+# Settings
+
+Press SETTINGS in the top bar, or Cmd+, (Ctrl+, on Windows). Each change is saved at once.
+
+## PLAY ON OPEN
+
+ON starts to play a file when it opens. The start value is OFF, so a file makes no sound before you press PLAY.
+
+## HARDWARE DECODE
+
+ON uses the video decoder of the graphics hardware. It applies at the next open. It can help with large H.264 and HEVC files. The start value is OFF.
+
+## COLOR CORRECTION
+
+ON uses the color profile of your display. The COLOR tab then shows DISPLAY CORRECTION ON. The start value is OFF.
+
+## AUDIO OUTPUT
+
+The device that plays the sound. SYSTEM DEVICE follows the system.
+
+## ALPHA BACKGROUND
+
+What shows behind the transparent parts of a picture: CHECKERBOARD, BLACK, WHITE or GRAY.
+
+## BALLISTICS
+
+How the meter bars move.
+
+| Choice | Rise | Fall |
+| --- | --- | --- |
+| DIGITAL PEAK | At once | 20 dB in 1 second |
+| VU | 99% in 300 ms | The same as the rise |
+| PPM I | 10 ms integration | 20 dB in 1.5 seconds |
+| PPM II | 10 ms integration | 24 dB in 2.8 seconds |
+
+The start value is DIGITAL PEAK.
+
+## SCRUB
+
+SPEED shows keyframes while you drag on the timeline and the exact frame when you release. QUALITY shows the exact frame all the time, which can be slow for some files. The start value is SPEED.
+
+## LUT
+
+LOAD opens a `.cube` file. If the `LUTs` folder beside the settings file has `.cube` files, LOAD lists them, and OPEN FILE opens a different one. CLEAR removes the LUT. If a file is not correct, AnyPlay keeps the old LUT and shows BAD LUT FILE with the reason.
+
+## LOG TO 709
+
+Four buttons, each with one LUT. They start as S-LOG3, LOGC3, V-LOG and C-LOG3. To put your own file on a button, load it, press REPLACE and select the button. RESET ALL at the end of that list brings back the four built-in curves.
+
+## THEME
+
+SYSTEM, DARK or LIGHT. SYSTEM follows the computer. The area around the picture stays dark in all three.
+
+## LOUDNESS TARGET
+
+NONE, EBU R128, ATSC A/85, STREAMING -14 LUFS, STREAMING -16 LUFS or CUSTOM. CUSTOM adds three rows: INTEGRATED, TOLERANCE and TRUE PEAK LIMIT. See [Loudness](loudness.md#loudness-target).
+
+## CAPTIONS
+
+The look of text captions.
+
+### POSITION
+
+FILE keeps the positions in the file. BOTTOM and TOP put every text caption there.
+
+### SIZE
+
+S, M, L or XL. The start value is M.
+
+### TEXT
+
+WHITE, YELLOW, or HEX with your own color as `#RRGGBB`.
+
+### BOX
+
+The box behind the text, OFF or ON, with its opacity from 0% to 100%. It starts ON at 75%.
+
+### OUTLINE
+
+A line around the letters, OFF or ON. It starts ON.
+
+## PLUGINS
+
+### INSTALL DECKLINK PLUGIN
+
+For DeckLink input and output. No plugin is available for this version, so the row shows NOT AVAILABLE.
+
+### INSTALL NDI PLUGIN
+
+For NDI input. No plugin is available for this version, so the row shows NOT AVAILABLE.
+
+### OUTPUT
+
+The DeckLink output for playback. It shows only when the DeckLink plugin is installed.
+
+## PORTABLE SETTINGS
+
+MAKE PORTABLE puts the settings in a folder beside the app. See [Portable folder](portable.md).
+
+## HELP
+
+OPEN HELP opens this documentation in your browser, from the copy in the app. It needs no network. F1 does the same.
+
+## Version
+
+The last line of the panel is the version and the build. Give it when you report a problem.
+
+## Settings outside the panel
+
+### SMOOTH
+
+Above the graphs of [Analyze](analyze.md#graphs): OFF, LOW or HIGH. The start value is LOW.
+
+### ALPHA VIEW
+
+In the top bar for a file with alpha: FILL, KEY or SPLIT. See [Picture](picture.md#alpha).
+
+### Column sizes
+
+AnyPlay saves the width of the right column and the height of the meters.
+
+## The settings file
+
+| System | Folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/AnyPlay` |
+| Windows | `%APPDATA%\AnyPlay` |
+
+The file is `settings.json`. To go back to the start values, close all AnyPlay windows and delete it. Put `.cube` files in a folder named `LUTs` beside it.

@@ -93,3 +93,5 @@ body { background: var(--bl-surface-base); }
   .site-bar { flex-wrap: wrap; }
   .site-find { flex-basis: 100%; order: 9; }
 }
+
+.site-foot { color: var(--bl-text-muted); margin-top: var(--bl-space-8); }

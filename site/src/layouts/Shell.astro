@@ -46,7 +46,10 @@ const side = Astro.slots.has("side");
     </header>
     <div class:list={["site-body", side && "site-body--side"]}>
       {side && <aside class="site-side"><slot name="side" /></aside>}
-      <main id="main" class="site-main"><slot /></main>
+      <main id="main" class="site-main">
+        <slot />
+        <footer class="site-foot">DISCLOSURE: This was written by an LLM.</footer>
+      </main>
     </div>
     <script is:inline src="./search-index.js"></script>
     <script is:inline src="./assets/site.js"></script>
