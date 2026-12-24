@@ -114,8 +114,6 @@ pub enum Elide {
     None,
     /// The end of a file name tells two of them apart.
     Middle,
-    /// For a room of a few characters, where a kept end leaves no start.
-    End,
 }
 
 /// Marks the cut in an elided label. A character, not a word.
@@ -140,10 +138,7 @@ pub fn elide(
         return full;
     }
     let chars: Vec<char> = text.chars().collect();
-    let tail = match how {
-        Elide::End => 0,
-        _ => MIDDLE_TAIL.min(chars.len() / 2),
-    };
+    let tail = MIDDLE_TAIL.min(chars.len() / 2);
     let candidate = |head: usize| -> String {
         chars[..head]
             .iter()

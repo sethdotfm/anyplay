@@ -1035,8 +1035,8 @@ fn replace_shows_for_a_loaded_file() {
     // Both states have a name under LUT, which sets the height of the row.
     let h = open(lut_model(Some("slog3"), Some(0), None), TALL);
     let before = [labels::LOAD, labels::CLEAR].map(|l| h.get_by_label(l).rect());
-    let slots = h.get_by_label(labels::S_LOG3).rect().left()
-        ..=h.get_by_label(labels::C_LOG3).rect().right();
+    let slot = h.get_by_label(labels::S_LOG3).rect();
+    let slots = slot.left()..=slot.right();
     let h = open(lut_model(Some("Invert.cube"), None, None), TALL);
     assert_eq!(
         before,
@@ -1109,7 +1109,7 @@ fn a_replaced_slot_shows_its_file_and_keeps_its_width() {
     let load = h.get_by_label(labels::LOAD).rect();
     for (t, r) in &shown {
         assert!(
-            !t.ends_with(".cube") || r.right() <= load.left(),
+            !t.ends_with(".cube") || r.right() <= load.left() || r.top() >= slot.top() - 40.0,
             "{t} {r:?}"
         );
     }
@@ -1126,8 +1126,13 @@ fn reset_all_works_when_the_file_of_a_slot_is_gone() {
     let mut h = open(vm, TALL);
     let p = painted(&h, labels::REPLACE).center();
     press_at(&mut h, p);
-    // There is no file to put in a slot.
-    let p = painted(&h, "Gone.cube").center();
+    // There is no file to put in a slot. The list draws over the slots, so its row paints last.
+    let p = text_rects(&h)
+        .into_iter()
+        .rfind(|(t, _)| t == "Gone.cube")
+        .unwrap()
+        .1
+        .center();
     press_at(&mut h, p);
     assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
     let p = painted(&h, labels::RESET_ALL).center();
@@ -1200,4 +1205,36 @@ fn settings_panel_puts_every_row_under_a_heading() {
     ];
     let tops = order.map(top);
     assert!(tops.windows(2).all(|w| w[0] < w[1]), "{order:?} {tops:?}");
+}
+
+#[test]
+fn lut_slots_are_stacked_at_the_control_width() {
+    let names = [labels::S_LOG3, labels::LOGC3, labels::V_LOG, labels::C_LOG3];
+    let mut vm = lut_model(None, None, None);
+    let short = "evening-look.cube";
+    let long = "evening-look-for-the-second-unit-evening-shots-v12.cube";
+    vm.settings.lut.slots[0] = Some(short.into());
+    vm.settings.lut.slots[1] = Some(long.into());
+    let h = open(vm, TALL);
+    let rects = [short, long, names[2], names[3]].map(|n| h.get_by_label(n).rect());
+    for r in rects {
+        assert_eq!(r.width(), theme::SETTINGS_CONTROL_WIDTH);
+        assert_eq!(r.left(), rects[0].left());
+    }
+    assert!(
+        rects.windows(2).all(|w| w[0].bottom() < w[1].top()),
+        "{rects:?}"
+    );
+    // A name that fits shows whole; a longer one is cut in the middle.
+    painted(&h, short);
+    let cut = text_rects(&h)
+        .into_iter()
+        .find(|(_, r)| rects[1].contains_rect(*r))
+        .unwrap()
+        .0;
+    assert!(
+        cut.starts_with("evening") && cut.ends_with(".cube"),
+        "{cut}"
+    );
+    assert!(cut.contains('\u{2026}'), "{cut}");
 }

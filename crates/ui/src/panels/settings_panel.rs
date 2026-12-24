@@ -818,8 +818,6 @@ fn audio_output_row(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) 
 
 /// The buttons of the LUT row.
 const LUT_BUTTON_WIDTH: f32 = 96.0;
-/// The four slots share the control column.
-const SLOT_WIDTH: f32 = theme::SETTINGS_CONTROL_WIDTH / 4.0;
 
 /// The files of the LUT folder by name, then OPEN FILE for the system dialog.
 fn lut_menu(
@@ -965,30 +963,36 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     if cx.view.lut_replace_open && !replace_toggled {
         replace_menu(ui, cx, &names, &lut, replace_rect, keep);
     }
-    row(
-        ui,
-        width,
-        labels::LOG_TO_709,
-        None,
-        theme::CONTROL_H_SM,
-        |ui| {
-            // A slot has room for a few characters, so the extension goes.
-            let short = names.map(|n| {
-                std::path::Path::new(n)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or(n)
+    slot_row(ui, cx, width, &names, lut.slot);
+}
+
+/// LOG TO 709: one button for each slot, stacked, so a file name has the whole control width.
+fn slot_row(ui: &mut Ui, cx: &mut Cx, width: f32, names: &[&str; 4], chosen: Option<usize>) {
+    let step = theme::CONTROL_H_SM + theme::SPACE_3;
+    let height = 4.0 * step - theme::SPACE_3;
+    row(ui, width, labels::LOG_TO_709, None, height, |ui| {
+        let column = ui.max_rect();
+        let top = column.center().y - height / 2.0;
+        for (i, name) in names.iter().enumerate() {
+            let slot = Rect::from_min_size(
+                pos2(column.left(), top + i as f32 * step),
+                vec2(theme::SETTINGS_CONTROL_WIDTH, theme::CONTROL_H_SM),
+            );
+            let latched = chosen == Some(i);
+            let pressed = at(ui, slot, |ui| {
+                Button::new(name)
+                    .size(Size::Small)
+                    .width(slot.width())
+                    .elide(Elide::Middle)
+                    .selected(latched)
+                    .show(ui)
+                    .pressed
             });
-            let pressed = segments(ui.scope_id().with(labels::LOG_TO_709), &short)
-                .names(&names)
-                .chosen(lut.slot)
-                .widths(&[SLOT_WIDTH; 4])
-                .show(ui);
-            if let Some(i) = pressed {
+            if pressed && !latched {
                 cx.actions.push(Action::SetLutSlot(i));
             }
-        },
-    );
+        }
+    });
 }
 
 const HELP_BUTTON_WIDTH: f32 = 40.0;
