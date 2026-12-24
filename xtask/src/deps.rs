@@ -664,6 +664,20 @@ mod tests {
         assert_eq!(sorted.len(), filters.len(), "a filter is listed twice");
     }
 
+    /// The loudness scan of ALL TRACKS fails on a build that lacks one of these.
+    #[test]
+    fn filter_whitelist_has_the_track_padding() {
+        let toml = read_versions().unwrap();
+        let line = toml
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("\"--enable-filter="))
+            .expect("an --enable-filter line");
+        let filters: Vec<&str> = line.trim_end_matches(['"', ',']).split(',').collect();
+        for f in ["aresample", "apad", "channelmap", "amerge", "asetpts"] {
+            assert!(filters.contains(&f), "{f} is not in --enable-filter");
+        }
+    }
+
     /// The bundled ffmpeg of this host, or `None` on a host with no pinned build.
     fn pinned_ffmpeg(test: &str) -> Option<PathBuf> {
         let Some(platform) = platform_for(std::env::consts::ARCH, std::env::consts::OS) else {
@@ -1039,6 +1053,7 @@ mod tests {
                 &filters,
                 &[
                     "amerge",
+                    "apad",
                     "astats",
                     "ebur128",
                     "ametadata",
@@ -1579,8 +1594,9 @@ mod windows_output {
         "file", "pipe", "udp", "tcp", "rtp", "rtmp", "rtmps", "tls", "libsrt",
     ];
 
-    const FILTERS: [&str; 11] = [
+    const FILTERS: [&str; 12] = [
         "amerge",
+        "apad",
         "astats",
         "ebur128",
         "ametadata",

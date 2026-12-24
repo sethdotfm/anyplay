@@ -54,7 +54,7 @@ configure = [
   "--disable-devices",
   "--disable-hwaccels",
   "--disable-filters",
-  "--enable-filter=abuffer,abuffersink,buffer,buffersink,aformat,format,anull,null,anullsink,nullsink,aresample,scale,amerge,astats,ebur128,ametadata,pan,asplit,asetnsamples,volume,atempo,channelmap,channelsplit,setpts,asetpts,trim,atrim,fps,bwdif,hflip,vflip,transpose,crop,bbox,metadata,fsync,lut3d,colorspace",
+  "--enable-filter=abuffer,abuffersink,buffer,buffersink,aformat,format,anull,null,anullsink,nullsink,aresample,scale,amerge,apad,astats,ebur128,ametadata,pan,asplit,asetnsamples,volume,atempo,channelmap,channelsplit,setpts,asetpts,trim,atrim,fps,bwdif,hflip,vflip,transpose,crop,bbox,metadata,fsync,lut3d,colorspace",
 ]
 configure_macos = [
   "--enable-videotoolbox",

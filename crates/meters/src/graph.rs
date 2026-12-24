@@ -153,6 +153,9 @@ pub(crate) struct GraphShape {
     pub levels: fn(&TapTarget) -> String,
     /// A third branch of the merged stream, for the loudness of the routes.
     pub pair_branch: Option<String>,
+    /// Filters that make each track start at 0 s and end with the file. `amerge` pairs samples,
+    /// not times, and stops at the shortest input.
+    pub align: Option<String>,
 }
 
 impl GraphShape {
@@ -161,6 +164,7 @@ impl GraphShape {
             pad: |t| format!("[aid{}]", t.aid),
             levels: |target| measure(ASTATS, target),
             pair_branch: None,
+            align: None,
         }
     }
 }
@@ -225,6 +229,19 @@ pub(crate) fn build_graph(
         } else {
             labels.push((shape.pad)(t));
         }
+        if let (Some(align), Some(label), true) =
+            (&shape.align, labels.last_mut(), tracks.len() > 1)
+        {
+            // amerge needs a fixed layout after aresample. channelmap copies the channels, where
+            // pan remixes a named layout such as 4.0.
+            let map: Vec<String> = (0..keep).map(|c| c.to_string()).collect();
+            stages.push_str(&format!(
+                "{label}{align},channelmap=map={}:channel_layout={:#x}[e{aid}];",
+                map.join("|"),
+                (1u64 << keep) - 1
+            ));
+            *label = format!("[e{aid}]");
+        }
         used += keep;
     }
 
@@ -232,6 +249,10 @@ pub(crate) fn build_graph(
     if labels.len() > 1 {
         g.push_str(&labels.concat());
         g.push_str(&format!("amerge=inputs={},", labels.len()));
+        if shape.align.is_some() {
+            // amerge takes its times from the first input, which has none when it is all padding.
+            g.push_str("asetpts=N/SR/TB,");
+        }
     } else {
         g.push_str(&labels[0]);
     }
