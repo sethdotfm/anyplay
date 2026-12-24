@@ -163,6 +163,14 @@ impl Rig {
         drew
     }
 
+    /// With the ring on, mpv's own picture is ahead of the one on screen.
+    fn on_screen(&self) -> &[u8] {
+        match &self.ring {
+            Some(k) if k.link.active() => &k.screen,
+            _ => self.h.picture(),
+        }
+    }
+
     /// Lets a backward play keep pictures, as the app's surface does.
     pub fn keep_pictures(&mut self, slots: usize) {
         let link = RingLink::default();
@@ -237,8 +245,8 @@ impl Rig {
         let mut draws = Vec::new();
         let mut last = Vec::new();
         while start.elapsed().as_secs_f64() < secs {
-            if self.pump_drew() && last != self.h.picture() {
-                last = self.h.picture().to_vec();
+            if self.pump_drew() && last != self.on_screen() {
+                last = self.on_screen().to_vec();
                 draws.push(start.elapsed().as_secs_f64());
             }
             std::thread::sleep(Duration::from_micros(8_000));
