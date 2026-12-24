@@ -404,8 +404,7 @@ fn scrub_updates_the_picture_during_the_drag() {
 fn backward_mode_from_env() -> BackwardMode {
     match std::env::var("ANYPLAY_BACKWARD_MODE").as_deref() {
         Ok("mpv") => BackwardMode::Mpv,
-        Ok("seeks") => BackwardMode::Seeks,
-        _ => BackwardMode::Auto,
+        _ => BackwardMode::Seeks,
     }
 }
 
@@ -414,8 +413,6 @@ fn backward_mode_from_env() -> BackwardMode {
 fn backward_play_frame_interval_is_even() {
     let _g = serial();
     let mut r = Rig::open("gop_30.mp4");
-    // As in the app, so a short GOP that trips the ring is judged here.
-    r.keep_pictures(24);
     r.t.set_gop(Some(1.2));
     r.t.set_backward_mode(backward_mode_from_env());
     for speed in [1u32, 2, 4] {

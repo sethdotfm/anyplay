@@ -82,22 +82,12 @@ pub const RP_API_TYPE: c_int = 1;
 pub const RP_GL_INIT: c_int = 2;
 pub const RP_GL_FBO: c_int = 3;
 pub const RP_FLIP_Y: c_int = 4;
-pub const RP_NEXT_FRAME_INFO: c_int = 11;
 pub const RP_BLOCK_FOR_TARGET_TIME: c_int = 12;
 pub const RP_SW_SIZE: c_int = 17;
 pub const RP_SW_FORMAT: c_int = 18;
 pub const RP_SW_STRIDE: c_int = 19;
 pub const RP_SW_POINTER: c_int = 20;
 pub const RENDER_UPDATE_FRAME: u64 = 1;
-pub const FRAME_INFO_REDRAW: u64 = 2;
-pub const FRAME_INFO_REPEAT: u64 = 4;
-
-#[repr(C)]
-#[derive(Default)]
-pub struct mpv_render_frame_info {
-    pub flags: u64,
-    pub target_time: i64,
-}
 
 pub type GetProcAddress = extern "C" fn(*mut c_void, *const c_char) -> *mut c_void;
 
@@ -163,7 +153,6 @@ unsafe extern "C" {
         params: *mut mpv_render_param,
     ) -> c_int;
     pub fn mpv_render_context_free(r: *mut mpv_render_context);
-    pub fn mpv_render_context_get_info(r: *mut mpv_render_context, p: mpv_render_param) -> c_int;
     pub fn setlocale(category: c_int, locale: *const c_char) -> *const c_char;
 }
 
@@ -202,7 +191,6 @@ mod stub {
         mpv_render_context_update(r: *mut mpv_render_context) -> u64 = 0;
         mpv_render_context_render(r: *mut mpv_render_context, p: *mut mpv_render_param) -> c_int = -19;
         mpv_render_context_free(r: *mut mpv_render_context) = ();
-        mpv_render_context_get_info(r: *mut mpv_render_context, p: mpv_render_param) -> c_int = -19;
         setlocale(c: c_int, l: *const c_char) -> *const c_char = std::ptr::null();
     }
 }

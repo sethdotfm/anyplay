@@ -980,8 +980,8 @@ fn backward_rows(metrics: &str) -> Vec<Row> {
         let Some((label, mode)) = case.rsplit_once(' ') else {
             continue;
         };
-        // Only the app's own mode on HD and all-intra has a budget; the rest is recorded.
-        let gated = mode == "Auto" && label != "long GOP UHD";
+        // Only the seek chain on HD and all-intra has a budget; mpv's reverse play and UHD long GOP are recorded.
+        let gated = mode == "Seeks" && label != "long GOP UHD";
         let ms = if rate > 0.0 {
             1000.0 / rate
         } else {
@@ -1611,12 +1611,12 @@ mod tests {
     }
 
     #[test]
-    fn backward_rows_gate_the_app_mode_on_hd_and_all_intra() {
+    fn backward_rows_gate_the_seek_chain_on_hd_and_all_intra() {
         let text = "\
-backward rate all-intra UHD Auto 1x: 30 pictures in 1.5 s (20.0/s), worst gap 80 ms, ran as Seeks
+backward rate all-intra UHD Seeks 1x: 30 pictures in 1.5 s (20.0/s), worst gap 80 ms, ran as Seeks
 backward rate long GOP HD Mpv 1x: 50 pictures in 2 s (25.0/s), worst gap 41 ms, ran as Mpv
-backward rate long GOP UHD Auto 1x: 2 pictures in 2 s (1.0/s), worst gap 1500 ms, ran as Seeks
-backward rate long GOP HD Auto 1x: 0 pictures in 2 s (0.0/s), worst gap 0 ms, ran as Seeks
+backward rate long GOP UHD Seeks 1x: 2 pictures in 2 s (1.0/s), worst gap 1500 ms, ran as Seeks
+backward rate long GOP HD Seeks 1x: 0 pictures in 2 s (0.0/s), worst gap 0 ms, ran as Seeks
 scrub 4k step: worst 120 ms";
         let rows = backward_rows(text);
         assert_eq!(rows.len(), 4);
@@ -1631,8 +1631,6 @@ scrub 4k step: worst 120 ms";
         assert!(rows[2].item.contains("long GOP UHD"));
         assert_eq!(rows[3].verdict(), Verdict::Fail, "no picture fails");
         assert!(rows[3].note.contains("ran as Seeks"));
-        let seeks = backward_rows("backward rate long GOP HD Seeks 1x: 0 pictures in 2 s (0.0/s)");
-        assert_eq!(seeks[0].verdict(), Verdict::Info);
     }
 
     #[test]

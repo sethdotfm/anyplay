@@ -15,21 +15,6 @@ const BACKWARD_UNKNOWN_GOP_S: f64 = 10.0;
 /// Cap of the decoded frames that mpv's reverse play may hold.
 pub const REVERSAL_BUFFER_CAP: u64 = 1024 * 1024 * 1024;
 
-/// Video memory for the pictures that a backward play keeps (`gop_ring`). On Apple silicon it adds
-/// to the process footprint but not to the RSS that SPEC 11 budgets.
-pub const RING_PICTURE_BYTES: u64 = 384 * 1024 * 1024;
-
-/// How many RGBA pictures of this size the ring keeps. 0 when too few for it to work.
-pub fn ring_slots(width: i32, height: i32) -> usize {
-    let bytes = 4 * width.max(0) as u64 * height.max(0) as u64;
-    let slots = RING_PICTURE_BYTES.checked_div(bytes).unwrap_or(0).min(64) as usize;
-    if slots < crate::gop_ring::MIN_SLOTS {
-        0
-    } else {
-        slots
-    }
-}
-
 /// The back cache for a backward play: two GOPs of packets at the video bitrate (bits/s), so a
 /// seek back to the keyframe reads from memory. Never below the normal size or above the cap.
 pub fn backward_back_bytes(video_bitrate: Option<f64>, gop_s: Option<f64>) -> u64 {

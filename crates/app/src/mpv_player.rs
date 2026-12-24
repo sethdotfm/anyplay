@@ -179,7 +179,6 @@ impl MpvPlayer {
         // Runs on an mpv thread: it only asks egui to repaint.
         let mut p = Self::create(options, Some(Arc::new(move || c.request_repaint())))?;
         let attach_id = surface.attach(&p.core);
-        p.transport.set_ring_link(surface.ring_link());
         p.window = Some(Window {
             surface: surface.clone(),
             attach_id,
@@ -926,11 +925,7 @@ impl Player for MpvPlayer {
         }
         transport::state_of(
             &self.transport,
-            self.transport
-                .ring_position()
-                .or_else(|| self.core.watched_f64("time-pos"))
-                .unwrap_or(0.0)
-                .max(0.0),
+            self.core.watched_f64("time-pos").unwrap_or(0.0).max(0.0),
             self.core.watched_f64("duration").unwrap_or(0.0).max(0.0),
         )
     }
