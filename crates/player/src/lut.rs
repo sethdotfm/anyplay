@@ -5,6 +5,7 @@
 //! audio tap and the scans read the file, not this chain.
 
 use crate::core::{Core, Error};
+use crate::options::Options;
 use std::path::Path;
 
 const LABEL: &str = "lut";
@@ -28,9 +29,19 @@ pub fn filter(path: &Path) -> String {
     format!("@{LABEL}:lavfi=graph=%{}%{g}", g.len())
 }
 
-/// Options for a core that starts with the LUT already set. No path gives none.
+/// Options for a core that starts with the LUT already set. No path gives none. Before the start
+/// mpv takes only the plain option name; `vf-append` is for its command line.
 pub fn options(path: Option<&Path>) -> Vec<(&'static str, String)> {
-    path.map(|p| ("vf-append", filter(p))).into_iter().collect()
+    path.map(|p| ("vf", filter(p))).into_iter().collect()
+}
+
+/// The LUT option in `base`, for a live source that takes nothing else from `base.extra`.
+pub fn from_base(base: &Options) -> Option<(String, String)> {
+    let label = format!("@{LABEL}:");
+    base.extra
+        .iter()
+        .find(|(k, v)| k == "vf" && v.starts_with(&label))
+        .cloned()
 }
 
 /// Sets or removes the LUT on a running core, and leaves the other filters alone. The old filter

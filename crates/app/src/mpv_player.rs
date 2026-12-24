@@ -198,11 +198,7 @@ impl MpvPlayer {
         ctx: &egui::Context,
     ) -> Result<Self, String> {
         let (srt, request) = Self::stream_request(spec)?;
-        let options = Options {
-            keep_log: spec.protocol == Protocol::Srt,
-            extra: request.options().extra,
-            ..base.clone()
-        };
+        let options = Self::stream_options(spec, &request, base);
         let mut p = Self::windowed(&options, surface, ctx)?;
         p.set_stream(spec, srt, &request)?;
         Ok(p)
@@ -211,14 +207,21 @@ impl MpvPlayer {
     /// A network stream with no window, with the caller's outputs (`VideoOut::Null`).
     pub fn headless_stream(spec: &StreamSpec, base: &Options) -> Result<Self, String> {
         let (srt, request) = Self::stream_request(spec)?;
-        let options = Options {
-            keep_log: spec.protocol == Protocol::Srt,
-            extra: request.options().extra,
-            ..base.clone()
-        };
+        let options = Self::stream_options(spec, &request, base);
         let mut p = Self::create(&options, None)?;
         p.set_stream(spec, srt, &request)?;
         Ok(p)
+    }
+
+    /// The outputs and the LUT of `base` with the stream's own options.
+    fn stream_options(spec: &StreamSpec, request: &StreamRequest, base: &Options) -> Options {
+        let mut extra = request.options().extra;
+        extra.extend(anyplay_player::lut::from_base(base));
+        Options {
+            keep_log: spec.protocol == Protocol::Srt,
+            extra,
+            ..base.clone()
+        }
     }
 
     fn stream_request(spec: &StreamSpec) -> Result<(Option<SrtReceiver>, StreamRequest), String> {
@@ -957,6 +960,36 @@ mod tests {
             width: 1920,
             height: 1080,
         }
+    }
+
+    /// The options of the next player with a LUT in use, as `AnyPlay::refresh_options` makes them.
+    fn with_lut(path: &Path) -> Options {
+        let mut lut = crate::lut::Lut::default();
+        lut.load(path);
+        let mut o = Options::null();
+        o.extra = lut.options();
+        assert_eq!(o.extra.len(), 1);
+        o
+    }
+
+    fn cube(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("anyplay-{tag}-{}.cube", std::process::id()));
+        let rows = (0..8).map(|i| format!("{} {} {}\n", i & 1, i >> 1 & 1, i >> 2 & 1));
+        std::fs::write(&p, format!("LUT_3D_SIZE 2\n{}", rows.collect::<String>())).unwrap();
+        p
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn a_stream_starts_with_the_lut() {
+        let path = cube("stream-lut");
+        // Port 9 never answers: the filter chain is there before a picture is.
+        let spec = StreamSpec::parse("rtmp://127.0.0.1:9/live/x").unwrap();
+        let p = MpvPlayer::headless_stream(&spec, &with_lut(&path)).unwrap();
+        let vf = p.core.property_string("vf").unwrap_or_default();
+        assert!(vf.contains("@lut:"), "{vf:?}");
+        let _ = Box::new(p).release().map(JoinHandle::join);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
