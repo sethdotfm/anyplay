@@ -1716,6 +1716,8 @@ mod tests {
             (EventKind::NoSignal, Level::Caution),
             (EventKind::FramesMissingInFile, Level::Caution),
             (EventKind::PlayerDroppedFrames, Level::Info),
+            (EventKind::StreamNoSignal, Level::Warning),
+            (EventKind::OutOfTarget, Level::Caution),
         ];
         for (k, l) in levels {
             assert_eq!(k.level(), l, "{k:?}");

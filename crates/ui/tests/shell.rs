@@ -1,3 +1,5 @@
+mod common;
+
 use anyplay_ui::action::Action;
 use anyplay_ui::model::*;
 use anyplay_ui::shell::{Output, Regions, Shell};
@@ -258,6 +260,14 @@ fn shell_error_in_picture_area() {
     ));
     let mut h = harness(vm, SIZES[0]);
     h.run();
+    let picture = regions(&h).picture;
+    for want in [labels::CANNOT_PLAY_THIS_FILE, "Codec is not supported."] {
+        let (_, r) = common::text_rects(&h)
+            .into_iter()
+            .find(|(t, _)| t == want)
+            .unwrap_or_else(|| panic!("{want} is not painted"));
+        assert!(picture.contains_rect(r), "{want} at {r:?} in {picture:?}");
+    }
 }
 
 /// Compile-time list. Adding a field to a model struct breaks this test until the new field is
@@ -550,6 +560,12 @@ fn fault_levels_and_evidence_follow_spec_9_and_7_4() {
         Evidence::Tab(Tab::Video)
     );
     assert_eq!(Fault::new(ChClip(1)).label(), "CH 1 CLIP");
+    for k in [TruePeak, DecodeError, FramesMissingInFile] {
+        assert_eq!(Fault::at(k, 4.0).evidence(), Evidence::Time(4.0));
+    }
+    for k in [StatsNotAvailable, AnalysisFailed] {
+        assert_eq!(Fault::new(k).evidence(), Evidence::Tab(Tab::File));
+    }
 }
 
 #[test]

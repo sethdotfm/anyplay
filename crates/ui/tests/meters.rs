@@ -1281,3 +1281,85 @@ fn a_latched_channel_hover_text_names_the_click() {
     h.get_by_label_contains("RESET CH 2");
     h.get_by_label_contains("SHIFT TO RESET ALL");
 }
+
+#[test]
+fn bar_height_is_linear_in_db_and_empty_without_a_level() {
+    let bar = Rect::from_min_size(Pos2::new(10.0, 100.0), vec2(40.0, 300.0));
+    for (db, y) in [(-15.0, 175.0), (-30.0, 250.0), (-45.0, 325.0)] {
+        assert_eq!(meters::db_to_y(bar, db), y, "{db}");
+    }
+    // Above 0 dBFS the bar is full, never taller.
+    assert_eq!(meters::db_to_y(bar, 3.0), bar.top());
+    for none in [f32::NEG_INFINITY, f32::NAN, -90.0] {
+        assert_eq!(meters::db_to_y(bar, none), bar.bottom(), "{none}");
+    }
+}
+
+#[test]
+fn each_bar_shows_its_own_peak_rms_and_hold() {
+    let mut vm = model(2);
+    for (ch, (peak, rms, hold)) in vm
+        .audio
+        .channels
+        .iter_mut()
+        .zip([(-12.0, -24.0, -6.0), (-30.0, -42.0, -15.0)])
+    {
+        ch.peak_dbfs = peak;
+        ch.true_peak_dbtp = peak;
+        ch.rms_dbfs = rms;
+        ch.hold_dbfs = hold;
+    }
+    let mut h = panel(vm, SIZE);
+    h.run();
+    let l = layout(2);
+    for (c, (peak, rms, hold)) in l
+        .channels
+        .iter()
+        .zip([(-12.0, -24.0, -6.0), (-30.0, -42.0, -15.0)])
+    {
+        // Heights as a share of the 60 dB scale, not through `db_to_y`.
+        let y = |db: f32| c.bar.top() - db / 60.0 * c.bar.height();
+        let rects = |color: Color32| -> Vec<Rect> {
+            shapes(&h)
+                .into_iter()
+                .filter_map(|s| match s {
+                    egui::Shape::Rect(r) if r.fill == color && c.bar.contains_rect(r.rect) => {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        for (color, db) in [(theme::AP_METER_PEAK, peak), (theme::AP_METER_RMS, rms)] {
+            let r = rects(color);
+            assert_eq!(r.len(), 1, "{db}: {r:?}");
+            assert!((r[0].top() - y(db)).abs() < 0.1, "{db}: {r:?}");
+            assert_eq!(r[0].bottom(), c.bar.bottom());
+        }
+        let r = rects(theme::AP_METER_HOLD);
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert!((r[0].center().y - y(hold)).abs() < 0.1, "{r:?}");
+    }
+}
+
+#[test]
+fn arrow_keys_step_the_focused_fader_by_one_db() {
+    for (from, key, want) in [
+        (-12.0, egui::Key::ArrowRight, -11.0),
+        (-12.0, egui::Key::ArrowLeft, -13.0),
+        (0.0, egui::Key::ArrowRight, 0.0),
+        (-59.0, egui::Key::ArrowLeft, VOLUME_OFF_DB),
+        (VOLUME_OFF_DB, egui::Key::ArrowLeft, VOLUME_OFF_DB),
+    ] {
+        let mut h = panel(volume_model(from), SIZE);
+        h.run();
+        h.key_press(key);
+        h.run();
+        assert!(volumes(&h).is_empty(), "no focus, no change");
+        h.get_by_label(labels::VOLUME).focus();
+        h.run();
+        h.key_press(key);
+        h.run();
+        assert_eq!(volumes(&h), [want], "{from} {key:?}");
+    }
+}

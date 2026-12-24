@@ -12,7 +12,7 @@ use egui_kittest::Harness;
 
 const SIZE: [f32; 2] = [1440.0, 1500.0];
 
-const CAUTION_WORDS: [&str; 10] = [
+const CAUTION_WORDS: [&str; 18] = [
     labels::NOT_SET,
     labels::NOT_IN_HEADER,
     labels::STATS_NOT_AVAILABLE,
@@ -23,6 +23,14 @@ const CAUTION_WORDS: [&str; 10] = [
     labels::TONE_MAPPED_TO_SDR,
     labels::HDR_TONE_MAPPED,
     labels::DISPLAY_CORRECTION_ON,
+    labels::CONFLICT,
+    labels::ASPECT_CONFLICT,
+    labels::FIELD_CONFLICT,
+    labels::LOSS,
+    labels::NO_CUES,
+    labels::NOT_SUPPORTED,
+    labels::UNDEFINED,
+    labels::UNKNOWN_CODE,
 ];
 
 fn tab_panel<'a>(vm: ViewModel, tab: Tab) -> Harness<'a, Panel> {
@@ -203,6 +211,7 @@ fn good_file_shows_no_error_and_no_warn_mark() {
         };
         for c in [fill, stroke, text].into_iter().flatten() {
             assert_ne!(c, theme::STATUS_ERROR, "red on a good file");
+            assert_ne!(c, theme::LAMP_ERROR, "a red lamp on a good file");
             assert_ne!(c, theme::STATUS_WARN, "amber on a good file");
         }
     }

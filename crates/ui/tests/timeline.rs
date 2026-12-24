@@ -553,11 +553,7 @@ fn mark_press_goes_to_its_start() {
     h.run();
     h.drag_at(p);
     h.run();
-    assert!(
-        h.state().actions.contains(&Action::SeekTo(30.0)),
-        "{:?}",
-        h.state().actions
-    );
+    assert_eq!(h.state().actions.first(), Some(&Action::SeekTo(30.0)));
     // On the bare track the press seeks to the pointer.
     let mut h = line(
         with_events(vec![event(EventKind::Clip, &[2], 30.0, Some(60.0))]),
@@ -787,11 +783,20 @@ fn drag_on_in_cap_moves_the_point_and_opens_nothing() {
     h.run();
     h.run();
     assert!(field(&h).is_none());
-    assert!(
-        h.state().actions.iter().any(|a| matches!(a, Act::SetIn(_))),
-        "{:?}",
-        h.state().actions
-    );
+    let tr = timeline::track_rect(band_rect(W1440));
+    let moved = f64::from(80.0 / tr.width()) * 120.0;
+    let set = h
+        .state()
+        .actions
+        .iter()
+        .rev()
+        .find_map(|a| match a {
+            Act::SetIn(s) => Some(*s),
+            _ => None,
+        })
+        .expect("no SetIn");
+    // The grab point keeps its place in the cap, so the point moves as far as the pointer.
+    assert!((set - 30.0 - moved).abs() <= 0.04, "IN at {set}");
 }
 
 #[test]
@@ -1485,4 +1490,62 @@ fn a_rounded_container_duration_ends_on_the_last_frame() {
     let last = timeline::timecode_at(&t, 99.0 / rate);
     assert_eq!(timeline::frame_timecode_at(&t, 4.171), last);
     assert_eq!(timeline::frame_timecode_at(&t, 9.0), last);
+}
+
+#[test]
+fn typed_time_without_a_timecode_is_file_time() {
+    let mut vm = ranged(None, None);
+    vm.transport.timecode.clear();
+    vm.transport.duration = 7200.0;
+    for rate in [None, Some(25.0)] {
+        vm.transport.frame_rate = rate;
+        let ok = |text: &str| parse_point(&vm.transport, &vm.range, Point::In, text);
+        for (text, seconds) in [
+            ("20", 20.0),
+            ("01:20", 80.0),
+            ("1:02:03", 3723.0),
+            ("20.5", 20.5),
+            ("20.25", 20.25),
+            ("01:20.125", 80.125),
+        ] {
+            match ok(text) {
+                Ok(Act::SetIn(s)) => assert!((s - seconds).abs() < 1e-9, "{text}: {s}"),
+                other => panic!("{text}: {other:?}"),
+            }
+        }
+        for bad in ["", "abc", "1:2:3:4", "20.1234", "100", "-5", "+500", "1::2"] {
+            assert_eq!(ok(bad), Err(Refusal::NotATimecode), "{bad:?}");
+        }
+    }
+}
+
+#[test]
+fn typed_timecode_before_the_file_is_refused() {
+    let vm = ranged(None, None);
+    let (t, r) = (&vm.transport, &vm.range);
+    // The file starts at 01:00:00:05.
+    for point in [Point::In, Point::Out] {
+        assert_eq!(
+            parse_point(t, r, point, "00:59:59:00"),
+            Err(Refusal::BeforeFile),
+            "{point:?}"
+        );
+    }
+    // OUT on the first frame leaves no frame to play.
+    assert_eq!(
+        parse_point(t, r, Point::Out, "01:00:00:05"),
+        Err(Refusal::BeforeFile)
+    );
+}
+
+#[test]
+fn timecode_wraps_at_midnight() {
+    let mut vm = ranged(None, None);
+    vm.transport.timecode = "23:59:50:00".into();
+    vm.transport.position = 0.0;
+    vm.transport.frame_number = Some(0);
+    let at = |s: f64| timeline::timecode_at(&vm.transport, s);
+    assert_eq!(at(9.96), "23:59:59:24");
+    assert_eq!(at(10.0), "00:00:00:00");
+    assert_eq!(at(71.0), "00:01:01:00");
 }

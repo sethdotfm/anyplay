@@ -520,11 +520,10 @@ fn pinch_respects_the_zoom_limits() {
     pinch(&mut h, c, 0.5);
     assert!(framing(&h).is_fit());
     // A pinch over the black surround is not on the picture.
-    let beside = pos2(area().left() + 2.0, area().center().y);
-    if !video().contains(beside) {
-        pinch(&mut h, beside, 2.0);
-        assert!(framing(&h).is_fit());
-    }
+    let beside = pos2(area().center().x, area().top() + 2.0);
+    assert!(!video().contains(beside), "no surround at {beside:?}");
+    pinch(&mut h, beside, 2.0);
+    assert!(framing(&h).is_fit());
 }
 
 #[test]

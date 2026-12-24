@@ -361,10 +361,22 @@ fn custom_target_steps_stay_in_range() {
         tolerance_tenths: 0,
         true_peak_tenths: -200,
     };
-    assert_eq!(c.step_integrated(1), c.step_integrated(1));
-    assert_eq!(c.step_integrated(1).integrated_tenths, 0);
+    assert_eq!(
+        c.step_integrated(1),
+        c,
+        "0 is the top, and no other value moves"
+    );
     assert_eq!(c.step_tolerance(-1).tolerance_tenths, 0);
     assert_eq!(c.step_true_peak(-1).true_peak_tenths, -200);
     assert_eq!(c.step_tolerance(1).tolerance_tenths, 5);
     assert_eq!(c.step_integrated(-1).integrated_tenths, -5);
+    // The other end of each range.
+    let far = CustomTarget {
+        integrated_tenths: -700,
+        tolerance_tenths: 100,
+        true_peak_tenths: 0,
+    };
+    assert_eq!(far.step_integrated(-1), far);
+    assert_eq!(far.step_tolerance(1), far);
+    assert_eq!(far.step_true_peak(1), far);
 }

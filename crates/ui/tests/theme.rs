@@ -325,12 +325,15 @@ fn theme_no_color_outside_tokens() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
         &mut files,
     );
-    assert!(!files.is_empty());
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let tokens = src.join("theme.rs");
+    assert!(files.contains(&tokens) && files.contains(&src.join("panels").join("meters.rs")));
+    // The app draws nothing of its own, so it has no colors either.
+    let ui_files = files.len();
+    rust_files(&src.join("../../app/src"), &mut files);
+    assert!(files.len() > ui_files, "no app source");
     let mut hits = Vec::new();
-    for file in files
-        .iter()
-        .filter(|f| f.file_name().unwrap() != "theme.rs")
-    {
+    for file in files.iter().filter(|f| **f != tokens) {
         for (n, line) in std::fs::read_to_string(file).unwrap().lines().enumerate() {
             // `Color32` as a type is fine; any constructor or named constant is not.
             let bad = line.contains("Color32::")
@@ -936,4 +939,38 @@ fn overlay_shadow_is_soft_and_follows_the_theme() {
     assert_ne!(mid.shadow_rim, theme::DARK.shadow_rim);
     assert_eq!(theme::DARK.lerp(&theme::LIGHT, 0.0).overlay_shadow(), dark);
     assert_eq!(theme::DARK.lerp(&theme::LIGHT, 1.0).overlay_shadow(), light);
+}
+
+#[test]
+fn every_color_constant_is_a_design_token() {
+    // `theme_matches_design_md_for_dark` compares the COLORS table, so a color that is not in the
+    // table is compared with nothing.
+    const NOT_TOKENS: [&str; 4] = [
+        // Black around the picture in fullscreen, and the tint that changes nothing.
+        "AP_FULLSCREEN_SURROUND",
+        "SCOPE_TEXTURE_TINT",
+        // Other names for the token `text-muted`.
+        "COLUMN_HANDLE_HOVER",
+        "METER_HANDLE_HOVER",
+    ];
+    let source =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/theme.rs"))
+            .unwrap();
+    let declared: Vec<&str> = source
+        .lines()
+        .filter_map(|l| l.trim().split_once("const ")?.1.split_once(": Color32 ="))
+        .map(|(name, _)| name)
+        .collect();
+    assert!(declared.len() >= theme::COLORS.len(), "{declared:?}");
+    for name in declared {
+        let token = name.to_lowercase().replace('_', "-");
+        assert!(
+            NOT_TOKENS.contains(&name) || theme::COLORS.iter().any(|(t, _)| *t == token),
+            "{name} is not in COLORS"
+        );
+    }
+    assert_eq!(theme::AP_FULLSCREEN_SURROUND, Color32::BLACK);
+    assert_eq!(theme::SCOPE_TEXTURE_TINT, Color32::WHITE);
+    assert_eq!(theme::COLUMN_HANDLE_HOVER, theme::TEXT_MUTED);
+    assert_eq!(theme::METER_HANDLE_HOVER, theme::TEXT_MUTED);
 }

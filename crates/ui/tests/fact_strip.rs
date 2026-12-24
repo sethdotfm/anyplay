@@ -95,16 +95,19 @@ fn dashes_are_amber_for_a_file_and_grey_without_a_header() {
     facts.cells[7].value = FactValue::NotInHeader;
     facts.cells[6].value = FactValue::NoHeader;
     let h = strip(file_with(facts), W1440);
-    let colors: Vec<_> = shapes(&h)
+    // Cell 6 is left of cell 7: grey without a header, then amber for the value that is not in it.
+    let mut dashes: Vec<_> = shapes(&h)
         .into_iter()
         .filter_map(|s| match s {
             egui::Shape::Text(t) if t.galley.text() == "--" => {
-                Some(t.galley.job.sections[0].format.color)
+                Some((t.pos.x, t.galley.job.sections[0].format.color))
             }
             _ => None,
         })
         .collect();
-    assert!(colors.contains(&theme::STATUS_WARN) && colors.contains(&theme::TEXT_MUTED));
+    dashes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let colors: Vec<_> = dashes.into_iter().map(|(_, c)| c).collect();
+    assert_eq!(colors, [theme::TEXT_MUTED, theme::STATUS_WARN]);
 }
 
 #[test]
