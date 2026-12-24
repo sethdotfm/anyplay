@@ -1,6 +1,7 @@
 mod bench;
 mod decklink;
 mod deps;
+mod docs;
 mod gen_media;
 mod gen_samples;
 mod ndi;
@@ -32,6 +33,11 @@ const SUBCOMMANDS: &[(&str, &str, Run)] = &[
         "bench",
         "Check the performance budgets from SPEC.md",
         bench::run,
+    ),
+    (
+        "docs",
+        "Build the offline documentation into target/site/offline (needs Node)",
+        docs::run,
     ),
     (
         "decklink-helper",

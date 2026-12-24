@@ -7,8 +7,9 @@
 //! - `Contents/MacOS/{ffprobe,ffmpeg}`, rpath `@executable_path/../Frameworks`. They sit next to
 //!   the program because that is where `anyplay-probe` looks first; a `Helpers` folder would need a
 //!   change there.
-//! - `Contents/Resources`: icon, license texts, `SOURCES.txt`
+//! - `Contents/Resources`: icon, license texts, `SOURCES.txt`, and `docs/` for HELP
 
+use crate::docs;
 use crate::package::{
     dir_size, open_with_extensions, run_checked, run_output, size_verdict, summary, target_dir,
     version, workspace_root, write_notices,
@@ -90,6 +91,7 @@ pub fn build() -> Result<Built, String> {
         &resources.join("AnyPlay.icns"),
     )?;
     write_notices(&resources, PLATFORM)?;
+    docs::copy(&docs::build()?, &resources.join(docs::FOLDER))?;
 
     // Inside out: libraries, tools, then the program and the bundle.
     let mut inner: Vec<PathBuf> = list(&frameworks)?;
@@ -641,6 +643,7 @@ mod tests {
             ] {
                 assert!(c.join(f).is_file(), "missing Contents/{f}");
             }
+            assert_eq!(crate::docs::check(&c.join("Resources/docs")), Ok(()));
             // One copy of FFmpeg and no symlinks that a zip could break.
             let mut all = Vec::new();
             walk(&bundle().app, &mut all).unwrap();
