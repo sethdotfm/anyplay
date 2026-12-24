@@ -563,6 +563,7 @@ fn a_track_picked_while_paused_in_a_cue_shows_at_once() {
 struct CueTools {
     read: Mutex<Vec<(PathBuf, Option<u32>)>>,
     hold: AtomicBool,
+    fail: AtomicBool,
     cancelled: AtomicBool,
 }
 
@@ -602,6 +603,12 @@ impl Tools for CueTools {
                 return Err(ProbeError::Cancelled);
             }
             std::thread::sleep(Duration::from_millis(1));
+        }
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(ProbeError::Failed {
+                code: Some(1),
+                stderr: Some("moov atom not found".into()),
+            });
         }
         Ok(vec![anyplay_probe::Cue {
             start: 11.0,
@@ -748,6 +755,100 @@ fn cancel_ends_the_cue_job_until_the_next_ask() {
     tools.hold.store(false, Ordering::SeqCst);
     s.ask_cues();
     listed_start(&mut s);
+}
+
+#[test]
+fn a_failed_cue_read_gives_its_reason_and_the_next_ask_reads_again() {
+    let tools = Arc::new(CueTools::default());
+    tools.fail.store(true, Ordering::SeqCst);
+    let (mut s, _) = open_with_cues(&tools, vec![track(1)]);
+    s.ask_cues();
+    wait(&mut s, |s| s.cue_list(true) != CueList::Reading);
+    // The line of the tool. The tab stays on it and does not read again on its own.
+    let failed = CueList::Failed("moov atom not found".into());
+    assert_eq!(s.cue_list(true), failed);
+    assert_eq!(s.cue_list(true), failed);
+    assert_eq!(tools.streams().len(), 1);
+    tools.fail.store(false, Ordering::SeqCst);
+    s.ask_cues();
+    listed_start(&mut s);
+    assert_eq!(tools.streams().len(), 2);
+}
+
+#[test]
+fn analyze_fills_the_cue_rows_of_each_track() {
+    use anyplay_probe::{CueScan, ScanKind, TrackScan};
+    use anyplay_ui::labels;
+    use anyplay_ui::model::Field;
+    let scan = PacketScan {
+        tracks: vec![TrackScan {
+            stream_index: 2,
+            kind: ScanKind::Subtitle,
+            packets: 3,
+            corrupt_packets: 0,
+            bytes: 0,
+            bits_per_second: Vec::new(),
+            bitrate: None,
+            video: None,
+            cues: Some(CueScan {
+                count: 3,
+                first_secs: Some(1.5),
+                last_secs: Some(9.0),
+            }),
+        }],
+        bad_lines: 0,
+    };
+    let mut embedded = track(3);
+    embedded.format = Some(CaptionFormat::Cea608);
+    // Stream 2 has cues, stream 3 has no packet, and 608 is in the video packets.
+    let tracks = [track(1), track(2), embedded];
+    let rows = |scan| {
+        let state = CaptionState::default();
+        captions::view(&state, &tracks, scan, false, &|t| format!("TC {t}"))
+            .tracks
+            .into_iter()
+            .map(|t| t.cue_rows.into_iter().map(|r| (r.name, r.value, r.tag)))
+            .map(Iterator::collect::<Vec<_>>)
+            .collect::<Vec<_>>()
+    };
+    let three = |a, b, c, tag| {
+        vec![
+            (labels::CUES, a, tag),
+            (labels::FIRST_CUE, b, None),
+            (labels::LAST_CUE, c, None),
+        ]
+    };
+    let measured = |t: &str| Field::Measured(t.into());
+    let not_read = three(
+        Field::NotInHeader,
+        Field::NotInHeader,
+        Field::NotInHeader,
+        None,
+    );
+    assert_eq!(
+        rows(Some(&scan)),
+        [
+            three(measured("3"), measured("TC 1.5"), measured("TC 9"), None),
+            three(
+                measured("0"),
+                Field::None,
+                Field::None,
+                Some(labels::NO_CUES)
+            ),
+            not_read.clone(),
+        ]
+    );
+    assert_eq!(rows(None), vec![not_read; 3]);
+}
+
+#[test]
+fn header_tracks_take_the_numbers_that_mpv_will_give() {
+    // The header counts streams, mpv counts caption tracks from 1.
+    let ids: Vec<_> = captions::header_as_mpv(vec![track(7), track(9)])
+        .iter()
+        .map(|t| (t.id, t.stream))
+        .collect();
+    assert_eq!(ids, [(1, Some(8)), (2, Some(10))]);
 }
 
 #[test]

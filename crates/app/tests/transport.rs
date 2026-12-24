@@ -328,6 +328,34 @@ fn snap_rate_keeps_ntsc_exact() {
         })
     );
     assert_eq!(snap_rate(25.0), Some(Rational { num: 25, den: 1 }));
+    assert_eq!(
+        snap_rate(119.88),
+        Some(Rational {
+            num: 120_000,
+            den: 1001
+        })
+    );
+    // Close to 29.97 is another rate.
+    assert_eq!(
+        snap_rate(29.99),
+        Some(Rational {
+            num: 29_990,
+            den: 1000
+        })
+    );
+}
+
+#[test]
+fn a_non_drop_start_at_ntsc_rate_counts_non_drop() {
+    let tb = TimeBase {
+        rate: snap_rate(29.97),
+        start: parse_timecode("10:00:59:28"),
+        ..TimeBase::default()
+    };
+    // Drop-frame counting would skip :00 and :01 at the minute.
+    let r = readout(&tb, 2.0 / 29.97);
+    assert_eq!(r.timecode, "10:01:00:00");
+    assert!(!r.drop_frame);
 }
 
 // A fake player that records what the session sends.
@@ -604,6 +632,55 @@ fn set_speed_action_sets_core_speed() {
     transport::apply(&mut t, &core, Cmd::Play, 5.0).unwrap();
     assert_eq!(core.last("speed").as_deref(), Some("0.25"));
     assert_eq!(core.last("pause").as_deref(), Some("no"));
+}
+
+#[test]
+fn each_button_sends_its_own_command_to_the_core() {
+    for (action, want) in [
+        (Action::StepForward, "frame-step"),
+        (Action::StepBack, "frame-back-step"),
+        (Action::GoToStart, "seek 0 absolute+exact"),
+        (Action::GoToEnd, "seek 100 absolute-percent+exact"),
+    ] {
+        let core = FakeCore::default();
+        let mut t = Transport::new();
+        t.file_loaded(&core);
+        core.0.borrow_mut().clear();
+        let cmd = transport::cmd_for(&action).expect("a transport button");
+        transport::apply(&mut t, &core, cmd, 0.0).unwrap();
+        let sent = core.0.borrow();
+        let commands: Vec<_> = sent.iter().filter(|l| !l.starts_with("set ")).collect();
+        assert_eq!(commands, [want], "{action:?}");
+    }
+}
+
+#[test]
+fn the_loop_and_the_scrub_setting_reach_the_core() {
+    use anyplay_ui::model::ScrubMode as Setting;
+    let core = FakeCore::default();
+    let mut t = Transport::new();
+    t.file_loaded(&core);
+    transport::apply(&mut t, &core, Cmd::SetLoop(Some((1.0, 2.5))), 0.0).unwrap();
+    assert_eq!(core.last("ab-loop-a").as_deref(), Some("1.000000"));
+    assert_eq!(core.last("ab-loop-b").as_deref(), Some("2.500000"));
+    transport::apply(&mut t, &core, Cmd::SetLoop(None), 0.0).unwrap();
+    assert_eq!(core.last("ab-loop-b").as_deref(), Some("no"));
+
+    // SPEED goes to key frames, QUALITY to the exact frame.
+    for (setting, exact) in [(Setting::Speed, false), (Setting::Quality, true)] {
+        let core = FakeCore::default();
+        let mut t = Transport::new();
+        t.file_loaded(&core);
+        let mode = Cmd::SetScrub(transport::scrub_mode(setting));
+        transport::apply(&mut t, &core, mode, 0.0).unwrap();
+        transport::apply(&mut t, &core, Cmd::Scrub(4.0), 1.0).unwrap();
+        let sent = core.0.borrow();
+        let seek = sent
+            .iter()
+            .find(|l| l.starts_with("seek "))
+            .expect("a seek");
+        assert_eq!(seek.contains("exact"), exact, "{setting:?}: {seek}");
+    }
 }
 
 /// Presses a key through the key table, as `keys::poll` would, and sends what it is bound to.
