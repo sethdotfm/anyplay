@@ -839,6 +839,7 @@ impl AnyPlay {
             Action::ToggleShortcuts => {
                 self.shell.view.shortcuts_open = !self.shell.view.shortcuts_open;
             }
+            Action::OpenHelp => crate::help::open(ctx),
             Action::SetSpeed(s) => self.send(Cmd::SetSpeed(s)),
             Action::StepForward => self.send(Cmd::StepForward),
             Action::StepBack => self.send(Cmd::StepBack),

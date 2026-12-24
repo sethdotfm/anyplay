@@ -582,6 +582,12 @@ labels! {
         NEXT_AUDIO_TRACK = "NEXT AUDIO TRACK";
         KEY_T = "T";
     }
+    // The bundled documentation: the row of SETTINGS and the key (SPEC 7.12).
+    HELP_LABELS {
+        HELP = "HELP";
+        OPEN_HELP = "OPEN HELP";
+        KEY_F1 = "F1";
+    }
 }
 
 /// The built-in transforms, in the order of `anyplay_probe::Transform::ALL`.
@@ -618,6 +624,7 @@ pub fn all() -> impl Iterator<Item = (&'static str, &'static str)> {
         KEYS,
         CAPTION_LABELS,
         AUDIO_TRACK_LABELS,
+        HELP_LABELS,
     ]
     .into_iter()
     .flatten()

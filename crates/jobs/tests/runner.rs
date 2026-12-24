@@ -232,3 +232,18 @@ fn missing_program_is_an_error() {
     let err = run_job(&job, &CancelToken::new(), |_| {}).err().unwrap();
     assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
 }
+
+/// The packet scan parses each line, so its reader can be behind the child when the child exits.
+#[test]
+fn a_slow_reader_still_gets_every_line_of_a_finished_job() {
+    let mut count = 0;
+    let result = run_job(&spec(&["lines", "400"]), &CancelToken::new(), |_| {
+        count += 1;
+        thread::sleep(Duration::from_millis(2));
+    })
+    .unwrap();
+
+    assert!(result.success());
+    // The pid line and the 400 lines.
+    assert_eq!(count, 401);
+}

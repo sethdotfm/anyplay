@@ -11,7 +11,7 @@ use egui_kittest::{Harness, kittest::Queryable};
 const W1440: [f32; 2] = [1440.0, 900.0];
 const W1280: [f32; 2] = [1280.0, 720.0];
 /// Tall enough that every row shows without a scroll (tests of the scroll are in `settings_scroll`).
-const TALL: [f32; 2] = [1440.0, 2000.0];
+const TALL: [f32; 2] = [1440.0, 2400.0];
 
 const NAMES: [&str; 5] = [
     labels::PLAY_ON_OPEN,
@@ -951,6 +951,14 @@ fn with_portable(state: PortableState) -> ViewModel {
         folder: "/Volumes/USB/AnyPlay Data".into(),
     };
     vm
+}
+
+#[test]
+fn open_help_sends_the_action() {
+    let mut h = open(model(), TALL);
+    let p = painted(&h, labels::OPEN_HELP).center();
+    press_at(&mut h, p);
+    assert_eq!(h.state().actions, [Action::OpenHelp]);
 }
 
 #[test]

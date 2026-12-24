@@ -489,3 +489,5 @@ room
 move
 restore
 defaults
+# HELP
+help

@@ -1,0 +1,57 @@
+---
+import Shell from "../layouts/Shell.astro";
+import { groups, pages } from "../lib/docs";
+
+export async function getStaticPaths() {
+  // The body of the demo page, when site/demo has one. The offline copy has no demo.
+  const demo = import.meta.glob<string>("../../demo/page.html", { query: "?raw", import: "default", eager: true });
+  const all = await pages();
+  const paths: { params: { page: string }; props: Record<string, unknown> }[] = all.map((page) => ({ params: { page: page.slug }, props: { page, all } }));
+  const html = Object.values(demo)[0];
+  if (html && import.meta.env.MODE !== "offline") paths.push({ params: { page: "demo" }, props: { demoHtml: html } });
+  return paths;
+}
+const { page, all, demoHtml } = Astro.props as any;
+const order = page ? groups.flatMap((g) => g.pages) : [];
+const at = page ? order.indexOf(page.slug) : -1;
+const next = page && all.find((p: any) => p.slug === order[at + 1]);
+const titleOf = (slug: string) => all.find((p: any) => p.slug === slug).title;
+---
+
+{
+  demoHtml ? (
+    <Shell title="Demo" current="demo">
+      <Fragment set:html={demoHtml} />
+    </Shell>
+  ) : (
+    <Shell title={page.title} current="docs">
+      <details class="site-nav" slot="side" open>
+        <summary>Pages</summary>
+        <nav aria-label="Pages">
+          {groups.map((g) => (
+            <>
+              <p class="site-nav__group">{g.title}</p>
+              <ul>
+                {g.pages.map((slug) => (
+                  <li>
+                    <a href={`./${slug}.html`} aria-current={slug === page.slug ? "page" : undefined}>
+                      {titleOf(slug)}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ))}
+        </nav>
+      </details>
+      <article class="doc">
+        <Fragment set:html={page.html} />
+      </article>
+      {next && (
+        <p class="doc-next">
+          Next: <a href={`./${next.slug}.html`}>{next.title}</a>
+        </p>
+      )}
+    </Shell>
+  )
+}
