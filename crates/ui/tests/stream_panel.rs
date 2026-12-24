@@ -279,3 +279,27 @@ fn open_stream_panel_text_sits_mid_field() {
         "{text:?} in {url:?}"
     );
 }
+
+/// LATENCY and STREAM ID belong to the stream they were typed for.
+#[test]
+fn a_recent_url_does_not_take_the_choices_of_the_last_stream() {
+    const OTHER: &str = "srt://10.0.0.9:9000";
+    let mut vm = testing::empty();
+    vm.recent_streams = vec![OTHER.into()];
+    let mut h = bar(vm);
+    open_panel(&mut h);
+    type_into(&mut h, 0, "srt://10.0.0.2:9000");
+    type_into(&mut h, 1, "250");
+    type_into(&mut h, 2, "cam1");
+    submit(&mut h);
+
+    open_panel(&mut h);
+    h.get_by_label(OTHER).click();
+    h.run();
+    h.run();
+    submit(&mut h);
+    let spec = &opened(&h)[1];
+    assert_eq!(spec.host, "10.0.0.9");
+    assert_eq!(spec.srt_stream_id, None);
+    assert_eq!(spec.srt_latency_ms, anyplay_stream::DEFAULT_SRT_LATENCY_MS);
+}
