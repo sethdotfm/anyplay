@@ -12,7 +12,7 @@ use egui_kittest::Harness;
 
 const SIZE: [f32; 2] = [1440.0, 1500.0];
 
-const CAUTION_WORDS: [&str; 18] = [
+const CAUTION_WORDS: [&str; 17] = [
     labels::NOT_SET,
     labels::NOT_IN_HEADER,
     labels::STATS_NOT_AVAILABLE,
@@ -22,7 +22,6 @@ const CAUTION_WORDS: [&str; 18] = [
     labels::VFR,
     labels::TONE_MAPPED_TO_SDR,
     labels::HDR_TONE_MAPPED,
-    labels::DISPLAY_CORRECTION_ON,
     labels::CONFLICT,
     labels::ASPECT_CONFLICT,
     labels::FIELD_CONFLICT,
@@ -68,13 +67,8 @@ fn caution_value_words_use_warn() {
     let h = tab_panel(vm.clone(), Tab::Video);
     assert_eq!(text_color(&h, labels::VFR), Some(theme::STATUS_WARN));
 
-    vm.tabs.color.display_correction = true;
     vm.tabs.color.tone_mapped = true;
     let h = tab_panel(vm.clone(), Tab::Color);
-    assert_eq!(
-        text_color(&h, labels::DISPLAY_CORRECTION_ON),
-        Some(theme::STATUS_WARN)
-    );
     assert_eq!(
         text_color(&h, labels::TONE_MAPPED_TO_SDR),
         Some(theme::STATUS_WARN)

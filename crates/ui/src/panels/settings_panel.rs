@@ -45,7 +45,7 @@ struct Switch {
     set: fn(bool) -> Setting,
 }
 
-fn switches(cx: &Cx) -> [Switch; 3] {
+fn switches(cx: &Cx) -> [Switch; 2] {
     let s = &cx.vm.settings;
     [
         Switch {
@@ -59,12 +59,6 @@ fn switches(cx: &Cx) -> [Switch; 3] {
             line: Some(labels::HWDEC_NOTE),
             on: s.hardware_decode,
             set: Setting::HardwareDecode,
-        },
-        Switch {
-            name: labels::COLOR_CORRECTION,
-            line: Some(labels::COLOR_NOTE),
-            on: s.display_color_correction,
-            set: Setting::DisplayColorCorrection,
         },
     ]
 }

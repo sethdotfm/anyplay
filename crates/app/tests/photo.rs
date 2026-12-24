@@ -169,7 +169,7 @@ mod session {
         poll_until(&mut s, |s| {
             s.photo().is_some() && matches!(s.state(), State::Ready { .. })
         });
-        let v = s.file_view(false);
+        let v = s.file_view();
         assert_eq!(v.tabs.file.photo.len(), 10);
         assert!(
             v.tabs

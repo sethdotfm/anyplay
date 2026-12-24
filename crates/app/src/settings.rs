@@ -28,7 +28,6 @@ pub struct Settings {
     pub play_on_open: bool,
     /// Applies at the next open.
     pub hardware_decode: bool,
-    pub display_color_correction: bool,
     /// An mpv device name. `None` is the system default.
     pub audio_output: Option<String>,
     /// The right column, in whole pixels. `None` is the UI's default; the window clamps it.
@@ -300,7 +299,6 @@ impl Settings {
         Settings {
             play_on_open: flag("play_on_open"),
             hardware_decode: own_flag("hardware_decode"),
-            display_color_correction: flag("display_color_correction"),
             audio_output: own
                 .get("audio_output")
                 .and_then(Value::as_str)
@@ -401,7 +399,6 @@ impl Settings {
     fn shared_json(&self) -> Value {
         json!({
             "play_on_open": self.play_on_open,
-            "display_color_correction": self.display_color_correction,
             "alpha_background": alpha_background_word(self.alpha_background),
             "scrub": scrub_word(self.scrub),
             "smoothing": smoothing_word(self.smoothing),
@@ -477,7 +474,6 @@ impl Settings {
         match s {
             Setting::PlayOnOpen(on) => self.play_on_open = on,
             Setting::HardwareDecode(on) => self.hardware_decode = on,
-            Setting::DisplayColorCorrection(on) => self.display_color_correction = on,
             Setting::AudioOutput(i) => {
                 self.audio_output = i
                     .checked_sub(1)
@@ -528,7 +524,6 @@ impl Settings {
     pub fn options(&self, devices: &[AudioDevice]) -> Options {
         let mut o = Options {
             hwdec: self.hardware_decode,
-            icc_profile: self.display_color_correction,
             ..Options::default()
         };
         if let Some(name) = self
@@ -577,7 +572,6 @@ impl Settings {
         UiSettings {
             play_on_open: self.play_on_open,
             hardware_decode: self.hardware_decode,
-            display_color_correction: self.display_color_correction,
             audio_output: Selector {
                 options,
                 selected: Some(selected),

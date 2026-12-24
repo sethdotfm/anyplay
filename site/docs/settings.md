@@ -10,10 +10,6 @@ ON starts to play a file when it opens. The start value is OFF, so a file makes 
 
 ON uses the video decoder of the graphics hardware. It applies at the next open. It can help with large H.264 and HEVC files. The start value is OFF.
 
-## COLOR CORRECTION
-
-ON uses the color profile of your display. The COLOR tab then shows DISPLAY CORRECTION ON. The start value is OFF.
-
 ## AUDIO OUTPUT
 
 The device that plays the sound. SYSTEM DEVICE follows the system.
