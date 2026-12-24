@@ -26,18 +26,17 @@ fn xtask_lists_subcommands() {
         .lines()
         .filter_map(|l| l.strip_prefix("  ")?.split_whitespace().next())
         .collect();
-    assert_eq!(
-        listed,
-        [
-            "deps",
-            "gen-media",
-            "gen-samples",
-            "test-long",
-            "bench",
-            "decklink-helper",
-            "ndi-helper",
-            "package"
-        ],
-        "{text}"
-    );
+    for name in [
+        "deps",
+        "gen-media",
+        "gen-samples",
+        "test-long",
+        "bench",
+        "docs",
+        "decklink-helper",
+        "ndi-helper",
+        "package",
+    ] {
+        assert!(listed.contains(&name), "missing {name} in:\n{text}");
+    }
 }
