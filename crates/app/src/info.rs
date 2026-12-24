@@ -916,7 +916,7 @@ fn audio_cell(media: &MediaInfo, active: Option<ActiveTrack>) -> FactCell {
 fn duration_cell(media: &MediaInfo) -> FactCell {
     let secs = media.container.duration_secs;
     let rate = media
-        .video_tracks()
+        .picture_tracks()
         .find_map(Track::video)
         .and_then(|v| v.avg_frame_rate.or(v.r_frame_rate))
         .and_then(TimecodeRate::new);
@@ -952,7 +952,7 @@ pub fn fact_strip(f: &Facts) -> FactStrip {
                 .collect(),
         };
     };
-    let track = media.video_tracks().next();
+    let track = media.picture_tracks().next();
     let video = track.and_then(Track::video);
     let measured_type = f
         .scan
@@ -1115,6 +1115,6 @@ pub fn vfr(media: Option<&MediaInfo>, scan: Option<&PacketScan>) -> bool {
         return t == FrameRateType::Variable;
     }
     media
-        .and_then(|m| m.video_tracks().find_map(Track::video))
+        .and_then(|m| m.picture_tracks().find_map(Track::video))
         .is_some_and(|v| v.vfr_likely)
 }

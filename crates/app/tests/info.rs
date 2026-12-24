@@ -1060,3 +1060,19 @@ fn active_picture_belongs_to_the_track_it_was_measured_on() {
         [true, false]
     );
 }
+
+#[test]
+fn cover_art_is_not_the_picture_of_a_sound_file() {
+    use anyplay_ui::model::FactId::{Codec, Duration, FrameRate};
+    let cover = r#"{"index":1,"codec_type":"video","codec_name":"png","width":600,"height":600,
+     "r_frame_rate":"90000/1","avg_frame_rate":"0/0","disposition":{"attached_pic":1}}"#;
+    let sound = AUDIO.replace("\"index\":1", "\"index\":0");
+    let m = media_of(&format!("{sound},{cover}"));
+    let strip = info::fact_strip(&info::Facts {
+        media: Some(&m),
+        ..info::Facts::default()
+    });
+    assert_ne!(strip_text(&strip, FrameRate), "90000 fps");
+    assert_ne!(strip_text(&strip, Codec), "PNG");
+    assert_eq!(strip_text(&strip, Duration), "00:00:10.0");
+}
