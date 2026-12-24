@@ -530,3 +530,49 @@ fn meter_and_zoom_keys_work_after_the_tab_key() {
     assert!(h.state().shell.view.overlay_hidden);
     assert!(h.state().shell.view.framing.is_fit());
 }
+
+#[derive(Debug)]
+struct File(std::path::PathBuf);
+
+impl egui::DroppedFile for File {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Err("not readable in tests".into())
+    }
+}
+
+#[test]
+fn a_file_dropped_on_a_fullscreen_window_opens() {
+    let left = pos2(400.0, 500.0);
+    let mut h = app(full());
+    h.state_mut().vm.drop = Some(DropHover {
+        pointer: Some(left),
+    });
+    h.run_steps(2);
+    assert!(shows(&h, labels::PLAY_IN_THIS_WINDOW) && shows(&h, labels::OPEN_NEW_WINDOW));
+    // Above the transport band and the meters: only the text of the overlay comes after its fill.
+    let shapes = &h.output().shapes;
+    let fill = shapes.iter().rposition(|c| {
+        matches!(&c.shape, egui::Shape::Rect(r) if r.rect == window() && r.fill == theme::SURFACE_BASE)
+    });
+    let fill = fill.expect("the overlay covers the window");
+    let above = shapes[fill..]
+        .iter()
+        .filter(|c| matches!(c.shape, egui::Shape::Text(_)))
+        .count();
+    assert_eq!(above, 4, "two titles and two lines");
+
+    h.input_mut()
+        .dropped_files
+        .push(std::sync::Arc::new(File("/synthetic/b.mov".into())));
+    h.step();
+    assert!(
+        h.state()
+            .actions
+            .contains(&Action::OpenFile("/synthetic/b.mov".into())),
+        "{:?}",
+        h.state().actions
+    );
+}

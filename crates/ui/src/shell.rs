@@ -1172,6 +1172,7 @@ impl Shell {
             band_on.then_some(regions.transport),
             [overlay, scope],
         );
+        drop_overlay::show(ui, &mut cx, window);
         float_units(ui, &mut cx);
         Output {
             actions,
