@@ -676,6 +676,10 @@ impl Player for MpvPlayer {
         }
     }
 
+    fn set_gop(&mut self, seconds: Option<f64>) {
+        self.transport.set_gop(seconds);
+    }
+
     fn set_lut(&mut self, path: Option<&std::path::Path>) {
         let _ = anyplay_player::lut::apply(&self.core, path);
     }
@@ -919,6 +923,18 @@ impl Player for MpvPlayer {
 mod tests {
     use super::*;
     use anyplay_player::video_info::Decoder;
+
+    #[test]
+    #[ignore = "long"]
+    fn mpv_player_passes_gop_to_transport() {
+        let mut p = MpvPlayer::headless(&Options::null()).expect("libmpv");
+        assert_eq!(p.transport.gop(), None);
+        p.set_gop(Some(2.0));
+        assert_eq!(p.transport.gop(), Some(2.0));
+        if let Some(h) = Box::new(p).release() {
+            h.join().unwrap();
+        }
+    }
 
     fn report(range: Option<&str>) -> VideoReport {
         VideoReport {
