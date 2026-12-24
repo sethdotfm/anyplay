@@ -9,7 +9,7 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | # | stream | status | branch | notes |
 |---|---|---|---|---|
 | #177 | playback | running | claude/serene-heisenberg-745646 | PR 190 is open with the long label; reviewed, waits for CI |
-| #178 | playback | running | claude/backward-play-162-c39037 | PR 264 is not in the candidate: its author found that backward play can show a wrong picture; its session on the Mac works on it |
+| #178 | playback | running | claude/backward-play-162-c39037 | PR 264, the author lifted the hold; in the second candidate |
 | #184 | license | merged | claude/zen-lovelace-bsj7pe | PR 189 merged. The -Dgpl=false trial comes last |
 | #176 | linux | running | claude/beautiful-mendel-ugglwd | PR 194 is open, reviewed and updated, waits for CI |
 | #179 | ui | running | claude/wonderful-cannon-zf3p6n | PR 191 is open; reviewed. one session with #149, goes first |
@@ -122,8 +122,8 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #293 | findings | running | claude/overnight-fix-m | fixer M, commit 376 |
 | #294 | findings | running | claude/overnight-fix-m | fixer M, commit 377 |
 | #295 | findings | running | claude/overnight-fix-m | fixer M, commit 378 |
-| #296 | findings | running | claude/overnight-fix-l | fixer L, commit 373 |
-| #297 | findings | running | claude/overnight-fix-l | fixer L, commit 374 |
-| #298 | findings | running | claude/overnight-fix-n | fixer N, commit 380 |
-| #299 | findings | running | claude/overnight-fix-l | fixer L, commit 375 |
+| #296 | findings | running | claude/overnight-candidate2 | fixed and reviewed, in the second candidate |
+| #297 | findings | running | claude/overnight-candidate2 | fixed and reviewed, in the second candidate |
+| #298 | findings | running | claude/overnight-candidate2 | fixed and reviewed, in the second candidate |
+| #299 | findings | running | claude/overnight-candidate2 | fixed and reviewed, in the second candidate |
 | #300 | findings | running | claude/overnight-fix-m | fixer M, commit 379 |
