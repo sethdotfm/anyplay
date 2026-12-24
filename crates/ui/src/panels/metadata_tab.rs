@@ -118,6 +118,10 @@ fn lines_for(text: &str, per_line: usize) -> usize {
 /// The part of `value` that FIND searches, and whether that cuts it. The layout of a value of
 /// several MB would stop the window for seconds.
 fn shown(value: &str) -> (&str, bool) {
+    // Each row asks in each frame, and a character is a byte at least.
+    if value.len() <= MAX_CHARS {
+        return (value, false);
+    }
     match value.char_indices().nth(MAX_CHARS) {
         Some((end, _)) => (&value[..end], true),
         None => (value, false),
