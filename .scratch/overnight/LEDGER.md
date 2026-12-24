@@ -4,7 +4,7 @@ Status is the only truth. `merged` means merged into `integration/overnight-2026
 
 | # | stream | status | branch | notes |
 |---|---|---|---|---|
-| #177 | playback | running | claude/161-* | cloud session |
+| #177 | playback | running | claude/serene-heisenberg-745646 | PR 190 is open with the long label |
 | #178 | playback | running | claude/162-* | session on the owner's Mac; blocks nothing |
 | #184 | license | running | claude/zen-lovelace-bsj7pe | PR 189 is open, waits for CI. The -Dgpl=false trial comes last |
 | #176 | linux | running |  | check results are on the issue |
