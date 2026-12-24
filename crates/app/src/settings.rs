@@ -593,6 +593,8 @@ impl Settings {
             .and_then(|n| devices.iter().position(|d| &d.name == n))
             .map_or(0, |i| i + 1);
         UiSettings {
+            // `app` knows the system.
+            color_picker: false,
             play_on_open: self.play_on_open,
             hardware_decode: self.hardware_decode,
             display_color_correction: self.display_color_correction,

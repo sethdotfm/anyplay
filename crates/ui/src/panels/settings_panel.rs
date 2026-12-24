@@ -305,7 +305,8 @@ const CAPTION_POSITION_WIDTHS: [f32; 3] = [96.0, 112.0, 112.0];
 const BOX_SWITCH_WIDTHS: [f32; 2] = [48.0; 2];
 /// "100%" in the data type, at the right of the slider.
 const PERCENT_WIDTH: f32 = 36.0;
-const SWATCH: f32 = 14.0;
+/// The color inside the swatch button, from its edge.
+const SWATCH_INSET: f32 = theme::SPACE_2;
 
 /// One joined control of the CAPTIONS section: draws `names` with `chosen` latched and gives the
 /// segment pressed.
@@ -357,9 +358,13 @@ fn caption_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
             next = Some(CaptionSettings { text, ..c });
         }
         ui.add_space(theme::SPACE_4);
+        ui.spacing_mut().item_spacing.x = theme::SPACE_2;
         if let Some(hex) = hex_field(ui, c.hex) {
             let text = CaptionColor::Hex;
             next = Some(CaptionSettings { text, hex, ..c });
+        }
+        if swatch(ui, c.hex, cx.vm.settings.color_picker) {
+            cx.actions.push(Action::PickColor);
         }
     });
     row(ui, width, labels::BOX, None, h, |ui| {
@@ -444,14 +449,15 @@ fn workspace_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
     });
 }
 
-/// The operator's color as `#RRGGBB`, with its swatch. Gives a color as soon as the text is one;
+/// The operator's color as `#RRGGBB`, with room for the swatch after it. Gives a color as soon as the text is one;
 /// text that is not a color goes back to the saved one when the field loses the focus.
 fn hex_field(ui: &mut Ui, saved: [u8; 3]) -> Option<[u8; 3]> {
     let id = ui.scope_id().with("caption_hex");
     let mut text = ui
         .data(|d| d.get_temp::<String>(id))
         .unwrap_or_else(|| hex_color_text(saved));
-    let size = vec2(ui.available_width(), theme::CONTROL_H_SM);
+    let room = ui.available_width() - theme::CONTROL_H_SM - ui.spacing().item_spacing.x;
+    let size = vec2(room, theme::CONTROL_H_SM);
     // The theme's smallest widget is 36 px, taller than the controls of this panel.
     ui.spacing_mut().interact_size.y = theme::CONTROL_H_SM;
     let response = ui.add_sized(
@@ -462,17 +468,6 @@ fn hex_field(ui: &mut Ui, saved: [u8; 3]) -> Option<[u8; 3]> {
             .font(font(&theme::DATA))
             .align(Align2::LEFT_CENTER),
     );
-    let swatch = Rect::from_center_size(
-        pos2(
-            response.rect.right() - theme::SPACE_4 - SWATCH / 2.0,
-            response.rect.center().y,
-        ),
-        vec2(SWATCH, SWATCH),
-    );
-    let radius = CornerRadius::same(2);
-    ui.painter()
-        .rect_filled(swatch, radius, theme::caption_hex(saved));
-    crate::widgets::border(ui.painter(), swatch, radius, theme::now().edge);
     let mut out = None;
     if response.changed() {
         text = text
@@ -500,6 +495,46 @@ fn hex_field(ui: &mut Ui, saved: [u8; 3]) -> Option<[u8; 3]> {
         ui.ctx().request_repaint();
     }
     out
+}
+
+/// The color as a button that opens the system color picker. Where there is none, the color alone.
+fn swatch(ui: &mut Ui, color: [u8; 3], picker: bool) -> bool {
+    let enabled = picker && ui.is_enabled();
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let size = vec2(theme::CONTROL_H_SM, theme::CONTROL_H_SM);
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, labels::SELECT_COLOR));
+    let hovered = enabled && response.hovered();
+    let pressed = hovered && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary))
+        || enabled
+            && response.has_focus()
+            && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
+    let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
+    let edge = if hovered {
+        theme::now().text
+    } else {
+        theme::now().edge
+    };
+    ui.painter().rect_filled(
+        rect.shrink(SWATCH_INSET),
+        CornerRadius::same(2),
+        theme::caption_hex(color),
+    );
+    crate::widgets::border(ui.painter(), rect, radius, edge);
+    if enabled && response.has_focus() {
+        crate::widgets::focus_ring(ui, rect);
+    }
+    if hovered {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    if enabled {
+        response.on_hover_text(labels::SELECT_COLOR);
+    }
+    pressed
 }
 
 /// BOX opacity in percent, drawn as the volume fader is. Gives the new value in whole steps.

@@ -16,8 +16,9 @@ use anyplay_ui::action::{Action, Setting};
 use anyplay_ui::fonts;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AccessWait, AlphaView, Build, FactId, FactTag, Fault, FaultKind, Field, Level, Mark, Picture,
-    Row, Session as UiSession, Tab, TopBar, Transport as UiTransport, ViewModel,
+    AccessWait, AlphaView, Build, CaptionColor, CaptionSettings, FactId, FactTag, Fault, FaultKind,
+    Field, Level, Mark, Picture, Row, Session as UiSession, Tab, TopBar, Transport as UiTransport,
+    ViewModel,
 };
 use anyplay_ui::shell::Shell;
 use anyplay_ui::theme;
@@ -35,6 +36,8 @@ const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(8);
 const SETTLE: Duration = Duration::from_secs(2);
 /// The pace of the work in a hidden window. The tap holds about 20 s of sound, so this is ample.
 const HIDDEN_PACE: Duration = Duration::from_millis(100);
+/// How long the color picker must be still before its color is saved.
+const COLOR_REST: Duration = Duration::from_millis(400);
 /// SPEC 10.2: the process waits this long for the release threads at window close.
 const EXIT_RELEASE_WAIT: Duration = Duration::from_secs(2);
 
@@ -109,6 +112,8 @@ pub struct AnyPlay {
     lut: crate::lut::Lut,
     /// The `.cube` files of the LUT folder, read when SETTINGS opens.
     lut_library: Vec<PathBuf>,
+    /// When the color picker gave the color that the file does not have yet.
+    color_unsaved: Option<Instant>,
     exit: Arc<Mutex<Option<i32>>>,
     /// Keeps this window in the registry of ADR 0007 while it runs.
     _ipc: Option<crate::ipc::Instance>,
@@ -727,6 +732,7 @@ impl AnyPlay {
             captions_dialog: Default::default(),
             lut,
             lut_library: Vec::new(),
+            color_unsaved: None,
             exit,
             _ipc: ipc,
         };
@@ -946,11 +952,7 @@ impl AnyPlay {
                 self.session
                     .set_ballistics(self.persist.settings.meter_ballistics());
                 if let anyplay_ui::action::Setting::Captions(c) = s {
-                    self.session
-                        .set_caption_style(&crate::captions::mpv_options(
-                            &c,
-                            crate::captions::fonts_dir().as_deref(),
-                        ));
+                    self.set_caption_style(&c);
                 }
                 self.refresh_options();
             }
@@ -990,6 +992,9 @@ impl AnyPlay {
                 self.lut.select_slot(i);
                 self.lut_changed();
             }
+            Action::PickColor => {
+                crate::color_picker::open(ctx, self.persist.settings.captions.hex);
+            }
             Action::LoadFactoryLut(i) => {
                 self.lut.load_factory(i);
                 self.lut_changed();
@@ -1010,6 +1015,36 @@ impl AnyPlay {
             Action::SetMeterHeight(h) => self.persist.set_meter_height(h, self.session.memory()),
             // Other actions belong to the tickets that wire them.
             _ => {}
+        }
+    }
+
+    fn set_caption_style(&mut self, c: &CaptionSettings) {
+        let fonts = crate::captions::fonts_dir();
+        self.session
+            .set_caption_style(&crate::captions::mpv_options(c, fonts.as_deref()));
+    }
+
+    /// A drag in the color picker gives a color each frame, so the file is written when it rests.
+    fn take_picked_color(&mut self, ctx: &egui::Context) {
+        if let Some(hex) = crate::color_picker::take() {
+            let captions = CaptionSettings {
+                text: CaptionColor::Hex,
+                hex,
+                ..self.persist.settings.captions
+            };
+            let setting = anyplay_ui::action::Setting::Captions(captions);
+            self.persist.set(setting, &self.audio_devices);
+            self.set_caption_style(&captions);
+            self.refresh_options();
+            self.color_unsaved = Some(Instant::now());
+        }
+        match self.color_unsaved.map(|at| at.elapsed()) {
+            Some(rest) if rest >= COLOR_REST => {
+                self.persist.sheet_closed(self.session.memory());
+                self.color_unsaved = None;
+            }
+            Some(rest) => ctx.request_repaint_after(COLOR_REST - rest),
+            None => {}
         }
     }
 
@@ -1357,6 +1392,7 @@ impl eframe::App for AnyPlay {
         self.hidden = ctx.input(|i| i.viewport().visible()) == Some(false);
         self.session.set_hidden(self.hidden);
         self.poll_session(ctx);
+        self.take_picked_color(ctx);
         if self.hidden {
             self.work_hidden(ctx);
         }
@@ -1451,6 +1487,7 @@ impl eframe::App for AnyPlay {
         vm.picture.alpha_view = self.alpha_view;
         vm.settings.lut = self.lut.view();
         vm.settings.lut.library = self.lut_library.clone();
+        vm.settings.color_picker = crate::color_picker::AVAILABLE;
         vm.settings.portable = self.persist.portable_view();
         vm.tabs.color.lut = self.lut.name();
         vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
@@ -1557,6 +1594,10 @@ impl eframe::App for AnyPlay {
             self.save_workspace();
         }
         // The GL context is current here: the render context frees now, then the core.
+        crate::color_picker::close();
+        if self.color_unsaved.is_some() {
+            self.persist.sheet_closed(self.session.memory());
+        }
         self.session.close();
         if let Some(gl) = gl {
             self.surface.flush(gl);

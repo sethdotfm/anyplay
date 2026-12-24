@@ -1260,3 +1260,28 @@ fn lut_slots_are_stacked_at_the_control_width() {
     );
     assert!(cut.contains('\u{2026}'), "{cut}");
 }
+
+#[test]
+fn the_swatch_opens_the_color_picker() {
+    let mut vm = model();
+    vm.settings.color_picker = true;
+    let mut h = open(vm, TALL);
+    let swatch = h.get_by_label(labels::SELECT_COLOR).rect();
+    assert_eq!(swatch.size(), egui::Vec2::splat(theme::CONTROL_H_SM));
+    press_at(&mut h, swatch.center());
+    assert_eq!(h.state().actions, [Action::PickColor]);
+    assert!(h.state().view.settings_open);
+    // The keyboard opens it too.
+    h.state_mut().actions.clear();
+    h.get_by_label(labels::SELECT_COLOR).focus();
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(h.state().actions, [Action::PickColor]);
+
+    // With no system picker the swatch shows the color and takes no press.
+    let mut h = open(model(), TALL);
+    let p = h.get_by_label(labels::SELECT_COLOR).rect().center();
+    press_at(&mut h, p);
+    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
+}

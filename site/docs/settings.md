@@ -73,7 +73,7 @@ S, M, L or XL. The start value is M.
 
 ### TEXT
 
-WHITE, YELLOW, or HEX with your own color as `#RRGGBB`.
+WHITE, YELLOW, or HEX with your own color as `#RRGGBB`. Press the color square to select the color in the color picker of the system.
 
 ### BOX
 

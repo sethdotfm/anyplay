@@ -118,6 +118,8 @@ pub enum Action {
     ResetLutSlots,
     /// The factory LUT of this place, whatever the slots hold.
     LoadFactoryLut(usize),
+    /// The swatch of the caption HEX color: `app` opens the system color picker.
+    PickColor,
     /// A press on ALPHA VIEW or its key: the view to show next (SPEC 7.15).
     SetAlphaView(AlphaView),
     /// A press on G: the safe-area guides on or off (SPEC 7.17).

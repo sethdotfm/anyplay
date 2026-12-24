@@ -1562,6 +1562,8 @@ pub struct Settings {
     pub lut: LutView,
     pub portable: PortableView,
     pub captions: CaptionSettings,
+    /// This system has a color picker, so the caption swatch takes a press.
+    pub color_picker: bool,
 }
 
 /// The PORTABLE SETTINGS row (SPEC 13.1).

@@ -544,6 +544,7 @@ labels! {
         POSITION = "POSITION";
         YELLOW = "YELLOW";
         HEX = "HEX";
+        SELECT_COLOR = "SELECT COLOR";
         BOX_OPACITY = "BOX OPACITY";
         FORMAT = "FORMAT";
         LANGUAGE = "LANGUAGE";

@@ -369,6 +369,7 @@ fn view_model_covers_spec() {
         custom_target,   // 6.2, 7.12: the values of CUSTOM
         portable: _,     // 7.12, 13.1: the portable folder
         captions,        // 7.12: the CAPTIONS group
+        color_picker: _, // of this system, not a setting
     } = Settings::default();
     let _ = (
         play_on_open,
