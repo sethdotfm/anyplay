@@ -10,6 +10,7 @@
 
 use crate::core::{Core, Error, ObserveFormat};
 use crate::events::{Event, PropValue};
+use crate::gop_ring::{RingLink, RingPlay, Step};
 use crate::options::{DEMUXER_MAX_BACK_BYTES, backward_back_bytes, reversal_buffer_bytes};
 
 pub const SPEEDS: [u32; 4] = [1, 2, 4, 8];
@@ -28,14 +29,26 @@ pub const MAX_EXACT_BACK_SPEED: f32 = 2.0;
 /// a fast backward play changes to keyframe seeks.
 pub const SLOW_CHASE_S: f64 = 0.1;
 
+/// Seconds. A GOP longer than this makes each exact seek too slow for the file rate, so backward
+/// play goes to the ring at once.
+const LONG_GOP_S: f64 = 1.5;
+
+/// A chase seek slower than this many frame durations cannot keep the file rate.
+const CHASE_BEHIND_FRAMES: f64 = 1.5;
+
+/// `video-format` values of codecs in which every frame is a keyframe.
+const INTRA_CODECS: [&str; 4] = ["prores", "dnxhd", "mjpeg", "hap"];
+
 /// How a backward play makes its pictures.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BackwardMode {
-    /// A chain of seeks that chase the playhead (SPEC 4.3).
+    /// mpv's reverse play for an all-intra file, the ring of kept pictures for a long GOP, else
+    /// the seek chain.
     #[default]
+    Auto,
+    /// A chain of seeks that chase the playhead (SPEC 4.3).
     Seeks,
     /// mpv's `play-direction=backward`, only when one decoded GOP fits `REVERSAL_BUFFER_CAP`.
-    /// Off in the app until a measure on the Mac shows it helps; tests and the bench select it.
     Mpv,
 }
 
@@ -248,6 +261,9 @@ pub trait Backend {
     fn command(&self, args: &[&str]) -> Result<(), Error>;
     fn set_property(&self, name: &str, value: &str) -> Result<(), Error>;
     fn property_f64(&self, name: &str) -> Option<f64>;
+    fn property_str(&self, _name: &str) -> Option<String> {
+        None
+    }
 }
 
 impl Backend for Core {
@@ -261,6 +277,9 @@ impl Backend for Core {
     }
     fn property_f64(&self, name: &str) -> Option<f64> {
         Core::property_f64(self, name)
+    }
+    fn property_str(&self, name: &str) -> Option<String> {
+        Core::property_string(self, name)
     }
 }
 
@@ -296,6 +315,16 @@ pub struct Transport {
     chase_keyframes: bool,
     /// This backward play runs on mpv's `play-direction=backward`.
     mpv_reverse: bool,
+    /// Where the renderer keeps pictures. `None` with no renderer that can.
+    ring_link: Option<RingLink>,
+    /// This backward play shows kept pictures.
+    ring: Option<RingPlay>,
+    /// The last exact chase seeks in a row that were too slow for the file rate.
+    slow_seeks: u32,
+    /// Two of them in a row, so this file's seeks cannot keep up.
+    chase_behind: bool,
+    /// The ring got no picture from this file, so it is not tried again.
+    ring_failed: bool,
 }
 
 impl Default for Transport {
@@ -324,6 +353,11 @@ impl Transport {
             slow_chase: false,
             chase_keyframes: false,
             mpv_reverse: false,
+            ring_link: None,
+            ring: None,
+            slow_seeks: 0,
+            chase_behind: false,
+            ring_failed: false,
         }
     }
 
@@ -346,6 +380,22 @@ impl Transport {
     /// The backward play runs on mpv's `play-direction=backward`.
     pub fn mpv_reverse(&self) -> bool {
         self.mpv_reverse
+    }
+
+    /// The renderer's side of a ring, so a backward play can keep decoded pictures.
+    pub fn set_ring_link(&mut self, link: RingLink) {
+        self.ring_link = Some(link);
+    }
+
+    /// The backward play shows kept pictures.
+    pub fn ring_play(&self) -> bool {
+        self.ring.is_some()
+    }
+
+    /// Seconds of the frame on screen while the ring is on. mpv's `time-pos` is elsewhere then.
+    pub fn ring_position(&self) -> Option<f64> {
+        let ring = self.ring.as_ref()?;
+        Some(ring.shown().unwrap_or(self.back_pos))
     }
 
     /// Asks the core for `eof-reached` changes. Call once after the core is created.
@@ -388,7 +438,11 @@ impl Transport {
         if matches!(self.shuttle, Shuttle::Backward(_)) {
             let _ = self.leave_backward(b);
         }
+        let _ = self.end_ring(b);
         self.slow_chase = false;
+        self.slow_seeks = 0;
+        self.chase_behind = false;
+        self.ring_failed = false;
         self.chase_keyframes = false;
         self.exact_chase_since = None;
         self.shuttle = Shuttle::Stopped;
@@ -528,6 +582,16 @@ impl Transport {
             self.seeks.clear();
             if matches!(old, Shuttle::Backward(_)) {
                 self.leave_backward(b)?;
+                if let Some(ring) = self.ring.take() {
+                    b.set_property("untimed", "no")?;
+                    // mpv stands on the last frame it decoded for the ring, not on screen's.
+                    let at = ring.shown().unwrap_or(self.back_pos);
+                    drop(ring);
+                    self.back_pos = at;
+                    b.set_property("pause", "yes")?;
+                    self.seeks_sent += 1;
+                    b.command(&["seek", &format!("{:.6}", self.aim(at)), "absolute+exact"])?;
+                }
             }
         }
         match new {
@@ -559,6 +623,12 @@ impl Transport {
                 if !matches!(old, Shuttle::Backward(_)) {
                     self.back_pos = b.property_f64("time-pos").unwrap_or(0.0);
                     self.enter_backward(b)?;
+                } else if self.mpv_reverse
+                    && self.backward_mode == BackwardMode::Auto
+                    && self.magnitude() > 1.0
+                {
+                    self.back_pos = b.property_f64("time-pos").unwrap_or(self.back_pos);
+                    self.leave_backward(b)?;
                 }
                 if self.mpv_reverse {
                     b.set_property("speed", &self.magnitude().to_string())?;
@@ -566,6 +636,11 @@ impl Transport {
                 } else {
                     b.set_property("pause", "yes")?;
                     b.set_property("speed", "1")?;
+                    if self.magnitude() > MAX_EXACT_BACK_SPEED {
+                        self.end_ring(b)?;
+                    } else if self.gop_s.is_some_and(|g| g > LONG_GOP_S) || self.chase_behind {
+                        self.start_ring(b);
+                    }
                 }
                 self.last_tick = Some(now);
             }
@@ -573,11 +648,54 @@ impl Transport {
         Ok(())
     }
 
+    fn start_ring(&mut self, b: &impl Backend) {
+        // Each seek of an all-intra file decodes one frame: a ring would only add its own start.
+        if self.ring.is_some()
+            || self.ring_failed
+            || self.backward_mode != BackwardMode::Auto
+            || self.all_intra(b)
+        {
+            return;
+        }
+        let (Some(link), Some(frame_s)) = (self.ring_link.clone(), self.frame_s) else {
+            return;
+        };
+        self.ring = RingPlay::new(link, frame_s);
+        if self.ring.is_some() {
+            // A frame step then ends when the frame is decoded, not when its time is up.
+            let _ = b.set_property("untimed", "yes");
+            self.seeks.clear();
+            self.exact_chase_since = None;
+            // The ring lands on its own frame, so an earlier keyframe chase must not.
+            self.chase_keyframes = false;
+        }
+    }
+
+    fn end_ring(&mut self, b: &impl Backend) -> Result<(), Error> {
+        match self.ring.take() {
+            Some(_) => b.set_property("untimed", "no"),
+            None => Ok(()),
+        }
+    }
+
+    fn all_intra(&self, b: &impl Backend) -> bool {
+        match (self.gop_s, self.frame_s) {
+            (Some(gop), Some(frame)) => gop <= frame * 1.5,
+            _ => b
+                .property_str("video-format")
+                .is_some_and(|c| INTRA_CODECS.contains(&c.as_str())),
+        }
+    }
+
     /// Frame size and GOP of the file as mpv decodes them, for the reversal buffer.
     fn decoded_gop_bytes(&self, b: &impl Backend) -> Option<u64> {
         let w = b.property_f64("width")?;
         let h = b.property_f64("height")?;
-        let frames = (self.gop_s? / self.frame_s?).ceil();
+        let frames = if self.all_intra(b) {
+            1.0
+        } else {
+            (self.gop_s? / self.frame_s?).ceil()
+        };
         reversal_buffer_bytes(w, h, frames)
     }
 
@@ -588,9 +706,13 @@ impl Transport {
         self.exact_chase_since = None;
         let back = backward_back_bytes(b.property_f64("video-bitrate"), self.gop_s);
         b.set_property("demuxer-max-back-bytes", &back.to_string())?;
-        if self.backward_mode == BackwardMode::Mpv
-            && let Some(buffer) = self.decoded_gop_bytes(b)
-        {
+        let mpv = match self.backward_mode {
+            // Above 1x mpv's reverse play is slower than the seeks.
+            BackwardMode::Auto => self.magnitude() <= 1.0 && self.all_intra(b),
+            BackwardMode::Seeks => false,
+            BackwardMode::Mpv => true,
+        };
+        if mpv && let Some(buffer) = self.decoded_gop_bytes(b) {
             self.seeks.clear();
             b.set_property("video-reversal-buffer", &buffer.to_string())?;
             b.set_property("play-direction", "backward")?;
@@ -652,6 +774,11 @@ impl Transport {
             self.back_pos = t.max(0.0);
         }
         self.next_exact = exact;
+        if let Some(ring) = self.ring.as_mut() {
+            // The ring decodes again from the new playhead.
+            ring.reset();
+            return;
+        }
         let target = if exact { self.aim(t) } else { t.max(0.0) };
         if scrub {
             self.seeks.request_scrub(target);
@@ -670,6 +797,24 @@ impl Transport {
         if let Shuttle::Backward(_) = self.shuttle {
             let dt = self.last_tick.map_or(0.0, |l| (now - l).max(0.0));
             self.last_tick = Some(now);
+            let travel = f64::from(self.magnitude()) * dt;
+            if let Some(ring) = self.ring.as_mut() {
+                let step = if ring.fits() {
+                    ring.tick(b, &mut self.back_pos, travel, now)?
+                } else {
+                    Step::GiveUp
+                };
+                match step {
+                    Step::Running => return Ok(()),
+                    Step::AtStart => return self.set(b, Shuttle::Stopped, now),
+                    // A picture that only grew may fit again later.
+                    Step::GiveUp => self.ring_failed = ring.fits(),
+                }
+                // The seek chain goes on from the frame on screen.
+                self.back_pos = ring.shown().unwrap_or(self.back_pos);
+                self.end_ring(b)?;
+                self.last_chase = None;
+            }
             self.back_pos -= f64::from(self.magnitude()) * dt;
             if self.back_pos <= 0.0 {
                 self.back_pos = 0.0;
@@ -718,10 +863,24 @@ impl Transport {
         match ev {
             Event::FileLoaded => self.file_loaded(b),
             Event::PlaybackRestart => {
-                if let Some(since) = self.exact_chase_since.take()
-                    && now - since > SLOW_CHASE_S
-                {
-                    self.slow_chase = true;
+                if let Some(ring) = self.ring.as_mut() {
+                    ring.restarted();
+                    return Ok(());
+                }
+                if let Some(since) = self.exact_chase_since.take() {
+                    let took = now - since;
+                    self.slow_chase |= took > SLOW_CHASE_S;
+                    let slow = self.frame_s.is_some_and(|f| took > f * CHASE_BEHIND_FRAMES);
+                    self.slow_seeks = if slow { self.slow_seeks + 1 } else { 0 };
+                    // One slow seek is a hiccup of the machine, not of the file.
+                    if self.slow_seeks >= 2 {
+                        self.chase_behind = true;
+                        if matches!(self.shuttle, Shuttle::Backward(_))
+                            && self.magnitude() <= MAX_EXACT_BACK_SPEED
+                        {
+                            self.start_ring(b);
+                        }
+                    }
                 }
                 self.seeks.restarted();
                 self.pump(b, now)?;
@@ -729,7 +888,7 @@ impl Transport {
             Event::Property {
                 name,
                 value: PropValue::Flag(true),
-            } if name == "eof-reached" && self.shuttle.is_playing() => {
+            } if name == "eof-reached" && self.shuttle.is_playing() && self.ring.is_none() => {
                 match self.loop_range {
                     // A loop whose OUT is the end of the file: mpv reaches the end first.
                     Some((a, _)) if matches!(self.shuttle, Shuttle::Forward(_)) => {
@@ -747,14 +906,33 @@ impl Transport {
 
     /// +1 FRAME. Stops the shuttle first. Frame steps have no sound.
     pub fn step_forward(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
-        self.set(b, Shuttle::Stopped, now)?;
-        b.command(&["frame-step"])
+        self.step(b, 1.0, "frame-step", now)
     }
 
     /// -1 FRAME.
     pub fn step_back(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
+        self.step(b, -1.0, "frame-back-step", now)
+    }
+
+    /// From the ring, mpv's own frame steps would count from its landing seek, which may still
+    /// run: a seek to the neighbor of the frame on screen is exact either way.
+    fn step(
+        &mut self,
+        b: &impl Backend,
+        frames: f64,
+        command: &str,
+        now: f64,
+    ) -> Result<(), Error> {
+        let from = self.ring_position().zip(self.frame_s);
         self.set(b, Shuttle::Stopped, now)?;
-        b.command(&["frame-back-step"])
+        match from {
+            Some((at, frame)) => {
+                self.seeks_sent += 1;
+                let to = self.aim(at + frames * frame);
+                b.command(&["seek", &format!("{to:.6}"), "absolute+exact"])
+            }
+            None => b.command(&[command]),
+        }
     }
 
     pub fn go_to_start(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
@@ -767,6 +945,7 @@ impl Transport {
     /// play is at the start at once, so its next tick stops there.
     pub fn restart(&mut self, b: &impl Backend, _now: f64) -> Result<(), Error> {
         self.seeks.clear();
+        self.end_ring(b)?;
         self.last_chase = None;
         self.back_pos = 0.0;
         self.seeks_sent += 1;
@@ -1945,5 +2124,333 @@ mod tests {
             assert_eq!(m.last_set("play-direction"), None);
             assert_eq!(m.last_set("pause").as_deref(), Some("yes"));
         }
+    }
+
+    /// mpv and the renderer of a 25 fps file, as far as the ring sees them.
+    struct Reel {
+        link: RingLink,
+        at: std::cell::Cell<f64>,
+        fresh: std::cell::Cell<bool>,
+        /// What the renderer would copy, and the updates a seek's frame trails its restart by.
+        picture: std::cell::Cell<f64>,
+        late: std::cell::Cell<u32>,
+        pending: std::cell::Cell<Option<u32>>,
+        restart: std::cell::Cell<bool>,
+        /// UI updates that a seek takes, and the seek that runs.
+        seek_ticks: std::cell::Cell<u32>,
+        seeking: std::cell::Cell<Option<(f64, u32)>>,
+        /// A step that never lands, as from a decoder that stopped.
+        stuck_step: std::cell::Cell<bool>,
+        /// Seconds of the first frame.
+        first: std::cell::Cell<f64>,
+        kept: RefCell<Vec<f64>>,
+        log: RefCell<Vec<String>>,
+        /// The picture times that went on screen, in order.
+        screen: RefCell<Vec<f64>>,
+    }
+
+    impl Backend for Reel {
+        fn command(&self, args: &[&str]) -> Result<(), Error> {
+            self.log.borrow_mut().push(args.join(" "));
+            match args {
+                ["seek", to, how] if how.starts_with("absolute+") => {
+                    // A new seek replaces one that still runs.
+                    let to: f64 = to.parse().unwrap();
+                    let to = ((to * 25.0).ceil() / 25.0).max(self.first.get());
+                    self.seeking.set(Some((to, self.seek_ticks.get())));
+                }
+                ["frame-step"] if !self.stuck_step.get() => {
+                    self.at.set(self.at.get() + 0.04);
+                    self.picture.set(self.at.get());
+                    self.fresh.set(true);
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+        fn set_property(&self, _: &str, _: &str) -> Result<(), Error> {
+            Ok(())
+        }
+        fn property_f64(&self, name: &str) -> Option<f64> {
+            match name {
+                "time-pos" => Some(self.at.get()),
+                "container-fps" => Some(25.0),
+                "width" => Some(1920.0),
+                "height" => Some(1080.0),
+                _ => None,
+            }
+        }
+    }
+
+    fn reel(slots: usize, from: f64) -> (Reel, Transport) {
+        let link = RingLink::default();
+        link.set_slots(slots);
+        let reel = Reel {
+            link: link.clone(),
+            at: from.into(),
+            fresh: false.into(),
+            picture: from.into(),
+            late: 0.into(),
+            pending: None.into(),
+            restart: false.into(),
+            seek_ticks: 0.into(),
+            seeking: None.into(),
+            stuck_step: false.into(),
+            first: 0.0.into(),
+            kept: RefCell::new(vec![f64::NAN; 64]),
+            log: RefCell::default(),
+            screen: RefCell::default(),
+        };
+        let mut t = Transport::new();
+        t.file_loaded(&reel);
+        t.set_ring_link(link);
+        t.set_gop(Some(10.0));
+        (reel, t)
+    }
+
+    impl Reel {
+        /// `n` UI updates of 1/100 s from `now`: events, tick, paint.
+        fn run(&self, t: &mut Transport, now: &mut f64, n: u32) {
+            for _ in 0..n {
+                *now += 0.01;
+                if let Some((to, left)) = self.seeking.get() {
+                    if left == 0 {
+                        self.seeking.set(None);
+                        self.at.set(to);
+                        self.pending.set(Some(self.late.get()));
+                        self.restart.set(true);
+                    } else {
+                        self.seeking.set(Some((to, left - 1)));
+                    }
+                }
+                if let Some(left) = self.pending.get() {
+                    self.pending.set(left.checked_sub(1));
+                    if left == 0 {
+                        self.picture.set(self.at.get());
+                        self.fresh.set(true);
+                    }
+                }
+                if self.restart.take() {
+                    t.on_event(self, &Event::PlaybackRestart, *now).unwrap();
+                }
+                t.tick(self, *now).unwrap();
+                if let Some(slot) = self.link.take_capture(self.fresh.take()) {
+                    self.kept.borrow_mut()[slot] = self.picture.get();
+                }
+                if let Some(slot) = self.link.shown() {
+                    let at = self.kept.borrow()[slot];
+                    let mut screen = self.screen.borrow_mut();
+                    if screen.last() != Some(&at) {
+                        screen.push(at);
+                    }
+                }
+            }
+        }
+
+        fn frames_on_screen(&self) -> Vec<i64> {
+            self.screen
+                .borrow()
+                .iter()
+                .map(|t| (t * 25.0).round() as i64)
+                .collect()
+        }
+    }
+
+    #[test]
+    fn gop_ring_shows_frames_in_reverse_order() {
+        let (reel, mut t) = reel(32, 4.0);
+        let mut now = 0.0;
+        t.press_j(&reel, now).unwrap();
+        assert!(t.ring_play());
+        reel.run(&mut t, &mut now, 600);
+        let shown = reel.frames_on_screen();
+        // Every frame from the playhead down to the start, once each.
+        assert_eq!(shown, (0..=shown[0]).rev().collect::<Vec<_>>());
+        assert!((99..=100).contains(&shown[0]), "{shown:?}");
+        assert_eq!(t.shuttle(), Shuttle::Stopped, "stops at the start");
+    }
+
+    #[test]
+    fn a_frame_that_trails_its_restart_is_waited_for() {
+        let (reel, mut t) = reel(32, 4.0);
+        reel.late.set(3);
+        let mut now = 0.0;
+        t.press_j(&reel, now).unwrap();
+        reel.run(&mut t, &mut now, 900);
+        let shown = reel.frames_on_screen();
+        assert_eq!(shown, (0..=shown[0]).rev().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn gop_ring_respects_memory_budget() {
+        use crate::options::{RING_PICTURE_BYTES, ring_slots};
+        for (w, h) in [(640, 360), (1920, 1080), (2560, 1440), (3840, 2160)] {
+            let bytes = ring_slots(w, h) as u64 * 4 * w as u64 * h as u64;
+            assert!(bytes <= RING_PICTURE_BYTES, "{w}x{h}: {bytes}");
+        }
+        // The ring never asks for more slots than the renderer gave it.
+        let (reel, mut t) = reel(10, 4.0);
+        let mut now = 0.0;
+        t.press_j(&reel, now).unwrap();
+        reel.run(&mut t, &mut now, 300);
+        let used = reel.kept.borrow().iter().rposition(|t| !t.is_nan());
+        assert!(used.is_some_and(|i| i < 10), "{used:?}");
+        let shown = reel.frames_on_screen();
+        assert_eq!(
+            shown,
+            (shown[shown.len() - 1]..=shown[0])
+                .rev()
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn oversized_gop_falls_back_to_chase() {
+        use crate::options::ring_slots;
+        // 8K pictures: not even the two smallest chunks fit.
+        assert_eq!(ring_slots(7680, 4320), 0);
+        let (reel, mut t) = reel(0, 4.0);
+        let mut now = 0.0;
+        t.press_j(&reel, now).unwrap();
+        reel.run(&mut t, &mut now, 50);
+        assert!(!t.ring_play());
+        let log = reel.log.borrow();
+        assert!(log.iter().any(|l| l.starts_with("seek ")), "{log:?}");
+        assert!(!log.iter().any(|l| l == "frame-step"), "{log:?}");
+    }
+
+    #[test]
+    fn stop_after_ring_play_lands_exact() {
+        for how in ["stop", "pause", "space", "step back"] {
+            let (reel, mut t) = reel(32, 4.0);
+            let mut now = 0.0;
+            t.press_j(&reel, now).unwrap();
+            reel.run(&mut t, &mut now, 100);
+            let on_screen = t.ring_position().unwrap();
+            assert_eq!(Some(&on_screen), reel.screen.borrow().last());
+            reel.log.borrow_mut().clear();
+            match how {
+                "stop" => t.stop(&reel, now).unwrap(),
+                "pause" => t.pause(&reel, now).unwrap(),
+                "space" => t.toggle(&reel, now).unwrap(),
+                _ => t.step_back(&reel, now).unwrap(),
+            }
+            assert!(!t.ring_play() && !reel.link.active(), "{how}");
+            let want = on_screen - if how == "step back" { 0.04 } else { 0.0 };
+            let last = reel.log.borrow().last().cloned().unwrap();
+            assert_eq!(
+                last,
+                format!("seek {:.6} absolute+exact", t.aim(want)),
+                "{how}"
+            );
+            reel.run(&mut t, &mut now, 1);
+            assert!(
+                (reel.at.get() - want).abs() < 1e-6,
+                "{how}: {}",
+                reel.at.get()
+            );
+        }
+    }
+
+    /// A UHD seek of a long GOP can take well over a second.
+    #[test]
+    fn a_slow_seek_still_fills_the_ring() {
+        let (reel, mut t) = reel(32, 4.0);
+        reel.seek_ticks.set(150);
+        let mut now = 0.0;
+        t.press_j(&reel, now).unwrap();
+        reel.run(&mut t, &mut now, 600);
+        assert!(t.ring_play());
+        assert!(reel.frames_on_screen().len() > 8, "{:?}", reel.screen);
+    }
+
+    /// The restart of a seek that a click replaced arrives while mpv still stands elsewhere.
+    #[test]
+    fn a_click_during_a_fill_keeps_the_ring_playing() {
+        for target in [2.0, 6.0] {
+            let (reel, mut t) = reel(32, 4.0);
+            reel.seek_ticks.set(20);
+            let mut now = 0.0;
+            t.press_j(&reel, now).unwrap();
+            reel.run(&mut t, &mut now, 10);
+            t.seek(&reel, target, now).unwrap();
+            reel.run(&mut t, &mut now, 1);
+            t.on_event(&reel, &Event::PlaybackRestart, now).unwrap();
+            reel.screen.borrow_mut().clear();
+            reel.run(&mut t, &mut now, 120);
+            let shown = reel.frames_on_screen();
+            let top = (target * 25.0) as i64;
+            assert!(shown.len() > 8, "{target}: {shown:?}");
+            assert!((top - 1..=top).contains(&shown[0]), "{target}: {shown:?}");
+        }
+    }
+
+    #[test]
+    fn a_ring_that_gets_no_picture_falls_back_to_the_seeks() {
+        let (reel, mut t) = reel(32, 4.0);
+        reel.stuck_step.set(true);
+        let mut now = 0.0;
+        t.press_j(&reel, now).unwrap();
+        reel.run(&mut t, &mut now, 800);
+        assert!(!t.ring_play(), "gives up");
+        let log = reel.log.borrow();
+        let steps = log.iter().filter(|l| *l == "frame-step").count();
+        assert_eq!(steps, 1, "no second try");
+        assert!(log.iter().rev().take(5).any(|l| l.starts_with("seek ")));
+    }
+
+    /// A video track that starts after zero has no frame at zero to stop on.
+    #[test]
+    fn the_ring_stops_at_a_first_frame_after_zero() {
+        let (reel, mut t) = reel(32, 4.0);
+        reel.first.set(0.4);
+        let mut now = 0.0;
+        t.press_j(&reel, now).unwrap();
+        reel.run(&mut t, &mut now, 600);
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        assert_eq!(reel.frames_on_screen().last(), Some(&10));
+    }
+
+    #[test]
+    fn one_slow_seek_does_not_start_the_ring() {
+        let (reel, mut t) = reel(32, 4.0);
+        t.set_gop(None);
+        let mut now = 0.0;
+        t.press_j(&reel, now).unwrap();
+        // One hiccup, then a seek that keeps up, then another hiccup.
+        for wait in [0.09, 0.01, 0.09] {
+            now += 0.1;
+            t.tick(&reel, now).unwrap();
+            t.on_event(&reel, &Event::PlaybackRestart, now + wait)
+                .unwrap();
+            now += wait;
+            assert!(!t.ring_play(), "after {wait}");
+        }
+        now += 0.1;
+        t.tick(&reel, now).unwrap();
+        t.on_event(&reel, &Event::PlaybackRestart, now + 0.09)
+            .unwrap();
+        assert!(t.ring_play(), "two in a row");
+    }
+
+    /// A covered window stops the paints, and a busy machine stops the ticks. Neither says that
+    /// the ring cannot play the file.
+    #[test]
+    fn a_covered_window_or_a_stall_keeps_the_ring() {
+        let (reel, mut t) = reel(32, 4.0);
+        let mut now = 0.0;
+        t.press_j(&reel, now).unwrap();
+        reel.run(&mut t, &mut now, 20);
+        // Ticks with no paint.
+        for _ in 0..2000 {
+            now += 0.01;
+            t.tick(&reel, now).unwrap();
+        }
+        assert!(t.ring_play(), "covered");
+        // No ticks at all.
+        now += 30.0;
+        reel.run(&mut t, &mut now, 100);
+        assert!(t.ring_play(), "stalled");
+        assert!(reel.frames_on_screen().len() > 8);
     }
 }

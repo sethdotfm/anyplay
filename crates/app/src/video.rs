@@ -2,6 +2,8 @@
 //! into an FBO and the callback blits it into the window. The GL thread owns the render context
 //! (ADR 0009), so create and free both happen inside a callback, or in `flush` at exit.
 
+use anyplay_player::RingLink;
+use anyplay_player::options::ring_slots;
 use anyplay_player::{AlphaPass, Backdrop, Core, Look, RenderContext};
 use anyplay_ui::model::{AlphaBackground, AlphaView};
 use anyplay_ui::panels::alpha_view;
@@ -450,6 +452,21 @@ struct Gpu {
     renders: u64,
     scope_reads: u64,
     counted_since: Option<Instant>,
+    ring: Ring,
+}
+
+/// The textures of a backward play from kept pictures (`anyplay_player::gop_ring`).
+#[derive(Default)]
+struct Ring {
+    link: RingLink,
+    /// mpv draws here while the ring is on, so the picture on screen does not follow it.
+    capture: Option<Fbo>,
+    gate: RenderGate,
+    slots: Vec<Option<Fbo>>,
+    /// The slot that the picture FBO holds.
+    shown: Option<usize>,
+    /// Picture size and picture FBO serial of the last paint with the ring on.
+    target: (i32, i32, u64),
 }
 
 /// True for an ffmpeg pixel format with an alpha plane, such as yuva444p12le from ProRes 4444.
@@ -615,6 +632,33 @@ fn alloc_fbo(
     }
 }
 
+/// Copies a whole picture. Leaves both framebuffer bindings for the caller to set.
+fn copy_fbo(
+    gl: &glow::Context,
+    from: glow::NativeFramebuffer,
+    to: glow::NativeFramebuffer,
+    w: i32,
+    h: i32,
+) {
+    // SAFETY: called from a paint callback; both framebuffers are complete and this size.
+    unsafe {
+        gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(from));
+        gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(to));
+        gl.blit_framebuffer(
+            0,
+            0,
+            w,
+            h,
+            0,
+            0,
+            w,
+            h,
+            glow::COLOR_BUFFER_BIT,
+            glow::NEAREST,
+        );
+    }
+}
+
 fn free_fbo(gl: &glow::Context, slot: &mut Option<Fbo>) {
     if let Some(f) = slot.take() {
         // SAFETY: as in `ensure_fbo`.
@@ -700,6 +744,7 @@ impl Gpu {
                         pass.free(gl);
                     }
                     free_fbo(gl, &mut self.scope_fbo);
+                    self.free_ring(gl);
                     self.reader.free(&mut GlPack(gl));
                     self.gate = RenderGate::default();
                     self.scope_fresh = false;
@@ -711,14 +756,100 @@ impl Gpu {
         }
     }
 
+    fn free_ring(&mut self, gl: &glow::Context) {
+        free_fbo(gl, &mut self.ring.capture);
+        for mut slot in self.ring.slots.drain(..) {
+            free_fbo(gl, &mut slot);
+        }
+        self.ring.gate = RenderGate::default();
+        self.ring.shown = None;
+    }
+
+    /// mpv draws into `picture`, or, while the ring is on, into its own target: then the copy
+    /// that the transport asks for is kept and the one it picks goes to `picture`.
+    fn draw(&mut self, gl: &glow::Context, picture: glow::NativeFramebuffer, w: i32, h: i32) {
+        if let Some(rc) = self.rc.take() {
+            self.draw_with(gl, &rc, picture, w, h);
+            self.rc = Some(rc);
+        }
+    }
+
+    fn draw_with(
+        &mut self,
+        gl: &glow::Context,
+        rc: &RenderContext,
+        picture: glow::NativeFramebuffer,
+        w: i32,
+        h: i32,
+    ) {
+        let new_frame = rc.update();
+        let serial = self.fbo.as_ref().map_or(0, |f| f.serial);
+        self.ring.link.set_slots(ring_slots(w, h));
+        if !self.ring.link.active() {
+            if self.ring.capture.is_some() {
+                // No forced draw: the kept picture stays until the landing seek brings its frame,
+                // and mpv's own picture is still the last frame it decoded for the ring.
+                self.free_ring(gl);
+            }
+            if self.gate.decide(new_frame, serial, w, h) {
+                // SAFETY: inside the paint callback that called this.
+                unsafe {
+                    gl.bind_framebuffer(glow::FRAMEBUFFER, Some(picture));
+                    gl.viewport(0, 0, w, h);
+                }
+                let _ = rc.render_gl(picture.0.get() as i32, w, h);
+                self.drew();
+            }
+            return;
+        }
+        let (lw, lh, _) = self.ring.target;
+        if (lw, lh) != (w, h) && self.ring.capture.is_some() {
+            self.ring.link.invalidate();
+        }
+        if self.ring.target != (w, h, serial) {
+            self.ring.shown = None;
+        }
+        self.ring.target = (w, h, serial);
+        let capture = ensure_fbo(gl, &mut self.ring.capture, w, h);
+        let capture_serial = self.ring.capture.as_ref().map_or(0, |f| f.serial);
+        // mpv redraws the old frame around a frame step, which must not pass for the new one.
+        let redraw = new_frame && rc.next_is_redraw();
+        if self.ring.gate.decide(new_frame, capture_serial, w, h) {
+            let _ = rc.render_gl(capture.0.get() as i32, w, h);
+        }
+        if let Some(i) = self.ring.link.take_capture(new_frame && !redraw) {
+            if self.ring.slots.len() <= i {
+                self.ring.slots.resize_with(i + 1, || None);
+            }
+            let slot = ensure_fbo(gl, &mut self.ring.slots[i], w, h);
+            copy_fbo(gl, capture, slot, w, h);
+            if self.ring.shown == Some(i) {
+                self.ring.shown = None;
+            }
+        }
+        let show = self.ring.link.shown();
+        if let Some(i) = show
+            && show != self.ring.shown
+            && let Some(Some(slot)) = self.ring.slots.get(i)
+            && (slot.w, slot.h) == (w, h)
+        {
+            copy_fbo(gl, slot.fbo, picture, w, h);
+            self.ring.shown = show;
+            // `--trace` then counts pictures on screen, not the frames decoded into the ring.
+            self.renders += 1;
+            self.scope_fresh = true;
+        }
+    }
+
     fn paint(&mut self, gl: &glow::Context, info: &egui::PaintCallbackInfo) {
-        let Some(rc) = self.rc.as_ref() else { return };
+        if self.rc.is_none() {
+            return;
+        }
         // SAFETY: GL calls inside a callback, with the context current. Every binding that
         // mpv or the blit changes is put back for egui.
         unsafe {
             let prev_draw = gl.get_parameter_i32(glow::DRAW_FRAMEBUFFER_BINDING);
             let prev_read = gl.get_parameter_i32(glow::READ_FRAMEBUFFER_BINDING);
-            let new_frame = rc.update();
             gl.disable(glow::SCISSOR_TEST);
             let vp = info.viewport_in_pixels();
             let (vw, vh) = (vp.width_px.max(1), vp.height_px.max(1));
@@ -726,13 +857,7 @@ impl Gpu {
             self.shrink_repaint = self
                 .sizer
                 .shrink_pending(self.fbo.as_ref().map(|f| (f.w, f.h)));
-            let serial = self.fbo.as_ref().map_or(0, |f| f.serial);
-            if self.gate.decide(new_frame, serial, vw, vh) {
-                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(f));
-                gl.viewport(0, 0, vw, vh);
-                let _ = rc.render_gl(f.0.get() as i32, vw, vh);
-                self.drew();
-            }
+            self.draw(gl, f, vw, vh);
             self.read_scope(gl, f, vw, vh);
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(f));
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, fbo_of(prev_draw));
@@ -887,21 +1012,15 @@ impl Gpu {
             .map(|(r, look)| (gl_rect(*r, info.pixels_per_point, screen_h), *look))
             .collect();
         let (w, h) = (dsts[0].0[2].max(1), dsts[0].0[3].max(1));
-        let Some(rc) = self.rc.as_ref() else { return };
         // SAFETY: as in `paint`.
         unsafe {
             let prev_draw = gl.get_parameter_i32(glow::DRAW_FRAMEBUFFER_BINDING);
             let prev_read = gl.get_parameter_i32(glow::READ_FRAMEBUFFER_BINDING);
-            let new_frame = rc.update();
             gl.disable(glow::SCISSOR_TEST);
             // The pass samples the whole texture, so this FBO is the exact size.
             self.sizer = FboSizer::default();
             let f = ensure_fbo(gl, &mut self.fbo, w, h);
-            let serial = self.fbo.as_ref().map_or(0, |f| f.serial);
-            if self.gate.decide(new_frame, serial, w, h) {
-                let _ = rc.render_gl(f.0.get() as i32, w, h);
-                self.drew();
-            }
+            self.draw(gl, f, w, h);
             self.read_scope(gl, f, w, h);
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, fbo_of(prev_draw));
             let clip = info.clip_rect_in_pixels();
@@ -1025,8 +1144,18 @@ impl Surface {
     /// The next paint asks mpv to draw even with no new frame. For a change that mpv may not
     /// report as a frame, such as zoom, pan and the LUT.
     pub fn request_redraw(&self) {
-        self.lock().gate.forced = true;
+        {
+            let mut g = self.lock();
+            g.gate.forced = true;
+            g.ring.gate.forced = true;
+            g.ring.link.invalidate();
+        }
         self.ctx.request_repaint();
+    }
+
+    /// Where a transport asks this surface to keep pictures for a backward play.
+    pub fn ring_link(&self) -> RingLink {
+        self.lock().ring.link.clone()
     }
 
     /// For `--trace`: mpv renders and scope reads in the last second or more, once a second.
