@@ -192,6 +192,29 @@ fn hlg_is_tone_mapped_without_static_metadata() {
     assert_eq!(r.content_light_level, None);
 }
 
+/// A copy of a media file with bursts of 16 other bytes in the middle 60 % of it.
+fn damaged(name: &str) -> std::path::PathBuf {
+    let mut bytes = std::fs::read(media(name)).unwrap();
+    let (from, span) = (bytes.len() / 5, bytes.len() * 3 / 5);
+    // A fixed sequence, so each run has the same damage.
+    let mut x: u64 = 7;
+    let mut next = || {
+        x = x
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (x >> 33) as usize
+    };
+    for _ in 0..40 {
+        let at = from + next() % span;
+        for b in &mut bytes[at..at + 16] {
+            *b = next() as u8;
+        }
+    }
+    let path = std::env::temp_dir().join(format!("anyplay-damaged-{}-{name}", std::process::id()));
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
 /// Plays to the end at 8x, drawing as the window does, and feeds every event to a tracker.
 fn play_to_end(name: &str) -> (FaultTracker, sw::Harness) {
     let mut h = sw::Harness::open(name);
@@ -237,6 +260,52 @@ fn truncated_file_reports_decode_error() {
     drop(rc);
     let took = core.destroy().unwrap();
     assert!(took < Duration::from_millis(500), "{took:?}");
+}
+
+#[test]
+#[ignore = "long"]
+fn damaged_prores_reports_decode_errors() {
+    let _g = serial();
+    let path = damaged("prores_hq.mov");
+    let (tracker, _h) = play_to_end(path.to_str().unwrap());
+    let _ = std::fs::remove_file(&path);
+    // 40 places over 45 frames: one or two lines would mean that most of them are lost.
+    assert!(tracker.decode_errors >= 15, "{tracker:?}");
+}
+
+/// A seek starts the decoder between keyframes. What it then says is not a fault of the file.
+#[test]
+#[ignore = "long"]
+fn seeks_in_a_good_file_report_no_fault() {
+    let _g = serial();
+    for name in [
+        "mpeg2.ts",
+        "mpeg2.mpg",
+        "scrub_hd_gop250.mp4",
+        "hevc10.mkv",
+        "prores_hq.mov",
+    ] {
+        let mut h = sw::Harness::open(name);
+        first_frame(&mut h);
+        let length = h.core.property_f64("duration").unwrap();
+        let mut tracker = FaultTracker::default();
+        for part in [0.6, 0.2, 0.9, 0.45, 0.75, 0.1] {
+            h.core
+                .command(&["seek", &format!("{:.3}", length * part), "absolute+exact"])
+                .unwrap();
+            let end = Instant::now() + Duration::from_secs(10);
+            let mut landed = false;
+            while !landed {
+                assert!(Instant::now() < end, "{name}: no picture after the seek");
+                h.service();
+                if let Some(ev) = h.core.next_event(Duration::from_millis(10)) {
+                    tracker.observe(&ev);
+                    landed = matches!(ev, Event::PlaybackRestart);
+                }
+            }
+        }
+        assert_eq!(tracker, FaultTracker::default(), "{name}");
+    }
 }
 
 #[test]

@@ -441,23 +441,57 @@ pub fn classify_log(line: &LogLine) -> Option<Fault> {
             .any(|k| text.contains(k))
             .then(|| Fault::Read(line.text.clone()));
     }
-    if p == "vd" || p.starts_with("ffmpeg/video") {
-        let bad = [
-            "error while decoding",
-            "invalid nal",
-            "error splitting",
-            "decode error",
-            "corrupt",
-            "missing picture",
-            "invalid data",
-        ];
-        return bad
-            .iter()
-            .any(|k| text.contains(k))
-            .then(|| Fault::Decode(line.text.clone()));
+    let decoder = p.starts_with("ffmpeg/video") || p.starts_with("ffmpeg/audio");
+    if decoder && NOT_DAMAGE.iter().any(|k| text.contains(k)) {
+        return None;
     }
-    None
+    // Each codec has its own words for damage, so the level decides. At level warn a decoder also
+    // reports things that are not damage, so there the words decide. `ad` stays out: it has one
+    // line for all causes, and a seek in a good MPEG program stream gives it too.
+    let bad = [
+        "error while decoding",
+        "invalid nal",
+        "error splitting",
+        "decode error",
+        "corrupt",
+        "missing picture",
+        "invalid data",
+    ];
+    let damaged = (decoder && line.level <= LogLevel::Error)
+        || ((p == "vd" || p.starts_with("ffmpeg/video")) && bad.iter().any(|k| text.contains(k)));
+    damaged.then(|| Fault::Decode(line.text.clone()))
 }
+
+/// Decoder lines that a good file gives, in lower case: from the pinned FFmpeg, on good files.
+const NOT_DAMAGE: &[&str] = &[
+    // A start or a seek between keyframes: the pictures before them were never read.
+    "mmco: unref short failure",
+    "number of reference frames",
+    "missing reference picture",
+    "reference picture missing",
+    "co located pocs unavailable",
+    "could not find ref with poc",
+    "error constructing the frame rps",
+    "not all references are available",
+    "keyframe",
+    "non-existing pps",
+    "non-existing sps",
+    "pps id out of range",
+    "no frame!",
+    "invalid frame dimensions 0x0",
+    // The same for MPEG audio: a seek lands inside a frame.
+    "header missing",
+    // Hardware decode that does not work on this computer. A picture that it cannot decode also
+    // gives the `vd` line, which counts.
+    "hwaccel",
+    "hardware",
+    "videotoolbox",
+    "vt decoder",
+    "setup for format",
+    "get_format",
+    "get_buffer",
+    "failed to ",
+];
 
 /// Counts faults from the event stream. Feed it every event.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -792,6 +826,136 @@ mod tests {
                 LogLevel::Error,
                 "ffmpeg",
                 "NULL: missing picture in access unit with size 453",
+            ),
+        ] {
+            assert_eq!(classify_log(&line(l, p, t)), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn each_codec_has_its_own_words_for_damage() {
+        // From files with random bytes in them, one group for each codec.
+        for (p, t) in [
+            ("ffmpeg/video", "prores: ac tex damaged 1024, 1024"),
+            ("ffmpeg/video", "prores: invalid plane data size"),
+            ("ffmpeg/video", "hevc: CABAC_MAX_BIN : 32"),
+            (
+                "ffmpeg/video",
+                "hevc: The cu_qp_delta 28 is outside the valid range [-26, 25].",
+            ),
+            ("ffmpeg/video", "mpeg2video: ac-tex damaged at 4 12"),
+            ("ffmpeg/video", "mpeg2video: slice mismatch"),
+            ("ffmpeg/video", "h264: Reference 4 >= 4"),
+            (
+                "ffmpeg/video",
+                "h264: cabac decode of qscale diff failed at 8 11",
+            ),
+            ("ffmpeg/video", "dnxhd: 3 lines with errors"),
+            ("ffmpeg/video", "mjpeg: overread 8"),
+            (
+                "ffmpeg/audio",
+                "aac: Input buffer exhausted before END element found",
+            ),
+            ("ffmpeg/audio", "ac3: error decoding the audio block"),
+        ] {
+            assert!(
+                matches!(
+                    classify_log(&line(LogLevel::Error, p, t)),
+                    Some(Fault::Decode(_))
+                ),
+                "{t}"
+            );
+        }
+    }
+
+    #[test]
+    fn decoder_lines_of_a_good_file_are_not_faults() {
+        for (l, p, t) in [
+            // A seek, or the start of a recording, between keyframes.
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "h264: mmco: unref short failure",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "h264: number of reference frames (0+4) exceeds max (3; probably corrupt input), discarding one",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "h264: Missing reference picture, default is 65536",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "h264: reference picture missing during reorder",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "h264: co located POCs unavailable",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "h264: non-existing PPS 0 referenced",
+            ),
+            (LogLevel::Error, "ffmpeg/video", "h264: no frame!"),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "hevc: Could not find ref with POC 41",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "hevc: Error constructing the frame RPS.",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "hevc: PPS id out of range: 0",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "mpeg2video: Invalid frame dimensions 0x0.",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "mpeg4: warning: first frame is no keyframe",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "vp9: Not all references are available",
+            ),
+            (LogLevel::Error, "ffmpeg/audio", "mp2: Header missing"),
+            (LogLevel::Error, "ad", "Error decoding audio."),
+            // Things a decoder says that are not damage.
+            (
+                LogLevel::Warn,
+                "ffmpeg/video",
+                "hevc: Skipping invalid undecodable NALU: 1",
+            ),
+            (
+                LogLevel::Warn,
+                "ffmpeg/audio",
+                "aac: Gain control is not implemented.",
+            ),
+            // Hardware decode that does not start.
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "hevc: Failed setup for format videotoolbox_vld: hwaccel initialisation returned error.",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "h264: Failed to create D3D11VA video decoder",
             ),
         ] {
             assert_eq!(classify_log(&line(l, p, t)), None, "{t}");
