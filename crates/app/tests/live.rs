@@ -347,17 +347,13 @@ fn the_open_panel_sees_devices_come_and_go() {
 fn an_ndi_source_and_a_card_are_told_from_a_camera() {
     let mut d = with_card(devices(&["Alpha"], &["Mic"]));
     let id = format!("{}STUDIO (Program)", anyplay_capture::ndi::ID_PREFIX);
-    d.cameras.push(Camera {
-        name: "NDI  STUDIO  Program".into(),
-        unique_id: id.clone(),
-        modes: Vec::new(),
-    });
-    d.audio_inputs.push(AudioInput {
-        name: "Program audio".into(),
-        unique_id: id.clone(),
-    });
     d.busy = vec!["id-Alpha".into()];
     let mut r = rig(d);
+    r.session
+        .set_ndi_sources(vec![anyplay_ndi_client::protocol::SourceInfo {
+            name: "STUDIO (Program)".into(),
+            url: None,
+        }]);
     r.session.refresh_devices();
     let s = r.session.sources();
     let kinds: Vec<_> = s.list.iter().map(|x| x.kind).collect();
@@ -381,7 +377,8 @@ fn an_ndi_source_and_a_card_are_told_from_a_camera() {
     };
     assert_eq!(inputs(cam), ["Mic"]);
     assert_eq!(inputs(card), ["Card \u{b7} SDI AUDIO"]);
-    assert_eq!(inputs(ndi), ["Program audio"]);
+    assert_eq!(ndi.audio.len(), 1);
+    assert_eq!(ndi.audio[0].id, id);
 }
 
 #[test]
