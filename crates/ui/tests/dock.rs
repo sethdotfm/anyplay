@@ -222,9 +222,53 @@ fn a_drag_with_no_room_does_nothing() {
     hold(&mut h, from, r.picture.center_top() + vec2(0.0, 4.0));
     let texts = painted(&h);
     assert!(texts.contains(&labels::NO_ROOM.to_owned()), "{texts:?}");
+    // Around the picture, which is under the pointer, and grey.
+    let (shown, color) = outline(&h);
+    assert_eq!(color, theme::now().text_muted);
+    assert_eq!(shown, regions(&h).picture);
     button(&mut h, r.picture.center_top() + vec2(0.0, 4.0), false);
     h.run_steps(2);
     assert_eq!(*workspace(&h), before);
+}
+
+/// The outline that shows during a drag, and its color.
+fn outline(h: &Harness<App>) -> (Rect, egui::Color32) {
+    let fill = theme::now().surface_overlay.gamma_multiply(0.82);
+    let found = h.output().shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if r.fill == fill && r.stroke.width == theme::STROKE_THICK => {
+            Some((r.rect, r.stroke.color))
+        }
+        _ => None,
+    });
+    found.expect("no outline")
+}
+
+#[test]
+fn the_outline_of_a_drag_is_where_the_unit_goes() {
+    let mut h = harness(testing::normal_file());
+    let r = regions(&h);
+    for to in [
+        r.picture.left_center() + vec2(20.0, 0.0),
+        r.picture.center_bottom() - vec2(0.0, 20.0),
+    ] {
+        let mut h = harness(testing::normal_file());
+        let from = grip(&h, Unit::Meters, r.meters);
+        hold(&mut h, from, to);
+        let (shown, color) = outline(&h);
+        assert_eq!(color, theme::now().accent);
+        button(&mut h, to, false);
+        h.run_steps(2);
+        assert_eq!(shown, regions(&h).meters);
+    }
+    // A window of its own: under the pointer, with FLOAT, and small enough to see behind it.
+    let from = grip(&h, Unit::Meters, r.meters);
+    let to = r.picture.center();
+    hold(&mut h, from, to);
+    let (shown, color) = outline(&h);
+    assert_eq!(color, theme::now().accent);
+    assert!(shown.contains(to), "{shown:?}");
+    assert_eq!(shown.size(), r.meters.size().min(vec2(360.0, 240.0)));
+    assert!(painted(&h).contains(&labels::FLOAT.to_owned()));
 }
 
 fn painted(h: &Harness<App>) -> Vec<String> {
@@ -257,6 +301,26 @@ fn a_drop_on_the_picture_floats_the_unit() {
     h.state_mut().shell.view.workspace.dock(Unit::Meters);
     h.run_steps(2);
     assert_eq!(regions(&h), r);
+}
+
+/// The new window starts as large as the unit was, with its grip under the pointer.
+#[test]
+fn a_floating_window_starts_with_the_size_of_the_unit() {
+    let mut h = harness(testing::normal_file());
+    let r = regions(&h);
+    // The place of the main window on the desktop, which the test backend does not give.
+    let origin = egui::pos2(100.0, 50.0);
+    let main = Rect::from_min_size(origin, h.ctx.content_rect().size());
+    let root = h.input_mut().viewports.entry(egui::ViewportId::ROOT);
+    root.or_default().inner_rect = Some(main);
+    let from = grip(&h, Unit::Meters, r.meters);
+    let to = r.picture.center();
+    drag(&mut h, from, to);
+    let Some(Place::Floating(Some(window))) = workspace(&h).place(Unit::Meters) else {
+        panic!("no window with a place");
+    };
+    assert_eq!(window.size(), r.meters.size().min(egui::vec2(900.0, 700.0)));
+    assert!(window.contains(origin + to.to_vec2()), "{window:?}");
 }
 
 #[test]

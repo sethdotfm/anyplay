@@ -2569,6 +2569,77 @@ mod tests {
         }
     }
 
+    /// Zoom and the LUT change the picture, so the copies made before must not show again.
+    #[test]
+    fn stale_pictures_are_copied_again() {
+        let (reel, mut t) = reel(32, 4.0);
+        let mut now = 0.0;
+        t.press_j(&reel, now).unwrap();
+        reel.run(&mut t, &mut now, 100);
+        assert!(reel.link.active());
+        reel.link.invalidate();
+        reel.kept.borrow_mut().fill(f64::NAN);
+        reel.screen.borrow_mut().clear();
+        reel.run(&mut t, &mut now, 100);
+        assert!(t.ring_play());
+        let screen = reel.screen.borrow();
+        assert!(screen.len() > 8, "{screen:?}");
+        assert!(!screen.iter().any(|at| at.is_nan()), "{screen:?}");
+    }
+
+    /// A larger window leaves room for fewer pictures.
+    #[test]
+    fn the_ring_follows_the_slots_of_the_renderer() {
+        let (reel, mut t) = reel(32, 4.0);
+        let mut now = 0.0;
+        t.press_j(&reel, now).unwrap();
+        reel.run(&mut t, &mut now, 50);
+        reel.link.set_slots(10);
+        reel.kept.borrow_mut().fill(f64::NAN);
+        reel.run(&mut t, &mut now, 100);
+        assert!(t.ring_play());
+        let used = reel.kept.borrow().iter().rposition(|t| !t.is_nan());
+        assert!(used.is_some_and(|i| i < 10), "{used:?}");
+        // Too few for the ring: the play goes on with seeks.
+        reel.link.set_slots(crate::gop_ring::MIN_SLOTS - 1);
+        reel.run(&mut t, &mut now, 1);
+        assert!(!t.ring_play() && !reel.link.active());
+        assert!(t.shuttle().is_playing());
+    }
+
+    /// mpv can draw the frame of a seek before its restart arrives, and then draws no other.
+    #[test]
+    fn a_frame_before_its_restart_is_copied() {
+        let (reel, mut t) = reel(32, 4.0);
+        reel.seek_ticks.set(1000);
+        let mut now = 0.0;
+        t.press_j(&reel, now).unwrap();
+        reel.run(&mut t, &mut now, 2);
+        let (to, _) = reel.seeking.take().expect("the seek of the first chunk");
+        reel.at.set(to);
+        assert_eq!(reel.link.take_capture(true), None, "not asked for yet");
+        t.on_event(&reel, &Event::PlaybackRestart, now).unwrap();
+        t.tick(&reel, now).unwrap();
+        assert!(reel.link.take_capture(false).is_some());
+    }
+
+    #[test]
+    fn a_slow_update_skips_no_frame_of_the_ring() {
+        let (reel, mut t) = reel(32, 4.0);
+        let mut now = 0.0;
+        t.press_j(&reel, now).unwrap();
+        reel.run(&mut t, &mut now, 40);
+        // Each update takes three frames of time.
+        for _ in 0..30 {
+            now += 0.11;
+            reel.run(&mut t, &mut now, 1);
+        }
+        let shown = reel.frames_on_screen();
+        let last = shown[shown.len() - 1];
+        assert!(shown.len() > 20, "{shown:?}");
+        assert_eq!(shown, (last..=shown[0]).rev().collect::<Vec<_>>());
+    }
+
     /// A UHD seek of a long GOP can take well over a second.
     #[test]
     fn a_slow_seek_still_fills_the_ring() {

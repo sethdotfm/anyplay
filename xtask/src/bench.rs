@@ -1458,11 +1458,14 @@ mod tests {
         let d = std::env::temp_dir().join(format!("anyplay-bench-pkg-{}", std::process::id()));
         assert_eq!(unzipped_package(&d), None);
         let folder = d.join("windows/AnyPlay-1.0.0-windows-x64");
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("AnyPlay.exe"), [0u8; 10]).unwrap();
+        std::fs::create_dir_all(d.join("windows")).unwrap();
         for f in ["AnyPlay-1.0.0-windows-x64.zip", "AnyPlay-1.0.0.msi"] {
             std::fs::write(d.join("windows").join(f), [0u8; 5]).unwrap();
         }
+        // Without this, the check depends on the order of the entries in the folder.
+        assert_eq!(unzipped_package(&d), None, "a file is not the folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("AnyPlay.exe"), [0u8; 10]).unwrap();
         let found = unzipped_package(&d).unwrap();
         assert_eq!(dir_bytes(&found).unwrap(), 10);
         let _ = std::fs::remove_dir_all(&d);
