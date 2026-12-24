@@ -154,6 +154,15 @@ impl ReportReads {
     }
 }
 
+/// The mpv properties that `read_video_info` reads.
+fn in_video_report(property: &str) -> bool {
+    property.starts_with("video-out-params/")
+        || matches!(
+            property,
+            "video-params/pixelformat" | "hwdec-current" | "video-codec"
+        )
+}
+
 fn complete(r: &VideoReport) -> bool {
     let c = &r.color;
     c.primaries.is_some() && c.transfer.is_some() && c.matrix.is_some() && c.range.is_some()
@@ -679,6 +688,14 @@ impl Player for MpvPlayer {
                         self.caption_added = None;
                         self.captions = list;
                     }
+                }
+                // A sender can change its format in one connection. Each value comes on its own, so
+                // the read after the last one is the whole new format.
+                Event::Property { ref name, .. }
+                    if self.live.is_some() && self.first_frame_sent && in_video_report(name) =>
+                {
+                    self.report = None;
+                    self.report_reads = ReportReads::default();
                 }
                 Event::Seek => {
                     settled = false;

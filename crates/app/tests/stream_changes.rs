@@ -114,3 +114,27 @@ fn the_meters_go_on_when_the_sender_starts_its_timestamps_again() {
         );
     }
 }
+
+#[test]
+#[ignore = "long"]
+fn the_color_follows_a_format_change_in_the_stream() {
+    let sdr = ts("640x360", 0, 5, "bt709", "bt709", "bt709");
+    let hlg = ts("1280x720", 5, 8, "bt2020", "arib-std-b67", "bt2020nc");
+    let mut shown = Vec::new();
+    play(vec![(sdr, 5), (hlg, 8)], 12, |session, _| {
+        let vm = view_model(session, false);
+        let cells = &vm.fact_strip.cells;
+        let color = cells
+            .iter()
+            .find(|c| c.id == anyplay_ui::model::FactId::Color)
+            .map(|c| &c.value);
+        let size = session.video_report().map(|r| (r.width, r.height));
+        let now = (format!("{color:?}"), size);
+        if size.is_some() && shown.last() != Some(&now) {
+            shown.push(now);
+        }
+    });
+    let (color, size) = shown.last().expect("a picture");
+    assert!(color.contains("2020"), "COLOR stays {color}: {shown:?}");
+    assert_eq!(*size, Some((1280, 720)), "{shown:?}");
+}
