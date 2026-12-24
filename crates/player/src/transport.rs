@@ -210,6 +210,21 @@ impl SeekCoalescer {
         Some(target)
     }
 
+    /// The waiting click or release, to send at once: a command that follows starts from it. A
+    /// waiting step of a drag or a chase stays.
+    fn take_final(&mut self, now: f64) -> Option<f64> {
+        if self.pending_scrub {
+            return None;
+        }
+        let target = self.pending.take()?;
+        self.last_issue = Some(now);
+        self.in_flight = true;
+        self.flight_scrub = false;
+        self.flight_replaced_chase = false;
+        self.flight_target = Some(target);
+        Some(target)
+    }
+
     /// mpv finished the seek that was in flight.
     pub fn restarted(&mut self) {
         self.in_flight = false;
@@ -516,9 +531,8 @@ impl Transport {
 
     /// The playhead is on the last frame. A frame and a half of slack covers the early aim of
     /// a seek and a time-pos that rests on the end.
-    fn at_end(&self, b: &impl Backend) -> bool {
-        let (Some(pos), Some(duration)) = (b.property_f64("time-pos"), b.property_f64("duration"))
-        else {
+    fn at_end(&self, b: &impl Backend, pos: Option<f64>) -> bool {
+        let (Some(pos), Some(duration)) = (pos, b.property_f64("duration")) else {
             return false;
         };
         duration > 0.0 && pos >= duration - 1.5 * self.frame_s.unwrap_or(0.04)
@@ -532,6 +546,13 @@ impl Transport {
         let old = self.shuttle;
         self.shuttle = new;
         self.last_chase = None;
+        // mpv has not taken the click yet, so its `time-pos` is still the place before.
+        let clicked = self.seeks.take_final(now);
+        if let Some(t) = clicked {
+            self.seeks_sent += 1;
+            b.command(&["seek", &format!("{t:.6}"), "absolute+exact"])?;
+        }
+        let playhead = || clicked.or_else(|| b.property_f64("time-pos"));
         if !matches!(new, Shuttle::Backward(_)) {
             // Seeks of a backward shuttle must not land after the stop or the forward play.
             self.seeks.clear();
@@ -549,10 +570,10 @@ impl Transport {
                 if !matches!(old, Shuttle::Forward(_)) {
                     let restart = match self.loop_range {
                         Some((a, o)) => {
-                            let at = b.property_f64("time-pos").unwrap_or(a);
-                            at < a || at >= o || self.at_end(b)
+                            let at = playhead().unwrap_or(a);
+                            at < a || at >= o || self.at_end(b, playhead())
                         }
-                        None => self.at_end(b),
+                        None => self.at_end(b, playhead()),
                     };
                     if restart {
                         self.seeks_sent += 1;
@@ -566,7 +587,7 @@ impl Transport {
             Shuttle::Backward(_) => {
                 b.set_property("mute", "yes")?;
                 if !matches!(old, Shuttle::Backward(_)) {
-                    self.back_pos = b.property_f64("time-pos").unwrap_or(0.0);
+                    self.back_pos = playhead().unwrap_or(0.0);
                     self.enter_backward(b)?;
                 }
                 if self.mpv_reverse {
@@ -685,13 +706,8 @@ impl Transport {
                 self.next_exact = true;
                 self.seeks.request(0.0);
                 self.pump(b, now)?;
-                // The start is reached: stop there. A rate-limited seek to 0 stays queued.
-                let queued = self.seeks.has_pending();
-                self.set(b, Shuttle::Stopped, now)?;
-                if queued {
-                    self.seeks.request(0.0);
-                }
-                return Ok(());
+                // The start is reached: stop there. This also sends a rate-limited seek to 0.
+                return self.set(b, Shuttle::Stopped, now);
             }
             let aim = self.aim(self.back_pos);
             if self.last_chase != Some(aim) {

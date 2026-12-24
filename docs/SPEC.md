@@ -87,7 +87,7 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | -1 FRAME | Left arrow | Frame step backward, with no audio |
 | GO TO START | Home | Move the playhead to the first frame |
 | GO TO END | End | Move the playhead to the last frame |
-| Timeline | Drag or click | Scrub. A click seeks exact (frame-accurate). While the pointer drags, the SCRUB setting picks the seek: SPEED (default) seeks to keyframes, QUALITY seeks exact. The release always does one exact seek to the frame under the pointer. Seeks go out at most every 16 ms. A seek that mpv still runs is not cut short by the next drag step: the newest step waits for it, older steps are dropped, and the release replaces a drag step at once (7.12) |
+| Timeline | Drag or click | Scrub. A click seeks exact (frame-accurate). While the pointer drags, the SCRUB setting picks the seek: SPEED (default) seeks to keyframes, QUALITY seeks exact. The release always does one exact seek to the frame under the pointer. Seeks go out at most every 16 ms. A seek that mpv still runs is not cut short by the next drag step: the newest step waits for it, older steps are dropped, and the release replaces a drag step at once (7.12). A key that follows a click starts from the place of the click, also when mpv has not reached it |
 | SPEED | Click, hold or drag, double click | Set the speed from 0.25x to 4x with the presets or the dial (section 7.7). The core `speed` property applies it, and mpv corrects the audio pitch |
 | IN | I | Set the IN point at the playhead (7.7) |
 | OUT | O | Set the OUT point at the playhead |
