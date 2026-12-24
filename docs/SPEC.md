@@ -235,6 +235,7 @@ For loudness (EBU R 128): momentary, short-term and integrated loudness in LUFS,
 
 - The loudness source follows the monitor pair. If both channels of the pair are in one track with a stereo or surround layout, the source is that whole track, and the caption names the track.
 - In every other case (mono tracks, a pair across two tracks, a track with no standard layout) the source is the monitor pair itself, and the caption names the two channels.
+- Records of an old position that arrive after a seek are dropped. When the timestamps of the audio jump forward by more than 1 s with no seek (a cut in a transport stream), the meters and the loudness go on at the new time after 0.3 s of sound (1 s in the first second after a seek).
 - Integrated loudness counts from the last seek, the last change of source, the last change of the active track (6.1), or the last RESET. The loudness scan gives the whole-file value in the AUDIO tab. The caption names the active track by its number in the file ("LOUDNESS · TRACK 2 · STEREO").
 - With a range (section 4.3), integrated loudness and true peak count only audio between IN and OUT. They clear when a point moves and at each pass through IN, so at OUT the cells hold the values for one full pass of the range. During a pass they cover IN to the playhead. With the loop off, the cells keep the values of the pass after the play runs through OUT. A point move or a play across IN restarts the loudness stages (the sound drops for a moment). A seek or a loop wrap restarts them already.
 

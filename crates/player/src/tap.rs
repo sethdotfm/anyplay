@@ -77,6 +77,10 @@ pub fn audio_tracks(core: &Core) -> Vec<AudioTrack> {
 pub struct StreamFilter {
     resync: Option<f64>,
     last: Option<f64>,
+    /// The first record that passed since the last seek.
+    since: Option<f64>,
+    /// First and last pts of the refused records ahead that follow each other.
+    run: Option<(f64, f64)>,
 }
 
 impl StreamFilter {
@@ -86,10 +90,19 @@ impl StreamFilter {
     pub const AFTER_TARGET: f64 = 1.5;
     /// Lost datagrams make gaps, but not seconds.
     pub const MAX_GAP: f64 = 1.0;
+    /// Refused records that follow each other for this long are a jump in the file's timestamps.
+    pub const JUMP_AFTER: f64 = 0.3;
+    /// Records of an old position can be in flight for about this long after a seek (ADR 0004),
+    /// so until then a jump needs a run this long too.
+    pub const SETTLE: f64 = 1.0;
+    /// Records of one stream are at most about 0.1 s apart.
+    const RUN_STEP: f64 = 0.25;
 
     pub fn seek(&mut self, target: f64) {
         self.resync = Some(target);
         self.last = None;
+        self.since = None;
+        self.run = None;
     }
 
     pub fn accept(&mut self, pts: f64) -> bool {
@@ -98,10 +111,37 @@ impl StreamFilter {
             (None, Some(t)) => pts >= t - Self::BEFORE_TARGET && pts <= t + Self::AFTER_TARGET,
             (None, None) => true,
         };
+        let ok = ok || self.jumped(pts);
         if ok {
             self.last = Some(pts);
+            self.since.get_or_insert(pts);
+            self.run = None;
         }
         ok
+    }
+
+    /// True when the refused record `pts` ends a run that shows a jump forward in the timestamps.
+    /// Before the first record of a seek passes, a run is the old position.
+    fn jumped(&mut self, pts: f64) -> bool {
+        let (Some(last), Some(since)) = (self.last, self.since) else {
+            return false;
+        };
+        if pts < last {
+            self.run = None;
+            return false;
+        }
+        let first = match self.run {
+            Some((first, end)) if pts >= end - 0.001 && pts <= end + Self::RUN_STEP => first,
+            _ => pts,
+        };
+        self.run = Some((first, pts));
+        let settled = self.resync.is_none() || last - since >= Self::SETTLE;
+        let need = if settled {
+            Self::JUMP_AFTER
+        } else {
+            Self::SETTLE
+        };
+        pts - first >= need - 1e-6
     }
 }
 
@@ -501,5 +541,65 @@ mod tests {
         assert!(f.accept(1.4));
         assert!(!f.accept(9.0));
         assert!(f.accept(1.42));
+    }
+
+    /// Feeds records each `step` seconds over `from..to` and gives the times that pass.
+    fn feed(f: &mut StreamFilter, from: f64, to: f64, step: f64) -> Vec<f64> {
+        let n = ((to - from) / step).round() as usize;
+        (0..n)
+            .map(|i| from + i as f64 * step)
+            .filter(|t| f.accept(*t))
+            .collect()
+    }
+
+    #[test]
+    fn filter_recovers_from_a_jump_in_the_timestamps() {
+        // The record steps of the levels and of the loudness stages.
+        for step in [0.02, 0.1] {
+            let mut f = StreamFilter::default();
+            f.seek(2.0);
+            feed(&mut f, 2.0, 6.8, step);
+            let passed = feed(&mut f, 9.8, 12.0, step);
+            let first = *passed.first().expect("the meters come back");
+            assert!((10.1 - 1e-6..10.1 + 2.0 * step).contains(&first), "{first}");
+            // Every record after that passes, up to the last.
+            let want = ((12.0 - first) / step).round() as usize;
+            assert_eq!(passed.len(), want, "step {step}");
+            // The limit still holds at the new position.
+            assert!(!f.accept(20.0));
+            assert!(f.accept(12.0));
+        }
+    }
+
+    #[test]
+    fn filter_refuses_a_run_of_old_records_after_a_seek() {
+        // Nothing of the new position has come yet.
+        let mut f = StreamFilter::default();
+        feed(&mut f, 5.0, 8.0, 0.02);
+        f.seek(2.0);
+        assert!(feed(&mut f, 8.0, 9.5, 0.02).is_empty());
+        assert!(f.accept(2.0));
+        // Two seeks in a row: a few records near the target, then a burst of the seek between.
+        let mut f = StreamFilter::default();
+        f.seek(2.0);
+        assert_eq!(feed(&mut f, 2.1, 2.5, 0.02).len(), 20);
+        assert!(feed(&mut f, 8.0, 8.9, 0.02).is_empty());
+        assert!(f.accept(2.5));
+    }
+
+    #[test]
+    fn filter_does_not_recover_on_scattered_records() {
+        let mut f = StreamFilter::default();
+        feed(&mut f, 1.0, 4.0, 0.02);
+        // Good records between them break the run.
+        for i in 0..50 {
+            let t = f64::from(i) * 0.02;
+            assert!(!f.accept(9.0 + t));
+            assert!(f.accept(4.0 + t));
+        }
+        // Far apart, they are not one stream.
+        for t in [20.0, 20.9, 21.8, 22.7] {
+            assert!(!f.accept(t), "{t}");
+        }
     }
 }

@@ -18,8 +18,12 @@ struct Rig {
 
 impl Rig {
     fn open_with(name: &str, options: Options) -> Rig {
+        Self::open_path(&media(name), options)
+    }
+
+    fn open_path(path: &std::path::Path, options: Options) -> Rig {
         let core = Core::create(&options).unwrap();
-        core.load(&media(name)).unwrap();
+        core.load(path).unwrap();
         core.wait_for(Duration::from_secs(10), |e| match e {
             Event::FileLoaded => Some(()),
             Event::LoadFailed { reason, .. } => panic!("load failed: {reason}"),
@@ -431,6 +435,57 @@ fn tap_seek_resyncs() {
     // The picture of the meters is of the new position.
     let pts = r.tap().displayed_pts().unwrap();
     assert!((0.9..3.5).contains(&pts), "{pts}");
+}
+
+/// A transport stream of a tone whose timestamps jump forward by 3 s, as a cut leaves them.
+fn stream_with_a_jump() -> std::path::PathBuf {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("timestamp_jump.ts");
+    let mut stream = Vec::new();
+    for offset in ["0", "8"] {
+        let out = std::process::Command::new(
+            std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+        )
+        .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("sine=frequency=1000:sample_rate=48000:duration=5")
+        .args(["-ac", "2", "-c:a", "mp2", "-output_ts_offset", offset])
+        .args(["-f", "mpegts", "pipe:1"])
+        .output()
+        .expect("ffmpeg");
+        assert!(out.status.success(), "{out:?}");
+        stream.extend(out.stdout);
+    }
+    std::fs::write(&path, stream).unwrap();
+    path
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_recovers_from_a_jump_in_the_timestamps() {
+    let _g = serial();
+    let mut r = Rig::open_path(&stream_with_a_jump(), Options::null());
+    r.play();
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut before = None;
+    // Past the jump, the meters and the loudness follow the sound again.
+    loop {
+        r.run_for(Duration::from_millis(50));
+        let at = audio_position(&r.core).unwrap_or(0.0);
+        let shown = r.tap().displayed_pts().unwrap_or(0.0);
+        if at < 6.0 {
+            before = r.tap().loudness();
+        }
+        if at > 11.0 && (at - shown).abs() < 0.3 {
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "sound at {at}, meters at {shown}, {:?}",
+            r.tap().stats()
+        );
+    }
+    assert!(before.is_some(), "loudness before the jump");
+    let peak = r.tap().model().channel(0).unwrap().bar_db;
+    assert!(peak > -30.0, "peak {peak}");
 }
 
 #[test]
