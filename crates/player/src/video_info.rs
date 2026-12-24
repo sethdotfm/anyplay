@@ -661,6 +661,16 @@ mod tests {
         let m = r.mastering_display.unwrap();
         assert_eq!(m.max_luminance_nits, 1000.0);
         assert_eq!(m.red, (0.68, 0.32));
+        assert_eq!((m.green, m.blue), ((0.265, 0.69), (0.15, 0.06)));
+        assert_eq!(m.white_point, (0.3127, 0.329));
+        assert_eq!(m.min_luminance_nits, 0.0001);
+        // Many files state only one of the two light levels. Two zeros state neither.
+        for (cll, fall, want) in [("1000", "0", true), ("0", "400", true), ("0", "0", false)] {
+            f.set("video-out-params/max-cll", cll);
+            f.set("video-out-params/max-fall", fall);
+            let r = read_video_info(&f).unwrap();
+            assert_eq!(r.content_light_level.is_some(), want, "{cll} {fall}");
+        }
     }
 
     #[test]
@@ -813,6 +823,65 @@ mod tests {
             last = r.update(f64::from(i) * 0.1, 0, Some(59.94), true);
         }
         assert_eq!(last, Some(59.94));
+    }
+
+    #[test]
+    fn the_shown_rate_covers_the_last_second_only_late_in_a_play() {
+        let (mut shown, mut meter) = (ShownRate::default(), RateMeter::default());
+        // Updates at 10 a second, two hours in. 5 frames drop at once after 10 s.
+        let at = |i: u32| 7200.0 + f64::from(i) * 0.1;
+        for i in 0..=120 {
+            let dropped = if i < 100 { 0 } else { 5 };
+            let rate = shown.update(at(i), dropped, Some(25.0), true).unwrap();
+            meter.update(
+                at(i),
+                Some(if i < 100 { 25.0 } else { 20.0 }),
+                Some(25.0),
+                true,
+            );
+            match i {
+                100 => assert!((rate - 20.0).abs() < 0.6, "at the drop: {rate}"),
+                0..100 | 112.. => assert_eq!(rate, 25.0, "update {i}"),
+                _ => {}
+            }
+            if i == 105 {
+                // Six updates at 20 and four or five at 25.
+                let mean = meter.read().unwrap().measured;
+                assert!((21.9..22.6).contains(&mean), "{mean}");
+            }
+        }
+        // The last 2 s ran at 20: the 10 good seconds before them do not count.
+        assert_eq!(meter.read().unwrap().measured, 20.0);
+        for bad in [0.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(shown.update(at(121), 5, Some(bad), true), None, "{bad}");
+        }
+        meter.update(at(121), Some(f64::NAN), Some(25.0), true);
+        assert_eq!(meter.read(), None);
+        // One drop in the first half second of a play is a rate of two a second.
+        shown.update(0.0, 0, Some(25.0), true);
+        assert_eq!(shown.update(0.5, 1, Some(25.0), true), Some(23.0));
+    }
+
+    #[test]
+    fn a_seek_in_a_second_file_hides_none_of_its_later_drops() {
+        let f = Fake::default();
+        // mpv still counts the drops of the file before.
+        f.set("frame-drop-count", "100");
+        f.set("decoder-frame-drop-count", "40");
+        let mut c = DropCounter::default();
+        c.reset(&f);
+        // 3 pictures and 4 decoder frames drop in the seek and just after it.
+        f.set("frame-drop-count", "102");
+        f.set("decoder-frame-drop-count", "43");
+        c.track(&f, true, 10.0);
+        f.set("frame-drop-count", "103");
+        f.set("decoder-frame-drop-count", "44");
+        c.track(&f, false, 10.1);
+        c.track(&f, false, 10.1 + DROP_SETTLE_S + 0.1);
+        f.set("frame-drop-count", "106");
+        f.set("decoder-frame-drop-count", "46");
+        let d = c.read(&f);
+        assert_eq!((d.output, d.decoder), (3, 2));
     }
 
     #[test]
