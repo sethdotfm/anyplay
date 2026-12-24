@@ -24,6 +24,9 @@ pub const LISTENER_OPEN_TIMEOUT: Duration = Duration::from_secs(365 * 24 * 3600)
 /// reconnect starts. Matches `srt::SILENCE`.
 pub const NETWORK_TIMEOUT_S: u32 = 5;
 
+/// More than a picture can be behind.
+const READAHEAD_S: u32 = 3600;
+
 pub fn open_timeout(spec: &StreamSpec) -> Duration {
     if spec.is_listener() {
         LISTENER_OPEN_TIMEOUT
@@ -114,6 +117,9 @@ impl StreamRequest {
                 spec.player_url()
             }
         };
+        // mpv stops 1 s ahead of the picture and leaves the rest with the network. `CatchUp` then
+        // sees no more than that 1 s, however late the picture is. `demuxer-max-bytes` is the limit.
+        extra.push(("demuxer-readahead-secs".into(), READAHEAD_S.to_string()));
         StreamRequest {
             live: LiveRequest {
                 url,
@@ -409,6 +415,15 @@ mod tests {
         // The picture that FFmpeg held back is not new data.
         assert!(!s.update(Some(0.98), at(70.85)));
         assert!(s.update(Some(0.98), at(70.91)));
+    }
+
+    #[test]
+    fn a_stream_reads_all_that_the_network_has() {
+        for url in ["srt://h:1", "rtsp://h/live", "rtmp://h/live/key"] {
+            let o = StreamRequest::new(&spec(url), Some("anyplay-srt://7")).options();
+            let ahead: f64 = get(&o, "demuxer-readahead-secs").unwrap().parse().unwrap();
+            assert!(ahead > 60.0 * CatchUp::LATE_S, "{url}: {ahead}");
+        }
     }
 
     #[test]

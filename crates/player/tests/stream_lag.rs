@@ -28,8 +28,9 @@ struct Rig {
 }
 
 impl Rig {
-    /// Runs the session for `time` and returns how late the picture is at the end.
-    fn run(&mut self, pace: Pace, time: Duration) -> f64 {
+    /// Runs the session for `time` and returns how late the picture was at most and at the end.
+    fn run(&mut self, pace: Pace, time: Duration) -> (f64, f64) {
+        let (mut most, mut last) = (f64::MIN, None);
         let mut buf = vec![0u8; 320 * 180 * 4];
         let end = Instant::now() + time;
         while Instant::now() < end {
@@ -40,6 +41,10 @@ impl Rig {
                     .unwrap();
                 self.drawn = Instant::now();
             }
+            if let Some(late) = self.late("time-pos") {
+                most = most.max(late);
+                last = Some(late);
+            }
             if let Some(late) = self.late("audio-pts") {
                 if let Some(old) = self.sound {
                     self.sound_jump = self.sound_jump.max((late - old).abs());
@@ -48,7 +53,7 @@ impl Rig {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        self.late("time-pos").expect("a picture")
+        (most, last.expect("a picture"))
     }
 
     /// The clock against the media time. Only its change has a meaning.
@@ -77,13 +82,14 @@ fn stays_live(url: &str, sender: &[&str]) {
         sound_jump: 0.0,
         sound: None,
     };
-    let before = r.run(FAST, Duration::from_secs(6));
+    let (_, before) = r.run(FAST, Duration::from_secs(6));
     r.sound_jump = 0.0;
-    let steady = r.run(FAST, Duration::from_secs(2)) - before;
-    let hidden = r.run(None, Duration::from_secs(10)) - before;
-    let after = r.run(FAST, Duration::from_secs(1)) - before;
-    let slow = r.run(SLOW, Duration::from_secs(10)) - before;
-    let end = r.run(FAST, Duration::from_secs(1)) - before;
+    // The lag goes up and down while the window draws late, so its highest value counts.
+    let steady = r.run(FAST, Duration::from_secs(2)).1 - before;
+    let hidden = r.run(None, Duration::from_secs(10)).0 - before;
+    let after = r.run(FAST, Duration::from_secs(1)).1 - before;
+    let slow = r.run(SLOW, Duration::from_secs(10)).0 - before;
+    let end = r.run(FAST, Duration::from_secs(1)).1 - before;
     let jump = r.sound_jump;
     let hacks = r.s.core().unwrap().property_string("video-latency-hacks");
     let Rig { s, rc, .. } = r;
