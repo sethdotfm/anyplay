@@ -146,7 +146,8 @@ fn differs(draft: &Draft, sources: &Sources) -> bool {
     };
     let same_mode = match (u.mode, draft.mode) {
         (Some(a), Some(b)) => source::same_mode(&a, &b),
-        (a, b) => a.is_none() && b.is_none(),
+        // A source with no pickers reports its format, which is not a choice.
+        (_, b) => b.is_none(),
     };
     u.id != draft.source.id || !same_mode || u.audio.as_ref().map(|a| &a.id) != draft.audio.as_ref()
 }

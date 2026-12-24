@@ -468,6 +468,10 @@ impl<'a> Menu<'a> {
                         style_scroll_bar(ui);
                         let shown = scroll.show(ui, |ui| {
                             ui.spacing_mut().item_spacing = Vec2::ZERO;
+                            // The scroll area clips the focus ring of the first and last row.
+                            if !scrolls {
+                                ui.set_clip_rect(ui.clip_rect().expand(theme::MENU_PAD));
+                            }
                             for (i, item) in self.items.iter().enumerate() {
                                 ui.add_space(spaces[i]);
                                 let mut button = Button::new(item.label)

@@ -204,7 +204,7 @@ fn the_keyboard_picks_from_a_list_and_opens() {
 }
 
 #[test]
-fn esc_closes_the_panel_and_keys_do_not_reach_the_window() {
+fn esc_closes_the_panel_with_no_open() {
     let mut h = open(with(vec![studio()]));
     key(&mut h, Key::Escape);
     assert!(!is_open(&h));
@@ -469,4 +469,38 @@ fn the_system_prompt_closes_the_panel() {
     h.state_mut().vm.live_wait = Some(anyplay_ui::model::AccessWait::Camera);
     h.run();
     assert!(!is_open(&h));
+}
+
+#[test]
+fn an_ndi_source_needs_no_camera_or_audio_permission() {
+    let mut vm = with(vec![ndi(1)]);
+    vm.sources.camera_denied = true;
+    vm.sources.audio_denied = true;
+    let mut h = open(vm);
+    assert!(!shows(&h, labels::NO_CAMERA_PERMISSION));
+    assert!(!shows(&h, labels::NO_AUDIO_INPUT_PERMISSION));
+    key(&mut h, Key::Enter);
+    assert_eq!(opened(&h).unwrap().0, "ndi:1");
+}
+
+#[test]
+fn an_open_ndi_source_has_nothing_to_apply_until_a_choice_differs() {
+    let mut vm = testing::live();
+    vm.sources = Sources {
+        list: vec![ndi(1)],
+        in_use: Some(InUse {
+            id: "ndi:1".into(),
+            name: "GALLERY-PC (Feed 1)".into(),
+            // The sender's format, once it is known.
+            mode: Some(mode(1920, 1080, 59.94, Color::Uyvy)),
+            audio: Some(input("ndi:1", "Feed audio")),
+            size: Some("1920x1080".into()),
+            rate: None,
+            running: true,
+        }),
+        ..Sources::default()
+    };
+    let mut h = open(vm);
+    click(&mut h, labels::APPLY);
+    assert!(opened(&h).is_none() && is_open(&h));
 }
