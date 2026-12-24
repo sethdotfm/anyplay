@@ -191,6 +191,8 @@ impl RealTools {
         if let Some(d) = duration_s.filter(|d| *d > 2.0) {
             args.extend(["-ss".into(), format!("{:.3}", d / 2.0).into()]);
         }
+        // In the frame that the header gives, so a turned clip has no false bars.
+        args.push("-noautorotate".into());
         args.extend(["-i".into(), file.into()]);
         args.extend(
             [
