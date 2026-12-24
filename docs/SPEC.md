@@ -370,7 +370,7 @@ The band at the top of the meters has the volume fader. Under the bars is the ch
 
 A soloed or muted channel shows its SOLO or MUTE button latched. A muted channel also shows its bar at 35% and its number in the disabled color. A silent channel shows its number in amber. With more than 16 channels only the odd channels show a number, because two digits do not fit the button. Each button has hover text and an accessible name, for example "CH 14 SOLO".
 
-RESET clears the peak numbers, the clip lights, the fault marks for audio and the integrated loudness. It also puts the monitor patching back to the state at open: no channel is in the solo set or the mute set, and every route is at its default. It does not move the volume fader.
+RESET clears the peak numbers, the clip lights, the fault marks for audio, the integrated loudness and the true peak. It also puts the monitor patching back to the state at open: no channel is in the solo set or the mute set, and every route is at its default. It does not move the volume fader.
 
 A press on the bar of a channel that shows a clip light resets that clip only: the light and its CH n CLIP alarm go. A press on a bar with no clip light does nothing. Shift with the press resets the clip light and the alarm of every channel, on any bar: it is the clip part of RESET, and it does not touch solo, mute, the routes, the loudness or the volume. The fault marks of the clips on the timeline stay until RESET. A channel with a clip light has hover text that says what the press does and that Shift does all.
 

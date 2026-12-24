@@ -48,3 +48,28 @@ fn in_during_play_in_a_long_gop_does_not_stop_momentary_loudness() {
     );
     assert!(after.true_peak_dbtp.is_some_and(|p| p < -30.0), "{after:?}");
 }
+
+#[test]
+#[ignore = "long"]
+fn reset_counts_integrated_loudness_and_true_peak_again() {
+    // One mono track measures the monitor mix, a stereo track measures itself.
+    for (name, more) in [("reset1.mkv", &[][..]), ("reset2.mkv", &["-ac", "2"])] {
+        let mut r = Rig::av(name, 8, LOUD_THEN_QUIET, more);
+        r.command(Cmd::Play);
+        r.play_to(3.5);
+        let before = r.loudness();
+        assert!(
+            before.true_peak_dbtp.is_some_and(|p| p > -1.0),
+            "{before:?}"
+        );
+        r.session.reset_meters();
+        r.play_to(5.5);
+        let after = r.loudness();
+        assert!(after.true_peak_dbtp.is_some_and(|p| p < -30.0), "{after:?}");
+        assert!(
+            after.integrated_lufs.is_some_and(|l| l < -30.0),
+            "{after:?}"
+        );
+        assert!(after.counted_from.is_some_and(|t| t > 3.0), "{after:?}");
+    }
+}

@@ -791,7 +791,9 @@ impl Session {
         self.send_monitor(monitor);
         self.audio.reset();
         self.drops.reset();
+        self.range_loudness = RangeLoudness::default();
         if let Some(p) = self.player.as_mut() {
+            p.audio_command(AudioCmd::RestartLoudness);
             p.audio_command(AudioCmd::Reset);
         }
     }
