@@ -42,7 +42,7 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #202 | findings | merged | claude/brave-volta-lj7deg-207 | PR 220 merged |
 | #203 | findings | merged | claude/brave-volta-lj7deg-208 | PR 221 reviewed, merged with PR 291 |
 | #195 | findings | deferred |  | P2: rare, cause not proven, no test can fail first. Question: may a decode error at the start of a file show later than now, if the cause is then sure? |
-| #199 | findings | deferred |  | P1: COLOR CORRECTION does nothing. Question: remove the setting and the text until it works, or build it for each platform? |
+| #199 | findings | merged |  | P1: COLOR CORRECTION does nothing. Question: remove the setting and the text until it works, or build it for each platform? |
 | #206 | findings | deferred |  | P3: only a machine that builds the libraries again after a version change. A change in deps/ also starts a new native build on CI. Question: fix it after this run? |
 | #207 | findings | merged | claude/overnight-candidate | commit 347, merged with PR 291 |
 | #209 | findings | merged | claude/brave-volta-lj7deg-230 | PR 236 reviewed, merged with PR 291 |

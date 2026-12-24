@@ -4,6 +4,7 @@
 
 - **All of the run is in the integration branch**, except what waits for you below. #291 merged at 17:18 UTC, 18 minutes after the deadline for the report, because macOS runners were late. All its checks were green: the long group on macOS (308 passed, 0 failed) and Windows (292 passed, 0 failed), and both packages.
 - **#313** is the draft into `main`, with the label `long`. Its own checks are green on the newest commit, d68b03c (20:14 UTC, run 51632865061): the fast group on macOS, Windows and Linux, the long group on macOS (308 passed, 0 failed) and Windows (292 passed, 0 failed), and both packages. The macOS jobs waited up to three hours for a runner and I started them again; no test failed. GitHub can still show cancelled jobs from older runs of the same commit. Nothing is in `main`.
+- **After the run**, the owner decided #199: COLOR CORRECTION is removed (#315, merged as 94c94fb). The checks of #313 run again on that commit. The package below is from before it, so it still shows the setting.
 
 ## Get the Mac package
 
@@ -27,7 +28,7 @@ The Windows package is `AnyPlay-windows-x64` in the same run. GitHub keeps both 
 ### First
 
 1. **Loudness values have a new source.** INTEGRATED and TRUE PEAK now come from AnyPlay, from records of 100 ms, and not from FFmpeg (commit 357, #268, ADR 0004 changed). Keep it?
-2. **#199, COLOR CORRECTION does nothing.** Remove the setting and the text until it works, or build it for each platform?
+2. **#199, COLOR CORRECTION does nothing.** **Decided: removed** (#315). `DESIGN.md`, `docs/design/mock.html` and `docs/design/ux-revision.md` still name it, for you to change.
 3. **#229 and #287, the open parts.** #229: read its comments; the log part is fixed. #287: at the end of a cut file, must PLAY stay stopped or start again?
 4. **PR 302 removes two tests.** Both repeat other tests. Agree? `git revert 0c7b49f` brings them back.
 5. **mpv has two new patches.** #265: 7.1 sound in a MOV had no sound and no meters. #303: an RTMP stream with sound did not play. Carry them, or send them to mpv?
@@ -42,7 +43,7 @@ The Windows package is `AnyPlay-windows-x64` in the same run. GitHub keeps both 
 - **#127** (deferred): When does the DeckLink SDK license check happen? Reason: release needs the SDK and a check of its license terms
 - **#128** (deferred): When does the NDI SDK license check happen? Reason: release needs the SDK and a check of its license terms
 - **#195** (deferred): P2: rare, cause not proven, no test can fail first. Question: may a decode error at the start of a file show later than now, if the cause is then sure?
-- **#199** (deferred): P1: COLOR CORRECTION does nothing. Question: remove the setting and the text until it works, or build it for each platform?
+- **#199** (done): COLOR CORRECTION is removed, #315.
 - **#206** (deferred): P3: only a machine that builds the libraries again after a version change. A change in deps/ also starts a new native build on CI. Question: fix it after this run?
 - **#224** (deferred): P1 if true. Question: with two windows open on a Mac, does Cmd+Q close both?
 - **#254** (deferred): P2. Question: may the box of a timeline mark show the first marks that fit and one line with the number of the others?
