@@ -505,11 +505,12 @@ fn tap_shows_71_from_a_mov() {
     }
 }
 
-/// A transport stream of a tone whose timestamps jump forward by 3 s, as a cut leaves them.
-fn stream_with_a_jump() -> std::path::PathBuf {
-    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("timestamp_jump.ts");
+/// A transport stream of two tones of 5 s that start at these times.
+fn stream_with_a_jump(offsets: [&str; 2]) -> std::path::PathBuf {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("timestamp_jump_{}_{}.ts", offsets[0], offsets[1]));
     let mut stream = Vec::new();
-    for offset in ["0", "8"] {
+    for offset in offsets {
         let out = std::process::Command::new(
             std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
         )
@@ -578,7 +579,7 @@ fn tap_leaves_out_a_track_with_no_channel_count() {
 #[ignore = "long"]
 fn tap_recovers_from_a_jump_in_the_timestamps() {
     let _g = serial();
-    let mut r = Rig::open_path(&stream_with_a_jump(), Options::null());
+    let mut r = Rig::open_path(&stream_with_a_jump(["0", "8"]), Options::null());
     r.play();
     let end = Instant::now() + Duration::from_secs(20);
     let mut before = None;
@@ -836,4 +837,35 @@ fn tap_levels_ignore_the_volume() {
     check_levels_with("sine_m20_stereo.mov", 3, |core| {
         core.set_property("volume", "10").unwrap();
     });
+}
+
+/// A sender that starts again: the second part has the times of the first one again.
+#[test]
+#[ignore = "long"]
+fn tap_recovers_when_the_timestamps_go_back() {
+    let _g = serial();
+    let mut r = Rig::open_path(&stream_with_a_jump(["20", "0"]), Options::null());
+    r.play();
+    let end = Instant::now() + Duration::from_secs(16);
+    loop {
+        r.run_for(Duration::from_millis(50));
+        let at = audio_position(&r.core).unwrap_or(0.0);
+        let shown = r.tap().displayed_pts().unwrap_or(0.0);
+        if at < -16.0 && (at - shown).abs() < 0.3 {
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "sound at {at}, meters at {shown}, {:?}",
+            r.tap().stats()
+        );
+    }
+    let peak = r.tap().model().channel(0).unwrap().bar_db;
+    assert!(peak > -30.0, "peak {peak}");
+    // The loudness counts on: a value that stands still would survive a new start.
+    let at = audio_position(&r.core).unwrap();
+    r.tap().restart_loudness(at);
+    r.run_for(Duration::from_millis(1000));
+    let shown = r.tap().loudness().unwrap();
+    assert!(shown.integrated_lufs.is_finite(), "{shown:?}");
 }

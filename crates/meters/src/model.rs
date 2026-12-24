@@ -390,6 +390,12 @@ impl MeterModel {
         }
     }
 
+    /// Applies every queued frame now, for frames whose time does not come any more.
+    pub fn apply_queue(&mut self) {
+        let now = self.last_now.unwrap_or(0.0);
+        self.update(now, f64::INFINITY);
+    }
+
     /// Drops queued frames, because they belong to the old position. Held states stay. The
     /// pts jump does not count as silence.
     pub fn seek(&mut self) {

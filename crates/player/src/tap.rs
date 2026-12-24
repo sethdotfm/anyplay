@@ -84,8 +84,10 @@ pub struct StreamFilter {
     last: Option<f64>,
     /// The first record that passed since the last seek.
     since: Option<f64>,
-    /// First and last pts of the refused records ahead that follow each other.
+    /// First and last pts of the refused records that follow each other.
     run: Option<(f64, f64)>,
+    /// The last record that passed is behind the one before it: the timestamps went back.
+    went_back: bool,
 }
 
 impl StreamFilter {
@@ -100,6 +102,8 @@ impl StreamFilter {
     /// Records of an old position can be in flight for about this long after a seek (ADR 0004),
     /// so until then a jump needs a run this long too.
     pub const SETTLE: f64 = 1.0;
+    /// The old stage's records near the target span less than this: `BEFORE_TARGET` and the lead.
+    pub const BACK_SETTLE: f64 = 2.0;
     /// Records of one stream are at most about 0.1 s apart.
     const RUN_STEP: f64 = 0.25;
 
@@ -118,6 +122,7 @@ impl StreamFilter {
         };
         let ok = ok || self.jumped(pts);
         if ok {
+            self.went_back = self.last.is_some_and(|l| pts < l - 0.001);
             self.last = Some(pts);
             self.since.get_or_insert(pts);
             self.run = None;
@@ -125,22 +130,24 @@ impl StreamFilter {
         ok
     }
 
-    /// True when the refused record `pts` ends a run that shows a jump forward in the timestamps.
-    /// Before the first record of a seek passes, a run is the old position.
+    /// True when the refused record `pts` ends a run that shows a jump in the timestamps, forward
+    /// or back (a sender that starts again behind the same connection). Before the first record of a seek passes, a run is the old position.
     fn jumped(&mut self, pts: f64) -> bool {
         let (Some(last), Some(since)) = (self.last, self.since) else {
             return false;
         };
-        if pts < last {
-            self.run = None;
-            return false;
-        }
         let first = match self.run {
             Some((first, end)) if pts >= end - 0.001 && pts <= end + Self::RUN_STEP => first,
             _ => pts,
         };
         self.run = Some((first, pts));
-        let settled = self.resync.is_none() || last - since >= Self::SETTLE;
+        // After a seek the last records of the old stage can pass and then come again, from behind.
+        let settle = if pts < last {
+            Self::BACK_SETTLE
+        } else {
+            Self::SETTLE
+        };
+        let settled = self.resync.is_none() || last - since >= settle;
         let need = if settled {
             Self::JUMP_AFTER
         } else {
@@ -231,6 +238,12 @@ impl Count {
         }
     }
 
+    /// The timestamps go on from `pts`, behind the records that count already.
+    fn went_back(&mut self, pts: f64) {
+        self.to = None;
+        self.from = self.from.map(|f| f.min(pts));
+    }
+
     fn add(&mut self, pts: f64, momentary_lufs: f32, peak_db: f32) {
         // The nearest record: the start can be anywhere in one.
         let half = Self::RECORD_S / 2.0;
@@ -316,6 +329,10 @@ impl LoudnessLane {
     fn take(&mut self, f: &TapFrame) {
         let Some(mut l) = f.loudness else { return };
         if self.filter.accept(f.pts_time) {
+            if self.filter.went_back {
+                self.apply(f64::INFINITY);
+                self.count.went_back(f.pts_time);
+            }
             // The stage has true peaks of this record alone, as levels at four times the rate.
             l.true_peak_dbtp = f
                 .channels()
@@ -647,6 +664,12 @@ impl TapSession {
 
     fn push_level(&mut self, f: &TapFrame) {
         if self.levels_filter.accept(f.pts_time) {
+            if self.levels_filter.went_back {
+                // Frames of the old time would wait for a position that does not come again.
+                self.model.apply_queue();
+                self.model.seek();
+                self.queued_pts.clear();
+            }
             let min = self.min_pts_since_seek.unwrap_or(f.pts_time);
             self.min_pts_since_seek = Some(min.min(f.pts_time));
             self.queued_pts.push_back(f.pts_time);
@@ -938,6 +961,35 @@ mod tests {
         assert_eq!(feed(&mut f, 2.1, 2.5, 0.02).len(), 20);
         assert!(feed(&mut f, 8.0, 8.9, 0.02).is_empty());
         assert!(f.accept(2.5));
+    }
+
+    /// A sender that starts again behind the same connection counts from zero again.
+    #[test]
+    fn filter_recovers_when_the_timestamps_go_back() {
+        for step in [0.02, 0.1] {
+            let mut f = StreamFilter::default();
+            feed(&mut f, 0.0, 9.4, step);
+            let passed = feed(&mut f, 1.4, 6.0, step);
+            let first = *passed.first().expect("a record");
+            assert!(first <= 1.4 + StreamFilter::JUMP_AFTER + step, "{first}");
+        }
+    }
+
+    /// After a seek the newest records of the old stage pass first when they are near the target,
+    /// and the new stage starts behind them.
+    #[test]
+    fn filter_drops_records_that_come_again_after_a_seek() {
+        let mut f = StreamFilter::default();
+        f.seek(5.0);
+        let last = *feed(&mut f, 4.6, 5.9, 0.02).last().unwrap();
+        let again = feed(&mut f, 5.0, 7.0, 0.02);
+        assert!(*again.first().unwrap() >= last - 0.001, "{again:?}");
+        // The old place behind the new one: a burst that a seek forward left.
+        let mut f = StreamFilter::default();
+        f.seek(8.0);
+        assert_eq!(feed(&mut f, 8.0, 8.4, 0.02).len(), 20);
+        assert!(feed(&mut f, 2.0, 2.9, 0.02).is_empty());
+        assert!(f.accept(8.4));
     }
 
     #[test]
