@@ -72,6 +72,8 @@ pub struct AnyPlay {
     /// File drag lines for the trace log.
     drop_trace: crate::drop::DropTrace,
     trace_printed: bool,
+    /// The allocation count at the end of the last trace output, so the output does not count.
+    allocations: u64,
     /// The fullscreen state the last pass saw, for [`release_keys_on_fullscreen_change`].
     was_fullscreen: Option<bool>,
     alpha_view: AlphaView,
@@ -688,6 +690,7 @@ impl AnyPlay {
             trace: std::env::var_os("ANYPLAY_TRACE").is_some_and(|v| !v.is_empty() && v != "0"),
             drop_trace: crate::drop::DropTrace::default(),
             trace_printed: false,
+            allocations: 0,
             was_fullscreen: None,
             alpha_view: persist.settings.alpha_view,
             framing: anyplay_ui::panels::picture::Framing::default(),
@@ -1245,6 +1248,7 @@ impl eframe::App for AnyPlay {
         let ctx = ui.ctx().clone();
         self.frames += 1;
         if self.trace {
+            let allocations = crate::alloc_count::count().saturating_sub(self.allocations);
             // `causes` and `events` tell an OS-driven redraw (a VM runner) from an app repaint.
             let events = ctx.input(|i| {
                 i.raw
@@ -1260,7 +1264,7 @@ impl eframe::App for AnyPlay {
                     .collect::<Vec<_>>()
             });
             eprintln!(
-                "anyplay-trace frame={} at-ms={} causes={:?} events={events:?} focused={:?}",
+                "anyplay-trace frame={} at-ms={} causes={:?} events={events:?} focused={:?} allocations={allocations}",
                 self.frames,
                 self.started.elapsed().as_millis(),
                 ctx.repaint_causes(),
@@ -1279,6 +1283,7 @@ impl eframe::App for AnyPlay {
             for line in self.drop_trace.observe(frame) {
                 eprintln!("{line}");
             }
+            self.allocations = crate::alloc_count::count();
         }
         if self.started.elapsed() > SETTLE {
             self.settled_frames += 1;

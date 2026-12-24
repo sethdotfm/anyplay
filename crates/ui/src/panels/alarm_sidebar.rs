@@ -3,7 +3,7 @@
 use crate::action::Action;
 use crate::labels;
 use crate::model::{EventKind, Evidence, Fault, FaultKind, Level, Occurrence, ViewModel};
-use crate::panels::timeline::timecode_at;
+use crate::panels::timeline::{Frames, timecode_at};
 use crate::shell::{Cx, EventKey};
 use crate::theme::{self, TextToken};
 use crate::widgets::{focus_ring, font};
@@ -270,31 +270,104 @@ struct RowResult {
     hovered: bool,
 }
 
-/// One entry. `linked` is true while a mark of the entry is hovered on the timeline.
-fn row(ui: &mut Ui, entry: &Entry, width: f32, linked: bool) -> RowResult {
-    let label = entry.label();
-    let pad = theme::SPACE_4;
-    let text_left = theme::ALARM_LEVEL_BAR_WIDTH + pad;
-    let text_w = width - text_left - pad;
-    let lines: Vec<(Arc<Galley>, Color32)> = entry
+/// The text lines of an entry at column width `width`, with their colors.
+fn layout(ui: &Ui, entry: &Entry, width: f32) -> Vec<(Arc<Galley>, Color32)> {
+    let text_w = width - theme::ALARM_LEVEL_BAR_WIDTH - 2.0 * theme::SPACE_4;
+    entry
         .lines()
         .into_iter()
         .map(|(t, token, color)| (wrapped(ui, t, token, color, text_w), color))
+        .collect()
+}
+
+/// What the entries and their lines are built from. The same key gives the same list.
+#[derive(PartialEq)]
+struct ListKey {
+    faults: Vec<Fault>,
+    occurrences: Vec<Occurrence>,
+    frames: Option<Frames>,
+    clock_time: bool,
+    slow_decode: Option<(f64, f64)>,
+    hardware_decode: bool,
+    /// The panel can move and change size, and the text wraps at its width.
+    width: f32,
+    pixels_per_point: f32,
+}
+
+impl ListKey {
+    /// Compares in place: a copy of the lists every frame would cost what the cache saves.
+    fn holds(&self, vm: &ViewModel, width: f32, pixels_per_point: f32) -> bool {
+        self.faults == vm.faults
+            && self.occurrences == vm.occurrences
+            && self.frames == Frames::of(&vm.transport)
+            && self.clock_time == vm.transport.clock_time
+            && self.slow_decode == vm.slow_decode
+            && self.hardware_decode == vm.settings.hardware_decode
+            && self.width == width
+            && self.pixels_per_point == pixels_per_point
+    }
+}
+
+/// One entry, its spoken label, and its top and bottom from the top of the list.
+struct Placed {
+    entry: Entry,
+    label: String,
+    top: f32,
+    bottom: f32,
+}
+
+struct List {
+    key: ListKey,
+    rows: Vec<Placed>,
+}
+
+/// The entries with their places, from the last frame while nothing they show has changed. It
+/// keeps heights and not galleys: the galleys belong to the font atlas, which egui can rebuild.
+fn list(ui: &Ui, vm: &ViewModel, width: f32) -> Arc<List> {
+    let id = ui.scope_id().with("alarm_list");
+    let pixels_per_point = ui.ctx().pixels_per_point();
+    if let Some(list) = ui.data(|d| d.get_temp::<Arc<List>>(id))
+        && list.key.holds(vm, width, pixels_per_point)
+    {
+        return list;
+    }
+    let mut top = 0.0;
+    let rows = entries(vm)
+        .into_iter()
+        .map(|entry| {
+            let text: f32 = layout(ui, &entry, width)
+                .iter()
+                .map(|(g, _)| g.size().y)
+                .sum();
+            let bottom = top + text + 2.0 * theme::ALARM_ENTRY_PAD_Y;
+            let placed = Placed {
+                label: entry.label(),
+                entry,
+                top,
+                bottom,
+            };
+            top = bottom + theme::ALARM_ENTRY_GAP;
+            placed
+        })
         .collect();
-    let content_h: f32 = lines.iter().map(|(g, _)| g.size().y).sum();
-    let height = content_h + 2.0 * theme::ALARM_ENTRY_PAD_Y;
+    let list = Arc::new(List {
+        key: ListKey {
+            faults: vm.faults.clone(),
+            occurrences: vm.occurrences.clone(),
+            frames: Frames::of(&vm.transport),
+            clock_time: vm.transport.clock_time,
+            slow_decode: vm.slow_decode,
+            hardware_decode: vm.settings.hardware_decode,
+            width,
+            pixels_per_point,
+        },
+        rows,
+    });
+    ui.data_mut(|d| d.insert_temp(id, list.clone()));
+    list
+}
 
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-    let enabled = ui.is_enabled();
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let response = ui.interact(rect, ui.scope_id().with(("alarm", &label)), sense);
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &label));
-
-    let hovered = enabled && response.hovered();
+fn paint_row(ui: &Ui, entry: &Entry, rect: Rect, hovered: bool, linked: bool) {
     let fill = if hovered || linked {
         theme::now().surface_hover
     } else {
@@ -318,11 +391,30 @@ fn row(ui: &mut Ui, entry: &Entry, width: f32, linked: bool) -> RowResult {
         crate::widgets::border(painter, rect, CornerRadius::same(r), theme::now().accent);
     }
     let mut y = rect.top() + theme::ALARM_ENTRY_PAD_Y;
-    let x = rect.left() + text_left;
-    for (galley, color) in lines {
+    let x = rect.left() + theme::ALARM_LEVEL_BAR_WIDTH + theme::SPACE_4;
+    for (galley, color) in layout(ui, entry, rect.width()) {
         let h = galley.size().y;
         painter.galley(Pos2::new(x, y), galley, color);
         y += h;
+    }
+}
+
+/// One entry. `linked` is true while a mark of the entry is hovered on the timeline. A row out of
+/// view is not drawn, but it stays a widget, so Tab and a screen reader still reach it.
+fn row(ui: &mut Ui, placed: &Placed, rect: Rect, linked: bool) -> RowResult {
+    let label = &placed.label;
+    let enabled = ui.is_enabled();
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(rect, ui.scope_id().with(("alarm", label)), sense);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
+
+    let hovered = enabled && response.hovered();
+    if ui.is_rect_visible(rect) {
+        paint_row(ui, &placed.entry, rect, hovered, linked);
     }
 
     // A hover on a mark brings its entry into view; the pointer on the entry itself needs no scroll.
@@ -351,7 +443,8 @@ fn row(ui: &mut Ui, entry: &Entry, width: f32, linked: bool) -> RowResult {
     }
 }
 
-/// Draws the sidebar inside `rect`. The column scrolls when the rows do not fit.
+/// Draws the sidebar inside `rect`. The column scrolls when the rows do not fit, and only the rows
+/// in view are laid out and painted.
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let pad = theme::ALARM_SIDEBAR_PAD;
     let width = (rect.width() - 2.0 * pad).max(0.0);
@@ -365,17 +458,21 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             ui.horizontal(|ui| {
                 ui.add_space(pad);
                 ui.vertical(|ui| {
-                    let list = entries(cx.vm);
-                    if list.is_empty() {
+                    let list = list(ui, cx.vm, width);
+                    let Some(last) = list.rows.last() else {
                         no_alarm(ui, width);
                         return;
-                    }
-                    for (i, entry) in list.iter().enumerate() {
-                        if i > 0 {
-                            ui.add_space(theme::ALARM_ENTRY_GAP);
-                        }
+                    };
+                    let (area, _) =
+                        ui.allocate_exact_size(Vec2::new(width, last.bottom), Sense::hover());
+                    for placed in &list.rows {
+                        let entry = &placed.entry;
+                        let rect = Rect::from_min_max(
+                            Pos2::new(area.left(), area.top() + placed.top),
+                            Pos2::new(area.right(), area.top() + placed.bottom),
+                        );
                         let linked = entry.key.is_some() && entry.key == cx.view.hovered_event;
-                        let result = row(ui, entry, width, linked);
+                        let result = row(ui, placed, rect, linked);
                         if result.hovered && entry.key.is_some() {
                             cx.view.hovering_event = entry.key.clone();
                         }

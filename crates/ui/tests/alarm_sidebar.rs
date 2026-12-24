@@ -469,3 +469,60 @@ fn player_drops_rank_below_the_cautions_of_the_file() {
     assert_eq!(entries[0].kind, labels::FRAMES_MISSING_IN_FILE);
     assert_eq!(entries[1].kind, labels::PLAYER_DROPPED_FRAMES);
 }
+
+/// The clip labels that the sidebar painted.
+fn painted(h: &Harness<'_, Panel>) -> Vec<String> {
+    texts(h)
+        .into_iter()
+        .filter(|t| t.starts_with("CH "))
+        .collect()
+}
+
+#[test]
+fn sidebar_paints_only_the_rows_in_view() {
+    let all: Vec<Occurrence> = (1..=200).map(|n| clip(n, n as f64)).collect();
+    let mut h = sidebar(with_occurrences(all), W1280);
+    h.run();
+    let first = painted(&h);
+    assert!((3..20).contains(&first.len()), "{first:?}");
+    assert!(first[0].starts_with("CH 1 "), "{first:?}");
+    // A row out of view is still a widget, for Tab and for a screen reader.
+    assert_eq!(entries(&h), 200);
+    h.state_mut().view.hovered_event = Some(anyplay_ui::shell::EventKey {
+        kind: EventKind::Clip,
+        channels: vec![150],
+    });
+    h.run_steps(60);
+    let later = painted(&h);
+    assert!(later.iter().any(|t| t.starts_with("CH 150 ")), "{later:?}");
+    assert!(!later.iter().any(|t| t.starts_with("CH 1 ")), "{later:?}");
+}
+
+#[test]
+fn sidebar_follows_its_content() {
+    let mut h = sidebar(with_occurrences(vec![clip(2, 1.0)]), W1440);
+    h.run();
+    h.state_mut().vm.occurrences[0].count = 3;
+    h.run();
+    let want = labels::times_first(3);
+    assert!(texts(&h).contains(&want), "{:?}", texts(&h));
+}
+
+/// The panel gets a new width with the same alarms, as when it moves to another place.
+#[test]
+fn sidebar_wraps_again_at_a_new_width() {
+    let vm = with_faults(vec![Fault::new(FaultKind::FramesMissingInFile)]);
+    let pick = |r: &Regions| {
+        let narrow = r.right.width() < 500.0;
+        r.alarms
+            .with_max_x(r.alarms.left() + if narrow { 90.0 } else { 300.0 })
+    };
+    let mut h = harness(vm, W1440, pick, alarm_sidebar::show);
+    h.run();
+    let wide = h.get_by_label_contains("FRAMES").rect();
+    h.set_size(vec2(W1280[0], W1280[1]));
+    h.run();
+    let narrow = h.get_by_label_contains("FRAMES").rect();
+    assert!(narrow.width() < wide.width());
+    assert!(narrow.height() > wide.height(), "{narrow:?} after {wide:?}");
+}
