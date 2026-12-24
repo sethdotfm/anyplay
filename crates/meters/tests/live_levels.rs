@@ -115,12 +115,14 @@ fn live_mono_sine_reads_its_true_level() {
         for rate in [44_100, 48_000] {
             let r = live_reading(&format!("true-{format}-{rate}"), -20.0, format, rate);
             let tag = format!("{format} {rate} {r:?}");
-            assert!((r.peak_db + 20.0).abs() < 0.15, "peak {tag}");
-            assert!((r.true_peak_dbtp + 20.0).abs() < 0.3, "true peak {tag}");
+            // SPEC 14 allows 0.1. The errors are under 0.01, and one step of the true peak text
+            // (3 decimals, linear) is 0.09 dB here, so rounding adds 0.04 at most.
+            assert!((r.peak_db + 20.0).abs() <= 0.1, "peak {tag}");
+            assert!((r.true_peak_dbtp + 20.0).abs() <= 0.1, "true peak {tag}");
             // A mono source plays on both outputs, so its loudness is that of a stereo pair
             // with equal channels. A 1 kHz tone gets +0.7 dB from the K filter.
-            assert!((r.momentary + 20.0).abs() < 0.3, "momentary {tag}");
-            assert!((r.integrated + 20.0).abs() < 0.3, "integrated {tag}");
+            assert!((r.momentary + 20.0).abs() <= 0.1, "momentary {tag}");
+            assert!((r.integrated + 20.0).abs() <= 0.1, "integrated {tag}");
         }
     }
 }
@@ -138,8 +140,9 @@ fn live_true_peak_is_never_above_the_clip_level() {
             r.peak_db
         );
         assert!(r.peak_db < 0.0 && r.true_peak_dbtp < 0.0, "{db}: {r:?}");
-        // A quiet source never reads loud.
-        assert!(r.integrated < r.peak_db + 1.0, "{db}: {r:?}");
+        // On both outputs a 1 kHz tone has the loudness of its peak level, so a quiet source never
+        // reads loud.
+        assert!((r.integrated - r.peak_db).abs() <= 0.1, "{db}: {r:?}");
     }
 }
 
@@ -182,7 +185,7 @@ fn live_loudness_matches_a_reference_tone() {
         let want = reference_lufs(db);
         let r = live_reading(&format!("ref-{db}"), db, "flt", 48_000);
         assert!(
-            (f64::from(r.integrated) - want).abs() < 0.2,
+            (f64::from(r.integrated) - want).abs() <= 0.1,
             "{db}: {} against reference {want}",
             r.integrated
         );
