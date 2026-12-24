@@ -397,6 +397,9 @@ mod tests {
         assert_eq!(rate(120, 1).nominal, 120);
         // The frame field is out of range for the rate.
         assert_eq!(rate(25, 1).timecode_to_frame(tc(0, 0, 0, 25, false)), None);
+        // So is minute or second 60.
+        assert_eq!(rate(25, 1).timecode_to_frame(tc(0, 60, 0, 0, false)), None);
+        assert_eq!(rate(25, 1).timecode_to_frame(tc(0, 0, 60, 0, false)), None);
     }
 
     #[test]

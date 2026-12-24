@@ -120,4 +120,7 @@ fn before_in_the_values_of_the_last_pass_do_not_show() {
     assert_eq!(r.gate(raw(-23.0, -2.0)), raw(-23.0, -2.0));
     r.step(Some(RANGE), 5.0);
     assert_eq!(r.gate(raw(-30.0, -3.0)), Gated::NONE);
+    // A seek back inside clears, and restarts the graph itself.
+    let step = r.step(Some(RANGE), 12.0);
+    assert!(step.clear && !step.restart_graph);
 }
