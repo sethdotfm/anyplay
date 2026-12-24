@@ -604,12 +604,13 @@ mod tests {
         for (key, flags) in v["ffmpeg"].as_table().unwrap() {
             for flag in flags.as_array().into_iter().flatten() {
                 let flag = flag.as_str().unwrap();
-                assert!(
-                    !["gpl", "nonfree", "version3"]
-                        .iter()
-                        .any(|part| flag.strip_prefix("--enable-") == Some(part)),
-                    "{key}: {flag}"
-                );
+                // LGPL 3 is allowed only where no package ships.
+                let refused: &[&str] = match key.as_str() {
+                    "configure_linux" => &["gpl", "nonfree"],
+                    _ => &["gpl", "nonfree", "version3"],
+                };
+                let part = flag.strip_prefix("--enable-");
+                assert!(!part.is_some_and(|p| refused.contains(&p)), "{key}: {flag}");
             }
         }
     }
