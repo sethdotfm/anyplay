@@ -210,6 +210,21 @@ impl SeekCoalescer {
         Some(target)
     }
 
+    /// The waiting click or release, to send at once: a command that follows starts from it. A
+    /// waiting step of a drag or a chase stays.
+    fn take_final(&mut self, now: f64) -> Option<f64> {
+        if self.pending_scrub {
+            return None;
+        }
+        let target = self.pending.take()?;
+        self.last_issue = Some(now);
+        self.in_flight = true;
+        self.flight_scrub = false;
+        self.flight_replaced_chase = false;
+        self.flight_target = Some(target);
+        Some(target)
+    }
+
     /// mpv finished the seek that was in flight.
     pub fn restarted(&mut self) {
         self.in_flight = false;
@@ -276,6 +291,8 @@ pub struct Transport {
     set_speed: Option<f32>,
     /// Seconds in one frame of the loaded file.
     frame_s: Option<f64>,
+    /// Seconds of the first frame: the frames start at whole frames from here.
+    first_frame: f64,
     /// Backward shuttle: the playhead that the seeks chase.
     back_pos: f64,
     /// The seek target that the chase asked for last. The same frame is not asked for twice: a
@@ -313,6 +330,7 @@ impl Transport {
             next_exact: true,
             set_speed: None,
             frame_s: None,
+            first_frame: 0.0,
             back_pos: 0.0,
             last_chase: None,
             last_tick: None,
@@ -341,6 +359,12 @@ impl Transport {
     /// The value of `set_gop`.
     pub fn gop(&self) -> Option<f64> {
         self.gop_s
+    }
+
+    /// Seconds of the first frame, when the header probe or the scan gives it. A new file keeps
+    /// the value, as with `set_gop`.
+    pub fn set_first_frame(&mut self, seconds: f64) {
+        self.first_frame = if seconds.is_finite() { seconds } else { 0.0 };
     }
 
     /// The backward play runs on mpv's `play-direction=backward`.
@@ -507,9 +531,8 @@ impl Transport {
 
     /// The playhead is on the last frame. A frame and a half of slack covers the early aim of
     /// a seek and a time-pos that rests on the end.
-    fn at_end(&self, b: &impl Backend) -> bool {
-        let (Some(pos), Some(duration)) = (b.property_f64("time-pos"), b.property_f64("duration"))
-        else {
+    fn at_end(&self, b: &impl Backend, pos: Option<f64>) -> bool {
+        let (Some(pos), Some(duration)) = (pos, b.property_f64("duration")) else {
             return false;
         };
         duration > 0.0 && pos >= duration - 1.5 * self.frame_s.unwrap_or(0.04)
@@ -519,10 +542,28 @@ impl Transport {
         self.halt(b, self.shuttle.toggle(), now)
     }
 
+    /// The file is one frame long. mpv is at its end from the open on, so no event would end a play.
+    fn one_frame(&self, b: &impl Backend) -> bool {
+        b.property_f64("duration")
+            .is_some_and(|d| d > 0.0 && d < 1.5 * self.frame_s.unwrap_or(0.04))
+    }
+
     fn set(&mut self, b: &impl Backend, new: Shuttle, now: f64) -> Result<(), Error> {
         let old = self.shuttle;
+        let new = if new.is_playing() && self.one_frame(b) {
+            Shuttle::Stopped
+        } else {
+            new
+        };
         self.shuttle = new;
         self.last_chase = None;
+        // mpv has not taken the click yet, so its `time-pos` is still the place before.
+        let clicked = self.seeks.take_final(now);
+        if let Some(t) = clicked {
+            self.seeks_sent += 1;
+            b.command(&["seek", &format!("{t:.6}"), "absolute+exact"])?;
+        }
+        let playhead = || clicked.or_else(|| b.property_f64("time-pos"));
         if !matches!(new, Shuttle::Backward(_)) {
             // Seeks of a backward shuttle must not land after the stop or the forward play.
             self.seeks.clear();
@@ -540,10 +581,10 @@ impl Transport {
                 if !matches!(old, Shuttle::Forward(_)) {
                     let restart = match self.loop_range {
                         Some((a, o)) => {
-                            let at = b.property_f64("time-pos").unwrap_or(a);
-                            at < a || at >= o || self.at_end(b)
+                            let at = playhead().unwrap_or(a);
+                            at < a || at >= o || self.at_end(b, playhead())
                         }
-                        None => self.at_end(b),
+                        None => self.at_end(b, playhead()),
                     };
                     if restart {
                         self.seeks_sent += 1;
@@ -557,7 +598,7 @@ impl Transport {
             Shuttle::Backward(_) => {
                 b.set_property("mute", "yes")?;
                 if !matches!(old, Shuttle::Backward(_)) {
-                    self.back_pos = b.property_f64("time-pos").unwrap_or(0.0);
+                    self.back_pos = playhead().unwrap_or(0.0);
                     self.enter_backward(b)?;
                 }
                 if self.mpv_reverse {
@@ -616,8 +657,8 @@ impl Transport {
         let t = t.max(0.0);
         match self.frame_s {
             Some(fd) => {
-                let frame = (t / fd + 1e-3).floor();
-                (frame * fd - fd / 4.0).max(0.0)
+                let frame = ((t - self.first_frame) / fd + 1e-3).floor();
+                (self.first_frame + frame * fd - fd / 4.0).max(0.0)
             }
             None => t,
         }
@@ -676,13 +717,8 @@ impl Transport {
                 self.next_exact = true;
                 self.seeks.request(0.0);
                 self.pump(b, now)?;
-                // The start is reached: stop there. A rate-limited seek to 0 stays queued.
-                let queued = self.seeks.has_pending();
-                self.set(b, Shuttle::Stopped, now)?;
-                if queued {
-                    self.seeks.request(0.0);
-                }
-                return Ok(());
+                // The start is reached: stop there. This also sends a rate-limited seek to 0.
+                return self.set(b, Shuttle::Stopped, now);
             }
             let aim = self.aim(self.back_pos);
             if self.last_chase != Some(aim) {
@@ -2043,5 +2079,36 @@ mod tests {
             assert_eq!(m.last_set("play-direction"), None);
             assert_eq!(m.last_set("pause").as_deref(), Some("yes"));
         }
+    }
+
+    #[test]
+    fn a_file_of_one_frame_does_not_play() {
+        for (duration, plays) in [(0.04, false), (0.08, true)] {
+            let m = Mock {
+                duration: Some(duration),
+                ..mock()
+            };
+            let mut t = Transport::new();
+            t.file_loaded(&m);
+            t.play(&m, 0.0).unwrap();
+            assert_eq!(t.shuttle().is_playing(), plays, "{duration} s forward");
+            t.pause(&m, 1.0).unwrap();
+            t.press_j(&m, 2.0).unwrap();
+            assert_eq!(t.shuttle().is_playing(), plays, "{duration} s backward");
+        }
+    }
+
+    #[test]
+    fn a_click_aims_at_the_frame_under_it_off_the_grid() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.file_loaded(&m);
+        t.set_first_frame(0.02);
+        // The frames start at 2.02 and 2.06: the target is between the frame before and this one.
+        for (click, start) in [(2.045, 2.02), (2.02, 2.02), (2.0599, 2.02), (2.06, 2.06)] {
+            let aim = t.aim(click);
+            assert!(aim < start && aim > start - 0.04, "{click}: {aim}");
+        }
+        assert_eq!(t.aim(0.0), 0.0);
     }
 }

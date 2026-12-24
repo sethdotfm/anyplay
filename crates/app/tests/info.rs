@@ -871,6 +871,65 @@ fn color_assumed_fault() {
     );
 }
 
+#[test]
+#[ignore = "long"]
+fn analyze_shows_where_a_cut_file_ends() {
+    // The header says 125 frames in 5 s. The media stops near the middle.
+    let file = media_dir().join("truncated.mp4");
+    assert!(file.exists(), "run `cargo xtask gen-media` first");
+    let mut s = real_session();
+    s.open(&file);
+    wait(&mut s, "the probe", |s| {
+        s.media().is_some() && matches!(s.state(), State::Ready { .. })
+    });
+    s.measure_file();
+    wait(&mut s, "the jobs", finished);
+    let v = s.file_view(false);
+    // The cut can also leave out B frames just before the last frame, as a hole of its own.
+    let cuts: Vec<_> = v
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::FramesMissingInFile)
+        .collect();
+    let last = cuts.last().expect("an event at the end of the media");
+    assert!((1.0..4.0).contains(&last.start), "{cuts:?}");
+    let rest = (5.0 - last.start) * 25.0;
+    let frames = last.data.frames.unwrap();
+    assert!((frames as f64 - rest).abs() < 6.0, "{cuts:?}");
+    let total: u64 = cuts.iter().filter_map(|e| e.data.frames).sum();
+    assert_eq!(v.tabs.video.file_missing_frames, Some(total));
+    s.close();
+    s.wait_released(Duration::from_secs(2));
+}
+
+#[test]
+#[ignore = "long"]
+fn a_seek_past_the_end_of_the_media_marks_the_error_in_the_media() {
+    // The media stops near 2.6 s of 5 s, in the middle of a frame.
+    let file = media_dir().join("truncated.mp4");
+    assert!(file.exists(), "run `cargo xtask gen-media` first");
+    let mut s = real_session();
+    s.open(&file);
+    wait(&mut s, "the probe", |s| {
+        s.media().is_some() && matches!(s.state(), State::Ready { .. })
+    });
+    s.command(anyplay_app::transport::Cmd::SeekTo(4.5), 1.0);
+    wait(&mut s, "the last frame", |s| {
+        (1.0..4.0).contains(&s.transport().position)
+    });
+    let end = s.transport().position;
+    let errors: Vec<_> = s
+        .file_view(false)
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::DecodeError)
+        .map(|e| e.start)
+        .collect();
+    assert_eq!(errors, [end], "one mark, on the last frame");
+    s.close();
+    s.wait_released(Duration::from_secs(2));
+}
+
 /// A short file with tagged color and a quiet tone, made with a bounded ffmpeg run.
 fn make_normal_file() -> PathBuf {
     use anyplay_jobs::{CancelToken, JobSpec, run_job};

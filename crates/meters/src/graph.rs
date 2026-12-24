@@ -126,6 +126,10 @@ pub struct TapGraph {
 pub(crate) const ASTATS: &str = "astats=metadata=1:reset=1:measure_perchannel=Peak_level+RMS_level+Flat_factor+Peak_count:measure_overall=none";
 pub(crate) const EBUR128: &str = "ebur128=metadata=1:peak=true";
 
+/// The loudness stage of the tap. `ebur128` gives only the highest true peak since it started, so
+/// levels at 192 kHz (what its own true peak uses) give the true peak of each record.
+const EBUR128_TAP: &str = "ebur128=metadata=1,aresample=192000,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none";
+
 pub(crate) fn ametadata(target: &TapTarget) -> String {
     format!("ametadata=mode=print:file={}", target.escaped())
 }
@@ -142,7 +146,9 @@ pub fn build_lavfi_complex(
     tracks: &[AudioTrack],
     targets: &TapTargets,
 ) -> Result<TapGraph, GraphError> {
-    build_graph(tracks, targets, &GraphShape::mpv())
+    let mut graph = build_graph(tracks, targets, &GraphShape::mpv())?;
+    graph.lavfi_complex = graph.lavfi_complex.replace(EBUR128, EBUR128_TAP);
+    Ok(graph)
 }
 
 /// What differs between the mpv tap and the loudness scan in ffmpeg.
@@ -427,7 +433,8 @@ pub fn pan_filter(monitor: &Monitor, channels: u32) -> String {
 
 /// The `af` value: the monitor mix, plus a loudness branch of the routes alone when `loudness`
 /// has a target. The branch reads the routes from the merged stream, so solo and mute do not
-/// change it and it matches the scan (SPEC section 6.2). Pass it to mpv as an argument
+/// change it and it matches the scan (SPEC section 6.2). It is a filter of its own, so mpv keeps it
+/// running when only solo or mute changes. Pass it to mpv as an argument
 /// (`mpv_command` with `af set`), not through the command-string parser, which treats
 /// backslashes itself.
 pub fn af_string(monitor: &Monitor, channels: u32, loudness: Option<&TapTarget>) -> String {
@@ -440,9 +447,9 @@ pub fn af_string(monitor: &Monitor, channels: u32, loudness: Option<&TapTarget>)
                 mute: BTreeSet::new(),
             };
             format!(
-                "lavfi=[asplit[a][b];[b]{},{};[a]{pan}]",
+                "lavfi=[asplit[a][b];[b]{},{};[a]anull],lavfi=[{pan}]",
                 pan_filter(&routes_only, channels),
-                measure(EBUR128, t)
+                measure(EBUR128_TAP, t)
             )
         }
         None => format!("lavfi=[{pan}]"),
@@ -749,8 +756,8 @@ mod tests {
         let g = build_lavfi_complex(&tracks, &targets(4)).unwrap();
         let s = &g.lavfi_complex;
         assert!(s.starts_with(
-            "[aid1]asplit[a1][b1];[b1]ebur128=metadata=1:peak=true,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9100,anullsink;\
-             [aid2]asplit[a2][b2];[b2]ebur128=metadata=1:peak=true,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9101,anullsink;"
+            "[aid1]asplit[a1][b1];[b1]ebur128=metadata=1,aresample=192000,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9100,anullsink;\
+             [aid2]asplit[a2][b2];[b2]ebur128=metadata=1,aresample=192000,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9101,anullsink;"
         ), "{s}");
         assert!(
             s.contains("[aid3]pan=FL|c0=c0[m3];[aid4]pan=FL|c0=c0[m4];[a1][a2][m3][m4]amerge=inputs=4,asplit[ao][t];[t]astats="),
@@ -799,7 +806,7 @@ mod tests {
         assert!(!g.lavfi_complex.contains("amerge"));
         assert!(
             g.lavfi_complex
-                .starts_with("[aid1]asplit[a1][b1];[b1]ebur128=metadata=1:peak=true,ametadata=")
+                .starts_with("[aid1]asplit[a1][b1];[b1]ebur128=metadata=1,aresample=192000,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,ametadata=")
         );
         assert!(g.lavfi_complex.contains("[a1]asplit[ao][t];[t]astats="));
         assert_eq!(g.channels, 6);
@@ -945,13 +952,13 @@ mod tests {
         assert_eq!(af_string(&m, 16, None), "lavfi=[pan=stereo|c0=c0|c1=c1]");
         assert_eq!(
             af_string(&m, 16, Some(&TapTarget::Udp(9200))),
-            "lavfi=[asplit[a][b];[b]pan=stereo|c0=c0|c1=c1,ebur128=metadata=1:peak=true,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9200,anullsink;[a]pan=stereo|c0=c0|c1=c1]"
+            "lavfi=[asplit[a][b];[b]pan=stereo|c0=c0|c1=c1,ebur128=metadata=1,aresample=192000,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9200,anullsink;[a]anull],lavfi=[pan=stereo|c0=c0|c1=c1]"
         );
         // Solo and mute change what is heard, not what is measured.
         let m = monitor((3, 4), &[7], &[3]);
         let af = af_string(&m, 16, Some(&TapTarget::Udp(9200)));
         assert!(af.contains("[b]pan=stereo|c0=c2|c1=c3,ebur128"), "{af}");
-        assert!(af.ends_with("[a]pan=stereo|c0=c6|c1=c6]"), "{af}");
+        assert!(af.ends_with(",lavfi=[pan=stereo|c0=c6|c1=c6]"), "{af}");
     }
 
     #[test]

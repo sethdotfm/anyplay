@@ -49,6 +49,8 @@ pub struct MpvPlayer {
     /// Open from the tap start until mpv has settled after the seek that follows it.
     tap_settle: Option<TapSettle>,
     ballistics: anyplay_meters::model::Ballistics,
+    /// The meters moved at the last tick, so a stop still gets its last values.
+    meters_ran: bool,
     loaded_due: bool,
     /// Held until the render context exists.
     pending_load: Option<PathBuf>,
@@ -89,6 +91,8 @@ pub struct MpvPlayer {
     captions_shown: bool,
     /// The selected track is new, and nothing has read its cue under the playhead yet.
     captions_unread: bool,
+    /// Faults from this index came during a seek, and if mpv has ended that seek.
+    seek_faults: Option<(usize, bool)>,
 }
 
 const MAX_FAULTS: usize = 200;
@@ -295,6 +299,7 @@ impl MpvPlayer {
             tap_due: false,
             tap_settle: None,
             ballistics: Default::default(),
+            meters_ran: false,
             loaded_due: false,
             pending_load: None,
             transport: Transport::new(),
@@ -322,6 +327,7 @@ impl MpvPlayer {
             caption_sid: None,
             captions_shown: false,
             captions_unread: false,
+            seek_faults: None,
         })
     }
 
@@ -381,6 +387,8 @@ impl MpvPlayer {
             t.set_ballistics(self.ballistics);
         }
         self.tapped = tracks.to_vec();
+        // The new graph selected the caption track again.
+        self.captions_unread |= self.caption_sid.is_some();
         self.sync_audio();
         self.restart_decoding();
     }
@@ -410,6 +418,24 @@ impl MpvPlayer {
                 last: now,
                 seek_seen: false,
             });
+        }
+    }
+
+    /// During a seek `time-pos` is the target, which can be past the end of a cut file. The first
+    /// position after the seek is the frame on screen: a fault from the seek is not after it.
+    fn place_seek_faults(&mut self, ev: &Event) {
+        match (ev, self.seek_faults) {
+            (Event::Seek, _) => self.seek_faults = Some((self.faults.len(), false)),
+            (Event::PlaybackRestart, Some((first, _))) => self.seek_faults = Some((first, true)),
+            (Event::Property { name, value }, Some((first, true))) if name == "time-pos" => {
+                if let Some(pos) = value.as_f64() {
+                    for f in self.faults.iter_mut().skip(first) {
+                        f.time = f.time.min(pos.max(0.0));
+                    }
+                    self.seek_faults = None;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -476,9 +502,12 @@ impl MpvPlayer {
         watched_audio_position(&self.core)
     }
 
-    /// Audio is on only for forward play up to 2x, and the meters follow.
+    /// Audio is on only for forward play up to 2x, and the meters follow. A stop keeps them on:
+    /// mpv has measured the sound after the playhead and does not measure it again at play.
     fn sync_audio(&mut self) {
-        let on = self.live.is_some() || self.transport.audio_on();
+        let on = self.live.is_some()
+            || !self.transport.shuttle().is_playing()
+            || self.transport.audio_on();
         let pts = self.audio_pts().unwrap_or(0.0);
         if let Some(t) = self.tap.as_mut() {
             t.set_audio_on(on, pts);
@@ -546,6 +575,7 @@ impl Player for MpvPlayer {
             out.push(PlayerEvent::LoadFailed(reason));
         }
         let now = self.t0.elapsed().as_secs_f64();
+        let mut settled = false;
         while let Some(ev) = self.core.next_event(Duration::ZERO) {
             if self.live.is_none() {
                 // FileLoaded reads `container-fps`, which blocks until the first frame is drawn.
@@ -610,6 +640,7 @@ impl Player for MpvPlayer {
                     },
                 });
             }
+            self.place_seek_faults(&ev);
             match ev {
                 Event::FileLoaded => self.tap_due = true,
                 Event::Property {
@@ -626,12 +657,14 @@ impl Player for MpvPlayer {
                         self.captions = list;
                     }
                 }
-                Event::PlaybackRestart => {
-                    // A seek settled: frames of the old position are stale.
-                    let pts = watched_audio_position(&self.core).unwrap_or(0.0);
+                Event::Seek => {
+                    settled = false;
                     if let Some(t) = self.tap.as_mut() {
-                        t.seek(pts);
+                        t.seek_begins();
                     }
+                }
+                Event::PlaybackRestart => {
+                    settled = true;
                     // mpv sends it after the first frame of a load that starts paused.
                     if self.tap_due {
                         self.tap_due = false;
@@ -668,6 +701,14 @@ impl Player for MpvPlayer {
                     out.push(PlayerEvent::PlaybackFailed(reason))
                 }
                 _ => {}
+            }
+        }
+        // After the loop: the new position comes behind the event.
+        if settled && let Some(t) = self.tap.as_mut() {
+            let pts = watched_audio_position(&self.core).unwrap_or(0.0);
+            let moved = t.seek(pts);
+            if moved && self.live.is_none() && !self.transport.shuttle().is_playing() {
+                t.clear_bars();
             }
         }
         self.refill_captions();
@@ -710,6 +751,14 @@ impl Player for MpvPlayer {
 
     fn set_gop(&mut self, seconds: Option<f64>) {
         self.transport.set_gop(seconds);
+    }
+
+    fn set_first_frame(&mut self, seconds: f64) {
+        self.transport.set_first_frame(seconds);
+    }
+
+    fn start_time(&self) -> Option<f64> {
+        self.core.watched_f64("demuxer-start-time")
     }
 
     fn set_lut(&mut self, path: Option<&std::path::Path>) {
@@ -790,9 +839,17 @@ impl Player for MpvPlayer {
             self.rate.update(now, shown, target, judged);
             self.transport.shuttle().is_playing()
         };
-        let pts = self.audio_pts();
+        let mut pts = self.audio_pts();
+        // At the end of the file the position stops at the last frame, before the last values.
+        if !playing && self.meters_ran && self.core.watched_bool("eof-reached") == Some(true) {
+            pts = Some(f64::INFINITY);
+        }
+        let ran = std::mem::replace(&mut self.meters_ran, playing);
         match self.tap.as_mut() {
-            Some(tap) => step_meters(tap, playing, now, pts),
+            Some(tap) => {
+                let waits = !playing && tap.waits_for_place(now);
+                step_meters(tap, playing || ran || waits, now, pts) && (playing || waits)
+            }
             None => false,
         }
     }
@@ -827,6 +884,10 @@ impl Player for MpvPlayer {
 
     fn audio_pts(&self) -> Option<f64> {
         self.tap.as_ref()?.displayed_pts()
+    }
+
+    fn loudness_from(&self) -> Option<f64> {
+        self.tap.as_ref()?.loudness_from()
     }
 
     fn caption_text(&self) -> Option<String> {
@@ -910,10 +971,11 @@ impl Player for MpvPlayer {
             self.set_track(pick);
             return;
         }
+        let pts = watched_audio_position(&self.core).unwrap_or(0.0);
         let Some(tap) = self.tap.as_mut() else { return };
         match cmd {
             AudioCmd::SetMonitor(m) => {
-                if let Err(e) = tap.set_monitor(&self.core, m) {
+                if let Err(e) = tap.set_monitor(&self.core, m, pts) {
                     eprintln!("monitor: {e}");
                 }
             }
@@ -921,12 +983,7 @@ impl Player for MpvPlayer {
             AudioCmd::SetBallistics(b) => tap.set_ballistics(b),
             AudioCmd::Reset => tap.reset(),
             AudioCmd::ClearClip(ch) => tap.clear_clip(ch),
-            AudioCmd::RestartLoudness => {
-                let pts = watched_audio_position(&self.core).unwrap_or(0.0);
-                if let Err(e) = tap.restart_loudness(&self.core, pts) {
-                    eprintln!("loudness: {e}");
-                }
-            }
+            AudioCmd::RestartLoudness => tap.restart_loudness(pts),
         }
     }
 

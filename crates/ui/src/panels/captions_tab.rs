@@ -73,7 +73,7 @@ fn state_id() -> Id {
 /// The time to seek to for a cue: the first frame that shows it.
 pub fn seek_time(start: f64, t: &Transport) -> f64 {
     let at = match t.frame_rate.filter(|f| *f > 0.0) {
-        Some(fps) => (start * fps - 1e-3).ceil().max(0.0) / fps,
+        Some(fps) => t.first_frame + ((start - t.first_frame) * fps - 1e-3).ceil().max(0.0) / fps,
         None => start,
     };
     if t.duration > 0.0 {

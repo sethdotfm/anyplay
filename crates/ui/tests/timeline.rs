@@ -1611,3 +1611,64 @@ fn ruler_marks_an_approximate_timecode() {
     let all = ruler_labels(&t);
     assert!(all.iter().all(|l| !l.starts_with('~')), "{all:?}");
 }
+
+/// The boxes of the marks are kept between frames, so new events, a new length and a new track
+/// must each give what a first draw gives.
+#[test]
+fn marks_follow_the_events_and_the_track() {
+    let clips = |n: usize| -> Vec<FaultEvent> {
+        (0..n)
+            .map(|i| event(EventKind::Clip, &[2], 5.0 * i as f64, None))
+            .collect()
+    };
+    let mut h = line(with_events(clips(3)), W1440);
+    let mut same_as_new = |vm: ViewModel, size: [f32; 2]| {
+        h.state_mut().vm = vm.clone();
+        h.set_size(vec2(size[0], size[1]));
+        h.run();
+        let kept = mark_rects(&h, size, theme::LAMP_ERROR);
+        assert!(!kept.is_empty());
+        assert_eq!(kept, mark_rects(&line(vm, size), size, theme::LAMP_ERROR));
+        kept.len()
+    };
+    assert_eq!(same_as_new(with_events(clips(3)), W1440), 3);
+    assert_eq!(same_as_new(with_events(clips(5)), W1440), 5);
+    let mut moved = with_events(clips(5));
+    moved.events[4].start = 100.0;
+    assert_eq!(same_as_new(moved.clone(), W1440), 5);
+    moved.transport.duration = 240.0;
+    assert_eq!(same_as_new(moved.clone(), W1440), 5);
+    assert_eq!(same_as_new(moved, [1280.0, 720.0]), 5);
+}
+
+/// The picture starts 3 s after the sound, so frame 0 is at 3 s.
+#[test]
+fn a_late_picture_counts_from_its_first_frame() {
+    let t = Transport {
+        position: 3.0,
+        first_frame: 3.0,
+        ..framed(25.0, "01:00:00:00", 7.0)
+    };
+    assert_eq!(timeline::timecode_at(&t, 3.0), "01:00:00:00");
+    assert_eq!(timeline::timecode_at(&t, 4.04), "01:00:01:01");
+    assert_eq!(timeline::frame_timecode_at(&t, 7.0), "01:00:03:24");
+    // Nothing is on screen before the first frame.
+    assert_eq!(timeline::timecode_at(&t, 1.0), "01:00:00:00");
+    let r = timeline::ruler(&t, timeline::MAX_TICKS);
+    assert!(!r.majors.is_empty());
+    for (s, _) in &r.majors {
+        assert!(*s >= 3.0, "{:?}", r.majors);
+        let tc = timeline::timecode_at(&t, *s);
+        if r.step >= 1.0 {
+            assert!(tc.ends_with(":00"), "{tc} at {s}");
+        }
+    }
+    let typed = |text: &str| parse_point(&t, &Range::default(), Point::In, text);
+    for text in ["01:00:01:00", "+25", "25f"] {
+        match typed(text) {
+            Ok(Act::SetIn(s)) => assert!((s - 4.0).abs() < 1e-9, "{text}: {s}"),
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+    assert_eq!(typed("00:59:59:00"), Err(Refusal::BeforeFile));
+}

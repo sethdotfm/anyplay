@@ -215,6 +215,10 @@ pub trait Player {
     fn audio_pts(&self) -> Option<f64> {
         None
     }
+    /// The stream time where INTEGRATED and TRUE PEAK start. `None` while they count from the open.
+    fn loudness_from(&self) -> Option<f64> {
+        None
+    }
     /// The text of the cue on screen now, for the checks of the captions.
     fn caption_text(&self) -> Option<String> {
         None
@@ -251,6 +255,12 @@ pub trait Player {
     fn keep_alpha(&mut self) {}
     /// Seconds between two keyframes of the open file, for backward play. `None` when not known.
     fn set_gop(&mut self, _seconds: Option<f64>) {}
+    /// Seconds of frame 0, so that a seek lands on the frame it names.
+    fn set_first_frame(&mut self, _seconds: f64) {}
+    /// Seconds of the container that are 0 on the player's clock. `None` when it does not say.
+    fn start_time(&self) -> Option<f64> {
+        None
+    }
     /// The LUT file for the picture, or none. The LUT is a view aid: only the picture changes.
     fn set_lut(&mut self, _path: Option<&std::path::Path>) {}
     /// Zoom (1 is fit) and the video point at the middle of the view, 0 to 1 on each axis.
@@ -353,6 +363,7 @@ pub struct Session {
     releasing: Vec<JoinHandle<()>>,
     /// What the timecode readout knows about the open file. Reset by each open.
     pub time: TimeBase,
+    first_shown: FirstShown,
     /// The mode row's state.
     pub audio: AudioState,
     tools: Arc<dyn Tools>,
@@ -479,6 +490,17 @@ pub struct FileView {
     pub analyzed_track: Option<String>,
 }
 
+/// The header probe analyzes this much of the file. A picture that starts later has no start time
+/// of its own: ffprobe gives it the container's.
+const HEADER_REACH_S: f64 = 1.0;
+
+/// Where the player stands before the first transport command: on the first picture.
+#[derive(Default)]
+struct FirstShown {
+    at: Option<f64>,
+    moved: bool,
+}
+
 fn classify(path: &Path) -> Option<Failure> {
     match std::fs::metadata(path) {
         Ok(m) if m.is_dir() => Some(Failure::new(FailKind::CannotPlay, "this is a folder")),
@@ -510,6 +532,7 @@ impl Session {
             first_frame: None,
             releasing: Vec::new(),
             time: TimeBase::default(),
+            first_shown: FirstShown::default(),
             audio: AudioState::default(),
             tools,
             wake,
@@ -630,6 +653,7 @@ impl Session {
             && !self.is_still()
             && let Some(p) = self.player.as_mut()
         {
+            self.first_shown.moved = true;
             p.command(cmd, now);
             // A pause is not a stop that needs a check, and a play can end before the next poll.
             let t = p.transport();
@@ -791,7 +815,9 @@ impl Session {
         self.send_monitor(monitor);
         self.audio.reset();
         self.drops.reset();
+        self.range_loudness = RangeLoudness::default();
         if let Some(p) = self.player.as_mut() {
+            p.audio_command(AudioCmd::RestartLoudness);
             p.audio_command(AudioCmd::Reset);
         }
     }
@@ -896,6 +922,23 @@ impl Session {
                 from
             }
         });
+        // The player also starts to count at a change of the routes. The sound is not exactly at
+        // the playhead, so a start near the playhead's own keeps the time of the frame.
+        const SAME_START_S: f64 = 0.2;
+        // In live mode the first meter value ties the stream time to the clock.
+        let counted = (self.player.as_ref())
+            .filter(|p| !live || p.audio_pts().is_some())
+            .and_then(|p| p.loudness_from());
+        if let (None, Some(start), Some(from)) = (span, counted, view.loudness.counted_from) {
+            let start = if live {
+                self.live.clock.at_stream(start)
+            } else {
+                start
+            };
+            if (start - from).abs() > SAME_START_S {
+                view.loudness.counted_from = Some(start);
+            }
+        }
         view
     }
 
@@ -980,6 +1023,7 @@ impl Session {
         self.tracks = ActiveTracks::default();
         self.first_frame = None;
         self.time = TimeBase::default();
+        self.first_shown = FirstShown::default();
         self.audio.clear();
         self.forget_file();
         self.transient.clear();
@@ -1154,6 +1198,7 @@ impl Session {
         changed |= self.poll_listing();
         changed |= self.cues.poll();
         changed |= self.poll_player();
+        self.sync_first_frame();
         changed |= self.check_reading();
         changed | self.check_opening(Instant::now())
     }
@@ -1175,6 +1220,8 @@ impl Session {
                             .clock
                             .start(self.live.stream.is_some().then_some(clock));
                         self.state = State::Live(LiveState::Ready);
+                        // A stream that connects again has a new player with the default mix.
+                        self.send_monitor(self.audio.monitor().cloned());
                         if let Some(s) = self.live.stream.as_mut() {
                             s.playing(clock);
                         }
@@ -1224,6 +1271,54 @@ impl Session {
             }
         }
         changed
+    }
+
+    /// Seconds of the container that the player calls 0. mpv and ffprobe can differ here: in
+    /// Matroska mpv takes the first block, which need not be the earliest one.
+    fn clock_base(&self) -> f64 {
+        self.player
+            .as_ref()
+            .and_then(|p| p.start_time())
+            .or_else(|| self.media.as_ref()?.container.start_time_secs)
+            .unwrap_or(0.0)
+    }
+
+    /// Frame 0 in player time, for the readout. The scan knows it exactly; until then it is the
+    /// header's start of the picture track, so ANALYZE does not move the readout.
+    fn sync_first_frame(&mut self) {
+        if self.is_live() {
+            return;
+        }
+        if !self.first_shown.moved
+            && matches!(self.state, State::Ready { .. })
+            && let Some(p) = &self.player
+        {
+            // The start of the meters can leave the player one frame further, so the earliest counts.
+            let at = p.transport().position;
+            if at >= HEADER_REACH_S {
+                self.first_shown.at = Some(self.first_shown.at.map_or(at, |t| t.min(at)));
+            }
+        }
+        let scanned = self
+            .time
+            .scan_times
+            .as_ref()
+            .and_then(|t| t.first().copied());
+        let first = scanned.or_else(|| self.header_first_frame()).unwrap_or(0.0);
+        if first != self.time.first_frame_secs {
+            self.time.first_frame_secs = first;
+            if let Some(p) = self.player.as_mut() {
+                p.set_first_frame(first);
+            }
+        }
+    }
+
+    fn header_first_frame(&self) -> Option<f64> {
+        let media = self.media.as_ref()?;
+        let start = media.picture_tracks().next()?.start_time_secs?;
+        let no_start = media.container.start_time_secs == Some(start);
+        let shown = self.first_shown.at.filter(|_| no_start);
+        Some(shown.unwrap_or(start - self.clock_base()))
     }
 
     /// The first frame and the header probe come in either order, so each of them calls this.
@@ -1298,12 +1393,7 @@ impl Session {
             self.scan_applied = true;
             changed = true;
             self.time.vfr = info::vfr(self.media.as_ref(), Some(&scan));
-            // mpv's times start at 0, ffprobe's at the container's start time.
-            let base = self
-                .media
-                .as_ref()
-                .and_then(|m| m.container.start_time_secs)
-                .unwrap_or(0.0);
+            let base = self.clock_base();
             let video = scan.video_tracks().next().and_then(|t| t.video.as_ref());
             if let Some(p) = self.player.as_mut() {
                 p.set_gop(video.and_then(gop_secs));
@@ -1901,6 +1991,7 @@ impl Session {
         self.live.stream = None;
         self.first_frame = None;
         self.time = TimeBase::default();
+        self.first_shown = FirstShown::default();
         self.audio.clear();
         self.forget_file();
         self.transient.clear();

@@ -57,7 +57,9 @@ fn live_reading(tag: &str, db: f64, format: &str, rate: u32) -> Reading {
     let inner = af
         .strip_prefix("lavfi=[")
         .and_then(|s| s.strip_suffix(']'))
-        .expect("lavfi af");
+        .expect("lavfi af")
+        // mpv runs the measuring and the mix as two filters in a row.
+        .replace("],lavfi=[", ",");
     let graph = format!(
         "{};[ao]{inner}[out]",
         tap.lavfi_complex.replace("[aid1]", "[0:a]")
@@ -91,7 +93,7 @@ fn live_reading(tag: &str, db: f64, format: &str, rate: u32) -> Reading {
     let text = std::fs::read(&loudness).expect("loudness file");
     let mut take = |f: &anyplay_meters::parse::TapFrame| {
         if let Some(l) = f.loudness {
-            tp = tp.max(l.true_peak_dbtp);
+            tp = tp.max(f.channels()[0].peak_db);
             m = l.momentary_lufs;
             i = l.integrated_lufs;
         }

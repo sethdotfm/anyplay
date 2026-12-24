@@ -214,7 +214,7 @@ pub(super) fn hover_lines(t: &Transport, cue: &Cue) -> [String; 2] {
         ];
     };
     // A frame shows the cue from its start time on, and not at the end time.
-    let first_at = |s: f64| (s * f.rate - 1e-3).ceil() as i64;
+    let first_at = |s: f64| (f.place(s) - 1e-3).ceil() as i64;
     let first = f.shown_index(f.seconds_of(first_at(cue.start)), t.duration);
     let last = f
         .shown_index(f.seconds_of(first_at(cue.end) - 1), t.duration)

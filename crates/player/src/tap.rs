@@ -6,6 +6,10 @@
 //! parser, which treats backslashes itself. Only frames of the levels stream go to
 //! `MeterModel::push_frame`. Loudness frames wait in their own queues and apply at the same
 //! `audio-pts`.
+//!
+//! A seek: mpv says when it begins and when it has settled. By then the first values of the new
+//! place are here already, so each stream keeps its newest values and gives them again to the
+//! filter of the new place.
 
 use crate::core::{Core, Error};
 use anyplay_meters::graph::{
@@ -13,7 +17,7 @@ use anyplay_meters::graph::{
     monitor_source,
 };
 use anyplay_meters::model::MeterModel;
-use anyplay_meters::parse::{Loudness, LoudnessSource, TapFrame};
+use anyplay_meters::parse::{GATED_FLOOR_LUFS, Loudness, LoudnessSource, TapFrame};
 use anyplay_meters::pipe::{ReaderStats, TapReader};
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -157,20 +161,201 @@ pub struct TapStats {
     pub min_pts_since_seek: Option<f64>,
 }
 
+/// The newest frames of one stage since mpv built it. A seek builds each stage again, and its
+/// frame counter then starts at 0.
 #[derive(Default)]
+struct Recent {
+    frames: VecDeque<TapFrame>,
+    /// Frames up to this counter value belong to the stage that a new `af` replaced.
+    replaced: Option<u64>,
+}
+
+impl Recent {
+    /// About 5 s of levels: far more than the 0.2 to 0.6 s that the tap leads the sound by.
+    const KEEP: usize = 256;
+
+    /// False for a frame of a replaced stage.
+    fn push(&mut self, f: &TapFrame) -> bool {
+        if self.replaced.is_some_and(|last| f.frame > last) {
+            self.replaced = Some(f.frame);
+            return false;
+        }
+        self.replaced = None;
+        if self.frames.back().is_some_and(|b| f.frame <= b.frame) {
+            self.frames.clear();
+        }
+        if self.frames.len() >= Self::KEEP {
+            self.frames.pop_front();
+        }
+        self.frames.push_back(*f);
+        true
+    }
+
+    /// The stage is replaced now: what it still sends is of the old mix.
+    fn replace(&mut self) {
+        self.replaced = self.frames.back().map(|f| f.frame).or(self.replaced);
+        self.frames.clear();
+    }
+}
+
+/// Integrated loudness and true peak from a start that can move without a restart of the stage.
+/// The momentary loudness of a record is the loudness of one gating block of ITU-R BS.1770: 400 ms,
+/// a new one each 100 ms.
+struct Count {
+    /// Seconds of the stream. `None` counts everything.
+    from: Option<f64>,
+    /// The last record that counts, so that a record that comes again does not count twice.
+    to: Option<f64>,
+    /// Blocks for each `BIN_LU` above the absolute gate.
+    blocks: Vec<u32>,
+    integrated_lufs: f32,
+    true_peak_dbtp: f32,
+}
+
+impl Count {
+    const BIN_LU: f64 = 0.01;
+    const TOP_LUFS: f64 = 20.0;
+    const RELATIVE_GATE_LU: f64 = -10.0;
+    /// Seconds in a record.
+    const RECORD_S: f64 = 0.1;
+    /// A record gives the block that ends with it, so the block starts this long before it.
+    const BLOCK_BEFORE_S: f64 = 0.3;
+
+    fn new(from: Option<f64>) -> Self {
+        Count {
+            from,
+            to: None,
+            blocks: Vec::new(),
+            integrated_lufs: f32::NEG_INFINITY,
+            true_peak_dbtp: f32::NEG_INFINITY,
+        }
+    }
+
+    fn add(&mut self, pts: f64, momentary_lufs: f32, peak_db: f32) {
+        // The nearest record: the start can be anywhere in one.
+        let half = Self::RECORD_S / 2.0;
+        if self.to.is_some_and(|to| pts < to + half) {
+            return;
+        }
+        self.to = Some(pts);
+        let from = self.from.unwrap_or(f64::NEG_INFINITY);
+        if pts >= from - half {
+            self.true_peak_dbtp = self.true_peak_dbtp.max(peak_db);
+        }
+        let gate = f64::from(GATED_FLOOR_LUFS);
+        let m = f64::from(momentary_lufs);
+        if pts - Self::BLOCK_BEFORE_S < from - half || m.is_nan() || m < gate {
+            return;
+        }
+        let bins = ((Self::TOP_LUFS - gate) / Self::BIN_LU) as usize;
+        self.blocks.resize(bins, 0);
+        self.blocks[(((m - gate) / Self::BIN_LU) as usize).min(bins - 1)] += 1;
+        let level = |i: usize| gate + (i as f64 + 0.5) * Self::BIN_LU;
+        let mean = |first: usize| {
+            let (mut n, mut sum) = (0.0, 0.0);
+            for (i, &c) in self
+                .blocks
+                .iter()
+                .enumerate()
+                .skip(first)
+                .filter(|b| *b.1 > 0)
+            {
+                n += f64::from(c);
+                sum += f64::from(c) * 10f64.powf(level(i) / 10.0);
+            }
+            10.0 * (sum / n).log10()
+        };
+        let relative = ((mean(0) + Self::RELATIVE_GATE_LU - gate) / Self::BIN_LU).max(0.0);
+        self.integrated_lufs = mean(relative as usize) as f32;
+    }
+}
+
 struct LoudnessLane {
     filter: StreamFilter,
+    recent: Recent,
     queue: VecDeque<(f64, Loudness)>,
     shown: Option<Loudness>,
+    /// Pts of the reading in `shown`.
+    shown_pts: f64,
+    count: Count,
+}
+
+impl Default for LoudnessLane {
+    fn default() -> Self {
+        LoudnessLane {
+            filter: StreamFilter::default(),
+            recent: Recent::default(),
+            queue: VecDeque::new(),
+            shown: None,
+            shown_pts: f64::NEG_INFINITY,
+            count: Count::new(None),
+        }
+    }
 }
 
 impl LoudnessLane {
-    fn clear_queue(&mut self, target: f64) {
+    /// After the last record of a sound, its windows are empty at these times. The rest of 0.1 s is
+    /// for records that come late.
+    const MOMENTARY_ENDS_S: f64 = 0.6;
+    const SHORT_TERM_ENDS_S: f64 = 3.2;
+
+    fn clear(&mut self) {
         self.queue.clear();
-        // The graph restarts on a seek, so the old reading is not the new position's.
         self.shown = None;
-        self.filter.seek(target);
     }
+
+    fn count_from(&mut self, pts: f64) {
+        self.count = Count::new(Some(pts));
+        if let Some(l) = self.shown.as_mut() {
+            l.integrated_lufs = f32::NEG_INFINITY;
+            l.true_peak_dbtp = f32::NEG_INFINITY;
+        }
+    }
+
+    /// Takes a record that passed `recent`, when its time belongs to this place.
+    fn take(&mut self, f: &TapFrame) {
+        let Some(mut l) = f.loudness else { return };
+        if self.filter.accept(f.pts_time) {
+            // The stage has true peaks of this record alone, as levels at four times the rate.
+            l.true_peak_dbtp = f
+                .channels()
+                .iter()
+                .fold(f32::NEG_INFINITY, |p, c| p.max(c.peak_db));
+            self.queue.push_back((f.pts_time, l));
+        }
+    }
+
+    fn apply(&mut self, pts: f64) {
+        while self.queue.front().is_some_and(|(p, _)| *p <= pts) {
+            let Some((p, mut l)) = self.queue.pop_front() else {
+                break;
+            };
+            self.count.add(p, l.momentary_lufs, l.true_peak_dbtp);
+            l.integrated_lufs = self.count.integrated_lufs;
+            l.true_peak_dbtp = self.count.true_peak_dbtp;
+            self.shown = Some(l);
+            self.shown_pts = p;
+        }
+        // Infinity asks for all records at the end of the file, and is not a time.
+        if let Some(l) = self.shown.as_mut().filter(|_| pts.is_finite()) {
+            if pts > self.shown_pts + Self::MOMENTARY_ENDS_S {
+                l.momentary_lufs = f32::NEG_INFINITY;
+            }
+            if pts > self.shown_pts + Self::SHORT_TERM_ENDS_S {
+                l.short_term_lufs = f32::NEG_INFINITY;
+            }
+        }
+    }
+}
+
+/// The place that playback has now, for the streams of the tap.
+#[derive(Clone, Copy, Debug, Default)]
+struct Place {
+    target: f64,
+    /// Monotonic seconds of the first update here.
+    since: Option<f64>,
+    /// Where the sound was when the last seek began.
+    left: Option<f64>,
 }
 
 pub struct TapSession {
@@ -185,7 +370,15 @@ pub struct TapSession {
     source: LoudnessSource,
     lanes: HashMap<LoudnessSource, LoudnessLane>,
     levels_filter: StreamFilter,
+    levels_recent: Recent,
     audio_on: bool,
+    /// mpv seeks: values wait in `Recent` until it says where playback goes on.
+    seeking: bool,
+    place: Place,
+    /// The sound position of the last update.
+    at: Option<f64>,
+    /// The `af` that mpv has.
+    af: String,
     scratch: Vec<TapFrame>,
     /// Pts of the frames in the model's queue, in step with it.
     queued_pts: VecDeque<f64>,
@@ -244,7 +437,7 @@ impl TapSession {
 
         let monitor = Monitor::default_for(graph.channels);
         let source = monitor_source(&monitor, tracks);
-        let session = TapSession {
+        let mut session = TapSession {
             model: MeterModel::new(graph.channels as usize),
             graph,
             tracks: tracks.to_vec(),
@@ -255,7 +448,12 @@ impl TapSession {
             source,
             lanes: HashMap::new(),
             levels_filter: StreamFilter::default(),
+            levels_recent: Recent::default(),
             audio_on: true,
+            seeking: false,
+            place: Place::default(),
+            at: None,
+            af: String::new(),
             scratch: Vec::with_capacity(256),
             queued_pts: VecDeque::new(),
             displayed_pts: None,
@@ -263,7 +461,7 @@ impl TapSession {
             discarded: 0,
             min_pts_since_seek: None,
         };
-        core.set_property("lavfi-complex", &session.graph.lavfi_complex)?;
+        set_graph(core, &session.graph.lavfi_complex)?;
         session.apply_monitor(core)?;
         Ok(session)
     }
@@ -272,13 +470,15 @@ impl TapSession {
         (self.source == LoudnessSource::Pair).then(|| self.pair_reader.target())
     }
 
-    fn apply_monitor(&self, core: &Core) -> Result<(), Error> {
+    fn apply_monitor(&mut self, core: &Core) -> Result<(), Error> {
         let af = af_string(
             &self.monitor,
             self.graph.channels,
             self.pair_target().as_ref(),
         );
-        core.command(&["af", "set", &af])
+        core.command(&["af", "set", &af])?;
+        self.af = af;
+        Ok(())
     }
 
     /// Channels that the meters show.
@@ -304,16 +504,32 @@ impl TapSession {
     }
 
     /// Applies a new monitor mix. Only `af` changes, so the loudness of every track goes on
-    /// counting. The loudness of the monitor mix counts again from this change.
-    pub fn set_monitor(&mut self, core: &Core, monitor: Monitor) -> Result<(), TapError> {
-        let new_source = monitor_source(&monitor, &self.tracks);
-        let to_pair = new_source == LoudnessSource::Pair;
+    /// counting. The loudness of the monitor mix counts again from `audio_pts` when the routes
+    /// change. Solo and mute do not touch its filter, and mpv keeps an equal filter running.
+    pub fn set_monitor(
+        &mut self,
+        core: &Core,
+        monitor: Monitor,
+        audio_pts: f64,
+    ) -> Result<(), TapError> {
+        let routes = monitor.routes != self.monitor.routes;
+        let was = std::mem::replace(&mut self.source, monitor_source(&monitor, &self.tracks));
         self.monitor = monitor;
-        self.source = new_source;
-        if to_pair {
-            self.lanes.remove(&LoudnessSource::Pair);
-        }
         self.apply_monitor(core)?;
+        if self.source == LoudnessSource::Pair && (routes || was != self.source) {
+            let mut late = Vec::new();
+            self.pair_reader.drain(&mut late);
+            let lane = self.lanes.entry(LoudnessSource::Pair).or_default();
+            for f in &late {
+                lane.recent.push(f);
+            }
+            if was == LoudnessSource::Pair {
+                lane.recent.replace();
+            }
+            lane.clear();
+            lane.filter.seek(audio_pts);
+            lane.count_from(audio_pts);
+        }
         Ok(())
     }
 
@@ -325,6 +541,12 @@ impl TapSession {
     /// Loudness of one track by position in the track list, if it has a loudness stage.
     pub fn track_loudness(&self, track: usize) -> Option<Loudness> {
         self.track_or_pair(LoudnessSource::Track(track as u8))
+    }
+
+    /// Where the integrated loudness and the true peak of the source start, in seconds of the
+    /// stream. `None` while they count from the open.
+    pub fn loudness_from(&self) -> Option<f64> {
+        self.lanes.get(&self.source)?.count.from
     }
 
     fn track_or_pair(&self, s: LoudnessSource) -> Option<Loudness> {
@@ -350,88 +572,100 @@ impl TapSession {
         self.levels.queued() + self.model.queued()
     }
 
-    /// Audio is on or off (transport: off above 2x, backward, frame step). With it off the
-    /// meters show no level, so frames are dropped. It resumes from the position `audio_pts`.
+    /// Audio is on or off (transport: off above 2x and backward). With it off the meters show no
+    /// level. It resumes from the position `audio_pts`.
     pub fn set_audio_on(&mut self, on: bool, audio_pts: f64) {
         if on == self.audio_on {
             return;
         }
         self.audio_on = on;
-        self.seek(audio_pts);
+        self.place.left = None;
+        self.go_to(audio_pts);
     }
 
     pub fn audio_on(&self) -> bool {
         self.audio_on
     }
 
-    /// Call on every seek, with the target in the same time base as `audio-pts`. Frames that were
-    /// queued for the old position go, and frames of the old position that still arrive are
-    /// dropped. Held peaks and clips stay.
-    pub fn seek(&mut self, target_pts: f64) {
+    /// mpv begins a seek. What the meters show is of the old place until `seek`.
+    pub fn seek_begins(&mut self) {
+        if !self.seeking {
+            self.place.left = self.at.filter(|_| self.audio_on);
+        }
+        self.seeking = true;
+        self.model.seek();
+        self.queued_pts.clear();
+        for lane in self.lanes.values_mut() {
+            lane.queue.clear();
+        }
+    }
+
+    /// Playback goes on at `target_pts`, in the same time base as `audio-pts`. Frames that wait for
+    /// the old position go, and frames of the old position that still arrive are dropped. Held
+    /// peaks and clips stay. False when mpv only went back to where it was: the loudness goes on.
+    pub fn seek(&mut self, target_pts: f64) -> bool {
+        if !self.seeking {
+            self.place.left = None;
+        }
+        self.go_to(target_pts)
+    }
+
+    fn go_to(&mut self, target_pts: f64) -> bool {
+        /// mpv seeks to where it is when it builds a chain again. That is no seek of the operator.
+        const SAME_PLACE_S: f64 = 0.1;
+        let same = (self.place.left).is_some_and(|l| (l - target_pts).abs() < SAME_PLACE_S);
+        self.seeking = false;
+        self.place.target = target_pts;
+        self.place.since = None;
         self.model.seek();
         self.queued_pts.clear();
         self.displayed_pts = None;
         self.min_pts_since_seek = None;
+        self.receive(false);
         self.levels_filter.seek(target_pts);
-        self.scratch.clear();
-        self.levels.drain(&mut self.scratch);
-        self.scratch.clear();
         for lane in self.lanes.values_mut() {
-            lane.clear_queue(target_pts);
+            lane.filter.seek(target_pts);
+            lane.queue.clear();
+            if !same {
+                lane.clear();
+                lane.count_from(target_pts);
+            }
         }
-        for (i, r) in self
-            .track_readers
-            .iter()
-            .map(|(i, r)| (LoudnessSource::Track(*i as u8), r))
-            .chain([(LoudnessSource::Pair, &self.pair_reader)])
-        {
-            r.drain(&mut self.scratch);
-            self.scratch.clear();
-            self.lanes.entry(i).or_default().clear_queue(target_pts);
+        if self.audio_on {
+            for f in std::mem::take(&mut self.levels_recent.frames) {
+                self.push_level(&f);
+                self.levels_recent.frames.push_back(f);
+            }
+            for lane in self.lanes.values_mut() {
+                let recent = std::mem::take(&mut lane.recent.frames);
+                recent.iter().for_each(|f| lane.take(f));
+                lane.recent.frames = recent;
+            }
+        }
+        !same
+    }
+
+    fn push_level(&mut self, f: &TapFrame) {
+        if self.levels_filter.accept(f.pts_time) {
+            let min = self.min_pts_since_seek.unwrap_or(f.pts_time);
+            self.min_pts_since_seek = Some(min.min(f.pts_time));
+            self.queued_pts.push_back(f.pts_time);
+            self.model.push_frame(*f);
+            self.pushed += 1;
+        } else {
+            self.discarded += 1;
         }
     }
 
-    /// Restarts every loudness stage by setting the same graph again (the sound drops out for a
-    /// moment). Live sources cannot seek, so there this is the only way to count from RESET.
-    pub fn restart_loudness(&mut self, core: &Core, audio_pts: f64) -> Result<(), Error> {
-        core.set_property("lavfi-complex", &self.graph.lavfi_complex)?;
-        self.apply_monitor(core)?;
-        self.seek(audio_pts);
-        self.lanes.clear();
-        Ok(())
-    }
-
-    /// How the bars move. Hold, clip and the loudness do not change.
-    pub fn set_ballistics(&mut self, ballistics: anyplay_meters::model::Ballistics) {
-        self.model.set_ballistics(ballistics);
-    }
-
-    /// RESET: clears highest peaks, clips and fault times. Bars and holds keep following. The
-    /// loudness stages restart only when mpv's graph restarts, which a seek does (checked).
-    pub fn reset(&mut self) {
-        self.model.reset();
-    }
-
-    /// Clears the clip latch of one channel from 1, or of all for `None`.
-    pub fn clear_clip(&mut self, channel: Option<u32>) {
-        self.model.clear_clip(channel);
-    }
-
-    /// Moves the meters to `now` (monotonic seconds) and the audio position. Call it on each
-    /// UI update.
-    pub fn update(&mut self, now: f64, audio_pts: Option<f64>) {
-        self.scratch.clear();
-        self.levels.drain(&mut self.scratch);
+    /// Takes what the readers have. The frames go on to the meters when `show` is true.
+    fn receive(&mut self, show: bool) {
         let mut frames = std::mem::take(&mut self.scratch);
+        frames.clear();
+        self.levels.drain(&mut frames);
         for f in frames.drain(..) {
-            if self.audio_on && self.levels_filter.accept(f.pts_time) {
-                self.min_pts_since_seek = Some(
-                    self.min_pts_since_seek
-                        .map_or(f.pts_time, |m| m.min(f.pts_time)),
-                );
-                self.queued_pts.push_back(f.pts_time);
-                self.model.push_frame(f);
-                self.pushed += 1;
+            self.levels_recent.push(&f);
+            if show {
+                self.push_level(&f);
             } else {
                 self.discarded += 1;
             }
@@ -445,15 +679,70 @@ impl TapSession {
             reader.drain(&mut frames);
             let lane = self.lanes.entry(src).or_default();
             for f in frames.drain(..) {
-                if let Some(l) = f.loudness
-                    && self.audio_on
-                    && lane.filter.accept(f.pts_time)
-                {
-                    lane.queue.push_back((f.pts_time, l));
+                if lane.recent.push(&f) && show {
+                    lane.take(&f);
                 }
             }
         }
         self.scratch = frames;
+    }
+
+    /// INTEGRATED and TRUE PEAK count from `audio_pts`. The stages in mpv run on, so the sound
+    /// has no gap, and values that wait for their time count.
+    pub fn restart_loudness(&mut self, audio_pts: f64) {
+        for lane in self.lanes.values_mut() {
+            lane.count_from(audio_pts);
+        }
+    }
+
+    /// True for a short time after a seek until the meters show the new place. A paused file needs
+    /// updates until then.
+    pub fn waits_for_place(&self, now: f64) -> bool {
+        const WAIT_S: f64 = 0.5;
+        !self.seeking
+            && self.audio_on
+            && self.displayed_pts.is_none()
+            && self.place.since.is_none_or(|s| now - s < WAIT_S)
+    }
+
+    /// Takes the bars of the old place away. While a file plays they fall by themselves.
+    pub fn clear_bars(&mut self) {
+        self.model.clear_bars();
+    }
+
+    /// How the bars move. Hold, clip and the loudness do not change.
+    pub fn set_ballistics(&mut self, ballistics: anyplay_meters::model::Ballistics) {
+        self.model.set_ballistics(ballistics);
+    }
+
+    /// RESET: clears highest peaks, clips and fault times. Bars and holds keep following.
+    pub fn reset(&mut self) {
+        self.model.reset();
+    }
+
+    /// Clears the clip latch of one channel from 1, or of all for `None`.
+    pub fn clear_clip(&mut self, channel: Option<u32>) {
+        self.model.clear_clip(channel);
+    }
+
+    /// Moves the meters to `now` (monotonic seconds) and the audio position. Call it on each
+    /// UI update.
+    pub fn update(&mut self, now: f64, audio_pts: Option<f64>) {
+        /// The position can come from mpv after its event for the end of a seek.
+        const LATE_POSITION_S: f64 = 0.5;
+        let since = *self.place.since.get_or_insert(now);
+        if let Some(pts) = audio_pts.filter(|p| p.is_finite())
+            && !self.seeking
+            && self.place.left.is_some()
+            && self.displayed_pts.is_none()
+            && now - since < LATE_POSITION_S
+            && (pts - self.place.target).abs() > StreamFilter::BEFORE_TARGET
+        {
+            self.go_to(pts);
+            self.place.since = Some(since);
+        }
+        self.receive(self.audio_on && !self.seeking);
+        self.at = audio_pts.filter(|p| p.is_finite()).or(self.at);
 
         let pts = audio_pts.unwrap_or(f64::NEG_INFINITY);
         self.model.update(now, pts);
@@ -462,18 +751,28 @@ impl TapSession {
             self.displayed_pts = self.queued_pts.pop_front();
         }
         for lane in self.lanes.values_mut() {
-            while lane.queue.front().is_some_and(|(p, _)| *p <= pts) {
-                lane.shown = lane.queue.pop_front().map(|(_, l)| l);
-            }
+            lane.apply(pts);
         }
     }
 
     /// Stops the readers and clears the graph in mpv. Dropping the session stops the readers
     /// only: use this when the core goes on to play another file.
     pub fn detach(self, core: &Core) -> Result<(), Error> {
-        core.set_property("lavfi-complex", "")?;
+        set_graph(core, "")?;
         core.command(&["af", "clr", ""])
     }
+}
+
+/// mpv stops the read of every caption track when the graph changes, and `sid` keeps its value.
+/// Only a change of `sid` starts it again. Async, as mpv can hold a call for 200 ms here.
+fn set_graph(core: &Core, graph: &str) -> Result<(), Error> {
+    let sid = core.property_string("sid");
+    core.set_property("lavfi-complex", graph)?;
+    if let Some(sid) = sid.filter(|s| s != "no" && s != "auto") {
+        core.command_async(&["set", "sid", "no"])?;
+        core.command_async(&["set", "sid", &sid])?;
+    }
+    Ok(())
 }
 
 /// The audio position in the time base of the tap, from mpv.
@@ -492,6 +791,59 @@ pub fn watched_audio_position(core: &Core) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anyplay_meters::parse::ChannelLevel;
+
+    #[test]
+    fn count_gates_and_starts_at_its_time() {
+        // A loud 2 s, then 4 s at -20 with a pause at -50 in it.
+        let feed = |c: &mut Count| {
+            for i in 0..60 {
+                let (m, peak) = match i {
+                    0..20 => (-5.0, 1.0),
+                    40..50 => (-50.0, -47.0),
+                    _ => (-20.0, -17.0),
+                };
+                c.add(f64::from(i) * 0.1, m, peak);
+            }
+        };
+        let mut c = Count::new(Some(2.0));
+        feed(&mut c);
+        assert!(
+            (c.integrated_lufs + 20.0).abs() < 0.02,
+            "{}",
+            c.integrated_lufs
+        );
+        assert_eq!(c.true_peak_dbtp, -17.0);
+        // The same records again, after mpv went back to where it was, change nothing.
+        let blocks = c.blocks.clone();
+        feed(&mut c);
+        assert_eq!(c.blocks, blocks);
+        let mut all = Count::new(None);
+        feed(&mut all);
+        assert_eq!(all.true_peak_dbtp, 1.0);
+        assert!(all.integrated_lufs > -12.0, "{}", all.integrated_lufs);
+        // Under the absolute gate there is no value.
+        let mut silent = Count::new(None);
+        silent.add(1.0, -120.7, f32::NEG_INFINITY);
+        assert_eq!(silent.integrated_lufs, f32::NEG_INFINITY);
+    }
+
+    #[test]
+    fn recent_keeps_one_stage_and_drops_a_replaced_one() {
+        let f = |n: u64| TapFrame::from_levels(n, n as f64 * 0.1, &[ChannelLevel::SILENT]);
+        let mut r = Recent::default();
+        for n in 0..5 {
+            assert!(r.push(&f(n)));
+        }
+        // A seek: the counter starts again.
+        assert!(r.push(&f(0)) && r.push(&f(1)));
+        assert_eq!(r.frames.len(), 2);
+        r.replace();
+        // Late records of the old mix.
+        assert!(!r.push(&f(2)) && !r.push(&f(3)));
+        assert!(r.push(&f(0)) && r.push(&f(1)));
+        assert_eq!(r.frames.len(), 2);
+    }
 
     #[test]
     fn filter_passes_everything_before_any_seek() {

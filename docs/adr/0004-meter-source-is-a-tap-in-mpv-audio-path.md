@@ -34,6 +34,7 @@ Second fallback, for the pipe only: if a named pipe does not work on Windows, `a
 
 - One parser serves the tap and the loudness scan, because both produce `ametadata` text.
 - Integrated loudness during playback counts from the last seek or reset. The UI label says so, and the loudness scan gives the whole-file value.
+- `ebur128` cannot forget old sound, and a restart of its graph makes mpv seek and read from the last keyframe. So the loudness stage only gives momentary and short-term loudness and the true peak of each 100 ms, and AnyPlay makes INTEGRATED (the gated mean of the 400 ms blocks, ITU-R BS.1770) and TRUE PEAK from them. Their start can then move without a restart.
 - The reader must always drain the pipe. A stalled reader would stall mpv's audio.
 - The Windows named pipe can only be proved in CI with a null audio output until a person tests on a PC.
 
