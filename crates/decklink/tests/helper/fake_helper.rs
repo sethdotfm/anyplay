@@ -1,5 +1,5 @@
 //! A stand-in for `anyplay-decklink` that speaks the protocol without a card.
-//! Flags: `--major N`, `--no-driver`, `--no-hello`, `--no-devices`, `--timecode`.
+//! Flags: `--major N`, `--no-driver`, `--no-hello`, `--no-devices`, `--timecode`, `--ansi-log`.
 
 use anyplay_decklink_client::protocol::*;
 use std::io::{BufRead, Write};
@@ -50,6 +50,10 @@ fn main() {
         .and_then(|i| args.get(i + 1))
         .and_then(|v| v.parse().ok())
         .unwrap_or(PROTOCOL_VERSION.major);
+    if has("--ansi-log") {
+        // Windows gives a system message in the ANSI code page.
+        let _ = std::io::stderr().write_all(b"Ger\xe4t\nlast\n");
+    }
     let mut out = std::io::stdout().lock();
     if !has("--no-hello") {
         send(

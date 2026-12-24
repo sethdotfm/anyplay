@@ -17,7 +17,7 @@ Apply the LUT as a labelled `lut3d` filter in the video chain: `@lut:lavfi=[lut3
 
 - Changing the LUT removes `@lut` and adds the new one, so other filters in the chain (the packed 4:2:2 `@p422` filter) stay.
 - The path is in single quotes with `/` separators, so a Windows drive colon stays part of the path.
-- A built-in transform is written as a 65 point `.cube` file in a per-process temp folder. One path serves files and built-ins. The folder goes when the window closes.
+- A built-in transform is written as a 65 point `.cube` file in a per-process temp folder. One path serves files and built-ins. The folder goes when the window closes. A loaded file goes to the filter as a clean copy in the same folder, because `lut3d` refuses a keyword that it does not know and reads the domain only after the size.
 - The LUT is a view aid of one window. The LUT in use is not saved in the settings file. The files that the operator puts in the four LOG TO 709 slots are saved, because they are choices to pick from and change no picture on their own.
 - The audio tap does not depend on the video path, so the meters do not change (`lut_does_not_change_the_meters`).
 

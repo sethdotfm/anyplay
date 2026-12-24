@@ -1,7 +1,7 @@
 //! Network streams in mpv (SPEC 5.8). A stream is a live source: no timeline, the low-latency
 //! profile of `LiveRequest`, and a picture on its own clock. Each protocol adds its options:
-//! RTSP its transport and socket timeout, RTMP the listen flag, SRT the stream callback of the
-//! receiver in `srt`. The URL that mpv sees never holds the SRT passphrase.
+//! RTSP its transport and socket timeout, RTMP its read timeout and the listen flag, SRT the
+//! stream callback of the receiver in `srt`. The URL that mpv sees never holds the SRT passphrase.
 
 use crate::core::{Core, Error};
 use crate::events::{EndReason, Event};
@@ -20,7 +20,7 @@ pub const CALLER_OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// in `app` takes a `Duration`, so this stands for "none".
 pub const LISTENER_OPEN_TIMEOUT: Duration = Duration::from_secs(365 * 24 * 3600);
 
-/// Socket read timeout for RTSP and RTMP pull, so a dead sender ends the stream and the
+/// Socket read timeout for RTSP and RTMP, so a dead sender ends the stream and the
 /// reconnect starts. Matches `srt::SILENCE`.
 pub const NETWORK_TIMEOUT_S: u32 = 5;
 
@@ -67,12 +67,14 @@ impl StreamRequest {
                 spec.player_url()
             }
             Protocol::Rtmp | Protocol::Rtmps => {
+                // Microseconds with no data. mpv ignores `network-timeout` for RTMP.
+                let mut lavf = format!("rw_timeout={}", NETWORK_TIMEOUT_S * 1_000_000);
                 if spec.listen {
-                    // rtmpproto: wait for one publisher, with no deadline (-1).
-                    extra.push(("stream-lavf-o".into(), "listen=1,timeout=-1".into()));
-                } else {
-                    extra.push(("network-timeout".into(), NETWORK_TIMEOUT_S.to_string()));
+                    // rtmpproto: wait for one publisher, with no deadline (-1). `rw_timeout`
+                    // counts only once the publisher is in.
+                    lavf.push_str(",listen=1,timeout=-1");
                 }
+                extra.push(("stream-lavf-o".into(), lavf));
                 spec.player_url()
             }
         };
@@ -298,12 +300,14 @@ mod tests {
         let r = StreamRequest::new(&spec("rtmp://0.0.0.0:1935/live"), None);
         assert_eq!(
             get(&r.options(), "stream-lavf-o"),
-            Some("listen=1,timeout=-1")
+            Some("rw_timeout=5000000,listen=1,timeout=-1")
         );
         assert!(r.listener);
         assert_eq!(r.open_timeout(), LISTENER_OPEN_TIMEOUT);
         let r = StreamRequest::new(&spec("rtmp://h/live/key"), None);
-        assert_eq!(get(&r.options(), "network-timeout"), Some("5"));
-        assert_eq!(get(&r.options(), "stream-lavf-o"), None);
+        assert_eq!(
+            get(&r.options(), "stream-lavf-o"),
+            Some("rw_timeout=5000000")
+        );
     }
 }

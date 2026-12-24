@@ -32,3 +32,4 @@ pub mod spawn;
 pub mod stream;
 pub mod transport;
 pub mod video;
+pub mod workspace;

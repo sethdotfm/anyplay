@@ -336,6 +336,17 @@ fn zoom_resets_when_a_file_opens() {
 }
 
 #[test]
+fn zoom_resets_when_the_same_file_opens_again() {
+    let mut h = panel();
+    h.run();
+    wheel(&mut h, video().center(), 10.0);
+    assert!(!framing(&h).is_fit());
+    h.state_mut().vm.open_count += 1;
+    h.run();
+    assert_eq!(framing(&h), Framing::default());
+}
+
+#[test]
 fn minimap_is_outside_the_video_rect() {
     let mut h = panel();
     h.run();

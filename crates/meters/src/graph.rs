@@ -153,6 +153,9 @@ pub(crate) struct GraphShape {
     pub levels: fn(&TapTarget) -> String,
     /// A third branch of the merged stream, for the loudness of the routes.
     pub pair_branch: Option<String>,
+    /// Filters that make each track start at 0 s and end with the file. `amerge` pairs samples,
+    /// not times, and stops at the shortest input.
+    pub align: Option<String>,
 }
 
 impl GraphShape {
@@ -161,6 +164,7 @@ impl GraphShape {
             pad: |t| format!("[aid{}]", t.aid),
             levels: |target| measure(ASTATS, target),
             pair_branch: None,
+            align: None,
         }
     }
 }
@@ -191,11 +195,13 @@ pub(crate) fn build_graph(
         let keep = t.channels.min(room);
         let aid = t.aid;
         if keep < t.channels {
-            // Unnamed layout: amerge cannot take part of a named layout.
+            // The layout is a channel mask: FFmpeg has no default layout for most counts, and mpv
+            // refuses an unnamed one.
             let map: Vec<String> = (0..keep).map(|c| format!("c{c}=c{c}")).collect();
             stages.push_str(&format!(
-                "{}pan={keep}c|{}[t{aid}];",
+                "{}pan={:#x}|{}[t{aid}];",
                 (shape.pad)(t),
+                (1u64 << keep) - 1,
                 map.join("|")
             ));
             labels.push(format!("[t{aid}]"));
@@ -215,8 +221,26 @@ pub(crate) fn build_graph(
                 first_channel: used + 1,
                 channels: keep,
             });
+        } else if t.channels == 1 && tracks.len() > 1 {
+            // amerge sorts the channels by speaker when no two inputs name the same one, for
+            // example mono tracks tagged C, L and R. The same name on each keeps the track order.
+            stages.push_str(&format!("{}pan=FL|c0=c0[m{aid}];", (shape.pad)(t)));
+            labels.push(format!("[m{aid}]"));
         } else {
             labels.push((shape.pad)(t));
+        }
+        if let (Some(align), Some(label), true) =
+            (&shape.align, labels.last_mut(), tracks.len() > 1)
+        {
+            // amerge needs a fixed layout after aresample. channelmap copies the channels, where
+            // pan remixes a named layout such as 4.0.
+            let map: Vec<String> = (0..keep).map(|c| c.to_string()).collect();
+            stages.push_str(&format!(
+                "{label}{align},channelmap=map={}:channel_layout={:#x}[e{aid}];",
+                map.join("|"),
+                (1u64 << keep) - 1
+            ));
+            *label = format!("[e{aid}]");
         }
         used += keep;
     }
@@ -225,6 +249,10 @@ pub(crate) fn build_graph(
     if labels.len() > 1 {
         g.push_str(&labels.concat());
         g.push_str(&format!("amerge=inputs={},", labels.len()));
+        if shape.align.is_some() {
+            // amerge takes its times from the first input, which has none when it is all padding.
+            g.push_str("asetpts=N/SR/TB,");
+        }
     } else {
         g.push_str(&labels[0]);
     }
@@ -701,7 +729,10 @@ mod tests {
         let tracks: Vec<_> = (1..=16).map(mono).collect();
         let g = build_lavfi_complex(&tracks, &targets(16)).unwrap();
         // The spike's astats options, now on an anullsink branch.
-        let ins: String = (1..=16).map(|n| format!("[aid{n}]")).collect();
+        let ins: String = (1..=16)
+            .map(|n| format!("[aid{n}]pan=FL|c0=c0[m{n}];"))
+            .chain((1..=16).map(|n| format!("[m{n}]")))
+            .collect();
         let want = format!(
             "{ins}amerge=inputs=16,asplit[ao][t];[t]astats=metadata=1:reset=1:measure_perchannel=Peak_level+RMS_level+Flat_factor+Peak_count:measure_overall=none,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9000,anullsink"
         );
@@ -722,7 +753,7 @@ mod tests {
              [aid2]asplit[a2][b2];[b2]ebur128=metadata=1:peak=true,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9101,anullsink;"
         ), "{s}");
         assert!(
-            s.contains("[a1][a2][aid3][aid4]amerge=inputs=4,asplit[ao][t];[t]astats="),
+            s.contains("[aid3]pan=FL|c0=c0[m3];[aid4]pan=FL|c0=c0[m4];[a1][a2][m3][m4]amerge=inputs=4,asplit[ao][t];[t]astats="),
             "{s}"
         );
         assert_eq!(s.matches("ebur128").count(), 2);
@@ -790,7 +821,7 @@ mod tests {
         let g = build_lavfi_complex(&tracks, &targets(6)).unwrap();
         assert_eq!(g.channels, 32);
         assert_eq!(g.channels_not_shown, 4);
-        assert!(g.lavfi_complex.contains("[aid6]pan=2c|c0=c0|c1=c1[t6];"));
+        assert!(g.lavfi_complex.contains("[aid6]pan=0x3|c0=c0|c1=c1[t6];"));
         assert_eq!(g.sources.len(), 5);
 
         // Exactly 32 leaves nothing out.

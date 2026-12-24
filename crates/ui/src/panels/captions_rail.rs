@@ -124,13 +124,17 @@ impl Rail {
     }
 }
 
+/// Seconds for a last cue whose length is not known.
+const OPEN_CUE: f64 = 2.0;
 /// Seconds. Cues that start together still take a share of the rail.
 const MIN_SPAN: f64 = 1e-3;
 
 /// The time row `i` covers: from its cue to the next one.
 fn span(cues: &[Cue], i: usize) -> (f64, f64) {
     let from = cues[i].start;
-    let next = cues.get(i + 1).map_or(cues[i].end, |c| c.start);
+    let end = Some(cues[i].end).filter(|e| e.is_finite());
+    let end = end.unwrap_or(from + OPEN_CUE);
+    let next = cues.get(i + 1).map_or(end, |c| c.start);
     (from, next.max(from))
 }
 

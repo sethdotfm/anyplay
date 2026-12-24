@@ -103,6 +103,15 @@ labels! {
     // Alarm sidebar and picture area states (SPEC 9) and the sidebar itself (SPEC 7.4).
     STATES {
         NO_ALARM = "NO ALARM";
+        // Workspace: the units, the drag and the section in SETTINGS.
+        WORKSPACE = "WORKSPACE";
+        UNIT_ALARMS = "ALARMS";
+        UNIT_TIMELINE = "TIMELINE";
+        DOCK = "DOCK";
+        FLOAT = "FLOAT";
+        NO_ROOM = "NO ROOM";
+        MOVE_UNIT = "MOVE {s}";
+        RESTORE_DEFAULTS = "RESTORE DEFAULTS";
         CLIP = "CLIP";
         TIMES_FIRST = "{n} TIMES, FIRST";
         FROM_TIME = "FROM {t}";
@@ -810,6 +819,11 @@ pub fn runtime_file_missing(file: &str) -> String {
 
 pub fn runtime_load_failed(file: &str) -> String {
     RUNTIME_LOAD_FAILED.replace("{file}", file)
+}
+
+/// "MOVE METERS": the grip of a unit.
+pub fn move_unit(unit: &str) -> String {
+    MOVE_UNIT.replace("{s}", unit)
 }
 
 /// The state of the DeckLink plugin row once the plugin is there, with its version.

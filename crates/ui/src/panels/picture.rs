@@ -164,7 +164,7 @@ fn anchor_in(video: Rect, p: Pos2) -> Vec2 {
 /// Reads the wheel, the drag, the click and the key. The minimap is its own foreground area, so
 /// it takes a press before the picture does.
 pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
-    let key = (cx.vm.session, cx.vm.top_bar.path.clone());
+    let key = (cx.vm.session, cx.vm.top_bar.path.clone(), cx.vm.open_count);
     if cx.view.framing_for.as_ref() != Some(&key) {
         cx.view.framing = Framing::default();
         cx.view.picture_press = None;
@@ -225,7 +225,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
         }
     }
 
-    if !ui.ctx().egui_wants_keyboard_input()
+    if !crate::focus::typing(ui.ctx())
         && ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Num0))
     {
         cx.view.framing = Framing::default();
@@ -264,12 +264,14 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
         cx.actions.push(Action::PlayPause);
     }
 
-    // The alarm column is the strip left of the picture, as `Regions` lays it out.
-    let alarms = Rect::from_min_max(
+    // The shell says where the alarms are. A panel on its own has them left of the picture.
+    let alarms = cx.view.alarms_rect.unwrap_or(Rect::from_min_max(
         pos2(picture.left() - theme::ALARM_SIDEBAR_WIDTH, picture.top()),
         picture.left_bottom(),
-    );
-    let column = !cx.vm.fullscreen && picture.left() >= theme::ALARM_SIDEBAR_WIDTH - 0.5;
+    ));
+    let column = !cx.vm.fullscreen
+        && alarms.left() >= -0.5
+        && alarms.width() >= theme::ALARM_SIDEBAR_WIDTH - 0.5;
     // At fit the map shows only in its column slot: over the picture it would hide pixels.
     let in_slot = column && column_slot(alarms, p.aspect).is_some();
     if !cx.view.framing.is_fit() || in_slot {

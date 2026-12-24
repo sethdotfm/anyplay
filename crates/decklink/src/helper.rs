@@ -244,11 +244,15 @@ fn keep_last_line(stderr: impl Read + Send + 'static, tail: Arc<Mutex<String>>) 
     let _ = std::thread::Builder::new()
         .name("decklink-log".into())
         .spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                if !line.trim().is_empty()
+            // Bytes, not `lines`: Windows gives system messages in the ANSI code page, and one line
+            // that is not UTF-8 must not end the log.
+            for line in BufReader::new(stderr).split(b'\n').map_while(Result::ok) {
+                let line = String::from_utf8_lossy(&line);
+                let line = line.trim_end();
+                if !line.trim_start().is_empty()
                     && let Ok(mut t) = tail.lock()
                 {
-                    *t = line;
+                    *t = line.to_owned();
                 }
             }
         });

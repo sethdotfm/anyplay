@@ -63,7 +63,7 @@ fn avi_set() -> Vec<Clip> {
         .collect()
 }
 
-/// The bin directory of the pinned build. `ANYPLAY_DEPS_BIN` names one built by hand, as on Linux.
+/// The bin directory of the pinned build. `ANYPLAY_DEPS_BIN` names one built by hand.
 fn pinned_bin() -> PathBuf {
     if let Some(dir) = std::env::var_os("ANYPLAY_DEPS_BIN") {
         return dir.into();
@@ -72,6 +72,7 @@ fn pinned_bin() -> PathBuf {
         ("macos", "aarch64") => "macos-arm64",
         ("macos", "x86_64") => "macos-x86_64",
         ("windows", "x86_64") => "windows-x64",
+        ("linux", "x86_64") => "linux-x64",
         other => panic!("no pinned FFmpeg for {other:?}: set ANYPLAY_DEPS_BIN"),
     };
     root().join("target/deps").join(platform).join("bin")

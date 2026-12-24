@@ -842,6 +842,8 @@ fn cargo_with_pinned_mpv() -> Command {
     cmd.current_dir(workspace_root());
     let platform = if cfg!(windows) {
         "windows-x64"
+    } else if cfg!(target_os = "linux") {
+        "linux-x64"
     } else {
         "macos-arm64"
     };

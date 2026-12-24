@@ -107,9 +107,9 @@ fn develop(bytes: &Bytes, core: &Weak<Core>, path: &Path) {
             "format=primaries={}:gamma={}",
             p.color.primaries, p.color.transfer
         );
-        // Before the bytes: the filter is in place for the first frame. The core is let go
-        // here, so the release thread is the last to hold it.
-        let _ = core.set_property("vf", &vf);
+        // Before the bytes: the filter is in place for the first frame. `pre` puts it before a LUT
+        // and keeps the LUT. The core is let go here, so the release thread is the last to hold it.
+        let _ = core.command(&["vf", "pre", &vf]);
     }
     bytes.put(r.map(|p| p.to_ppm()));
 }

@@ -102,3 +102,14 @@ fn rp188_timecode_feeds_the_live_clock() {
     assert_eq!(frames, [0, 1, 2]);
     assert_eq!(clock.0[0].hours, 1);
 }
+
+#[test]
+fn a_log_line_that_is_not_utf8_does_not_end_the_log() {
+    let _serial = serial();
+    let h = start_fake(&["--ansi-log"], Duration::from_secs(5)).unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while h.last_log() != "last" && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(h.last_log(), "last");
+}

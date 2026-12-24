@@ -36,3 +36,31 @@ fn letterboxed_sample_reports_its_bars() {
     assert!((21..=23).contains(&b.bottom), "{crop:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+#[ignore = "long"]
+fn turned_picture_has_no_bars() {
+    let dir = std::env::temp_dir().join(format!("anyplay-turned-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (flat, file) = (dir.join("flat.mp4"), dir.join("turned.mp4"));
+    let ok = |c: &mut Command| c.status().expect("ffmpeg starts").success();
+    assert!(ok(Command::new(ref_ffmpeg())
+        .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc=size=320x180:rate=25:duration=1")
+        .args(["-pix_fmt", "yuv420p"])
+        .arg(&flat)));
+    // A phone clip: coded 320x180, with a display matrix that turns it.
+    assert!(ok(Command::new(ref_ffmpeg())
+        .args(["-y", "-v", "error", "-display_rotation", "90", "-i"])
+        .arg(&flat)
+        .args(["-c", "copy"])
+        .arg(&file)));
+
+    let crop = RealTools::locate(None)
+        .crop(&file, Some(1.0), &CancelToken::new())
+        .expect("crop step")
+        .expect("a rectangle");
+    // The header gives the coded size, so the rectangle must be in the same frame.
+    assert_eq!((crop.width, crop.height), (320, 180), "{crop:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

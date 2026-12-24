@@ -4,6 +4,7 @@
 mod common;
 mod stream_support;
 
+use anyplay_player::srt::{SrtReceiver, SrtState};
 use anyplay_player::stream::{StreamEvent, StreamSession};
 use anyplay_player::{AudioOut, Options, VideoOut};
 use anyplay_stream::StreamSpec;
@@ -80,6 +81,36 @@ fn srt_caller_opens_and_shows_frames_and_audio() {
     std::thread::sleep(Duration::from_millis(500));
     let mut s = open(&format!("srt://127.0.0.1:{port}"));
     sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    s.close();
+}
+
+/// SPEC 4.1: the window asks for the rate on each frame, so it reads the last event.
+#[test]
+#[ignore = "long"]
+fn stream_bit_rates_come_from_events() {
+    let _g = serial();
+    let port = free_port();
+    let _tx = send(
+        &[
+            "-f",
+            "mpegts",
+            &format!("srt://127.0.0.1:{port}?mode=listener"),
+        ],
+        20,
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let mut s = open(&format!("srt://127.0.0.1:{port}"));
+    anyplay_player::watch_for_display(s.core().unwrap());
+    let until = Instant::now() + Duration::from_secs(15);
+    let rate = |s: &StreamSession, name| s.core().and_then(|c| c.watched_f64(name));
+    while rate(&s, "video-bitrate").is_none() || rate(&s, "audio-bitrate").is_none() {
+        for e in s.poll() {
+            assert!(!matches!(e, StreamEvent::Ended { .. }), "{e:?}");
+        }
+        assert!(Instant::now() < until, "no bit rate event");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(rate(&s, "video-bitrate") > Some(0.0));
     s.close();
 }
 
@@ -292,6 +323,135 @@ fn stream_ends_when_the_sender_stops() {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+    s.close();
+}
+
+/// SPEC 5.8: a sender that goes silent but keeps its connection has lost its signal after 5 s.
+#[cfg(unix)]
+fn silence_ends_the_stream(s: &mut StreamSession, tx: &Sender) {
+    tx.pause();
+    let from = Instant::now();
+    while !s
+        .poll()
+        .iter()
+        .any(|e| matches!(e, StreamEvent::Ended { .. }))
+    {
+        assert!(
+            from.elapsed() < Duration::from_secs(9),
+            "a silent sender must end the stream"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let after = from.elapsed();
+    assert!(after > Duration::from_secs(4), "ended after {after:?}");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "long"]
+fn rtmp_pull_ends_when_the_sender_goes_silent() {
+    let _g = serial();
+    let port = free_port();
+    let tx = send(
+        &[
+            "-f",
+            "flv",
+            "-listen",
+            "1",
+            &format!("rtmp://127.0.0.1:{port}/live/test"),
+        ],
+        40,
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let mut s = open(&format!("rtmp://127.0.0.1:{port}/live/test"));
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    silence_ends_the_stream(&mut s, &tx);
+    s.close();
+}
+
+/// The limit on silence must not end the wait for a publisher, which has no deadline.
+#[cfg(unix)]
+#[test]
+#[ignore = "long"]
+fn rtmp_listen_waits_past_the_limit_then_ends_on_silence() {
+    let _g = serial();
+    let port = free_port();
+    let mut s = open(&format!("rtmp://127.0.0.1:{port}/live?listen=1"));
+    std::thread::sleep(Duration::from_secs(12));
+    let events = s.poll();
+    assert!(events.is_empty(), "a listener waits: {events:?}");
+    let tx = send(
+        &["-f", "flv", &format!("rtmp://127.0.0.1:{port}/live/test")],
+        40,
+    );
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    silence_ends_the_stream(&mut s, &tx);
+    s.close();
+}
+
+/// The lookup is on the receiver's thread: `start` cannot fail on it or wait for it.
+#[test]
+#[ignore = "long"]
+fn srt_name_lookup_failure_ends_the_receiver() {
+    let _g = serial();
+    let spec = StreamSpec::parse("srt://no-such-host.invalid:9000").unwrap();
+    let r = SrtReceiver::start(&spec).unwrap();
+    let until = Instant::now() + Duration::from_secs(30);
+    let reason = loop {
+        if let SrtState::Ended(reason) = r.state() {
+            break reason;
+        }
+        assert!(Instant::now() < until, "the lookup never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(reason.contains("no-such-host.invalid"), "{reason}");
+}
+
+/// The old receiver of a listener stops on the release thread, so the port can still be in use
+/// when the operator opens the same URL again.
+#[test]
+#[ignore = "long"]
+fn srt_listener_takes_the_port_from_one_that_stops() {
+    let _g = serial();
+    let url = format!("srt://127.0.0.1:{}?mode=listener", free_port());
+    let spec = StreamSpec::parse(&url).unwrap();
+    let mut old = SrtReceiver::start(&spec).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    for _ in 0..5 {
+        old.signal_stop();
+        let new = SrtReceiver::start(&spec).unwrap();
+        old.stop();
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(new.state(), SrtState::Connecting);
+        old = new;
+    }
+}
+
+/// SPEC 5.8: only 5 s with no data is a lost signal.
+#[cfg(unix)]
+#[test]
+#[ignore = "long"]
+fn srt_plays_on_after_a_short_pause_in_the_data() {
+    let _g = serial();
+    let port = free_port();
+    let tx = send(
+        &[
+            "-f",
+            "mpegts",
+            &format!("srt://127.0.0.1:{port}?mode=listener"),
+        ],
+        30,
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let mut s = open(&format!("srt://127.0.0.1:{port}"));
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    tx.pause();
+    std::thread::sleep(Duration::from_millis(1500));
+    tx.resume();
+    std::thread::sleep(Duration::from_millis(1000));
+    let events = s.poll();
+    assert!(events.is_empty(), "the pause ended the stream: {events:?}");
+    sees_frames_and_audio(&mut s, Duration::from_secs(1));
     s.close();
 }
 

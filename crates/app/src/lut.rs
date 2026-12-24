@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use anyplay_probe::{LutSource, LutState, Transform};
+use anyplay_probe::{Cube, LutSource, LutState, Transform};
 use anyplay_ui::model::LutView;
 
 /// Points on each side of a built-in cube. A log curve needs more than the usual 33.
@@ -13,13 +13,13 @@ const BUILTIN_SIZE: usize = 65;
 #[derive(Default)]
 pub struct Lut {
     state: LutState,
-    /// The cube on disk that mpv reads: the loaded file, or a written built-in.
+    /// The cube on disk that mpv reads: a clean copy of the loaded file, or a written built-in.
     file: Option<PathBuf>,
     /// The operator's file in each slot of LOG TO 709. `None` is the built-in.
     slots: [Option<PathBuf>; 4],
     /// The slot in use. Kept, not looked up: two slots can hold the same file.
     slot: Option<usize>,
-    /// Holds the written built-ins. Removed with the `Lut`.
+    /// Holds the written cubes. Removed with the `Lut`.
     dir: Option<PathBuf>,
 }
 
@@ -124,11 +124,22 @@ impl Lut {
     fn read(&mut self, path: &Path) -> bool {
         match std::fs::read_to_string(path) {
             Ok(text) => {
-                let ok = self.state.load_file(path, &text).is_ok();
-                if ok {
-                    self.file = Some(path.to_path_buf());
+                let old = self.state.clone();
+                let Ok(cube) = self.state.load_file(path, &text) else {
+                    return false;
+                };
+                // The lut3d filter refuses keywords that the parser reads or skips.
+                match self.write_cube("file", &cube) {
+                    Ok(copy) => {
+                        self.file = Some(copy);
+                        true
+                    }
+                    Err(e) => {
+                        self.state = old;
+                        self.state.fail(e.to_string());
+                        false
+                    }
                 }
-                ok
             }
             Err(e) => {
                 self.state.fail(e.to_string());
@@ -149,7 +160,7 @@ impl Lut {
             }
             return;
         }
-        match self.write_builtin(t) {
+        match self.write_cube(t.id(), &t.cube(BUILTIN_SIZE)) {
             Ok(path) => {
                 self.state.select(t);
                 self.file = Some(path);
@@ -184,7 +195,7 @@ impl Lut {
         self.slot = None;
     }
 
-    fn write_builtin(&mut self, t: Transform) -> std::io::Result<PathBuf> {
+    fn write_cube(&mut self, name: &str, cube: &Cube) -> std::io::Result<PathBuf> {
         let dir = match &self.dir {
             Some(d) => d.clone(),
             None => {
@@ -199,8 +210,8 @@ impl Lut {
                 d
             }
         };
-        let path = dir.join(format!("{}.cube", t.id()));
-        std::fs::write(&path, t.cube(BUILTIN_SIZE).to_text())?;
+        let path = dir.join(format!("{name}.cube"));
+        std::fs::write(&path, cube.to_text())?;
         Ok(path)
     }
 }
@@ -270,6 +281,24 @@ mod tests {
     }
 
     #[test]
+    fn the_filter_gets_a_clean_copy_of_a_loaded_file() {
+        let d = Cubes::new("clean");
+        let a = d.file("A.cube");
+        let table = std::fs::read_to_string(&a).unwrap();
+        // The lut3d filter refuses a keyword that it does not know between the size and the table.
+        let odd = table.replace("LUT_3D_SIZE 2\n", "LUT_3D_SIZE 2\nVENDOR abc\n");
+        std::fs::write(&a, format!("\u{feff}{odd}")).unwrap();
+        let mut l = Lut::default();
+        l.load(&a);
+        assert_eq!(l.view().fault, None);
+        assert_eq!(l.view().name.as_deref(), Some("A.cube"));
+        let copy = l.path().unwrap().to_path_buf();
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), table);
+        drop(l);
+        assert!(!copy.exists() && a.exists());
+    }
+
+    #[test]
     fn a_loaded_file_replaces_a_slot() {
         let d = Cubes::new("replace");
         let (a, b) = (d.file("A.cube"), d.file("B.cube"));
@@ -289,7 +318,7 @@ mod tests {
         l.select_slot(0);
         assert!(!l.view().is_file);
         l.select_slot(1);
-        assert_eq!(l.path(), Some(a.as_path()));
+        assert_eq!(l.loaded_file(), Some(a.as_path()));
         // The same file in a second slot: the second one is in use.
         l.replace_slot(3);
         assert_eq!(l.view().slot, Some(3));
@@ -315,7 +344,7 @@ mod tests {
         l.select_slot(0);
         l.reset_slots();
         assert_eq!(l.slots(), &[None, None, None, None]);
-        assert_eq!(l.path(), Some(a.as_path()));
+        assert_eq!(l.loaded_file(), Some(a.as_path()));
         assert_eq!(l.view().slot, None);
         l.select_slot(0);
         assert!(!l.view().is_file);
@@ -335,7 +364,7 @@ mod tests {
         // The other window put a different file in it.
         l.set_slots([None, Some(b), None, None]);
         assert_eq!(l.view().slot, None);
-        assert_eq!(l.path(), Some(a.as_path()));
+        assert_eq!(l.loaded_file(), Some(a.as_path()));
     }
 
     #[test]

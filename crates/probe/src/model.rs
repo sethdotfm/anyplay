@@ -216,6 +216,15 @@ pub struct MediaInfo {
 }
 
 impl MediaInfo {
+    /// The video tracks without cover art and thumbnails.
+    pub fn picture_tracks(&self) -> impl Iterator<Item = &Track> {
+        self.video_tracks().filter(|t| {
+            !t.disposition
+                .iter()
+                .any(|(k, on)| k == "attached_pic" && *on)
+        })
+    }
+
     pub fn video_tracks(&self) -> impl Iterator<Item = &Track> {
         self.tracks.iter().filter(|t| t.kind == TrackKind::Video)
     }

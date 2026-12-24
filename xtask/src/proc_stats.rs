@@ -102,6 +102,11 @@ pub fn thread_count(pid: u32) -> usize {
         .map_or(0, |(_, t)| t.lines().count().saturating_sub(1))
 }
 
+#[cfg(target_os = "linux")]
+pub fn thread_count(pid: u32) -> usize {
+    std::fs::read_dir(format!("/proc/{pid}/task")).map_or(0, Iterator::count)
+}
+
 #[cfg(windows)]
 pub fn thread_count(pid: u32) -> usize {
     let script = format!("(Get-Process -Id {pid}).Threads.Count");

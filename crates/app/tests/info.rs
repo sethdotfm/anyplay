@@ -1018,3 +1018,117 @@ fn reset_clears_player_drops_and_keeps_file_gaps() {
         .collect();
     assert_eq!(gaps, [(3.0, Some(2))]);
 }
+
+/// The strip of a file with one more track in the header.
+fn media_of(streams: &str) -> MediaInfo {
+    parse_ffprobe(&format!(
+        r#"{{"streams":[{streams}],"format":{{"format_name":"mov","duration":"10.0"}}}}"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn active_picture_belongs_to_the_track_it_was_measured_on() {
+    let second = VIDEO
+        .replace("\"index\":0", "\"index\":1")
+        .replace("1920", "3840")
+        .replace("1080", "2160");
+    let m = media_of(&format!("{VIDEO},{second}"));
+    let tabs = info::tabs(&info::Facts {
+        media: Some(&m),
+        crop: Some(anyplay_probe::CropRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        }),
+        ..info::Facts::default()
+    });
+    // The step decodes one track, and its picture is full. Track 2 has no bars that were read.
+    let bars: Vec<String> = tabs
+        .video
+        .tracks
+        .iter()
+        .map(|t| format!("{:?}", t.rows))
+        .filter(|rows| rows.contains("RIGHT 1920"))
+        .collect();
+    assert!(bars.is_empty(), "{bars:?}");
+    // Only track 1 has the rows.
+    let own = |t: &anyplay_ui::model::VideoTrack| format!("{:?}", t.rows).contains("BARS");
+    assert_eq!(
+        tabs.video.tracks.iter().map(own).collect::<Vec<_>>(),
+        [true, false]
+    );
+}
+
+#[test]
+fn cover_art_is_not_the_picture_of_a_sound_file() {
+    use anyplay_ui::model::FactId::{Codec, Duration, FrameRate};
+    let cover = r#"{"index":1,"codec_type":"video","codec_name":"png","width":600,"height":600,
+     "r_frame_rate":"90000/1","avg_frame_rate":"0/0","disposition":{"attached_pic":1}}"#;
+    let sound = AUDIO.replace("\"index\":1", "\"index\":0");
+    let m = media_of(&format!("{sound},{cover}"));
+    let strip = info::fact_strip(&info::Facts {
+        media: Some(&m),
+        ..info::Facts::default()
+    });
+    assert_ne!(strip_text(&strip, FrameRate), "90000 fps");
+    assert_ne!(strip_text(&strip, Codec), "PNG");
+    assert_eq!(strip_text(&strip, Duration), "00:00:10.0");
+}
+
+#[test]
+fn field_orders_in_one_frame_read_tff_or_bff() {
+    use anyplay_ui::model::FactId::Scan;
+    // "tb" and "bt" are fields in one frame, as in ProRes. SPEC 7.9 has two words for them.
+    for (tag, want) in [("tb", "INTERLACED TFF"), ("bt", "INTERLACED BFF")] {
+        let v = VIDEO.replace("\"level\"", &format!("\"field_order\":\"{tag}\",\"level\""));
+        let m = media_of(&v);
+        let strip = info::fact_strip(&info::Facts {
+            media: Some(&m),
+            ..info::Facts::default()
+        });
+        assert_eq!(strip_text(&strip, Scan), want);
+    }
+}
+
+#[test]
+fn duration_text_does_not_lose_a_tenth() {
+    assert_eq!(info::duration_text(10.1), "00:00:10.1");
+    assert_eq!(info::duration_text(2.3), "00:00:02.3");
+    // Cut, not rounded: the time is not there yet.
+    assert_eq!(info::duration_text(9.96), "00:00:09.9");
+}
+
+#[test]
+fn a_duration_over_one_day_does_not_wrap() {
+    use anyplay_ui::model::FactId::Duration;
+    let m = parse_ffprobe(&format!(
+        r#"{{"streams":[{VIDEO}],"format":{{"format_name":"mov","duration":"90000.0"}}}}"#
+    ))
+    .unwrap();
+    let strip = info::fact_strip(&info::Facts {
+        media: Some(&m),
+        ..info::Facts::default()
+    });
+    assert_eq!(strip_text(&strip, Duration), "25:00:00:00");
+}
+
+#[test]
+fn a_loudness_source_after_a_track_with_no_channels_keeps_its_number() {
+    let empty = AUDIO
+        .replace("\"channels\":2", "\"channels\":0")
+        .replace("\"index\":1", "\"index\":0");
+    let m = media_of(&format!("{empty},{AUDIO}"));
+    let scan = loudness_scan();
+    let tabs = info::tabs(&info::Facts {
+        media: Some(&m),
+        loudness: Some(&scan),
+        ..info::Facts::default()
+    });
+    assert!(
+        tabs.audio.sources[0].source.starts_with("TRACK 2"),
+        "{}",
+        tabs.audio.sources[0].source
+    );
+}

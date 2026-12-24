@@ -159,6 +159,7 @@ mod tests {
 
     /// What `list_devices` promises: an answer inside its limit. A busy runner can take longer
     /// than the limit to list, and TIMED OUT is then the right answer.
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn listed_or_timed_out(
         result: Result<Devices, ListError>,
         start: std::time::Instant,
