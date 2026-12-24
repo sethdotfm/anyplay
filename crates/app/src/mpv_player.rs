@@ -729,6 +729,10 @@ impl Player for MpvPlayer {
         self.transport.set_gop(seconds);
     }
 
+    fn set_first_frame(&mut self, seconds: f64) {
+        self.transport.set_first_frame(seconds);
+    }
+
     fn start_time(&self) -> Option<f64> {
         self.core.watched_f64("demuxer-start-time")
     }

@@ -255,6 +255,8 @@ pub trait Player {
     fn keep_alpha(&mut self) {}
     /// Seconds between two keyframes of the open file, for backward play. `None` when not known.
     fn set_gop(&mut self, _seconds: Option<f64>) {}
+    /// Seconds of frame 0, so that a seek lands on the frame it names.
+    fn set_first_frame(&mut self, _seconds: f64) {}
     /// Seconds of the container that are 0 on the player's clock. `None` when it does not say.
     fn start_time(&self) -> Option<f64> {
         None
@@ -1302,7 +1304,13 @@ impl Session {
             .scan_times
             .as_ref()
             .and_then(|t| t.first().copied());
-        self.time.first_frame_secs = scanned.or_else(|| self.header_first_frame()).unwrap_or(0.0);
+        let first = scanned.or_else(|| self.header_first_frame()).unwrap_or(0.0);
+        if first != self.time.first_frame_secs {
+            self.time.first_frame_secs = first;
+            if let Some(p) = self.player.as_mut() {
+                p.set_first_frame(first);
+            }
+        }
     }
 
     fn header_first_frame(&self) -> Option<f64> {

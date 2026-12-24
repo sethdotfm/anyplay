@@ -276,6 +276,8 @@ pub struct Transport {
     set_speed: Option<f32>,
     /// Seconds in one frame of the loaded file.
     frame_s: Option<f64>,
+    /// Seconds of the first frame: the frames start at whole frames from here.
+    first_frame: f64,
     /// Backward shuttle: the playhead that the seeks chase.
     back_pos: f64,
     /// The seek target that the chase asked for last. The same frame is not asked for twice: a
@@ -313,6 +315,7 @@ impl Transport {
             next_exact: true,
             set_speed: None,
             frame_s: None,
+            first_frame: 0.0,
             back_pos: 0.0,
             last_chase: None,
             last_tick: None,
@@ -341,6 +344,12 @@ impl Transport {
     /// The value of `set_gop`.
     pub fn gop(&self) -> Option<f64> {
         self.gop_s
+    }
+
+    /// Seconds of the first frame, when the header probe or the scan gives it. A new file keeps
+    /// the value, as with `set_gop`.
+    pub fn set_first_frame(&mut self, seconds: f64) {
+        self.first_frame = if seconds.is_finite() { seconds } else { 0.0 };
     }
 
     /// The backward play runs on mpv's `play-direction=backward`.
@@ -616,8 +625,8 @@ impl Transport {
         let t = t.max(0.0);
         match self.frame_s {
             Some(fd) => {
-                let frame = (t / fd + 1e-3).floor();
-                (frame * fd - fd / 4.0).max(0.0)
+                let frame = ((t - self.first_frame) / fd + 1e-3).floor();
+                (self.first_frame + frame * fd - fd / 4.0).max(0.0)
             }
             None => t,
         }
@@ -1945,5 +1954,19 @@ mod tests {
             assert_eq!(m.last_set("play-direction"), None);
             assert_eq!(m.last_set("pause").as_deref(), Some("yes"));
         }
+    }
+
+    #[test]
+    fn a_click_aims_at_the_frame_under_it_off_the_grid() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.file_loaded(&m);
+        t.set_first_frame(0.02);
+        // The frames start at 2.02 and 2.06: the target is between the frame before and this one.
+        for (click, start) in [(2.045, 2.02), (2.02, 2.02), (2.0599, 2.02), (2.06, 2.06)] {
+            let aim = t.aim(click);
+            assert!(aim < start && aim > start - 0.04, "{click}: {aim}");
+        }
+        assert_eq!(t.aim(0.0), 0.0);
     }
 }
