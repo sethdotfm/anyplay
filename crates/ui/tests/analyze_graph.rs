@@ -254,3 +254,48 @@ fn time_axis_follows_the_video_while_playing() {
     let c = crosshairs(&playing, plot, theme::TEXT_MUTED);
     assert!((c[0].1 - plot.center().x).abs() < 1.0);
 }
+
+/// The points of every line and of the raw maxima, in paint order.
+fn paths(h: &Harness<'_, Panel>) -> Vec<Vec<Pos2>> {
+    shapes(h)
+        .into_iter()
+        .filter_map(|s| match s {
+            Shape::Path(p) if !p.closed => Some(p.points.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The lines are kept between frames, so new values, a new smoothing and a new size must each give
+/// what a first draw gives.
+#[test]
+fn graph_lines_follow_the_values_and_the_size() {
+    let mut vm = testing::normal_file();
+    vm.tabs.audio.channel_peaks = vec![(1, -3.0, true)];
+    vm.tabs.audio.peak_series = vec![series("CH 1", 1200, -20.0)];
+    let mut h = show(vm.clone(), Tab::Audio);
+    let mut check = |vm: &ViewModel, size: [f32; 2]| {
+        h.state_mut().vm = vm.clone();
+        h.set_size(egui::vec2(size[0], size[1]));
+        h.run();
+        let mut fresh = harness(vm.clone(), size, |r| r.tabs, tabs::show);
+        fresh.state_mut().view.tab = Tab::Audio;
+        fresh.run();
+        let kept = paths(&h);
+        assert!(!kept.is_empty());
+        assert_eq!(kept, paths(&fresh));
+    };
+    check(&vm, SIZE);
+    // A gap is NaN, which is not equal to itself: it must not hide a change beside it.
+    vm.tabs.audio.peak_series[0].values[600] = f32::NAN;
+    check(&vm, SIZE);
+    vm.tabs.audio.peak_series[0].values[601] = -50.0;
+    check(&vm, SIZE);
+    vm.settings.smoothing = Smoothing::High;
+    check(&vm, SIZE);
+    vm.settings.smoothing = Smoothing::Off;
+    check(&vm, SIZE);
+    vm.tabs.audio.peak_series[0].step_s = 0.05;
+    check(&vm, SIZE);
+    check(&vm, [1280.0, 2000.0]);
+}

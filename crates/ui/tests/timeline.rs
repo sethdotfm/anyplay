@@ -1486,3 +1486,32 @@ fn a_rounded_container_duration_ends_on_the_last_frame() {
     assert_eq!(timeline::frame_timecode_at(&t, 4.171), last);
     assert_eq!(timeline::frame_timecode_at(&t, 9.0), last);
 }
+
+/// The boxes of the marks are kept between frames, so new events, a new length and a new track
+/// must each give what a first draw gives.
+#[test]
+fn marks_follow_the_events_and_the_track() {
+    let clips = |n: usize| -> Vec<FaultEvent> {
+        (0..n)
+            .map(|i| event(EventKind::Clip, &[2], 5.0 * i as f64, None))
+            .collect()
+    };
+    let mut h = line(with_events(clips(3)), W1440);
+    let mut same_as_new = |vm: ViewModel, size: [f32; 2]| {
+        h.state_mut().vm = vm.clone();
+        h.set_size(vec2(size[0], size[1]));
+        h.run();
+        let kept = mark_rects(&h, size, theme::LAMP_ERROR);
+        assert!(!kept.is_empty());
+        assert_eq!(kept, mark_rects(&line(vm, size), size, theme::LAMP_ERROR));
+        kept.len()
+    };
+    assert_eq!(same_as_new(with_events(clips(3)), W1440), 3);
+    assert_eq!(same_as_new(with_events(clips(5)), W1440), 5);
+    let mut moved = with_events(clips(5));
+    moved.events[4].start = 100.0;
+    assert_eq!(same_as_new(moved.clone(), W1440), 5);
+    moved.transport.duration = 240.0;
+    assert_eq!(same_as_new(moved.clone(), W1440), 5);
+    assert_eq!(same_as_new(moved, [1280.0, 720.0]), 5);
+}

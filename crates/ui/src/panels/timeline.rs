@@ -3,7 +3,7 @@
 
 use crate::action::Action;
 use crate::model::{
-    EventKind, FaultEvent, Level, Occurrence, Range, Session, Transport, ViewModel,
+    EventKind, FaultEvent, Level, Mark, Occurrence, Range, Session, Transport, ViewModel,
 };
 use crate::panels::alarm_sidebar::occurrence_entry;
 use crate::panels::live_bar;
@@ -15,6 +15,7 @@ use egui::{
     Color32, CornerRadius, LayerId, Order, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
     Vec2,
 };
+use std::sync::Arc;
 
 /// The mark box floats this far over the band.
 const TIP_GAP: f32 = theme::SPACE_2;
@@ -1272,6 +1273,55 @@ fn seconds_at(track: Rect, x: f32, duration: f64) -> f64 {
     f64::from(fraction) * duration
 }
 
+/// The drawn marks and what they were placed from. The timeline can move and change size, so the
+/// track is a part of it.
+struct MarkCache {
+    track: Rect,
+    duration: f64,
+    /// Kind, start and end of each event. Without events, the marks of the view model.
+    events: Vec<(EventKind, f64, Option<f64>)>,
+    marks: Vec<Mark>,
+    boxes: Vec<MarkBox>,
+}
+
+impl MarkCache {
+    /// Compares in place, with no copy.
+    fn holds(&self, track: Rect, duration: f64, vm: &ViewModel) -> bool {
+        self.track == track
+            && self.duration == duration
+            && self.events.len() == vm.events.len()
+            && self
+                .events
+                .iter()
+                .zip(&vm.events)
+                .all(|(a, e)| *a == (e.kind, e.start, e.end))
+            && (!vm.events.is_empty() || self.marks == vm.marks)
+    }
+}
+
+/// The boxes of `mark_boxes`, from the last frame while the events and the track are the same.
+fn cached_marks(ui: &Ui, track: Rect, duration: f64, vm: &ViewModel) -> Arc<MarkCache> {
+    let id = ui.scope_id().with("mark_boxes");
+    if let Some(cache) = ui.data(|d| d.get_temp::<Arc<MarkCache>>(id))
+        && cache.holds(track, duration, vm)
+    {
+        return cache;
+    }
+    let cache = Arc::new(MarkCache {
+        track,
+        duration,
+        events: vm.events.iter().map(|e| (e.kind, e.start, e.end)).collect(),
+        marks: if vm.events.is_empty() {
+            vm.marks.clone()
+        } else {
+            Vec::new()
+        },
+        boxes: mark_boxes(track, duration, vm),
+    });
+    ui.data_mut(|d| d.insert_temp(id, cache.clone()));
+    cache
+}
+
 /// One drawn fault mark. `event` indexes `vm.events`; a mark with no event has no hover box.
 struct MarkBox {
     rect: Rect,
@@ -1330,6 +1380,11 @@ fn event_key(e: &FaultEvent) -> EventKey {
         kind: e.kind,
         channels: e.data.channels.clone(),
     }
+}
+
+/// Whether `e` belongs to the sidebar entry of `key`.
+fn has_key(e: &FaultEvent, key: &EventKey) -> bool {
+    e.kind == key.kind && e.data.channels == key.channels
 }
 
 /// The lines of the hover box for one event: kind, data and time or range.
@@ -1602,11 +1657,8 @@ pub fn show_with(ui: &mut Ui, cx: &mut Cx, rect: Rect, compact: bool) {
     let track = track_rect_with(rect, compact);
     let duration = cx.vm.transport.duration;
     let has_file = duration > 0.0 && duration.is_finite();
-    let boxes = if has_file {
-        mark_boxes(track, duration, cx.vm)
-    } else {
-        Vec::new()
-    };
+    let cache = has_file.then(|| cached_marks(ui, track, duration, cx.vm));
+    let boxes: &[MarkBox] = cache.as_ref().map_or(&[], |c| &c.boxes);
 
     // Input first, so this frame already draws the scrub it starts.
     let mut hover = None;
@@ -1685,8 +1737,7 @@ pub fn show_with(ui: &mut Ui, cx: &mut Cx, rect: Rect, compact: bool) {
         paint_to_end(ui, rect, track, t, shown);
     }
 
-    let linked = cx.view.hovered_event.clone();
-    for mark in &boxes {
+    for mark in boxes {
         let color = match mark.level {
             Level::Info => theme::now().text_muted,
             Level::Caution => theme::now().lamp_warn,
@@ -1695,13 +1746,15 @@ pub fn show_with(ui: &mut Ui, cx: &mut Cx, rect: Rect, compact: bool) {
         painter.rect_filled(mark.rect, 0.0, color);
     }
     // Outlines after all fills, so a red mark does not cover the outline of an amber one.
-    for mark in &boxes {
+    let linked = cx.view.hovered_event.clone();
+    let under = hits.first().map(|&h| event_key(&cx.vm.events[h]));
+    for mark in boxes {
         let Some(i) = mark.event else { continue };
-        let key = event_key(&cx.vm.events[i]);
-        if Some(&key) == linked.as_ref()
-            || hits
-                .first()
-                .is_some_and(|&h| event_key(&cx.vm.events[h]) == key)
+        let e = &cx.vm.events[i];
+        if [&linked, &under]
+            .into_iter()
+            .flatten()
+            .any(|key| has_key(e, key))
         {
             painter.rect_stroke(
                 mark.rect,
