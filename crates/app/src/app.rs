@@ -837,6 +837,8 @@ impl AnyPlay {
                 registry.quit_others(&crate::ipc::Registry::own_id());
                 self.finish(ctx, 0);
             }
+            // Fullscreen has no place for these two panels.
+            Action::OpenSettings | Action::ToggleShortcuts if self.shell.view.was_fullscreen => {}
             Action::OpenSettings => {
                 self.shell.view.settings_open = true;
                 self.read_luts();
@@ -1437,8 +1439,6 @@ impl eframe::App for AnyPlay {
         if panels_open.1 && vm.shortcuts.is_empty() {
             vm.shortcuts = crate::keys::shortcut_rows();
         }
-        // The flag only chose what to build: the panels have always seen it false here.
-        vm.settings_open = false;
         vm.drop = crate::drop::hover(&ctx, || crate::drop::native_pointer(&ctx));
         vm.picture.alpha_view = self.alpha_view;
         vm.settings.lut = self.lut.view();

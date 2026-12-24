@@ -576,3 +576,16 @@ fn a_file_dropped_on_a_fullscreen_window_opens() {
         h.state().actions
     );
 }
+
+/// Fullscreen has no place for them, and an open panel that does not show would hold the picture.
+#[test]
+fn fullscreen_closes_the_settings_and_shortcuts_panels() {
+    let mut h = app(testing::normal_file());
+    h.state_mut().shell.view.settings_open = true;
+    h.state_mut().shell.view.shortcuts_open = true;
+    h.run_steps(2);
+    h.state_mut().vm.fullscreen = true;
+    h.run_steps(2);
+    let view = &h.state().shell.view;
+    assert!(!view.settings_open && !view.shortcuts_open);
+}

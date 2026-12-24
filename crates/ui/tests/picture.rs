@@ -574,3 +574,20 @@ fn picture_has_no_alpha_badge() {
         );
     }
 }
+
+#[test]
+fn an_open_settings_panel_keeps_the_minimap_and_takes_the_press() {
+    let mut h = panel();
+    zoomed(&mut h, 4.0);
+    h.state_mut().vm.settings_open = true;
+    h.run();
+    let before = framing(&h);
+    press(&mut h, video().center());
+    press(&mut h, map().min + vec2(4.0, 4.0));
+    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
+    assert_eq!(framing(&h), before);
+    assert!(
+        texts(&h).contains(&picture::zoom_text(4.0)),
+        "the minimap goes away while SETTINGS is open"
+    );
+}

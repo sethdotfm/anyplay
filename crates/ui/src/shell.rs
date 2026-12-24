@@ -1102,6 +1102,9 @@ impl Shell {
         let window = ui.ctx().content_rect();
         self.view.dock_drag = None;
         self.view.alarms_rect = None;
+        // They do not show here, and an open SETTINGS would hold the picture.
+        self.view.settings_open = false;
+        self.view.shortcuts_open = false;
         let now = ui.input(|i| i.time);
         let pointer = ui.input(|i| i.pointer.latest_pos());
         let view = &mut self.view;

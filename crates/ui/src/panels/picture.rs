@@ -171,12 +171,35 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
         cx.view.framing_for = Some(key);
     }
     let p = &cx.vm.picture;
-    // The sheet and the drop overlay cover the picture.
-    let covered = cx.vm.settings_open || cx.vm.drop.is_some();
-    if cx.vm.session == Session::Empty || p.error.is_some() || covered {
+    if cx.vm.session == Session::Empty || p.error.is_some() || cx.vm.drop.is_some() {
         cx.view.picture_press = None;
         return;
     }
+    // The settings panel covers a part of the picture. A press closes it and does nothing else.
+    if cx.vm.settings_open {
+        cx.view.picture_press = None;
+    } else {
+        read_input(ui, cx, picture);
+    }
+
+    // The shell says where the alarms are. A panel on its own has them left of the picture.
+    let alarms = cx.view.alarms_rect.unwrap_or(Rect::from_min_max(
+        pos2(picture.left() - theme::ALARM_SIDEBAR_WIDTH, picture.top()),
+        picture.left_bottom(),
+    ));
+    let column = !cx.vm.fullscreen
+        && alarms.left() >= -0.5
+        && alarms.width() >= theme::ALARM_SIDEBAR_WIDTH - 0.5;
+    // At fit the map shows only in its column slot: over the picture it would hide pixels.
+    let in_slot = column && column_slot(alarms, p.aspect).is_some();
+    if !cx.view.framing.is_fit() || in_slot {
+        let map = minimap_rect(alarms, picture, p.aspect, column);
+        minimap(ui, cx, map);
+    }
+}
+
+fn read_input(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
+    let p = &cx.vm.picture;
     // SPLIT puts the picture twice. Each half is a video rect that zooms by itself.
     let videos = alpha_view::video_rects(
         picture,
@@ -263,21 +286,6 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
     if click && pause_works {
         cx.actions.push(Action::PlayPause);
     }
-
-    // The shell says where the alarms are. A panel on its own has them left of the picture.
-    let alarms = cx.view.alarms_rect.unwrap_or(Rect::from_min_max(
-        pos2(picture.left() - theme::ALARM_SIDEBAR_WIDTH, picture.top()),
-        picture.left_bottom(),
-    ));
-    let column = !cx.vm.fullscreen
-        && alarms.left() >= -0.5
-        && alarms.width() >= theme::ALARM_SIDEBAR_WIDTH - 0.5;
-    // At fit the map shows only in its column slot: over the picture it would hide pixels.
-    let in_slot = column && column_slot(alarms, p.aspect).is_some();
-    if !cx.view.framing.is_fit() || in_slot {
-        let map = minimap_rect(alarms, picture, p.aspect, column);
-        minimap(ui, cx, map);
-    }
 }
 
 /// The zoom factor as the minimap shows it, such as `4.0×`.
@@ -305,6 +313,7 @@ fn minimap(ui: &mut Ui, cx: &mut Cx, map: Rect) {
     let framing = cx.view.framing;
     let response = Area::new(ui.scope_id().with("minimap"))
         .order(Order::Foreground)
+        .interactable(!cx.vm.settings_open)
         .fixed_pos(map.min)
         .show(ui.ctx(), |ui| {
             // Painted at `map` itself: the area snaps its own origin to whole pixels.
