@@ -225,7 +225,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
         }
     }
 
-    if !ui.ctx().egui_wants_keyboard_input()
+    if !crate::focus::typing(ui.ctx())
         && ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Num0))
     {
         cx.view.framing = Framing::default();

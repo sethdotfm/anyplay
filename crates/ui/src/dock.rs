@@ -2,6 +2,7 @@
 //! with its preview, and the units in windows of their own.
 
 use crate::action::Action;
+use crate::focus::Focus;
 use crate::labels;
 use crate::model::{Session, Tab};
 use crate::panels::{alarm_sidebar, loudness, meters, tabs};
@@ -657,10 +658,10 @@ fn float_window(
     })
 }
 
-/// Moves the key presses of a floating window to the main one, so every key works in both. A text
-/// field keeps its keys. Returns whether the operator pressed Cmd+W, which closes this window only.
+/// Moves the key presses of a floating window to the main one, so every key works in both. A
+/// control that has the focus keeps its keys. Returns whether the operator pressed Cmd+W, which closes this window only.
 fn take_keys(ui: &Ui, floats: &mut Floats) -> bool {
-    let typing = ui.ctx().egui_wants_keyboard_input();
+    let focus = Focus::of(ui.ctx());
     let mut close = false;
     ui.input_mut(|i| {
         i.events.retain(|event| {
@@ -682,7 +683,7 @@ fn take_keys(ui: &Ui, floats: &mut Floats) -> bool {
             if *key == Key::Tab {
                 return true;
             }
-            if typing && !modifiers.command {
+            if focus.keeps(*key, *modifiers) {
                 return true;
             }
             // The main window sees each press as a new one, so a held key repeats only where a
@@ -690,7 +691,7 @@ fn take_keys(ui: &Ui, floats: &mut Floats) -> bool {
             if !*repeat || matches!(key, Key::ArrowLeft | Key::ArrowRight) {
                 floats.keys.extend(press(*key, *modifiers));
             }
-            typing
+            focus.typing()
         });
     });
     if !floats.keys.is_empty() {

@@ -1053,7 +1053,7 @@ impl Regions {
 
 /// F, F11 and Cmd+Ctrl+F (macOS) toggle fullscreen. Escape leaves it.
 fn fullscreen_keys(ui: &Ui, cx: &mut Cx) {
-    if cx.vm.session == Session::Empty || ui.ctx().egui_wants_keyboard_input() {
+    if cx.vm.session == Session::Empty || crate::focus::typing(ui.ctx()) {
         return;
     }
     let toggle = ui.input(|i| {
@@ -1118,7 +1118,7 @@ impl Shell {
         let mut regions = Regions::fullscreen(window, pinned);
         let mut cx = Cx::new(vm, &mut self.view, &mut actions);
         fullscreen_keys(ui, &mut cx);
-        if !ui.ctx().egui_wants_keyboard_input()
+        if !crate::focus::typing(ui.ctx())
             && ui.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::M))
         {
             cx.view.overlay_hidden = !cx.view.overlay_hidden;

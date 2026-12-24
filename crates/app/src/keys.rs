@@ -3,6 +3,7 @@
 
 use crate::transport::Cmd;
 use anyplay_ui::action::Action;
+use anyplay_ui::focus::Focus;
 use anyplay_ui::model::ShortcutRow;
 use eframe::egui::{self, Key, Modifiers};
 
@@ -271,11 +272,12 @@ pub fn jump_cmd(n: usize, duration: f64, live: bool) -> Option<Cmd> {
     })
 }
 
-/// The bindings pressed in this frame, in order. Keys that the app handles are consumed, so a
-/// focused button does not also act on Space. While the operator types in a text field
-/// (the FIND field), plain keys do nothing and only the Cmd/Ctrl shortcuts work.
+/// The bindings pressed in this frame, in order. Keys that the app handles are consumed. While
+/// the operator types in a text field (the FIND field), plain keys do nothing and only the
+/// Cmd/Ctrl shortcuts work. Another control that has the focus takes only the keys of
+/// `Focus::keeps`.
 pub fn poll(ctx: &egui::Context) -> Vec<Binding> {
-    let typing = ctx.egui_wants_keyboard_input();
+    let focus = Focus::of(ctx);
     let table = table();
     let mut out = Vec::new();
     ctx.input_mut(|input| {
@@ -311,7 +313,7 @@ pub fn poll(ctx: &egui::Context) -> Vec<Binding> {
             ) {
                 continue;
             }
-            if typing && !m.command {
+            if focus.keeps(key, *m) {
                 continue;
             }
             input.consume_key(*m, key);

@@ -670,3 +670,44 @@ fn keys_follow_the_same_speed_ladder() {
     // A click on the picture pauses and plays as Space does.
     assert_eq!(transport::cmd_for(&Action::PlayPause), Some(Cmd::Toggle));
 }
+
+/// One frame of a window with a button that has the focus, as after the Tab key.
+fn frame_with_button(ctx: &egui::Context, events: Vec<egui::Event>) -> Vec<Binding> {
+    let mut out = Vec::new();
+    let input = egui::RawInput {
+        events,
+        ..Default::default()
+    };
+    let mut o = ctx.run_ui(input, |ui| {
+        out = keys::poll(ui.ctx());
+        ui.button("OPEN").request_focus();
+    });
+    o.textures_delta.clear();
+    out
+}
+
+#[test]
+fn player_keys_work_while_a_button_has_the_focus() {
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        frame_with_button(&ctx, vec![]);
+    }
+    assert!(
+        ctx.memory(|m| m.focused()).is_some(),
+        "the button has focus"
+    );
+    for (k, want) in [
+        (Key::K, Binding::Transport(Cmd::Pause)),
+        (Key::Num5, Binding::Jump(5)),
+        (Key::I, Binding::Action(Action::MarkIn)),
+        (Key::Home, Binding::Transport(Cmd::GoToStart)),
+    ] {
+        let got = frame_with_button(&ctx, vec![key_event(k, NONE, false)]);
+        assert_eq!(got, [want], "{k:?}");
+    }
+    // These four are for the widget itself: a press of the button, a step of a fader.
+    for k in [Key::Space, Key::Enter, Key::ArrowLeft, Key::ArrowRight] {
+        let got = frame_with_button(&ctx, vec![key_event(k, NONE, false)]);
+        assert!(got.is_empty(), "{k:?}: {got:?}");
+    }
+}

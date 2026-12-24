@@ -101,6 +101,8 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | SAFE FRAMES | G | Show or hide the safe-area guides (7.17) |
 | SCOPES OVERLAY | S, band button | Show or hide the scope overlay on the picture (7.16). In fullscreen the transport band has a SCOPES button, and the overlay floats like the meter overlay (7.1) |
 
+In a text field only the Cmd/Ctrl keys go to the player. Another control that has the focus (after the Tab key) takes only Space, Return, Left arrow and Right arrow, and all other keys go to the player.
+
 The range (IN and OUT) lives in the session and lasts until the file closes. It is not saved with the file, and the same file opens again with no range. If a new IN would be at or after OUT, OUT goes back to the end of the file. If a new OUT would be at or before IN, IN goes back to the start. With a range set the loop is on, and each new range starts with it on. PLAY then starts at IN when the playhead is outside the range, and at OUT the play goes back to IN (mpv `ab-loop-a` and `ab-loop-b`; an OUT at the end of the file loops at the end). With the loop off the play runs through OUT to the end of the file.
 
 The transport band has seven buttons, each a glyph over a caption: START (GO TO START), -1 FRAME, REVERSE (PLAY REVERSE), PAUSE, FORWARD (PLAY FORWARD), +1 FRAME and END (GO TO END). PAUSE reads STOP with a square while paused: a press then goes to the first frame (IN with a range). K only pauses. REVERSE is selected during a backward play and FORWARD during a forward play. The hover text of a button has its full label and its key. All seven fit at 1280 px beside SPEED.

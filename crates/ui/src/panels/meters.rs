@@ -739,7 +739,7 @@ fn controls(ui: &mut Ui, cx: &mut Cx, l: &Layout, enabled: bool) {
 /// keys jump through the file and the app takes them first. The shell calls this by itself while
 /// the meters are in a window of their own: the keys of every window arrive in the main one.
 pub fn solo_keys(ui: &mut Ui, cx: &mut Cx) {
-    if !ui.is_enabled() || ui.ctx().egui_wants_keyboard_input() {
+    if !ui.is_enabled() || crate::focus::typing(ui.ctx()) {
         return;
     }
     let count = cx.vm.audio.channels.len();
