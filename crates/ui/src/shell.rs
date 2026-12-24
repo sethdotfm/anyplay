@@ -1,16 +1,18 @@
 //! The regions of SPEC 7.2 at the sizes of DESIGN.md, and the view state the UI keeps.
 
 use crate::action::Action;
+use crate::dock;
 use crate::empty;
 use crate::labels;
 use crate::model::{EventKind, Session, Tab, ViewModel};
 use crate::panels::{
-    alarm_sidebar, alpha_view, drop_overlay, error_text, fact_strip, guides, loudness, meters,
-    picture, scope_overlay, shortcuts, tabs, timeline, top_bar, transport,
+    alpha_view, drop_overlay, error_text, fact_strip, guides, meters, picture, scope_overlay,
+    shortcuts, timeline, top_bar, transport,
 };
 use crate::theme;
 use crate::widgets::button::{Button, Icon, Size};
 use crate::widgets::menu;
+use crate::workspace::{Arranged, DockSide, Unit, Workspace, arrange};
 use egui::{Align, Color32, CursorIcon, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, vec2};
 
 /// The tab strip and the 180 px of tab content with their padding. Spare height above this and
@@ -33,7 +35,22 @@ pub struct EventKey {
 /// State that belongs to the view, not to the session.
 #[derive(Clone, Debug, Default)]
 pub struct ViewState {
+    /// The readout tab that was chosen last. The panels and `app` set it, and the shell then
+    /// brings that unit to the front wherever it is.
     pub tab: Tab,
+    /// The value of `tab` that the workspace already shows.
+    pub tab_shown: Tab,
+    /// Where each unit is.
+    pub workspace: Workspace,
+    /// A unit that the pointer holds.
+    pub dock_drag: Option<dock::Drag>,
+    /// The unit that was in front before the last press on a tab strip. A drag that takes the
+    /// pressed tab away puts it in front again.
+    pub front_before: Option<Unit>,
+    /// The windows of the floating units.
+    pub floats: dock::Floats,
+    /// Where the shell drew the alarms: the minimap goes under them.
+    pub alarms_rect: Option<Rect>,
     pub find: String,
     pub open_menu: bool,
     /// The caption selector in the top bar.
@@ -78,8 +95,8 @@ pub struct ViewState {
     pub framing: picture::Framing,
     /// A press on the picture is held.
     pub picture_press: Option<picture::Press>,
-    /// The session and path that `framing` belongs to.
-    pub framing_for: Option<(Session, String)>,
+    /// The session, the path and the `open_count` that `framing` belongs to.
+    pub framing_for: Option<(Session, String, u64)>,
     /// Fullscreen: a press on PIN keeps the transport band.
     pub band_pinned: bool,
     /// Egui time of the last pointer move in fullscreen, and where the pointer was.
@@ -100,6 +117,36 @@ pub struct ViewState {
     pub cap_field: Option<crate::panels::timeline::CapField>,
     /// The OPEN STREAM panel under OPEN.
     pub stream_form: crate::panels::stream_panel::StreamForm,
+}
+
+impl ViewState {
+    /// Makes a unit visible and remembers a tab as the chosen one. Returns whether the unit was
+    /// hidden and moved.
+    pub fn bring_to_front(&mut self, unit: Unit) -> bool {
+        if let Unit::Tab(tab) = unit {
+            self.tab = tab;
+            self.tab_shown = tab;
+        }
+        self.workspace.reveal(unit)
+    }
+
+    /// Takes a change of `tab` from outside the shell.
+    fn follow_tab(&mut self) -> bool {
+        self.tab != self.tab_shown && self.bring_to_front(Unit::Tab(self.tab))
+    }
+
+    /// The unit is on the screen. Fullscreen has no docked units, only those in a window.
+    pub fn shows(&self, unit: Unit, fullscreen: bool) -> bool {
+        if fullscreen {
+            self.workspace.is_floating(unit)
+        } else if self.tab == self.tab_shown {
+            self.workspace.is_visible(unit)
+        } else {
+            let mut next = self.clone();
+            next.follow_tab();
+            next.workspace.is_visible(unit)
+        }
+    }
 }
 
 /// The meter section height for a right column `right_height` tall: the bars keep their minimum
@@ -209,20 +256,21 @@ pub struct Regions {
     pub top_bar: Rect,
     /// Full width, under the top bar.
     pub fact_strip: Rect,
-    /// Left of the picture, from the top bar down to the timeline band.
+    /// The default is left of the picture, from the fact strip down to the timeline band. A unit
+    /// that is not docked has no area.
     pub alarms: Rect,
     pub picture: Rect,
     pub timeline: Rect,
     pub transport: Rect,
     pub right: Rect,
-    /// The sections of the right column, top to bottom.
+    /// The groups that hold METERS and LOUDNESS, and the first group with a tab.
     pub meters: Rect,
     pub loudness: Rect,
     pub tabs: Rect,
 }
 
 impl Regions {
-    /// The regions with the right column at its default width.
+    /// The default workspace, with the right column at its default width.
     pub fn of(window: Rect) -> Self {
         Self::layout(window, theme::RIGHT_COLUMN_WIDTH)
     }
@@ -234,65 +282,13 @@ impl Regions {
 
     /// As `layout`, with the meter section at `meter_height` pixels when the operator set one.
     pub fn layout_with(window: Rect, right_width: f32, meter_height: Option<f32>) -> Self {
-        let top_bar = Rect::from_min_size(window.min, vec2(window.width(), theme::TOP_BAR_HEIGHT));
-        let fact_strip = Rect::from_min_size(
-            top_bar.left_bottom(),
-            vec2(window.width(), theme::FACT_STRIP_HEIGHT),
-        );
-        let body = Rect::from_min_max(fact_strip.left_bottom(), window.max);
-        let right_width = clamp_right_width(right_width, body.width());
-        let right = Rect::from_min_max(Pos2::new(body.right() - right_width, body.top()), body.max);
-        let left = Rect::from_min_max(body.min, Pos2::new(right.left(), body.bottom()));
-        let transport = Rect::from_min_max(
-            Pos2::new(
-                left.left(),
-                (left.bottom() - theme::TRANSPORT_BAND_HEIGHT).max(left.top()),
-            ),
-            left.max,
-        );
-        let timeline = Rect::from_min_max(
-            Pos2::new(
-                left.left(),
-                (transport.top() - theme::TIMELINE_BAND_HEIGHT).max(left.top()),
-            ),
-            Pos2::new(left.right(), transport.top()),
-        );
-        let alarms = Rect::from_min_max(
-            left.min,
-            Pos2::new(
-                (left.left() + theme::ALARM_SIDEBAR_WIDTH).min(left.right()),
-                timeline.top(),
-            ),
-        );
-        let picture =
-            Rect::from_min_max(alarms.right_top(), Pos2::new(left.right(), timeline.top()));
-        // The mode row and the loudness band are fixed. Spare height goes half to the bars and half to the tabs.
-        let meters_height = match meter_height {
-            Some(h) => clamp_meter_height(h, right.height()),
-            None => default_meter_height(right.height()),
-        }
-        .min(right.height());
-        let meters = Rect::from_min_size(right.min, vec2(right.width(), meters_height));
-        let loudness = Rect::from_min_size(
-            meters.left_bottom(),
-            vec2(
-                right.width(),
-                theme::LOUDNESS_SECTION_HEIGHT.min(right.bottom() - meters.bottom()),
-            ),
-        );
-        let tabs = Rect::from_min_max(loudness.left_bottom(), right.max);
-        Self {
-            top_bar,
-            fact_strip,
-            alarms,
-            picture,
-            timeline,
-            transport,
-            right,
-            meters,
-            loudness,
-            tabs,
-        }
+        arrange(
+            window,
+            &Workspace::default(),
+            Some(right_width),
+            meter_height,
+        )
+        .regions
     }
 }
 
@@ -315,11 +311,11 @@ pub struct Output {
 }
 
 /// Whether the SCOPES tab or the overlay shows a scope. A hidden overlay reads no frame, and
-/// fullscreen has no tabs.
+/// fullscreen has no tabs, only units in their own window.
 pub fn scopes_wanted(vm: &ViewModel, view: &ViewState) -> bool {
     let fullscreen = vm.fullscreen && vm.session != Session::Empty;
     scope_overlay::has_picture(vm)
-        && ((view.tab == Tab::Scopes && !fullscreen) || scope_overlay::overlay_shows(vm))
+        && (view.shows(Unit::Tab(Tab::Scopes), fullscreen) || scope_overlay::overlay_shows(vm))
 }
 
 #[derive(Default)]
@@ -461,6 +457,31 @@ fn meter_handle(ui: &Ui, cx: &mut Cx, regions: &Regions) {
     }
 }
 
+/// The meters are on top of the right column with the tabs last, as in the default layout. Their
+/// edge then snaps to the equal share, which is a share of that stack.
+fn meter_share(arranged: &Arranged) -> bool {
+    let right: Vec<&[Unit]> = arranged
+        .groups
+        .iter()
+        .filter(|g| g.side == DockSide::Right)
+        .map(|g| &g.units[..])
+        .collect();
+    matches!(
+        right[..],
+        [[Unit::Meters], [Unit::Loudness], [Unit::Tab(_), ..]]
+    )
+}
+
+/// The units in windows of their own, last in the frame: each window is a pass of its own.
+fn float_units(ui: &mut Ui, cx: &mut Cx) {
+    dock::follow(ui, cx);
+    // The meters read these keys, and here they are not in this window.
+    if cx.view.workspace.is_floating(Unit::Meters) && cx.vm.session != Session::Empty {
+        meters::solo_keys(ui, cx);
+    }
+    dock::floats(ui, cx);
+}
+
 /// The one Escape rule: closes the topmost open layer and nothing else. Top to bottom: the
 /// timecode field of a cap, the shortcuts panel, the ANALYZE menu, the OPEN menu, the caption selector, the lists inside the settings panel, the
 /// settings panel. Returns whether it closed one.
@@ -492,20 +513,29 @@ impl Shell {
         theme::begin_frame(ui);
         // The whole window, not the margin that a parent frame may leave around `ui`.
         let window = ui.ctx().content_rect();
-        let regions = Regions::layout_with(
-            window,
-            self.view.right_width.unwrap_or(theme::RIGHT_COLUMN_WIDTH),
-            self.view.meter_height,
-        );
+        let mut actions = Vec::new();
+        if self.view.follow_tab() {
+            actions.push(Action::WorkspaceChanged);
+        }
         let fullscreen = vm.fullscreen && vm.session != Session::Empty;
         let enter = menu::presence(ui.ctx(), motion_id(Motion::Enter), fullscreen);
         if fullscreen {
-            return self.show_fullscreen(ui, vm, enter);
+            return self.show_fullscreen(ui, vm, enter, actions);
         }
         self.view.was_fullscreen = false;
-        let mut actions = Vec::new();
+        let arranged = arrange(
+            window,
+            &self.view.workspace,
+            self.view.right_width,
+            self.view.meter_height,
+        );
+        let regions = arranged.regions;
+        self.view.alarms_rect = Some(regions.alarms);
         // Taken before any panel draws, so a layer that closes is gone this frame and no panel acts on the press.
-        if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) && close_topmost(&mut self.view) {
+        // A unit that the pointer holds is above every layer.
+        if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
+            && (self.view.dock_drag.take().is_some() || close_topmost(&mut self.view))
+        {
             ui.ctx()
                 .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         }
@@ -562,25 +592,13 @@ impl Shell {
         }
 
         // The other regions are disabled in the Empty state and keep their place.
-        fill(ui, regions.alarms, theme::now().surface_raised);
-        // PANEL: alarm_sidebar
-        let mut alarms = child_ui(ui, regions.alarms, !empty_state);
-        alarm_sidebar::show(&mut alarms, &mut cx, regions.alarms);
-        divider(
-            ui,
-            regions.alarms.right_top(),
-            regions.alarms.right_bottom(),
-        );
 
-        fill(ui, regions.timeline, theme::now().surface_raised);
-        // PANEL: timeline
-        let mut band = child_ui(ui, regions.timeline, !empty_state);
-        timeline::show(&mut band, &mut cx, regions.timeline);
-        divider(
-            ui,
-            regions.timeline.left_top(),
-            regions.timeline.right_top(),
-        );
+        // PANEL: alarm_sidebar, meters, loudness, tabs, timeline
+        // The order counts: at a fractional scale the fill of a region covers half of the line of
+        // the one before it.
+        let left = [DockSide::Left, DockSide::Top, DockSide::Bottom];
+        dock::show(ui, &mut cx, &arranged, &left);
+        dock::timeline_band(ui, &mut cx, &arranged);
 
         fill(ui, regions.transport, theme::now().surface_raised);
         // PANEL: transport
@@ -592,26 +610,16 @@ impl Shell {
             regions.transport.right_top(),
         );
 
-        fill(ui, regions.right, theme::now().surface_raised);
-        // PANEL: meters, loudness, tabs
-        let mut column = child_ui(ui, regions.right, !empty_state);
-        meters::show(&mut column, &mut cx, regions.meters);
-        divider(
-            ui,
-            regions.meters.left_bottom(),
-            regions.meters.right_bottom(),
-        );
-        loudness::show(&mut column, &mut cx, regions.loudness);
-        divider(
-            ui,
-            regions.loudness.left_bottom(),
-            regions.loudness.right_bottom(),
-        );
-        tabs::show(&mut column, &mut cx, regions.tabs);
-        divider(ui, regions.right.left_top(), regions.right.left_bottom());
-        // Over the regions it borders, under the overlays.
-        column_handle(ui, &mut cx, &regions, window);
-        meter_handle(ui, &mut cx, &regions);
+        dock::show(ui, &mut cx, &arranged, &[DockSide::Right]);
+        // Over the regions they border, under the overlays.
+        if arranged.side(DockSide::Right).width() >= theme::RIGHT_COLUMN_MIN_WIDTH {
+            column_handle(ui, &mut cx, &regions, window);
+        }
+        let meters_done = meter_share(&arranged);
+        if meters_done {
+            meter_handle(ui, &mut cx, &regions);
+        }
+        dock::edges(ui, &mut cx, &arranged, meters_done);
 
         // Leaving fullscreen: the chrome fades back in over the black view.
         if enter > 0.0 {
@@ -619,19 +627,22 @@ impl Shell {
             for r in [
                 regions.top_bar,
                 regions.fact_strip,
-                regions.alarms,
                 regions.timeline,
                 regions.transport,
-                regions.right,
-            ] {
+            ]
+            .into_iter()
+            .chain(arranged.sides)
+            {
                 fill(ui, r, scrim);
             }
         }
+        dock::drag(ui, &mut cx, &arranged, window);
 
         // PANEL: drop_overlay
         drop_overlay::show(ui, &mut cx, window);
         // PANEL: shortcuts
         shortcuts::show(ui, &mut cx, window);
+        float_units(ui, &mut cx);
 
         Output {
             actions,
@@ -1042,7 +1053,7 @@ impl Regions {
 
 /// F, F11 and Cmd+Ctrl+F (macOS) toggle fullscreen. Escape leaves it.
 fn fullscreen_keys(ui: &Ui, cx: &mut Cx) {
-    if cx.vm.session == Session::Empty || ui.ctx().egui_wants_keyboard_input() {
+    if cx.vm.session == Session::Empty || crate::focus::typing(ui.ctx()) {
         return;
     }
     let toggle = ui.input(|i| {
@@ -1081,9 +1092,16 @@ impl Shell {
     /// picture. The band and the overlays are foreground areas, because the picture is painted in
     /// a layer over the shell. `enter` is the presence of the whole view: the surround fades from
     /// the window's own color to black while the band and the overlays slide in.
-    fn show_fullscreen(&mut self, ui: &mut Ui, vm: &ViewModel, enter: f32) -> Output {
+    fn show_fullscreen(
+        &mut self,
+        ui: &mut Ui,
+        vm: &ViewModel,
+        enter: f32,
+        mut actions: Vec<Action>,
+    ) -> Output {
         let window = ui.ctx().content_rect();
-        let mut actions = Vec::new();
+        self.view.dock_drag = None;
+        self.view.alarms_rect = None;
         let now = ui.input(|i| i.time);
         let pointer = ui.input(|i| i.pointer.latest_pos());
         let view = &mut self.view;
@@ -1100,7 +1118,7 @@ impl Shell {
         let mut regions = Regions::fullscreen(window, pinned);
         let mut cx = Cx::new(vm, &mut self.view, &mut actions);
         fullscreen_keys(ui, &mut cx);
-        if !ui.ctx().egui_wants_keyboard_input()
+        if !crate::focus::typing(ui.ctx())
             && ui.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::M))
         {
             cx.view.overlay_hidden = !cx.view.overlay_hidden;
@@ -1129,7 +1147,7 @@ impl Shell {
         }
 
         // Only a shown overlay holds a corner. When both show in one corner, the scope moves on.
-        let meters_on = !cx.view.overlay_hidden;
+        let meters_on = overlay_on(cx.view);
         let scope_on = scope_overlay::overlay_shows(vm);
         let meter_corner = cx.view.meter_float.corner().filter(|_| meters_on);
         let scope_corner = cx.view.scope_float.corner().filter(|_| scope_on);
@@ -1154,6 +1172,8 @@ impl Shell {
             band_on.then_some(regions.transport),
             [overlay, scope],
         );
+        drop_overlay::show(ui, &mut cx, window);
+        float_units(ui, &mut cx);
         Output {
             actions,
             picture_rect: regions.picture,
@@ -1165,6 +1185,11 @@ impl Shell {
             scopes_wanted: scopes_wanted(vm, &self.view),
         }
     }
+}
+
+/// The meter overlay shows. Meters in a window of their own are already there to see.
+fn overlay_on(view: &ViewState) -> bool {
+    !view.overlay_hidden && !view.workspace.is_floating(Unit::Meters)
 }
 
 /// The pointer hides with the band's timer, unless it is on a control or holds a press. Last in
@@ -1202,7 +1227,8 @@ fn band(ui: &mut Ui, cx: &mut Cx, rect: Rect, layout: &transport::Band, presence
     let rect = rect.translate(off);
     let opacity = menu::fade(presence);
     let pinned = cx.view.band_pinned;
-    let meters_shown = !cx.view.overlay_hidden;
+    let meters_shown = overlay_on(cx.view);
+    let meters_float = cx.view.workspace.is_floating(Unit::Meters);
     let scope_shown = cx.vm.scopes.overlay;
     let has_picture = scope_overlay::has_picture(cx.vm);
     let leave_hint = format!(
@@ -1244,6 +1270,7 @@ fn band(ui: &mut Ui, cx: &mut Cx, rect: Rect, layout: &transport::Band, presence
                 layout.meters,
                 Button::new(labels::METER_OVERLAY)
                     .selected(meters_shown)
+                    .enabled(!meters_float)
                     .key_hint(labels::KEY_M),
             ) {
                 cx.view.overlay_hidden = meters_shown;

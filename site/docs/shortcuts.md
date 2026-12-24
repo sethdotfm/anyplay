@@ -1,6 +1,6 @@
 # Shortcuts
 
-SHORTCUTS shows this list in the app: press Cmd+/ (Ctrl+/ on Windows). While you type in a field, only the keys with Cmd or Ctrl work.
+SHORTCUTS shows this list in the app: press Cmd+/ (Ctrl+/ on Windows). While you type in a field, only the keys with Cmd or Ctrl work. After the Tab key, Space, Return and the left and right arrows act on the control that has the focus.
 
 | Action | macOS | Windows |
 | --- | --- | --- |

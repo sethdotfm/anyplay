@@ -51,6 +51,26 @@ impl Drop for Sender {
 
 impl Sender {
     pub fn stop(self) {}
+
+    /// Freezes the sender with its connection open, as a sender with no data does.
+    #[cfg(unix)]
+    pub fn pause(&self) {
+        self.signal("-STOP");
+    }
+
+    #[cfg(unix)]
+    pub fn resume(&self) {
+        self.signal("-CONT");
+    }
+
+    #[cfg(unix)]
+    fn signal(&self, signal: &str) {
+        let ok = Command::new("kill")
+            .args([signal, &self.0.id().to_string()])
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(ok, "kill {signal}");
+    }
 }
 
 /// Test pattern and a 1 kHz tone, H.264 and AAC (every container here carries them), at real

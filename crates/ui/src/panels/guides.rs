@@ -24,7 +24,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
     if p.error.is_some() || cx.vm.settings_open || cx.vm.drop.is_some() {
         return;
     }
-    let key = !ui.ctx().egui_wants_keyboard_input()
+    let key = !crate::focus::typing(ui.ctx())
         && ui.input(|i| i.modifiers.is_none() && i.key_pressed(Key::G));
     if key {
         cx.actions.push(Action::SetGuides(!p.guides));

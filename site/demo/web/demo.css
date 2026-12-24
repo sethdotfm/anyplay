@@ -1,0 +1,136 @@
+/* The colors are the tokens of DESIGN.md. All rules are for .demo, because the docs site shows
+   this page in its own frame. */
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("AtkinsonHyperlegibleNext-VF.ttf") format("truetype");
+  font-weight: 200 800;
+}
+
+.demo {
+  color-scheme: dark;
+  --surface-base: #0f1012;
+  --edge-soft: #30343a;
+  --text: #fff;
+  --text-muted: #a9b0ba;
+  --accent: #45bdf0;
+}
+
+:root[data-theme="light"] .demo {
+  color-scheme: light;
+  --surface-base: #f3f4f5;
+  --edge-soft: #d9dce0;
+  --text: #17191c;
+  --text-muted: #454b54;
+  --accent: #075478;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .demo {
+    color-scheme: light;
+    --surface-base: #f3f4f5;
+    --edge-soft: #d9dce0;
+    --text: #17191c;
+    --text-muted: #454b54;
+    --accent: #075478;
+  }
+}
+
+/* The frame of the site: the app needs the full width. */
+.site-body:has(.demo) {
+  max-width: none;
+  padding: 0;
+}
+
+.demo * {
+  box-sizing: border-box;
+}
+
+.demo [hidden] {
+  display: none !important;
+}
+
+.demo {
+  min-height: 100vh;
+  background: var(--surface-base);
+  color: var(--text);
+  font: 16px/1.5 "Atkinson Hyperlegible Next", sans-serif;
+}
+
+.demo-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 16px;
+  padding: 8px 16px;
+}
+
+.demo h1,
+.demo h2,
+.demo p {
+  margin: 0;
+}
+
+.demo h1,
+.demo h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.demo-head p,
+.demo li,
+#demo-notice {
+  color: var(--text-muted);
+}
+
+/* The app fills the window under the header, so that it opens at its working size. */
+.demo-stage {
+  position: relative;
+  height: calc(100vh - 84px - var(--bl-toolbar-h, 0px));
+  min-height: 320px;
+  border-block: 1px solid var(--edge-soft);
+}
+
+#app {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+}
+
+#app:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+#demo-state,
+.demo noscript p {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  padding: 16px;
+  text-align: center;
+}
+
+#demo-notice {
+  min-height: 40px;
+  padding: 8px 16px;
+}
+
+.demo section {
+  max-width: 720px;
+  padding: 8px 16px 16px;
+}
+
+.demo ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+@media (max-width: 900px) {
+  /* A 16:9 interface that fits the width, because a phone shows it scaled down. */
+  .demo-stage {
+    height: 56.25vw;
+    min-height: 0;
+  }
+}

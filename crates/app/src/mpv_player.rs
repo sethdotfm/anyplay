@@ -8,6 +8,7 @@ use crate::live::Watch;
 use crate::session::{PictureInfo, Player, PlayerEvent};
 use crate::transport::{self, Cmd, TransportState};
 use crate::video::Surface;
+use anyplay_meters::parse::LoudnessSource;
 use anyplay_player::live::{LiveRequest, OPEN_TIMEOUT, Permissions};
 use anyplay_player::srt::SrtReceiver;
 use anyplay_player::stream::StreamRequest;
@@ -16,7 +17,7 @@ use anyplay_player::video_info::{
     read_video_info,
 };
 use anyplay_player::{
-    Core, Event, Options, TapSession, TrackKind, Transport, Watched, watch_for_display,
+    Core, Event, Options, TapSession, TrackKind, Transport, VideoOut, Watched, watch_for_display,
     watched_audio_position,
 };
 use anyplay_stream::{Protocol, StreamSpec};
@@ -159,16 +160,30 @@ impl MpvPlayer {
         Ok(p)
     }
 
-    /// A camera in the window. The request's options carry the low-latency profile.
+    /// A camera in the window. The request's options carry the low-latency profile, and `base`
+    /// the settings of the next player.
     pub fn windowed_live(
         request: &LiveRequest,
         perms: Permissions,
+        base: &Options,
         surface: &Surface,
         ctx: &egui::Context,
     ) -> Result<Self, String> {
-        let mut p = Self::windowed(&request.options(), surface, ctx)?;
+        let mut p = Self::windowed(&Self::live_options(request.options(), base), surface, ctx)?;
         p.set_live(request, perms);
         Ok(p)
+    }
+
+    /// The settings of `base` (audio device, LUT, decode, color, captions), then the options of
+    /// the live source: mpv takes the last value, so no setting can undo the low-latency profile.
+    fn live_options(live: Options, base: &Options) -> Options {
+        let mut options = base.clone();
+        // An audio input alone has no picture.
+        if live.video_out == VideoOut::Null {
+            options.video_out = VideoOut::Null;
+        }
+        options.extra.extend(live.extra);
+        options
     }
 
     /// A live source with no window, with the caller's options (`VideoOut::Null`).
@@ -190,7 +205,7 @@ impl MpvPlayer {
     }
 
     /// A network stream in the window (SPEC 5.8): live mode with the stream's own options.
-    /// `base` gives the outputs and the settings; the low-latency profile replaces the rest.
+    /// `base` gives the outputs and the settings; the stream's options go last.
     pub fn windowed_stream(
         spec: &StreamSpec,
         base: &Options,
@@ -199,8 +214,8 @@ impl MpvPlayer {
     ) -> Result<Self, String> {
         let (srt, request) = Self::stream_request(spec)?;
         let options = Options {
-            extra: request.options().extra,
-            ..base.clone()
+            keep_log: spec.protocol == Protocol::Srt,
+            ..Self::live_options(request.options(), base)
         };
         let mut p = Self::windowed(&options, surface, ctx)?;
         p.set_stream(spec, srt, &request)?;
@@ -211,8 +226,8 @@ impl MpvPlayer {
     pub fn headless_stream(spec: &StreamSpec, base: &Options) -> Result<Self, String> {
         let (srt, request) = Self::stream_request(spec)?;
         let options = Options {
-            extra: request.options().extra,
-            ..base.clone()
+            keep_log: spec.protocol == Protocol::Srt,
+            ..Self::live_options(request.options(), base)
         };
         let mut p = Self::create(&options, None)?;
         p.set_stream(spec, srt, &request)?;
@@ -471,6 +486,23 @@ impl MpvPlayer {
     }
 }
 
+/// The tap counts the tracks that it measures. With all tracks shown, the snapshot has every audio
+/// track of the file, also one that the tap left out because its channel count is not known.
+fn source_in_file(
+    source: LoudnessSource,
+    tapped: &[anyplay_meters::graph::AudioTrack],
+    pick: Option<anyplay_ui::model::ActiveTrack>,
+) -> LoudnessSource {
+    match (source, pick) {
+        (LoudnessSource::Track(_), Some(anyplay_ui::model::ActiveTrack::Track(_))) => source,
+        (LoudnessSource::Track(i), _) => tapped
+            .get(i as usize)
+            .and_then(|t| u8::try_from(t.aid.checked_sub(1)?).ok())
+            .map_or(source, LoudnessSource::Track),
+        (LoudnessSource::Pair, _) => source,
+    }
+}
+
 impl MeterSink for TapSession {
     fn update(&mut self, now: f64, audio_pts: Option<f64>) -> bool {
         // Below the scale floor a bar draws the same, and a falling bar never stops falling.
@@ -656,7 +688,7 @@ impl Player for MpvPlayer {
 
     fn stream_stats(&self) -> Option<crate::stream::StreamStats> {
         self.stream?;
-        let rate = |name| self.core.property_f64(name);
+        let rate = |name| self.core.watched_f64(name);
         let bit_rate = match (rate("video-bitrate"), rate("audio-bitrate")) {
             (None, None) => None,
             (v, a) => Some(v.unwrap_or(0.0) + a.unwrap_or(0.0)),
@@ -676,8 +708,14 @@ impl Player for MpvPlayer {
         }
     }
 
+    fn set_gop(&mut self, seconds: Option<f64>) {
+        self.transport.set_gop(seconds);
+    }
+
     fn set_lut(&mut self, path: Option<&std::path::Path>) {
-        let _ = anyplay_player::lut::apply(&self.core, path);
+        if let Err(e) = anyplay_player::lut::apply(&self.core, path) {
+            eprintln!("lut: {e}");
+        }
     }
 
     fn set_framing(&mut self, zoom: f64, center: (f64, f64)) {
@@ -774,6 +812,10 @@ impl Player for MpvPlayer {
         )
     }
 
+    fn file_position(&self) -> Option<u64> {
+        u64::try_from(self.core.watched_i64("stream-pos")?).ok()
+    }
+
     fn frame_rate(&self) -> Option<f64> {
         if !self.first_frame_sent {
             return None;
@@ -805,7 +847,7 @@ impl Player for MpvPlayer {
                 events: Vec::new(),
                 uncounted_events: Vec::new(),
                 loudness: None,
-                source: anyplay_meters::parse::LoudnessSource::Pair,
+                source: LoudnessSource::Pair,
             });
         };
         let model = tap.model();
@@ -818,7 +860,7 @@ impl Player for MpvPlayer {
             events: model.events(),
             uncounted_events: model.uncounted_events(),
             loudness: tap.loudness(),
-            source: tap.source(),
+            source: source_in_file(tap.source(), &self.tapped, self.pick),
         })
     }
 
@@ -890,10 +932,12 @@ impl Player for MpvPlayer {
 
     fn release(mut self: Box<Self>) -> Option<JoinHandle<()>> {
         // Readers first: nothing then waits on a core that is going away. The SRT receiver ends
-        // the stream callback's read, so mpv's demuxer thread is not left waiting on it.
+        // the stream callback's read, so mpv's demuxer thread is not left waiting on it. Its
+        // thread can sit in a connect for 3 s, so the release thread waits for it.
         self.tap = None;
-        if let Some(srt) = self.srt.take() {
-            srt.stop();
+        let mut srt = self.srt.take();
+        if let Some(srt) = srt.as_mut() {
+            srt.signal_stop();
         }
         let _ = self.core.unload();
         crate::crash::set_open_file(None);
@@ -911,6 +955,8 @@ impl Player for MpvPlayer {
             if destroyed && let Some(l) = log {
                 l.remove();
             }
+            // Joins the receiver thread. Last, as nothing else needs it to end first.
+            drop(srt);
         })
     }
 }
@@ -919,6 +965,42 @@ impl Player for MpvPlayer {
 mod tests {
     use super::*;
     use anyplay_player::video_info::Decoder;
+
+    #[test]
+    #[ignore = "long"]
+    fn mpv_player_passes_gop_to_transport() {
+        let mut p = MpvPlayer::headless(&Options::null()).expect("libmpv");
+        assert_eq!(p.transport.gop(), None);
+        p.set_gop(Some(2.0));
+        assert_eq!(p.transport.gop(), Some(2.0));
+        if let Some(h) = Box::new(p).release() {
+            h.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn loudness_source_counts_the_tracks_of_the_file() {
+        use anyplay_ui::model::ActiveTrack;
+        let track = |aid| anyplay_meters::graph::AudioTrack {
+            aid,
+            channels: 2,
+            standard_layout: true,
+        };
+        // Track 1 of the file has no channel count, so the tap has tracks 2 and 3.
+        let tapped = [track(2), track(3)];
+        let first = LoudnessSource::Track(0);
+        for pick in [None, Some(ActiveTrack::All)] {
+            assert_eq!(
+                source_in_file(first, &tapped, pick),
+                LoudnessSource::Track(1)
+            );
+        }
+        // One active track: the view has that track only.
+        let one = Some(ActiveTrack::Track(3));
+        assert_eq!(source_in_file(first, &tapped[1..], one), first);
+        let pair = LoudnessSource::Pair;
+        assert_eq!(source_in_file(pair, &tapped, None), pair);
+    }
 
     fn report(range: Option<&str>) -> VideoReport {
         VideoReport {
@@ -939,6 +1021,195 @@ mod tests {
             width: 1920,
             height: 1080,
         }
+    }
+
+    /// The options of the next player with a LUT in use, as `AnyPlay::refresh_options` makes them.
+    fn with_lut(path: &Path) -> Options {
+        let mut lut = crate::lut::Lut::default();
+        lut.load(path);
+        let mut o = Options::null();
+        o.extra = lut.options();
+        assert_eq!(o.extra.len(), 1);
+        o
+    }
+
+    fn cube(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("anyplay-{tag}-{}.cube", std::process::id()));
+        let rows = (0..8).map(|i| format!("{} {} {}\n", i & 1, i >> 1 & 1, i >> 2 & 1));
+        std::fs::write(&p, format!("LUT_3D_SIZE 2\n{}", rows.collect::<String>())).unwrap();
+        p
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn a_cube_with_odd_keywords_reaches_the_picture() {
+        let path = cube("odd-lut");
+        let rows = std::fs::read_to_string(&path).unwrap();
+        let odd = rows.replace(
+            "LUT_3D_SIZE 2\n",
+            "LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0 1\nVENDOR abc\n",
+        );
+        std::fs::write(&path, format!("\u{feff}{odd}")).unwrap();
+        let clip = std::env::temp_dir().join(format!("anyplay-odd-lut-{}.avi", std::process::id()));
+        let made = std::process::Command::new(
+            std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+        )
+        .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i"])
+        .args(["testsrc=size=64x64:duration=1", "-c:v", "mjpeg"])
+        .arg(&clip)
+        .status()
+        .unwrap();
+        assert!(made.success());
+
+        let mut p = MpvPlayer::headless(&Options::null()).expect("libmpv");
+        p.load(&clip).unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        while !p.first_frame_sent {
+            assert!(Instant::now() < end, "no first frame");
+            p.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut lut = crate::lut::Lut::default();
+        lut.load(&path);
+        // mpv builds the filter now, so a file that lut3d refuses leaves no filter.
+        p.set_lut(lut.path());
+        let vf = p.core.property_string("vf").unwrap_or_default();
+        assert!(vf.contains("@lut:"), "{vf:?}");
+        let _ = Box::new(p).release().map(JoinHandle::join);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&clip);
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn a_stream_starts_with_the_lut() {
+        let path = cube("stream-lut");
+        // Port 9 never answers: the filter chain is there before a picture is.
+        let spec = StreamSpec::parse("rtmp://127.0.0.1:9/live/x").unwrap();
+        let p = MpvPlayer::headless_stream(&spec, &with_lut(&path)).unwrap();
+        let vf = p.core.property_string("vf").unwrap_or_default();
+        assert!(vf.contains("@lut:"), "{vf:?}");
+        let _ = Box::new(p).release().map(JoinHandle::join);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A camera request for a source that no machine has: the core is there without a picture.
+    fn camera() -> LiveRequest {
+        LiveRequest {
+            url: "av://none:0".into(),
+            lavf_options: Vec::new(),
+            wanted: anyplay_player::live::Wanted {
+                video: true,
+                audio: false,
+            },
+        }
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn a_camera_starts_with_the_lut() {
+        let path = cube("camera-lut");
+        let request = camera();
+        let options = Options {
+            audio_out: anyplay_player::AudioOut::Null,
+            ..MpvPlayer::live_options(request.options(), &with_lut(&path))
+        };
+        let granted = Permissions {
+            camera: anyplay_capture::Permission::Granted,
+            audio: anyplay_capture::Permission::Granted,
+        };
+        let p = MpvPlayer::headless_live(&options, &request, granted).unwrap();
+        let vf = p.core.property_string("vf").unwrap_or_default();
+        assert!(vf.contains("@lut:"), "{vf:?}");
+        let _ = Box::new(p).release().map(JoinHandle::join);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// The options of the next player with every setting that a live source takes.
+    fn settings_base() -> Options {
+        let device = crate::settings::AudioDevice {
+            name: "coreaudio/desk".into(),
+            description: "Desk".into(),
+        };
+        let settings = crate::settings::Settings {
+            audio_output: Some(device.name.clone()),
+            hardware_decode: true,
+            display_color_correction: true,
+            ..Default::default()
+        };
+        let mut base = settings.options(&[device]);
+        base.extra
+            .push(("vf".into(), "@lut:lavfi=graph=null".into()));
+        base
+    }
+
+    #[test]
+    fn a_live_source_takes_the_settings_and_keeps_its_own_options_last() {
+        let base = settings_base();
+        let spec = StreamSpec::parse("rtsp://10.0.0.3/live").unwrap();
+        let stream = StreamRequest::new(&spec, None).options();
+        for live in [camera().options(), stream] {
+            let o = MpvPlayer::live_options(live.clone(), &base);
+            assert!(o.hwdec && o.icc_profile);
+            let has = |k: &str| o.extra.iter().any(|(n, _)| n == k);
+            assert!(has("audio-device") && has("vf"), "{:?}", o.extra);
+            assert!(o.extra.ends_with(&live.extra), "{:?}", o.extra);
+            // No setting writes a value that the live options or their profile set.
+            for (k, _) in &base.extra {
+                assert!(
+                    k == "audio-device" || k == "vf" || k.starts_with("sub-"),
+                    "check {k} against the low-latency profile"
+                );
+            }
+        }
+        let mut sound = camera();
+        sound.wanted.video = false;
+        let o = MpvPlayer::live_options(sound.options(), &base);
+        assert_eq!(o.video_out, VideoOut::Null);
+    }
+
+    /// mpv itself: the live values hold, the settings are in, and the captions stay off.
+    #[test]
+    #[ignore = "long"]
+    fn a_live_core_has_the_settings_and_the_low_latency_values() {
+        let options = Options {
+            video_out: VideoOut::Null,
+            audio_out: anyplay_player::AudioOut::Null,
+            ..MpvPlayer::live_options(camera().options(), &settings_base())
+        };
+        let core = Core::create(&options).unwrap();
+        for (name, want) in [
+            ("audio-device", "coreaudio/desk"),
+            ("hwdec", "auto-copy"),
+            ("icc-profile-auto", "yes"),
+            ("video-sync", "desync"),
+            ("cache", "no"),
+            ("video-latency-hacks", "yes"),
+            ("pause", "no"),
+            ("sid", "no"),
+            ("sub-create-cc-track", "no"),
+        ] {
+            assert_eq!(core.property_string(name).as_deref(), Some(want), "{name}");
+        }
+    }
+
+    /// SPEC 10.2: the wait for the connect timeout is on the release thread, which still joins it.
+    #[test]
+    #[ignore = "long"]
+    fn close_does_not_wait_for_an_srt_connect() {
+        // A bound socket that never answers: the caller stays in its 3 s connect.
+        let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let url = format!("srt://{}", silent.local_addr().unwrap());
+        let spec = StreamSpec::parse(&url).unwrap();
+        let p = MpvPlayer::headless_stream(&spec, &Options::null()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let t = Instant::now();
+        let release = Box::new(p).release().unwrap();
+        let took = t.elapsed();
+        assert!(took < Duration::from_millis(200), "close took {took:?}");
+        release.join().unwrap();
+        let took = t.elapsed();
+        assert!(took > Duration::from_secs(1), "not joined: {took:?}");
     }
 
     #[test]

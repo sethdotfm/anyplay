@@ -142,6 +142,9 @@ pub struct SeekCoalescer {
     in_flight: bool,
     /// The seek in flight was a scrub step or a shuttle chase.
     flight_scrub: bool,
+    /// The seek in flight cut a stale chase short. It must finish, or fast backward play on slow
+    /// seeks replaces each seek with the next and never shows a picture.
+    flight_replaced_chase: bool,
     flight_target: Option<f64>,
     /// Seconds: the waiting chase target replaces a chase in flight that is further away than this.
     pending_preempt: Option<f64>,
@@ -177,12 +180,17 @@ impl SeekCoalescer {
     /// The seek to send now, if any.
     pub fn poll(&mut self, now: f64) -> Option<f64> {
         let target = self.pending?;
+        let mut replaces_chase = false;
         if let Some(last) = self.last_issue {
             let since = now - last;
             // mpv drops the seek in flight when a new one arrives. A final target may do that to a
             // scrub step, which only costs a picture the operator no longer wants.
             let stale_chase = match (self.pending_preempt, self.flight_target) {
-                (Some(gop), Some(flight)) => self.flight_scrub && (flight - target).abs() > gop,
+                (Some(gop), Some(flight)) => {
+                    self.flight_scrub
+                        && !self.flight_replaced_chase
+                        && (flight - target).abs() > gop
+                }
                 _ => false,
             };
             let preempts = (!self.pending_scrub && self.flight_scrub) || stale_chase;
@@ -190,9 +198,11 @@ impl SeekCoalescer {
             {
                 return None;
             }
+            replaces_chase = self.in_flight && stale_chase;
         }
         self.pending = None;
         self.pending_preempt = None;
+        self.flight_replaced_chase = replaces_chase;
         self.last_issue = Some(now);
         self.in_flight = true;
         self.flight_scrub = self.pending_scrub;
@@ -326,6 +336,11 @@ impl Transport {
     /// the value, so the caller sets it for each file: mpv's `FileLoaded` may come after the scan.
     pub fn set_gop(&mut self, seconds: Option<f64>) {
         self.gop_s = seconds.filter(|g| g.is_finite() && *g > 0.0);
+    }
+
+    /// The value of `set_gop`.
+    pub fn gop(&self) -> Option<f64> {
+        self.gop_s
     }
 
     /// The backward play runs on mpv's `play-direction=backward`.
@@ -686,7 +701,8 @@ impl Transport {
         if let Some(t) = self.seeks.poll(now) {
             self.seeks_sent += 1;
             let chase = matches!(self.shuttle, Shuttle::Backward(_)) && self.next_exact;
-            self.exact_chase_since = chase.then_some(now);
+            // A replaced chase keeps its start, so the wait for a picture still counts as slow.
+            self.exact_chase_since = chase.then(|| self.exact_chase_since.unwrap_or(now));
             let how = if self.next_exact {
                 "absolute+exact"
             } else {
@@ -1867,6 +1883,54 @@ mod tests {
         // A plain scrub step never does either.
         c.request_scrub(1.0);
         assert_eq!(c.poll(1.1), None);
+    }
+
+    /// A 4x backward play that passes a 0.2 s GOP every 50 ms.
+    fn rewind_past_short_gops(m: &Mock) -> Transport {
+        let mut t = Transport::new();
+        t.file_loaded(m);
+        t.set_gop(Some(0.2));
+        for _ in 0..3 {
+            t.press_j(m, 0.0).unwrap();
+        }
+        t
+    }
+
+    #[test]
+    fn stale_seek_is_replaced_when_gop_known() {
+        let m = Mock {
+            time_pos: 60.0,
+            ..mock()
+        };
+        let mut t = rewind_past_short_gops(&m);
+        t.tick(&m, 0.02).unwrap();
+        assert_eq!(m.seeks().len(), 1, "{:?}", m.seeks());
+        t.tick(&m, 0.04).unwrap();
+        assert_eq!(m.seeks().len(), 1, "inside one GOP: {:?}", m.seeks());
+        t.tick(&m, 0.12).unwrap();
+        assert_eq!(m.seeks().len(), 2, "past one GOP: {:?}", m.seeks());
+    }
+
+    #[test]
+    fn seek_that_replaced_a_stale_one_runs_to_its_picture() {
+        let m = Mock {
+            time_pos: 60.0,
+            ..mock()
+        };
+        let mut t = rewind_past_short_gops(&m);
+        for i in 1..=30 {
+            t.tick(&m, f64::from(i) * 0.02).unwrap();
+        }
+        assert_eq!(m.seeks().len(), 2, "one replacement: {:?}", m.seeks());
+        // The picture took 0.6 s from the first seek, so the chase goes to keyframes.
+        t.on_event(&m, &Event::PlaybackRestart, 0.61).unwrap();
+        t.on_event(&m, &Event::PlaybackRestart, 0.62).unwrap();
+        t.tick(&m, 0.64).unwrap();
+        assert!(
+            m.seeks().last().unwrap().ends_with("absolute+keyframes"),
+            "{:?}",
+            m.seeks()
+        );
     }
 
     #[test]

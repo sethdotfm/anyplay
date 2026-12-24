@@ -336,6 +336,17 @@ fn zoom_resets_when_a_file_opens() {
 }
 
 #[test]
+fn zoom_resets_when_the_same_file_opens_again() {
+    let mut h = panel();
+    h.run();
+    wheel(&mut h, video().center(), 10.0);
+    assert!(!framing(&h).is_fit());
+    h.state_mut().vm.open_count += 1;
+    h.run();
+    assert_eq!(framing(&h), Framing::default());
+}
+
+#[test]
 fn minimap_is_outside_the_video_rect() {
     let mut h = panel();
     h.run();
@@ -548,17 +559,13 @@ fn picture_has_no_alpha_badge() {
         vm.picture.alpha_view = view;
         let mut h = harness(vm, SIZE, |r: &Regions| r.picture, picture::show);
         h.run();
-        // No ALPHA word and no box where the badge was: the CODEC cell carries the ALPHA tag.
+        // No ALPHA word and no box at the top left, where the badge was: the CODEC cell carries the ALPHA tag.
         assert!(
             !texts(&h).iter().any(|t| t == labels::ALPHA),
             "{view:?}: {:?}",
             texts(&h)
         );
-        let corner = Rect::from_min_size(
-            area().min,
-            Vec2::splat(theme::SPACE_5 * 2.0)
-                + vec2(theme::ALPHA_BADGE_WIDTH, theme::ALPHA_BADGE_HEIGHT),
-        );
+        let corner = Rect::from_min_size(area().min, vec2(116.0, 64.0));
         assert!(fill_colors_in(&h, corner).is_empty(), "{view:?}");
         assert!(strokes_at(&h, corner).is_empty(), "{view:?}");
         assert!(

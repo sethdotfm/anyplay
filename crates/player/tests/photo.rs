@@ -4,7 +4,7 @@
 mod common;
 
 use anyplay_player::photo::PhotoLoad;
-use anyplay_player::{Core, Event, Options, RenderContext, SwFormat};
+use anyplay_player::{Core, Event, Options, RenderContext, SwFormat, lut};
 use common::*;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,7 +17,11 @@ struct Open {
 }
 
 fn open(name: &str) -> Open {
-    let core = Arc::new(Core::create(&Options::headless()).unwrap());
+    open_with(name, &Options::headless())
+}
+
+fn open_with(name: &str, options: &Options) -> Open {
+    let core = Arc::new(Core::create(options).unwrap());
     let rc = RenderContext::new_sw(&core, Arc::new(|| {})).unwrap();
     let photo = PhotoLoad::start(&core, &media(name)).unwrap();
     core.wait_for(Duration::from_secs(20), |e| match e {
@@ -125,6 +129,29 @@ fn dng_opens_as_a_still_and_draws_a_frame() {
         o.core.property_string("video-params/gamma").as_deref(),
         Some("srgb")
     );
+}
+
+/// The color tags of the photo go before the LUT, which stays in the chain.
+#[test]
+#[ignore = "long"]
+fn photo_keeps_the_lut() {
+    let _g = serial();
+    let path = identity_cube("photo");
+    let mut options = Options::headless();
+    options.extra = lut::options(Some(&path))
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect();
+    let mut o = open_with("photo.dng", &options);
+    draws_a_frame(&mut o, "photo.dng");
+    let vf = o.core.property_string("vf").unwrap_or_default();
+    let (format, lut) = (vf.find("format"), vf.find("@lut:"));
+    assert!(format.is_some() && lut.is_some() && format < lut, "{vf}");
+    assert_eq!(
+        o.core.property_string("video-params/gamma").as_deref(),
+        Some("srgb")
+    );
+    let _ = std::fs::remove_file(&path);
 }
 
 #[test]

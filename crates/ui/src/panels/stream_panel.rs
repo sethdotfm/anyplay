@@ -107,6 +107,10 @@ impl StreamForm {
         self.srt_mode = None;
         self.rtsp_transport = None;
         self.rtmp_listen = None;
+        // The fields win over the URL, so text from the last stream would go to this one.
+        self.latency.clear();
+        self.stream_id.clear();
+        self.passphrase = Secret::default();
         self.error = None;
     }
 }

@@ -28,6 +28,8 @@ pub struct PhotoFacts {
 pub struct PictureColor {
     pub primaries: &'static str,
     pub transfer: &'static str,
+    /// The file does not give the primaries or the transfer, so AnyPlay chose sRGB for it.
+    pub assumed: bool,
 }
 
 impl PictureColor {
@@ -35,6 +37,7 @@ impl PictureColor {
     pub const SRGB: PictureColor = PictureColor {
         primaries: "bt.709",
         transfer: "srgb",
+        assumed: false,
     };
 
     /// The COLOR fact: "SRGB FULL SDR", or the tags of a HEIF picture.

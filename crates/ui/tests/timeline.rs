@@ -1092,6 +1092,52 @@ fn timecode_at_does_not_depend_on_the_play_position() {
     assert_eq!(timeline::timecode_at(&t, 2.0), "00:00:02:00");
 }
 
+#[test]
+fn timecode_across_midnight_does_not_depend_on_the_play_position() {
+    for (rate, start) in [(25.0, "23:59:00:00"), (NTSC_30, "23:59:00;02")] {
+        let base = framed(rate, start, 120.0);
+        let probes = [0.0, 30.0, 59.0, 70.0, 119.0];
+        let want = probes.map(|s| timeline::timecode_at(&base, s));
+        assert_eq!(want[0], start);
+        assert!(want[3].starts_with("00:00:"), "{want:?}");
+        let ruler = timeline::ruler(&base, timeline::MAX_TICKS);
+        for frame in [0u64, 1500, 1798, 1800, 2997] {
+            let t = on_frame(&base, frame, 0.0);
+            let got = probes.map(|s| timeline::timecode_at(&t, s));
+            assert_eq!(got, want, "{rate} fps, playhead on {frame}");
+            assert_eq!(timeline::ruler(&t, timeline::MAX_TICKS), ruler);
+        }
+    }
+}
+
+#[test]
+fn typed_timecode_across_midnight_sets_the_point() {
+    let r = Range::default();
+    for (rate, start) in [(25.0, "23:59:00:00"), (NTSC_30, "23:59:00;02")] {
+        let base = framed(rate, start, 120.0);
+        for playhead in [0u64, 2500] {
+            let t = on_frame(&base, playhead, 0.0);
+            for frame in [750.0, 2250.0] {
+                let text = timeline::timecode_at(&base, frame / rate);
+                assert_eq!(
+                    parse_point(&t, &r, Point::In, &text),
+                    Ok(Act::SetIn(frame / rate)),
+                    "{text}, playhead on {playhead}"
+                );
+            }
+            let refused = |text: &str| parse_point(&t, &r, Point::In, text);
+            assert_eq!(refused("23:58:10:00"), Err(Refusal::BeforeFile));
+            assert_eq!(refused("00:10:00:00"), Err(Refusal::PastEnd));
+        }
+    }
+    // A file inside one day: an earlier time stays before the file.
+    let t = framed(25.0, "10:00:00:00", 120.0);
+    assert_eq!(
+        parse_point(&t, &r, Point::In, "09:00:00:00"),
+        Err(Refusal::BeforeFile)
+    );
+}
+
 /// A drop-frame timecode that names a number drop frame skips: frames under `drop` at the
 /// start of a minute that is not a tenth minute.
 fn is_dropped(tc: &str, drop: u64) -> bool {

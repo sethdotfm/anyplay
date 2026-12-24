@@ -357,7 +357,10 @@ impl Frames {
         let shown = t
             .frame_number
             .map_or_else(|| (t.position * rate).round() as i64, |n| n as i64);
-        let start = parse_timecode(&t.timecode).map(|f| to_frames(f, nominal, drop) as i64 - shown);
+        // Past midnight the shown timecode is less than the frame index, so the start wraps back.
+        let start = parse_timecode(&t.timecode).map(|f| {
+            (to_frames(f, nominal, drop) as i64 - shown).rem_euclid(day_frames(nominal, drop))
+        });
         Some(Self {
             rate,
             nominal,
@@ -448,6 +451,11 @@ fn parse_timecode(tc: &str) -> Option<[u64; 4]> {
 fn to_frames([h, m, s, f]: [u64; 4], nominal: u64, drop: u64) -> u64 {
     let minutes = h * 60 + m;
     ((h * 3600 + m * 60 + s) * nominal + f).saturating_sub(drop * (minutes - minutes / 10))
+}
+
+/// Frames in 24 hours of timecode, where the timecode wraps.
+fn day_frames(nominal: u64, drop: u64) -> i64 {
+    to_frames([24, 0, 0, 0], nominal, drop) as i64
 }
 
 /// The number that a timecode frame count shows, with the numbers that drop frame skips.
@@ -868,6 +876,10 @@ fn caps_input(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64) 
         }
         response.on_hover_text(point.help());
     }
+    // The lift can come while this timeline is not drawn (fullscreen), so no cap reports it.
+    if !ui.input(|i| i.pointer.primary_down()) {
+        drag = None;
+    }
     ui.data_mut(|d| d.insert_temp(id, drag));
     drag.is_some()
 }
@@ -994,7 +1006,15 @@ fn typed_seconds(t: &Transport, current: f64, text: &str) -> Result<f64, Refusal
     let seconds = if text.starts_with('+') || text.ends_with(['f', 'F']) || t.timecode_not_set {
         target as f64 / rate
     } else {
-        (target as i64 - first) as f64 / rate
+        let mut index = target as i64 - first;
+        // In a file that crosses midnight, a value below the start can be on the next day. One
+        // that is in neither part of the file belongs to the end that it is nearer to.
+        let day = day_frames(nominal, drop);
+        let last = (t.duration * rate).round() as i64 - 1;
+        if index < 0 && first + last >= day && index + day - last <= -index {
+            index += day;
+        }
+        index as f64 / rate
     };
     Ok(snap_to_frame(t, seconds))
 }

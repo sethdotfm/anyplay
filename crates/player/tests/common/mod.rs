@@ -276,3 +276,14 @@ pub mod sw {
         })
     }
 }
+
+/// A `.cube` file that changes no color.
+pub fn identity_cube(tag: &str) -> PathBuf {
+    let mut cube = String::from("LUT_3D_SIZE 2\n");
+    for i in 0..8 {
+        cube += &format!("{} {} {}\n", i & 1, i >> 1 & 1, i >> 2 & 1);
+    }
+    let p = std::env::temp_dir().join(format!("anyplay-{tag}-{}.cube", std::process::id()));
+    std::fs::write(&p, cube).unwrap();
+    p
+}

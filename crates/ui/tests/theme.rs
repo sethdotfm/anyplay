@@ -357,6 +357,57 @@ fn theme_no_color_outside_tokens() {
     );
 }
 
+/// The rest of the kit's spacing and radius scales. DESIGN.md lists each whole scale, so these stay
+/// with no use yet. Take a name out of this list when the UI starts to use it.
+const KIT_SCALE_REST: &[&str] = &["RADIUS_CHIP", "SPACE_7", "SPACE_9", "SPACE_10"];
+
+#[test]
+fn no_unused_theme_tokens() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    for dir in [src.clone(), repo_root().join("crates/app/src")] {
+        rust_files(&dir, &mut files);
+    }
+    // Tests do not count: a token that only a test reads draws nothing.
+    let mut used = std::collections::BTreeSet::new();
+    for file in files.iter().filter(|f| **f != src.join("theme.rs")) {
+        for line in std::fs::read_to_string(file).unwrap().lines() {
+            let code = line.split("//").next().unwrap();
+            for tail in code.split("theme::").skip(1) {
+                let end = tail
+                    .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .unwrap_or(tail.len());
+                used.insert(tail[..end].to_owned());
+            }
+        }
+    }
+    // The dark palette is read through `theme::now()`, so its consts have no use by name.
+    let palette: Vec<String> = theme::DARK
+        .colors()
+        .iter()
+        .map(|(name, _)| name.to_uppercase().replace('-', "_"))
+        .collect();
+    let text = std::fs::read_to_string(src.join("theme.rs")).unwrap();
+    let tokens: Vec<&str> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("pub const ")?.split_once(':'))
+        // The palettes and the tables that mirror DESIGN.md are not tokens.
+        .filter(|(_, kind)| !kind.starts_with(" &[") && !kind.starts_with(" Palette"))
+        .map(|(name, _)| name)
+        .collect();
+    assert!(tokens.len() > 100, "the scan found {}", tokens.len());
+    let unused: Vec<&&str> = tokens
+        .iter()
+        .filter(|t| !used.contains(**t) && !palette.iter().any(|p| p == *t))
+        .filter(|t| !KIT_SCALE_REST.contains(t))
+        .collect();
+    assert!(unused.is_empty(), "no use outside theme.rs: {unused:?}");
+    for t in KIT_SCALE_REST {
+        assert!(tokens.contains(t), "{t} is not a token");
+        assert!(!used.contains(*t), "{t} has a use now");
+    }
+}
+
 #[test]
 fn scanner_detects_hex_literals() {
     assert!(has_hex_literal("let c = \"#4cc2d9\";"));
@@ -477,8 +528,7 @@ fn theme_uses_belay_dark_values() {
     assert_eq!(theme::RADIUS_CONTROL, 8.0);
     assert_eq!(theme::RADIUS_PANEL, 10.0);
     assert_eq!(theme::RADIUS_MARK, 4.0);
-    assert_eq!(theme::SCROLL_BAR_WIDTH, 10.0);
-    assert_eq!(theme::SCROLL_BAR_INSET, 3.0);
+    assert_eq!(theme::scroll_style().bar_width, 10.0);
 }
 
 fn luminance(c: Color32) -> f64 {
@@ -945,13 +995,10 @@ fn overlay_shadow_is_soft_and_follows_the_theme() {
 fn every_color_constant_is_a_design_token() {
     // `theme_matches_design_md_for_dark` compares the COLORS table, so a color that is not in the
     // table is compared with nothing.
-    const NOT_TOKENS: [&str; 4] = [
+    const NOT_TOKENS: [&str; 2] = [
         // Black around the picture in fullscreen, and the tint that changes nothing.
         "AP_FULLSCREEN_SURROUND",
         "SCOPE_TEXTURE_TINT",
-        // Other names for the token `text-muted`.
-        "COLUMN_HANDLE_HOVER",
-        "METER_HANDLE_HOVER",
     ];
     let source =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/theme.rs"))
@@ -971,6 +1018,4 @@ fn every_color_constant_is_a_design_token() {
     }
     assert_eq!(theme::AP_FULLSCREEN_SURROUND, Color32::BLACK);
     assert_eq!(theme::SCOPE_TEXTURE_TINT, Color32::WHITE);
-    assert_eq!(theme::COLUMN_HANDLE_HOVER, theme::TEXT_MUTED);
-    assert_eq!(theme::METER_HANDLE_HOVER, theme::TEXT_MUTED);
 }

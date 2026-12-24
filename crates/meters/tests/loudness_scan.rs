@@ -53,9 +53,17 @@ fn has_filters(ffmpeg: &Path) -> bool {
         .output()
         .is_ok_and(|o| {
             let t = String::from_utf8_lossy(&o.stdout);
-            ["asplit", "asetnsamples", "ebur128", "astats", "amerge"]
-                .iter()
-                .all(|f| t.contains(&format!(" {f} ")))
+            [
+                "asplit",
+                "asetnsamples",
+                "ebur128",
+                "astats",
+                "amerge",
+                "apad",
+                "channelmap",
+            ]
+            .iter()
+            .all(|f| t.contains(&format!(" {f} ")))
         })
 }
 
@@ -385,6 +393,273 @@ fn audio_over_time_matches_the_scan_totals() {
     // The loudest momentary value is at or above the whole-file value.
     assert!(top >= s.sources[0].integrated_lufs - 0.5, "{top}");
     assert_eq!(live_children(), 0);
+}
+
+/// A file that the full ffmpeg makes, in its own folder.
+fn made(name: &str, args: &[&str]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("anyplay-made-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(name);
+    let ok = Command::new(reference_ffmpeg())
+        .args(["-nostdin", "-hide_banner", "-v", "error", "-y"])
+        .args(args)
+        .arg(&file)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "ffmpeg could not make {name}");
+    file
+}
+
+#[test]
+#[ignore = "long"]
+fn scan_of_a_track_with_more_than_32_channels_gives_the_first_32() {
+    let _lock = serial();
+    let mix = format!(
+        "sine=duration=1:sample_rate=48000,pan=33C|{}",
+        (0..33)
+            .map(|c| format!("c{c}=c0"))
+            .collect::<Vec<_>>()
+            .join("|")
+    );
+    let file = made(
+        "ch33.wav",
+        &["-f", "lavfi", "-i", &mix, "-c:a", "pcm_s16le"],
+    );
+    let s = scan(&request(file, vec![track(1, 33, false)], 1.0));
+    assert_eq!(s.channels.len(), 32);
+    assert!(s.channels.iter().all(|c| c.has_signal));
+}
+
+/// Two camera layouts: mono tracks tagged with their speaker, and a mono track before a stereo one.
+#[test]
+#[ignore = "long"]
+fn scan_keeps_the_track_order_whatever_the_speaker_names() {
+    let _lock = serial();
+    // Each track has its own level, 10 dB apart, so a swap shows.
+    let tone = |db: u32, layout: &str| {
+        let sides = if layout == "stereo" {
+            "c0=c0|c1=c0"
+        } else {
+            "c0=c0"
+        };
+        // The sine source has a peak of 1/8.
+        format!("sine=duration=2:sample_rate=48000,volume=8,volume=-{db}dB,pan={layout}|{sides}")
+    };
+    let make = |name: &str, layouts: &[&str]| {
+        let graph: Vec<String> = layouts
+            .iter()
+            .enumerate()
+            .map(|(i, l)| format!("{}[t{i}]", tone(10 * (i as u32 + 1), l)))
+            .collect();
+        let graph = graph.join(";");
+        let maps: Vec<String> = (0..layouts.len()).map(|i| format!("[t{i}]")).collect();
+        let mut args = vec!["-filter_complex", graph.as_str()];
+        for m in &maps {
+            args.extend(["-map", m.as_str()]);
+        }
+        args.extend(["-c:a", "pcm_s16le"]);
+        made(name, &args)
+    };
+    let peaks = |file, tracks| -> Vec<i32> {
+        scan(&request(file, tracks, 2.0))
+            .channels
+            .iter()
+            .map(|c| c.peak_db.round() as i32)
+            .collect()
+    };
+    let file = make("speakers.mov", &["FC", "FR", "FL"]);
+    let mono = (1..=3).map(|a| track(a, 1, false)).collect();
+    assert_eq!(peaks(file, mono), [-10, -20, -30]);
+    let file = make("mono_first.mov", &["mono", "stereo"]);
+    let mixed = vec![track(1, 1, false), track(2, 2, true)];
+    assert_eq!(peaks(file, mixed), [-10, -20, -20]);
+}
+
+#[test]
+#[ignore = "long"]
+fn peak_series_keeps_its_time_after_a_hole_in_the_audio() {
+    let _lock = serial();
+    // The sound from 2 s to 5 s is not in the file. The loud part starts at 7 s.
+    let file = made(
+        "hole.mkv",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc='if(lt(t,7),0.01,0.99)*sin(2*PI*440*t)':d=8:s=48000,pan=stereo|c0=c0|c1=c0",
+            "-af",
+            "aselect='not(between(t,2,5))'",
+            "-c:a",
+            "pcm_s16le",
+        ],
+    );
+    let s = scan(&request(file, vec![track(1, 2, true)], 8.0));
+    let first_over = |p: &anyplay_meters::scan::Series, limit: f32| {
+        let i = p.values.iter().position(|v| *v > limit).expect("loud part");
+        p.start_s + i as f64 * p.step_s
+    };
+    let peak = first_over(&s.series.peaks[0], -1.0);
+    assert!((peak - 7.0).abs() < 0.3, "the peak is at {peak:.2} s");
+    // The momentary value looks back 0.4 s.
+    let loudness = first_over(&s.series.momentary[0].1, -12.0);
+    assert!(
+        (loudness - 7.2).abs() < 0.3,
+        "the loudness is at {loudness:.2} s"
+    );
+}
+
+/// A quiet tone on track 1 and, on track 2, a tone that clips from `at` to `at` + 0.5 s.
+fn two_tracks(name: &str, first_s: u32, second_s: u32, at: f64, second_starts_s: u32) -> PathBuf {
+    let quiet = format!("sine=duration={first_s}:sample_rate=48000");
+    let clip = format!(
+        "sine=duration={second_s}:sample_rate=48000,volume=24dB:enable='between(t,{at},{})'",
+        at + 0.5
+    );
+    let late = second_starts_s.to_string();
+    made(
+        name,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            &quiet,
+            "-itsoffset",
+            &late,
+            "-f",
+            "lavfi",
+            "-i",
+            &clip,
+            "-map",
+            "0",
+            "-map",
+            "1",
+            "-c:a",
+            "pcm_s16le",
+        ],
+    )
+}
+
+fn assert_one_clip(s: &anyplay_meters::scan::LoudnessScan, channel: u32, start_s: f64) {
+    assert_eq!(s.clips.len(), 1, "{:?}", s.clips);
+    let c = s.clips[0];
+    assert_eq!(c.channel, channel);
+    assert!((c.start_s - start_s).abs() < 0.15, "{c:?}");
+    assert!((c.end_s - start_s - 0.5).abs() < 0.25, "{c:?}");
+}
+
+#[test]
+#[ignore = "long"]
+fn scan_reads_the_longer_track_to_its_end() {
+    let _lock = serial();
+    let file = two_tracks("short_first.mov", 2, 6, 5.0, 0);
+    let mut req = request(file, vec![track(1, 1, false), track(2, 1, false)], 6.0);
+    req.pair = Some((1, 2));
+    let mut seen = vec![];
+    let ScanOutcome::Done(s) =
+        run_loudness_scan(&req, &CancelToken::new(), |p| seen.push(p)).unwrap()
+    else {
+        panic!("not done")
+    };
+    assert_one_clip(&s, 2, 5.0);
+    // The padding ends with the file.
+    for p in &s.series.peaks {
+        let end = p.start_s + p.step_s * p.values.len() as f64;
+        assert!((end - 6.0).abs() < 0.15, "the series ends at {end}");
+    }
+    assert_eq!(s.sources[0].source, LoudnessSource::Pair);
+    assert!(seen.windows(2).all(|w| w[0] <= w[1]));
+    assert_eq!(live_children(), 0);
+
+    // From 3 s the first track has no sound at all.
+    req.range = Some((3.0, 6.0));
+    req.duration_s = 3.0;
+    let s = scan(&req);
+    assert_one_clip(&s, 2, 5.0);
+    assert!(!s.channels[0].has_signal);
+
+    // A header length below the real one must not cut the longest common part.
+    req.range = None;
+    req.duration_s = 1.0;
+    let end = |s: &anyplay_meters::scan::LoudnessScan| {
+        let p = &s.series.peaks[0];
+        p.start_s + p.step_s * p.values.len() as f64
+    };
+    assert!((end(&scan(&req)) - 2.0).abs() < 0.15);
+    // With no length in the header there is no padding, and the scan ends.
+    req.duration_s = 0.0;
+    assert!((end(&scan(&req)) - 2.0).abs() < 0.15);
+}
+
+#[test]
+#[ignore = "long"]
+fn scan_puts_a_late_track_at_its_time() {
+    let _lock = serial();
+    let file = two_tracks("late_second.mkv", 6, 3, 1.0, 3);
+    let mut req = request(file, vec![track(1, 1, false), track(2, 1, false)], 6.0);
+    assert_one_clip(&scan(&req), 2, 4.0);
+    req.range = Some((2.0, 6.0));
+    req.duration_s = 4.0;
+    assert_one_clip(&scan(&req), 2, 4.0);
+
+    // The range ends before the track starts. Many runs, because FFmpeg 9.1 has a race here.
+    req.range = Some((1.0, 3.0));
+    req.duration_s = 2.0;
+    for _ in 0..40 {
+        let s = scan(&req);
+        assert!(s.channels[0].has_signal && !s.channels[1].has_signal);
+    }
+}
+
+/// FFmpeg remixes a named layout such as 4.0 when `pan` gives its channels other names.
+#[test]
+#[ignore = "long"]
+fn scan_padding_keeps_each_channel_of_each_layout() {
+    let _lock = serial();
+    let tone = |s: u32, layout: &str, n: u32, first_db: u32| {
+        let c: Vec<String> = (0..n)
+            .map(|i| {
+                let gain = 10f64.powf(-f64::from(first_db + 3 * i) / 20.0);
+                format!("c{i}={gain:.6}*c0")
+            })
+            .collect();
+        // The sine source has a peak of 1/8.
+        format!(
+            "sine=duration={s}:sample_rate=48000,volume=8,pan={layout}|{}",
+            c.join("|")
+        )
+    };
+    let graph = format!(
+        "{}[a];{}[b];{}[c]",
+        tone(1, "stereo", 2, 3),
+        tone(2, "5.1(side)", 6, 9),
+        tone(3, "4.0", 4, 27)
+    );
+    let file = made(
+        "layouts.mov",
+        &[
+            "-filter_complex",
+            &graph,
+            "-map",
+            "[a]",
+            "-map",
+            "[b]",
+            "-map",
+            "[c]",
+            "-c:a",
+            "pcm_s24le",
+        ],
+    );
+    let tracks = vec![track(1, 2, true), track(2, 6, true), track(3, 4, true)];
+    let s = scan(&request(file, tracks, 3.0));
+    let got: Vec<i32> = s
+        .channels
+        .iter()
+        .map(|c| c.peak_db.round() as i32)
+        .collect();
+    let want: Vec<i32> = (1..=12).map(|i| -3 * i).collect();
+    assert_eq!(got, want);
+    assert_eq!(s.sources.len(), 3);
 }
 
 /// Only the range is read, and every time in the result is a time of the file.

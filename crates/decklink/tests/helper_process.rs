@@ -187,3 +187,14 @@ fn the_helper_gets_a_hello_and_its_last_log_line_is_kept() {
     }
     assert_eq!(h.last_log(), want);
 }
+
+#[test]
+fn a_log_line_that_is_not_utf8_does_not_end_the_log() {
+    let _serial = serial();
+    let h = start_fake(&["--ansi-log"], Duration::from_secs(5)).unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while h.last_log() != "last" && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(h.last_log(), "last");
+}

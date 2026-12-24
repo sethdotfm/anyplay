@@ -191,7 +191,10 @@ impl RealTools {
         if let Some(d) = duration_s.filter(|d| *d > 2.0) {
             args.extend(["-ss".into(), format!("{:.3}", d / 2.0).into()]);
         }
-        args.extend(["-i".into(), file.into()]);
+        // In the frame that the header gives, so a turned clip has no false bars.
+        args.push("-noautorotate".into());
+        // The first picture track, without cover art.
+        args.extend(["-i".into(), file.into(), "-map".into(), "0:V:0".into()]);
         args.extend(
             [
                 "-an",
@@ -335,6 +338,8 @@ pub fn audio_tracks(media: &MediaInfo) -> Vec<AudioTrack> {
         // Numbered before the filter, as mpv numbers `aid` and as `TrackFacts::of` counts.
         .enumerate()
         .filter_map(|(i, t)| Some((i, t.audio()?)))
+        // A transport stream can have a track whose channels are not known. The graph refuses it.
+        .filter(|(_, a)| a.channels > 0)
         .map(|(i, a)| AudioTrack {
             aid: i as u32 + 1,
             channels: a.channels,
@@ -750,8 +755,10 @@ mod tests {
         };
         let long = args(Some(10.0));
         // Before the input, so ffmpeg seeks and does not decode up to the middle.
-        let i = long.iter().position(|a| a == "-i").unwrap();
-        assert_eq!(long[i - 2..=i + 1], ["-ss", "5.000", "-i", "clip.mov"]);
+        let at = |name: &str| long.iter().position(|a| a == name).unwrap();
+        assert!(at("-ss") < at("-i"), "{long:?}");
+        assert_eq!(long[at("-ss") + 1], "5.000");
+        assert_eq!(long[at("-i") + 1], "clip.mov");
         assert!(long.iter().any(|a| a.starts_with("format=gray,bbox")));
         for d in [None, Some(1.0)] {
             assert!(!args(d).contains(&"-ss".to_owned()), "{d:?}");

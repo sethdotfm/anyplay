@@ -18,8 +18,12 @@ struct Rig {
 
 impl Rig {
     fn open_with(name: &str, options: Options) -> Rig {
+        Self::open_path(&media(name), options)
+    }
+
+    fn open_path(path: &std::path::Path, options: Options) -> Rig {
         let core = Core::create(&options).unwrap();
-        core.load(&media(name)).unwrap();
+        core.load(path).unwrap();
         core.wait_for(Duration::from_secs(10), |e| match e {
             Event::FileLoaded => Some(()),
             Event::LoadFailed { reason, .. } => panic!("load failed: {reason}"),
@@ -431,6 +435,169 @@ fn tap_seek_resyncs() {
     // The picture of the meters is of the new position.
     let pts = r.tap().displayed_pts().unwrap();
     assert!((0.9..3.5).contains(&pts), "{pts}");
+}
+
+/// A MOV with a 7.1 PCM track, 4 dB down from each channel to the next. MOV has the side pair
+/// before the back pair, which FFmpeg reads as a custom channel order. With `stereo_first` a
+/// stereo track comes before it.
+fn mov_with_71(stereo_first: bool) -> std::path::PathBuf {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("surround_71_{stereo_first}.mov"));
+    let tones: Vec<String> = (0..8)
+        .map(|i| format!("{:.6}*sin(2*PI*1000*t)", level_71(i)))
+        .collect();
+    let mut cmd = std::process::Command::new(
+        std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+    );
+    cmd.args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg(format!("aevalsrc={}:c=7.1:s=48000:d=5", tones.join("|")))
+        .args(["-f", "lavfi", "-i", "anullsrc=cl=stereo:r=48000:d=5"]);
+    if stereo_first {
+        cmd.args(["-map", "1"]);
+    }
+    let out = cmd
+        .args(["-map", "0", "-c:a", "pcm_s24le"])
+        .arg(&path)
+        .output()
+        .expect("ffmpeg");
+    assert!(out.status.success(), "{out:?}");
+    path
+}
+
+/// The peak of channel `i` (from 0) of `mov_with_71`.
+fn level_71(i: i32) -> f64 {
+    10f64.powf(f64::from(-6 - 4 * i) / 20.0)
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_shows_71_from_a_mov() {
+    let _g = serial();
+    for (stereo_first, before) in [(false, 0), (true, 2)] {
+        let mut r = Rig::open_path(&mov_with_71(stereo_first), Options::null());
+        assert_eq!(r.tap().channels() as usize, before + 8);
+        // SOLO of the last channel must reach the last channel of the file.
+        let mut solo = r.tap().monitor().clone();
+        solo.solo.insert(before as u32 + 8);
+        let core = &r.core;
+        r.tap.as_mut().unwrap().set_monitor(core, solo).unwrap();
+        // After the monitor mix, in the metadata of the filter `level`.
+        core.command(&["af", "add", "@level:lavfi=[astats=metadata=1:reset=1]"])
+            .unwrap();
+        r.play();
+        r.run_for(Duration::from_secs(2));
+        for i in 0..8 {
+            let got = f64::from(r.tap().model().channel(before + i).unwrap().highest_db);
+            let want = 20.0 * level_71(i as i32).log10();
+            assert!((got - want).abs() < 0.1, "ch {}: {got} not {want}", i + 1);
+        }
+        let heard: f64 = r
+            .core
+            .property_string("af-metadata/level/lavfi.astats.1.Peak_level")
+            .and_then(|s| s.parse().ok())
+            .expect("level of the monitor mix");
+        let want = 20.0 * level_71(7).log10();
+        assert!((heard - want).abs() < 0.2, "solo: {heard} not {want}");
+    }
+}
+
+/// A transport stream of a tone whose timestamps jump forward by 3 s, as a cut leaves them.
+fn stream_with_a_jump() -> std::path::PathBuf {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("timestamp_jump.ts");
+    let mut stream = Vec::new();
+    for offset in ["0", "8"] {
+        let out = std::process::Command::new(
+            std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+        )
+        .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("sine=frequency=1000:sample_rate=48000:duration=5")
+        .args(["-ac", "2", "-c:a", "mp2", "-output_ts_offset", offset])
+        .args(["-f", "mpegts", "pipe:1"])
+        .output()
+        .expect("ffmpeg");
+        assert!(out.status.success(), "{out:?}");
+        stream.extend(out.stdout);
+    }
+    std::fs::write(&path, stream).unwrap();
+    path
+}
+
+/// A transport stream with two stereo tones. The table names both, but the first has no sound data,
+/// so nothing tells its channel count.
+fn stream_with_an_unknown_track() -> std::path::PathBuf {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("unknown_track.ts");
+    let out = std::process::Command::new(
+        std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+    )
+    .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i"])
+    .arg("sine=frequency=1000:sample_rate=48000:duration=5")
+    .args(["-map", "0", "-map", "0", "-ac", "2", "-c:a", "mp2"])
+    .args(["-streamid", "0:256", "-streamid", "1:257"])
+    .args(["-f", "mpegts", "pipe:1"])
+    .output()
+    .expect("ffmpeg");
+    assert!(out.status.success(), "{out:?}");
+    let mut stream = out.stdout;
+    for p in stream.as_chunks_mut::<188>().0 {
+        if u16::from_be_bytes([p[1] & 0x1f, p[2]]) == 256 {
+            // No start flag and no payload that a parser can read.
+            p[1] &= !0x40;
+            p[4..].fill(0);
+            p[3] = 0x10 | (p[3] & 0x0f);
+        }
+    }
+    std::fs::write(&path, stream).unwrap();
+    path
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_leaves_out_a_track_with_no_channel_count() {
+    let _g = serial();
+    let mut r = Rig::open_path(&stream_with_an_unknown_track(), Options::null());
+    let counts: Vec<u32> = r.core.tracks().iter().map(|t| t.channels).collect();
+    assert_eq!(counts, [0, 2]);
+    // The good track keeps its number in the file.
+    let aids: Vec<u32> = anyplay_player::audio_tracks(&r.core)
+        .iter()
+        .map(|t| t.aid)
+        .collect();
+    assert_eq!(aids, [2]);
+    assert_eq!(r.tap().channels(), 2);
+    r.play();
+    r.run_for(Duration::from_secs(2));
+    let peak = r.tap().model().channel(0).unwrap().highest_db;
+    assert!(peak > -30.0, "peak {peak}");
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_recovers_from_a_jump_in_the_timestamps() {
+    let _g = serial();
+    let mut r = Rig::open_path(&stream_with_a_jump(), Options::null());
+    r.play();
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut before = None;
+    // Past the jump, the meters and the loudness follow the sound again.
+    loop {
+        r.run_for(Duration::from_millis(50));
+        let at = audio_position(&r.core).unwrap_or(0.0);
+        let shown = r.tap().displayed_pts().unwrap_or(0.0);
+        if at < 6.0 {
+            before = r.tap().loudness();
+        }
+        if at > 11.0 && (at - shown).abs() < 0.3 {
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "sound at {at}, meters at {shown}, {:?}",
+            r.tap().stats()
+        );
+    }
+    assert!(before.is_some(), "loudness before the jump");
+    let peak = r.tap().model().channel(0).unwrap().bar_db;
+    assert!(peak > -30.0, "peak {peak}");
 }
 
 #[test]

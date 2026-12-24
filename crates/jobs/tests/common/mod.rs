@@ -22,12 +22,30 @@ pub fn helper(args: &[&str]) -> Command {
     cmd
 }
 
-/// A zombie counts as alive here, so "gone" also proves the child was reaped by its parent.
+/// A zombie of this process counts as alive, so "gone" also proves that the guard reaped its child.
 #[cfg(unix)]
 pub fn alive(pid: u32) -> bool {
     // SAFETY: signal 0 only checks that the pid exists.
     let r = unsafe { libc::kill(pid as libc::pid_t, 0) };
-    r == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    (r == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH))
+        && !is_orphan_zombie(pid)
+}
+
+/// A killed grandchild that waits for init to reap it. Init in a container can take seconds.
+#[cfg(target_os = "linux")]
+fn is_orphan_zombie(pid: u32) -> bool {
+    // "pid (comm) state ppid ...", and comm can hold spaces and parentheses.
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let mut fields = stat
+        .rsplit_once(')')
+        .map_or("", |(_, rest)| rest)
+        .split_whitespace();
+    fields.next() == Some("Z") && fields.next() != Some(&std::process::id().to_string())
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn is_orphan_zombie(_pid: u32) -> bool {
+    false
 }
 
 #[cfg(windows)]

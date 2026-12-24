@@ -59,12 +59,15 @@ pub fn watch_for_display(core: &Core) {
         ("time-pos", Double),
         ("audio-pts", Double),
         ("duration", Double),
+        ("stream-pos", Int),
         ("width", Int),
         ("height", Int),
         ("dwidth", Int),
         ("dheight", Int),
         ("container-fps", Double),
         ("estimated-vf-fps", Double),
+        ("video-bitrate", Double),
+        ("audio-bitrate", Double),
         ("estimated-display-fps", Double),
         ("frame-drop-count", Int),
         ("decoder-frame-drop-count", Int),
@@ -422,10 +425,11 @@ pub fn classify_log(line: &LogLine) -> Option<Fault> {
     }
     let text = line.text.to_ascii_lowercase();
     let p = line.prefix.as_str();
-    if p.starts_with("ffmpeg/demuxer") || p == "demux" || p == "lavf" {
+    if p.starts_with("ffmpeg/demuxer") || p == "demux" || p == "lavf" || p == "mkv" {
         let damaged = [
             "packet corrupt",
             "partial file",
+            "incomplete file",
             "truncated",
             "invalid data",
             "error while reading",
@@ -748,6 +752,19 @@ mod tests {
                 "{t}"
             );
         }
+    }
+
+    #[test]
+    fn a_matroska_file_that_is_cut_is_a_read_fault() {
+        // mpv reads Matroska with its own demuxer, so the line has another prefix than MP4.
+        let t = "mkv metadata beyond end of file - incomplete file?";
+        assert!(
+            matches!(
+                classify_log(&line(LogLevel::Warn, "mkv", t)),
+                Some(Fault::Read(_))
+            ),
+            "{t}"
+        );
     }
 
     #[test]

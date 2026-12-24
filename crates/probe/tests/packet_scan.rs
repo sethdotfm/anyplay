@@ -622,9 +622,39 @@ fn packet_scan_range_sets_read_intervals() {
     assert!(!args(None).contains(&"-read_intervals".to_owned()));
     let with = args(Some((70.0, 80.5)));
     let at = with.iter().position(|a| a == "-read_intervals").unwrap();
-    assert_eq!(with[at + 1], "70.000000%80.500000");
+    // ffprobe reads 5 s more than the range, and the scanner drops the packets past OUT.
+    assert_eq!(with[at + 1], "70.000000%85.500000");
     // The input comes last, after the options.
     assert_eq!(&with[with.len() - 2..], ["-i", "a.mov"]);
+}
+
+/// A P frame past OUT comes before the B frames that belong to the range.
+#[test]
+#[ignore = "long"]
+fn packet_scan_range_counts_the_b_frames_before_out() {
+    let ffmpeg = std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
+    let dir = std::env::temp_dir().join(format!("anyplay-range-b-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("b.mkv");
+    let made = Command::new(ffmpeg)
+        .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc=size=160x90:rate=25:duration=4")
+        .args(["-c:v", "libx264", "-bf", "3", "-b_strategy", "0"])
+        .args(["-pix_fmt", "yuv420p"])
+        .arg(&file)
+        .status()
+        .expect("ffmpeg runs");
+    assert!(made.success(), "ffmpeg could not make the sample");
+
+    for frames in 17u32..=24 {
+        let range = Some((1.0, 1.0 + f64::from(frames) / 25.0));
+        let cancel = CancelToken::new();
+        let scan =
+            anyplay_probe::scan_packets_range(&ffprobe(), &file, None, range, &cancel, |_| {})
+                .unwrap();
+        assert_eq!(video_of(&scan).frame_count, u64::from(frames));
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -665,6 +695,45 @@ fn scan_finds_a_timestamp_gap_in_a_cfr_track() {
     assert_eq!(v.missing_frames(), 3);
     // Holes do not make the track variable.
     assert_eq!(v.frame_rate_type, Some(FrameRateType::Constant));
+}
+
+#[test]
+fn a_long_pause_that_is_not_whole_frames_makes_the_track_variable() {
+    let with_pause = |frames: f64| -> Vec<f64> {
+        let step = 0.04;
+        (0..100)
+            .map(|i| f64::from(i) * step + if i >= 50 { (frames - 1.0) * step } else { 0.0 })
+            .collect()
+    };
+    for frames in [11.5, 12.25, 12.5, 100.5] {
+        let times = with_pause(frames);
+        assert!(anyplay_probe::frame_gaps(&times).is_empty(), "{frames}");
+        let scan = scan_text(&video_lines(&times));
+        let v = scan.track(0).unwrap().video.as_ref().unwrap();
+        assert_eq!(v.frame_rate_type, Some(FrameRateType::Variable));
+    }
+    let whole = anyplay_probe::frame_gaps(&with_pause(12.0));
+    assert_eq!(whole.iter().map(|g| g.missing).collect::<Vec<_>>(), [11]);
+}
+
+/// Matroska keeps milliseconds, so the error of one gap must not add up over a long hole.
+#[test]
+fn a_long_hole_in_a_matroska_file_is_whole_frames() {
+    for (rate, hole) in [
+        (30_000.0 / 1001.0, 300u32),
+        (60_000.0 / 1001.0, 600),
+        (24_000.0 / 1001.0, 240),
+        (25.0, 1500),
+    ] {
+        let times: Vec<f64> = (0..900)
+            .filter(|i| *i < 200)
+            .chain(200 + hole..900 + hole)
+            .map(|i| (f64::from(i) / rate * 1000.0).round() / 1000.0)
+            .collect();
+        let gaps = anyplay_probe::frame_gaps(&times);
+        let missing: Vec<u64> = gaps.iter().map(|g| g.missing).collect();
+        assert_eq!(missing, [u64::from(hole)], "{rate}");
+    }
 }
 
 #[test]
@@ -722,6 +791,41 @@ fn file_with_cut_frames_reports_missing_frames() {
     assert!((v.gaps[1].time - 2.4).abs() < 0.005, "{:?}", v.gaps[1]);
     assert_eq!(v.missing_frames(), 3);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn one_packet_with_a_wrong_time_does_not_fill_the_memory() {
+    let mut text = String::new();
+    for i in 0..10 {
+        text += &video_line(f64::from(i) / 25.0, 1000, "K__");
+        text.push('\n');
+    }
+    text += &video_line(40_000_000.0, 1000, "K__");
+    let scan = scan_text(&text);
+    // 40 000 000 s is 463 days. The series holds one value for each second.
+    let seconds = scan.tracks[0].bits_per_second.len();
+    assert!(seconds < 1_000_000, "{seconds} values for 11 packets");
+    // The wrong time does not set the mean bit rate either: 11 packets of 1000 bytes in 0.4 s.
+    let mean = scan.tracks[0].bitrate.unwrap().mean_bps;
+    assert!((mean - 220_000.0).abs() < 1.0, "{mean}");
+}
+
+#[test]
+fn packets_that_an_edit_list_discards_are_not_frames() {
+    // ffprobe marks a packet before the edit list with D. The decoder needs it and drops it.
+    let mut text = String::new();
+    for i in 0..15 {
+        text += &video_line(f64::from(i) / 25.0 - 0.6, 1000, "_D_");
+        text.push('\n');
+    }
+    for i in 0..85 {
+        text += &video_line(f64::from(i) / 25.0, 1000, "___");
+        text.push('\n');
+    }
+    let scan = scan_text(&text);
+    let v = video_of(&scan);
+    assert_eq!(v.frame_count, 85);
+    assert_eq!(frame_number_at(&v.frame_times, 0.0), Some(0));
 }
 
 #[cfg(unix)]

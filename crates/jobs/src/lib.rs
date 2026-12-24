@@ -154,6 +154,8 @@ pub struct JobSpec {
     pub priority: Priority,
     /// Kills the job after this long. `None` means no limit.
     pub timeout: Option<Duration>,
+    /// Bytes. A longer line of stdout is cut.
+    pub max_line: usize,
 }
 
 impl JobSpec {
@@ -168,11 +170,17 @@ impl JobSpec {
             current_dir: None,
             priority: Priority::Low,
             timeout: None,
+            max_line: MAX_LINE,
         }
     }
 
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
+        self
+    }
+
+    pub fn max_line(mut self, bytes: usize) -> Self {
+        self.max_line = bytes;
         self
     }
 
@@ -230,10 +238,11 @@ pub fn run_job(
     // descendant holding a pipe must not block the caller.
     if let Some(out) = stdout {
         let tx = tx.clone();
+        let max = spec.max_line;
         thread::Builder::new()
             .name("job-stdout".into())
             .spawn(move || {
-                read_lines(out, |line| tx.send(Msg::Line(line)).is_ok());
+                read_lines(out, max, |line| tx.send(Msg::Line(line)).is_ok());
                 let _ = tx.send(Msg::OutEof);
             })?;
     }
@@ -243,7 +252,7 @@ pub fn run_job(
         thread::Builder::new()
             .name("job-stderr".into())
             .spawn(move || {
-                read_lines(err, |line| {
+                read_lines(err, MAX_LINE, |line| {
                     if let Some(line) = stderr_line(&line) {
                         *last.lock().unwrap_or_else(|e| e.into_inner()) = Some(line);
                     }
@@ -326,7 +335,7 @@ fn stderr_line(line: &str) -> Option<String> {
     (!line.trim_start().is_empty()).then(|| line.to_string())
 }
 
-fn read_lines(mut reader: impl Read, mut f: impl FnMut(String) -> bool) {
+fn read_lines(mut reader: impl Read, max: usize, mut f: impl FnMut(String) -> bool) {
     let mut chunk = [0u8; 8192];
     let mut line: Vec<u8> = Vec::new();
     let mut emit = |line: &mut Vec<u8>| {
@@ -351,7 +360,7 @@ fn read_lines(mut reader: impl Read, mut f: impl FnMut(String) -> bool) {
             } else {
                 piece
             };
-            let room = MAX_LINE.saturating_sub(line.len());
+            let room = max.saturating_sub(line.len());
             line.extend_from_slice(&body[..body.len().min(room)]);
             if ends && !emit(&mut line) {
                 return;
@@ -380,7 +389,7 @@ mod tests {
 
     fn lines(input: &[u8]) -> Vec<String> {
         let mut out = Vec::new();
-        read_lines(input, |l| {
+        read_lines(input, MAX_LINE, |l| {
             out.push(l);
             true
         });
@@ -419,6 +428,17 @@ mod tests {
     }
 
     #[test]
+    fn a_job_can_take_longer_lines() {
+        let input = vec![b'x'; MAX_LINE + 10];
+        let mut out = Vec::new();
+        read_lines(&input[..], MAX_LINE * 2, |l| {
+            out.push(l.len());
+            true
+        });
+        assert_eq!(out, [MAX_LINE + 10]);
+    }
+
+    #[test]
     fn joins_a_line_split_across_reads() {
         struct Dribble<'a>(&'a [&'a [u8]]);
         impl Read for Dribble<'_> {
@@ -432,7 +452,7 @@ mod tests {
             }
         }
         let mut out = Vec::new();
-        read_lines(Dribble(&[b"he", b"llo\nwor", b"ld\n"]), |l| {
+        read_lines(Dribble(&[b"he", b"llo\nwor", b"ld\n"]), MAX_LINE, |l| {
             out.push(l);
             true
         });
@@ -442,7 +462,7 @@ mod tests {
     #[test]
     fn stops_when_the_callback_says_so() {
         let mut seen = 0;
-        read_lines(&b"a\nb\nc\n"[..], |_| {
+        read_lines(&b"a\nb\nc\n"[..], MAX_LINE, |_| {
             seen += 1;
             false
         });

@@ -1059,3 +1059,15 @@ fn analyze_names_the_track_it_analyzed() {
     );
     close(s);
 }
+
+#[test]
+fn a_track_with_no_channels_does_not_stop_the_scan() {
+    let m = media_of(&[
+        stream(0, 2, None, None, true),
+        stream(1, 0, None, None, false),
+        stream(2, 1, None, None, false),
+    ]);
+    let tracks = anyplay_app::measure::audio_tracks(&m);
+    // The numbers stay those of mpv.
+    assert_eq!(tracks.iter().map(|t| t.aid).collect::<Vec<_>>(), [1, 3]);
+}

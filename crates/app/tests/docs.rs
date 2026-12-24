@@ -120,6 +120,7 @@ fn docs_have_an_entry_for_each_setting() {
         smoothing => l::SMOOTH,
         ballistics => l::BALLISTICS,
         meter_height => "Column sizes",
+        workspace => l::WORKSPACE,
         decklink => l::INSTALL_DECKLINK_PLUGIN,
         output => l::OUTPUT,
         ndi => l::INSTALL_NDI_PLUGIN,

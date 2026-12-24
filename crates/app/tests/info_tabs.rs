@@ -198,7 +198,8 @@ fn scan_type_names_the_field_order() {
         (r#""field_order":"progressive""#, labels::PROGRESSIVE.into()),
         (r#""field_order":"tt""#, interlaced(labels::TFF)),
         (r#""field_order":"bb""#, interlaced(labels::BFF)),
-        (r#""field_order":"tb""#, interlaced("TB")),
+        (r#""field_order":"tb""#, interlaced(labels::TFF)),
+        (r#""field_order":"bt""#, interlaced(labels::BFF)),
         (r#""field_order":"unknown""#, "NotInHeader".into()),
     ] {
         let m = video(json);
