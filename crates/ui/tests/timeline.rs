@@ -1641,6 +1641,29 @@ fn marks_follow_the_events_and_the_track() {
     assert_eq!(same_as_new(moved, [1280.0, 720.0]), 5);
 }
 
+/// A view with no events draws the marks of the view model, which are kept between frames too.
+#[test]
+fn marks_with_no_events_follow_the_view() {
+    let mark = |seconds| Mark {
+        seconds,
+        level: Level::Warning,
+    };
+    let vm = |seconds: &[f64]| ViewModel {
+        marks: seconds.iter().copied().map(mark).collect(),
+        ..with_events(Vec::new())
+    };
+    let mut h = line(vm(&[5.0]), W1440);
+    h.run();
+    for seconds in [&[5.0][..], &[20.0], &[5.0, 20.0]] {
+        h.state_mut().vm = vm(seconds);
+        h.run();
+        let kept = mark_rects(&h, W1440, theme::LAMP_ERROR);
+        assert_eq!(kept.len(), seconds.len());
+        let new = line(vm(seconds), W1440);
+        assert_eq!(kept, mark_rects(&new, W1440, theme::LAMP_ERROR));
+    }
+}
+
 /// The picture starts 3 s after the sound, so frame 0 is at 3 s.
 #[test]
 fn a_late_picture_counts_from_its_first_frame() {

@@ -592,6 +592,24 @@ fn sidebar_follows_its_content() {
     assert!(texts(&h).contains(&want), "{:?}", texts(&h));
 }
 
+/// The rows are kept between frames, and their times come from the timecode of the file.
+#[test]
+fn sidebar_follows_the_timecode_of_the_file() {
+    let vm = with_occurrences(vec![clip(2, 1.0)]);
+    let mut h = sidebar(vm.clone(), W1440);
+    h.run();
+    let before = texts(&h);
+    let mut vm = vm;
+    vm.transport.frame_rate = Some(25.0);
+    vm.transport.timecode = "10:20:30:00".into();
+    h.state_mut().vm = vm.clone();
+    h.run();
+    let mut new = sidebar(vm, W1440);
+    new.run();
+    assert_ne!(texts(&new), before, "the timecode is in the rows");
+    assert_eq!(texts(&h), texts(&new));
+}
+
 /// The panel gets a new width with the same alarms, as when it moves to another place.
 #[test]
 fn sidebar_wraps_again_at_a_new_width() {
