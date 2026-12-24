@@ -792,6 +792,10 @@ impl Player for MpvPlayer {
         )
     }
 
+    fn file_position(&self) -> Option<u64> {
+        u64::try_from(self.core.watched_i64("stream-pos")?).ok()
+    }
+
     fn frame_rate(&self) -> Option<f64> {
         if !self.first_frame_sent {
             return None;

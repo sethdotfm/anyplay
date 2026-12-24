@@ -59,6 +59,7 @@ pub fn watch_for_display(core: &Core) {
         ("time-pos", Double),
         ("audio-pts", Double),
         ("duration", Double),
+        ("stream-pos", Int),
         ("width", Int),
         ("height", Int),
         ("dwidth", Int),

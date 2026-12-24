@@ -750,7 +750,7 @@ The sidebar (section 7.4) draws the occurrences. The timeline ranges that draw t
 
 A file or live input with no audio is not a fault. The meter area shows the grey note "NO AUDIO" (section 7.5).
 
-A read error during playback puts the session in Failed and runs the release steps, so the file handle is free even after an error.
+A read error during playback puts the session in Failed and runs the release steps, so the file handle is free even after an error. mpv takes a read error as the end of the file. So when a forward play stops or wraps before its end, or mpv reports a read fault, AnyPlay reads up to 16 MiB of the file from the place where play stopped, on its own thread. An error gives CANNOT READ FILE. A file that reads stays open: it is cut or damaged.
 
 ### 9.1 Crash log
 

@@ -68,6 +68,59 @@ const DECODE_FAIL_FRAMES: usize = 12;
 /// Long enough for a slow share and an 8K intra frame.
 pub const NO_PICTURE_WAIT: Duration = Duration::from_secs(20);
 
+/// Seconds. A play that stops this close to the end, or to OUT, stopped where it should.
+const END_SLACK_S: f64 = 0.5;
+/// A read check reads this much from the place where play stopped: more than one large frame, so
+/// that it comes to the bytes that mpv could not read.
+const READ_CHECK_BYTES: u64 = 16 << 20;
+
+/// Reads a part of the open file on its own thread, because a lost share can hold the read. mpv
+/// takes a read error as the end of the file, so its events cannot tell the two apart.
+struct ReadCheck {
+    rx: Receiver<std::io::Result<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl ReadCheck {
+    /// `at` is the byte that mpv read last. Without it the read starts at `share` of the file.
+    fn start(file: PathBuf, at: Option<u64>, share: f64, wake: Option<Wake>) -> Self {
+        let (tx, rx) = channel();
+        let thread = std::thread::Builder::new()
+            .name("anyplay-read-check".into())
+            .spawn(move || {
+                let _ = tx.send(read_part(&file, at, share));
+                if let Some(w) = wake {
+                    w();
+                }
+            })
+            .ok();
+        Self { rx, thread }
+    }
+}
+
+fn read_part(file: &Path, at: Option<u64>, share: f64) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(file)?;
+    let at = match at {
+        Some(at) => at,
+        None => (f.metadata()?.len() as f64 * share) as u64,
+    };
+    f.seek(SeekFrom::Start(at))?;
+    std::io::copy(&mut f.take(READ_CHECK_BYTES), &mut std::io::sink()).map(|_| ())
+}
+
+/// What `Session::check_reading` knows about the open file.
+#[derive(Default)]
+struct Reading {
+    check: Option<ReadCheck>,
+    /// Something looked like a read error since the last check started.
+    doubt: bool,
+    /// Read faults of the player that a check has answered for.
+    faults: usize,
+    /// The playhead at the last poll, while a forward play ran.
+    forward_at: Option<f64>,
+}
+
 /// The help line for a reason. Reasons from mpv are its `mpv_error_string` texts.
 pub fn help_for(reason: &str) -> Option<&'static str> {
     use anyplay_ui::labels as l;
@@ -185,6 +238,10 @@ pub trait Player {
     /// Faults that mpv logged during playback.
     fn faults(&self) -> Vec<PlayerFault> {
         Vec::new()
+    }
+    /// The byte of the file that the player read last.
+    fn file_position(&self) -> Option<u64> {
+        None
     }
     /// Frames per second of the loaded file, as mpv reports it.
     fn frame_rate(&self) -> Option<f64> {
@@ -321,6 +378,7 @@ pub struct Session {
     /// The lowest rate that plain forward play at 1x held while it was slow, and the file's
     /// rate. Kept until the next file, so a short recovery does not hide it.
     slow_decode: Option<(f64, f64)>,
+    reading: Reading,
     /// Moves when the probe, the photo facts or the open file change.
     file_generation: u64,
     /// Moves when anything `file_view` reads changes.
@@ -475,6 +533,7 @@ impl Session {
                 stream_factory: None,
             },
             slow_decode: None,
+            reading: Reading::default(),
             file_generation: 0,
             generation: 0,
             view_cache: None,
@@ -562,6 +621,9 @@ impl Session {
             && let Some(p) = self.player.as_mut()
         {
             p.command(cmd, now);
+            // A pause is not a stop that needs a check, and a play can end before the next poll.
+            let t = p.transport();
+            self.reading.forward_at = (t.playing && t.speed > 0.0).then_some(t.position);
         }
     }
 
@@ -865,6 +927,9 @@ impl Session {
         // Dropping the probe and the jobs kills their children and waits for them.
         let (header, measure) = (self.header.take(), self.measure.take());
         let photo_header = self.photo.header.take();
+        // A read of a lost share can take minutes, so the window does not wait for its thread.
+        let reading = std::mem::take(&mut self.reading);
+        self.releasing.extend(reading.check.and_then(|c| c.thread));
         let cues = std::mem::take(&mut self.cues);
         self.cues_asked = false;
         let player = self.player.take();
@@ -987,6 +1052,65 @@ impl Session {
         true
     }
 
+    /// A play that stops or wraps before its end, or a read fault, can be a file that cannot be
+    /// read any more, or a cut or damaged file. A read of the file tells which.
+    fn check_reading(&mut self) -> bool {
+        let State::Ready { path } = &self.state else {
+            return false;
+        };
+        let path = path.clone();
+        match self.reading.check.as_ref().map(|c| c.rx.try_recv()) {
+            None | Some(Err(TryRecvError::Empty)) => {}
+            Some(answer) => {
+                let check = self.reading.check.take();
+                self.releasing.extend(check.and_then(|c| c.thread));
+                if let Ok(Err(e)) = answer {
+                    self.fail(path, Failure::new(FailKind::CannotRead, e.to_string()));
+                    return true;
+                }
+            }
+        }
+        let Some(player) = self.player.as_ref() else {
+            return false;
+        };
+        let t = player.transport();
+        let read_faults = player
+            .faults()
+            .iter()
+            .filter(|f| f.kind == faults::PlayerFaultKind::Read)
+            .count();
+        let forward_at = (t.playing && t.speed > 0.0).then_some(t.position);
+        let before = std::mem::replace(&mut self.reading.forward_at, forward_at);
+        let stopped_early = before.is_some()
+            && !t.playing
+            && (t.duration <= 0.0 || t.position < t.duration - END_SLACK_S);
+        // With LOOP on, the transport goes to IN at the end of the file, wherever that comes.
+        let wrapped_early = match (before, forward_at, self.range.loop_bounds(t.duration)) {
+            (Some(from), Some(to), Some((_, out))) => {
+                to < from - END_SLACK_S && from < out - END_SLACK_S
+            }
+            _ => false,
+        };
+        self.reading.doubt |= stopped_early || wrapped_early || read_faults > self.reading.faults;
+        self.reading.faults = read_faults;
+        if self.reading.doubt && self.reading.check.is_none() {
+            self.reading.doubt = false;
+            let at = before.unwrap_or(t.position);
+            let share = if t.duration > 0.0 {
+                (at / t.duration).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            self.reading.check = Some(ReadCheck::start(
+                path,
+                player.file_position(),
+                share,
+                self.wake.clone(),
+            ));
+        }
+        false
+    }
+
     /// How long until `check_opening` must run again with no event, while a file opens.
     pub fn opening_deadline(&self, now: Instant) -> Option<Duration> {
         match (&self.state, self.opened_at) {
@@ -1004,6 +1128,7 @@ impl Session {
         changed |= self.poll_listing();
         changed |= self.cues.poll();
         changed |= self.poll_player();
+        changed |= self.check_reading();
         changed | self.check_opening(Instant::now())
     }
 
