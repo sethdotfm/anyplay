@@ -263,7 +263,7 @@ fn tap_monitor_change_keeps_track_loudness() {
         r.tap
             .as_mut()
             .unwrap()
-            .set_monitor(&r.core, monitor)
+            .set_monitor(&r.core, monitor, audio_position(&r.core).unwrap_or(0.0))
             .unwrap();
         for _ in 0..40 {
             r.step();
@@ -303,7 +303,7 @@ fn tap_pair_loudness_for_unnamed_layout() {
     r.tap
         .as_mut()
         .unwrap()
-        .set_monitor(&r.core, monitor)
+        .set_monitor(&r.core, monitor, audio_position(&r.core).unwrap_or(0.0))
         .unwrap();
     let before = r.tap().stats().pushed;
     r.run_for(Duration::from_secs(1));
@@ -372,7 +372,7 @@ fn tap_pair_loudness_matches_reference_pair() {
         r.tap
             .as_mut()
             .unwrap()
-            .set_monitor(&r.core, monitor)
+            .set_monitor(&r.core, monitor, audio_position(&r.core).unwrap_or(0.0))
             .unwrap();
         assert_eq!(r.tap().source(), LoudnessSource::Pair);
         r.play_to_end();
@@ -480,7 +480,11 @@ fn tap_shows_71_from_a_mov() {
         let mut solo = r.tap().monitor().clone();
         solo.solo.insert(before as u32 + 8);
         let core = &r.core;
-        r.tap.as_mut().unwrap().set_monitor(core, solo).unwrap();
+        r.tap
+            .as_mut()
+            .unwrap()
+            .set_monitor(core, solo, 0.0)
+            .unwrap();
         // After the monitor mix, in the metadata of the filter `level`.
         core.command(&["af", "add", "@level:lavfi=[astats=metadata=1:reset=1]"])
             .unwrap();
@@ -799,15 +803,13 @@ fn tap_restart_loudness_counts_from_reset() {
     r.run_for(Duration::from_secs(2));
     assert!(r.tap().loudness().is_some());
     let pts = audio_position(&r.core).unwrap_or(0.0);
-    r.tap
-        .as_mut()
-        .unwrap()
-        .restart_loudness(&r.core, pts)
-        .unwrap();
+    r.tap().restart_loudness(pts);
+    let l = r.tap().loudness().expect("momentary goes on");
     assert!(
-        r.tap().loudness().is_none(),
-        "old value survived the restart"
+        integrated_reading(l.integrated_lufs).is_none() && l.true_peak_dbtp.is_infinite(),
+        "old value survived the restart: {l:?}"
     );
+    assert!(window_reading(l.momentary_lufs).is_some(), "{l:?}");
     r.run_for(Duration::from_secs(2));
     let l = r.tap().loudness().expect("counts again");
     assert!((f64::from(l.integrated_lufs) + 12.7).abs() < 0.5, "{l:?}");

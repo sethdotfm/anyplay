@@ -910,10 +910,11 @@ impl Player for MpvPlayer {
             self.set_track(pick);
             return;
         }
+        let pts = watched_audio_position(&self.core).unwrap_or(0.0);
         let Some(tap) = self.tap.as_mut() else { return };
         match cmd {
             AudioCmd::SetMonitor(m) => {
-                if let Err(e) = tap.set_monitor(&self.core, m) {
+                if let Err(e) = tap.set_monitor(&self.core, m, pts) {
                     eprintln!("monitor: {e}");
                 }
             }
@@ -921,12 +922,7 @@ impl Player for MpvPlayer {
             AudioCmd::SetBallistics(b) => tap.set_ballistics(b),
             AudioCmd::Reset => tap.reset(),
             AudioCmd::ClearClip(ch) => tap.clear_clip(ch),
-            AudioCmd::RestartLoudness => {
-                let pts = watched_audio_position(&self.core).unwrap_or(0.0);
-                if let Err(e) = tap.restart_loudness(&self.core, pts) {
-                    eprintln!("loudness: {e}");
-                }
-            }
+            AudioCmd::RestartLoudness => tap.restart_loudness(pts),
         }
     }
 

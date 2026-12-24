@@ -47,8 +47,8 @@ pub enum AudioCmd {
     Reset,
     /// Clears the clip latch of one channel from 1, or of all for `None`. Nothing else resets.
     ClearClip(Option<u32>),
-    /// Restart the loudness stages so INTEGRATED and TRUE PEAK count from here. A seek does it
-    /// already, so only a point move or a pass through IN by play asks for it.
+    /// INTEGRATED and TRUE PEAK count from here, with no gap in the sound. A seek does it already,
+    /// so only RESET, a point move and a pass through IN by play ask for it.
     RestartLoudness,
     /// The active track: the tap starts again on it, or on all tracks (SPEC 6.1).
     SetTrack(ActiveTrack),
