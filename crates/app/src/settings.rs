@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
@@ -785,6 +786,9 @@ fn computer_id() -> String {
     }
 }
 
+/// How long a save waits for the save of another window. It runs on the window thread.
+const LOCK_WAIT: Duration = Duration::from_millis(500);
+
 /// The file, and the rule for when it is written.
 pub struct Store {
     path: PathBuf,
@@ -860,6 +864,29 @@ impl Store {
             Ok(Value::Object(o)) => Some(o),
             _ => None,
         })
+    }
+
+    /// Hold it from the read of the file to its write, so that windows save one after the other.
+    /// `None` after `LOCK_WAIT`, with no folder yet (an empty one would win at the next start), in
+    /// a read-only folder and on a drive with no locks: the save then goes on without it. The
+    /// system frees the lock of a window that crashed, so the empty file can stay.
+    fn lock(&self) -> Option<std::fs::File> {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.path.with_extension("json.lock"))
+            .ok()?;
+        let end = Instant::now() + LOCK_WAIT;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Some(file),
+                Err(std::fs::TryLockError::WouldBlock) if Instant::now() < end => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => return None,
+            }
+        }
     }
 
     /// What the file holds now. `None` when it is missing or damaged, so its defaults do not
@@ -1064,6 +1091,7 @@ impl Persist {
         // The folder can be there from another window, with other slots in it.
         self.reload_lut_slots();
         if self.settings != self.saved.0 {
+            let _lock = self.lock();
             self.write(memory);
         }
         self.dirty = false;
@@ -1125,23 +1153,25 @@ impl Persist {
 
     /// OPEN STREAM ran: the URL goes to the top of the list, without its secrets.
     pub fn stream_opened(&mut self, spec: &StreamSpec, memory: &Memory) {
+        let _lock = self.lock();
         self.reload_recent();
         let mut recent = RecentUrls::from_saved(self.settings.recent_streams.clone());
         recent.push(spec);
         let urls = recent.urls().to_vec();
         if urls != self.settings.recent_streams {
             self.settings.recent_streams = urls;
-            self.save(memory);
+            self.save_locked(memory);
         }
     }
 
     /// A file opened: it goes to the top of the recent list.
     pub fn file_opened(&mut self, path: &Path, memory: &Memory) {
+        let _lock = self.lock();
         self.reload_recent();
         let list = push_recent_file(&self.settings.recent_files, &path.display().to_string());
         if list != self.settings.recent_files {
             self.settings.recent_files = list;
-            self.save(memory);
+            self.save_locked(memory);
         }
     }
 
@@ -1199,6 +1229,7 @@ impl Persist {
         });
         if self.settings.lut_slots != saved {
             self.settings.lut_slots = saved;
+            let _lock = self.lock();
             self.write(memory);
         }
     }
@@ -1212,9 +1243,19 @@ impl Persist {
         self.save(memory);
     }
 
+    fn lock(&self) -> Option<std::fs::File> {
+        self.store.as_ref()?.lock()
+    }
+
+    fn save(&mut self, memory: &Memory) {
+        let _lock = self.lock();
+        self.save_locked(memory);
+    }
+
+    /// The caller has the lock: a second one in the same process would wait for the first.
     /// The slots come from the file, so the next REPLACE in this window keeps the slots that
     /// another one replaced.
-    fn save(&mut self, memory: &Memory) {
+    fn save_locked(&mut self, memory: &Memory) {
         self.reload_lut_slots();
         self.write(memory);
     }
