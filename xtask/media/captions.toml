@@ -168,7 +168,7 @@ FAR CUE
 name = "captions_sound.mkv"
 video_size = "640x360"
 duration_s = 30.0
-args = ["-c:v", "libx264", "-preset", "veryfast", "-b:v", "3M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-c:s", "srt"]
+args = ["-c:v", "libx264", "-preset", "veryfast", "-b:v", "3M", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-c:s", "srt"]
 
 [[file.track]]
 layout = "stereo"
