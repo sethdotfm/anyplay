@@ -297,6 +297,41 @@ fn rtmp_listen_opens_and_shows_frames_and_audio() {
     s.close();
 }
 
+/// The stream ends after 5 s with no data. The rest is slack for a loaded runner.
+fn ends(s: &mut StreamSession) {
+    let until = Instant::now() + Duration::from_secs(12);
+    loop {
+        if s.poll()
+            .iter()
+            .any(|e| matches!(e, StreamEvent::Ended { .. }))
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "a stopped sender must end the stream"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+#[ignore = "long"]
+fn rtmp_stream_ends_when_the_publisher_stops() {
+    let _g = serial();
+    let port = free_port();
+    let mut s = open(&format!("rtmp://127.0.0.1:{port}/live?listen=1"));
+    std::thread::sleep(Duration::from_millis(700));
+    let tx = send(
+        &["-f", "flv", &format!("rtmp://127.0.0.1:{port}/live/test")],
+        30,
+    );
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    tx.stop();
+    ends(&mut s);
+    s.close();
+}
+
 #[test]
 #[ignore = "long"]
 fn stream_ends_when_the_sender_stops() {
@@ -314,20 +349,7 @@ fn stream_ends_when_the_sender_stops() {
     let mut s = open(&format!("srt://127.0.0.1:{port}"));
     sees_frames_and_audio(&mut s, Duration::from_secs(15));
     tx.stop();
-    let until = Instant::now() + Duration::from_secs(12);
-    loop {
-        if s.poll()
-            .iter()
-            .any(|e| matches!(e, StreamEvent::Ended { .. }))
-        {
-            break;
-        }
-        assert!(
-            Instant::now() < until,
-            "a stopped sender must end the stream"
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    ends(&mut s);
     s.close();
 }
 
