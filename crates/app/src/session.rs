@@ -191,6 +191,8 @@ pub trait Player {
     }
     /// The header probe found an alpha plane. Hardware decode can drop it, so decode in software.
     fn keep_alpha(&mut self) {}
+    /// Seconds between two keyframes of the open file, for backward play. `None` when not known.
+    fn set_gop(&mut self, _seconds: Option<f64>) {}
     /// The LUT file for the picture, or none. The LUT is a view aid: only the picture changes.
     fn set_lut(&mut self, _path: Option<&std::path::Path>) {}
     /// Zoom (1 is fit) and the video point at the middle of the view, 0 to 1 on each axis.
@@ -252,6 +254,16 @@ struct LiveCtx {
     /// The open network stream, across its reconnects.
     stream: Option<StreamCtx>,
     stream_factory: Option<StreamFactory>,
+}
+
+/// The longest keyframe interval of a scan in seconds: it bounds what an exact seek decodes. One
+/// frame for an all-intra file, `None` with fewer than two keyframes.
+fn gop_secs(v: &anyplay_probe::VideoScan) -> Option<f64> {
+    let frames = v.keyframe_interval?.max;
+    let (first, last) = (v.frame_times.first()?, v.frame_times.last()?);
+    let frame_s = (last - first) / (v.frame_times.len() as f64 - 1.0);
+    let secs = frames as f64 * frame_s;
+    (secs.is_finite() && secs > 0.0).then_some(secs)
 }
 
 pub struct Session {
@@ -628,6 +640,8 @@ impl Session {
         if self.ballistics != Default::default() {
             player.audio_command(AudioCmd::SetBallistics(self.ballistics));
         }
+        // The GOP belongs to one file: not known until ANALYZE scans this one.
+        player.set_gop(None);
         // A new core starts at full volume.
         if self.volume_db != 0.0 {
             player.audio_command(AudioCmd::SetVolume(self.volume_db));
@@ -1106,7 +1120,11 @@ impl Session {
                 .as_ref()
                 .and_then(|m| m.container.start_time_secs)
                 .unwrap_or(0.0);
-            if let Some(v) = scan.video_tracks().next().and_then(|t| t.video.as_ref())
+            let video = scan.video_tracks().next().and_then(|t| t.video.as_ref());
+            if let Some(p) = self.player.as_mut() {
+                p.set_gop(video.and_then(gop_secs));
+            }
+            if let Some(v) = video
                 && !v.frame_times.is_empty()
             {
                 self.time.scan_times =
@@ -2337,5 +2355,165 @@ mod tests {
         s.file_view(true);
         assert!(s.generation() > g + 2);
         let _ = std::fs::remove_file(path);
+    }
+
+    /// Every scan of this tool finds 25 fps video with these keyframe intervals, in frames.
+    struct GopTools(Option<anyplay_probe::KeyframeInterval>);
+
+    impl Tools for GopTools {
+        fn header(&self, _: &Path, _: &CancelToken) -> Result<MediaInfo, ProbeError> {
+            parse_ffprobe(MP4_H264).map_err(ProbeError::Parse)
+        }
+        fn packets(
+            &self,
+            _: &Path,
+            _: Option<f64>,
+            _: Option<(f64, f64)>,
+            _: &CancelToken,
+            _: &mut dyn FnMut(u8),
+        ) -> Result<PacketScan, ProbeError> {
+            Ok(PacketScan {
+                tracks: vec![anyplay_probe::TrackScan {
+                    stream_index: 0,
+                    kind: anyplay_probe::ScanKind::Video,
+                    packets: 251,
+                    corrupt_packets: 0,
+                    bytes: 251,
+                    bits_per_second: Vec::new(),
+                    bitrate: None,
+                    video: Some(anyplay_probe::VideoScan {
+                        frame_count: 251,
+                        frame_times: (0..251).map(|i| f64::from(i) / 25.0).collect(),
+                        keyframes: 2,
+                        keyframe_interval: self.0,
+                        frame_rate_type: None,
+                        untimed_frames: 0,
+                        gaps: Vec::new(),
+                    }),
+                    cues: None,
+                }],
+                bad_lines: 0,
+            })
+        }
+        fn loudness(
+            &self,
+            j: &LoudnessJob,
+            c: &CancelToken,
+            p: &mut dyn FnMut(f32),
+        ) -> Result<ScanOutcome, ScanError> {
+            NoTools.loudness(j, c, p)
+        }
+    }
+
+    /// Players of one session share the transport, as if one player opened every file.
+    struct WithTransport {
+        transport: Rc<RefCell<anyplay_player::transport::Transport>>,
+        events: Vec<PlayerEvent>,
+    }
+
+    impl Player for WithTransport {
+        fn load(&mut self, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn poll(&mut self) -> Vec<PlayerEvent> {
+            std::mem::take(&mut self.events)
+        }
+        fn picture(&self) -> Option<PictureInfo> {
+            None
+        }
+        fn set_gop(&mut self, seconds: Option<f64>) {
+            self.transport.borrow_mut().set_gop(seconds);
+        }
+        fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
+            None
+        }
+    }
+
+    /// Opens a file with this keyframe interval (minimum, usual, maximum) and no scan yet.
+    fn gop_session(
+        name: &str,
+        interval: Option<(u64, u64, u64)>,
+    ) -> (
+        Session,
+        Rc<RefCell<anyplay_player::transport::Transport>>,
+        PathBuf,
+    ) {
+        let transport = Rc::new(RefCell::new(anyplay_player::transport::Transport::new()));
+        let t = transport.clone();
+        let make: Factory = Box::new(move || {
+            Ok(Box::new(WithTransport {
+                transport: t.clone(),
+                events: vec![PlayerEvent::FirstFrame],
+            }) as Box<dyn Player>)
+        });
+        let interval =
+            interval.map(|(min, usual, max)| anyplay_probe::KeyframeInterval { min, usual, max });
+        let mut s = Session::with_tools(make, Arc::new(GopTools(interval)), None);
+        let path = temp_avi(name);
+        open_ready(&mut s, &path);
+        (s, transport, path)
+    }
+
+    fn open_ready(s: &mut Session, path: &Path) {
+        s.open(path);
+        poll_until(s, |s| {
+            s.media().is_some() && matches!(s.state(), State::Ready { .. })
+        });
+    }
+
+    fn analyze(s: &mut Session) {
+        s.measure_file();
+        poll_until(s, |s| s.scan_applied);
+    }
+
+    #[test]
+    fn scan_result_sets_transport_gop() {
+        // The longest interval counts, not the usual one: 50 frames at 25 fps.
+        let (mut s, t, path) = gop_session("gop-set", Some((12, 25, 50)));
+        analyze(&mut s);
+        assert_eq!(t.borrow().gop(), Some(2.0));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn new_file_clears_gop_until_scanned() {
+        let (mut s, t, path) = gop_session("gop-new", Some((50, 50, 50)));
+        analyze(&mut s);
+        assert_eq!(t.borrow().gop(), Some(2.0));
+        open_ready(&mut s, &path);
+        assert_eq!(t.borrow().gop(), None);
+        analyze(&mut s);
+        assert_eq!(t.borrow().gop(), Some(2.0));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn all_intra_scan_sets_one_frame_gop() {
+        let (mut s, t, path) = gop_session("gop-intra", Some((1, 1, 1)));
+        analyze(&mut s);
+        assert_eq!(t.borrow().gop(), Some(0.04));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn no_scan_leaves_gop_unknown() {
+        let (mut s, t, path) = gop_session("gop-none", Some((50, 50, 50)));
+        assert_eq!(s.measure_job_count(), 0, "an open starts no scan");
+        assert_eq!(t.borrow().gop(), None);
+        // A scan of one part of the file does not speak for the rest.
+        s.start_measure(Some((1.0, 2.0)));
+        poll_until(&mut s, |s| {
+            s.measure
+                .as_ref()
+                .is_some_and(|m| m.view().packets.is_some())
+        });
+        s.poll();
+        assert_eq!(t.borrow().gop(), None);
+        // One keyframe has no interval.
+        let (mut one, t, path_one) = gop_session("gop-one", None);
+        analyze(&mut one);
+        assert_eq!(t.borrow().gop(), None);
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(path_one);
     }
 }
