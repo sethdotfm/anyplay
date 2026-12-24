@@ -1,3 +1,4 @@
+use anyplay_scopes::Aids;
 use anyplay_ui::action::Action;
 use anyplay_ui::fonts;
 use anyplay_ui::model::*;
@@ -497,13 +498,28 @@ fn view_keys_work_after_the_tab_key() {
         let focused = |h: &Harness<App>| h.ctx.memory(|m| m.focused()).is_some();
         assert!(focused(&h), "Tab gives the focus to a control");
         h.state_mut().actions.clear();
-        for key in [Key::S, Key::G, Key::A, Key::F] {
+        for key in [Key::S, Key::G, Key::A, Key::F, Key::E, Key::P] {
             h.key_press(key);
         }
         h.key_press_modifiers(Modifiers::ALT, Key::Num1);
         h.run_steps(2);
         assert!(focused(&h), "the control keeps the focus");
         let got = &h.state().actions;
+        for want in [
+            Aids {
+                false_color: true,
+                ..Aids::default()
+            },
+            Aids {
+                peaking: true,
+                ..Aids::default()
+            },
+        ] {
+            assert!(
+                got.contains(&Action::SetAids(want)),
+                "{fullscreen} {want:?}"
+            );
+        }
         // The safe frames are for the window layout only.
         assert_eq!(got.contains(&Action::SetGuides(true)), !fullscreen);
         for want in [
@@ -588,4 +604,15 @@ fn fullscreen_closes_the_settings_and_shortcuts_panels() {
     h.run_steps(2);
     let view = &h.state().shell.view;
     assert!(!view.settings_open && !view.shortcuts_open);
+}
+
+#[test]
+fn false_color_legend_shows_in_fullscreen() {
+    let mut vm = testing::normal_file();
+    vm.fullscreen = true;
+    vm.picture.aids.false_color = true;
+    let mut h = app(vm);
+    h.run_steps(2);
+    let want = anyplay_ui::panels::view_aids::band_text(anyplay_scopes::Band::Skin);
+    assert!(texts(&h).contains(&want), "{want}");
 }

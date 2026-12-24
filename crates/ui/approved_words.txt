@@ -19,6 +19,7 @@ analyze
 analyzed
 and
 anyplay
+applied
 applies
 aperture
 app
@@ -98,6 +99,7 @@ end
 error
 exit
 failed
+fault
 field
 file
 fill
@@ -496,3 +498,14 @@ application
 factory
 luts
 select
+false
+peaking
+e
+p
+crushed
+near
+mid
+clipped
+red
+green
+blue

@@ -7,7 +7,7 @@ use crate::labels;
 use crate::model::{EventKind, Session, Tab, ViewModel};
 use crate::panels::{
     alpha_view, drop_overlay, error_text, fact_strip, guides, meters, picture, scope_overlay,
-    shortcuts, timeline, top_bar, transport,
+    shortcuts, timeline, top_bar, transport, view_aids,
 };
 use crate::theme;
 use crate::widgets::button::{Button, Icon, Size};
@@ -608,6 +608,7 @@ impl Shell {
             picture::show(&mut picture, &mut cx, regions.picture);
             alpha_view::show(&mut picture, &mut cx, regions.picture);
             guides::show(&mut picture, &mut cx, regions.picture);
+            view_aids::show(&mut picture, &mut cx, regions.picture);
             scope_overlay::show(&mut picture, &mut cx, regions.picture);
         }
 
@@ -1157,6 +1158,7 @@ impl Shell {
         error_text::show(&mut picture, &mut cx, regions.picture);
         picture::show(&mut picture, &mut cx, regions.picture);
         alpha_view::show(&mut picture, &mut cx, regions.picture);
+        view_aids::show(&mut picture, &mut cx, regions.picture);
 
         let over_band = pointer.is_some_and(|p| regions.transport.contains(p));
         let band_on =

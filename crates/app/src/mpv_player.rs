@@ -5,6 +5,7 @@
 use crate::audio::{AudioCmd, AudioSnapshot, MeterSink, TrackInfo, step_meters};
 use crate::faults::{PlayerFault, PlayerFaultKind};
 use crate::live::Watch;
+use crate::lut_picture::LutPicture;
 use crate::ndi::NdiNow;
 use crate::session::{PictureInfo, Player, PlayerEvent};
 use crate::transport::{self, Cmd, TransportState};
@@ -23,6 +24,7 @@ use anyplay_player::{
     watched_audio_position,
 };
 use anyplay_stream::{Protocol, StreamSpec};
+use anyplay_ui::model::LutStatus;
 use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -96,6 +98,7 @@ pub struct MpvPlayer {
     mpv_log: Option<crate::crash::MpvLog>,
     /// The develop of an open photo (SPEC 4.1). Its failure is reported once.
     photo: Option<anyplay_player::photo::PhotoLoad>,
+    lut: Option<LutPicture>,
     photo_failed: bool,
     /// Caption files next to the open file, added as tracks once mpv has loaded it.
     sidecars: Vec<PathBuf>,
@@ -407,6 +410,7 @@ impl MpvPlayer {
             catch_up: Default::default(),
             mpv_log,
             photo: None,
+            lut: options.lut.as_deref().map(LutPicture::started),
             photo_failed: false,
             sidecars: Vec::new(),
             captions: Vec::new(),
@@ -430,6 +434,10 @@ impl MpvPlayer {
         match self.pending_load.take() {
             // A photo is developed here and read by mpv as one picture; ffprobe has no part.
             Some(p) if anyplay_photo::kind(&p).ok().flatten().is_some() => {
+                // mpv cannot read a developed photo again, so no filter change would show.
+                if let Some(l) = self.lut.take() {
+                    self.lut = Some(l.again(&self.core, false));
+                }
                 self.photo = Some(
                     anyplay_player::photo::PhotoLoad::start(&self.core, &p)
                         .map_err(|e| e.to_string())?,
@@ -711,6 +719,11 @@ impl Player for MpvPlayer {
                 s.seek_seen |= matches!(ev, Event::Seek);
             }
             if let Event::Log(line) = &ev
+                && let Some(l) = self.lut.as_mut()
+            {
+                l.on_log(&self.core, &line.prefix, &line.text);
+            }
+            if let Event::Log(line) = &ev
                 && self.live.is_none()
                 && let Some(reason) = crate::faults::decoder_start_failure(&line.prefix, &line.text)
             {
@@ -786,10 +799,11 @@ impl Player for MpvPlayer {
                             .as_deref()
                             .is_some_and(anyplay_player::video_info::is_packed_422)
                         {
-                            // Added, not set, so the labelled LUT filter stays in the chain.
+                            // `pre` keeps the LUT filter and goes before it: after the LUT this
+                            // filter would turn its RGB back into 4:2:2.
                             let _ = self.core.command(&[
                                 "vf",
-                                "add",
+                                "pre",
                                 &format!("@p422:{}", anyplay_player::video_info::PLANAR_422_FILTER),
                             ]);
                         }
@@ -810,6 +824,18 @@ impl Player for MpvPlayer {
                 }
                 _ => {}
             }
+        }
+        if let Some(l) = self.lut.as_mut()
+            && let Some(matrix) = self.core.watched_string("video-params/colormatrix")
+        {
+            l.on_matrix(&self.core, &matrix);
+        }
+        if self.first_frame_sent
+            && self.live.is_none()
+            && self.lut.as_mut().is_some_and(LutPicture::take_lost_frame)
+            && !Player::transport(self).playing
+        {
+            let _ = self.core.command(&["seek", "0", "absolute+exact"]);
         }
         // After the loop: the new position comes behind the event.
         if settled && let Some(t) = self.tap.as_mut() {
@@ -894,9 +920,26 @@ impl Player for MpvPlayer {
     }
 
     fn set_lut(&mut self, path: Option<&std::path::Path>) {
-        if let Err(e) = anyplay_player::lut::apply(&self.core, path) {
-            eprintln!("lut: {e}");
+        let matrix = self.core.watched_string("video-params/colormatrix");
+        let seekable = self.photo.is_none();
+        self.lut = None;
+        match path {
+            Some(p) => {
+                self.lut = Some(LutPicture::set(&self.core, p, matrix.as_deref(), seekable));
+            }
+            None => anyplay_player::lut::clear(&self.core),
         }
+    }
+
+    fn lut_status(&self) -> Option<LutStatus> {
+        let lut = self.lut.as_ref()?;
+        if !self.first_frame_sent {
+            return None;
+        }
+        if self.core.watched_i64("width").is_none() {
+            return Some(LutStatus::NotAvailable);
+        }
+        Some(lut.status())
     }
 
     fn set_framing(&mut self, zoom: f64, center: (f64, f64)) {
@@ -1235,10 +1278,10 @@ mod tests {
     fn with_lut(path: &Path) -> Options {
         let mut lut = crate::lut::Lut::default();
         lut.load(path);
-        let mut o = Options::null();
-        o.extra = lut.options();
-        assert_eq!(o.extra.len(), 1);
-        o
+        Options {
+            lut: lut.path().map(Path::to_path_buf),
+            ..Options::null()
+        }
     }
 
     fn cube(tag: &str) -> PathBuf {

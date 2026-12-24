@@ -137,14 +137,6 @@ impl Lut {
         })
     }
 
-    /// Options for the next core, so a new file keeps the LUT.
-    pub fn options(&self) -> Vec<(String, String)> {
-        anyplay_player::lut::options(self.path())
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect()
-    }
-
     pub fn view(&self) -> LutView {
         LutView {
             name: self.name(),
@@ -160,6 +152,7 @@ impl Lut {
             }),
             fault: self.state.fault().map(str::to_owned),
             library: Vec::new(),
+            status: None,
         }
     }
 

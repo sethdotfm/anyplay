@@ -3,6 +3,7 @@ mod common;
 use anyplay_ui::model::*;
 use anyplay_ui::panels::tabs;
 use anyplay_ui::shell::Regions;
+use anyplay_ui::widgets::readout_table::Tone;
 use anyplay_ui::{labels, testing, theme};
 use common::*;
 use egui::{Color32, Pos2, Rect, Shape};
@@ -42,6 +43,7 @@ fn tagged() -> ViewModel {
         tone_mapped: false,
         display_correction: false,
         lut: None,
+        ..Default::default()
     };
     vm
 }
@@ -191,4 +193,36 @@ fn live_color_tab_says_assumed_in_a_camera_session() {
     let h = color_tab(vm);
     assert_eq!(count(&h, labels::NOT_SET), 4);
     assert_eq!(count(&h, labels::ASSUMED), 4);
+}
+
+#[test]
+fn the_lut_status_shows_what_mpv_did() {
+    let status = |status, fault: Option<&str>| {
+        let mut vm = tagged();
+        vm.tabs.color.lut = Some("show.cube".into());
+        vm.tabs.color.lut_status = status;
+        vm.tabs.color.lut_fault = fault.map(Into::into);
+        anyplay_ui::panels::color_tab::lines(&vm.tabs.color)
+            .1
+            .into_iter()
+            .flat_map(|l| l.cells)
+            .map(|c| (c.text, c.tone))
+            .collect::<Vec<_>>()
+    };
+    let has = |cells: &[(String, Tone)], text: &str, tone| {
+        cells.iter().any(|(t, c)| t == text && *c == tone)
+    };
+    assert!(has(
+        &status(Some(LutStatus::Applied), None),
+        labels::APPLIED,
+        Tone::Secondary
+    ));
+    assert!(has(
+        &status(Some(LutStatus::NotAvailable), None),
+        labels::NOT_AVAILABLE_NO_PICTURE,
+        Tone::Caution
+    ));
+    let fault = status(Some(LutStatus::Fault("No GPU.".into())), Some("Line 2."));
+    assert!(has(&fault, "FAULT. No GPU.", Tone::Warning));
+    assert!(has(&fault, "BAD LUT FILE. Line 2.", Tone::Caution));
 }

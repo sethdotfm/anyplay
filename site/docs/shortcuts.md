@@ -35,6 +35,8 @@ SHORTCUTS shows this list in the app: press Cmd+/ (Ctrl+/ on Windows). While you
 | METERS | M | M |
 | SCOPES OVERLAY | S | S |
 | SAFE FRAMES | G | G |
+| FALSE COLOR | E | E |
+| PEAKING | P | P |
 | ALPHA VIEW | A | A |
 | RESET ZOOM | Shift+0 | Shift+0 |
 | SHOW OR HIDE CAPTIONS | C | C |

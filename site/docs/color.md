@@ -29,6 +29,7 @@ A LUT changes the picture that you see. It does not change the meters, the facts
 
 - In [SETTINGS](settings.md#lut), press LOAD to open a `.cube` file, or press one of the LOG TO 709 buttons.
 - CLEAR removes the LUT.
+- Under the name, and in the COLOR tab, APPLIED shows that the picture has the LUT. NOT AVAILABLE. NO PICTURE shows for media with sound only. FAULT gives the reason when the LUT did not run, and the picture is then plain.
 - The [scopes](scopes.md) show the picture with the LUT.
 
 The built-in S-LOG3, LOGC3, V-LOG and C-LOG3 are curves only. They do not convert the color gamut.

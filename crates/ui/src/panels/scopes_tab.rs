@@ -492,7 +492,8 @@ pub fn show_unit(ui: &mut Ui, cx: &mut Cx, kind: ScopeKind, rect: Rect) {
 }
 
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
-    let s = &cx.vm.scopes;
+    let vm = cx.vm;
+    let s = &vm.scopes;
     // A scope that left the tab has its own place. Its name brings it back.
     let out: Vec<ScopeKind> = KINDS
         .into_iter()
@@ -552,6 +553,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 cx.actions.push(Action::SetScopeOverlay(!s.overlay));
             }
         });
+        ui.add_space(theme::SPACE_2);
+        super::view_aids::controls(ui, cx);
         ui.add_space(theme::SPACE_2);
         // The scopes fill the rest of the drawer, and scroll when it is too short for them.
         let rest = rect.bottom() - ui.cursor().top() - theme::SPACE_2;

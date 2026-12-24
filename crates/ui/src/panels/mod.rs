@@ -27,3 +27,4 @@ pub mod timeline;
 pub mod top_bar;
 pub mod transport;
 pub mod video_tab;
+pub mod view_aids;

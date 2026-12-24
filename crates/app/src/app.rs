@@ -88,6 +88,7 @@ pub struct AnyPlay {
     /// The zoom and pan that the player was last given.
     framing: anyplay_ui::panels::picture::Framing,
     guides: bool,
+    aids: anyplay_scopes::Aids,
     /// The scope choice, the overlay and the last bins. Not saved (SPEC 7.16).
     scopes: anyplay_ui::model::ScopesView,
     /// The scopes that the last frame put on screen.
@@ -743,6 +744,7 @@ impl AnyPlay {
             alpha_view: persist.settings.alpha_view,
             framing: anyplay_ui::panels::picture::Framing::default(),
             guides: false,
+            aids: Default::default(),
             scopes: anyplay_ui::model::ScopesView::default(),
             binned: Vec::new(),
             binner: {
@@ -820,7 +822,7 @@ impl AnyPlay {
     /// The next player starts with the settings and the LUT, so a new file keeps the LUT.
     fn refresh_options(&mut self) {
         let mut o = core_options(&self.persist.settings, &self.audio_devices, self.cli.play);
-        o.extra.extend(self.lut.options());
+        o.lut = self.lut.path().map(std::path::Path::to_path_buf);
         *self.options.lock().unwrap_or_else(|e| e.into_inner()) = o;
     }
 
@@ -960,6 +962,7 @@ impl AnyPlay {
                 );
             }
             Action::SetGuides(on) => self.guides = on,
+            Action::SetAids(aids) => self.aids = aids,
             Action::ToggleScopeKind(kind) => self.scopes.kinds = self.scopes.toggled(kind),
             Action::SetScopeMode(mode) => {
                 // MONO bins carry no color, so the frame bins again.
@@ -1535,7 +1538,9 @@ impl eframe::App for AnyPlay {
                 | Binding::Fullscreen
                 | Binding::MeterOverlay
                 | Binding::Guides
-                | Binding::ScopeOverlay => {}
+                | Binding::ScopeOverlay
+                | Binding::FalseColor
+                | Binding::Peaking => {}
             }
         }
         self.take_open_with(&ctx);
@@ -1563,13 +1568,17 @@ impl eframe::App for AnyPlay {
         vm.settings.lut = self.lut.view();
         vm.settings.lut.library = self.lut_library.clone();
         vm.settings.color_picker = crate::color_picker::AVAILABLE;
+        vm.settings.lut.status = self.session.lut_status();
         vm.settings.portable = self.persist.portable_view();
         if panels_open.0 {
             vm.settings.ndi = crate::ndi::plugin_view(self.ndi_runtime_missing);
         }
         vm.tabs.color.lut = self.lut.name();
+        vm.tabs.color.lut_status = vm.settings.lut.status.clone();
+        vm.tabs.color.lut_fault = vm.settings.lut.fault.clone();
         vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         vm.picture.guides = self.guides;
+        vm.picture.aids = self.aids;
         let captions = Unit::Tab(Tab::Captions);
         let cue_tab = self.shell.view.shows(captions, vm.fullscreen);
         vm.tabs.captions = self.session.cue_list(cue_tab);
@@ -1636,6 +1645,8 @@ impl eframe::App for AnyPlay {
             );
             self.surface.request_redraw();
         }
+        self.surface
+            .set_aids(self.aids, vm.scopes.matrix, out.framing.zoom);
         let picture = if vm.picture.alpha && vm.picture.error.is_none() {
             let parts = crate::video::alpha_parts(
                 out.picture_rect,

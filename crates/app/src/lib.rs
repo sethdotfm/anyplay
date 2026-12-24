@@ -20,6 +20,7 @@ pub mod keys;
 pub mod live;
 pub mod live_color;
 pub mod lut;
+mod lut_picture;
 pub mod measure;
 pub mod mpv_player;
 pub mod ndi;

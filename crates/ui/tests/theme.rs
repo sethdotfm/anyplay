@@ -463,9 +463,14 @@ fn caption_tokens_are_in_both_files() {
             "theme::COLORS has no {name}"
         );
     }
-    // Picture colors with a hue are caption colors only, and each is a token.
+    // Picture colors with a hue are those of captions and view aids, and each is a token.
     for name in theme::PICTURE_CHROMA_COLORS {
-        assert!(name.starts_with("ap-caption-"), "{name}");
+        assert!(
+            ["ap-caption-", "ap-false-", "ap-peak-"]
+                .iter()
+                .any(|p| name.starts_with(p)),
+            "{name}"
+        );
         assert!(colors.contains_key(*name), "{name}");
     }
 }

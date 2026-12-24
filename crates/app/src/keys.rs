@@ -32,6 +32,9 @@ pub enum Binding {
     Guides,
     /// S shows or hides the scope overlay. The overlay reads it, for the same reason.
     ScopeOverlay,
+    /// E and P turn false color and peaking on and off. The view aid panel reads them.
+    FalseColor,
+    Peaking,
 }
 
 pub const NONE: Modifiers = Modifiers::NONE;
@@ -85,6 +88,8 @@ pub fn table() -> Vec<(Key, Modifiers, Binding)> {
         (Key::M, NONE, Binding::MeterOverlay),
         (Key::G, NONE, Binding::Guides),
         (Key::S, NONE, Binding::ScopeOverlay),
+        (Key::E, NONE, Binding::FalseColor),
+        (Key::P, NONE, Binding::Peaking),
         (Key::I, NONE, A(Action::MarkIn)),
         (Key::O, NONE, A(Action::MarkOut)),
         (Key::I, ALT, A(Action::ClearIn)),
@@ -152,6 +157,8 @@ fn key_name(key: Key) -> String {
         Key::C => l::KEY_C,
         Key::T => l::KEY_T,
         Key::S => l::KEY_S,
+        Key::E => l::KEY_E,
+        Key::P => l::KEY_P,
         Key::Num1 => "1",
         Key::Num2 => "2",
         Key::Num3 => "3",
@@ -240,6 +247,8 @@ fn what(binding: &Binding) -> String {
         Binding::MeterOverlay => l::METER_OVERLAY,
         Binding::Guides => l::SAFE_FRAMES,
         Binding::ScopeOverlay => l::SCOPES_OVERLAY,
+        Binding::FalseColor => l::FALSE_COLOR,
+        Binding::Peaking => l::PEAKING,
     };
     label.to_owned()
 }
@@ -310,6 +319,8 @@ pub fn poll(ctx: &egui::Context) -> Vec<Binding> {
                     | Binding::MeterOverlay
                     | Binding::Guides
                     | Binding::ScopeOverlay
+                    | Binding::FalseColor
+                    | Binding::Peaking
             ) {
                 continue;
             }

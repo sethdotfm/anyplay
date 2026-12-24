@@ -538,6 +538,8 @@ pub struct Picture {
     pub alpha_view: AlphaView,
     /// The safe-area guides show on the picture (SPEC 7.17). The G key toggles them.
     pub guides: bool,
+    /// False color and focus peaking (SPEC 7.20).
+    pub aids: anyplay_scopes::Aids,
 }
 
 impl Default for Picture {
@@ -549,6 +551,7 @@ impl Default for Picture {
             alpha: false,
             alpha_view: AlphaView::Fill,
             guides: false,
+            aids: Default::default(),
         }
     }
 }
@@ -1354,6 +1357,9 @@ pub struct ColorTab {
     pub display_correction: bool,
     /// The name of the active LUT. `None` shows NONE.
     pub lut: Option<String>,
+    pub lut_status: Option<LutStatus>,
+    /// Why the last load of a LUT file failed.
+    pub lut_fault: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1589,6 +1595,16 @@ pub enum PortableState {
     Failed,
 }
 
+/// What the picture on screen does with the LUT, from what mpv did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LutStatus {
+    Applied,
+    /// The media has no picture that a LUT could change.
+    NotAvailable,
+    /// The reason. The picture is plain.
+    Fault(String),
+}
+
 /// The LUT in use, for the settings sheet. A LUT is a view aid: the facts, the scans and the
 /// meters do not change.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1606,6 +1622,7 @@ pub struct LutView {
     pub fault: Option<String>,
     /// The `.cube` files of the LUT folder, by name. LOAD lists them when there are any.
     pub library: Vec<std::path::PathBuf>,
+    pub status: Option<LutStatus>,
 }
 
 /// A file hovers over the window. winit does not report the pointer during a drag, so `app`
