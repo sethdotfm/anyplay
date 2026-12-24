@@ -91,6 +91,8 @@ pub struct MpvPlayer {
     captions_shown: bool,
     /// The selected track is new, and nothing has read its cue under the playhead yet.
     captions_unread: bool,
+    /// Faults from this index came during a seek, and if mpv has ended that seek.
+    seek_faults: Option<(usize, bool)>,
 }
 
 const MAX_FAULTS: usize = 200;
@@ -325,6 +327,7 @@ impl MpvPlayer {
             caption_sid: None,
             captions_shown: false,
             captions_unread: false,
+            seek_faults: None,
         })
     }
 
@@ -415,6 +418,24 @@ impl MpvPlayer {
                 last: now,
                 seek_seen: false,
             });
+        }
+    }
+
+    /// During a seek `time-pos` is the target, which can be past the end of a cut file. The first
+    /// position after the seek is the frame on screen: a fault from the seek is not after it.
+    fn place_seek_faults(&mut self, ev: &Event) {
+        match (ev, self.seek_faults) {
+            (Event::Seek, _) => self.seek_faults = Some((self.faults.len(), false)),
+            (Event::PlaybackRestart, Some((first, _))) => self.seek_faults = Some((first, true)),
+            (Event::Property { name, value }, Some((first, true))) if name == "time-pos" => {
+                if let Some(pos) = value.as_f64() {
+                    for f in self.faults.iter_mut().skip(first) {
+                        f.time = f.time.min(pos.max(0.0));
+                    }
+                    self.seek_faults = None;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -619,6 +640,7 @@ impl Player for MpvPlayer {
                     },
                 });
             }
+            self.place_seek_faults(&ev);
             match ev {
                 Event::FileLoaded => self.tap_due = true,
                 Event::Property {

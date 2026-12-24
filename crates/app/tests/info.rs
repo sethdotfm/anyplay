@@ -902,6 +902,34 @@ fn analyze_shows_where_a_cut_file_ends() {
     s.wait_released(Duration::from_secs(2));
 }
 
+#[test]
+#[ignore = "long"]
+fn a_seek_past_the_end_of_the_media_marks_the_error_in_the_media() {
+    // The media stops near 2.6 s of 5 s, in the middle of a frame.
+    let file = media_dir().join("truncated.mp4");
+    assert!(file.exists(), "run `cargo xtask gen-media` first");
+    let mut s = real_session();
+    s.open(&file);
+    wait(&mut s, "the probe", |s| {
+        s.media().is_some() && matches!(s.state(), State::Ready { .. })
+    });
+    s.command(anyplay_app::transport::Cmd::SeekTo(4.5), 1.0);
+    wait(&mut s, "the last frame", |s| {
+        (1.0..4.0).contains(&s.transport().position)
+    });
+    let end = s.transport().position;
+    let errors: Vec<_> = s
+        .file_view(false)
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::DecodeError)
+        .map(|e| e.start)
+        .collect();
+    assert_eq!(errors, [end], "one mark, on the last frame");
+    s.close();
+    s.wait_released(Duration::from_secs(2));
+}
+
 /// A short file with tagged color and a quiet tone, made with a bounded ffmpeg run.
 fn make_normal_file() -> PathBuf {
     use anyplay_jobs::{CancelToken, JobSpec, run_job};
