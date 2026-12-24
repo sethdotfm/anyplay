@@ -303,3 +303,25 @@ fn a_recent_url_does_not_take_the_choices_of_the_last_stream() {
     assert_eq!(spec.srt_stream_id, None);
     assert_eq!(spec.srt_latency_ms, anyplay_stream::DEFAULT_SRT_LATENCY_MS);
 }
+
+/// A recent URL can be long: a path of several parts, or a query that signs it.
+#[test]
+fn a_long_recent_url_stays_in_the_window() {
+    let mut vm = testing::normal_file();
+    let long = format!(
+        "rtsp://camera.example:8554/live/{}",
+        "program-output/".repeat(16)
+    );
+    vm.recent_streams = vec![long];
+    let mut h = bar(vm);
+    open_panel(&mut h);
+    let right = h
+        .query_all_by_role(Role::Button)
+        .map(|b| b.rect().right())
+        .fold(0.0, f32::max);
+    assert!(
+        right <= SIZE[0],
+        "a button ends at {right} in a window of {}",
+        SIZE[0]
+    );
+}
