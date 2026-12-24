@@ -9,7 +9,7 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #177 | playback | running | claude/serene-heisenberg-745646 | PR 190 is open with the long label; reviewed, waits for CI |
 | #178 | playback | running | claude/162-* | session on the owner's Mac; blocks nothing |
 | #184 | license | merged | claude/zen-lovelace-bsj7pe | PR 189 merged. The -Dgpl=false trial comes last |
-| #176 | linux | running | claude/beautiful-mendel-ugglwd | PR 194 is open, reviewed; must merge the integration branch and get the long label |
+| #176 | linux | running | claude/beautiful-mendel-ugglwd | PR 194 is open, reviewed and updated, waits for CI |
 | #179 | ui | running | claude/wonderful-cannon-zf3p6n | PR 191 is open; reviewed. one session with #149, goes first |
 | #149 | ui | running |  | the rest of ticket 158, after #179 |
 | #169 | panels | running |  | owner's decisions are in PLAN.md |
@@ -37,8 +37,21 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #204 | findings | running | claude/overnight-fix-b | fixer B, commit 204 |
 | #205 | findings | running | claude/overnight-fix-b | fixer B, commit 205 |
 | #198 | findings | running | claude/overnight-fix-b | fixer B, commit 206 |
-| #202 | findings | running |  | given to the session of #186, commit 207 |
+| #202 | findings | running |  | PR 220 is open; reviewed, waits for CI |
 | #203 | findings | running |  | given to the session of #186, commit 208 |
 | #195 | findings | deferred |  | P2: rare, cause not proven, no test can fail first. Question: may a decode error at the start of a file show later than now, if the cause is then sure? |
 | #199 | findings | deferred |  | P1: COLOR CORRECTION does nothing. Question: remove the setting and the text until it works, or build it for each platform? |
 | #206 | findings | deferred |  | P3: only a machine that builds the libraries again after a version change. A change in deps/ also starts a new native build on CI. Question: fix it after this run? |
+| #207 | findings | running | claude/overnight-fix-b | fixer B, commit 230 |
+| #209 | findings | running | claude/overnight-fix-b | fixer B, commit 231 |
+| #218 | findings | running | claude/overnight-fix-c | fixer C, commit 232 |
+| #217 | findings | running | claude/overnight-fix-c | fixer C, commit 233 |
+| #208 | findings | todo |  | commit 234, after #169 is merged |
+| #210 | findings | todo |  | commit 235, after #169 is merged |
+| #219 | findings | todo |  | commit 236, after #169 is merged |
+| #211 | findings | running |  | given to the session of #186, one PR for scan.rs and graph.rs |
+| #212 | findings | running |  | given to the session of #186, one PR for scan.rs and graph.rs |
+| #213 | findings | running |  | given to the session of #186, one PR for scan.rs and graph.rs |
+| #214 | findings | running |  | given to the session of #186, one PR for scan.rs and graph.rs |
+| #215 | findings | running |  | given to the session of #186, one PR for scan.rs and graph.rs |
+| #216 | findings | running |  | given to the session of #186, one PR for scan.rs and graph.rs |
