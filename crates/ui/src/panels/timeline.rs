@@ -876,6 +876,10 @@ fn caps_input(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64) 
         }
         response.on_hover_text(point.help());
     }
+    // The lift can come while this timeline is not drawn (fullscreen), so no cap reports it.
+    if !ui.input(|i| i.pointer.primary_down()) {
+        drag = None;
+    }
     ui.data_mut(|d| d.insert_temp(id, drag));
     drag.is_some()
 }

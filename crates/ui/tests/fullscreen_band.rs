@@ -765,3 +765,43 @@ fn windowed_timeline_keeps_the_to_end_readout() {
         assert!(texts.contains(&want), "{want} not in {texts:?}");
     }
 }
+
+#[test]
+fn cap_let_go_in_fullscreen_leaves_the_timeline_free() {
+    let mut h = app(testing::normal_file());
+    let track = |h: &Harness<App>| timeline::track_rect(out(h).regions.timeline);
+    let t = track(&h);
+    let at = |s: f32| pos2(t.left() + t.width() * s / 120.0, t.center().y);
+    // Hold the IN cap and move it, then go to fullscreen and let go there.
+    let cap = pos2(t.left() + 8.0, t.top() - theme::TIMELINE_CAP_HEIGHT / 2.0);
+    h.hover_at(cap);
+    h.step();
+    h.drag_at(cap);
+    h.step();
+    h.hover_at(at(30.0));
+    h.step();
+    h.step();
+    assert!(
+        take_actions(&mut h)
+            .iter()
+            .any(|a| matches!(a, Action::SetIn(_))),
+        "the cap is held"
+    );
+    h.state_mut().vm.fullscreen = true;
+    h.run_steps(2);
+    h.drop_at(at(30.0));
+    h.run_steps(2);
+    h.state_mut().vm.fullscreen = false;
+    h.run_steps(2);
+    assert_eq!(track(&h), t);
+    take_actions(&mut h);
+
+    press(&mut h, at(60.0));
+    let actions = take_actions(&mut h);
+    assert!(
+        actions
+            .iter()
+            .any(|a| matches!(a, Action::SeekTo(s) if (s - 60.0).abs() < 0.2)),
+        "{actions:?}"
+    );
+}
