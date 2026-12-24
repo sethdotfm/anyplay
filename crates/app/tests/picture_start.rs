@@ -83,6 +83,10 @@ impl Rig {
         )
     }
 
+    fn command(&mut self, cmd: Cmd) {
+        self.session.command(cmd, self.t0.elapsed().as_secs_f64());
+    }
+
     fn readout(&self) -> Readout {
         readout(&self.session.time, self.session.transport().position)
     }
@@ -172,4 +176,32 @@ fn play_of_one_frame_stops_at_the_end() {
         let stopped = r.run_until(LONG, |s| !s.transport().playing);
         assert!(stopped, "PLAY stays on in a file of {frames} frames");
     }
+}
+
+/// The player has to know the first frame, or a click aims at a grid that starts at 0.
+#[test]
+#[ignore = "long"]
+fn a_click_reaches_the_frame_under_it_when_the_frames_start_off_the_grid() {
+    let mut r = Rig::late("click.mp4", 0.02);
+    let first = r.session.time.first_frame_secs;
+    assert!((first - 0.02).abs() < 0.005, "first frame at {first}");
+    for n in [10, 37, 62] {
+        // Just after the middle of frame `n`, where the grid from 0 is in the frame after it.
+        let click = first + (f64::from(n) + 0.6) * 0.04;
+        r.command(Cmd::SeekTo(click));
+        r.run_until(LONG, |s| (s.transport().position - click).abs() < 0.08);
+        r.run_until(0.3, |_| false);
+        let at = r.session.transport().position;
+        assert_eq!(r.readout().frame_number, Some(n as u64), "{click}: {at}");
+    }
+}
+
+#[test]
+#[ignore = "long"]
+fn the_view_gets_the_first_frame_of_a_late_picture() {
+    let mut r = Rig::late("view.mp4", 3.0);
+    let first = r.session.time.first_frame_secs;
+    assert!((first - 3.0).abs() < 0.03, "{first}");
+    let vm = anyplay_app::app::view_model(&mut r.session, false);
+    assert_eq!(vm.transport.first_frame, first);
 }

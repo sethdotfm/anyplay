@@ -904,6 +904,32 @@ fn analyze_shows_where_a_cut_file_ends() {
 
 #[test]
 #[ignore = "long"]
+fn analyze_range_says_nothing_about_the_end_of_a_cut_file() {
+    let file = media_dir().join("truncated.mp4");
+    assert!(file.exists(), "run `cargo xtask gen-media` first");
+    let mut s = real_session();
+    s.open(&file);
+    wait(&mut s, "the probe", |s| {
+        s.media().is_some() && matches!(s.state(), State::Ready { .. })
+    });
+    // The media stops near 2.6 s, so nothing is missing in this range.
+    assert!(s.range_action(&anyplay_ui::action::Action::SetOut(1.0)));
+    s.measure_range();
+    assert!(s.measure_job_count() > 0);
+    wait(&mut s, "the jobs", finished);
+    let v = s.file_view(false);
+    let cuts: Vec<_> = v
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::FramesMissingInFile)
+        .collect();
+    assert!(cuts.is_empty(), "{cuts:?}");
+    s.close();
+    s.wait_released(Duration::from_secs(2));
+}
+
+#[test]
+#[ignore = "long"]
 fn a_seek_past_the_end_of_the_media_marks_the_error_in_the_media() {
     // The media stops near 2.6 s of 5 s, in the middle of a frame.
     let file = media_dir().join("truncated.mp4");
