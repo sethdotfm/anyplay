@@ -1,5 +1,6 @@
 //! A stand-in for `anyplay-ndi` that speaks the NDI messages without a network.
-//! Flags: `--major N`, `--no-runtime`, `--no-hello`, `--no-sources`, `--timecode`, `--hx`.
+//! Flags: `--major N`, `--no-runtime`, `--no-hello`, `--no-sources`, `--timecode`, `--hx`,
+//! `--noise`, `--error`, `--format-change`, `--sources-on-open`. It answers nothing until AnyPlay says hello.
 
 use anyplay_ndi_client::protocol::*;
 use std::io::{BufRead, Write};
@@ -60,12 +61,35 @@ fn main() {
         sample_rate: 48000,
         bandwidth: Bandwidth::Highest,
     };
+    let mut greeted = false;
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
         let Ok(line) = line else { return };
         let Ok(message) = decode(&line) else { continue };
         match message {
+            Message::Hello { app, .. } => greeted = app.is_some(),
+            _ if !greeted => {}
+            Message::ListSources if has("--sources-on-open") => {}
+            Message::OpenSource { .. } if has("--error") => send(
+                &mut out,
+                &Message::Error {
+                    code: ErrorCode::NoDevice,
+                    reason: "The NDI source did not open.".into(),
+                },
+            ),
             Message::ListSources => {
+                if has("--noise") {
+                    // A damaged line, a type of a newer minor version, and a message that no
+                    // call waits for.
+                    let _ = out.write_all(b"{damaged\n{\"type\":\"from_the_future\"}\n");
+                    send(
+                        &mut out,
+                        &Message::Status {
+                            state: State::NoSignal,
+                            dropped: 1,
+                        },
+                    );
+                }
                 let sources = if has("--no-sources") {
                     vec![]
                 } else {
@@ -87,6 +111,20 @@ fn main() {
                         },
                     },
                 );
+                if has("--sources-on-open") {
+                    send(&mut out, &Message::Sources { sources: sources() });
+                }
+                if has("--format-change") {
+                    // 10:00:00 and a half second, before and after the source goes to 50 fps.
+                    let ticks = 360_005_000_000;
+                    send(&mut out, &Message::Timecode { ticks });
+                    let format = Format {
+                        fps_num: 50,
+                        ..format
+                    };
+                    send(&mut out, &Message::Format { format });
+                    send(&mut out, &Message::Timecode { ticks });
+                }
                 if has("--timecode") {
                     // 10:00:00:00, 10:00:00:01, then the "no timecode" value.
                     for ticks in [360_000_000_000, 360_000_400_000, i64::MAX] {

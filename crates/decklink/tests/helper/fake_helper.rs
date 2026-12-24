@@ -1,5 +1,6 @@
 //! A stand-in for `anyplay-decklink` that speaks the protocol without a card.
-//! Flags: `--major N`, `--no-driver`, `--no-hello`, `--no-devices`, `--timecode`.
+//! Flags: `--major N`, `--no-driver`, `--no-hello`, `--no-devices`, `--timecode`, `--noise`,
+//! `--error`, `--devices-on-start`. It logs AnyPlay's hello to stderr.
 
 use anyplay_decklink_client::protocol::*;
 use std::io::{BufRead, Write};
@@ -67,7 +68,28 @@ fn main() {
         let Ok(line) = line else { return };
         let Ok(message) = decode(&line) else { continue };
         match message {
+            Message::Hello { app, .. } => eprintln!("first line\nhello from {app:?}\n"),
+            Message::ListDevices if has("--devices-on-start") => {}
+            Message::ListDevices if has("--error") => send(
+                &mut out,
+                &Message::Error {
+                    code: ErrorCode::NoDriver,
+                    reason: "Desktop Video is not installed.".into(),
+                },
+            ),
             Message::ListDevices => {
+                if has("--noise") {
+                    // A damaged line, a type of a newer minor version, and a message that no
+                    // call waits for.
+                    let _ = out.write_all(b"{damaged\n{\"type\":\"from_the_future\"}\n");
+                    send(
+                        &mut out,
+                        &Message::Status {
+                            state: State::NoSignal,
+                            dropped: 1,
+                        },
+                    );
+                }
                 let devices = if has("--no-devices") {
                     vec![]
                 } else {
@@ -99,16 +121,24 @@ fn main() {
                         dropped: 0,
                     },
                 );
+                if has("--devices-on-start") {
+                    send(
+                        &mut out,
+                        &Message::Devices {
+                            devices: vec![card()],
+                        },
+                    );
+                }
                 if has("--timecode") {
                     for frames in 0..3 {
                         send(
                             &mut out,
                             &Message::Timecode {
                                 hours: 1,
-                                minutes: 0,
-                                seconds: 0,
+                                minutes: 2,
+                                seconds: 3,
                                 frames,
-                                drop_frame: false,
+                                drop_frame: true,
                             },
                         );
                     }

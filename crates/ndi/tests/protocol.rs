@@ -77,6 +77,48 @@ fn ndi_protocol_roundtrips_every_message() {
     assert!(decode("{not json").is_err());
 }
 
+/// The helper is C++ and writes and matches this text by hand, so a renamed tag or field breaks
+/// it while the Rust side still agrees with itself.
+#[test]
+fn ndi_protocol_text_is_what_the_cpp_helper_reads_and_writes() {
+    let text = [
+        r#"{"type":"hello","version":{"major":1,"minor":0},"helper":"anyplay-ndi 1.0.0 (NDI 6.1)","runtime":true}"#,
+        r#"{"type":"hello","version":{"major":1,"minor":0},"app":"anyplay 0.1.0"}"#,
+        r#"{"type":"list_sources"}"#,
+        r#"{"type":"sources","sources":[{"name":"STUDIO-PC (Camera 1)","url":"192.168.1.20:5961"}]}"#,
+        r#"{"type":"open_source","name":"STUDIO-PC (Camera 1)","bandwidth":"highest"}"#,
+        r#"{"type":"opened","shm":{"name":"/anyplay-ndi-1","size":16777216},"format":{"codec":"hx","width":1920,"height":1080,"fps_num":60000,"fps_den":1001,"progressive":true,"audio_channels":2,"sample_rate":48000,"bandwidth":"highest"}}"#,
+        r#"{"type":"format","format":{"codec":"hx","width":1920,"height":1080,"fps_num":60000,"fps_den":1001,"progressive":true,"audio_channels":2,"sample_rate":48000,"bandwidth":"highest"}}"#,
+        r#"{"type":"timecode","ticks":36000000000}"#,
+        r#"{"type":"status","state":"running","dropped":3}"#,
+        r#"{"type":"error","code":"no_driver","reason":"The NDI runtime is not installed."}"#,
+        r#"{"type":"close"}"#,
+        r#"{"type":"bye"}"#,
+    ];
+    let messages = every_message();
+    assert_eq!(messages.len(), text.len());
+    for (message, line) in messages.iter().zip(text) {
+        assert_eq!(encode(message).trim_end(), line);
+    }
+    // The other values that the helper compares or sends.
+    let open = encode(&Message::OpenSource {
+        name: "x".into(),
+        bandwidth: Bandwidth::Lowest,
+    });
+    assert!(open.contains(r#""bandwidth":"lowest""#), "{open}");
+    assert_eq!(
+        decode(r#"{"type":"status","state":"idle","dropped":0}"#).unwrap(),
+        Message::Status {
+            state: State::Idle,
+            dropped: 0
+        }
+    );
+    assert!(matches!(
+        decode(r#"{"type":"opened","shm":{"name":"","size":0},"format":{"codec":"full","width":1,"height":1,"fps_num":25,"fps_den":1,"progressive":false,"audio_channels":0,"sample_rate":0,"bandwidth":"lowest"}}"#),
+        Ok(Message::Opened { format, .. }) if format.codec == Codec::Full
+    ));
+}
+
 #[test]
 fn ndi_protocol_refuses_a_major_version_mismatch() {
     let newer = Version {
