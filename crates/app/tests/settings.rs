@@ -1423,3 +1423,88 @@ fn portable_folder_shares_the_lut_slots() {
     let (p, _) = Persist::new(Some(pc));
     assert_eq!(p.lut_slots(), [None, Some(moved), None, None]);
 }
+
+#[test]
+fn a_save_keeps_what_another_window_changed() {
+    let file = dir("two-windows").join(FILE_NAME);
+    let window = || Persist::new(Some(Store::new(file.clone())));
+    let (mut first, memory) = window();
+    first.set(Setting::HardwareDecode(true), &[]);
+    first.sheet_closed(&memory);
+
+    let (mut a, mut pairing) = window();
+    let (mut b, memory) = window();
+    a.set(Setting::PlayOnOpen(true), &[]);
+    a.sheet_closed(&pairing);
+    a.set_right_width(600.0, &pairing);
+    a.file_opened(Path::new("/m/a.mov"), &pairing);
+    pairing.remember_choice(&devices().cameras[0], None, None);
+    a.pairing_changed(&pairing);
+
+    b.file_opened(Path::new("/m/b.mov"), &memory);
+    b.set_meter_height(Some(300.0), &memory);
+    b.set(Setting::Theme(ThemeSetting::Light), &[]);
+    b.sheet_closed(&memory);
+
+    let (now, live) = Store::new(file.clone()).load();
+    assert!(now.play_on_open, "the other window's setting was reverted");
+    assert!(now.hardware_decode);
+    assert_eq!(now.right_width, Some(600));
+    assert_eq!(now.recent_files, ["/m/b.mov", "/m/a.mov"]);
+    assert_eq!(live.last_camera(), Some("id-alpha"));
+    // What this window changed is written too.
+    assert_eq!(now.meter_height, Some(300));
+    assert_eq!(now.theme, ThemeSetting::Light);
+
+    // A change back to the value from the start still counts.
+    a.set(Setting::PlayOnOpen(false), &[]);
+    a.sheet_closed(&pairing);
+    assert!(!window().0.settings.play_on_open);
+}
+
+#[test]
+fn a_save_writes_all_settings_when_the_file_is_gone() {
+    let file = dir("file-gone").join(FILE_NAME);
+    let (mut p, memory) = Persist::new(Some(Store::new(file.clone())));
+    p.set(Setting::PlayOnOpen(true), &[]);
+    p.sheet_closed(&memory);
+    std::fs::remove_file(&file).unwrap();
+    p.file_opened(Path::new("/m/a.mov"), &memory);
+    let now = Store::new(file).load().0;
+    assert!(now.play_on_open);
+    assert_eq!(now.recent_files, ["/m/a.mov"]);
+}
+
+#[test]
+fn a_second_window_does_not_revert_the_portable_settings() {
+    let d = dir("portable-two-windows");
+    let old = d.join("os").join(FILE_NAME);
+    let target = d.join("usb").join(DATA_DIR);
+    std::fs::create_dir_all(d.join("usb")).unwrap();
+    let window = || {
+        let (p, memory) = Persist::new(Some(Store::new(old.clone())));
+        (p.with_portable(Some(target.clone())), memory)
+    };
+    let (mut a, memory) = window();
+    let (mut b, _) = window();
+    // A change of another window comes along into the new folder.
+    b.set(Setting::Theme(ThemeSetting::Light), &[]);
+    b.sheet_closed(&memory);
+    a.make_portable(&memory).unwrap();
+    let made = Store::new(target.join(FILE_NAME)).load().0;
+    assert_eq!(made.theme, ThemeSetting::Light);
+    a.set(Setting::PlayOnOpen(true), &[]);
+    a.sheet_closed(&memory);
+    let slot = std::env::temp_dir().join("B.cube");
+    a.set_lut_slots(&[Some(slot.clone()), None, None, None], &memory);
+
+    b.make_portable(&memory).unwrap();
+    assert_eq!(b.lut_slots()[0], Some(slot));
+    b.file_opened(Path::new("/m/b.mov"), &memory);
+    let now = Store::new(target.join(FILE_NAME)).load().0;
+    assert!(
+        now.play_on_open,
+        "MAKE PORTABLE in a second window reverted it"
+    );
+    assert_eq!(now.recent_files, ["/m/b.mov"]);
+}
