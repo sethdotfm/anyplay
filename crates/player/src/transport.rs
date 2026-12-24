@@ -542,8 +542,19 @@ impl Transport {
         self.halt(b, self.shuttle.toggle(), now)
     }
 
+    /// The file is one frame long. mpv is at its end from the open on, so no event would end a play.
+    fn one_frame(&self, b: &impl Backend) -> bool {
+        b.property_f64("duration")
+            .is_some_and(|d| d > 0.0 && d < 1.5 * self.frame_s.unwrap_or(0.04))
+    }
+
     fn set(&mut self, b: &impl Backend, new: Shuttle, now: f64) -> Result<(), Error> {
         let old = self.shuttle;
+        let new = if new.is_playing() && self.one_frame(b) {
+            Shuttle::Stopped
+        } else {
+            new
+        };
         self.shuttle = new;
         self.last_chase = None;
         // mpv has not taken the click yet, so its `time-pos` is still the place before.
@@ -1969,6 +1980,23 @@ mod tests {
             assert!(!t.mpv_reverse(), "{gop:?}");
             assert_eq!(m.last_set("play-direction"), None);
             assert_eq!(m.last_set("pause").as_deref(), Some("yes"));
+        }
+    }
+
+    #[test]
+    fn a_file_of_one_frame_does_not_play() {
+        for (duration, plays) in [(0.04, false), (0.08, true)] {
+            let m = Mock {
+                duration: Some(duration),
+                ..mock()
+            };
+            let mut t = Transport::new();
+            t.file_loaded(&m);
+            t.play(&m, 0.0).unwrap();
+            assert_eq!(t.shuttle().is_playing(), plays, "{duration} s forward");
+            t.pause(&m, 1.0).unwrap();
+            t.press_j(&m, 2.0).unwrap();
+            assert_eq!(t.shuttle().is_playing(), plays, "{duration} s backward");
         }
     }
 

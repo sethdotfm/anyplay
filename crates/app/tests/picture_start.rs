@@ -3,7 +3,7 @@
 use anyplay_app::measure::RealTools;
 use anyplay_app::mpv_player::MpvPlayer;
 use anyplay_app::session::{Player, Session, State};
-use anyplay_app::transport::{Readout, readout};
+use anyplay_app::transport::{Cmd, Readout, readout};
 use anyplay_player::Options;
 use std::process::Command;
 use std::sync::Arc;
@@ -148,5 +148,28 @@ fn a_late_picture_starts_at_frame_0() {
                 assert_eq!(b.timecode, a.timecode, "{name} at {at}: ANALYZE");
             }
         }
+    }
+}
+
+/// PLAY ends at the end of the file, also when the first frame is the last one.
+#[test]
+#[ignore = "long"]
+fn play_of_one_frame_stops_at_the_end() {
+    for frames in ["1", "2"] {
+        let args = [
+            "-f",
+            "lavfi",
+            "-i",
+            PICTURE,
+            "-frames:v",
+            frames,
+            "-c:v",
+            "mpeg4",
+        ];
+        let mut r = Rig::open(&format!("frames-{frames}.mp4"), &args);
+        let now = r.t0.elapsed().as_secs_f64();
+        r.session.command(Cmd::Play, now);
+        let stopped = r.run_until(LONG, |s| !s.transport().playing);
+        assert!(stopped, "PLAY stays on in a file of {frames} frames");
     }
 }

@@ -109,7 +109,7 @@ The transport band has seven buttons, each a glyph over a caption: START (GO TO 
 
 The J, K, L rule: a press of the key for the direction of the play goes one step faster (1x, 2x, 4x, 8x). A press of the other key goes one step slower (4x, 2x, 1x), then stops, then the next press plays in its own direction at 1x. The buttons REVERSE and FORWARD follow the same rule as J and L.
 
-PLAY, or FORWARD, on the last frame while stopped goes to the first frame and plays (to IN when the loop is on). Space toggles between PAUSE and play forward at 1x. Slow shuttle (K held with J or L) is out of scope.
+PLAY, or FORWARD, on the last frame while stopped goes to the first frame and plays (to IN when the loop is on). Space toggles between PAUSE and play forward at 1x. A file of one frame does not play: PLAY and PLAY REVERSE leave it paused. Slow shuttle (K held with J or L) is out of scope.
 
 Forward shuttle above 1x keeps audio with pitch correction at 2x and has no audio at 4x and 8x. The meters show no level when audio is off.
 
