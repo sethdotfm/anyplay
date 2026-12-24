@@ -625,3 +625,11 @@ fn captions_tab_rail_press_holds_while_the_player_is_slow() {
     let held = depth(&h, 5);
     assert!(held < y - list_rect(&h).top() - 20.0, "{held}");
 }
+
+#[test]
+fn cue_lists_never_share_an_id() {
+    let mut ids = std::collections::HashSet::new();
+    for _ in 0..200 {
+        assert!(ids.insert(Cues::new(cues(300)).id()), "an old id came back");
+    }
+}
