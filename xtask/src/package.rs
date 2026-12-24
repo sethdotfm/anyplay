@@ -10,7 +10,9 @@ pub const LIMIT_BYTES: u64 = 80_000_000;
 
 /// License and notice files that sit in the package next to the program, as (source, name).
 /// `OFL*.txt` are the font licenses: the fonts are compiled in, the licenses still ship.
+/// `MIT-AnyPlay.txt` covers AnyPlay's own source; the package as a whole is GPL 3.
 pub const NOTICE_FILES: &[(&str, &str)] = &[
+    ("LICENSE", "MIT-AnyPlay.txt"),
     ("packaging/licenses/GPL-3.0.txt", "GPL-3.0.txt"),
     ("packaging/licenses/LGPL-2.1.txt", "LGPL-2.1.txt"),
     ("packaging/licenses/LGPL-3.0.txt", "LGPL-3.0.txt"),
@@ -387,6 +389,35 @@ mod tests {
     fn every_notice_file_exists() {
         for (src, _) in NOTICE_FILES {
             assert!(workspace_root().join(src).is_file(), "{src} is missing");
+        }
+    }
+
+    /// The source is MIT, the package is GPL 3 while libmpv has -Dgpl=true. Each place that
+    /// states a license must agree with that.
+    #[test]
+    fn license_texts_agree_with_the_package() {
+        let read = |p: &str| {
+            std::fs::read_to_string(workspace_root().join(p))
+                .unwrap_or_else(|e| panic!("{p}: {e}"))
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert!(read("LICENSE").starts_with("MIT License Copyright (c) "));
+        assert!(read("Cargo.toml").contains("license = \"MIT\""));
+        assert!(
+            NOTICE_FILES.contains(&("LICENSE", "MIT-AnyPlay.txt")),
+            "the MIT text must ship in the package"
+        );
+        assert!(read("deps/versions.toml").contains("\"-Dgpl=true\""));
+        for text in ["README.md", "packaging/licenses/THIRD-PARTY-NOTICES.txt"] {
+            let t = read(text);
+            assert!(t.contains("MIT License"), "{text}");
+            assert!(
+                t.contains("GNU General Public License, version 3"),
+                "{text}"
+            );
+            assert!(t.contains("-Dgpl=true"), "{text}");
         }
     }
 
