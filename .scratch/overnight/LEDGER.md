@@ -4,10 +4,12 @@ Status is the only truth. `merged` means merged into `integration/overnight-2026
 
 Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 09:00 PST (17:00 UTC). This wins over the 05:00 PST time for the draft PR in PLAN.md, which is now a target. The long group on that PR takes hours with one macOS runner, so open it as early as possible.
 
+**Candidate, 10:04 UTC:** [PR 291](https://github.com/sethdotfm/anyplay/pull/291) holds all reviewed row PRs except #264, and the fixes. CI with `long` runs once there. GitHub cancels a macOS job that finds no runner after about 15 to 60 minutes; only those jobs are started again. The fix commits have their old number + 100 (201 is now 301).
+
 | # | stream | status | branch | notes |
 |---|---|---|---|---|
 | #177 | playback | running | claude/serene-heisenberg-745646 | PR 190 is open with the long label; reviewed, waits for CI |
-| #178 | playback | running | claude/backward-play-162-c39037 | PR 264 is open with the long label; read, waits for PR 190 and CI. Owner: one run stopped the picture for 15 s, cause not known |
+| #178 | playback | running | claude/backward-play-162-c39037 | PR 264 is not in the candidate: its author found that backward play can show a wrong picture; its session on the Mac works on it |
 | #184 | license | merged | claude/zen-lovelace-bsj7pe | PR 189 merged. The -Dgpl=false trial comes last |
 | #176 | linux | running | claude/beautiful-mendel-ugglwd | PR 194 is open, reviewed and updated, waits for CI |
 | #179 | ui | running | claude/wonderful-cannon-zf3p6n | PR 191 is open; reviewed. one session with #149, goes first |
@@ -30,51 +32,51 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 
 | # | stream | status | branch | notes |
 |---|---|---|---|---|
-| #196 | findings | running | claude/overnight-fixes | fixed locally as commit 201, goes into the one fixes PR after the rows that it builds on |
-| #197 | findings | running | claude/overnight-fixes | fixed locally as commit 200, goes into the one fixes PR after the rows that it builds on |
-| #200 | findings | running | claude/overnight-fixes | fixed locally as commit 202, goes into the one fixes PR after the rows that it builds on |
-| #201 | findings | running | claude/overnight-fixes | fixed locally as commit 203, goes into the one fixes PR after the rows that it builds on |
-| #204 | findings | running | claude/overnight-fixes | fixed locally as commit 204, goes into the one fixes PR after the rows that it builds on |
-| #205 | findings | running | claude/overnight-fixes | fixed locally as commit 205, goes into the one fixes PR after the rows that it builds on |
-| #198 | findings | running | claude/overnight-fixes | fixed locally as commit 206, goes into the one fixes PR after the rows that it builds on |
+| #196 | findings | running | claude/overnight-candidate | fixed locally as commit 201, in PR 291|
+| #197 | findings | running | claude/overnight-candidate | fixed locally as commit 200, in PR 291|
+| #200 | findings | running | claude/overnight-candidate | fixed locally as commit 202, in PR 291|
+| #201 | findings | running | claude/overnight-candidate | fixed locally as commit 203, in PR 291|
+| #204 | findings | running | claude/overnight-candidate | fixed locally as commit 204, in PR 291|
+| #205 | findings | running | claude/overnight-candidate | fixed locally as commit 205, in PR 291|
+| #198 | findings | running | claude/overnight-candidate | fixed locally as commit 206, in PR 291|
 | #202 | findings | merged | claude/brave-volta-lj7deg-207 | PR 220 merged |
 | #203 | findings | running | claude/brave-volta-lj7deg-208 | PR 221 is open; reviewed, waits for CI |
 | #195 | findings | deferred |  | P2: rare, cause not proven, no test can fail first. Question: may a decode error at the start of a file show later than now, if the cause is then sure? |
 | #199 | findings | deferred |  | P1: COLOR CORRECTION does nothing. Question: remove the setting and the text until it works, or build it for each platform? |
 | #206 | findings | deferred |  | P3: only a machine that builds the libraries again after a version change. A change in deps/ also starts a new native build on CI. Question: fix it after this run? |
-| #207 | findings | running | claude/overnight-fixes | fixed locally as commit 247, goes into the one fixes PR after the rows that it builds on |
+| #207 | findings | running | claude/overnight-candidate | fixed locally as commit 247, in PR 291|
 | #209 | findings | running | claude/brave-volta-lj7deg-230 | PR 236 is open; reviewed, waits for CI |
-| #218 | findings | running | claude/overnight-fixes | fixed locally as commit 232, goes into the one fixes PR after the rows that it builds on |
-| #217 | findings | running | claude/overnight-fixes | fixed locally as commit 233, goes into the one fixes PR after the rows that it builds on |
-| #208 | findings | running | claude/overnight-fix-f | fixer F, commit 234 |
-| #210 | findings | running | claude/overnight-fix-f | fixer F, commit 235 |
-| #219 | findings | running | claude/overnight-fixes2 | fixed locally as commit 236 |
+| #218 | findings | running | claude/overnight-candidate | fixed locally as commit 232, in PR 291|
+| #217 | findings | running | claude/overnight-candidate | fixed locally as commit 233, in PR 291|
+| #208 | findings | running | claude/overnight-candidate | fixer F, commit 234 |
+| #210 | findings | running | claude/overnight-candidate | fixer F, commit 235 |
+| #219 | findings | running | claude/overnight-candidate | fixed locally as commit 236 |
 | #211 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
 | #212 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
 | #213 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
-| #214 | findings | running | claude/overnight-fix-h | fixer H, commit 256: needs the filter apad in the FFmpeg build, together with the rebuild for #265 |
+| #214 | findings | running | claude/overnight-candidate | commit 356; the scan part. Live meters still stop at the shortest track |
 | #215 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
 | #216 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
-| #222 | findings | running | claude/overnight-fixes | fixed locally as commit 237, goes into the one fixes PR after the rows that it builds on |
-| #230 | findings | running | claude/overnight-fixes | fixed locally as commit 238, goes into the one fixes PR after the rows that it builds on |
-| #231 | findings | running | claude/overnight-fixes | fixed locally as commit 239, goes into the one fixes PR after the rows that it builds on |
-| #232 | findings | running | claude/overnight-fixes | fixed locally as commit 240, goes into the one fixes PR after the rows that it builds on |
+| #222 | findings | running | claude/overnight-candidate | fixed locally as commit 237, in PR 291|
+| #230 | findings | running | claude/overnight-candidate | fixed locally as commit 238, in PR 291|
+| #231 | findings | running | claude/overnight-candidate | fixed locally as commit 239, in PR 291|
+| #232 | findings | running | claude/overnight-candidate | fixed locally as commit 240, in PR 291|
 | #228 | findings | merged | claude/brave-volta-lj7deg-231 | PR 237 merged |
-| #223 | findings | running | claude/overnight-fixes | fixed locally as commit 209,243, goes into the one fixes PR after the rows that it builds on |
+| #223 | findings | running | claude/overnight-candidate | fixed locally as commit 209,243, in PR 291|
 | #229 | findings | running | claude/brave-volta-lj7deg-b2 | PR 282 has the log part; the rest waits for the owner |
-| #225 | findings | running | claude/overnight-fixes | fixed locally as commit 242, goes into the one fixes PR |
-| #226 | findings | running | claude/overnight-fix-f | fixer F, commit 244 |
-| #227 | findings | running | claude/overnight-fix-f | fixer F, commit 245 |
-| #233 | findings | running | claude/overnight-fixes | fixed locally as commit 246, goes into the one fixes PR; the open path waits for the owner |
+| #225 | findings | running | claude/overnight-candidate | fixed locally as commit 242, in PR 291|
+| #226 | findings | running | claude/overnight-candidate | fixer F, commit 244 |
+| #227 | findings | running | claude/overnight-candidate | fixer F, commit 245 |
+| #233 | findings | running | claude/overnight-candidate | fixed locally as commit 246, in PR 291|
 | #224 | findings | deferred |  | P1 if true. Question: with two windows open on a Mac, does Cmd+Q close both? |
-| #235 | findings | running | claude/overnight-fixes | measure.rs is in PR 267; the order in session.rs is fixed locally as commit 254 |
-| #265 | findings | running | claude/overnight-fixes2 | fixed locally as commit 248: a patch of the pinned mpv, so all systems build the libraries again. 7.1 in MOV also had no sound |
-| #246 | findings | running | claude/overnight-fixes2 | measure.rs is in PR 267; tap.rs is fixed locally as commit 249 |
-| #242 | findings | running | claude/overnight-fixes2 | fixed locally as commit 250 |
-| #251 | findings | running | claude/overnight-fix-f | fixer F, commit 251 |
-| #255 | findings | running | claude/overnight-fix-f | fixer F, commit 252 |
-| #252 | findings | running | claude/overnight-fix-f | fixer F, commit 253 |
-| #266 | findings | running | claude/overnight-fix-f | fixer F, commit 255 |
+| #235 | findings | running | claude/overnight-candidate | measure.rs is in PR 267; the order in session.rs is fixed locally as commit 254 |
+| #265 | findings | running | claude/overnight-candidate | fixed locally as commit 248: a patch of the pinned mpv, so all systems build the libraries again. 7.1 in MOV also had no sound |
+| #246 | findings | running | claude/overnight-candidate | measure.rs is in PR 267; tap.rs is fixed locally as commit 249 |
+| #242 | findings | running | claude/overnight-candidate | fixed locally as commit 250 |
+| #251 | findings | running | claude/overnight-candidate | fixer F, commit 251 |
+| #255 | findings | running | claude/overnight-candidate | fixer F, commit 252 |
+| #252 | findings | running | claude/overnight-candidate | fixer F, commit 253 |
+| #266 | findings | running | claude/overnight-candidate | fixer F, commit 255 |
 | #238 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
 | #239 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
 | #240 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
