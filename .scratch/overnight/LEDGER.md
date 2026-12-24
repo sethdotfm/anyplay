@@ -119,11 +119,11 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #287 | findings | running | claude/overnight-candidate | commit 372, the false mark. Question: must PLAY there stay stopped or start again? |
 | #289 | findings | deferred |  | new message, design |
 | #290 | findings | deferred |  | small points for the owner |
-| #293 | findings | running | claude/overnight-fix-m | fixer M, commit 376 |
-| #294 | findings | running | claude/overnight-fix-m | fixer M, commit 377 |
-| #295 | findings | running | claude/overnight-fix-m | fixer M, commit 378 |
+| #293 | findings | running | claude/overnight-candidate | commit 376, in the candidate |
+| #294 | findings | running | claude/overnight-candidate | commit 377, in the candidate |
+| #295 | findings | running | claude/overnight-candidate | commit 378, in the candidate |
 | #296 | findings | running | claude/overnight-candidate | commit 373, in the candidate |
 | #297 | findings | running | claude/overnight-candidate | commit 374, in the candidate |
 | #298 | findings | running | claude/overnight-candidate | commit 380, in the candidate |
 | #299 | findings | running | claude/overnight-candidate | commit 375, in the candidate; open: message when a new window cannot start |
-| #300 | findings | running | claude/overnight-fix-m | fixer M, commit 379 |
+| #300 | findings | running | claude/overnight-candidate | commits 379 and 380, in the candidate |
