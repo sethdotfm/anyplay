@@ -215,6 +215,11 @@ pub(crate) fn build_graph(
                 first_channel: used + 1,
                 channels: keep,
             });
+        } else if t.channels == 1 && tracks.len() > 1 {
+            // amerge sorts the channels by speaker when no two inputs name the same one, for
+            // example mono tracks tagged C, L and R. The same name on each keeps the track order.
+            stages.push_str(&format!("{}pan=FL|c0=c0[m{aid}];", (shape.pad)(t)));
+            labels.push(format!("[m{aid}]"));
         } else {
             labels.push((shape.pad)(t));
         }
@@ -701,7 +706,10 @@ mod tests {
         let tracks: Vec<_> = (1..=16).map(mono).collect();
         let g = build_lavfi_complex(&tracks, &targets(16)).unwrap();
         // The spike's astats options, now on an anullsink branch.
-        let ins: String = (1..=16).map(|n| format!("[aid{n}]")).collect();
+        let ins: String = (1..=16)
+            .map(|n| format!("[aid{n}]pan=FL|c0=c0[m{n}];"))
+            .chain((1..=16).map(|n| format!("[m{n}]")))
+            .collect();
         let want = format!(
             "{ins}amerge=inputs=16,asplit[ao][t];[t]astats=metadata=1:reset=1:measure_perchannel=Peak_level+RMS_level+Flat_factor+Peak_count:measure_overall=none,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9000,anullsink"
         );
@@ -722,7 +730,7 @@ mod tests {
              [aid2]asplit[a2][b2];[b2]ebur128=metadata=1:peak=true,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9101,anullsink;"
         ), "{s}");
         assert!(
-            s.contains("[a1][a2][aid3][aid4]amerge=inputs=4,asplit[ao][t];[t]astats="),
+            s.contains("[aid3]pan=FL|c0=c0[m3];[aid4]pan=FL|c0=c0[m4];[a1][a2][m3][m4]amerge=inputs=4,asplit[ao][t];[t]astats="),
             "{s}"
         );
         assert_eq!(s.matches("ebur128").count(), 2);

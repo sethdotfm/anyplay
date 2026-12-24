@@ -736,7 +736,7 @@ mod tests {
             g.starts_with("[0:a:0]asplit[a1][b1];[b1]ebur128=metadata=1:peak=true,"),
             "{g}"
         );
-        assert!(g.contains("[a1][0:a:1][0:a:2]amerge=inputs=3,asplit=3[ao][t][p];[p]pan=stereo|c0=c2|c1=c3,ebur128"), "{g}");
+        assert!(g.contains("[0:a:1]pan=FL|c0=c0[m2];[0:a:2]pan=FL|c0=c0[m3];[a1][m2][m3]amerge=inputs=3,asplit=3[ao][t][p];[p]pan=stereo|c0=c2|c1=c3,ebur128"), "{g}");
         assert!(g.contains("[t]asetnsamples=n=4800:p=0,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,"), "{g}");
         assert!(g.ends_with(",anullsink"));
         assert_eq!(p.track_files.len(), 1);
