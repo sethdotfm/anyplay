@@ -1,8 +1,13 @@
 AnyPlay third-party notices
 
-AnyPlay is free software under the GNU General Public License, version 3 or
-later (GPL-3.0.txt). It ships with the components below. Each keeps its own
-license. Versions and source locations are in SOURCES.txt.
+This package as a whole is under the GNU General Public License, version 3
+(GPL-3.0.txt), because it contains libmpv built with -Dgpl=true.
+
+AnyPlay's own source is under the MIT License (MIT-AnyPlay.txt). You can use
+that source under MIT terms without the components below.
+
+The components below each keep their own license. Versions and source locations
+are in SOURCES.txt.
 
 FFmpeg (libavcodec, libavformat, libavutil, libavfilter, libavdevice,
 libswscale, libswresample, and the ffprobe and ffmpeg programs)
@@ -12,7 +17,8 @@ libswscale, libswresample, and the ffprobe and ffmpeg programs)
 
 mpv (libmpv)
   License: GPL 2 or later. This build sets -Dgpl=true. Used under GPL 3
-  with the rest of AnyPlay (GPL-3.0.txt).
+  with the rest of this package (GPL-3.0.txt). The patches that AnyPlay
+  applies to mpv keep the license of mpv.
 
 LibRaw (libraw_r)
   License: LGPL 2.1 (LGPL-2.1.txt) or CDDL 1.0, at the licensee's choice. Used

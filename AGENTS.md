@@ -1,6 +1,6 @@
 # AnyPlay
 
-AnyPlay is a lightweight desktop player that an operator uses to verify recorded media. Targets are macOS (Apple Silicon first) and Windows x64. It is an internal MeyerPro tool and the build is GPL.
+AnyPlay is a lightweight desktop player that an operator uses to verify recorded media. Targets are macOS (Apple Silicon first) and Windows x64. It belongs to Seth and is a collaboration with MeyerPro. The source is MIT and the packages are GPL 3 (libmpv).
 
 ## Where things are
 
@@ -23,6 +23,7 @@ AnyPlay is a lightweight desktop player that an operator uses to verify recorded
 | `crates/ui` | `anyplay-ui` | egui widgets and panels. Takes a view model, returns actions. No libmpv dependency |
 | `crates/app` | `anyplay` (binary) | Window, wiring, settings file, new-window launch |
 | `xtask` | `xtask` | Native deps, test media, long tests, packaging, benchmarks |
+| `site` | | The documentation: Markdown in `site/docs`, the website and the offline copy that HELP opens |
 | `assets/fonts` | | The bundled Atkinson Hyperlegible TTF files and their license |
 | `deps/` | | Pinned versions and build scripts for FFmpeg and libmpv |
 
@@ -39,11 +40,13 @@ cargo xtask gen-media         # generate test media into target/test-media
 cargo xtask gen-samples       # codec sample matrix and MANIFEST.md into target/samples (needs full ffmpeg)
 cargo xtask test-long         # long group: media, libmpv, release loop
 cargo xtask bench             # performance budgets from SPEC.md
+cargo xtask docs              # offline documentation into target/site/offline (needs Node)
 cargo xtask package           # .app on macOS, zip on Windows
 ```
 
 ## Tests
 
+- A new or changed shortcut, setting or alarm needs its entry in `site/docs` in the same commit. The test `docs` in `crates/app` fails without it.
 - Before a push, run the fast group and the tests that you added or changed, by name. CI runs the long group.
 - A long test has `#[ignore = "long"]` and runs through `cargo xtask test-long`.
 - Each ticket lists its acceptance tests by name. The ticket is done when those tests exist with those names and pass.
