@@ -1054,6 +1054,46 @@ mod tests {
     }
 
     #[test]
+    fn coalescer_limits_hold_hours_after_the_start() {
+        let t0 = 7200.0;
+        let mut c = SeekCoalescer::default();
+        assert!(!c.busy());
+        c.request_scrub(1.0);
+        assert_eq!(c.poll(t0), Some(1.0));
+        assert!(c.busy(), "in flight");
+        c.request_scrub(2.0);
+        assert_eq!(c.poll(t0 + 0.2), None, "the first seek is still in flight");
+        assert_eq!(c.poll(t0 + SeekCoalescer::MAX_WAIT + 0.01), Some(2.0));
+        c.restarted();
+        assert!(!c.busy());
+        c.request_scrub(3.0);
+        assert!(c.busy(), "waiting");
+        let soon = t0 + SeekCoalescer::MAX_WAIT + 0.01 + SeekCoalescer::MIN_INTERVAL / 2.0;
+        assert_eq!(c.poll(soon), None, "too soon after the last seek");
+        assert_eq!(c.poll(soon + SeekCoalescer::MIN_INTERVAL), Some(3.0));
+    }
+
+    #[test]
+    fn backward_play_shows_the_first_frame_when_the_last_seek_must_wait() {
+        let m = Mock {
+            time_pos: 0.5,
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.file_loaded(&m);
+        for _ in 0..4 {
+            t.press_j(&m, 0.0).unwrap();
+        }
+        // At 8x the play is on frame 1, then at the start 10 ms later: too soon for a new seek.
+        t.tick(&m, 0.055).unwrap();
+        t.tick(&m, 0.065).unwrap();
+        assert_eq!(t.shuttle(), Shuttle::Stopped);
+        assert_eq!(m.seeks(), ["seek 0.030000 absolute+exact"]);
+        t.tick(&m, 0.1).unwrap();
+        assert_eq!(m.seeks().last().unwrap(), "seek 0.000000 absolute+exact");
+    }
+
+    #[test]
     fn coalescer_does_not_wait_for_a_lost_restart() {
         let mut c = SeekCoalescer::default();
         c.request(1.0);
