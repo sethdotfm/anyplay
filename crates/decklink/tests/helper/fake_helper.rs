@@ -72,6 +72,8 @@ fn main() {
         let Ok(line) = line else { return };
         let Ok(message) = decode(&line) else { continue };
         match message {
+            // It would replace the line that the test waits for.
+            Message::Hello { .. } if has("--ansi-log") => {}
             Message::Hello { app, .. } => eprintln!("first line\nhello from {app:?}\n"),
             Message::ListDevices if has("--devices-on-start") => {}
             Message::ListDevices if has("--error") => send(
