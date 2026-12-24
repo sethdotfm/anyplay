@@ -504,6 +504,9 @@ mod tests {
         );
         let count = |ch: usize| occ.iter().find(|o| o.channels == [ch]).unwrap().count;
         assert_eq!((count(1), count(2)), (7, 1));
+        count_uncounted(&mut occ, &[(EventKind::Clip, 2, 3)]);
+        let count = |ch: usize| occ.iter().find(|o| o.channels == [ch]).unwrap().count;
+        assert_eq!((count(1), count(2)), (7, 4));
     }
 
     fn clip_at(ch: usize, start: f64, end: Option<f64>, frames: u64) -> FaultEvent {
@@ -590,6 +593,7 @@ mod tests {
         let events = scan_clip_events(&scan);
         assert_eq!(events[0].data.peak_db, Some(-0.02));
         assert_eq!(events[0].data.channels, vec![2]);
+        assert_eq!((events[0].start, events[0].end), (1.0, Some(1.2)));
     }
 
     #[test]
@@ -637,9 +641,119 @@ mod tests {
 
     #[test]
     fn cover_art_without_decoder_is_not_a_fault() {
-        let art = r#"{"index": 0, "codec_type": "video", "codec_name": "png",
-            "width": 500, "height": 500, "disposition": {"attached_pic": 1}}"#;
-        assert_eq!(missing_video_decoder(&probe(&format!("{art},{PCM}"))), None);
+        let art = |attached: u8| {
+            probe(&format!(
+                r#"{{"index": 0, "codec_type": "video", "codec_name": "jpegxl",
+                "width": 500, "height": 500, "disposition": {{"attached_pic": {attached}}}}},{PCM}"#
+            ))
+        };
+        assert_eq!(missing_video_decoder(&art(1)), None);
+        assert!(
+            missing_video_decoder(&art(0)).is_some(),
+            "the build decodes the codec, so the case above shows nothing"
+        );
+    }
+
+    #[test]
+    fn unknown_audio_codec_names_the_format_tag() {
+        let m = probe(
+            r#"{"index": 1, "codec_type": "audio", "codec_tag_string": "enca", "channels": 2}"#,
+        );
+        let reason = missing_audio_decoder(&m).unwrap();
+        assert!(reason.contains("enca"), "{reason}");
+    }
+
+    #[test]
+    fn clip_meter_event_keeps_its_peak_and_frames() {
+        let e = |frames| {
+            meter_event(&MeterEvent {
+                kind: MeterEventKind::Clip,
+                channel: 3,
+                start: 1.0,
+                end: Some(4.0),
+                peak_db: -0.02,
+                frames,
+            })
+            .unwrap()
+        };
+        let clip = e(12);
+        assert_eq!((clip.start, clip.end), (1.0, Some(4.0)));
+        assert_eq!(clip.data.channels, [3]);
+        assert_eq!(clip.data.peak_db, Some(-0.02));
+        assert_eq!(clip.data.frames, Some(12));
+        // No count is not a count of zero.
+        assert_eq!(e(0).data.frames, None);
+    }
+
+    #[test]
+    fn a_replayed_clip_keeps_the_highest_peak() {
+        let clip = |peak_db, end| FaultEvent {
+            data: EventData {
+                channels: vec![1],
+                peak_db,
+                frames: Some(1),
+            },
+            ..clip_at(1, 2.0, end, 1)
+        };
+        // The first pass is still open when the second one starts at the same time.
+        let events = merge_replays([clip(Some(-0.05), None), clip(Some(-0.01), Some(3.0))]);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0].data.peak_db, Some(-0.01));
+        let events = merge_replays([clip(Some(-0.05), Some(3.0)), clip(None, Some(3.0))]);
+        assert_eq!(events[0].data.peak_db, Some(-0.05));
+    }
+
+    #[test]
+    fn a_decode_error_range_goes_on_from_its_last_error() {
+        // Each error is close to the one before it, and the last is far from the first.
+        let ev = decode_events(&[decode(10.0), decode(10.4), decode(10.8)]);
+        assert_eq!(ev.len(), 1, "{ev:?}");
+        assert_eq!(ev[0].end, Some(10.8));
+        let ev = decode_events(&[decode(10.0), decode(10.6)]);
+        assert_eq!(ev.len(), 2, "{ev:?}");
+    }
+
+    #[test]
+    fn a_loop_back_ends_the_range_of_dropped_frames() {
+        let mut log = DropLog::default();
+        log.observe(2, 8.0);
+        log.observe(2, 1.0);
+        assert_eq!(log.events()[0].end, Some(8.0));
+        // A drop after the loop is its own range, not a range that ends before it starts.
+        log.observe(3, 1.1);
+        assert_eq!(log.events().len(), 2);
+    }
+
+    #[test]
+    fn a_live_clip_near_a_scan_clip_is_the_same_clip() {
+        let clip = |start, end| clip_at(1, start, end, 1);
+        let joined = |live| {
+            let events = join_events(vec![clip(10.0, Some(10.5))], vec![live]);
+            events.iter().map(|e| e.start).collect::<Vec<_>>()
+        };
+        assert_eq!(joined(clip(10.7, Some(10.8))), [10.0]);
+        assert_eq!(joined(clip(9.0, Some(9.8))), [10.0]);
+        // Farther away it is another clip, and the list is in order of time.
+        assert_eq!(joined(clip(11.0, Some(11.1))), [10.0, 11.0]);
+        assert_eq!(joined(clip(9.0, Some(9.5))), [9.0, 10.0]);
+    }
+
+    #[test]
+    fn marks_at_one_time_and_level_are_one_mark() {
+        let faults = [
+            Fault::at(FaultKind::DecodeError, 3.0),
+            Fault::at(FaultKind::TruePeak, 3.0),
+            Fault::at(FaultKind::FramesMissingInFile, 3.0),
+        ];
+        let levels: Vec<Level> = marks(&faults, None).iter().map(|m| m.level).collect();
+        assert_eq!(
+            faults
+                .iter()
+                .filter(|f| f.level() == Level::Warning)
+                .count(),
+            2
+        );
+        assert_eq!(levels.len(), 2, "{levels:?}");
     }
 
     fn decode(time: f64) -> PlayerFault {
@@ -854,6 +968,61 @@ mod tests {
         apply_target(&mut vm, LoudnessTargetKind::R128, target);
         assert!(vm.events.is_empty());
         assert!(!vm.loudness_target.as_ref().unwrap().integrated_caution);
+    }
+
+    #[test]
+    fn out_of_target_event_covers_the_counted_stretch() {
+        use anyplay_meters::targets::Preset;
+        let target = Some(Target::preset(Preset::R128));
+        let event = |vm: &ViewModel| {
+            let at = vm
+                .events
+                .iter()
+                .position(|e| e.kind == EventKind::OutOfTarget)?;
+            Some((at, vm.events[at].start, vm.events[at].end))
+        };
+        let mut vm = file_with_loudness(-30.0);
+        vm.loudness.counted_from = Some(40.0);
+        vm.events = vec![clip_at(1, 10.0, None, 1), clip_at(1, 50.0, None, 1)];
+        apply_target(&mut vm, LoudnessTargetKind::R128, target);
+        // Between the clips, because the list is in order of time.
+        assert_eq!(event(&vm), Some((1, 40.0, Some(120.0))));
+
+        // A file with no duration gives a range that is open, not one that ends at 0.
+        let mut vm = file_with_loudness(-30.0);
+        vm.transport.duration = 0.0;
+        apply_target(&mut vm, LoudnessTargetKind::R128, target);
+        assert_eq!(event(&vm), Some((0, 0.0, None)));
+    }
+
+    #[test]
+    fn live_input_and_no_audio_give_no_out_of_target_event() {
+        use anyplay_meters::targets::Preset;
+        let target = Some(Target::preset(Preset::R128));
+        let mut vm = file_with_loudness(-30.0);
+        vm.session = Session::Live;
+        apply_target(&mut vm, LoudnessTargetKind::R128, target);
+        assert!(vm.loudness_target.as_ref().unwrap().integrated_caution);
+        assert!(vm.events.is_empty(), "{:?}", vm.events);
+
+        let mut vm = file_with_loudness(-30.0);
+        vm.audio.channels.clear();
+        apply_target(&mut vm, LoudnessTargetKind::R128, target);
+        assert!(!vm.loudness_target.as_ref().unwrap().integrated_caution);
+        assert!(vm.events.is_empty(), "{:?}", vm.events);
+    }
+
+    #[test]
+    fn true_peak_above_the_target_limit_is_a_caution() {
+        use anyplay_meters::targets::Preset;
+        for (peak, caution) in [(-0.5, true), (-1.5, false)] {
+            let mut vm = file_with_loudness(-23.0);
+            vm.loudness.true_peak_dbtp = Some(peak);
+            let target = Some(Target::preset(Preset::R128));
+            apply_target(&mut vm, LoudnessTargetKind::R128, target);
+            let view = vm.loudness_target.unwrap();
+            assert_eq!(view.true_peak_caution, caution, "{peak} dBTP");
+        }
     }
 
     #[test]
