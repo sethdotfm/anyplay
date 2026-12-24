@@ -3,15 +3,15 @@
 ## State
 
 - **All of the run is in the integration branch**, except what waits for you below. #291 merged at 17:18 UTC, 18 minutes after the deadline for the report, because macOS runners were late. All its checks were green: the long group on macOS (308 passed, 0 failed) and Windows (292 passed, 0 failed), and both packages.
-- **#313** is the draft into `main`, with the label `long`. Its own checks started after that merge, so look at them before your review. Nothing is in `main`.
+- **#313** is the draft into `main`, with the label `long`. Its own checks are green on the newest commit, d68b03c (20:14 UTC, run 51632865061): the fast group on macOS, Windows and Linux, the long group on macOS (308 passed, 0 failed) and Windows (292 passed, 0 failed), and both packages. The macOS jobs waited up to three hours for a runner and I started them again; no test failed. GitHub can still show cancelled jobs from older runs of the same commit. Nothing is in `main`.
 
 ## Get the Mac package
 
 ```bash
-gh run download 51620239147 --repo sethdotfm/anyplay --name AnyPlay-macos-arm64 --dir ~/Downloads/anyplay-overnight
+gh run download 51632865061 --repo sethdotfm/anyplay --name AnyPlay-macos-arm64 --dir ~/Downloads/anyplay-overnight
 ```
 
-The Windows package is `AnyPlay-windows-x64` in the same run. GitHub keeps both for 14 days. I did not open either package: this session cannot download them. They are from the last commit of #291 and hold the same code as the integration branch.
+The Windows package is `AnyPlay-windows-x64` in the same run. GitHub keeps both for 14 days. I did not open either package: this session cannot download them. They are from #313, the integration branch at d68b03c.
 
 ## Try first
 
