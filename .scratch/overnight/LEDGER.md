@@ -1,6 +1,6 @@
 # Overnight ledger, 2026-12-24
 
-Status is the only truth. `merged` means merged into `integration/overnight-2026-12-24`, or into the plugin's own repository, or for a report row that the report is complete.
+Status is the only truth. `merged` means merged into `integration/overnight-2026-12-24`, or for a plugin row that its PR is open with green CI, or for a report row that the report is complete.
 
 | # | stream | status | branch | notes |
 |---|---|---|---|---|
@@ -18,7 +18,7 @@ Status is the only truth. `merged` means merged into `integration/overnight-2026
 | #185 | quality | todo |  | report only |
 | #186 | quality | todo |  |  |
 | #187 | quality | todo |  |  |
-| #188 | quality | todo |  | after #176 runs |
+| #188 | quality | todo |  | no session: the orchestrator starts a subagent after #176 runs |
 | #137 | none | deferred |  | needs a trace from a Windows PC |
 | #140 | none | deferred |  | needs a NotchLC alpha sample that is not client media |
 | #127 | none | deferred |  | release needs the SDK and a check of its license terms |
