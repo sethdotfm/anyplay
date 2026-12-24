@@ -145,6 +145,7 @@ A camera usually has no audio of its own, and its sound arrives on a separate au
 | FILE, VIDEO and AUDIO tabs | Device names, mode, measured frame rate, pixel format, dropped frames |
 | COLOR tab | Same readout. Cameras rarely set colour tags, so ASSUMED is common here and still shows |
 | Meters | Same as file mode. Integrated loudness counts from open or from RESET |
+| Settings | AUDIO OUTPUT, HARDWARE DECODE, color correction and the LUT work as in file mode. The low-latency options stay in force |
 | Picture timing | The picture runs on its own clock, and a late frame shows at once. The picture does not wait for the audio output, so a paired audio input cannot delay it, and a slow start does not stay as delay (section 11, live latency) |
 
 ### 5.4 Device loss and permission

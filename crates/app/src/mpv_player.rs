@@ -16,7 +16,7 @@ use anyplay_player::video_info::{
     read_video_info,
 };
 use anyplay_player::{
-    Core, Event, Options, TapSession, TrackKind, Transport, Watched, watch_for_display,
+    Core, Event, Options, TapSession, TrackKind, Transport, VideoOut, Watched, watch_for_display,
     watched_audio_position,
 };
 use anyplay_stream::{Protocol, StreamSpec};
@@ -168,15 +168,20 @@ impl MpvPlayer {
         surface: &Surface,
         ctx: &egui::Context,
     ) -> Result<Self, String> {
-        let mut p = Self::windowed(&Self::live_options(request, base), surface, ctx)?;
+        let mut p = Self::windowed(&Self::live_options(request.options(), base), surface, ctx)?;
         p.set_live(request, perms);
         Ok(p)
     }
 
-    /// The camera's own options with the LUT of `base`.
-    fn live_options(request: &LiveRequest, base: &Options) -> Options {
-        let mut options = request.options();
-        options.extra.extend(anyplay_player::lut::from_base(base));
+    /// The settings of `base` (audio device, LUT, decode, color, captions), then the options of
+    /// the live source: mpv takes the last value, so no setting can undo the low-latency profile.
+    fn live_options(live: Options, base: &Options) -> Options {
+        let mut options = base.clone();
+        // An audio input alone has no picture.
+        if live.video_out == VideoOut::Null {
+            options.video_out = VideoOut::Null;
+        }
+        options.extra.extend(live.extra);
         options
     }
 
@@ -199,7 +204,7 @@ impl MpvPlayer {
     }
 
     /// A network stream in the window (SPEC 5.8): live mode with the stream's own options.
-    /// `base` gives the outputs and the settings; the low-latency profile replaces the rest.
+    /// `base` gives the outputs and the settings; the stream's options go last.
     pub fn windowed_stream(
         spec: &StreamSpec,
         base: &Options,
@@ -207,7 +212,10 @@ impl MpvPlayer {
         ctx: &egui::Context,
     ) -> Result<Self, String> {
         let (srt, request) = Self::stream_request(spec)?;
-        let options = Self::stream_options(spec, &request, base);
+        let options = Options {
+            keep_log: spec.protocol == Protocol::Srt,
+            ..Self::live_options(request.options(), base)
+        };
         let mut p = Self::windowed(&options, surface, ctx)?;
         p.set_stream(spec, srt, &request)?;
         Ok(p)
@@ -216,21 +224,13 @@ impl MpvPlayer {
     /// A network stream with no window, with the caller's outputs (`VideoOut::Null`).
     pub fn headless_stream(spec: &StreamSpec, base: &Options) -> Result<Self, String> {
         let (srt, request) = Self::stream_request(spec)?;
-        let options = Self::stream_options(spec, &request, base);
+        let options = Options {
+            keep_log: spec.protocol == Protocol::Srt,
+            ..Self::live_options(request.options(), base)
+        };
         let mut p = Self::create(&options, None)?;
         p.set_stream(spec, srt, &request)?;
         Ok(p)
-    }
-
-    /// The outputs and the LUT of `base` with the stream's own options.
-    fn stream_options(spec: &StreamSpec, request: &StreamRequest, base: &Options) -> Options {
-        let mut extra = request.options().extra;
-        extra.extend(anyplay_player::lut::from_base(base));
-        Options {
-            keep_log: spec.protocol == Protocol::Srt,
-            extra,
-            ..base.clone()
-        }
     }
 
     fn stream_request(spec: &StreamSpec) -> Result<(Option<SrtReceiver>, StreamRequest), String> {
@@ -1023,9 +1023,8 @@ mod tests {
         let path = cube("camera-lut");
         let request = camera();
         let options = Options {
-            video_out: anyplay_player::VideoOut::Null,
             audio_out: anyplay_player::AudioOut::Null,
-            ..MpvPlayer::live_options(&request, &with_lut(&path))
+            ..MpvPlayer::live_options(request.options(), &with_lut(&path))
         };
         let granted = Permissions {
             camera: anyplay_capture::Permission::Granted,
@@ -1036,6 +1035,74 @@ mod tests {
         assert!(vf.contains("@lut:"), "{vf:?}");
         let _ = Box::new(p).release().map(JoinHandle::join);
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// The options of the next player with every setting that a live source takes.
+    fn settings_base() -> Options {
+        let device = crate::settings::AudioDevice {
+            name: "coreaudio/desk".into(),
+            description: "Desk".into(),
+        };
+        let settings = crate::settings::Settings {
+            audio_output: Some(device.name.clone()),
+            hardware_decode: true,
+            display_color_correction: true,
+            ..Default::default()
+        };
+        let mut base = settings.options(&[device]);
+        base.extra
+            .push(("vf".into(), "@lut:lavfi=graph=null".into()));
+        base
+    }
+
+    #[test]
+    fn a_live_source_takes_the_settings_and_keeps_its_own_options_last() {
+        let base = settings_base();
+        let spec = StreamSpec::parse("rtsp://10.0.0.3/live").unwrap();
+        let stream = StreamRequest::new(&spec, None).options();
+        for live in [camera().options(), stream] {
+            let o = MpvPlayer::live_options(live.clone(), &base);
+            assert!(o.hwdec && o.icc_profile);
+            let has = |k: &str| o.extra.iter().any(|(n, _)| n == k);
+            assert!(has("audio-device") && has("vf"), "{:?}", o.extra);
+            assert!(o.extra.ends_with(&live.extra), "{:?}", o.extra);
+            // No setting writes a value that the live options or their profile set.
+            for (k, _) in &base.extra {
+                assert!(
+                    k == "audio-device" || k == "vf" || k.starts_with("sub-"),
+                    "check {k} against the low-latency profile"
+                );
+            }
+        }
+        let mut sound = camera();
+        sound.wanted.video = false;
+        let o = MpvPlayer::live_options(sound.options(), &base);
+        assert_eq!(o.video_out, VideoOut::Null);
+    }
+
+    /// mpv itself: the live values hold, the settings are in, and the captions stay off.
+    #[test]
+    #[ignore = "long"]
+    fn a_live_core_has_the_settings_and_the_low_latency_values() {
+        let options = Options {
+            video_out: VideoOut::Null,
+            audio_out: anyplay_player::AudioOut::Null,
+            ..MpvPlayer::live_options(camera().options(), &settings_base())
+        };
+        let core = Core::create(&options).unwrap();
+        for (name, want) in [
+            ("audio-device", "coreaudio/desk"),
+            ("hwdec", "auto-copy"),
+            ("icc-profile-auto", "yes"),
+            ("video-sync", "desync"),
+            ("cache", "no"),
+            ("video-latency-hacks", "yes"),
+            ("pause", "no"),
+            ("sid", "no"),
+            ("sub-create-cc-track", "no"),
+        ] {
+            assert_eq!(core.property_string(name).as_deref(), Some(want), "{name}");
+        }
     }
 
     /// SPEC 10.2: the wait for the connect timeout is on the release thread, which still joins it.
