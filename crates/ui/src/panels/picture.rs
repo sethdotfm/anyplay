@@ -199,7 +199,13 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
     // At fit the map shows only in its column slot: over the picture it would hide pixels.
     let in_slot = column && column_slot(alarms, p.aspect).is_some();
     if !cx.view.framing.is_fit() || in_slot {
-        let map = minimap_rect(alarms, picture, p.aspect, column);
+        // In fullscreen the band can show over the picture at any time, so the map stays above it.
+        let mut area = picture;
+        if cx.vm.fullscreen {
+            let band_top = ui.ctx().content_rect().bottom() - theme::TRANSPORT_BAND_HEIGHT;
+            area.max.y = area.max.y.min(band_top);
+        }
+        let map = minimap_rect(alarms, area, p.aspect, column);
         minimap(ui, cx, map);
     }
 }
