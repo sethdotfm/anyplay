@@ -53,3 +53,39 @@ fn loss_window_counts_the_last_ten_seconds() {
     l.sample(12.5, 3);
     assert!(!l.recent_loss(12.5));
 }
+
+#[test]
+fn a_loss_shows_for_ten_seconds_late_in_a_long_stream() {
+    let mut l = LossWindow::default();
+    // One sample a second for 1000 s, with 5 packets lost in second 500 and 2 more in second 995.
+    let lost = |t: u32| match t {
+        0..500 => 0,
+        500..995 => 5,
+        _ => 7,
+    };
+    for t in 0..=1010 {
+        l.sample(f64::from(t), lost(t));
+        let want = (500..510).contains(&t) || (995..1005).contains(&t);
+        assert_eq!(l.recent_loss(f64::from(t)), want, "at {t} s");
+    }
+    // The caution also ends when no more samples come.
+    l.sample(1011.0, 9);
+    assert!(l.recent_loss(1020.5));
+    assert!(!l.recent_loss(1021.5));
+}
+
+/// A stream can run for days, so the windows must drop what they no longer need. `Debug` prints
+/// every sample that is held.
+#[test]
+fn a_long_stream_does_not_grow_its_measures() {
+    let (mut r, mut l) = (BitRate::default(), LossWindow::default());
+    for i in 0..10_000u32 {
+        let at = f64::from(i) * 0.1;
+        r.add(at, 1316);
+        l.sample(at, 0);
+    }
+    let (rate, loss) = (format!("{r:?}").len(), format!("{l:?}").len());
+    // 2 s and 10 s of samples at 10 a second: at most 102 pairs of under 40 characters.
+    assert!(rate < 5_000, "the bit rate holds {rate} characters");
+    assert!(loss < 5_000, "the loss window holds {loss} characters");
+}

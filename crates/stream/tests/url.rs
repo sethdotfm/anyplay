@@ -188,3 +188,88 @@ fn recent_urls_never_hold_a_passphrase() {
     ]);
     assert_eq!(loaded.urls(), ["srt://h:1"]);
 }
+
+#[test]
+fn a_listener_stays_a_listener_in_the_recent_list() {
+    for (url, listens) in [
+        ("srt://:9000", true),
+        ("srt://10.0.0.5:9000?mode=listener", true),
+        ("srt://10.0.0.5:9000", false),
+        ("rtmp://0.0.0.0:1936/app", true),
+        ("rtmp://10.0.0.5:1936/app?listen=1", true),
+        ("rtmp://10.0.0.5:1936/app", false),
+        ("rtsp://10.0.0.5/live", false),
+    ] {
+        let s = parse(url);
+        assert_eq!(s.is_listener(), listens, "{url}");
+        let recent = s.recent_url();
+        assert_eq!(parse(&recent), s, "{url} came back from {recent}");
+    }
+}
+
+#[test]
+fn recent_urls_keep_every_choice_of_the_panel() {
+    for (url, recent) in [
+        (
+            "srt://h:9000?streamid=%23!::r=live/cam1&latency=250",
+            "srt://h:9000?latency=250&streamid=%23!::r=live/cam1",
+        ),
+        // `&` and `%` in a value would split or change the query if they were not escaped.
+        (
+            "srt://h:9000?streamid=a%26b%25c",
+            "srt://h:9000?streamid=a%26b%25c",
+        ),
+        (
+            "rtsp://user:pw@h/live?rtsp_transport=udp",
+            "rtsp://user@h:554/live?rtsp_transport=udp",
+        ),
+        ("rtsp://h/live", "rtsp://h:554/live"),
+        ("rtsp://[fe80::1]:8554/live", "rtsp://[fe80::1]:8554/live"),
+    ] {
+        assert_eq!(parse(url).recent_url(), recent, "{url}");
+        assert_eq!(parse(recent).recent_url(), recent, "{recent}");
+    }
+}
+
+#[test]
+fn the_remote_address_is_host_and_port() {
+    assert_eq!(parse("srt://10.0.0.5:9000").address(), "10.0.0.5:9000");
+    assert_eq!(parse("rtsp://[fe80::1]/live").address(), "[fe80::1]:554");
+}
+
+/// The operator types the URL, so a cut-off escape is ordinary input.
+#[test]
+fn a_cut_off_percent_escape_is_kept_as_typed() {
+    for (typed, id) in [
+        ("100%", "100%"),
+        ("a%4", "a%4"),
+        ("%zz", "%zz"),
+        ("%41%", "A%"),
+        ("%5a", "Z"),
+    ] {
+        let s = parse(&format!("srt://h:9000?streamid={typed}"));
+        assert_eq!(s.srt_stream_id.as_deref(), Some(id), "{typed}");
+    }
+}
+
+#[test]
+fn choices_given_in_full_read_as_the_defaults() {
+    let same = [
+        ("rtsp://h/live?rtsp_transport=tcp", "rtsp://h/live"),
+        ("rtmp://h/app?listen=0", "rtmp://h/app"),
+        ("srt://h:9000?mode=caller&latency=120", "srt://h:9000"),
+        // libsrt reads the key length from the sender, so the key is dropped.
+        ("srt://h:9000?pbkeylen=16", "srt://h:9000"),
+    ];
+    for (full, short) in same {
+        assert_eq!(parse(full), parse(short), "{full}");
+    }
+    // Nobody can call the address that means "every interface".
+    for url in ["srt://:9000?mode=caller", "srt://0.0.0.0:9000?mode=caller"] {
+        assert_eq!(
+            StreamSpec::parse(url),
+            Err(StreamError::BadValue { key: "mode".into() }),
+            "{url}"
+        );
+    }
+}
