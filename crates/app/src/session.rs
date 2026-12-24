@@ -215,6 +215,10 @@ pub trait Player {
     fn audio_pts(&self) -> Option<f64> {
         None
     }
+    /// The stream time where INTEGRATED and TRUE PEAK start. `None` while they count from the open.
+    fn loudness_from(&self) -> Option<f64> {
+        None
+    }
     /// The text of the cue on screen now, for the checks of the captions.
     fn caption_text(&self) -> Option<String> {
         None
@@ -898,6 +902,23 @@ impl Session {
                 from
             }
         });
+        // The player also starts to count at a change of the routes. The sound is not exactly at
+        // the playhead, so a start near the playhead's own keeps the time of the frame.
+        const SAME_START_S: f64 = 0.2;
+        // In live mode the first meter value ties the stream time to the clock.
+        let counted = (self.player.as_ref())
+            .filter(|p| !live || p.audio_pts().is_some())
+            .and_then(|p| p.loudness_from());
+        if let (None, Some(start), Some(from)) = (span, counted, view.loudness.counted_from) {
+            let start = if live {
+                self.live.clock.at_stream(start)
+            } else {
+                start
+            };
+            if (start - from).abs() > SAME_START_S {
+                view.loudness.counted_from = Some(start);
+            }
+        }
         view
     }
 

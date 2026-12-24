@@ -173,6 +173,77 @@ fn a_pause_keeps_the_loudness_cells() {
     assert!(r.loudness().counted_from.is_some_and(|t| t < 0.1));
 }
 
+/// Two mono tracks, so the loudness is that of the routes (SPEC 6.2).
+#[test]
+#[ignore = "long"]
+fn a_route_change_moves_the_loudness_start_and_a_solo_does_not() {
+    let args = [
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc='0.5*sin(1000*2*PI*t)':s=48000:d=12",
+        ][..],
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc='0.01*sin(1000*2*PI*t)':s=48000:d=12",
+        ],
+        &["-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=12"],
+        &[
+            "-map",
+            "2",
+            "-map",
+            "0",
+            "-map",
+            "1",
+            "-c:a",
+            "pcm_f32le",
+            "-g",
+            "5",
+        ],
+    ]
+    .concat();
+    let mut r = Rig::open("routes.mkv", &args);
+    r.session
+        .pick_audio_track(anyplay_ui::model::ActiveTrack::All)
+        .unwrap();
+    r.run_until(0.5, |_| false);
+    r.command(Cmd::Play);
+    r.play_to(3.0);
+    let before = r.loudness();
+    assert!(before.integrated_lufs.is_some(), "{before:?}");
+    r.session.toggle_solo(2);
+    let mut gap = false;
+    r.run_until_view(LIMIT, |s, l| {
+        gap |= l.momentary_lufs.is_none();
+        s.transport().position >= 5.0
+    });
+    let solo = r.loudness();
+    assert!(!gap, "a solo started the measuring again");
+    assert_eq!(solo.counted_from, before.counted_from);
+    let (a, b) = (
+        before.integrated_lufs.unwrap(),
+        solo.integrated_lufs.unwrap(),
+    );
+    assert!((a - b).abs() < 0.1, "{a} -> {b}");
+    // Channel 1, the loud one, off: L, R, M, X.
+    let at = r.session.transport().position;
+    for _ in 0..3 {
+        r.session.cycle_route(1);
+    }
+    r.play_to(8.0);
+    let route = r.loudness();
+    assert!(
+        route.integrated_lufs.is_some_and(|l| l < -35.0),
+        "{route:?}"
+    );
+    assert!(route.true_peak_dbtp.is_some_and(|p| p < -35.0), "{route:?}");
+    let from = route.counted_from.unwrap();
+    assert!((from - at).abs() < 0.3, "pressed at {at}, names {from}");
+}
+
 /// One keyframe at 0, so each pass reads the loud start again.
 #[test]
 #[ignore = "long"]

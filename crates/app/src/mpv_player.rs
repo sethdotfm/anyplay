@@ -843,6 +843,10 @@ impl Player for MpvPlayer {
         self.tap.as_ref()?.displayed_pts()
     }
 
+    fn loudness_from(&self) -> Option<f64> {
+        self.tap.as_ref()?.loudness_from()
+    }
+
     fn caption_text(&self) -> Option<String> {
         anyplay_player::captions::text(&self.core)
     }
