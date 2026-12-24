@@ -286,7 +286,7 @@ pub fn time_text(frames: Option<&Frames>, seconds: f64) -> String {
 
 /// A zoomed window with both ends on frame starts, at least one frame wide, inside the file.
 pub fn snap_window(window: (f64, f64), frames: &Frames, duration: f64) -> (f64, f64) {
-    let one = frames.seconds_of(1);
+    let one = 1.0 / frames.rate;
     let start = frames.snap(window.0).max(0.0);
     let end = frames.snap(window.1).max(start + one).min(duration);
     ((start.min(end - one)).max(0.0), end)

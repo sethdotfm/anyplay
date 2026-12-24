@@ -325,11 +325,13 @@ fn frame_number_at(t: &Transport, seconds: f64) -> Option<u64> {
     Some(Frames::of(t).map_or(n, |f| f.shown_index(seconds, t.duration).max(0) as u64))
 }
 
-/// The frame grid of a file with a frame rate. Index 0 is the first frame of the file, at 0 s,
-/// and every time on screen is a frame index.
+/// The frame grid of a file with a frame rate. Index 0 is the first frame of the file, and every
+/// time on screen is a frame index. A time before the first frame counts as frame 0.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frames {
     pub rate: f64,
+    /// Seconds of index 0.
+    first: f64,
     nominal: u64,
     /// Frame numbers that drop frame skips at each minute, 0 without drop frame.
     drop: u64,
@@ -355,15 +357,17 @@ impl Frames {
         };
         // The shown frame comes from the player, not from a floor of a raw time: mpv clamps
         // the time near the end, off a frame start.
-        let shown = t
-            .frame_number
-            .map_or_else(|| (t.position * rate).round() as i64, |n| n as i64);
+        let shown = t.frame_number.map_or_else(
+            || ((t.position - t.first_frame) * rate).round().max(0.0) as i64,
+            |n| n as i64,
+        );
         // Past midnight the shown timecode is less than the frame index, so the start wraps back.
         let start = parse_timecode(&t.timecode).map(|f| {
             (to_frames(f, nominal, drop) as i64 - shown).rem_euclid(day_frames(nominal, drop))
         });
         Some(Self {
             rate,
+            first: t.first_frame,
             nominal,
             drop,
             start,
@@ -371,17 +375,22 @@ impl Frames {
         })
     }
 
+    /// Frames from index 0 to `seconds`, with the part of a frame.
+    pub fn place(&self, seconds: f64) -> f64 {
+        (seconds - self.first) * self.rate
+    }
+
     /// The frame that holds `seconds`, the frame a seek there shows. It floors, it does not
     /// round: a time 0.7 of the way into a frame is on that frame. The small lead keeps a time
     /// that sits on a frame start on that frame.
     pub fn index_at(&self, seconds: f64) -> i64 {
-        (seconds.max(0.0) * self.rate + FRAME_LEAD).floor() as i64
+        (self.place(seconds) + FRAME_LEAD).floor().max(0.0) as i64
     }
 
     /// The index of the last frame of a file of `duration` seconds. The container duration can
     /// be rounded to the millisecond or padded by audio, so the count is the nearest whole one.
     pub fn last_index(&self, duration: f64) -> i64 {
-        ((duration * self.rate).round() as i64 - 1).max(0)
+        (self.place(duration).round() as i64 - 1).max(0)
     }
 
     /// The frame a time names on screen: the end of the file, or a time past it, is on the last
@@ -397,12 +406,12 @@ impl Frames {
 
     /// The start of frame `index`, in seconds.
     pub fn seconds_of(&self, index: i64) -> f64 {
-        index as f64 / self.rate
+        self.first + index as f64 / self.rate
     }
 
     /// The nearest frame start to `seconds`.
     pub fn snap(&self, seconds: f64) -> f64 {
-        (seconds * self.rate).round() / self.rate
+        self.first + self.place(seconds).round() / self.rate
     }
 
     pub fn has_timecode(&self) -> bool {
@@ -803,7 +812,8 @@ fn cap_geometry(
 /// The nearest frame, so a cap moves one frame at a time. A file with no rate moves freely.
 fn snap_to_frame(t: &Transport, seconds: f64) -> f64 {
     match t.frame_rate.filter(|r| r.is_finite() && *r >= 1.0) {
-        Some(rate) => (seconds * rate).round() / rate,
+        // A cap at the start of the file stays there, off the grid of a late picture.
+        Some(rate) => (t.first_frame + ((seconds - t.first_frame) * rate).round() / rate).max(0.0),
         None => seconds,
     }
 }
@@ -1003,21 +1013,25 @@ fn typed_seconds(t: &Transport, current: f64, text: &str) -> Result<f64, Refusal
         n
     };
     // Timecode count of frame index 0, so a typed timecode does not depend on the play position.
-    let first = Frames::of(t).and_then(|f| f.start).unwrap_or(0);
-    let seconds = if text.starts_with('+') || text.ends_with(['f', 'F']) || t.timecode_not_set {
-        target as f64 / rate
+    let grid = Frames::of(t).ok_or(Refusal::NotATimecode)?;
+    let first = grid.start.unwrap_or(0);
+    let index = if text.starts_with('+') || text.ends_with(['f', 'F']) || t.timecode_not_set {
+        target as i64
     } else {
         let mut index = target as i64 - first;
         // In a file that crosses midnight, a value below the start can be on the next day. One
         // that is in neither part of the file belongs to the end that it is nearer to.
         let day = day_frames(nominal, drop);
-        let last = (t.duration * rate).round() as i64 - 1;
+        let last = grid.place(t.duration).round() as i64 - 1;
         if index < 0 && first + last >= day && index + day - last <= -index {
             index += day;
         }
-        index as f64 / rate
+        index
     };
-    Ok(snap_to_frame(t, seconds))
+    if index < 0 {
+        return Err(Refusal::BeforeFile);
+    }
+    Ok(grid.seconds_of(index))
 }
 
 /// The action that a typed value gives for `point`, or why it does not. A value at the resting

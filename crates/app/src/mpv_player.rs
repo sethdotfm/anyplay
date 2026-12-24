@@ -729,6 +729,10 @@ impl Player for MpvPlayer {
         self.transport.set_gop(seconds);
     }
 
+    fn start_time(&self) -> Option<f64> {
+        self.core.watched_f64("demuxer-start-time")
+    }
+
     fn set_lut(&mut self, path: Option<&std::path::Path>) {
         if let Err(e) = anyplay_player::lut::apply(&self.core, path) {
             eprintln!("lut: {e}");

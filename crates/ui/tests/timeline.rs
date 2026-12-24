@@ -1561,3 +1561,35 @@ fn marks_follow_the_events_and_the_track() {
     assert_eq!(same_as_new(moved.clone(), W1440), 5);
     assert_eq!(same_as_new(moved, [1280.0, 720.0]), 5);
 }
+
+/// The picture starts 3 s after the sound, so frame 0 is at 3 s.
+#[test]
+fn a_late_picture_counts_from_its_first_frame() {
+    let t = Transport {
+        position: 3.0,
+        first_frame: 3.0,
+        ..framed(25.0, "01:00:00:00", 7.0)
+    };
+    assert_eq!(timeline::timecode_at(&t, 3.0), "01:00:00:00");
+    assert_eq!(timeline::timecode_at(&t, 4.04), "01:00:01:01");
+    assert_eq!(timeline::frame_timecode_at(&t, 7.0), "01:00:03:24");
+    // Nothing is on screen before the first frame.
+    assert_eq!(timeline::timecode_at(&t, 1.0), "01:00:00:00");
+    let r = timeline::ruler(&t, timeline::MAX_TICKS);
+    assert!(!r.majors.is_empty());
+    for (s, _) in &r.majors {
+        assert!(*s >= 3.0, "{:?}", r.majors);
+        let tc = timeline::timecode_at(&t, *s);
+        if r.step >= 1.0 {
+            assert!(tc.ends_with(":00"), "{tc} at {s}");
+        }
+    }
+    let typed = |text: &str| parse_point(&t, &Range::default(), Point::In, text);
+    for text in ["01:00:01:00", "+25", "25f"] {
+        match typed(text) {
+            Ok(Act::SetIn(s)) => assert!((s - 4.0).abs() < 1e-9, "{text}: {s}"),
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+    assert_eq!(typed("00:59:59:00"), Err(Refusal::BeforeFile));
+}

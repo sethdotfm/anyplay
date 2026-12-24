@@ -122,7 +122,7 @@ The timeline shows both, in a large monospace readout.
 - Timecode starts from the start timecode in the file. The probe looks for it in this order: the `timecode` tag of a timecode track, the `timecode` tag of the video track, the `timecode` tag of the container. If none exists, it is 00:00:00:00 and the readout caption reads TIMECODE NOT SET in the caution color (SPEC 7.7).
 - Drop-frame applies when the tag has a semicolon before the frames and the frame rate is 29.97 or 59.94.
 - The frame rate is the average rate of the file. When the average is not a whole rate or a /1001 rate, and the base rate in the header is within 1% of it, the frame rate is the base rate: lost frames or a coarse clock lower or raise the average, and the timecode must not follow them.
-- The frame number is `round((playhead - first frame time) x frame rate)`. It is approximate and has "~" before it until a packet scan finishes. After the scan, the number comes from the scan and the mark goes away.
+- The frame number is `round((playhead - first frame time) x frame rate)`. The first frame time comes from the header probe, so a picture that starts after the sound still starts at frame 0. The probe does not see a picture that starts more than 1 s late in Matroska or MPEG-TS: there the time of the first frame on screen counts. The number is approximate and has "~" before it until a packet scan finishes. After the scan, the number comes from the scan and the mark goes away.
 - If the header probe marks the file as variable frame rate, the timecode has the "~" mark too.
 
 ## 5. Live mode

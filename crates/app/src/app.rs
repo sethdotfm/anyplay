@@ -467,6 +467,7 @@ fn fill_playback(session: &mut Session, vm: &mut ViewModel) {
         frame_number: r.frame_number,
         frame_approximate: r.frame_approximate,
         frame_rate: r.frame_rate,
+        first_frame: session.time.first_frame_secs,
         timecode_not_set: session.time.start.is_none(),
         clock_time: session.is_live(),
         still,

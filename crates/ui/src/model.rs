@@ -928,6 +928,8 @@ pub struct Transport {
     /// The frame number is approximate, so it shows "~" (SPEC 4.4).
     pub frame_approximate: bool,
     pub frame_rate: Option<f64>,
+    /// Seconds of frame 0. Above 0 when the picture starts after the sound.
+    pub first_frame: f64,
     /// The file has no timecode, so the count starts at zero (SPEC 4.4).
     pub timecode_not_set: bool,
     /// Live mode: every time in the panels (sidebar, loudness FROM) is a time of day in seconds,
@@ -950,6 +952,7 @@ impl Default for Transport {
             frame_number: None,
             frame_approximate: false,
             frame_rate: None,
+            first_frame: 0.0,
             timecode_not_set: false,
             clock_time: false,
             still: false,

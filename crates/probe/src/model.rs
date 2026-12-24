@@ -150,6 +150,8 @@ pub struct Track {
     /// Bit depth from the codec parameters (`bits_per_raw_sample` or, for audio, `bits_per_sample`).
     pub bit_depth: Option<u32>,
     pub duration_secs: Option<f64>,
+    /// First presentation time, in the container's own times.
+    pub start_time_secs: Option<f64>,
     pub nb_frames: Option<u64>,
     pub tags: Tags,
     /// Every flag of the stream's `disposition`, set or not, in file order.
