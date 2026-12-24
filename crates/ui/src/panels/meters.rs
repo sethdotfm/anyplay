@@ -735,6 +735,21 @@ fn controls(ui: &mut Ui, cx: &mut Cx, l: &Layout, enabled: bool) {
     }
 }
 
+/// Alt+1 to Alt+9 and Alt+0 solo channels 1 to 10, unless the operator is typing. Plain number
+/// keys jump through the file and the app takes them first. The shell calls this by itself while
+/// the meters are in a window of their own: the keys of every window arrive in the main one.
+pub fn solo_keys(ui: &mut Ui, cx: &mut Cx) {
+    if !ui.is_enabled() || ui.ctx().egui_wants_keyboard_input() {
+        return;
+    }
+    let count = cx.vm.audio.channels.len();
+    for (i, key) in NUMBER_KEYS.iter().enumerate() {
+        if i < count && ui.input_mut(|input| input.consume_key(Modifiers::ALT, *key)) {
+            cx.actions.push(Action::ToggleSolo(i + 1));
+        }
+    }
+}
+
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let count = cx.vm.audio.channels.len();
     let l = layout(rect, count);
@@ -819,14 +834,6 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         }
     }
 
-    // Alt+1 to Alt+9 and Alt+0 solo channels 1 to 10, unless the operator is typing. Plain
-    // number keys jump through the file and the app takes them first.
-    if enabled && !ui.ctx().egui_wants_keyboard_input() {
-        for (i, key) in NUMBER_KEYS.iter().enumerate() {
-            if i < count && ui.input_mut(|input| input.consume_key(Modifiers::ALT, *key)) {
-                cx.actions.push(Action::ToggleSolo(i + 1));
-            }
-        }
-    }
+    solo_keys(ui, cx);
     paint_brackets(ui, &l, &cx.vm.audio.tracks);
 }

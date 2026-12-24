@@ -132,6 +132,7 @@ fn settings_round_trip() {
         alpha_background: AlphaBackground::Gray,
         ballistics: Ballistics::PpmII,
         meter_height: Some(310),
+        workspace: Some(serde_json::json!({"away": [], "left": {"size": 240, "groups": []}})),
         scrub: ScrubMode::Quality,
         smoothing: Smoothing::High,
         alpha_view: AlphaView::Split,

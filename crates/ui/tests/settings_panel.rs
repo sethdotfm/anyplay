@@ -695,7 +695,7 @@ fn output_row_shows_only_with_the_plugin_installed() {
 #[test]
 fn output_list_picks_a_card_and_mode() {
     // The plugin rows are the last rows, so the list needs room under them.
-    let mut h = open(with_outputs(), [1440.0, 1400.0]);
+    let mut h = open(with_outputs(), [1440.0, 1900.0]);
     let button = painted(&h, labels::NO_OUTPUT).center();
     press_at(&mut h, button);
     assert!(h.state().view.output_open);

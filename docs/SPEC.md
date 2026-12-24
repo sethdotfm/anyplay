@@ -313,6 +313,17 @@ The right column has a drag handle on its left edge. The operator drags it to se
 
 A second drag handle sits on the divider under the meters. The operator drags it to give the meters more or less height. The bars keep at least 120 px and the tab content keeps at least 160 px when the operator drags. A double click on the handle returns to the equal share. The height saves to the settings file at the end of the drag and comes back at the next start. When the window changes size the saved height is clamped to the two minimums, and with no saved height the spare height is shared equally as before.
 
+**Workspace.** The table is the default layout. The operator can change it (`docs/design/workspace-panels.md`). The parts that move are units: ALARMS, TIMELINE, METERS, LOUDNESS and the seven tabs of 7.8. The picture stays in the center, and the top bar, the fact strip and the transport band stay in place.
+
+- A unit docks on the left, top, right or bottom of the picture. Left and right stack their groups, and top and bottom put them side by side. TIMELINE docks at the top or the bottom only, across the full width.
+- The operator drags a tab, or the grip of a unit with no tab strip. The grip is a set of dots that shows while the pointer is over the unit. An outline shows the area that the unit gets. The outer quarter of the picture docks the unit on that side. The middle of the picture, or a place outside the window, floats it. A tab strip takes it at that place, the middle of a group takes it as the last tab, and the ends of a group put it before or after. With no room for the smallest size of each unit the outline shows NO ROOM and the drop does nothing. Esc stops the drag. The drag works in every state, also with no file open.
+- ALARMS and TIMELINE always show in the main window. They cannot hide, float, or go behind a tab.
+- A floating unit is an OS window of the same process, with the name of the unit and the file in its title. Every key of the player works while it has the focus, except that Cmd+W closes only that window. In a text field only the Cmd/Ctrl keys go to the player. Closing it docks the unit where it was. Closing the main window closes all of them. A unit whose window is on no monitor for 2 s docks again.
+- A press on a fact, an alarm or a fault that shows a tab finds its unit wherever it is: a docked unit comes to the front, a floating window gets the focus, and a hidden unit docks again.
+- In fullscreen the docked units do not show, and the floating windows stay. While METERS floats, the meter overlay is off and the METERS button is disabled.
+- The edge between a side and the picture, and between two groups, is a drag handle. A double click on it goes back to the default size. A left column that holds only ALARMS has one width.
+- The layout is saved at each change, for each computer (13.1). SETTINGS, WORKSPACE (7.12) also moves the units and restores the defaults.
+
 ### 7.3 Top bar
 
 | Control | Action |
@@ -401,7 +412,7 @@ The loudness section is 128 px high. At the 440 px minimum column the longest li
 
 ### 7.8 Tabs
 
-Seven tabs: FILE, VIDEO, AUDIO, COLOR, METADATA, SCOPES, CAPTIONS. They are a strip 40 px high with a 1 px divider under it. Each tab is as wide as its label plus 10 px each side, and the spare width is shared equally. In a narrow column the padding shrinks (to about 4 px at 440 px), so all seven labels show in full down to the minimum right column of 440 px. Section 7.19 gives the CAPTIONS tab. The selected tab has white text and a 2 px white line on its bottom edge. In live mode FILE is disabled and the VIDEO tab shows. A value that the header probe cannot give shows "NOT IN HEADER". Values from ANALYZE FILE have the caption "ANALYZED". Values from ANALYZE RANGE have the caption "ANALYZED · IN 01:10:00:00 TO OUT 01:20:00:00", with the two file timecodes of the range that was read. With audio the caption also names the active track that the run measured ("ANALYZED · TRACK 2", "ANALYZED · ALL TRACKS", "ANALYZED · TRACK 2 · IN 01:10:00:00 TO OUT 01:20:00:00"), and the results keep that name after a change of the active track.
+In the default workspace (7.2) seven tabs: FILE, VIDEO, AUDIO, COLOR, METADATA, SCOPES, CAPTIONS. They are a strip 40 px high with a 1 px divider under it. Each tab is as wide as its label plus 10 px each side, and the spare width is shared equally. In a narrow column the padding shrinks (to about 4 px at 440 px), so all seven labels show in full down to the minimum right column of 440 px. Section 7.19 gives the CAPTIONS tab. The selected tab has white text and a 2 px white line on its bottom edge. In live mode FILE is disabled and the VIDEO tab shows. A value that the header probe cannot give shows "NOT IN HEADER". Values from ANALYZE FILE have the caption "ANALYZED". Values from ANALYZE RANGE have the caption "ANALYZED · IN 01:10:00:00 TO OUT 01:20:00:00", with the two file timecodes of the range that was read. With audio the caption also names the active track that the run measured ("ANALYZED · TRACK 2", "ANALYZED · ALL TRACKS", "ANALYZED · TRACK 2 · IN 01:10:00:00 TO OUT 01:20:00:00"), and the results keep that name after a change of the active track.
 
 **FILE.** NAME (the full file name, wrapped and right-aligned when it is long), container, file size, duration, bit rate of the file, start timecode, reel name, creation time, encoder. The ANALYZE button is the first control of this tab (section 7.3). After the packet scan: SMOOTH and the bit rate graph (one value for each second, for each track; section 8), minimum, mean and maximum bit rate, keyframe interval (minimum, usual, maximum), and the exact frame count.
 
@@ -484,7 +495,7 @@ One SETTINGS button in the top bar (section 7.3) opens one panel under it, 560 p
 
 **Escape.** One rule in the shell: each press of Esc closes the topmost open layer and no other. From top to bottom the layers are the shortcuts panel, the ANALYZE menu, the OPEN menu, the lists inside the settings panel (AUDIO OUTPUT, OUTPUT, LOUDNESS TARGET, LOAD, REPLACE) and the settings panel.
 
-The panel has one row for each setting. CAPTIONS, PLUGINS and PORTABLE are sections at the end, each under a heading in larger type with a strong line. The rows of CAPTIONS are POSITION, SIZE, TEXT, BOX and OUTLINE. The panel scrolls inside the window when it is taller than the space under the top bar. The name is at the left and its state is at the right, so the operator sees both without a press. The last line of the panel is the build: "AnyPlay 0.1.0 · a1b2c3d · 2026-12-01", with "UNKNOWN BUILD" in place of the commit and date for a build with no git (a source zip).  The Empty state does not show the version.
+The panel has one row for each setting. CAPTIONS, WORKSPACE, PLUGINS and PORTABLE are sections at the end, each under a heading in larger type with a strong line. The rows of CAPTIONS are POSITION, SIZE, TEXT, BOX and OUTLINE. The panel scrolls inside the window when it is taller than the space under the top bar. The name is at the left and its state is at the right, so the operator sees both without a press. The last line of the panel is the build: "AnyPlay 0.1.0 · a1b2c3d · 2026-12-01", with "UNKNOWN BUILD" in place of the commit and date for a build with no git (a source zip).  The Empty state does not show the version.
 
 | Setting | Control | Default | Effect |
 | --- | --- | --- | --- |
@@ -503,6 +514,7 @@ The panel has one row for each setting. CAPTIONS, PLUGINS and PORTABLE are secti
 | Position | FILE, BOTTOM and TOP | File | FILE keeps the positions that the file gives, 608/708 included. BOTTOM and TOP put every text caption there, inside title safe (`sub-margin-x` and `sub-margin-y` of 5% of the picture). Applies at once |
 | Size | S, M, L and XL, four joined segments | M | mpv `sub-scale` 0.75, 1, 1.5 and 2. Applies at once |
 | Text, Box, Outline | TEXT: WHITE, YELLOW and HEX, then a field for the hex color (`#RRGGBB`) with a swatch. BOX: OFF and ON, then a slider for its opacity, 0 to 100% in steps of 5. OUTLINE: OFF and ON | White, box on at 75%, outline on | The look of a plain text caption. The box keeps 8 px of a 720 px high picture clear around the text. A color typed in the field applies when it has six digits, and selects HEX. Text that is not a color goes back to the saved one. The settings file keeps the hex color, also while WHITE or YELLOW is in use. ASS keeps its own styles, and a bitmap track (DVD, PGS, DVB) is an image, so these rows and SIZE do not change it. Applies at once |
+| Workspace | One row for each unit that may leave the window (METERS, LOUDNESS and the seven tabs), with DOCK, FLOAT and HIDE, three joined segments. Then ALL with RESTORE DEFAULTS | Dock | DOCK puts the unit back where it was. FLOAT gives it its own window. HIDE takes it off the screen (7.2). RESTORE DEFAULTS brings back the default layout, column width and meter height. It is off while nothing is changed. Applies and saves at once |
 | Portable settings | MAKE PORTABLE and ? | Off | The only row of PORTABLE, the last section. MAKE PORTABLE makes the folder of section 13.1, copies the settings and the LUT files into it, and uses it at once. The row then shows ON and the path. ? opens and closes a help text under the row, with the path that the button uses. A failure shows its reason in the caution color and changes nothing |
 
 **Scrub and backward play.** The seeks of a drag and of a backward play go out one at a time: the newest target waits until mpv shows the picture of the seek in flight, and older targets are dropped. A seek in flight is never cancelled by a later drag step, because a seek of a long GOP at 4K takes longer than a step and would never show a picture. The release (and a click) does replace a drag step still in flight. Budgets are in section 11. Backward play stays a chain of exact seeks: `play-direction=backward` of mpv does not play a long GOP (no picture in 2 s on a 250-frame GOP, 600 MB of RSS). To keep the chain fast: the demuxer back cache grows to two GOPs of packets during a backward play (from the video bitrate, never above 256 MB) and goes back to 16 MB when it ends; when a packet scan gives the GOP length, a chase target more than one GOP from the seek in flight replaces that seek; and above 2x, once an exact chase seek of the file takes over 100 ms, the chase seeks to keyframes and shows what lands, as a shuttle does, and a stop then seeks once to the exact frame of the playhead. mpv's reverse play stays in the code for measurement only, used when one decoded GOP fits 1 GB.
@@ -559,6 +571,10 @@ Every label comes from this table, from the field names in section 7.8, from the
 | DEFAULT, FORCED | The disposition flags of a track: the file asks to show it first, or to show it always | Preferred, burned |
 | UNDEFINED | The file gives no language for the track (`und`, empty or missing) | Unknown, none |
 | UNKNOWN CODE | The language code is not in the ISO 639 table | Invalid, bad |
+| WORKSPACE | Where the units of the window are | Layout (the channels of a track) |
+| DOCK, FLOAT, HIDE | Put a unit in the main window, in its own window, or off the screen | Attach, pop out, close |
+| MOVE | Drag a unit to another place | Undock |
+| RESTORE DEFAULTS | Bring back the first layout | Reset |
 | NOT SUPPORTED | The player cannot decode this track | Unknown, failed |
 
 The word list in `crates/ui/approved_words.txt` starts from this table. A person with the ASD-STE100 dictionary reviews it once before release (Open question 8).
@@ -606,7 +622,7 @@ The SCOPES tab (7.8) shows the scopes of the picture that the operator sees. The
 
 - The scopes read the frame as displayed, so the color transform of ticket 104 (a LUT) is in the data. Luma and Cb, Cr use the matrix from the probe (BT.601, BT.709 or BT.2020; BT.709 when the tag is not set). The code value scale uses the range from the probe: for limited range, 0 IRE is code 16 and 100 IRE is code 235; for full range, 0 and 255.
 - The player gives a frame that is reduced to at most 480 x 270 before it is binned, so the cost is the same at HD and at 4K. Every scope that is on bins that one reduced frame.
-- No scope work runs while no scope is on screen. `Output::scopes_wanted` tells `app` when it must read a frame, and a hidden scope does not read one.
+- No scope work runs while no scope is on screen, docked or floating. `Output::scopes_wanted` tells `app` when it must read a frame, and a hidden scope does not read one.
 - The plot area of every scope is a dark well in both themes, as on a hardware scope. The frame around it follows the theme.
 - A COLOR / MONO segment in the SCOPES tab picks the trace of every scope. MONO is grey. COLOR: a WAVEFORM point takes the mean color of the picture pixels in its bin, at the bin's brightness; PARADE traces R, G and B in red, green and blue; a VECTOR point takes the hue of its Cb, Cr angle; HISTOGRAM fills R, G and B in their color and LUMA in grey. The trace colors are picture colors, not the status colors, so a red or yellow trace is not a warning. The mode starts at MONO and is not saved.
 
@@ -843,7 +859,7 @@ The file has two parts. The top level holds the values that go with the file. `c
 
 | Goes with the file | Stays with each computer |
 | --- | --- |
-| Play on open, color correction, alpha background, alpha view, scrub, smoothing, ballistics, theme, captions, loudness target and its CUSTOM values, recent streams, the `LUTs` folder, the LUT slots | Hardware decode, audio output, card output, plugins, right column width, meter height, cameras, recent files |
+| Play on open, color correction, alpha background, alpha view, scrub, smoothing, ballistics, theme, captions, loudness target and its CUSTOM values, recent streams, the `LUTs` folder, the LUT slots | Hardware decode, audio output, card output, plugins, right column width, meter height, workspace, cameras, recent files |
 
 A new setting goes in one of the two parts. A device, a path, a screen size or an installed program is for one computer; any other choice goes with the file. A file from before has everything at the top level: the first computer that saves it takes those values into its section. A save changes only the values that this version knows, so the settings of a newer version stay in the file.
 

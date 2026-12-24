@@ -16,6 +16,10 @@ Cmd+Q must close every AnyPlay window, and a process cannot find its peers by it
 
 The new window is still a separate process, and the registry does not change that: it carries one word, it holds no session state, and a window works the same if it cannot register (Cmd+Q then closes only that window). The registry name can be set with `ANYPLAY_IPC_NAME`, so that tests that start real windows never reach the operator's windows. A run with a test flag does not register.
 
+## Floating units
+
+A unit of the workspace can float in an OS window of its own (SPEC 7.2). That window is not a window in the sense of this ADR. It is part of the process and of the session of its main window: it draws in the same frame from the same view model, it owns no core, no child process and no file handle, and it closes with the main window. A second process would need the meter and scope data over a pipe, for each frame. So the rule reads: one process for each main window, and a session never spans two processes.
+
 ## Consequences
 
 - Closing a window ends its process, and the OS reclaims anything that the release steps missed.
@@ -23,4 +27,4 @@ The new window is still a separate process, and the registry does not change tha
 - Each window pays the fixed RAM cost again (the Empty budget in SPEC 11).
 - The new window does not go through `anyplay-jobs`, because the job guard kills its child when the parent closes.
 - On macOS a second process of the same bundle shows a second Dock icon.
-- Two windows that write the settings file can overwrite each other. The last writer wins, and settings are written only when the settings sheet closes.
+- Two windows that write the settings file can overwrite each other. The last writer wins, and settings are written only when one changes. The same holds for the workspace: each main window opens its own floating units from the file when it starts, and does not follow a change in another one.
