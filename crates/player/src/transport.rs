@@ -1126,7 +1126,7 @@ mod tests {
     }
 
     #[test]
-    fn backward_play_shows_the_first_frame_when_the_last_seek_must_wait() {
+    fn backward_play_shows_the_first_frame_right_after_another_seek() {
         let m = Mock {
             time_pos: 0.5,
             ..mock()
@@ -1136,13 +1136,20 @@ mod tests {
         for _ in 0..4 {
             t.press_j(&m, 0.0).unwrap();
         }
-        // At 8x the play is on frame 1, then at the start 10 ms later: too soon for a new seek.
+        // At 8x the play is on frame 1, then at the start 10 ms later: too soon for a step of the
+        // chase, but the stop sends its last seek at once.
         t.tick(&m, 0.055).unwrap();
+        assert_eq!(m.seeks(), ["seek 0.030000 absolute+exact"]);
         t.tick(&m, 0.065).unwrap();
         assert_eq!(t.shuttle(), Shuttle::Stopped);
-        assert_eq!(m.seeks(), ["seek 0.030000 absolute+exact"]);
         t.tick(&m, 0.1).unwrap();
-        assert_eq!(m.seeks().last().unwrap(), "seek 0.000000 absolute+exact");
+        assert_eq!(
+            m.seeks(),
+            [
+                "seek 0.030000 absolute+exact",
+                "seek 0.000000 absolute+exact"
+            ]
+        );
     }
 
     #[test]
