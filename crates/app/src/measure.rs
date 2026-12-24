@@ -382,6 +382,8 @@ impl Measure {
         let base = media.container.start_time_secs.unwrap_or(0.0);
         let packet_range = range.map(|(a, b)| (a + base, b + base));
         let work = range.map_or(duration, |(a, b)| Some(b - a));
+        // A range says nothing about the end of the file.
+        let whole = range.is_none().then(|| media.clone());
         let mut threads = Vec::new();
         let has_video = media.video_tracks().next().is_some();
         let ping = move |w: &Option<Wake>| {
@@ -420,7 +422,10 @@ impl Measure {
                     g.packet_running = false;
                     g.active_picture = crop;
                     match r {
-                        Ok(scan) => {
+                        Ok(mut scan) => {
+                            if let Some(media) = &whole {
+                                scan.add_cut_ends(media);
+                            }
                             g.packet_percent = 100.0;
                             g.packets = Some(Ok(Arc::new(scan)));
                         }

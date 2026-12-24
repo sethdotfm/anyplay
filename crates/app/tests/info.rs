@@ -871,6 +871,37 @@ fn color_assumed_fault() {
     );
 }
 
+#[test]
+#[ignore = "long"]
+fn analyze_shows_where_a_cut_file_ends() {
+    // The header says 125 frames in 5 s. The media stops near the middle.
+    let file = media_dir().join("truncated.mp4");
+    assert!(file.exists(), "run `cargo xtask gen-media` first");
+    let mut s = real_session();
+    s.open(&file);
+    wait(&mut s, "the probe", |s| {
+        s.media().is_some() && matches!(s.state(), State::Ready { .. })
+    });
+    s.measure_file();
+    wait(&mut s, "the jobs", finished);
+    let v = s.file_view(false);
+    // The cut can also leave out B frames just before the last frame, as a hole of its own.
+    let cuts: Vec<_> = v
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::FramesMissingInFile)
+        .collect();
+    let last = cuts.last().expect("an event at the end of the media");
+    assert!((1.0..4.0).contains(&last.start), "{cuts:?}");
+    let rest = (5.0 - last.start) * 25.0;
+    let frames = last.data.frames.unwrap();
+    assert!((frames as f64 - rest).abs() < 6.0, "{cuts:?}");
+    let total: u64 = cuts.iter().filter_map(|e| e.data.frames).sum();
+    assert_eq!(v.tabs.video.file_missing_frames, Some(total));
+    s.close();
+    s.wait_released(Duration::from_secs(2));
+}
+
 /// A short file with tagged color and a quiet tone, made with a bounded ffmpeg run.
 fn make_normal_file() -> PathBuf {
     use anyplay_jobs::{CancelToken, JobSpec, run_job};

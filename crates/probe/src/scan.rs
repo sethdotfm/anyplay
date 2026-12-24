@@ -7,6 +7,7 @@ use std::path::Path;
 
 use anyplay_jobs::{CancelToken, JobSpec, run_job};
 
+use crate::model::MediaInfo;
 use crate::run::ProbeError;
 
 /// Order matters: `parse_packet_line` reads the CSV columns in this order.
@@ -148,7 +149,7 @@ pub struct VideoScan {
     pub frame_rate_type: Option<FrameRateType>,
     /// Packets that have no time at all, so they are not in `frame_times`.
     pub untimed_frames: u64,
-    /// Holes in a track that is constant apart from them. Empty for a VFR track.
+    /// Holes in a track that is constant apart from them, and the one of `add_cut_ends`.
     pub gaps: Vec<FrameGap>,
 }
 
@@ -197,6 +198,27 @@ impl PacketScan {
 
     pub fn video_tracks(&self) -> impl Iterator<Item = &TrackScan> {
         self.tracks.iter().filter(|t| t.kind == ScanKind::Video)
+    }
+
+    /// Adds a hole at the end of each video track whose media ends before the header says, as in
+    /// a file that was cut in a copy. Only for a scan of the whole file.
+    pub fn add_cut_ends(&mut self, media: &MediaInfo) {
+        let start = media.container.start_time_secs.unwrap_or(0.0);
+        for t in &mut self.tracks {
+            let header = media.tracks.iter().find(|h| h.index == t.stream_index);
+            // Matroska and MXF have no frame count: their duration can be that of a longer audio track.
+            if let Some(header) = header
+                && let (Some(frames), Some(secs)) = (header.nb_frames, header.duration_secs)
+                && let Some(v) = &mut t.video
+                && let Some(gap) = cut_end(
+                    &v.frame_times,
+                    start + secs,
+                    frames.saturating_sub(t.packets),
+                )
+            {
+                v.gaps.push(gap);
+            }
+        }
     }
 }
 
@@ -510,6 +532,23 @@ pub fn frame_gaps(sorted_times: &[f64]) -> Vec<FrameGap> {
         return Vec::new();
     }
     gaps
+}
+
+/// The hole from the last frame to `end_secs`. `fewer` is the number of frames that the header has
+/// and the file does not. An edit list can leave out frames too, so the time must agree.
+fn cut_end(sorted_times: &[f64], end_secs: f64, fewer: u64) -> Option<FrameGap> {
+    let (first, last) = (*sorted_times.first()?, *sorted_times.last()?);
+    let usual = (last - first) / (sorted_times.len() - 1) as f64;
+    // With one frame `usual` is not a number.
+    if usual.is_nan() || usual <= 0.0 {
+        return None;
+    }
+    let by_time = ((end_secs - last) / usual).round() as u64;
+    let missing = by_time.saturating_sub(1).min(fewer);
+    (missing > 0).then_some(FrameGap {
+        time: last + usual,
+        missing,
+    })
 }
 
 /// Index from 0 of the frame on screen at `secs`: the last frame at or before that time.

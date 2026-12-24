@@ -825,3 +825,46 @@ fn packets_that_an_edit_list_discards_are_not_frames() {
     assert_eq!(v.frame_count, 85);
     assert_eq!(frame_number_at(&v.frame_times, 0.0), Some(0));
 }
+
+/// A header with one video track at 25 fps.
+fn header(frames: u32) -> anyplay_probe::MediaInfo {
+    let secs = f64::from(frames) / 25.0;
+    anyplay_probe::parse_ffprobe(&format!(
+        r#"{{"streams":[{{"index":0,"codec_type":"video","codec_name":"h264","nb_frames":"{frames}","duration":"{secs}"}}],
+        "format":{{"format_name":"mov,mp4","start_time":"0.0","duration":"{secs}"}}}}"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn media_that_ends_before_the_header_says_has_missing_frames() {
+    let times: Vec<f64> = (0..100).map(|i| f64::from(i) / 25.0).collect();
+    let mut scan = scan_text(&video_lines(&times));
+    scan.add_cut_ends(&header(250));
+    let gaps = &video_of(&scan).gaps;
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    assert_eq!(gaps[0].missing, 150);
+    assert!((gaps[0].time - 4.0).abs() < 1e-6, "{gaps:?}");
+}
+
+#[test]
+fn a_whole_file_has_no_cut_end() {
+    let times: Vec<f64> = (0..100).map(|i| f64::from(i) / 25.0).collect();
+    let mut scan = scan_text(&video_lines(&times));
+    scan.add_cut_ends(&header(100));
+    assert!(video_of(&scan).gaps.is_empty());
+    // An edit list leaves out frames that the header counts, and shortens the duration.
+    let mut edited = header(250);
+    edited.tracks[0].duration_secs = Some(4.0);
+    scan.add_cut_ends(&edited);
+    assert!(video_of(&scan).gaps.is_empty());
+    // Matroska gives no frame count: the sound can be longer than the picture.
+    let mut no_count = header(250);
+    no_count.tracks[0].nb_frames = None;
+    scan.add_cut_ends(&no_count);
+    assert!(video_of(&scan).gaps.is_empty());
+    // One frame, as cover art has.
+    let mut one = scan_text(&video_lines(&[0.0]));
+    one.add_cut_ends(&header(250));
+    assert!(video_of(&one).gaps.is_empty());
+}
