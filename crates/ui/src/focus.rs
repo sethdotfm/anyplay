@@ -5,7 +5,13 @@ use egui::{Context, Key, Modifiers};
 /// A text field has the focus, so plain keys are text. A button that has it after the Tab key
 /// does not count.
 pub fn typing(ctx: &Context) -> bool {
-    ctx.text_edit_focused()
+    has_keyboard(ctx) && ctx.text_edit_focused()
+}
+
+/// The main window keeps its focused control while a floating window has the keyboard. The keys
+/// that it gets then come from the floating window (`dock::take_keys`).
+fn has_keyboard(ctx: &Context) -> bool {
+    ctx.input(|i| i.focused)
 }
 
 /// The focus of one frame, for a loop over the input, where the context is locked.
@@ -19,7 +25,7 @@ impl Focus {
     pub fn of(ctx: &Context) -> Self {
         Self {
             typing: typing(ctx),
-            widget: ctx.memory(|m| m.focused()).is_some(),
+            widget: has_keyboard(ctx) && ctx.memory(|m| m.focused()).is_some(),
         }
     }
 

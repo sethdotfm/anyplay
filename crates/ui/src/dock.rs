@@ -679,8 +679,9 @@ fn take_keys(ui: &Ui, floats: &mut Floats) -> bool {
                 close = true;
                 return false;
             }
-            // Tab moves the focus inside this window.
-            if *key == Key::Tab {
+            // Tab moves the focus inside this window. The other two only edit text, and the main
+            // window can have a text field with the focus.
+            if matches!(key, Key::Tab | Key::Backspace | Key::Delete) {
                 return true;
             }
             if focus.keeps(*key, *modifiers) {
@@ -855,6 +856,18 @@ mod tests {
             true,
         );
         assert_eq!(pressed(&f.take_keys()), [Key::O]);
+    }
+
+    /// They edit text and do nothing in the player. A text field of the main window can still have
+    /// its focus, and it would lose a letter.
+    #[test]
+    fn delete_keys_of_a_floating_window_stay_there() {
+        let none = Modifiers::NONE;
+        let events = vec![
+            key(Key::Backspace, false, none),
+            key(Key::Delete, false, none),
+        ];
+        assert!(forward(events, false).0.take_keys().is_empty());
     }
 
     #[test]

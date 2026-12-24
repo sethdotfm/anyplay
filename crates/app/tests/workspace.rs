@@ -163,3 +163,22 @@ fn a_window_on_no_monitor_docks_after_two_seconds() {
     let quiet = lost.check(&mut view, after(9000), |_| None);
     assert_eq!(quiet, (false, false));
 }
+
+#[test]
+fn a_damaged_window_size_opens_at_the_default() {
+    let place = |rect: Value| {
+        let v = json!({"away": [{"unit": "scopes", "state": "floating", "rect": rect}]});
+        from_json(Some(&v)).place(SCOPES)
+    };
+    // A window of 65535 pixels stopped the app at each start.
+    for rect in [
+        json!([0, 0, 65535, 400]),
+        json!([0, 0, 500, 65535]),
+        json!([0, 0, 8193, 400]),
+    ] {
+        assert_eq!(place(rect.clone()), Some(Place::Floating(None)), "{rect}");
+    }
+    let rect = Rect::from_min_size(pos2(-9000.0, 0.0), vec2(8192.0, 400.0));
+    let largest = place(json!([-9000, 0, 8192, 400]));
+    assert_eq!(largest, Some(Place::Floating(Some(rect))));
+}

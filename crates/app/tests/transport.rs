@@ -111,10 +111,21 @@ fn key_event(key: Key, modifiers: Modifiers, repeat: bool) -> egui::Event {
 /// Runs one frame with `events`. `typing` shows a focused text field after the poll, like the
 /// FIND field, which the app draws after it has read the keys.
 fn frame(ctx: &egui::Context, events: Vec<egui::Event>, typing: bool) -> Vec<Binding> {
+    frame_in(ctx, events, typing, true)
+}
+
+/// As `frame`. `focused` is false while another window, such as a floating one, has the keyboard.
+fn frame_in(
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+    typing: bool,
+    focused: bool,
+) -> Vec<Binding> {
     let mut out = Vec::new();
     let mut text = String::new();
     let input = egui::RawInput {
         events,
+        focused,
         ..Default::default()
     };
     let mut o = ctx.run_ui(input, |ui| {
@@ -710,4 +721,21 @@ fn player_keys_work_while_a_button_has_the_focus() {
         let got = frame_with_button(&ctx, vec![key_event(k, NONE, false)]);
         assert!(got.is_empty(), "{k:?}: {got:?}");
     }
+}
+
+/// The main window keeps the focus of its text field while a floating window is in front. The
+/// keys that come then are from the floating window.
+#[test]
+fn keys_of_a_floating_window_pass_a_text_field_of_the_main_one() {
+    let ctx = focused_text_field_ctx();
+    for (k, want) in [
+        (Key::Space, Cmd::Toggle),
+        (Key::K, Cmd::Pause),
+        (Key::ArrowRight, Cmd::StepForward),
+    ] {
+        let got = frame_in(&ctx, vec![key_event(k, NONE, false)], true, false);
+        assert_eq!(got, [Binding::Transport(want)], "{k:?}");
+    }
+    assert!(ctx.text_edit_focused(), "the field keeps its focus");
+    assert!(frame(&ctx, vec![key_event(Key::J, NONE, false)], true).is_empty());
 }

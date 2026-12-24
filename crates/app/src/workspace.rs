@@ -51,9 +51,17 @@ fn words(units: &[Unit]) -> Vec<&'static str> {
 /// Larger than any desktop of monitors: a larger number in the file is damage, not a place.
 const LIMIT: i64 = 65_536;
 
+/// The largest side of a floating window, in points. The window system or the GPU driver can stop
+/// the app at a larger one: many GPUs draw 16384 pixels at most, and a point can be 2 pixels.
+const WINDOW_LIMIT: i64 = 8_192;
+
 fn number(v: Option<&Value>, min: i64) -> Option<f32> {
+    number_to(v, min, LIMIT)
+}
+
+fn number_to(v: Option<&Value>, min: i64, max: i64) -> Option<f32> {
     let n = v?.as_i64()?;
-    (min..=LIMIT).contains(&n).then_some(n as f32)
+    (min..=max).contains(&n).then_some(n as f32)
 }
 
 fn pixels(size: Option<f32>) -> Option<i64> {
@@ -109,9 +117,10 @@ pub fn to_json(workspace: &Workspace) -> Option<Value> {
 
 fn rect_from(v: Option<&Value>) -> Option<Rect> {
     let v = v?;
-    let at = |i: usize, min: i64| number(v.get(i), min);
-    let min = pos2(at(0, -LIMIT)?, at(1, -LIMIT)?);
-    Some(Rect::from_min_size(min, vec2(at(2, 1)?, at(3, 1)?)))
+    let at = |i: usize| number(v.get(i), -LIMIT);
+    let side = |i: usize| number_to(v.get(i), 1, WINDOW_LIMIT);
+    let min = pos2(at(0)?, at(1)?);
+    Some(Rect::from_min_size(min, vec2(side(2)?, side(3)?)))
 }
 
 fn away_from(v: &Value) -> Option<Away> {
