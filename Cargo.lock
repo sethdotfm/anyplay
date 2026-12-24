@@ -152,9 +152,11 @@ dependencies = [
  "anyplay-decklink-client",
  "anyplay-jobs",
  "anyplay-probe",
+ "libc",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

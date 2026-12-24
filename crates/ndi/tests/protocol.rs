@@ -45,7 +45,13 @@ fn every_message() -> Vec<Message> {
             },
             format,
         },
-        Message::Format { format },
+        Message::Format {
+            format,
+            shm: Some(Shm {
+                name: "/n".into(),
+                size: 64,
+            }),
+        },
         Message::Timecode {
             ticks: 36_000_000_000,
         },
@@ -82,13 +88,13 @@ fn ndi_protocol_roundtrips_every_message() {
 #[test]
 fn ndi_protocol_text_is_what_the_cpp_helper_reads_and_writes() {
     let text = [
-        r#"{"type":"hello","version":{"major":1,"minor":0},"helper":"anyplay-ndi 1.0.0 (NDI 6.1)","runtime":true}"#,
-        r#"{"type":"hello","version":{"major":1,"minor":0},"app":"anyplay 0.1.0"}"#,
+        r#"{"type":"hello","version":{"major":1,"minor":1},"helper":"anyplay-ndi 1.0.0 (NDI 6.1)","runtime":true}"#,
+        r#"{"type":"hello","version":{"major":1,"minor":1},"app":"anyplay 0.1.0"}"#,
         r#"{"type":"list_sources"}"#,
         r#"{"type":"sources","sources":[{"name":"STUDIO-PC (Camera 1)","url":"192.168.1.20:5961"}]}"#,
         r#"{"type":"open_source","name":"STUDIO-PC (Camera 1)","bandwidth":"highest"}"#,
         r#"{"type":"opened","shm":{"name":"/anyplay-ndi-1","size":16777216},"format":{"codec":"hx","width":1920,"height":1080,"fps_num":60000,"fps_den":1001,"progressive":true,"audio_channels":2,"sample_rate":48000,"bandwidth":"highest"}}"#,
-        r#"{"type":"format","format":{"codec":"hx","width":1920,"height":1080,"fps_num":60000,"fps_den":1001,"progressive":true,"audio_channels":2,"sample_rate":48000,"bandwidth":"highest"}}"#,
+        r#"{"type":"format","format":{"codec":"hx","width":1920,"height":1080,"fps_num":60000,"fps_den":1001,"progressive":true,"audio_channels":2,"sample_rate":48000,"bandwidth":"highest"},"shm":{"name":"/n","size":64}}"#,
         r#"{"type":"timecode","ticks":36000000000}"#,
         r#"{"type":"status","state":"running","dropped":3}"#,
         r#"{"type":"error","code":"no_driver","reason":"The NDI runtime is not installed."}"#,
