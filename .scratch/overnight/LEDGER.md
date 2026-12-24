@@ -6,8 +6,8 @@ Status is the only truth. `merged` means merged into `integration/overnight-2026
 |---|---|---|---|---|
 | #177 | playback | running | claude/serene-heisenberg-745646 | PR 190 is open with the long label; reviewed, waits for CI |
 | #178 | playback | running | claude/162-* | session on the owner's Mac; blocks nothing |
-| #184 | license | running | claude/zen-lovelace-bsj7pe | PR 189 is open, waits for CI. The -Dgpl=false trial comes last |
-| #176 | linux | running | claude/beautiful-mendel-ugglwd | check results are on the issue |
+| #184 | license | merged | claude/zen-lovelace-bsj7pe | PR 189 merged. The -Dgpl=false trial comes last |
+| #176 | linux | running | claude/beautiful-mendel-ugglwd | PR 194 is open, in review |
 | #179 | ui | running | claude/wonderful-cannon-zf3p6n | PR 191 is open; reviewed. one session with #149, goes first |
 | #149 | ui | running |  | the rest of ticket 158, after #179 |
 | #169 | panels | running |  | owner's decisions are in PLAN.md |
