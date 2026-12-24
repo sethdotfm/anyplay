@@ -1110,6 +1110,32 @@ mod tests {
     }
 
     #[test]
+    fn a_new_file_starts_with_its_own_rate_and_no_old_seek() {
+        let mut t = Transport::new();
+        let old = mock();
+        t.on_event(&old, &Event::FileLoaded, 0.0).unwrap();
+        assert!(!t.seeking());
+        t.seek(&old, 1.0, 1.0).unwrap();
+        t.seek(&old, 2.0, 1.001).unwrap();
+        assert!(t.seeking());
+
+        let new = Mock {
+            fps: 50.0,
+            ..mock()
+        };
+        t.on_event(&new, &Event::FileLoaded, 2.0).unwrap();
+        assert_eq!(t.frame_duration(), Some(0.02));
+        t.tick(&new, 9.0).unwrap();
+        assert!(new.seeks().is_empty(), "{:?}", new.seeks());
+        assert!(!t.seeking());
+        // A speed that is not one leaves the next play at 1x.
+        for speed in [0.0, f32::NAN, f32::INFINITY] {
+            t.set_speed(&new, speed, 9.0).unwrap();
+            assert_eq!(t.speed(), 1.0, "{speed}");
+        }
+    }
+
+    #[test]
     fn coalescer_does_not_wait_for_a_lost_restart() {
         let mut c = SeekCoalescer::default();
         c.request(1.0);
