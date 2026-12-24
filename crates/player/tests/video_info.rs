@@ -2,10 +2,8 @@
 
 mod common;
 
-use anyplay_player::video_info::{PropertySource, apply_display_settings, read_decoder};
-use anyplay_player::{
-    Core, DisplaySettings, DropCounter, Event, FaultTracker, VideoReport, read_video_info,
-};
+use anyplay_player::video_info::{PropertySource, read_decoder};
+use anyplay_player::{Core, DropCounter, Event, FaultTracker, VideoReport, read_video_info};
 use anyplay_probe::{ColorReport, MediaInfo, TagValue, color_report, probe_header};
 use common::*;
 use std::cell::RefCell;
@@ -40,29 +38,6 @@ fn report(name: &str) -> (VideoReport, ColorReport) {
     let video = info.video_tracks().next().unwrap().video().unwrap().clone();
     let colors = color_report(&video, &r.color);
     (r, colors)
-}
-
-#[test]
-#[ignore = "long"]
-fn icc_option_reaches_mpv() {
-    let _g = serial();
-    let h = sw::Harness::open("h264_709.mp4");
-    assert_eq!(
-        h.core.property_string("icc-profile-auto").as_deref(),
-        Some("no")
-    );
-    apply_display_settings(
-        &h.core,
-        &DisplaySettings {
-            hwdec: false,
-            icc_profile: true,
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        h.core.property_string("icc-profile-auto").as_deref(),
-        Some("yes")
-    );
 }
 
 #[test]
@@ -320,6 +295,7 @@ fn clean_file_reports_no_fault() {
 #[ignore = "long"]
 #[cfg(target_os = "macos")]
 fn hwdec_option_applies() {
+    use anyplay_player::{DisplaySettings, video_info::apply_display_settings};
     let _g = serial();
     let mut on = sw::Harness::open_with(
         "h264_709.mp4",
@@ -340,14 +316,7 @@ fn hwdec_option_applies() {
     assert!(!d.name.is_empty());
 
     // The setting also applies to a file that is already open.
-    apply_display_settings(
-        &off.core,
-        &DisplaySettings {
-            hwdec: true,
-            icc_profile: false,
-        },
-    )
-    .unwrap();
+    apply_display_settings(&off.core, &DisplaySettings { hwdec: true }).unwrap();
     off.core.command(&["seek", "1", "absolute+exact"]).unwrap();
     let end = Instant::now() + Duration::from_secs(5);
     while !read_decoder(&off.core).hardware && Instant::now() < end {

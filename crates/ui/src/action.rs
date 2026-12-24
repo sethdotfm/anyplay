@@ -151,7 +151,6 @@ pub enum Action {
 pub enum Setting {
     PlayOnOpen(bool),
     HardwareDecode(bool),
-    DisplayColorCorrection(bool),
     /// Index into the audio output options.
     AudioOutput(usize),
     AlphaBackground(AlphaBackground),

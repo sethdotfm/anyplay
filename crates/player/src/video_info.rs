@@ -528,14 +528,11 @@ impl FaultTracker {
 pub struct DisplaySettings {
     /// `hwdec=auto-copy`. Software decode otherwise.
     pub hwdec: bool,
-    /// Use the display's ICC profile. Off by default (ADR 0008).
-    pub icc_profile: bool,
 }
 
 /// Applies the settings to a running core. mpv restarts the decoder on a `hwdec` change.
 pub fn apply_display_settings(core: &Core, s: &DisplaySettings) -> Result<(), Error> {
-    core.set_property("hwdec", if s.hwdec { "auto-copy" } else { "no" })?;
-    core.set_property("icc-profile-auto", if s.icc_profile { "yes" } else { "no" })
+    core.set_property("hwdec", if s.hwdec { "auto-copy" } else { "no" })
 }
 
 #[cfg(test)]

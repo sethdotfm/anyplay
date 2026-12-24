@@ -33,7 +33,6 @@ pub struct Facts<'a> {
     pub loudness: Option<&'a LoudnessScan>,
     /// The monitor pair, for the caption of a pair source.
     pub pair: (u32, u32),
-    pub display_correction: bool,
     /// Extension of the file, for a container whose brand says nothing.
     pub extension: Option<&'a str>,
     /// The active audio track: the AUDIO cell names it and the AUDIO tab latches it.
@@ -598,10 +597,7 @@ pub fn color(media: &MediaInfo, report: Option<&VideoReport>) -> Option<ColorRep
 }
 
 fn color_tab(f: &Facts) -> ColorTab {
-    let mut tab = ColorTab {
-        display_correction: f.display_correction,
-        ..ColorTab::default()
-    };
+    let mut tab = ColorTab::default();
     let Some(media) = f.media else {
         if f.probe_failed {
             tab.rows = [

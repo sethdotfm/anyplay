@@ -21,7 +21,6 @@ fn input<'a>(
         player,
         pixel_format,
         height,
-        display_correction: false,
     }
 }
 

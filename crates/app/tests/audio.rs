@@ -417,7 +417,7 @@ fn reset_clears_audio_faults() {
     // A session without tools has a failed header probe: a fault of another source.
     let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while !s
-        .file_view(false)
+        .file_view()
         .faults
         .iter()
         .any(|f| f.kind == FaultKind::StatsNotAvailable)
@@ -434,7 +434,7 @@ fn reset_clears_audio_faults() {
     let v = s.audio_view(-1.0);
     assert!(v.faults.is_empty(), "clip fault cleared");
     assert!(
-        s.file_view(false)
+        s.file_view()
             .faults
             .iter()
             .any(|f| f.kind == FaultKind::StatsNotAvailable),

@@ -1256,7 +1256,6 @@ mod tests {
         let settings = crate::settings::Settings {
             audio_output: Some(device.name.clone()),
             hardware_decode: true,
-            display_color_correction: true,
             ..Default::default()
         };
         let mut base = settings.options(&[device]);
@@ -1272,7 +1271,7 @@ mod tests {
         let stream = StreamRequest::new(&spec, None).options();
         for live in [camera().options(), stream] {
             let o = MpvPlayer::live_options(live.clone(), &base);
-            assert!(o.hwdec && o.icc_profile);
+            assert!(o.hwdec);
             let has = |k: &str| o.extra.iter().any(|(n, _)| n == k);
             assert!(has("audio-device") && has("vf"), "{:?}", o.extra);
             assert!(o.extra.ends_with(&live.extra), "{:?}", o.extra);
@@ -1303,7 +1302,7 @@ mod tests {
         for (name, want) in [
             ("audio-device", "coreaudio/desk"),
             ("hwdec", "auto-copy"),
-            ("icc-profile-auto", "yes"),
+            ("icc-profile-auto", "no"),
             ("video-sync", "desync"),
             ("cache", "no"),
             ("video-latency-hacks", "yes"),

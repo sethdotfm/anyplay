@@ -428,7 +428,6 @@ pub struct Session {
 struct ViewInputs {
     file: u64,
     slow_decode: Option<(f64, f64)>,
-    display_correction: bool,
     report: Option<VideoReport>,
     dropped: u64,
     player_faults: Vec<PlayerFault>,
@@ -1727,8 +1726,8 @@ impl Session {
     }
 
     /// The file's part of the view model, and the faults that do not come from the meters.
-    pub fn file_view(&mut self, display_correction: bool) -> FileView {
-        let mut view = self.position_view(display_correction);
+    pub fn file_view(&mut self) -> FileView {
+        let mut view = self.position_view();
         if self.is_live() {
             // After the cache, which can hold a view from before the clock ran.
             let clock = &self.live.clock;
@@ -1747,7 +1746,7 @@ impl Session {
     }
 
     /// `file_view` with every time as the player position.
-    fn position_view(&mut self, display_correction: bool) -> FileView {
+    fn position_view(&mut self) -> FileView {
         let position = self.transport().position;
         let (report, dropped, player_faults, live_rate) = match self.player.as_mut() {
             Some(p) => (
@@ -1788,7 +1787,6 @@ impl Session {
         let inputs = ViewInputs {
             file: self.file_generation,
             slow_decode: self.slow_decode,
-            display_correction,
             report: self.report.clone(),
             dropped,
             player_faults,
@@ -1823,7 +1821,6 @@ impl Session {
             crop: m.as_ref().and_then(|m| m.active_picture),
             loudness: loudness.as_deref(),
             pair,
-            display_correction,
             extension: ext.as_deref(),
             active_track: self.tracks.pick(),
             analyzed_track: m.as_ref().and(self.measure_track),
@@ -2740,29 +2737,25 @@ mod tests {
         let path = temp_avi("generation");
         s.open(&path);
         poll_until(&mut s, |s| s.media().is_some());
-        let first = s.file_view(false);
+        let first = s.file_view();
         let g = s.generation();
         // A paused frame, again and again: nothing changed, nothing is built.
         for _ in 0..60 {
-            let again = s.file_view(false);
+            let again = s.file_view();
             assert_eq!(again.tabs, first.tabs);
         }
         assert_eq!(s.generation(), g);
         // Each input that changes the view moves the generation once.
-        s.file_view(true);
-        assert_eq!(s.generation(), g + 1, "display color correction");
-        s.file_view(true);
-        assert_eq!(s.generation(), g + 1);
         dropped.set(5);
-        let v = s.file_view(true);
-        assert_eq!(s.generation(), g + 2, "player drops");
+        let v = s.file_view();
+        assert_eq!(s.generation(), g + 1, "player drops");
         assert!(!v.events.is_empty(), "{:?}", v.events);
-        s.file_view(true);
-        assert_eq!(s.generation(), g + 2);
+        s.file_view();
+        assert_eq!(s.generation(), g + 1);
         // A new file.
         s.open(&path);
-        s.file_view(true);
-        assert!(s.generation() > g + 2);
+        s.file_view();
+        assert!(s.generation() > g + 1);
         let _ = std::fs::remove_file(path);
     }
 

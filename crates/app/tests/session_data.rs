@@ -202,7 +202,7 @@ fn analyzed(s: &mut Session, name: &str) {
     s.measure_file();
     wait(s, "the scan", |s| s.time.scan_times.is_some());
     wait(s, "the loudness", |s| {
-        s.file_view(false)
+        s.file_view()
             .events
             .iter()
             .any(|e| e.kind == EventKind::Clip)
@@ -225,7 +225,7 @@ fn events_of_every_source_are_in_order_of_start() {
     let mut s = session(true, faults(PlayerFaultKind::Decode, &[4.0]));
     analyzed(&mut s, "events");
     let events: Vec<_> = s
-        .file_view(false)
+        .file_view()
         .events
         .iter()
         .map(|e| (e.kind, e.start))
@@ -254,14 +254,14 @@ fn the_next_file_starts_without_the_data_of_the_last_one() {
     assert_eq!(s.range(), empty);
     assert!(s.time.start.is_none() && s.time.scan_times.is_none() && !s.time.vfr);
     let probe_failed = |s: &mut Session| {
-        let v = s.file_view(false);
+        let v = s.file_view();
         v.faults
             .iter()
             .any(|f| f.kind == FaultKind::StatsNotAvailable)
     };
     wait(&mut s, "the probe failure", probe_failed);
     assert!(s.video_report().is_none());
-    assert!(s.file_view(false).events.is_empty());
+    assert!(s.file_view().events.is_empty());
 
     // The scan of the third file counts again, and the probe failure of the second is gone.
     analyzed(&mut s, "third");

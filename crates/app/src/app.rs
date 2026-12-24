@@ -323,12 +323,11 @@ fn view_model_base(
         recent_files: settings.recent_files.iter().map(PathBuf::from).collect(),
         ..ViewModel::default()
     };
-    let correction = settings.display_color_correction;
     let (path, failure) = match session.state() {
         State::Empty => return vm,
         State::Live(phase) => {
             let phase = phase.clone();
-            return live_view_model(session, vm, &phase, correction);
+            return live_view_model(session, vm, &phase);
         }
         State::Opening { path } | State::Ready { path } => (path.clone(), None),
         State::Failed { path, failure } => (path.clone(), Some(failure.clone())),
@@ -339,7 +338,7 @@ fn view_model_base(
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     vm.top_bar.path = path.display().to_string();
-    let file = session.file_view(correction);
+    let file = session.file_view();
     vm.top_bar.summary = file.summary;
     vm.top_bar.file_length = file_length(session);
     vm.top_bar.range_length = range_length(session);
@@ -483,12 +482,7 @@ fn fill_playback(session: &mut Session, vm: &mut ViewModel) {
 }
 
 /// The view of a camera session: the live bar, the device rows, no file jobs.
-fn live_view_model(
-    session: &mut Session,
-    mut vm: ViewModel,
-    phase: &LiveState,
-    correction: bool,
-) -> ViewModel {
+fn live_view_model(session: &mut Session, mut vm: ViewModel, phase: &LiveState) -> ViewModel {
     vm.session = UiSession::Live;
     let (video, mode, audio) = session.live_selectors();
     vm.video_in = video;
@@ -500,7 +494,7 @@ fn live_view_model(
         vm.top_bar.name = camera.clone();
         vm.top_bar.summary = mode.clone();
     }
-    let file = session.file_view(correction);
+    let file = session.file_view();
     vm.tabs = file.tabs;
     if let Some((camera, mode, audio)) = names {
         let text = |v: Option<String>| v.map_or(Field::NotSet, Field::Header);
@@ -545,7 +539,6 @@ fn live_view_model(
             height: report
                 .map(|r| r.height)
                 .or_else(|| session.live_mode().map(|m| m.height)),
-            display_correction: correction,
         })
     };
     vm.tabs.color = color.tab;

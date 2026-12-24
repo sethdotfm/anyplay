@@ -27,4 +27,4 @@ On macOS, clear the quarantine flag first (see [Install](install.md#macos)). If 
 
 | With the folder | With each computer |
 | --- | --- |
-| Play on open, color correction, alpha background and view, scrub, smoothing, ballistics, theme, captions, loudness target, recent streams, LUT files and LOG TO 709 buttons | Hardware decode, audio output, plugins, column sizes, cameras, recent files |
+| Play on open, alpha background and view, scrub, smoothing, ballistics, theme, captions, loudness target, recent streams, LUT files and LOG TO 709 buttons | Hardware decode, audio output, plugins, column sizes, cameras, recent files |

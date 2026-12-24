@@ -108,7 +108,6 @@ fn docs_have_an_entry_for_each_setting() {
     let mut want = fields!(Settings {
         play_on_open => l::PLAY_ON_OPEN,
         hardware_decode => l::HARDWARE_DECODE,
-        display_color_correction => l::COLOR_CORRECTION,
         audio_output => l::AUDIO_OUTPUT,
         right_width => "Column sizes",
         alpha_background => l::ALPHA_BACKGROUND,
