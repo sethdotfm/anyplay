@@ -266,8 +266,10 @@ mod ffi {
     const SRTO_RCVLATENCY: c_int = 43;
     const SRTO_STREAMID: c_int = 46;
 
-    /// `SRT_EASYNCRCV`: no data before the receive timeout, or no caller yet.
+    /// `SRT_EASYNCRCV`: a non-blocking accept has no caller yet.
     const EASYNCRCV: c_int = 6002;
+    /// `SRT_ETIMEOUT`: no data before the receive timeout of a blocking socket.
+    const ETIMEOUT: c_int = 6003;
 
     const RECV_TIMEOUT_MS: c_int = 200;
     const CONNECT_TIMEOUT_MS: c_int = 3000;
@@ -534,7 +536,7 @@ mod ffi {
                 last_data = Instant::now();
             } else if n == ERROR {
                 let (code, text) = last_error();
-                if code != EASYNCRCV {
+                if code != ETIMEOUT && code != EASYNCRCV {
                     return sh.end(text);
                 }
             }

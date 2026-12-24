@@ -295,6 +295,34 @@ fn stream_ends_when_the_sender_stops() {
     s.close();
 }
 
+/// SPEC 5.8: only 5 s with no data is a lost signal.
+#[cfg(unix)]
+#[test]
+#[ignore = "long"]
+fn srt_plays_on_after_a_short_pause_in_the_data() {
+    let _g = serial();
+    let port = free_port();
+    let tx = send(
+        &[
+            "-f",
+            "mpegts",
+            &format!("srt://127.0.0.1:{port}?mode=listener"),
+        ],
+        30,
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let mut s = open(&format!("srt://127.0.0.1:{port}"));
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    tx.pause();
+    std::thread::sleep(Duration::from_millis(1500));
+    tx.resume();
+    std::thread::sleep(Duration::from_millis(1000));
+    let events = s.poll();
+    assert!(events.is_empty(), "the pause ended the stream: {events:?}");
+    sees_frames_and_audio(&mut s, Duration::from_secs(1));
+    s.close();
+}
+
 #[test]
 #[ignore = "long"]
 fn stream_close_frees_everything() {
