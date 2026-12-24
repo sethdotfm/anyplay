@@ -1,0 +1,50 @@
+# Its own workspace, so that the app and its Cargo.lock gain nothing from the web build.
+[workspace]
+members = ["meters"]
+
+[package]
+name = "anyplay-demo"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints.rust]
+unsafe_code = "deny"
+
+[dependencies]
+anyplay-meters = { path = "meters" }
+anyplay-scopes = { path = "../../crates/scopes" }
+anyplay-ui = { path = "../../crates/ui" }
+eframe = { version = "0.38", default-features = false, features = ["glow"] }
+
+# The tests build for the desktop, and winit needs one window system there.
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "x11"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "Document",
+    "DomStringMap",
+    "Element",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "Window",
+] }
+
+[dev-dependencies]
+egui_kittest = "0.38"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+# The full strip also drops the section that tells wasm-bindgen the Wasm features.
+strip = "debuginfo"

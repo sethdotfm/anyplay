@@ -1,0 +1,16 @@
+[package]
+name = "anyplay-meters"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+path = "lib.rs"
+# The files are tested in crates/meters.
+test = false
+doctest = false
+
+[lints.rust]
+unsafe_code = "deny"

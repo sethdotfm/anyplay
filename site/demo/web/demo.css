@@ -1,0 +1,131 @@
+/* The colors are the tokens of DESIGN.md. The app sets data-theme when its THEME changes. */
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("AtkinsonHyperlegibleNext-VF.ttf") format("truetype");
+  font-weight: 200 800;
+}
+
+:root {
+  color-scheme: dark;
+  --surface-base: #0f1012;
+  --edge-soft: #30343a;
+  --text: #fff;
+  --text-muted: #a9b0ba;
+  --accent: #45bdf0;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --surface-base: #f3f4f5;
+  --edge-soft: #d9dce0;
+  --text: #17191c;
+  --text-muted: #454b54;
+  --accent: #075478;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --surface-base: #f3f4f5;
+    --edge-soft: #d9dce0;
+    --text: #17191c;
+    --text-muted: #454b54;
+    --accent: #075478;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  background: var(--surface-base);
+  color: var(--text);
+  font: 16px/1.5 "Atkinson Hyperlegible Next", sans-serif;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 16px;
+  padding: 8px 16px;
+}
+
+h1,
+h2,
+header p {
+  margin: 0;
+}
+
+h1,
+h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+header p,
+li,
+#notice {
+  color: var(--text-muted);
+}
+
+/* The app fills the window under the header, so that it opens at its working size. */
+#stage {
+  position: relative;
+  height: calc(100vh - 84px);
+  min-height: 320px;
+  border-block: 1px solid var(--edge-soft);
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+}
+
+canvas:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+#state,
+noscript p {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  margin: 0;
+  padding: 16px;
+  text-align: center;
+}
+
+#notice {
+  min-height: 40px;
+  margin: 0;
+  padding: 8px 16px;
+}
+
+section {
+  max-width: 720px;
+  padding: 8px 16px 16px;
+}
+
+ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+@media (max-width: 900px) {
+  /* A 16:9 interface that fits the width, because a phone shows it scaled down. */
+  #stage {
+    height: 56.25vw;
+    min-height: 0;
+  }
+}

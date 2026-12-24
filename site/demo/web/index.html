@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AnyPlay demo</title>
+    <meta name="description" content="The AnyPlay interface in the browser, with synthetic data." />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="demo.css" />
+    <script type="module" src="start.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>AnyPlay demo</h1>
+      <p>
+        This is the real interface of the app. All pictures, levels and values are synthetic.
+      </p>
+    </header>
+    <main>
+      <div id="stage">
+        <canvas id="app" tabindex="0" aria-label="The AnyPlay interface with a synthetic file"></canvas>
+        <p id="state" role="status">The demo loads. It is approximately 9 MB.</p>
+        <noscript><p>The demo needs JavaScript and WebGL 2.</p></noscript>
+      </div>
+      <p id="notice" role="status"></p>
+      <section>
+        <h2>What to try</h2>
+        <ul>
+          <li>Push the Space bar to play. The meters and the loudness follow the synthetic levels.</li>
+          <li>Channel 2 clips at 6 seconds. Select the alarm to go to its time.</li>
+          <li>Drag on the timeline to move through the file.</li>
+          <li>Open each tab. Use ANALYZE to fill the measured values and the graphs.</li>
+          <li>Change THEME in SETTINGS to see the dark and light interface.</li>
+        </ul>
+      </section>
+      <section>
+        <h2>What the demo cannot do</h2>
+        <ul>
+          <li>It has no sound. The listening controls move, but you hear nothing.</li>
+          <li>It cannot open your files, a camera or a stream, and it reads nothing from your computer.</li>
+          <li>It decodes no video. A small program draws each picture.</li>
+          <li>ANALYZE takes 3 seconds here. In the app, the time depends on the file.</li>
+          <li>It cannot apply a LUT, use an output card or open a second window.</li>
+          <li>It keeps no settings. The page starts again with the default settings.</li>
+          <li>It needs a keyboard and a large screen. On a small screen the interface is small.</li>
+        </ul>
+      </section>
+    </main>
+  </body>
+</html>
