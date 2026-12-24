@@ -467,3 +467,36 @@ fn scan_keeps_the_track_order_whatever_the_speaker_names() {
     let mixed = vec![track(1, 1, false), track(2, 2, true)];
     assert_eq!(peaks(file, mixed), [-10, -20, -20]);
 }
+
+#[test]
+#[ignore = "long"]
+fn peak_series_keeps_its_time_after_a_hole_in_the_audio() {
+    let _lock = serial();
+    // The sound from 2 s to 5 s is not in the file. The loud part starts at 7 s.
+    let file = made(
+        "hole.mkv",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc='if(lt(t,7),0.01,0.99)*sin(2*PI*440*t)':d=8:s=48000,pan=stereo|c0=c0|c1=c0",
+            "-af",
+            "aselect='not(between(t,2,5))'",
+            "-c:a",
+            "pcm_s16le",
+        ],
+    );
+    let s = scan(&request(file, vec![track(1, 2, true)], 8.0));
+    let first_over = |p: &anyplay_meters::scan::Series, limit: f32| {
+        let i = p.values.iter().position(|v| *v > limit).expect("loud part");
+        p.start_s + i as f64 * p.step_s
+    };
+    let peak = first_over(&s.series.peaks[0], -1.0);
+    assert!((peak - 7.0).abs() < 0.3, "the peak is at {peak:.2} s");
+    // The momentary value looks back 0.4 s.
+    let loudness = first_over(&s.series.momentary[0].1, -12.0);
+    assert!(
+        (loudness - 7.2).abs() < 0.3,
+        "the loudness is at {loudness:.2} s"
+    );
+}
