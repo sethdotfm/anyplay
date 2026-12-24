@@ -3,7 +3,7 @@
 //! `session`.
 
 use anyplay_capture::pairing::{Remembered, default_audio_input};
-use anyplay_capture::url::{Platform, UrlError};
+use anyplay_capture::url::Platform;
 use anyplay_capture::{
     AudioInput, Camera, Devices, ListError, Media, Mode, Pending, Permission, Requester,
 };
@@ -18,8 +18,9 @@ use std::time::{Duration, Instant};
 /// After a failed open, mpv's log lines that explain it still arrive. Matches the player crate.
 const LOG_GRACE: Duration = Duration::from_millis(150);
 
-/// The device lists. A trait so that tests need no camera.
-pub trait Capture {
+/// The device lists. A trait so that tests need no camera. A slow bus can hold a call for
+/// seconds, so the list before an open is read on its own thread.
+pub trait Capture: Send + Sync {
     fn devices(&self) -> Result<Devices, ListError>;
 }
 
@@ -257,6 +258,45 @@ pub fn resolve(
     })
 }
 
+/// The devices of an open in a newer list, by `unique_id`: on macOS the open names a device by
+/// its place, and that moves when another device comes or goes. `None` when one is gone. A mode
+/// that the camera no longer lists gives its first mode, as in `for_camera`.
+pub fn find_again(
+    devices: &Devices,
+    camera: &Camera,
+    mode: Option<Mode>,
+    audio: Option<&AudioInput>,
+) -> Option<Selection> {
+    let index = devices
+        .cameras
+        .iter()
+        .position(|c| c.unique_id == camera.unique_id)?;
+    let audio = match audio {
+        Some(a) => Some(audio_index(devices, a)?),
+        None => None,
+    };
+    let mode = mode
+        .and_then(|m| {
+            devices.cameras[index]
+                .modes
+                .iter()
+                .position(|x| same_mode(x, &m))
+        })
+        .unwrap_or(0);
+    Some(Selection {
+        camera: index,
+        mode,
+        audio,
+    })
+}
+
+fn audio_index(devices: &Devices, audio: &AudioInput) -> Option<usize> {
+    devices
+        .audio_inputs
+        .iter()
+        .position(|a| a.unique_id == audio.unique_id)
+}
+
 pub fn request(devices: &Devices, s: Selection) -> Result<LiveRequest, LiveError> {
     let camera = &devices.cameras[s.camera];
     let audio = s
@@ -324,17 +364,11 @@ pub fn fault(e: &LiveError, camera: &str, mode: Option<&str>) -> (FaultKind, Str
     }
 }
 
-/// The request for the audio input alone, which runs when the video input fails to open.
-pub fn audio_only_request(
-    devices: &Devices,
-    audio: &anyplay_capture::AudioInput,
-) -> Result<LiveRequest, UrlError> {
-    let index = devices
-        .audio_inputs
-        .iter()
-        .position(|a| a.unique_id == audio.unique_id)
-        .unwrap_or(0);
-    LiveRequest::new(Platform::current(), None, Some((audio, index)), None, None)
+/// The request for the audio input alone, which runs when the video input fails to open. `None`
+/// when the input is gone.
+pub fn audio_only_request(devices: &Devices, audio: &AudioInput) -> Option<LiveRequest> {
+    let index = audio_index(devices, audio)?;
+    LiveRequest::new(Platform::current(), None, Some((audio, index)), None, None).ok()
 }
 
 #[derive(Debug)]

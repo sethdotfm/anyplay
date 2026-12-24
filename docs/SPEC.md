@@ -130,6 +130,8 @@ OPEN CAMERA opens the camera that the operator used last, or the first camera in
 
 AnyPlay opens the camera through libmpv with the device URL (`av://avfoundation:<video>:<audio>` on macOS, `av://dshow:video=<name>:audio=<name>` on Windows). The spike confirms the exact form and whether to address a device by name or by index. The player uses mpv's low-latency profile with no cache.
 
+macOS addresses a device by its place in the device list, and that place moves when another device comes or goes. So after a choice in the live input bar, after an answer to the system prompt, and before the audio input runs alone, AnyPlay reads the device lists again, finds the camera and the audio input by their unique ids, and then opens them. The window does not wait for this list, and close cancels the open. If the camera or its audio input is gone, or the list cannot be read, the session goes to Failed with "CAMERA DISCONNECTED".
+
 ### 5.2 Pairing
 
 A camera usually has no audio of its own, and its sound arrives on a separate audio input. The AUDIO IN selector shows every audio input and the choice "NO AUDIO". On the first open of a camera, AnyPlay selects the audio input whose name contains the camera name, or "NO AUDIO" if none matches. The operator can change the choice. AnyPlay remembers the last pairing for each camera name in the settings file.
@@ -482,7 +484,7 @@ If the drop has more than one file, AnyPlay uses the first and the top bar shows
 
 ### 7.11 Live input bar
 
-In live mode the timeline band holds the LIVE tag and three selectors: VIDEO IN (camera), MODE (frame size and frame rate) and AUDIO IN (audio input, with the choice "NO AUDIO"). A change of any selector closes the session and opens it again with the new choice. The device lists are read when a selector opens. If there is no camera, VIDEO IN shows "NO CAMERA FOUND". A long device name wraps to a second line in its selector and is not cut.
+In live mode the timeline band holds the LIVE tag and three selectors: VIDEO IN (camera), MODE (frame size and frame rate) and AUDIO IN (audio input, with the choice "NO AUDIO"). A change of any selector closes the session and opens it again with the new choice. The device lists are read when a selector opens, and again just before the open (section 5.1). If there is no camera, VIDEO IN shows "NO CAMERA FOUND". A long device name wraps to a second line in its selector and is not cut.
 
 - The MODE list holds only modes that open. A mode that only a compressed format offers is not in the list, because the raw capture of FFmpeg cannot open it. If no mode is known to open, the list keeps all of them. The list has no repeats, and 29.97 and 30 stay apart. The modes are grouped by aspect ratio, the group with the largest picture first. Inside a group the largest picture comes first, then the highest rate.
 - A mode that fails to open shows "CANNOT OPEN" and the mode, for example "CANNOT OPEN 1920X1080 30 FPS", over the camera name. It never shows "CANNOT PLAY THIS FILE" or the player's own text.

@@ -11,7 +11,7 @@ use crate::measure::{HeaderProbe, Measure, NoTools, Tools, Wake};
 use crate::photo::{PhotoHeader, PhotoReader};
 use crate::stream::{StreamCtx, StreamStats};
 use crate::transport::{Cmd, TimeBase, TransportState, snap_rate};
-use anyplay_capture::{Camera, Devices, Media, Mode, Pending, Permission, Requester};
+use anyplay_capture::{Camera, Devices, ListError, Media, Mode, Pending, Permission, Requester};
 use anyplay_meters::range::{Gated, RangeLoudness, Span};
 use anyplay_player::live::{LiveError, LiveRequest, Permissions};
 use anyplay_player::video_info::{LiveRate, VideoReport};
@@ -25,6 +25,7 @@ use anyplay_ui::model::{
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -238,10 +239,24 @@ struct Waiting {
     asked: Vec<(Media, Pending)>,
 }
 
+/// What opens once the second device list is in.
+enum Then {
+    Camera,
+    /// The audio input alone, after this failure of the video input.
+    AudioAlone(LiveError),
+}
+
+/// The device list just before an open, read on its own thread. Dropping it cancels the open.
+struct Listing {
+    list: Receiver<Result<Devices, ListError>>,
+    then: Then,
+}
+
 struct LiveCtx {
     capture: Arc<dyn Capture>,
     access: Arc<dyn Requester>,
     waiting: Option<Waiting>,
+    listing: Option<Listing>,
     factory: Option<LiveFactory>,
     /// As read when OPEN CAMERA ran or a selector opened: the bar's indexes point into it.
     devices: Devices,
@@ -449,6 +464,7 @@ impl Session {
                 capture: Arc::new(live::SystemCapture),
                 access: Arc::new(live::NoAccess),
                 waiting: None,
+                listing: None,
                 factory: None,
                 devices: live::empty_devices(),
                 current: None,
@@ -843,6 +859,7 @@ impl Session {
     fn release(&mut self) {
         self.range.clear();
         self.live.waiting = None;
+        self.live.listing = None;
         self.live.clock.stop();
         self.opened_at = None;
         // Dropping the probe and the jobs kills their children and waits for them.
@@ -984,6 +1001,7 @@ impl Session {
     pub fn poll(&mut self) -> bool {
         let mut changed = self.poll_info();
         changed |= self.poll_access();
+        changed |= self.poll_listing();
         changed |= self.cues.poll();
         changed |= self.poll_player();
         changed | self.check_opening(Instant::now())
@@ -1656,7 +1674,10 @@ impl Session {
             Some(sel) => {
                 let cam = self.live.devices.cameras[sel.camera].clone();
                 self.live.memory.remember_camera(&cam);
-                self.start_live(sel);
+                // The list is from a moment ago, so its places still hold.
+                if self.prepare_live(sel) {
+                    self.open_live(sel);
+                }
             }
             None => {
                 self.reset_for_open();
@@ -1713,11 +1734,18 @@ impl Session {
     /// Opens the audio input alone after the video input failed. The picture area keeps the
     /// failure, and the meters and the loudness run on the audio.
     fn fall_back_to_audio(&mut self, video_error: LiveError) {
-        let Some(audio) = self.live.current.as_ref().and_then(|c| c.audio.clone()) else {
-            return self.fail_live(video_error);
-        };
         self.release();
-        let Ok(request) = live::audio_only_request(&self.live.devices, &audio) else {
+        self.list_again(Then::AudioAlone(video_error));
+    }
+
+    fn open_audio_alone(&mut self, video_error: LiveError) {
+        let request = self
+            .live
+            .current
+            .as_ref()
+            .and_then(|c| c.audio.as_ref())
+            .and_then(|a| live::audio_only_request(&self.live.devices, a));
+        let Some(request) = request else {
             return self.fail_live(video_error);
         };
         let perms = live::permissions(&self.live.devices);
@@ -1739,6 +1767,59 @@ impl Session {
         }
     }
 
+    /// Reads the device lists again on another thread, then opens. The lists in use can be old:
+    /// a selector or the system prompt stays open as long as the operator needs.
+    fn list_again(&mut self, then: Then) {
+        let (tx, list) = channel();
+        let (capture, wake) = (self.live.capture.clone(), self.wake.clone());
+        // A thread that cannot start drops `tx`, which reads as a list that failed.
+        let _ = std::thread::Builder::new()
+            .name("anyplay-list".into())
+            .spawn(move || {
+                let _ = tx.send(capture.devices());
+                if let Some(wake) = wake {
+                    wake();
+                }
+            });
+        self.live.listing = Some(Listing { list, then });
+        self.state = State::Live(LiveState::Opening);
+    }
+
+    /// Opens the devices that were picked, at their places in the new list.
+    fn poll_listing(&mut self) -> bool {
+        let Some(listing) = self.live.listing.as_ref() else {
+            return false;
+        };
+        let list = match listing.list.try_recv() {
+            Ok(list) => list,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Err(ListError::Failed),
+        };
+        let Some(Listing { then, .. }) = self.live.listing.take() else {
+            return false;
+        };
+        // The access was checked before this list, and a prompt can have just changed it.
+        let perms = live::permissions(&self.live.devices);
+        self.live.devices = Devices {
+            camera_permission: perms.camera,
+            audio_permission: perms.audio,
+            ..list.unwrap_or_else(|_| live::empty_devices())
+        };
+        match then {
+            Then::AudioAlone(video_error) => self.open_audio_alone(video_error),
+            Then::Camera => {
+                let sel = self.live.current.as_ref().and_then(|c| {
+                    live::find_again(&self.live.devices, &c.camera, c.mode, c.audio.as_ref())
+                });
+                match sel {
+                    Some(sel) => self.open_live(sel),
+                    None => self.fail_live(LiveError::CameraDisconnected),
+                }
+            }
+        }
+        true
+    }
+
     /// What the player decided for the picture: size, pixel format and color.
     pub fn video_report(&self) -> Option<&VideoReport> {
         self.report.as_ref()
@@ -1749,30 +1830,40 @@ impl Session {
         self.live.video_fault.as_ref()
     }
 
+    /// Opens a selection of a list that can be old.
     fn start_live(&mut self, sel: Selection) {
-        self.reset_for_open();
-        self.live.video_fault = None;
+        if self.prepare_live(sel) {
+            self.list_again(Then::Camera);
+        }
+    }
+
+    fn set_current(&mut self, sel: Selection) {
         let devices = &self.live.devices;
         let camera = devices.cameras[sel.camera].clone();
-        let mode = camera.modes.get(sel.mode).copied();
-        let audio = sel.audio.and_then(|i| devices.audio_inputs.get(i)).cloned();
-        let request = live::request(devices, sel);
-        let perms = live::permissions(devices);
         self.live.current = Some(Current {
+            mode: camera.modes.get(sel.mode).copied(),
+            audio: sel.audio.and_then(|i| devices.audio_inputs.get(i)).cloned(),
             camera,
-            mode,
-            audio,
         });
+    }
+
+    /// Closes the session and checks the selection and the access. True when the open can go on.
+    fn prepare_live(&mut self, sel: Selection) -> bool {
+        self.reset_for_open();
+        self.live.video_fault = None;
+        self.set_current(sel);
+        let request = live::request(&self.live.devices, sel);
+        let perms = live::permissions(&self.live.devices);
         let request = match request {
             Ok(r) => r,
             Err(e) => {
                 self.state = State::Live(LiveState::Failed(e));
-                return;
+                return false;
             }
         };
         if let Some(e) = live::denied(request.wanted, perms) {
             self.state = State::Live(LiveState::Failed(e));
-            return;
+            return false;
         }
         let undecided = live::undecided(request.wanted, perms);
         if !undecided.is_empty() {
@@ -1784,8 +1875,20 @@ impl Session {
                 .collect();
             self.live.waiting = Some(Waiting { sel, asked });
             self.state = State::Live(LiveState::WaitingForAccess);
-            return;
+            return false;
         }
+        true
+    }
+
+    /// Makes the player. `sel` points into the lists as they are now.
+    fn open_live(&mut self, sel: Selection) {
+        self.set_current(sel);
+        let mode = self.live_mode();
+        let perms = live::permissions(&self.live.devices);
+        let request = match live::request(&self.live.devices, sel) {
+            Ok(r) => r,
+            Err(e) => return self.fail_live(e),
+        };
         let made = match self.live.factory.as_mut() {
             Some(make) => make(&request, perms),
             None => Err("no capture".to_owned()),
