@@ -274,7 +274,7 @@ The scale goes from 0 to -60 dBFS with marks at 0, -6, -12, -20, -30, -40 and -6
 
 ### 6.4 Meter source
 
-The meters read from the audio tap inside mpv's audio path (ADR 0004). All audio tracks merge into one stream, a measuring stage writes sample peak and RMS for each channel and loudness for each qualifying track to a pipe, and a later stage builds the outputs from the monitor pair, solo and mute. Each value carries its time. AnyPlay shows a value when mpv's audio position reaches that time, so the meters match what the operator hears. No value between two screen frames is lost: a peak that falls between frames still moves the peak hold and the CLIP badge. A pause and the end of the file keep the meters and the four loudness cells as they are.
+The meters read from the audio tap inside mpv's audio path (ADR 0004). All audio tracks merge into one stream, a measuring stage writes sample peak and RMS for each channel and loudness for each qualifying track to a pipe, and a later stage builds the outputs from the monitor pair, solo and mute. Each value carries its time. AnyPlay shows a value when mpv's audio position reaches that time, so the meters match what the operator hears. No value between two screen frames is lost: a peak that falls between frames still moves the peak hold and the CLIP badge. A pause and the end of the file keep the meters and the four loudness cells as they are. When the sound of a file ends before its picture, momentary loudness shows no value after 0.6 s and short-term loudness after 3.2 s, and the other two cells stay.
 
 If mpv has no audio output device, playback continues with a null output, the meters work, and the fault strip shows the caution "NO AUDIO OUTPUT".
 

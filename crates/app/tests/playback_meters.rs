@@ -128,6 +128,25 @@ fn loudness_after_a_seek_does_not_count_the_sound_before_it() {
 
 #[test]
 #[ignore = "long"]
+fn momentary_loudness_ends_with_the_sound() {
+    let tone = "aevalsrc='0.1*sin(1000*2*PI*t)':s=48000:d=2";
+    let mut r = Rig::av("short-sound.mkv", 9, tone, &[]);
+    r.command(Cmd::Play);
+    r.play_to(1.5);
+    assert!(r.loudness().momentary_lufs.is_some());
+    r.play_to(6.0);
+    let at = r.session.transport();
+    assert!(
+        at.playing && at.position < 8.5,
+        "not in the picture alone: {at:?}"
+    );
+    let shown = r.loudness();
+    assert!(shown.momentary_lufs.is_none_or(|l| l < -40.0), "{shown:?}");
+    assert!(shown.integrated_lufs.is_some(), "{shown:?}");
+}
+
+#[test]
+#[ignore = "long"]
 fn a_pause_keeps_the_loudness_cells() {
     let tone = "aevalsrc='0.1*sin(1000*2*PI*t)':s=48000:d=12";
     let mut r = Rig::av("pause.mkv", 12, tone, &["-ac", "2"]);

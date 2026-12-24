@@ -294,6 +294,11 @@ impl Default for LoudnessLane {
 }
 
 impl LoudnessLane {
+    /// After the last record of a sound, its windows are empty at these times. The rest of 0.1 s is
+    /// for records that come late.
+    const MOMENTARY_ENDS_S: f64 = 0.6;
+    const SHORT_TERM_ENDS_S: f64 = 3.2;
+
     fn clear(&mut self) {
         self.queue.clear();
         self.shown = None;
@@ -330,6 +335,15 @@ impl LoudnessLane {
             l.true_peak_dbtp = self.count.true_peak_dbtp;
             self.shown = Some(l);
             self.shown_pts = p;
+        }
+        // Infinity asks for all records at the end of the file, and is not a time.
+        if let Some(l) = self.shown.as_mut().filter(|_| pts.is_finite()) {
+            if pts > self.shown_pts + Self::MOMENTARY_ENDS_S {
+                l.momentary_lufs = f32::NEG_INFINITY;
+            }
+            if pts > self.shown_pts + Self::SHORT_TERM_ENDS_S {
+                l.short_term_lufs = f32::NEG_INFINITY;
+            }
         }
     }
 }
