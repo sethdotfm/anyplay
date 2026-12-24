@@ -34,7 +34,9 @@ Point at the top of a panel to show its grip, then drag the grip. You can also d
 - On an edge of the picture: the left, top, right or bottom.
 - Between two panels.
 - On a row of tabs: the panel becomes a tab there.
-- On the middle of the picture: the panel opens in its own window. Close that window to dock the panel again.
+- On the middle of the picture: the panel opens in its own window.
+
+To dock a panel from its own window, drag its grip onto the main window. Close the window to put the panel back where it was. The title bar only moves the window.
 
 NO ROOM means that the picture would become too small. The timeline and the alarms can move, but they always show in the main window. The timeline goes to the top or the bottom only. AnyPlay saves the layout. To hide a panel, or to go back to the start, see [WORKSPACE](settings.md#workspace).
 

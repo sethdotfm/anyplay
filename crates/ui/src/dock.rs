@@ -13,18 +13,27 @@ use crate::workspace::{
     Arranged, DockSide, Place, Placed, Target, Unit, Workspace, arrange, target_at,
 };
 use egui::{
-    Align2, CornerRadius, CursorIcon, Event, IconData, Key, LayerId, Modifiers, Order, Pos2, Rect,
-    Role, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, ViewportBuilder, ViewportClass,
-    ViewportCommand, ViewportId, WidgetInfo, pos2, vec2,
+    Align2, CornerRadius, CursorIcon, Event, IconData, Key, LayerId, Modifiers, Order,
+    PointerButton, Pos2, Rect, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
+    ViewportBuilder, ViewportClass, ViewportCommand, ViewportId, WidgetInfo, pos2, vec2,
 };
 use std::sync::Arc;
+
+/// The window that got the press. Only its input says where the pointer is and when it lets go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Main,
+    Floating,
+}
 
 /// A unit that the pointer holds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Drag {
     pub unit: Unit,
-    /// Kept, because the pointer has no position while it is outside the window on some systems.
+    /// In the points of the main window. Kept, because the pointer has no position while it is
+    /// outside the window on some systems.
     pub pointer: Pos2,
+    pub source: Source,
     /// The pointer let go. The drop waits one frame, so the main window gets its arrow cursor
     /// back before a new window opens under the pointer and takes the pointer away from it.
     pub released: bool,
@@ -35,9 +44,46 @@ impl Drag {
         Self {
             unit,
             pointer,
+            source: Source::Main,
             released: false,
         }
     }
+}
+
+/// A place in no window, so the drop changes nothing.
+const NOWHERE: Pos2 = pos2(-1.0e9, -1.0e9);
+
+/// Where a window is on the desktop, as egui gives it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowAt {
+    /// The corner of its content, in its own points.
+    pub origin: Pos2,
+    pub pixels_per_point: f32,
+}
+
+/// A point of one window in the points of another. macOS has one desktop in points for all its
+/// monitors. Windows and X11 have one in pixels, and each window divides it by its own scale.
+pub fn translate(p: Pos2, from: WindowAt, to: WindowAt, pixel_desktop: bool) -> Pos2 {
+    let desktop = from.origin + p.to_vec2();
+    let scale = if pixel_desktop {
+        from.pixels_per_point / to.pixels_per_point
+    } else {
+        1.0
+    };
+    (desktop.to_vec2() * scale - to.origin.to_vec2()).to_pos2()
+}
+
+#[cfg(target_os = "macos")]
+const PIXEL_DESKTOP: bool = false;
+#[cfg(not(target_os = "macos"))]
+const PIXEL_DESKTOP: bool = true;
+
+fn window_at(ui: &Ui) -> Option<WindowAt> {
+    let origin = ui.input(|i| i.viewport().inner_rect)?.min;
+    Some(WindowAt {
+        origin,
+        pixels_per_point: ui.ctx().pixels_per_point(),
+    })
 }
 
 /// The grip of a group with no strip. It is over the empty margin of the unit, clear of the drag
@@ -140,7 +186,7 @@ fn group(ui: &mut Ui, cx: &mut Cx, g: &Placed, enabled: bool) {
         Unit::Loudness => loudness::show(&mut child, cx, g.rect),
         Unit::Timeline | Unit::Tab(_) => {}
     }
-    grip(ui, cx, first, g.rect);
+    grip(ui, cx, first, g.rect, Source::Main);
 }
 
 /// Where the grip of a unit with no strip is.
@@ -163,14 +209,19 @@ pub fn grip_rect(unit: Unit, rect: Rect) -> Rect {
 
 /// Dots that move a unit. They show only while the pointer is over the unit, so the normal
 /// screen has nothing extra.
-pub fn grip(ui: &mut Ui, cx: &mut Cx, unit: Unit, rect: Rect) {
+pub fn grip(ui: &mut Ui, cx: &mut Cx, unit: Unit, rect: Rect, source: Source) {
     let at = grip_rect(unit, rect);
     let id = ui.scope_id().with(("grip", unit));
     let response = ui.interact(at, id, Sense::drag());
     response
         .widget_info(|| WidgetInfo::labeled(Role::Button, true, labels::move_unit(unit.label())));
-    if response.drag_started() {
-        cx.view.dock_drag = Some(Drag::new(unit, at.center()));
+    if response.drag_started_by(PointerButton::Primary) {
+        // Only a press on a tab has a tab to give back.
+        cx.view.front_before = None;
+        cx.view.dock_drag = Some(Drag {
+            source,
+            ..Drag::new(unit, at.center())
+        });
     }
     let near = ui.rect_contains_pointer(rect) && !ui.input(|i| i.pointer.any_down());
     let held = cx.view.dock_drag.is_some_and(|d| d.unit == unit);
@@ -341,27 +392,30 @@ fn after(cx: &Cx, window: Rect, unit: Unit, target: Target) -> Option<(Workspace
     })
 }
 
-/// Follows the drag of a unit: shows where it goes, and moves it when the pointer lets go.
+/// Follows the drag of a unit: shows where it goes, and moves it after the pointer let go. A
+/// floating window fills in the pointer of its own drag (`follow_drag`).
 pub fn drag(ui: &mut Ui, cx: &mut Cx, arranged: &Arranged, window: Rect) {
     let Some(mut drag) = cx.view.dock_drag else {
         return;
     };
     let drop = drag.released;
-    if !drop {
+    if !drop && drag.source == Source::Main {
         let (down, latest) = ui.input(|i| (i.pointer.primary_down(), i.pointer.latest_pos()));
         drag.pointer = latest.unwrap_or(drag.pointer);
         drag.released = !down;
     }
     cx.view.dock_drag = (!drop).then_some(drag);
     let Drag { unit, pointer, .. } = drag;
-    // The closed hand only inside the window: macOS leaves it there when the drag ends outside,
-    // and egui cannot set a cursor without the pointer.
-    let held = !drag.released && window.contains(pointer);
-    ui.ctx().set_cursor_icon(if held {
-        CursorIcon::Grabbing
-    } else {
-        CursorIcon::Default
-    });
+    if drag.source == Source::Main {
+        // The closed hand only inside this window: macOS leaves it there when the drag ends
+        // outside, and egui cannot set a cursor without the pointer.
+        let held = !drag.released && window.contains(pointer);
+        ui.ctx().set_cursor_icon(if held {
+            CursorIcon::Grabbing
+        } else {
+            CursorIcon::Default
+        });
+    }
     let plan = target_at(&cx.view.workspace, arranged, window, unit, pointer)
         .and_then(|t| after(cx, window, unit, t).map(|(w, a)| (t, w, a)));
     if !drop {
@@ -400,6 +454,10 @@ pub fn drag(ui: &mut Ui, cx: &mut Cx, arranged: &Arranged, window: Rect) {
     } else if let Unit::Tab(tab) = unit {
         cx.view.tab = tab;
         cx.view.tab_shown = tab;
+    }
+    if drag.source == Source::Floating {
+        ui.ctx()
+            .send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Focus);
     }
     cx.actions.push(Action::WorkspaceChanged);
 }
@@ -534,6 +592,7 @@ pub struct Floats {
     modifiers_held: bool,
     /// Egui time of the last move of a window that is not saved yet.
     moved_at: Option<f64>,
+    main: Option<WindowAt>,
 }
 
 impl Floats {
@@ -579,6 +638,13 @@ pub fn floats(ui: &mut Ui, cx: &mut Cx) {
         .retain(|(u, _)| floating.iter().any(|(f, _)| f == u));
     let ctx = ui.ctx().clone();
     let now = ui.input(|i| i.time);
+    cx.view.floats.main = window_at(ui);
+    // Its window closed under the pointer.
+    if cx.view.dock_drag.is_some_and(|d| {
+        d.source == Source::Floating && !floating.iter().any(|(u, _)| *u == d.unit)
+    }) {
+        cx.view.dock_drag = None;
+    }
     for (unit, rect) in floating {
         let opened = &mut cx.view.floats.opened;
         let first = match opened.iter().find(|(u, _)| *u == unit) {
@@ -651,6 +717,14 @@ fn float_window(
     };
     ui.painter()
         .rect_filled(rect, 0.0, theme::now().surface_raised);
+    let held = |d: Drag| d.source == Source::Floating && d.unit == unit;
+    // Before the keys go to the main window, so this Escape closes nothing there.
+    if cx.view.dock_drag.is_some_and(held)
+        && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+    {
+        cx.view.dock_drag = None;
+        ui.ctx().request_repaint_of(ViewportId::ROOT);
+    }
     let close_key = class != ViewportClass::EmbeddedWindow && take_keys(ui, &mut cx.view.floats);
     let enabled = cx.vm.session != Session::Empty;
     let mut child = unit_ui(ui, unit, true, rect, enabled);
@@ -658,11 +732,18 @@ fn float_window(
         Unit::Meters => meters::show(&mut child, cx, rect),
         Unit::Loudness => loudness::show(&mut child, cx, rect),
         Unit::Tab(tab) => {
-            let inner = rect.shrink2(vec2(theme::SPACE_5, theme::SPACE_4));
+            let mut inner = rect.shrink2(vec2(theme::SPACE_5, theme::SPACE_4));
+            // Clear of the grip.
+            inner.min.y += theme::SPACE_2;
             tabs::show_tab(&mut child, cx, tab, inner);
         }
         Unit::Alarms | Unit::Timeline => {}
     }
+    // Fullscreen has no docked units, so there is nowhere to drop.
+    if !(unit.always_shown() || cx.vm.fullscreen && enabled) {
+        grip(ui, cx, unit, rect, Source::Floating);
+    }
+    follow_drag(ui, cx, unit, rect, class);
     ui.input(|i| {
         let v = i.viewport();
         let normal = [v.minimized, v.maximized, v.fullscreen]
@@ -676,6 +757,37 @@ fn float_window(
             .map(|(outer, inner)| Rect::from_min_size(outer.min.round(), inner.size().round()));
         (v.close_requested() || close_key, at)
     })
+}
+
+/// The pointer of a drag that started in this window, for the main one. A drop needs the pointer
+/// outside this window: under it the operator does not see what is in the main window.
+fn follow_drag(ui: &Ui, cx: &mut Cx, unit: Unit, rect: Rect, class: ViewportClass) {
+    let Some(mut drag) = cx.view.dock_drag else {
+        return;
+    };
+    if drag.source != Source::Floating || drag.unit != unit || drag.released {
+        return;
+    }
+    let (down, latest) = ui.input(|i| (i.pointer.primary_down(), i.pointer.latest_pos()));
+    let inside = latest.is_some_and(|p| rect.contains(p));
+    if let Some(p) = latest {
+        let there = if class == ViewportClass::EmbeddedWindow {
+            Some(p)
+        } else {
+            window_at(ui)
+                .zip(cx.view.floats.main)
+                .map(|(from, to)| translate(p, from, to, PIXEL_DESKTOP))
+        };
+        drag.pointer = there.filter(|_| !inside).unwrap_or(NOWHERE);
+    }
+    drag.released = !down;
+    cx.view.dock_drag = Some(drag);
+    ui.ctx().set_cursor_icon(if down && inside {
+        CursorIcon::Grabbing
+    } else {
+        CursorIcon::Default
+    });
+    ui.ctx().request_repaint_of(ViewportId::ROOT);
 }
 
 /// Moves the key presses of a floating window to the main one, so every key works in both. A
@@ -786,7 +898,7 @@ pub fn timeline_band(ui: &mut Ui, cx: &mut Cx, arranged: &Arranged) {
     } else {
         divider(ui, band.left_top(), band.right_top());
     }
-    grip(ui, cx, Unit::Timeline, band);
+    grip(ui, cx, Unit::Timeline, band, Source::Main);
 }
 
 #[cfg(test)]
@@ -888,6 +1000,31 @@ mod tests {
             key(Key::Delete, false, none),
         ];
         assert!(forward(events, false).0.take_keys().is_empty());
+    }
+
+    #[test]
+    fn a_point_of_one_window_is_found_in_another() {
+        let at = |x, y, pixels_per_point| WindowAt {
+            origin: pos2(x, y),
+            pixels_per_point,
+        };
+        // macOS: one space in points, whatever the scale of each monitor.
+        let there = translate(
+            pos2(10.0, 20.0),
+            at(500.0, 100.0, 1.0),
+            at(100.0, 50.0, 2.0),
+            false,
+        );
+        assert_eq!(there, pos2(410.0, 70.0));
+        // Windows: the window at 150 % has its corner at pixel (3000, 300), the main window at
+        // 100 % at pixel (100, 50).
+        let there = translate(
+            pos2(10.0, 20.0),
+            at(2000.0, 200.0, 1.5),
+            at(100.0, 50.0, 1.0),
+            true,
+        );
+        assert_eq!(there, pos2(2915.0, 280.0));
     }
 
     #[test]

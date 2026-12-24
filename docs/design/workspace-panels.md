@@ -60,10 +60,17 @@ While the drag runs, an outline with the name of the unit shows the exact area t
 
 - A floating unit is an OS window of the same process (ADR 0007). It is an egui immediate viewport: it draws in the frame of the main window from the same view model.
 - Closing it, with its close button or Cmd+W, docks the unit again. Closing the main window closes them all.
+- It has the same grip as a docked unit. A drag of the grip onto the main window docks the unit where the outline shows. A release inside the floating window docks nothing, because there the operator sees that window, not what is under it.
 - Every key of the player works while a floating window has the focus. The window passes each key press to the main one. Cmd+W is the exception. While the operator types in a field, only the Cmd and Ctrl keys pass.
 - If its monitor is gone for 2 s, the unit docks again. macOS reports a window on no screen. On Windows, AnyPlay asks `MonitorFromRect`.
 - In fullscreen the floating windows stay. While METERS floats, the meter overlay is off.
 - A floating window is a normal window. It is not always on top.
+
+### Why a grip and not the title bar
+
+The system moves a window by its title bar, and winit 0.30 gives only `Moved` events for that drag. macOS sends no release, and Windows does not pass one on. A dock on a title bar drag would have to guess when the operator let go, or ask each system for the mouse buttons. It would also dock a window that the operator only wanted to put over the main one. So the title bar moves, and the grip docks.
+
+The grip drag starts in the floating window, which keeps getting the pointer until the release. `dock::translate` turns that pointer into a point of the main window from the two `inner_rect`s. On macOS all monitors share one space in points. On Windows the shared space is in pixels, so the scales of the two windows count.
 
 ## Saved form
 
@@ -101,5 +108,4 @@ The key `workspace` is in the section of each computer in `settings.json`, becau
 ## Later
 
 - More than one timeline or alarm list: `Unit` gets a number, and only `normalize` counts them.
-- Drag a floating window back into the main one. Now the operator closes it, or uses SETTINGS.
 - Named layouts.
