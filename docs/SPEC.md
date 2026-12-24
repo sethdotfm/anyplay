@@ -366,7 +366,7 @@ RESET clears the peak numbers, the clip lights, the fault marks for audio and th
 
 A press on the bar of a channel that shows a clip light resets that clip only: the light and its CH n CLIP alarm go. A press on a bar with no clip light does nothing. Shift with the press resets the clip light and the alarm of every channel, on any bar: it is the clip part of RESET, and it does not touch solo, mute, the routes, the loudness or the volume. The fault marks of the clips on the timeline stay until RESET. A channel with a clip light has hover text that says what the press does and that Shift does all.
 
-The volume fader's range is OFF to 0 dB in whole dB, with no gain above 0 dB. It sets the volume of the player after the meter tap, so the meters and the loudness cells read the same at any fader value. It is for listening only: it starts at 0 dB at every launch, it is not saved, and live input uses the same fader. The value shows in dB (`-12 dB`, or OFF at the left end). A double click on the fader goes back to 0 dB.
+The volume fader's range is OFF to 0 dB in whole dB, with no gain above 0 dB. It sets the volume of the player after the meter tap, so the meters and the loudness cells read the same at any fader value. It is for listening only: it starts at 0 dB at every launch, it is not saved, and live input uses the same fader. A camera, a stream, each reconnect of a stream and the audio input that runs alone all start at the value of the fader and with the BALLISTICS of the settings. The value shows in dB (`-12 dB`, or OFF at the left end). A double click on the fader goes back to 0 dB.
 
 Alt+1 to Alt+9 and Alt+0 (Option on macOS) toggle solo on channels 1 to 10. The plain number keys jump through the file (section 4.3).
 

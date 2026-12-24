@@ -1,10 +1,11 @@
 //! Streams in the session and the settings file (SPEC 5.8), with a fake player: no network.
 
 use anyplay_app::app::view_model;
-use anyplay_app::audio::{LiveClock, TimeOfDay};
+use anyplay_app::audio::{AudioCmd, LiveClock, TimeOfDay};
 use anyplay_app::session::{LiveState, PictureInfo, Player, PlayerEvent, Session, State};
 use anyplay_app::settings::{Persist, Store};
 use anyplay_app::stream::StreamStats;
+use anyplay_meters::model::Ballistics;
 use anyplay_player::live::LiveError;
 use anyplay_player::srt::SrtStats;
 use anyplay_stream::StreamSpec;
@@ -74,6 +75,8 @@ type Events = Rc<RefCell<Vec<PlayerEvent>>>;
 
 struct Fake {
     events: Events,
+    audio: Rc<RefCell<Vec<Vec<String>>>>,
+    id: usize,
     stats: Option<StreamStats>,
 }
 
@@ -90,6 +93,9 @@ impl Player for Fake {
     fn stream_stats(&self) -> Option<StreamStats> {
         self.stats.clone()
     }
+    fn audio_command(&mut self, cmd: AudioCmd) {
+        self.audio.borrow_mut()[self.id].push(format!("{cmd:?}"));
+    }
     fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
         None
     }
@@ -99,6 +105,8 @@ struct Rig {
     session: Session,
     day: Day,
     events: Events,
+    /// The audio commands that each player got.
+    audio: Rc<RefCell<Vec<Vec<String>>>>,
     made: Rc<RefCell<Vec<String>>>,
     /// The factory fails while this is set, as a connect to a stopped sender does.
     refuse: Rc<RefCell<bool>>,
@@ -110,6 +118,8 @@ fn rig(stats: Option<StreamStats>) -> Rig {
     let made: Rc<RefCell<Vec<String>>> = Rc::default();
     let refuse = Rc::new(RefCell::new(false));
     let (e, m, r) = (events.clone(), made.clone(), refuse.clone());
+    let audio: Rc<RefCell<Vec<Vec<String>>>> = Rc::default();
+    let a = audio.clone();
     let session = Session::new(Box::new(|| Err("no file player".into())))
         .with_live_clock(LiveClock::new(Box::new(day.clone())))
         .with_streams(Box::new(move |spec: &StreamSpec| {
@@ -117,8 +127,11 @@ fn rig(stats: Option<StreamStats>) -> Rig {
             if *r.borrow() {
                 return Err("connection refused".into());
             }
+            a.borrow_mut().push(Vec::new());
             Ok(Box::new(Fake {
                 events: e.clone(),
+                audio: a.clone(),
+                id: a.borrow().len() - 1,
                 stats: stats.clone(),
             }) as Box<dyn Player>)
         }));
@@ -126,6 +139,7 @@ fn rig(stats: Option<StreamStats>) -> Rig {
         session,
         day,
         events,
+        audio,
         made,
         refuse,
     }
@@ -224,6 +238,20 @@ fn dropout_raises_no_signal_with_its_time_range() {
 
     r.session.close();
     assert!(view_model(&mut r.session, false).stream.is_none());
+}
+
+#[test]
+fn stream_and_its_reconnect_keep_the_fader_and_the_ballistics() {
+    let mut r = rig(None);
+    r.session.set_volume(-60.0);
+    r.session.set_ballistics(Ballistics::Vu);
+    let t0 = Instant::now();
+    r.session.open_stream(srt_with_passphrase());
+    r.send(PlayerEvent::FirstFrame);
+    r.send(PlayerEvent::LiveFailed(LiveError::CameraDisconnected));
+    r.session.poll_stream(t0 + Duration::from_secs(8));
+    let want = ["SetBallistics(Vu)", "SetVolume(-60.0)"];
+    assert_eq!(*r.audio.borrow(), [want, want], "one list for each player");
 }
 
 #[test]

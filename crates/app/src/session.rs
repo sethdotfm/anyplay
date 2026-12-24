@@ -1729,7 +1729,7 @@ impl Session {
             made.and_then(|mut player| player.load(Path::new(&request.url)).map(|()| player));
         match loaded {
             Ok(player) => {
-                self.player = Some(player);
+                self.install(player);
                 self.opened_at = Some(Instant::now());
                 self.live.video_fault = Some(video_error);
                 self.state = State::Live(LiveState::Opening);
@@ -1881,7 +1881,7 @@ impl Session {
         };
         match made {
             Ok(player) => {
-                self.player = Some(player);
+                self.install(player);
                 self.opened_at = Some(Instant::now());
                 self.state = State::Live(LiveState::Opening);
             }

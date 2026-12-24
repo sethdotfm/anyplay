@@ -1,10 +1,12 @@
 use anyplay_app::app::view_model;
+use anyplay_app::audio::AudioCmd;
 use anyplay_app::live::{Capture, Memory, Selection, Watch, choose, mode_text, resolve};
 use anyplay_app::session::{LiveState, PictureInfo, Player, PlayerEvent, Session, State};
 use anyplay_capture::url::Platform;
 use anyplay_capture::{
     AudioInput, Camera, Devices, ListError, Media, Mode, Pending, Permission, Requester,
 };
+use anyplay_meters::model::Ballistics;
 use anyplay_player::live::{LiveError, LiveRequest, Permissions, Wanted};
 use anyplay_player::{EndReason, Event, LogLevel, LogLine};
 use anyplay_ui::model::{AccessWait, FaultKind, Session as UiSession};
@@ -110,6 +112,11 @@ impl Player for Fake {
     }
     fn picture(&self) -> Option<PictureInfo> {
         None
+    }
+    fn audio_command(&mut self, cmd: AudioCmd) {
+        self.log
+            .borrow_mut()
+            .push(format!("audio#{} {cmd:?}", self.id));
     }
     fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
         self.log.borrow_mut().push(format!("release#{}", self.id));
@@ -960,6 +967,25 @@ fn failed_video_leaves_audio_running() {
     assert_eq!(reason, "Alpha");
     assert!(!fault.label().to_lowercase().contains("file"));
     assert!(vm.faults.iter().any(|f| f.kind == fault.kind));
+}
+
+#[test]
+fn audio_only_fallback_keeps_the_fader_and_the_ballistics() {
+    let mut r = rig(devices(&["Alpha"], &["Alpha"]));
+    r.session.set_volume(-60.0);
+    r.session.set_ballistics(Ballistics::Vu);
+    r.session.open_camera();
+    failed_open(&mut r);
+    let of = |id: usize| -> Vec<String> {
+        let tag = format!("audio#{id} ");
+        let log = r.log.borrow();
+        log.iter()
+            .filter_map(|l| l.strip_prefix(&tag))
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(of(1), ["SetBallistics(Vu)", "SetVolume(-60.0)"]);
+    assert_eq!(of(2), of(1), "the player of the audio alone");
 }
 
 #[test]
