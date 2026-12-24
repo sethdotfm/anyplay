@@ -3,13 +3,22 @@
 #![allow(dead_code)]
 
 use super::common::*;
-use anyplay_player::Transport;
+use anyplay_player::{RingLink, Transport};
 use std::time::{Duration, Instant};
 
 pub struct Rig {
     pub h: sw::Harness,
     pub t: Transport,
     pub clock: Instant,
+    pub ring: Option<Kept>,
+}
+
+/// The renderer's side of a ring, with software pictures in place of textures.
+pub struct Kept {
+    pub link: RingLink,
+    pictures: Vec<Vec<u8>>,
+    /// The picture on screen while the ring is on.
+    pub screen: Vec<u8>,
 }
 
 impl Rig {
@@ -22,6 +31,7 @@ impl Rig {
             h,
             t,
             clock: Instant::now(),
+            ring: None,
         }
     }
 
@@ -127,14 +137,50 @@ impl Draws {
 impl Rig {
     /// One UI update: events, a draw if one is due, the tick. Returns true on a new picture.
     pub fn pump_drew(&mut self) -> bool {
-        let drew = self.h.service();
+        // With the ring on, the app's order: the tick asks, then the paint draws and copies.
+        let ring = self.ring.as_ref().is_some_and(|k| k.link.active());
+        let mut drew = !ring && self.h.service();
         while let Some(ev) = self.h.core.next_event(Duration::ZERO) {
             let now = self.now();
             self.t.on_event(&self.h.core, &ev, now).unwrap();
         }
         let now = self.now();
         self.t.tick(&self.h.core, now).unwrap();
+        if ring && let Some(k) = self.ring.as_mut() {
+            let (_, new) = self.h.service_new();
+            if let Some(slot) = k.link.take_capture(new) {
+                k.pictures
+                    .resize(k.pictures.len().max(slot + 1), Vec::new());
+                k.pictures[slot] = self.h.last_picture().to_vec();
+            }
+            if let Some(slot) = k.link.shown()
+                && k.pictures[slot] != k.screen
+            {
+                k.screen.clone_from(&k.pictures[slot]);
+                drew = true;
+            }
+        }
         drew
+    }
+
+    /// With the ring on, mpv's own picture is ahead of the one on screen.
+    fn on_screen(&self) -> &[u8] {
+        match &self.ring {
+            Some(k) if k.link.active() => &k.screen,
+            _ => self.h.picture(),
+        }
+    }
+
+    /// Lets a backward play keep pictures, as the app's surface does.
+    pub fn keep_pictures(&mut self, slots: usize) {
+        let link = RingLink::default();
+        link.set_slots(slots);
+        self.t.set_ring_link(link.clone());
+        self.ring = Some(Kept {
+            link,
+            pictures: Vec::new(),
+            screen: Vec::new(),
+        });
     }
 
     /// The pointer crosses the whole file in `secs`, 60 updates a second, then lifts. Returns the
@@ -199,8 +245,8 @@ impl Rig {
         let mut draws = Vec::new();
         let mut last = Vec::new();
         while start.elapsed().as_secs_f64() < secs {
-            if self.pump_drew() && last != self.h.picture() {
-                last = self.h.picture().to_vec();
+            if self.pump_drew() && last != self.on_screen() {
+                last = self.on_screen().to_vec();
                 draws.push(start.elapsed().as_secs_f64());
             }
             std::thread::sleep(Duration::from_micros(8_000));
