@@ -28,7 +28,10 @@ anyplay-scopes = { path = "../scopes" }
 anyplay-player = { path = "../player" }
 anyplay-stream = { path = "../stream" }
 anyplay-ui = { path = "../ui" }
-eframe = { version = "0.38", default-features = false, features = ["glow"] }
+# `links` opens HELP and the download links of SETTINGS in the browser. Without it a press does nothing.
+eframe = { version = "0.38", default-features = false, features = ["glow", "links"] }
+# The file address of the bundled documentation. Already in the tree through eframe's `links`.
+url = "2"
 # Native open dialog. Both target OSes use the system dialog; no extra backend is pulled in.
 rfd = { version = "0.15", default-features = false }
 # The settings file and the audio device list of mpv are JSON.
