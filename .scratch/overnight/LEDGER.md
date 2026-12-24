@@ -15,8 +15,8 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #169 | panels | running | claude/confident-franklin-jq8ti9 | PR 234 is open; reviewed, waits for CI. Follow-ups in #266 |
 | #180 | site | merged | claude/trusting-brahmagupta-q68kkj | PR 193 merged. Owner: SPEC 6.2 and the code disagree on the TRUE PEAK limit |
 | #181 | site | running | claude/gallant-wright-n67n42 | PR 192 is open; reviewed; the MIT license and page.html are in |
-| #182 | plugins | running |  | in sethdotfm/anyplay-decklink |
-| #183 | plugins | running |  | in sethdotfm/anyplay-ndi |
+| #182 | plugins | merged | claude/amazing-volta-pmhcwi | PR 2 of anyplay-decklink is open, CI run green; the SDK build and a real card are not proven |
+| #183 | plugins | merged | claude/admiring-fermat-7kxtq8 | PR 2 of anyplay-ndi is open, CI run green; the SDK build is not proven |
 | #185 | quality | merged |  | report only; closing summary posted |
 | #186 | quality | running |  |  |
 | #187 | quality | running |  |  |
@@ -110,10 +110,10 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #278 | findings | running | claude/overnight-fix-j | fixer J, commit 268 |
 | #279 | findings | running | claude/overnight-fix-j | fixer J, commit 269 |
 | #277 | findings | running | claude/brave-volta-lj7deg-b2 | PR 282 |
-| #283 | findings | todo |  | fixer after the running ones |
-| #284 | findings | todo |  | confirmed by the orchestrator; fixer next |
+| #283 | findings | running | claude/overnight-fix-k | fixer K, commit 371 |
+| #284 | findings | running | claude/overnight-fix-k | fixer K, commit 370 |
 | #285 | findings | deferred |  | SPEC must say which channels |
 | #286 | findings | running | claude/overnight-fix-i | with #270 and #276 |
-| #287 | findings | todo |  |  |
+| #287 | findings | running | claude/overnight-fix-k | fixer K, commit 372 |
 | #289 | findings | deferred |  | new message, design |
 | #290 | findings | deferred |  | small points for the owner |
