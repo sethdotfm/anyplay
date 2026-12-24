@@ -3,6 +3,7 @@
 
 use crate::labels;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Session {
@@ -802,16 +803,18 @@ pub struct Cue {
 /// The cues of one track in time order. Shared, and equal only to itself: a file can have
 /// thousands of cues, and a view model is compared and cloned each frame.
 #[derive(Clone, Debug)]
-pub struct Cues(Arc<[Cue]>);
+pub struct Cues(Arc<[Cue]>, usize);
 
 impl Cues {
     pub fn new(cues: Vec<Cue>) -> Self {
-        Self(cues.into())
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        Self(cues.into(), NEXT.fetch_add(1, Ordering::Relaxed))
     }
 
-    /// Changes with the list, for state that belongs to one list.
+    /// Changes with the list, for state that belongs to one list. Not the address, which a later
+    /// list can get again.
     pub fn id(&self) -> usize {
-        self.0.as_ptr() as usize
+        self.1
     }
 }
 

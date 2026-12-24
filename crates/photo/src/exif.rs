@@ -181,11 +181,11 @@ pub fn parse(b: &[u8]) -> Result<Exif, ExifError> {
     if let Some(at) = exif_at {
         for e in entries(&r, at as usize)? {
             match e.tag {
-                EXPOSURE_TIME => out.exposure_s = rational(&r, &e)?,
-                F_NUMBER => out.f_number = rational(&r, &e)?,
+                EXPOSURE_TIME => out.exposure_s = rational(&r, &e)?.filter(|v| *v > 0.0),
+                F_NUMBER => out.f_number = rational(&r, &e)?.filter(|v| *v > 0.0),
                 ISO => out.iso = integer(&r, &e)?,
                 DATE_TIME_ORIGINAL => out.capture_time = ascii(&r, &e)?,
-                FOCAL_LENGTH => out.focal_mm = rational(&r, &e)?,
+                FOCAL_LENGTH => out.focal_mm = rational(&r, &e)?.filter(|v| *v > 0.0),
                 LENS_MODEL => out.lens = ascii(&r, &e)?,
                 _ => {}
             }

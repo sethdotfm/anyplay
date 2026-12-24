@@ -191,7 +191,10 @@ impl RealTools {
         if let Some(d) = duration_s.filter(|d| *d > 2.0) {
             args.extend(["-ss".into(), format!("{:.3}", d / 2.0).into()]);
         }
-        args.extend(["-i".into(), file.into()]);
+        // In the frame that the header gives, so a turned clip has no false bars.
+        args.push("-noautorotate".into());
+        // The first picture track, without cover art.
+        args.extend(["-i".into(), file.into(), "-map".into(), "0:V:0".into()]);
         args.extend(
             [
                 "-an",
@@ -335,6 +338,8 @@ pub fn audio_tracks(media: &MediaInfo) -> Vec<AudioTrack> {
         // Numbered before the filter, as mpv numbers `aid` and as `TrackFacts::of` counts.
         .enumerate()
         .filter_map(|(i, t)| Some((i, t.audio()?)))
+        // A transport stream can have a track whose channels are not known. The graph refuses it.
+        .filter(|(_, a)| a.channels > 0)
         .map(|(i, a)| AudioTrack {
             aid: i as u32 + 1,
             channels: a.channels,

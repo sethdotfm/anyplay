@@ -573,3 +573,26 @@ fn locate_tools_in_this_checkout_finds_the_one_on_path_or_the_bundled_one() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_long_tag_does_not_cost_the_header() {
+    let dir = scratch("long-tag");
+    // Song words or an edit history in a tag give one line of JSON over 64 KiB.
+    let tag = "x".repeat(70_000);
+    std::fs::write(
+        dir.join("out.json"),
+        format!(r#"{{"streams":[],"format":{{"format_name":"mov","tags":{{"title":"{tag}"}}}}}}"#),
+    )
+    .unwrap();
+    let tool = fake::tool(
+        &dir,
+        "long_ffprobe",
+        &format!("cat '{}'", dir.join("out.json").display()),
+    );
+    let file = dir.join("a.mov");
+    std::fs::write(&file, b"x").unwrap();
+    let got = probe_header(&tool, &file);
+    assert!(got.is_ok(), "{:?}", got.err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -386,3 +386,117 @@ fn audio_over_time_matches_the_scan_totals() {
     assert!(top >= s.sources[0].integrated_lufs - 0.5, "{top}");
     assert_eq!(live_children(), 0);
 }
+
+/// A file that the full ffmpeg makes, in its own folder.
+fn made(name: &str, args: &[&str]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("anyplay-made-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(name);
+    let ok = Command::new(reference_ffmpeg())
+        .args(["-nostdin", "-hide_banner", "-v", "error", "-y"])
+        .args(args)
+        .arg(&file)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "ffmpeg could not make {name}");
+    file
+}
+
+#[test]
+#[ignore = "long"]
+fn scan_of_a_track_with_more_than_32_channels_gives_the_first_32() {
+    let _lock = serial();
+    let mix = format!(
+        "sine=duration=1:sample_rate=48000,pan=33C|{}",
+        (0..33)
+            .map(|c| format!("c{c}=c0"))
+            .collect::<Vec<_>>()
+            .join("|")
+    );
+    let file = made(
+        "ch33.wav",
+        &["-f", "lavfi", "-i", &mix, "-c:a", "pcm_s16le"],
+    );
+    let s = scan(&request(file, vec![track(1, 33, false)], 1.0));
+    assert_eq!(s.channels.len(), 32);
+    assert!(s.channels.iter().all(|c| c.has_signal));
+}
+
+/// Two camera layouts: mono tracks tagged with their speaker, and a mono track before a stereo one.
+#[test]
+#[ignore = "long"]
+fn scan_keeps_the_track_order_whatever_the_speaker_names() {
+    let _lock = serial();
+    // Each track has its own level, 10 dB apart, so a swap shows.
+    let tone = |db: u32, layout: &str| {
+        let sides = if layout == "stereo" {
+            "c0=c0|c1=c0"
+        } else {
+            "c0=c0"
+        };
+        // The sine source has a peak of 1/8.
+        format!("sine=duration=2:sample_rate=48000,volume=8,volume=-{db}dB,pan={layout}|{sides}")
+    };
+    let make = |name: &str, layouts: &[&str]| {
+        let graph: Vec<String> = layouts
+            .iter()
+            .enumerate()
+            .map(|(i, l)| format!("{}[t{i}]", tone(10 * (i as u32 + 1), l)))
+            .collect();
+        let graph = graph.join(";");
+        let maps: Vec<String> = (0..layouts.len()).map(|i| format!("[t{i}]")).collect();
+        let mut args = vec!["-filter_complex", graph.as_str()];
+        for m in &maps {
+            args.extend(["-map", m.as_str()]);
+        }
+        args.extend(["-c:a", "pcm_s16le"]);
+        made(name, &args)
+    };
+    let peaks = |file, tracks| -> Vec<i32> {
+        scan(&request(file, tracks, 2.0))
+            .channels
+            .iter()
+            .map(|c| c.peak_db.round() as i32)
+            .collect()
+    };
+    let file = make("speakers.mov", &["FC", "FR", "FL"]);
+    let mono = (1..=3).map(|a| track(a, 1, false)).collect();
+    assert_eq!(peaks(file, mono), [-10, -20, -30]);
+    let file = make("mono_first.mov", &["mono", "stereo"]);
+    let mixed = vec![track(1, 1, false), track(2, 2, true)];
+    assert_eq!(peaks(file, mixed), [-10, -20, -20]);
+}
+
+#[test]
+#[ignore = "long"]
+fn peak_series_keeps_its_time_after_a_hole_in_the_audio() {
+    let _lock = serial();
+    // The sound from 2 s to 5 s is not in the file. The loud part starts at 7 s.
+    let file = made(
+        "hole.mkv",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc='if(lt(t,7),0.01,0.99)*sin(2*PI*440*t)':d=8:s=48000,pan=stereo|c0=c0|c1=c0",
+            "-af",
+            "aselect='not(between(t,2,5))'",
+            "-c:a",
+            "pcm_s16le",
+        ],
+    );
+    let s = scan(&request(file, vec![track(1, 2, true)], 8.0));
+    let first_over = |p: &anyplay_meters::scan::Series, limit: f32| {
+        let i = p.values.iter().position(|v| *v > limit).expect("loud part");
+        p.start_s + i as f64 * p.step_s
+    };
+    let peak = first_over(&s.series.peaks[0], -1.0);
+    assert!((peak - 7.0).abs() < 0.3, "the peak is at {peak:.2} s");
+    // The momentary value looks back 0.4 s.
+    let loudness = first_over(&s.series.momentary[0].1, -12.0);
+    assert!(
+        (loudness - 7.2).abs() < 0.3,
+        "the loudness is at {loudness:.2} s"
+    );
+}

@@ -507,9 +507,19 @@ fn read_levels(path: &Path) -> io::Result<(Vec<ChannelScan>, Vec<ClipRun>, bool)
     Ok((channels, clips, truncated))
 }
 
+/// Steps with no value between the last frame and this one: lost records, or a hole in the times.
+fn missing_steps(f: &crate::parse::TapFrame, last: u64, last_pts: f64, step: f64) -> u64 {
+    const MOST: f64 = 864_000.0;
+    let by_time = ((f.pts_time - last_pts) / step).round() - 1.0;
+    f.frame
+        .saturating_sub(last + 1)
+        .max(by_time.clamp(0.0, MOST) as u64)
+}
+
 /// The sample peak of each channel in each frame of the levels file.
 fn read_peak_series(path: &Path) -> io::Result<Vec<Series>> {
     let mut cols: Vec<Vec<f32>> = Vec::new();
+    let mut known = false;
     let mut prev: Option<(u64, f64)> = None;
     let mut first = None;
     let mut step = DEFAULT_FRAME_S;
@@ -517,10 +527,12 @@ fn read_peak_series(path: &Path) -> io::Result<Vec<Series>> {
         if let Some((n, p)) = prev
             && f.frame == n + 1
             && f.pts_time > p
+            && (!known || f.pts_time - p < 1.5 * step)
         {
+            known = true;
             step = f.pts_time - p;
         }
-        let gap = prev.map_or(0, |(n, _)| f.frame.saturating_sub(n + 1));
+        let gap = prev.map_or(0, |(n, p)| missing_steps(f, n, p, step));
         prev = Some((f.frame, f.pts_time));
         first.get_or_insert(f.pts_time);
         let levels = f.channels();
@@ -553,6 +565,7 @@ fn read_momentary(path: &Path, source: LoudnessSource) -> io::Result<Series> {
         step_s: DEFAULT_FRAME_S,
         ..Series::default()
     };
+    let mut known = false;
     let mut prev: Option<(u64, f64)> = None;
     let mut first = true;
     parse_file(path, Some(source), |f| {
@@ -560,10 +573,12 @@ fn read_momentary(path: &Path, source: LoudnessSource) -> io::Result<Series> {
         if let Some((n, p)) = prev
             && f.frame == n + 1
             && f.pts_time > p
+            && (!known || f.pts_time - p < 1.5 * out.step_s)
         {
+            known = true;
             out.step_s = f.pts_time - p;
         }
-        let gap = prev.map_or(0, |(n, _)| f.frame.saturating_sub(n + 1));
+        let gap = prev.map_or(0, |(n, p)| missing_steps(f, n, p, out.step_s));
         prev = Some((f.frame, f.pts_time));
         if first {
             out.start_s = f.pts_time;
@@ -736,7 +751,7 @@ mod tests {
             g.starts_with("[0:a:0]asplit[a1][b1];[b1]ebur128=metadata=1:peak=true,"),
             "{g}"
         );
-        assert!(g.contains("[a1][0:a:1][0:a:2]amerge=inputs=3,asplit=3[ao][t][p];[p]pan=stereo|c0=c2|c1=c3,ebur128"), "{g}");
+        assert!(g.contains("[0:a:1]pan=FL|c0=c0[m2];[0:a:2]pan=FL|c0=c0[m3];[a1][m2][m3]amerge=inputs=3,asplit=3[ao][t][p];[p]pan=stereo|c0=c2|c1=c3,ebur128"), "{g}");
         assert!(g.contains("[t]asetnsamples=n=4800:p=0,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,"), "{g}");
         assert!(g.ends_with(",anullsink"));
         assert_eq!(p.track_files.len(), 1);
