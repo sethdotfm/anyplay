@@ -531,6 +531,18 @@ fn entry_names_its_channel_set() {
 }
 
 #[test]
+fn entry_gives_its_count_only_above_one() {
+    let vm = with_occurrences(Vec::new());
+    for (count, want) in [(1, None), (2, Some(labels::times_first(2)))] {
+        let o = Occurrence {
+            count,
+            ..clip(2, 5.0)
+        };
+        assert_eq!(alarm_sidebar::occurrence_entry(&vm, &o).count, want);
+    }
+}
+
+#[test]
 fn slow_decode_hint_gives_both_rates_whatever_the_setting() {
     for hardware_decode in [true, false] {
         let mut vm = drops_with_setting(hardware_decode, None);
