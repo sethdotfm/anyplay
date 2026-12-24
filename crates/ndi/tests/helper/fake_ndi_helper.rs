@@ -1,6 +1,7 @@
 //! A stand-in for `anyplay-ndi` that speaks the NDI messages without a network.
 //! Flags: `--major N`, `--no-runtime`, `--no-hello`, `--no-sources`, `--timecode`, `--hx`,
-//! `--noise`, `--error`, `--format-change`, `--sources-on-open`. It answers nothing until AnyPlay says hello.
+//! `--noise`, `--error`, `--format-change`, `--sources-on-open`,
+//! `--change-before-sources`. It answers nothing until AnyPlay says hello.
 
 use anyplay_ndi_client::protocol::*;
 use std::io::{BufRead, Write};
@@ -70,6 +71,17 @@ fn main() {
             Message::Hello { app, .. } => greeted = app.is_some(),
             _ if !greeted => {}
             Message::ListSources if has("--sources-on-open") => {}
+            Message::ListSources if has("--change-before-sources") => {
+                // 10:00:00 and a half second, at the new rate of 50 fps.
+                let format = Format {
+                    fps_num: 50,
+                    ..format
+                };
+                send(&mut out, &Message::Format { format });
+                let ticks = 360_005_000_000;
+                send(&mut out, &Message::Timecode { ticks });
+                send(&mut out, &Message::Sources { sources: sources() });
+            }
             Message::OpenSource { .. } if has("--error") => send(
                 &mut out,
                 &Message::Error {

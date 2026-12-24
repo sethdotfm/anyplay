@@ -1,6 +1,6 @@
 //! The helper process: start it through `anyplay-jobs`, check the version, talk over the pipe.
 
-use crate::protocol::{DeviceInfo, Message, PROTOCOL_VERSION, Version, decode, encode};
+use crate::protocol::{DeviceInfo, MAX_LINE, Message, PROTOCOL_VERSION, Version, decode, encode};
 use anyplay_jobs::ChildGuard;
 use anyplay_probe::Timecode;
 use std::collections::VecDeque;
@@ -79,15 +79,12 @@ impl Helper {
         std::thread::Builder::new()
             .name("decklink-pipe".into())
             .spawn(move || {
-                for line in BufReader::new(stdout).lines() {
-                    let sent = match line {
-                        Ok(line) => tx.send(decode(&line)),
-                        Err(e) => tx.send(Err(e.to_string())),
-                    };
-                    if sent.is_err() {
-                        return;
-                    }
-                }
+                read_lines(stdout, |line| {
+                    let message = std::str::from_utf8(line)
+                        .map_err(|e| e.to_string())
+                        .and_then(decode);
+                    tx.send(message).is_ok()
+                });
             })
             .map_err(HelperError::Spawn)?;
         let mut helper = Self {
@@ -195,7 +192,8 @@ impl Helper {
     }
 
     /// Reads messages for up to `timeout` or until `done` is true. The RP 188 timecode goes to
-    /// `clock`. Other messages stay in the queue for `wait_for`.
+    /// `clock`, first those that came while a call waited. Other messages stay in the queue for
+    /// `wait_for`.
     pub fn pump<C: LiveClock>(
         &mut self,
         clock: &mut C,
@@ -203,9 +201,14 @@ impl Helper {
         done: impl Fn(&C) -> bool,
     ) {
         let deadline = Instant::now() + timeout;
+        let mut waiting = std::mem::take(&mut self.pending);
         while !done(clock) {
             let left = deadline.saturating_duration_since(Instant::now());
-            match self.rx.recv_timeout(left) {
+            let next = match waiting.pop_front() {
+                Some(m) => Ok(Ok(m)),
+                None => self.rx.recv_timeout(left),
+            };
+            match next {
                 Ok(Ok(Message::Timecode {
                     hours,
                     minutes,
@@ -221,9 +224,10 @@ impl Helper {
                 }),
                 Ok(Ok(m)) => self.pending.push_back(m),
                 Ok(Err(_)) => {}
-                Err(_) => return,
+                Err(_) => break,
             }
         }
+        self.pending.append(&mut waiting);
     }
 }
 
@@ -240,20 +244,67 @@ impl Drop for Helper {
     }
 }
 
+/// Calls `f` with each line until the end, a read error, or `f` returns false. A line over
+/// `MAX_LINE` comes cut to one byte more, which `decode` refuses, and its rest is not kept.
+pub fn read_lines(reader: impl Read, mut f: impl FnMut(&[u8]) -> bool) {
+    let mut reader = BufReader::new(reader);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let limit = MAX_LINE as u64 + 1;
+        match reader.by_ref().take(limit).read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        if line.last() == Some(&b'\n') {
+            line.pop();
+        } else if line.len() > MAX_LINE && reader.skip_until(b'\n').is_err() {
+            return;
+        }
+        if !f(&line) {
+            return;
+        }
+    }
+}
+
 fn keep_last_line(stderr: impl Read + Send + 'static, tail: Arc<Mutex<String>>) {
     let _ = std::thread::Builder::new()
         .name("decklink-log".into())
         .spawn(move || {
             // Bytes, not `lines`: Windows gives system messages in the ANSI code page, and one line
             // that is not UTF-8 must not end the log.
-            for line in BufReader::new(stderr).split(b'\n').map_while(Result::ok) {
-                let line = String::from_utf8_lossy(&line);
+            read_lines(stderr, |line| {
+                let line = String::from_utf8_lossy(line);
                 let line = line.trim_end();
                 if !line.trim_start().is_empty()
                     && let Ok(mut t) = tail.lock()
                 {
                     *t = line.to_owned();
                 }
-            }
+                true
+            });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_with_no_end_takes_no_more_memory_than_the_limit() {
+        let input = std::io::repeat(b'x')
+            .take(40 * MAX_LINE as u64)
+            .chain(&b"\nnext\n"[..])
+            .chain(std::io::repeat(b'y').take(MAX_LINE as u64))
+            .chain(&b"\nlast"[..]);
+        let mut lines = Vec::new();
+        read_lines(input, |l| {
+            lines.push(l.to_vec());
+            true
+        });
+        let sizes: Vec<usize> = lines.iter().map(Vec::len).collect();
+        assert_eq!(sizes, [MAX_LINE + 1, 4, MAX_LINE, 4]);
+        assert!(decode(std::str::from_utf8(&lines[0]).unwrap()).is_err());
+        assert_eq!((&lines[1][..], &lines[3][..]), (&b"next"[..], &b"last"[..]));
+    }
 }

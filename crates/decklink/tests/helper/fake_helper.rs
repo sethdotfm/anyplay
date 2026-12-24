@@ -1,6 +1,7 @@
 //! A stand-in for `anyplay-decklink` that speaks the protocol without a card.
 //! Flags: `--major N`, `--no-driver`, `--no-hello`, `--no-devices`, `--timecode`, `--noise`,
-//! `--error`, `--devices-on-start`, `--ansi-log`. It logs AnyPlay's hello to stderr.
+//! `--error`, `--devices-on-start`, `--ansi-log`,
+//! `--timecode-before-devices`. It logs AnyPlay's hello to stderr.
 
 use anyplay_decklink_client::protocol::*;
 use std::io::{BufRead, Write};
@@ -76,6 +77,24 @@ fn main() {
             Message::Hello { .. } if has("--ansi-log") => {}
             Message::Hello { app, .. } => eprintln!("first line\nhello from {app:?}\n"),
             Message::ListDevices if has("--devices-on-start") => {}
+            Message::ListDevices if has("--timecode-before-devices") => {
+                send(
+                    &mut out,
+                    &Message::Timecode {
+                        hours: 1,
+                        minutes: 2,
+                        seconds: 3,
+                        frames: 4,
+                        drop_frame: false,
+                    },
+                );
+                send(
+                    &mut out,
+                    &Message::Devices {
+                        devices: vec![card()],
+                    },
+                );
+            }
             Message::ListDevices if has("--error") => send(
                 &mut out,
                 &Message::Error {

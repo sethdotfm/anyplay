@@ -139,6 +139,27 @@ fn ndi_timecode_follows_a_change_of_the_source_rate() {
 }
 
 #[test]
+fn a_format_change_during_another_wait_reaches_the_pump() {
+    let _serial = serial();
+    let mut h = start_fake(&["--change-before-sources"], WAIT).unwrap();
+    h.open("STUDIO-PC (Camera 1)", Bandwidth::Highest, WAIT)
+        .unwrap();
+    assert_eq!(h.list_sources(WAIT).unwrap().len(), 3);
+    let mut clock = Clock::default();
+    h.pump(&mut clock, WAIT, |c| !c.0.is_empty());
+    assert_eq!(h.format().unwrap().fps(), 50.0);
+    assert_eq!(clock.0[0].frames, 25);
+    // The answer of the next open is newer than what waited before it.
+    let list = h.list_sources(WAIT);
+    assert!(list.is_ok(), "{list:?}");
+    let (_, format) = h
+        .open("STUDIO-PC (Camera 1)", Bandwidth::Highest, WAIT)
+        .unwrap();
+    h.pump(&mut Clock::default(), Duration::from_millis(50), |_| false);
+    assert_eq!(h.format(), Some(format));
+}
+
+#[test]
 fn an_ndi_helper_error_ends_the_wait_with_its_reason() {
     let _serial = serial();
     let mut h = start_fake(&["--error"], WAIT).unwrap();

@@ -317,6 +317,15 @@ impl MeterModel {
                 m.clip_pts = Some(pts);
             }
             let joins = c.last_frame.is_some_and(|(n, _)| frame.frame == n + 1);
+            // A gap in the frame counter means lost frames: an open clip then ends where its last
+            // frame ended. The gap in pts covers the lost frames too, so it is divided.
+            let clip_end = match c.last_frame {
+                Some((n, p)) if frame.frame > n + 1 => {
+                    p + (pts - p).max(0.0) / (frame.frame - n) as f64
+                }
+                Some((_, p)) if !joins => p + dur,
+                _ => pts,
+            };
             if peak >= CLIP_DB {
                 match c.open_clip.as_mut() {
                     Some(e) if joins => {
@@ -324,11 +333,8 @@ impl MeterModel {
                         e.peak_db = e.peak_db.max(peak);
                     }
                     _ => {
-                        // A gap in the frame counter means lost frames: the old range ends where
-                        // its last frame ended.
                         let old = c.open_clip.take();
-                        let end = c.last_frame.map_or(pts, |(_, p)| p + dur);
-                        close(&mut c.closed, &mut c.uncounted, old, end);
+                        close(&mut c.closed, &mut c.uncounted, old, clip_end);
                         c.open_clip = Some(MeterEvent {
                             kind: MeterEventKind::Clip,
                             channel: i as u32 + 1,
@@ -341,7 +347,7 @@ impl MeterModel {
                 }
             } else {
                 let old = c.open_clip.take();
-                close(&mut c.closed, &mut c.uncounted, old, pts);
+                close(&mut c.closed, &mut c.uncounted, old, clip_end);
             }
 
             if peak < NO_SIGNAL_DB {
@@ -894,6 +900,20 @@ mod tests {
         // The first range covers its one frame, so it is not empty.
         assert!(ev[0].end.is_some_and(|e| e > ev[0].start), "{ev:?}");
         assert_eq!((ev[1].start, ev[1].end), (2.0 * FRAME_S, None));
+    }
+
+    #[test]
+    fn a_clip_before_lost_frames_ends_with_its_last_frame() {
+        // Three lost frames, then a clip again or a normal level.
+        for after in [0.0, -20.0] {
+            let mut m = MeterModel::new(1);
+            m.push_frame(frame(0, &[level(0.0, -3.0)]));
+            m.push_frame(frame(1, &[level(0.0, -3.0)]));
+            m.push_frame(frame(5, &[level(after, after - 3.0)]));
+            m.update(1.0, 1.0);
+            let end = m.events()[0].end.unwrap();
+            assert!((end - 2.0 * FRAME_S).abs() < 1e-9, "{after} dBFS: {end}");
+        }
     }
 
     #[test]

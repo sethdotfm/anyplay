@@ -494,6 +494,21 @@ mod tests {
     }
 
     #[test]
+    fn every_font_in_the_program_has_a_notice() {
+        let root = workspace_root();
+        let notices =
+            std::fs::read_to_string(root.join("packaging/licenses/THIRD-PARTY-NOTICES.txt"))
+                .unwrap();
+        for entry in std::fs::read_dir(root.join("assets/fonts")).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            if name.starts_with("OFL") {
+                assert!(notices.contains(&name), "{name} is not named");
+            }
+        }
+        assert!(notices.contains("Unifont"));
+    }
+
+    #[test]
     fn sources_text_names_every_component_and_the_repository() {
         let versions =
             std::fs::read_to_string(workspace_root().join("deps/versions.toml")).unwrap();

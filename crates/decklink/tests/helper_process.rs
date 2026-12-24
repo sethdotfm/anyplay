@@ -177,6 +177,19 @@ fn an_answer_that_arrives_during_the_pump_is_kept() {
 }
 
 #[test]
+fn a_timecode_during_another_wait_reaches_the_pump() {
+    let _serial = serial();
+    let mut h = start_fake(&["--timecode-before-devices"], Duration::from_secs(5)).unwrap();
+    h.list_devices(Duration::from_secs(5)).unwrap();
+    let mut clock = Clock::default();
+    h.pump(&mut clock, Duration::from_secs(2), |c: &Clock| {
+        !c.0.is_empty()
+    });
+    assert_eq!(clock.0.len(), 1, "the timecode is lost");
+    assert_eq!(clock.0[0].frames, 4);
+}
+
+#[test]
 fn the_helper_gets_a_hello_and_its_last_log_line_is_kept() {
     let _serial = serial();
     let h = start_fake(&[], Duration::from_secs(5)).unwrap();
