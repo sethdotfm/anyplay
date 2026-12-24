@@ -15,6 +15,16 @@ pub struct AidLook {
     pub peaking: Option<(f32, [f32; 3])>,
 }
 
+/// Screen pixels that one source pixel covers, 1 at the least. The long sides are compared, so a
+/// turned picture gives the same value.
+pub fn source_step(used: (i32, i32), native: (i32, i32), zoom: f32) -> f32 {
+    let source = native.0.max(native.1);
+    if source <= 0 {
+        return 1.0;
+    }
+    (used.0.max(used.1) as f32 / source as f32 * zoom.max(1.0)).max(1.0)
+}
+
 // mpv's output is premultiplied: the levels are those of the straight color.
 const FRAGMENT: &str = "
 uniform sampler2D u_tex;
@@ -25,6 +35,8 @@ uniform float u_false;
 uniform vec2 u_range[6];
 uniform vec3 u_band[6];
 uniform float u_threshold;
+// An upscale spreads an edge, so the neighbors are one source pixel away.
+uniform float u_step;
 uniform vec3 u_peak;
 IN_F vec2 v_uv;
 vec4 at(vec2 d) {
@@ -48,8 +60,8 @@ void main() {
     }
     if (u_threshold > 0.0) {
         float step_ = max(
-            max(abs(y - level(vec2(1.0, 0.0))), abs(y - level(vec2(-1.0, 0.0)))),
-            max(abs(y - level(vec2(0.0, 1.0))), abs(y - level(vec2(0.0, -1.0)))));
+            max(abs(y - level(vec2(u_step, 0.0))), abs(y - level(vec2(-u_step, 0.0)))),
+            max(abs(y - level(vec2(0.0, u_step))), abs(y - level(vec2(0.0, -u_step)))));
         if (step_ > u_threshold) rgb = u_peak;
     }
     FRAG_COLOR = vec4(rgb * c.a, c.a);
@@ -66,6 +78,7 @@ pub struct AidPass {
     u_range: Option<glow::NativeUniformLocation>,
     u_band: Option<glow::NativeUniformLocation>,
     u_threshold: Option<glow::NativeUniformLocation>,
+    u_step: Option<glow::NativeUniformLocation>,
     u_peak: Option<glow::NativeUniformLocation>,
 }
 
@@ -84,6 +97,7 @@ impl AidPass {
             u_range: u("u_range"),
             u_band: u("u_band"),
             u_threshold: u("u_threshold"),
+            u_step: u("u_step"),
             u_peak: u("u_peak"),
             quad,
         })
@@ -98,6 +112,7 @@ impl AidPass {
         size: (i32, i32),
         used: (i32, i32),
         look: &AidLook,
+        step: f32,
     ) {
         let bands = look.bands.unwrap_or_default();
         let range: Vec<f32> = bands.iter().flat_map(|b| [b.0, b.1]).collect();
@@ -118,6 +133,7 @@ impl AidPass {
             gl.uniform_2_f32_slice(self.u_range.as_ref(), &range);
             gl.uniform_3_f32_slice(self.u_band.as_ref(), &color);
             gl.uniform_1_f32(self.u_threshold.as_ref(), threshold);
+            gl.uniform_1_f32(self.u_step.as_ref(), step);
             gl.uniform_3_f32_slice(self.u_peak.as_ref(), &peak);
             self.quad.draw(gl);
         }
@@ -126,5 +142,19 @@ impl AidPass {
     /// Frees the GL objects, with the context current.
     pub fn free(self, gl: &glow::Context) {
         self.quad.free(gl);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::source_step;
+
+    #[test]
+    fn source_step_follows_the_upscale_and_the_zoom() {
+        assert_eq!(source_step((960, 540), (1920, 1080), 1.0), 1.0);
+        assert_eq!(source_step((960, 540), (1920, 1080), 8.0), 4.0);
+        assert_eq!(source_step((160, 90), (32, 18), 1.0), 5.0);
+        assert_eq!(source_step((90, 160), (32, 18), 1.0), 5.0);
+        assert_eq!(source_step((160, 90), (0, 0), 1.0), 1.0);
     }
 }

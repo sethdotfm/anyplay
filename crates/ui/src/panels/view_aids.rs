@@ -3,7 +3,7 @@
 
 use crate::action::Action;
 use crate::labels;
-use crate::panels::{alpha_view, picture};
+use crate::panels::{alpha_view, picture, scope_overlay};
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::button::{Button, Size};
@@ -135,7 +135,7 @@ pub fn controls(ui: &mut Ui, cx: &mut Cx) {
 /// E and P, and the legend over the video while false color is on.
 pub fn show(ui: &mut Ui, cx: &mut Cx, area: Rect) {
     let p = &cx.vm.picture;
-    if p.error.is_some() || cx.vm.settings_open || cx.vm.drop.is_some() {
+    if !scope_overlay::has_picture(cx.vm) || cx.vm.settings_open || cx.vm.drop.is_some() {
         return;
     }
     let pressed = |key| {

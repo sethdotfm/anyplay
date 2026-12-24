@@ -701,7 +701,7 @@ FALSE COLOR shows the picture in grey and paints these bands. A legend at the to
 | NEAR CLIPPED | 90 to 99 |
 | CLIPPED | 99 and more |
 
-PEAKING marks a pixel whose luma differs from a neighbor by more than the limit of the sensitivity: LOW 20%, MID 12%, HIGH 6% of full range. It works on the pixels that show, so zoom in to judge fine focus. Its color is RED, GREEN, BLUE or YELLOW. MID and RED are the start values.
+PEAKING marks a pixel whose luma differs from a neighbor by more than the limit of the sensitivity: LOW 20%, MID 12%, HIGH 6% of full range. When the picture shows larger than its own size, the neighbor is one source pixel away, so zoom does not remove the marks. When it shows smaller, the neighbor is the next screen pixel, so zoom in to judge fine focus. Its color is RED, GREEN, BLUE or YELLOW. MID and RED are the start values.
 
 ## 8. Jobs
 

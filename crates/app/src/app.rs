@@ -1517,7 +1517,8 @@ impl eframe::App for AnyPlay {
             );
             self.surface.request_redraw();
         }
-        self.surface.set_aids(self.aids, vm.scopes.matrix);
+        self.surface
+            .set_aids(self.aids, vm.scopes.matrix, out.framing.zoom);
         let picture = if vm.picture.alpha && vm.picture.error.is_none() {
             let parts = crate::video::alpha_parts(
                 out.picture_rect,

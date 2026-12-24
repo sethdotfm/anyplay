@@ -437,6 +437,8 @@ struct Gpu {
     aids: Option<AidLook>,
     aid_pass: Option<AidPass>,
     aid_failed: bool,
+    /// mpv scales the picture by this inside its target.
+    aid_zoom: f32,
     aid_fbo: Option<Fbo>,
     /// A scope is on screen. False means no frame is read (SPEC 7.16).
     scope_wanted: bool,
@@ -722,7 +724,8 @@ impl Gpu {
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(out));
         }
-        pass.draw(gl, tex, size, used, &look);
+        let step = anyplay_player::source_step(used, self.native, self.aid_zoom);
+        pass.draw(gl, tex, size, used, &look, step);
         self.aid_fbo.as_ref().map(|f| (f.fbo, f.tex))
     }
 
@@ -1079,11 +1082,12 @@ impl Surface {
     }
 
     /// The view aids on the picture. They change only what the window shows.
-    pub fn set_aids(&self, aids: Aids, matrix: Matrix) {
+    pub fn set_aids(&self, aids: Aids, matrix: Matrix, zoom: f32) {
         let look = aid_look(aids, matrix);
         let mut g = self.lock();
-        if g.aids != look {
+        if g.aids != look || (look.is_some() && g.aid_zoom != zoom) {
             g.aids = look;
+            g.aid_zoom = zoom;
             self.ctx.request_repaint();
         }
     }

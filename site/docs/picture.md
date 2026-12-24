@@ -38,4 +38,4 @@ E shows or hides FALSE COLOR, and P shows or hides PEAKING. Their buttons are al
 
 FALSE COLOR shows the picture in gray and paints six bands of level. The names and the IRE values show at the top of the picture: CRUSHED 0 to 2.5, NEAR BLACK 2.5 to 10, MID GRAY 38 to 44, SKIN 52 to 60, NEAR CLIPPED 90 to 99 and CLIPPED from 99. The levels are those of the picture with the LUT, and agree with the waveform. For a log picture, load its LUT first.
 
-PEAKING marks the edges that are sharp. Select the color and LOW, MID or HIGH in the SCOPES tab. HIGH marks more. It works on the pixels on the screen, so zoom in to check fine focus.
+PEAKING marks the edges that are sharp. Select the color and LOW, MID or HIGH in the SCOPES tab. HIGH marks more. When a large picture shows small, zoom in to check fine focus.

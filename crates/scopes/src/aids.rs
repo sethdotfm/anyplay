@@ -1,4 +1,4 @@
-//! False color and focus peaking: the math of the two view aids on the picture (SPEC 7.18). The
+//! False color and focus peaking: the math of the two view aids on the picture (SPEC 7.20). The
 //! GPU pass in `app` computes the same. Both read the displayed picture, with its LUT, as the
 //! scopes do, so a level here is the level on the waveform: IRE is luma of full-range RGB.
 

@@ -6,10 +6,12 @@ mod common;
 #[path = "common/screen.rs"]
 mod screen;
 
+use anyplay_app::audio::AudioCmd;
 use anyplay_app::mpv_player::MpvPlayer;
 use anyplay_app::session::{Player, PlayerEvent};
+use anyplay_app::transport::Cmd;
 use anyplay_player::{LIBMPV_LINKED, Options};
-use anyplay_ui::model::LutStatus;
+use anyplay_ui::model::{ActiveTrack, LutStatus};
 use screen::{Screen, offscreen};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -166,6 +168,16 @@ fn cases() -> Vec<Case> {
             make: None,
             check: Check::Changes,
         },
+        Case {
+            file: "photo.heif",
+            make: None,
+            check: Check::Changes,
+        },
+        Case {
+            file: "photo.hif",
+            make: None,
+            check: Check::Changes,
+        },
     ]
 }
 
@@ -185,6 +197,12 @@ fn source(case: &Case, dir: &Path) -> Option<PathBuf> {
         let p = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/test-media")
             .join(case.file);
+        // HEIF and HIF are HEIC by other names.
+        if !p.exists() && matches!(case.file, "photo.heif" | "photo.hif") {
+            let out = dir.join(case.file);
+            std::fs::copy(p.with_file_name("photo.heic"), &out).ok()?;
+            return Some(out);
+        }
         return p.exists().then_some(p);
     };
     let out = dir.join(case.file);
@@ -394,5 +412,113 @@ fn a_lut_that_mpv_cannot_take_shows_a_fault() {
         "{:?}",
         player.lut_status()
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The picture is the inverse of `plain` and the status is Applied.
+fn still_applied(screen: &mut Screen, open: &mut screen::Open, plain: &[u8], after: &str) {
+    screen.settle(open);
+    screen.settle(open);
+    let inverse: Vec<u8> = plain.iter().map(|p| 255 - p).collect();
+    let got = mean(&screen.read(), &inverse);
+    assert!(got <= 6.0, "after {after}: {got:.1} from the inverse");
+    assert_eq!(
+        open.player.lut_status(),
+        Some(LutStatus::Applied),
+        "after {after}"
+    );
+}
+
+#[test]
+#[ignore = "long"]
+fn lut_stays_on_through_playback() {
+    let name = "lut_stays_on_through_playback";
+    if !LIBMPV_LINKED {
+        return;
+    }
+    let Some((gl, fbo)) = offscreen() else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("anyplay-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cube = invert_cube(&dir);
+    let second_cube = dir.join("again.cube");
+    std::fs::copy(&cube, &second_cube).unwrap();
+    // A still picture, so each frame has the same inverse. One clip for the filter, one for the
+    // shader.
+    for (file, codec) in [
+        (
+            "bars.mov",
+            "-c:v libx264 -pix_fmt yuv420p -colorspace bt709",
+        ),
+        (
+            "bars.mkv",
+            "-c:v ffv1 -vf format=yuv444p12le,setparams=colorspace=ycgco",
+        ),
+    ] {
+        let clip = dir.join(file);
+        let mut args = vec![
+            "-f",
+            "lavfi",
+            "-i",
+            "smptebars=size=160x90:rate=25:duration=6",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=6",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=880:duration=6",
+            "-map",
+            "0",
+            "-map",
+            "1",
+            "-map",
+            "2",
+            "-c:a",
+            "pcm_s16le",
+        ];
+        args.extend(codec.split_whitespace());
+        args.push(clip.to_str().unwrap());
+        assert!(ffmpeg(&args), "{file}");
+
+        let mut screen = Screen::new(gl.clone(), fbo);
+        let mut open = screen.open(&clip, None);
+        let plain = screen.read();
+        let open = &mut open;
+        let send = |open: &mut screen::Open, cmd| open.player.command(cmd, 0.0);
+
+        send(open, Cmd::Play);
+        screen.settle(open);
+        open.player.set_lut(Some(&cube));
+        still_applied(
+            &mut screen,
+            open,
+            &plain,
+            &format!("{file}: a LUT during play"),
+        );
+        send(open, Cmd::SeekTo(3.0));
+        still_applied(&mut screen, open, &plain, &format!("{file}: a seek"));
+        send(open, Cmd::PlayBackward);
+        still_applied(&mut screen, open, &plain, &format!("{file}: backward play"));
+        send(open, Cmd::Pause);
+        open.player
+            .audio_command(AudioCmd::SetTrack(ActiveTrack::Track(2)));
+        still_applied(&mut screen, open, &plain, &format!("{file}: track 2"));
+        open.player
+            .audio_command(AudioCmd::SetTrack(ActiveTrack::All));
+        send(open, Cmd::Play);
+        still_applied(&mut screen, open, &plain, &format!("{file}: all tracks"));
+        send(open, Cmd::Pause);
+        open.player.set_lut(Some(&second_cube));
+        still_applied(&mut screen, open, &plain, &format!("{file}: a second LUT"));
+        open.player.load(&clip).unwrap();
+        still_applied(&mut screen, open, &plain, &format!("{file}: the next file"));
+        open.player.set_lut(None);
+        screen.settle(open);
+        assert!(mean(&screen.read(), &plain) <= 1.0, "{file}: cleared");
+        assert_eq!(open.player.lut_status(), None);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

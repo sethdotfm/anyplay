@@ -32,7 +32,7 @@ fn color(c: eframe::egui::Color32) -> [u8; 3] {
 }
 
 fn show(screen: &mut Screen, open: &mut Open, aids: Aids) -> Vec<u8> {
-    open.surface.set_aids(aids, Matrix::Bt709);
+    open.surface.set_aids(aids, Matrix::Bt709, 1.0);
     screen.paint(open);
     screen.read()
 }
@@ -126,6 +126,52 @@ fn view_aids_change_the_picture_and_not_the_scope_frame() {
     assert_eq!(scope(&mut screen, &mut open), scope_plain, "peaking");
 
     assert_eq!(show(&mut screen, &mut open, Aids::default()), plain, "off");
+    screen.close(open);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "long"]
+fn peaking_marks_an_edge_of_an_upscaled_picture() {
+    let name = "peaking_marks_an_edge_of_an_upscaled_picture";
+    if !LIBMPV_LINKED {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("anyplay-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // A fifth of the screen's size, so one source pixel is five pixels on the screen.
+    let clip = dir.join("small.mkv");
+    let v = "if(lt(X,W/2),0,80)";
+    assert!(ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "color=black:size=32x18:duration=2,format=rgb24",
+        "-vf",
+        &format!("format=gbrp,geq=r='{v}':g='{v}':b='{v}'"),
+        "-c:v",
+        "ffv1",
+        clip.to_str().unwrap(),
+    ]));
+    let Some((gl, fbo)) = offscreen() else {
+        return;
+    };
+    let mut screen = Screen::new(gl, fbo);
+    let mut open = screen.open(&clip, None);
+    open.surface.set_native_size(32, 18);
+    let aids = Aids {
+        peaking: true,
+        color: PeakColor::Green,
+        ..Aids::default()
+    };
+    let shown = show(&mut screen, &mut open, aids);
+    let green = color(peak_color(PeakColor::Green));
+    let y = H as usize / 2;
+    let marked = (70..90)
+        .filter(|x| near(pixel(&shown, *x, y), green))
+        .count();
+    assert!(marked > 0, "the edge is not marked");
+    assert!(marked <= 12, "{marked} pixels for one edge");
     screen.close(open);
     let _ = std::fs::remove_dir_all(&dir);
 }
