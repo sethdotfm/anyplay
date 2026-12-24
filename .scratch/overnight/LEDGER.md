@@ -4,20 +4,20 @@ Status is the only truth. `merged` means merged into `integration/overnight-2026
 
 | # | stream | status | branch | notes |
 |---|---|---|---|---|
-| #177 | playback | todo | claude/161-* | cloud session |
-| #178 | playback | todo | claude/162-* | session on the owner's Mac; blocks nothing |
+| #177 | playback | running | claude/161-* | cloud session |
+| #178 | playback | running | claude/162-* | session on the owner's Mac; blocks nothing |
 | #184 | license | running | claude/zen-lovelace-bsj7pe | PR 189 is open, waits for CI. The -Dgpl=false trial comes last |
-| #176 | linux | todo |  | check results are on the issue |
-| #179 | ui | todo |  | one session with #149, goes first |
-| #149 | ui | todo |  | the rest of ticket 158, after #179 |
-| #169 | panels | todo |  | owner's decisions are in PLAN.md |
-| #180 | site | todo |  |  |
-| #181 | site | todo |  |  |
-| #182 | plugins | todo |  | in sethdotfm/anyplay-decklink |
-| #183 | plugins | todo |  | in sethdotfm/anyplay-ndi |
-| #185 | quality | todo |  | report only |
-| #186 | quality | todo |  |  |
-| #187 | quality | todo |  |  |
+| #176 | linux | running |  | check results are on the issue |
+| #179 | ui | running |  | one session with #149, goes first |
+| #149 | ui | running |  | the rest of ticket 158, after #179 |
+| #169 | panels | running |  | owner's decisions are in PLAN.md |
+| #180 | site | running |  |  |
+| #181 | site | running |  |  |
+| #182 | plugins | running |  | in sethdotfm/anyplay-decklink |
+| #183 | plugins | running |  | in sethdotfm/anyplay-ndi |
+| #185 | quality | running |  | report only |
+| #186 | quality | running |  |  |
+| #187 | quality | running |  |  |
 | #188 | quality | todo |  | no session: the orchestrator starts a subagent after #176 runs |
 | #137 | none | deferred |  | needs a trace from a Windows PC |
 | #140 | none | deferred |  | needs a NotchLC alpha sample that is not client media |
