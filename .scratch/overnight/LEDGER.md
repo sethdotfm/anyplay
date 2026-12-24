@@ -37,13 +37,13 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #204 | findings | running | claude/overnight-fix-b | fixer B, commit 204 |
 | #205 | findings | running | claude/overnight-fix-b | fixer B, commit 205 |
 | #198 | findings | running | claude/overnight-fix-b | fixer B, commit 206 |
-| #202 | findings | running |  | PR 220 is open; reviewed, waits for CI |
-| #203 | findings | running |  | PR 221 is open |
+| #202 | findings | running | claude/brave-volta-lj7deg-207 | PR 220 is open; reviewed, waits for CI |
+| #203 | findings | running | claude/brave-volta-lj7deg-208 | PR 221 is open; reviewed, waits for CI |
 | #195 | findings | deferred |  | P2: rare, cause not proven, no test can fail first. Question: may a decode error at the start of a file show later than now, if the cause is then sure? |
 | #199 | findings | deferred |  | P1: COLOR CORRECTION does nothing. Question: remove the setting and the text until it works, or build it for each platform? |
 | #206 | findings | deferred |  | P3: only a machine that builds the libraries again after a version change. A change in deps/ also starts a new native build on CI. Question: fix it after this run? |
 | #207 | findings | running | claude/overnight-fix-b | fixer B, commit 230 |
-| #209 | findings | running | claude/overnight-fix-b | fixer B, commit 231 |
+| #209 | findings | running | claude/brave-volta-lj7deg-230 | PR 236 is open; reviewed, waits for CI |
 | #218 | findings | running | claude/overnight-fix-c | fixer C, commit 232 |
 | #217 | findings | running | claude/overnight-fix-c | fixer C, commit 233 |
 | #208 | findings | todo |  | commit 234, after #169 is merged |
@@ -59,7 +59,7 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #230 | findings | running | claude/overnight-fix-d | fixer D, commit 238 |
 | #231 | findings | running | claude/overnight-fix-d | fixer D, commit 239 |
 | #232 | findings | running | claude/overnight-fix-d | fixer D, commit 240 |
-| #228 | findings | running | claude/overnight-fix-d | fixer D, commit 241 |
+| #228 | findings | running | claude/brave-volta-lj7deg-231 | PR 237 is open; reviewed, waits for CI |
 | #223 | findings | running | claude/overnight-fix-a | fixer A, commits 209 and 243 |
 | #229 | findings | running |  | security, given to the session of #185 and #186, commit 216 |
 | #225 | findings | todo |  | commit 242, after fixers A and D |
@@ -67,3 +67,4 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #227 | findings | todo |  | commit 245, after #169 is merged |
 | #233 | findings | todo |  | commit 246, after fixers A and D; the open path waits for the owner |
 | #224 | findings | deferred |  | P1 if true. Question: with two windows open on a Mac, does Cmd+Q close both? |
+| #235 | findings | running |  | the session of #186; the sort order in session.rs is open |
