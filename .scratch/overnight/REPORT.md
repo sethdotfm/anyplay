@@ -2,31 +2,25 @@
 
 ## State
 
-**The run is not complete.** The long group on macOS is not green, so I did not merge the main part.
-
-- **#313**, the draft into `main`, is open. It holds only the license, the documentation site with F1, and two fixes. It does not have the label `long` yet, and its long group did not run.
-- **#291**, into the integration branch, holds all the rest. It is reviewed and waits for its long group on macOS. On its last commit, e6f77bb, these are green: the fast group on macOS, Windows and Linux, the native libraries on macOS and Windows, the long group on Windows (292 passed, 0 failed) and the Windows package. The macOS long group started at 16:43 UTC and ends after the deadline, at about 17:15 UTC. The macOS package waits for a runner. If both are green, #291 can merge.
-- The two causes of the delay: GitHub gave few macOS runners, and the first macOS long group with all parts together (14:30 UTC) found real failures.
+- **All of the run is in the integration branch**, except what waits for you below. #291 merged at 17:18 UTC, 18 minutes after the deadline for the report, because macOS runners were late. All its checks were green: the long group on macOS (308 passed, 0 failed) and Windows (292 passed, 0 failed), and both packages.
+- **#313** is the draft into `main`, with the label `long`. Its own checks started after that merge, so look at them before your review. Nothing is in `main`.
 
 ## Get the Mac package
 
 ```bash
-gh run download 51590722823 --repo sethdotfm/anyplay --name AnyPlay-macos-arm64 --dir ~/Downloads/anyplay-overnight
+gh run download 51620239147 --repo sethdotfm/anyplay --name AnyPlay-macos-arm64 --dir ~/Downloads/anyplay-overnight
 ```
 
-The Windows package is `AnyPlay-windows-x64` in the same run. GitHub keeps both for 14 days. I did not open either package: this session cannot download them.
-
-The packages are from commit b70d1be of #291. The commits after it are not in them: the picture ring of #178 is still in these packages, and a hidden window with a stream that has no sound can fall behind (corrected in 396).
+The Windows package is `AnyPlay-windows-x64` in the same run. GitHub keeps both for 14 days. I did not open either package: this session cannot download them. They are from the last commit of #291 and hold the same code as the integration branch.
 
 ## Try first
 
-1. **Play backward (J) in a file with a long GOP and in one with a short GOP.** This answers decision 7.
-2. **Move a panel.** Drag a tab to another side, float SCOPES, hide the meters, close and open again. The layout must come back.
-3. **Play a file with sound, set IN during play.** INTEGRATED and TRUE PEAK start again at IN with no gap in the sound. These two values are now computed in AnyPlay and not in FFmpeg, so compare one known file with your reference meter.
-4. **Put a LUT on, then open a second file, a photo and a stream.** Before, the next file showed CANNOT PLAY THIS FILE.
-5. **Open an MKV with captions.** Before, captions stopped after the first one.
-6. **Cover the window for a minute during play** (fix 373). Clips in that time must be in the list, and no false PLAYER DROPPED FRAMES.
-7. **Press F1.** The documentation opens with no network.
+1. **Move a panel.** Drag a tab to another side, float SCOPES, hide the meters, close and open again. The layout must come back.
+2. **Play a file with sound, set IN during play.** INTEGRATED and TRUE PEAK start again at IN with no gap in the sound. These two values are now computed in AnyPlay and not in FFmpeg, so compare one known file with your reference meter.
+3. **Put a LUT on, then open a second file, a photo and a stream.** Before, the next file showed CANNOT PLAY THIS FILE.
+4. **Open an MKV with captions.** Before, captions stopped after the first one.
+5. **Cover the window for a minute during play** (fix 373). Clips in that time must be in the list, and no false PLAYER DROPPED FRAMES.
+6. **Press F1.** The documentation opens with no network.
 
 ## Decisions for the owner
 
@@ -38,7 +32,7 @@ The packages are from commit b70d1be of #291. The commits after it are not in th
 4. **PR 302 removes two tests.** Both repeat other tests. Agree? `git revert 0c7b49f` brings them back.
 5. **mpv has two new patches.** #265: 7.1 sound in a MOV had no sound and no meters. #303: an RTMP stream with sound did not play. Carry them, or send them to mpv?
 6. **#311:** in fullscreen, must the picture say NO SIGNAL when a stream stops?
-7. **#178, backward play from kept pictures.** It is better on your M1 Pro, and it is too slow to start on machines with no hardware decode, so it is out for now: https://github.com/sethdotfm/anyplay/pull/314. May it start only on a machine that is fast enough?
+7. **#178, backward play from kept pictures.** It is better on your M1 Pro, and it is too slow to start on machines with no hardware decode, so it is out for now: https://github.com/sethdotfm/anyplay/pull/314. An older package still has it, to try J on your Mac: the same command with run 51590722823. May it start only on a machine that is fast enough?
 
 ### Each one with its question
 
@@ -82,23 +76,23 @@ The packages are from commit b70d1be of #291. The commits after it are not in th
 
 | Issue | Stream | State | Pull request or commit |
 |---|---|---|---|
-| #177 | playback | in PR 291, not merged | PR 190 |
-| #178 | playback | deferred | PR 264 is in PR 291, and commit 399 takes the ring out; PR 314 brings it back: two long tests fail with it on machines with no hardware decode |
-| #184 | license | merged | PR 189 merged. The -Dgpl=false trial comes last |
-| #176 | linux | in PR 291, not merged | PR 194 |
-| #179 | ui | in PR 291, not merged | PR 191 reviewed |
-| #149 | ui | in PR 291, not merged | PR 292 is reviewed; its author ran the long group on Linux: 195 passed, 10 failed, each explained |
-| #169 | panels | in PR 291, not merged | PR 234 reviewed. Follow-ups in #266 |
+| #177 | playback | merged | PR 190 reviewed, merged with PR 291 |
+| #178 | playback | deferred | PR 264 merged with PR 291, and commit 399 takes the ring out, PR 314 brings it back: two long tests fail with it on machines with no hardware decode |
+| #184 | license | merged | PR 189 merged. The -Dgpl=false build was not done |
+| #176 | linux | merged | PR 194 reviewed, merged with PR 291 |
+| #179 | ui | merged | PR 191 reviewed, merged with PR 291 |
+| #149 | ui | merged | PR 292 is reviewed; its author ran the long group on Linux: 195 passed, 10 failed, each explained, merged with PR 291 |
+| #169 | panels | merged | PR 234 reviewed. Follow-ups in #266, merged with PR 291 |
 | #180 | site | merged | PR 193 merged. Owner: SPEC 6.2 and the code disagree on the TRUE PEAK limit |
-| #181 | site | in PR 291, not merged | PR 192 reviewed; the MIT license and page.html are in |
+| #181 | site | merged | PR 192 reviewed; the MIT license and page.html are in, merged with PR 291 |
 | #182 | plugins | done, pull request open for review | PR 2 of anyplay-decklink is open, CI run green; the SDK build and a real card are not proven |
 | #183 | plugins | done, pull request open for review | PR 2 of anyplay-ndi is open, CI run green; the SDK build is not proven |
 | #185 | quality | merged | report only; closing summary posted |
 | #186 | quality | merged | report complete; its PRs are in PR 291 |
-| #187 | quality | in PR 291, not merged | PR 301 and PR 302 |
+| #187 | quality | merged | PR 301 and PR 302, merged with PR 291 |
 | #188 | quality | merged | report posted; gaps are #283 to #290 |
 
-**88 findings fixed (#202 and #228 in the integration branch, the others in PR 291):** #196, #197, #200, #201, #204, #205, #198, #202, #203, #207, #209, #218, #217, #208, #210, #219, #211, #212, #213, #214, #215, #216, #222, #230, #231, #232, #228, #223, #229, #225, #226, #227, #233, #235, #265, #246, #242, #251, #255, #252, #266, #238, #239, #240, #241, #243, #244, #245, #247, #248, #249, #250, #253, #256, #268, #269, #270, #276, #280, #281, #275, #271, #272, #273, #274, #278, #277, #283, #284, #286, #287, #293, #294, #295, #296, #297, #298, #299, #300, #303, #304, #305, #306, #307, #308, #309, #311, #312. No issue was closed: close them when you agree.
+**88 findings fixed:** #196, #197, #200, #201, #204, #205, #198, #202, #203, #207, #209, #218, #217, #208, #210, #219, #211, #212, #213, #214, #215, #216, #222, #230, #231, #232, #228, #223, #229, #225, #226, #227, #233, #235, #265, #246, #242, #251, #255, #252, #266, #238, #239, #240, #241, #243, #244, #245, #247, #248, #249, #250, #253, #256, #268, #269, #270, #276, #280, #281, #275, #271, #272, #273, #274, #278, #277, #283, #284, #286, #287, #293, #294, #295, #296, #297, #298, #299, #300, #303, #304, #305, #306, #307, #308, #309, #311, #312. No issue was closed: close them when you agree.
 
 Fixed only in part: #198 (backward seek of a stream), #205, #207, #214 (the live meters), #229, #287, #299 (no message when a new window cannot start), #300 (the test of the alpha shader), #304 (not tested: does the caution clear when the device returns), #307 (a change of the channel count during a stream), #311 (fullscreen).
 
@@ -109,7 +103,7 @@ Fixed only in part: #198 (backward seek of a stream), #205, #207, #214 (the live
 | 1. The default layout renders the same as `main` at the four display scales | Pass: I drew 5 states at 2 window sizes and 1x, 1.25x, 1.5x and 2x, just before and just after the panels went in. All triangles that show are the same. Against `main` itself the picture differs, because #179 and the fixes change the UI on purpose |
 | 2. A press on an alarm shows its unit when it is docked elsewhere, floating or hidden | Pass: `a_fact_press_finds_its_unit_wherever_it_is`, and the code was read |
 | 3. An older settings file loads with the default layout, and a portable folder keeps one layout for each computer | Pass: `an_older_settings_file_opens_with_the_default_workspace`, `each_computer_keeps_its_own_workspace` |
-| 4. Close with floating windows open frees everything | Pass for the parts that run: `release_loop`, `release_loop_handles_flat`, `release_loop_rss_flat` and `release_loop_window` are green on macOS (30c1ed1). On Windows `release_loop`, `release_loop_handles_flat` and `release_loop_rss_flat` are green. The loop does not open a floating window, so that part is not proven |
+| 4. Close with floating windows open frees everything | Pass for the parts that run: `release_loop`, `release_loop_handles_flat`, `release_loop_rss_flat` and `release_loop_window` are green on macOS (e6f77bb). On Windows `release_loop`, `release_loop_handles_flat` and `release_loop_rss_flat` are green. The loop does not open a floating window, so that part is not proven |
 | 5. The cached sidebar and mark boxes update when their unit moves or changes size | Pass: `a_moved_or_resized_panel_draws_as_new` |
 | 6. Each new setting and shortcut has a docs entry, and HELP opens the bundled copy | Pass: the tests in `crates/app/tests/docs.rs` |
 | 7. The packages hold the docs and the license texts | Pass by the package jobs, which stop when the docs are missing. This session cannot download the packages, so open one and look |
@@ -125,18 +119,17 @@ Fixed only in part: #198 (backward seek of a stream), #205, #207, #214 (the live
 - **Fullscreen on the Mac:** enter 735 ms and leave 580 ms, over the 50 ms budget. Older than this run.
 - **Budgets that CI does not check:** the figures of `cargo xtask bench`. Run it on your Mac.
 - **The picture ring of #178 is out.** With it, two long tests failed with their old limits on machines with no hardware decode: `long GOP UHD backward: no picture in 2 s` (macOS two times, Windows one time) and `1x backward: 4.5 pictures/s` and `7.0 pictures/s` (macOS, limit 10). Commit 399 takes the ring out. On the Mac of the owner (M1 Pro) the ring was better than the seeks: 25 pictures/s after about 2 s.
-- **The macOS long group on 30c1ed1:** 304 passed and 6 failed, then 305 passed and 5 failed. Two are from the ring. `the_meters_go_on_when_the_sender_starts_its_timestamps_again` and `the_color_follows_a_format_change_in_the_stream` failed both times: the sender in the test fell behind, corrected in 398. `a_seek_to_the_time_of_a_picture_in_an_mkv_shows_it_again` failed one time: a fixed wait in the test, corrected in 397. `scrub_4k_worst_step_within_budget` failed one time (`worst step 356.2 ms, budget 200 ms`). `a_late_picture_starts_at_frame_0` failed one time (`late.ts: 3.061`, limit 0.03 from 3.0): **open**, FRAME of a late MPEG-TS file can perhaps be a frame or two off on a Mac.
+- **The macOS long group on 30c1ed1:** 304 passed and 6 failed, then 305 passed and 5 failed. Two are from the ring. `the_meters_go_on_when_the_sender_starts_its_timestamps_again` and `the_color_follows_a_format_change_in_the_stream` failed both times: the sender in the test fell behind, corrected in 398. `a_seek_to_the_time_of_a_picture_in_an_mkv_shows_it_again` failed one time: a fixed wait in the test, corrected in 397. `scrub_4k_worst_step_within_budget` failed one time (`worst step 356.2 ms, budget 200 ms`). `a_late_picture_starts_at_frame_0` failed one time (`late.ts: 3.061`, limit 0.03 from 3.0): it passed on e6f77bb. **Open:** FRAME of a late MPEG-TS file can perhaps be a frame or two off on a Mac.
 - **Correction.** The message of commit 397 says that a macOS runner was at half its usual speed. That is wrong. Since #187 the backward tests count each new picture once, and before they counted each picture two times.
 - **`recent_keeps_the_files_of_windows_that_open_together`** (fix 395): failed one time in 23 runs on Linux in the session of #187, with one file lost from RECENT. **Open.** A save goes on without the lock after 500 ms, so a slow disk can be the cause. That is not proven.
 
 ## Pull requests and the order to merge
 
-1. https://github.com/sethdotfm/anyplay/pull/291 into the integration branch, with a merge commit, when its CI is green. It holds https://github.com/sethdotfm/anyplay/pull/190 (#177), https://github.com/sethdotfm/anyplay/pull/194 (#176), https://github.com/sethdotfm/anyplay/pull/191 (#179), https://github.com/sethdotfm/anyplay/pull/234 (#169), https://github.com/sethdotfm/anyplay/pull/192 (#181), https://github.com/sethdotfm/anyplay/pull/221 (#203), https://github.com/sethdotfm/anyplay/pull/236 (#209), https://github.com/sethdotfm/anyplay/pull/267 (21 bugs of #186), https://github.com/sethdotfm/anyplay/pull/282 (#277 and a part of #229), https://github.com/sethdotfm/anyplay/pull/292 (#149), https://github.com/sethdotfm/anyplay/pull/301 and https://github.com/sethdotfm/anyplay/pull/302 (#187), https://github.com/sethdotfm/anyplay/pull/264 (#178, taken out again by commit 399), batch 3 of #186, and the fix commits 300 to 399. Its text lists each commit with its issue. GitHub marks all of these as merged when it merges.
-2. https://github.com/sethdotfm/anyplay/pull/313 into `main` (draft), after your review. Put the label `long` on it when step 1 is done.
+All of the run is in one pull request into `main`: https://github.com/sethdotfm/anyplay/pull/313 (draft). Merge only that one, after your review.
 
-Already in the integration branch: https://github.com/sethdotfm/anyplay/pull/189 (#184), https://github.com/sethdotfm/anyplay/pull/220 (#202), https://github.com/sethdotfm/anyplay/pull/193 (#180) and https://github.com/sethdotfm/anyplay/pull/237 (#228).
+Already in the integration branch, in this order: https://github.com/sethdotfm/anyplay/pull/189 (#184), https://github.com/sethdotfm/anyplay/pull/220 (#202), https://github.com/sethdotfm/anyplay/pull/193 (#180), https://github.com/sethdotfm/anyplay/pull/237 (#228), then https://github.com/sethdotfm/anyplay/pull/291, which holds https://github.com/sethdotfm/anyplay/pull/190 (#177), https://github.com/sethdotfm/anyplay/pull/194 (#176), https://github.com/sethdotfm/anyplay/pull/191 (#179), https://github.com/sethdotfm/anyplay/pull/234 (#169), https://github.com/sethdotfm/anyplay/pull/192 (#181), https://github.com/sethdotfm/anyplay/pull/221 (#203), https://github.com/sethdotfm/anyplay/pull/236 (#209), https://github.com/sethdotfm/anyplay/pull/267 (21 bugs of #186), https://github.com/sethdotfm/anyplay/pull/282 (#277 and a part of #229), https://github.com/sethdotfm/anyplay/pull/292 (#149), https://github.com/sethdotfm/anyplay/pull/301 and https://github.com/sethdotfm/anyplay/pull/302 (#187), https://github.com/sethdotfm/anyplay/pull/264 (#178, taken out again by commit 399) and the commits of batch 3 of #186 and the fix commits 300 to 399. Its text lists each commit with its issue.
 
-Plugins, open for your review, in any order: https://github.com/sethdotfm/anyplay-decklink/pull/2 (#182) and https://github.com/sethdotfm/anyplay-ndi/pull/2 (#183).
+Plugins, open for your review, not merged: https://github.com/sethdotfm/anyplay-decklink/pull/2 (#182) and https://github.com/sethdotfm/anyplay-ndi/pull/2 (#183). They do not depend on the order.
 
 ## Not proven
 
