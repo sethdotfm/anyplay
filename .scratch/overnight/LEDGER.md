@@ -128,12 +128,12 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #299 | findings | running | claude/overnight-candidate | commit 375, in the candidate; open: message when a new window cannot start |
 | #300 | findings | running | claude/overnight-candidate | commits 379 and 380, in the candidate |
 | #303 | findings | running | claude/overnight-candidate | commit 390, in the candidate: a second patch of the pinned mpv |
-| #304 | findings | running | claude/overnight-candidate-2 | commit 385, second candidate. Not tested: does the caution clear when the device returns |
-| #305 | findings | running | claude/overnight-candidate-2 | commit 393, second candidate |
-| #306 | findings | running | claude/overnight-candidate-2 | commit 386, second candidate |
-| #307 | findings | running | claude/overnight-candidate-2 | commit 388, second candidate; the change of the channel count waits for the owner |
-| #308 | findings | running | claude/overnight-candidate-2 | commit 394, second candidate |
-| #309 | findings | running | claude/overnight-candidate-2 | commit 387, second candidate |
+| #304 | findings | running | claude/overnight-candidate | commit 385, in the candidate. Not tested: does the caution clear when the device returns |
+| #305 | findings | running | claude/overnight-candidate | commit 393, in the candidate |
+| #306 | findings | running | claude/overnight-candidate | commit 386, in the candidate |
+| #307 | findings | running | claude/overnight-candidate | commit 388, in the candidate; the change of the channel count waits for the owner |
+| #308 | findings | running | claude/overnight-candidate | commit 394, in the candidate |
+| #309 | findings | running | claude/overnight-candidate | commit 387, in the candidate |
 | #310 | findings | deferred |  | P3, new readout. Question: must the fact strip of a stream show the format, or only the tabs as SPEC 5.3 says? |
-| #311 | findings | running | claude/overnight-candidate-2 | commits 391 and 392 in the candidate, 395 in the second. Question: must fullscreen say NO SIGNAL when a stream stops? |
-| #312 | findings | running | claude/overnight-candidate-2 | commit 384, second candidate |
+| #311 | findings | running | claude/overnight-candidate | commits 391 and 392 in the candidate, and 395. Question: must fullscreen say NO SIGNAL when a stream stops? |
+| #312 | findings | running | claude/overnight-candidate | commit 384, in the candidate |
