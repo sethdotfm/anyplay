@@ -79,6 +79,18 @@ The box behind the text, OFF or ON, with its opacity from 0% to 100%. It starts 
 
 A line around the letters, OFF or ON. It starts ON.
 
+## WORKSPACE
+
+One row for METERS, LOUDNESS and each tab:
+
+| Choice | Effect |
+| --- | --- |
+| DOCK | The panel is in the main window, at its last place |
+| FLOAT | The panel is in its own window |
+| HIDE | The panel does not show |
+
+RESTORE DEFAULTS puts all panels back where they started. See [Move the panels](index.md#move-the-panels).
+
 ## PLUGINS
 
 ### INSTALL DECKLINK PLUGIN

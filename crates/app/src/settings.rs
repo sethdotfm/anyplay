@@ -16,6 +16,7 @@ use anyplay_ui::model::{
     parse_hex_color,
 };
 use anyplay_ui::theme::ThemeSetting;
+use anyplay_ui::workspace::Workspace;
 use serde_json::{Map, Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -48,6 +49,8 @@ pub struct Settings {
     pub ballistics: Ballistics,
     /// The meter section height in whole pixels. `None` is the shared default; the window clamps it.
     pub meter_height: Option<u32>,
+    /// Where each unit is, as `workspace::to_json` writes it. `None` is the default layout.
+    pub workspace: Option<Value>,
     /// INSTALL DECKLINK PLUGIN is checked. The plugin installs and runs only while it is.
     pub decklink: bool,
     /// The DeckLink output and mode as `<device id>/<mode id>`. `None` is NO OUTPUT. A card that
@@ -352,6 +355,7 @@ impl Settings {
                 .and_then(Value::as_u64)
                 .filter(|h| (1..=RIGHT_WIDTH_LIMIT).contains(h))
                 .map(|h| h as u32),
+            workspace: own.get("workspace").filter(|w| w.is_object()).cloned(),
             loudness_target: v
                 .get("loudness_target")
                 .and_then(Value::as_str)
@@ -423,6 +427,7 @@ impl Settings {
             "audio_output": self.audio_output,
             "right_width": self.right_width,
             "meter_height": self.meter_height,
+            "workspace": self.workspace,
             "decklink": self.decklink,
             "output": self.output,
             "ndi": self.ndi,
@@ -660,11 +665,12 @@ pub const LUTS_DIR: &str = "LUTs";
 const COMPUTERS: &str = "computers";
 const SETTINGS_VERSION: u64 = 2;
 /// The keys of a computer's section. A version 1 file has them at the top level.
-const OWN_KEYS: [&str; 9] = [
+const OWN_KEYS: [&str; 10] = [
     "hardware_decode",
     "audio_output",
     "right_width",
     "meter_height",
+    "workspace",
     "decklink",
     "output",
     "ndi",
@@ -1026,6 +1032,15 @@ impl Persist {
         };
         if self.settings.meter_height != height {
             self.settings.meter_height = height;
+            self.save(memory);
+        }
+    }
+
+    /// The UI sends this once for each change of the layout, so it writes at once.
+    pub fn set_workspace(&mut self, workspace: &Workspace, memory: &Memory) {
+        let workspace = crate::workspace::to_json(workspace);
+        if self.settings.workspace != workspace {
+            self.settings.workspace = workspace;
             self.save(memory);
         }
     }

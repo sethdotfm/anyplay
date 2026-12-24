@@ -264,12 +264,14 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
         cx.actions.push(Action::PlayPause);
     }
 
-    // The alarm column is the strip left of the picture, as `Regions` lays it out.
-    let alarms = Rect::from_min_max(
+    // The shell says where the alarms are. A panel on its own has them left of the picture.
+    let alarms = cx.view.alarms_rect.unwrap_or(Rect::from_min_max(
         pos2(picture.left() - theme::ALARM_SIDEBAR_WIDTH, picture.top()),
         picture.left_bottom(),
-    );
-    let column = !cx.vm.fullscreen && picture.left() >= theme::ALARM_SIDEBAR_WIDTH - 0.5;
+    ));
+    let column = !cx.vm.fullscreen
+        && alarms.left() >= -0.5
+        && alarms.width() >= theme::ALARM_SIDEBAR_WIDTH - 0.5;
     // At fit the map shows only in its column slot: over the picture it would hide pixels.
     let in_slot = column && column_slot(alarms, p.aspect).is_some();
     if !cx.view.framing.is_fit() || in_slot {

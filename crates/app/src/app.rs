@@ -21,6 +21,7 @@ use anyplay_ui::model::{
 };
 use anyplay_ui::shell::Shell;
 use anyplay_ui::theme;
+use anyplay_ui::workspace::Unit;
 use eframe::{egui, glow};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -81,6 +82,9 @@ pub struct AnyPlay {
     scopes: anyplay_ui::model::ScopesView,
     binner: ScopeBinner,
     persist: Persist,
+    lost_windows: crate::workspace::LostWindows,
+    /// The CAPTIONS unit was on the screen in the last frame.
+    cues_shown: bool,
     /// What the next player is made with. Read when a player is made, never by a running one.
     options: Arc<Mutex<Options>>,
     audio_devices: Vec<AudioDevice>,
@@ -663,6 +667,8 @@ impl AnyPlay {
         let mut shell = Shell::default();
         shell.view.right_width = persist.settings.right_width();
         shell.view.meter_height = persist.settings.meter_height();
+        shell.view.workspace = crate::workspace::from_json(persist.settings.workspace.as_ref());
+        shell.view.floats.icon = Some(Arc::new(window_icon()));
         // A test run stays out of the registry, so an operator's Cmd+Q never ends it.
         let ipc = (!cli.is_test_run())
             .then(|| register_window(&cc.egui_ctx))
@@ -690,6 +696,8 @@ impl AnyPlay {
                 ScopeBinner::new(move || ctx.request_repaint())
             },
             persist,
+            lost_windows: Default::default(),
+            cues_shown: false,
             options,
             audio_devices,
             seek_at: None,
@@ -767,9 +775,9 @@ impl AnyPlay {
         self.surface.request_redraw();
     }
 
-    /// A track picked while the CAPTIONS tab shows asks for its cues.
+    /// A track picked while the CAPTIONS unit shows asks for its cues.
     fn caption_picked(&mut self) {
-        if self.shell.view.tab == Tab::Captions {
+        if self.shell.view.shows(Unit::Tab(Tab::Captions), false) {
             self.session.ask_cues();
         }
     }
@@ -977,9 +985,32 @@ impl AnyPlay {
                     .set_lut_slots(self.lut.slots(), self.session.memory());
             }
             Action::SetRightWidth(w) => self.persist.set_right_width(w, self.session.memory()),
+            Action::WorkspaceChanged => self.save_workspace(),
             Action::SetMeterHeight(h) => self.persist.set_meter_height(h, self.session.memory()),
             // Other actions belong to the tickets that wire them.
             _ => {}
+        }
+    }
+
+    fn save_workspace(&mut self) {
+        self.persist
+            .set_workspace(&self.shell.view.workspace, self.session.memory());
+    }
+
+    /// A unit whose window is on no monitor comes back to the main window.
+    fn dock_lost_windows(&mut self, ctx: &egui::Context) {
+        let windows = ctx.input(|i| i.raw.viewports.clone());
+        let (docked, wait) =
+            self.lost_windows
+                .check(&mut self.shell.view, Instant::now(), |unit| {
+                    let info = windows.get(&anyplay_ui::dock::viewport_id(unit))?;
+                    crate::workspace::on_monitor(info)
+                });
+        if docked {
+            self.save_workspace();
+            ctx.request_repaint();
+        } else if wait {
+            ctx.request_repaint_after(Duration::from_millis(500));
         }
     }
 
@@ -1203,6 +1234,9 @@ impl eframe::App for AnyPlay {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         let down = ctx.input(|i| i.keys_down.clone());
         release_keys_on_fullscreen_change(&mut self.was_fullscreen, raw_input, down);
+        if raw_input.viewport_id == egui::ViewportId::ROOT {
+            raw_input.events.extend(self.shell.view.floats.take_keys());
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -1331,7 +1365,8 @@ impl eframe::App for AnyPlay {
         vm.tabs.color.lut = self.lut.name();
         vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         vm.picture.guides = self.guides;
-        let cue_tab = self.shell.view.tab == Tab::Captions && !vm.fullscreen;
+        let captions = Unit::Tab(Tab::Captions);
+        let cue_tab = self.shell.view.shows(captions, vm.fullscreen);
         vm.tabs.captions = self.session.cue_list(cue_tab);
         // mpv shows the first video track.
         let video = self
@@ -1406,6 +1441,14 @@ impl eframe::App for AnyPlay {
         for action in out.actions {
             self.act(&ctx, action);
         }
+        // A unit that a drag, a hide or a window brought into view did not send ShowTab.
+        let cues_shown = self.shell.view.shows(captions, vm.fullscreen);
+        if cues_shown && !self.cues_shown {
+            self.session.ask_cues();
+            ctx.request_repaint();
+        }
+        self.cues_shown = cues_shown;
+        self.dock_lost_windows(&ctx);
         if self.persist.take_save_failed() {
             self.session
                 .note_fault(FaultKind::SettingsNotSaved, Instant::now());
@@ -1430,6 +1473,10 @@ impl eframe::App for AnyPlay {
     }
 
     fn on_exit(&mut self, gl: Option<&glow::Context>) {
+        // A window that moved in the last second is not in the file yet.
+        if self.shell.view.floats.unsaved() {
+            self.save_workspace();
+        }
         // The GL context is current here: the render context frees now, then the core.
         self.session.close();
         if let Some(gl) = gl {
@@ -1490,13 +1537,16 @@ pub fn release_keys_on_fullscreen_change(
 const RESTORED_WINDOW: [f32; 2] = [1440.0, 900.0];
 
 /// Without an icon eframe shows its own egui logo.
-fn native_options(maximized: bool) -> eframe::NativeOptions {
+fn window_icon() -> egui::IconData {
     // A build-time asset: the tests decode it, so this cannot fail in a tested build.
-    let icon = eframe::icon_data::from_png_bytes(WINDOW_ICON_PNG).expect("window icon PNG");
+    eframe::icon_data::from_png_bytes(WINDOW_ICON_PNG).expect("window icon PNG")
+}
+
+fn native_options(maximized: bool) -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("AnyPlay")
-            .with_icon(icon)
+            .with_icon(window_icon())
             .with_inner_size(RESTORED_WINDOW)
             .with_maximized(maximized)
             .with_min_inner_size(MIN_WINDOW),
