@@ -534,6 +534,8 @@ pub struct Picture {
     pub alpha_view: AlphaView,
     /// The safe-area guides show on the picture (SPEC 7.17). The G key toggles them.
     pub guides: bool,
+    /// False color and focus peaking (SPEC 7.20).
+    pub aids: anyplay_scopes::Aids,
 }
 
 impl Default for Picture {
@@ -545,6 +547,7 @@ impl Default for Picture {
             alpha: false,
             alpha_view: AlphaView::Fill,
             guides: false,
+            aids: Default::default(),
         }
     }
 }

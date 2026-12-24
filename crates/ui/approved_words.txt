@@ -493,3 +493,14 @@ restore
 defaults
 # HELP
 help
+false
+peaking
+e
+p
+crushed
+near
+mid
+clipped
+red
+green
+blue

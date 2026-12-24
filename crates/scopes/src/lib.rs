@@ -5,6 +5,9 @@ pub const LEVELS: usize = 256;
 pub const VECTOR_SIZE: usize = 256;
 pub const VECTOR_CENTER: usize = 128;
 
+mod aids;
+pub use aids::{Aids, Band, PeakColor, Sensitivity, is_edge, luma as aid_luma};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Matrix {
     Bt601,
@@ -27,6 +30,12 @@ impl Matrix {
             "bt2020nc" | "bt2020c" | "bt2020" => Matrix::Bt2020,
             _ => Matrix::Bt709,
         }
+    }
+
+    /// Luma weights of red, green and blue.
+    pub fn weights(self) -> [f32; 3] {
+        let (kr, kb) = self.kr_kb();
+        [kr, 1.0 - kr - kb, kb]
     }
 
     /// Luma weights of red and blue. Green is the rest.

@@ -67,6 +67,18 @@ pub fn caption_hex([r, g, b]: [u8; 3]) -> Color32 {
 /// The BOX behind plain text captions; the opacity setting gives its alpha.
 pub const AP_CAPTION_BOX: Color32 = Color32::BLACK;
 
+// The false color bands and the peaking colors. They are picture colors, not status colors.
+pub const AP_FALSE_CRUSHED: Color32 = Color32::from_rgb(0x80, 0x30, 0xc0);
+pub const AP_FALSE_NEAR_BLACK: Color32 = Color32::from_rgb(0x20, 0x60, 0xe0);
+pub const AP_FALSE_MID_GRAY: Color32 = Color32::from_rgb(0x30, 0xb0, 0x30);
+pub const AP_FALSE_SKIN: Color32 = Color32::from_rgb(0xf0, 0x90, 0xa0);
+pub const AP_FALSE_NEAR_CLIP: Color32 = Color32::from_rgb(0xf0, 0xe0, 0x20);
+pub const AP_FALSE_CLIPPED: Color32 = Color32::from_rgb(0xf0, 0x20, 0x20);
+pub const AP_PEAK_RED: Color32 = Color32::from_rgb(0xff, 0x20, 0x20);
+pub const AP_PEAK_GREEN: Color32 = Color32::from_rgb(0x20, 0xff, 0x20);
+pub const AP_PEAK_BLUE: Color32 = Color32::from_rgb(0x30, 0x60, 0xff);
+pub const AP_PEAK_YELLOW: Color32 = Color32::from_rgb(0xff, 0xe0, 0x00);
+
 /// The plot area of a scope: a dark well in both themes, as on a hardware scope.
 pub const AP_SCOPE_WELL: Color32 = Color32::from_rgb(0x0b, 0x0c, 0x0d);
 pub const AP_SCOPE_GRID: Color32 = Color32::from_rgb(0x34, 0x38, 0x3e);
@@ -202,6 +214,16 @@ pub const COLORS: &[(&str, Color32)] = &[
     ("ap-alpha-gray", AP_ALPHA_GRAY),
     ("ap-alpha-tile-light", AP_ALPHA_TILE_LIGHT),
     ("ap-alpha-tile-dark", AP_ALPHA_TILE_DARK),
+    ("ap-false-crushed", AP_FALSE_CRUSHED),
+    ("ap-false-near-black", AP_FALSE_NEAR_BLACK),
+    ("ap-false-mid-gray", AP_FALSE_MID_GRAY),
+    ("ap-false-skin", AP_FALSE_SKIN),
+    ("ap-false-near-clip", AP_FALSE_NEAR_CLIP),
+    ("ap-false-clipped", AP_FALSE_CLIPPED),
+    ("ap-peak-red", AP_PEAK_RED),
+    ("ap-peak-green", AP_PEAK_GREEN),
+    ("ap-peak-blue", AP_PEAK_BLUE),
+    ("ap-peak-yellow", AP_PEAK_YELLOW),
     ("ap-scope-well", AP_SCOPE_WELL),
     ("ap-scope-grid", AP_SCOPE_GRID),
     ("ap-scope-mark", AP_SCOPE_MARK),
@@ -215,7 +237,19 @@ pub const COLORS: &[(&str, Color32)] = &[
 ];
 
 /// Picture colors that may have a hue: mpv draws them on the picture, so the chrome rule skips them.
-pub const PICTURE_CHROMA_COLORS: &[&str] = &["ap-caption-yellow"];
+pub const PICTURE_CHROMA_COLORS: &[&str] = &[
+    "ap-caption-yellow",
+    "ap-false-crushed",
+    "ap-false-near-black",
+    "ap-false-mid-gray",
+    "ap-false-skin",
+    "ap-false-near-clip",
+    "ap-false-clipped",
+    "ap-peak-red",
+    "ap-peak-green",
+    "ap-peak-blue",
+    "ap-peak-yellow",
+];
 
 /// Colors allowed to have a hue: the accent, the status set with their lamps, and the COLOR
 /// scope traces, which are picture colors.

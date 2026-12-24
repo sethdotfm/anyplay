@@ -82,6 +82,7 @@ pub struct AnyPlay {
     /// The zoom and pan that the player was last given.
     framing: anyplay_ui::panels::picture::Framing,
     guides: bool,
+    aids: anyplay_scopes::Aids,
     /// The scope choice, the overlay and the last bins. Not saved (SPEC 7.16).
     scopes: anyplay_ui::model::ScopesView,
     binner: ScopeBinner,
@@ -704,6 +705,7 @@ impl AnyPlay {
             alpha_view: persist.settings.alpha_view,
             framing: anyplay_ui::panels::picture::Framing::default(),
             guides: false,
+            aids: Default::default(),
             scopes: anyplay_ui::model::ScopesView::default(),
             binner: {
                 let ctx = cc.egui_ctx.clone();
@@ -919,6 +921,7 @@ impl AnyPlay {
                 );
             }
             Action::SetGuides(on) => self.guides = on,
+            Action::SetAids(aids) => self.aids = aids,
             Action::ToggleScopeKind(kind) => {
                 self.scopes.kinds = self.scopes.toggled(kind);
                 let kinds = &self.scopes.kinds;
@@ -1420,7 +1423,9 @@ impl eframe::App for AnyPlay {
                 | Binding::Fullscreen
                 | Binding::MeterOverlay
                 | Binding::Guides
-                | Binding::ScopeOverlay => {}
+                | Binding::ScopeOverlay
+                | Binding::FalseColor
+                | Binding::Peaking => {}
             }
         }
         self.take_open_with(&ctx);
@@ -1454,6 +1459,7 @@ impl eframe::App for AnyPlay {
         vm.tabs.color.lut_fault = vm.settings.lut.fault.clone();
         vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         vm.picture.guides = self.guides;
+        vm.picture.aids = self.aids;
         let captions = Unit::Tab(Tab::Captions);
         let cue_tab = self.shell.view.shows(captions, vm.fullscreen);
         vm.tabs.captions = self.session.cue_list(cue_tab);
@@ -1511,6 +1517,7 @@ impl eframe::App for AnyPlay {
             );
             self.surface.request_redraw();
         }
+        self.surface.set_aids(self.aids, vm.scopes.matrix);
         let picture = if vm.picture.alpha && vm.picture.error.is_none() {
             let parts = crate::video::alpha_parts(
                 out.picture_rect,

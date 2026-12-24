@@ -99,6 +99,8 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | PIN | band button | Keep the fullscreen transport band on. A pin icon, latched while pinned (7.1) |
 | ALPHA VIEW | A | Go to the next alpha view: FILL, KEY, SPLIT. Only for a track with alpha. Works from anywhere, and in fullscreen a short notice names the new view (7.15) |
 | SAFE FRAMES | G | Show or hide the safe-area guides (7.17) |
+| FALSE COLOR | E, button | Show or hide false color on the picture (7.20) |
+| PEAKING | P, button | Show or hide focus peaking on the picture (7.20) |
 | SCOPES OVERLAY | S, band button | Show or hide the scope overlay on the picture (7.16). In fullscreen the transport band has a SCOPES button, and the overlay floats like the meter overlay (7.1) |
 
 In a text field only the Cmd/Ctrl keys go to the player. Another control that has the focus (after the Tab key) takes only Space, Return, Left arrow and Right arrow, and all other keys go to the player.
@@ -681,6 +683,25 @@ A list of the cues of the selected caption track, in time order, with a vertical
 - **Hand scroll.** A turn of the wheel or trackpad over the list, or a press on its scroll bar, stops the follow. It starts again with a press on a cue, when play starts, with a new track, and when the tab opens again.
 - **Reading.** A sidecar is a small text file and is read when the tab shows. A track inside the file needs a read of the whole file, so it is a job (section 8) that starts only on an operator action: a press on the CAPTIONS tab or the CC tag, or a track pick while the tab shows. A file that opens while the tab already shows gets the button READ CAPTIONS, because open runs the header probe only. The job shows READING CAPTIONS with CANCEL, which goes back to READ CAPTIONS. A pick of another track cancels it too, and it dies with close. Its result is kept until close. A failed read shows CANNOT READ CAPTIONS with the tool's last error line, and a new press on the tab reads again.
 - **States with no list.** NO CAPTIONS, with OPEN CAPTION FILE; BITMAP CAPTIONS HAVE NO TEXT (DVD, PGS, DVB); NO LIST FOR EMBEDDED CAPTIONS (608 and 708 in the video frames are known only as they play); NOT SUPPORTED; NO CUES; NO CAPTIONS IN LIVE MODE.
+
+### 7.20 View aids
+
+FALSE COLOR and PEAKING change only the picture that the window shows. The meters, the scopes, the facts and the file do not change. Both are off at each start and are not saved. Their buttons are in the SCOPES tab, and E and P work in the window and in fullscreen.
+
+Both read the picture as displayed, with its LUT and after tone mapping, as the scopes do (7.16). So a level on the picture is the level on the waveform, and the bands judge the picture that the operator sees. With a log picture, load its LUT first: without it the levels are those of the log signal. IRE is the luma of the displayed full-range RGB, with the matrix of the file (BT.601, BT.709 or BT.2020). The range of the file is already applied: 0 IRE is black for limited and full range.
+
+FALSE COLOR shows the picture in grey and paints these bands. A legend at the top of the video names them.
+
+| Band | IRE |
+| --- | --- |
+| CRUSHED | 0 to 2.5 |
+| NEAR BLACK | 2.5 to 10 |
+| MID GRAY | 38 to 44 |
+| SKIN | 52 to 60 |
+| NEAR CLIPPED | 90 to 99 |
+| CLIPPED | 99 and more |
+
+PEAKING marks a pixel whose luma differs from a neighbor by more than the limit of the sensitivity: LOW 20%, MID 12%, HIGH 6% of full range. It works on the pixels that show, so zoom in to judge fine focus. Its color is RED, GREEN, BLUE or YELLOW. MID and RED are the start values.
 
 ## 8. Jobs
 

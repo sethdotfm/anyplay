@@ -483,7 +483,8 @@ pub fn paint(ui: &Ui, rect: Rect, s: &ScopesView, kind: ScopeKind, id: Id) {
 }
 
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
-    let s = &cx.vm.scopes;
+    let vm = cx.vm;
+    let s = &vm.scopes;
     scrolled(ui, rect, |ui| {
         // Toggles: any set of scopes can be on, but not none.
         ui.horizontal_wrapped(|ui| {
@@ -521,6 +522,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                 cx.actions.push(Action::SetScopeOverlay(!s.overlay));
             }
         });
+        ui.add_space(theme::SPACE_2);
+        super::view_aids::controls(ui, cx);
         ui.add_space(theme::SPACE_2);
         // The scopes fill the rest of the drawer, and scroll when it is too short for them.
         let rest = rect.bottom() - ui.cursor().top() - theme::SPACE_2;

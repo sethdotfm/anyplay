@@ -2,9 +2,11 @@
 //! into an FBO and the callback blits it into the window. The GL thread owns the render context
 //! (ADR 0009), so create and free both happen inside a callback, or in `flush` at exit.
 
-use anyplay_player::{AlphaPass, Backdrop, Core, Look, RenderContext};
+use anyplay_player::{AidLook, AidPass, AlphaPass, Backdrop, Core, Look, RenderContext};
+use anyplay_scopes::{Aids, Band, Matrix};
 use anyplay_ui::model::{AlphaBackground, AlphaView};
 use anyplay_ui::panels::alpha_view;
+use anyplay_ui::panels::view_aids;
 use anyplay_ui::theme;
 use eframe::{egui, egui_glow, glow};
 use glow::HasContext;
@@ -432,6 +434,10 @@ struct Gpu {
     pass: Option<AlphaPass>,
     /// The pass did not compile: the picture falls back to the plain blit, without asking again.
     pass_failed: bool,
+    aids: Option<AidLook>,
+    aid_pass: Option<AidPass>,
+    aid_failed: bool,
+    aid_fbo: Option<Fbo>,
     /// A scope is on screen. False means no frame is read (SPEC 7.16).
     scope_wanted: bool,
     scope_fbo: Option<Fbo>,
@@ -661,7 +667,65 @@ fn read_burn_in(
     }))
 }
 
+/// What the view aid pass draws for `aids` on a picture of `matrix`. `None` when both are off.
+pub fn aid_look(aids: Aids, matrix: Matrix) -> Option<AidLook> {
+    aids.any().then(|| AidLook {
+        luma: matrix.weights(),
+        bands: aids.false_color.then(|| {
+            Band::ALL.map(|b| {
+                let (from, to) = b.ire();
+                (
+                    from / 100.0,
+                    to.min(1000.0) / 100.0,
+                    code_values(view_aids::false_color(b)),
+                )
+            })
+        }),
+        peaking: aids.peaking.then(|| {
+            (
+                aids.sensitivity.threshold(),
+                code_values(view_aids::peak_color(aids.color)),
+            )
+        }),
+    })
+}
+
 impl Gpu {
+    /// The picture with the view aids, when one is on, else the source itself. `used` is the part
+    /// of the picture FBO that mpv drew. The scopes read before this, from the source.
+    fn aided(
+        &mut self,
+        gl: &glow::Context,
+        used: (i32, i32),
+    ) -> Option<(glow::NativeFramebuffer, glow::NativeTexture)> {
+        let src = self.fbo.as_ref()?;
+        let (fbo, tex, size) = (src.fbo, src.tex, (src.w, src.h));
+        let Some(look) = self.aids else {
+            free_fbo(gl, &mut self.aid_fbo);
+            return Some((fbo, tex));
+        };
+        if self.aid_pass.is_none() && !self.aid_failed {
+            match AidPass::new(gl) {
+                Ok(p) => self.aid_pass = Some(p),
+                Err(e) => {
+                    eprintln!("{e}");
+                    self.aid_failed = true;
+                }
+            }
+        }
+        let Some(pass) = self.aid_pass.as_ref() else {
+            return Some((fbo, tex));
+        };
+        let out = ensure_fbo(gl, &mut self.aid_fbo, used.0, used.1);
+        // SAFETY: GL calls inside a callback, with the context current. The caller binds its
+        // framebuffers again.
+        unsafe {
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(out));
+        }
+        pass.draw(gl, tex, size, used, &look);
+        self.aid_fbo.as_ref().map(|f| (f.fbo, f.tex))
+    }
+
     fn apply_pending(&mut self, gl: &glow::Context, loader: &Loader, ctx: &egui::Context) {
         while let Some(cmd) = self.pending.pop_front() {
             match cmd {
@@ -699,6 +763,10 @@ impl Gpu {
                     if let Some(pass) = self.pass.take() {
                         pass.free(gl);
                     }
+                    if let Some(pass) = self.aid_pass.take() {
+                        pass.free(gl);
+                    }
+                    free_fbo(gl, &mut self.aid_fbo);
                     free_fbo(gl, &mut self.scope_fbo);
                     self.reader.free(&mut GlPack(gl));
                     self.gate = RenderGate::default();
@@ -734,7 +802,8 @@ impl Gpu {
                 self.drew();
             }
             self.read_scope(gl, f, vw, vh);
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(f));
+            let shown = self.aided(gl, (vw, vh)).map_or(f, |(fbo, _)| fbo);
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(shown));
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, fbo_of(prev_draw));
             // mpv leaves its own scissor box (the FBO size) behind, which would cut the blit.
             let clip = info.clip_rect_in_pixels();
@@ -903,6 +972,10 @@ impl Gpu {
                 self.drew();
             }
             self.read_scope(gl, f, w, h);
+            let (shown, tex) = match self.aided(gl, (w, h)) {
+                Some((fbo, tex)) => (fbo, Some(tex)),
+                None => (f, None),
+            };
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, fbo_of(prev_draw));
             let clip = info.clip_rect_in_pixels();
             gl.scissor(
@@ -912,7 +985,6 @@ impl Gpu {
                 clip.height_px,
             );
             gl.enable(glow::SCISSOR_TEST);
-            let tex = self.fbo.as_ref().map(|f| f.tex);
             match (&self.pass, tex) {
                 (Some(pass), Some(tex)) => {
                     for (dst, look) in dsts {
@@ -922,7 +994,7 @@ impl Gpu {
                 // No pass: the plain picture, as mpv drew it, in the first part.
                 _ => {
                     let [x, y, dw, dh] = dsts[0].0;
-                    gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(f));
+                    gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(shown));
                     gl.blit_framebuffer(
                         0,
                         0,
@@ -1004,6 +1076,16 @@ impl Surface {
 
     pub fn check_read(&self) -> Option<u32> {
         self.lock().check_read
+    }
+
+    /// The view aids on the picture. They change only what the window shows.
+    pub fn set_aids(&self, aids: Aids, matrix: Matrix) {
+        let look = aid_look(aids, matrix);
+        let mut g = self.lock();
+        if g.aids != look {
+            g.aids = look;
+            self.ctx.request_repaint();
+        }
     }
 
     /// While false, no paint reads a frame for the scopes, and the last one is dropped.

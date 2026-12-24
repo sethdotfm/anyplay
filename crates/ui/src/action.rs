@@ -120,6 +120,7 @@ pub enum Action {
     SetAlphaView(AlphaView),
     /// A press on G: the safe-area guides on or off (SPEC 7.17).
     SetGuides(bool),
+    SetAids(anyplay_scopes::Aids),
     /// The AUDIO OUTPUT list opened, so `app` reads the output devices again.
     RefreshAudioOutputs,
     /// A press on a scope name in the SCOPES tab: turn that scope on or off.
