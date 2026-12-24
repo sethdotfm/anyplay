@@ -28,6 +28,9 @@ const GAP_FACTOR: f64 = 1.5;
 const GAP_MAX_FRACTION: f64 = 0.1;
 /// A packet this close before the range start still belongs to it (timestamp rounding).
 const RANGE_EPSILON_SECS: f64 = 1e-6;
+/// The bit rate graph holds one value for each second, so a damaged time must not set its length.
+/// Seven days is longer than any recording.
+const MAX_GRAPH_SECS: usize = 7 * 24 * 60 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScanKind {
@@ -268,12 +271,15 @@ impl PacketScanner {
                 t
             });
             st.first_secs = st.first_secs.min(t);
-            st.last_end_secs = st.last_end_secs.max(t + p.duration_secs.unwrap_or(0.0));
             let second = (t - origin).max(0.0) as usize;
-            if st.buckets.len() <= second {
-                st.buckets.resize(second + 1, 0);
+            // The bytes of a packet past the limit count, its time does not.
+            if second < MAX_GRAPH_SECS {
+                st.last_end_secs = st.last_end_secs.max(t + p.duration_secs.unwrap_or(0.0));
+                if st.buckets.len() <= second {
+                    st.buckets.resize(second + 1, 0);
+                }
+                st.buckets[second] += p.size * 8;
             }
-            st.buckets[second] += p.size * 8;
         } else if st.buckets.is_empty() {
             st.buckets.push(0);
         }

@@ -721,3 +721,20 @@ fn file_with_cut_frames_reports_missing_frames() {
     assert_eq!(v.missing_frames(), 3);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn one_packet_with_a_wrong_time_does_not_fill_the_memory() {
+    let mut text = String::new();
+    for i in 0..10 {
+        text += &video_line(f64::from(i) / 25.0, 1000, "K__");
+        text.push('\n');
+    }
+    text += &video_line(40_000_000.0, 1000, "K__");
+    let scan = scan_text(&text);
+    // 40 000 000 s is 463 days. The series holds one value for each second.
+    let seconds = scan.tracks[0].bits_per_second.len();
+    assert!(seconds < 1_000_000, "{seconds} values for 11 packets");
+    // The wrong time does not set the mean bit rate either: 11 packets of 1000 bytes in 0.4 s.
+    let mean = scan.tracks[0].bitrate.unwrap().mean_bps;
+    assert!((mean - 220_000.0).abs() < 1.0, "{mean}");
+}
