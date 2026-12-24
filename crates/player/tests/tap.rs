@@ -542,6 +542,7 @@ fn tap_queue_holds_the_lead() {
     r.play();
     let mut max_queued = 0;
     let mut max_lead = 0.0f64;
+    let mut samples = 0;
     let end = Instant::now() + Duration::from_secs(4);
     while Instant::now() < end {
         // A UI that updates every 100 ms, the slowest that the app does while playing.
@@ -549,6 +550,7 @@ fn tap_queue_holds_the_lead() {
         max_queued = max_queued.max(r.tap().queued());
         if let (Some(a), Some(t)) = (audio_position(&r.core), r.tap().displayed_pts()) {
             max_lead = max_lead.max(a - t);
+            samples += 1;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -558,6 +560,8 @@ fn tap_queue_holds_the_lead() {
     assert!(max_queued < 200, "queued {max_queued}");
     assert_eq!(s.levels.dropped, 0);
     assert!(max_lead < 0.3, "{max_lead}");
+    // Without frames there is no lead and no queue to hold.
+    assert!(s.pushed > 0 && samples > 0, "{samples} samples, {s:?}");
 }
 
 /// With a real audio device. It is muted, so the room stays quiet, and the device still runs.

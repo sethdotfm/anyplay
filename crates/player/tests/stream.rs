@@ -182,7 +182,7 @@ fn srt_statistics_read_round_trip_and_loss() {
     std::thread::sleep(Duration::from_millis(1200));
     let st = s.srt_stats().unwrap();
     let rtt = st.rtt_ms.expect("a round trip after 2 s");
-    assert!((0.0..100.0).contains(&rtt), "loopback round trip {rtt} ms");
+    assert!(rtt > 0.0 && rtt < 100.0, "loopback round trip {rtt} ms");
     // A busy runner can drop a datagram even on loopback, and SRT asks for it again; the
     // counters are read and stay small.
     assert!(st.lost < 10, "{} lost", st.lost);
@@ -192,6 +192,42 @@ fn srt_statistics_read_round_trip_and_loss() {
         st.peer.as_deref(),
         Some(format!("127.0.0.1:{port}").as_str())
     );
+    s.close();
+}
+
+#[test]
+#[ignore = "long"]
+fn srt_counts_the_packets_a_bad_network_loses() {
+    let _g = serial();
+    let port = free_port();
+    let _tx = send(
+        &[
+            "-f",
+            "mpegts",
+            &format!("srt://127.0.0.1:{port}?mode=listener"),
+        ],
+        30,
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let net = LossyRelay::start(port);
+    let mut s = open(&format!("srt://127.0.0.1:{}", net.port));
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    let until = Instant::now() + Duration::from_secs(10);
+    let st = loop {
+        let st = s.srt_stats().unwrap();
+        if st.lost > 0 && st.retransmitted > 0 {
+            break st;
+        }
+        assert!(
+            Instant::now() < until,
+            "{} packets dropped, but {st:?}",
+            net.dropped()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    // The packets lost, and not another counter: those received are 20 times as many.
+    let dropped = net.dropped();
+    assert!(st.lost <= 2 * dropped + 10, "{dropped} dropped, {st:?}");
     s.close();
 }
 
@@ -309,6 +345,14 @@ fn stream_close_frees_everything() {
         30,
     );
     std::thread::sleep(Duration::from_millis(500));
+    // The senders of the second loop start before the count: on Windows it includes their handles.
+    let senders: Vec<(u16, Sender)> = (0..3)
+        .map(|_| {
+            let port = free_port();
+            let url = format!("srt://127.0.0.1:{port}?mode=listener");
+            (port, send(&["-f", "mpegts", &url], 30))
+        })
+        .collect();
     // Warm up: the first core loads libraries and starts threads that stay.
     let mut s = open(&format!("srt://127.0.0.1:{port}"));
     sees_frames_and_audio(&mut s, Duration::from_secs(15));
@@ -319,6 +363,12 @@ fn stream_close_frees_everything() {
         // A listener that never gets a sender, closed while it waits.
         let s = open(&format!("srt://127.0.0.1:{}?mode=listener", free_port()));
         std::thread::sleep(Duration::from_millis(300));
+        s.close();
+    }
+    // Senders that still send: only the close ends these connections.
+    for (port, _) in &senders {
+        let mut s = open(&format!("srt://127.0.0.1:{port}"));
+        sees_frames_and_audio(&mut s, Duration::from_secs(15));
         s.close();
     }
     // libsrt's garbage collector frees a closed port's send and receive threads about a

@@ -5,7 +5,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -103,6 +103,87 @@ pub fn send(output: &[&str], seconds: u32) -> Sender {
         .spawn()
         .expect("ffmpeg on PATH (or FFMPEG) for the stream tests");
     Sender(child)
+}
+
+/// A bad network between a receiver and an SRT sender on `to`: it carries the datagrams of both
+/// and drops one data packet of 20 on the way to the receiver.
+pub struct LossyRelay {
+    pub port: u16,
+    dropped: Arc<AtomicU32>,
+    stop: Arc<AtomicBool>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl LossyRelay {
+    pub fn start(to: u16) -> LossyRelay {
+        // One socket for each side, so the sender's datagrams are known by where they arrive.
+        let near = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let far = UdpSocket::bind("127.0.0.1:0").unwrap();
+        far.connect(("127.0.0.1", to)).unwrap();
+        let port = near.local_addr().unwrap().port();
+        for s in [&near, &far] {
+            s.set_read_timeout(Some(Duration::from_millis(100)))
+                .unwrap();
+        }
+        let dropped = Arc::new(AtomicU32::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let receiver = Arc::new(Mutex::new(None));
+        // A thread for each direction, so neither waits for the read timeout of the other.
+        let up = {
+            let (near, far) = (near.try_clone().unwrap(), far.try_clone().unwrap());
+            let (receiver, stop) = (receiver.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 2048];
+                while !stop.load(Ordering::SeqCst) {
+                    let Ok((n, from)) = near.recv_from(&mut buf) else {
+                        continue;
+                    };
+                    *receiver.lock().unwrap() = Some(from);
+                    let _ = far.send(&buf[..n]);
+                }
+            })
+        };
+        let down = {
+            let (dropped, stop) = (dropped.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 2048];
+                let mut data = 0u32;
+                while !stop.load(Ordering::SeqCst) {
+                    let Ok(n) = far.recv(&mut buf) else { continue };
+                    // The first bit of an SRT packet is 0 for data and 1 for control.
+                    if buf[0] & 0x80 == 0 {
+                        data += 1;
+                        if data.is_multiple_of(20) {
+                            dropped.fetch_add(1, Ordering::SeqCst);
+                            continue;
+                        }
+                    }
+                    if let Some(r) = *receiver.lock().unwrap() {
+                        let _ = near.send_to(&buf[..n], r);
+                    }
+                }
+            })
+        };
+        LossyRelay {
+            port,
+            dropped,
+            stop,
+            threads: vec![up, down],
+        }
+    }
+
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(Ordering::SeqCst).into()
+    }
+}
+
+impl Drop for LossyRelay {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        for t in self.threads.drain(..) {
+            let _ = t.join();
+        }
+    }
 }
 
 /// One RTSP client at a time; the media is one MP2T track that FFmpeg sends as RTP to

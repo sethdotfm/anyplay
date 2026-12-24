@@ -566,7 +566,9 @@ mod ffi {
     mod tests {
         use super::*;
 
+        /// Long, as it exists only in a build with libsrt, and the fast group of CI has none.
         #[test]
+        #[ignore = "long"]
         fn sockaddr_has_the_platform_layout() {
             let a: SocketAddr = "10.1.2.3:9000".parse().unwrap();
             let raw = sockaddr(&a);
@@ -574,6 +576,19 @@ mod ffi {
             assert_eq!(&raw[2..8], &[0x23, 0x28, 10, 1, 2, 3]);
             assert_eq!(peer(&raw).as_deref(), Some("10.1.2.3:9000"));
             assert_eq!(std::mem::offset_of!(PerfHead, byte_sent_total), 80);
+        }
+
+        /// The offsets of `SRT_TRACEBSTATS` in srt.h 1.5. A wrong one shows another counter.
+        #[test]
+        #[ignore = "long"]
+        fn statistics_have_the_layout_of_srt() {
+            use std::mem::offset_of;
+            assert_eq!(offset_of!(PerfHead, pkt_rcv_loss_total), 28);
+            assert_eq!(offset_of!(PerfHead, pkt_sent), 136);
+            assert_eq!(offset_of!(PerfHead, pkt_rcv_retrans), 164);
+            assert_eq!(offset_of!(PerfHead, ms_rtt), 328);
+            // srt_bstats writes 496 bytes.
+            assert!(size_of::<Perf>() >= 496);
         }
     }
 }
