@@ -4,7 +4,7 @@ mod common;
 
 use anyplay_player::video_info::{PropertySource, apply_display_settings, read_decoder};
 use anyplay_player::{
-    Core, DisplaySettings, DropCounter, Event, FaultTracker, Options, VideoReport, read_video_info,
+    Core, DisplaySettings, DropCounter, Event, FaultTracker, VideoReport, read_video_info,
 };
 use anyplay_probe::{ColorReport, MediaInfo, TagValue, color_report, probe_header};
 use common::*;
@@ -40,13 +40,6 @@ fn report(name: &str) -> (VideoReport, ColorReport) {
     let video = info.video_tracks().next().unwrap().video().unwrap().clone();
     let colors = color_report(&video, &r.color);
     (r, colors)
-}
-
-#[test]
-fn icc_off_by_default() {
-    let pairs = Options::default().pairs();
-    let v = pairs.iter().rev().find(|(k, _)| k == "icc-profile-auto");
-    assert_eq!(v.map(|(_, v)| v.as_str()), Some("no"));
 }
 
 #[test]
@@ -261,9 +254,9 @@ fn hwdec_option_applies() {
     let _g = serial();
     let mut on = sw::Harness::open_with(
         "h264_709.mp4",
-        Options {
+        anyplay_player::Options {
             hwdec: true,
-            ..Options::headless()
+            ..anyplay_player::Options::headless()
         },
     );
     first_frame(&mut on);

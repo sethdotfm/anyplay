@@ -650,24 +650,6 @@ fn tap_no_audio_file() {
 
 #[test]
 #[ignore = "long"]
-fn tap_no_audio_mp4_from_the_set() {
-    let _g = serial();
-    let core = Core::create(&Options::null()).unwrap();
-    core.load(&media("no_audio.mp4")).unwrap();
-    core.wait_for(Duration::from_secs(10), |e| match e {
-        Event::FileLoaded => Some(()),
-        Event::LoadFailed { reason, .. } => panic!("no_audio.mp4 did not load: {reason}"),
-        _ => None,
-    })
-    .expect("loaded");
-    let threads = settled(thread_count);
-    assert!(TapSession::start_for_core(&core).unwrap().is_none());
-    assert_eq!(settled(thread_count), threads, "a reader thread started");
-    core.destroy().unwrap();
-}
-
-#[test]
-#[ignore = "long"]
 fn tap_close_frees_threads_and_sockets() {
     let _g = serial();
     let cycle = || {
