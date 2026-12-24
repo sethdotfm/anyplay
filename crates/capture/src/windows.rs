@@ -2,7 +2,7 @@
 //! them on macOS. Only a person with a camera on a PC can check the COM part (see docs/VERIFICATION.md).
 
 #[cfg(windows)]
-use crate::modes::{Offer, dshow_subtype_is_raw, listed};
+use crate::modes::{dshow_format, listed};
 use crate::{Camera, Mode, normalize_modes};
 
 /// The `@device_pnp_...` name that FFmpeg's dshow input lists as "Alternative name".
@@ -36,6 +36,7 @@ pub(crate) fn modes_from_caps(
             width,
             height,
             fps: 1.0e7 / i as f64,
+            format: None,
         })
         .collect()
 }
@@ -71,8 +72,8 @@ mod com {
     use ::windows::Win32::System::Variant::VARIANT;
     use ::windows::core::{BSTR, GUID, Interface, w};
 
-    use super::{Offer, alternative_name, camera, dshow_subtype_is_raw, listed, modes_from_caps};
-    use crate::{AudioInput, Devices, Permission};
+    use super::{alternative_name, camera, dshow_format, listed, modes_from_caps};
+    use crate::{AudioInput, Devices, Mode, Permission};
 
     struct ComGuard(bool);
 
@@ -121,6 +122,7 @@ mod com {
             audio_inputs,
             camera_permission: Permission::Granted,
             audio_permission: Permission::Granted,
+            busy: Vec::new(),
         }
     }
 
@@ -172,7 +174,7 @@ mod com {
     }
 
     /// `None` when the device cannot be bound or has no stream configuration.
-    fn modes(moniker: &IMoniker) -> Option<Vec<Offer>> {
+    fn modes(moniker: &IMoniker) -> Option<Vec<Mode>> {
         unsafe {
             let filter: IBaseFilter = moniker.BindToObject(None, None).ok()?;
             let pins = filter.EnumPins().ok()?;
@@ -191,7 +193,7 @@ mod com {
         }
     }
 
-    unsafe fn stream_modes(config: &IAMStreamConfig) -> Option<Vec<Offer>> {
+    unsafe fn stream_modes(config: &IAMStreamConfig) -> Option<Vec<Mode>> {
         let (mut count, mut size) = (0i32, 0i32);
         unsafe { config.GetNumberOfCapabilities(&mut count, &mut size).ok()? };
         if size as usize != size_of::<VIDEO_STREAM_CONFIG_CAPS>() {
@@ -215,7 +217,7 @@ mod com {
                 let header = unsafe { &*(mt.pbFormat as *const VIDEOINFOHEADER) };
                 // FFmpeg's dshow input opens raw frames unless told a codec, so a size that
                 // only a compressed subtype offers fails to open.
-                let raw = dshow_subtype_is_raw(mt.subtype.data1);
+                let format = dshow_format(mt.subtype.data1);
                 modes.extend(
                     modes_from_caps(
                         header.bmiHeader.biWidth,
@@ -224,7 +226,7 @@ mod com {
                         caps.MaxFrameInterval,
                     )
                     .into_iter()
-                    .map(|mode| Offer { mode, raw }),
+                    .map(|mode| Mode { format, ..mode }),
                 );
             }
             // The media type and its format block belong to us.

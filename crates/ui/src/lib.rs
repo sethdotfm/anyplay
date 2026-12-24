@@ -10,6 +10,7 @@ pub mod labels;
 pub mod model;
 pub mod panels;
 pub mod shell;
+pub mod source;
 pub mod testing;
 pub mod theme;
 pub mod widgets;

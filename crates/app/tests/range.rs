@@ -264,6 +264,7 @@ impl Capture for NoCamera {
             audio_inputs: Vec::new(),
             camera_permission: Permission::Granted,
             audio_permission: Permission::Granted,
+            busy: Vec::new(),
         })
     }
 }

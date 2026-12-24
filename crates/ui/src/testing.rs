@@ -123,6 +123,13 @@ pub fn faulty_file() -> ViewModel {
     vm
 }
 
+const SYNTHETIC_MODE: crate::source::SourceMode = crate::source::SourceMode {
+    width: 1280,
+    height: 720,
+    fps: 30.0,
+    color: Some(crate::source::Color::Uyvy),
+};
+
 pub fn live() -> ViewModel {
     ViewModel {
         session: Session::Live,
@@ -137,17 +144,29 @@ pub fn live() -> ViewModel {
             clock_time: true,
             ..Transport::default()
         },
-        video_in: Selector {
-            options: vec!["Synthetic camera".into()],
-            selected: Some(0),
-        },
-        mode: Selector {
-            options: vec!["1920x1080 30 fps".into()],
-            selected: Some(0),
-        },
-        audio_in: Selector {
-            options: vec!["Synthetic input".into()],
-            selected: None,
+        sources: crate::source::Sources {
+            list: vec![crate::source::Source {
+                id: "synthetic".into(),
+                kind: crate::source::SourceKind::Camera,
+                name: "Synthetic camera".into(),
+                formats: crate::source::Formats::Modes(vec![SYNTHETIC_MODE]),
+                audio: Vec::new(),
+                last_mode: None,
+                default_audio: None,
+                busy: false,
+                playable: true,
+            }],
+            last: None,
+            in_use: Some(crate::source::InUse {
+                id: "synthetic".into(),
+                name: "Synthetic camera".into(),
+                mode: Some(SYNTHETIC_MODE),
+                audio: None,
+                size: None,
+                rate: None,
+                running: true,
+            }),
+            ..Default::default()
         },
         audio: mono_audio(2),
         loudness: loudness(),

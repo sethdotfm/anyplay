@@ -1,19 +1,21 @@
-//! The live input bar of SPEC 7.11: the LIVE tag and the VIDEO IN, MODE and AUDIO IN selectors.
+//! The live input bar of SPEC 7.11: the LIVE tag, then DEVICE, MODE and AUDIO IN as they are in
+//! use. A press opens the CAMERA panel.
 
 use crate::action::Action;
 use crate::labels;
-use crate::model::{Selector, StreamStatus, StreamView};
-use crate::shell::{Cx, LiveSelector};
+use crate::model::{StreamStatus, StreamView, ViewModel};
+use crate::panels::source_panel::Picker;
+use crate::shell::Cx;
+use crate::source;
 use crate::theme;
-use crate::widgets::menu::{Item, Menu};
 use crate::widgets::{caret, focus_ring, font, text};
 use egui::text::{LayoutJob, TextFormat};
-use egui::{CornerRadius, PointerButton, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
+use egui::{CornerRadius, Key, PointerButton, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 
 #[derive(Clone, Copy, Debug)]
 pub struct BarLayout {
     pub tag: Rect,
-    /// VIDEO IN, MODE, AUDIO IN.
+    /// DEVICE, MODE, AUDIO IN.
     pub selectors: [Rect; 3],
 }
 
@@ -39,36 +41,47 @@ pub fn layout(band: Rect, tag_width: f32) -> BarLayout {
     BarLayout { tag, selectors }
 }
 
-fn current(selector: &Selector) -> Option<usize> {
-    selector.selected.filter(|i| *i < selector.options.len())
-}
-
-/// What the selector row shows as its value.
-fn value(which: LiveSelector, selector: &Selector) -> &str {
-    match (which, current(selector)) {
-        (LiveSelector::Audio, None) => labels::NO_AUDIO,
-        (LiveSelector::Video, None) if selector.options.is_empty() => labels::NO_CAMERA_FOUND,
-        (_, Some(i)) => &selector.options[i],
-        (_, None) => "",
-    }
-}
-
-fn selector_row(
-    ui: &mut Ui,
-    rect: Rect,
-    caption: &str,
-    value: &str,
-    open: bool,
-    enabled: bool,
-) -> bool {
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
+/// DEVICE, MODE and AUDIO IN as the session uses them.
+fn values(vm: &ViewModel) -> [(Picker, &'static str, String); 3] {
+    let sources = &vm.sources;
+    let in_use = sources.in_use.as_ref();
+    let device = match in_use {
+        Some(u) => u.name.clone(),
+        None if sources.list.is_empty() => labels::NO_SOURCE_FOUND.to_owned(),
+        None => String::new(),
     };
-    let response = ui.interact(rect, ui.scope_id().with(("live", caption)), sense);
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, caption));
-    let hovered = enabled && response.hovered();
+    let mode = in_use.map_or_else(String::new, |u| match u.mode {
+        Some(m) => {
+            let size = source::size_label((m.width, m.height));
+            let mut text = format!("{size} {}", source::rate_label(m.fps));
+            if let Some(c) = m.color {
+                text.push(' ');
+                text.push_str(c.short());
+            }
+            text
+        }
+        None => [u.size.as_deref(), u.rate.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" "),
+    });
+    let audio = in_use.map_or_else(String::new, |u| {
+        u.audio
+            .as_ref()
+            .map_or_else(|| labels::NO_AUDIO.to_owned(), |a| a.name.clone())
+    });
+    [
+        (Picker::Device, labels::DEVICE, device),
+        (Picker::Size, labels::MODE, mode),
+        (Picker::Audio, labels::AUDIO_IN, audio),
+    ]
+}
+
+fn selector_row(ui: &mut Ui, rect: Rect, caption: &str, value: &str, open: bool) -> bool {
+    let response = ui.interact(rect, ui.scope_id().with(("live", caption)), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, caption));
+    let hovered = response.hovered();
     let fill = if hovered || open {
         theme::now().surface_hover
     } else {
@@ -83,11 +96,7 @@ fn selector_row(
     let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
     p.rect_filled(rect, radius, fill);
     crate::widgets::border(p, rect, radius, border);
-    let value_color = if enabled {
-        theme::now().text
-    } else {
-        theme::now().text_disabled
-    };
+    let value_color = theme::now().text;
     // A device name from outside wraps (SPEC 7.11). The row keeps its height, so a name that
     // does not fit under its caption moves the caption to the left and takes two lines.
     let room = rect.width() - 2.0 * theme::SPACE_5 - theme::SPACE_6;
@@ -127,10 +136,12 @@ fn selector_row(
         rect.center().y,
     );
     caret(ui.painter(), c, theme::now().text_muted);
-    if enabled && response.has_focus() {
+    if response.has_focus() {
         focus_ring(ui, rect);
     }
-    enabled && hovered && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary))
+    hovered && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary))
+        || response.has_focus()
+            && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space))
 }
 
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
@@ -161,8 +172,6 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
 
     let vm = cx.vm;
     if let Some(wait) = vm.live_wait {
-        // No selector works while the prompt is open: a choice would restart the request.
-        cx.view.live_open = None;
         let pos = pos2(l.tag.right() + theme::SPACE_5, l.tag.center().y - 8.0);
         text(
             ui,
@@ -174,48 +183,15 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         return;
     }
     if let Some(stream) = &vm.stream {
-        cx.view.live_open = None;
         stream_status(ui, l.tag, rect, stream);
         return;
     }
-    let rows = [
-        (LiveSelector::Video, labels::VIDEO_IN, &vm.video_in, true),
-        (
-            LiveSelector::Mode,
-            labels::MODE,
-            &vm.mode,
-            !vm.mode.options.is_empty(),
-        ),
-        (LiveSelector::Audio, labels::AUDIO_IN, &vm.audio_in, true),
-    ];
-    for (rect, (which, caption, selector, enabled)) in l.selectors.iter().zip(rows) {
-        let open = cx.view.live_open == Some(which);
-        if selector_row(
-            ui,
-            *rect,
-            caption,
-            value(which, selector),
-            open,
-            enabled && ui.is_enabled(),
-        ) {
-            if open {
-                cx.view.live_open = None;
-            } else {
-                cx.view.live_open = Some(which);
-                // The lists are read when a selector opens (SPEC 7.11).
-                cx.actions.push(Action::RefreshDevices);
-            }
+    for (rect, (picker, caption, value)) in l.selectors.iter().zip(values(vm)) {
+        let open = cx.view.source.open && cx.view.source.from_bar();
+        if selector_row(ui, *rect, caption, &value, open) && ui.is_enabled() {
+            cx.view.source.show_at(picker);
+            cx.actions.push(Action::RefreshDevices);
         }
-    }
-    if let Some(which) = cx.view.live_open {
-        let index = match which {
-            LiveSelector::Video => 0,
-            LiveSelector::Mode => 1,
-            LiveSelector::Audio => 2,
-        };
-        // Anchored on the band, not the selector, so the list never covers the band.
-        let anchor = Rect::from_x_y_ranges(l.selectors[index].x_range(), rect.y_range());
-        list(ui, cx, which, anchor);
     }
 }
 
@@ -256,63 +232,4 @@ fn stream_status(ui: &mut Ui, tag: Rect, band: Rect, stream: &StreamView) {
         url,
         theme::now().text,
     );
-}
-
-/// The choices for one selector, in the shared menu. Rows have the default button height.
-fn list(ui: &mut Ui, cx: &mut Cx, which: LiveSelector, anchor: Rect) {
-    let vm = cx.vm;
-    let (camera, mode, audio) = (
-        current(&vm.video_in),
-        current(&vm.mode),
-        current(&vm.audio_in),
-    );
-    let selector = match which {
-        LiveSelector::Video => &vm.video_in,
-        LiveSelector::Mode => &vm.mode,
-        LiveSelector::Audio => &vm.audio_in,
-    };
-    let no_camera = which == LiveSelector::Video && selector.options.is_empty();
-    let mut items: Vec<Item> = Vec::new();
-    if no_camera {
-        items.push(Item::new(labels::NO_CAMERA_FOUND).enabled(false));
-    }
-    items.extend(selector.options.iter().map(|name| Item::new(name)));
-    let n = selector.options.len();
-    let mut selected = current(selector);
-    if which == LiveSelector::Audio {
-        items.push(Item::new(labels::NO_AUDIO));
-        selected = selected.or(Some(n));
-    }
-    // One id per selector, so each list keeps its own scroll position.
-    let out = Menu::new(ui.scope_id().with(("live_list", which as u8)), anchor)
-        .items(items)
-        .selected(selected)
-        .show(ui);
-    // The disabled row never returns a choice, so an index is always a device or NO AUDIO.
-    let choice: Option<Option<usize>> = out.chosen.map(|i| (i < n).then_some(i));
-    if let Some(choice) = choice {
-        cx.view.live_open = None;
-        let action = match which {
-            LiveSelector::Video => choice.map(|camera| Action::OpenCameraWith {
-                camera,
-                mode: mode.unwrap_or(0),
-                audio,
-            }),
-            LiveSelector::Mode => choice.map(|mode| Action::OpenCameraWith {
-                camera: camera.unwrap_or(0),
-                mode,
-                audio,
-            }),
-            LiveSelector::Audio => Some(Action::OpenCameraWith {
-                camera: camera.unwrap_or(0),
-                mode: mode.unwrap_or(0),
-                audio: choice,
-            }),
-        };
-        cx.actions.extend(action);
-        return;
-    }
-    if out.dismissed {
-        cx.view.live_open = None;
-    }
 }

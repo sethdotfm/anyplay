@@ -359,7 +359,7 @@ fn theme_no_color_outside_tokens() {
 
 /// The rest of the kit's spacing and radius scales. DESIGN.md lists each whole scale, so these stay
 /// with no use yet. Take a name out of this list when the UI starts to use it.
-const KIT_SCALE_REST: &[&str] = &["RADIUS_CHIP", "SPACE_7", "SPACE_9", "SPACE_10"];
+const KIT_SCALE_REST: &[&str] = &["RADIUS_CHIP", "SPACE_7", "SPACE_9"];
 
 #[test]
 fn no_unused_theme_tokens() {

@@ -3,27 +3,18 @@
 //! error, so the list drops it before the operator can pick it.
 
 use crate::Mode;
+use crate::url::PixelFormat;
 
-/// A mode as the platform lists it, and whether FFmpeg's raw capture opens its pixel format.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
-pub(crate) struct Offer {
-    pub mode: Mode,
-    pub raw: bool,
-}
-
-/// The list the operator sees: openable modes only, no repeats, grouped by aspect ratio.
+/// The list the operator sees: openable modes only, no repeats, grouped by aspect ratio. A mode
+/// with no `format` is one that FFmpeg's raw capture cannot open.
 ///
-/// If no offer is openable the whole list stays. A driver that reports a format we do not know
+/// If no mode is openable the whole list stays. A driver that reports a format we do not know
 /// must still show something, and the failed open then names the mode (SPEC 7.11).
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
-pub(crate) fn listed(offers: Vec<Offer>) -> Vec<Mode> {
-    let any_raw = offers.iter().any(|o| o.raw);
-    let modes = offers
-        .into_iter()
-        .filter(|o| o.raw || !any_raw)
-        .map(|o| o.mode)
-        .collect();
+pub(crate) fn listed(mut modes: Vec<Mode>) -> Vec<Mode> {
+    if modes.iter().any(|m| m.format.is_some()) {
+        modes.retain(|m| m.format.is_some());
+    }
     normalize(modes)
 }
 
@@ -60,52 +51,72 @@ pub(crate) fn normalize(mut modes: Vec<Mode>) -> Vec<Mode> {
             .then(pixels(b).cmp(&pixels(a)))
             .then(b.width.cmp(&a.width))
             .then(rate_key(b).cmp(&rate_key(a)))
+            .then(a.format.cmp(&b.format))
     });
-    modes.dedup_by(|a, b| a.width == b.width && a.height == b.height && rate_key(a) == rate_key(b));
+    modes.dedup_by(|a, b| {
+        a.width == b.width
+            && a.height == b.height
+            && rate_key(a) == rate_key(b)
+            && a.format == b.format
+    });
     modes
 }
 
-/// DirectShow subtype GUIDs that are raw frames, by `Data1`. The FOURCC subtypes carry the code
-/// in `Data1`, and the RGB ones have their own values. MJPG, H264 and the like are not here.
+/// The raw format of a DirectShow subtype, by the `Data1` of its GUID. The FOURCC subtypes carry
+/// the code there, and the RGB ones have their own values. MJPG, H264 and the like give `None`.
+/// The names follow `dshow_pixfmt`, which the `pixel_format` option is matched against.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn dshow_subtype_is_raw(data1: u32) -> bool {
+pub(crate) fn dshow_format(data1: u32) -> Option<PixelFormat> {
     const fn cc(s: &[u8; 4]) -> u32 {
         u32::from_le_bytes(*s)
     }
-    const RAW: &[u32] = &[
-        cc(b"YUY2"),
-        cc(b"UYVY"),
-        cc(b"YVYU"),
-        cc(b"NV12"),
-        cc(b"I420"),
-        cc(b"IYUV"),
-        cc(b"YV12"),
-        0xe436_eb7d, // RGB24
-        0xe436_eb7e, // RGB32
-        0x773c_9ac0, // ARGB32
-        0xe436_eb7c, // RGB555
-        0xe436_eb7b, // RGB565
-    ];
-    RAW.contains(&data1)
+    const YUY2: u32 = cc(b"YUY2");
+    const UYVY: u32 = cc(b"UYVY");
+    const YVYU: u32 = cc(b"YVYU");
+    const NV12: u32 = cc(b"NV12");
+    const I420: u32 = cc(b"I420");
+    const IYUV: u32 = cc(b"IYUV");
+    const YV12: u32 = cc(b"YV12");
+    Some(match data1 {
+        YUY2 => PixelFormat::Yuyv422,
+        UYVY => PixelFormat::Uyvy422,
+        YVYU => PixelFormat::Yvyu422,
+        NV12 => PixelFormat::Nv12,
+        I420 | IYUV | YV12 => PixelFormat::Yuv420p,
+        0xe436_eb7d => PixelFormat::Bgr24,
+        // RGB32 and ARGB32.
+        0xe436_eb7e | 0x773c_9ac0 => PixelFormat::Bgr0,
+        0xe436_eb7c => PixelFormat::Rgb555,
+        0xe436_eb7b => PixelFormat::Rgb565,
+        _ => return None,
+    })
 }
 
-/// macOS pixel format codes that FFmpeg's avfoundation input opens as raw frames.
+/// The format that FFmpeg's avfoundation input delivers a macOS pixel format code as. `None`
+/// for a code that it does not open as raw frames.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn avf_format_is_raw(code: u32) -> bool {
+pub(crate) fn avf_format(code: u32) -> Option<PixelFormat> {
     const fn cc(s: &[u8; 4]) -> u32 {
         u32::from_be_bytes(*s)
     }
-    const RAW: &[u32] = &[
-        cc(b"2vuy"),
-        cc(b"yuvs"),
-        cc(b"420v"),
-        cc(b"420f"),
-        cc(b"y420"),
-        cc(b"BGRA"),
-        cc(b"ARGB"),
-        0x18, // 24RGB
-    ];
-    RAW.contains(&code)
+    const UYVY: u32 = cc(b"2vuy");
+    const YUYV: u32 = cc(b"yuvs");
+    const VIDEO_420: u32 = cc(b"420v");
+    const FULL_420: u32 = cc(b"420f");
+    const PLANAR_420: u32 = cc(b"y420");
+    const BGRA: u32 = cc(b"BGRA");
+    const ARGB: u32 = cc(b"ARGB");
+    Some(match code {
+        UYVY => PixelFormat::Uyvy422,
+        YUYV => PixelFormat::Yuyv422,
+        VIDEO_420 | FULL_420 => PixelFormat::Nv12,
+        PLANAR_420 => PixelFormat::Yuv420p,
+        BGRA => PixelFormat::Bgr0,
+        ARGB => PixelFormat::Zrgb,
+        // 24RGB
+        0x18 => PixelFormat::Rgb24,
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -113,20 +124,18 @@ mod tests {
     use super::*;
 
     fn mode(width: u32, height: u32, fps: f64) -> Mode {
-        Mode { width, height, fps }
-    }
-
-    fn raw(width: u32, height: u32, fps: f64) -> Offer {
-        Offer {
-            mode: mode(width, height, fps),
-            raw: true,
+        Mode {
+            width,
+            height,
+            fps,
+            format: None,
         }
     }
 
-    fn packed(width: u32, height: u32, fps: f64) -> Offer {
-        Offer {
-            mode: mode(width, height, fps),
-            raw: false,
+    fn raw(width: u32, height: u32, fps: f64) -> Mode {
+        Mode {
+            format: Some(PixelFormat::Uyvy422),
+            ..mode(width, height, fps)
         }
     }
 
@@ -134,17 +143,17 @@ mod tests {
     fn mode_list_holds_only_modes_that_open() {
         // 4K is offered only as MJPG here, so FFmpeg's raw capture cannot open it.
         let list = listed(vec![
-            packed(3840, 2160, 30.0),
+            mode(3840, 2160, 30.0),
             raw(1920, 1080, 30.0),
-            packed(1920, 1080, 60.0),
+            mode(1920, 1080, 60.0),
             raw(640, 480, 30.0),
         ]);
-        assert_eq!(list, vec![mode(1920, 1080, 30.0), mode(640, 480, 30.0)]);
+        assert_eq!(list, vec![raw(1920, 1080, 30.0), raw(640, 480, 30.0)]);
     }
 
     #[test]
     fn mode_list_keeps_everything_when_no_format_is_known() {
-        let list = listed(vec![packed(1280, 720, 30.0), packed(640, 480, 30.0)]);
+        let list = listed(vec![mode(1280, 720, 30.0), mode(640, 480, 30.0)]);
         assert_eq!(list, vec![mode(1280, 720, 30.0), mode(640, 480, 30.0)]);
         assert!(listed(vec![]).is_empty());
     }
@@ -163,11 +172,11 @@ mod tests {
         assert_eq!(
             list,
             vec![
-                mode(1920, 1080, 30.0),
-                mode(1280, 720, 30.0),
-                mode(1280, 720, 29.97),
-                mode(1280, 720, 15.0),
-                mode(640, 360, 30.0),
+                raw(1920, 1080, 30.0),
+                raw(1280, 720, 30.0),
+                raw(1280, 720, 29.97),
+                raw(1280, 720, 15.0),
+                raw(640, 360, 30.0),
             ]
         );
     }
@@ -185,11 +194,11 @@ mod tests {
         assert_eq!(
             list,
             vec![
-                mode(1920, 1080, 30.0),
-                mode(1366, 768, 30.0),
-                mode(1280, 720, 30.0),
-                mode(1600, 1200, 30.0),
-                mode(640, 480, 30.0),
+                raw(1920, 1080, 30.0),
+                raw(1366, 768, 30.0),
+                raw(1280, 720, 30.0),
+                raw(1600, 1200, 30.0),
+                raw(640, 480, 30.0),
             ]
         );
     }
@@ -224,20 +233,35 @@ mod tests {
     }
 
     #[test]
+    fn formats_of_one_mode_stay_apart_best_first() {
+        let yuyv = Mode {
+            format: Some(PixelFormat::Yuyv422),
+            ..mode(1280, 720, 30.0)
+        };
+        let nv12 = Mode {
+            format: Some(PixelFormat::Nv12),
+            ..mode(1280, 720, 30.0)
+        };
+        assert_eq!(listed(vec![nv12, yuyv, nv12]), vec![yuyv, nv12]);
+    }
+
+    #[test]
     fn dshow_raw_subtypes_are_told_from_compressed() {
-        assert!(dshow_subtype_is_raw(u32::from_le_bytes(*b"YUY2")));
-        assert!(dshow_subtype_is_raw(u32::from_le_bytes(*b"NV12")));
-        assert!(dshow_subtype_is_raw(0xe436_eb7d));
-        assert!(!dshow_subtype_is_raw(u32::from_le_bytes(*b"MJPG")));
-        assert!(!dshow_subtype_is_raw(u32::from_le_bytes(*b"H264")));
+        let of = |s: &[u8; 4]| dshow_format(u32::from_le_bytes(*s));
+        assert_eq!(of(b"YUY2"), Some(PixelFormat::Yuyv422));
+        assert_eq!(of(b"NV12"), Some(PixelFormat::Nv12));
+        assert_eq!(dshow_format(0xe436_eb7d), Some(PixelFormat::Bgr24));
+        assert_eq!(of(b"MJPG"), None);
+        assert_eq!(of(b"H264"), None);
     }
 
     #[test]
     fn avf_raw_formats_are_told_from_compressed() {
-        assert!(avf_format_is_raw(u32::from_be_bytes(*b"2vuy")));
-        assert!(avf_format_is_raw(u32::from_be_bytes(*b"420v")));
-        assert!(avf_format_is_raw(u32::from_be_bytes(*b"420f")));
-        assert!(!avf_format_is_raw(u32::from_be_bytes(*b"dmb1")));
-        assert!(!avf_format_is_raw(u32::from_be_bytes(*b"avc1")));
+        let of = |s: &[u8; 4]| avf_format(u32::from_be_bytes(*s));
+        assert_eq!(of(b"2vuy"), Some(PixelFormat::Uyvy422));
+        assert_eq!(of(b"420v"), Some(PixelFormat::Nv12));
+        assert_eq!(of(b"420f"), Some(PixelFormat::Nv12));
+        assert_eq!(of(b"dmb1"), None);
+        assert_eq!(of(b"avc1"), None);
     }
 }

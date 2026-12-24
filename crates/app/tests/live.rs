@@ -1,7 +1,7 @@
 use anyplay_app::app::view_model;
 use anyplay_app::audio::AudioCmd;
 use anyplay_app::faults::{PlayerFault, PlayerFaultKind};
-use anyplay_app::live::{Capture, Memory, Selection, Watch, choose, mode_text, resolve};
+use anyplay_app::live::{Capture, Memory, Selection, Watch, choose, mode_text};
 use anyplay_app::session::{LiveState, PictureInfo, Player, PlayerEvent, Session, State};
 use anyplay_capture::url::Platform;
 use anyplay_capture::{
@@ -25,6 +25,7 @@ fn mode(w: u32, h: u32, fps: f64) -> Mode {
         width: w,
         height: h,
         fps,
+        format: None,
     }
 }
 
@@ -53,6 +54,7 @@ fn devices(cameras: &[&str], inputs: &[&str]) -> Devices {
         audio_inputs: inputs.iter().map(|n| input(n)).collect(),
         camera_permission: Permission::Granted,
         audio_permission: Permission::Granted,
+        busy: Vec::new(),
     }
 }
 
@@ -195,8 +197,28 @@ fn settle(s: &mut Session) {
     }
 }
 
+/// OPEN in the panel with the choices at these places of the lists that the session read.
+fn open_at(s: &mut Session, camera: usize, mode: usize, audio: Option<usize>) {
+    let sources = s.sources();
+    let mut inputs = Vec::new();
+    for choice in sources.list.iter().flat_map(|c| &c.audio) {
+        if !inputs.contains(&choice.id) {
+            inputs.push(choice.id.clone());
+        }
+    }
+    let source = &sources.list[camera];
+    let mode = source.modes().get(mode).copied();
+    let audio = audio.and_then(|i| inputs.get(i));
+    s.open_source(&source.id, mode, audio.map(String::as_str));
+}
+
+/// The id of the camera that the session shows.
+fn in_use(s: &Session) -> Option<String> {
+    s.sources().in_use.map(|u| u.id)
+}
+
 fn choose_and_settle(r: &mut Rig, camera: usize, mode: usize, audio: Option<usize>) {
-    r.session.open_camera_with(camera, mode, audio);
+    open_at(&mut r.session, camera, mode, audio);
     settle(&mut r.session);
 }
 
@@ -226,7 +248,7 @@ fn open_camera_uses_last_or_first() {
             }
         )
     );
-    assert_eq!(r.session.live_selectors().0.selected, Some(0));
+    assert_eq!(in_use(&r.session).as_deref(), Some("id-Alpha"));
 
     // The remembered camera wins, with its remembered mode and NO AUDIO.
     let beta = d.cameras[1].clone();
@@ -245,11 +267,10 @@ fn open_camera_uses_last_or_first() {
             }
         )
     );
-    let (video, modes, audio) = r.session.live_selectors();
-    assert_eq!(video.selected, Some(1));
-    assert_eq!(modes.selected, Some(1));
-    assert_eq!(modes.options[1], "1280x720 60 fps");
-    assert_eq!(audio.selected, Some(0));
+    let shown = r.session.sources().in_use.expect("open");
+    assert_eq!(shown.id, "id-Beta");
+    assert_eq!(shown.mode.map(|m| (m.width, m.fps)), Some((1280, 60.0)));
+    assert_eq!(shown.audio.map(|a| a.id).as_deref(), Some("id-Mic"));
     // The first session was released before the second opened.
     let urls: Vec<_> = r.requests.borrow().iter().map(|q| q.url.clone()).collect();
     let want = vec![
@@ -264,7 +285,7 @@ fn open_camera_uses_last_or_first() {
     // The remembered camera is gone: the first one opens.
     *r.capture.0.lock().unwrap() = devices(&["Alpha", "Gamma"], &["Mic"]);
     r.session.open_camera();
-    assert_eq!(r.session.live_selectors().0.selected, Some(0));
+    assert_eq!(in_use(&r.session).as_deref(), Some("id-Alpha"));
     assert_eq!(r.requests.borrow().len(), 3);
 }
 
@@ -298,9 +319,69 @@ fn remembered_pairing_and_mode_are_per_camera() {
             audio: Some(1)
         })
     );
-    // A remembered mode that the camera no longer lists gives the first mode.
+    // A remembered mode that the camera no longer lists gives the nearest one.
     m.remember_choice(&d.cameras[1], Some(mode(3840, 2160, 30.0)), None);
     assert_eq!(choose(&d, &m).unwrap().mode, 0);
+}
+
+#[test]
+fn the_open_panel_sees_devices_come_and_go() {
+    let mut r = rig(devices(&["Alpha"], &[]));
+    r.session.refresh_devices();
+    *r.capture.0.lock().unwrap() = devices(&["Alpha", "Beta"], &[]);
+    // A list from a moment ago is not read again.
+    r.session.watch_devices();
+    r.session.poll();
+    assert_eq!(r.session.sources().list.len(), 1);
+    let t0 = Instant::now();
+    while r.session.sources().list.len() == 1 {
+        assert!(t0.elapsed() < Duration::from_secs(10), "no scan");
+        std::thread::sleep(Duration::from_millis(20));
+        r.session.watch_devices();
+        r.session.poll();
+    }
+    assert!(r.log.borrow().is_empty(), "a scan opened a device");
+}
+
+#[test]
+fn an_ndi_source_and_a_card_are_told_from_a_camera() {
+    let mut d = with_card(devices(&["Alpha"], &["Mic"]));
+    let id = format!("{}STUDIO (Program)", anyplay_capture::ndi::ID_PREFIX);
+    d.cameras.push(Camera {
+        name: "NDI  STUDIO  Program".into(),
+        unique_id: id.clone(),
+        modes: Vec::new(),
+    });
+    d.audio_inputs.push(AudioInput {
+        name: "Program audio".into(),
+        unique_id: id.clone(),
+    });
+    d.busy = vec!["id-Alpha".into()];
+    let mut r = rig(d);
+    r.session.refresh_devices();
+    let s = r.session.sources();
+    let kinds: Vec<_> = s.list.iter().map(|x| x.kind).collect();
+    use anyplay_ui::source::{Formats, SourceKind};
+    assert_eq!(
+        kinds,
+        [SourceKind::Camera, SourceKind::Card, SourceKind::Ndi]
+    );
+    let [cam, card, ndi] = &s.list[..] else {
+        panic!("{s:?}")
+    };
+    assert_eq!(
+        (ndi.name.as_str(), &ndi.formats),
+        ("STUDIO (Program)", &Formats::FromSource)
+    );
+    assert_eq!(ndi.default_audio.as_ref(), Some(&id));
+    assert!(cam.busy && cam.playable && !card.playable);
+    // Each kind of source offers only the sound that can go with it.
+    let inputs = |x: &anyplay_ui::source::Source| -> Vec<String> {
+        x.audio.iter().map(|a| a.name.clone()).collect()
+    };
+    assert_eq!(inputs(cam), ["Mic"]);
+    assert_eq!(inputs(card), ["Card \u{b7} SDI AUDIO"]);
+    assert_eq!(inputs(ndi), ["Program audio"]);
 }
 
 #[test]
@@ -312,10 +393,11 @@ fn open_camera_no_devices() {
     assert!(r.session.player_ref().is_none());
     let vm = view_model(&mut r.session, false);
     assert_eq!(vm.session, UiSession::Live);
-    assert!(vm.video_in.options.is_empty());
-    assert_eq!(vm.video_in.selected, None);
+    assert!(vm.sources.list.is_empty());
+    assert!(!vm.sources.list_failed);
+    assert_eq!(vm.sources.in_use, None);
     assert!(vm.faults.is_empty());
-    // A list that cannot be read looks the same.
+    // A list that cannot be read opens nothing either, and the panel says why.
     struct Broken;
     impl Capture for Broken {
         fn devices(&self) -> Result<Devices, ListError> {
@@ -326,6 +408,7 @@ fn open_camera_no_devices() {
         .with_live(Arc::new(Broken), Box::new(|_, _| Err("never".into())));
     s.open_camera();
     assert_eq!(*s.state(), State::Live(LiveState::NoCamera));
+    assert!(s.sources().list_failed);
     // Then a camera appears and OPEN CAMERA works.
     r.capture.0.lock().unwrap().cameras.push(camera("New"));
     r.session.open_camera();
@@ -381,41 +464,23 @@ fn selector_change_reopens() {
     // NO AUDIO.
     choose_and_settle(&mut r, 0, 2, None);
     assert!(!r.requests.borrow().last().unwrap().wanted.audio);
-    assert_eq!(r.session.live_selectors().2.selected, None);
+    assert_eq!(r.session.sources().in_use.unwrap().audio, None);
 
-    // A new camera takes its own mode: the bar sent the indexes of the old one.
+    // The panel sends every choice, so a new camera takes them as sent.
     choose_and_settle(&mut r, 1, 2, Some(1));
-    let last = r.requests.borrow().last().unwrap().clone();
-    assert_eq!(
-        last,
-        expected(
-            &d,
-            Selection {
-                camera: 1,
-                mode: 0,
-                audio: None
-            }
-        )
-    );
-    assert_eq!(r.session.live_selectors().0.selected, Some(1));
+    let want = Selection {
+        camera: 1,
+        mode: 2,
+        audio: Some(1),
+    };
+    assert_eq!(*r.requests.borrow().last().unwrap(), expected(&d, want));
+    assert_eq!(in_use(&r.session).as_deref(), Some("id-Beta"));
 
-    // Indexes outside the lists change nothing.
+    // A device that left the list opens nothing.
     let n = r.requests.borrow().len();
-    choose_and_settle(&mut r, 9, 0, None);
+    r.session.open_source("id-Gone", None, None);
+    settle(&mut r.session);
     assert_eq!(r.requests.borrow().len(), n);
-    choose_and_settle(&mut r, 1, 99, Some(99));
-    let last = r.requests.borrow().last().unwrap().clone();
-    assert_eq!(
-        last,
-        expected(
-            &d,
-            Selection {
-                camera: 1,
-                mode: 2,
-                audio: None
-            }
-        )
-    );
 }
 
 /// The system devices, then one card input with its embedded audio, as `merge` lists them.
@@ -436,7 +501,7 @@ fn with_card(mut d: Devices) -> Devices {
 fn a_card_input_gives_an_error_and_opens_nothing() {
     let mut r = rig(with_card(devices(&["Alpha"], &["Mic"])));
     r.session.refresh_devices();
-    r.session.open_camera_with(1, 0, None);
+    open_at(&mut r.session, 1, 0, None);
     assert!(r.requests.borrow().is_empty(), "{:?}", r.requests.borrow());
     let vm = view_model(&mut r.session, false);
     let (fault, reason) = vm.picture.error.as_ref().expect("an error");
@@ -452,7 +517,7 @@ fn a_card_audio_input_opens_no_other_input() {
     let mut r = rig(with_card(devices(&["Alpha"], &["Mic"])));
     r.session.open_camera();
     let n = r.requests.borrow().len();
-    r.session.open_camera_with(0, 0, Some(1));
+    open_at(&mut r.session, 0, 0, Some(1));
     assert_eq!(r.requests.borrow().len(), n);
     assert!(matches!(
         r.session.state(),
@@ -471,21 +536,6 @@ fn open_camera_never_picks_a_card_by_itself() {
     // The pairing by name does not reach the audio of a card.
     let named = with_card(devices(&["Card"], &["Mic"]));
     assert_eq!(choose(&named, &m).unwrap().audio, None);
-}
-
-#[test]
-fn resolve_checks_the_indexes() {
-    let d = devices(&["Alpha"], &["Mic"]);
-    let m = Memory::default();
-    assert_eq!(resolve(&d, &m, Some(0), 1, 0, None), None);
-    assert_eq!(
-        resolve(&d, &m, Some(0), 0, 7, Some(7)),
-        Some(Selection {
-            camera: 0,
-            mode: 2,
-            audio: None
-        })
-    );
 }
 
 #[test]
@@ -515,7 +565,8 @@ fn device_loss_gives_failed() {
         FaultKind::CameraDisconnected
     );
     // The bar still shows the device, so the operator can open it again.
-    assert_eq!(vm.video_in.selected, Some(0));
+    let shown = vm.sources.in_use.expect("the device");
+    assert_eq!((shown.id.as_str(), shown.running), ("id-Alpha", false));
     // No reconnect: a late event does nothing, and OPEN CAMERA opens again.
     r.events.borrow_mut().push(PlayerEvent::FirstFrame);
     r.session.poll();
@@ -578,14 +629,14 @@ fn permission_denied_gives_failed() {
     *r.capture.0.lock().unwrap() = d;
     // The bar's lists come from the last read, which a selector opening makes.
     r.session.refresh_devices();
-    r.session.open_camera_with(0, 0, Some(0));
+    open_at(&mut r.session, 0, 0, Some(0));
     assert_eq!(
         *r.session.state(),
         State::Live(LiveState::Failed(LiveError::NoAudioInputPermission))
     );
     assert!(r.log.borrow().is_empty());
     r.session.refresh_devices();
-    r.session.open_camera_with(0, 0, None);
+    open_at(&mut r.session, 0, 0, None);
     assert_eq!(*r.session.state(), State::Live(LiveState::Opening));
 }
 
@@ -612,7 +663,7 @@ fn live_view_has_the_device_rows_and_no_file() {
     assert_eq!(vm.top_bar.summary.as_deref(), Some("1920x1080 30 fps"));
     let rows: Vec<_> = vm.tabs.file.rows.iter().map(|r| r.name).collect();
     assert_eq!(rows, ["VIDEO IN", "MODE", "AUDIO IN"]);
-    assert_eq!(vm.audio_in.selected, Some(0));
+    assert!(vm.sources.in_use.is_some_and(|u| u.audio.is_some()));
 }
 
 #[test]
@@ -884,7 +935,7 @@ fn opening_a_file_while_waiting_cancels_the_wait() {
 #[test]
 fn a_new_choice_while_waiting_restarts_the_wait() {
     let mut r = waiting_rig();
-    r.session.open_camera_with(0, 0, None);
+    open_at(&mut r.session, 0, 0, None);
     // No audio is wanted now, and the camera is still undecided, so it waits for the camera.
     assert_eq!(*r.session.state(), WAITING);
     assert_eq!(r.access.media(), [Media::Camera, Media::Camera]);
@@ -899,7 +950,7 @@ fn undecided_microphone_asks_only_when_audio_is_wanted() {
     assert_eq!(*r.session.state(), WAITING);
     assert_eq!(r.access.media(), [Media::Microphone]);
     // NO AUDIO needs no microphone: the choice cancels the wait and opens.
-    r.session.open_camera_with(0, 0, None);
+    open_at(&mut r.session, 0, 0, None);
     assert_eq!(*r.session.state(), State::Live(LiveState::Opening));
     assert_eq!(r.access.media(), [Media::Microphone]);
     assert!(
@@ -908,7 +959,7 @@ fn undecided_microphone_asks_only_when_audio_is_wanted() {
             .is_err()
     );
 
-    r.session.open_camera_with(0, 0, Some(0));
+    open_at(&mut r.session, 0, 0, Some(0));
     assert_eq!(*r.session.state(), WAITING);
     assert_eq!(r.access.media().len(), 2);
     assert_eq!(
@@ -932,7 +983,7 @@ fn both_accesses_are_asked_and_both_must_be_granted() {
         Permission::NotDetermined,
     ));
     r.session.refresh_devices();
-    r.session.open_camera_with(0, 0, Some(0));
+    open_at(&mut r.session, 0, 0, Some(0));
     assert_eq!(r.access.media(), [Media::Camera, Media::Microphone]);
     r.access.answer(Media::Camera, Permission::Granted).unwrap();
     assert!(!r.session.poll());
@@ -959,8 +1010,8 @@ fn decided_permissions_never_ask() {
         (Permission::Denied, Permission::Granted),
     ] {
         let mut r = rig(undecided(c, a));
-        r.session.open_camera_with(0, 0, None);
         r.session.refresh_devices();
+        open_at(&mut r.session, 0, 0, None);
         r.session.open_camera();
         assert!(r.access.media().is_empty(), "{c:?} {a:?} asked");
     }
@@ -1005,15 +1056,15 @@ fn a_choice_opens_its_device_after_the_list_changed() {
     let mut r = rig(devices(&["Alpha", "Beta"], &["Mic", "Beta"]));
     r.session.refresh_devices();
     let now = plug_in_first(&r);
-    choose_and_settle(&mut r, 1, 0, None);
-    // Beta and its input by name, each one place further on.
+    choose_and_settle(&mut r, 1, 0, Some(1));
+    // Beta and its input, each one place further on.
     let want = Selection {
         camera: 2,
         mode: 0,
         audio: Some(2),
     };
     assert_eq!(*r.requests.borrow(), [expected(&now, want)]);
-    assert_eq!(r.session.live_selectors().0.selected, Some(2));
+    assert_eq!(in_use(&r.session).as_deref(), Some("id-Beta"));
 }
 
 #[test]
@@ -1044,7 +1095,7 @@ fn a_device_that_left_the_list_reads_as_disconnected() {
                 d.audio_inputs.remove(0);
             }
         }
-        choose_and_settle(&mut r, 0, 0, None);
+        choose_and_settle(&mut r, 0, 0, Some(0));
         assert_eq!(
             *r.session.state(),
             State::Live(LiveState::Failed(LiveError::CameraDisconnected)),
@@ -1105,7 +1156,7 @@ fn a_slow_second_list_does_not_block_and_close_cancels_it() {
     s.refresh_devices();
     capture.hold.store(true, Ordering::SeqCst);
     let t0 = Instant::now();
-    s.open_camera_with(0, 0, None);
+    open_at(&mut s, 0, 0, None);
     s.poll();
     assert!(t0.elapsed() < Duration::from_secs(4), "the window waited");
     assert_eq!(*s.state(), State::Live(LiveState::Opening));
@@ -1410,7 +1461,7 @@ fn live_player_faults_are_on_the_live_clock() {
 fn a_camera_shows_the_real_time_since_open() {
     let (mut session, events, position) = metered();
     session.open_camera();
-    session.open_camera_with(0, 2, None);
+    open_at(&mut session, 0, 2, None);
     settle(&mut session);
     events.borrow_mut().push(PlayerEvent::FirstFrame);
     session.poll();

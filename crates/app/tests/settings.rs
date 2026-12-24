@@ -45,11 +45,13 @@ fn devices() -> Devices {
                     width: 1920,
                     height: 1080,
                     fps: 30.0,
+                    format: None,
                 },
                 Mode {
                     width: 1280,
                     height: 720,
                     fps: 59.94,
+                    format: None,
                 },
             ],
         }],
@@ -59,6 +61,7 @@ fn devices() -> Devices {
         }],
         camera_permission: Permission::Granted,
         audio_permission: Permission::Granted,
+        busy: Vec::new(),
     }
 }
 
@@ -1691,4 +1694,20 @@ fn make_portable_failure_removes_only_its_own_copies() {
     assert_eq!(read("A.cube").as_deref(), Some("old"));
     assert_eq!(read("B.cube"), None);
     assert!(blocked.is_dir());
+}
+
+#[test]
+fn the_color_of_a_camera_mode_is_remembered_and_old_files_load() {
+    let mut camera = devices().cameras[0].clone();
+    camera.modes[0].format = Some(anyplay_capture::url::PixelFormat::Uyvy422);
+    let mut m = Memory::default();
+    m.remember_choice(&camera, Some(camera.modes[0]), None);
+    let saved = m.to_json();
+    assert_eq!(
+        Memory::from_json(&saved).mode(&camera.unique_id),
+        Some(camera.modes[0])
+    );
+    let old = serde_json::json!({"cameras": {"a": {"mode": [1280, 720, 30.0]}}});
+    let mode = Memory::from_json(&old).mode("a").expect("the mode");
+    assert_eq!((mode.width, mode.format), (1280, None));
 }

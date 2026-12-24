@@ -7,7 +7,7 @@ use crate::labels;
 use crate::model::{EventKind, Session, Tab, ViewModel};
 use crate::panels::{
     alpha_view, drop_overlay, error_text, fact_strip, guides, meters, picture, scope_overlay,
-    shortcuts, timeline, top_bar, transport, view_aids,
+    shortcuts, source_panel, timeline, top_bar, transport, view_aids,
 };
 use crate::theme;
 use crate::widgets::button::{Button, Icon, Size};
@@ -67,8 +67,8 @@ pub struct ViewState {
     pub scrub: Option<Scrub>,
     /// Last pointer position the model gave during a drag, kept because the hover has ended when the drop arrives.
     pub drop_pointer: Option<Pos2>,
-    /// The open selector of the live input bar.
-    pub live_open: Option<LiveSelector>,
+    /// The CAMERA panel.
+    pub source: crate::panels::source_panel::SourceForm,
     /// The SETTINGS panel under the top bar.
     pub settings_open: bool,
     /// The AUDIO OUTPUT list in the SETTINGS panel.
@@ -216,13 +216,6 @@ pub struct SpeedDrag {
     pub sent: f32,
     /// The press closed the menu or reset the speed, so its release is not a click.
     pub consumed: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LiveSelector {
-    Video,
-    Mode,
-    Audio,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -508,6 +501,9 @@ pub fn close_topmost(view: &mut ViewState) -> bool {
     if view.cap_field.take().is_some() {
         return true;
     }
+    if view.source.escape() {
+        return true;
+    }
     let layers = [
         &mut view.shortcuts_open,
         &mut view.analyze_menu,
@@ -663,6 +659,7 @@ impl Shell {
         drop_overlay::show(ui, &mut cx, window);
         // PANEL: shortcuts
         shortcuts::show(ui, &mut cx, window);
+        source_panel_show(ui, &mut cx, &regions);
         float_units(ui, &mut cx);
 
         Output {
@@ -1141,6 +1138,12 @@ impl Shell {
             theme::MENU_OPEN_S,
         );
         let mut regions = Regions::fullscreen(window, pinned);
+        // Before the fullscreen keys, so Esc closes the panel and keeps fullscreen.
+        if self.view.source.open
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.view.source.escape();
+        }
         let mut cx = Cx::new(vm, &mut self.view, &mut actions);
         fullscreen_keys(ui, &mut cx);
         if !crate::focus::typing(ui.ctx())
@@ -1161,8 +1164,10 @@ impl Shell {
         view_aids::show(&mut picture, &mut cx, regions.picture);
 
         let over_band = pointer.is_some_and(|p| regions.transport.contains(p));
-        let band_on =
-            cx.view.band_pinned || over_band || now - cx.view.last_move < BAND_HIDE_SECONDS;
+        let band_on = cx.view.source.open
+            || cx.view.band_pinned
+            || over_band
+            || now - cx.view.last_move < BAND_HIDE_SECONDS;
         let layout = transport::band_layout(ui, regions.transport, vm.session == Session::Live);
         if let Some(t) = layout.timeline {
             regions.timeline = t;
@@ -1199,6 +1204,7 @@ impl Shell {
             [overlay, scope],
         );
         drop_overlay::show(ui, &mut cx, window);
+        source_panel_show(ui, &mut cx, &regions);
         float_units(ui, &mut cx);
         Output {
             actions,
@@ -1212,6 +1218,23 @@ impl Shell {
             scope_kinds: scope_kinds(vm, &self.view),
         }
     }
+}
+
+fn source_panel_show(ui: &mut Ui, cx: &mut Cx, regions: &Regions) {
+    let anchor = if cx.view.source.from_bar() {
+        regions.timeline
+    } else {
+        let top = regions.top_bar;
+        // Under OPEN, which starts at the left end of the top bar.
+        Rect::from_min_size(
+            top.min + vec2(theme::SPACE_5, 0.0),
+            vec2(
+                crate::widgets::button::caret_width(ui, labels::OPEN),
+                top.height(),
+            ),
+        )
+    };
+    source_panel::show(ui, cx, anchor);
 }
 
 /// The meter overlay shows. Meters in a window of their own are already there to see.

@@ -230,6 +230,36 @@ labels! {
         MODE = "MODE";
         AUDIO_IN = "AUDIO IN";
         NO_AUDIO = "NO AUDIO";
+        NO_SOURCE_FOUND = "NO SOURCE FOUND";
+        DEVICE_LIST_FAILED = "DEVICE LIST FAILED";
+        DEVICE_DISCONNECTED = "DEVICE DISCONNECTED";
+        IN_USE = "IN USE BY ANOTHER APP";
+        CARD_CANNOT_PLAY = "CARD INPUT CANNOT PLAY YET";
+        SET_BY_SOURCE = "SET BY SOURCE";
+        NOT_LISTED = "NOT LISTED";
+        WAS = "WAS {t}";
+        COLOR_UYVY = "YUV 4:2:2 (UYVY)";
+        COLOR_YUYV = "YUV 4:2:2 (YUYV)";
+        COLOR_YVYU = "YUV 4:2:2 (YVYU)";
+        COLOR_NV12 = "YUV 4:2:0 (NV12)";
+        COLOR_PLANAR_420 = "YUV 4:2:0 (I420)";
+        COLOR_BGRA = "RGB (BGRA)";
+        COLOR_ARGB = "RGB (ARGB)";
+        COLOR_BGR24 = "RGB 24 BIT (BGR)";
+        COLOR_RGB24 = "RGB 24 BIT";
+        COLOR_RGB565 = "RGB 16 BIT";
+        COLOR_RGB555 = "RGB 15 BIT";
+        SHORT_UYVY = "UYVY";
+        SHORT_YUYV = "YUYV";
+        SHORT_YVYU = "YVYU";
+        SHORT_NV12 = "NV12";
+        SHORT_I420 = "I420";
+        SHORT_BGRA = "BGRA";
+        SHORT_ARGB = "ARGB";
+        SHORT_BGR24 = "BGR 24";
+        SHORT_RGB24 = "RGB 24";
+        SHORT_RGB565 = "RGB 16";
+        SHORT_RGB555 = "RGB 15";
         NO_CAMERA_FOUND = "NO CAMERA FOUND";
         UNKNOWN_BUILD = "UNKNOWN BUILD";
         FIND = "FIND";
@@ -333,6 +363,9 @@ labels! {
         LIGHT = "LIGHT";
         INSTALL_DECKLINK_PLUGIN = "INSTALL DECKLINK PLUGIN";
         OUTPUT = "OUTPUT";
+        DEVICE = "DEVICE";
+        APPLY = "APPLY";
+        CARD = "CARD";
         NO_OUTPUT = "NO OUTPUT";
         NOT_INSTALLED = "NOT INSTALLED";
         NOT_AVAILABLE = "NOT AVAILABLE";
@@ -446,6 +479,7 @@ labels! {
 
     // Picture geometry (SPEC 7.8, 7.17).
     GEOMETRY {
+        SIZE_VALUE = "{a}x{b}";
         PIXEL_ASPECT = "PIXEL ASPECT";
         ACTIVE_PICTURE = "ACTIVE PICTURE";
         BARS = "BARS";
@@ -670,6 +704,18 @@ pub fn shortcut(keys: &[&str]) -> String {
 /// A number and its unit, for example "48 kHz".
 pub fn with_unit(value: impl std::fmt::Display, unit: &str) -> String {
     format!("{value} {unit}")
+}
+
+/// "1920x1080".
+pub fn frame_size(width: u32, height: u32) -> String {
+    SIZE_VALUE
+        .replace("{a}", &width.to_string())
+        .replace("{b}", &height.to_string())
+}
+
+/// "WAS 60 fps": the value a picker had before another choice moved it.
+pub fn was(old: &str) -> String {
+    WAS.replace("{t}", old)
 }
 
 /// "16 CH".

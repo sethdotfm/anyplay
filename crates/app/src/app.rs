@@ -20,7 +20,7 @@ use anyplay_ui::model::{
     FactValue, Fault, FaultKind, Field, Level, Mark, Picture, Row, Session as UiSession, Tab,
     TopBar, Transport as UiTransport, ViewModel,
 };
-use anyplay_ui::shell::{LiveSelector, Shell};
+use anyplay_ui::shell::Shell;
 use anyplay_ui::theme;
 use anyplay_ui::workspace::Unit;
 use eframe::{egui, glow};
@@ -501,10 +501,7 @@ fn live_view_model(
     correction: bool,
 ) -> ViewModel {
     vm.session = UiSession::Live;
-    let (video, mode, audio) = session.live_selectors();
-    vm.video_in = video;
-    vm.mode = mode;
-    vm.audio_in = audio;
+    vm.sources = session.sources();
     let names = session.live_names();
     let failed_names = names.clone();
     if let Some((camera, mode, _)) = &names {
@@ -936,17 +933,18 @@ impl AnyPlay {
                 }
             }
             Action::Fault(kind) => self.session.note_fault(kind, std::time::Instant::now()),
-            Action::OpenCamera => self.session.open_camera(),
+            // The panel opens with the default filled in, so Enter opens it.
+            Action::OpenCamera => {
+                self.session.refresh_devices();
+                self.shell.view.settings_open = false;
+                self.shell.view.source.show();
+            }
             Action::OpenStream(spec) => {
                 self.persist.stream_opened(&spec, self.session.memory());
                 self.session.open_stream(spec);
             }
-            Action::OpenCameraWith {
-                camera,
-                mode,
-                audio,
-            } => {
-                self.session.open_camera_with(camera, mode, audio);
+            Action::OpenSource { id, mode, audio } => {
+                self.session.open_source(&id, mode, audio.as_deref());
                 self.persist.pairing_changed(self.session.memory());
             }
             Action::RefreshDevices => self.session.refresh_devices(),
@@ -1377,12 +1375,7 @@ impl AnyPlay {
 
     /// NDI discovery runs while VIDEO IN or AUDIO IN shows its list, and only then.
     fn list_ndi(&mut self, ctx: &egui::Context) {
-        let open = self.session.is_live()
-            && matches!(
-                self.shell.view.live_open,
-                Some(LiveSelector::Video | LiveSelector::Audio)
-            );
-        if !open {
+        if !self.shell.view.source.open {
             self.ndi_list = None;
             return;
         }
@@ -1525,7 +1518,9 @@ impl eframe::App for AnyPlay {
         for b in keys::poll(&ctx) {
             match b {
                 Binding::Action(a) => self.act(&ctx, a),
-                Binding::Transport(c) => self.send(c),
+                // The arrows and Space belong to the panel while it is open.
+                Binding::Transport(c) if !self.shell.view.source.open => self.send(c),
+                Binding::Transport(_) => {}
                 Binding::Jump(n) => {
                     let duration = self.session.transport().duration;
                     if let Some(c) = keys::jump_cmd(n, duration, self.session.is_live()) {
@@ -1562,6 +1557,11 @@ impl eframe::App for AnyPlay {
         );
         if panels_open.1 && vm.shortcuts.is_empty() {
             vm.shortcuts = crate::keys::shortcut_rows();
+        }
+        if self.shell.view.source.open {
+            self.session.watch_devices();
+            ctx.request_repaint_after(HIDDEN_PACE * 10);
+            vm.sources = self.session.sources();
         }
         vm.drop = crate::drop::hover(&ctx, || crate::drop::native_pointer(&ctx));
         vm.picture.alpha_view = self.alpha_view;

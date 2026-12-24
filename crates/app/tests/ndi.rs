@@ -10,11 +10,15 @@ use anyplay_ndi_client::protocol::{Bandwidth, Codec, Format, SourceInfo};
 use anyplay_player::live::LiveRequest;
 use anyplay_player::ndi::Signal;
 use anyplay_ui::model::{EventKind, FaultKind};
+use anyplay_ui::source::SourceKind;
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+const CAMERA_1: &str = "ndi:STUDIO-PC (Camera 1)";
 
 struct NoCameras;
 
@@ -25,6 +29,7 @@ impl Capture for NoCameras {
             audio_inputs: Vec::new(),
             camera_permission: Permission::NotDetermined,
             audio_permission: Permission::NotDetermined,
+            busy: Vec::new(),
         })
     }
 }
@@ -96,7 +101,7 @@ fn format(width: u32) -> Format {
 /// Opens the second source of the list and gives its first picture.
 fn open(s: &mut Session, shared: &Rc<RefCell<Shared>>) {
     s.open_camera();
-    s.open_camera_with(1, 0, None);
+    s.open_source(CAMERA_1, None, Some(CAMERA_1));
     shared.borrow_mut().events.push(PlayerEvent::FirstFrame);
     shared.borrow_mut().now.status.signal = Signal::Running;
     shared.borrow_mut().now.status.format = Some(format(1920));
@@ -112,15 +117,13 @@ fn ndi_sources_are_listed_and_open_with_a_press_and_no_prompt() {
         State::Live(LiveState::NoCamera),
         "OPEN CAMERA picks no source by itself"
     );
-    let (video, _, audio) = s.live_selectors();
-    assert_eq!(
-        video.options,
-        [
-            "NDI  \u{2009}  EDIT-MAC  \u{2009}  Program",
-            "NDI  \u{2009}  STUDIO-PC  \u{2009}  Camera 1"
-        ]
+    let list = s.sources().list;
+    let names: Vec<_> = list.iter().map(|x| x.name.as_str()).collect();
+    assert_eq!(names, ["EDIT-MAC (Program)", "STUDIO-PC (Camera 1)"]);
+    assert!(
+        list.iter()
+            .all(|x| x.kind == SourceKind::Ndi && x.audio.len() == 1)
     );
-    assert_eq!(audio.options.len(), 2);
     open(&mut s, &shared);
     let listed = s.ndi_sources();
     let one = listed.iter().find(|x| x.source == "Camera 1").unwrap();
@@ -132,8 +135,10 @@ fn ndi_sources_are_listed_and_open_with_a_press_and_no_prompt() {
     assert_eq!(request.url, "ndi:STUDIO-PC (Camera 1)");
     assert!(request.wanted.video && request.wanted.audio);
     assert_eq!(*s.state(), State::Live(LiveState::Ready));
-    let (_, _, audio) = s.live_selectors();
-    assert_eq!(audio.selected, Some(1), "its own audio");
+    let in_use = s.sources().in_use.expect("the open source");
+    assert_eq!(in_use.audio.expect("its own audio").id, CAMERA_1);
+    assert_eq!(in_use.rate.as_deref(), Some("30 fps"));
+    assert_eq!(in_use.mode, None, "nothing to apply");
     assert_eq!(
         s.memory().last_camera(),
         None,
@@ -142,14 +147,26 @@ fn ndi_sources_are_listed_and_open_with_a_press_and_no_prompt() {
     let mode = s.live_mode().expect("the format of the source");
     assert_eq!((mode.width, mode.height, mode.fps), (1920, 1080, 30.0));
     // Another source's audio with this picture does not exist: nothing changes.
-    s.open_camera_with(1, 0, Some(0));
+    s.open_source(CAMERA_1, None, Some("ndi:EDIT-MAC (Program)"));
     assert_eq!(shared.borrow().requests.len(), 1);
     // NO AUDIO does.
-    s.open_camera_with(1, 0, None);
+    s.open_source(CAMERA_1, None, None);
     assert!(!shared.borrow().requests[1].wanted.audio);
-    // A new list does not take the open source out of the bar.
+    // A new list does not take the open source out of the panel.
     s.set_ndi_sources(Vec::new());
-    assert_eq!(s.live_selectors().0.selected, Some(0));
+    assert_eq!(s.sources().list[0].id, CAMERA_1);
+}
+
+#[test]
+fn a_device_scan_keeps_the_ndi_sources() {
+    let (mut s, _) = session();
+    s.watch_devices();
+    let end = Instant::now() + Duration::from_secs(10);
+    while !s.poll() {
+        assert!(Instant::now() < end, "the scan did not end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(s.sources().list.len(), 2);
 }
 
 #[test]
@@ -161,7 +178,7 @@ fn a_lost_ndi_source_shows_no_signal_and_one_dropout() {
     let vm = view_model(&mut s, false);
     assert!(vm.faults.iter().any(|f| f.kind == FaultKind::NoSignal));
     assert!(vm.picture.error.is_some());
-    assert_eq!(vm.video_in.options.len(), 2, "the bar stays, to leave");
+    assert!(vm.sources.in_use.is_some(), "the bar stays, to leave");
     shared.borrow_mut().now.status.signal = Signal::Running;
     s.poll();
     let vm = view_model(&mut s, false);
