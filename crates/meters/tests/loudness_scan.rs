@@ -403,6 +403,26 @@ fn made(name: &str, args: &[&str]) -> PathBuf {
     file
 }
 
+#[test]
+#[ignore = "long"]
+fn scan_of_a_track_with_more_than_32_channels_gives_the_first_32() {
+    let _lock = serial();
+    let mix = format!(
+        "sine=duration=1:sample_rate=48000,pan=33C|{}",
+        (0..33)
+            .map(|c| format!("c{c}=c0"))
+            .collect::<Vec<_>>()
+            .join("|")
+    );
+    let file = made(
+        "ch33.wav",
+        &["-f", "lavfi", "-i", &mix, "-c:a", "pcm_s16le"],
+    );
+    let s = scan(&request(file, vec![track(1, 33, false)], 1.0));
+    assert_eq!(s.channels.len(), 32);
+    assert!(s.channels.iter().all(|c| c.has_signal));
+}
+
 /// Two camera layouts: mono tracks tagged with their speaker, and a mono track before a stereo one.
 #[test]
 #[ignore = "long"]

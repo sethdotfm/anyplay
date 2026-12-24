@@ -191,11 +191,13 @@ pub(crate) fn build_graph(
         let keep = t.channels.min(room);
         let aid = t.aid;
         if keep < t.channels {
-            // Unnamed layout: amerge cannot take part of a named layout.
+            // The layout is a channel mask: FFmpeg has no default layout for most counts, and mpv
+            // refuses an unnamed one.
             let map: Vec<String> = (0..keep).map(|c| format!("c{c}=c{c}")).collect();
             stages.push_str(&format!(
-                "{}pan={keep}c|{}[t{aid}];",
+                "{}pan={:#x}|{}[t{aid}];",
                 (shape.pad)(t),
+                (1u64 << keep) - 1,
                 map.join("|")
             ));
             labels.push(format!("[t{aid}]"));
@@ -798,7 +800,7 @@ mod tests {
         let g = build_lavfi_complex(&tracks, &targets(6)).unwrap();
         assert_eq!(g.channels, 32);
         assert_eq!(g.channels_not_shown, 4);
-        assert!(g.lavfi_complex.contains("[aid6]pan=2c|c0=c0|c1=c1[t6];"));
+        assert!(g.lavfi_complex.contains("[aid6]pan=0x3|c0=c0|c1=c1[t6];"));
         assert_eq!(g.sources.len(), 5);
 
         // Exactly 32 leaves nothing out.
