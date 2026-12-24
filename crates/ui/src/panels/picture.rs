@@ -161,6 +161,12 @@ fn anchor_in(video: Rect, p: Pos2) -> Vec2 {
     )
 }
 
+/// The layer of the video: above the shell's fills and below its overlays, which are in the
+/// Foreground order.
+pub fn video_layer() -> egui::LayerId {
+    egui::LayerId::new(Order::Middle, egui::Id::NULL.with("video"))
+}
+
 /// Reads the wheel, the drag, the click and the key. The minimap is its own foreground area, so
 /// it takes a press before the picture does.
 pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {

@@ -1461,6 +1461,9 @@ impl eframe::App for AnyPlay {
             video.and_then(|v| v.color_space.as_deref()),
             video.and_then(|v| v.color_range.as_deref()),
         );
+        let video_layer = ctx.layer_painter(anyplay_ui::panels::picture::video_layer());
+        // The place of the video, under what the shell paints in this layer.
+        let video_slot = video_layer.add(egui::Shape::Noop);
         let out = self.shell.show(ui, &vm);
         // The SETTINGS button opens the panel in the shell and sends no action.
         if self.shell.view.settings_open && !panels_open.0 {
@@ -1501,8 +1504,6 @@ impl eframe::App for AnyPlay {
             );
             self.surface.request_redraw();
         }
-        // Above the shell's fills and below its overlays, which are in the Foreground order.
-        let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::NULL.with("video"));
         let picture = if vm.picture.alpha && vm.picture.error.is_none() {
             let parts = crate::video::alpha_parts(
                 out.picture_rect,
@@ -1515,9 +1516,9 @@ impl eframe::App for AnyPlay {
         } else {
             self.surface.paint_callback(out.video_rect)
         };
-        ctx.layer_painter(layer)
+        video_layer
             .with_clip_rect(out.picture_rect)
-            .add(picture);
+            .set(video_slot, picture);
 
         wake_after_actions(&ctx, out.actions.len());
         for action in out.actions {

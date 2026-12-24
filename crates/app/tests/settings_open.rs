@@ -6,6 +6,9 @@ use anyplay_ui::labels;
 use eframe::{App, egui};
 use egui::{Event, Key, Modifiers, Pos2, vec2};
 
+/// Stands for the paint callback of the video in the texts of a frame.
+const VIDEO: &str = "the video";
+
 struct Window {
     ctx: egui::Context,
     app: AnyPlay,
@@ -86,8 +89,19 @@ fn walk(s: &egui::Shape, out: &mut Vec<String>) {
     match s {
         egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
         egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+        egui::Shape::Callback(_) => out.push(VIDEO.to_owned()),
         _ => {}
     }
+}
+
+/// The video is a callback in a layer of its own, and the safe frames go over it.
+#[test]
+#[ignore = "long"]
+fn the_safe_frames_are_over_the_video() {
+    let mut w = Window::new();
+    let texts = w.key(Key::G, Modifiers::NONE);
+    let at = |word: &str| texts.iter().position(|t| t == word).expect(word);
+    assert!(at(VIDEO) < at(labels::ACTION_SAFE));
 }
 
 fn has(texts: &[String], word: &str) -> bool {

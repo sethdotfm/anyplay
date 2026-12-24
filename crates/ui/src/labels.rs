@@ -177,6 +177,7 @@ labels! {
         ANALYZED = "ANALYZED";
         NONE = "NONE";
         NO_TAG_FOUND = "NO TAG FOUND";
+        CHARACTERS_COUNT = "{n} CHARACTERS";
         TONE_MAPPED_TO_SDR = "TONE-MAPPED TO SDR";
         DISPLAY_CORRECTION_ON = "DISPLAY CORRECTION ON";
         SOFTWARE = "SOFTWARE";
@@ -754,6 +755,10 @@ pub fn integrated_in_out(in_time: &str, out_time: &str) -> String {
 
 pub fn to_time(time: &str) -> String {
     TO_TIME.replace("{t}", time)
+}
+
+pub fn characters_count(n: usize) -> String {
+    CHARACTERS_COUNT.replace("{n}", &n.to_string())
 }
 
 pub fn frames_count(frames: u64) -> String {

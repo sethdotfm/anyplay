@@ -3,11 +3,11 @@
 
 use crate::action::Action;
 use crate::labels;
-use crate::panels::alpha_view;
+use crate::panels::{alpha_view, picture};
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::font;
-use egui::{Key, LayerId, Order, Rect, Stroke, StrokeKind, Ui, pos2};
+use egui::{Key, Rect, Stroke, StrokeKind, Ui, pos2};
 
 /// Share of the picture each frame keeps: action safe 90%, title safe 80% (SMPTE RP 218).
 const ACTION_SAFE: f32 = 0.90;
@@ -18,7 +18,7 @@ pub fn safe_rect(video: Rect, share: f32) -> Rect {
     Rect::from_center_size(video.center(), video.size() * share)
 }
 
-pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
+pub fn show(ui: &mut Ui, cx: &mut Cx, area: Rect) {
     let p = &cx.vm.picture;
     // The sheet, the drop overlay and an error cover the picture.
     if p.error.is_some() || cx.vm.settings_open || cx.vm.drop.is_some() {
@@ -32,13 +32,10 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
     if !p.guides {
         return;
     }
-    // The app paints the video in a layer over the shell, so the guides need a layer above it.
-    let painter = ui.ctx().layer_painter(LayerId::new(
-        Order::Foreground,
-        ui.scope_id().with("guides"),
-    ));
+    // Over the video, which `app` puts first in this layer, and under the menus and panels.
+    let painter = ui.ctx().layer_painter(picture::video_layer());
     let stroke = Stroke::new(theme::STROKE, theme::now().text_muted);
-    for video in alpha_view::video_rects(picture, p.aspect, p.alpha_view) {
+    for video in alpha_view::video_rects(area, p.aspect, p.alpha_view) {
         for (share, label) in [
             (ACTION_SAFE, labels::ACTION_SAFE),
             (TITLE_SAFE, labels::TITLE_SAFE),
