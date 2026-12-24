@@ -20,8 +20,25 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #185 | quality | running |  | report only |
 | #186 | quality | running |  |  |
 | #187 | quality | running |  |  |
-| #188 | quality | todo |  | no session: the orchestrator starts a subagent after #176 runs |
+| #188 | quality | todo |  | no session: the orchestrator starts a subagent when #169 can be built, 09:30 UTC at the latest |
 | #137 | none | deferred |  | needs a trace from a Windows PC |
 | #140 | none | deferred |  | needs a NotchLC alpha sample that is not client media |
 | #127 | none | deferred |  | release needs the SDK and a check of its license terms |
 | #128 | none | deferred |  | release needs the SDK and a check of its license terms |
+
+## Findings that the run took or ranked
+
+| # | stream | status | branch | notes |
+|---|---|---|---|---|
+| #196 | findings | running | claude/overnight-fix-a | fixer A, commit 201 |
+| #197 | findings | running | claude/overnight-fix-a | fixer A, commit 200 |
+| #200 | findings | running | claude/overnight-fix-a | fixer A, commit 202 |
+| #201 | findings | running | claude/overnight-fix-a | fixer A, commit 203 |
+| #204 | findings | running | claude/overnight-fix-b | fixer B, commit 204 |
+| #205 | findings | running | claude/overnight-fix-b | fixer B, commit 205 |
+| #198 | findings | running | claude/overnight-fix-b | fixer B, commit 206 |
+| #202 | findings | running |  | given to the session of #186, commit 207 |
+| #203 | findings | running |  | given to the session of #186, commit 208 |
+| #195 | findings | deferred |  | P2: rare, cause not proven, no test can fail first. Question: may a decode error at the start of a file show later than now, if the cause is then sure? |
+| #199 | findings | deferred |  | P1: COLOR CORRECTION does nothing. Question: remove the setting and the text until it works, or build it for each platform? |
+| #206 | findings | deferred |  | P3: only a machine that builds the libraries again after a version change. A change in deps/ also starts a new native build on CI. Question: fix it after this run? |
