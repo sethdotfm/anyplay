@@ -1,0 +1,11 @@
+--- a/stream/stream_lavf.c
++++ b/stream/stream_lavf.c
+@@ -128,7 +128,7 @@
+                 proto = cl->item_name(child);
+         }
+         static const char *const has_read_seek[] = {
+-            "rtmp", "rtmpt", "rtmpe", "rtmpte", "rtmps", "rtmpts", "mmsh", 0};
++            "mmsh", 0};
+         for (int n = 0; has_read_seek[n]; n++) {
+             if (avio->read_seek && proto && strcmp(proto, has_read_seek[n]) == 0)
+                 return 1;

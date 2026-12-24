@@ -805,3 +805,26 @@ fn cap_let_go_in_fullscreen_leaves_the_timeline_free() {
         "{actions:?}"
     );
 }
+
+/// The minimap shows while the picture is zoomed (SPEC 7.1), so the band must not cover it.
+#[test]
+fn the_band_does_not_cover_the_minimap() {
+    use anyplay_ui::panels::picture::{Framing, minimap_view};
+    let mut h = app(full());
+    let framing = Framing::default().zoom_at(egui::Vec2::splat(0.5), 2.0);
+    h.state_mut().shell.view.framing = framing;
+    h.hover_at(pos2(900.0, 500.0));
+    h.run_steps(3);
+    let band = band(&h);
+    // The minimap is the filled rect that has the box of the part in view inside it.
+    let shapes = common::shapes(&h);
+    let map = shapes
+        .iter()
+        .filter_map(|s| match s {
+            Shape::Rect(r) if (r.rect.width() - 150.0).abs() < 1.0 => Some(r.rect),
+            _ => None,
+        })
+        .find(|r| !common::strokes_at(&h, minimap_view(&framing, *r)).is_empty())
+        .expect("the minimap");
+    assert!(!map.intersects(band), "minimap {map:?}, band {band:?}");
+}

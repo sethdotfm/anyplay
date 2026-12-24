@@ -89,8 +89,9 @@ sha256 = "bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd"
 # without Vulkan (MoltenVK would add a loader and a libplacebo Vulkan build). The second keeps
 # subtitles in place while video-zoom and video-pan move the picture. The third plays a track with
 # a custom channel order, such as 7.1 in MOV: mpv refuses each of its frames.
+# The fourth stops seeks on RTMP: a live server does not answer one, and FFmpeg drops all data until it does.
 # Listed here so that a new patch changes the stamp and rebuilds mpv.
-patches = ["mpv-0.42.0-swift-without-vulkan.patch", "mpv-0.42.0-subtitles-ignore-zoom.patch", "mpv-0.42.0-custom-channel-order.patch"]
+patches = ["mpv-0.42.0-swift-without-vulkan.patch", "mpv-0.42.0-subtitles-ignore-zoom.patch", "mpv-0.42.0-custom-channel-order.patch", "mpv-0.42.0-rtmp-not-seekable.patch"]
 meson = [
   "-Dauto_features=disabled",
   "-Dlibmpv=true",

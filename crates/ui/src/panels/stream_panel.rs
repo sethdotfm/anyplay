@@ -5,6 +5,7 @@ use crate::action::Action;
 use crate::labels;
 use crate::shell::Cx;
 use crate::theme;
+use crate::widgets::Elide;
 use crate::widgets::button::{Button, Size};
 use crate::widgets::segment::Segments;
 use crate::widgets::{at, font};
@@ -301,6 +302,7 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, focus_url: bool) {
                 Button::new(url)
                     .size(Size::Compact)
                     .width(width)
+                    .elide(Elide::Middle)
                     .show(ui)
                     .pressed
             }) {
