@@ -37,36 +37,25 @@ const BALLISTICS_WIDTHS: [f32; 4] = [128.0, 48.0, 72.0, 72.0];
 const SCRUB_WIDTHS: [f32; 2] = [80.0; 2];
 const THEME_WIDTHS: [f32; 3] = [96.0, 80.0, 80.0];
 
-struct Switch {
-    name: &'static str,
-    line: Option<&'static str>,
+/// An OFF and ON row.
+fn switch_row(
+    ui: &mut Ui,
+    cx: &mut Cx,
+    width: f32,
+    name: &str,
+    line: Option<&str>,
     on: bool,
-    /// The setting that a press on OFF or ON sends.
     set: fn(bool) -> Setting,
-}
-
-fn switches(cx: &Cx) -> [Switch; 3] {
-    let s = &cx.vm.settings;
-    [
-        Switch {
-            name: labels::PLAY_ON_OPEN,
-            line: None,
-            on: s.play_on_open,
-            set: Setting::PlayOnOpen,
-        },
-        Switch {
-            name: labels::HARDWARE_DECODE,
-            line: Some(labels::HWDEC_NOTE),
-            on: s.hardware_decode,
-            set: Setting::HardwareDecode,
-        },
-        Switch {
-            name: labels::COLOR_CORRECTION,
-            line: Some(labels::COLOR_NOTE),
-            on: s.display_color_correction,
-            set: Setting::DisplayColorCorrection,
-        },
-    ]
+) {
+    row(ui, width, name, line, theme::CONTROL_H_SM, |ui| {
+        let pressed = segments(ui.scope_id().with(name), &[labels::OFF, labels::ON])
+            .chosen(Some(on as usize))
+            .widths(&SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR)
+            .show(ui);
+        if let Some(i) = pressed {
+            cx.actions.push(Action::SetSetting(set(i == 1)));
+        }
+    });
 }
 
 /// Draws the panel under `button` when it is open, and closes it on a press outside (Esc is in `shell::close_topmost`).
@@ -151,86 +140,12 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect, right: f32) {
 }
 
 fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
-    for sw in switches(cx) {
-        row(ui, width, sw.name, sw.line, theme::CONTROL_H_SM, |ui| {
-            let pressed = segments(ui.scope_id().with(sw.name), &[labels::OFF, labels::ON])
-                .chosen(Some(sw.on as usize))
-                .widths(&[theme::SETTINGS_SWITCH_SEGMENT_WIDTH; 2])
-                .show(ui);
-            if let Some(i) = pressed {
-                cx.actions.push(Action::SetSetting((sw.set)(i == 1)));
-            }
-        });
-    }
-    audio_output_row(ui, cx, width, keep);
-    let current = cx.vm.settings.alpha_background;
-    row(
-        ui,
-        width,
-        labels::ALPHA_BACKGROUND,
-        None,
-        theme::CONTROL_H_SM,
-        |ui| {
-            let names = AlphaBackground::ALL.map(AlphaBackground::label);
-            let pressed = segments(ui.scope_id().with(labels::ALPHA_BACKGROUND), &names)
-                .chosen(AlphaBackground::ALL.iter().position(|a| *a == current))
-                .widths(&ALPHA_WIDTHS)
-                .show(ui);
-            if let Some(i) = pressed {
-                let choice = AlphaBackground::ALL[i];
-                cx.actions
-                    .push(Action::SetSetting(Setting::AlphaBackground(choice)));
-            }
-        },
-    );
-    let current = cx.vm.settings.ballistics;
-    row(
-        ui,
-        width,
-        labels::BALLISTICS,
-        None,
-        theme::CONTROL_H_SM,
-        |ui| {
-            let names = Ballistics::ALL.map(Ballistics::label);
-            let pressed = segments(ui.scope_id().with(labels::BALLISTICS), &names)
-                .chosen(Ballistics::ALL.iter().position(|b| *b == current))
-                .widths(&BALLISTICS_WIDTHS)
-                .show(ui);
-            if let Some(i) = pressed {
-                cx.actions
-                    .push(Action::SetSetting(Setting::Ballistics(Ballistics::ALL[i])));
-            }
-        },
-    );
-    let scrub = cx.vm.settings.scrub;
-    row(ui, width, labels::SCRUB, None, theme::CONTROL_H_SM, |ui| {
-        let names = ScrubMode::ALL.map(ScrubMode::label);
-        let pressed = segments(ui.scope_id().with(labels::SCRUB), &names)
-            .chosen(ScrubMode::ALL.iter().position(|m| *m == scrub))
-            .widths(&SCRUB_WIDTHS)
-            .show(ui);
-        if let Some(i) = pressed {
-            cx.actions
-                .push(Action::SetSetting(Setting::Scrub(ScrubMode::ALL[i])));
-        }
-    });
-    lut_rows(ui, cx, width, keep);
-    let current = cx.vm.settings.theme;
-    row(ui, width, labels::THEME, None, theme::CONTROL_H_SM, |ui| {
-        let names = ThemeSetting::ALL.map(ThemeSetting::label);
-        let pressed = segments(ui.scope_id().with(labels::THEME), &names)
-            .chosen(ThemeSetting::ALL.iter().position(|t| *t == current))
-            .widths(&THEME_WIDTHS)
-            .show(ui);
-        if let Some(i) = pressed {
-            cx.actions
-                .push(Action::SetSetting(Setting::Theme(ThemeSetting::ALL[i])));
-        }
-    });
-    loudness_target_rows(ui, cx, width, keep);
-    help_row(ui, cx, width);
+    playback_rows(ui, cx, width);
+    picture_rows(ui, cx, width, keep);
+    audio_rows(ui, cx, width, keep);
     caption_rows(ui, cx, width);
     workspace_rows(ui, cx, width);
+    app_rows(ui, cx, width);
     // The plugins come last: few operators use them, and today none is published.
     section(ui, width, labels::PLUGINS);
     decklink_row(ui, cx, width);
@@ -260,6 +175,114 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
             theme::now().text_muted,
         );
     }
+}
+
+fn playback_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
+    // The panel's own padding is the space above the first heading.
+    heading(ui, width, labels::PLAYBACK);
+    let s = &cx.vm.settings;
+    let (play, hardware) = (s.play_on_open, s.hardware_decode);
+    let name = labels::PLAY_ON_OPEN;
+    switch_row(ui, cx, width, name, None, play, Setting::PlayOnOpen);
+    let scrub = cx.vm.settings.scrub;
+    row(ui, width, labels::SCRUB, None, theme::CONTROL_H_SM, |ui| {
+        let names = ScrubMode::ALL.map(ScrubMode::label);
+        let pressed = segments(ui.scope_id().with(labels::SCRUB), &names)
+            .chosen(ScrubMode::ALL.iter().position(|m| *m == scrub))
+            .widths(&SCRUB_WIDTHS)
+            .show(ui);
+        if let Some(i) = pressed {
+            cx.actions
+                .push(Action::SetSetting(Setting::Scrub(ScrubMode::ALL[i])));
+        }
+    });
+    switch_row(
+        ui,
+        cx,
+        width,
+        labels::HARDWARE_DECODE,
+        Some(labels::HWDEC_NOTE),
+        hardware,
+        Setting::HardwareDecode,
+    );
+}
+
+fn picture_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
+    section(ui, width, labels::PICTURE);
+    let on = cx.vm.settings.display_color_correction;
+    switch_row(
+        ui,
+        cx,
+        width,
+        labels::COLOR_CORRECTION,
+        Some(labels::COLOR_NOTE),
+        on,
+        Setting::DisplayColorCorrection,
+    );
+    let current = cx.vm.settings.alpha_background;
+    row(
+        ui,
+        width,
+        labels::ALPHA_BACKGROUND,
+        None,
+        theme::CONTROL_H_SM,
+        |ui| {
+            let names = AlphaBackground::ALL.map(AlphaBackground::label);
+            let pressed = segments(ui.scope_id().with(labels::ALPHA_BACKGROUND), &names)
+                .chosen(AlphaBackground::ALL.iter().position(|a| *a == current))
+                .widths(&ALPHA_WIDTHS)
+                .show(ui);
+            if let Some(i) = pressed {
+                let choice = AlphaBackground::ALL[i];
+                cx.actions
+                    .push(Action::SetSetting(Setting::AlphaBackground(choice)));
+            }
+        },
+    );
+    lut_rows(ui, cx, width, keep);
+}
+
+fn audio_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
+    section(ui, width, labels::AUDIO);
+    audio_output_row(ui, cx, width, keep);
+    let current = cx.vm.settings.ballistics;
+    row(
+        ui,
+        width,
+        labels::BALLISTICS,
+        None,
+        theme::CONTROL_H_SM,
+        |ui| {
+            let names = Ballistics::ALL.map(Ballistics::label);
+            let pressed = segments(ui.scope_id().with(labels::BALLISTICS), &names)
+                .chosen(Ballistics::ALL.iter().position(|b| *b == current))
+                .widths(&BALLISTICS_WIDTHS)
+                .show(ui);
+            if let Some(i) = pressed {
+                cx.actions
+                    .push(Action::SetSetting(Setting::Ballistics(Ballistics::ALL[i])));
+            }
+        },
+    );
+    loudness_target_rows(ui, cx, width, keep);
+}
+
+/// The settings of the app itself, not of what it shows or plays.
+fn app_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
+    section(ui, width, labels::APPLICATION);
+    let current = cx.vm.settings.theme;
+    row(ui, width, labels::THEME, None, theme::CONTROL_H_SM, |ui| {
+        let names = ThemeSetting::ALL.map(ThemeSetting::label);
+        let pressed = segments(ui.scope_id().with(labels::THEME), &names)
+            .chosen(ThemeSetting::ALL.iter().position(|t| *t == current))
+            .widths(&THEME_WIDTHS)
+            .show(ui);
+        if let Some(i) = pressed {
+            cx.actions
+                .push(Action::SetSetting(Setting::Theme(ThemeSetting::ALL[i])));
+        }
+    });
+    help_row(ui, cx, width);
 }
 
 /// HELP opens the documentation that ships with the app.
@@ -599,6 +622,10 @@ fn group_head(
 /// under it that the rows hang from.
 fn section(ui: &mut Ui, width: f32, name: &str) {
     ui.add_space(theme::SPACE_8);
+    heading(ui, width, name);
+}
+
+fn heading(ui: &mut Ui, width: f32, name: &str) {
     let (rect, _) =
         ui.allocate_exact_size(vec2(width, theme::SETTINGS_ROW_MIN_HEIGHT), Sense::hover());
     let color = theme::now().text;

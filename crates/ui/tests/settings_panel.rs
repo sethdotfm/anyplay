@@ -17,8 +17,8 @@ const NAMES: [&str; 5] = [
     labels::PLAY_ON_OPEN,
     labels::HARDWARE_DECODE,
     labels::COLOR_CORRECTION,
-    labels::AUDIO_OUTPUT,
     labels::ALPHA_BACKGROUND,
+    labels::AUDIO_OUTPUT,
 ];
 
 fn model() -> ViewModel {
@@ -695,7 +695,7 @@ fn output_row_shows_only_with_the_plugin_installed() {
 #[test]
 fn output_list_picks_a_card_and_mode() {
     // The plugin rows are the last rows, so the list needs room under them.
-    let mut h = open(with_outputs(), [1440.0, 1900.0]);
+    let mut h = open(with_outputs(), TALL);
     let button = painted(&h, labels::NO_OUTPUT).center();
     press_at(&mut h, button);
     assert!(h.state().view.output_open);
@@ -1171,4 +1171,33 @@ fn a_small_menu_ends_under_its_last_row() {
     let gap = menu.bottom() - last.bottom();
     let edge = theme::MENU_PAD + theme::STROKE;
     assert!((gap - edge).abs() < 1.0, "{gap} {menu:?} {last:?}");
+}
+
+#[test]
+fn settings_panel_puts_every_row_under_a_heading() {
+    let h = open(model(), TALL);
+    let top = |l: &str| painted(&h, l).top();
+    let order = [
+        labels::PLAYBACK,
+        labels::PLAY_ON_OPEN,
+        labels::SCRUB,
+        labels::HARDWARE_DECODE,
+        labels::PICTURE,
+        labels::COLOR_CORRECTION,
+        labels::ALPHA_BACKGROUND,
+        labels::LUT,
+        labels::LOG_TO_709,
+        labels::AUDIO,
+        labels::AUDIO_OUTPUT,
+        labels::BALLISTICS,
+        labels::LOUDNESS_TARGET,
+        labels::CAPTIONS_NAME,
+        labels::WORKSPACE,
+        labels::APPLICATION,
+        labels::THEME,
+        labels::HELP,
+        labels::PLUGINS,
+    ];
+    let tops = order.map(top);
+    assert!(tops.windows(2).all(|w| w[0] < w[1]), "{order:?} {tops:?}");
 }

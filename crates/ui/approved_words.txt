@@ -491,3 +491,5 @@ restore
 defaults
 # HELP
 help
+playback
+application

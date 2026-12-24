@@ -2,27 +2,45 @@
 
 Press SETTINGS in the top bar, or Cmd+, (Ctrl+, on Windows). Each change is saved at once.
 
-## PLAY ON OPEN
+## PLAYBACK
+
+### PLAY ON OPEN
 
 ON starts to play a file when it opens. The start value is OFF, so a file makes no sound before you press PLAY.
 
-## HARDWARE DECODE
+### SCRUB
+
+SPEED shows keyframes while you drag on the timeline and the exact frame when you release. QUALITY shows the exact frame all the time, which can be slow for some files. The start value is SPEED.
+
+### HARDWARE DECODE
 
 ON uses the video decoder of the graphics hardware. It applies at the next open. It can help with large H.264 and HEVC files. The start value is OFF.
 
-## COLOR CORRECTION
+## PICTURE
+
+### COLOR CORRECTION
 
 ON uses the color profile of your display. The COLOR tab then shows DISPLAY CORRECTION ON. The start value is OFF.
 
-## AUDIO OUTPUT
-
-The device that plays the sound. SYSTEM DEVICE follows the system.
-
-## ALPHA BACKGROUND
+### ALPHA BACKGROUND
 
 What shows behind the transparent parts of a picture: CHECKERBOARD, BLACK, WHITE or GRAY.
 
-## BALLISTICS
+### LUT
+
+LOAD opens a `.cube` file. If the `LUTs` folder beside the settings file has `.cube` files, LOAD lists them, and OPEN FILE opens a different one. CLEAR removes the LUT. If a file is not correct, AnyPlay keeps the old LUT and shows BAD LUT FILE with the reason.
+
+### LOG TO 709
+
+Four buttons, each with one LUT. They start as S-LOG3, LOGC3, V-LOG and C-LOG3. To put your own file on a button, load it, press REPLACE and select the button. RESET ALL at the end of that list brings back the four built-in curves.
+
+## AUDIO
+
+### AUDIO OUTPUT
+
+The device that plays the sound. SYSTEM DEVICE follows the system.
+
+### BALLISTICS
 
 How the meter bars move.
 
@@ -35,23 +53,7 @@ How the meter bars move.
 
 The start value is DIGITAL PEAK.
 
-## SCRUB
-
-SPEED shows keyframes while you drag on the timeline and the exact frame when you release. QUALITY shows the exact frame all the time, which can be slow for some files. The start value is SPEED.
-
-## LUT
-
-LOAD opens a `.cube` file. If the `LUTs` folder beside the settings file has `.cube` files, LOAD lists them, and OPEN FILE opens a different one. CLEAR removes the LUT. If a file is not correct, AnyPlay keeps the old LUT and shows BAD LUT FILE with the reason.
-
-## LOG TO 709
-
-Four buttons, each with one LUT. They start as S-LOG3, LOGC3, V-LOG and C-LOG3. To put your own file on a button, load it, press REPLACE and select the button. RESET ALL at the end of that list brings back the four built-in curves.
-
-## THEME
-
-SYSTEM, DARK or LIGHT. SYSTEM follows the computer. The area around the picture stays dark in all three.
-
-## LOUDNESS TARGET
+### LOUDNESS TARGET
 
 NONE, EBU R128, ATSC A/85, STREAMING -14 LUFS, STREAMING -16 LUFS or CUSTOM. CUSTOM adds three rows: INTEGRATED, TOLERANCE and TRUE PEAK LIMIT. See [Loudness](loudness.md#loudness-target).
 
@@ -91,6 +93,16 @@ One row for METERS, LOUDNESS and each tab:
 
 RESTORE DEFAULTS puts all panels back where they started. See [Move the panels](index.md#move-the-panels).
 
+## APPLICATION
+
+### THEME
+
+SYSTEM, DARK or LIGHT. SYSTEM follows the computer. The area around the picture stays dark in all three.
+
+### HELP
+
+OPEN HELP opens this documentation in your browser, from the copy in the app. It needs no network. F1 does the same.
+
 ## PLUGINS
 
 ### INSTALL DECKLINK PLUGIN
@@ -108,10 +120,6 @@ The DeckLink output for playback. It shows only when the DeckLink plugin is inst
 ## PORTABLE SETTINGS
 
 MAKE PORTABLE puts the settings in a folder beside the app. See [Portable folder](portable.md).
-
-## HELP
-
-OPEN HELP opens this documentation in your browser, from the copy in the app. It needs no network. F1 does the same.
 
 ## Version
 

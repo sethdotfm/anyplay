@@ -123,7 +123,7 @@ fn settings_panel_scrolls_to_last_row() {
 #[test]
 fn settings_plugin_links_are_inline_text() {
     // Tall enough that every row shows with no scroll, the CAPTIONS group included.
-    let mut h = open(full_model(), [1440.0, 2000.0], 1.0);
+    let mut h = open(full_model(), [1440.0, 2400.0], 1.0);
     for (head, link, url) in [
         (
             labels::DECKLINK_HELP_HEAD,
@@ -251,9 +251,13 @@ fn settings_controls_share_one_column_and_rows_one_height() {
         assert!((x - lefts[0]).abs() < 1.0, "{lefts:?}");
     }
     // Plain rows are the same height: SETTINGS_ROW_MIN_HEIGHT.
-    let tops: Vec<f32> = [labels::ALPHA_BACKGROUND, labels::BALLISTICS, labels::SCRUB]
-        .map(|l| left(l).center().y)
-        .to_vec();
+    let tops: Vec<f32> = [
+        labels::AUDIO_OUTPUT,
+        labels::BALLISTICS,
+        labels::LOUDNESS_TARGET,
+    ]
+    .map(|l| left(l).center().y)
+    .to_vec();
     for w in tops.windows(2) {
         assert!(
             (w[1] - w[0] - theme::SETTINGS_ROW_MIN_HEIGHT).abs() < 1.0,

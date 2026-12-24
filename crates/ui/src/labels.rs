@@ -522,6 +522,11 @@ labels! {
     CAPTION_LABELS {
         CAPTIONS_NAME = "CAPTIONS";
         PLUGINS = "PLUGINS";
+        // Headings of the SETTINGS panel.
+        PLAYBACK = "PLAYBACK";
+        PICTURE = "PICTURE";
+        AUDIO = "AUDIO";
+        APPLICATION = "APPLICATION";
         CAPTIONS_OFF = "CAPTIONS OFF";
         CAPTIONS_NUMBER = "CAPTIONS {n}";
         OPEN_CAPTION_FILE = "OPEN CAPTION FILE";

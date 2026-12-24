@@ -143,6 +143,10 @@ fn docs_have_an_entry_for_each_setting() {
         ("lut", l::LUT),
         ("portable", l::PORTABLE_SETTINGS),
         ("help", l::HELP),
+        ("sections", l::PLAYBACK),
+        ("sections", l::PICTURE),
+        ("sections", l::AUDIO),
+        ("sections", l::APPLICATION),
     ]);
     let have = headings(&page("settings.md"));
     for (field, heading) in want {
