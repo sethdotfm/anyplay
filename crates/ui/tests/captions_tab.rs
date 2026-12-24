@@ -633,3 +633,21 @@ fn cue_lists_never_share_an_id() {
         assert!(ids.insert(Cues::new(cues(300)).id()), "an old id came back");
     }
 }
+
+#[test]
+fn captions_tab_rail_press_in_a_last_cue_with_no_end_stays_in_the_row() {
+    // The reader gives this end to a last cue whose packet has no duration.
+    let mut list = cues(3);
+    list[2].end = f64::INFINITY;
+    let mut vm = vm(ready(list));
+    vm.transport.duration = 100.0;
+    let mut h = open(vm);
+    let row = painted(&h, "cue 2").expect("not in view");
+    let track = egui::pos2(list_rect(&h).left() + 40.0, row.center().y);
+    pointer(&mut h, track, true);
+    let Some(Action::SeekTo(to)) = h.state().actions.last().cloned() else {
+        panic!("no seek: {:?}", h.state().actions);
+    };
+    // The press is in the middle of a one-line row that starts at 4 s, in a file of 100 s.
+    assert!((4.0..=6.0).contains(&to), "the press goes to {to} s");
+}
