@@ -9,7 +9,7 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | # | stream | status | branch | notes |
 |---|---|---|---|---|
 | #177 | playback | running | claude/serene-heisenberg-745646 | PR 190 is open with the long label; reviewed, waits for CI |
-| #178 | playback | running | claude/backward-play-162-c39037 | PR 264, the author lifted the hold; in the second candidate |
+| #178 | playback | running | claude/backward-play-162-c39037 | PR 264, the author lifted the hold; in the candidate |
 | #184 | license | merged | claude/zen-lovelace-bsj7pe | PR 189 merged. The -Dgpl=false trial comes last |
 | #176 | linux | running | claude/beautiful-mendel-ugglwd | PR 194 is open, reviewed and updated, waits for CI |
 | #179 | ui | running | claude/wonderful-cannon-zf3p6n | PR 191 is open; reviewed. one session with #149, goes first |
@@ -21,7 +21,7 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #183 | plugins | merged | claude/admiring-fermat-7kxtq8 | PR 2 of anyplay-ndi is open, CI run green; the SDK build is not proven |
 | #185 | quality | merged |  | report only; closing summary posted |
 | #186 | quality | merged |  | report complete; its PRs are in PR 291 |
-| #187 | quality | running | claude/affectionate-pasteur-kob7yu | PR 301 and PR 302 are open; they merge after PR 291 |
+| #187 | quality | running | claude/affectionate-pasteur-kob7yu | PR 301 and PR 302, both in the candidate |
 | #188 | quality | merged |  | report posted; gaps are #283 to #290 |
 | #137 | none | deferred |  | needs a trace from a Windows PC |
 | #140 | none | deferred |  | needs a NotchLC alpha sample that is not client media |
@@ -122,8 +122,8 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #293 | findings | running | claude/overnight-fix-m | fixer M, commit 376 |
 | #294 | findings | running | claude/overnight-fix-m | fixer M, commit 377 |
 | #295 | findings | running | claude/overnight-fix-m | fixer M, commit 378 |
-| #296 | findings | running | claude/overnight-candidate2 | fixed and reviewed, in the second candidate |
-| #297 | findings | running | claude/overnight-candidate2 | fixed and reviewed, in the second candidate |
-| #298 | findings | running | claude/overnight-candidate2 | fixed and reviewed, in the second candidate |
-| #299 | findings | running | claude/overnight-candidate2 | fixed and reviewed, in the second candidate |
+| #296 | findings | running | claude/overnight-candidate | commit 373, in the candidate |
+| #297 | findings | running | claude/overnight-candidate | commit 374, in the candidate |
+| #298 | findings | running | claude/overnight-candidate | commit 380, in the candidate |
+| #299 | findings | running | claude/overnight-candidate | commit 375, in the candidate; open: message when a new window cannot start |
 | #300 | findings | running | claude/overnight-fix-m | fixer M, commit 379 |
