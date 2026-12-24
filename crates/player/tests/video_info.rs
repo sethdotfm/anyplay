@@ -2,14 +2,14 @@
 
 mod common;
 
-use anyplay_player::video_info::apply_display_settings;
-#[cfg(target_os = "macos")]
-use anyplay_player::video_info::read_decoder;
+use anyplay_player::video_info::{PropertySource, apply_display_settings, read_decoder};
 use anyplay_player::{
-    DisplaySettings, DropCounter, Event, FaultTracker, Options, VideoReport, read_video_info,
+    Core, DisplaySettings, DropCounter, Event, FaultTracker, Options, VideoReport, read_video_info,
 };
 use anyplay_probe::{ColorReport, MediaInfo, TagValue, color_report, probe_header};
 use common::*;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 fn probe(name: &str) -> MediaInfo {
@@ -234,7 +234,11 @@ fn truncated_file_reports_decode_error() {
     let _g = serial();
     let (tracker, h) = play_to_end("truncated.mp4");
     assert!(tracker.total() > 0, "no fault reported: {tracker:?}");
-    assert!(tracker.decode_errors > 0 || tracker.read_errors > 0);
+    // The cut packet is a read fault, and the half picture in it is a decode fault.
+    assert!(
+        tracker.read_errors > 0 && tracker.decode_errors > 0,
+        "{tracker:?}"
+    );
     // The core is still destroyable: render context first, then the core, quickly.
     let sw::Harness { rc, core, .. } = h;
     drop(rc);
@@ -304,6 +308,69 @@ fn dropped_frame_counter_reads_mpv() {
     // mpv's own counters exist and never read lower than the baseline.
     assert!(h.core.property_i64("frame-drop-count").is_some());
     assert!(h.core.property_i64("decoder-frame-drop-count").is_some());
+    // Nobody draws the pictures of this play, so mpv drops them.
+    h.core.set_property("pause", "no").unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while c.read(&h.core).output == 0 {
+        assert!(Instant::now() < end, "no drop counted");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Reads from the core, and notes the name of each value that it has.
+struct Noted<'a>(&'a Core, RefCell<BTreeSet<String>>);
+
+impl Noted<'_> {
+    fn note<T>(&self, name: &str, value: Option<T>) -> Option<T> {
+        if value.is_some() {
+            self.1.borrow_mut().insert(name.to_owned());
+        }
+        value
+    }
+}
+
+impl PropertySource for Noted<'_> {
+    fn prop_string(&self, name: &str) -> Option<String> {
+        self.note(name, self.0.property_string(name))
+    }
+    fn prop_f64(&self, name: &str) -> Option<f64> {
+        self.note(name, self.0.property_f64(name))
+    }
+    fn prop_i64(&self, name: &str) -> Option<i64> {
+        self.note(name, self.0.property_i64(name))
+    }
+}
+
+/// The window reads only watched values. One that nobody watches stays empty for ever.
+#[test]
+#[ignore = "long"]
+fn every_value_of_the_readouts_is_watched() {
+    let _g = serial();
+    let mut h = sw::Harness::open("hevc10_hdr10.mkv");
+    anyplay_player::watch_for_display(&h.core);
+    first_frame(&mut h);
+    let noted = Noted(&h.core, RefCell::default());
+    read_video_info(&noted).expect("report");
+    read_decoder(&noted);
+    DropCounter::default().read(&noted);
+    let names = noted.1.into_inner();
+    assert!(names.contains("frame-drop-count"), "{names:?}");
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        while h.core.next_event(Duration::ZERO).is_some() {}
+        let w = anyplay_player::Watched(&h.core);
+        let missing: Vec<_> = names
+            .iter()
+            .filter(|n| {
+                w.prop_string(n).is_none() && w.prop_f64(n).is_none() && w.prop_i64(n).is_none()
+            })
+            .collect();
+        if missing.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < end, "not watched: {missing:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]
