@@ -33,6 +33,7 @@ Build with `cargo xtask package`, or take `AnyPlay-macos-arm64` from the CI run.
 | 19 | Quit AnyPlay. Beside `AnyPlay.app`, make a folder named `AnyPlay Data` with a folder `LUTs` in it, and copy two `.cube` files into `LUTs`. Start AnyPlay and open SETTINGS. | `AnyPlay Data/settings.json` appears when you change a setting. LOAD lists the two files; a press on one changes the picture. | |
 | 19a | On an exFAT USB drive, put `AnyPlay.app` and the unzipped Windows folder at the top. Start the Mac app, open SETTINGS, press ?, then MAKE PORTABLE. Set THEME to LIGHT and select an audio output. Quit, and start `AnyPlay.exe` from the drive on a PC. | ? shows the help. `AnyPlay Data` appears at the top of the drive and the row shows ON. The PC opens in LIGHT with SYSTEM DEVICE. After a choice on the PC, the Mac still has its own audio output. | |
 | 20 | Open a file, quit, then start AnyPlay and open the OPEN menu. | The file is in the list under OPEN STREAM. | |
+| 21 | Turn the network off. Press F1, then type `loop` in the find field. | The browser opens the documentation from the app, and the find field lists results. | |
 
 Tested by: ______________________  Date: __________  macOS version: __________  Mac model: __________
 
@@ -60,7 +61,7 @@ Take `AnyPlay-windows-x64` from the CI run. Copy the zip to the PC through the f
 
 | Step | Do this | Expected result | Result |
 | --- | --- | --- | --- |
-| 1 | Unzip the file. | The AnyPlay folder holds only `AnyPlay.exe`, `runtime` and `licenses`. `runtime` holds `libmpv-2.dll`, the FFmpeg DLLs, `ffprobe.exe` and `ffmpeg.exe`. | |
+| 1 | Unzip the file. | The AnyPlay folder holds only `AnyPlay.exe`, `runtime`, `licenses` and `docs`. `runtime` holds `libmpv-2.dll`, the FFmpeg DLLs, `ffprobe.exe` and `ffmpeg.exe`. | |
 | 2 | Start `AnyPlay.exe`. If SmartScreen shows "Windows protected your PC", select More info, then Run anyway. | The window opens maximized with the taskbar in view, not in fullscreen, and shows the Empty state. No console window. Restore Down gives a smaller window. | |
 | 3 | Open `h264_709.mp4` from the test media set with OPEN. | The picture shows in the window, not black and not in a separate window. | |
 | 4 | Press each transport key: Space, J, K, L, Left arrow, Right arrow, Home, End. | Each key does the action in SPEC section 4.3. The timecode follows. | |
@@ -73,6 +74,7 @@ Take `AnyPlay-windows-x64` from the CI run. Copy the zip to the PC through the f
 | 11 | Open the large file on the SMB share. Measure the time to the first frame with a stopwatch. | Less than 2 s (SPEC section 11). Write the time. | |
 | 12 | Close AnyPlay. Rename `runtime` to `runtime-old` and start `AnyPlay.exe`. Then rename it back. | A box names `runtime\libmpv-2.dll` and AnyPlay stops. No Windows loader error. | |
 | 13 | Start `AnyPlay.exe`, open a file, press CLOSE and close the window. Open `%LOCALAPPDATA%\AnyPlay\crash`. | No `mpv-<pid>.log` file is left from this run (SPEC section 9.1). The folder is empty or holds only the files of earlier crashes. | |
+| 14 | Turn the network off. Press F1, then type `loop` in the find field. | The browser opens the documentation from the `docs` folder, and the find field lists results. | |
 
 Tested by: ______________________  Date: __________  Windows version: __________  GPU: __________
 

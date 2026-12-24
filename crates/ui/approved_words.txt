@@ -479,3 +479,5 @@ embedded
 have
 list
 reading
+# HELP
+help

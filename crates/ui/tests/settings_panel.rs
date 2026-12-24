@@ -954,6 +954,14 @@ fn with_portable(state: PortableState) -> ViewModel {
 }
 
 #[test]
+fn open_help_sends_the_action() {
+    let mut h = open(model(), TALL);
+    let p = painted(&h, labels::OPEN_HELP).center();
+    press_at(&mut h, p);
+    assert_eq!(h.state().actions, [Action::OpenHelp]);
+}
+
+#[test]
 fn make_portable_sends_the_action_and_the_help_opens_under_it() {
     let mut h = open(with_portable(PortableState::Off), TALL);
     let p = painted(&h, labels::MAKE_PORTABLE).center();

@@ -227,6 +227,7 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         }
     });
     loudness_target_rows(ui, cx, width, keep);
+    help_row(ui, cx, width);
     caption_rows(ui, cx, width);
     // The plugins come last: few operators use them, and today none is published.
     section(ui, width, labels::PLUGINS);
@@ -257,6 +258,18 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
             theme::now().text_muted,
         );
     }
+}
+
+/// HELP opens the documentation that ships with the app.
+fn help_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
+    row(ui, width, labels::HELP, None, theme::CONTROL_H_SM, |ui| {
+        let help = Button::new(labels::OPEN_HELP)
+            .size(Size::Small)
+            .width(theme::SETTINGS_CONTROL_WIDTH);
+        if help.show(ui).pressed {
+            cx.actions.push(Action::OpenHelp);
+        }
+    });
 }
 
 /// SIZE: four letters. The four add up to the control width.

@@ -288,6 +288,24 @@ pub fn run_job(
 
     // Also sweeps descendants that outlived a child which exited on its own.
     let status = guard.kill()?;
+    // `on_line` can be slower than the child, so lines that arrived in time can still wait here.
+    // Only those: a descendant that escaped and keeps writing must not hold the job open.
+    if !cancelled && !timed_out {
+        let waiting: Vec<Msg> = rx.try_iter().collect();
+        for msg in waiting {
+            if cancel.is_cancelled() {
+                cancelled = true;
+                break;
+            }
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                timed_out = true;
+                break;
+            }
+            if let Msg::Line(line) = msg {
+                on_line(&line);
+            }
+        }
+    }
     let last_stderr = last_stderr
         .lock()
         .unwrap_or_else(|e| e.into_inner())
