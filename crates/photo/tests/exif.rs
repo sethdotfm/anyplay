@@ -149,3 +149,19 @@ fn exif_reader_refuses_a_truncated_block() {
         Err(ExifError::Truncated)
     );
 }
+
+#[test]
+fn exposure_values_of_zero_are_no_facts() {
+    // A lens without contacts writes 0/1 for the aperture and the focal length.
+    let mut b = Builder { be: false }.block();
+    let mut zero = |from: [u32; 2]| {
+        let find = [from[0].to_le_bytes(), from[1].to_le_bytes()].concat();
+        let at = b.windows(8).position(|w| w == find).unwrap();
+        b[at..at + 8].copy_from_slice(&[0, 0, 0, 0, 1, 0, 0, 0]);
+    };
+    zero([1, 250]);
+    zero([28, 10]);
+    zero([50, 1]);
+    let e = exif::parse(&b).unwrap();
+    assert_eq!((e.exposure_s, e.f_number, e.focal_mm), (None, None, None));
+}
