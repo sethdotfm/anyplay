@@ -13,7 +13,7 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #184 | license | merged | claude/zen-lovelace-bsj7pe | PR 189 merged. The -Dgpl=false trial comes last |
 | #176 | linux | running | claude/beautiful-mendel-ugglwd | PR 194 is open, reviewed and updated, waits for CI |
 | #179 | ui | running | claude/wonderful-cannon-zf3p6n | PR 191 is open; reviewed. one session with #149, goes first |
-| #149 | ui | running |  | the rest of ticket 158, after #179 |
+| #149 | ui | running | local-158 | PR 292 is reviewed and merged into the candidate; its author ran the long group on Linux: 195 passed, 10 failed, each explained |
 | #169 | panels | running | claude/confident-franklin-jq8ti9 | PR 234 is open; reviewed, waits for CI. Follow-ups in #266 |
 | #180 | site | merged | claude/trusting-brahmagupta-q68kkj | PR 193 merged. Owner: SPEC 6.2 and the code disagree on the TRUE PEAK limit |
 | #181 | site | running | claude/gallant-wright-n67n42 | PR 192 is open; reviewed; the MIT license and page.html are in |
@@ -98,14 +98,14 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #261 | findings | deferred |  | P3: a list of small faults, many only by reading |
 | #262 | findings | deferred |  | P3: a list of small faults, many only by reading |
 | #263 | findings | deferred |  | P3: suspicions, none proven |
-| #268 | findings | running | claude/overnight-fix-i | fixer I, commit 257 |
-| #269 | findings | running | claude/overnight-fix-i | fixer I, commit 258 |
-| #270 | findings | running | claude/overnight-fix-i | fixer I, commit 259 |
-| #276 | findings | running | claude/overnight-fix-i | fixer I, commit 260 |
-| #280 | findings | running | claude/overnight-fix-i | fixer I, commit 261 |
-| #281 | findings | running | claude/overnight-fix-i | fixer I, commit 262 |
-| #275 | findings | running | claude/overnight-fix-i | fixer I, commit 263 |
-| #271 | findings | running | claude/overnight-fix-i | fixer I, commit 264 |
+| #268 | findings | running | claude/overnight-candidate | commit 357. INTEGRATED and TRUE PEAK are now computed in AnyPlay: name it to the owner |
+| #269 | findings | running | claude/overnight-candidate | commit 358 |
+| #270 | findings | running | claude/overnight-candidate | commit 359 |
+| #276 | findings | running | claude/overnight-candidate | commit 360 |
+| #280 | findings | running | claude/overnight-candidate | commit 361, test and SPEC only |
+| #281 | findings | running | claude/overnight-candidate | commit 362 |
+| #275 | findings | running | claude/overnight-candidate | commit 363 |
+| #271 | findings | running | claude/overnight-candidate | commit 364 |
 | #272 | findings | running | claude/overnight-fix-j | fixer J, commit 265 |
 | #273 | findings | running | claude/overnight-fix-j | fixer J, commit 266 |
 | #274 | findings | running | claude/overnight-fix-j | fixer J, commit 267 |
@@ -115,7 +115,7 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #283 | findings | running | claude/overnight-fix-k | fixer K, commit 371 |
 | #284 | findings | running | claude/overnight-fix-k | fixer K, commit 370 |
 | #285 | findings | deferred |  | SPEC must say which channels |
-| #286 | findings | running | claude/overnight-fix-i | with #270 and #276 |
+| #286 | findings | running | claude/overnight-candidate | in commit 362 |
 | #287 | findings | running | claude/overnight-fix-k | fixer K, commit 372 |
 | #289 | findings | deferred |  | new message, design |
 | #290 | findings | deferred |  | small points for the owner |
