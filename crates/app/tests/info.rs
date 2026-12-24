@@ -1076,3 +1076,18 @@ fn cover_art_is_not_the_picture_of_a_sound_file() {
     assert_ne!(strip_text(&strip, Codec), "PNG");
     assert_eq!(strip_text(&strip, Duration), "00:00:10.0");
 }
+
+#[test]
+fn field_orders_in_one_frame_read_tff_or_bff() {
+    use anyplay_ui::model::FactId::Scan;
+    // "tb" and "bt" are fields in one frame, as in ProRes. SPEC 7.9 has two words for them.
+    for (tag, want) in [("tb", "INTERLACED TFF"), ("bt", "INTERLACED BFF")] {
+        let v = VIDEO.replace("\"level\"", &format!("\"field_order\":\"{tag}\",\"level\""));
+        let m = media_of(&v);
+        let strip = info::fact_strip(&info::Facts {
+            media: Some(&m),
+            ..info::Facts::default()
+        });
+        assert_eq!(strip_text(&strip, Scan), want);
+    }
+}

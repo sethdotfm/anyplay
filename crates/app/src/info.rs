@@ -255,8 +255,9 @@ fn scan_field(v: &anyplay_probe::VideoInfo) -> Field {
     match v.field_order.as_deref() {
         None | Some("progressive") => Field::Header(labels::PROGRESSIVE.to_owned()),
         Some("unknown") => Field::NotInHeader,
-        Some("tt") => Field::Header(format!("{} {}", labels::INTERLACED, labels::TFF)),
-        Some("bb") => Field::Header(format!("{} {}", labels::INTERLACED, labels::BFF)),
+        // The second letter is the display order, for two fields in one frame (ProRes in MOV).
+        Some("tt" | "tb") => Field::Header(format!("{} {}", labels::INTERLACED, labels::TFF)),
+        Some("bb" | "bt") => Field::Header(format!("{} {}", labels::INTERLACED, labels::BFF)),
         Some(order) => Field::Header(format!("{} {}", labels::INTERLACED, order.to_uppercase())),
     }
 }
