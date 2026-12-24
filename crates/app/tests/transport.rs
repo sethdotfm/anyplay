@@ -1,10 +1,13 @@
 mod common;
 
 use anyplay_app::keys::{self, Binding, CMD, CMD_SHIFT, NONE};
+use anyplay_app::measure::{LoudnessJob, NoTools, Tools};
 use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session, State};
 use anyplay_app::transport::{self, Cmd, TimeBase, TransportState, readout, snap_rate};
+use anyplay_jobs::CancelToken;
+use anyplay_meters::scan::{ScanError, ScanOutcome};
 use anyplay_player::{Backend, Error as CoreError, Transport};
-use anyplay_probe::{Rational, parse_timecode};
+use anyplay_probe::{MediaInfo, PacketScan, ProbeError, Rational, parse_timecode};
 use anyplay_ui::action::Action;
 use eframe::egui::{self, Key, Modifiers};
 use std::cell::RefCell;
@@ -371,6 +374,102 @@ fn temp_file(name: &str) -> PathBuf {
     let p = std::env::temp_dir().join(format!("anyplay-transport-{}-{name}", std::process::id()));
     std::fs::write(&p, b"x").unwrap();
     p
+}
+
+/// A 29.97 drop-frame file. Lost frames move only the average rate.
+struct LostFrames;
+
+impl Tools for LostFrames {
+    fn header(&self, _: &Path, _: &CancelToken) -> Result<MediaInfo, ProbeError> {
+        anyplay_probe::parse_ffprobe(
+            r#"{"streams":[{"index":0,"codec_type":"video","codec_name":"h264",
+                "width":320,"height":180,"r_frame_rate":"30000/1001",
+                "avg_frame_rate":"1945000/64983","tags":{"timecode":"01:00:00;00"}}],
+                "format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2"}}"#,
+        )
+        .map_err(ProbeError::Parse)
+    }
+    fn packets(
+        &self,
+        f: &Path,
+        d: Option<f64>,
+        r: Option<(f64, f64)>,
+        c: &CancelToken,
+        p: &mut dyn FnMut(u8),
+    ) -> Result<PacketScan, ProbeError> {
+        NoTools.packets(f, d, r, c, p)
+    }
+    fn loudness(
+        &self,
+        j: &LoudnessJob,
+        c: &CancelToken,
+        p: &mut dyn FnMut(f32),
+    ) -> Result<ScanOutcome, ScanError> {
+        NoTools.loudness(j, c, p)
+    }
+}
+
+/// The player answers `FirstFrame` only when the test lets it.
+struct Late(Fake, Rc<std::cell::Cell<bool>>);
+
+impl Player for Late {
+    fn load(&mut self, p: &Path) -> Result<(), String> {
+        self.0.load(p)
+    }
+    fn poll(&mut self) -> Vec<PlayerEvent> {
+        if self.1.get() { self.0.poll() } else { vec![] }
+    }
+    fn picture(&self) -> Option<PictureInfo> {
+        None
+    }
+    fn transport(&self) -> TransportState {
+        self.0.transport()
+    }
+    fn frame_rate(&self) -> Option<f64> {
+        self.0.frame_rate().filter(|_| self.1.get())
+    }
+    fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
+        None
+    }
+}
+
+#[test]
+fn lost_frames_keep_drop_frame_in_either_order() {
+    let file = temp_file("lost");
+    for header_first in [true, false] {
+        let shown = Rc::new(std::cell::Cell::new(!header_first));
+        let player_shown = shown.clone();
+        let mut s = Session::with_tools(
+            Box::new(move || {
+                let fake = Fake {
+                    fps: Some(29.93158),
+                    // Frame 5400 at 30000/1001.
+                    position: 180.18,
+                    log: Rc::default(),
+                };
+                Ok(Box::new(Late(fake, player_shown.clone())) as Box<dyn Player>)
+            }),
+            Arc::new(LostFrames),
+            None,
+        );
+        s.open(&file);
+        if !header_first {
+            s.poll();
+        }
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while s.media().is_none() {
+            assert!(std::time::Instant::now() < end, "no header");
+            s.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        shown.set(true);
+        s.poll();
+        assert!(matches!(s.state(), State::Ready { .. }));
+        let r = readout(&s.time, s.transport().position);
+        // The lost frames also make the file look like variable frame rate, hence the "~".
+        assert_eq!(r.timecode, "~01:03:00;06", "header first: {header_first}");
+        assert!(r.drop_frame);
+    }
 }
 
 #[test]

@@ -169,6 +169,20 @@ pub fn snap_rate(fps: f64) -> Option<Rational> {
     })
 }
 
+/// The rate of the file: mpv's average, or the header's base rate when lost frames or a coarse
+/// clock moved the average away from it by less than 1%.
+pub fn file_rate(fps: f64, base: Option<Rational>) -> Option<Rational> {
+    let snapped = snap_rate(fps)?;
+    if snapped.den != 1000 {
+        return Some(snapped);
+    }
+    base.filter(|b| b.den > 0)
+        .map(rate_f64)
+        .filter(|b| (fps / b - 1.0).abs() < 0.01)
+        .and_then(snap_rate)
+        .or(Some(snapped))
+}
+
 fn rate_f64(r: Rational) -> f64 {
     f64::from(r.num) / f64::from(r.den)
 }
@@ -223,6 +237,26 @@ pub fn readout(tb: &TimeBase, playhead: f64) -> Readout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_with_lost_frames_keeps_drop_frame() {
+        let r = |num, den| Some(Rational { num, den });
+        let ntsc = r(30000, 1001);
+        // 5 lost frames in 130 s give an average of 29.93158.
+        assert_eq!(file_rate(29.93158, ntsc), ntsc);
+        // A short clip with a coarse clock, and a header that rounds its own rate.
+        assert_eq!(file_rate(18000.0 / 601.0, ntsc), ntsc);
+        assert_eq!(file_rate(29.93158, r(2997, 100)), ntsc);
+        // A rate that needs no help stays, whatever the header says.
+        assert_eq!(file_rate(30.0, ntsc), r(30, 1));
+        assert_eq!(file_rate(30000.0 / 1001.0, r(30, 1)), ntsc);
+        // The header's rate is another one: a variable rate, or fields.
+        assert_eq!(file_rate(12.5, r(25, 1)), r(12500, 1000));
+        assert_eq!(file_rate(29.93158, r(60000, 1001)), r(29932, 1000));
+        assert_eq!(file_rate(29.93158, r(0, 0)), r(29932, 1000));
+        assert_eq!(file_rate(29.93158, None), r(29932, 1000));
+        assert_eq!(file_rate(0.0, ntsc), None);
+    }
 
     #[test]
     fn snaps_ntsc_and_integer_rates() {

@@ -10,7 +10,7 @@ use crate::live::{self, Capture, Memory, Selection};
 use crate::measure::{HeaderProbe, Measure, NoTools, Tools, Wake};
 use crate::photo::{PhotoHeader, PhotoReader};
 use crate::stream::{StreamCtx, StreamStats};
-use crate::transport::{Cmd, TimeBase, TransportState, snap_rate};
+use crate::transport::{Cmd, TimeBase, TransportState, file_rate, snap_rate};
 use anyplay_capture::{Camera, Devices, ListError, Media, Mode, Pending, Permission, Requester};
 use anyplay_meters::range::{Gated, RangeLoudness, Span};
 use anyplay_player::live::{LiveError, LiveRequest, Permissions};
@@ -1187,9 +1187,7 @@ impl Session {
             match (ev, &self.state) {
                 (PlayerEvent::FirstFrame, State::Opening { .. }) => {
                     self.first_frame = self.opened_at.map(|t| t.elapsed());
-                    if let Some(fps) = self.player.as_ref().and_then(|p| p.frame_rate()) {
-                        self.time.rate = snap_rate(fps);
-                    }
+                    self.set_file_rate();
                     self.state = State::Ready { path };
                     changed = true;
                 }
@@ -1204,6 +1202,18 @@ impl Session {
             }
         }
         changed
+    }
+
+    /// The first frame and the header probe come in either order, so each of them calls this.
+    fn set_file_rate(&mut self) {
+        let base = self
+            .media
+            .as_ref()
+            .and_then(|m| m.video_tracks().find_map(|t| t.video()))
+            .and_then(|v| v.r_frame_rate);
+        if let Some(fps) = self.player.as_ref().and_then(|p| p.frame_rate()) {
+            self.time.rate = file_rate(fps, base);
+        }
     }
 
     /// The header probe's answer and the job results move the timebase and the tabs.
@@ -1255,6 +1265,7 @@ impl Session {
                     }
                     // SPEC 2: the tabs still show the header probe after this failure.
                     self.media = Some(media);
+                    self.set_file_rate();
                 }
                 Err(_) => self.probe_failed = true,
             }
@@ -1622,8 +1633,8 @@ impl Session {
         let now = self.epoch.elapsed().as_secs_f64();
         self.drops.observe_at(dropped, position, seeking, now);
         // Only plain play at 1x compares with the file's rate.
-        let file_rate = self.player.as_ref().and_then(|p| p.frame_rate());
-        if let (Some(r), Some(fps)) = (live_rate, file_rate)
+        let average = self.player.as_ref().and_then(|p| p.frame_rate());
+        if let (Some(r), Some(fps)) = (live_rate, average)
             && r.slow
             && self.transport().speed == 1.0
         {
