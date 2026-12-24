@@ -291,6 +291,7 @@ The operator tested a local build of wave 10 on 2026-12-16 and sent feedback. Ti
 | 161 Feed the GOP length to backward play | S18 | 155. |
 | 162 Backward play from a decoded GOP | S18 | 161. |
 | 163 Bring DESIGN.md up to the wave-12 UI | S18 | PR #156 merged. |
+| 177 License the source as MIT and state what the packages must be | V1 | Nothing. |
 | 164 Open media files from Finder and Explorer with Open With | V1 | 051, 052, 074 (the packages and the MSI). |
 | 165 Replace the mode row with a channel strip | S19 | Nothing. |
 | 166 Tidy the OPEN STREAM panel and list the URLs it takes | S19 | Nothing. |

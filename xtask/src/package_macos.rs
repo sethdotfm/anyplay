@@ -636,6 +636,7 @@ mod tests {
                 "Resources/OFL.txt",
                 "Resources/OFL-Mono.txt",
                 "Resources/OFL-Unifont.txt",
+                "Resources/MIT-AnyPlay.txt",
                 "Resources/GPL-3.0.txt",
                 "Resources/LGPL-2.1.txt",
                 "Resources/THIRD-PARTY-NOTICES.txt",

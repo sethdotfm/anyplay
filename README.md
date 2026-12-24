@@ -69,6 +69,7 @@ This is a release candidate.
 
 ## License
 
-The packages are under the GNU General Public License, version 3 or later, because they contain a GPL build of libmpv. The other components keep their own licenses: see `packaging/licenses/THIRD-PARTY-NOTICES.txt`.
+- **Source.** AnyPlay's own source is under the MIT License (`LICENSE`). The patches in `deps/patches` keep the license of the project they change, and the fonts in `assets/fonts` keep the SIL Open Font License.
+- **Packages.** The macOS and Windows packages are under the GNU General Public License, version 3, because they contain libmpv built with `-Dgpl=true`. The package holds the license texts, `THIRD-PARTY-NOTICES.txt` and `SOURCES.txt`.
 
 Most of this code and these documents were written with AI help (Claude). A person must review them before anyone relies on the tool.

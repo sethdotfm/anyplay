@@ -1814,6 +1814,7 @@ mod tests {
                 );
             }
             for f in [
+                "MIT-AnyPlay.txt",
                 "GPL-3.0.txt",
                 "LGPL-2.1.txt",
                 "THIRD-PARTY-NOTICES.txt",
