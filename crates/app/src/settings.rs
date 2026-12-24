@@ -1,5 +1,5 @@
 //! The settings of SPEC 7.12 and the camera memory, in one small JSON file in the folder of
-//! SPEC 13.1. A missing or damaged file gives the defaults.
+//! SPEC 13.1. A missing or damaged file gives the defaults, and a save keeps a copy of a damaged one.
 
 use crate::live::Memory;
 use crate::session::{Factory, Player};
@@ -18,7 +18,7 @@ use anyplay_ui::model::{
 use anyplay_ui::theme::ThemeSetting;
 use anyplay_ui::workspace::Workspace;
 use serde_json::{Map, Value, json};
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -821,7 +821,9 @@ impl Store {
     }
 
     pub fn load(&self) -> (Settings, Memory) {
-        self.parse(&Value::Object(self.read().unwrap_or_default()))
+        self.parse(&Value::Object(
+            self.read().ok().flatten().unwrap_or_default(),
+        ))
     }
 
     fn parse(&self, v: &Value) -> (Settings, Memory) {
@@ -840,24 +842,25 @@ impl Store {
             .unwrap_or(v)
     }
 
-    /// A missing or damaged file is empty. A file that is there but cannot be read is an error,
-    /// so a save never replaces what it did not see.
-    fn read(&self) -> io::Result<Map<String, Value>> {
+    /// A missing or empty file has no values, and a damaged one is `None`. A file that is there
+    /// but cannot be read is an error, so a save never replaces what it did not see.
+    fn read(&self) -> io::Result<Option<Map<String, Value>>> {
         let bytes = match std::fs::read(&self.path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Map::new()),
+            Ok(b) if !b.is_empty() => b,
+            Ok(_) => return Ok(Some(Map::new())),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Some(Map::new())),
             Err(e) => return Err(e),
         };
         Ok(match serde_json::from_slice(&bytes) {
-            Ok(Value::Object(o)) => o,
-            _ => Map::new(),
+            Ok(Value::Object(o)) => Some(o),
+            _ => None,
         })
     }
 
     /// What the file holds now. `None` when it is missing or damaged, so its defaults do not
     /// count as a choice of the operator.
     fn load_present(&self) -> Option<(Settings, Memory)> {
-        let file = self.read().ok().filter(|f| !f.is_empty())?;
+        let file = self.read().ok().flatten().filter(|f| !f.is_empty())?;
         Some(self.parse(&Value::Object(file)))
     }
 
@@ -890,7 +893,15 @@ impl Store {
     }
 
     fn write(&self, shared: Value, own_values: Value) -> io::Result<()> {
-        let mut disk = Value::Object(self.read()?);
+        let values = match self.read()? {
+            Some(v) => v,
+            // It can hold the settings of other computers, and a person can repair it.
+            None => {
+                std::fs::rename(&self.path, self.path.with_extension("json.bad"))?;
+                Map::new()
+            }
+        };
+        let mut disk = Value::Object(values);
         let read_as = Settings::from_json(&disk, self.own(&disk)).shared_json();
         merge(&mut disk, &read_as, shared);
         let mut file = object(disk);
@@ -915,8 +926,17 @@ impl Store {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = self.path.with_extension("json.tmp");
-        let result = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &self.path));
+        // The process id, because another window can save in the same moment.
+        let tmp = self
+            .path
+            .with_extension(format!("json.{}.tmp", std::process::id()));
+        let result = std::fs::File::create(&tmp)
+            .and_then(|mut f| {
+                f.write_all(text.as_bytes())?;
+                // Without it, a drive that is pulled out can keep the new name and no content.
+                f.sync_all()
+            })
+            .and_then(|()| std::fs::rename(&tmp, &self.path));
         if result.is_err() {
             let _ = std::fs::remove_file(&tmp);
         }

@@ -876,6 +876,8 @@ The file has two parts. The top level holds the values that go with the file. `c
 
 A new setting goes in one of the two parts. A device, a path, a screen size or an installed program is for one computer; any other choice goes with the file. A file from before has everything at the top level: the first computer that saves it takes those values into its section. A save changes only the values that this version knows, so the settings of a newer version stay in the file. It also changes only the values that its own window changed, so opening a file does not revert what another window saved (ADR 0007).
 
+A damaged file gives the defaults. Before the next save, AnyPlay renames it to `settings.json.bad`, beside the settings file, and an older `settings.json.bad` goes away.
+
 A LUT slot (7.12) that holds a file directly in the `LUTs` folder is saved by file name, so it works when the drive letter or the mount changes. Any other file is saved by its full path. The slots go with the file, so a slot with a full path works only on a computer that has a file there.
 
 The crash logs stay in the OS folder of section 9 in every case. The settings file is the only saved state; there is no settings editor besides the SETTINGS panel.

@@ -252,7 +252,11 @@ fn settings_atomic_write() {
     let bad = Store::new(blocked.clone());
     assert!(bad.save(&Settings::default(), &Memory::default()).is_err());
     assert!(blocked.join("sub").is_dir());
-    assert!(!d.join("blocked.json.tmp").exists());
+    let left_over = std::fs::read_dir(&d)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .find(|n| n.ends_with(".tmp"));
+    assert_eq!(left_over, None);
 
     // A reader that runs while saves go on sees a whole file every time.
     let reader_path = path.clone();
@@ -1507,4 +1511,35 @@ fn a_second_window_does_not_revert_the_portable_settings() {
         "MAKE PORTABLE in a second window reverted it"
     );
     assert_eq!(now.recent_files, ["/m/b.mov"]);
+}
+
+#[test]
+fn a_damaged_file_is_kept_as_a_copy() {
+    let d = dir("damaged-copy");
+    std::fs::create_dir_all(&d).unwrap();
+    let file = d.join(FILE_NAME);
+    let copy = d.join("settings.json.bad");
+    let damaged = r#"{"theme": "light", "computers": {"pc": {"audio_output": "pc-out"}"#;
+    std::fs::write(&file, damaged).unwrap();
+    let (mut p, memory) = Persist::new(Some(Store::new(file.clone())));
+    assert!(file.is_file() && !copy.exists(), "a start changes nothing");
+    p.file_opened(Path::new("/m/a.mov"), &memory);
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), damaged);
+    assert_eq!(json_of(&file)["settings_version"], 2);
+
+    // An empty file has nothing to keep, so it does not replace the copy.
+    std::fs::write(&file, "").unwrap();
+    p.file_opened(Path::new("/m/b.mov"), &memory);
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), damaged);
+    assert!(json_of(&file).is_object());
+}
+
+#[test]
+fn a_save_does_not_use_the_temporary_file_of_another_window() {
+    let d = dir("temporary-name");
+    // The other window writes its file now. A folder in its place makes a clash fail.
+    std::fs::create_dir_all(d.join("settings.json.tmp")).unwrap();
+    let (mut p, memory) = Persist::new(Some(Store::new(d.join(FILE_NAME))));
+    p.file_opened(Path::new("/m/a.mov"), &memory);
+    assert!(!p.take_save_failed());
 }
