@@ -1543,3 +1543,47 @@ fn a_save_does_not_use_the_temporary_file_of_another_window() {
     p.file_opened(Path::new("/m/a.mov"), &memory);
     assert!(!p.take_save_failed());
 }
+
+/// A window on a settings file that it can read and cannot save, and the slots of a REPLACE in
+/// it. The file has room for its own name, and none for that of the temporary file.
+fn unsaved_slot(name: &str) -> (PathBuf, Persist, Memory, [Option<PathBuf>; 4]) {
+    let d = dir(name);
+    std::fs::create_dir_all(&d).unwrap();
+    let file = d.join(format!("{}.json", "s".repeat(247)));
+    std::fs::write(&file, r#"{"lut_slots": ["Old.cube", null, null, null]}"#).unwrap();
+    let (mut p, memory) = Persist::new(Some(Store::new(file)));
+    let slots = [
+        Some(std::env::temp_dir().join("New.cube")),
+        None,
+        None,
+        None,
+    ];
+    p.set_lut_slots(&slots, &memory);
+    assert!(p.take_save_failed(), "the save must fail for this test");
+    (d, p, memory, slots)
+}
+
+#[test]
+fn an_unsaved_lut_slot_stays_when_settings_opens() {
+    let (_, mut p, _, slots) = unsaved_slot("lut-unsaved-settings");
+    p.reload_lut_slots();
+    assert_eq!(p.lut_slots(), slots);
+}
+
+#[test]
+fn an_unsaved_lut_slot_stays_when_a_file_opens() {
+    let (_, mut p, memory, slots) = unsaved_slot("lut-unsaved-open");
+    p.file_opened(Path::new("/m/a.mov"), &memory);
+    assert_eq!(p.lut_slots(), slots);
+}
+
+#[test]
+fn an_unsaved_lut_slot_goes_into_the_portable_folder() {
+    let (d, p, memory, slots) = unsaved_slot("lut-unsaved-portable");
+    let target = d.join(DATA_DIR);
+    let mut p = p.with_portable(Some(target.clone()));
+    p.make_portable(&memory).unwrap();
+    assert_eq!(p.lut_slots(), slots);
+    let saved = Store::new(target.join(FILE_NAME)).load().0.lut_slots;
+    assert_eq!(saved, p.settings.lut_slots);
+}

@@ -1152,8 +1152,11 @@ impl Persist {
         })
     }
 
-    /// Takes the slots that another window saved.
+    /// Takes the slots that another window saved. Slots that this window could not save stay.
     pub fn reload_lut_slots(&mut self) {
+        if self.settings.lut_slots != self.saved.0.lut_slots {
+            return;
+        }
         if let Some((disk, _)) = self.store.as_ref().and_then(Store::load_present) {
             self.settings.lut_slots = disk.lut_slots.clone();
             self.saved.0.lut_slots = disk.lut_slots;
