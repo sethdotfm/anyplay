@@ -4,7 +4,7 @@
 use crate::measure::Wake;
 use anyplay_photo::{PhotoError, PhotoFacts};
 use anyplay_ui::labels;
-use anyplay_ui::model::{FactCell, FactId, FactStrip, FactValue, Field, MetaGroup, Row};
+use anyplay_ui::model::{FactCell, FactId, FactStrip, FactTag, FactValue, Field, MetaGroup, Row};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
@@ -119,7 +119,16 @@ pub fn fact_strip(f: &PhotoFacts) -> FactStrip {
             cell(FactId::FrameSize, text(anyplay_photo::size_text(w, h))),
             cell(FactId::FrameRate, FactValue::NoHeader),
             cell(FactId::Scan, FactValue::NoHeader),
-            cell(FactId::Color, text(f.color.text())),
+            FactCell {
+                id: FactId::Color,
+                value: text(f.color.text()),
+                tags: f
+                    .color
+                    .assumed
+                    .then(|| FactTag::new(labels::ASSUMED))
+                    .into_iter()
+                    .collect(),
+            },
             cell(FactId::Audio, text(labels::NO_AUDIO.to_owned())),
             cell(FactId::Duration, text(labels::STILL.to_owned())),
             cell(FactId::BitRate, FactValue::NoHeader),

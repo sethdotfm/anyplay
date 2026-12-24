@@ -3,7 +3,7 @@
 use anyplay_app::photo;
 use anyplay_photo::{PhotoFacts, PhotoKind, PictureColor, RAW_FORMATS};
 use anyplay_ui::labels;
-use anyplay_ui::model::{FactId, FactValue, Field};
+use anyplay_ui::model::{FactId, FactTag, FactValue, Field};
 
 fn cr2() -> PhotoFacts {
     PhotoFacts {
@@ -79,6 +79,16 @@ fn photo_rows_fill_the_file_tab_and_the_strip() {
     for id in [FactId::FrameRate, FactId::Scan, FactId::BitRate] {
         assert_eq!(strip.cell(id).value, FactValue::NoHeader, "{id:?}");
     }
+}
+
+#[test]
+fn photo_with_an_assumed_color_shows_the_assumed_tag() {
+    let mut f = cr2();
+    assert!(photo::fact_strip(&f).cell(FactId::Color).tags.is_empty());
+    f.color.assumed = true;
+    let cell = photo::fact_strip(&f).cell(FactId::Color);
+    assert_eq!(cell.value, FactValue::Text("SRGB FULL SDR".into()));
+    assert_eq!(cell.tags, [FactTag::new(labels::ASSUMED)]);
 }
 
 #[test]
