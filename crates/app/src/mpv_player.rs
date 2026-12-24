@@ -87,6 +87,7 @@ pub struct MpvPlayer {
     /// A network stream: its protocol, and for SRT the receiver that feeds the core.
     stream: Option<Protocol>,
     srt: Option<SrtReceiver>,
+    catch_up: anyplay_player::stream::CatchUp,
     /// Deleted once the core is gone, so only a crashed run leaves it.
     mpv_log: Option<crate::crash::MpvLog>,
     /// The develop of an open photo (SPEC 4.1). Its failure is reported once.
@@ -343,6 +344,7 @@ impl MpvPlayer {
             live: None,
             stream: None,
             srt: None,
+            catch_up: Default::default(),
             mpv_log,
             photo: None,
             photo_failed: false,
@@ -879,6 +881,9 @@ impl Player for MpvPlayer {
     fn tick(&mut self, now: f64) -> bool {
         let playing = if self.live.is_some() {
             self.drops.track(&Watched(&self.core), self.hidden, now);
+            if self.stream.is_some() && self.first_frame_sent {
+                self.catch_up.update(&self.core);
+            }
             true
         } else {
             let _ = self.transport.tick(&*self.core, now);

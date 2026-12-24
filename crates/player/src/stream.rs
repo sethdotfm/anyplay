@@ -146,12 +146,48 @@ impl StreamRequest {
     }
 }
 
-/// Installs what a core needs before it loads a stream: the SRT stream callback.
+/// Installs what a core needs before it loads a stream: the SRT stream callback, and the time
+/// that `CatchUp` reads.
 pub fn prepare(core: &Core, protocol: Protocol) -> Result<(), Error> {
     if protocol == Protocol::Srt {
         stream_cb::install(core, srt::PROTOCOL)?;
     }
-    Ok(())
+    core.watch("demuxer-cache-time", ObserveFormat::Double)
+}
+
+/// Brings a late picture back to live. With `video-latency-hacks` mpv holds one frame only, so it
+/// does not know how long a frame of a stream lasts and never drops one: a window that draws
+/// slowly or not at all gets each frame later than the one before. While the picture is late, mpv
+/// holds two frames and drops the late ones. The sound and the packets are not touched.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CatchUp {
+    on: bool,
+}
+
+impl CatchUp {
+    const LATE_S: f64 = 1.0;
+    const LIVE_S: f64 = 0.5;
+
+    /// `behind` is how far the picture is behind, in seconds. Returns the new state on a change.
+    fn step(&mut self, behind: f64) -> Option<bool> {
+        let on = behind > if self.on { Self::LIVE_S } else { Self::LATE_S };
+        (on != std::mem::replace(&mut self.on, on)).then_some(on)
+    }
+
+    /// Call it often, also while the window is hidden. The core must watch `time-pos` and
+    /// `audio-pts`.
+    pub fn update(&mut self, core: &Core) {
+        // The sound is the measure, so data that the network brings late is not a late picture.
+        let live = core
+            .watched_f64("audio-pts")
+            .or_else(|| core.watched_f64("demuxer-cache-time"));
+        let (Some(live), Some(shown)) = (live, core.watched_f64("time-pos")) else {
+            return;
+        };
+        if let Some(on) = self.step(live - shown) {
+            let _ = core.set_property("video-latency-hacks", if on { "no" } else { "yes" });
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -169,6 +205,7 @@ pub struct StreamSession {
     srt: Option<SrtReceiver>,
     /// Only for RTSP: the other protocols end by themselves.
     silence: Option<Silence>,
+    catch_up: CatchUp,
     deadline: Instant,
     open: bool,
     ended: bool,
@@ -202,14 +239,17 @@ impl StreamSession {
         };
         let core = Core::create(&options).map_err(|e| e.to_string())?;
         prepare(&core, spec.protocol).map_err(|e| e.to_string())?;
-        core.watch("time-pos", ObserveFormat::Double)
-            .map_err(|e| e.to_string())?;
+        for name in ["time-pos", "audio-pts"] {
+            core.watch(name, ObserveFormat::Double)
+                .map_err(|e| e.to_string())?;
+        }
         core.load_url(&request.live.url)
             .map_err(|e| e.to_string())?;
         Ok(StreamSession {
             core: Some(core),
             srt,
             silence: (spec.protocol == Protocol::Rtsp).then(Silence::default),
+            catch_up: CatchUp::default(),
             deadline: Instant::now() + request.open_timeout(),
             open: false,
             ended: false,
@@ -255,6 +295,9 @@ impl StreamSession {
                 }
                 _ => {}
             }
+        }
+        if self.open && !self.ended {
+            self.catch_up.update(core);
         }
         if self.open
             && !self.ended
@@ -366,6 +409,17 @@ mod tests {
         // The picture that FFmpeg held back is not new data.
         assert!(!s.update(Some(0.98), at(70.85)));
         assert!(s.update(Some(0.98), at(70.91)));
+    }
+
+    #[test]
+    fn the_catch_up_starts_late_and_ends_near_live() {
+        let mut c = CatchUp::default();
+        assert_eq!(c.step(-0.3), None);
+        assert_eq!(c.step(0.9), None, "a small delay is no reason to drop");
+        assert_eq!(c.step(1.1), Some(true));
+        assert_eq!(c.step(0.7), None);
+        assert_eq!(c.step(0.4), Some(false));
+        assert_eq!(c.step(0.7), None);
     }
 
     #[test]
