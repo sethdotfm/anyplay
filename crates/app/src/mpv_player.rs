@@ -713,7 +713,9 @@ impl Player for MpvPlayer {
     }
 
     fn set_lut(&mut self, path: Option<&std::path::Path>) {
-        let _ = anyplay_player::lut::apply(&self.core, path);
+        if let Err(e) = anyplay_player::lut::apply(&self.core, path) {
+            eprintln!("lut: {e}");
+        }
     }
 
     fn set_framing(&mut self, zoom: f64, center: (f64, f64)) {
@@ -1036,6 +1038,46 @@ mod tests {
         let rows = (0..8).map(|i| format!("{} {} {}\n", i & 1, i >> 1 & 1, i >> 2 & 1));
         std::fs::write(&p, format!("LUT_3D_SIZE 2\n{}", rows.collect::<String>())).unwrap();
         p
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn a_cube_with_odd_keywords_reaches_the_picture() {
+        let path = cube("odd-lut");
+        let rows = std::fs::read_to_string(&path).unwrap();
+        let odd = rows.replace(
+            "LUT_3D_SIZE 2\n",
+            "LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0 1\nVENDOR abc\n",
+        );
+        std::fs::write(&path, format!("\u{feff}{odd}")).unwrap();
+        let clip = std::env::temp_dir().join(format!("anyplay-odd-lut-{}.avi", std::process::id()));
+        let made = std::process::Command::new(
+            std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+        )
+        .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i"])
+        .args(["testsrc=size=64x64:duration=1", "-c:v", "mjpeg"])
+        .arg(&clip)
+        .status()
+        .unwrap();
+        assert!(made.success());
+
+        let mut p = MpvPlayer::headless(&Options::null()).expect("libmpv");
+        p.load(&clip).unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        while !p.first_frame_sent {
+            assert!(Instant::now() < end, "no first frame");
+            p.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut lut = crate::lut::Lut::default();
+        lut.load(&path);
+        // mpv builds the filter now, so a file that lut3d refuses leaves no filter.
+        p.set_lut(lut.path());
+        let vf = p.core.property_string("vf").unwrap_or_default();
+        assert!(vf.contains("@lut:"), "{vf:?}");
+        let _ = Box::new(p).release().map(JoinHandle::join);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&clip);
     }
 
     #[test]

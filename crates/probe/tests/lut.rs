@@ -27,6 +27,59 @@ fn cube_parser_reads_a_valid_lut() {
 }
 
 #[test]
+fn cube_parser_reads_a_byte_order_mark_and_the_keywords_of_other_writers() {
+    let want = parse_cube(INVERT).unwrap();
+    let marked = format!(
+        "\u{feff}{}",
+        INVERT.trim_start_matches("# an inverting LUT\n")
+    );
+    assert_eq!(parse_cube(&marked).unwrap(), want);
+    // Resolve writes the range with a digit in the keyword.
+    let ranged = INVERT.replace(
+        "LUT_3D_SIZE 2\n",
+        "LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0.0 1.0\n",
+    );
+    assert_eq!(parse_cube(&ranged).unwrap(), want);
+    let extra = INVERT.replace("LUT_3D_SIZE 2\n", "LUT_3D_SIZE 2\nVENDOR_KEY2 abc\n");
+    assert_eq!(parse_cube(&extra).unwrap(), want);
+}
+
+#[test]
+fn cube_text_keeps_the_domain_and_drops_other_keywords() {
+    let text = INVERT.replace(
+        "LUT_3D_SIZE 2\n",
+        "DOMAIN_MIN 0 0 0\nDOMAIN_MAX 4 5 6.5\nLUT_3D_SIZE 2\nVENDOR abc\n",
+    );
+    let c = parse_cube(&text).unwrap();
+    assert_eq!(c.domain, [[0.0; 3], [4.0, 5.0, 6.5]]);
+    let out = c.to_text();
+    assert!(!out.contains("VENDOR"));
+    // The lut3d filter reads the domain only after the size.
+    assert!(out.find("LUT_3D_SIZE").unwrap() < out.find("DOMAIN_MAX 4 5 6.5").unwrap());
+    assert_eq!(parse_cube(&out).unwrap(), c);
+    let range = INVERT.replace("LUT_3D_SIZE 2\n", "LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0 8\n");
+    assert_eq!(parse_cube(&range).unwrap().domain, [[0.0; 3], [8.0; 3]]);
+    // Every digit of the table stays.
+    let fine = INVERT.replacen("1 1 1\n", "0.12345679 1e-9 1\n", 1);
+    let fine = parse_cube(&fine).unwrap();
+    assert_eq!(parse_cube(&fine.to_text()).unwrap(), fine);
+}
+
+#[test]
+fn cube_parser_rejects_a_bad_domain() {
+    for bad in [
+        "DOMAIN_MAX 1 1",
+        "DOMAIN_MAX a b c",
+        "LUT_3D_INPUT_RANGE 0",
+        "LUT_3D_INPUT_RANGE 1 0",
+        "DOMAIN_MIN 1 0 0",
+    ] {
+        let text = INVERT.replace("LUT_3D_SIZE 2\n", &format!("{bad}\nLUT_3D_SIZE 2\n"));
+        assert_eq!(parse_cube(&text), Err(CubeError::BadDomain), "{bad}");
+    }
+}
+
+#[test]
 fn cube_parser_rejects_a_missing_size() {
     assert_eq!(
         parse_cube("TITLE \"x\"\n0 0 0\n1 1 1\n"),
