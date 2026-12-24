@@ -44,6 +44,7 @@ See `spike/RESULTS.md` for the exact option strings.
 
 - The tap works through libmpv: peak error at most 0.0021 dB on 16 and 32 channels, `-inf` on a silent channel, clip flagged by peak, `Flat_factor` and `Peak_count`.
 - `ametadata file=` is block-buffered. A FIFO, a regular file and stdout all deliver in bursts about 1 s apart, which is too late. The transport is UDP to 127.0.0.1 instead: `file=udp\\://127.0.0.1\\:PORT`. The reader binds the port, treats datagrams as one byte stream and reassembles records. This replaces the FIFO and the Windows named pipe.
+- FFmpeg sends a datagram only when 1472 bytes have come, so the last records of a file stayed in its buffer. Each UDP record now ends with a mark and 1472 bytes of fill: the record goes out at once, and the parser does not wait for the next one.
 - UDP never blocks mpv: a slow reader loses datagrams, it does not stall audio. The reader counts gaps in `frame` numbers and reports them.
 - Values lead `time-pos` by 250 to 500 ms. The reader keeps a ring buffer keyed by pts, and the UI shows the record nearest the playback position.
 - Put `ametadata` after `astats` and before `ebur128`: `ebur128` re-blocks to 100 ms frames.

@@ -97,6 +97,32 @@ fn a_clip_just_after_a_pause_is_found() {
 
 #[test]
 #[ignore = "long"]
+fn a_clip_in_the_last_frame_is_found() {
+    // The position stops at the last frame, at 2.96 s, and the burst comes after it. A stereo track
+    // has its own loudness stage, and a mono track measures the monitor mix.
+    let burst = "if(between(t,2.975,2.995),1,0.05)*sin(1000*2*PI*t)";
+    for (name, exprs) in [
+        ("last1.mkv", burst.to_string()),
+        ("last2.mkv", format!("{burst}|{burst}")),
+    ] {
+        let tone = format!("aevalsrc='{exprs}':s=48000:d=3");
+        let mut r = Rig::av(name, 3, &tone, &[]);
+        r.command(Cmd::Play);
+        assert!(r.run_until(LIMIT, |s| s.transport().playing));
+        assert!(r.run_until(LIMIT, |s| !s.transport().playing));
+        r.run_until(0.5, |_| false);
+        let (highest, shown) = (r.highest(), r.loudness());
+        assert!(highest > -0.2, "{name}: highest peak {highest} dBFS");
+        assert!(
+            shown.true_peak_dbtp.is_some_and(|p| p > -0.2),
+            "{name}: {shown:?}"
+        );
+        assert!(shown.momentary_lufs.is_some(), "{name}: {shown:?}");
+    }
+}
+
+#[test]
+#[ignore = "long"]
 fn loudness_stays_at_the_end_of_the_file() {
     let tone = "aevalsrc='0.1*sin(1000*2*PI*t)':s=48000:d=3";
     let mut r = Rig::av("end.mkv", 3, tone, &[]);
