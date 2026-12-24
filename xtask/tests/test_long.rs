@@ -34,7 +34,7 @@ impl Rig {
         let dir =
             std::env::temp_dir().join(format!("anyplay-test-long-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("target/test-media")).unwrap();
+        std::fs::create_dir_all(dir.join("test-media")).unwrap();
         let src = dir.join("fake.rs");
         std::fs::write(&src, FAKE_CARGO).unwrap();
         let cargo = dir.join(format!("fake{}", std::env::consts::EXE_SUFFIX));
@@ -50,7 +50,7 @@ impl Rig {
     }
 
     fn with_media(self) -> Rig {
-        std::fs::write(self.dir.join("target/test-media/a.mov"), "x").unwrap();
+        std::fs::write(self.dir.join("test-media/a.mov"), "x").unwrap();
         self
     }
 
@@ -60,6 +60,7 @@ impl Rig {
             .args(["test-long", "a_filter"])
             .env("CARGO", &self.cargo)
             .env("CARGO_TARGET_DIR", self.dir.join("target"))
+            .env("ANYPLAY_TEST_LONG_MEDIA", self.dir.join("test-media"))
             .env("GITHUB_STEP_SUMMARY", self.summary_file())
             .env("FAKE_LOG", self.dir.join("log"))
             .env("FAKE_OUT", out)
@@ -140,8 +141,11 @@ fn test_long_fails_on_a_failure_a_crash_and_an_empty_run() {
             "crashed test binary",
         ),
         ("empty run", "running 0 tests\n", 0, "no long test ran"),
+        ("only skips", "test a ... ok\n", 0, "was a skip"),
     ] {
-        let got = rig.run(out, exit, &[]);
+        let skip = [("FAKE_SKIP", "a: no window")];
+        let more: &[_] = if what == "only skips" { &skip } else { &[] };
+        let got = rig.run(out, exit, more);
         assert_eq!(got.status.code(), Some(1), "{what}: {got:?}");
         let err = String::from_utf8_lossy(&got.stderr);
         assert!(err.contains(want), "{what}: {err}");

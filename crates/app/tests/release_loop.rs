@@ -231,20 +231,6 @@ fn run_loop() -> LoopStats {
     stats
 }
 
-/// Opens `file` so that a rename fails on Windows. Rust shares the delete right by default, and a
-/// program that shares it can hold a file that `file_open` does not see there.
-fn hold(file: &Path) -> std::fs::File {
-    let mut o = std::fs::OpenOptions::new();
-    o.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_SHARE_READ: u32 = 1;
-        o.share_mode(FILE_SHARE_READ);
-    }
-    o.open(file).unwrap()
-}
-
 #[test]
 #[ignore = "long"]
 fn the_release_checks_see_what_a_process_holds() {
@@ -265,7 +251,9 @@ fn the_release_checks_see_what_a_process_holds() {
     std::fs::write(&file, b"x").unwrap();
     assert!(!proc_stats::file_open(me(), &file));
     let before = baseline();
-    let held: Vec<_> = (0..20).map(|_| hold(&file)).collect();
+    let held: Vec<_> = (0..20)
+        .map(|_| std::fs::File::open(&file).unwrap())
+        .collect();
     assert!(proc_stats::file_open(me(), &file));
     // Half of what was added: the harness may close a handle or end a thread meanwhile.
     let handles = proc_stats::handle_count(me());

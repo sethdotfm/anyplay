@@ -180,16 +180,23 @@ fn available_encoders(ffmpeg: &str) -> Result<BTreeSet<String>, String> {
         .args(["-hide_banner", "-encoders"])
         .output()
         .map_err(|e| format!("cannot run {ffmpeg}: {e}"))?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    Ok(text
-        .lines()
+    let found = parse_encoders(&String::from_utf8_lossy(&out.stdout));
+    if !out.status.success() || found.is_empty() {
+        return Err(format!("{ffmpeg} lists no encoders ({})", out.status));
+    }
+    Ok(found)
+}
+
+/// Names in the output of `ffmpeg -encoders`: six flags, then the name.
+fn parse_encoders(text: &str) -> BTreeSet<String> {
+    text.lines()
         .filter_map(|line| {
             let mut it = line.split_whitespace();
             let flags = it.next()?;
             let name = it.next()?;
             (flags.len() == 6 && flags.starts_with(['V', 'A', 'S'])).then(|| name.to_owned())
         })
-        .collect())
+        .collect()
 }
 
 /// `name[:a[:b[:c]]]` for a macro token such as `@v:320x180:25:2`.
@@ -402,6 +409,19 @@ fn manifest(rows: &[Row<'_>], ffmpeg_version: &str) -> String {
     md
 }
 
+/// An FFmpeg that starts but makes nothing is an error. The text samples need no FFmpeg, so they
+/// do not count.
+fn verdict(rows: &[Row<'_>]) -> Result<(), String> {
+    let made = |r: &Row| {
+        r.sample.content.is_none() && matches!(r.status, Status::Generated(_) | Status::Heavy(_))
+    };
+    if rows.iter().any(made) {
+        Ok(())
+    } else {
+        Err("ffmpeg made no sample".into())
+    }
+}
+
 fn ffmpeg_version(ffmpeg: &str) -> String {
     Command::new(ffmpeg)
         .arg("-version")
@@ -470,7 +490,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         made.len() - plays,
     );
     println!("manifest: {}", manifest_path.display());
-    Ok(())
+    verdict(&rows)
 }
 
 #[cfg(test)]
@@ -522,6 +542,36 @@ mod tests {
             expect_text(&["decoder vp9".into()]),
             "NOT YET (missing decoder vp9)"
         );
+    }
+
+    #[test]
+    fn encoder_list_skips_the_legend() {
+        let text =
+            "Encoders:\n V..... = Video\n ------\n V....D libx264   H.264\n A....D aac   AAC\n";
+        let found = parse_encoders(text);
+        assert!(found.contains("libx264") && found.contains("aac"));
+        assert!(!found.contains("H.264"), "{found:?}");
+        assert!(parse_encoders("dyld: Library not loaded\n").is_empty());
+    }
+
+    #[test]
+    fn a_run_where_ffmpeg_makes_nothing_is_an_error() {
+        let samples = load_samples().unwrap();
+        let text = samples.iter().find(|s| s.content.is_some()).unwrap();
+        let clip = samples.iter().find(|s| s.content.is_none()).unwrap();
+        let row = |sample, status| Row {
+            sample,
+            status,
+            missing: Vec::new(),
+        };
+        let mut rows = vec![
+            row(text, Status::Generated(1)),
+            row(clip, Status::Failed("x".into())),
+            row(clip, Status::NoEncoder(vec!["x".into()])),
+        ];
+        assert!(verdict(&rows).is_err());
+        rows.push(row(clip, Status::Generated(1)));
+        assert!(verdict(&rows).is_ok());
     }
 
     #[test]

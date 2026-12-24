@@ -60,7 +60,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .filter(|r| r.verdict() == Verdict::Fail)
         .map(|r| r.item.as_str())
         .collect();
-    if missed.is_empty() {
+    // A figure that is missing is a fault of the run, not a slow machine: no gate setting hides it.
+    let absent = absent(&ctx.rows);
+    if !absent.is_empty() {
+        Err(format!("no figure for: {}", absent.join("; ")))
+    } else if missed.is_empty() {
         Ok(())
     } else if gate {
         Err(format!("budget missed: {}", missed.join("; ")))
@@ -105,13 +109,26 @@ impl Row {
         self
     }
 
+    /// A figure that must be there and is not.
+    fn absent(item: &str, why: &str) -> Row {
+        Row::new(item, f64::NAN, "", None).note(why)
+    }
+
     fn verdict(&self) -> Verdict {
         match self.limit {
+            _ if self.value.is_nan() => Verdict::Fail,
             None => Verdict::Info,
             Some(l) if self.value > l => Verdict::Fail,
             Some(_) => Verdict::Pass,
         }
     }
+}
+
+fn absent(rows: &[Row]) -> Vec<&str> {
+    rows.iter()
+        .filter(|r| r.value.is_nan())
+        .map(|r| r.item.as_str())
+        .collect()
 }
 
 fn table(rows: &[Row]) -> String {
@@ -481,10 +498,15 @@ impl Proc {
     }
 
     fn rss_mb(&self) -> f64 {
-        proc_stats::rss_kb(self.pid()) as f64 / 1024.0
+        rss_mb(proc_stats::rss_kb(self.pid()))
     }
 
-    fn kill(mut self) {
+    /// Ends the app now. A drop does the same, so an early return leaves no window open.
+    fn kill(self) {}
+}
+
+impl Drop for Proc {
+    fn drop(&mut self) {
         for c in proc_stats::children(self.pid()) {
             #[cfg(unix)]
             let _ = Command::new("kill")
@@ -497,6 +519,15 @@ impl Proc {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+/// `rss_kb` gives 0 when it cannot read the process, and 0 would pass every budget.
+fn rss_mb(kb: u64) -> f64 {
+    if kb == 0 {
+        f64::NAN
+    } else {
+        kb as f64 / 1024.0
     }
 }
 
@@ -541,7 +572,7 @@ impl Ctx {
                 bin.display()
             ));
         }
-        let media = target_dir().join("test-media");
+        let media = crate::gen_media::default_out_dir();
         if !media.join("h264_709.mp4").is_file() || !media.join("prores_uhd.mov").is_file() {
             return Err("test media is missing: run `cargo xtask gen-media`".into());
         }
@@ -795,17 +826,12 @@ fn sizes(bin: &Path) -> Result<Vec<Row>, String> {
     let bytes = std::fs::metadata(bin).map_err(|e| e.to_string())?.len();
     let mut rows =
         vec![Row::new("Binary size", bytes as f64 / 1e6, "MB", None).note("anyplay, release")];
-    let app = target_dir().join("package/macos/AnyPlay.app");
-    let dir = if app.is_dir() {
-        Some(app)
-    } else {
-        let zip_dir = target_dir().join("package/windows");
-        zip_dir.is_dir().then_some(zip_dir)
-    };
-    match dir {
+    match unzipped_package(&target_dir().join("package")) {
         Some(d) => {
             let mb = dir_bytes(&d)? as f64 / 1e6;
-            let note = if mb > 60.0 {
+            let note = if mb > 80.0 {
+                "over the 80 MB limit"
+            } else if mb > 60.0 {
                 "over the 60 MB target, under the 80 MB limit"
             } else {
                 "under the 60 MB target"
@@ -819,6 +845,19 @@ fn sizes(bin: &Path) -> Result<Vec<Row>, String> {
         ),
     }
     Ok(rows)
+}
+
+/// The app on macOS, or the program folder on Windows. The zip and the MSI are beside that folder
+/// and are not part of the unzipped size.
+fn unzipped_package(package: &Path) -> Option<PathBuf> {
+    let app = package.join("macos/AnyPlay.app");
+    if app.is_dir() {
+        return Some(app);
+    }
+    std::fs::read_dir(package.join("windows"))
+        .ok()?
+        .filter_map(|e| Some(e.ok()?.path()))
+        .find(|p| p.is_dir())
 }
 
 fn dir_bytes(dir: &Path) -> Result<u64, String> {
@@ -894,7 +933,7 @@ fn scrub_rows(metrics: &str) -> Vec<Row> {
         {
             rows.push(
                 Row::new("Scrub, UHD, worst step", ms, "ms", Some(200.0))
-                    .note("ProRes UHD, 200 steps, keyframe seeks"),
+                    .note("ProRes 422 Proxy UHD (lighter than 422 HQ), 200 steps, keyframe seeks"),
             );
         }
         // "scrub drag scrub_uhd_gop250.mp4 Speed: 3 pictures in 2 s (1.5/s), worst gap 1189 ms, ..."
@@ -949,6 +988,11 @@ fn backward_rows(metrics: &str) -> Vec<Row> {
             f64::INFINITY
         };
         let ran_as = rest.split_once("ran as ").map_or("", |(_, r)| r);
+        let clip = if label == "all-intra UHD" {
+            ", ProRes 422 Proxy (lighter than 422 HQ)"
+        } else {
+            ""
+        };
         rows.push(
             Row::new(
                 &format!("Backward play 1x, {label}, {mode}, mean picture interval"),
@@ -956,149 +1000,155 @@ fn backward_rows(metrics: &str) -> Vec<Row> {
                 "ms",
                 gated.then_some(BACKWARD_1X_INTERVAL_MS),
             )
-            .note(&format!("{rate:.1} pictures/s, ran as {ran_as}")),
+            .note(&format!("{rate:.1} pictures/s, ran as {ran_as}{clip}")),
         );
     }
     rows
 }
 
-/// The player long tests play backward at 1x in each mode and report the picture rate.
-fn backward_play() -> Result<Vec<Row>, String> {
-    let metrics = std::env::temp_dir().join(format!("anyplay-back-{}.txt", std::process::id()));
-    let _ = std::fs::remove_file(&metrics);
-    let mut cmd = cargo_with_pinned_mpv();
-    cmd.args([
-        "test",
-        "--release",
-        "-p",
-        "anyplay-player",
-        "--test",
-        "transport_backward",
-        "--",
-        "--ignored",
-        "--exact",
-        "backward_play_rate_all_intra",
-        "backward_play_rate_long_gop",
-    ])
-    .env("ANYPLAY_METRICS_FILE", &metrics)
-    .stdout(Stdio::null());
-    let status = cmd.status().map_err(|e| format!("cannot run cargo: {e}"))?;
-    let text = std::fs::read_to_string(&metrics).unwrap_or_default();
-    let _ = std::fs::remove_file(&metrics);
-    let rows = backward_rows(&text);
-    if rows.is_empty() {
-        return Err(format!("backward play tests measured nothing ({status})"));
-    }
-    Ok(rows)
-}
-
-/// The player long test moves 200 steps over the UHD clip and reports the worst one.
-fn scrub_4k() -> Result<Vec<Row>, String> {
-    let metrics = std::env::temp_dir().join(format!("anyplay-scrub-{}.txt", std::process::id()));
-    let _ = std::fs::remove_file(&metrics);
-    let mut cmd = cargo_with_pinned_mpv();
-    cmd.args([
-        "test",
-        "--release",
-        "-p",
-        "anyplay-player",
-        "--test",
-        "transport",
-        "--",
-        "--ignored",
-        "--exact",
-        "scrub_4k_worst_step_within_budget",
-        "scrub_updates_the_picture_during_the_drag",
-    ])
-    .env("ANYPLAY_METRICS_FILE", &metrics)
-    .stdout(Stdio::null());
-    let status = cmd.status().map_err(|e| format!("cannot run cargo: {e}"))?;
-    let text = std::fs::read_to_string(&metrics).unwrap_or_default();
-    let _ = std::fs::remove_file(&metrics);
-    let rows = scrub_rows(&text);
-    if rows.is_empty() {
-        return Err(format!("scrub test measured nothing ({status})"));
-    }
-    Ok(rows)
-}
-
-/// The live latency long test measures it (the app has no camera on CI). Its own assert is
-/// not the verdict here: the rows go through the same gate as the other budgets.
-fn live_latency() -> Result<Vec<Row>, String> {
-    let metrics = std::env::temp_dir().join(format!("anyplay-latency-{}.txt", std::process::id()));
-    let _ = std::fs::remove_file(&metrics);
-    let mut cmd = cargo_with_pinned_mpv();
-    cmd.args([
-        "test",
-        "--release",
-        "-p",
-        "anyplay-player",
-        "--test",
-        "live_latency",
-        "--",
-        "--ignored",
-        "--exact",
-        "live_latency_under_budget",
-    ])
-    .env("ANYPLAY_METRICS_FILE", &metrics)
-    .stdout(Stdio::null());
-    let status = cmd.status().map_err(|e| format!("cannot run cargo: {e}"))?;
-    let text = std::fs::read_to_string(&metrics).unwrap_or_default();
-    let _ = std::fs::remove_file(&metrics);
-    let rows = live_latency_rows(&text);
-    if rows.is_empty() {
-        return Err(format!("live latency test measured nothing ({status})"));
-    }
-    Ok(rows)
-}
-
-fn scope_cost_rows(metrics: &str) -> Vec<Row> {
-    metrics
-        .lines()
-        .filter_map(|l| {
-            let ms: f64 = l
-                .strip_prefix("scope 4k: median ")?
-                .split_once(" ms")?
-                .0
-                .parse()
-                .ok()?;
-            Some(
-                Row::new("Scope update, UHD frame", ms, "ms", Some(4.0))
-                    .note("reduce and bin one frame, the slowest of the four scopes"),
-            )
-        })
-        .collect()
-}
-
-/// The scopes crate times one scope update for a UHD frame. The frame rate with the player is
-/// a check on a Mac, with a scope on screen while a UHD clip plays.
-fn scope_cost() -> Result<Vec<Row>, String> {
-    let metrics = std::env::temp_dir().join(format!("anyplay-scope-{}.txt", std::process::id()));
+/// Runs long tests of one test file in a release build and reads the figures that they report.
+fn long_test(
+    (package, file): (&str, &str),
+    tests: &[&str],
+    figures: fn(&str) -> Vec<Row>,
+    want: &[&str],
+) -> Result<Vec<Row>, String> {
+    let metrics = std::env::temp_dir().join(format!("anyplay-{file}-{}.txt", std::process::id()));
     let _ = std::fs::remove_file(&metrics);
     let status = cargo_with_pinned_mpv()
-        .args([
-            "test",
-            "--release",
-            "-p",
-            "anyplay-scopes",
-            "--test",
-            "cost",
-            "--",
-            "--ignored",
-            "--exact",
-            "scope_4k_playback_keeps_its_frame_rate",
-        ])
+        .args(["test", "--release", "-p", package, "--test", file])
+        .args(["--", "--ignored", "--exact"])
+        .args(tests)
         .env("ANYPLAY_METRICS_FILE", &metrics)
         .stdout(Stdio::null())
         .status()
         .map_err(|e| format!("cannot run cargo: {e}"))?;
     let text = std::fs::read_to_string(&metrics).unwrap_or_default();
     let _ = std::fs::remove_file(&metrics);
-    let rows = scope_cost_rows(&text);
-    if rows.is_empty() {
-        return Err(format!("scope cost test measured nothing ({status})"));
+    Ok(complete(file, figures(&text), want, status.success()))
+}
+
+/// The rows of a long test, with a failed row for each figure that did not come back, and one for
+/// a test that failed on something that no figure shows.
+fn complete(file: &str, mut rows: Vec<Row>, want: &[&str], passed: bool) -> Vec<Row> {
+    for item in want {
+        if !rows.iter().any(|r| r.item == *item) {
+            let why = format!("the long test {file} did not report it");
+            rows.push(Row::absent(item, &why));
+        }
     }
-    Ok(rows)
+    if !passed && rows.iter().all(|r| r.verdict() != Verdict::Fail) {
+        let item = format!("Long test {file}");
+        rows.push(
+            Row::new(&item, 1.0, "failed", Some(0.0)).note("a check failed that has no row here"),
+        );
+    }
+    rows
+}
+
+const BACKWARD_ITEMS: [&str; 6] = [
+    "Backward play 1x, all-intra UHD, Seeks, mean picture interval",
+    "Backward play 1x, all-intra UHD, Mpv, mean picture interval",
+    "Backward play 1x, long GOP HD, Seeks, mean picture interval",
+    "Backward play 1x, long GOP HD, Mpv, mean picture interval",
+    "Backward play 1x, long GOP UHD, Seeks, mean picture interval",
+    "Backward play 1x, long GOP UHD, Mpv, mean picture interval",
+];
+
+/// The player long tests play backward at 1x in each mode and report the picture rate.
+fn backward_play() -> Result<Vec<Row>, String> {
+    long_test(
+        ("anyplay-player", "transport_backward"),
+        &[
+            "backward_play_rate_all_intra",
+            "backward_play_rate_long_gop",
+        ],
+        backward_rows,
+        &BACKWARD_ITEMS,
+    )
+}
+
+const SCRUB_ITEMS: [&str; 2] = [
+    "Scrub, UHD, worst step",
+    "Scrub drag, UHD long GOP, worst gap",
+];
+
+/// The player long test moves 200 steps over the UHD clip and reports the worst one.
+fn scrub_4k() -> Result<Vec<Row>, String> {
+    long_test(
+        ("anyplay-player", "transport"),
+        &[
+            "scrub_4k_worst_step_within_budget",
+            "scrub_updates_the_picture_during_the_drag",
+        ],
+        scrub_rows,
+        &SCRUB_ITEMS,
+    )
+}
+
+const LIVE_ITEMS: [&str; 2] = [
+    "Live latency, camera only",
+    "Live latency, camera with audio input",
+];
+
+/// The live latency long test measures it (the app has no camera on CI). A figure over the
+/// budget goes through the same gate as the other budgets.
+fn live_latency() -> Result<Vec<Row>, String> {
+    long_test(
+        ("anyplay-player", "live_latency"),
+        &["live_latency_under_budget"],
+        live_latency_rows,
+        &LIVE_ITEMS,
+    )
+}
+
+/// What each scope test reports: the start of its line, the row, the budget of SPEC 11 and a note.
+const SCOPE_COSTS: [(&str, &str, f64, &str); 3] = [
+    (
+        "scope 4k: median ",
+        "Scope update, UHD frame",
+        4.0,
+        "reduce and bin one frame, the slowest of the four scopes",
+    ),
+    (
+        "scope 4k both modes: median ",
+        "Scope update, UHD frame, MONO and COLOR",
+        4.0,
+        "the slowest of the four scopes in the slower trace mode",
+    ),
+    (
+        "scope 4k four scopes: median ",
+        "Scope update, UHD frame, four scopes",
+        10.0,
+        "all four scopes from one frame, the slower trace mode",
+    ),
+];
+
+fn scope_cost_rows(metrics: &str) -> Vec<Row> {
+    metrics
+        .lines()
+        .filter_map(|l| {
+            SCOPE_COSTS.iter().find_map(|(start, item, budget, note)| {
+                let ms: f64 = l.strip_prefix(start)?.split_once(" ms")?.0.parse().ok()?;
+                Some(Row::new(item, ms, "ms", Some(*budget)).note(note))
+            })
+        })
+        .collect()
+}
+
+/// The scopes crate times scope updates for a UHD frame. The frame rate with the player is a
+/// check on a Mac, with a scope on screen while a UHD clip plays.
+fn scope_cost() -> Result<Vec<Row>, String> {
+    long_test(
+        ("anyplay-scopes", "cost"),
+        &[
+            "scope_4k_playback_keeps_its_frame_rate",
+            "scope_update_uhd_under_4ms",
+            "four_scopes_uhd_within_budget",
+        ],
+        scope_cost_rows,
+        &SCOPE_COSTS.map(|(_, item, _, _)| item),
+    )
 }
 
 // ---- generated clips ----
@@ -1260,6 +1310,25 @@ mod tests {
     }
 
     #[test]
+    fn bench_checks_the_budget_of_four_scopes() {
+        let text = "scope 4k: median 3.10 ms, worst of 4 scopes\n\
+                    scope 4k both modes: median 3.90 ms, worst of 4 scopes\n\
+                    scope 4k four scopes: median 10.50 ms, budget 10 ms\n";
+        let got: Vec<_> = scope_cost_rows(text)
+            .iter()
+            .map(|r| (r.value, r.limit, r.verdict()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (3.1, Some(4.0), Verdict::Pass),
+                (3.9, Some(4.0), Verdict::Pass),
+                (10.5, Some(10.0), Verdict::Fail),
+            ]
+        );
+    }
+
+    #[test]
     fn scope_cost_line_parses() {
         let rows = scope_cost_rows("scope 4k: median 1.25 ms, worst of 4 scopes\nother\n");
         assert_eq!(rows.len(), 1);
@@ -1327,6 +1396,76 @@ mod tests {
             Verdict::Fail
         );
         assert_eq!(Row::new("a", 1e9, "ms", None).verdict(), Verdict::Info);
+    }
+
+    #[test]
+    fn a_value_that_is_not_a_number_fails_and_is_named() {
+        let bad = scope_cost_rows("scope 4k: median NaN ms, worst of 4 scopes");
+        assert_eq!(bad[0].verdict(), Verdict::Fail);
+        let rows = [
+            Row::new("fast", 1.0, "ms", Some(2.0)),
+            Row::absent("lost", "x"),
+        ];
+        assert_eq!(absent(&rows), ["lost"]);
+        assert!(table(&rows).lines().nth(2).unwrap().contains("FAIL"));
+    }
+
+    #[test]
+    fn an_rss_that_cannot_be_read_fails_its_budget() {
+        let row = |kb| Row::new("RSS", rss_mb(kb), "MB", Some(130.0));
+        assert_eq!(row(0).verdict(), Verdict::Fail);
+        assert_eq!(row(102_400).verdict(), Verdict::Pass);
+        assert_eq!(row(102_400).value, 100.0);
+    }
+
+    #[test]
+    fn a_figure_that_a_long_test_does_not_report_fails() {
+        // The scrub test stopped before the UHD drag.
+        let one = || scrub_rows("scrub 4k step: worst 80.0 ms over 200 steps\n");
+        let rows = complete("transport", one(), &SCRUB_ITEMS, false);
+        assert_eq!(absent(&rows), ["Scrub drag, UHD long GOP, worst gap"]);
+        assert_eq!(rows.len(), 2, "the missing figure is the failure");
+
+        let want = &SCRUB_ITEMS[..1];
+        let rows = complete("transport", one(), want, true);
+        assert_eq!(rows, one());
+        // All figures are good, and the test still failed.
+        let rows = complete("transport", one(), want, false);
+        assert_eq!(rows[1].item, "Long test transport");
+        assert_eq!(rows[1].verdict(), Verdict::Fail);
+        assert!(absent(&rows).is_empty());
+        // A figure over its budget is the failure already.
+        let slow = scrub_rows("scrub 4k step: worst 900.0 ms over 200 steps\n");
+        assert_eq!(complete("transport", slow, want, false).len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_app_that_shows_no_frame_is_not_left_open() {
+        let tmp = std::env::temp_dir();
+        let mut p = Proc::start(Path::new("/bin/sh"), &["-c", "sleep 30"], &tmp).unwrap();
+        let pid = p.pid();
+        assert!(proc_stats::rss_kb(pid) > 0, "the stand-in did not start");
+        let shown = p.wait_for(is_frame_line, Duration::from_millis(50));
+        assert!(shown.is_none());
+        // What `?` does in a measurement.
+        drop(p);
+        assert_eq!(proc_stats::rss_kb(pid), 0, "the app still runs");
+    }
+
+    #[test]
+    fn package_size_on_windows_counts_the_folder_only() {
+        let d = std::env::temp_dir().join(format!("anyplay-bench-pkg-{}", std::process::id()));
+        assert_eq!(unzipped_package(&d), None);
+        let folder = d.join("windows/AnyPlay-1.0.0-windows-x64");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("AnyPlay.exe"), [0u8; 10]).unwrap();
+        for f in ["AnyPlay-1.0.0-windows-x64.zip", "AnyPlay-1.0.0.msi"] {
+            std::fs::write(d.join("windows").join(f), [0u8; 5]).unwrap();
+        }
+        let found = unzipped_package(&d).unwrap();
+        assert_eq!(dir_bytes(&found).unwrap(), 10);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

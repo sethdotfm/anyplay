@@ -826,12 +826,12 @@ Reference machine: an M-series MacBook, local SSD. `cargo xtask bench` measures 
 | Scrub drag, 1080p H.264, one keyframe in 250 frames | Over 3 new pictures a second, no gap above 1.5 s, and the exact picture within 2.5 s of the release, on a loaded runner. `scrub_updates_the_picture_during_the_drag` |
 | Scrub drag, UHD H.264, one keyframe in 250 frames, SPEED | No gap above 2.5 s in a 2 s drag. `cargo xtask bench` row "Scrub drag, UHD long GOP, worst gap" |
 | Backward play, 1x, 2x and 4x, 30-frame GOP | Over 10 new pictures a second, no gap above 500 ms. `backward_play_frame_interval_is_even` |
-| Backward play, 1x, UHD all-intra (ProRes) | At least the file rate. `backward_play_rate_all_intra` |
+| Backward play, 1x, UHD all-intra (ProRes 422 Proxy) | At least the file rate. `backward_play_rate_all_intra` |
 | Backward play, 1x, HD H.264, one keyframe in 250 frames | At least 24 pictures a second. UHD is recorded. `backward_play_rate_long_gop` |
-| Scrub, UHD ProRes, SPEED | Worst of 200 steps under 200 ms. The figure is a first estimate: set it from the first run on the reference machine |
+| Scrub, UHD ProRes 422 Proxy, SPEED | Worst of 200 steps under 200 ms. The figure is a first estimate: set it from the first run on the reference machine |
 | Meter delay against sound | Under 50 ms |
 | Live latency, camera to screen | 150 ms, target 100 ms, with or without a paired audio input. `cargo xtask bench` measures it with a stand-in camera that starts 500 ms before the first draw. The camera pointed at a stopwatch is a check by hand |
-| Scope update, UHD frame | 4 ms to reduce and bin one frame for the slowest of the four scopes, plus 2 ms for each other scope that is on (10 ms for all four), release build. The frame rate of 4K playback with a scope on screen is a check by hand on the Mac |
+| Scope update, UHD frame | 4 ms to reduce and bin one frame for the slowest of the four scopes, plus 2 ms for each other scope that is on (10 ms for all four), release build. `cargo xtask bench` measures both. The frame rate of 4K playback with a scope on screen is a check by hand on the Mac |
 | Package size, unzipped | 60 MB target for each platform. CI fails above 80 MB. The Windows MSI size is printed, not gated |
 
 Player drops do not count while a seek or scrub is active, or for 500 ms after it (`DROP_SETTLE_S`): the decoder catches up after a seek.

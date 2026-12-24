@@ -32,12 +32,8 @@ fn a_running_child_is_counted_until_it_ends() {
 fn an_open_file_is_seen_until_it_is_closed() {
     let path = std::env::temp_dir().join(format!("anyplay-proc-stats-{}", me()));
     std::fs::write(&path, "x").unwrap();
-    let mut options = std::fs::File::options();
-    options.read(true);
-    // Rust lets others rename an open file on Windows, and `file_open` cannot see such a file.
-    #[cfg(windows)]
-    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0x1 | 0x2);
-    let file = options.open(&path).unwrap();
+    // On Windows this open lets others rename the file, as the opens of mpv do.
+    let file = std::fs::File::open(&path).unwrap();
     let open = proc_stats::file_open(me(), &path);
     drop(file);
     let closed = proc_stats::file_open(me(), &path);

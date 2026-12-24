@@ -121,8 +121,18 @@ pub fn render_summary(
     s
 }
 
-/// A run that ran nothing, or failed, or could not finish is an error.
-pub fn verdict(r: &Results, cargo_ok: bool) -> Result<(), String> {
+/// Whether a test wrote a skip line, `name: reason`. The name has no module path there.
+fn skipped(test: &str, from_tests: &str) -> bool {
+    let short = test.rsplit("::").next().unwrap_or(test);
+    from_tests
+        .lines()
+        .filter_map(|l| l.trim().split_once(": "))
+        .any(|(name, _)| name == test || name == short)
+}
+
+/// A run that ran nothing, or only skips, or failed, or could not finish is an error.
+/// `from_tests` has the skip lines that the tests wrote.
+pub fn verdict(r: &Results, from_tests: &str, cargo_ok: bool) -> Result<(), String> {
     if !r.failed.is_empty() {
         return Err(format!(
             "{} long test(s) failed: {}",
@@ -136,7 +146,17 @@ pub fn verdict(r: &Results, cargo_ok: bool) -> Result<(), String> {
     if r.passed.is_empty() {
         return Err("no long test ran".into());
     }
+    // libtest counts a test that skips itself as passed.
+    if r.passed.iter().all(|t| skipped(t, from_tests)) {
+        return Err("every long test that ran was a skip".into());
+    }
     Ok(())
+}
+
+/// Where the tests of the crates read the media. Only the tests of this command set the variable.
+fn media_dir() -> PathBuf {
+    std::env::var_os("ANYPLAY_TEST_LONG_MEDIA")
+        .map_or_else(crate::gen_media::default_out_dir, PathBuf::from)
 }
 
 fn out_dir() -> PathBuf {
@@ -144,7 +164,7 @@ fn out_dir() -> PathBuf {
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    let media = target_dir().join("test-media");
+    let media = media_dir();
     if !media.is_dir()
         || std::fs::read_dir(&media)
             .map_err(|e| e.to_string())?
@@ -197,7 +217,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let text = render_summary(std::env::consts::OS, &results, &skips, &metrics, cargo_ok);
     println!("\n{text}");
     summary(&text);
-    verdict(&results, cargo_ok)
+    verdict(&results, &from_tests, cargo_ok)
 }
 
 #[cfg(test)]
@@ -245,7 +265,7 @@ mod tests {
         let r = parse_results("running 2 tests\ntest a::first ... ok\ntest a::second ... ");
         assert_eq!(r.passed, ["a::first"]);
         assert!(r.failed.is_empty());
-        assert!(verdict(&r, false).is_err());
+        assert!(verdict(&r, "", false).is_err());
         let text = render_summary("macos", &r, &[], "", false);
         assert!(text.contains("cargo reported an error"), "{text}");
         assert!(!render_summary("macos", &r, &[], "", true).contains("error"));
@@ -281,18 +301,31 @@ mod tests {
             passed: vec!["x".into()],
             ..Results::default()
         };
-        assert!(verdict(&ok, true).is_ok());
+        assert!(verdict(&ok, "", true).is_ok());
         assert!(
-            verdict(&ok, false)
+            verdict(&ok, "", false)
                 .unwrap_err()
                 .contains("cargo test failed")
         );
         assert!(
-            verdict(&Results::default(), true)
+            verdict(&Results::default(), "", true)
                 .unwrap_err()
                 .contains("no long test ran")
         );
         let bad = parse_results(OUT);
-        assert!(verdict(&bad, false).unwrap_err().contains("a::second"));
+        assert!(verdict(&bad, "", false).unwrap_err().contains("a::second"));
+    }
+
+    #[test]
+    fn verdict_fails_when_every_test_recorded_a_skip() {
+        let r = Results {
+            passed: vec!["window".into(), "tests::bench_launch".into()],
+            ..Results::default()
+        };
+        let all = "window: no GL context\nbench_launch: no release binary\n";
+        assert!(verdict(&r, all, true).unwrap_err().contains("skip"));
+        assert!(verdict(&r, "window: no GL context\n", true).is_ok());
+        // Part of another name is not a skip of this test.
+        assert!(verdict(&r, "window_2: x\nbench: y\n", true).is_ok());
     }
 }
