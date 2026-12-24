@@ -575,7 +575,7 @@ fn tap_alignment_under_50ms() {
             .property_string("current-ao")
             .is_none_or(|a| a == "null")
     {
-        eprintln!("SKIP: no audio device");
+        skip("tap_alignment_under_50ms", "no audio device");
         return;
     }
     let mut worst = 0.0f64;

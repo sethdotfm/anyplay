@@ -8,7 +8,7 @@ use anyplay_player::video_info::read_decoder;
 use anyplay_player::{
     DisplaySettings, DropCounter, Event, FaultTracker, Options, VideoReport, read_video_info,
 };
-use anyplay_probe::{ColorReport, MediaInfo, color_report, probe_header};
+use anyplay_probe::{ColorReport, MediaInfo, TagValue, color_report, probe_header};
 use common::*;
 use std::time::{Duration, Instant};
 
@@ -102,7 +102,15 @@ fn tagged_file_matches_tags() {
     assert_eq!(colors.primaries.player.as_deref(), Some("BT.709"));
     assert_eq!(colors.matrix.player.as_deref(), Some("BT.709"));
     assert_eq!(colors.range.player.as_deref(), Some("LIMITED"));
-    assert_eq!(colors.range.file, colors.range.file.clone());
+    // The tag itself, in ffprobe's word: the readout shows it next to what mpv used.
+    assert_eq!(
+        colors.range.file,
+        TagValue::Set {
+            raw: "tv".into(),
+            name: "LIMITED".into()
+        }
+    );
+    assert_eq!(r.color.transfer.as_deref(), Some("bt.1886"));
     assert!(!colors.any_assumed(), "{colors:?}");
     assert!(
         colors

@@ -1,9 +1,23 @@
 //! Shared helpers for the long tests: media paths, a process-wide lock, thread and handle counts.
 #![allow(dead_code)]
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
 use std::time::{Duration, Instant};
+
+/// Records a skip for the job summary of `cargo xtask test-long`.
+pub fn skip(test: &str, reason: &str) {
+    eprintln!("skipped {test}: {reason}");
+    if let Some(path) = std::env::var_os("ANYPLAY_SKIP_FILE")
+        && let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+    {
+        let _ = f.write_all(format!("{test}: {reason}\n").as_bytes());
+    }
+}
 
 /// Thread and handle counts cover the whole process, so tests take turns.
 pub fn serial() -> MutexGuard<'static, ()> {
@@ -185,6 +199,11 @@ pub mod sw {
                     .unwrap();
             }
             due
+        }
+
+        /// The RGB0 bytes of the last picture that `service` drew.
+        pub fn picture(&self) -> &[u8] {
+            &self.buf
         }
 
         /// The number in the last picture that `service` drew. `None` while nothing was drawn.

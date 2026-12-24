@@ -428,6 +428,9 @@ fn backward_play_frame_interval_is_even() {
             rate >= MIN_BACK_PICTURES_PER_S,
             "{speed}x backward: {rate:.1} pictures/s"
         );
+        // New pictures alone do not show that the play goes backward.
+        let at = r.h.core.property_f64("time-pos").expect("time-pos");
+        assert!(at < 8.5, "{speed}x backward: from 9 s to {at:.3} s only");
         assert!(
             draws.worst_gap_ms() <= MAX_BACK_GAP_MS,
             "{speed}x backward: worst gap {:.0} ms",
