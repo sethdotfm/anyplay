@@ -66,6 +66,9 @@ pub struct Options {
     pub hwdec: bool,
     /// Setting: use the display's ICC profile. Off by default (ADR 0008).
     pub icc_profile: bool,
+    /// The app may keep a log of this core for a crash report. Off where the log would hold the
+    /// address of a stream.
+    pub keep_log: bool,
     /// Extra `name=value` pairs applied last, for live mode and tests. Never from a config file.
     pub extra: Vec<(String, String)>,
 }
@@ -77,6 +80,7 @@ impl Default for Options {
             audio_out: AudioOut::Default,
             hwdec: false,
             icc_profile: false,
+            keep_log: true,
             extra: Vec::new(),
         }
     }

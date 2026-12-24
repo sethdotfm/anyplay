@@ -199,6 +199,7 @@ impl MpvPlayer {
     ) -> Result<Self, String> {
         let (srt, request) = Self::stream_request(spec)?;
         let options = Options {
+            keep_log: spec.protocol == Protocol::Srt,
             extra: request.options().extra,
             ..base.clone()
         };
@@ -211,6 +212,7 @@ impl MpvPlayer {
     pub fn headless_stream(spec: &StreamSpec, base: &Options) -> Result<Self, String> {
         let (srt, request) = Self::stream_request(spec)?;
         let options = Options {
+            keep_log: spec.protocol == Protocol::Srt,
             extra: request.options().extra,
             ..base.clone()
         };
