@@ -42,6 +42,14 @@ struct Live {
     silence: anyplay_player::stream::Silence,
 }
 
+impl Live {
+    /// Seconds since the first frame: the position of a live source.
+    fn since_first_frame(&self) -> f64 {
+        self.first_frame_at
+            .map_or(0.0, |t| t.elapsed().as_secs_f64())
+    }
+}
+
 pub struct MpvPlayer {
     core: Arc<Core>,
     window: Option<Window>,
@@ -635,7 +643,11 @@ impl Player for MpvPlayer {
                 && self.faults.len() < MAX_FAULTS
                 && !(self.tap_settle.is_some() && matches!(f, LogFault::Decode(_)))
             {
-                let time = self.core.watched_f64("time-pos").unwrap_or(0.0).max(0.0);
+                // A live source counts from its first frame: `time-pos` is the sender's clock.
+                let time = match &self.live {
+                    Some(l) => l.since_first_frame(),
+                    None => self.core.watched_f64("time-pos").unwrap_or(0.0).max(0.0),
+                };
                 self.faults.push(match f {
                     LogFault::Read(text) => PlayerFault {
                         kind: PlayerFaultKind::Read,
@@ -649,7 +661,9 @@ impl Player for MpvPlayer {
                     },
                 });
             }
-            self.place_seek_faults(&ev);
+            if self.live.is_none() {
+                self.place_seek_faults(&ev);
+            }
             match ev {
                 Event::FileLoaded => self.tap_due = true,
                 Event::Property {
@@ -884,7 +898,7 @@ impl Player for MpvPlayer {
         if let Some(l) = &self.live {
             // The readout counts the time since the first frame.
             return TransportState {
-                position: l.first_frame_at.map_or(0.0, |t| t.elapsed().as_secs_f64()),
+                position: l.since_first_frame(),
                 ..TransportState::default()
             };
         }
