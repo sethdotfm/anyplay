@@ -16,11 +16,11 @@ use anyplay_ui::action::{Action, Setting};
 use anyplay_ui::fonts;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AccessWait, AlphaView, Build, CaptionColor, CaptionSettings, FactId, FactTag, Fault, FaultKind,
-    Field, Level, Mark, Picture, Row, Session as UiSession, Tab, TopBar, Transport as UiTransport,
-    ViewModel,
+    AccessWait, AlphaView, Build, CaptionColor, CaptionSettings, FactCell, FactId, FactTag,
+    FactValue, Fault, FaultKind, Field, Level, Mark, Picture, Row, Session as UiSession, Tab,
+    TopBar, Transport as UiTransport, ViewModel,
 };
-use anyplay_ui::shell::Shell;
+use anyplay_ui::shell::{LiveSelector, Shell};
 use anyplay_ui::theme;
 use anyplay_ui::workspace::Unit;
 use eframe::{egui, glow};
@@ -65,6 +65,9 @@ struct PlayCheck {
 }
 
 pub struct AnyPlay {
+    /// Lives while the live bar shows a device list.
+    ndi_list: Option<crate::ndi::Discovery>,
+    ndi_runtime_missing: bool,
     session: Session,
     shell: Shell,
     surface: Surface,
@@ -528,7 +531,10 @@ fn live_view_model(
         anyplay_capture::Media::Camera => AccessWait::Camera,
         anyplay_capture::Media::Microphone => AccessWait::Microphone,
     });
+    let ndi_failed = session.ndi().and_then(|n| n.error.clone());
     let shown = match phase {
+        // The NDI reason has its own line below.
+        _ if ndi_failed.is_some() => None,
         LiveState::Failed(e) => Some(e),
         _ => session.live_video_fault(),
     };
@@ -562,6 +568,30 @@ fn live_view_model(
     vm.faults.extend(file.faults);
     vm.marks = file.marks;
     vm.events = file.events;
+    if let Some(ndi) = session.ndi() {
+        let error = match ndi_failed {
+            Some(reason) => Some((FaultKind::CannotOpenMode(labels::NDI_SOURCE.into()), reason)),
+            None => ndi.is_lost().then(|| (FaultKind::NoSignal, String::new())),
+        };
+        if let Some((kind, reason)) = error {
+            vm.picture.error = Some((Fault::new(kind.clone()), reason));
+            vm.faults.push(Fault::new(kind));
+        }
+        if let Some(f) = ndi.format {
+            let text = labels::ndi_format(
+                f.codec == anyplay_ndi_client::protocol::Codec::Hx,
+                f.fps(),
+                f.bandwidth == anyplay_ndi_client::protocol::Bandwidth::Lowest,
+            );
+            vm.fact_strip.cells.push(FactCell {
+                id: FactId::Codec,
+                value: FactValue::Text(text),
+                tags: Vec::new(),
+            });
+        }
+        vm.events.extend(ndi.events());
+        vm.events.sort_by(|a, b| a.start.total_cmp(&b.start));
+    }
     if let Some(stream) = session.stream() {
         let clock = session.live_clock_now();
         vm.stream = Some(stream.view(std::time::Instant::now()));
@@ -696,6 +726,8 @@ impl AnyPlay {
         let mut lut = crate::lut::Lut::default();
         lut.set_slots(persist.lut_slots());
         let mut app = Self {
+            ndi_list: None,
+            ndi_runtime_missing: false,
             session,
             shell,
             surface,
@@ -937,6 +969,9 @@ impl AnyPlay {
             }
             Action::SetScopeOverlay(on) => self.scopes.overlay = on,
             Action::SetSetting(s) => {
+                if let anyplay_ui::action::Setting::InstallNdi(false) = s {
+                    crate::ndi::remove_plugin();
+                }
                 if let anyplay_ui::action::Setting::Theme(t) = s {
                     theme::apply_setting(ctx, t);
                 }
@@ -1192,6 +1227,10 @@ impl AnyPlay {
         ) {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
+        // An NDI source changes its state on its own thread.
+        if self.session.ndi().is_some() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
         if backward || seeking || self.meters_moving {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
@@ -1307,6 +1346,7 @@ impl AnyPlay {
         }
         self.session.poll_stream(Instant::now());
         self.session.reap();
+        self.list_ndi(ctx);
         if was_opening
             && matches!(self.session.state(), State::Ready { .. })
             && (self.persist.settings.play_on_open || self.cli.play)
@@ -1328,6 +1368,33 @@ impl AnyPlay {
             self.trace_printed = true;
             if self.trace {
                 eprintln!("anyplay-trace first-frame-ms={}", t.as_millis());
+            }
+        }
+    }
+
+    /// NDI discovery runs while VIDEO IN or AUDIO IN shows its list, and only then.
+    fn list_ndi(&mut self, ctx: &egui::Context) {
+        let open = self.session.is_live()
+            && matches!(
+                self.shell.view.live_open,
+                Some(LiveSelector::Video | LiveSelector::Audio)
+            );
+        if !open {
+            self.ndi_list = None;
+            return;
+        }
+        if self.ndi_list.is_none()
+            && let Some(program) = crate::ndi::helper_program()
+        {
+            let ctx = ctx.clone();
+            self.ndi_list = Some(crate::ndi::Discovery::start(&program, move || {
+                ctx.request_repaint()
+            }));
+        }
+        if let Some(list) = &self.ndi_list {
+            self.ndi_runtime_missing = list.runtime_missing();
+            if let Some(sources) = list.take() {
+                self.session.set_ndi_sources(sources);
             }
         }
     }
@@ -1497,6 +1564,9 @@ impl eframe::App for AnyPlay {
         vm.settings.lut.library = self.lut_library.clone();
         vm.settings.color_picker = crate::color_picker::AVAILABLE;
         vm.settings.portable = self.persist.portable_view();
+        if panels_open.0 {
+            vm.settings.ndi = crate::ndi::plugin_view(self.ndi_runtime_missing);
+        }
         vm.tabs.color.lut = self.lut.name();
         vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         vm.picture.guides = self.guides;

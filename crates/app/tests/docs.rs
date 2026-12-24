@@ -184,7 +184,7 @@ macro_rules! each {
 fn docs_have_an_entry_for_each_alarm() {
     let states = each!(FaultKind {
         ChNoSignal(1), ChClip(1), TruePeak, ColorAssumed, FramesMissingInFile, DecodeError,
-        CannotPlayThisFile, FileNotFound, CannotReadFile, CannotOpenMode("mode".into()),
+        CannotPlayThisFile, FileNotFound, CannotReadFile, CannotOpenMode("mode".into()), NoSignal,
         StatsNotAvailable, AnalysisFailed, CameraDisconnected, NoCameraPermission,
         NoAudioInputPermission, NoAudioOutput, MoreThan32Channels, OneFileOnly, AlphaNotDecoded,
         SettingsNotSaved,

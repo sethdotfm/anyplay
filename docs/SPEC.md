@@ -187,8 +187,12 @@ AJA cards come from the AJA NTV2 SDK (`libajantv2`, MIT), which AnyPlay links in
 NDI input comes from a separate helper program, `anyplay-ndi`, that the operator installs from the settings with INSTALL NDI PLUGIN (ADR 0013, NDI section). AnyPlay never links the NDI SDK and never ships the NDI runtime. The row shows "NDI® is a registered trademark of Vizrt NDI AB."
 
 - **Sources.** Each NDI source on the network is one entry in the camera list, after the cameras and cards, grouped by computer and sorted by name: `NDI · HOST · SOURCE`. Its audio is an audio input with the same id, so pairing picks it by default.
+- **Open.** A press on a source opens it, with no permission prompt. AUDIO IN takes the source's own audio or NO AUDIO, and no other input. OPEN CAMERA never picks a source, and a source is not remembered as the last camera. The list refreshes each second while VIDEO IN or AUDIO IN shows it.
+- **Path.** AnyPlay reads the pictures and the audio from the helper's shared memory and gives them to mpv as a live stream, so the picture, the scopes, the LUT, the meters and the volume work as for a camera. When mpv is behind, AnyPlay drops the oldest picture, not audio. A change of size, rate or channels opens the source again.
+- **Loss.** A source that sends nothing shows NO SIGNAL over the picture and as a warning, with no time limit, and the live input bar stays. Each loss after a first picture is one NO SIGNAL event. When the source returns, it plays again.
+- **Helper in place.** AnyPlay runs the helper in the plugin folder, or the file that the environment variable `ANYPLAY_NDI_HELPER` names.
 - **Format.** An NDI source has no mode list: the sender sets size and rate. The fact strip shows `NDI` or `NDI HX`, the frame rate and the bandwidth (`HIGHEST`, `LOWEST`). AnyPlay asks for the highest bandwidth.
-- **Timecode.** The NDI timecode (100 ns ticks) becomes HH:MM:SS:FF at the source's rate, drop frame at 29.97 and 59.94, and is the live clock. The "no timecode" value keeps the clock of section 5.3.
+- **Timecode.** The NDI timecode (100 ns ticks, often counted from 1970, so AnyPlay takes the time of day of it) becomes HH:MM:SS:FF at the source's rate, drop frame at 29.97 and 59.94, and is the live clock. The "no timecode" value keeps the clock of section 5.3.
 - **No runtime.** In the help line, "NDI Tools" is an inline link at body text size that always shows and opens https://ndi.video/tools/. Without the NDI runtime, the row also says "The NDI runtime is not installed." The row has the same states, help line and NOT AVAILABLE rule as the DeckLink row.
 
 ### 5.8 Network streams
@@ -855,7 +859,7 @@ UHD 60 fps 10-bit HEVC with software decode can drop frames on the reference mac
 
 ## 13. Packaging
 
-- macOS: `AnyPlay.app` with the binary, libmpv, the shared FFmpeg libraries, `ffprobe` and `ffmpeg` in the bundle. `Info.plist` has `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`. The build signs the bundle ad hoc.
+- macOS: `AnyPlay.app` with the binary, libmpv, the shared FFmpeg libraries, `ffprobe` and `ffmpeg` in the bundle. `Info.plist` has `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, `NSLocalNetworkUsageDescription` and `NSBonjourServices` (`_ndi._tcp`). The build signs the bundle ad hoc.
 - Windows: a zip with one folder that holds only `AnyPlay.exe`, `runtime\`, `licenses\` and `docs\`. `runtime\` has `libmpv-2.dll`, the shared FFmpeg DLLs, `ffprobe.exe` and `ffmpeg.exe`; `licenses\` has the license texts, the third-party notices and `SOURCES.txt`.
 - The Windows exe delay-loads `libmpv-2.dll`. Before the first libmpv call it adds `runtime\` to the DLL search and loads libmpv from there, so the FFmpeg DLLs resolve from the same folder. If a file is missing or does not load, AnyPlay shows a box that names the file and stops.
 - AnyPlay finds `ffprobe` (and `ffmpeg` beside it) in this order: the setting, `ANYPLAY_FFPROBE`, `runtime\` beside the exe, beside the exe, `target/deps` of a dev checkout, `PATH`.

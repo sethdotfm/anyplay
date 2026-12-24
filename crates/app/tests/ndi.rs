@@ -1,0 +1,205 @@
+//! NDI in the session, with a stand-in player: the list, the open, NO SIGNAL, a change of the
+//! format and a failure. No helper and no libmpv.
+
+use anyplay_app::app::view_model;
+use anyplay_app::live::Capture;
+use anyplay_app::ndi::NdiNow;
+use anyplay_app::session::{LiveState, PictureInfo, Player, PlayerEvent, Session, State};
+use anyplay_capture::{Devices, ListError, Permission};
+use anyplay_ndi_client::protocol::{Bandwidth, Codec, Format, SourceInfo};
+use anyplay_player::live::LiveRequest;
+use anyplay_player::ndi::Signal;
+use anyplay_ui::model::{EventKind, FaultKind};
+use std::cell::RefCell;
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::thread::JoinHandle;
+
+struct NoCameras;
+
+impl Capture for NoCameras {
+    fn devices(&self) -> Result<Devices, ListError> {
+        Ok(Devices {
+            cameras: Vec::new(),
+            audio_inputs: Vec::new(),
+            camera_permission: Permission::NotDetermined,
+            audio_permission: Permission::NotDetermined,
+        })
+    }
+}
+
+#[derive(Default)]
+struct Shared {
+    now: NdiNow,
+    events: Vec<PlayerEvent>,
+    requests: Vec<LiveRequest>,
+    released: usize,
+}
+
+struct Fake(Rc<RefCell<Shared>>);
+
+impl Player for Fake {
+    fn load(&mut self, _path: &Path) -> Result<(), String> {
+        Ok(())
+    }
+    fn poll(&mut self) -> Vec<PlayerEvent> {
+        std::mem::take(&mut self.0.borrow_mut().events)
+    }
+    fn picture(&self) -> Option<PictureInfo> {
+        None
+    }
+    fn ndi(&self) -> Option<NdiNow> {
+        Some(self.0.borrow().now.clone())
+    }
+    fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
+        self.0.borrow_mut().released += 1;
+        None
+    }
+}
+
+fn session() -> (Session, Rc<RefCell<Shared>>) {
+    let shared: Rc<RefCell<Shared>> = Rc::default();
+    let s = shared.clone();
+    let mut session = Session::new(Box::new(|| Err("no files here".into()))).with_live(
+        Arc::new(NoCameras),
+        Box::new(move |request, _| {
+            s.borrow_mut().requests.push(request.clone());
+            Ok(Box::new(Fake(s.clone())) as Box<dyn Player>)
+        }),
+    );
+    session.set_ndi_sources(
+        ["STUDIO-PC (Camera 1)", "EDIT-MAC (Program)"]
+            .map(|name| SourceInfo {
+                name: name.into(),
+                url: None,
+            })
+            .to_vec(),
+    );
+    (session, shared)
+}
+
+fn format(width: u32) -> Format {
+    Format {
+        codec: Codec::Full,
+        width,
+        height: 1080,
+        fps_num: 30000,
+        fps_den: 1000,
+        progressive: true,
+        audio_channels: 2,
+        sample_rate: 48000,
+        bandwidth: Bandwidth::Highest,
+    }
+}
+
+/// Opens the second source of the list and gives its first picture.
+fn open(s: &mut Session, shared: &Rc<RefCell<Shared>>) {
+    s.open_camera();
+    s.open_camera_with(1, 0, None);
+    shared.borrow_mut().events.push(PlayerEvent::FirstFrame);
+    shared.borrow_mut().now.status.signal = Signal::Running;
+    shared.borrow_mut().now.status.format = Some(format(1920));
+    s.poll();
+}
+
+#[test]
+fn ndi_sources_are_listed_and_open_with_a_press_and_no_prompt() {
+    let (mut s, shared) = session();
+    s.open_camera();
+    assert_eq!(
+        *s.state(),
+        State::Live(LiveState::NoCamera),
+        "OPEN CAMERA picks no source by itself"
+    );
+    let (video, _, audio) = s.live_selectors();
+    assert_eq!(
+        video.options,
+        [
+            "NDI  \u{2009}  EDIT-MAC  \u{2009}  Program",
+            "NDI  \u{2009}  STUDIO-PC  \u{2009}  Camera 1"
+        ]
+    );
+    assert_eq!(audio.options.len(), 2);
+    open(&mut s, &shared);
+    let listed = s.ndi_sources();
+    let one = listed.iter().find(|x| x.source == "Camera 1").unwrap();
+    assert_eq!(one.host, "STUDIO-PC");
+    assert_eq!(one.signal, Some(Signal::Running));
+    assert_eq!(one.format, Some(format(1920)));
+    assert_eq!(listed.iter().filter(|x| x.signal.is_some()).count(), 1);
+    let request = shared.borrow().requests[0].clone();
+    assert_eq!(request.url, "ndi:STUDIO-PC (Camera 1)");
+    assert!(request.wanted.video && request.wanted.audio);
+    assert_eq!(*s.state(), State::Live(LiveState::Ready));
+    let (_, _, audio) = s.live_selectors();
+    assert_eq!(audio.selected, Some(1), "its own audio");
+    assert_eq!(
+        s.memory().last_camera(),
+        None,
+        "OPEN CAMERA stays on cameras"
+    );
+    let mode = s.live_mode().expect("the format of the source");
+    assert_eq!((mode.width, mode.height, mode.fps), (1920, 1080, 30.0));
+    // Another source's audio with this picture does not exist: nothing changes.
+    s.open_camera_with(1, 0, Some(0));
+    assert_eq!(shared.borrow().requests.len(), 1);
+    // NO AUDIO does.
+    s.open_camera_with(1, 0, None);
+    assert!(!shared.borrow().requests[1].wanted.audio);
+    // A new list does not take the open source out of the bar.
+    s.set_ndi_sources(Vec::new());
+    assert_eq!(s.live_selectors().0.selected, Some(0));
+}
+
+#[test]
+fn a_lost_ndi_source_shows_no_signal_and_one_dropout() {
+    let (mut s, shared) = session();
+    open(&mut s, &shared);
+    shared.borrow_mut().now.status.signal = Signal::NoSignal;
+    s.poll();
+    let vm = view_model(&mut s, false);
+    assert!(vm.faults.iter().any(|f| f.kind == FaultKind::NoSignal));
+    assert!(vm.picture.error.is_some());
+    assert_eq!(vm.video_in.options.len(), 2, "the bar stays, to leave");
+    shared.borrow_mut().now.status.signal = Signal::Running;
+    s.poll();
+    let vm = view_model(&mut s, false);
+    assert!(!vm.faults.iter().any(|f| f.kind == FaultKind::NoSignal));
+    assert!(vm.picture.error.is_none());
+    let dropouts: Vec<_> = vm
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::StreamNoSignal)
+        .collect();
+    assert_eq!(dropouts.len(), 1);
+    assert!(dropouts[0].end.is_some());
+    assert_eq!(shared.borrow().released, 0, "the player stays");
+}
+
+#[test]
+fn a_new_ndi_format_makes_a_new_player() {
+    let (mut s, shared) = session();
+    open(&mut s, &shared);
+    shared.borrow_mut().now.status.changed = true;
+    s.poll();
+    assert_eq!(shared.borrow().released, 1);
+    assert_eq!(shared.borrow().requests.len(), 2);
+    assert_eq!(shared.borrow().requests[1], shared.borrow().requests[0]);
+    assert_eq!(*s.state(), State::Live(LiveState::Opening));
+}
+
+#[test]
+fn an_ndi_failure_shows_its_reason_and_close_releases() {
+    let (mut s, shared) = session();
+    open(&mut s, &shared);
+    shared.borrow_mut().now.status.error = Some("The NDI runtime is not installed.".into());
+    s.poll();
+    let vm = view_model(&mut s, false);
+    let (fault, reason) = vm.picture.error.expect("the reason");
+    assert_eq!(fault.label(), "CANNOT OPEN NDI SOURCE");
+    assert_eq!(reason, "The NDI runtime is not installed.");
+    assert_eq!(shared.borrow().released, 1);
+    s.close();
+    assert!(s.ndi().is_none());
+}

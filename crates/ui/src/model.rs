@@ -92,6 +92,8 @@ pub enum FaultKind {
     StatsNotAvailable,
     AnalysisFailed,
     CameraDisconnected,
+    /// A source on the network gives no picture.
+    NoSignal,
     NoCameraPermission,
     NoAudioInputPermission,
     NoAudioOutput,
@@ -146,6 +148,7 @@ impl Fault {
             | CannotOpenMode(_)
             | AnalysisFailed
             | CameraDisconnected
+            | NoSignal
             | NoCameraPermission
             | NoAudioInputPermission => Level::Warning,
             ChNoSignal(_) | ColorAssumed | FramesMissingInFile | StatsNotAvailable
@@ -170,6 +173,7 @@ impl Fault {
             StatsNotAvailable => labels::STATS_NOT_AVAILABLE.into(),
             AnalysisFailed => labels::ANALYSIS_FAILED.into(),
             CameraDisconnected => labels::CAMERA_DISCONNECTED.into(),
+            NoSignal => labels::NO_SIGNAL.into(),
             NoCameraPermission => labels::NO_CAMERA_PERMISSION.into(),
             NoAudioInputPermission => labels::NO_AUDIO_INPUT_PERMISSION.into(),
             NoAudioOutput => labels::NO_AUDIO_OUTPUT.into(),

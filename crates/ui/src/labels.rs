@@ -342,6 +342,7 @@ labels! {
         INSTALL_NDI_PLUGIN = "INSTALL NDI PLUGIN";
         NDI = "NDI";
         NDI_HX = "NDI HX";
+        NDI_SOURCE = "NDI SOURCE";
         HIGHEST = "HIGHEST";
         LOWEST = "LOWEST";
         PORTABLE = "PORTABLE";

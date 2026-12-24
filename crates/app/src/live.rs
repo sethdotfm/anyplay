@@ -2,6 +2,7 @@
 //! mapping of a live error to the fault strip. The mpv side is in `mpv_player`, the session in
 //! `session`.
 
+use anyplay_capture::ndi;
 use anyplay_capture::pairing::{Remembered, default_audio_input};
 use anyplay_capture::url::Platform;
 use anyplay_capture::{
@@ -94,7 +95,10 @@ impl Memory {
 
     /// The camera that OPEN CAMERA opens next time.
     pub fn remember_camera(&mut self, camera: &Camera) {
-        self.last = Some(camera.unique_id.clone());
+        // OPEN CAMERA comes back to a camera: an NDI source is opened from the list.
+        if !ndi::is_ndi(camera) {
+            self.last = Some(camera.unique_id.clone());
+        }
     }
 
     /// An explicit choice of the live input bar. NO AUDIO is a choice too, so a pairing by name
@@ -205,7 +209,7 @@ pub fn choose(devices: &Devices, memory: &Memory) -> Option<Selection> {
         devices
             .cameras
             .iter()
-            .position(|c| !is_card(&c.unique_id) && want(c))
+            .position(|c| !is_card(&c.unique_id) && !ndi::is_ndi(c) && want(c))
     };
     let camera = memory
         .last
@@ -223,12 +227,20 @@ pub fn for_camera(devices: &Devices, memory: &Memory, camera: usize) -> Selectio
         .and_then(|p| p.mode)
         .and_then(|m| cam.modes.iter().position(|x| same_mode(x, &m)))
         .unwrap_or(0);
-    let audio = default_audio_input(
-        &cam.name,
-        &devices.audio_inputs,
-        prefs.and_then(|p| p.audio.as_ref()),
-    )
-    .filter(|i| !is_card(&devices.audio_inputs[*i].unique_id));
+    let remembered = prefs.and_then(|p| p.audio.as_ref());
+    let audio = if ndi::is_ndi(cam) {
+        // Its own audio, unless the operator chose NO AUDIO for it.
+        devices
+            .audio_inputs
+            .iter()
+            .position(|a| a.unique_id == cam.unique_id)
+            .filter(|_| remembered != Some(&Remembered::NoAudio))
+    } else {
+        default_audio_input(&cam.name, &devices.audio_inputs, remembered).filter(|i| {
+            let id = &devices.audio_inputs[*i].unique_id;
+            !is_card(id) && !id.starts_with(ndi::ID_PREFIX)
+        })
+    };
     Selection {
         camera,
         mode,
@@ -297,6 +309,14 @@ fn audio_index(devices: &Devices, audio: &AudioInput) -> Option<usize> {
         .position(|a| a.unique_id == audio.unique_id)
 }
 
+/// An NDI source plays with its own audio or with none, and its audio plays with nothing else.
+pub fn pair_ok(camera: &Camera, audio: Option<&AudioInput>) -> bool {
+    audio.is_none_or(|a| {
+        a.unique_id == camera.unique_id
+            || !(ndi::is_ndi(camera) || a.unique_id.starts_with(ndi::ID_PREFIX))
+    })
+}
+
 pub fn request(devices: &Devices, s: Selection) -> Result<LiveRequest, LiveError> {
     let camera = &devices.cameras[s.camera];
     let audio = s
@@ -304,6 +324,20 @@ pub fn request(devices: &Devices, s: Selection) -> Result<LiveRequest, LiveError
         .and_then(|i| devices.audio_inputs.get(i).map(|a| (a, i)));
     if is_card(&camera.unique_id) || audio.is_some_and(|(a, _)| is_card(&a.unique_id)) {
         return Err(LiveError::Other("a card input cannot play yet".into()));
+    }
+    if !pair_ok(camera, audio.map(|(a, _)| a)) {
+        return Err(LiveError::Other("an NDI source takes its own audio".into()));
+    }
+    if ndi::is_ndi(camera) {
+        // The player opens its own stream for it: the URL names the source only.
+        return Ok(LiveRequest {
+            url: camera.unique_id.clone(),
+            lavf_options: Vec::new(),
+            wanted: Wanted {
+                video: true,
+                audio: audio.is_some(),
+            },
+        });
     }
     LiveRequest::new(
         Platform::current(),

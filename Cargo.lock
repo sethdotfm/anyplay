@@ -73,6 +73,7 @@ dependencies = [
  "anyplay-capture",
  "anyplay-jobs",
  "anyplay-meters",
+ "anyplay-ndi-client",
  "anyplay-photo",
  "anyplay-player",
  "anyplay-probe",
@@ -152,9 +153,11 @@ dependencies = [
  "anyplay-decklink-client",
  "anyplay-jobs",
  "anyplay-probe",
+ "libc",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -169,7 +172,9 @@ name = "anyplay-player"
 version = "0.2.0-rc.3"
 dependencies = [
  "anyplay-capture",
+ "anyplay-jobs",
  "anyplay-meters",
+ "anyplay-ndi-client",
  "anyplay-photo",
  "anyplay-probe",
  "anyplay-stream",

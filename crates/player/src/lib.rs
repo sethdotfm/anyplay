@@ -7,6 +7,7 @@ pub mod events;
 pub mod framing;
 pub mod live;
 pub mod lut;
+pub mod ndi;
 pub mod options;
 pub mod photo;
 pub mod render;
