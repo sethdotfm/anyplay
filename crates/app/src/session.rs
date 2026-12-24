@@ -203,6 +203,8 @@ pub trait Player {
     fn tick(&mut self, _now: f64) -> bool {
         false
     }
+    /// The window shows no picture, so mpv drops frames that are no fault of this play.
+    fn set_hidden(&mut self, _hidden: bool) {}
     fn transport(&self) -> TransportState {
         TransportState::default()
     }
@@ -714,6 +716,13 @@ impl Session {
             self.command(Cmd::SetLoop(self.range.loop_bounds(d)), 0.0);
         }
         true
+    }
+
+    /// Call before each `poll`, so that a new player knows it too.
+    pub fn set_hidden(&mut self, hidden: bool) {
+        if let Some(p) = self.player.as_mut() {
+            p.set_hidden(hidden);
+        }
     }
 
     /// True when the meters moved, so the window should repaint soon.

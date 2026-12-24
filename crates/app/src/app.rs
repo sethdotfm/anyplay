@@ -33,6 +33,8 @@ const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(8);
 /// focus events can add a few up to about 1.2 s when another window of the app has just closed.
 /// The reactive test counts the frames after this.
 const SETTLE: Duration = Duration::from_secs(2);
+/// The pace of the work in a hidden window. The tap holds about 20 s of sound, so this is ample.
+const HIDDEN_PACE: Duration = Duration::from_millis(100);
 /// SPEC 10.2: the process waits this long for the release threads at window close.
 const EXIT_RELEASE_WAIT: Duration = Duration::from_secs(2);
 
@@ -96,6 +98,8 @@ pub struct AnyPlay {
     cycles: Option<Cycles>,
     /// The meters moved in the last frame, so the next one is due.
     meters_moving: bool,
+    /// Minimized, or on macOS fully covered: eframe calls `logic` and not `ui`.
+    hidden: bool,
     ready_since: Option<Instant>,
     shot_asked: bool,
     shot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
@@ -710,6 +714,7 @@ impl AnyPlay {
             play_check: PlayCheck::default(),
             cycles: None,
             meters_moving: false,
+            hidden: false,
             ready_since: None,
             shot_asked: false,
             shot: Arc::default(),
@@ -1191,10 +1196,11 @@ impl AnyPlay {
                 None => {
                     if self.trace && self.exit.lock().is_ok_and(|e| e.is_none()) {
                         // The frame that ends the run is the deadline timer, not a repaint cause.
+                        // A hidden window draws no such frame.
                         eprintln!(
                             "anyplay-trace frames={} settled-frames={} dropped={}",
                             self.frames,
-                            self.settled_frames.saturating_sub(1),
+                            self.settled_frames.saturating_sub(u64::from(!self.hidden)),
                             self.session.dropped_frames()
                         );
                     }
@@ -1234,6 +1240,97 @@ impl AnyPlay {
             ctx.request_repaint_after(Duration::from_millis(15));
         }
     }
+
+    /// Reads what the player, the probe and the jobs did, and frees what has closed.
+    fn poll_session(&mut self, ctx: &egui::Context) {
+        let was_opening = matches!(self.session.state(), State::Opening { .. });
+        self.session.poll();
+        if was_opening && let State::Ready { path } = self.session.state() {
+            let path = path.clone();
+            self.persist.file_opened(&path, self.session.memory());
+        }
+        if let Some(left) = self.session.opening_deadline(Instant::now()) {
+            ctx.request_repaint_after(left);
+        }
+        self.session.poll_stream(Instant::now());
+        self.session.reap();
+        if was_opening
+            && matches!(self.session.state(), State::Ready { .. })
+            && (self.persist.settings.play_on_open || self.cli.play)
+        {
+            self.send(Cmd::Play);
+        }
+        // `--tab`: as a press on the tab, once the file is open.
+        if was_opening
+            && matches!(self.session.state(), State::Ready { .. })
+            && let Some(tab) = self.cli.tab
+        {
+            self.shell.view.tab = tab;
+            self.act(ctx, Action::ShowTab(tab));
+        }
+        if was_opening
+            && !self.trace_printed
+            && let Some(t) = self.session.first_frame_time()
+        {
+            self.trace_printed = true;
+            if self.trace {
+                eprintln!("anyplay-trace first-frame-ms={}", t.as_millis());
+            }
+        }
+    }
+
+    fn tick(&mut self) {
+        self.meters_moving = self.session.tick(self.started.elapsed().as_secs_f64());
+    }
+
+    fn take_open_with(&mut self, ctx: &egui::Context) {
+        for a in crate::open_with::take(ctx, self.session.state()) {
+            self.act(ctx, a);
+        }
+    }
+
+    fn poll_dialogs(&mut self, ctx: &egui::Context) {
+        if let Some(path) = self.open_dialog.poll(ctx) {
+            self.session.open(&path);
+        }
+        if let Some(path) = self.lut_dialog.poll(ctx) {
+            self.lut.load(&path);
+            self.lut_changed();
+        }
+        if let Some(path) = self.captions_dialog.poll(ctx) {
+            match self.session.add_captions(&path) {
+                Ok(()) => self.caption_picked(),
+                Err(e) => eprintln!("open captions: {e}"),
+            }
+        }
+    }
+
+    /// The part of a frame that goes on with no picture. The input of `ctx` is that of the last
+    /// frame on screen, so nothing here reads keys or drops.
+    fn work_hidden(&mut self, ctx: &egui::Context) {
+        self.take_open_with(ctx);
+        self.tick();
+        // The first time over the limit, the range and the drops are noted when the view is built.
+        view_model_for(
+            &mut self.session,
+            false,
+            &self.persist.settings,
+            &self.audio_devices,
+        );
+        self.poll_dialogs(ctx);
+        self.check_exit(ctx);
+        // The render context is made and freed in a paint callback.
+        if self.surface.has_pending() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+        }
+        if !matches!(self.session.state(), State::Empty) || self.session.release_pending() {
+            ctx.request_repaint_after(HIDDEN_PACE);
+        }
+        // The next trace line counts the allocations of its own frame.
+        if self.trace {
+            self.allocations = crate::alloc_count::count();
+        }
+    }
 }
 
 impl eframe::App for AnyPlay {
@@ -1242,6 +1339,16 @@ impl eframe::App for AnyPlay {
         release_keys_on_fullscreen_change(&mut self.was_fullscreen, raw_input, down);
         if raw_input.viewport_id == egui::ViewportId::ROOT {
             raw_input.events.extend(self.shell.view.floats.take_keys());
+        }
+    }
+
+    /// Runs before each `ui`, and alone while the window is hidden.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.hidden = ctx.input(|i| i.viewport().visible()) == Some(false);
+        self.session.set_hidden(self.hidden);
+        self.poll_session(ctx);
+        if self.hidden {
+            self.work_hidden(ctx);
         }
     }
 
@@ -1289,41 +1396,6 @@ impl eframe::App for AnyPlay {
         if self.started.elapsed() > SETTLE {
             self.settled_frames += 1;
         }
-        let was_opening = matches!(self.session.state(), State::Opening { .. });
-        self.session.poll();
-        if was_opening && let State::Ready { path } = self.session.state() {
-            let path = path.clone();
-            self.persist.file_opened(&path, self.session.memory());
-        }
-        if let Some(left) = self.session.opening_deadline(Instant::now()) {
-            ctx.request_repaint_after(left);
-        }
-        self.session.poll_stream(Instant::now());
-        self.session.reap();
-        if was_opening
-            && matches!(self.session.state(), State::Ready { .. })
-            && (self.persist.settings.play_on_open || self.cli.play)
-        {
-            self.send(Cmd::Play);
-        }
-        // `--tab`: as a press on the tab, once the file is open.
-        if was_opening
-            && matches!(self.session.state(), State::Ready { .. })
-            && let Some(tab) = self.cli.tab
-        {
-            self.shell.view.tab = tab;
-            self.act(&ctx, Action::ShowTab(tab));
-        }
-        if was_opening
-            && !self.trace_printed
-            && let Some(t) = self.session.first_frame_time()
-        {
-            self.trace_printed = true;
-            if self.trace {
-                eprintln!("anyplay-trace first-frame-ms={}", t.as_millis());
-            }
-        }
-
         self.run_play_check(&ctx);
         self.run_cycles(&ctx);
         for b in keys::poll(&ctx) {
@@ -1345,10 +1417,12 @@ impl eframe::App for AnyPlay {
                 | Binding::ScopeOverlay => {}
             }
         }
-        for a in crate::open_with::take(&ctx, self.session.state()) {
-            self.act(&ctx, a);
+        self.take_open_with(&ctx);
+        // After the keys, so a seek of this frame counts from this frame. A hidden window had its
+        // tick in `logic`.
+        if !self.hidden {
+            self.tick();
         }
-        self.meters_moving = self.session.tick(self.started.elapsed().as_secs_f64());
 
         let panels_open = (
             self.shell.view.settings_open,
@@ -1462,19 +1536,7 @@ impl eframe::App for AnyPlay {
                 .note_fault(FaultKind::SettingsNotSaved, Instant::now());
             ctx.request_repaint();
         }
-        if let Some(path) = self.open_dialog.poll(&ctx) {
-            self.session.open(&path);
-        }
-        if let Some(path) = self.lut_dialog.poll(&ctx) {
-            self.lut.load(&path);
-            self.lut_changed();
-        }
-        if let Some(path) = self.captions_dialog.poll(&ctx) {
-            match self.session.add_captions(&path) {
-                Ok(()) => self.caption_picked(),
-                Err(e) => eprintln!("open captions: {e}"),
-            }
-        }
+        self.poll_dialogs(&ctx);
         self.check_exit(&ctx);
         self.screenshot(&ctx);
         self.keep_awake(&ctx, &vm);

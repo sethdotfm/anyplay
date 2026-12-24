@@ -294,6 +294,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 - Grey is the normal state. The accent (cyan) shows focus and items the operator selects to act on. Locations and values are neutral (selected tab, latched button). Yellow is a caution and red is a warning. Every yellow or red state also has a text label.
 - Every number has a unit.
 - The window repaints only on input or on a state change, so that the idle budget of section 11 holds.
+- A hidden window (minimized, or on macOS fully covered by another window) draws nothing and goes on with its work: the meters, the loudness, the faults, the jobs and the reconnects of a stream. With a file, a camera or a stream open it works about every 100 ms, and with nothing open only on an event.
 - A click on the picture pauses a file, or plays it when it is paused, as Space does. It never stops at the first frame. A press that moves 8 px or more is a drag and does not pause. A camera has nothing to pause. A double click pauses and plays again, so the state stays as it was.
 - The wheel zooms around the pointer from fit (1x) to 16x, about 10% for each notch. On a trackpad, a pinch zooms the same way, around the pointer and inside the same limits. While zoomed, a drag pans and stops at the edge of the picture. A double click, or Shift+0, goes back to fit.
 - A minimap shows in the left column, at fit and while zoomed, under the alarm list, and never over the picture. The list gets shorter by the height of the minimap. The minimap shows the outline of the picture, a rectangle for the part that shows, and the zoom factor as text (for example 4.0×). A press or drag on the minimap moves the frame. The wheel and a pinch on the minimap zoom around the point of the picture under the pointer. A double click on it goes back to fit. If the column is too short to keep a list's height above the minimap, or in fullscreen (which has no column), the minimap shows only while zoomed, in the lower right corner of the picture area.
@@ -840,7 +841,7 @@ Reference machine: an M-series MacBook, local SSD. `cargo xtask bench` measures 
 | Scope update, UHD frame | 4 ms to reduce and bin one frame for the slowest of the four scopes, plus 2 ms for each other scope that is on (10 ms for all four), release build. `cargo xtask bench` measures both. The frame rate of 4K playback with a scope on screen is a check by hand on the Mac |
 | Package size, unzipped | 60 MB target for each platform. CI fails above 80 MB. The Windows MSI size is printed, not gated |
 
-Player drops do not count while a seek or scrub is active, or for 500 ms after it (`DROP_SETTLE_S`): the decoder catches up after a seek.
+Player drops do not count while a seek or scrub is active, or for 500 ms after it (`DROP_SETTLE_S`): the decoder catches up after a seek. They also do not count while the window is hidden, or for 500 ms after it, because nothing takes the frames then.
 
 The demuxer cache is limited to 64 MB forward and 16 MB back so that a 200 GB file costs the same RAM as a small one.
 

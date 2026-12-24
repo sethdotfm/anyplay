@@ -66,6 +66,8 @@ pub struct MpvPlayer {
     report: Option<VideoReport>,
     report_reads: ReportReads,
     drops: DropCounter,
+    /// The window draws no picture now.
+    hidden: bool,
     rate: RateMeter,
     shown: ShownRate,
     tracker: FaultTracker,
@@ -311,6 +313,7 @@ impl MpvPlayer {
             report: None,
             report_reads: ReportReads::default(),
             drops: DropCounter::default(),
+            hidden: false,
             rate: RateMeter::default(),
             shown: ShownRate::default(),
             tracker: FaultTracker::default(),
@@ -821,17 +824,22 @@ impl Player for MpvPlayer {
         self.sync_audio();
     }
 
+    fn set_hidden(&mut self, hidden: bool) {
+        self.hidden = hidden;
+    }
+
     fn tick(&mut self, now: f64) -> bool {
         let playing = if self.live.is_some() {
+            self.drops.track(&Watched(&self.core), self.hidden, now);
             true
         } else {
             let _ = self.transport.tick(&*self.core, now);
-            self.drops
-                .track(&Watched(&self.core), self.transport.seeking(), now);
+            // While hidden, and just after, mpv drops the frames that nothing takes.
+            let set_aside = self.transport.seeking() || self.hidden;
+            self.drops.track(&Watched(&self.core), set_aside, now);
             self.sync_audio();
             // Backward shuttle and speeds above 2x skip frames on purpose, so only plain forward play is judged.
-            let judged =
-                self.first_frame_sent && self.transport.audio_on() && !self.transport.seeking();
+            let judged = self.first_frame_sent && self.transport.audio_on() && !set_aside;
             let target = self
                 .frame_rate()
                 .map(|r| r * f64::from(self.transport.speed().abs()));
