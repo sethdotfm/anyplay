@@ -12,7 +12,7 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #176 | linux | running | claude/beautiful-mendel-ugglwd | PR 194 is open, reviewed and updated, waits for CI |
 | #179 | ui | running | claude/wonderful-cannon-zf3p6n | PR 191 is open; reviewed. one session with #149, goes first |
 | #149 | ui | running |  | the rest of ticket 158, after #179 |
-| #169 | panels | running |  | owner's decisions are in PLAN.md |
+| #169 | panels | running | claude/confident-franklin-jq8ti9 | PR 234 is open, in review |
 | #180 | site | running | claude/trusting-brahmagupta-q68kkj | PR 193 is open; reviewed. Owner: SPEC 6.2 and the code disagree on the TRUE PEAK limit |
 | #181 | site | running | claude/gallant-wright-n67n42 | PR 192 is open; reviewed; the MIT license and page.html are in |
 | #182 | plugins | running |  | in sethdotfm/anyplay-decklink |
@@ -38,7 +38,7 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #205 | findings | running | claude/overnight-fix-b | fixer B, commit 205 |
 | #198 | findings | running | claude/overnight-fix-b | fixer B, commit 206 |
 | #202 | findings | running |  | PR 220 is open; reviewed, waits for CI |
-| #203 | findings | running |  | given to the session of #186, commit 208 |
+| #203 | findings | running |  | PR 221 is open |
 | #195 | findings | deferred |  | P2: rare, cause not proven, no test can fail first. Question: may a decode error at the start of a file show later than now, if the cause is then sure? |
 | #199 | findings | deferred |  | P1: COLOR CORRECTION does nothing. Question: remove the setting and the text until it works, or build it for each platform? |
 | #206 | findings | deferred |  | P3: only a machine that builds the libraries again after a version change. A change in deps/ also starts a new native build on CI. Question: fix it after this run? |
@@ -55,3 +55,15 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #214 | findings | running |  | given to the session of #186, one PR for scan.rs and graph.rs |
 | #215 | findings | running |  | given to the session of #186, one PR for scan.rs and graph.rs |
 | #216 | findings | running |  | given to the session of #186, one PR for scan.rs and graph.rs |
+| #222 | findings | running | claude/overnight-fix-d | fixer D, commit 237 |
+| #230 | findings | running | claude/overnight-fix-d | fixer D, commit 238 |
+| #231 | findings | running | claude/overnight-fix-d | fixer D, commit 239 |
+| #232 | findings | running | claude/overnight-fix-d | fixer D, commit 240 |
+| #228 | findings | running | claude/overnight-fix-d | fixer D, commit 241 |
+| #223 | findings | running | claude/overnight-fix-a | fixer A, commits 209 and 243 |
+| #229 | findings | running |  | security, given to the session of #185 and #186, commit 216 |
+| #225 | findings | todo |  | commit 242, after fixers A and D |
+| #226 | findings | todo |  | commit 244, after #169 is merged |
+| #227 | findings | todo |  | commit 245, after #169 is merged |
+| #233 | findings | todo |  | commit 246, after fixers A and D; the open path waits for the owner |
+| #224 | findings | deferred |  | P1 if true. Question: with two windows open on a Mac, does Cmd+Q close both? |
