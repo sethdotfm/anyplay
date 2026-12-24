@@ -89,6 +89,8 @@ fn integrated_outside_tolerance_shows_an_amber_label() {
         text_color(&h, labels::PEAK_ABOVE_LIMIT),
         Some(theme::STATUS_WARN)
     );
+    let peak = loudness::value_text(l.true_peak_dbtp.unwrap(), true);
+    assert_eq!(text_color(&h, &peak), Some(theme::STATUS_WARN));
     // Both cautions fit on the line, and the line stays in the section.
     let h = readout(with_target(Some(view(true, true))));
     let section = Regions::of(window()).loudness;
@@ -146,6 +148,12 @@ fn target_marks_show_on_the_meter_scale() {
         let ys = line_ys(&h, ch.bar.expand(1.0));
         assert!(ys.iter().any(|y| (y - target_y).abs() < 0.5));
     }
+    // A target under the scale has no mark: one at the end of the scale would say -60.
+    let mut under = view(false, false);
+    under.integrated_lufs = -70.0;
+    let h = meters_of(with_target(Some(under)));
+    let scale = line_ys(&h, l.scale.expand2(vec2(2.0, 0.0)));
+    assert_eq!(scale.len(), 1, "only the limit has a tick: {scale:?}");
 }
 
 #[test]

@@ -369,6 +369,9 @@ fn to_end_readout_shows_runtime_over_the_time_left() {
         "{:?}",
         texts(&h)
     );
+    // 100 s at 29.97 is 2997 frames, so the count is 3 frames short of 100 s.
+    let t = framed(NTSC_30, "", 100.0);
+    assert_eq!(timeline::runtime_text(&t), "00:01:39:27");
     // No duration: nothing to count (the Empty state).
     let h = line(testing::empty(), W1440);
     assert!(texts(&h).is_empty(), "{:?}", texts(&h));
@@ -1594,4 +1597,17 @@ fn timecode_wraps_at_midnight() {
     assert_eq!(at(9.96), "23:59:59:24");
     assert_eq!(at(10.0), "00:00:00:00");
     assert_eq!(at(71.0), "00:01:01:00");
+}
+
+#[test]
+fn ruler_marks_an_approximate_timecode() {
+    let mut t = framed(25.0, "~01:00:00:00", 10.0);
+    let all = ruler_labels(&t);
+    assert!(
+        !all.is_empty() && all.iter().all(|l| l.starts_with('~')),
+        "{all:?}"
+    );
+    t.timecode = "01:00:00:00".into();
+    let all = ruler_labels(&t);
+    assert!(all.iter().all(|l| !l.starts_with('~')), "{all:?}");
 }
