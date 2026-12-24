@@ -1587,3 +1587,32 @@ fn an_unsaved_lut_slot_goes_into_the_portable_folder() {
     let saved = Store::new(target.join(FILE_NAME)).load().0.lut_slots;
     assert_eq!(saved, p.settings.lut_slots);
 }
+
+#[test]
+fn make_portable_failure_removes_only_its_own_copies() {
+    let d = dir("make_fails_there");
+    let old = d.join("os");
+    std::fs::create_dir_all(old.join(LUTS_DIR)).unwrap();
+    std::fs::write(old.join(LUTS_DIR).join("A.cube"), "new").unwrap();
+    std::fs::write(old.join(LUTS_DIR).join("B.cube"), "new").unwrap();
+    let memory = Memory::default();
+    let target = d.join("usb").join(DATA_DIR);
+    // A folder in the place of the settings file makes the last step fail.
+    let blocked = target.join(FILE_NAME);
+    let make = || {
+        let (p, _) = Persist::new(Some(Store::new(old.join(FILE_NAME))));
+        p.with_portable(Some(target.clone())).make_portable(&memory)
+    };
+    std::fs::create_dir_all(&blocked).unwrap();
+    assert!(make().is_err());
+    assert!(!target.join(LUTS_DIR).exists(), "the LUT folder stays");
+
+    // What was there before stays as it was.
+    std::fs::create_dir_all(target.join(LUTS_DIR)).unwrap();
+    std::fs::write(target.join(LUTS_DIR).join("A.cube"), "old").unwrap();
+    assert!(make().is_err());
+    let read = |f: &str| std::fs::read_to_string(target.join(LUTS_DIR).join(f)).ok();
+    assert_eq!(read("A.cube").as_deref(), Some("old"));
+    assert_eq!(read("B.cube"), None);
+    assert!(blocked.is_dir());
+}

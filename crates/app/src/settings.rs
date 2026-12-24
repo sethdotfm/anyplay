@@ -820,6 +820,11 @@ impl Store {
         &self.path
     }
 
+    /// Where a save puts a damaged file.
+    fn damaged_path(&self) -> PathBuf {
+        self.path.with_extension("json.bad")
+    }
+
     pub fn load(&self) -> (Settings, Memory) {
         self.parse(&Value::Object(
             self.read().ok().flatten().unwrap_or_default(),
@@ -897,7 +902,7 @@ impl Store {
             Some(v) => v,
             // It can hold the settings of other computers, and a person can repair it.
             None => {
-                std::fs::rename(&self.path, self.path.with_extension("json.bad"))?;
+                std::fs::rename(&self.path, self.damaged_path())?;
                 Map::new()
             }
         };
@@ -1246,8 +1251,14 @@ fn copy_to_portable(
     if to.path().is_file() {
         return Ok(to);
     }
-    let fill = || {
-        let luts = dir.join(LUTS_DIR);
+    let luts = dir.join(LUTS_DIR);
+    let luts_made = !luts.exists();
+    // Each file that this call adds, noted before the copy: a failed copy can leave a part.
+    let mut added: Vec<PathBuf> = [to.path().to_owned(), to.damaged_path()]
+        .into_iter()
+        .filter(|p| !p.exists())
+        .collect();
+    let mut fill = || {
         std::fs::create_dir_all(&luts)?;
         for file in from
             .luts_dir()
@@ -1256,6 +1267,7 @@ fn copy_to_portable(
         {
             let copy = luts.join(file.file_name().unwrap_or_default());
             if !copy.exists() {
+                added.push(copy.clone());
                 std::fs::copy(&file, copy)?;
             }
         }
@@ -1268,6 +1280,13 @@ fn copy_to_portable(
     if let Err(e) = fill() {
         if made {
             let _ = std::fs::remove_dir_all(dir);
+        } else {
+            for file in &added {
+                let _ = std::fs::remove_file(file);
+            }
+            if luts_made {
+                let _ = std::fs::remove_dir(&luts);
+            }
         }
         return Err(e);
     }
