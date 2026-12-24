@@ -560,6 +560,17 @@ mod tests {
     }
 
     #[test]
+    fn channel_32_is_read_and_channel_33_is_not() {
+        let mut p = TapParser::new();
+        let text = "frame:0 pts:0 pts_time:0\nlavfi.astats.32.Peak_level=-4\n\
+                    lavfi.astats.33.Peak_level=-5\n";
+        let frames = parse_all(&mut p, text);
+        assert_eq!(frames[0].channels().len(), 32);
+        assert_eq!(frames[0].channels()[31].peak_db, -4.0);
+        assert_eq!(p.stats().skipped, 1);
+    }
+
+    #[test]
     fn finish_handles_unterminated_last_line() {
         let mut p = TapParser::new();
         let frames = parse_all(
