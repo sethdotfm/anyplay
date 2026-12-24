@@ -1,6 +1,6 @@
 # AnyPlay
 
-AnyPlay is a lightweight desktop player that an operator uses to verify recorded media. Targets are macOS (Apple Silicon first) and Windows x64. It is an internal MeyerPro tool and the build is GPL.
+AnyPlay is a lightweight desktop player that an operator uses to verify recorded media. Targets are macOS (Apple Silicon first) and Windows x64. It is an internal MeyerPro tool. The source is MIT and the packages are GPL 3 (libmpv).
 
 ## Where things are
 

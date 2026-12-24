@@ -4,7 +4,7 @@ DISCLOSURE: This was written by an LLM.
 
 AnyPlay is a small desktop player for checking recorded media. Open a file or a camera. AnyPlay shows the picture, the audio meters, the bit rate, the color tags and the metadata. You decide if the values are correct.
 
-It is an internal MeyerPro tool for macOS (Apple Silicon) and Windows x64. The build is GPL.
+It is an internal MeyerPro tool for macOS (Apple Silicon) and Windows x64. The source is MIT and the packages are GPL 3: see [License](#license).
 
 ![A 16-channel file playing, with the meters and the FILE tab](docs/images/playing.png)
 
@@ -111,6 +111,11 @@ Tests: `cargo test --workspace` is the fast group. `cargo xtask gen-media` makes
 | macOS | Unit, UI, media, player and release tests pass on an M1 Pro. CI runs the same tests on a macOS VM, where tests that need a hardware GPU report a skip. The packaged app runs from another path and loads only its own libraries. |
 | Windows | CI builds and tests the logic, the player without a window and the release loop. The window, the picture, drag and drop, sound and cameras are not verified until a person runs `docs/VERIFICATION.md` on a Windows PC. |
 | Camera | Tested with fakes and the permission-denied path. A real camera picture in the packaged app is not verified yet. |
+
+## License
+
+- **Source.** AnyPlay's own source is under the MIT License (`LICENSE`). The patches in `deps/patches` keep the license of the project they change, and the fonts in `assets/fonts` keep the SIL Open Font License.
+- **Packages.** The macOS and Windows packages are under the GNU General Public License, version 3, because they contain libmpv built with `-Dgpl=true`. The package holds the license texts, `THIRD-PARTY-NOTICES.txt` and `SOURCES.txt`.
 
 ## Documents
 
