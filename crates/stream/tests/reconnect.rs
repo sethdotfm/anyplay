@@ -53,3 +53,13 @@ fn loss_window_counts_the_last_ten_seconds() {
     l.sample(12.5, 3);
     assert!(!l.recent_loss(12.5));
 }
+
+/// The live clock is the time of day, so it starts again at 0 at midnight.
+#[test]
+fn a_dropout_over_midnight_keeps_its_length() {
+    let mut d = Dropouts::default();
+    d.lost(86_398.0);
+    d.back(5.0);
+    let (start, end) = d.ranges()[0];
+    assert_eq!((end.unwrap() - start).rem_euclid(86_400.0), 7.0);
+}
