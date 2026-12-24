@@ -188,3 +188,23 @@ fn recent_urls_never_hold_a_passphrase() {
     ]);
     assert_eq!(loaded.urls(), ["srt://h:1"]);
 }
+
+/// A server checks the query of a pull URL as it is: names keep their case, values their bytes.
+#[test]
+fn rtsp_and_rtmp_queries_reach_the_player_unchanged() {
+    for url in [
+        "rtmp://live.example.com:1935/app/cam?txSecret=ab12&txTime=5F",
+        "rtmp://live.example.com:1935/app/cam?sign=a+b",
+        "rtsp://10.0.0.1:554/live?token",
+        "rtsp://10.0.0.1:554/live?track=1&track=2",
+    ] {
+        let player = StreamSpec::parse(url).map(|s| s.player_url());
+        assert_eq!(player.as_deref(), Ok(url));
+    }
+}
+
+#[test]
+fn a_query_never_carries_a_line_break_to_the_server() {
+    let s = parse("rtsp://10.0.0.1/live?a=1\r\nb: 2");
+    assert_eq!(s.player_url(), "rtsp://10.0.0.1:554/live?a=1%0D%0Ab:%202");
+}

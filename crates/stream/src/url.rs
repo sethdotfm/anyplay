@@ -105,8 +105,9 @@ pub struct StreamSpec {
     pub path: String,
     /// RTSP and RTMP: `user` or `user:password`. Never shown or saved with the password.
     pub userinfo: Option<String>,
-    /// Query pairs that AnyPlay does not read, passed on to FFmpeg in the URL.
-    pub extra_query: Vec<(String, String)>,
+    /// Query parts that AnyPlay does not read, passed on to FFmpeg as typed, because a server
+    /// can check the exact text.
+    pub extra_query: Vec<String>,
     pub srt_mode: SrtMode,
     pub srt_latency_ms: u32,
     pub srt_stream_id: Option<String>,
@@ -143,7 +144,7 @@ impl StreamSpec {
             None => (None, authority),
         };
         let (host, port) = split_host_port(hostport)?;
-        let pairs = query_pairs(query)?;
+        let (pairs, extra_query) = split_query(protocol, query)?;
 
         let mut spec = StreamSpec {
             protocol,
@@ -151,7 +152,7 @@ impl StreamSpec {
             port: 0,
             path: path.to_owned(),
             userinfo: userinfo.filter(|u| !u.is_empty()),
-            extra_query: Vec::new(),
+            extra_query,
             srt_mode: SrtMode::Caller,
             srt_latency_ms: DEFAULT_SRT_LATENCY_MS,
             srt_stream_id: None,
@@ -202,9 +203,8 @@ impl StreamSpec {
                     self.srt_passphrase =
                         Some(Passphrase::new(v).ok_or(StreamError::BadPassphrase)?)
                 }
-                // libsrt picks the key length from the sender.
-                "pbkeylen" => {}
-                _ => self.extra_query.push((k, v)),
+                // pbkeylen: libsrt picks the key length from the sender.
+                _ => {}
             }
         }
         Ok(())
@@ -215,15 +215,12 @@ impl StreamSpec {
             return Err(StreamError::NoHost);
         }
         for (k, v) in pairs {
-            match k.as_str() {
-                "rtsp_transport" => {
-                    self.rtsp_transport = match v.to_ascii_lowercase().as_str() {
-                        "udp" => RtspTransport::Udp,
-                        "tcp" => RtspTransport::Tcp,
-                        _ => return Err(bad("rtsp_transport")),
-                    }
+            if k == "rtsp_transport" {
+                self.rtsp_transport = match v.to_ascii_lowercase().as_str() {
+                    "udp" => RtspTransport::Udp,
+                    "tcp" => RtspTransport::Tcp,
+                    _ => return Err(bad("rtsp_transport")),
                 }
-                _ => self.extra_query.push((k, v)),
             }
         }
         Ok(())
@@ -238,15 +235,12 @@ impl StreamSpec {
         }
         self.listen = self.host == "0.0.0.0";
         for (k, v) in pairs {
-            match k.as_str() {
-                "listen" => {
-                    self.listen = match v.as_str() {
-                        "1" | "true" | "yes" => true,
-                        "0" | "false" | "no" => false,
-                        _ => return Err(bad("listen")),
-                    }
+            if k == "listen" {
+                self.listen = match v.as_str() {
+                    "1" | "true" | "yes" => true,
+                    "0" | "false" | "no" => false,
+                    _ => return Err(bad("listen")),
                 }
-                _ => self.extra_query.push((k, v)),
             }
         }
         // FFmpeg's RTMP server has no TLS.
@@ -312,8 +306,9 @@ impl StreamSpec {
                 }
             }
         }
-        q.extend(self.extra_query.iter().cloned());
-        join(self.base(false), &q)
+        let own = q.iter().map(|(k, v)| format!("{k}={}", encode(v)));
+        let parts: Vec<String> = own.chain(self.extra_query.iter().cloned()).collect();
+        join(self.base(false), &parts)
     }
 
     /// The form that the settings file keeps: no passphrase, no password.
@@ -366,17 +361,54 @@ fn split_host_port(hp: &str) -> Result<(String, Option<u16>), StreamError> {
     Ok((host.to_ascii_lowercase(), port))
 }
 
-fn query_pairs(query: &str) -> Result<Vec<(String, String)>, StreamError> {
-    let mut out: Vec<(String, String)> = Vec::new();
+/// The query keys that AnyPlay reads itself. Every other part belongs to the server.
+fn own_keys(protocol: Protocol) -> &'static [&'static str] {
+    match protocol {
+        Protocol::Srt => &[
+            "mode",
+            "latency",
+            "streamid",
+            "stream_id",
+            "passphrase",
+            "pbkeylen",
+        ],
+        Protocol::Rtsp => &["rtsp_transport"],
+        Protocol::Rtmp | Protocol::Rtmps => &["listen"],
+    }
+}
+
+/// AnyPlay's own keys, decoded and in lower case, and the other parts as typed.
+type SplitQuery = (Vec<(String, String)>, Vec<String>);
+
+fn split_query(protocol: Protocol, query: &str) -> Result<SplitQuery, StreamError> {
+    let mut own: Vec<(String, String)> = Vec::new();
+    let mut extra = Vec::new();
     for part in query.split('&').filter(|p| !p.is_empty()) {
         let (k, v) = part.split_once('=').unwrap_or((part, ""));
         let k = decode(k).to_ascii_lowercase();
-        if out.iter().any(|(seen, _)| *seen == k) {
+        if !own_keys(protocol).contains(&k.as_str()) {
+            extra.push(escape_unsafe(part));
+        } else if own.iter().any(|(seen, _)| *seen == k) {
             return Err(StreamError::Repeated(k));
+        } else {
+            own.push((k, decode(v)));
         }
-        out.push((k, decode(v)));
     }
-    Ok(out)
+    Ok((own, extra))
+}
+
+/// Keeps the text as typed, apart from bytes that no URL can hold: spaces, control characters
+/// and everything outside ASCII.
+fn escape_unsafe(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_graphic() {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// Percent-decoding. A `%` that is not followed by two hex digits stays as it is.
@@ -422,15 +454,12 @@ fn encode(s: &str) -> String {
     out
 }
 
-fn join(base: String, q: &[(String, String)]) -> String {
-    if q.is_empty() {
-        return base;
+fn join(base: String, query: &[String]) -> String {
+    if query.is_empty() {
+        base
+    } else {
+        format!("{base}?{}", query.join("&"))
     }
-    let q: Vec<String> = q
-        .iter()
-        .map(|(k, v)| format!("{}={}", encode(k), encode(v)))
-        .collect();
-    format!("{base}?{}", q.join("&"))
 }
 
 /// OPEN STREAM's list: newest first, no repeats, at most ten, never a secret.
