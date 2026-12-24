@@ -339,3 +339,28 @@ pub fn develop(path: &Path) -> Result<Picture, PhotoError> {
     let k = crate::kind(path)?.ok_or(PhotoError::NotAPhoto)?;
     Err(PhotoError::NotAvailable(k))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nclx_codes_give_the_color_of_the_photo() {
+        // Codes of ITU-T H.273. A phone photo is P3 with the sRGB curve, an HDR one BT.2020 PQ.
+        for (codes, primaries, transfer, text) in [
+            ((1, 13), "bt.709", "srgb", "SRGB FULL SDR"),
+            ((12, 13), "display-p3", "srgb", "P3 FULL SDR"),
+            ((9, 16), "bt.2020", "pq", "BT.2020 FULL PQ"),
+            ((9, 18), "bt.2020", "hlg", "BT.2020 FULL HLG"),
+        ] {
+            let c = color_from_nclx(codes.0, codes.1);
+            assert_eq!(
+                (c.primaries, c.transfer),
+                (primaries, transfer),
+                "{codes:?}"
+            );
+            assert_eq!(c.text(), text);
+            assert_eq!(c.is_hdr(), codes.1 != 13, "{codes:?}");
+        }
+    }
+}

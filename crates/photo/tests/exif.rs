@@ -149,3 +149,23 @@ fn exif_reader_refuses_a_truncated_block() {
         Err(ExifError::Truncated)
     );
 }
+
+#[test]
+fn exif_without_the_original_time_uses_date_time() {
+    let b = Builder { be: false };
+    let mut block = b"II*\0\x08\0\0\0".to_vec();
+    block.extend(b.ifd(8, &[(0x0132, Val::Ascii("2026:01:02 03:04:05"))]));
+    let e = exif::parse(&block).unwrap();
+    assert_eq!(e.capture_time.as_deref(), Some("2026:01:02 03:04:05"));
+}
+
+#[test]
+fn exif_rational_over_zero_is_no_value() {
+    let b = Builder { be: false };
+    // IFD0 has one entry, the pointer to the Exif IFD at 26.
+    let mut block = b"II*\0\x08\0\0\0".to_vec();
+    block.extend(b.ifd(8, &[(0x8769, Val::Long(26))]));
+    assert_eq!(block.len(), 26);
+    block.extend(b.ifd(26, &[(0x829d, Val::Rational(28, 0))]));
+    assert_eq!(exif::parse(&block).unwrap().f_number, None);
+}
