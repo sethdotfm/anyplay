@@ -310,14 +310,31 @@ pub struct Output {
     pub scope_overlay: Option<Rect>,
     /// A scope is on screen, so `app` must bin the displayed frame. False means no frame is read.
     pub scopes_wanted: bool,
+    /// The scopes on screen, the only ones to bin, in the order of the name row.
+    pub scope_kinds: Vec<anyplay_scopes::ScopeKind>,
 }
 
-/// Whether the SCOPES tab or the overlay shows a scope. A hidden overlay reads no frame, and
-/// fullscreen has no tabs, only units in their own window.
-pub fn scopes_wanted(vm: &ViewModel, view: &ViewState) -> bool {
+/// The scopes that the SCOPES tab, a place of their own or the overlay shows. A hidden overlay
+/// reads no frame, and fullscreen has no docked units, only those in their own window.
+pub fn scope_kinds(vm: &ViewModel, view: &ViewState) -> Vec<anyplay_scopes::ScopeKind> {
+    if !scope_overlay::has_picture(vm) {
+        return Vec::new();
+    }
     let fullscreen = vm.fullscreen && vm.session != Session::Empty;
-    scope_overlay::has_picture(vm)
-        && (view.shows(Unit::Tab(Tab::Scopes), fullscreen) || scope_overlay::overlay_shows(vm))
+    let tab = view.shows(Unit::Tab(Tab::Scopes), fullscreen);
+    let overlay = scope_overlay::overlay_shows(vm);
+    anyplay_scopes::ScopeKind::ALL
+        .into_iter()
+        .filter(|k| {
+            let on = vm.scopes.is_on(*k);
+            let own = !view.workspace.in_scopes_tab(*k) && view.shows(Unit::Scope(*k), fullscreen);
+            own || on && (overlay || tab && view.workspace.in_scopes_tab(*k))
+        })
+        .collect()
+}
+
+pub fn scopes_wanted(vm: &ViewModel, view: &ViewState) -> bool {
+    !scope_kinds(vm, view).is_empty()
 }
 
 #[derive(Default)]
@@ -655,6 +672,7 @@ impl Shell {
             overlay: None,
             scope_overlay: None,
             scopes_wanted: scopes_wanted(vm, &self.view),
+            scope_kinds: scope_kinds(vm, &self.view),
             regions,
         }
     }
@@ -1189,6 +1207,7 @@ impl Shell {
             overlay,
             scope_overlay: scope,
             scopes_wanted: scopes_wanted(vm, &self.view),
+            scope_kinds: scope_kinds(vm, &self.view),
         }
     }
 }

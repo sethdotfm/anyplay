@@ -173,6 +173,7 @@ pub fn show_group(ui: &mut Ui, cx: &mut Cx, rect: Rect, units: &[Unit], active: 
         Some(Unit::Tab(tab)) => show_tab(ui, cx, tab, content(rect)),
         Some(Unit::Meters) => meters::show(ui, cx, under_strip(rect)),
         Some(Unit::Loudness) => loudness::show(ui, cx, under_strip(rect)),
+        Some(Unit::Scope(kind)) => scopes_tab::show_unit(ui, cx, kind, under_strip(rect)),
         // The alarms and the timeline are never in a strip.
         Some(Unit::Alarms | Unit::Timeline) | None => {}
     }

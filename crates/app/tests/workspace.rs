@@ -1,5 +1,6 @@
 use anyplay_app::settings::{FILE_NAME, Persist, Store};
 use anyplay_app::workspace::{LostWindows, from_json, to_json};
+use anyplay_scopes::ScopeKind;
 use anyplay_ui::model::Tab;
 use anyplay_ui::shell::ViewState;
 use anyplay_ui::workspace::{DockSide, Place, Target, Unit, Workspace};
@@ -49,7 +50,9 @@ fn damaged_workspace_loses_no_unit() {
     let docked = |w: &Workspace| {
         for u in Unit::ALL {
             let places = usize::from(w.find(u).is_some()) + usize::from(w.place(u).is_some());
-            assert_eq!(places, 1, "{u:?}");
+            // A scope with no place is in the SCOPES tab.
+            let scope = matches!(u, Unit::Scope(_));
+            assert!(places == 1 || scope && places == 0, "{u:?}");
         }
         assert!(w.find(Unit::Alarms).is_some() && w.find(Unit::Timeline).is_some());
     };
@@ -181,4 +184,23 @@ fn a_damaged_window_size_opens_at_the_default() {
     let rect = Rect::from_min_size(pos2(-9000.0, 0.0), vec2(8192.0, 400.0));
     let largest = place(json!([-9000, 0, 8192, 400]));
     assert_eq!(largest, Some(Place::Floating(Some(rect))));
+}
+
+#[test]
+fn a_scope_that_left_the_tab_is_saved() {
+    let mut w = Workspace::default();
+    let parade = Unit::Scope(ScopeKind::Parade);
+    let vector = Unit::Scope(ScopeKind::Vectorscope);
+    assert!(w.move_to(parade, Target::Side(DockSide::Left)));
+    let rect = Rect::from_min_size(pos2(40.0, 40.0), vec2(560.0, 420.0));
+    assert!(w.send_away(vector, Place::Floating(Some(rect))));
+    let v = to_json(&w).unwrap();
+    assert_eq!(v["away"][0]["unit"], "vector");
+    let back = from_json(Some(&v));
+    assert_eq!(back.find(parade).unwrap().0, DockSide::Left);
+    assert_eq!(back.place(vector), Some(Place::Floating(Some(rect))));
+    assert!(back.in_scopes_tab(ScopeKind::Waveform));
+    // A file that hides a scope: it is in the tab.
+    let hidden = json!({"away": [{"unit": "parade", "state": "hidden"}]});
+    assert!(from_json(Some(&hidden)).in_scopes_tab(ScopeKind::Parade));
 }

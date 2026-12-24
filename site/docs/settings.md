@@ -85,7 +85,7 @@ A line around the letters, OFF or ON. It starts ON.
 
 ## WORKSPACE
 
-One row for METERS, LOUDNESS and each tab:
+One row for METERS, LOUDNESS and each tab. A scope that left the SCOPES tab also has a row, with DOCK and FLOAT:
 
 | Choice | Effect |
 | --- | --- |

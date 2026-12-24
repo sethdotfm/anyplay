@@ -1255,7 +1255,7 @@ fn lut_slots_are_stacked_at_the_control_width() {
         .unwrap()
         .0;
     assert!(
-        cut.starts_with("evening") && cut.ends_with(".cube"),
+        cut.starts_with("evening-look") && cut.ends_with(".cube"),
         "{cut}"
     );
     assert!(cut.contains('\u{2026}'), "{cut}");
