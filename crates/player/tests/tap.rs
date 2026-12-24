@@ -437,6 +437,70 @@ fn tap_seek_resyncs() {
     assert!((0.9..3.5).contains(&pts), "{pts}");
 }
 
+/// A MOV with a 7.1 PCM track, 4 dB down from each channel to the next. MOV has the side pair
+/// before the back pair, which FFmpeg reads as a custom channel order. With `stereo_first` a
+/// stereo track comes before it.
+fn mov_with_71(stereo_first: bool) -> std::path::PathBuf {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("surround_71_{stereo_first}.mov"));
+    let tones: Vec<String> = (0..8)
+        .map(|i| format!("{:.6}*sin(2*PI*1000*t)", level_71(i)))
+        .collect();
+    let mut cmd = std::process::Command::new(
+        std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+    );
+    cmd.args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg(format!("aevalsrc={}:c=7.1:s=48000:d=5", tones.join("|")))
+        .args(["-f", "lavfi", "-i", "anullsrc=cl=stereo:r=48000:d=5"]);
+    if stereo_first {
+        cmd.args(["-map", "1"]);
+    }
+    let out = cmd
+        .args(["-map", "0", "-c:a", "pcm_s24le"])
+        .arg(&path)
+        .output()
+        .expect("ffmpeg");
+    assert!(out.status.success(), "{out:?}");
+    path
+}
+
+/// The peak of channel `i` (from 0) of `mov_with_71`.
+fn level_71(i: i32) -> f64 {
+    10f64.powf(f64::from(-6 - 4 * i) / 20.0)
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_shows_71_from_a_mov() {
+    let _g = serial();
+    for (stereo_first, before) in [(false, 0), (true, 2)] {
+        let mut r = Rig::open_path(&mov_with_71(stereo_first), Options::null());
+        assert_eq!(r.tap().channels() as usize, before + 8);
+        // SOLO of the last channel must reach the last channel of the file.
+        let mut solo = r.tap().monitor().clone();
+        solo.solo.insert(before as u32 + 8);
+        let core = &r.core;
+        r.tap.as_mut().unwrap().set_monitor(core, solo).unwrap();
+        // After the monitor mix, in the metadata of the filter `level`.
+        core.command(&["af", "add", "@level:lavfi=[astats=metadata=1:reset=1]"])
+            .unwrap();
+        r.play();
+        r.run_for(Duration::from_secs(2));
+        for i in 0..8 {
+            let got = f64::from(r.tap().model().channel(before + i).unwrap().highest_db);
+            let want = 20.0 * level_71(i as i32).log10();
+            assert!((got - want).abs() < 0.1, "ch {}: {got} not {want}", i + 1);
+        }
+        let heard: f64 = r
+            .core
+            .property_string("af-metadata/level/lavfi.astats.1.Peak_level")
+            .and_then(|s| s.parse().ok())
+            .expect("level of the monitor mix");
+        let want = 20.0 * level_71(7).log10();
+        assert!((heard - want).abs() < 0.2, "solo: {heard} not {want}");
+    }
+}
+
 /// A transport stream of a tone whose timestamps jump forward by 3 s, as a cut leaves them.
 fn stream_with_a_jump() -> std::path::PathBuf {
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("timestamp_jump.ts");
