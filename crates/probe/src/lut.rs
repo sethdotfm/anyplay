@@ -171,15 +171,16 @@ impl Transform {
                     (y - 0.125) / 5.6
                 }
             }
-            // Canon Log 3.
+            // Canon Log 3. Its formula gives light with 1.0 as 90% reflectance.
             Transform::CLog3 => {
-                if y < 0.097_465_47 {
+                let light = if y < 0.097_465_47 {
                     -(10f64.powf((0.127_839_01 - y) / 0.367_268_45) - 1.0) / 14.983_25
                 } else if y <= 0.152_778_89 {
                     (y - 0.125_122_19) / 1.975_479_8
                 } else {
                     (10f64.powf((y - 0.122_405_37) / 0.367_268_45) - 1.0) / 14.983_25
-                }
+                };
+                light * CLOG3_WHITE
             }
         };
         x as f32
@@ -212,6 +213,7 @@ impl Transform {
                 }
             }
             Transform::CLog3 => {
+                let x = x / CLOG3_WHITE;
                 if x < -0.014 {
                     -0.367_268_45 * (1.0 - 14.983_25 * x).log10() + 0.127_839_01
                 } else if x <= 0.014 {
@@ -252,6 +254,9 @@ impl Transform {
         }
     }
 }
+
+/// The reflectance that Canon Log 3 counts as 1.0.
+const CLOG3_WHITE: f64 = 0.9;
 
 /// cut, a, b, c, d, e, f of ARRI LogC3 at EI 800.
 const LOGC3: (f64, f64, f64, f64, f64, f64, f64) = (

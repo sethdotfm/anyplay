@@ -81,12 +81,13 @@ fn cube_parser_rejects_a_non_numeric_row() {
     ));
 }
 
-/// Mid grey, 18% reflectance, as each maker publishes it for the log curve (full range, 0 to 1).
+/// Mid grey, 18% reflectance (full range, 0 to 1), from the unit tests of colour-science
+/// (`colour/models/rgb/transfer_functions`). OpenColorIO has the same curves.
 const GREY_CODE: [(Transform, f32); 4] = [
     (Transform::SLog3, 0.410_557),
     (Transform::LogC3, 0.391_007),
     (Transform::VLog, 0.423_311),
-    (Transform::CLog3, 0.330_958),
+    (Transform::CLog3, 0.343_389),
 ];
 /// Rec.709 encodes 18% grey at 0.4090.
 const GREY_709: f32 = 0.409_0;
@@ -126,6 +127,40 @@ fn check_grey(t: Transform) {
         row.iter().all(|v| (v - want).abs() < 2e-3),
         "{t:?} {row:?} {want}"
     );
+}
+
+#[test]
+fn log_curves_match_the_values_of_colour_science() {
+    // Reflectance and code value, from the tests and doctests of colour-science: canon.py
+    // (CanonLog3 v1.2), sony.py (SLog3), arri.py (LogC3, EI 800) and panasonic_v_log.py (VLog).
+    // V-Log at 0 and 90% is the 10-bit code of Panasonic's own table, so it has a wide limit.
+    for (t, reflectance, code, limit) in [
+        (Transform::CLog3, -0.1f32, -0.028_494_5f32, 1e-5f32),
+        (Transform::CLog3, 0.0, 0.125_122_2, 1e-5),
+        (Transform::CLog3, 0.18, 0.343_389_4, 1e-5),
+        (Transform::CLog3, 1.0, 0.580_277_8, 1e-5),
+        (Transform::SLog3, 0.0, 0.092_864_1, 1e-5),
+        (Transform::SLog3, 0.18, 0.410_557_2, 1e-5),
+        (Transform::SLog3, 1.0, 0.596_027_3, 1e-5),
+        (Transform::LogC3, 0.0, 0.092_809, 1e-5),
+        (Transform::LogC3, 0.18, 0.391_006_8, 1e-5),
+        (Transform::LogC3, 1.0, 0.570_631_6, 1e-5),
+        (Transform::VLog, 0.0, 128.0 / 1023.0, 0.5 / 1023.0),
+        (Transform::VLog, 0.18, 0.423_311_4, 1e-5),
+        (Transform::VLog, 0.9, 602.0 / 1023.0, 0.5 / 1023.0),
+    ] {
+        let got = t.encode(reflectance);
+        assert!(
+            (got - code).abs() <= limit,
+            "{t:?} encode {reflectance}: {got}, not {code}"
+        );
+        // A code error of `limit` is at most 10 times that in light at these points.
+        let back = t.decode(code);
+        assert!(
+            (back - reflectance).abs() <= 10.0 * limit,
+            "{t:?} decode {code}: {back}, not {reflectance}"
+        );
+    }
 }
 
 #[test]
