@@ -5,7 +5,7 @@
 //! changes at run time without touching the measuring stages. Channels are
 //! numbered from 1 across all tracks, as in SPEC section 6.1. Filter index `cN` is channel N+1.
 
-use crate::parse::{LoudnessSource, MAX_CHANNELS};
+use crate::parse::{END_KEY, FILL_KEY, LoudnessSource, MAX_CHANNELS};
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -126,8 +126,24 @@ pub struct TapGraph {
 pub(crate) const ASTATS: &str = "astats=metadata=1:reset=1:measure_perchannel=Peak_level+RMS_level+Flat_factor+Peak_count:measure_overall=none";
 pub(crate) const EBUR128: &str = "ebur128=metadata=1:peak=true";
 
+/// The loudness stage of the tap. `ebur128` gives only the highest true peak since it started, so
+/// levels at 192 kHz (what its own true peak uses) give the true peak of each record.
+const EBUR128_TAP: &str = "ebur128=metadata=1,aresample=192000,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none";
+
+/// FFmpeg sends a datagram only when this many bytes have come.
+const DATAGRAM: usize = 1472;
+
+/// `ametadata` does not flush, so without more text the last records of a file stay in its buffer.
+/// Over UDP each record ends with a mark and then text that pushes the record out.
 pub(crate) fn ametadata(target: &TapTarget) -> String {
-    format!("ametadata=mode=print:file={}", target.escaped())
+    let print = format!("ametadata=mode=print:file={}", target.escaped());
+    match target {
+        TapTarget::Udp(_) => format!(
+            "ametadata=mode=add:key={END_KEY}:value=1,ametadata=mode=add:key={FILL_KEY}:value={},{print}",
+            "0".repeat(DATAGRAM)
+        ),
+        TapTarget::Path(_) => print,
+    }
 }
 
 /// A measuring stage that ends in `anullsink`. It sits on a branch, so the audible path has no
@@ -142,7 +158,9 @@ pub fn build_lavfi_complex(
     tracks: &[AudioTrack],
     targets: &TapTargets,
 ) -> Result<TapGraph, GraphError> {
-    build_graph(tracks, targets, &GraphShape::mpv())
+    let mut graph = build_graph(tracks, targets, &GraphShape::mpv())?;
+    graph.lavfi_complex = graph.lavfi_complex.replace(EBUR128, EBUR128_TAP);
+    Ok(graph)
 }
 
 /// What differs between the mpv tap and the loudness scan in ffmpeg.
@@ -153,6 +171,9 @@ pub(crate) struct GraphShape {
     pub levels: fn(&TapTarget) -> String,
     /// A third branch of the merged stream, for the loudness of the routes.
     pub pair_branch: Option<String>,
+    /// Filters that make each track start at 0 s and end with the file. `amerge` pairs samples,
+    /// not times, and stops at the shortest input.
+    pub align: Option<String>,
 }
 
 impl GraphShape {
@@ -161,6 +182,7 @@ impl GraphShape {
             pad: |t| format!("[aid{}]", t.aid),
             levels: |target| measure(ASTATS, target),
             pair_branch: None,
+            align: None,
         }
     }
 }
@@ -191,11 +213,13 @@ pub(crate) fn build_graph(
         let keep = t.channels.min(room);
         let aid = t.aid;
         if keep < t.channels {
-            // Unnamed layout: amerge cannot take part of a named layout.
+            // The layout is a channel mask: FFmpeg has no default layout for most counts, and mpv
+            // refuses an unnamed one.
             let map: Vec<String> = (0..keep).map(|c| format!("c{c}=c{c}")).collect();
             stages.push_str(&format!(
-                "{}pan={keep}c|{}[t{aid}];",
+                "{}pan={:#x}|{}[t{aid}];",
                 (shape.pad)(t),
+                (1u64 << keep) - 1,
                 map.join("|")
             ));
             labels.push(format!("[t{aid}]"));
@@ -215,8 +239,26 @@ pub(crate) fn build_graph(
                 first_channel: used + 1,
                 channels: keep,
             });
+        } else if t.channels == 1 && tracks.len() > 1 {
+            // amerge sorts the channels by speaker when no two inputs name the same one, for
+            // example mono tracks tagged C, L and R. The same name on each keeps the track order.
+            stages.push_str(&format!("{}pan=FL|c0=c0[m{aid}];", (shape.pad)(t)));
+            labels.push(format!("[m{aid}]"));
         } else {
             labels.push((shape.pad)(t));
+        }
+        if let (Some(align), Some(label), true) =
+            (&shape.align, labels.last_mut(), tracks.len() > 1)
+        {
+            // amerge needs a fixed layout after aresample. channelmap copies the channels, where
+            // pan remixes a named layout such as 4.0.
+            let map: Vec<String> = (0..keep).map(|c| c.to_string()).collect();
+            stages.push_str(&format!(
+                "{label}{align},channelmap=map={}:channel_layout={:#x}[e{aid}];",
+                map.join("|"),
+                (1u64 << keep) - 1
+            ));
+            *label = format!("[e{aid}]");
         }
         used += keep;
     }
@@ -225,6 +267,10 @@ pub(crate) fn build_graph(
     if labels.len() > 1 {
         g.push_str(&labels.concat());
         g.push_str(&format!("amerge=inputs={},", labels.len()));
+        if shape.align.is_some() {
+            // amerge takes its times from the first input, which has none when it is all padding.
+            g.push_str("asetpts=N/SR/TB,");
+        }
     } else {
         g.push_str(&labels[0]);
     }
@@ -399,7 +445,8 @@ pub fn pan_filter(monitor: &Monitor, channels: u32) -> String {
 
 /// The `af` value: the monitor mix, plus a loudness branch of the routes alone when `loudness`
 /// has a target. The branch reads the routes from the merged stream, so solo and mute do not
-/// change it and it matches the scan (SPEC section 6.2). Pass it to mpv as an argument
+/// change it and it matches the scan (SPEC section 6.2). It is a filter of its own, so mpv keeps it
+/// running when only solo or mute changes. Pass it to mpv as an argument
 /// (`mpv_command` with `af set`), not through the command-string parser, which treats
 /// backslashes itself.
 pub fn af_string(monitor: &Monitor, channels: u32, loudness: Option<&TapTarget>) -> String {
@@ -412,9 +459,9 @@ pub fn af_string(monitor: &Monitor, channels: u32, loudness: Option<&TapTarget>)
                 mute: BTreeSet::new(),
             };
             format!(
-                "lavfi=[asplit[a][b];[b]{},{};[a]{pan}]",
+                "lavfi=[asplit[a][b];[b]{},{};[a]anull],lavfi=[{pan}]",
                 pan_filter(&routes_only, channels),
-                measure(EBUR128, t)
+                measure(EBUR128_TAP, t)
             )
         }
         None => format!("lavfi=[{pan}]"),
@@ -701,9 +748,13 @@ mod tests {
         let tracks: Vec<_> = (1..=16).map(mono).collect();
         let g = build_lavfi_complex(&tracks, &targets(16)).unwrap();
         // The spike's astats options, now on an anullsink branch.
-        let ins: String = (1..=16).map(|n| format!("[aid{n}]")).collect();
+        let ins: String = (1..=16)
+            .map(|n| format!("[aid{n}]pan=FL|c0=c0[m{n}];"))
+            .chain((1..=16).map(|n| format!("[m{n}]")))
+            .collect();
         let want = format!(
-            "{ins}amerge=inputs=16,asplit[ao][t];[t]astats=metadata=1:reset=1:measure_perchannel=Peak_level+RMS_level+Flat_factor+Peak_count:measure_overall=none,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9000,anullsink"
+            "{ins}amerge=inputs=16,asplit[ao][t];[t]astats=metadata=1:reset=1:measure_perchannel=Peak_level+RMS_level+Flat_factor+Peak_count:measure_overall=none,{},anullsink",
+            ametadata(&TapTarget::Udp(9000))
         );
         assert_eq!(g.lavfi_complex, want);
         assert_eq!(g.channels, 16);
@@ -717,12 +768,15 @@ mod tests {
         let tracks = [stereo(1), surround(2), mono(3), mono(4)];
         let g = build_lavfi_complex(&tracks, &targets(4)).unwrap();
         let s = &g.lavfi_complex;
-        assert!(s.starts_with(
-            "[aid1]asplit[a1][b1];[b1]ebur128=metadata=1:peak=true,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9100,anullsink;\
-             [aid2]asplit[a2][b2];[b2]ebur128=metadata=1:peak=true,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9101,anullsink;"
-        ), "{s}");
+        let out = |port| ametadata(&TapTarget::Udp(port));
+        assert!(s.starts_with(&format!(
+            "[aid1]asplit[a1][b1];[b1]ebur128=metadata=1,aresample=192000,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,{},anullsink;\
+             [aid2]asplit[a2][b2];[b2]ebur128=metadata=1,aresample=192000,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,{},anullsink;",
+            out(9100),
+            out(9101)
+        )), "{s}");
         assert!(
-            s.contains("[a1][a2][aid3][aid4]amerge=inputs=4,asplit[ao][t];[t]astats="),
+            s.contains("[aid3]pan=FL|c0=c0[m3];[aid4]pan=FL|c0=c0[m4];[a1][a2][m3][m4]amerge=inputs=4,asplit[ao][t];[t]astats="),
             "{s}"
         );
         assert_eq!(s.matches("ebur128").count(), 2);
@@ -768,7 +822,7 @@ mod tests {
         assert!(!g.lavfi_complex.contains("amerge"));
         assert!(
             g.lavfi_complex
-                .starts_with("[aid1]asplit[a1][b1];[b1]ebur128=metadata=1:peak=true,ametadata=")
+                .starts_with("[aid1]asplit[a1][b1];[b1]ebur128=metadata=1,aresample=192000,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,ametadata=")
         );
         assert!(g.lavfi_complex.contains("[a1]asplit[ao][t];[t]astats="));
         assert_eq!(g.channels, 6);
@@ -790,7 +844,7 @@ mod tests {
         let g = build_lavfi_complex(&tracks, &targets(6)).unwrap();
         assert_eq!(g.channels, 32);
         assert_eq!(g.channels_not_shown, 4);
-        assert!(g.lavfi_complex.contains("[aid6]pan=2c|c0=c0|c1=c1[t6];"));
+        assert!(g.lavfi_complex.contains("[aid6]pan=0x3|c0=c0|c1=c1[t6];"));
         assert_eq!(g.sources.len(), 5);
 
         // Exactly 32 leaves nothing out.
@@ -914,13 +968,16 @@ mod tests {
         assert_eq!(af_string(&m, 16, None), "lavfi=[pan=stereo|c0=c0|c1=c1]");
         assert_eq!(
             af_string(&m, 16, Some(&TapTarget::Udp(9200))),
-            "lavfi=[asplit[a][b];[b]pan=stereo|c0=c0|c1=c1,ebur128=metadata=1:peak=true,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9200,anullsink;[a]pan=stereo|c0=c0|c1=c1]"
+            format!(
+                "lavfi=[asplit[a][b];[b]pan=stereo|c0=c0|c1=c1,ebur128=metadata=1,aresample=192000,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,{},anullsink;[a]anull],lavfi=[pan=stereo|c0=c0|c1=c1]",
+                ametadata(&TapTarget::Udp(9200))
+            )
         );
         // Solo and mute change what is heard, not what is measured.
         let m = monitor((3, 4), &[7], &[3]);
         let af = af_string(&m, 16, Some(&TapTarget::Udp(9200)));
         assert!(af.contains("[b]pan=stereo|c0=c2|c1=c3,ebur128"), "{af}");
-        assert!(af.ends_with("[a]pan=stereo|c0=c6|c1=c6]"), "{af}");
+        assert!(af.ends_with(",lavfi=[pan=stereo|c0=c6|c1=c6]"), "{af}");
     }
 
     #[test]
@@ -945,6 +1002,18 @@ mod tests {
         assert_eq!(loudness_source((0, 1), &tracks), LoudnessSource::Pair);
         // One channel on both outputs inside a stereo track still selects the track.
         assert_eq!(loudness_source((2, 2), &tracks), LoudnessSource::Track(0));
+    }
+
+    #[test]
+    fn a_datagram_record_ends_with_a_mark_and_a_file_record_does_not() {
+        let udp = ametadata(&TapTarget::Udp(9123));
+        let (end, fill) = (udp.find(END_KEY).unwrap(), udp.find(FILL_KEY).unwrap());
+        assert!(end < fill && fill < udp.find("mode=print").unwrap());
+        assert!(udp.ends_with("mode=print:file=udp\\\\://127.0.0.1\\\\:9123"));
+        assert_eq!(
+            ametadata(&TapTarget::Path("a.txt".into())),
+            "ametadata=mode=print:file=a.txt"
+        );
     }
 
     #[test]

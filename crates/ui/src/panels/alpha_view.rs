@@ -114,7 +114,7 @@ pub fn video_rects(area: Rect, aspect: f32, view: AlphaView) -> Vec<Rect> {
 pub fn show(ui: &mut Ui, cx: &mut Cx, _picture: Rect) {
     let now = ui.input(|i| i.time);
     let covered = cx.vm.settings_open || cx.vm.drop.is_some();
-    let key = !ui.ctx().egui_wants_keyboard_input()
+    let key = !crate::focus::typing(ui.ctx())
         && ui.input(|i| i.modifiers.is_none() && i.key_pressed(Key::A));
     if key && switch_shows(cx.vm) && !covered {
         let next = cx.vm.picture.alpha_view.next();

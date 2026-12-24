@@ -195,6 +195,23 @@ mod tests {
     }
 
     #[test]
+    fn aspect_16_10_is_not_grouped_with_16_9() {
+        let list = normalize(vec![
+            mode(1920, 1200, 30.0),
+            mode(1920, 1080, 30.0),
+            mode(1280, 800, 30.0),
+        ]);
+        assert_eq!(
+            list,
+            vec![
+                mode(1920, 1200, 30.0),
+                mode(1280, 800, 30.0),
+                mode(1920, 1080, 30.0),
+            ]
+        );
+    }
+
+    #[test]
     fn a_group_with_the_largest_picture_comes_first() {
         let list = normalize(vec![
             mode(640, 480, 30.0),
@@ -209,6 +226,7 @@ mod tests {
     #[test]
     fn dshow_raw_subtypes_are_told_from_compressed() {
         assert!(dshow_subtype_is_raw(u32::from_le_bytes(*b"YUY2")));
+        assert!(dshow_subtype_is_raw(u32::from_le_bytes(*b"NV12")));
         assert!(dshow_subtype_is_raw(0xe436_eb7d));
         assert!(!dshow_subtype_is_raw(u32::from_le_bytes(*b"MJPG")));
         assert!(!dshow_subtype_is_raw(u32::from_le_bytes(*b"H264")));
@@ -218,6 +236,7 @@ mod tests {
     fn avf_raw_formats_are_told_from_compressed() {
         assert!(avf_format_is_raw(u32::from_be_bytes(*b"2vuy")));
         assert!(avf_format_is_raw(u32::from_be_bytes(*b"420v")));
+        assert!(avf_format_is_raw(u32::from_be_bytes(*b"420f")));
         assert!(!avf_format_is_raw(u32::from_be_bytes(*b"dmb1")));
         assert!(!avf_format_is_raw(u32::from_be_bytes(*b"avc1")));
     }

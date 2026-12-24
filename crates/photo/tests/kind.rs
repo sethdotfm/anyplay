@@ -104,3 +104,26 @@ fn raw_extensions_cover_the_libraw_formats() {
         assert_eq!(all.iter().filter(|e| **e == ext).count(), 1, "{ext}");
     }
 }
+
+#[test]
+fn raw_formats_with_their_own_magic_need_it() {
+    for (ext, head) in [
+        ("crw", &b"II\x1a\0\0\0HEAPCCDR"[..]),
+        ("x3f", b"FOVb\0\0\x02\0"),
+        ("mrw", b"\0MRM\0\0\0\0"),
+        ("iiq", b"IIII\0\0\0\0"),
+    ] {
+        let k = kind_of(ext, head);
+        assert!(
+            matches!(k, Some(PhotoKind::Raw(f)) if f.extension == ext),
+            "{ext}: {k:?}"
+        );
+        assert_eq!(kind_of(ext, b"not a raw file"), None, "{ext}");
+    }
+}
+
+#[test]
+fn compatible_brand_decides_between_heif_and_avif() {
+    let k = kind_of("avif", &bmff(b"mif1", &[b"mif1", b"avif"]));
+    assert_eq!(k, Some(PhotoKind::Avif));
+}

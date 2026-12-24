@@ -70,6 +70,14 @@ Atkinson Hyperlegible Next and Atkinson Hyperlegible Mono
   License: SIL Open Font License 1.1 (OFL.txt for Next, OFL-Mono.txt for
   Mono). The fonts are compiled into the anyplay program.
 
+GNU Unifont
+  Copyright (c) 1998-2025 Roman Czyborra, Paul Hardy, Qianqian Fang, Andrew
+  Miller, Johnnie Weaver, David Corbett, Nils Moskopp, Rebecca Bettencourt,
+  Ho-Seok Ee, et al.
+  License: SIL Open Font License 1.1 (OFL-Unifont.txt), or GPL 2 or later with
+  the font exception, at the licensee's choice. Used under the SIL Open Font
+  License. The font is compiled into the anyplay program.
+
 Rust crates
   The anyplay program statically links Rust crates, among them eframe, egui,
   glow, winit, rfd and serde_json. They use MIT, Apache 2.0 and similar

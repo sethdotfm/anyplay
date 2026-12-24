@@ -103,6 +103,15 @@ labels! {
     // Alarm sidebar and picture area states (SPEC 9) and the sidebar itself (SPEC 7.4).
     STATES {
         NO_ALARM = "NO ALARM";
+        // Workspace: the units, the drag and the section in SETTINGS.
+        WORKSPACE = "WORKSPACE";
+        UNIT_ALARMS = "ALARMS";
+        UNIT_TIMELINE = "TIMELINE";
+        DOCK = "DOCK";
+        FLOAT = "FLOAT";
+        NO_ROOM = "NO ROOM";
+        MOVE_UNIT = "MOVE {s}";
+        RESTORE_DEFAULTS = "RESTORE DEFAULTS";
         CLIP = "CLIP";
         TIMES_FIRST = "{n} TIMES, FIRST";
         FROM_TIME = "FROM {t}";
@@ -168,6 +177,7 @@ labels! {
         ANALYZED = "ANALYZED";
         NONE = "NONE";
         NO_TAG_FOUND = "NO TAG FOUND";
+        CHARACTERS_COUNT = "{n} CHARACTERS";
         TONE_MAPPED_TO_SDR = "TONE-MAPPED TO SDR";
         DISPLAY_CORRECTION_ON = "DISPLAY CORRECTION ON";
         SOFTWARE = "SOFTWARE";
@@ -747,6 +757,10 @@ pub fn to_time(time: &str) -> String {
     TO_TIME.replace("{t}", time)
 }
 
+pub fn characters_count(n: usize) -> String {
+    CHARACTERS_COUNT.replace("{n}", &n.to_string())
+}
+
 pub fn frames_count(frames: u64) -> String {
     match frames {
         1 => FRAME_ONE.to_owned(),
@@ -810,6 +824,11 @@ pub fn runtime_file_missing(file: &str) -> String {
 
 pub fn runtime_load_failed(file: &str) -> String {
     RUNTIME_LOAD_FAILED.replace("{file}", file)
+}
+
+/// "MOVE METERS": the grip of a unit.
+pub fn move_unit(unit: &str) -> String {
+    MOVE_UNIT.replace("{s}", unit)
 }
 
 /// The state of the DeckLink plugin row once the plugin is there, with its version.

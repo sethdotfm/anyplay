@@ -171,7 +171,8 @@ impl Rig {
         (Draws(draws), landed.unwrap_or(3000.0))
     }
 
-    /// A backward play at `speed`x from `from` for `secs`. Returns the pictures drawn, and
+    /// A backward play at `speed`x from `from` for `secs`. Returns the new pictures (mpv can
+    /// ask for the same one again, which is no progress), and
     /// whether it ran on mpv's reverse play (a stop leaves it, so it is read before).
     pub fn rewind(&mut self, from: f64, speed: u32, secs: f64) -> (Draws, bool) {
         self.seek_and_settle(from);
@@ -196,8 +197,10 @@ impl Rig {
         assert_eq!(self.t.speed(), -(speed as f32));
         let start = Instant::now();
         let mut draws = Vec::new();
+        let mut last = Vec::new();
         while start.elapsed().as_secs_f64() < secs {
-            if self.pump_drew() {
+            if self.pump_drew() && last != self.h.picture() {
+                last = self.h.picture().to_vec();
                 draws.push(start.elapsed().as_secs_f64());
             }
             std::thread::sleep(Duration::from_micros(8_000));

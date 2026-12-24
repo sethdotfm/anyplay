@@ -27,6 +27,17 @@ AnyPlay is for macOS on Apple Silicon and Windows x64.
 
 Drag the left edge of the right column to change its width. Drag the line under the meters to change their height. Double-click either one to go back to the default.
 
+## Move the panels
+
+Point at the top of a panel to show its grip, then drag the grip. You can also drag a tab. A blue preview shows where the panel goes:
+
+- On an edge of the picture: the left, top, right or bottom.
+- Between two panels.
+- On a row of tabs: the panel becomes a tab there.
+- On the middle of the picture: the panel opens in its own window. Close that window to dock the panel again.
+
+NO ROOM means that the picture would become too small. The timeline and the alarms can move, but they always show in the main window. The timeline goes to the top or the bottom only. AnyPlay saves the layout. To hide a panel, or to go back to the start, see [WORKSPACE](settings.md#workspace).
+
 ## Colors
 
 The normal state is gray. Amber is a caution and red is a warning, and each one also has a text label. Cyan shows the item that you selected to act on, such as a range.

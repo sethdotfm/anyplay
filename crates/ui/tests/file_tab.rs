@@ -364,6 +364,59 @@ fn graph_draws_partial_results() {
     }
 }
 
+/// The box and the plot of the bit rate graph.
+fn graph_plot(h: &Harness<'_, Panel>) -> Rect {
+    let area = shapes(h)
+        .into_iter()
+        .find_map(|s| match s {
+            Shape::Rect(r)
+                if r.fill == theme::SURFACE_BASE
+                    && (r.rect.height() - theme::GRAPH_HEIGHT).abs() < 0.5 =>
+            {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .expect("a graph");
+    Rect::from_min_max(
+        area.min + egui::vec2(theme::GRAPH_AXIS_Y_WIDTH, theme::SPACE_5),
+        area.max - egui::vec2(theme::SPACE_5, theme::GRAPH_AXIS_X_HEIGHT),
+    )
+}
+
+#[test]
+fn range_graph_sits_at_its_place_in_the_file() {
+    // 30 s to 60 s of a 120 s file, whole and half done. The playhead is at 45 s.
+    for (job, buckets) in [(Job::Done, 30), (Job::Running { percent: 50.0 }, 15)] {
+        let mut vm = full_file();
+        vm.job = job;
+        vm.tabs.file.measured = Some(measured(buckets));
+        vm.analyzed_range = Some((30.0, 60.0));
+        vm.transport.position = 45.0;
+        assert_eq!(vm.transport.duration, 120.0);
+        let mut h = tall(vm);
+        h.run();
+        let plot = graph_plot(&h);
+        let x = |s: f32| plot.left() + plot.width() * s / 120.0;
+        for (points, _) in graph_lines(&h) {
+            let first = points.first().unwrap().x;
+            let last = points.last().unwrap().x;
+            // A point is in the middle of its second.
+            assert!((first - x(30.5)).abs() < 1.0, "{first} vs {}", x(30.5));
+            let end = x(30.0 + buckets as f32 - 0.5);
+            assert!((last - end).abs() < 1.0, "{last} vs {end}");
+        }
+        let playhead = shapes(&h).into_iter().any(|s| {
+            matches!(s, Shape::LineSegment { points, stroke }
+                if stroke.color == theme::TEXT_MUTED
+                    && (points[0].x - x(45.0)).abs() < 1.0
+                    && (points[1].x - x(45.0)).abs() < 1.0
+                    && (points[0].y - points[1].y).abs() > plot.height() - 1.0)
+        });
+        assert!(playhead, "no playhead line at 45 s");
+    }
+}
+
 #[test]
 fn graph_axis_helpers() {
     assert_eq!(graph::axis_max(&[]), 1.0);

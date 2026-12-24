@@ -3,6 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
+/// The domain of a file that gives none.
+const UNIT_DOMAIN: [[f32; 3]; 2] = [[0.0; 3], [1.0; 3]];
+
 /// The size limits of a 3D table. 2 is the smallest cube, 256 the largest that mpv takes.
 pub const MIN_SIZE: usize = 2;
 pub const MAX_SIZE: usize = 256;
@@ -11,6 +14,8 @@ pub const MAX_SIZE: usize = 256;
 pub struct Cube {
     pub title: Option<String>,
     pub size: usize,
+    /// The input values of the first and the last point, for red, green and blue.
+    pub domain: [[f32; 3]; 2],
     /// Red changes fastest, then green, then blue: the order of the file.
     pub table: Vec<[f32; 3]>,
 }
@@ -23,6 +28,7 @@ pub enum CubeError {
     WrongRowCount(usize, usize),
     /// The line number, counted from 1.
     NotANumber(usize),
+    BadDomain,
     Only1d,
 }
 
@@ -36,12 +42,26 @@ impl CubeError {
                 format!("The table has {found} rows. It needs {need}.")
             }
             CubeError::NotANumber(line) => format!("Line {line} is not three numbers."),
+            CubeError::BadDomain => "The input range is not valid.".into(),
             CubeError::Only1d => "A 1D LUT is not supported.".into(),
         }
     }
 }
 
+/// `N` finite numbers and nothing more.
+fn numbers<const N: usize>(text: &str) -> Option<[f32; N]> {
+    let mut parts = text.split_whitespace();
+    let mut out = [0.0f32; N];
+    for v in &mut out {
+        *v = parts.next()?.parse().ok().filter(|v: &f32| v.is_finite())?;
+    }
+    parts.next().is_none().then_some(out)
+}
+
 pub fn parse_cube(text: &str) -> Result<Cube, CubeError> {
+    // Windows editors put a byte order mark first.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut domain = UNIT_DOMAIN;
     let mut title = None;
     let mut size: Option<usize> = None;
     let mut table: Vec<[f32; 3]> = Vec::new();
@@ -52,19 +72,7 @@ pub fn parse_cube(text: &str) -> Result<Cube, CubeError> {
         }
         let first = line.chars().next().unwrap_or(' ');
         if first.is_ascii_digit() || matches!(first, '-' | '+' | '.') {
-            let mut row = [0.0f32; 3];
-            let mut parts = line.split_whitespace();
-            for v in &mut row {
-                *v = parts
-                    .next()
-                    .and_then(|p| p.parse::<f32>().ok())
-                    .filter(|v| v.is_finite())
-                    .ok_or(CubeError::NotANumber(i + 1))?;
-            }
-            if parts.next().is_some() {
-                return Err(CubeError::NotANumber(i + 1));
-            }
-            table.push(row);
+            table.push(numbers(line).ok_or(CubeError::NotANumber(i + 1))?);
             continue;
         }
         let (key, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
@@ -80,22 +88,39 @@ pub fn parse_cube(text: &str) -> Result<Cube, CubeError> {
                 );
             }
             "LUT_1D_SIZE" => return Err(CubeError::Only1d),
-            // DOMAIN_MIN, DOMAIN_MAX and the keywords of other writers do not change the table.
-            _ if key.chars().all(|c| c.is_ascii_uppercase() || c == '_') => {}
+            "DOMAIN_MIN" => domain[0] = numbers(rest).ok_or(CubeError::BadDomain)?,
+            "DOMAIN_MAX" => domain[1] = numbers(rest).ok_or(CubeError::BadDomain)?,
+            "LUT_3D_INPUT_RANGE" => {
+                let [min, max] = numbers(rest).ok_or(CubeError::BadDomain)?;
+                domain = [[min; 3], [max; 3]];
+            }
+            // The keywords of other writers do not change the table.
+            _ if key
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') => {}
             // Text that is not a keyword and not a number is a damaged row.
             _ => return Err(CubeError::NotANumber(i + 1)),
         }
     }
     let size = size.ok_or(CubeError::MissingSize)?;
+    if (0..3).any(|i| domain[0][i] >= domain[1][i]) {
+        return Err(CubeError::BadDomain);
+    }
     let need = size * size * size;
     if table.len() != need {
         return Err(CubeError::WrongRowCount(table.len(), need));
     }
-    Ok(Cube { title, size, table })
+    Ok(Cube {
+        title,
+        size,
+        domain,
+        table,
+    })
 }
 
 impl Cube {
-    /// The text of a .cube file.
+    /// The text of a .cube file, in the form that FFmpeg's `lut3d` filter reads: the domain comes
+    /// after the size, and there is no other keyword.
     pub fn to_text(&self) -> String {
         use std::fmt::Write;
         let mut out = String::with_capacity(self.table.len() * 24 + 64);
@@ -103,8 +128,13 @@ impl Cube {
             let _ = writeln!(out, "TITLE \"{t}\"");
         }
         let _ = writeln!(out, "LUT_3D_SIZE {}", self.size);
+        if self.domain != UNIT_DOMAIN {
+            for (key, [r, g, b]) in ["DOMAIN_MIN", "DOMAIN_MAX"].iter().zip(&self.domain) {
+                let _ = writeln!(out, "{key} {r} {g} {b}");
+            }
+        }
         for [r, g, b] in &self.table {
-            let _ = writeln!(out, "{r:.6} {g:.6} {b:.6}");
+            let _ = writeln!(out, "{r} {g} {b}");
         }
         out
     }
@@ -171,15 +201,16 @@ impl Transform {
                     (y - 0.125) / 5.6
                 }
             }
-            // Canon Log 3.
+            // Canon Log 3. Its formula gives light with 1.0 as 90% reflectance.
             Transform::CLog3 => {
-                if y < 0.097_465_47 {
+                let light = if y < 0.097_465_47 {
                     -(10f64.powf((0.127_839_01 - y) / 0.367_268_45) - 1.0) / 14.983_25
                 } else if y <= 0.152_778_89 {
                     (y - 0.125_122_19) / 1.975_479_8
                 } else {
                     (10f64.powf((y - 0.122_405_37) / 0.367_268_45) - 1.0) / 14.983_25
-                }
+                };
+                light * CLOG3_WHITE
             }
         };
         x as f32
@@ -212,6 +243,7 @@ impl Transform {
                 }
             }
             Transform::CLog3 => {
+                let x = x / CLOG3_WHITE;
                 if x < -0.014 {
                     -0.367_268_45 * (1.0 - 14.983_25 * x).log10() + 0.127_839_01
                 } else if x <= 0.014 {
@@ -248,10 +280,14 @@ impl Transform {
         Cube {
             title: Some(format!("{} to Rec.709", self.id())),
             size,
+            domain: UNIT_DOMAIN,
             table,
         }
     }
 }
+
+/// The reflectance that Canon Log 3 counts as 1.0.
+const CLOG3_WHITE: f64 = 0.9;
 
 /// cut, a, b, c, d, e, f of ARRI LogC3 at EI 800.
 const LOGC3: (f64, f64, f64, f64, f64, f64, f64) = (

@@ -215,10 +215,13 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             }
             let mut zoom = graph::zoom_of(ui.ctx(), Tab::File, owner);
             let seconds = m.bit_rate_graph.iter().map(Vec::len).max().unwrap_or(0) as f64;
-            // A scan in progress gives the first seconds only. The axis keeps the whole file.
-            let duration = match &cx.vm.job {
-                Job::Running { percent } if *percent > 0.0 => seconds * 100.0 / *percent as f64,
-                _ => seconds,
+            // The scan counts from IN of its range, and the axis is the whole file.
+            let start_s = cx.vm.analyzed_range.map_or(0.0, |(start, _)| start);
+            let file = cx.vm.transport.duration;
+            let duration = if file.is_finite() && file > 0.0 {
+                file
+            } else {
+                start_s + seconds
             };
             let names: Vec<String> = (1..=m.bit_rate_graph.len())
                 .map(labels::track_name)
@@ -233,7 +236,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
                         .zip(&names)
                         .map(|(values, name)| graph::Line {
                             name: name.clone(),
-                            start_s: 0.0,
+                            start_s,
                             step_s: 1.0,
                             values,
                             thinned: false,

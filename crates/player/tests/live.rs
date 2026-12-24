@@ -266,7 +266,10 @@ fn live_open_microphone() {
     let _g = serial();
     let devices = anyplay_capture::list_devices().unwrap();
     if devices.audio_permission != Permission::Granted {
-        eprintln!("SKIP: audio permission is {:?}", devices.audio_permission);
+        skip(
+            "live_open_microphone",
+            &format!("audio permission is {:?}", devices.audio_permission),
+        );
         return;
     }
     let Some((i, mic)) = devices
@@ -275,7 +278,7 @@ fn live_open_microphone() {
         .enumerate()
         .find(|(_, a)| a.name.contains("Microphone"))
     else {
-        eprintln!("SKIP: no microphone");
+        skip("live_open_microphone", "no microphone");
         return;
     };
     let r = LiveRequest::new(

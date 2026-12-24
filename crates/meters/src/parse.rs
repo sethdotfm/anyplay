@@ -9,6 +9,11 @@ pub const MAX_CHANNELS: usize = 32;
 /// A line longer than this is damaged. It bounds memory when the stream has no newlines.
 const MAX_LINE: usize = 4096;
 
+/// The mark after the last value of a record. Over UDP it completes the record at once.
+pub(crate) const END_KEY: &str = "anyplay.end";
+/// Text after the mark that only fills a datagram.
+pub(crate) const FILL_KEY: &str = "anyplay.fill";
+
 /// Which `ebur128` stage a record came from. The text has no marker, so the reader that owns the
 /// socket knows the source and gives it to the parser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -172,8 +177,8 @@ impl TapParser {
         self.stats
     }
 
-    /// Feeds bytes. `sink` runs for each frame that a later header has completed, so the newest
-    /// frame waits for the next header or for `finish`.
+    /// Feeds bytes. `sink` runs for each frame that its end mark or a later header has completed,
+    /// so without a mark the newest frame waits for the next header or for `finish`.
     pub fn feed(&mut self, bytes: &[u8], mut sink: impl FnMut(&TapFrame)) {
         for &b in bytes {
             if b != b'\n' {
@@ -252,6 +257,16 @@ impl TapParser {
                 }
             }
             return;
+        }
+        match line.split_once('=') {
+            Some((END_KEY, _)) => {
+                if let Some(done) = self.current.take() {
+                    self.emit(done, sink);
+                }
+                return;
+            }
+            Some((FILL_KEY, _)) => return,
+            _ => {}
         }
         let Some(frame) = self.current.as_mut() else {
             self.stats.skipped += 1;
@@ -527,6 +542,27 @@ mod tests {
     }
 
     #[test]
+    fn line_with_no_end_does_not_grow_the_buffer() {
+        let mut p = TapParser::new();
+        for _ in 0..256 {
+            p.feed(&[b'x'; MAX_LINE], |_| {});
+        }
+        assert!(p.line.capacity() <= 2 * MAX_LINE, "{}", p.line.capacity());
+        // An oversize line is dropped as a whole, even when its start is a good key.
+        let mut p = TapParser::new();
+        p.feed(
+            b"frame:0 pts:0 pts_time:0\nlavfi.astats.1.Peak_level=-1",
+            |_| {},
+        );
+        p.feed(&[b'0'; MAX_LINE], |_| {});
+        let mut out = vec![];
+        p.feed(b"\nlavfi.astats.2.Peak_level=-2\n", |f| out.push(*f));
+        p.finish(|f| out.push(*f));
+        assert_eq!(out[0].channels()[0].peak_db, f32::NEG_INFINITY);
+        assert_eq!(out[0].channels()[1].peak_db, -2.0);
+    }
+
+    #[test]
     fn tap_parse_counts_lost_frames_and_handles_crlf() {
         let text = "frame:4 pts:0 pts_time:0.1\r\nlavfi.astats.1.Peak_level=-1\r\n\
                     frame:7 pts:0 pts_time:0.2\r\nlavfi.astats.1.Peak_level=-2\r\n";
@@ -536,6 +572,33 @@ mod tests {
         assert_eq!(frames[0].channels()[0].peak_db, -1.0);
         assert_eq!(p.stats().frames_lost, 2);
         assert_eq!(p.stats().frames, 2);
+    }
+
+    #[test]
+    fn channel_32_is_read_and_channel_33_is_not() {
+        let mut p = TapParser::new();
+        let text = "frame:0 pts:0 pts_time:0\nlavfi.astats.32.Peak_level=-4\n\
+                    lavfi.astats.33.Peak_level=-5\n";
+        let frames = parse_all(&mut p, text);
+        assert_eq!(frames[0].channels().len(), 32);
+        assert_eq!(frames[0].channels()[31].peak_db, -4.0);
+        assert_eq!(p.stats().skipped, 1);
+    }
+
+    #[test]
+    fn the_end_mark_completes_a_record_at_once() {
+        let mut p = TapParser::new();
+        let mut out = vec![];
+        p.feed(
+            b"frame:0 pts:0 pts_time:0.5\nlavfi.astats.1.Peak_level=-1\nanyplay.end=1\nanyplay.fill=00",
+            |f| out.push(*f),
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].channels()[0].peak_db, -1.0);
+        p.feed(b"00\nframe:1 pts:9 pts_time:0.6\n", |f| out.push(*f));
+        p.finish(|f| out.push(*f));
+        assert_eq!(out.len(), 2);
+        assert_eq!(p.stats().skipped, 0);
     }
 
     #[test]

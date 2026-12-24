@@ -20,6 +20,7 @@ fn ndi_timecode_becomes_smpte_at_the_source_rate() {
     // 10:00:00 plus half a second at 25 fps is frame 12.
     let t = 10 * 3600 * SECOND + SECOND / 2;
     assert_eq!(to_smpte(t, 25, 1), Some(tc(10, 0, 0, 12, false)));
+    assert_eq!(to_smpte(0, 25, 1), Some(tc(0, 0, 0, 0, false)));
     // A day and one second wraps to 00:00:01:00.
     assert_eq!(
         to_smpte(24 * 3600 * SECOND + SECOND, 50, 1),

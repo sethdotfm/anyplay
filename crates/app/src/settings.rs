@@ -1,5 +1,5 @@
 //! The settings of SPEC 7.12 and the camera memory, in one small JSON file in the folder of
-//! SPEC 13.1. A missing or damaged file gives the defaults.
+//! SPEC 13.1. A missing or damaged file gives the defaults, and a save keeps a copy of a damaged one.
 
 use crate::live::Memory;
 use crate::session::{Factory, Player};
@@ -16,10 +16,12 @@ use anyplay_ui::model::{
     parse_hex_color,
 };
 use anyplay_ui::theme::ThemeSetting;
+use anyplay_ui::workspace::Workspace;
 use serde_json::{Map, Value, json};
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
@@ -48,6 +50,8 @@ pub struct Settings {
     pub ballistics: Ballistics,
     /// The meter section height in whole pixels. `None` is the shared default; the window clamps it.
     pub meter_height: Option<u32>,
+    /// Where each unit is, as `workspace::to_json` writes it. `None` is the default layout.
+    pub workspace: Option<Value>,
     /// INSTALL DECKLINK PLUGIN is checked. The plugin installs and runs only while it is.
     pub decklink: bool,
     /// The DeckLink output and mode as `<device id>/<mode id>`. `None` is NO OUTPUT. A card that
@@ -352,6 +356,7 @@ impl Settings {
                 .and_then(Value::as_u64)
                 .filter(|h| (1..=RIGHT_WIDTH_LIMIT).contains(h))
                 .map(|h| h as u32),
+            workspace: own.get("workspace").filter(|w| w.is_object()).cloned(),
             loudness_target: v
                 .get("loudness_target")
                 .and_then(Value::as_str)
@@ -423,6 +428,7 @@ impl Settings {
             "audio_output": self.audio_output,
             "right_width": self.right_width,
             "meter_height": self.meter_height,
+            "workspace": self.workspace,
             "decklink": self.decklink,
             "output": self.output,
             "ndi": self.ndi,
@@ -660,11 +666,12 @@ pub const LUTS_DIR: &str = "LUTs";
 const COMPUTERS: &str = "computers";
 const SETTINGS_VERSION: u64 = 2;
 /// The keys of a computer's section. A version 1 file has them at the top level.
-const OWN_KEYS: [&str; 9] = [
+const OWN_KEYS: [&str; 10] = [
     "hardware_decode",
     "audio_output",
     "right_width",
     "meter_height",
+    "workspace",
     "decklink",
     "output",
     "ndi",
@@ -779,6 +786,9 @@ fn computer_id() -> String {
     }
 }
 
+/// How long a save waits for the save of another window. It runs on the window thread.
+const LOCK_WAIT: Duration = Duration::from_millis(500);
+
 /// The file, and the rule for when it is written.
 pub struct Store {
     path: PathBuf,
@@ -814,11 +824,21 @@ impl Store {
         &self.path
     }
 
+    /// Where a save puts a damaged file.
+    fn damaged_path(&self) -> PathBuf {
+        self.path.with_extension("json.bad")
+    }
+
     pub fn load(&self) -> (Settings, Memory) {
-        let v = Value::Object(self.read().unwrap_or_default());
-        let own = self.own(&v);
+        self.parse(&Value::Object(
+            self.read().ok().flatten().unwrap_or_default(),
+        ))
+    }
+
+    fn parse(&self, v: &Value) -> (Settings, Memory) {
+        let own = self.own(v);
         (
-            Settings::from_json(&v, own),
+            Settings::from_json(v, own),
             own.get("live").map(Memory::from_json).unwrap_or_default(),
         )
     }
@@ -831,35 +851,91 @@ impl Store {
             .unwrap_or(v)
     }
 
-    /// A missing or damaged file is empty. A file that is there but cannot be read is an error,
-    /// so a save never replaces what it did not see.
-    fn read(&self) -> io::Result<Map<String, Value>> {
+    /// A missing or empty file has no values, and a damaged one is `None`. A file that is there
+    /// but cannot be read is an error, so a save never replaces what it did not see.
+    fn read(&self) -> io::Result<Option<Map<String, Value>>> {
         let bytes = match std::fs::read(&self.path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Map::new()),
+            Ok(b) if !b.is_empty() => b,
+            Ok(_) => return Ok(Some(Map::new())),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Some(Map::new())),
             Err(e) => return Err(e),
         };
         Ok(match serde_json::from_slice(&bytes) {
-            Ok(Value::Object(o)) => o,
-            _ => Map::new(),
+            Ok(Value::Object(o)) => Some(o),
+            _ => None,
         })
     }
 
-    /// The slots in the file now. `None` when the file is missing or damaged.
-    fn saved_lut_slots(&self) -> Option<[Option<String>; 4]> {
-        let text = std::fs::read_to_string(&self.path).ok()?;
-        let v = serde_json::from_str::<Value>(&text).ok()?;
-        v.is_object()
-            .then(|| lut_slots_from_json(v.get("lut_slots")))
+    /// Hold it from the read of the file to its write, so that windows save one after the other.
+    /// `None` after `LOCK_WAIT`, with no folder yet (an empty one would win at the next start), in
+    /// a read-only folder and on a drive with no locks: the save then goes on without it. The
+    /// system frees the lock of a window that crashed, so the empty file can stay.
+    fn lock(&self) -> Option<std::fs::File> {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.path.with_extension("json.lock"))
+            .ok()?;
+        let end = Instant::now() + LOCK_WAIT;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Some(file),
+                Err(std::fs::TryLockError::WouldBlock) if Instant::now() < end => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => return None,
+            }
+        }
+    }
+
+    /// What the file holds now. `None` when it is missing or damaged, so its defaults do not
+    /// count as a choice of the operator.
+    fn load_present(&self) -> Option<(Settings, Memory)> {
+        let file = self.read().ok().flatten().filter(|f| !f.is_empty())?;
+        Some(self.parse(&Value::Object(file)))
+    }
+
+    /// As `save`, but a value that is the same as in `saved` stays as another window wrote it.
+    fn save_changes(
+        &self,
+        saved: &(Settings, Memory),
+        settings: &Settings,
+        memory: &Memory,
+    ) -> io::Result<()> {
+        let Some((disk, disk_memory)) = self.load_present() else {
+            return self.save(settings, memory);
+        };
+        let mut shared = disk.shared_json();
+        apply_changes(&mut shared, &saved.0.shared_json(), settings.shared_json());
+        let mut own = disk.own_json(&disk_memory);
+        apply_changes(
+            &mut own,
+            &saved.0.own_json(&saved.1),
+            settings.own_json(memory),
+        );
+        self.write(shared, own)
     }
 
     /// Changes only what this version knows: another version's keys and words and the other
     /// computers' sections stay. Writes a temporary file beside the target and renames it, so a
     /// reader or a crash never sees half a file.
     pub fn save(&self, settings: &Settings, memory: &Memory) -> io::Result<()> {
-        let mut disk = Value::Object(self.read()?);
+        self.write(settings.shared_json(), settings.own_json(memory))
+    }
+
+    fn write(&self, shared: Value, own_values: Value) -> io::Result<()> {
+        let values = match self.read()? {
+            Some(v) => v,
+            // It can hold the settings of other computers, and a person can repair it.
+            None => {
+                std::fs::rename(&self.path, self.damaged_path())?;
+                Map::new()
+            }
+        };
+        let mut disk = Value::Object(values);
         let read_as = Settings::from_json(&disk, self.own(&disk)).shared_json();
-        merge(&mut disk, &read_as, settings.shared_json());
+        merge(&mut disk, &read_as, shared);
         let mut file = object(disk);
         for k in OWN_KEYS {
             file.remove(k);
@@ -874,7 +950,7 @@ impl Store {
             .remove(&self.computer)
             .map(object)
             .unwrap_or_default();
-        own.extend(object(settings.own_json(memory)));
+        own.extend(object(own_values));
         computers.insert(self.computer.clone(), own.into());
         file.insert(COMPUTERS.into(), computers.into());
 
@@ -882,8 +958,17 @@ impl Store {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = self.path.with_extension("json.tmp");
-        let result = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &self.path));
+        // The process id, because another window can save in the same moment.
+        let tmp = self
+            .path
+            .with_extension(format!("json.{}.tmp", std::process::id()));
+        let result = std::fs::File::create(&tmp)
+            .and_then(|mut f| {
+                f.write_all(text.as_bytes())?;
+                // Without it, a drive that is pulled out can keep the new name and no content.
+                f.sync_all()
+            })
+            .and_then(|()| std::fs::rename(&tmp, &self.path));
         if result.is_err() {
             let _ = std::fs::remove_file(&tmp);
         }
@@ -911,6 +996,25 @@ fn merge(disk: &mut Value, read_as: &Value, new: Value) {
     }
 }
 
+/// Puts into `disk` each value of `new` that is not the same as in `saved`. The workspace is one
+/// value: half of one layout and half of another is no layout.
+fn apply_changes(disk: &mut Value, saved: &Value, new: Value) {
+    match (disk, new) {
+        (Value::Object(disk), Value::Object(new)) => {
+            for (k, v) in new {
+                match disk.get_mut(&k) {
+                    _ if saved.get(&k) == Some(&v) => {}
+                    Some(old) if k != "workspace" => apply_changes(old, &saved[&k], v),
+                    _ => {
+                        disk.insert(k, v);
+                    }
+                }
+            }
+        }
+        (disk, new) => *disk = new,
+    }
+}
+
 fn object(v: Value) -> Map<String, Value> {
     match v {
         Value::Object(o) => o,
@@ -918,12 +1022,13 @@ fn object(v: Value) -> Map<String, Value> {
     }
 }
 
-/// The settings in use, and the one rule for the file: it is written when the sheet closes after
-/// a change, when a camera pairing changes, and when a drag of the right column ends with a new
-/// width. Nothing else writes it.
+/// The settings in use, and the one rule for the file: a change writes it at once, and only what
+/// this window changed (ADR 0007).
 pub struct Persist {
     store: Option<Store>,
     pub settings: Settings,
+    /// What this window last read or wrote. The difference to `settings` is what it changed.
+    saved: (Settings, Memory),
     dirty: bool,
     save_failed: bool,
     /// The portable folder in use or to make (`portable_target`).
@@ -938,6 +1043,7 @@ impl Persist {
         (
             Self {
                 store,
+                saved: (settings.clone(), memory.clone()),
                 settings,
                 dirty: false,
                 save_failed: false,
@@ -979,9 +1085,15 @@ impl Persist {
         let (Some(store), Some(target)) = (&self.store, &self.portable) else {
             return Ok(());
         };
-        let result = copy_to_portable(store, target, &self.settings, memory);
+        let result = copy_to_portable(store, target, &self.saved, &self.settings, memory);
         self.portable_failed = result.is_err();
         self.store = Some(result?);
+        // The folder can be there from another window, with other slots in it.
+        self.reload_lut_slots();
+        if self.settings != self.saved.0 {
+            let _lock = self.lock();
+            self.write(memory);
+        }
         self.dirty = false;
         Ok(())
     }
@@ -1030,23 +1142,36 @@ impl Persist {
         }
     }
 
+    /// The UI sends this once for each change of the layout, so it writes at once.
+    pub fn set_workspace(&mut self, workspace: &Workspace, memory: &Memory) {
+        let workspace = crate::workspace::to_json(workspace);
+        if self.settings.workspace != workspace {
+            self.settings.workspace = workspace;
+            self.save(memory);
+        }
+    }
+
     /// OPEN STREAM ran: the URL goes to the top of the list, without its secrets.
     pub fn stream_opened(&mut self, spec: &StreamSpec, memory: &Memory) {
+        let _lock = self.lock();
+        self.reload_recent();
         let mut recent = RecentUrls::from_saved(self.settings.recent_streams.clone());
         recent.push(spec);
         let urls = recent.urls().to_vec();
         if urls != self.settings.recent_streams {
             self.settings.recent_streams = urls;
-            self.save(memory);
+            self.save_locked(memory);
         }
     }
 
     /// A file opened: it goes to the top of the recent list.
     pub fn file_opened(&mut self, path: &Path, memory: &Memory) {
+        let _lock = self.lock();
+        self.reload_recent();
         let list = push_recent_file(&self.settings.recent_files, &path.display().to_string());
         if list != self.settings.recent_files {
             self.settings.recent_files = list;
-            self.save(memory);
+            self.save_locked(memory);
         }
     }
 
@@ -1062,10 +1187,31 @@ impl Persist {
         })
     }
 
-    /// Takes the slots that another window saved.
+    /// Takes the slots that another window saved. Slots that this window could not save stay.
     pub fn reload_lut_slots(&mut self) {
-        if let Some(slots) = self.store.as_ref().and_then(Store::saved_lut_slots) {
-            self.settings.lut_slots = slots;
+        if self.settings.lut_slots != self.saved.0.lut_slots {
+            return;
+        }
+        if let Some((disk, _)) = self.store.as_ref().and_then(Store::load_present) {
+            self.settings.lut_slots = disk.lut_slots.clone();
+            self.saved.0.lut_slots = disk.lut_slots;
+        }
+    }
+
+    /// Takes the recent lists that another window saved. A list that this window could not save
+    /// stays.
+    fn reload_recent(&mut self) {
+        let Some((disk, _)) = self.store.as_ref().and_then(Store::load_present) else {
+            return;
+        };
+        let (now, saved) = (&mut self.settings, &mut self.saved.0);
+        if now.recent_files == saved.recent_files {
+            now.recent_files = disk.recent_files.clone();
+            saved.recent_files = disk.recent_files;
+        }
+        if now.recent_streams == saved.recent_streams {
+            now.recent_streams = disk.recent_streams.clone();
+            saved.recent_streams = disk.recent_streams;
         }
     }
 
@@ -1083,6 +1229,7 @@ impl Persist {
         });
         if self.settings.lut_slots != saved {
             self.settings.lut_slots = saved;
+            let _lock = self.lock();
             self.write(memory);
         }
     }
@@ -1096,17 +1243,30 @@ impl Persist {
         self.save(memory);
     }
 
-    /// Each window has its own copy of the settings, and opening a file saves them all. The slots
-    /// come from the file, so an older window does not undo a REPLACE in a newer one.
+    fn lock(&self) -> Option<std::fs::File> {
+        self.store.as_ref()?.lock()
+    }
+
     fn save(&mut self, memory: &Memory) {
+        let _lock = self.lock();
+        self.save_locked(memory);
+    }
+
+    /// The caller has the lock: a second one in the same process would wait for the first.
+    /// The slots come from the file, so the next REPLACE in this window keeps the slots that
+    /// another one replaced.
+    fn save_locked(&mut self, memory: &Memory) {
         self.reload_lut_slots();
         self.write(memory);
     }
 
     fn write(&mut self, memory: &Memory) {
         let Some(store) = &self.store else { return };
-        match store.save(&self.settings, memory) {
-            Ok(()) => self.dirty = false,
+        match store.save_changes(&self.saved, &self.settings, memory) {
+            Ok(()) => {
+                self.saved = (self.settings.clone(), memory.clone());
+                self.dirty = false;
+            }
             Err(e) => {
                 self.save_failed = true;
                 eprintln!("settings: cannot save {}: {e}", store.path().display());
@@ -1118,6 +1278,7 @@ impl Persist {
 fn copy_to_portable(
     from: &Store,
     dir: &Path,
+    saved: &(Settings, Memory),
     settings: &Settings,
     memory: &Memory,
 ) -> io::Result<Store> {
@@ -1131,8 +1292,14 @@ fn copy_to_portable(
     if to.path().is_file() {
         return Ok(to);
     }
-    let fill = || {
-        let luts = dir.join(LUTS_DIR);
+    let luts = dir.join(LUTS_DIR);
+    let luts_made = !luts.exists();
+    // Each file that this call adds, noted before the copy: a failed copy can leave a part.
+    let mut added: Vec<PathBuf> = [to.path().to_owned(), to.damaged_path()]
+        .into_iter()
+        .filter(|p| !p.exists())
+        .collect();
+    let mut fill = || {
         std::fs::create_dir_all(&luts)?;
         for file in from
             .luts_dir()
@@ -1141,6 +1308,7 @@ fn copy_to_portable(
         {
             let copy = luts.join(file.file_name().unwrap_or_default());
             if !copy.exists() {
+                added.push(copy.clone());
                 std::fs::copy(&file, copy)?;
             }
         }
@@ -1148,11 +1316,18 @@ fn copy_to_portable(
         if from.path().is_file() {
             std::fs::copy(from.path(), to.path())?;
         }
-        to.save(settings, memory)
+        to.save_changes(saved, settings, memory)
     };
     if let Err(e) = fill() {
         if made {
             let _ = std::fs::remove_dir_all(dir);
+        } else {
+            for file in &added {
+                let _ = std::fs::remove_file(file);
+            }
+            if luts_made {
+                let _ = std::fs::remove_dir(&luts);
+            }
         }
         return Err(e);
     }

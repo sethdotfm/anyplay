@@ -124,3 +124,44 @@ fn bbox_output_unions_to_the_active_picture() {
     // A black frame gives no bbox keys, and all black gives no rectangle.
     assert_eq!(parse_bbox("frame:0    pts:0       pts_time:0\n"), None);
 }
+
+#[test]
+fn aspect_conflict_starts_past_one_percent() {
+    let mut v = video("square_hd");
+    v.sample_aspect_ratio = None;
+    v.display_aspect_ratio = Some(Rational { num: 16, den: 9 });
+    // 853 x 480 is 16:9 to the nearest pixel.
+    (v.width, v.height) = (Some(853), Some(480));
+    assert!(!aspect_conflict(&v));
+    // 1.85:1 is 4% wider than 16:9.
+    (v.width, v.height) = (Some(1998), Some(1080));
+    assert!(aspect_conflict(&v));
+}
+
+#[test]
+fn zero_sample_aspect_means_square_pixels() {
+    let zero = Some(Rational { num: 0, den: 1 });
+    assert_eq!(display_aspect(640, 480, zero), Some(640.0 / 480.0));
+    assert_eq!(display_aspect(0, 480, None), None);
+    assert_eq!(display_aspect(640, 0, None), None);
+}
+
+#[test]
+fn pillar_bars_keep_left_and_right_apart() {
+    let picture = CropRect {
+        width: 1400,
+        height: 1080,
+        x: 240,
+        y: 0,
+    };
+    let b = bars(1920, 1080, picture);
+    assert_eq!((b.left, b.right, b.top, b.bottom), (240, 280, 0, 0));
+    assert!(!b.is_none());
+    let full = CropRect {
+        width: 1920,
+        height: 1080,
+        x: 0,
+        y: 0,
+    };
+    assert!(bars(1920, 1080, full).is_none());
+}

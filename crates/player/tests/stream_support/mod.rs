@@ -5,7 +5,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -51,6 +51,26 @@ impl Drop for Sender {
 
 impl Sender {
     pub fn stop(self) {}
+
+    /// Freezes the sender with its connection open, as a sender with no data does.
+    #[cfg(unix)]
+    pub fn pause(&self) {
+        self.signal("-STOP");
+    }
+
+    #[cfg(unix)]
+    pub fn resume(&self) {
+        self.signal("-CONT");
+    }
+
+    #[cfg(unix)]
+    fn signal(&self, signal: &str) {
+        let ok = Command::new("kill")
+            .args([signal, &self.0.id().to_string()])
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(ok, "kill {signal}");
+    }
 }
 
 /// Test pattern and a 1 kHz tone, H.264 and AAC (every container here carries them), at real
@@ -105,7 +125,88 @@ pub fn send(output: &[&str], seconds: u32) -> Sender {
     Sender(child)
 }
 
-/// One RTSP client at a time; the media is one MP2T track that FFmpeg sends as RTP to
+/// A bad network between a receiver and an SRT sender on `to`: it carries the datagrams of both
+/// and drops one data packet of 20 on the way to the receiver.
+pub struct LossyRelay {
+    pub port: u16,
+    dropped: Arc<AtomicU32>,
+    stop: Arc<AtomicBool>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl LossyRelay {
+    pub fn start(to: u16) -> LossyRelay {
+        // One socket for each side, so the sender's datagrams are known by where they arrive.
+        let near = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let far = UdpSocket::bind("127.0.0.1:0").unwrap();
+        far.connect(("127.0.0.1", to)).unwrap();
+        let port = near.local_addr().unwrap().port();
+        for s in [&near, &far] {
+            s.set_read_timeout(Some(Duration::from_millis(100)))
+                .unwrap();
+        }
+        let dropped = Arc::new(AtomicU32::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let receiver = Arc::new(Mutex::new(None));
+        // A thread for each direction, so neither waits for the read timeout of the other.
+        let up = {
+            let (near, far) = (near.try_clone().unwrap(), far.try_clone().unwrap());
+            let (receiver, stop) = (receiver.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 2048];
+                while !stop.load(Ordering::SeqCst) {
+                    let Ok((n, from)) = near.recv_from(&mut buf) else {
+                        continue;
+                    };
+                    *receiver.lock().unwrap() = Some(from);
+                    let _ = far.send(&buf[..n]);
+                }
+            })
+        };
+        let down = {
+            let (dropped, stop) = (dropped.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 2048];
+                let mut data = 0u32;
+                while !stop.load(Ordering::SeqCst) {
+                    let Ok(n) = far.recv(&mut buf) else { continue };
+                    // The first bit of an SRT packet is 0 for data and 1 for control.
+                    if buf[0] & 0x80 == 0 {
+                        data += 1;
+                        if data.is_multiple_of(20) {
+                            dropped.fetch_add(1, Ordering::SeqCst);
+                            continue;
+                        }
+                    }
+                    if let Some(r) = *receiver.lock().unwrap() {
+                        let _ = near.send_to(&buf[..n], r);
+                    }
+                }
+            })
+        };
+        LossyRelay {
+            port,
+            dropped,
+            stop,
+            threads: vec![up, down],
+        }
+    }
+
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(Ordering::SeqCst).into()
+    }
+}
+
+impl Drop for LossyRelay {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        for t in self.threads.drain(..) {
+            let _ = t.join();
+        }
+    }
+}
+
+/// One RTSP client at a time; the media is one track (MP2T or H.264) that FFmpeg sends as RTP to
 /// `rtp_port`. Answers OPTIONS, DESCRIBE, SETUP (TCP interleaved or UDP), PLAY, TEARDOWN.
 pub struct RtspServer {
     pub port: u16,
@@ -114,8 +215,21 @@ pub struct RtspServer {
     thread: Option<JoinHandle<()>>,
 }
 
+const SDP_TS: &str = "m=video 0 RTP/AVP 33\r\na=rtpmap:33 MP2T/90000\r\n";
+const SDP_H264: &str =
+    "m=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\na=fmtp:96 packetization-mode=1\r\n";
+
 impl RtspServer {
     pub fn start() -> RtspServer {
+        Self::start_with(SDP_TS)
+    }
+
+    /// The track is plain H.264, as from a camera: FFmpeg sends it with `-an -f rtp`.
+    pub fn start_h264() -> RtspServer {
+        Self::start_with(SDP_H264)
+    }
+
+    fn start_with(media: &'static str) -> RtspServer {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -130,7 +244,7 @@ impl RtspServer {
                 match listener.accept() {
                     Ok((c, _)) => {
                         c.set_nonblocking(false).unwrap();
-                        serve(c, &rtp, port, &st);
+                        serve(c, &rtp, port, media, &st);
                     }
                     Err(_) => std::thread::sleep(Duration::from_millis(20)),
                 }
@@ -163,7 +277,7 @@ enum Out {
     Udp(UdpSocket, u16),
 }
 
-fn serve(conn: TcpStream, rtp: &UdpSocket, port: u16, stop: &AtomicBool) {
+fn serve(conn: TcpStream, rtp: &UdpSocket, port: u16, media: &str, stop: &AtomicBool) {
     conn.set_read_timeout(Some(Duration::from_millis(100)))
         .unwrap();
     let writer = Arc::new(Mutex::new(conn.try_clone().unwrap()));
@@ -239,7 +353,9 @@ fn serve(conn: TcpStream, rtp: &UdpSocket, port: u16, stop: &AtomicBool) {
                 reply += "Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN, GET_PARAMETER\r\n"
             }
             "DESCRIBE" => {
-                body = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=AnyPlay test\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=video 0 RTP/AVP 33\r\na=rtpmap:33 MP2T/90000\r\na=control:track0\r\n".into();
+                body = format!(
+                    "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=AnyPlay test\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n{media}a=control:track0\r\n"
+                );
                 reply += &format!(
                     "Content-Base: rtsp://127.0.0.1:{port}/live/\r\nContent-Type: application/sdp\r\n"
                 );

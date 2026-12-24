@@ -587,6 +587,22 @@ mod tests {
     }
 
     #[test]
+    fn a_camera_with_access_never_blames_the_audio_input() {
+        // The operator refused the audio input before, and now opens the camera alone.
+        let no_audio = perms(Permission::Granted, Permission::Denied);
+        for text in [
+            "Permission denied",
+            "Failed to create AV capture input device",
+        ] {
+            assert_eq!(
+                classify_open_failure("loading failed", &[line(text)], CAM, no_audio),
+                LiveError::Other("loading failed".into()),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
     fn live_options_for_low_latency() {
         for wanted in [
             CAM,

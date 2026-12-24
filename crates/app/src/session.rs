@@ -10,8 +10,8 @@ use crate::live::{self, Capture, Memory, Selection};
 use crate::measure::{HeaderProbe, Measure, NoTools, Tools, Wake};
 use crate::photo::{PhotoHeader, PhotoReader};
 use crate::stream::{StreamCtx, StreamStats};
-use crate::transport::{Cmd, TimeBase, TransportState, snap_rate};
-use anyplay_capture::{Camera, Devices, Media, Mode, Pending, Permission, Requester};
+use crate::transport::{Cmd, TimeBase, TransportState, file_rate, snap_rate};
+use anyplay_capture::{Camera, Devices, ListError, Media, Mode, Pending, Permission, Requester};
 use anyplay_meters::range::{Gated, RangeLoudness, Span};
 use anyplay_player::live::{LiveError, LiveRequest, Permissions};
 use anyplay_player::video_info::{LiveRate, VideoReport};
@@ -25,6 +25,7 @@ use anyplay_ui::model::{
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -66,6 +67,59 @@ const DECODE_FAIL_FRAMES: usize = 12;
 /// A file with no picture this long after the open fails, so it never waits with no message.
 /// Long enough for a slow share and an 8K intra frame.
 pub const NO_PICTURE_WAIT: Duration = Duration::from_secs(20);
+
+/// Seconds. A play that stops this close to the end, or to OUT, stopped where it should.
+const END_SLACK_S: f64 = 0.5;
+/// A read check reads this much from the place where play stopped: more than one large frame, so
+/// that it comes to the bytes that mpv could not read.
+const READ_CHECK_BYTES: u64 = 16 << 20;
+
+/// Reads a part of the open file on its own thread, because a lost share can hold the read. mpv
+/// takes a read error as the end of the file, so its events cannot tell the two apart.
+struct ReadCheck {
+    rx: Receiver<std::io::Result<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl ReadCheck {
+    /// `at` is the byte that mpv read last. Without it the read starts at `share` of the file.
+    fn start(file: PathBuf, at: Option<u64>, share: f64, wake: Option<Wake>) -> Self {
+        let (tx, rx) = channel();
+        let thread = std::thread::Builder::new()
+            .name("anyplay-read-check".into())
+            .spawn(move || {
+                let _ = tx.send(read_part(&file, at, share));
+                if let Some(w) = wake {
+                    w();
+                }
+            })
+            .ok();
+        Self { rx, thread }
+    }
+}
+
+fn read_part(file: &Path, at: Option<u64>, share: f64) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(file)?;
+    let at = match at {
+        Some(at) => at,
+        None => (f.metadata()?.len() as f64 * share) as u64,
+    };
+    f.seek(SeekFrom::Start(at))?;
+    std::io::copy(&mut f.take(READ_CHECK_BYTES), &mut std::io::sink()).map(|_| ())
+}
+
+/// What `Session::check_reading` knows about the open file.
+#[derive(Default)]
+struct Reading {
+    check: Option<ReadCheck>,
+    /// Something looked like a read error since the last check started.
+    doubt: bool,
+    /// Read faults of the player that a check has answered for.
+    faults: usize,
+    /// The playhead at the last poll, while a forward play ran.
+    forward_at: Option<f64>,
+}
 
 /// The help line for a reason. Reasons from mpv are its `mpv_error_string` texts.
 pub fn help_for(reason: &str) -> Option<&'static str> {
@@ -149,6 +203,8 @@ pub trait Player {
     fn tick(&mut self, _now: f64) -> bool {
         false
     }
+    /// The window shows no picture, so mpv drops frames that are no fault of this play.
+    fn set_hidden(&mut self, _hidden: bool) {}
     fn transport(&self) -> TransportState {
         TransportState::default()
     }
@@ -157,8 +213,16 @@ pub trait Player {
         None
     }
     fn audio_command(&mut self, _cmd: AudioCmd) {}
+    /// The sound goes to mpv's null output, because no device opened.
+    fn no_audio_output(&self) -> bool {
+        false
+    }
     /// The stream time of the audio that the meters show now. Live mode ties it to the clock.
     fn audio_pts(&self) -> Option<f64> {
+        None
+    }
+    /// The stream time where INTEGRATED and TRUE PEAK start. `None` while they count from the open.
+    fn loudness_from(&self) -> Option<f64> {
         None
     }
     /// The text of the cue on screen now, for the checks of the captions.
@@ -185,12 +249,24 @@ pub trait Player {
     fn faults(&self) -> Vec<PlayerFault> {
         Vec::new()
     }
+    /// The byte of the file that the player read last.
+    fn file_position(&self) -> Option<u64> {
+        None
+    }
     /// Frames per second of the loaded file, as mpv reports it.
     fn frame_rate(&self) -> Option<f64> {
         None
     }
     /// The header probe found an alpha plane. Hardware decode can drop it, so decode in software.
     fn keep_alpha(&mut self) {}
+    /// Seconds between two keyframes of the open file, for backward play. `None` when not known.
+    fn set_gop(&mut self, _seconds: Option<f64>) {}
+    /// Seconds of frame 0, so that a seek lands on the frame it names.
+    fn set_first_frame(&mut self, _seconds: f64) {}
+    /// Seconds of the container that are 0 on the player's clock. `None` when it does not say.
+    fn start_time(&self) -> Option<f64> {
+        None
+    }
     /// The LUT file for the picture, or none. The LUT is a view aid: only the picture changes.
     fn set_lut(&mut self, _path: Option<&std::path::Path>) {}
     /// Zoom (1 is fit) and the video point at the middle of the view, 0 to 1 on each axis.
@@ -236,10 +312,24 @@ struct Waiting {
     asked: Vec<(Media, Pending)>,
 }
 
+/// What opens once the second device list is in.
+enum Then {
+    Camera,
+    /// The audio input alone, after this failure of the video input.
+    AudioAlone(LiveError),
+}
+
+/// The device list just before an open, read on its own thread. Dropping it cancels the open.
+struct Listing {
+    list: Receiver<Result<Devices, ListError>>,
+    then: Then,
+}
+
 struct LiveCtx {
     capture: Arc<dyn Capture>,
     access: Arc<dyn Requester>,
     waiting: Option<Waiting>,
+    listing: Option<Listing>,
     factory: Option<LiveFactory>,
     /// As read when OPEN CAMERA ran or a selector opened: the bar's indexes point into it.
     devices: Devices,
@@ -251,7 +341,19 @@ struct LiveCtx {
     clock: LiveClock,
     /// The open network stream, across its reconnects.
     stream: Option<StreamCtx>,
+    /// The time of day of OPEN STREAM, and when that was.
+    stream_opened: Option<(f64, Instant)>,
     stream_factory: Option<StreamFactory>,
+}
+
+/// The longest keyframe interval of a scan in seconds: it bounds what an exact seek decodes. One
+/// frame for an all-intra file, `None` with fewer than two keyframes.
+fn gop_secs(v: &anyplay_probe::VideoScan) -> Option<f64> {
+    let frames = v.keyframe_interval?.max;
+    let (first, last) = (v.frame_times.first()?, v.frame_times.last()?);
+    let frame_s = (last - first) / (v.frame_times.len() as f64 - 1.0);
+    let secs = frames as f64 * frame_s;
+    (secs.is_finite() && secs > 0.0).then_some(secs)
 }
 
 pub struct Session {
@@ -267,6 +369,7 @@ pub struct Session {
     releasing: Vec<JoinHandle<()>>,
     /// What the timecode readout knows about the open file. Reset by each open.
     pub time: TimeBase,
+    first_shown: FirstShown,
     /// The mode row's state.
     pub audio: AudioState,
     tools: Arc<dyn Tools>,
@@ -294,6 +397,12 @@ pub struct Session {
     /// The lowest rate that plain forward play at 1x held while it was slow, and the file's
     /// rate. Kept until the next file, so a short recovery does not hide it.
     slow_decode: Option<(f64, f64)>,
+    reading: Reading,
+    /// The zoom and the center since the last open. A stream that reconnects gives them to its
+    /// new player.
+    framing: Option<(f64, (f64, f64))>,
+    /// Moves at each open by the operator, so the window sets its zoom back to fit.
+    open_count: u64,
     /// Moves when the probe, the photo facts or the open file change.
     file_generation: u64,
     /// Moves when anything `file_view` reads changes.
@@ -387,6 +496,17 @@ pub struct FileView {
     pub analyzed_track: Option<String>,
 }
 
+/// The header probe analyzes this much of the file. A picture that starts later has no start time
+/// of its own: ffprobe gives it the container's.
+const HEADER_REACH_S: f64 = 1.0;
+
+/// Where the player stands before the first transport command: on the first picture.
+#[derive(Default)]
+struct FirstShown {
+    at: Option<f64>,
+    moved: bool,
+}
+
 fn classify(path: &Path) -> Option<Failure> {
     match std::fs::metadata(path) {
         Ok(m) if m.is_dir() => Some(Failure::new(FailKind::CannotPlay, "this is a folder")),
@@ -418,6 +538,7 @@ impl Session {
             first_frame: None,
             releasing: Vec::new(),
             time: TimeBase::default(),
+            first_shown: FirstShown::default(),
             audio: AudioState::default(),
             tools,
             wake,
@@ -437,6 +558,7 @@ impl Session {
                 capture: Arc::new(live::SystemCapture),
                 access: Arc::new(live::NoAccess),
                 waiting: None,
+                listing: None,
                 factory: None,
                 devices: live::empty_devices(),
                 current: None,
@@ -444,9 +566,13 @@ impl Session {
                 video_fault: None,
                 clock: LiveClock::system(),
                 stream: None,
+                stream_opened: None,
                 stream_factory: None,
             },
             slow_decode: None,
+            reading: Reading::default(),
+            framing: None,
+            open_count: 0,
             file_generation: 0,
             generation: 0,
             view_cache: None,
@@ -533,7 +659,11 @@ impl Session {
             && !self.is_still()
             && let Some(p) = self.player.as_mut()
         {
+            self.first_shown.moved = true;
             p.command(cmd, now);
+            // A pause is not a stop that needs a check, and a play can end before the next poll.
+            let t = p.transport();
+            self.reading.forward_at = (t.playing && t.speed > 0.0).then_some(t.position);
         }
     }
 
@@ -546,6 +676,7 @@ impl Session {
 
     /// Zoom and pan of the picture. Takes effect on the next frame that mpv draws.
     pub fn set_framing(&mut self, zoom: f64, center: (f64, f64)) {
+        self.framing = Some((zoom, center));
         if let Some(p) = self.player.as_mut() {
             p.set_framing(zoom, center);
         }
@@ -591,6 +722,13 @@ impl Session {
         true
     }
 
+    /// Call before each `poll`, so that a new player knows it too.
+    pub fn set_hidden(&mut self, hidden: bool) {
+        if let Some(p) = self.player.as_mut() {
+            p.set_hidden(hidden);
+        }
+    }
+
     /// True when the meters moved, so the window should repaint soon.
     pub fn tick(&mut self, now: f64) -> bool {
         if matches!(
@@ -628,11 +766,26 @@ impl Session {
         if self.ballistics != Default::default() {
             player.audio_command(AudioCmd::SetBallistics(self.ballistics));
         }
+        // The GOP belongs to one file: not known until ANALYZE scans this one.
+        player.set_gop(None);
         // A new core starts at full volume.
         if self.volume_db != 0.0 {
             player.audio_command(AudioCmd::SetVolume(self.volume_db));
         }
+        if let Some((zoom, center)) = self.framing {
+            player.set_framing(zoom, center);
+        }
         self.player = Some(player);
+    }
+
+    pub fn open_count(&self) -> u64 {
+        self.open_count
+    }
+
+    /// The picture of a new open starts at fit (SPEC 7.1).
+    fn count_open(&mut self) {
+        self.open_count += 1;
+        self.framing = None;
     }
 
     pub fn toggle_solo(&mut self, n: usize) {
@@ -675,7 +828,9 @@ impl Session {
         self.send_monitor(monitor);
         self.audio.reset();
         self.drops.reset();
+        self.range_loudness = RangeLoudness::default();
         if let Some(p) = self.player.as_mut() {
+            p.audio_command(AudioCmd::RestartLoudness);
             p.audio_command(AudioCmd::Reset);
         }
     }
@@ -692,6 +847,9 @@ impl Session {
     /// The meters, the loudness cells and the audio faults for the view model.
     pub fn audio_view(&mut self, limit_dbtp: f32) -> AudioView {
         let mut view = self.meters_view(limit_dbtp);
+        if self.player.as_ref().is_some_and(|p| p.no_audio_output()) {
+            view.faults.push(Fault::new(FaultKind::NoAudioOutput));
+        }
         if !self.is_live() {
             view.audio.active_track = self.tracks.pick();
             view.audio.track_choices = self
@@ -780,6 +938,23 @@ impl Session {
                 from
             }
         });
+        // The player also starts to count at a change of the routes. The sound is not exactly at
+        // the playhead, so a start near the playhead's own keeps the time of the frame.
+        const SAME_START_S: f64 = 0.2;
+        // In live mode the first meter value ties the stream time to the clock.
+        let counted = (self.player.as_ref())
+            .filter(|p| !live || p.audio_pts().is_some())
+            .and_then(|p| p.loudness_from());
+        if let (None, Some(start), Some(from)) = (span, counted, view.loudness.counted_from) {
+            let start = if live {
+                self.live.clock.at_stream(start)
+            } else {
+                start
+            };
+            if (start - from).abs() > SAME_START_S {
+                view.loudness.counted_from = Some(start);
+            }
+        }
         view
     }
 
@@ -829,18 +1004,23 @@ impl Session {
     fn release(&mut self) {
         self.range.clear();
         self.live.waiting = None;
+        self.live.listing = None;
         self.live.clock.stop();
         self.opened_at = None;
         // Dropping the probe and the jobs kills their children and waits for them.
         let (header, measure) = (self.header.take(), self.measure.take());
+        // A read of a slow or lost share can take minutes, so the window does not wait for it.
         let photo_header = self.photo.header.take();
+        self.releasing
+            .extend(photo_header.and_then(PhotoHeader::into_thread));
+        let reading = std::mem::take(&mut self.reading);
+        self.releasing.extend(reading.check.and_then(|c| c.thread));
         let cues = std::mem::take(&mut self.cues);
         self.cues_asked = false;
         let player = self.player.take();
         let handle = crate::release::run(
             move || {
                 drop(header);
-                drop(photo_header);
                 drop(measure);
                 drop(cues);
             },
@@ -853,11 +1033,13 @@ impl Session {
     /// Opens `path`. An open session is released first.
     pub fn open(&mut self, path: &Path) {
         self.release();
+        self.count_open();
         self.captions = crate::captions::CaptionState::default();
         self.captions_sent = None;
         self.tracks = ActiveTracks::default();
         self.first_frame = None;
         self.time = TimeBase::default();
+        self.first_shown = FirstShown::default();
         self.audio.clear();
         self.forget_file();
         self.transient.clear();
@@ -956,8 +1138,71 @@ impl Session {
         true
     }
 
-    /// How long until `check_opening` must run again with no event, while a file opens.
+    /// A play that stops or wraps before its end, or a read fault, can be a file that cannot be
+    /// read any more, or a cut or damaged file. A read of the file tells which.
+    fn check_reading(&mut self) -> bool {
+        let State::Ready { path } = &self.state else {
+            return false;
+        };
+        let path = path.clone();
+        match self.reading.check.as_ref().map(|c| c.rx.try_recv()) {
+            None | Some(Err(TryRecvError::Empty)) => {}
+            Some(answer) => {
+                let check = self.reading.check.take();
+                self.releasing.extend(check.and_then(|c| c.thread));
+                if let Ok(Err(e)) = answer {
+                    self.fail(path, Failure::new(FailKind::CannotRead, e.to_string()));
+                    return true;
+                }
+            }
+        }
+        let Some(player) = self.player.as_ref() else {
+            return false;
+        };
+        let t = player.transport();
+        let read_faults = player
+            .faults()
+            .iter()
+            .filter(|f| f.kind == faults::PlayerFaultKind::Read)
+            .count();
+        let forward_at = (t.playing && t.speed > 0.0).then_some(t.position);
+        let before = std::mem::replace(&mut self.reading.forward_at, forward_at);
+        let stopped_early = before.is_some()
+            && !t.playing
+            && (t.duration <= 0.0 || t.position < t.duration - END_SLACK_S);
+        // With LOOP on, the transport goes to IN at the end of the file, wherever that comes.
+        let wrapped_early = match (before, forward_at, self.range.loop_bounds(t.duration)) {
+            (Some(from), Some(to), Some((_, out))) => {
+                to < from - END_SLACK_S && from < out - END_SLACK_S
+            }
+            _ => false,
+        };
+        self.reading.doubt |= stopped_early || wrapped_early || read_faults > self.reading.faults;
+        self.reading.faults = read_faults;
+        if self.reading.doubt && self.reading.check.is_none() {
+            self.reading.doubt = false;
+            let at = before.unwrap_or(t.position);
+            let share = if t.duration > 0.0 {
+                (at / t.duration).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            self.reading.check = Some(ReadCheck::start(
+                path,
+                player.file_position(),
+                share,
+                self.wake.clone(),
+            ));
+        }
+        false
+    }
+
+    /// How long until `poll` must run again with no event: while a file opens, and during a
+    /// stream, as one with no data sends none.
     pub fn opening_deadline(&self, now: Instant) -> Option<Duration> {
+        if self.live.stream.is_some() {
+            return Some(Duration::from_secs(1));
+        }
         match (&self.state, self.opened_at) {
             (State::Opening { .. }, Some(t)) if self.photo.kind.is_none() => {
                 Some((t + NO_PICTURE_WAIT).saturating_duration_since(now))
@@ -970,8 +1215,11 @@ impl Session {
     pub fn poll(&mut self) -> bool {
         let mut changed = self.poll_info();
         changed |= self.poll_access();
+        changed |= self.poll_listing();
         changed |= self.cues.poll();
         changed |= self.poll_player();
+        self.sync_first_frame();
+        changed |= self.check_reading();
         changed | self.check_opening(Instant::now())
     }
 
@@ -987,9 +1235,13 @@ impl Session {
                     (PlayerEvent::FirstFrame, LiveState::Opening) => {
                         self.first_frame = self.opened_at.map(|t| t.elapsed());
                         // The player position counts from this frame, so the clock does.
-                        self.live.clock.start(None);
-                        self.state = State::Live(LiveState::Ready);
                         let clock = self.stream_clock();
+                        self.live
+                            .clock
+                            .start(self.live.stream.is_some().then_some(clock));
+                        self.state = State::Live(LiveState::Ready);
+                        // A stream that connects again has a new player with the default mix.
+                        self.send_monitor(self.audio.monitor().cloned());
                         if let Some(s) = self.live.stream.as_mut() {
                             s.playing(clock);
                         }
@@ -1024,9 +1276,7 @@ impl Session {
             match (ev, &self.state) {
                 (PlayerEvent::FirstFrame, State::Opening { .. }) => {
                     self.first_frame = self.opened_at.map(|t| t.elapsed());
-                    if let Some(fps) = self.player.as_ref().and_then(|p| p.frame_rate()) {
-                        self.time.rate = snap_rate(fps);
-                    }
+                    self.set_file_rate();
                     self.state = State::Ready { path };
                     changed = true;
                 }
@@ -1043,13 +1293,75 @@ impl Session {
         changed
     }
 
+    /// Seconds of the container that the player calls 0. mpv and ffprobe can differ here: in
+    /// Matroska mpv takes the first block, which need not be the earliest one.
+    fn clock_base(&self) -> f64 {
+        self.player
+            .as_ref()
+            .and_then(|p| p.start_time())
+            .or_else(|| self.media.as_ref()?.container.start_time_secs)
+            .unwrap_or(0.0)
+    }
+
+    /// Frame 0 in player time, for the readout. The scan knows it exactly; until then it is the
+    /// header's start of the picture track, so ANALYZE does not move the readout.
+    fn sync_first_frame(&mut self) {
+        if self.is_live() {
+            return;
+        }
+        if !self.first_shown.moved
+            && matches!(self.state, State::Ready { .. })
+            && let Some(p) = &self.player
+        {
+            // The start of the meters can leave the player one frame further, so the earliest counts.
+            let at = p.transport().position;
+            if at >= HEADER_REACH_S {
+                self.first_shown.at = Some(self.first_shown.at.map_or(at, |t| t.min(at)));
+            }
+        }
+        let scanned = self
+            .time
+            .scan_times
+            .as_ref()
+            .and_then(|t| t.first().copied());
+        let first = scanned.or_else(|| self.header_first_frame()).unwrap_or(0.0);
+        if first != self.time.first_frame_secs {
+            self.time.first_frame_secs = first;
+            if let Some(p) = self.player.as_mut() {
+                p.set_first_frame(first);
+            }
+        }
+    }
+
+    fn header_first_frame(&self) -> Option<f64> {
+        let media = self.media.as_ref()?;
+        let start = media.picture_tracks().next()?.start_time_secs?;
+        let no_start = media.container.start_time_secs == Some(start);
+        let shown = self.first_shown.at.filter(|_| no_start);
+        Some(shown.unwrap_or(start - self.clock_base()))
+    }
+
+    /// The first frame and the header probe come in either order, so each of them calls this.
+    fn set_file_rate(&mut self) {
+        let base = self
+            .media
+            .as_ref()
+            .and_then(|m| m.video_tracks().find_map(|t| t.video()))
+            .and_then(|v| v.r_frame_rate);
+        if let Some(fps) = self.player.as_ref().and_then(|p| p.frame_rate()) {
+            self.time.rate = file_rate(fps, base);
+        }
+    }
+
     /// The header probe's answer and the job results move the timebase and the tabs.
     fn poll_info(&mut self) -> bool {
         let mut changed = false;
         if let Some(h) = self.photo.header.as_mut()
             && let Some(result) = h.poll()
         {
-            self.photo.header = None;
+            let header = self.photo.header.take();
+            self.releasing
+                .extend(header.and_then(PhotoHeader::into_thread));
             changed = true;
             self.file_generation += 1;
             match result {
@@ -1090,6 +1402,7 @@ impl Session {
                     }
                     // SPEC 2: the tabs still show the header probe after this failure.
                     self.media = Some(media);
+                    self.set_file_rate();
                 }
                 Err(_) => self.probe_failed = true,
             }
@@ -1100,13 +1413,12 @@ impl Session {
             self.scan_applied = true;
             changed = true;
             self.time.vfr = info::vfr(self.media.as_ref(), Some(&scan));
-            // mpv's times start at 0, ffprobe's at the container's start time.
-            let base = self
-                .media
-                .as_ref()
-                .and_then(|m| m.container.start_time_secs)
-                .unwrap_or(0.0);
-            if let Some(v) = scan.video_tracks().next().and_then(|t| t.video.as_ref())
+            let base = self.clock_base();
+            let video = scan.video_tracks().next().and_then(|t| t.video.as_ref());
+            if let Some(p) = self.player.as_mut() {
+                p.set_gop(video.and_then(gop_secs));
+            }
+            if let Some(v) = video
                 && !v.frame_times.is_empty()
             {
                 self.time.scan_times =
@@ -1416,6 +1728,26 @@ impl Session {
 
     /// The file's part of the view model, and the faults that do not come from the meters.
     pub fn file_view(&mut self, display_correction: bool) -> FileView {
+        let mut view = self.position_view(display_correction);
+        if self.is_live() {
+            // After the cache, which can hold a view from before the clock ran.
+            let clock = &self.live.clock;
+            for e in &mut view.events {
+                e.start = clock.at_position(e.start);
+                e.end = e.end.map(|t| clock.at_position(t));
+            }
+            for f in &mut view.faults {
+                f.first_time = f.first_time.map(|t| clock.at_position(t));
+            }
+            for m in &mut view.marks {
+                m.seconds = clock.at_position(m.seconds);
+            }
+        }
+        view
+    }
+
+    /// `file_view` with every time as the player position.
+    fn position_view(&mut self, display_correction: bool) -> FileView {
         let position = self.transport().position;
         let (report, dropped, player_faults, live_rate) = match self.player.as_mut() {
             Some(p) => (
@@ -1433,8 +1765,8 @@ impl Session {
         let now = self.epoch.elapsed().as_secs_f64();
         self.drops.observe_at(dropped, position, seeking, now);
         // Only plain play at 1x compares with the file's rate.
-        let file_rate = self.player.as_ref().and_then(|p| p.frame_rate());
-        if let (Some(r), Some(fps)) = (live_rate, file_rate)
+        let average = self.player.as_ref().and_then(|p| p.frame_rate());
+        if let (Some(r), Some(fps)) = (live_rate, average)
             && r.slow
             && self.transport().speed == 1.0
         {
@@ -1638,7 +1970,10 @@ impl Session {
             Some(sel) => {
                 let cam = self.live.devices.cameras[sel.camera].clone();
                 self.live.memory.remember_camera(&cam);
-                self.start_live(sel);
+                // The list is from a moment ago, so its places still hold.
+                if self.prepare_live(sel) {
+                    self.open_live(sel);
+                }
             }
             None => {
                 self.reset_for_open();
@@ -1672,9 +2007,11 @@ impl Session {
 
     fn reset_for_open(&mut self) {
         self.release();
+        self.count_open();
         self.live.stream = None;
         self.first_frame = None;
         self.time = TimeBase::default();
+        self.first_shown = FirstShown::default();
         self.audio.clear();
         self.forget_file();
         self.transient.clear();
@@ -1695,11 +2032,18 @@ impl Session {
     /// Opens the audio input alone after the video input failed. The picture area keeps the
     /// failure, and the meters and the loudness run on the audio.
     fn fall_back_to_audio(&mut self, video_error: LiveError) {
-        let Some(audio) = self.live.current.as_ref().and_then(|c| c.audio.clone()) else {
-            return self.fail_live(video_error);
-        };
         self.release();
-        let Ok(request) = live::audio_only_request(&self.live.devices, &audio) else {
+        self.list_again(Then::AudioAlone(video_error));
+    }
+
+    fn open_audio_alone(&mut self, video_error: LiveError) {
+        let request = self
+            .live
+            .current
+            .as_ref()
+            .and_then(|c| c.audio.as_ref())
+            .and_then(|a| live::audio_only_request(&self.live.devices, a));
+        let Some(request) = request else {
             return self.fail_live(video_error);
         };
         let perms = live::permissions(&self.live.devices);
@@ -1711,7 +2055,7 @@ impl Session {
             made.and_then(|mut player| player.load(Path::new(&request.url)).map(|()| player));
         match loaded {
             Ok(player) => {
-                self.player = Some(player);
+                self.install(player);
                 self.opened_at = Some(Instant::now());
                 self.live.video_fault = Some(video_error);
                 self.state = State::Live(LiveState::Opening);
@@ -1719,6 +2063,59 @@ impl Session {
             // The audio fails as well, so the first failure is the one to show.
             Err(_) => self.fail_live(video_error),
         }
+    }
+
+    /// Reads the device lists again on another thread, then opens. The lists in use can be old:
+    /// a selector or the system prompt stays open as long as the operator needs.
+    fn list_again(&mut self, then: Then) {
+        let (tx, list) = channel();
+        let (capture, wake) = (self.live.capture.clone(), self.wake.clone());
+        // A thread that cannot start drops `tx`, which reads as a list that failed.
+        let _ = std::thread::Builder::new()
+            .name("anyplay-list".into())
+            .spawn(move || {
+                let _ = tx.send(capture.devices());
+                if let Some(wake) = wake {
+                    wake();
+                }
+            });
+        self.live.listing = Some(Listing { list, then });
+        self.state = State::Live(LiveState::Opening);
+    }
+
+    /// Opens the devices that were picked, at their places in the new list.
+    fn poll_listing(&mut self) -> bool {
+        let Some(listing) = self.live.listing.as_ref() else {
+            return false;
+        };
+        let list = match listing.list.try_recv() {
+            Ok(list) => list,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Err(ListError::Failed),
+        };
+        let Some(Listing { then, .. }) = self.live.listing.take() else {
+            return false;
+        };
+        // The access was checked before this list, and a prompt can have just changed it.
+        let perms = live::permissions(&self.live.devices);
+        self.live.devices = Devices {
+            camera_permission: perms.camera,
+            audio_permission: perms.audio,
+            ..list.unwrap_or_else(|_| live::empty_devices())
+        };
+        match then {
+            Then::AudioAlone(video_error) => self.open_audio_alone(video_error),
+            Then::Camera => {
+                let sel = self.live.current.as_ref().and_then(|c| {
+                    live::find_again(&self.live.devices, &c.camera, c.mode, c.audio.as_ref())
+                });
+                match sel {
+                    Some(sel) => self.open_live(sel),
+                    None => self.fail_live(LiveError::CameraDisconnected),
+                }
+            }
+        }
+        true
     }
 
     /// What the player decided for the picture: size, pixel format and color.
@@ -1731,30 +2128,40 @@ impl Session {
         self.live.video_fault.as_ref()
     }
 
+    /// Opens a selection of a list that can be old.
     fn start_live(&mut self, sel: Selection) {
-        self.reset_for_open();
-        self.live.video_fault = None;
+        if self.prepare_live(sel) {
+            self.list_again(Then::Camera);
+        }
+    }
+
+    fn set_current(&mut self, sel: Selection) {
         let devices = &self.live.devices;
         let camera = devices.cameras[sel.camera].clone();
-        let mode = camera.modes.get(sel.mode).copied();
-        let audio = sel.audio.and_then(|i| devices.audio_inputs.get(i)).cloned();
-        let request = live::request(devices, sel);
-        let perms = live::permissions(devices);
         self.live.current = Some(Current {
+            mode: camera.modes.get(sel.mode).copied(),
+            audio: sel.audio.and_then(|i| devices.audio_inputs.get(i)).cloned(),
             camera,
-            mode,
-            audio,
         });
+    }
+
+    /// Closes the session and checks the selection and the access. True when the open can go on.
+    fn prepare_live(&mut self, sel: Selection) -> bool {
+        self.reset_for_open();
+        self.live.video_fault = None;
+        self.set_current(sel);
+        let request = live::request(&self.live.devices, sel);
+        let perms = live::permissions(&self.live.devices);
         let request = match request {
             Ok(r) => r,
             Err(e) => {
-                return self.state =
-                    State::Live(LiveState::Failed(LiveError::Other(e.to_string())));
+                self.state = State::Live(LiveState::Failed(e));
+                return false;
             }
         };
         if let Some(e) = live::denied(request.wanted, perms) {
             self.state = State::Live(LiveState::Failed(e));
-            return;
+            return false;
         }
         let undecided = live::undecided(request.wanted, perms);
         if !undecided.is_empty() {
@@ -1766,8 +2173,20 @@ impl Session {
                 .collect();
             self.live.waiting = Some(Waiting { sel, asked });
             self.state = State::Live(LiveState::WaitingForAccess);
-            return;
+            return false;
         }
+        true
+    }
+
+    /// Makes the player. `sel` points into the lists as they are now.
+    fn open_live(&mut self, sel: Selection) {
+        self.set_current(sel);
+        let mode = self.live_mode();
+        let perms = live::permissions(&self.live.devices);
+        let request = match live::request(&self.live.devices, sel) {
+            Ok(r) => r,
+            Err(e) => return self.fail_live(e),
+        };
         let made = match self.live.factory.as_mut() {
             Some(make) => make(&request, perms),
             None => Err("no capture".to_owned()),
@@ -1848,6 +2267,7 @@ impl Session {
         self.live.current = None;
         self.live.video_fault = None;
         self.live.stream = Some(StreamCtx::new(spec));
+        self.live.stream_opened = Some((self.live.clock.time_of_day(), Instant::now()));
         self.connect_stream(Instant::now());
     }
 
@@ -1863,7 +2283,7 @@ impl Session {
         };
         match made {
             Ok(player) => {
-                self.player = Some(player);
+                self.install(player);
                 self.opened_at = Some(Instant::now());
                 self.state = State::Live(LiveState::Opening);
             }
@@ -1887,9 +2307,16 @@ impl Session {
     }
 
     /// The live clock now. A stream carries no timecode, so its clock is the time of day,
-    /// with or without a picture.
+    /// with or without a picture. It counts on past 24 h, so the events of the next day sort
+    /// after those of the evening; the text of a live time wraps at midnight.
     fn stream_clock(&self) -> f64 {
-        self.live.clock.time_of_day()
+        const DAY_S: f64 = 86_400.0;
+        let day = self.live.clock.time_of_day();
+        // Rounded, so a clock change of some hours does not count as a day.
+        let days = self.live.stream_opened.map_or(0.0, |(from, at)| {
+            ((from + at.elapsed().as_secs_f64() - day) / DAY_S).round()
+        });
+        day + days * DAY_S
     }
 
     /// Starts the next try when it is due, and reads the stream's numbers. Returns true when
@@ -2337,5 +2764,165 @@ mod tests {
         s.file_view(true);
         assert!(s.generation() > g + 2);
         let _ = std::fs::remove_file(path);
+    }
+
+    /// Every scan of this tool finds 25 fps video with these keyframe intervals, in frames.
+    struct GopTools(Option<anyplay_probe::KeyframeInterval>);
+
+    impl Tools for GopTools {
+        fn header(&self, _: &Path, _: &CancelToken) -> Result<MediaInfo, ProbeError> {
+            parse_ffprobe(MP4_H264).map_err(ProbeError::Parse)
+        }
+        fn packets(
+            &self,
+            _: &Path,
+            _: Option<f64>,
+            _: Option<(f64, f64)>,
+            _: &CancelToken,
+            _: &mut dyn FnMut(u8),
+        ) -> Result<PacketScan, ProbeError> {
+            Ok(PacketScan {
+                tracks: vec![anyplay_probe::TrackScan {
+                    stream_index: 0,
+                    kind: anyplay_probe::ScanKind::Video,
+                    packets: 251,
+                    corrupt_packets: 0,
+                    bytes: 251,
+                    bits_per_second: Vec::new(),
+                    bitrate: None,
+                    video: Some(anyplay_probe::VideoScan {
+                        frame_count: 251,
+                        frame_times: (0..251).map(|i| f64::from(i) / 25.0).collect(),
+                        keyframes: 2,
+                        keyframe_interval: self.0,
+                        frame_rate_type: None,
+                        untimed_frames: 0,
+                        gaps: Vec::new(),
+                    }),
+                    cues: None,
+                }],
+                bad_lines: 0,
+            })
+        }
+        fn loudness(
+            &self,
+            j: &LoudnessJob,
+            c: &CancelToken,
+            p: &mut dyn FnMut(f32),
+        ) -> Result<ScanOutcome, ScanError> {
+            NoTools.loudness(j, c, p)
+        }
+    }
+
+    /// Players of one session share the transport, as if one player opened every file.
+    struct WithTransport {
+        transport: Rc<RefCell<anyplay_player::transport::Transport>>,
+        events: Vec<PlayerEvent>,
+    }
+
+    impl Player for WithTransport {
+        fn load(&mut self, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn poll(&mut self) -> Vec<PlayerEvent> {
+            std::mem::take(&mut self.events)
+        }
+        fn picture(&self) -> Option<PictureInfo> {
+            None
+        }
+        fn set_gop(&mut self, seconds: Option<f64>) {
+            self.transport.borrow_mut().set_gop(seconds);
+        }
+        fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
+            None
+        }
+    }
+
+    /// Opens a file with this keyframe interval (minimum, usual, maximum) and no scan yet.
+    fn gop_session(
+        name: &str,
+        interval: Option<(u64, u64, u64)>,
+    ) -> (
+        Session,
+        Rc<RefCell<anyplay_player::transport::Transport>>,
+        PathBuf,
+    ) {
+        let transport = Rc::new(RefCell::new(anyplay_player::transport::Transport::new()));
+        let t = transport.clone();
+        let make: Factory = Box::new(move || {
+            Ok(Box::new(WithTransport {
+                transport: t.clone(),
+                events: vec![PlayerEvent::FirstFrame],
+            }) as Box<dyn Player>)
+        });
+        let interval =
+            interval.map(|(min, usual, max)| anyplay_probe::KeyframeInterval { min, usual, max });
+        let mut s = Session::with_tools(make, Arc::new(GopTools(interval)), None);
+        let path = temp_avi(name);
+        open_ready(&mut s, &path);
+        (s, transport, path)
+    }
+
+    fn open_ready(s: &mut Session, path: &Path) {
+        s.open(path);
+        poll_until(s, |s| {
+            s.media().is_some() && matches!(s.state(), State::Ready { .. })
+        });
+    }
+
+    fn analyze(s: &mut Session) {
+        s.measure_file();
+        poll_until(s, |s| s.scan_applied);
+    }
+
+    #[test]
+    fn scan_result_sets_transport_gop() {
+        // The longest interval counts, not the usual one: 50 frames at 25 fps.
+        let (mut s, t, path) = gop_session("gop-set", Some((12, 25, 50)));
+        analyze(&mut s);
+        assert_eq!(t.borrow().gop(), Some(2.0));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn new_file_clears_gop_until_scanned() {
+        let (mut s, t, path) = gop_session("gop-new", Some((50, 50, 50)));
+        analyze(&mut s);
+        assert_eq!(t.borrow().gop(), Some(2.0));
+        open_ready(&mut s, &path);
+        assert_eq!(t.borrow().gop(), None);
+        analyze(&mut s);
+        assert_eq!(t.borrow().gop(), Some(2.0));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn all_intra_scan_sets_one_frame_gop() {
+        let (mut s, t, path) = gop_session("gop-intra", Some((1, 1, 1)));
+        analyze(&mut s);
+        assert_eq!(t.borrow().gop(), Some(0.04));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn no_scan_leaves_gop_unknown() {
+        let (mut s, t, path) = gop_session("gop-none", Some((50, 50, 50)));
+        assert_eq!(s.measure_job_count(), 0, "an open starts no scan");
+        assert_eq!(t.borrow().gop(), None);
+        // A scan of one part of the file does not speak for the rest.
+        s.start_measure(Some((1.0, 2.0)));
+        poll_until(&mut s, |s| {
+            s.measure
+                .as_ref()
+                .is_some_and(|m| m.view().packets.is_some())
+        });
+        s.poll();
+        assert_eq!(t.borrow().gop(), None);
+        // One keyframe has no interval.
+        let (mut one, t, path_one) = gop_session("gop-one", None);
+        analyze(&mut one);
+        assert_eq!(t.borrow().gop(), None);
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(path_one);
     }
 }

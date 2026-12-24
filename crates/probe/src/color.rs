@@ -335,6 +335,25 @@ mod tests {
             (Matrix, "bt2020nc", "BT.2020 NC"),
             (Range, "tv", "LIMITED"),
             (Range, "pc", "FULL"),
+            (Primaries, "bt470m", "BT.470 M"),
+            (Primaries, "smpte240m", "SMPTE 240M"),
+            (Primaries, "smpte428", "SMPTE 428"),
+            (Primaries, "smpte431", "DCI-P3"),
+            (Primaries, "smpte432", "DISPLAY P3"),
+            (Primaries, "film", "FILM"),
+            (Transfer, "bt470m", "GAMMA 2.2"),
+            (Transfer, "bt470bg", "GAMMA 2.8"),
+            (Transfer, "smpte240m", "SMPTE 240M"),
+            (Transfer, "linear", "LINEAR"),
+            (Transfer, "iec61966-2-1", "SRGB"),
+            (Transfer, "bt2020-10", "BT.2020"),
+            (Transfer, "bt2020-12", "BT.2020"),
+            (Transfer, "smpte428", "SMPTE 428"),
+            (Matrix, "gbr", "RGB"),
+            (Matrix, "fcc", "FCC"),
+            (Matrix, "smpte240m", "SMPTE 240M"),
+            (Matrix, "ycgco", "YCGCO"),
+            (Matrix, "bt2020c", "BT.2020 C"),
         ];
         for (field, raw, expect) in table {
             assert_eq!(name(field, raw), expect, "{field:?} {raw}");
@@ -352,6 +371,16 @@ mod tests {
         assert_eq!(name(Primaries, "bt.709"), "BT.709");
         assert_eq!(name(Matrix, "bt.2020-ncl"), "BT.2020 NC");
         assert_eq!(name(Range, "limited"), "LIMITED");
+        assert_eq!(name(Range, "full"), "FULL");
+        assert_eq!(name(Primaries, "bt.601-525"), "SMPTE 170M");
+        assert_eq!(name(Primaries, "bt.601-625"), "BT.470 BG");
+        assert_eq!(name(Primaries, "display-p3"), "DISPLAY P3");
+        assert_eq!(name(Transfer, "gamma2.2"), "GAMMA 2.2");
+        assert_eq!(name(Transfer, "gamma2.8"), "GAMMA 2.8");
+        assert_eq!(name(Transfer, "srgb"), "SRGB");
+        assert_eq!(name(Matrix, "bt.601"), "BT.601");
+        assert_eq!(name(Matrix, "rgb"), "RGB");
+        assert_eq!(name(Matrix, "bt.2020-cl"), "BT.2020 C");
         // A value outside the table shows as itself.
         assert_eq!(name(Primaries, "weird-thing"), "WEIRD-THING");
     }
@@ -438,12 +467,47 @@ mod tests {
             ("gray12le", 12, Gray),
             ("yuv411p", 8, Yuv411),
             ("v210", 10, Yuv422),
+            ("nv21", 8, Yuv420),
+            ("nv16", 8, Yuv422),
+            ("nv20le", 10, Yuv422),
+            ("nv24", 8, Yuv444),
+            ("p012le", 12, Yuv420),
+            ("p016le", 16, Yuv420),
+            ("p210le", 10, Yuv422),
+            ("p212le", 12, Yuv422),
+            ("p216le", 16, Yuv422),
+            ("p410le", 10, Yuv444),
+            ("p412le", 12, Yuv444),
+            ("p416le", 16, Yuv444),
+            ("y210le", 10, Yuv422),
+            ("y212le", 12, Yuv422),
+            ("yuyv422", 8, Yuv422),
+            ("uyyvyy411", 8, Yuv411),
+            ("yuv410p", 8, Yuv410),
+            ("yuv440p", 8, Yuv440),
+            ("bgra", 8, Rgb),
+            ("rgba64le", 16, Rgb),
+            ("x2rgb10le", 10, Rgb),
+            ("ya8", 8, Gray),
+            ("ya16le", 16, Gray),
         ];
         for (fmt, depth, sub) in table {
             let info = pix_fmt_info(fmt).unwrap_or_else(|| panic!("{fmt}"));
             assert_eq!((info.bit_depth, info.subsampling), (depth, sub), "{fmt}");
         }
-        assert_eq!(Yuv422.label(), "4:2:2");
+        let labels = [
+            (Yuv410, "4:1:0"),
+            (Yuv411, "4:1:1"),
+            (Yuv420, "4:2:0"),
+            (Yuv422, "4:2:2"),
+            (Yuv440, "4:4:0"),
+            (Yuv444, "4:4:4"),
+            (Rgb, "RGB"),
+            (Gray, "GRAY"),
+        ];
+        for (sub, label) in labels {
+            assert_eq!(sub.label(), label);
+        }
         for bad in [
             "",
             "yuv",
@@ -456,6 +520,45 @@ mod tests {
         ] {
             assert_eq!(pix_fmt_info(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn each_color_row_shows_its_own_tag() {
+        // Eight different values, so a row that reads another field cannot pass.
+        let json = r#"{"streams":[{"index":0,"codec_type":"video",
+            "color_primaries":"smpte432","color_transfer":"smpte2084",
+            "color_space":"bt2020nc","color_range":"tv"}],"format":{}}"#;
+        let info = parse_ffprobe(json).unwrap();
+        let video = info.video_tracks().next().unwrap().video().unwrap();
+        let player = PlayerColor {
+            primaries: Some("bt.601-525".into()),
+            transfer: Some("hlg".into()),
+            matrix: Some("bt.709".into()),
+            range: Some("full".into()),
+        };
+        let r = color_report(video, &player);
+        let rows: Vec<_> = r
+            .rows()
+            .iter()
+            .map(|row| {
+                let TagValue::Set { name, .. } = &row.file else {
+                    panic!("{row:?}")
+                };
+                (row.field, name.clone(), row.player.clone().unwrap())
+            })
+            .collect();
+        let want = [
+            (ColorField::Primaries, "DISPLAY P3", "SMPTE 170M"),
+            (
+                ColorField::Transfer,
+                "PQ (SMPTE ST 2084)",
+                "HLG (ARIB STD-B67)",
+            ),
+            (ColorField::Matrix, "BT.2020 NC", "BT.709"),
+            (ColorField::Range, "LIMITED", "FULL"),
+        ]
+        .map(|(f, a, b)| (f, a.to_owned(), b.to_owned()));
+        assert_eq!(rows, want);
     }
 
     #[test]

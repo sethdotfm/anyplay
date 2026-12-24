@@ -315,12 +315,15 @@ fn no_string_literals_in_panels() {
     );
     // theme.rs and fonts.rs hold font family and style names, which are not shown. testing.rs
     // holds synthetic file names and values for tests.
-    let skip = ["labels.rs", "theme.rs", "fonts.rs", "testing.rs"];
+    // The whole path counts: a panel with one of these names is scanned.
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let skip = ["labels.rs", "theme.rs", "fonts.rs", "testing.rs"].map(|f| src.join(f));
+    for s in &skip {
+        assert!(files.contains(s), "{} is gone", s.display());
+    }
+    assert!(files.contains(&src.join("panels").join("meters.rs")));
     let mut hits = Vec::new();
-    for file in files
-        .iter()
-        .filter(|f| !skip.contains(&f.file_name().unwrap().to_str().unwrap()))
-    {
+    for file in files.iter().filter(|f| !skip.contains(f)) {
         for o in offenders(&std::fs::read_to_string(file).unwrap()) {
             hits.push(format!("{}: {o}", file.display()));
         }
@@ -350,4 +353,46 @@ fn unit_labels_join_a_number_with_its_unit() {
     assert_eq!(labels::with_unit(48, labels::KHZ), "48 kHz");
     assert_eq!(labels::with_unit("23.98", labels::FPS), "23.98 fps");
     assert_eq!(labels::channel_count(16), "16 CH");
+}
+
+/// The source of the `labels!` block and of the helpers after it.
+fn labels_source() -> (String, String) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/labels.rs");
+    // A Windows checkout can have CRLF line ends.
+    let text = std::fs::read_to_string(path).unwrap().replace('\r', "");
+    let (_, rest) = text.split_once("\nlabels! {\n").expect("the labels! block");
+    let (block, helpers) = rest.split_once("\n}\n").expect("the end of the block");
+    (block.to_owned(), helpers.to_owned())
+}
+
+#[test]
+fn every_declared_label_is_checked() {
+    let (block, _) = labels_source();
+    let declared: BTreeSet<&str> = block
+        .lines()
+        .filter_map(|l| l.trim().split_once(" ="))
+        .map(|(name, _)| name)
+        .filter(|n| {
+            n.chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        })
+        .collect();
+    assert!(declared.len() > 100, "{}", declared.len());
+    let checked: BTreeSet<&str> = labels::all().map(|(name, _)| name).collect();
+    // A group that `all()` leaves out escapes the approved words and the banned words.
+    assert_eq!(declared, checked);
+}
+
+#[test]
+fn label_helpers_add_no_words_of_their_own() {
+    let (_, helpers) = labels_source();
+    // The letters of `\n` and `\u` are not text.
+    let helpers = helpers.replace("\\n", "").replace("\\u", "");
+    // The platform of the modifier keys, two layout names of FFmpeg, and the download pages.
+    let allowed = ["\"macos\"", "\"mono\"", "\"stereo\"", "\"https://"];
+    let bad: Vec<String> = offenders(&helpers)
+        .into_iter()
+        .filter(|o| !allowed.iter().any(|a| o.contains(a)))
+        .collect();
+    assert!(bad.is_empty(), "words that no word check reads: {bad:?}");
 }

@@ -469,3 +469,162 @@ fn player_drops_rank_below_the_cautions_of_the_file() {
     assert_eq!(entries[0].kind, labels::FRAMES_MISSING_IN_FILE);
     assert_eq!(entries[1].kind, labels::PLAYER_DROPPED_FRAMES);
 }
+
+#[test]
+fn a_live_fault_with_an_occurrence_shows_once() {
+    for (fault, kind, channels) in [
+        (FaultKind::ChClip(2), EventKind::Clip, &[2][..]),
+        (FaultKind::ChNoSignal(7), EventKind::NoSignal, &[7][..]),
+        (FaultKind::TruePeak, EventKind::TruePeak, &[1, 2][..]),
+        (
+            FaultKind::FramesMissingInFile,
+            EventKind::FramesMissingInFile,
+            &[][..],
+        ),
+        (FaultKind::DecodeError, EventKind::DecodeError, &[][..]),
+    ] {
+        let mut vm = with_occurrences(vec![occ(kind, channels, 5.0)]);
+        vm.faults = vec![Fault::at(fault.clone(), 5.0)];
+        let list = alarm_sidebar::entries(&vm);
+        assert_eq!(list.len(), 1, "{fault:?}: {list:?}");
+        assert!(list[0].key.is_some(), "{fault:?}: the occurrence stays");
+    }
+}
+
+#[test]
+fn a_live_fault_that_no_occurrence_covers_keeps_its_entry() {
+    for (fault, label) in [
+        // Another channel, and the same channel with another kind.
+        (FaultKind::ChClip(3), labels::ch_clip(3)),
+        (FaultKind::ChNoSignal(2), labels::ch_no_signal(2)),
+        (FaultKind::ColorAssumed, labels::COLOR_ASSUMED.to_owned()),
+    ] {
+        let mut vm = with_occurrences(vec![clip(2, 5.0)]);
+        vm.faults = vec![Fault::new(fault)];
+        let list = alarm_sidebar::entries(&vm);
+        assert_eq!(list.len(), 2, "{label}: {list:?}");
+        assert!(list.iter().any(|e| e.kind == label), "{label}: {list:?}");
+    }
+}
+
+#[test]
+fn entry_names_its_channel_set() {
+    let vm = with_occurrences(Vec::new());
+    let data = |channels: &[usize]| {
+        alarm_sidebar::occurrence_entry(&vm, &occ(EventKind::NoSignal, channels, 1.0)).data
+    };
+    assert_eq!(data(&[2]).as_deref(), Some("CH 2"));
+    assert_eq!(data(&[1, 2]).as_deref(), Some("CH 1+2"));
+    assert_eq!(data(&[1, 3]).as_deref(), Some("CH 1,3"));
+    assert_eq!(
+        data(&(1..=16).collect::<Vec<_>>()).as_deref(),
+        Some("CH 1-16")
+    );
+    assert_eq!(data(&[1, 2, 5]).as_deref(), Some("CH 1,2,5"));
+    // A stream that lost its sender has no channel to name.
+    let stream = alarm_sidebar::occurrence_entry(&vm, &occ(EventKind::StreamNoSignal, &[], 1.0));
+    assert_eq!(
+        (stream.kind.as_str(), stream.data),
+        (labels::NO_SIGNAL, None)
+    );
+    assert_eq!(stream.level, Level::Warning);
+}
+
+#[test]
+fn entry_gives_its_count_only_above_one() {
+    let vm = with_occurrences(Vec::new());
+    for (count, want) in [(1, None), (2, Some(labels::times_first(2)))] {
+        let o = Occurrence {
+            count,
+            ..clip(2, 5.0)
+        };
+        assert_eq!(alarm_sidebar::occurrence_entry(&vm, &o).count, want);
+    }
+}
+
+#[test]
+fn slow_decode_hint_gives_both_rates_whatever_the_setting() {
+    for hardware_decode in [true, false] {
+        let mut vm = drops_with_setting(hardware_decode, None);
+        vm.slow_decode = Some((41.26, 59.94));
+        let list = alarm_sidebar::entries(&vm);
+        let hint = list.iter().find_map(|e| e.hint.clone()).expect("a hint");
+        assert_eq!(hint, labels::decode_slow(41.26, 59.94));
+        assert!(hint.contains("41.3") && hint.contains("59.94"), "{hint}");
+    }
+}
+
+/// The clip labels that the sidebar painted.
+fn painted(h: &Harness<'_, Panel>) -> Vec<String> {
+    texts(h)
+        .into_iter()
+        .filter(|t| t.starts_with("CH "))
+        .collect()
+}
+
+#[test]
+fn sidebar_paints_only_the_rows_in_view() {
+    let all: Vec<Occurrence> = (1..=200).map(|n| clip(n, n as f64)).collect();
+    let mut h = sidebar(with_occurrences(all), W1280);
+    h.run();
+    let first = painted(&h);
+    assert!((3..20).contains(&first.len()), "{first:?}");
+    assert!(first[0].starts_with("CH 1 "), "{first:?}");
+    // A row out of view is still a widget, for Tab and for a screen reader.
+    assert_eq!(entries(&h), 200);
+    h.state_mut().view.hovered_event = Some(anyplay_ui::shell::EventKey {
+        kind: EventKind::Clip,
+        channels: vec![150],
+    });
+    h.run_steps(60);
+    let later = painted(&h);
+    assert!(later.iter().any(|t| t.starts_with("CH 150 ")), "{later:?}");
+    assert!(!later.iter().any(|t| t.starts_with("CH 1 ")), "{later:?}");
+}
+
+#[test]
+fn sidebar_follows_its_content() {
+    let mut h = sidebar(with_occurrences(vec![clip(2, 1.0)]), W1440);
+    h.run();
+    h.state_mut().vm.occurrences[0].count = 3;
+    h.run();
+    let want = labels::times_first(3);
+    assert!(texts(&h).contains(&want), "{:?}", texts(&h));
+}
+
+/// The rows are kept between frames, and their times come from the timecode of the file.
+#[test]
+fn sidebar_follows_the_timecode_of_the_file() {
+    let vm = with_occurrences(vec![clip(2, 1.0)]);
+    let mut h = sidebar(vm.clone(), W1440);
+    h.run();
+    let before = texts(&h);
+    let mut vm = vm;
+    vm.transport.frame_rate = Some(25.0);
+    vm.transport.timecode = "10:20:30:00".into();
+    h.state_mut().vm = vm.clone();
+    h.run();
+    let mut new = sidebar(vm, W1440);
+    new.run();
+    assert_ne!(texts(&new), before, "the timecode is in the rows");
+    assert_eq!(texts(&h), texts(&new));
+}
+
+/// The panel gets a new width with the same alarms, as when it moves to another place.
+#[test]
+fn sidebar_wraps_again_at_a_new_width() {
+    let vm = with_faults(vec![Fault::new(FaultKind::FramesMissingInFile)]);
+    let pick = |r: &Regions| {
+        let narrow = r.right.width() < 500.0;
+        r.alarms
+            .with_max_x(r.alarms.left() + if narrow { 90.0 } else { 300.0 })
+    };
+    let mut h = harness(vm, W1440, pick, alarm_sidebar::show);
+    h.run();
+    let wide = h.get_by_label_contains("FRAMES").rect();
+    h.set_size(vec2(W1280[0], W1280[1]));
+    h.run();
+    let narrow = h.get_by_label_contains("FRAMES").rect();
+    assert!(narrow.width() < wide.width());
+    assert!(narrow.height() > wide.height(), "{narrow:?} after {wide:?}");
+}

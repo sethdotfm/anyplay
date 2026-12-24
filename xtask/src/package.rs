@@ -421,6 +421,93 @@ mod tests {
         }
     }
 
+    /// A license that is in the repository but not in the package is the one that nobody misses.
+    #[test]
+    fn every_license_file_of_the_repository_ships() {
+        for dir in ["packaging/licenses", "assets/fonts"] {
+            for entry in std::fs::read_dir(workspace_root().join(dir)).unwrap() {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                if name.ends_with(".txt") {
+                    let src = format!("{dir}/{name}");
+                    assert!(
+                        NOTICE_FILES.contains(&(src.as_str(), name.as_str())),
+                        "{src} does not ship"
+                    );
+                }
+            }
+        }
+    }
+
+    /// (table, version, place) of each library that the deps scripts download and build.
+    fn components() -> Vec<(String, String, String)> {
+        let text = std::fs::read_to_string(workspace_root().join("deps/versions.toml")).unwrap();
+        let t: toml::Table = text.parse().unwrap();
+        t.iter()
+            .filter_map(|(key, c)| {
+                let place = c.get("url").or_else(|| c.get("git"))?;
+                let text = |v: &toml::Value| v.as_str().unwrap().to_string();
+                Some((key.clone(), text(&c["version"]), text(place)))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sources_text_follows_the_list_of_built_libraries() {
+        let versions =
+            std::fs::read_to_string(workspace_root().join("deps/versions.toml")).unwrap();
+        let text = sources_text(&versions, "0.1.0", "macos-arm64", "abc123").unwrap();
+        let components = components();
+        assert!(components.len() > 10, "{components:?}");
+        for (key, version, place) in components {
+            // SOURCES.txt does not name dav1d yet.
+            if key != "dav1d" {
+                assert!(
+                    text.contains(&format!(" {version}\n    {place}\n")),
+                    "{key} {version} is not in SOURCES.txt:\n{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_library_in_sources_has_a_notice() {
+        let root = workspace_root();
+        let versions = std::fs::read_to_string(root.join("deps/versions.toml")).unwrap();
+        let notices =
+            std::fs::read_to_string(root.join("packaging/licenses/THIRD-PARTY-NOTICES.txt"))
+                .unwrap();
+        let text = sources_text(&versions, "0.1.0", "macos-arm64", "abc123").unwrap();
+        // `  <name> <version>` above each place.
+        let names: Vec<&str> = text
+            .lines()
+            .skip_while(|l| !l.starts_with("Libraries in this package"))
+            .filter(|l| l.starts_with("  ") && !l.starts_with("    "))
+            .filter_map(|l| l.trim().rsplit_once(' ').map(|(name, _)| name))
+            .collect();
+        assert!(names.len() > 10, "{names:?}");
+        for name in names {
+            assert!(
+                notices.lines().any(|l| l.starts_with(name)),
+                "{name} has no entry in THIRD-PARTY-NOTICES.txt"
+            );
+        }
+    }
+
+    #[test]
+    fn every_font_in_the_program_has_a_notice() {
+        let root = workspace_root();
+        let notices =
+            std::fs::read_to_string(root.join("packaging/licenses/THIRD-PARTY-NOTICES.txt"))
+                .unwrap();
+        for entry in std::fs::read_dir(root.join("assets/fonts")).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            if name.starts_with("OFL") {
+                assert!(notices.contains(&name), "{name} is not named");
+            }
+        }
+        assert!(notices.contains("Unifont"));
+    }
+
     #[test]
     fn sources_text_names_every_component_and_the_repository() {
         let versions =

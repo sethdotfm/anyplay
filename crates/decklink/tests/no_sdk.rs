@@ -7,9 +7,7 @@ fn root() -> PathBuf {
 }
 
 fn files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(read) = std::fs::read_dir(dir) else {
-        return;
-    };
+    let read = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     for entry in read.flatten() {
         let path = entry.path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
@@ -24,8 +22,10 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Lossy, so one byte that is not UTF-8 cannot hide the rest of a file.
 fn text(path: &Path) -> String {
-    std::fs::read_to_string(path).unwrap_or_default()
+    let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 #[test]
@@ -35,56 +35,47 @@ fn main_build_needs_no_decklink_sdk() {
     files(&root, &mut all);
     let ext = |p: &Path, e: &str| p.extension().is_some_and(|x| x == e);
 
-    // The helper folder holds no SDK header or dispatch file.
+    // No folder holds an SDK header or dispatch file.
     for p in &all {
-        let name = p.file_name().unwrap().to_string_lossy();
+        let name = p.file_name().unwrap().to_string_lossy().to_lowercase();
         assert!(
-            !name.starts_with("DeckLinkAPI"),
+            !name.starts_with("decklinkapi"),
             "SDK file in the repository: {}",
             p.display()
         );
     }
 
-    // No Rust build script or manifest reads the SDK folder or names the SDK library.
-    // The xtask target and its tests are the one place that names the variable.
     for p in &all {
         let rel = p
             .strip_prefix(&root)
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
-        let build_file = rel.ends_with("build.rs") || rel.ends_with("Cargo.toml");
+        // Notes can name anything: no build reads them.
+        if ext(p, "md") {
+            continue;
+        }
         let body = text(p);
-        if build_file {
-            assert!(
-                !body.contains("DECKLINK_SDK_DIR") && !body.contains("DeckLinkAPI"),
-                "{rel} reads the SDK"
-            );
-        }
-        if ext(p, "rs") && rel.starts_with("crates/") && !rel.contains("crates/decklink/tests/") {
-            assert!(
-                !body.contains("DeckLinkAPI") && !body.contains("DECKLINK_SDK_DIR"),
-                "{rel} names the SDK"
-            );
-        }
-    }
-
-    // The helper is not a member of the Cargo workspace, so it is never linked into AnyPlay.
-    let manifest = text(&root.join("Cargo.toml"));
-    assert!(
-        !manifest.contains("helpers"),
-        "helpers/ is in the workspace"
-    );
-
-    // FFmpeg stays GPL-clean.
-    for p in all
-        .iter()
-        .filter(|p| p.strip_prefix(&root).unwrap().starts_with("deps"))
-    {
+        // Only the helper source, its xtask target, the CI job and these tests name the SDK, so
+        // a new crate or folder cannot start to need it.
+        let allowed = rel.starts_with("helpers/decklink/")
+            || rel == "xtask/src/decklink.rs"
+            || rel == "xtask/src/main.rs"
+            || rel == ".github/workflows/decklink-helper.yml"
+            || rel.starts_with("docs/")
+            || rel == "crates/decklink/tests/no_sdk.rs";
         assert!(
-            !text(p).contains("--enable-nonfree"),
-            "{} enables nonfree",
-            p.display()
+            allowed || !(body.contains("DECKLINK_SDK_DIR") || body.contains("DeckLinkAPI")),
+            "{rel} names the DeckLink SDK"
+        );
+        // The helper is in no Cargo package, so it is never linked into AnyPlay.
+        if rel.ends_with("Cargo.toml") {
+            assert!(!body.contains("helpers"), "{rel} names helpers/");
+        }
+        // FFmpeg stays GPL-clean, whichever script builds it.
+        assert!(
+            rel == "crates/decklink/tests/no_sdk.rs" || !body.contains("--enable-nonfree"),
+            "{rel} enables nonfree"
         );
     }
     assert!(root.join("helpers/decklink/CMakeLists.txt").is_file());

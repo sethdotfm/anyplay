@@ -3,6 +3,7 @@
 
 use crate::labels;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Session {
@@ -802,16 +803,18 @@ pub struct Cue {
 /// The cues of one track in time order. Shared, and equal only to itself: a file can have
 /// thousands of cues, and a view model is compared and cloned each frame.
 #[derive(Clone, Debug)]
-pub struct Cues(Arc<[Cue]>);
+pub struct Cues(Arc<[Cue]>, usize);
 
 impl Cues {
     pub fn new(cues: Vec<Cue>) -> Self {
-        Self(cues.into())
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        Self(cues.into(), NEXT.fetch_add(1, Ordering::Relaxed))
     }
 
-    /// Changes with the list, for state that belongs to one list.
+    /// Changes with the list, for state that belongs to one list. Not the address, which a later
+    /// list can get again.
     pub fn id(&self) -> usize {
-        self.0.as_ptr() as usize
+        self.1
     }
 }
 
@@ -925,6 +928,8 @@ pub struct Transport {
     /// The frame number is approximate, so it shows "~" (SPEC 4.4).
     pub frame_approximate: bool,
     pub frame_rate: Option<f64>,
+    /// Seconds of frame 0. Above 0 when the picture starts after the sound.
+    pub first_frame: f64,
     /// The file has no timecode, so the count starts at zero (SPEC 4.4).
     pub timecode_not_set: bool,
     /// Live mode: every time in the panels (sidebar, loudness FROM) is a time of day in seconds,
@@ -947,6 +952,7 @@ impl Default for Transport {
             frame_number: None,
             frame_approximate: false,
             frame_rate: None,
+            first_frame: 0.0,
             timecode_not_set: false,
             clock_time: false,
             still: false,
@@ -1605,6 +1611,9 @@ pub struct DropHover {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ViewModel {
     pub session: Session,
+    /// Moves at each open by the operator, also of the same file. A reconnect of a stream does
+    /// not move it.
+    pub open_count: u64,
     /// Plain forward play at 1x stayed below the file's frame rate: the measured rate and the
     /// file's rate, in frames per second.
     pub slow_decode: Option<(f64, f64)>,
@@ -1716,6 +1725,8 @@ mod tests {
             (EventKind::NoSignal, Level::Caution),
             (EventKind::FramesMissingInFile, Level::Caution),
             (EventKind::PlayerDroppedFrames, Level::Info),
+            (EventKind::StreamNoSignal, Level::Warning),
+            (EventKind::OutOfTarget, Level::Caution),
         ];
         for (k, l) in levels {
             assert_eq!(k.level(), l, "{k:?}");

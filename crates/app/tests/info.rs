@@ -871,6 +871,91 @@ fn color_assumed_fault() {
     );
 }
 
+#[test]
+#[ignore = "long"]
+fn analyze_shows_where_a_cut_file_ends() {
+    // The header says 125 frames in 5 s. The media stops near the middle.
+    let file = media_dir().join("truncated.mp4");
+    assert!(file.exists(), "run `cargo xtask gen-media` first");
+    let mut s = real_session();
+    s.open(&file);
+    wait(&mut s, "the probe", |s| {
+        s.media().is_some() && matches!(s.state(), State::Ready { .. })
+    });
+    s.measure_file();
+    wait(&mut s, "the jobs", finished);
+    let v = s.file_view(false);
+    // The cut can also leave out B frames just before the last frame, as a hole of its own.
+    let cuts: Vec<_> = v
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::FramesMissingInFile)
+        .collect();
+    let last = cuts.last().expect("an event at the end of the media");
+    assert!((1.0..4.0).contains(&last.start), "{cuts:?}");
+    let rest = (5.0 - last.start) * 25.0;
+    let frames = last.data.frames.unwrap();
+    assert!((frames as f64 - rest).abs() < 6.0, "{cuts:?}");
+    let total: u64 = cuts.iter().filter_map(|e| e.data.frames).sum();
+    assert_eq!(v.tabs.video.file_missing_frames, Some(total));
+    s.close();
+    s.wait_released(Duration::from_secs(2));
+}
+
+#[test]
+#[ignore = "long"]
+fn analyze_range_says_nothing_about_the_end_of_a_cut_file() {
+    let file = media_dir().join("truncated.mp4");
+    assert!(file.exists(), "run `cargo xtask gen-media` first");
+    let mut s = real_session();
+    s.open(&file);
+    wait(&mut s, "the probe", |s| {
+        s.media().is_some() && matches!(s.state(), State::Ready { .. })
+    });
+    // The media stops near 2.6 s, so nothing is missing in this range.
+    assert!(s.range_action(&anyplay_ui::action::Action::SetOut(1.0)));
+    s.measure_range();
+    assert!(s.measure_job_count() > 0);
+    wait(&mut s, "the jobs", finished);
+    let v = s.file_view(false);
+    let cuts: Vec<_> = v
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::FramesMissingInFile)
+        .collect();
+    assert!(cuts.is_empty(), "{cuts:?}");
+    s.close();
+    s.wait_released(Duration::from_secs(2));
+}
+
+#[test]
+#[ignore = "long"]
+fn a_seek_past_the_end_of_the_media_marks_the_error_in_the_media() {
+    // The media stops near 2.6 s of 5 s, in the middle of a frame.
+    let file = media_dir().join("truncated.mp4");
+    assert!(file.exists(), "run `cargo xtask gen-media` first");
+    let mut s = real_session();
+    s.open(&file);
+    wait(&mut s, "the probe", |s| {
+        s.media().is_some() && matches!(s.state(), State::Ready { .. })
+    });
+    s.command(anyplay_app::transport::Cmd::SeekTo(4.5), 1.0);
+    wait(&mut s, "the last frame", |s| {
+        (1.0..4.0).contains(&s.transport().position)
+    });
+    let end = s.transport().position;
+    let errors: Vec<_> = s
+        .file_view(false)
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::DecodeError)
+        .map(|e| e.start)
+        .collect();
+    assert_eq!(errors, [end], "one mark, on the last frame");
+    s.close();
+    s.wait_released(Duration::from_secs(2));
+}
+
 /// A short file with tagged color and a quiet tone, made with a bounded ffmpeg run.
 fn make_normal_file() -> PathBuf {
     use anyplay_jobs::{CancelToken, JobSpec, run_job};
@@ -1017,4 +1102,118 @@ fn reset_clears_player_drops_and_keeps_file_gaps() {
         .map(|e| (e.start, e.data.frames))
         .collect();
     assert_eq!(gaps, [(3.0, Some(2))]);
+}
+
+/// The strip of a file with one more track in the header.
+fn media_of(streams: &str) -> MediaInfo {
+    parse_ffprobe(&format!(
+        r#"{{"streams":[{streams}],"format":{{"format_name":"mov","duration":"10.0"}}}}"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn active_picture_belongs_to_the_track_it_was_measured_on() {
+    let second = VIDEO
+        .replace("\"index\":0", "\"index\":1")
+        .replace("1920", "3840")
+        .replace("1080", "2160");
+    let m = media_of(&format!("{VIDEO},{second}"));
+    let tabs = info::tabs(&info::Facts {
+        media: Some(&m),
+        crop: Some(anyplay_probe::CropRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        }),
+        ..info::Facts::default()
+    });
+    // The step decodes one track, and its picture is full. Track 2 has no bars that were read.
+    let bars: Vec<String> = tabs
+        .video
+        .tracks
+        .iter()
+        .map(|t| format!("{:?}", t.rows))
+        .filter(|rows| rows.contains("RIGHT 1920"))
+        .collect();
+    assert!(bars.is_empty(), "{bars:?}");
+    // Only track 1 has the rows.
+    let own = |t: &anyplay_ui::model::VideoTrack| format!("{:?}", t.rows).contains("BARS");
+    assert_eq!(
+        tabs.video.tracks.iter().map(own).collect::<Vec<_>>(),
+        [true, false]
+    );
+}
+
+#[test]
+fn cover_art_is_not_the_picture_of_a_sound_file() {
+    use anyplay_ui::model::FactId::{Codec, Duration, FrameRate};
+    let cover = r#"{"index":1,"codec_type":"video","codec_name":"png","width":600,"height":600,
+     "r_frame_rate":"90000/1","avg_frame_rate":"0/0","disposition":{"attached_pic":1}}"#;
+    let sound = AUDIO.replace("\"index\":1", "\"index\":0");
+    let m = media_of(&format!("{sound},{cover}"));
+    let strip = info::fact_strip(&info::Facts {
+        media: Some(&m),
+        ..info::Facts::default()
+    });
+    assert_ne!(strip_text(&strip, FrameRate), "90000 fps");
+    assert_ne!(strip_text(&strip, Codec), "PNG");
+    assert_eq!(strip_text(&strip, Duration), "00:00:10.0");
+}
+
+#[test]
+fn field_orders_in_one_frame_read_tff_or_bff() {
+    use anyplay_ui::model::FactId::Scan;
+    // "tb" and "bt" are fields in one frame, as in ProRes. SPEC 7.9 has two words for them.
+    for (tag, want) in [("tb", "INTERLACED TFF"), ("bt", "INTERLACED BFF")] {
+        let v = VIDEO.replace("\"level\"", &format!("\"field_order\":\"{tag}\",\"level\""));
+        let m = media_of(&v);
+        let strip = info::fact_strip(&info::Facts {
+            media: Some(&m),
+            ..info::Facts::default()
+        });
+        assert_eq!(strip_text(&strip, Scan), want);
+    }
+}
+
+#[test]
+fn duration_text_does_not_lose_a_tenth() {
+    assert_eq!(info::duration_text(10.1), "00:00:10.1");
+    assert_eq!(info::duration_text(2.3), "00:00:02.3");
+    // Cut, not rounded: the time is not there yet.
+    assert_eq!(info::duration_text(9.96), "00:00:09.9");
+}
+
+#[test]
+fn a_duration_over_one_day_does_not_wrap() {
+    use anyplay_ui::model::FactId::Duration;
+    let m = parse_ffprobe(&format!(
+        r#"{{"streams":[{VIDEO}],"format":{{"format_name":"mov","duration":"90000.0"}}}}"#
+    ))
+    .unwrap();
+    let strip = info::fact_strip(&info::Facts {
+        media: Some(&m),
+        ..info::Facts::default()
+    });
+    assert_eq!(strip_text(&strip, Duration), "25:00:00:00");
+}
+
+#[test]
+fn a_loudness_source_after_a_track_with_no_channels_keeps_its_number() {
+    let empty = AUDIO
+        .replace("\"channels\":2", "\"channels\":0")
+        .replace("\"index\":1", "\"index\":0");
+    let m = media_of(&format!("{empty},{AUDIO}"));
+    let scan = loudness_scan();
+    let tabs = info::tabs(&info::Facts {
+        media: Some(&m),
+        loudness: Some(&scan),
+        ..info::Facts::default()
+    });
+    assert!(
+        tabs.audio.sources[0].source.starts_with("TRACK 2"),
+        "{}",
+        tabs.audio.sources[0].source
+    );
 }

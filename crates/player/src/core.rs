@@ -314,6 +314,10 @@ impl Core {
         self.watched(name)?.as_f64()
     }
 
+    pub fn watched_bool(&self, name: &str) -> Option<bool> {
+        self.watched(name)?.as_bool()
+    }
+
     pub fn watched_i64(&self, name: &str) -> Option<i64> {
         match self.watched(name)? {
             PropValue::Int(i) => Some(i),

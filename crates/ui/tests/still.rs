@@ -5,6 +5,7 @@ mod common;
 use anyplay_ui::action::Action;
 use anyplay_ui::model::*;
 use anyplay_ui::panels::{timeline, transport};
+use anyplay_ui::shell::Regions;
 use anyplay_ui::{labels, testing};
 use common::*;
 use egui::{Pos2, Rect, vec2};
@@ -53,7 +54,8 @@ fn transport_disables_play_and_scrub_for_a_still() {
 
     let mut line = harness(still(), SIZE, |r| r.timeline, timeline::show);
     line.run();
-    let t = Rect::from_min_size(Pos2::new(40.0, 780.0), vec2(1360.0, 60.0));
+    let window = Rect::from_min_size(Pos2::ZERO, vec2(SIZE[0], SIZE[1]));
+    let t = timeline::track_rect(Regions::of(window).timeline);
     for p in [t.center(), t.left_center() + vec2(20.0, 0.0)] {
         line.hover_at(p);
         line.run();

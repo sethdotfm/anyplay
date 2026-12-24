@@ -169,6 +169,46 @@ fn faults_from_meter_model() {
 }
 
 #[test]
+fn each_meter_reading_goes_to_its_own_place() {
+    let mut snap = snapshot(1);
+    snap.channels[0] = ChannelMeter {
+        bar_db: -20.0,
+        rms_db: -23.0,
+        hold_db: -18.0,
+        highest_db: -9.0,
+        ..quiet()
+    };
+    let v = AudioState::default().view(&snap, -1.0, 0.0);
+    let c = &v.audio.channels[0];
+    assert_eq!(
+        (c.peak_dbfs, c.rms_dbfs, c.hold_dbfs, c.highest_dbfs),
+        (-20.0, -23.0, -18.0, -9.0)
+    );
+    assert!(v.faults.is_empty());
+    snap.channels_not_shown = 1;
+    let v = AudioState::default().view(&snap, -1.0, 0.0);
+    assert_eq!(v.faults[0].kind, FaultKind::MoreThan32Channels);
+}
+
+#[test]
+fn the_true_peak_event_keeps_the_highest_value() {
+    let mut snap = snapshot(2);
+    let mut st = AudioState::default();
+    let mut peak = None;
+    for tp in [0.4, 1.2, 0.1] {
+        snap.loudness = Some(Loudness {
+            momentary_lufs: -20.0,
+            short_term_lufs: -21.0,
+            integrated_lufs: -22.0,
+            range_lu: 3.0,
+            true_peak_dbtp: tp,
+        });
+        peak = st.view(&snap, -1.0, 7.0).events[0].data.peak_db;
+    }
+    assert_eq!(peak, Some(1.2));
+}
+
+#[test]
 fn true_peak_above_zero_latches_until_reset() {
     let mut snap = snapshot(2);
     let loud = |tp: f32| Loudness {
@@ -274,10 +314,91 @@ impl Player for Fake {
     }
 }
 
+/// A track with no channel count is in the file but not in the meters.
+#[test]
+fn a_track_with_no_channel_count_does_not_move_the_names() {
+    let mut snap = snapshot(2);
+    let track = |channels, layout: &str| TrackInfo {
+        channels,
+        layout: layout.into(),
+    };
+    snap.tracks = vec![track(0, ""), track(2, "stereo")];
+    snap.source = LoudnessSource::Track(1);
+    let v = AudioState::default().view(&snap, -1.0, 0.0);
+    assert_eq!(v.audio.channels.len(), 2);
+    assert_eq!(v.loudness.source, "TRACK 2  \u{2009}  STEREO");
+    let shown: Vec<_> = v
+        .audio
+        .tracks
+        .iter()
+        .map(|t| (t.number, t.channel_count))
+        .collect();
+    assert_eq!(shown, [(2, 2)]);
+}
+
 fn temp_file(name: &str) -> PathBuf {
     let p = std::env::temp_dir().join(format!("anyplay-audio-{}-{name}", std::process::id()));
     std::fs::write(&p, b"x").unwrap();
     p
+}
+
+#[test]
+fn the_next_file_starts_with_no_fault_and_the_default_routes() {
+    let snap = Rc::new(RefCell::new(snapshot(4)));
+    let loud = |tp: f32| Loudness {
+        momentary_lufs: -20.0,
+        short_term_lufs: -21.0,
+        integrated_lufs: -22.0,
+        range_lu: 3.0,
+        true_peak_dbtp: tp,
+    };
+    snap.borrow_mut().loudness = Some(loud(0.4));
+    let s2 = snap.clone();
+    let mut s = Session::new(Box::new(move || {
+        Ok(Box::new(Fake {
+            snap: s2.clone(),
+            commands: Rc::default(),
+        }) as Box<dyn Player>)
+    }));
+    s.open(&temp_file("first"));
+    s.poll();
+    s.audio_view(-1.0);
+    s.toggle_solo(3);
+    let v = s.audio_view(-1.0);
+    assert_eq!(v.faults[0].kind, FaultKind::TruePeak);
+    assert!(v.audio.channels[2].soloed);
+
+    // A peak that latched in the first file is not a fault of the second one.
+    snap.borrow_mut().loudness = Some(loud(-9.0));
+    s.open(&temp_file("second"));
+    s.poll();
+    let v = s.audio_view(-1.0);
+    assert!(v.faults.is_empty(), "{:?}", v.faults);
+    assert!(v.events.is_empty(), "{:?}", v.events);
+    assert!(!v.audio.channels[2].soloed);
+}
+
+#[test]
+fn the_clock_of_live_events_is_the_local_time_of_day() {
+    use anyplay_app::audio::{SystemTimeOfDay, TimeOfDay};
+    let utc = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64()
+    };
+    let before = utc();
+    let local = SystemTimeOfDay.seconds();
+    let after = utc();
+    assert!((0.0..86_401.0).contains(&local), "{local}");
+    // Every time zone is a whole number of quarter hours from UTC. The Windows clock moves in ticks
+    // of about 16 ms, so it can be a little behind.
+    let tick = 0.1;
+    let since = (local - before + tick).rem_euclid(900.0);
+    assert!(
+        since <= after - before + 2.0 * tick,
+        "{local} local, {before} UTC"
+    );
 }
 
 #[test]

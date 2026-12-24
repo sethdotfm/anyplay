@@ -102,6 +102,11 @@ pub fn thread_count(pid: u32) -> usize {
         .map_or(0, |(_, t)| t.lines().count().saturating_sub(1))
 }
 
+#[cfg(target_os = "linux")]
+pub fn thread_count(pid: u32) -> usize {
+    std::fs::read_dir(format!("/proc/{pid}/task")).map_or(0, Iterator::count)
+}
+
 #[cfg(windows)]
 pub fn thread_count(pid: u32) -> usize {
     let script = format!("(Get-Process -Id {pid}).Threads.Count");
@@ -110,8 +115,9 @@ pub fn thread_count(pid: u32) -> usize {
         .unwrap_or(0)
 }
 
-/// Whether the process still has `file` open. On Windows the file is renamed and renamed back:
-/// an open file cannot be renamed there, which is the limit that SPEC 10.3 states.
+/// Whether the process still has `file` open. Windows tells it for any process: an open that
+/// shares nothing fails while another handle is open. A rename does not show it, because mpv
+/// opens its files with the right to rename and delete them.
 #[cfg(unix)]
 pub fn file_open(pid: u32, file: &Path) -> bool {
     let want = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
@@ -126,12 +132,10 @@ pub fn file_open(pid: u32, file: &Path) -> bool {
 
 #[cfg(windows)]
 pub fn file_open(_pid: u32, file: &Path) -> bool {
-    let moved = file.with_extension("release-probe");
-    match std::fs::rename(file, &moved) {
-        Ok(()) => {
-            let _ = std::fs::rename(&moved, file);
-            false
-        }
-        Err(_) => true,
-    }
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(file)
+        .is_err()
 }

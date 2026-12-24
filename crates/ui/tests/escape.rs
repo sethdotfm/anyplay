@@ -1,7 +1,7 @@
 //! One Escape rule in the shell: each press closes the topmost open layer and no other.
 
 use anyplay_ui::model::*;
-use anyplay_ui::shell::{Output, Shell};
+use anyplay_ui::shell::{Output, Shell, ViewState, close_topmost};
 use anyplay_ui::{fonts, testing, theme};
 use egui_kittest::Harness;
 
@@ -133,4 +133,43 @@ fn escape_closes_the_field_without_a_change() {
     assert!(h.state().shell.view.settings_open);
     escape(&mut h);
     assert!(!h.state().shell.view.settings_open);
+}
+
+#[test]
+fn each_layer_closes_in_the_order_of_the_spec() {
+    let mut view = ViewState {
+        shortcuts_open: true,
+        analyze_menu: true,
+        open_menu: true,
+        caption_menu: true,
+        audio_output_open: true,
+        output_open: true,
+        loudness_target_open: true,
+        lut_menu_open: true,
+        lut_replace_open: true,
+        settings_open: true,
+        ..ViewState::default()
+    };
+    let open = |v: &ViewState| {
+        [
+            v.shortcuts_open,
+            v.analyze_menu,
+            v.open_menu,
+            v.caption_menu,
+            v.audio_output_open,
+            v.output_open,
+            v.loudness_target_open,
+            v.lut_menu_open,
+            v.lut_replace_open,
+            v.settings_open,
+        ]
+    };
+    let layers = open(&view).len();
+    for closed in 0..layers {
+        let want: Vec<bool> = (0..layers).map(|i| i >= closed).collect();
+        assert_eq!(open(&view).to_vec(), want, "after {closed} presses");
+        assert!(close_topmost(&mut view));
+    }
+    assert_eq!(open(&view), [false; 10]);
+    assert!(!close_topmost(&mut view), "nothing is left to close");
 }

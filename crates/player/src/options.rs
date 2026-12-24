@@ -66,6 +66,9 @@ pub struct Options {
     pub hwdec: bool,
     /// Setting: use the display's ICC profile. Off by default (ADR 0008).
     pub icc_profile: bool,
+    /// The app may keep a log of this core for a crash report. Off where the log would hold the
+    /// address of a stream.
+    pub keep_log: bool,
     /// Extra `name=value` pairs applied last, for live mode and tests. Never from a config file.
     pub extra: Vec<(String, String)>,
 }
@@ -77,6 +80,7 @@ impl Default for Options {
             audio_out: AudioOut::Default,
             hwdec: false,
             icc_profile: false,
+            keep_log: true,
             extra: Vec::new(),
         }
     }
@@ -99,6 +103,12 @@ impl Options {
             audio_out: AudioOut::Null,
             ..Options::default()
         }
+    }
+
+    /// The caller asked for `ao=null`, so a null output is not a lost device.
+    pub fn null_audio(&self) -> bool {
+        let last = self.pairs().into_iter().rev().find(|(k, _)| k == "ao");
+        last.is_some_and(|(_, v)| v == "null")
     }
 
     /// Every option in the order that it is set, before `mpv_initialize`.
@@ -163,6 +173,8 @@ const FIXED: &[(&str, &str)] = &[
     ("sub-create-cc-track", "no"),
     ("sid", "no"),
     ("audio-display", "no"),
+    // The tap needs an output that runs: with no device the meters go on (SPEC 6.4).
+    ("audio-fallback-to-null", "yes"),
     ("resume-playback", "no"),
     ("save-position-on-quit", "no"),
     ("write-filename-in-watch-later-config", "no"),
@@ -187,6 +199,15 @@ mod tests {
             .rev()
             .find(|(n, _)| n == k)
             .map(|(_, v)| v)
+    }
+
+    #[test]
+    fn a_null_output_that_the_caller_asked_for_is_no_lost_device() {
+        assert!(Options::null().null_audio());
+        assert!(!Options::default().null_audio());
+        let mut o = Options::null();
+        o.extra = vec![("ao".into(), "pcm".into())];
+        assert!(!o.null_audio());
     }
 
     #[test]

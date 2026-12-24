@@ -19,7 +19,7 @@ const GAP_EXTEND: i32 = 1;
 /// The first letter far from the start costs a little, up to this many characters.
 const LEAD_MAX: i32 = 6;
 /// Text past this many characters is not searched: values can be long, rows are many.
-const MAX_CHARS: usize = 16_384;
+pub const MAX_CHARS: usize = 16_384;
 
 const NONE: i32 = i32::MIN / 2;
 

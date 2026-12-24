@@ -1,7 +1,8 @@
 //! `cargo xtask deps`: put the pinned FFmpeg and libmpv into `target/deps/<platform>`.
 //! Pins live in `deps/versions.toml`. The default downloads the prebuilt archive that the
 //! deps workflow published; `--build` (and macOS before an archive is pinned) runs
-//! `deps/build-macos.sh`. Windows is cross-built by `deps/build-windows.sh` on macOS or Linux.
+//! `deps/build-macos.sh`. Linux always builds, with `deps/build-linux.sh`. Windows is cross-built
+//! by `deps/build-windows.sh` on macOS or Linux.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,6 +26,7 @@ fn platform_for(arch: &str, os: &str) -> Option<String> {
         ("macos", "aarch64" | "arm64") => Some("macos-arm64".into()),
         ("macos", "x86_64") => Some("macos-x86_64".into()),
         ("windows", "x86_64") => Some("windows-x64".into()),
+        ("linux", "x86_64") => Some("linux-x64".into()),
         _ => None,
     }
 }
@@ -48,6 +50,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
         (_, _) if platform.starts_with("macos-") => {
             run_script("build-macos.sh", platform.trim_start_matches("macos-"))?
+        }
+        (_, _) if platform.starts_with("linux-") => {
+            run_script("build-linux.sh", platform.trim_start_matches("linux-"))?
         }
         (true, _) => {
             return Err("Windows deps are cross-built on macOS or Linux with \
@@ -569,6 +574,52 @@ mod tests {
         }
     }
 
+    /// A moved tag or a changed archive must not enter the package unseen.
+    #[test]
+    fn every_downloaded_source_is_pinned() {
+        let v: toml::Table = toml::from_str(&read_versions().unwrap()).unwrap();
+        let hex = |t: &toml::Value, key: &str, len: usize| {
+            t.get(key).and_then(|x| x.as_str()).is_some_and(|x| {
+                x.len() == len && x.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            })
+        };
+        let mut seen = 0;
+        for (name, t) in &v {
+            let (place, pinned) = if let Some(url) = t.get("url") {
+                (url, hex(t, "sha256", 64))
+            } else if let Some(git) = t.get("git") {
+                (git, hex(t, "commit", 40))
+            } else {
+                continue;
+            };
+            seen += 1;
+            assert!(pinned, "[{name}] has no full hash");
+            assert!(
+                place.as_str().unwrap().starts_with("https://"),
+                "[{name}] {place}"
+            );
+        }
+        assert!(seen > 10, "only {seen} sources");
+    }
+
+    /// The notices say that FFmpeg ships under the LGPL 2.1 with no GPL or nonfree part.
+    #[test]
+    fn ffmpeg_build_stays_lgpl() {
+        let v: toml::Table = toml::from_str(&read_versions().unwrap()).unwrap();
+        for (key, flags) in v["ffmpeg"].as_table().unwrap() {
+            for flag in flags.as_array().into_iter().flatten() {
+                let flag = flag.as_str().unwrap();
+                // LGPL 3 is allowed only where no package ships.
+                let refused: &[&str] = match key.as_str() {
+                    "configure_linux" => &["gpl", "nonfree"],
+                    _ => &["gpl", "nonfree", "version3"],
+                };
+                let part = flag.strip_prefix("--enable-");
+                assert!(!part.is_some_and(|p| refused.contains(&p)), "{key}: {flag}");
+            }
+        }
+    }
+
     #[test]
     fn otool_output_gives_one_path_per_library() {
         let out = "bin/ffprobe:\n\t@rpath/libavcodec.62.dylib (compatibility version 62.0.0, current version 62.1.100)\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1351.0.0)\n";
@@ -610,7 +661,7 @@ mod tests {
         assert!(decoder_names(" V..... = Video\n V....D dnxhd x\n").is_empty());
     }
 
-    /// The bundled ffmpeg of this host. Linux has no pinned build, so the test reports a skip.
+    /// The bundled ffmpeg of this host. A host with no pinned build reports a skip.
     #[test]
     #[ignore = "long"]
     fn pinned_ffmpeg_has_dnxhd() {
@@ -657,6 +708,20 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), filters.len(), "a filter is listed twice");
+    }
+
+    /// The loudness scan of ALL TRACKS fails on a build that lacks one of these.
+    #[test]
+    fn filter_whitelist_has_the_track_padding() {
+        let toml = read_versions().unwrap();
+        let line = toml
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("\"--enable-filter="))
+            .expect("an --enable-filter line");
+        let filters: Vec<&str> = line.trim_end_matches(['"', ',']).split(',').collect();
+        for f in ["aresample", "apad", "channelmap", "amerge", "asetpts"] {
+            assert!(filters.contains(&f), "{f} is not in --enable-filter");
+        }
     }
 
     /// The bundled ffmpeg of this host, or `None` on a host with no pinned build.
@@ -757,7 +822,7 @@ mod tests {
     }
 
     #[test]
-    fn platform_names_cover_only_macos_for_now() {
+    fn platform_names_cover_macos_windows_and_linux_x64() {
         assert_eq!(
             platform_for("aarch64", "macos").as_deref(),
             Some("macos-arm64")
@@ -769,6 +834,10 @@ mod tests {
         assert_eq!(
             platform_for("x86_64", "windows").as_deref(),
             Some("windows-x64")
+        );
+        assert_eq!(
+            platform_for("x86_64", "linux").as_deref(),
+            Some("linux-x64")
         );
         assert_eq!(platform_for("aarch64", "linux"), None);
     }
@@ -1030,6 +1099,7 @@ mod tests {
                 &filters,
                 &[
                     "amerge",
+                    "apad",
                     "astats",
                     "ebur128",
                     "ametadata",
@@ -1570,8 +1640,9 @@ mod windows_output {
         "file", "pipe", "udp", "tcp", "rtp", "rtmp", "rtmps", "tls", "libsrt",
     ];
 
-    const FILTERS: [&str; 11] = [
+    const FILTERS: [&str; 12] = [
         "amerge",
+        "apad",
         "astats",
         "ebur128",
         "ametadata",

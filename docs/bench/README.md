@@ -2,7 +2,7 @@
 
 `cargo xtask bench` measures the budgets of SPEC 11 on the release binary and prints a table.
 It exits nonzero when a gated budget is missed. With `CI` set, or with `--no-gate`, it records
-and passes. It writes `target/bench/results.json` every run.
+and passes. A figure that is missing fails the run in each case. It writes `target/bench/results.json` every run.
 
 ```
 cargo xtask gen-media                 # once: target/test-media
@@ -28,7 +28,9 @@ reports over a wall clock window, in percent of one core. RSS is `ps` resident s
 | Playing | Play on open through a temp settings file. CPU from 2 s to 10 s after the first frame, RSS at 10 s |
 | Meter cost | 1080p H.264 with 16 channels against the same video with no audio. No app switch turns the tap off, so audio decode is in the difference |
 | Close | `--release-cycles 1`: the 5th shown frame to the `cycle-closed` line. It has the slack of one 20 ms frame |
-| Sizes | `target/release/anyplay`, and the unzipped `target/package/macos/AnyPlay.app` against the 80 MB limit (60 MB is the target) |
+| Scrub and backward play | Long tests of the player in a release build. The UHD all-intra clip is ProRes 422 Proxy, which is lighter than 422 HQ |
+| Scope update | Long tests of the scopes in a release build: the slowest scope, both trace modes, and all four scopes |
+| Sizes | `target/release/anyplay`, and the unzipped `target/package/macos/AnyPlay.app` (on Windows, the folder beside the zip and the MSI) against the 80 MB limit (60 MB is the target) |
 
 The bench makes four clips in a temp directory (`-t 14`, bounded) because the shared media is 320x180 or 2 s long.
 The 16 channel audio is a sine at about -60 dBFS.

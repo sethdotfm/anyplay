@@ -1,4 +1,4 @@
-# Shared by deps/build-macos.sh and deps/build-windows.sh. Callers set VERSIONS, SRC_CACHE,
+# Shared by deps/build-macos.sh, build-windows.sh and build-linux.sh. Callers set VERSIONS, SRC_CACHE,
 # WORK and PREFIX before calling these.
 
 # Reads one key (a string, or an array printed one item per line) from versions.toml.
@@ -26,14 +26,16 @@ toml_opt() { toml "$1" 2>/dev/null || true; }
 log() { printf '\n== %s ==\n' "$*"; }
 
 fetch() { # name -> extracts into $WORK/src/<name>
-  local name="$1" url sha file dir
+  local name="$1" url sha file dir mirror
   url="$(toml "$name.url")"
   sha="$(toml "$name.sha256")"
   file="$SRC_CACHE/$(basename "$url")"
   [ "$name" = mpv ] && file="$SRC_CACHE/mpv-$(toml mpv.version).tar.gz"
   if [ ! -s "$file" ]; then
     log "download $name"
-    curl -fsSL -o "$file.part" "$url"
+    # A mirror serves the same file, and the sha256 below checks it.
+    curl -fsSL -o "$file.part" "$url" ||
+      { mirror="$(toml_opt "$name.mirror")"; [ -n "$mirror" ] && curl -fsSL -o "$file.part" "$mirror"; }
     mv "$file.part" "$file"
   fi
   python3 -I -c '
