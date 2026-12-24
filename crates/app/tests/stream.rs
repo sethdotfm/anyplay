@@ -79,6 +79,7 @@ struct Fake {
     audio: Rc<RefCell<Vec<Vec<String>>>>,
     id: usize,
     stats: Option<StreamStats>,
+    framing: Rc<RefCell<Vec<(usize, f64)>>>,
 }
 
 /// The fourth player has it at its first frame.
@@ -106,6 +107,9 @@ impl Player for Fake {
     fn stream_stats(&self) -> Option<StreamStats> {
         self.stats.clone()
     }
+    fn set_framing(&mut self, zoom: f64, _: (f64, f64)) {
+        self.framing.borrow_mut().push((self.id, zoom));
+    }
     fn audio_command(&mut self, cmd: AudioCmd) {
         self.audio.borrow_mut()[self.id].push(format!("{cmd:?}"));
     }
@@ -121,6 +125,8 @@ struct Rig {
     /// The audio commands that each player got.
     audio: Rc<RefCell<Vec<Vec<String>>>>,
     made: Rc<RefCell<Vec<String>>>,
+    /// The number of the player and the zoom that it got.
+    framing: Rc<RefCell<Vec<(usize, f64)>>>,
     /// The factory fails while this is set, as a connect to a stopped sender does.
     refuse: Rc<RefCell<bool>>,
 }
@@ -133,6 +139,8 @@ fn rig(stats: Option<StreamStats>) -> Rig {
     let (e, m, r) = (events.clone(), made.clone(), refuse.clone());
     let audio: Rc<RefCell<Vec<Vec<String>>>> = Rc::default();
     let a = audio.clone();
+    let framing: Rc<RefCell<Vec<(usize, f64)>>> = Rc::default();
+    let f = framing.clone();
     let session = Session::new(Box::new(|| Err("no file player".into())))
         .with_live_clock(LiveClock::new(Box::new(day.clone())))
         .with_streams(Box::new(move |spec: &StreamSpec| {
@@ -146,6 +154,7 @@ fn rig(stats: Option<StreamStats>) -> Rig {
                 audio: a.clone(),
                 id: a.borrow().len() - 1,
                 stats: stats.clone(),
+                framing: f.clone(),
             }) as Box<dyn Player>)
         }));
     Rig {
@@ -153,6 +162,7 @@ fn rig(stats: Option<StreamStats>) -> Rig {
         day,
         events,
         audio,
+        framing,
         made,
         refuse,
     }
@@ -444,4 +454,28 @@ fn stream_reconnects_after_the_sender_stops() {
     assert!(end > start, "{start} .. {end}");
     session.close();
     session.wait_released(Duration::from_secs(5));
+}
+
+#[test]
+fn a_reconnect_keeps_the_zoom_and_a_new_open_resets_it() {
+    let mut r = rig(None);
+    r.session.open_stream(srt_with_passphrase());
+    r.send(PlayerEvent::FirstFrame);
+    let vm = view_model(&mut r.session, false);
+    r.session.set_framing(4.0, (0.25, 0.5));
+    r.send(PlayerEvent::LiveFailed(LiveError::CameraDisconnected));
+    r.session
+        .poll_stream(Instant::now() + Duration::from_millis(1100));
+    r.send(PlayerEvent::FirstFrame);
+    // The window keeps its zoom, so the new player must get it too.
+    let again = view_model(&mut r.session, false);
+    assert_eq!(again.open_count, vm.open_count);
+    assert_eq!(again.top_bar.path, vm.top_bar.path);
+    assert_eq!(*r.framing.borrow(), [(0, 4.0), (1, 4.0)]);
+
+    // The same stream opened again starts at fit, in the window and in the player.
+    r.session.open_stream(srt_with_passphrase());
+    let new = view_model(&mut r.session, false);
+    assert_ne!(new.open_count, vm.open_count);
+    assert_eq!(r.framing.borrow().len(), 2);
 }

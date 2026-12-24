@@ -1608,6 +1608,9 @@ pub struct DropHover {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ViewModel {
     pub session: Session,
+    /// Moves at each open by the operator, also of the same file. A reconnect of a stream does
+    /// not move it.
+    pub open_count: u64,
     /// Plain forward play at 1x stayed below the file's frame rate: the measured rate and the
     /// file's rate, in frames per second.
     pub slow_decode: Option<(f64, f64)>,

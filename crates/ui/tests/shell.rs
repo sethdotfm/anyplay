@@ -265,6 +265,7 @@ fn shell_error_in_picture_area() {
 #[test]
 fn view_model_covers_spec() {
     let ViewModel {
+        open_count: _,   // 7.1: an open sets the zoom back to fit
         session,         // 3, 5.3: Empty, File, Live
         slow_decode,     // 2, 9: the DECODE IS SLOW line of PLAYER DROPPED FRAMES
         fullscreen,      // 7.1: the picture, the transport band and the meter overlay

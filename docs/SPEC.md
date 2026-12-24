@@ -302,7 +302,7 @@ This section says what each region does. It does not repeat the values in DESIGN
 - The scope overlay (7.16) floats in fullscreen the same way, in the same frame: the overlay surface with its rim and soft shadow, the strip with grip dots, the drag, the corner snap with the glide, the resize grip, and HIDE. Its smallest size is 200 x 156 px for each scope that is on, side by side. S or the SCOPES button shows and hides it. It starts in the top left, or in the top right while the meters are there. The two overlays never share a corner: an overlay that would snap into the corner of the other shown one takes the next free corner clockwise, and when both show in one corner the scope moves on. A hidden overlay holds no corner and bins no frame.
 - The area around the video in the windowed picture region is a mid-dark grey, and the video sits on it with no outline. Fullscreen keeps a black surround.
 - Captions do not zoom or pan. They keep the place and size that they have at fit, also a cue with its own position (a patch of mpv, `deps/patches`).
-- The zoom applies to the plain picture and to each alpha view. It goes back to fit when a file opens or closes. It is not saved.
+- The zoom applies to the plain picture and to each alpha view. It goes back to fit when a file, a camera or a stream opens, also the same one again, and when it closes. A stream that reconnects keeps it. It is not saved.
 
 ### 7.2 Regions
 

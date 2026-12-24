@@ -164,7 +164,7 @@ fn anchor_in(video: Rect, p: Pos2) -> Vec2 {
 /// Reads the wheel, the drag, the click and the key. The minimap is its own foreground area, so
 /// it takes a press before the picture does.
 pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
-    let key = (cx.vm.session, cx.vm.top_bar.path.clone());
+    let key = (cx.vm.session, cx.vm.top_bar.path.clone(), cx.vm.open_count);
     if cx.view.framing_for.as_ref() != Some(&key) {
         cx.view.framing = Framing::default();
         cx.view.picture_press = None;

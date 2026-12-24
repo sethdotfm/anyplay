@@ -282,6 +282,7 @@ fn view_model_base(
     devices: &[AudioDevice],
 ) -> ViewModel {
     let mut vm = ViewModel {
+        open_count: session.open_count(),
         settings_open,
         // Closed, the panels read only the plain values, so the device lists are left out.
         settings: if settings_open {

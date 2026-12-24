@@ -95,8 +95,8 @@ pub struct ViewState {
     pub framing: picture::Framing,
     /// A press on the picture is held.
     pub picture_press: Option<picture::Press>,
-    /// The session and path that `framing` belongs to.
-    pub framing_for: Option<(Session, String)>,
+    /// The session, the path and the `open_count` that `framing` belongs to.
+    pub framing_for: Option<(Session, String, u64)>,
     /// Fullscreen: a press on PIN keeps the transport band.
     pub band_pinned: bool,
     /// Egui time of the last pointer move in fullscreen, and where the pointer was.

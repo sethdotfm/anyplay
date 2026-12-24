@@ -381,6 +381,11 @@ pub struct Session {
     /// rate. Kept until the next file, so a short recovery does not hide it.
     slow_decode: Option<(f64, f64)>,
     reading: Reading,
+    /// The zoom and the center since the last open. A stream that reconnects gives them to its
+    /// new player.
+    framing: Option<(f64, (f64, f64))>,
+    /// Moves at each open by the operator, so the window sets its zoom back to fit.
+    open_count: u64,
     /// Moves when the probe, the photo facts or the open file change.
     file_generation: u64,
     /// Moves when anything `file_view` reads changes.
@@ -537,6 +542,8 @@ impl Session {
             },
             slow_decode: None,
             reading: Reading::default(),
+            framing: None,
+            open_count: 0,
             file_generation: 0,
             generation: 0,
             view_cache: None,
@@ -639,6 +646,7 @@ impl Session {
 
     /// Zoom and pan of the picture. Takes effect on the next frame that mpv draws.
     pub fn set_framing(&mut self, zoom: f64, center: (f64, f64)) {
+        self.framing = Some((zoom, center));
         if let Some(p) = self.player.as_mut() {
             p.set_framing(zoom, center);
         }
@@ -727,7 +735,20 @@ impl Session {
         if self.volume_db != 0.0 {
             player.audio_command(AudioCmd::SetVolume(self.volume_db));
         }
+        if let Some((zoom, center)) = self.framing {
+            player.set_framing(zoom, center);
+        }
         self.player = Some(player);
+    }
+
+    pub fn open_count(&self) -> u64 {
+        self.open_count
+    }
+
+    /// The picture of a new open starts at fit (SPEC 7.1).
+    fn count_open(&mut self) {
+        self.open_count += 1;
+        self.framing = None;
     }
 
     pub fn toggle_solo(&mut self, n: usize) {
@@ -953,6 +974,7 @@ impl Session {
     /// Opens `path`. An open session is released first.
     pub fn open(&mut self, path: &Path) {
         self.release();
+        self.count_open();
         self.captions = crate::captions::CaptionState::default();
         self.captions_sent = None;
         self.tracks = ActiveTracks::default();
@@ -1875,6 +1897,7 @@ impl Session {
 
     fn reset_for_open(&mut self) {
         self.release();
+        self.count_open();
         self.live.stream = None;
         self.first_frame = None;
         self.time = TimeBase::default();
