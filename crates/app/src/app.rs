@@ -990,6 +990,10 @@ impl AnyPlay {
                 self.lut.select_slot(i);
                 self.lut_changed();
             }
+            Action::LoadFactoryLut(i) => {
+                self.lut.load_factory(i);
+                self.lut_changed();
+            }
             // The picture keeps its LUT, so only the file changes.
             Action::ReplaceLutSlot(i) => {
                 self.lut.replace_slot(i);

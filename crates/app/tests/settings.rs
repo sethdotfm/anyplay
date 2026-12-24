@@ -1,4 +1,5 @@
 use anyplay_app::live::{Memory, choose};
+use anyplay_app::lut::Slot;
 use anyplay_app::session::{PictureInfo, Player, PlayerEvent, Session};
 use anyplay_app::settings::{
     AudioDevice, DATA_DIR, FILE_NAME, LUTS_DIR, OutputChoice, Persist, RECENT_FILES, Settings,
@@ -7,6 +8,7 @@ use anyplay_app::settings::{
 };
 use anyplay_capture::{AudioInput, Camera, Devices, Mode, Permission};
 use anyplay_player::Options;
+use anyplay_probe::Transform;
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
@@ -157,6 +159,7 @@ fn settings_round_trip() {
             None,
             Some("/luts/B.cube".into()),
         ],
+        lut_slot_builtins: [Some(Transform::VLog), None, None, None],
         captions: CaptionSettings {
             size: CaptionSize::Xl,
             hex: [1, 2, 3],
@@ -1342,27 +1345,35 @@ fn failed_save_is_reported_once() {
     assert!(!p.take_save_failed());
 }
 
+/// Slots that hold a file or their own factory LUT.
+fn files(files: [Option<PathBuf>; 4]) -> [Slot; 4] {
+    files.map(|f| f.map_or(Slot::Own, Slot::File))
+}
+
 #[test]
 fn lut_slots_are_saved_and_follow_the_folder() {
     let d = dir("lut-slots");
     let outside = std::env::temp_dir().join("Elsewhere.cube");
     let store = |d: &Path| Some(Store::new(d.join("a").join(FILE_NAME)));
     let (mut p, memory) = Persist::new(store(&d));
-    assert_eq!(p.lut_slots(), [None, None, None, None]);
+    assert_eq!(p.lut_slots(), files([None, None, None, None]));
     let inside = p.luts_dir().unwrap().join("Show.cube");
-    p.set_lut_slots(&[None, Some(inside), Some(outside.clone()), None], &memory);
+    p.set_lut_slots(
+        &files([None, Some(inside), Some(outside.clone()), None]),
+        &memory,
+    );
     // A file of the LUT folder is saved by name, so the folder can move to another drive.
     std::fs::rename(d.join("a"), d.join("b")).unwrap();
     let (p, _) = Persist::new(Some(Store::new(d.join("b").join(FILE_NAME))));
     assert_eq!(p.settings.lut_slots[1].as_deref(), Some("Show.cube"));
     assert_eq!(
         p.lut_slots(),
-        [
+        files([
             None,
             Some(d.join("b").join(LUTS_DIR).join("Show.cube")),
             Some(outside),
             None
-        ]
+        ])
     );
 }
 
@@ -1391,14 +1402,76 @@ fn another_window_does_not_undo_the_lut_slots() {
     let (mut old, memory) = window();
     old.file_opened(Path::new("/m/a.mov"), &memory);
     let (mut new, _) = window();
-    let slots = [None, None, Some(std::env::temp_dir().join("B.cube")), None];
+    let slots = files([None, None, Some(std::env::temp_dir().join("B.cube")), None]);
     new.set_lut_slots(&slots, &memory);
     old.file_opened(Path::new("/m/b.mov"), &memory);
     assert_eq!(window().0.lut_slots(), slots);
     // The older window has the slots too, and its own RESET ALL still counts.
     assert_eq!(old.lut_slots(), slots);
     old.set_lut_slots(&Default::default(), &memory);
-    assert_eq!(window().0.lut_slots(), [None, None, None, None]);
+    assert_eq!(window().0.lut_slots(), <[Slot; 4]>::default());
+}
+
+#[test]
+fn a_factory_lut_in_another_slot_is_saved_beside_the_files() {
+    let file = dir("lut-slot-builtins").join(FILE_NAME);
+    let window = || Persist::new(Some(Store::new(file.clone())));
+    let (mut p, memory) = window();
+    let slots = [
+        Slot::Factory(Transform::VLog),
+        Slot::File(std::env::temp_dir().join("A.cube")),
+        Slot::Factory(Transform::SLog3),
+        Slot::Own,
+    ];
+    p.set_lut_slots(&slots, &memory);
+    assert_eq!(window().0.lut_slots(), slots);
+    // An older version reads `lut_slots` alone, so it holds files and nothing else.
+    let saved = json_of(&file);
+    assert!(saved["lut_slots"][0].is_null() && saved["lut_slots"][2].is_null());
+    assert_eq!(saved["lut_slot_builtins"][0], "vlog");
+    assert_eq!(saved["lut_slot_builtins"][2], "slog3");
+    p.set_lut_slots(&Default::default(), &memory);
+    assert_eq!(window().0.lut_slots(), <[Slot; 4]>::default());
+}
+
+#[test]
+fn a_file_wins_over_a_factory_lut_in_a_slot() {
+    let d = dir("lut-slot-builtins-read");
+    std::fs::create_dir_all(&d).unwrap();
+    let file = d.join(FILE_NAME);
+    // As an older version leaves it after its REPLACE: its file beside the newer key.
+    let text = r#"{"lut_slots": ["/l/A.cube", null, null, null],
+                   "lut_slot_builtins": ["vlog", "new-log", "vlog", 7]}"#;
+    std::fs::write(&file, text).unwrap();
+    let (p, _) = Persist::new(Some(Store::new(file)));
+    // The unknown word, the slot's own LUT and the number are all the slot's own.
+    assert_eq!(
+        p.lut_slots(),
+        [
+            Slot::File("/l/A.cube".into()),
+            Slot::Own,
+            Slot::Own,
+            Slot::Own
+        ]
+    );
+}
+
+#[test]
+fn a_factory_lut_replaces_the_file_of_another_window() {
+    let file = dir("lut-slot-builtins-windows").join(FILE_NAME);
+    let window = || Persist::new(Some(Store::new(file.clone())));
+    let (mut stale, memory) = window();
+    let (mut other, _) = window();
+    let theirs = files([Some(std::env::temp_dir().join("B.cube")), None, None, None]);
+    other.set_lut_slots(&theirs, &memory);
+    let mine = [
+        Slot::Factory(Transform::CLog3),
+        Slot::Own,
+        Slot::Own,
+        Slot::Own,
+    ];
+    stale.set_lut_slots(&mine, &memory);
+    assert_eq!(window().0.lut_slots(), mine);
 }
 
 #[test]
@@ -1418,14 +1491,17 @@ fn portable_folder_shares_the_lut_slots() {
     // Another window replaces a slot after this one started.
     let (mut other, _) = window();
     let slot = other.luts_dir().unwrap().join("Show.cube");
-    other.set_lut_slots(&[None, Some(slot), None, None], &memory);
+    other.set_lut_slots(&files([None, Some(slot), None, None]), &memory);
     p.make_portable(&memory).unwrap();
 
     let moved = target.join(LUTS_DIR).join("Show.cube");
-    assert_eq!(p.lut_slots(), [None, Some(moved.clone()), None, None]);
+    assert_eq!(
+        p.lut_slots(),
+        files([None, Some(moved.clone()), None, None])
+    );
     let pc = Store::for_computer(target.join(FILE_NAME), "pc".into());
     let (p, _) = Persist::new(Some(pc));
-    assert_eq!(p.lut_slots(), [None, Some(moved), None, None]);
+    assert_eq!(p.lut_slots(), files([None, Some(moved), None, None]));
 }
 
 #[test]
@@ -1500,10 +1576,10 @@ fn a_second_window_does_not_revert_the_portable_settings() {
     a.set(Setting::PlayOnOpen(true), &[]);
     a.sheet_closed(&memory);
     let slot = std::env::temp_dir().join("B.cube");
-    a.set_lut_slots(&[Some(slot.clone()), None, None, None], &memory);
+    a.set_lut_slots(&files([Some(slot.clone()), None, None, None]), &memory);
 
     b.make_portable(&memory).unwrap();
-    assert_eq!(b.lut_slots()[0], Some(slot));
+    assert_eq!(b.lut_slots()[0], Slot::File(slot));
     b.file_opened(Path::new("/m/b.mov"), &memory);
     let now = Store::new(target.join(FILE_NAME)).load().0;
     assert!(
@@ -1546,18 +1622,18 @@ fn a_save_does_not_use_the_temporary_file_of_another_window() {
 
 /// A window on a settings file that it can read and cannot save, and the slots of a REPLACE in
 /// it. The file has room for its own name, and none for that of the temporary file.
-fn unsaved_slot(name: &str) -> (PathBuf, Persist, Memory, [Option<PathBuf>; 4]) {
+fn unsaved_slot(name: &str) -> (PathBuf, Persist, Memory, [Slot; 4]) {
     let d = dir(name);
     std::fs::create_dir_all(&d).unwrap();
     let file = d.join(format!("{}.json", "s".repeat(247)));
     std::fs::write(&file, r#"{"lut_slots": ["Old.cube", null, null, null]}"#).unwrap();
     let (mut p, memory) = Persist::new(Some(Store::new(file)));
-    let slots = [
+    let slots = files([
         Some(std::env::temp_dir().join("New.cube")),
         None,
         None,
         None,
-    ];
+    ]);
     p.set_lut_slots(&slots, &memory);
     assert!(p.take_save_failed(), "the save must fail for this test");
     (d, p, memory, slots)

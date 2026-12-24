@@ -1023,30 +1023,28 @@ fn portable_help_scrolls_into_view_in_a_short_window() {
 const LONG: &str = "SLog3SGamut3.CineToLC-709_TypeA_v2.cube";
 
 #[test]
-fn replace_shows_for_a_loaded_file() {
-    for vm in [
-        lut_model(None, None, None),
-        lut_model(Some("slog3"), Some(0), None),
-    ] {
-        let h = open(vm, W1440);
-        assert!(!texts(&h).contains(&labels::REPLACE.to_string()));
-    }
+fn replace_shows_while_a_lut_is_in_use() {
+    let h = open(lut_model(None, None, None), W1440);
+    assert!(!texts(&h).contains(&labels::REPLACE.to_string()));
+    let h = open(lut_model(Some("S-LOG3"), Some(0), None), W1440);
+    assert!(texts(&h).contains(&labels::REPLACE.to_string()));
     // LOAD and CLEAR do not move when it shows, and it stays in the control column.
-    // Both states have a name under LUT, which sets the height of the row.
-    let h = open(lut_model(Some("slog3"), Some(0), None), TALL);
-    let before = [labels::LOAD, labels::CLEAR].map(|l| h.get_by_label(l).rect());
+    let h = open(lut_model(None, None, None), TALL);
+    let ends = [labels::LOAD, labels::CLEAR, labels::MORE_MARK];
+    // The name under LUT makes the row taller, so only the places across count.
+    let across = |h: &Harness<Panel>| ends.map(|l| h.get_by_label(l).rect().x_range());
+    let before = across(&h);
     let slot = h.get_by_label(labels::S_LOG3).rect();
     let slots = slot.left()..=slot.right();
     let h = open(lut_model(Some("Invert.cube"), None, None), TALL);
-    assert_eq!(
-        before,
-        [labels::LOAD, labels::CLEAR].map(|l| h.get_by_label(l).rect())
-    );
-    let r = h.get_by_label(labels::REPLACE).rect();
-    assert!(
-        slots.contains(&r.left()) && slots.contains(&r.right()),
-        "{r:?} {slots:?}"
-    );
+    assert_eq!(before, across(&h));
+    for l in [labels::LOAD, labels::REPLACE, labels::MORE_MARK] {
+        let r = h.get_by_label(l).rect();
+        assert!(
+            slots.contains(&r.left()) && slots.contains(&r.right()),
+            "{l} {r:?} {slots:?}"
+        );
+    }
 }
 
 #[test]
@@ -1080,17 +1078,50 @@ fn replace_puts_the_loaded_file_in_the_chosen_slot() {
 }
 
 #[test]
-fn replace_offers_reset_all_once_a_slot_holds_a_file() {
+fn the_three_dots_menu_recalls_each_factory_lut() {
+    let mut vm = lut_model(None, None, None);
+    let files = ["A.cube", "B.cube", "C.cube", "D.cube"];
+    vm.settings.lut.slots = files.map(|n| Some(n.into()));
+    let mut h = open(vm, TALL);
+    let more = h.get_by_label(labels::MORE_MARK).rect().center();
+    for (i, name) in labels::TRANSFORMS.into_iter().enumerate() {
+        press_at(&mut h, more);
+        assert!(h.state().view.lut_more_open);
+        let p = h.get_by_label(name).rect().center();
+        press_at(&mut h, p);
+        assert_eq!(h.state().actions, [Action::LoadFactoryLut(i)]);
+        assert!(!h.state().view.lut_more_open && h.state().view.settings_open);
+        h.state_mut().actions.clear();
+    }
+    // Esc closes the list, not the panel.
+    press_at(&mut h, more);
+    assert!(anyplay_ui::shell::close_topmost(&mut h.state_mut().view));
+    assert!(!h.state().view.lut_more_open && h.state().view.settings_open);
+}
+
+#[test]
+fn reset_all_is_in_the_three_dots_menu() {
     let mut vm = lut_model(Some("Invert.cube"), None, None);
     vm.settings.lut.slots[1] = Some(LONG.into());
     let mut h = open(vm, TALL);
     let p = painted(&h, labels::REPLACE).center();
     press_at(&mut h, p);
-    // The list has the full name of what the press replaces.
-    painted(&h, LONG);
-    let p = painted(&h, labels::RESET_ALL).center();
+    assert!(h.query_by_label(labels::RESET_ALL).is_none());
+    assert!(anyplay_ui::shell::close_topmost(&mut h.state_mut().view));
+    h.run();
+    let p = h.get_by_label(labels::MORE_MARK).rect().center();
+    press_at(&mut h, p);
+    let p = h.get_by_label(labels::RESET_ALL).rect().center();
     press_at(&mut h, p);
     assert_eq!(h.state().actions, [Action::ResetLutSlots]);
+
+    // With every slot on its factory LUT there is nothing to reset.
+    let mut h = open(lut_model(None, None, None), TALL);
+    let p = h.get_by_label(labels::MORE_MARK).rect().center();
+    press_at(&mut h, p);
+    let p = h.get_by_label(labels::RESET_ALL).rect().center();
+    press_at(&mut h, p);
+    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
 }
 
 #[test]
@@ -1124,18 +1155,9 @@ fn reset_all_works_when_the_file_of_a_slot_is_gone() {
     let mut vm = lut_model(None, None, Some("No such file"));
     vm.settings.lut.slots[1] = Some("Gone.cube".into());
     let mut h = open(vm, TALL);
-    let p = painted(&h, labels::REPLACE).center();
+    let p = h.get_by_label(labels::MORE_MARK).rect().center();
     press_at(&mut h, p);
-    // There is no file to put in a slot. The list draws over the slots, so its row paints last.
-    let p = text_rects(&h)
-        .into_iter()
-        .rfind(|(t, _)| t == "Gone.cube")
-        .unwrap()
-        .1
-        .center();
-    press_at(&mut h, p);
-    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
-    let p = painted(&h, labels::RESET_ALL).center();
+    let p = h.get_by_label(labels::RESET_ALL).rect().center();
     press_at(&mut h, p);
     assert_eq!(h.state().actions, [Action::ResetLutSlots]);
 }
@@ -1169,7 +1191,7 @@ fn a_small_menu_ends_under_its_last_row() {
     let mut vm = lut_model(Some("Invert.cube"), None, None);
     vm.settings.lut.slots[1] = Some(LONG.into());
     let mut h = open(vm, TALL);
-    let p = painted(&h, labels::REPLACE).center();
+    let p = h.get_by_label(labels::MORE_MARK).rect().center();
     press_at(&mut h, p);
     let menu = *anyplay_ui::widgets::menu::shown(&h.ctx).last().unwrap();
     let last = h.get_by_label(labels::RESET_ALL).rect();

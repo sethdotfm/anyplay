@@ -30,6 +30,8 @@ labels! {
         CLEAR = "CLEAR";
         REPLACE = "REPLACE";
         RESET_ALL = "RESET ALL";
+        // The button of the factory LUT list.
+        MORE_MARK = "...";
         LOG_TO_709 = "LOG TO 709";
         S_LOG3 = "S-LOG3";
         LOGC3 = "LOGC3";
@@ -354,6 +356,7 @@ labels! {
         HELP_EMPTY = "Drop a file on this window, or press OPEN FILE.";
         HELP_ANALYZE = "Reads the whole file. This can take a long time.";
         HELP_REPLACE = "Set this LUT in LOG TO 709.";
+        HELP_FACTORY = "Factory LUTs.";
         HELP_ANALYZE_RANGE = "Reads the file from IN to OUT.";
         ANALYZED_RANGE = "ANALYZED  \u{2009}  IN {a} TO OUT {b}";
         ZONE_CLOSES_FILE = "Closes the current file.";

@@ -1589,11 +1589,12 @@ pub enum PortableState {
 pub struct LutView {
     /// The file name, or the label of the built-in transform. `None` is NONE.
     pub name: Option<String>,
-    /// The LUT in use is a `.cube` file, so it can go into a slot.
+    /// The LUT in use is a `.cube` file, not a factory LUT.
     pub is_file: bool,
     /// The slot of LOG TO 709 that is in use.
     pub slot: Option<usize>,
-    /// The file name in each slot. `None` is the built-in at that place in `labels::TRANSFORMS`.
+    /// What each slot holds: a file name, or the label of another place's factory LUT. `None`
+    /// is the factory LUT at that place in `labels::TRANSFORMS`.
     pub slots: [Option<String>; 4],
     /// Why the last load failed. The old LUT stays active.
     pub fault: Option<String>,

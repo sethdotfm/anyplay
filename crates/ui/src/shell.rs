@@ -83,6 +83,8 @@ pub struct ViewState {
     pub portable_help_open: bool,
     /// The REPLACE list of the LUT row.
     pub lut_replace_open: bool,
+    /// The factory LUT list of the LUT row.
+    pub lut_more_open: bool,
     /// The shortcuts panel.
     pub shortcuts_open: bool,
     /// A press on the speed button is held.
@@ -499,6 +501,7 @@ pub fn close_topmost(view: &mut ViewState) -> bool {
         &mut view.loudness_target_open,
         &mut view.lut_menu_open,
         &mut view.lut_replace_open,
+        &mut view.lut_more_open,
         &mut view.settings_open,
     ];
     layers

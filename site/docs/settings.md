@@ -32,7 +32,9 @@ LOAD opens a `.cube` file. If the `LUTs` folder beside the settings file has `.c
 
 ### LOG TO 709
 
-Four buttons, each with one LUT. They start as S-LOG3, LOGC3, V-LOG and C-LOG3. To put your own file on a button, load it, press REPLACE and select the button. RESET ALL at the end of that list brings back the four built-in curves.
+Four buttons, each with one LUT. They start as S-LOG3, LOGC3, V-LOG and C-LOG3. To put your own file on a button, load it, press REPLACE and select the button.
+
+The "..." button lists the four factory LUTs. Select one to use it. REPLACE then puts it on a button, the same as a file. RESET ALL at the end of that list gives each button its first LUT again.
 
 ## AUDIO
 

@@ -2,10 +2,12 @@
 //! SPEC 13.1. A missing or damaged file gives the defaults, and a save keeps a copy of a damaged one.
 
 use crate::live::Memory;
+use crate::lut::Slot;
 use crate::session::{Factory, Player};
 use anyplay_meters::model::Ballistics as MeterBallistics;
 use anyplay_meters::targets::{Preset, Target};
 use anyplay_player::{Core, Options};
+use anyplay_probe::Transform;
 use anyplay_stream::{RecentUrls, StreamSpec};
 use anyplay_ui::action::Setting;
 use anyplay_ui::labels;
@@ -64,9 +66,12 @@ pub struct Settings {
     pub recent_streams: Vec<String>,
     /// The files that opened, newest first, as full paths. At most `RECENT_FILES`.
     pub recent_files: Vec<String>,
-    /// The operator's file in each slot of LOG TO 709. `None` is the built-in. A file of the LUT
+    /// The operator's file in each slot of LOG TO 709. `None` is no file. A file of the LUT
     /// folder is its name alone, so a portable folder works from any drive (ADR 0014).
     pub lut_slots: [Option<String>; 4],
+    /// The factory LUT of another place in each slot with no file. A key of its own, so that an
+    /// older version keeps it and still reads `lut_slots`.
+    pub lut_slot_builtins: [Option<Transform>; 4],
     /// The CAPTIONS section. Applies at once.
     pub captions: CaptionSettings,
 }
@@ -91,6 +96,17 @@ fn lut_slots_from_json(v: Option<&Value>) -> [Option<String>; 4] {
             .map(str::to_owned)
     })
 }
+
+/// An unknown word, or the slot's own factory LUT, is `None`.
+fn lut_builtins_from_json(v: Option<&Value>) -> [Option<Transform>; 4] {
+    std::array::from_fn(|i| {
+        let t = Transform::from_id(v?.get(i)?.as_str()?)?;
+        (t != Transform::ALL[i]).then_some(t)
+    })
+}
+
+/// The keys that together say what the slots hold.
+const LUT_KEYS: [&str; 2] = ["lut_slots", "lut_slot_builtins"];
 
 fn ballistics_word(b: Ballistics) -> &'static str {
     match b {
@@ -394,6 +410,7 @@ impl Settings {
                 })
                 .unwrap_or_default(),
             lut_slots: lut_slots_from_json(v.get("lut_slots")),
+            lut_slot_builtins: lut_builtins_from_json(v.get("lut_slot_builtins")),
         }
     }
 
@@ -416,6 +433,7 @@ impl Settings {
             },
             "recent_streams": self.recent_streams,
             "lut_slots": self.lut_slots,
+            "lut_slot_builtins": self.lut_slot_builtins.map(|t| t.map(Transform::id)),
             "captions": captions_to_json(&self.captions),
         })
     }
@@ -907,7 +925,14 @@ impl Store {
             return self.save(settings, memory);
         };
         let mut shared = disk.shared_json();
-        apply_changes(&mut shared, &saved.0.shared_json(), settings.shared_json());
+        let (was, now) = (saved.0.shared_json(), settings.shared_json());
+        // A file wins over a factory LUT, so half of a change could hide behind the other half.
+        if LUT_KEYS.iter().any(|k| was[k] != now[k]) {
+            for k in LUT_KEYS {
+                shared[k] = now[k].clone();
+            }
+        }
+        apply_changes(&mut shared, &was, now);
         let mut own = disk.own_json(&disk_memory);
         apply_changes(
             &mut own,
@@ -1175,26 +1200,34 @@ impl Persist {
         }
     }
 
-    /// The slots of LOG TO 709 as full paths.
-    pub fn lut_slots(&self) -> [Option<PathBuf>; 4] {
+    /// The slots of LOG TO 709, each file as a full path.
+    pub fn lut_slots(&self) -> [Slot; 4] {
         let dir = self.luts_dir();
-        self.settings.lut_slots.each_ref().map(|s| {
-            let path = PathBuf::from(s.as_ref()?);
-            match &dir {
-                Some(d) if path.components().count() == 1 => Some(d.join(path)),
-                _ => Some(path),
+        std::array::from_fn(|i| {
+            if let Some(name) = &self.settings.lut_slots[i] {
+                let path = PathBuf::from(name);
+                Slot::File(match &dir {
+                    Some(d) if path.components().count() == 1 => d.join(path),
+                    _ => path,
+                })
+            } else {
+                self.settings.lut_slot_builtins[i].map_or(Slot::Own, |t| Slot::factory(i, t))
             }
         })
     }
 
     /// Takes the slots that another window saved. Slots that this window could not save stay.
     pub fn reload_lut_slots(&mut self) {
-        if self.settings.lut_slots != self.saved.0.lut_slots {
+        let (now, saved) = (&self.settings, &self.saved.0);
+        if now.lut_slots != saved.lut_slots || now.lut_slot_builtins != saved.lut_slot_builtins {
             return;
         }
         if let Some((disk, _)) = self.store.as_ref().and_then(Store::load_present) {
-            self.settings.lut_slots = disk.lut_slots.clone();
-            self.saved.0.lut_slots = disk.lut_slots;
+            let (now, saved) = (&mut self.settings, &mut self.saved.0);
+            now.lut_slots = disk.lut_slots.clone();
+            now.lut_slot_builtins = disk.lut_slot_builtins;
+            saved.lut_slots = disk.lut_slots;
+            saved.lut_slot_builtins = disk.lut_slot_builtins;
         }
     }
 
@@ -1216,10 +1249,10 @@ impl Persist {
     }
 
     /// REPLACE or RESET ALL ran, so it writes at once.
-    pub fn set_lut_slots(&mut self, slots: &[Option<PathBuf>; 4], memory: &Memory) {
+    pub fn set_lut_slots(&mut self, slots: &[Slot; 4], memory: &Memory) {
         let dir = self.luts_dir();
-        let saved = slots.each_ref().map(|s| {
-            let path = s.as_ref()?;
+        let files = slots.each_ref().map(|s| {
+            let Slot::File(path) = s else { return None };
             let in_folder = dir.is_some() && path.parent() == dir.as_deref();
             let kept = match path.file_name() {
                 Some(name) if in_folder => Path::new(name),
@@ -1227,8 +1260,13 @@ impl Persist {
             };
             Some(kept.display().to_string())
         });
-        if self.settings.lut_slots != saved {
-            self.settings.lut_slots = saved;
+        let builtins = std::array::from_fn(|i| match &slots[i] {
+            Slot::Factory(t) if *t != Transform::ALL[i] => Some(*t),
+            _ => None,
+        });
+        if self.settings.lut_slots != files || self.settings.lut_slot_builtins != builtins {
+            self.settings.lut_slots = files;
+            self.settings.lut_slot_builtins = builtins;
             let _lock = self.lock();
             self.write(memory);
         }

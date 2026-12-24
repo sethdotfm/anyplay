@@ -5,18 +5,58 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyplay_probe::{Cube, LutSource, LutState, Transform};
+use anyplay_ui::labels;
 use anyplay_ui::model::LutView;
 
 /// Points on each side of a built-in cube. A log curve needs more than the usual 33.
 const BUILTIN_SIZE: usize = 65;
+
+/// What a slot of LOG TO 709 holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Slot {
+    /// The factory LUT of this place.
+    #[default]
+    Own,
+    /// The factory LUT of another place. The one of this place is `Own`.
+    Factory(Transform),
+    /// The operator's file.
+    File(PathBuf),
+}
+
+impl Slot {
+    /// The factory LUT `t` in the slot at `index`, in its one form.
+    pub fn factory(index: usize, t: Transform) -> Self {
+        if Transform::ALL.get(index) == Some(&t) {
+            Slot::Own
+        } else {
+            Slot::Factory(t)
+        }
+    }
+
+    /// The factory LUT that the slot at `index` gives, `None` for a file.
+    fn transform(&self, index: usize) -> Option<Transform> {
+        match self {
+            Slot::Own => Transform::ALL.get(index).copied(),
+            Slot::Factory(t) => Some(*t),
+            Slot::File(_) => None,
+        }
+    }
+}
+
+fn place(t: Transform) -> Option<usize> {
+    Transform::ALL.iter().position(|x| *x == t)
+}
+
+fn factory_label(t: Transform) -> Option<String> {
+    place(t).map(|i| labels::TRANSFORMS[i].to_owned())
+}
 
 #[derive(Default)]
 pub struct Lut {
     state: LutState,
     /// The cube on disk that mpv reads: a clean copy of the loaded file, or a written built-in.
     file: Option<PathBuf>,
-    /// The operator's file in each slot of LOG TO 709. `None` is the built-in.
-    slots: [Option<PathBuf>; 4],
+    slots: [Slot; 4],
     /// The slot in use. Kept, not looked up: two slots can hold the same file.
     slot: Option<usize>,
     /// Holds the written cubes. Removed with the `Lut`.
@@ -58,20 +98,29 @@ pub fn library(dir: &Path) -> Vec<PathBuf> {
 impl Lut {
     /// `slots` as the settings file has them. A file is read only when its slot is chosen, and
     /// the picture keeps its LUT.
-    pub fn set_slots(&mut self, slots: [Option<PathBuf>; 4]) {
+    pub fn set_slots(&mut self, slots: [Slot; 4]) {
         let changed = self.slot.is_some_and(|i| self.slots[i] != slots[i]);
         self.slots = slots;
         if changed {
-            self.slot = self.slot_of_file();
+            self.slot = self.slot_in_use();
         }
     }
 
-    fn slot_of_file(&self) -> Option<usize> {
-        let path = self.loaded_file()?;
-        self.slots.iter().position(|s| s.as_deref() == Some(path))
+    /// The slot that holds the LUT in use. A factory LUT takes its own place when that has it.
+    fn slot_in_use(&self) -> Option<usize> {
+        match &self.state.active()?.source {
+            LutSource::File(p) => {
+                let held = |s: &Slot| matches!(s, Slot::File(f) if f == p);
+                self.slots.iter().position(held)
+            }
+            LutSource::Builtin(t) => {
+                let gives = |i: &usize| self.slots[*i].transform(*i) == Some(*t);
+                place(*t).filter(gives).or_else(|| (0..4).find(gives))
+            }
+        }
     }
 
-    pub fn slots(&self) -> &[Option<PathBuf>; 4] {
+    pub fn slots(&self) -> &[Slot; 4] {
         &self.slots
     }
 
@@ -79,8 +128,13 @@ impl Lut {
         self.file.as_deref()
     }
 
+    /// The file name, or the label of a factory LUT.
     pub fn name(&self) -> Option<String> {
-        self.state.active().map(|a| a.name.clone())
+        let active = self.state.active()?;
+        Some(match &active.source {
+            LutSource::Builtin(t) => factory_label(*t).unwrap_or_else(|| active.name.clone()),
+            LutSource::File(_) => active.name.clone(),
+        })
     }
 
     /// Options for the next core, so a new file keeps the LUT.
@@ -96,10 +150,13 @@ impl Lut {
             name: self.name(),
             is_file: self.loaded_file().is_some(),
             slot: self.slot,
-            slots: self.slots.each_ref().map(|s| {
-                let p = s.as_ref()?;
-                let name = p.file_name().unwrap_or(p.as_os_str());
-                Some(name.to_string_lossy().into_owned())
+            slots: self.slots.each_ref().map(|s| match s {
+                Slot::Own => None,
+                Slot::Factory(t) => factory_label(*t),
+                Slot::File(p) => {
+                    let name = p.file_name().unwrap_or(p.as_os_str());
+                    Some(name.to_string_lossy().into_owned())
+                }
             }),
             fault: self.state.fault().map(str::to_owned),
             library: Vec::new(),
@@ -117,7 +174,7 @@ impl Lut {
     /// A bad file keeps the old LUT and shows a fault.
     pub fn load(&mut self, path: &Path) {
         if self.read(path) {
-            self.slot = self.slot_of_file();
+            self.slot = self.slot_in_use();
         }
     }
 
@@ -148,45 +205,62 @@ impl Lut {
         }
     }
 
-    /// The file or the built-in of a slot. A file that is gone keeps its slot, because the drive
-    /// may come back.
-    pub fn select_slot(&mut self, index: usize) {
-        let Some(&t) = Transform::ALL.get(index) else {
-            return;
-        };
-        if let Some(path) = self.slots[index].clone() {
-            if self.read(&path) {
-                self.slot = Some(index);
-            }
-            return;
+    /// The factory LUT of place `index`, whatever the slots hold.
+    pub fn load_factory(&mut self, index: usize) {
+        if let Some(&t) = Transform::ALL.get(index)
+            && self.use_factory(t)
+        {
+            self.slot = self.slot_in_use();
         }
+    }
+
+    fn use_factory(&mut self, t: Transform) -> bool {
         match self.write_cube(t.id(), &t.cube(BUILTIN_SIZE)) {
             Ok(path) => {
                 self.state.select(t);
                 self.file = Some(path);
-                self.slot = Some(index);
+                true
             }
-            Err(e) => self.state.fail(e.to_string()),
+            Err(e) => {
+                self.state.fail(e.to_string());
+                false
+            }
         }
     }
 
-    /// The loaded file takes the slot. With no loaded file nothing changes.
-    pub fn replace_slot(&mut self, index: usize) {
-        let Some(path) = self.loaded_file().map(Path::to_path_buf) else {
+    /// The LUT of a slot. A file that is gone keeps its slot, because the drive may come back.
+    pub fn select_slot(&mut self, index: usize) {
+        let Some(slot) = self.slots.get(index) else {
             return;
         };
-        if let Some(slot) = self.slots.get_mut(index) {
-            *slot = Some(path);
+        let used = match (slot.transform(index), slot.clone()) {
+            (Some(t), _) => self.use_factory(t),
+            (None, Slot::File(path)) => self.read(&path),
+            (None, _) => false,
+        };
+        if used {
             self.slot = Some(index);
         }
     }
 
-    /// Each slot is its built-in again. The LUT in use stays on the picture.
+    /// The LUT in use takes the slot. With no LUT in use nothing changes.
+    pub fn replace_slot(&mut self, index: usize) {
+        let Some(held) = self.state.active().map(|a| match &a.source {
+            LutSource::File(p) => Slot::File(p.clone()),
+            LutSource::Builtin(t) => Slot::factory(index, *t),
+        }) else {
+            return;
+        };
+        if let Some(slot) = self.slots.get_mut(index) {
+            *slot = held;
+            self.slot = Some(index);
+        }
+    }
+
+    /// Each slot is its factory LUT again. The LUT in use stays on the picture.
     pub fn reset_slots(&mut self) {
         self.slots = Default::default();
-        if self.loaded_file().is_some() {
-            self.slot = None;
-        }
+        self.slot = self.slot_in_use();
     }
 
     pub fn clear(&mut self) {
@@ -298,15 +372,46 @@ mod tests {
         assert!(!copy.exists() && a.exists());
     }
 
+    fn file_in(p: &Path) -> Slot {
+        Slot::File(p.to_path_buf())
+    }
+
+    #[test]
+    fn a_factory_lut_goes_into_any_slot() {
+        let mut l = Lut::default();
+        l.load_factory(2);
+        // The COLOR tab takes `name`, SETTINGS the view.
+        assert_eq!(l.name().as_deref(), Some(labels::V_LOG));
+        assert_eq!(l.view().name.as_deref(), Some(labels::V_LOG));
+        assert_eq!(l.view().slot, Some(2));
+        l.replace_slot(0);
+        assert_eq!(l.slots()[0], Slot::Factory(Transform::VLog));
+        assert_eq!(l.view().slots[0].as_deref(), Some(labels::V_LOG));
+        assert_eq!(l.view().slot, Some(0));
+        // The slot gives that LUT, and the menu shows the factory place before a copy.
+        l.load_factory(0);
+        assert_eq!(l.view().slot, None, "no slot has S-LOG3 now");
+        l.select_slot(0);
+        assert_eq!(l.view().name.as_deref(), Some(labels::V_LOG));
+        l.load_factory(2);
+        assert_eq!(l.view().slot, Some(2));
+        // Its own factory LUT is saved as the slot's own.
+        l.load_factory(0);
+        l.replace_slot(0);
+        assert_eq!(l.slots(), &<[Slot; 4]>::default());
+        assert_eq!(l.view().slots, <[Option<String>; 4]>::default());
+        l.load_factory(9);
+        assert_eq!(l.view().slot, Some(0));
+    }
+
     #[test]
     fn a_loaded_file_replaces_a_slot() {
         let d = Cubes::new("replace");
         let (a, b) = (d.file("A.cube"), d.file("B.cube"));
         let mut l = Lut::default();
-        // A built-in cannot go into a slot.
-        l.select_slot(0);
+        // With no LUT in use nothing changes.
         l.replace_slot(1);
-        assert_eq!(l.slots(), &[None, None, None, None]);
+        assert_eq!(l.slots(), &<[Slot; 4]>::default());
 
         l.load(&a);
         assert!(l.view().is_file);
@@ -325,7 +430,7 @@ mod tests {
         // A slot that holds a file is replaced too.
         l.load(&b);
         l.replace_slot(1);
-        assert_eq!(l.slots()[1], Some(b));
+        assert_eq!(l.slots()[1], file_in(&b));
         // LOAD of a file that a slot holds shows that slot.
         l.clear();
         assert_eq!(l.view().slot, None);
@@ -340,10 +445,10 @@ mod tests {
         let d = Cubes::new("reset");
         let a = d.file("A.cube");
         let mut l = Lut::default();
-        l.set_slots([Some(a.clone()), None, None, None]);
+        l.set_slots([file_in(&a), Slot::Own, Slot::Own, Slot::Own]);
         l.select_slot(0);
         l.reset_slots();
-        assert_eq!(l.slots(), &[None, None, None, None]);
+        assert_eq!(l.slots(), &<[Slot; 4]>::default());
         assert_eq!(l.loaded_file(), Some(a.as_path()));
         assert_eq!(l.view().slot, None);
         l.select_slot(0);
@@ -359,10 +464,10 @@ mod tests {
         l.load(&a);
         l.replace_slot(1);
         // The slot in use did not change.
-        l.set_slots([Some(b.clone()), Some(a.clone()), None, None]);
+        l.set_slots([file_in(&b), file_in(&a), Slot::Own, Slot::Own]);
         assert_eq!(l.view().slot, Some(1));
         // The other window put a different file in it.
-        l.set_slots([None, Some(b), None, None]);
+        l.set_slots([Slot::Own, file_in(&b), Slot::Own, Slot::Own]);
         assert_eq!(l.view().slot, None);
         assert_eq!(l.loaded_file(), Some(a.as_path()));
     }
@@ -371,13 +476,13 @@ mod tests {
     fn a_slot_with_a_missing_file_keeps_the_old_lut_and_shows_a_fault() {
         let gone = PathBuf::from("/no/such/Gone.cube");
         let mut l = Lut::default();
-        l.set_slots([None, Some(gone.clone()), None, None]);
+        l.set_slots([Slot::Own, file_in(&gone), Slot::Own, Slot::Own]);
         l.select_slot(0);
         let old = l.path().map(Path::to_path_buf);
         l.select_slot(1);
         assert_eq!(l.path().map(Path::to_path_buf), old);
         assert_eq!(l.view().slot, Some(0));
         assert!(l.view().fault.is_some());
-        assert_eq!(l.slots()[1], Some(gone));
+        assert_eq!(l.slots()[1], file_in(&gone));
     }
 }

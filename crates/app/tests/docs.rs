@@ -127,6 +127,7 @@ fn docs_have_an_entry_for_each_setting() {
         recent_streams => "The settings file",
         recent_files => "The settings file",
         lut_slots => l::LOG_TO_709,
+        lut_slot_builtins => l::LOG_TO_709,
         captions => l::CAPTIONS_NAME,
     });
     want.extend(fields!(CaptionSettings {
