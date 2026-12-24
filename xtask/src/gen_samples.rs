@@ -513,6 +513,15 @@ mod tests {
             missing(find("vp9.webm"), &no_vp9),
             vec!["decoder vp9".to_string()]
         );
+        assert_eq!(
+            missing(find("vp9.webm"), &Enabled::default()),
+            ["decoder vp9", "decoder opus", "demuxer matroska"]
+        );
+        assert_eq!(expect_text(&[]), "PLAYS");
+        assert_eq!(
+            expect_text(&["decoder vp9".into()]),
+            "NOT YET (missing decoder vp9)"
+        );
     }
 
     #[test]
