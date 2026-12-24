@@ -205,3 +205,28 @@ fn transforms_decode_what_they_encode() {
         }
     }
 }
+
+#[test]
+fn dark_values_use_the_linear_part_of_rec709() {
+    // BT.709: below 0.018 the code value is 4.5 times the light.
+    for t in [
+        Transform::SLog3,
+        Transform::LogC3,
+        Transform::VLog,
+        Transform::CLog3,
+    ] {
+        let out = t.apply(t.encode(0.01));
+        assert!((out - 0.045).abs() < 1e-3, "{t:?} {out}");
+    }
+}
+
+#[test]
+fn built_in_cube_keeps_the_channels_apart() {
+    let t = Transform::SLog3;
+    let c = t.cube(3);
+    let (dark, half) = (t.apply(0.0), t.apply(0.5));
+    // Red changes fastest, then green, then blue.
+    assert_eq!(c.table[1], [half, dark, dark]);
+    assert_eq!(c.table[3], [dark, half, dark]);
+    assert_eq!(c.table[9], [dark, dark, half]);
+}

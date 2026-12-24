@@ -358,6 +358,8 @@ fn scan_frame_numbers_come_from_sorted_times_even_with_b_frames() {
     let s = scan_text(&fixture("packets_gop30"));
     let times = &s.track(0).unwrap().video.as_ref().unwrap().frame_times;
     for (i, t) in times.iter().enumerate() {
+        // 25 fps from zero: presentation times, not the decode times that start at -0.08.
+        assert!((t - i as f64 / 25.0).abs() < 1e-6, "frame {i} at {t}");
         assert_eq!(frame_number_at(times, *t), Some(i));
         assert_eq!(frame_number_at(times, *t + 0.01), Some(i));
     }
@@ -572,9 +574,9 @@ fn scan_vfr_fact() {
 fn scan_frame_numbers_match_the_burned_in_numbers() {
     let s = scan_file("h264_709.mp4");
     let times = &video_of(&s).frame_times;
-    // The burn-in starts at 0 and counts frames in display order.
+    // The burn-in starts at 0 and counts frames in display order, 25 each second.
     for n in [0usize, 1, 37, 124] {
-        assert_eq!(frame_number_at(times, times[n] + 0.001), Some(n));
+        assert_eq!(frame_number_at(times, n as f64 / 25.0 + 0.001), Some(n));
     }
 }
 
@@ -720,4 +722,57 @@ fn file_with_cut_frames_reports_missing_frames() {
     assert!((v.gaps[1].time - 2.4).abs() < 0.005, "{:?}", v.gaps[1]);
     assert_eq!(v.missing_frames(), 3);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+fn failing_tool(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let p = dir.join("failing_ffprobe");
+    std::fs::write(&p, "#!/bin/sh\necho boom >&2\nexit 3\n").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+#[cfg(windows)]
+fn failing_tool(dir: &Path) -> PathBuf {
+    let p = dir.join("failing_ffprobe.cmd");
+    std::fs::write(&p, "@echo off\r\necho boom 1>&2\r\nexit /b 3\r\n").unwrap();
+    p
+}
+
+#[test]
+fn scan_with_a_failing_tool_is_an_error_and_not_an_empty_result() {
+    let dir = std::env::temp_dir().join(format!("anyplay-scan-failing-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("input.bin");
+    std::fs::write(&file, b"x").unwrap();
+    let mut seen = Vec::new();
+    let cancel = CancelToken::new();
+    let result = scan_packets(&failing_tool(&dir), &file, None, &cancel, |p| seen.push(p));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        result.unwrap_err(),
+        ProbeError::Failed {
+            code: Some(3),
+            stderr: Some("boom".into())
+        }
+    );
+    assert!(!seen.contains(&100), "{seen:?}");
+}
+
+#[test]
+fn scan_uses_the_one_time_that_a_packet_has() {
+    // AVI gives decode times only.
+    let avi = scan_text("video,0,N/A,0.000000,0.04,100,0,K__\nvideo,0,N/A,0.040000,0.04,100,0,___");
+    let v = avi.track(0).unwrap().video.as_ref().unwrap();
+    assert_eq!(
+        (v.frame_times.as_slice(), v.untimed_frames),
+        (&[0.0, 0.04][..], 0)
+    );
+    // A packet with no decode time still counts in its own second of the bit rate graph.
+    let text = "video,0,0.000000,N/A,0.04,100,0,K__\nvideo,0,1.000000,N/A,0.04,200,0,___";
+    assert_eq!(
+        scan_text(text).track(0).unwrap().bits_per_second,
+        [800, 1600]
+    );
 }

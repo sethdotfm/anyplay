@@ -327,3 +327,27 @@ fn probe_reads_mastering_display_and_content_light() {
     assert_eq!(pairs(&light.fields, "max_content"), Some("1000"));
     assert_eq!(pairs(&light.fields, "max_average"), Some("400"));
 }
+
+#[test]
+fn parse_reads_the_facts_of_the_video_track() {
+    let video = |name: &str| fixture(name).video_tracks().next().unwrap().clone();
+    let hdr = video("hdr_hevc");
+    let v = hdr.video().unwrap();
+    assert_eq!(v.color_primaries.as_deref(), Some("bt2020"));
+    assert_eq!(v.color_space.as_deref(), Some("bt2020nc"));
+    assert_eq!(v.color_range.as_deref(), Some("tv"));
+    assert_eq!(hdr.bit_rate, Some(190_440));
+    // The average rate of a VFR file is not its nominal rate.
+    let vfr = video("vfr");
+    let v = vfr.video().unwrap();
+    let rate = |r: Option<anyplay_probe::Rational>| r.map(|r| (r.num, r.den));
+    assert_eq!(rate(v.avg_frame_rate), Some((200, 19)));
+    assert_eq!(rate(v.r_frame_rate), Some((30, 1)));
+}
+
+#[test]
+fn parse_reads_the_container_start_time() {
+    let json = r#"{"streams":[],"format":{"start_time":"3600.040000"}}"#;
+    let info = parse_ffprobe(json).unwrap();
+    assert_eq!(info.container.start_time_secs, Some(3600.04));
+}
