@@ -35,7 +35,7 @@ The packages are from commit b70d1be of #291. The commits after it are not in th
 1. **Loudness values have a new source.** INTEGRATED and TRUE PEAK now come from AnyPlay, from records of 100 ms, and not from FFmpeg (commit 357, #268, ADR 0004 changed). Keep it?
 2. **#199, COLOR CORRECTION does nothing.** Remove the setting and the text until it works, or build it for each platform?
 3. **#229 and #287, the open parts.** #229: read its comments; the log part is fixed. #287: at the end of a cut file, must PLAY stay stopped or start again?
-4. **PR 302 removes two tests.** Both repeat other tests. Agree?
+4. **PR 302 removes two tests.** Both repeat other tests. Agree? `git revert 0c7b49f` brings them back.
 5. **mpv has two new patches.** #265: 7.1 sound in a MOV had no sound and no meters. #303: an RTMP stream with sound did not play. Carry them, or send them to mpv?
 6. **#311:** in fullscreen, must the picture say NO SIGNAL when a stream stops?
 7. **#178, backward play from kept pictures.** It is better on your M1 Pro, and it is too slow to start on machines with no hardware decode, so it is out for now: https://github.com/sethdotfm/anyplay/pull/314. May it start only on a machine that is fast enough?
@@ -127,6 +127,7 @@ Fixed only in part: #198 (backward seek of a stream), #205, #207, #214 (the live
 - **The picture ring of #178 is out.** With it, two long tests failed with their old limits on machines with no hardware decode: `long GOP UHD backward: no picture in 2 s` (macOS two times, Windows one time) and `1x backward: 4.5 pictures/s` and `7.0 pictures/s` (macOS, limit 10). Commit 399 takes the ring out. On the Mac of the owner (M1 Pro) the ring was better than the seeks: 25 pictures/s after about 2 s.
 - **The macOS long group on 30c1ed1:** 304 passed and 6 failed, then 305 passed and 5 failed. Two are from the ring. `the_meters_go_on_when_the_sender_starts_its_timestamps_again` and `the_color_follows_a_format_change_in_the_stream` failed both times: the sender in the test fell behind, corrected in 398. `a_seek_to_the_time_of_a_picture_in_an_mkv_shows_it_again` failed one time: a fixed wait in the test, corrected in 397. `scrub_4k_worst_step_within_budget` failed one time (`worst step 356.2 ms, budget 200 ms`). `a_late_picture_starts_at_frame_0` failed one time (`late.ts: 3.061`, limit 0.03 from 3.0): **open**, FRAME of a late MPEG-TS file can perhaps be a frame or two off on a Mac.
 - **Correction.** The message of commit 397 says that a macOS runner was at half its usual speed. That is wrong. Since #187 the backward tests count each new picture once, and before they counted each picture two times.
+- **`recent_keeps_the_files_of_windows_that_open_together`** (fix 395): failed one time in 23 runs on Linux in the session of #187, with one file lost from RECENT. **Open.** A save goes on without the lock after 500 ms, so a slow disk can be the cause. That is not proven.
 
 ## Pull requests and the order to merge
 
