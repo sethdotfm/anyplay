@@ -1,0 +1,57 @@
+---
+// The frame of every page: the bar at the top, and an optional side column. A page of the site
+// that is not documentation (the demo) uses it with no "side" slot.
+interface Props {
+  title: string;
+  current: "docs" | "demo";
+}
+const { title, current } = Astro.props;
+const offline = import.meta.env.MODE === "offline";
+const hasDemo = !offline && Object.keys(import.meta.glob("../../demo/page.html", { query: "?raw" })).length > 0;
+const side = Astro.slots.has("side");
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>{title} | AnyPlay</title>
+    <link rel="icon" href="./assets/anyplay.svg" />
+    <script is:inline src="./assets/theme.js"></script>
+    <link rel="stylesheet" href="./assets/belay/bl.tokens.css" />
+    <link rel="stylesheet" href="./assets/belay/bl.css" />
+    <link rel="stylesheet" href="./assets/site.css" />
+    <slot name="head" />
+  </head>
+  <body>
+    <a class="site-skip" href="#main">Go to the content</a>
+    <header class="bl-toolbar site-bar">
+      <a class="bl-toolbar__title site-name" href="./index.html"><img src="./assets/anyplay.svg" alt="" width="24" height="24" />AnyPlay</a>
+      {
+        hasDemo && (
+          <nav class="site-parts" aria-label="Site">
+            <a class="bl-tab" href="./index.html" aria-current={current === "docs" ? "page" : undefined}>Docs</a>
+            <a class="bl-tab" href="./demo.html" aria-current={current === "demo" ? "page" : undefined}>Demo</a>
+          </nav>
+        )
+      }
+      <span class="bl-toolbar__spacer"></span>
+      <div class="site-find" role="search">
+        <input class="bl-input" id="find" type="search" placeholder="Find in the docs" aria-label="Find in the docs" autocomplete="off" aria-controls="found" />
+        <div class="site-found" id="found" hidden></div>
+      </div>
+      <button class="bl-btn" type="button" data-theme-button>Light mode</button>
+    </header>
+    <div class:list={["site-body", side && "site-body--side"]}>
+      {side && <aside class="site-side"><slot name="side" /></aside>}
+      <main id="main" class="site-main">
+        <slot />
+        <footer class="site-foot">DISCLOSURE: This was written by an LLM.</footer>
+      </main>
+    </div>
+    <script is:inline src="./search-index.js"></script>
+    <script is:inline src="./assets/site.js"></script>
+  </body>
+</html>

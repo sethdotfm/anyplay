@@ -1,0 +1,3032 @@
+/* SPDX-License-Identifier: Unlicense */
+/* ==========================================================================
+   BELAY LAB UI — Component layer
+   Every value here comes from a token in bl.tokens.css; if you need a new colour or size, add a token.
+
+   Contents
+     01  Reset & base
+     02  Scrollbars
+     03  Layout: page, panes, panels, headers
+     04  Toolbar
+     05  Buttons
+     06  Chips (token buttons)
+     07  Form controls
+     08  Checkbox, radio, switch
+     09  Form rows (the label/control grid)
+     10  Tabs
+     11  Dropdown menus
+     12  Modals
+     13  Drawers
+     14  Progress & spinners
+     15  Tables & data grid
+     16  Status
+     17  Routing roles & signal identity
+     18  Summary bar
+     19  Window state frames
+     20  Utilities
+     21  Tooltips
+     22  Fields, sections & hints
+     23  Save bar
+     24  Role bars
+     25  Connection, banners & offline state
+     26  Touch & phone layout
+     27  Toasts & entry animation
+     28  Key/value lists, empty states & skeletons
+     29  Field states & disabled labels
+     30  Breadcrumbs & pagination
+     31  Forced colours
+     32  Guarded controls
+     33  Big scroll bars
+   ========================================================================== */
+
+
+/* 01  RESET & BASE ======================================================== */
+
+*, ::before, ::after { box-sizing: border-box; }
+
+h1, h2, h3, h4, h5, h6, p, ul, ol, dl, dd, figure, blockquote, pre { margin: 0; }
+ul, ol { padding-left: var(--bl-space-8); }
+img, svg, video, canvas { display: block; max-width: 100%; }
+pre { max-width: 100%; overflow-x: auto; }
+svg.bl-icon { display: inline-block; }
+button, input, select, textarea { color: inherit; font: inherit; letter-spacing: inherit; margin: 0; }
+button, select { text-transform: none; }
+button, [role="button"], label[for], select { cursor: pointer; }
+table { border-collapse: collapse; }
+th { text-align: inherit; }
+fieldset { border: 0; margin: 0; min-width: 0; padding: 0; }
+legend { padding: 0; }
+a { color: var(--bl-accent); }
+a:hover { color: var(--bl-accent-hover); }
+
+/* Hover fills fade in over --bl-motion-fast (zero under reduced motion).
+   :where() keeps this at zero specificity, so a component's own transition
+   list replaces it. */
+:where(a, button, .bl-chip, .bl-tab, .bl-menu__item, .bl-table tr, .bl-table th, .bl-xpt, .bl-split-handle, .bl-check__input) {
+  transition: background-color var(--bl-motion-fast) var(--bl-ease),
+              border-color var(--bl-motion-fast) var(--bl-ease),
+              color var(--bl-motion-fast) var(--bl-ease),
+              opacity var(--bl-motion-fast) var(--bl-ease);
+}
+b, strong { font-weight: var(--bl-weight-bold); }
+hr { border: 0; border-top: var(--bl-border-w) solid var(--bl-edge-soft); margin: var(--bl-space-5) 0; }
+[hidden] { display: none !important; }
+
+@media (prefers-reduced-motion: no-preference) {
+  :root { scroll-behavior: smooth; }
+}
+
+html {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+/* The window size sets the scale (--bl-scale-auto). A fixed step from
+   prefs.js is an inline font size and has priority. */
+:root[data-scale="auto"] { font-size: var(--bl-scale-auto); }
+
+body {
+  background-color: var(--bl-surface-base);
+  color: var(--bl-text);
+  font-family: var(--bl-font);
+  font-size: var(--bl-text-sm);
+  font-weight: var(--bl-weight-normal);
+  line-height: var(--bl-leading-normal);
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* One focus treatment for the whole system. Keyboard users get a visible
+   ring; pointer users never see it. Never suppress outlines entirely. */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 3px solid var(--bl-accent);
+  outline-offset: 2px;
+}
+
+h1, h2, h3, .bl-modal__title {
+  font-family: var(--bl-font-heading);
+  letter-spacing: 0.012em;
+}
+
+::selection {
+  background: var(--bl-accent-muted);
+  color: var(--bl-text-on-accent);
+}
+
+/* Inline code and key caps: a sunken well, so a term in running text reads
+   as something you type or press. `clone` keeps the rim on every line of a
+   wrapped term. */
+.bl-code,
+code,
+kbd {
+  background: var(--bl-surface-sunken);
+  border: var(--bl-border-w) solid var(--bl-edge-soft);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  color: var(--bl-text);
+  font-family: var(--bl-font-mono);
+  border-radius: var(--bl-radius-mark);
+  font-size: var(--bl-text-xs);
+  /* A name keeps its case and spacing inside a tracked caps label. */
+  letter-spacing: normal;
+  padding: 0 var(--bl-space-2);
+  text-transform: none;
+  /* A hyphen is a break point, so a class name split in two lines.
+     inline-block moves a term whole to the next line; only a term longer
+     than the line breaks, so nothing overflows a narrow pane. */
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  vertical-align: baseline;
+}
+
+pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+  white-space: inherit;
+}
+
+
+/* 02  SCROLLBARS ========================================================== */
+
+/* Chrome and Safari draw the ::-webkit-scrollbar rules: a set width, an
+   inset thumb, a hover colour and a least thumb length, always shown rather
+   than as overlay bars. They skip all of it on an element whose
+   scrollbar-width or scrollbar-color is not auto, inherited included, so
+   the standard properties go only to browsers without the pseudo (Firefox).
+   Every scroller, the page included, gets this full bar, so no bar is an
+   overlay that hides text or shows only on hover. <html
+   data-scrollbars="auto"> (a prefs.js choice) leaves other scrollers to the
+   OS; bl-scroll, bl-pane, bl-grid-body and textarea keep it. Firefox follows
+   the OS setting for overlay bars; CSS cannot change that. Firefox keeps
+   scrollbar-width: auto, because a thin thumb is too small a target. */
+@supports not selector(::-webkit-scrollbar) {
+  .bl-scroll,
+  .bl-pane,
+  .bl-grid-body,
+  textarea {
+    scrollbar-color: var(--bl-scroll-thumb) var(--bl-scroll-track);
+  }
+
+  .bl-scroll--lg {
+    scrollbar-color: var(--bl-scroll-thumb) var(--bl-surface-control);
+  }
+}
+
+:where(:root:not([data-scrollbars="auto"]), :root:not([data-scrollbars="auto"]) *)::-webkit-scrollbar,
+.bl-scroll::-webkit-scrollbar,
+.bl-pane::-webkit-scrollbar,
+.bl-grid-body::-webkit-scrollbar,
+textarea::-webkit-scrollbar {
+  width: var(--bl-scroll-w);
+  height: var(--bl-scroll-w);
+}
+
+:where(:root:not([data-scrollbars="auto"]), :root:not([data-scrollbars="auto"]) *)::-webkit-scrollbar-track,
+.bl-scroll::-webkit-scrollbar-track,
+.bl-pane::-webkit-scrollbar-track,
+.bl-grid-body::-webkit-scrollbar-track,
+textarea::-webkit-scrollbar-track {
+  background: var(--bl-scroll-track);
+}
+
+/* padding-box: the border is the inset, and a transparent track would
+   otherwise show the thumb's own colour through it. */
+:where(:root:not([data-scrollbars="auto"]), :root:not([data-scrollbars="auto"]) *)::-webkit-scrollbar-thumb,
+.bl-scroll::-webkit-scrollbar-thumb,
+.bl-pane::-webkit-scrollbar-thumb,
+.bl-grid-body::-webkit-scrollbar-thumb,
+textarea::-webkit-scrollbar-thumb {
+  background-clip: padding-box;
+  background-color: var(--bl-scroll-thumb);
+  border: var(--bl-scroll-inset) solid transparent;
+  border-radius: var(--bl-radius-pill);
+}
+
+:where(:root:not([data-scrollbars="auto"]), :root:not([data-scrollbars="auto"]) *)::-webkit-scrollbar-thumb:vertical,
+.bl-scroll::-webkit-scrollbar-thumb:vertical,
+.bl-pane::-webkit-scrollbar-thumb:vertical,
+.bl-grid-body::-webkit-scrollbar-thumb:vertical,
+textarea::-webkit-scrollbar-thumb:vertical {
+  min-height: var(--bl-scroll-thumb-min);
+}
+
+:where(:root:not([data-scrollbars="auto"]), :root:not([data-scrollbars="auto"]) *)::-webkit-scrollbar-thumb:horizontal,
+.bl-scroll::-webkit-scrollbar-thumb:horizontal,
+.bl-pane::-webkit-scrollbar-thumb:horizontal,
+.bl-grid-body::-webkit-scrollbar-thumb:horizontal,
+textarea::-webkit-scrollbar-thumb:horizontal {
+  min-width: var(--bl-scroll-thumb-min);
+}
+
+:where(:root:not([data-scrollbars="auto"]), :root:not([data-scrollbars="auto"]) *)::-webkit-scrollbar-thumb:hover,
+.bl-scroll::-webkit-scrollbar-thumb:hover,
+.bl-pane::-webkit-scrollbar-thumb:hover,
+.bl-grid-body::-webkit-scrollbar-thumb:hover,
+textarea::-webkit-scrollbar-thumb:hover {
+  background-color: var(--bl-scroll-thumb-hover);
+}
+
+:where(:root:not([data-scrollbars="auto"]), :root:not([data-scrollbars="auto"]) *)::-webkit-scrollbar-corner,
+.bl-scroll::-webkit-scrollbar-corner,
+.bl-pane::-webkit-scrollbar-corner,
+.bl-grid-body::-webkit-scrollbar-corner {
+  background: var(--bl-scroll-track);
+}
+
+/* A large bar on a visible track: class="bl-scroll bl-scroll--lg". After
+   the base rules, which have the same specificity. */
+.bl-scroll--lg::-webkit-scrollbar {
+  width: var(--bl-scroll-w-lg);
+  height: var(--bl-scroll-w-lg);
+}
+
+.bl-scroll--lg::-webkit-scrollbar-track,
+.bl-scroll--lg::-webkit-scrollbar-corner {
+  background: var(--bl-surface-control);
+}
+
+.bl-scroll--lg::-webkit-scrollbar-thumb {
+  border-width: var(--bl-scroll-inset-lg);
+}
+
+
+/* 03  LAYOUT ============================================================== */
+
+/* The page shell: a column that owns the full viewport so panes inside can
+   use percentage heights without every ancestor needing height:100%. */
+.bl-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+/* A horizontal split. Children are .bl-pane. */
+.bl-split {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+}
+
+.bl-split--vertical {
+  flex-direction: column;
+}
+
+.bl-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  position: relative;
+}
+
+/* The hard rule between two panes. Put it on the left-hand pane. */
+.bl-pane--divided {
+  border-right: var(--bl-accent-bar-w) solid var(--bl-edge-hard);
+}
+
+/* A handle already draws the rule; don't stack the pane's bar beside it. */
+/* A big scroll bar is a sibling of its pane, between the pane and the handle. */
+.bl-pane--divided:has(+ .bl-split-handle, + .bl-bigscroll + .bl-split-handle, + .bl-bigscroll__corner + .bl-bigscroll + .bl-bigscroll + .bl-split-handle) { border-right: 0; }
+
+.bl-split--vertical > .bl-pane--divided {
+  border-right: 0;
+  border-bottom: var(--bl-accent-bar-w) solid var(--bl-edge-hard);
+}
+
+/* A draggable divider. Pair with your own drag JS. */
+.bl-split-handle {
+  flex: 0 0 var(--bl-split-w);
+  background: var(--bl-surface-sunken);
+  border-left: 1px solid var(--bl-edge-soft);
+  border-right: 1px solid var(--bl-edge-soft);
+  cursor: col-resize;
+  background-image: repeating-linear-gradient(
+    to right,
+    var(--bl-edge) 0 1px,
+    transparent 1px 3px
+  );
+  background-size: 9px 24px;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+.bl-split-handle:hover {
+  background-color: var(--bl-surface-control);
+}
+
+/* A panel: the standard content container. */
+.bl-panel {
+  background: var(--bl-surface-raised);
+  border: var(--bl-border-w) solid var(--bl-edge-soft);
+  border-radius: var(--bl-radius-panel);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.bl-panel--flush {
+  border: 0;
+  border-radius: 0;
+}
+
+/* A section header: a small tracked caps label on the panel's own surface,
+   divided by a hairline. Chrome whispers so content can speak. */
+.bl-header {
+  align-items: center;
+  background: transparent;
+  border-bottom: var(--bl-border-w) solid var(--bl-edge-soft);
+  color: var(--bl-text-muted);
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  font-size: var(--bl-text-xs);
+  font-weight: var(--bl-weight-bold);
+  gap: var(--bl-space-3);
+  letter-spacing: var(--bl-tracking-label);
+  line-height: var(--bl-leading-tight);
+  min-height: var(--bl-toolbar-h);
+  padding: var(--bl-space-2) var(--bl-space-5);
+  row-gap: var(--bl-space-2);
+  text-transform: uppercase;
+}
+
+.bl-header--sm {
+  font-size: var(--bl-text-sm);
+  min-height: var(--bl-control-h);
+}
+
+.bl-header__actions {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bl-space-1);
+}
+
+/* Content body inside a panel or modal. */
+.bl-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--bl-space-7) var(--bl-space-5);
+}
+
+.bl-body--flush { padding: 0; }
+
+/* Dividers. */
+.bl-divider {
+  background: var(--bl-edge-soft);
+  border: 0;
+  height: 1px;
+  margin: var(--bl-space-4) 0;
+  opacity: 1;
+}
+
+.bl-divider--hard {
+  background: var(--bl-edge-hard);
+  height: 2px;
+}
+
+.bl-divider--vertical {
+  height: auto;
+  width: 1px;
+  margin: 0 var(--bl-space-3);
+  align-self: stretch;
+}
+
+/* Notes and helper text. */
+.bl-note {
+  color: var(--bl-text-muted);
+  font-size: var(--bl-text-sm);
+  margin: var(--bl-space-1) 0 0;
+}
+
+.bl-note--error { color: var(--bl-status-error); }
+.bl-note--warn  { color: var(--bl-status-warn); }
+
+
+/* 04  TOOLBAR ============================================================= */
+
+/* The icon-button strip that tops nearly every pane. */
+.bl-toolbar {
+  align-items: center;
+  background: var(--bl-surface-high);
+  border-bottom: var(--bl-border-w) solid var(--bl-edge-hard);
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--bl-space-3);
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  min-height: var(--bl-toolbar-h);
+  row-gap: var(--bl-space-2);
+  padding: var(--bl-space-2) var(--bl-space-5);
+}
+
+.bl-toolbar__group {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--bl-space-1);
+  min-width: 0;
+}
+
+.bl-toolbar__spacer { margin-left: auto; }
+
+/* Vertical hairline between toolbar groups. */
+.bl-toolbar__sep {
+  align-self: stretch;
+  background: var(--bl-edge-soft);
+  flex: 0 0 1px;
+  margin: var(--bl-space-1) var(--bl-space-3);
+  width: 1px;
+}
+
+/* On a phone the toolbar wraps, and a rule would hang at a row's end. */
+@media (max-width: 40rem) {
+  .bl-toolbar__sep { display: none; }
+}
+[data-bl-layout="phone"] .bl-toolbar__sep { display: none; }
+
+.bl-toolbar__title {
+  color: var(--bl-text-strong);
+  font-weight: var(--bl-weight-bold);
+  padding: 0 var(--bl-space-3);
+  white-space: nowrap;
+}
+
+
+/* 05  BUTTONS ============================================================= */
+
+.bl-btn {
+  align-items: center;
+  background-color: var(--bl-surface-control);
+  border: var(--bl-border-w) solid transparent;
+  border-radius: var(--bl-radius-control);
+  box-shadow: var(--bl-shadow-control);
+  color: var(--bl-text);
+  cursor: pointer;
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-family: inherit;
+  font-size: var(--bl-text-sm);
+  font-weight: var(--bl-weight-bold);
+  gap: var(--bl-space-2);
+  height: var(--bl-control-h);
+  justify-content: center;
+  letter-spacing: var(--bl-tracking-button);
+  line-height: 1;
+  margin: 0;
+  /* A long label ends at the container edge; the label span shows the dots. */
+  max-width: 100%;
+  min-width: var(--bl-target-min);
+  overflow: hidden;
+  padding: 0 var(--bl-space-5);
+  text-overflow: ellipsis;
+  text-decoration: none;
+  transition: background-color var(--bl-motion-fast) var(--bl-ease),
+              border-color var(--bl-motion-fast) var(--bl-ease),
+              color var(--bl-motion-fast) var(--bl-ease);
+  white-space: nowrap;
+}
+
+.bl-btn:hover {
+  background-color: var(--bl-surface-hover);
+  color: var(--bl-text);
+}
+
+.bl-btn:active {
+  background-color: var(--bl-surface-control);
+  box-shadow: inset 0 1px 2px 0 var(--bl-overlay-press);
+}
+
+.bl-btn:disabled,
+.bl-btn.disabled {
+  background-color: var(--bl-surface-control);
+  box-shadow: none;
+  color: var(--bl-text-disabled);
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* --- Outline: the secondary / cancel action ---------------------------- */
+.bl-btn--outline {
+  background-color: transparent;
+  border-color: var(--bl-surface-control);
+  box-shadow: none;
+}
+
+.bl-btn--outline:hover {
+  background-color: var(--bl-overlay-hover);
+  border-color: var(--bl-surface-hover);
+}
+
+.bl-btn--outline:active { background-color: var(--bl-overlay-hover); }
+
+.bl-btn--outline:disabled,
+.bl-btn--outline.disabled {
+  background-color: transparent;
+  border-color: var(--bl-surface-control);
+}
+
+/* --- Transparent: toolbar and title-bar icons -------------------------- */
+/* Ghost only drops the plate; pair with --icon for a square icon button. */
+.bl-btn--ghost {
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.bl-btn--ghost:hover { background-color: var(--bl-overlay-hover); }
+.bl-btn--ghost:active { background-color: var(--bl-edge-light); }
+
+/* --- Icon-only, square ------------------------------------------------- */
+.bl-btn--icon {
+  padding: 0;
+  width: var(--bl-icon-btn-w);
+}
+
+.bl-btn--icon-lg {
+  height: var(--bl-control-h-lg);
+  padding: 0;
+  width: var(--bl-control-h-lg);
+}
+
+/* --- Commit: unsaved changes exist ------------------------------------- */
+.bl-btn--commit {
+  background-color: var(--bl-commit-fill);
+  border-color: var(--bl-commit);
+  color: var(--bl-text-on-commit);
+}
+
+.bl-btn--commit:hover,
+.bl-btn--commit:active { background-color: var(--bl-commit-fill-hover); color: var(--bl-text-on-commit); }
+
+/* --- Ok: a positive terminal action ------------------------------------
+   Done, Unlock, or Save once nothing is left unresolved. Commit means "there
+   are unsaved edits and this applies them"; ok means "this finishes the job".
+   Don't use both on one screen for the same action. */
+.bl-btn--ok {
+  background-color: var(--bl-confirm);
+  color: var(--bl-text-on-accent);
+}
+
+.bl-btn--ok:hover,
+.bl-btn--ok:active { background-color: var(--bl-confirm-hover); color: var(--bl-text-on-accent); }
+
+/* --- Danger: irreversible ---------------------------------------------- */
+.bl-btn--danger {
+  background-color: var(--bl-status-error);
+  color: var(--bl-text-on-accent);
+}
+
+.bl-btn--danger:hover,
+.bl-btn--danger:active { background-color: var(--bl-danger-hover); color: var(--bl-text-on-accent); }
+
+/* --- Loading: waiting on the device ------------------------------------
+   The spinner sits before the label, so the operator still reads what is
+   pending. The label keeps its own colour, which is already safe on every
+   variant. Pair with aria-busy="true" and leave the button in place so
+   focus is not lost. An icon-only button has no label: its glyph gives way
+   to the spinner, and it keeps its width. */
+.bl-btn--loading { pointer-events: none; }
+
+.bl-btn--loading::before {
+  animation: bl-spin var(--bl-motion-spin) linear infinite;
+  border: 2px solid currentColor;
+  border-left-color: transparent;
+  border-radius: 50%;
+  content: "";
+  flex: 0 0 auto;
+  height: var(--bl-icon-size-sm);
+  width: var(--bl-icon-size-sm);
+}
+
+.bl-btn--icon.bl-btn--loading > *,
+.bl-btn--icon-lg.bl-btn--loading > * { display: none; }
+
+/* A button never changes size when its state changes. --async keeps the
+   spinner's box on both sides of the label at rest, so loading only fills
+   one; the label does not move either. A guarded button needs no --async:
+   the spinner takes the guard mark's place at the same size. */
+.bl-btn--async:not(.bl-btn--icon, .bl-btn--icon-lg)::before,
+.bl-btn--async:not(.bl-btn--icon, .bl-btn--icon-lg)::after {
+  content: "";
+  flex: 0 0 auto;
+  height: var(--bl-icon-size-sm);
+  width: var(--bl-icon-size-sm);
+}
+
+.bl-btn--async:is([data-guard], [data-agent-confirm]):not(.bl-btn--icon, .bl-btn--icon-lg)::after { width: var(--bl-guard-mark); }
+
+.bl-btn:is([data-guard], [data-agent-confirm]).bl-btn--loading:not(.bl-btn--icon, .bl-btn--icon-lg)::before {
+  height: var(--bl-guard-mark);
+  width: var(--bl-guard-mark);
+}
+
+/* --- Selected / latched -------------------------------------------------
+   A control that reflects state, not an action. This is the single most
+   important button variant in a console UI: it answers "is it on?".
+   Last in the button section, with .bl-btn doubled in, so it beats every
+   variant and every :hover and :active rule above. */
+.bl-btn.bl-btn--selected,
+.bl-btn[aria-pressed="true"],
+.bl-btn-check:checked + .bl-btn {
+  background-color: var(--bl-latch);
+  border-color: var(--bl-latch);
+  color: var(--bl-text-on-latch);
+}
+
+.bl-btn.bl-btn--selected:hover,
+.bl-btn.bl-btn--selected:active,
+.bl-btn[aria-pressed="true"]:hover,
+.bl-btn[aria-pressed="true"]:active,
+.bl-btn-check:checked + .bl-btn:hover,
+.bl-btn-check:checked + .bl-btn:active {
+  background-color: var(--bl-latch-hover);
+  color: var(--bl-text-on-latch);
+}
+
+/* --- Sizes ------------------------------------------------------------- */
+.bl-btn--sm {
+  font-size: var(--bl-text-xs);
+  height: var(--bl-control-h-sm);
+  padding: 0 var(--bl-space-3);
+}
+
+.bl-btn--lg {
+  height: var(--bl-control-h-lg);
+  padding: 0 var(--bl-space-7);
+}
+
+.bl-btn--block {
+  display: flex;
+  width: 100%;
+}
+
+/* A hidden input paired with a label-styled button, for radio/checkbox
+   groups that must look like latching hardware buttons. */
+.bl-btn-check {
+  clip: rect(0, 0, 0, 0);
+  pointer-events: none;
+  position: absolute;
+}
+
+.bl-btn-check:focus-visible + .bl-btn {
+  outline: 2px solid var(--bl-accent);
+  outline-offset: 1px;
+}
+
+/* A segmented group: buttons butt together into one strip. */
+.bl-btn-group {
+  display: inline-flex;
+}
+
+.bl-btn-group .bl-btn {
+  border-radius: 0;
+  margin: 0;
+}
+
+/* Child combinators: a button alone in a bl-tip-host is that host's first
+   and last child, and must still lose its inner corners. */
+.bl-btn-group > .bl-btn:first-child,
+.bl-btn-group > .bl-btn-check:first-child + .bl-btn,
+.bl-btn-group > .bl-tip-host:first-child > .bl-btn {
+  border-bottom-left-radius: var(--bl-radius-control);
+  border-top-left-radius: var(--bl-radius-control);
+}
+
+.bl-btn-group > .bl-btn:last-child,
+.bl-btn-group > .bl-tip-host:last-child > .bl-btn {
+  border-bottom-right-radius: var(--bl-radius-control);
+  border-top-right-radius: var(--bl-radius-control);
+}
+
+
+/* 06  CHIPS =============================================================== */
+
+/* A compact, removable or selectable token. Rounder than a button on
+   purpose — the heavy border is what tells you it is data, not a control. */
+.bl-chip {
+  align-items: center;
+  background: var(--bl-surface-control);
+  border: 2px solid var(--bl-edge-light);
+  border-radius: var(--bl-radius-chip);
+  color: var(--bl-text-strong);
+  cursor: pointer;
+  display: inline-flex;
+  font-family: inherit;
+  font-size: var(--bl-text-sm);
+  font-weight: var(--bl-weight-normal);
+  gap: var(--bl-space-1);
+  line-height: 0.875rem;
+  max-width: 100%;
+  min-width: 0;
+  padding: var(--bl-space-1) var(--bl-space-4);
+}
+
+.bl-chip:hover:not(:disabled):not(.bl-chip--selected) {
+  border-color: var(--bl-accent);
+}
+
+.bl-chip--selected,
+.bl-chip[aria-pressed="true"] {
+  background: var(--bl-accent);
+  border-color: var(--bl-accent);
+  color: var(--bl-text-on-accent);
+}
+
+.bl-chip--static {
+  border-color: var(--bl-edge-soft);
+  cursor: default;
+}
+
+/* Holds an <svg class="bl-icon">, not a "×" character: a glyph sits on the
+   text baseline, so it never centres on the label's x-height. */
+.bl-chip__remove {
+  align-items: center;
+  align-self: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--bl-radius-pill);
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  flex: 0 0 auto;
+  justify-content: center;
+  margin-inline-end: calc(var(--bl-space-2) * -1);
+  opacity: 0.75;
+  padding: var(--bl-space-1);
+}
+
+.bl-chip__remove > .bl-icon { height: 1em; width: 1em; }
+
+.bl-chip__remove:hover { background-color: var(--bl-overlay-hover); opacity: 1; }
+
+/* A text field that holds chips. contenteditable in practice. */
+.bl-chip-input {
+  border-radius: var(--bl-radius-input);
+  background: var(--bl-surface-sunken);
+  border: var(--bl-border-w) solid var(--bl-edge);
+  color: var(--bl-text);
+  cursor: text;
+  /* One line box the full inner height, so the text and placeholder sit
+     centred like an input's. */
+  line-height: calc(var(--bl-control-h) - 2 * var(--bl-space-1) - 2 * var(--bl-border-w));
+  min-height: var(--bl-control-h);
+  padding: var(--bl-space-1) var(--bl-space-3);
+  white-space: nowrap;
+  overflow-x: auto;
+}
+
+.bl-chip-input:focus-within { border-color: var(--bl-accent); }
+
+.bl-chip-input:empty:not(:focus)::before {
+  color: var(--bl-text-muted);
+  content: attr(data-placeholder);
+  pointer-events: none;
+}
+
+/* Chips sitting inside the input keep the resting look, so a chip in a
+   field never looks like a toggled-on control. */
+.bl-chip-input .bl-chip {
+  background: var(--bl-surface-control);
+  border-color: var(--bl-edge-light);
+  color: var(--bl-text-strong);
+  margin: 0 var(--bl-space-1);
+  user-select: none;
+  vertical-align: middle;
+}
+
+
+/* 07  FORM CONTROLS ======================================================= */
+
+/* Inputs are black wells, buttons are raised grey blocks. That contrast is
+   the whole affordance language: lifted = you press it, sunken = you type
+   in it. Nothing is rounded. */
+.bl-input,
+.bl-select,
+.bl-textarea {
+  background-color: var(--bl-surface-sunken);
+  border: var(--bl-border-w) solid var(--bl-edge);
+  border-radius: var(--bl-radius-input);
+  box-shadow: none;
+  color: var(--bl-text);
+  display: inline-block;
+  font-family: inherit;
+  font-size: max(var(--bl-field-text-min), var(--bl-text-sm));
+  font-weight: var(--bl-weight-normal);
+  height: var(--bl-control-h);
+  margin: 0;
+  overflow: hidden;
+  padding: var(--bl-space-2) var(--bl-space-3);
+  text-overflow: ellipsis;
+  transition: border-color var(--bl-motion-fast) var(--bl-ease);
+  white-space: nowrap;
+  width: 100%;
+}
+
+.bl-input:focus,
+.bl-select:focus,
+.bl-textarea:focus {
+  background-color: var(--bl-surface-sunken);
+  border-color: var(--bl-accent);
+  /* Doubles the border to 2px so focus is not signalled by hue alone. */
+  box-shadow: 0 0 0 1px var(--bl-accent);
+  color: var(--bl-text);
+  /* Transparent, not none: forced colours drop the shadow and paint this
+     outline, so focus still shows in Windows High Contrast. */
+  outline: 1px solid transparent;
+}
+
+/* Muted, not disabled: a placeholder is often a compact field's only label (WCAG 1.4.3). */
+.bl-input::placeholder,
+.bl-textarea::placeholder {
+  color: var(--bl-text-muted);
+}
+
+/* Disabled: the control is present but not yours to change. Keep the
+   border so the field's footprint still reads in a dense form. */
+.bl-input:disabled,
+.bl-select:disabled,
+.bl-textarea:disabled {
+  background-color: transparent;
+  border-color: var(--bl-edge-soft);
+  color: var(--bl-text-disabled);
+  cursor: not-allowed;
+}
+
+/* Read-only: the value matters, the box does not. Strip the chrome so the
+   value reads as text and the eye skips the field. */
+.bl-input[readonly],
+.bl-input[readonly]:focus,
+.bl-textarea[readonly] {
+  background-color: transparent;
+  border-color: transparent;
+  padding-left: 0;
+}
+
+/* :user-invalid waits until the user has edited and left the field, so an
+   empty required field is not an error on page load. */
+.bl-input--invalid,
+.bl-input:user-invalid {
+  border-color: var(--bl-status-error);
+}
+
+.bl-textarea {
+  height: auto;
+  min-height: calc(var(--bl-control-h) * 3);
+  overflow: auto;
+  resize: vertical;
+  white-space: pre-wrap;
+}
+
+.bl-textarea--fixed { resize: none; }
+
+/* --- Select ------------------------------------------------------------
+   Native <select> with the arrow drawn by the wrapper, because the native
+   arrow cannot be themed and looks like a different product. */
+.bl-select {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  padding-right: var(--bl-space-8);
+}
+
+.bl-select-wrap {
+  display: inline-block;
+  position: relative;
+  width: 100%;
+}
+
+/* A select with a fixed width: the wrap hugs it, so the arrow sits inside. */
+.bl-select-wrap:has(> [class*="bl-w-"]) { width: auto; }
+
+.bl-select-wrap::after {
+  border-left: 0.25rem solid transparent;
+  border-right: 0.25rem solid transparent;
+  border-top: 0.3125rem solid var(--bl-text-muted);
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  right: var(--bl-space-4);
+  top: 50%;
+  transform: translateY(-40%);
+}
+
+.bl-select-wrap:has(.bl-select:disabled)::after {
+  border-top-color: var(--bl-text-disabled);
+}
+
+.bl-select option {
+  background: var(--bl-surface-sunken);
+  color: var(--bl-text);
+}
+
+/* --- Number stepper ---------------------------------------------------
+   js/number.js sets data-bl-stepper on <html> and steps the field when the
+   drawn pair is clicked. Without it the native spinner shows instead:
+   stretching an invisible native button over the glyphs steps the wrong
+   way in some engines. */
+.bl-number-wrap {
+  display: inline-block;
+  position: relative;
+  width: 100%;
+}
+
+.bl-number-wrap .bl-input { position: relative; }
+
+[data-bl-stepper] .bl-number-wrap .bl-input { padding-right: var(--bl-space-8); }
+
+[data-bl-stepper] .bl-number-wrap input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+[data-bl-stepper] .bl-number-wrap input::-webkit-outer-spin-button,
+[data-bl-stepper] .bl-number-wrap input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+.bl-number-wrap::before,
+.bl-number-wrap::after {
+  align-items: center;
+  color: var(--bl-text-muted);
+  display: none;
+  font-size: var(--bl-text-2xs);
+  justify-content: center;
+  line-height: 1;
+  pointer-events: none;
+  position: absolute;
+  right: var(--bl-space-2);
+  width: 1.125rem;
+  z-index: 1;
+}
+
+[data-bl-stepper] .bl-number-wrap::before,
+[data-bl-stepper] .bl-number-wrap::after { display: inline-flex; }
+
+.bl-number-wrap:has(:disabled)::before,
+.bl-number-wrap:has(:disabled)::after { color: var(--bl-text-disabled); }
+
+/* A read-only value is text, so it gets no stepper. */
+.bl-number-wrap:has([readonly])::before,
+.bl-number-wrap:has([readonly])::after { display: none; }
+
+/* Each glyph fills half the field, clear of the rounded corners. */
+.bl-number-wrap::after {
+  bottom: 50%;
+  content: "\25B2";
+  top: var(--bl-space-2);
+}
+
+.bl-number-wrap::before {
+  bottom: var(--bl-space-2);
+  content: "\25BC";
+  top: 50%;
+}
+
+/* --- Input group: a control with an attached unit or button ----------- */
+.bl-input-group {
+  display: inline-flex;
+  align-items: stretch;
+  width: 100%;
+}
+
+.bl-input-group > .bl-input { flex: 1 1 auto; min-width: 0; width: auto; }
+.bl-input-group > .bl-input:not(:last-child) { border-bottom-right-radius: 0; border-top-right-radius: 0; }
+
+.bl-input-group__addon {
+  border-radius: 0 var(--bl-radius-input) var(--bl-radius-input) 0;
+  align-items: center;
+  background: var(--bl-surface-high);
+  border: var(--bl-border-w) solid var(--bl-edge);
+  border-left: 0;
+  color: var(--bl-text-muted);
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-size: var(--bl-text-xs);
+  padding: 0 var(--bl-space-3);
+}
+
+/* --- Colour swatch input --------------------------------------------- */
+.bl-input[type="color"] {
+  cursor: pointer;
+  padding: var(--bl-space-1);
+  width: 2.75rem;
+}
+
+/* --- Range / fader --------------------------------------------------- */
+.bl-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  height: var(--bl-control-h);
+  width: 100%;
+}
+
+.bl-range::-webkit-slider-runnable-track {
+  background: var(--bl-surface-sunken);
+  border: 1px solid var(--bl-edge);
+  border-radius: var(--bl-radius-pill);
+  height: 0.375rem;
+}
+
+.bl-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  background: var(--bl-surface-hover);
+  border: 1px solid var(--bl-edge-hard);
+  border-radius: 50%;
+  height: 1.125rem;
+  margin-top: -0.4375rem;
+  width: 1.125rem;
+}
+
+.bl-range::-moz-range-track {
+  background: var(--bl-surface-sunken);
+  border: 1px solid var(--bl-edge);
+  border-radius: var(--bl-radius-pill);
+  height: 0.375rem;
+}
+
+.bl-range::-moz-range-thumb {
+  background: var(--bl-surface-hover);
+  border: 1px solid var(--bl-edge-hard);
+  border-radius: 50%;
+  height: 1.125rem;
+  width: 1.125rem;
+}
+
+
+/* 08  CHECKBOX, RADIO, SWITCH ============================================ */
+
+.bl-check {
+  align-items: center;
+  display: inline-flex;
+  gap: var(--bl-space-3);
+  min-height: var(--bl-control-h);
+}
+
+/* A row of checks, radios or switches. The gap between items is wider than
+   the gap between a box and its own label, so each label reads as its box's. */
+.bl-check-group {
+  align-items: center;
+  column-gap: var(--bl-space-9);
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: var(--bl-space-2);
+}
+
+.bl-check__input {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--bl-surface-sunken);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 0.875rem;
+  border: var(--bl-border-w) solid var(--bl-edge);
+  cursor: pointer;
+  flex: 0 0 auto;
+  height: 1.125rem;
+  margin: 0;
+  transition: background-color var(--bl-motion-fast) var(--bl-ease),
+              border-color var(--bl-motion-fast) var(--bl-ease);
+  width: 1.125rem;
+}
+
+.bl-check__input[type="checkbox"] { border-radius: var(--bl-radius-mark); }
+.bl-check__input[type="radio"]    { border-radius: 50%; }
+
+.bl-check__input:hover:not(:disabled) { border-color: var(--bl-edge-light); }
+
+.bl-check__input:checked {
+  background-color: var(--bl-latch);
+  border-color: var(--bl-latch);
+}
+
+.bl-check__input[type="checkbox"]:checked {
+  background-image: var(--bl-glyph-check);
+}
+
+.bl-check__input[type="checkbox"]:indeterminate {
+  background-color: var(--bl-latch);
+  border-color: var(--bl-latch);
+  background-image: var(--bl-glyph-dash);
+}
+
+.bl-check__input[type="radio"]:checked {
+  background-image: var(--bl-glyph-radio);
+}
+
+.bl-check__input:disabled {
+  background-color: transparent;
+  border-color: var(--bl-edge-soft);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.bl-check__input:disabled:checked { background-color: var(--bl-latch-muted); }
+
+.bl-check__label {
+  color: var(--bl-text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.bl-check__input:disabled + .bl-check__label {
+  color: var(--bl-text-disabled);
+  cursor: not-allowed;
+}
+
+/* --- Switch -----------------------------------------------------------
+   Reserve the switch for things that take effect immediately. If the
+   change needs an Apply, use a checkbox — the sliding motion of a switch
+   promises the hardware already moved. */
+.bl-switch__input {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--bl-surface-sunken);
+  border: var(--bl-border-w) solid var(--bl-edge);
+  border-radius: var(--bl-radius-pill);
+  cursor: pointer;
+  flex: 0 0 auto;
+  height: 1.125rem;
+  margin: 0;
+  position: relative;
+  transition: background-color var(--bl-motion-normal) var(--bl-ease);
+  width: 2rem;
+}
+
+.bl-switch__input::after {
+  background: var(--bl-text-muted);
+  border-radius: 50%;
+  content: "";
+  height: 0.75rem;
+  left: var(--bl-space-1);
+  position: absolute;
+  top: var(--bl-space-1);
+  transition: transform var(--bl-motion-normal) var(--bl-ease),
+              background-color var(--bl-motion-normal) var(--bl-ease);
+  width: 0.75rem;
+}
+
+.bl-switch__input:checked {
+  background-color: var(--bl-latch);
+  border-color: var(--bl-latch);
+}
+
+.bl-switch__input:checked::after {
+  background: var(--bl-text-on-latch);
+  transform: translateX(0.875rem);
+}
+
+.bl-switch__input:disabled { cursor: not-allowed; opacity: 0.6; }
+
+
+/* 09  FORM ROWS =========================================================== */
+
+/* The workhorse layout: a right-aligned bold label and its control on one
+   32px line. Right-aligning the label puts it next to the thing it names,
+   which is what lets an operator scan a 20-row form in one pass. */
+.bl-form {
+  display: grid;
+  gap: var(--bl-space-1) var(--bl-space-3);
+  /* Grows past the label width for a long label, so every field in the
+     form still starts on one line instead of the label spilling left. */
+  grid-template-columns: minmax(var(--bl-label-w, 7.5rem), max-content) minmax(0, 1fr);
+  align-items: center;
+}
+
+.bl-form__label {
+  color: var(--bl-text-strong);
+  font-weight: var(--bl-weight-bold);
+  justify-self: end;
+  min-height: var(--bl-row-h);
+  display: flex;
+  align-items: center;
+  text-align: right;
+}
+
+.bl-form__field {
+  align-items: center;
+  display: flex;
+  gap: var(--bl-space-2);
+  min-height: var(--bl-row-h);
+}
+
+/* Something that spans both columns: a note, a divider, a nested group. */
+.bl-form__full {
+  grid-column: 1 / -1;
+}
+
+/* Vertical breathing room between logical groups of rows. */
+.bl-form__gap { grid-column: 1 / -1; height: var(--bl-space-7); }
+
+/* Label column widths. */
+.bl-form--label-sm  { --bl-label-w: 5rem; }
+.bl-form--label-lg  { --bl-label-w: 11.25rem; }
+
+/* A dependent row ("only applies when the box above is ticked"). Labels are
+   right-aligned, so the field steps in; padding on the label would not show. */
+.bl-form__label--indent + .bl-form__field { padding-left: var(--bl-space-7); }
+
+.bl-fieldset {
+  border-radius: var(--bl-radius-panel);
+  border: var(--bl-border-w) solid var(--bl-edge-soft);
+  margin: 0 0 var(--bl-space-7);
+  padding: var(--bl-space-5);
+}
+
+.bl-fieldset > legend {
+  color: var(--bl-text-strong);
+  float: none;
+  font-size: var(--bl-text-sm);
+  font-weight: var(--bl-weight-bold);
+  padding: 0 var(--bl-space-3);
+  width: auto;
+}
+
+
+/* 10  TABS ================================================================ */
+
+/* Tabs are a segmented track: the selected tab is a solid block with a
+   2px neutral bar across its top edge (dark cockpit: location is normal). */
+.bl-tabs {
+  border-radius: var(--bl-radius-panel) var(--bl-radius-panel) 0 0;
+  background: var(--bl-surface-sunken);
+  border-bottom: var(--bl-border-w) solid var(--bl-edge-soft);
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--bl-space-1);
+  overflow-x: auto;
+  padding: var(--bl-space-2);
+  scrollbar-width: none;
+}
+
+.bl-tabs::-webkit-scrollbar { height: 0; }
+
+.bl-tab {
+  background: transparent;
+  border: 0;
+  border-radius: var(--bl-radius-control);
+  color: var(--bl-text-muted);
+  cursor: pointer;
+  flex: 0 0 auto;
+  font-family: inherit;
+  font-size: var(--bl-text-sm);
+  font-weight: var(--bl-weight-medium);
+  /* One long tab ends at the bar edge; the others keep their size and the
+     bar scrolls. A button is a block, so a bare text label gets the dots. */
+  max-width: 100%;
+  overflow: hidden;
+  padding: var(--bl-space-3) var(--bl-space-7);
+  text-overflow: ellipsis;
+  transition: background-color var(--bl-motion-fast) var(--bl-ease),
+              color var(--bl-motion-fast) var(--bl-ease);
+  white-space: nowrap;
+}
+
+.bl-tab:hover { background: var(--bl-overlay-hover); color: var(--bl-text); }
+
+.bl-tab[aria-selected="true"],
+.bl-tab.active {
+  background: var(--bl-surface-control);
+  box-shadow: inset 0 2px 0 0 var(--bl-current);
+  color: var(--bl-text-strong);
+}
+
+.bl-tab:disabled {
+  color: var(--bl-text-disabled);
+  cursor: not-allowed;
+}
+
+/* Second level. A darker plate, so nesting reads as depth without indenting. */
+.bl-tabs--sub {
+  background: var(--bl-surface-raised);
+}
+
+.bl-tabs--sub .bl-tab[aria-selected="true"],
+.bl-tabs--sub .bl-tab.active {
+  background: var(--bl-surface-control);
+}
+
+/* Vertical tabs, for settings trees with long labels. */
+.bl-tabs--vertical {
+  border-bottom: 0;
+  border-right: var(--bl-border-w) solid var(--bl-edge-soft);
+  flex-direction: column;
+  flex: 0 0 auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  width: 12.5rem;
+}
+
+/* Square on the bar side, so the bar runs straight. */
+.bl-tabs--vertical .bl-tab {
+  border-radius: var(--bl-radius-control) 0 0 var(--bl-radius-control);
+  padding: var(--bl-space-4) var(--bl-space-5);
+  text-align: left;
+}
+
+.bl-tabs--vertical .bl-tab[aria-selected="true"],
+.bl-tabs--vertical .bl-tab.active {
+  box-shadow: inset calc(-1 * var(--bl-accent-bar-w)) 0 0 0 var(--bl-current);
+}
+
+.bl-tabpanel { display: none; }
+.bl-tabpanel.active { display: block; }
+
+
+/* 11  DROPDOWN MENUS ====================================================== */
+
+/* A 1px rim and a soft shadow separate an open menu from a busy grid
+   behind it. */
+/* Position the menu inside a bl-menu-wrap (position: relative) that holds
+   its trigger. Without a wrapper the menu anchors to the page. The menu
+   scrolls past --bl-menu-max-h. A menu that holds a submenu cannot scroll,
+   because overflow would clip the submenu. */
+.bl-menu-wrap { display: inline-block; position: relative; }
+
+.bl-menu {
+  background-color: var(--bl-surface-overlay);
+  border: 0;
+  border-radius: var(--bl-radius-overlay);
+  box-shadow: var(--bl-shadow-overlay);
+  inset-block-start: calc(100% + var(--bl-space-2));
+  inset-inline-start: 0;
+  list-style: none;
+  margin: 0;
+  max-height: min(var(--bl-menu-max-h), calc(100dvh - var(--bl-overlay-margin) * 2));
+  max-width: min(var(--bl-menu-max-w), calc(100vw - var(--bl-overlay-margin) * 2));
+  min-width: 12.5rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--bl-space-2);
+  position: absolute;
+  width: max-content;
+  z-index: var(--bl-z-dropdown);
+}
+
+/* A menu under a trigger near the inline end of the page opens towards the
+   start, so it stays in the window. */
+.bl-menu--end { inset-inline-end: 0; inset-inline-start: auto; }
+
+.bl-menu:has(> li > .bl-menu__sub) { overflow: visible; }
+
+.bl-menu__item {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: var(--bl-text);
+  cursor: pointer;
+  display: flex;
+  font-family: inherit;
+  font-size: var(--bl-text-sm);
+  border-radius: var(--bl-radius-control);
+  gap: var(--bl-space-3);
+  min-height: var(--bl-control-h);
+  padding: 0 var(--bl-space-4);
+  text-align: left;
+  white-space: nowrap;
+  width: 100%;
+}
+
+.bl-menu__item:hover {
+  background-color: var(--bl-surface-hover);
+  color: var(--bl-text);
+}
+
+.bl-menu__item.active,
+.bl-menu__item[aria-current="true"] {
+  box-shadow: inset calc(var(--bl-accent-bar-w) * var(--bl-dir, 1)) 0 0 0 var(--bl-current);
+  color: var(--bl-text-strong);
+}
+
+/* box-shadow and translate have no logical form; -1 mirrors them. */
+:dir(rtl) { --bl-dir: -1; }
+
+.bl-menu__item:disabled,
+.bl-menu__item.disabled {
+  color: var(--bl-text-disabled);
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+/* A trailing shortcut hint or state glyph. */
+.bl-menu__hint {
+  color: var(--bl-text-muted);
+  margin-left: auto;
+  padding-left: var(--bl-space-7);
+}
+
+/* Separators float between items, so they never read as an underline
+   of the highlighted row. A section break is a stronger line. */
+.bl-menu__divider {
+  background: var(--bl-edge-soft);
+  border: 0;
+  height: 1px;
+  margin: var(--bl-space-2) 0;
+  opacity: 1;
+}
+
+.bl-menu__section {
+  background: var(--bl-edge);
+  height: 1px;
+  margin: var(--bl-space-3) 0;
+}
+
+.bl-menu__label {
+  color: var(--bl-text-muted);
+  font-size: var(--bl-text-xs);
+  font-weight: var(--bl-weight-bold);
+  letter-spacing: 0.06em;
+  padding: var(--bl-space-3) var(--bl-space-5) var(--bl-space-1);
+  text-transform: uppercase;
+}
+
+/* Long menus scroll rather than run off the viewport. */
+.bl-menu--scroll {
+  max-height: min(70vh, calc(100dvh - 2.5rem));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Submenus open on hover or keyboard focus, flipping left when near the
+   right edge. :focus-visible, not :focus-within, so a clicked parent does
+   not hold its submenu open after the pointer leaves. */
+.bl-menu li { position: relative; }
+
+.bl-menu__sub {
+  display: none;
+  left: 100%;
+  position: absolute;
+  top: calc(var(--bl-accent-bar-w) * -1);
+}
+
+.bl-menu__sub--left { left: auto; right: 100%; }
+.bl-menu li:hover > .bl-menu__sub,
+.bl-menu li:has(:focus-visible) > .bl-menu__sub { display: block; }
+
+
+/* 12  MODALS ============================================================== */
+
+/* The backdrop wraps the modal: it dims the page and centres the dialog.
+   An inline bl-modal-demo turns it into a static frame. */
+.bl-modal-backdrop {
+  align-items: center;
+  background-color: var(--bl-overlay-scrim);
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  padding: var(--bl-overlay-margin);
+  position: fixed;
+  z-index: var(--bl-z-scrim);
+}
+
+.bl-modal-backdrop > .bl-modal { z-index: var(--bl-z-modal); }
+
+/* Bootstrap markup brings its own layout. */
+.modal-backdrop.show {
+  background-color: var(--bl-overlay-scrim);
+  opacity: 1;
+}
+
+.bl-modal,
+.modal-content.bl-modal {
+  background: var(--bl-surface-overlay);
+  border: 0;
+  border-radius: var(--bl-radius-overlay);
+  box-shadow: var(--bl-shadow-overlay);
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  max-width: 100%;
+  min-width: fit-content;
+  overflow: hidden;
+  position: relative;
+}
+
+.bl-modal__header {
+  align-items: center;
+  background-color: transparent;
+  border-bottom: var(--bl-border-w) solid var(--bl-edge-soft);
+  border-top: 3px solid transparent;
+  color: var(--bl-text-strong);
+  display: flex;
+  flex: 0 0 auto;
+  font-size: var(--bl-text-md);
+  font-weight: var(--bl-weight-bold);
+  gap: var(--bl-space-3);
+  justify-content: space-between;
+  padding: var(--bl-space-4) var(--bl-space-5);
+}
+
+.bl-modal__title {
+  align-items: center;
+  display: flex;
+  gap: var(--bl-space-3);
+}
+
+.bl-modal__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--bl-space-7) var(--bl-space-5);
+}
+
+.bl-modal__body--flush { padding: 0; }
+
+.bl-modal__footer {
+  background-color: var(--bl-surface-overlay);
+  border-top: var(--bl-border-w) solid var(--bl-edge-soft);
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--bl-space-3);
+  justify-content: space-between;
+  padding: var(--bl-space-4) var(--bl-space-5);
+}
+
+/* Cancel left, confirm right, always. A dialog that moves its buttons
+   around trains operators to read every dialog, which is how mistakes
+   happen at 2am. */
+.bl-modal__footer--end { justify-content: flex-end; }
+
+/* Severity headers: a coloured top edge and title, nothing louder. */
+.bl-modal__header--info  { border-top-color: var(--bl-status-info);  color: var(--bl-status-info); }
+.bl-modal__header--warn  { border-top-color: var(--bl-status-warn);  color: var(--bl-status-warn); }
+.bl-modal__header--error { border-top-color: var(--bl-status-error); color: var(--bl-status-error); }
+.bl-modal__header--ok    { border-top-color: var(--bl-status-ok);    color: var(--bl-status-ok); }
+.bl-modal__header--override { border-top-color: var(--bl-status-override); color: var(--bl-status-override); }
+
+/* Size presets. */
+.bl-modal--xs { width: 20rem; }
+.bl-modal--sm { width: 28.75rem; }
+.bl-modal--md { width: 37.5rem; }
+.bl-modal--lg { width: 53.75rem; }
+.bl-modal--fit { width: max-content; }
+
+/* A resizable dialog, for anything containing a grid. */
+.bl-modal--resize { resize: both; overflow: auto; }
+
+/* Static demo frame: lets the guide show a dialog in flow. */
+.bl-modal-demo {
+  background: var(--bl-surface-sunken);
+  display: flex;
+  justify-content: center;
+  padding: var(--bl-space-8) var(--bl-space-5);
+}
+
+.bl-modal-demo > .bl-modal-backdrop {
+  flex: 1 1 auto;
+  inset: auto;
+  position: static;
+}
+
+
+/* 13  DRAWERS ============================================================= */
+
+/* An edge panel that slides over content rather than displacing it, so the
+   grid behind keeps its scroll position. */
+/* The box grows; its content keeps the open width and stays against the
+   moving edge, so it slides in whole and never wraps or squeezes. */
+.bl-drawer {
+  --bl-drawer-size: var(--bl-drawer-w);
+  align-items: flex-end;
+  background: var(--bl-surface-raised);
+  border-right: var(--bl-border-w) solid var(--bl-edge-hard);
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  left: 0;
+  overflow: hidden;
+  position: absolute;
+  top: 0;
+  /* Hidden once shut, so its rim does not show as a stray line and its
+     controls leave the tab order. */
+  transition: width var(--bl-motion-drawer) var(--bl-ease),
+              visibility 0s linear var(--bl-motion-drawer);
+  visibility: hidden;
+  width: 0;
+  z-index: var(--bl-z-drawer);
+}
+
+.bl-drawer--open { transition-delay: 0s; visibility: visible; width: var(--bl-drawer-size); }
+.bl-drawer--right { align-items: flex-start; border-left: var(--bl-border-w) solid var(--bl-edge-hard); border-right: 0; left: auto; right: 0; }
+.bl-drawer--wide { --bl-drawer-size: var(--bl-drawer-w-wide); }
+
+.bl-drawer > * {
+  flex-shrink: 0;
+  max-width: 100vw;
+  width: var(--bl-drawer-size);
+}
+
+.bl-drawer__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--bl-space-5);
+}
+
+
+/* 14  PROGRESS & SPINNERS ================================================= */
+
+.bl-progress {
+  border-radius: var(--bl-radius-pill);
+  background-color: var(--bl-surface-sunken);
+  border: var(--bl-border-w) solid var(--bl-edge);
+  height: var(--bl-icon-size);
+  overflow: hidden;
+  width: 100%;
+}
+
+.bl-progress__bar {
+  align-items: center;
+  background-color: var(--bl-accent);
+  color: var(--bl-text-on-accent);
+  display: flex;
+  font-size: var(--bl-text-xs);
+  height: 100%;
+  justify-content: center;
+  transition: width var(--bl-motion-normal) var(--bl-ease);
+  white-space: nowrap;
+}
+
+/* Indeterminate: we know it is working, not how far along it is. */
+.bl-progress--indeterminate .bl-progress__bar {
+  animation: bl-indeterminate var(--bl-motion-sweep) var(--bl-ease) infinite;
+  width: 35%;
+}
+
+.bl-progress__bar--ok    { background-color: var(--bl-status-ok); }
+.bl-progress__bar--warn  { background-color: var(--bl-status-warn-fill); box-shadow: inset 0 0 0 var(--bl-border-w) var(--bl-status-warn); }
+.bl-progress__bar--error { background-color: var(--bl-status-error); }
+
+@keyframes bl-indeterminate {
+  0%   { margin-left: -35%; }
+  100% { margin-left: 100%; }
+}
+
+.bl-spinner {
+  animation: bl-spin var(--bl-motion-spin) linear infinite;
+  border: 2px solid transparent;
+  border-top-color: var(--bl-accent);
+  border-right-color: var(--bl-accent);
+  border-bottom-color: var(--bl-accent);
+  border-radius: 50%;
+  display: inline-block;
+  height: var(--bl-icon-size);
+  width: var(--bl-icon-size);
+}
+
+.bl-spinner--sm { height: 0.875rem; width: 0.875rem; }
+.bl-spinner--lg { border-width: 3px; height: 3rem; width: 3rem; }
+
+@keyframes bl-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* A centred "working" block for an empty pane. */
+.bl-loading {
+  align-items: center;
+  color: var(--bl-text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: var(--bl-space-5);
+  justify-content: center;
+  padding: var(--bl-space-10);
+}
+
+
+/* 15  TABLES & DATA GRID ================================================== */
+
+.bl-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  color: var(--bl-text);
+  font-size: var(--bl-text-sm);
+  /* The sticky header's z-index must only beat its own rows, never a
+     sticky page toolbar the table scrolls under. */
+  isolation: isolate;
+  width: 100%;
+}
+
+/* Headers are small tracked caps; rows are separated by hairlines only —
+   no column rules — so the eye follows the row, not the cell grid. */
+.bl-table thead th {
+  background: var(--bl-surface-raised);
+  border-bottom: var(--bl-border-w) solid var(--bl-edge);
+  color: var(--bl-text-muted);
+  font-size: var(--bl-text-xs);
+  font-weight: var(--bl-weight-bold);
+  letter-spacing: var(--bl-tracking-label);
+  padding: var(--bl-space-3) var(--bl-space-5);
+  position: sticky;
+  text-align: left;
+  text-transform: uppercase;
+  top: 0;
+  white-space: nowrap;
+  z-index: var(--bl-z-sticky);
+}
+
+.bl-table tbody td,
+.bl-table tbody th {
+  border-bottom: var(--bl-border-w) solid var(--bl-edge-soft);
+  height: var(--bl-row-h);
+  padding: var(--bl-space-2) var(--bl-space-5);
+  vertical-align: middle;
+}
+
+/* A row header labels its row: same box as a cell, set strong. */
+.bl-table tbody th {
+  color: var(--bl-text-strong);
+  font-weight: var(--bl-weight-bold);
+  text-align: left;
+}
+
+.bl-table tbody tr { background: var(--bl-surface-raised); }
+
+.bl-table tbody tr:nth-child(even) { background: var(--bl-surface-raised); }
+
+.bl-table tbody tr:hover { background: var(--bl-surface-overlay); }
+
+.bl-table tbody tr[aria-selected="true"],
+.bl-table tbody tr.bl-selected {
+  background: var(--bl-accent-wash);
+  box-shadow: inset 2px 0 0 0 var(--bl-accent);
+}
+
+.bl-table--numeric td,
+.bl-table .bl-num {
+  font-family: var(--bl-font-num);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.bl-table--compact thead th { padding: var(--bl-space-3); }
+
+
+/* A right-aligned number ends at the edge of its cell, so text that starts
+   in the next cell needs extra room or the two read as one run. */
+.bl-table .bl-num + :not(.bl-num),
+.bl-table--compact .bl-num + :not(.bl-num) { padding-left: var(--bl-space-8); }
+.bl-table--compact tbody td,
+.bl-table--compact tbody th { height: 2rem; padding: 0 var(--bl-space-3); }
+
+.bl-table caption {
+  caption-side: top;
+  color: var(--bl-text-muted);
+  padding: var(--bl-space-2) 0;
+  text-align: left;
+}
+
+/* The scrolling wrapper. Grid headers stay put; the body scrolls. */
+.bl-grid {
+  border: var(--bl-border-w) solid var(--bl-edge-hard);
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.bl-grid-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* The floor sits on the grid, not the page, so at a large scale the matrix
+   scrolls inside its pane while toolbars wrap. */
+.bl-grid-body > .bl-table { min-width: var(--bl-page-min-w); }
+
+/* Sortable header affordance. */
+.bl-table th[aria-sort] { cursor: pointer; padding-right: var(--bl-space-7); position: relative; }
+
+.bl-table th[aria-sort]:hover { background: var(--bl-surface-hover); }
+
+.bl-table th[aria-sort="ascending"]::after,
+.bl-table th[aria-sort="descending"]::after {
+  border-left: 0.25rem solid transparent;
+  border-right: 0.25rem solid transparent;
+  content: "";
+  position: absolute;
+  right: var(--bl-space-4);
+  top: 50%;
+}
+
+.bl-table th[aria-sort="ascending"]::after {
+  border-bottom: 0.3125rem solid var(--bl-current);
+  transform: translateY(-60%);
+}
+
+.bl-table th[aria-sort="descending"]::after {
+  border-top: 0.3125rem solid var(--bl-current);
+  transform: translateY(-40%);
+}
+
+/* An editable cell: show the drop-down affordance only where one exists. */
+/* td in the selector so the arrow keeps its room in a compact table. */
+.bl-table td.bl-cell-select,
+.bl-cell-select {
+  cursor: pointer;
+  position: relative;
+  padding-right: var(--bl-space-8);
+}
+
+.bl-cell-select::after {
+  border-left: 0.25rem solid transparent;
+  border-right: 0.25rem solid transparent;
+  border-top: 0.3125rem solid var(--bl-text-muted);
+  content: "";
+  position: absolute;
+  right: var(--bl-space-3);
+  top: 50%;
+  transform: translateY(-40%);
+}
+
+
+/* 16  STATUS ============================================================== */
+
+/* A 12px lamp. Always next to a word — the dot speeds up a return visit, the
+   word is what makes it legible to someone colour-blind or new. The inset
+   rim in the text-safe hue keeps a bright fill at 3:1 on a light surface. */
+.bl-dot {
+  --bl-dot-fill: var(--bl-lamp-ok);
+  --bl-dot-rim: var(--bl-status-ok);
+  background: var(--bl-dot-fill);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 var(--bl-border-w) var(--bl-dot-rim);
+  display: inline-block;
+  flex: 0 0 auto;
+  height: 0.75rem;
+  width: 0.75rem;
+}
+
+.bl-dot--ok    { --bl-dot-fill: var(--bl-lamp-ok);       --bl-dot-rim: var(--bl-status-ok); }
+.bl-dot--warn  { --bl-dot-fill: var(--bl-lamp-warn);     --bl-dot-rim: var(--bl-status-warn); }
+.bl-dot--error { --bl-dot-fill: var(--bl-lamp-error);    --bl-dot-rim: var(--bl-status-error); }
+.bl-dot--info  { --bl-dot-fill: var(--bl-lamp-info);     --bl-dot-rim: var(--bl-status-info); }
+.bl-dot--override { --bl-dot-fill: var(--bl-lamp-override); --bl-dot-rim: var(--bl-status-override); }
+.bl-dot--idle  { --bl-dot-fill: var(--bl-lamp-idle);     --bl-dot-rim: var(--bl-status-idle); }
+
+/* A pulsing dot, for an active alarm that has not been acknowledged. A halo
+   grows around the lamp; the lamp itself never dims, so it reads at full
+   strength in every frame. */
+.bl-dot--pulse { animation: bl-pulse 1.6s var(--bl-ease) infinite; }
+
+@keyframes bl-pulse {
+  50% {
+    box-shadow: inset 0 0 0 var(--bl-border-w) var(--bl-dot-rim),
+                0 0 0 0.25rem color-mix(in srgb, var(--bl-dot-fill) 45%, transparent);
+  }
+}
+
+.bl-status {
+  align-items: center;
+  display: inline-flex;
+  gap: var(--bl-space-3);
+  max-width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+/* A badge: an outlined block with a leading square and coloured text, so it
+   still reads as a state in greyscale. */
+.bl-badge {
+  --bl-badge-c: var(--bl-text-muted);
+  align-items: center;
+  background: color-mix(in srgb, var(--bl-badge-c) 12%, transparent);
+  border: var(--bl-border-w) solid color-mix(in srgb, var(--bl-badge-c) 45%, transparent);
+  border-radius: var(--bl-radius-chip);
+  color: var(--bl-badge-c);
+  display: inline-flex;
+  font-size: var(--bl-text-xs);
+  font-weight: var(--bl-weight-medium);
+  gap: var(--bl-space-3);
+  line-height: 1;
+  max-width: 100%;
+  min-width: 0;
+  padding: var(--bl-space-2) var(--bl-space-4);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.bl-badge::before {
+  background: var(--bl-badge-lamp, currentColor);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 var(--bl-border-w) currentColor;
+  content: "";
+  flex: 0 0 auto;
+  height: 0.375rem;
+  width: 0.375rem;
+}
+
+.bl-badge--ok {
+  --bl-badge-c: var(--bl-status-ok);
+  --bl-badge-lamp: var(--bl-lamp-ok);
+}
+
+.bl-badge--warn {
+  --bl-badge-c: var(--bl-status-warn);
+  --bl-badge-lamp: var(--bl-lamp-warn);
+}
+
+.bl-badge--error {
+  --bl-badge-c: var(--bl-status-error);
+  --bl-badge-lamp: var(--bl-lamp-error);
+}
+
+.bl-badge--info {
+  --bl-badge-c: var(--bl-status-info);
+  --bl-badge-lamp: var(--bl-lamp-info);
+}
+
+.bl-badge--override {
+  --bl-badge-c: var(--bl-status-override);
+  --bl-badge-lamp: var(--bl-lamp-override);
+}
+
+.bl-badge--idle {
+  --bl-badge-c: var(--bl-status-idle);
+  --bl-badge-lamp: var(--bl-lamp-idle);
+}
+
+/* An inline alert. The status shows in the tint, the rim and the title words. */
+.bl-alert {
+  --bl-alert-c: var(--bl-status-info);
+  align-items: flex-start;
+  background: color-mix(in srgb, var(--bl-alert-c) 14%, var(--bl-surface-raised));
+  border: var(--bl-border-w) solid color-mix(in srgb, var(--bl-alert-c) 60%, var(--bl-surface-raised));
+  border-radius: var(--bl-radius-panel);
+  color: var(--bl-text);
+  display: flex;
+  gap: var(--bl-space-4);
+  padding: var(--bl-space-4) var(--bl-space-5);
+}
+
+.bl-alert--ok {
+  --bl-alert-c: var(--bl-status-ok);
+}
+
+.bl-alert--warn {
+  --bl-alert-c: var(--bl-status-warn);
+  background: var(--bl-status-warn-wash);
+}
+
+.bl-alert--error {
+  --bl-alert-c: var(--bl-status-error);
+  background: var(--bl-status-error-wash);
+}
+
+.bl-alert--override {
+  --bl-alert-c: var(--bl-status-override);
+}
+
+.bl-alert__title {
+  color: var(--bl-text-strong);
+  font-weight: var(--bl-weight-bold);
+}
+
+
+/* 17  ROUTING ROLES & SIGNAL IDENTITY ===================================== */
+
+/* Matrix crosspoint buttons. These inherit .bl-btn and only restate colour,
+   so a wall of 2000 of them still shares the one hover and focus model. */
+.bl-xpt--source { background-color: var(--bl-source); }
+.bl-xpt--source:hover { background-color: var(--bl-source-hover); }
+.bl-xpt--dest { background-color: var(--bl-dest); }
+.bl-xpt--dest:hover { background-color: var(--bl-dest-hover); }
+.bl-xpt--tieline { background-color: var(--bl-tieline); }
+.bl-xpt--tieline:hover { background-color: var(--bl-tieline-hover); }
+
+/* Locked / protected crosspoints read as the same colour at lower opacity,
+   so the role survives and the state is obvious. */
+.bl-xpt--locked { opacity: 0.5; cursor: not-allowed; }
+.bl-xpt--protected { opacity: 0.8; }
+.bl-xpt--protected::after {
+  content: "";
+  border: 1px dashed var(--bl-text);
+  inset: 2px;
+  position: absolute;
+}
+
+.bl-xpt { position: relative; }
+
+/* A level swatch / meter cap. */
+.bl-level {
+  border-radius: 0;
+  display: inline-block;
+  height: 0.75rem;
+  width: 0.75rem;
+}
+
+.bl-level--video { background: var(--bl-signal-video); }
+.bl-level--01 { background: var(--bl-signal-01); }
+.bl-level--02 { background: var(--bl-signal-02); }
+.bl-level--03 { background: var(--bl-signal-03); }
+.bl-level--04 { background: var(--bl-signal-04); }
+.bl-level--05 { background: var(--bl-signal-05); }
+.bl-level--06 { background: var(--bl-signal-06); }
+.bl-level--07 { background: var(--bl-signal-07); }
+.bl-level--08 { background: var(--bl-signal-08); }
+.bl-level--09 { background: var(--bl-signal-09); }
+.bl-level--10 { background: var(--bl-signal-10); }
+.bl-level--11 { background: var(--bl-signal-11); }
+.bl-level--12 { background: var(--bl-signal-12); }
+.bl-level--13 { background: var(--bl-signal-13); }
+.bl-level--14 { background: var(--bl-signal-14); }
+.bl-level--15 { background: var(--bl-signal-15); }
+.bl-level--16 { background: var(--bl-signal-16); }
+
+
+/* 18  SUMMARY BAR ========================================================= */
+
+/* A read-out strip pinned to the bottom of a grid pane. Transparent to
+   pointer events so it never eats a click meant for a control beneath it;
+   opt any genuinely interactive child back in. */
+.bl-summary {
+  align-items: center;
+  background: var(--bl-surface-base);
+  border-top: var(--bl-border-w) solid var(--bl-edge-hard);
+  color: var(--bl-text-strong);
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: var(--bl-space-3) var(--bl-space-6);
+  justify-content: center;
+  line-height: 1;
+  min-height: var(--bl-toolbar-h);
+  padding: var(--bl-space-3) var(--bl-space-6);
+  pointer-events: none;
+}
+
+.bl-summary__item {
+  align-items: center;
+  display: inline-flex;
+  gap: var(--bl-space-2);
+  white-space: nowrap;
+}
+
+.bl-summary__item > .bl-summary__key {
+  font-weight: var(--bl-weight-bold);
+}
+
+.bl-summary__item > .bl-summary__val {
+  color: var(--bl-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.bl-summary [data-interactive] { pointer-events: auto; }
+
+
+/* 19  WINDOW STATE FRAMES ================================================= */
+
+/* A whole-window frame is the loudest signal the system has, so it is still
+   seen when the operator is heads-down three panes deep. Solid frames are
+   about this session (link, lock, unsaved edits); dashed ones report device
+   state. Words in a bl-banner or bl-conn carry the meaning.
+
+   An inset outline, not a border: toggling a state must not move content.
+   Rules run lowest priority first, so with several classes on one element
+   the most urgent frame wins. Keep this order in step with the README. */
+:is(.bl-state-standby, .bl-state-busy, .bl-state-warn, .bl-state-commit,
+    .bl-state-protect, .bl-state-fault, .bl-state-offline) {
+  --bl-state-inset: var(--bl-state-border-w);
+  outline: var(--bl-state-border-w) solid;
+  outline-offset: calc(-1 * var(--bl-state-border-w));
+  position: relative;
+  z-index: 0;
+}
+
+.bl-state-standby { outline-color: var(--bl-text-muted);  outline-style: dashed; }
+.bl-state-busy    { outline-color: var(--bl-status-info);  outline-style: dashed; }
+.bl-state-warn    { outline-color: var(--bl-status-warn);  outline-style: dashed; }
+.bl-state-commit  { outline-color: var(--bl-commit);       outline-style: solid; }
+.bl-state-protect { outline-color: var(--bl-protect);      outline-style: solid; }
+.bl-state-fault   { outline-color: var(--bl-status-error); outline-style: dashed; }
+
+/* The link that all screen data comes from is down: nothing else on
+   screen can be trusted, so it outranks every other state and pulses to be
+   seen across a room. It
+   goes steady under reduced motion. */
+.bl-state-offline {
+  animation: bl-offline 1.6s ease-in-out infinite;
+  outline-color: var(--bl-status-error);
+  outline-style: solid;
+}
+
+@keyframes bl-offline {
+  50% { outline-color: color-mix(in srgb, var(--bl-status-error) 35%, transparent); }
+}
+
+
+/* 20  UTILITIES =========================================================== */
+
+.bl-row    { align-items: center; display: flex; gap: var(--bl-space-3); }
+.bl-row--tight { gap: var(--bl-space-1); }
+.bl-row--wrap  { flex-wrap: wrap; }
+.bl-col    { display: flex; flex-direction: column; gap: var(--bl-space-3); }
+.bl-grow   { flex: 1 1 auto; min-width: 0; }
+.bl-push   { margin-left: auto; }
+
+/* Widths. These sit here, after every control, so they beat the
+   width: 100% that selects' and number fields' wrappers, input groups and
+   ranges set for themselves. Put the class on the wrapper. */
+/* A fixed width gives way when its column is narrower. */
+[class*="bl-w-"] { max-width: 100%; }
+.bl-w-xs   { width: 3.125rem; }
+.bl-w-sm   { width: 5rem; }
+.bl-w-md   { width: 8.75rem; }
+.bl-w-lg   { width: 12.5rem; }
+.bl-w-xl   { width: 20rem; }
+.bl-w-auto { width: auto; }
+
+.bl-text-strong   { color: var(--bl-text-strong); font-weight: var(--bl-weight-bold); }
+.bl-text-muted    { color: var(--bl-text-muted); }
+.bl-text-disabled { color: var(--bl-text-disabled); }
+.bl-text-num      { font-family: var(--bl-font-num); font-variant-numeric: tabular-nums; }
+.bl-num           { font-family: var(--bl-font-num); font-variant-numeric: tabular-nums; }
+.bl-text-mono     { font-family: var(--bl-font-mono); }
+/* min-width: 0 lets a flex item (a button or chip label) shrink below its text. */
+.bl-truncate      { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bl-clamp-2       { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; line-clamp: 2; overflow: hidden; }
+.bl-clamp-3       { -webkit-box-orient: vertical; -webkit-line-clamp: 3; display: -webkit-box; line-clamp: 3; overflow: hidden; }
+
+/* Visually hidden but available to screen readers — the correct way to give
+   an icon-only button a name. */
+.bl-sr-only {
+  border: 0;
+  clip: rect(0, 0, 0, 0);
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  padding: 0;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+
+/* 21  TOOLTIPS =========================================================== */
+
+/* Put the tip on a wrapper: <span class="bl-tip-host" data-bl-tip="text">
+   around the control. The wrapper owns the ::after, so the control keeps its
+   own pseudo-elements (guard mark, loading spinner, select arrow, protected
+   mark). No other rule in this file styles .bl-tip-host. It shows on hover and
+   on keyboard focus inside. The text is decoration: a focusable control still
+   needs its own accessible name, or aria-describedby pointing at the same
+   words. */
+.bl-tip-host { display: inline-flex; position: relative; }
+
+.bl-tip-host::after {
+  background: var(--bl-surface-overlay);
+  border-radius: var(--bl-radius-control);
+  box-shadow: var(--bl-shadow-overlay);
+  color: var(--bl-text-strong);
+  content: attr(data-bl-tip);
+  font-family: var(--bl-font);
+  font-size: var(--bl-text-xs);
+  font-weight: var(--bl-weight-normal);
+  inset-block-start: calc(100% + var(--bl-space-2));
+  /* Physical: left 50% with translateX(-50%) centres in either direction. */
+  left: 50%;
+  letter-spacing: normal;
+  line-height: var(--bl-leading-normal);
+  max-width: min(var(--bl-tip-max-w), calc(100vw - var(--bl-overlay-margin) * 2));
+  opacity: 0;
+  overflow-wrap: anywhere;
+  padding: var(--bl-space-2) var(--bl-space-4);
+  pointer-events: none;
+  position: absolute;
+  text-align: start;
+  text-transform: none;
+  transform: translateX(-50%);
+  transition: opacity var(--bl-motion-fast) var(--bl-ease);
+  visibility: hidden;
+  white-space: normal;
+  width: max-content;
+  z-index: var(--bl-z-tooltip);
+}
+
+.bl-tip-host:hover::after,
+.bl-tip-host:has(:focus-visible)::after {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* A tap leaves :hover on the control, so the tip would stay over it after the
+   press. Keyboard focus still shows it. */
+@media (hover: none) {
+  .bl-tip-host:hover:not(:has(:focus-visible))::after {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+.bl-tip--top.bl-tip-host::after {
+  inset-block-end: calc(100% + var(--bl-space-2));
+  inset-block-start: auto;
+}
+
+.bl-tip--start.bl-tip-host::after { left: auto; inset-inline-start: 0; transform: none; }
+.bl-tip--end.bl-tip-host::after { left: auto; inset-inline-end: 0; inset-inline-start: auto; transform: none; }
+
+/* Anchor positioning takes the tip out of the clip of an ancestor with
+   overflow: hidden (panels, modals, grids) and flips it at a viewport edge.
+   The host names itself as the anchor, because a pseudo-element has no
+   implicit anchor in every engine. Older browsers keep the absolute tip
+   above, which an ancestor can clip. */
+@supports (top: anchor(bottom)) and (anchor-scope: --a) {
+  .bl-tip-host { anchor-name: --bl-tip; anchor-scope: --bl-tip; }
+  .bl-tip-host::after {
+    inset: auto;
+    inset-block-start: calc(anchor(bottom) + var(--bl-space-2));
+    left: anchor(center);
+    position: fixed;
+    position-anchor: --bl-tip;
+    position-try-fallbacks: flip-block;
+    transform: translateX(-50%);
+  }
+  .bl-tip--top.bl-tip-host::after {
+    inset-block-end: calc(anchor(top) + var(--bl-space-2));
+    inset-block-start: auto;
+  }
+  .bl-tip--start.bl-tip-host::after { left: auto; inset-inline-start: anchor(start); transform: none; }
+  .bl-tip--end.bl-tip-host::after { left: auto; inset-inline-end: anchor(end); inset-inline-start: auto; transform: none; }
+}
+
+/* A tip placed by script, for text that was cut off with an ellipsis. */
+.bl-tip {
+  border-radius: var(--bl-radius-control);
+  background: var(--bl-surface-overlay);
+  box-shadow: var(--bl-shadow-overlay);
+  color: var(--bl-text-strong);
+  font-size: var(--bl-text-xs);
+  max-width: calc(100vw - var(--bl-space-8) * 2);
+  overflow-wrap: anywhere;
+  padding: var(--bl-space-2) var(--bl-space-4);
+  pointer-events: none;
+  position: fixed;
+  z-index: var(--bl-z-tooltip);
+}
+
+.bl-tip[hidden] { display: none; }
+
+
+/* 22  FIELDS, SECTIONS & HINTS =========================================== */
+
+/* The stacked alternative to the bl-form label column: caption above the
+   control, wrapping into as many columns as fit. Use it for settings pages
+   and narrow panes; keep bl-form for dense one-line rows. */
+.bl-fields {
+  display: grid;
+  gap: var(--bl-space-5);
+  grid-template-columns: repeat(auto-fit, minmax(var(--bl-field-min-w, 11.25rem), 1fr));
+}
+
+.bl-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bl-space-2);
+  min-width: 0;
+}
+
+/* A segmented group does not shrink, so its field takes the whole row. */
+.bl-field:has(> .bl-btn-group) {
+  align-items: flex-start;
+  grid-column: 1 / -1;
+}
+
+.bl-field > label,
+.bl-field__label {
+  color: var(--bl-text);
+  font-weight: var(--bl-weight-medium);
+}
+
+.bl-field .bl-input,
+.bl-field .bl-select,
+.bl-field .bl-select-wrap,
+.bl-field .bl-number-wrap,
+.bl-field .bl-textarea { width: 100%; }
+
+/* A small muted uppercase caption. */
+.bl-label {
+  color: var(--bl-text-muted);
+  font-size: var(--bl-text-xs);
+  letter-spacing: var(--bl-tracking-label);
+  text-transform: uppercase;
+}
+
+.bl-hint {
+  color: var(--bl-text-muted);
+  font-size: var(--bl-text-xs);
+}
+
+/* A rule across the column with the section's name under it. Works on a
+   <section> with a heading or on a <fieldset> with a <legend>. */
+.bl-section {
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--bl-space-5);
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.bl-section__title,
+.bl-section > legend {
+  border-top: var(--bl-border-w) solid var(--bl-edge);
+  color: var(--bl-text-strong);
+  float: none;
+  font-size: var(--bl-text-md);
+  font-weight: var(--bl-weight-bold);
+  margin: 0 0 var(--bl-space-3);
+  padding: var(--bl-space-5) 0 0;
+  width: 100%;
+}
+
+
+/* 23  SAVE BAR =========================================================== */
+
+/* Sticks to the bottom of a long settings page. Put the primary action in
+   __row with its status text; a second line can carry a bl-hint. */
+.bl-savebar {
+  background: var(--bl-surface-base);
+  border-top: var(--bl-border-w) solid var(--bl-edge);
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--bl-space-3);
+  padding: var(--bl-space-5) 0 calc(var(--bl-space-5) + env(safe-area-inset-bottom, 0px));
+  position: sticky;
+  z-index: var(--bl-z-sticky);
+}
+
+.bl-savebar__row {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--bl-space-5);
+  justify-content: space-between;
+}
+
+
+/* 24  ROLE BARS ========================================================== */
+
+/* A coloured bar down the left edge that says what a row or box is for:
+   a source, a destination, a tie-line, or a failure. */
+.bl-rolebar--source  { border-left: var(--bl-rolebar-w) solid var(--bl-source); }
+.bl-rolebar--dest    { border-left: var(--bl-rolebar-w) solid var(--bl-dest); }
+.bl-rolebar--tieline { border-left: var(--bl-rolebar-w) solid var(--bl-tieline); }
+.bl-rolebar--error   { border-left: var(--bl-rolebar-w) solid var(--bl-status-error); }
+[class*="bl-rolebar--"] { border-radius: 0 var(--bl-radius-control) var(--bl-radius-control) 0; }
+
+
+/* 25  CONNECTION, BANNERS & OFFLINE STATE ================================ */
+
+/* A compact link-status chip for a corner of the page. Always pair the dot
+   with its words. */
+.bl-conn {
+  border-radius: var(--bl-radius-control);
+  align-items: center;
+  background: var(--bl-surface-base);
+  border: var(--bl-border-w) solid var(--bl-edge-soft);
+  color: var(--bl-text-muted);
+  display: inline-flex;
+  font-size: var(--bl-text-xs);
+  gap: var(--bl-space-4);
+  padding: var(--bl-space-2) var(--bl-space-3);
+}
+
+.bl-conn--ok    { border-color: color-mix(in srgb, var(--bl-status-ok) 50%, var(--bl-edge-soft)); }
+.bl-conn--warn  { border-color: var(--bl-status-warn); color: var(--bl-text); }
+.bl-conn--error {
+  border-color: var(--bl-status-error);
+  color: var(--bl-status-error);
+  font-weight: var(--bl-weight-bold);
+}
+
+/* A full-width strip at the top of the page or a panel. */
+.bl-banner {
+  align-items: center;
+  background: var(--bl-surface-raised);
+  border-bottom: var(--bl-border-w) solid var(--bl-edge);
+  color: var(--bl-text-strong);
+  display: flex;
+  font-weight: var(--bl-weight-medium);
+  gap: var(--bl-space-4);
+  padding: var(--bl-space-3) var(--bl-space-5);
+  position: sticky;
+  top: 0;
+  z-index: var(--bl-z-sticky);
+}
+
+.bl-banner--ok    { background: color-mix(in srgb, var(--bl-status-ok) 14%, var(--bl-surface-raised)); border-bottom-color: var(--bl-status-ok); }
+.bl-banner--warn  { background: var(--bl-status-warn-wash); border-bottom-color: var(--bl-status-warn); }
+.bl-banner--error { background: var(--bl-status-error-wash); border-bottom-color: var(--bl-status-error); }
+.bl-banner--info  { background: color-mix(in srgb, var(--bl-status-info) 14%, var(--bl-surface-raised)); border-bottom-color: var(--bl-status-info); }
+.bl-banner--override { background: color-mix(in srgb, var(--bl-status-override) 14%, var(--bl-surface-raised)); border-bottom-color: var(--bl-status-override); }
+
+
+/* 26  TOUCH & PHONE LAYOUT =============================================== */
+
+/* <html data-bl-layout="phone">: drop the grid floor and let the dense
+   layouts reflow. The routing matrix still scrolls inside its own pane. */
+[data-bl-layout="phone"] .bl-grid-body > .bl-table { min-width: 100%; width: max-content; }
+[data-bl-layout="phone"] .bl-split { flex-direction: column; }
+[data-bl-layout="phone"] .bl-form { grid-template-columns: 1fr; }
+[data-bl-layout="phone"] .bl-form__label {
+  justify-self: start;
+  min-height: 0;
+  text-align: left;
+}
+[data-bl-layout="phone"] .bl-modal { max-width: calc(100vw - var(--bl-space-5) * 2); }
+[data-bl-layout="phone"] .bl-drawer--open { max-width: 100vw; }
+
+
+/* 27  TOASTS & ENTRY ANIMATION =========================================== */
+
+/* A new thing arriving: a toast, a history row. Zero length under reduced
+   motion, because --bl-motion-enter is zeroed there. */
+@keyframes bl-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--bl-space-5));
+  }
+}
+
+.bl-enter { animation: bl-enter var(--bl-motion-enter) var(--bl-ease); }
+
+@keyframes bl-exit {
+  to {
+    opacity: 0;
+    transform: translateX(calc(var(--bl-space-8) * var(--bl-dir, 1)));
+  }
+}
+
+/* Fixed to the bottom right. Give the stack aria-live="polite"; an error
+   toast sets role="alert" itself. Dismiss with a bl-btn--ghost bl-btn--icon
+   bl-btn--sm in __close, and always have a keyboard way to do it. */
+.bl-toast-stack {
+  align-items: flex-end;
+  bottom: var(--bl-space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--bl-space-3);
+  left: var(--bl-space-5);
+  pointer-events: none;
+  position: fixed;
+  right: calc(var(--bl-space-5) + var(--bl-bigscroll-page-w));
+  z-index: var(--bl-z-toast);
+}
+
+.bl-toast {
+  border-radius: var(--bl-radius-panel);
+  --bl-toast-role: var(--bl-status-info);
+  align-items: flex-start;
+  animation: bl-enter var(--bl-motion-enter) var(--bl-ease);
+  background: var(--bl-surface-overlay);
+  border: var(--bl-border-w) solid color-mix(in srgb, var(--bl-toast-role) 55%, var(--bl-edge));
+  box-shadow: var(--bl-shadow-overlay);
+  color: var(--bl-text);
+  display: flex;
+  gap: var(--bl-space-4);
+  max-width: min(25rem, 100%);
+  min-width: min(15rem, 100%);
+  padding: var(--bl-space-4) var(--bl-space-5);
+  pointer-events: auto;
+}
+
+.bl-toast--ok    { --bl-toast-role: var(--bl-status-ok); }
+.bl-toast--warn  { --bl-toast-role: var(--bl-status-warn); background: var(--bl-status-warn-wash); }
+.bl-toast--error { --bl-toast-role: var(--bl-status-error); background: var(--bl-status-error-wash); }
+.bl-toast--info  { --bl-toast-role: var(--bl-status-info); }
+.bl-toast--override { --bl-toast-role: var(--bl-status-override); }
+
+.bl-toast__icon { color: var(--bl-toast-role); flex: 0 0 auto; }
+
+.bl-toast__body { flex: 1 1 auto; min-width: 0; }
+
+.bl-toast__title {
+  color: var(--bl-text-strong);
+  font-weight: var(--bl-weight-bold);
+}
+
+.bl-toast__msg { color: var(--bl-text-muted); }
+
+/* Dismiss: add --leaving, then remove the toast after --bl-motion-exit
+   (zero under reduced motion, so remove it at once there). */
+.bl-toast--leaving {
+  animation: bl-exit var(--bl-motion-exit) var(--bl-ease) forwards;
+  pointer-events: none;
+}
+
+.bl-toast__close {
+  flex: 0 0 auto;
+  margin: calc(var(--bl-space-2) * -1) calc(var(--bl-space-2) * -1) 0 0;
+}
+
+
+/* 28  KEY/VALUE LISTS, EMPTY STATES & SKELETONS ========================== */
+
+/* Facts about one thing: a <dl> of __item > __key + __val. Stacked by
+   default; --inline puts keys in a column of their own. The vertical
+   counterpart to the bl-summary bar. */
+.bl-kv {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bl-space-3);
+  margin: 0;
+}
+
+.bl-kv__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bl-space-1);
+}
+
+.bl-kv__key {
+  color: var(--bl-text-muted);
+  font-size: var(--bl-text-xs);
+  letter-spacing: var(--bl-tracking-label);
+  margin: 0;
+  text-transform: uppercase;
+}
+
+.bl-kv__val {
+  color: var(--bl-text-strong);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.bl-kv--inline {
+  display: grid;
+  gap: var(--bl-space-2) var(--bl-space-5);
+  grid-template-columns: max-content 1fr;
+}
+
+.bl-kv--inline .bl-kv__item { display: contents; }
+
+/* Nothing here yet. The counterpart to .bl-loading. */
+.bl-empty {
+  align-items: center;
+  color: var(--bl-text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: var(--bl-space-3);
+  padding: var(--bl-space-10);
+  text-align: center;
+}
+
+.bl-empty__title {
+  color: var(--bl-text-strong);
+  font-weight: var(--bl-weight-bold);
+}
+
+.bl-empty__msg { max-width: 40ch; }
+
+.bl-empty__actions {
+  display: flex;
+  gap: var(--bl-space-3);
+  margin-top: var(--bl-space-3);
+}
+
+/* A placeholder block while data loads. Decorative: give the region
+   aria-busy="true" and let the real content replace it. Steady (no sweep)
+   under reduced motion. */
+.bl-skeleton {
+  border-radius: var(--bl-radius-control);
+  animation: bl-skeleton 1.5s ease-in-out infinite;
+  background: linear-gradient(90deg,
+    var(--bl-surface-control) 25%,
+    var(--bl-surface-hover) 50%,
+    var(--bl-surface-control) 75%);
+  background-size: 200% 100%;
+  display: block;
+}
+
+@keyframes bl-skeleton {
+  from { background-position: 200% 0; }
+  to   { background-position: -200% 0; }
+}
+
+.bl-skeleton--text    { height: 1em; width: 100%; }
+.bl-skeleton--heading { height: 1.5em; width: 40%; }
+.bl-skeleton--row     { height: var(--bl-grid-row-h); width: 100%; }
+
+
+/* 29  FIELD STATES & DISABLED LABELS ===================================== */
+
+/* Wrap a control and its bl-hint in .bl-field--error or --ok so the rim and
+   the hint change together. The hint's words are what carry the meaning;
+   colour only backs them up. */
+.bl-field--error .bl-input,
+.bl-field--error .bl-select,
+.bl-field--error .bl-textarea,
+.bl-field--error .bl-chip-input { border-color: var(--bl-status-error); }
+.bl-field--error .bl-hint { color: var(--bl-status-error); }
+
+.bl-field--ok .bl-input,
+.bl-field--ok .bl-select,
+.bl-field--ok .bl-textarea,
+.bl-field--ok .bl-chip-input { border-color: var(--bl-confirm); }
+.bl-field--ok .bl-hint { color: var(--bl-confirm); }
+
+.bl-input--valid { border-color: var(--bl-confirm); }
+
+/* A label dims with the control it names. bl-form lays label and field out
+   as sibling cells, so the label looks ahead to its field. */
+.bl-form__label:has(+ .bl-form__field :disabled),
+.bl-field:has(:disabled) > label,
+.bl-field:has(:disabled) .bl-field__label,
+.bl-field:has(:disabled) .bl-label,
+.bl-check:has(.bl-switch__input:disabled) .bl-check__label {
+  color: var(--bl-text-disabled);
+}
+
+
+/* 30  BREADCRUMBS & PAGINATION =========================================== */
+
+/* <nav aria-label="Breadcrumb"><ol class="bl-breadcrumbs"> with the last
+   item aria-current="page". The separator is decoration, hidden from
+   assistive tech where the alt-text syntax is supported. */
+.bl-breadcrumbs {
+  align-items: center;
+  color: var(--bl-text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--bl-space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.bl-breadcrumbs li + li::before {
+  content: "/";
+  content: "/" / "";
+  margin-right: var(--bl-space-3);
+}
+
+.bl-breadcrumbs a {
+  color: var(--bl-text);
+  text-decoration: none;
+}
+
+.bl-breadcrumbs a:hover { text-decoration: underline; }
+
+.bl-breadcrumbs [aria-current="page"] {
+  color: var(--bl-text-strong);
+  font-weight: var(--bl-weight-bold);
+}
+
+/* <nav aria-label="Pages"><ul class="bl-pagination"> of bl-btn bl-btn--sm.
+   The current page is aria-current="page"; an unavailable prev/next is
+   disabled (or class="disabled" aria-disabled="true" on a link). */
+.bl-pagination {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--bl-space-1);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.bl-pagination [aria-current="page"] {
+  background-color: var(--bl-latch);
+  color: var(--bl-text-on-latch);
+}
+
+.bl-pagination [aria-current="page"]:hover { background-color: var(--bl-latch-hover); }
+
+.bl-pagination__gap {
+  color: var(--bl-text-muted);
+  padding: 0 var(--bl-space-2);
+}
+
+
+/* ICONS ===================================================================
+   Icons are inline SVG referencing a sprite, sized by CSS and coloured by
+   currentColor — so an icon inside a selected button turns white with the
+   text, for free, with no second "-disabled" asset.
+   ========================================================================= */
+
+.bl-icon {
+  display: inline-block;
+  fill: none;
+  flex: 0 0 auto;
+  height: var(--bl-icon-size);
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+  vertical-align: middle;
+  width: var(--bl-icon-size);
+}
+
+.bl-icon--sm { height: var(--bl-icon-size-sm); width: var(--bl-icon-size-sm); }
+.bl-icon--lg { height: 1.5rem; width: 1.5rem; }
+.bl-icon--filled { fill: currentColor; stroke: none; }
+
+:disabled > .bl-icon,
+.disabled > .bl-icon { opacity: 0.55; }
+
+.bl-icon--ok    { color: var(--bl-status-ok); }
+.bl-icon--warn  { color: var(--bl-status-warn); }
+.bl-icon--error { color: var(--bl-status-error); }
+.bl-icon--info  { color: var(--bl-status-info); }
+.bl-icon--override { color: var(--bl-status-override); }
+
+
+/* THEME CROSSFADE =========================================================
+   Add .bl-theme-transition to <html> for --bl-motion-theme around a theme
+   switch, then remove it. It is not left on permanently because it would
+   override every component's own transition. */
+
+.bl-theme-transition,
+.bl-theme-transition *,
+.bl-theme-transition *::before,
+.bl-theme-transition *::after {
+  transition: background-color var(--bl-motion-theme) var(--bl-ease),
+              border-color var(--bl-motion-theme) var(--bl-ease),
+              color var(--bl-motion-theme) var(--bl-ease),
+              fill var(--bl-motion-theme) var(--bl-ease),
+              stroke var(--bl-motion-theme) var(--bl-ease),
+              outline-color var(--bl-motion-theme) var(--bl-ease),
+              text-decoration-color var(--bl-motion-theme) var(--bl-ease),
+              box-shadow var(--bl-motion-theme) var(--bl-ease) !important;
+}
+
+/* With document.startViewTransition(), the browser crossfades one snapshot of
+   the page, so nothing steps or drifts out of sync (native controls and the
+   checkbox glyph images included). Use it in preference to the class above. */
+::view-transition-group(root) { animation-duration: var(--bl-motion-theme); animation-timing-function: var(--bl-ease); }
+::view-transition-old(root),
+::view-transition-new(root) { animation-duration: var(--bl-motion-theme); animation-timing-function: var(--bl-ease); }
+
+/* REDUCED MOTION ==========================================================
+   Transition durations are zeroed in the tokens; looping decoration stops
+   here. Spinners and the indeterminate bar slow down (in the tokens) but keep
+   moving, because they are the only signal that work is happening. A pulsing alarm dot keeps a still halo,
+   and the text beside it, which it must always have. */
+
+@media (prefers-reduced-motion: reduce) {
+  .bl-dot--pulse,
+  .bl-state-offline,
+  .bl-skeleton { animation: none; }
+
+  /* Unacknowledged must still differ from acknowledged: keep the halo still. */
+  .bl-dot--pulse {
+    box-shadow: inset 0 0 0 var(--bl-border-w) var(--bl-dot-rim),
+                0 0 0 0.25rem color-mix(in srgb, var(--bl-dot-fill) 45%, transparent);
+  }
+}
+
+
+/* 31  FORCED COLOURS ====================================================== */
+
+/* Windows High Contrast drops box-shadow and repaints backgrounds, so state
+   drawn that way vanishes. Outlines and native controls survive. */
+@media (forced-colors: active) {
+  .bl-tab[aria-selected="true"],
+  .bl-tab.active,
+  .bl-table tbody tr[aria-selected="true"],
+  .bl-table tbody tr.bl-selected {
+    outline: 2px solid var(--bl-forced-select);
+    outline-offset: -2px;
+  }
+
+  /* The glyphs are fixed-colour images; the native control draws in system colours. */
+  .bl-check__input {
+    appearance: auto;
+    -webkit-appearance: auto;
+    background-image: none;
+  }
+
+  .bl-check__input:checked,
+  .bl-check__input[type="checkbox"]:checked,
+  .bl-check__input[type="checkbox"]:indeterminate,
+  .bl-check__input[type="radio"]:checked { background-image: none; }
+
+  /* The thumb is a background, which would be repainted to the page colour. */
+  .bl-switch__input::after {
+    background: var(--bl-forced-ink);
+    forced-color-adjust: none;
+  }
+
+  .bl-switch__input:checked::after { background: var(--bl-forced-select); }
+
+  /* Selection is a fill, which forced colours repaint to the button face,
+     so "is it on?" needs the system highlight instead. */
+  /* Same specificity as the latch rules above, :hover and :active included. */
+  .bl-btn.bl-btn--selected,
+  .bl-btn.bl-btn--selected:hover,
+  .bl-btn.bl-btn--selected:active,
+  .bl-btn[aria-pressed="true"],
+  .bl-btn[aria-pressed="true"]:hover,
+  .bl-btn[aria-pressed="true"]:active,
+  .bl-btn-check:checked + .bl-btn,
+  .bl-btn-check:checked + .bl-btn:hover,
+  .bl-btn-check:checked + .bl-btn:active,
+  .bl-chip--selected,
+  .bl-chip[aria-pressed="true"] {
+    background-color: var(--bl-forced-select);
+    color: var(--bl-forced-on-select);
+    forced-color-adjust: none;
+  }
+
+  .bl-btn--loading {
+    background-color: var(--bl-forced-face);
+    border-color: var(--bl-forced-button);
+    color: var(--bl-forced-button);
+    forced-color-adjust: none;
+  }
+}
+
+
+/* 32  GUARDED CONTROLS ==================================================== */
+
+/* data-guard="<what it does>" marks an action that needs a person, such as
+   a take to air. At rest a shield mark in the label colour shows the guard
+   on any fill. js/guard.js adds arm-then-fire: the first press arms, a second
+   press after --bl-guard-delay and within --bl-guard-window fires.
+   data-agent-confirm is an alias. The mark and the loading spinner share
+   ::before, so a loading button drops the mark: the spinner says more. */
+:is([data-guard], [data-agent-confirm]) { position: relative; }
+
+:is([data-guard], [data-agent-confirm]):not(.bl-btn--loading)::before {
+  background-color: currentColor;
+  content: "";
+  display: inline-block;
+  flex: none;
+  height: var(--bl-guard-mark);
+  margin-inline-end: var(--bl-space-2);
+  -webkit-mask: var(--bl-guard-glyph) center / contain no-repeat;
+  mask: var(--bl-guard-glyph) center / contain no-repeat;
+  vertical-align: -0.2em;
+  width: var(--bl-guard-mark);
+}
+
+/* A button already spaces its children with gap. */
+.bl-btn:is([data-guard], [data-agent-confirm]):not(.bl-btn--loading)::before { margin-inline-end: 0; }
+
+/* No room beside an icon: the mark sits in the top corner. */
+:is(.bl-btn--icon, .bl-btn--icon-lg):is([data-guard], [data-agent-confirm]):not(.bl-btn--loading)::before {
+  inset-block-start: var(--bl-border-w);
+  inset-inline-end: var(--bl-border-w);
+  position: absolute;
+}
+
+:is([data-guard], [data-agent-confirm]):is(:disabled, [aria-disabled="true"]):not(.bl-btn--loading)::before { display: none; }
+
+/* Armed: a heavy rim in the strong text colour. It is neutral on purpose:
+   the accent means selection and focus, red means the action's own danger. */
+[data-guard-armed] {
+  outline: var(--bl-state-border-w) solid var(--bl-text-strong);
+  outline-offset: 2px;
+}
+
+/* Countdown: drains over the armed window. Reduced motion keeps it full.
+   Drawn in the label colour: a red bar vanishes on a danger fill. */
+[data-guard-bar] {
+  animation: bl-guard-drain var(--bl-guard-window) linear forwards;
+  background: currentColor;
+  bottom: 0;
+  height: 3px;
+  left: 0;
+  pointer-events: none;
+  position: absolute;
+  width: 100%;
+}
+
+@keyframes bl-guard-drain {
+  from { width: 100%; }
+  to   { width: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-guard-bar] { animation: none; }
+}
+
+@media (forced-colors: active) {
+  [data-guard-armed] { outline-color: var(--bl-forced-select); }
+  /* A mask paints nothing from a forced background, so keep the author colour. */
+  :is([data-guard], [data-agent-confirm]):not(.bl-btn--loading)::before {
+    background-color: var(--bl-forced-button);
+    forced-color-adjust: none;
+  }
+}
+
+
+/* 33  BIG SCROLL BARS ===================================================== */
+
+/* js/bigscroll.js draws a track and thumb next to each [data-bl-bigscroll]
+   scroller and sets data-bl-bigscroll-ready on it; only then is the native
+   bar hidden, so a page without the script keeps a bar. The drawn bar is
+   rem, so it scales with the page, and it always shows: Firefox cannot size
+   a native bar and macOS hides overlay bars. data-scrollbars="auto" does not
+   remove it, as with bl-scroll. The phone layout keeps native bars. */
+:root:not([data-bl-layout="phone"])[data-bl-bigscroll-ready],
+:root:not([data-bl-layout="phone"]) [data-bl-bigscroll-ready] {
+  scrollbar-width: none;
+}
+
+:root:not([data-bl-layout="phone"])[data-bl-bigscroll-ready]::-webkit-scrollbar,
+:root:not([data-bl-layout="phone"]) [data-bl-bigscroll-ready]::-webkit-scrollbar {
+  display: none;
+}
+
+/* The page bar's room stays while the bar is hidden too, so the page does
+   not move sideways when the bar shows or goes. */
+:root:not([data-bl-layout="phone"])[data-bl-bigscroll-ready] {
+  --bl-bigscroll-page-w: var(--bl-bigscroll-w);
+  padding-inline-end: var(--bl-bigscroll-w);
+}
+
+.bl-bigscroll-host { position: relative; }
+
+.bl-bigscroll {
+  background: var(--bl-surface-control);
+  position: absolute;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: var(--bl-z-bar);
+}
+
+.bl-bigscroll--y { width: var(--bl-bigscroll-w); }
+.bl-bigscroll--x { height: var(--bl-bigscroll-w); }
+.bl-bigscroll--little.bl-bigscroll--y { width: var(--bl-bigscroll-w-little); }
+.bl-bigscroll--little.bl-bigscroll--x { height: var(--bl-bigscroll-w-little); }
+
+.bl-bigscroll--page {
+  inset-block: 0;
+  inset-inline-end: 0;
+  position: fixed;
+  z-index: var(--bl-z-sticky);
+}
+
+/* Where two bars meet, so content does not show between their ends. */
+.bl-bigscroll__corner {
+  background: var(--bl-surface-control);
+  position: absolute;
+  z-index: var(--bl-z-bar);
+}
+
+:root[data-bl-layout="phone"] .bl-bigscroll,
+:root[data-bl-layout="phone"] .bl-bigscroll__corner { display: none; }
+
+/* padding-box: the border is the inset that shows the track round the thumb. */
+.bl-bigscroll__thumb {
+  background-clip: padding-box;
+  background-color: var(--bl-scroll-thumb);
+  border: var(--bl-scroll-inset-lg) solid transparent;
+  border-radius: var(--bl-radius-pill);
+  box-sizing: border-box;
+  cursor: grab;
+  min-block-size: var(--bl-scroll-thumb-min);
+}
+
+.bl-bigscroll--x > .bl-bigscroll__thumb {
+  height: 100%;
+  min-block-size: 0;
+  min-inline-size: var(--bl-scroll-thumb-min);
+}
+
+.bl-bigscroll--little > .bl-bigscroll__thumb {
+  border-width: var(--bl-bigscroll-inset-little);
+  min-block-size: var(--bl-bigscroll-thumb-min-little);
+}
+
+.bl-bigscroll--little.bl-bigscroll--x > .bl-bigscroll__thumb {
+  min-block-size: 0;
+  min-inline-size: var(--bl-bigscroll-thumb-min-little);
+}
+
+.bl-bigscroll__thumb:hover,
+.bl-bigscroll--drag > .bl-bigscroll__thumb {
+  background-color: var(--bl-scroll-thumb-hover);
+}
+
+.bl-bigscroll--drag > .bl-bigscroll__thumb { cursor: grabbing; }
+
+@media (forced-colors: active) {
+  /* Forced colours repaint backgrounds, so the thumb would match the track. */
+  .bl-bigscroll { border: var(--bl-border-w) solid var(--bl-forced-ink); }
+
+  .bl-bigscroll__thumb,
+  .bl-bigscroll__thumb:hover,
+  .bl-bigscroll--drag > .bl-bigscroll__thumb {
+    background-color: var(--bl-forced-ink);
+    forced-color-adjust: none;
+  }
+}
