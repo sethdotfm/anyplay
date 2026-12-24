@@ -49,12 +49,12 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #208 | findings | running | claude/overnight-fix-f | fixer F, commit 234 |
 | #210 | findings | running | claude/overnight-fix-f | fixer F, commit 235 |
 | #219 | findings | running | claude/overnight-fix-e | fixer E, commit 236 |
-| #211 | findings | running |  | given to the session of #186, one PR for scan.rs and graph.rs |
-| #212 | findings | running |  | given to the session of #186, one PR for scan.rs and graph.rs |
-| #213 | findings | running |  | given to the session of #186, one PR for scan.rs and graph.rs |
+| #211 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
+| #212 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
+| #213 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
 | #214 | findings | running |  | given to the session of #186, one PR for scan.rs and graph.rs |
-| #215 | findings | running |  | given to the session of #186, one PR for scan.rs and graph.rs |
-| #216 | findings | running |  | given to the session of #186, one PR for scan.rs and graph.rs |
+| #215 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
+| #216 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
 | #222 | findings | running | claude/overnight-fixes | fixed locally as commit 237, goes into the one fixes PR after the rows that it builds on |
 | #230 | findings | running | claude/overnight-fixes | fixed locally as commit 238, goes into the one fixes PR after the rows that it builds on |
 | #231 | findings | running | claude/overnight-fixes | fixed locally as commit 239, goes into the one fixes PR after the rows that it builds on |
@@ -62,12 +62,12 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #228 | findings | running | claude/brave-volta-lj7deg-231 | PR 237 is open; reviewed, waits for CI |
 | #223 | findings | running | claude/overnight-fixes | fixed locally as commit 209,243, goes into the one fixes PR after the rows that it builds on |
 | #229 | findings | running |  | security, given to the session of #185 and #186, commit 216 |
-| #225 | findings | running | claude/overnight-fix-g | fixer G, commit 242 |
+| #225 | findings | running | claude/overnight-fixes | fixed locally as commit 242, goes into the one fixes PR |
 | #226 | findings | running | claude/overnight-fix-f | fixer F, commit 244 |
 | #227 | findings | running | claude/overnight-fix-f | fixer F, commit 245 |
-| #233 | findings | running | claude/overnight-fix-g | fixer G, commit 246 |
+| #233 | findings | running | claude/overnight-fixes | fixed locally as commit 246, goes into the one fixes PR; the open path waits for the owner |
 | #224 | findings | deferred |  | P1 if true. Question: with two windows open on a Mac, does Cmd+Q close both? |
-| #235 | findings | running |  | session of #186 for measure.rs; fixer G for the order in session.rs, commit 254 |
+| #235 | findings | running | claude/overnight-fixes | measure.rs is in PR 267; the order in session.rs is fixed locally as commit 254 |
 | #265 | findings | running | claude/overnight-fix-e | fixer E, commit 248 |
 | #246 | findings | running | claude/overnight-fix-e | fixer E, commit 249 |
 | #242 | findings | running | claude/overnight-fix-e | fixer E, commit 250 |
@@ -75,19 +75,19 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #255 | findings | running | claude/overnight-fix-f | fixer F, commit 252 |
 | #252 | findings | running | claude/overnight-fix-f | fixer F, commit 253 |
 | #266 | findings | running | claude/overnight-fix-f | fixer F, commit 255 |
-| #238 | findings | running |  | the session of #186, in its own PR |
-| #239 | findings | running |  | the session of #186, in its own PR |
-| #240 | findings | running |  | the session of #186, in its own PR |
-| #241 | findings | running |  | the session of #186, in its own PR |
-| #243 | findings | running |  | the session of #186, in its own PR |
-| #244 | findings | running |  | the session of #186, in its own PR |
-| #245 | findings | running |  | the session of #186, in its own PR |
-| #247 | findings | running |  | the session of #186, in its own PR |
-| #248 | findings | running |  | the session of #186, in its own PR |
-| #249 | findings | running |  | the session of #186, in its own PR |
-| #250 | findings | running |  | the session of #186, in its own PR |
-| #253 | findings | running |  | the session of #186, in its own PR |
-| #256 | findings | running |  | the session of #186, in its own PR |
+| #238 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
+| #239 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
+| #240 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
+| #241 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
+| #243 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
+| #244 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
+| #245 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
+| #247 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
+| #248 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
+| #249 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
+| #250 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
+| #253 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
+| #256 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
 | #254 | findings | deferred |  | P2. Question: may the box of a timeline mark show the first marks that fit and one line with the number of the others? |
 | #257 | findings | deferred |  | P2. Question: for a start timecode that cannot exist, show TIMECODE NOT SET, or count from the nearest that exists? |
 | #258 | findings | deferred |  | P3. Question: refuse each IPv6 address without brackets? |
