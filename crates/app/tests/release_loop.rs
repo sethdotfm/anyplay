@@ -231,7 +231,8 @@ fn run_loop() -> LoopStats {
     stats
 }
 
-/// Opens `file` so that a rename fails on Windows, as mpv does: Rust shares the delete right.
+/// Opens `file` so that a rename fails on Windows. Rust shares the delete right by default, and a
+/// program that shares it can hold a file that `file_open` does not see there.
 fn hold(file: &Path) -> std::fs::File {
     let mut o = std::fs::OpenOptions::new();
     o.read(true);

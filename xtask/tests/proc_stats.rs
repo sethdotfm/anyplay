@@ -34,7 +34,7 @@ fn an_open_file_is_seen_until_it_is_closed() {
     std::fs::write(&path, "x").unwrap();
     let mut options = std::fs::File::options();
     options.read(true);
-    // Rust lets others rename an open file on Windows. FFmpeg opens without that right.
+    // Rust lets others rename an open file on Windows, and `file_open` cannot see such a file.
     #[cfg(windows)]
     std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0x1 | 0x2);
     let file = options.open(&path).unwrap();
