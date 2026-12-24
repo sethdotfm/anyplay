@@ -1,7 +1,9 @@
 //! The pointer position during a file drag. winit reports none while files hover, so the
 //! position comes from the OS (ADR 0003). Native units: points on macOS, pixels on Windows.
 
-use eframe::egui::{Pos2, Rect, pos2, vec2};
+use eframe::egui::{Pos2, Rect};
+#[cfg(any(target_os = "macos", windows))]
+use eframe::egui::{pos2, vec2};
 
 /// Pointer in screen coordinates with the origin at the top left of the primary display.
 pub fn cursor_native() -> Option<Pos2> {

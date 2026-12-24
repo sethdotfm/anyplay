@@ -1305,10 +1305,17 @@ fn make_portable_failure_keeps_the_old_folder() {
     std::fs::create_dir_all(old.join(LUTS_DIR)).unwrap();
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
         let lut = old.join(LUTS_DIR).join("a.cube");
-        std::fs::write(&lut, "x").unwrap();
-        std::fs::set_permissions(&lut, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // A file that cannot be read. Agents run as root in a container, and root reads a file
+        // of mode 0, so Linux takes a file whose first byte is never readable.
+        #[cfg(target_os = "linux")]
+        std::os::unix::fs::symlink("/proc/self/mem", &lut).unwrap();
+        #[cfg(not(target_os = "linux"))]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&lut, "x").unwrap();
+            std::fs::set_permissions(&lut, std::fs::Permissions::from_mode(0o000)).unwrap();
+        }
         assert!(p.make_portable(&memory).is_err());
         assert!(
             !blocked.exists(),

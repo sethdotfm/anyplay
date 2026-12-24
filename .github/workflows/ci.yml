@@ -59,6 +59,73 @@ jobs:
       - name: Fast tests
         run: cargo test --workspace
 
+  # Linux is experimental: a failure here shows but does not fail the run, and no job needs it.
+  # It builds its own deps on a cache miss, links them, and plays a clip under Xvfb.
+  linux:
+    name: linux (experimental)
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends meson ninja-build cmake pkg-config \
+            nasm patchelf patch make g++ git curl python3 xz-utils libpulse-dev libasound2-dev \
+            libfontconfig-dev zlib1g-dev libgtk-3-dev libegl1 libgl1-mesa-dri \
+            libxkbcommon-x11-0 xvfb xauth imagemagick ffmpeg
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Cache the native deps
+        id: deps
+        uses: actions/cache@v4
+        with:
+          path: target/deps/linux-x64
+          key: native-linux-x64-${{ hashFiles('deps/**') }}
+      - name: Build the native deps
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: cargo xtask deps
+      - name: Cache cargo registry and build output
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug
+          key: linux-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            linux-
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Fast tests
+        env:
+          ANYPLAY_REQUIRE_MPV: "1"
+          ANYPLAY_REQUIRE_PHOTO: "1"
+        run: cargo test --workspace
+      - name: Play a clip in a window
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          mkdir -p target/linux-check
+          cd target/linux-check
+          ffmpeg -v error -y -f lavfi -i testsrc2=size=1280x720:rate=25 \
+            -f lavfi -i sine=frequency=1000:sample_rate=48000 -t 10 \
+            -c:v libx264 -pix_fmt yuv420p -c:a aac -ac 2 -timecode 01:00:00:00 clip.mp4
+          screen=(xvfb-run -a -s "-screen 0 1600x1000x24")
+          timeout 120 "${screen[@]}" ../debug/anyplay --check-play clip.mp4
+          timeout 120 "${screen[@]}" ../debug/anyplay --play --screenshot shot.ppm clip.mp4
+          convert shot.ppm shot.png
+      - name: Upload the screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-screenshot
+          path: target/linux-check/shot.png
+          if-no-files-found: warn
+          retention-days: 7
+
   # One place for the "long or not" rule, so the jobs below only test an output.
   plan:
     name: plan

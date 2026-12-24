@@ -566,7 +566,9 @@ fn locate_tools_in_this_checkout_finds_the_one_on_path_or_the_bundled_one() {
     assert!(s.path_var.is_some());
     if let Some(d) = &s.deps_dir {
         assert!(
-            d.ends_with("macos-arm64") || d.ends_with("windows-x64"),
+            ["macos-arm64", "windows-x64", "linux-x64"]
+                .iter()
+                .any(|p| d.ends_with(p)),
             "{d:?}"
         );
     }
