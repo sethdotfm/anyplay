@@ -549,17 +549,13 @@ fn picture_has_no_alpha_badge() {
         vm.picture.alpha_view = view;
         let mut h = harness(vm, SIZE, |r: &Regions| r.picture, picture::show);
         h.run();
-        // No ALPHA word and no box where the badge was: the CODEC cell carries the ALPHA tag.
+        // No ALPHA word and no box at the top left, where the badge was: the CODEC cell carries the ALPHA tag.
         assert!(
             !texts(&h).iter().any(|t| t == labels::ALPHA),
             "{view:?}: {:?}",
             texts(&h)
         );
-        let corner = Rect::from_min_size(
-            area().min,
-            Vec2::splat(theme::SPACE_5 * 2.0)
-                + vec2(theme::ALPHA_BADGE_WIDTH, theme::ALPHA_BADGE_HEIGHT),
-        );
+        let corner = Rect::from_min_size(area().min, vec2(116.0, 64.0));
         assert!(fill_colors_in(&h, corner).is_empty(), "{view:?}");
         assert!(strokes_at(&h, corner).is_empty(), "{view:?}");
         assert!(
