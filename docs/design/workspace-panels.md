@@ -4,7 +4,7 @@ The design note for ticket 171 (issue #169). The operator moves, docks, floats a
 
 ## Units
 
-A **unit** is a part of the window that the operator can move. There are 11.
+A **unit** is a part of the window that the operator can move. There are 15.
 
 | Unit | Smallest size (px) | Can hide or float |
 | --- | --- | --- |
@@ -13,10 +13,17 @@ A **unit** is a part of the window that the operator can move. There are 11.
 | METERS | 360 x 260 | Yes |
 | LOUDNESS | 360 x 128 | Yes |
 | FILE, VIDEO, AUDIO, COLOR, METADATA, SCOPES, CAPTIONS | 440 x 168 | Yes |
+| WAVEFORM, PARADE, VECTOR, HISTOGRAM, once out of SCOPES | 360 x 174 | Yes |
 
 `Unit::min_size` has the values, from the tokens in `theme.rs`. The picture keeps 320 x 180.
 
 The picture, the transport band, the top bar and the fact strip are not units. They keep their place. So the operator always has one picture, one playhead and one alarm list.
+
+### Scopes
+
+Each scope is a unit, but it has a place only after it leaves the SCOPES tab. A scope that the layout does not name is in the tab. So the default layout and every older file stay as they are, and SCOPES is still one tab. The other model, four units in a group inside SCOPES, would need tabs inside a tab and a new saved form for the default.
+
+A scope that goes back gives up its place. It has no home to return to outside the tab, and HIDE is not offered: the names in the tab turn a scope off.
 
 ## Layout model
 

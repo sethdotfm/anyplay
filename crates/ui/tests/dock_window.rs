@@ -1,11 +1,12 @@
 //! A drag that starts in a floating window. Each window has its own input and its own place on the
 //! desktop, so this drives two viewports, not the one window of the test harness.
 
+use anyplay_scopes::ScopeKind;
 use anyplay_ui::dock::grip_rect;
 use anyplay_ui::model::{Tab, ViewModel};
 use anyplay_ui::shell::{Output, Shell};
 use anyplay_ui::workspace::{DockSide, Place, Unit};
-use anyplay_ui::{fonts, testing, theme};
+use anyplay_ui::{fonts, labels, testing, theme};
 use egui::{
     Context, CursorIcon, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2,
     ViewportCommand, ViewportId, ViewportInfo, pos2, vec2,
@@ -27,6 +28,8 @@ struct Child {
     events: Vec<Event>,
     cursor: CursorIcon,
     frames: usize,
+    /// The grip of WAVEFORM, when the window shows one.
+    grip: Option<Pos2>,
 }
 
 struct Rig {
@@ -61,10 +64,15 @@ fn input(id: ViewportId, at: Pos2, size: Vec2, events: Vec<Event>) -> RawInput {
 impl Rig {
     /// METERS in its own window at `at`.
     fn new(at: Pos2) -> Self {
+        Self::of(METERS, at)
+    }
+
+    fn of(unit: Unit, at: Pos2) -> Self {
         let ctx = Context::default();
         theme::apply(&ctx);
         fonts::install(&ctx);
         ctx.set_embed_viewports(false);
+        ctx.enable_accesskit();
         let child = Rc::new(RefCell::new(Child {
             at,
             ..Default::default()
@@ -80,12 +88,21 @@ impl Rig {
             let raw = input(viewport.ids.this, at, FLOAT, events);
             let mut out = ctx.run_ui(raw, |ui| ui_of(ui));
             window.borrow_mut().cursor = out.platform_output.cursor_icon;
+            let name = labels::move_unit(labels::WAVEFORM);
+            let nodes = out.platform_output.accesskit_update.iter();
+            let found = nodes.flat_map(|u| &u.nodes).find_map(|(_, n)| {
+                let r = n.bounds().filter(|_| n.label() == Some(name.as_str()))?;
+                Some(pos2((r.x0 + r.x1) as f32 / 2.0, (r.y0 + r.y1) as f32 / 2.0))
+            });
+            if found.is_some() {
+                window.borrow_mut().grip = found;
+            }
             out.textures_delta.clear();
         });
         let mut shell = Shell::default();
         let rect = Rect::from_min_size(at, FLOAT);
         let place = Place::Floating(Some(rect));
-        assert!(shell.view.workspace.send_away(METERS, place));
+        assert!(shell.view.workspace.send_away(unit, place));
         let mut rig = Self {
             ctx,
             shell,
@@ -244,4 +261,23 @@ fn a_floating_drag_shows_the_closed_hand_only_in_its_window() {
     rig.step();
     assert!(!rig.floating());
     assert_eq!(rig.child.borrow().frames, frames);
+}
+
+#[test]
+fn a_scope_drags_from_the_floating_scopes_window_to_the_main_one() {
+    let mut rig = Rig::of(Unit::Tab(Tab::Scopes), FLOAT_AT);
+    let from = rig.child.borrow().grip.expect("a grip");
+    let to = rig.over_main(rig.picture().left_center() + vec2(40.0, 0.0));
+    rig.send(Event::PointerMoved(from));
+    rig.button(from, true);
+    for i in 1..=4 {
+        rig.send(Event::PointerMoved(from + (to - from) * (i as f32 / 4.0)));
+    }
+    rig.button(to, false);
+    rig.step();
+    rig.step();
+    let w = &rig.shell.view.workspace;
+    let scope = Unit::Scope(ScopeKind::Waveform);
+    assert_eq!(w.find(scope).map(|f| f.0), Some(DockSide::Left));
+    assert!(w.is_floating(Unit::Tab(Tab::Scopes)));
 }

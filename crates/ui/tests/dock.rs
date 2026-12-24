@@ -1,5 +1,6 @@
 //! The workspace in the shell: the drags, the grips, the windows and the SETTINGS section.
 
+use anyplay_scopes::ScopeKind;
 use anyplay_ui::action::Action;
 use anyplay_ui::dock::{Drag, grip_rect};
 use anyplay_ui::model::{Tab, ViewModel};
@@ -527,4 +528,167 @@ fn the_cursor_is_an_arrow_outside_the_window_and_after_escape() {
         CursorIcon::Grab | CursorIcon::Grabbing
     ));
     assert!(!workspace(&h).is_floating(Unit::Loudness));
+}
+
+fn scopes_harness<'a>() -> Harness<'a, App> {
+    let mut vm = testing::normal_file();
+    vm.scopes.kinds = ScopeKind::ALL.to_vec();
+    let mut h = harness(vm);
+    h.state_mut().shell.view.tab = Tab::Scopes;
+    h.run_steps(2);
+    h
+}
+
+/// The grip of a scope, which is in the tab or in a place of its own.
+fn scope_grip(h: &Harness<App>, kind: ScopeKind) -> Pos2 {
+    let name = labels::move_unit(Unit::Scope(kind).label());
+    h.get_by_label(&name).rect().center()
+}
+
+fn kinds<'a>(h: &'a Harness<App>) -> &'a [ScopeKind] {
+    &h.state().last.as_ref().unwrap().scope_kinds
+}
+
+#[test]
+fn each_scope_drags_out_of_the_tab_and_back() {
+    let mut h = scopes_harness();
+    for kind in ScopeKind::ALL {
+        // One at a time: four do not all fit in the tab without a scroll.
+        h.state_mut().vm.scopes.kinds = vec![kind];
+        h.run_steps(2);
+        let unit = Unit::Scope(kind);
+        let r = regions(&h);
+        let from = scope_grip(&h, kind);
+        drag(&mut h, from, r.picture.left_center() + vec2(20.0, 0.0));
+        assert_eq!(
+            workspace(&h).find(unit).unwrap().0,
+            DockSide::Left,
+            "{kind:?}"
+        );
+        assert_eq!(kinds(&h), [kind], "once, in the column");
+        // Back onto the body of the tab.
+        let from = scope_grip(&h, kind);
+        let body = tabs::body(regions(&h).tabs).center();
+        drag(&mut h, from, body);
+        assert!(workspace(&h).in_scopes_tab(kind), "{kind:?}");
+        assert!(workspace(&h).is_default(), "{kind:?}");
+    }
+    h.state_mut().vm.scopes.kinds = vec![ScopeKind::Vectorscope];
+    h.run_steps(2);
+    let from = scope_grip(&h, ScopeKind::Vectorscope);
+    let middle = regions(&h).picture.center();
+    drag(&mut h, from, middle);
+    assert!(workspace(&h).is_floating(Unit::Scope(ScopeKind::Vectorscope)));
+    assert!(changed(&mut h));
+}
+
+/// Only what is on screen is binned, and each scope once.
+#[test]
+fn only_the_scopes_on_screen_are_binned() {
+    use ScopeKind::{Histogram, Parade, Vectorscope, Waveform};
+    let mut h = scopes_harness();
+    h.state_mut().vm.scopes.kinds = vec![Waveform, Parade];
+    let w = &mut h.state_mut().shell.view.workspace;
+    // Out of the tab, also while it is off there.
+    assert!(w.move_to(Unit::Scope(Histogram), Target::Side(DockSide::Left)));
+    h.run_steps(2);
+    assert_eq!(kinds(&h), [Waveform, Parade, Histogram]);
+    // The tab is behind: only the scope of its own place is left.
+    h.state_mut().shell.view.tab = Tab::Audio;
+    h.run_steps(2);
+    assert_eq!(kinds(&h), [Histogram]);
+    let w = &mut h.state_mut().shell.view.workspace;
+    assert!(w.send_away(Unit::Scope(Vectorscope), Place::Floating(None)));
+    h.run_steps(2);
+    assert_eq!(kinds(&h), [Vectorscope, Histogram]);
+    // Fullscreen keeps the window only, and the overlay shows the scopes that are on.
+    h.state_mut().vm.fullscreen = true;
+    h.run_steps(2);
+    assert_eq!(kinds(&h), [Vectorscope]);
+    h.state_mut().vm.scopes.overlay = true;
+    h.run_steps(2);
+    assert_eq!(kinds(&h), [Waveform, Parade, Vectorscope]);
+}
+
+#[test]
+fn the_name_of_a_scope_that_is_out_brings_it_back() {
+    let mut h = scopes_harness();
+    h.state_mut().vm.scopes.kinds = vec![ScopeKind::Waveform];
+    let unit = Unit::Scope(ScopeKind::Parade);
+    let w = &mut h.state_mut().shell.view.workspace;
+    assert!(w.move_to(unit, Target::Side(DockSide::Left)));
+    h.run_steps(2);
+    changed(&mut h);
+    let tabs = regions(&h).tabs;
+    let button = h
+        .get_all_by_label(labels::PARADE)
+        .map(|n| n.rect())
+        .find(|r| tabs.contains_rect(*r))
+        .expect("the PARADE button")
+        .center();
+    drag(&mut h, button, button);
+    assert!(workspace(&h).in_scopes_tab(ScopeKind::Parade));
+    let asked = Action::ToggleScopeKind(ScopeKind::Parade);
+    assert!(h.state().actions.contains(&asked), "it shows there again");
+    assert!(changed(&mut h));
+}
+
+#[test]
+fn settings_has_a_row_only_for_a_scope_that_is_out() {
+    let mut h = scopes_harness();
+    h.set_size(vec2(1440.0, 2400.0));
+    h.state_mut().shell.view.settings_open = true;
+    h.run_steps(3);
+    // One FLOAT for each row of a unit.
+    let rows = |h: &Harness<App>| h.get_all_by_label(labels::FLOAT).count();
+    assert_eq!(rows(&h), 9);
+    let unit = Unit::Scope(ScopeKind::Histogram);
+    let w = &mut h.state_mut().shell.view.workspace;
+    assert!(w.move_to(unit, Target::Side(DockSide::Left)));
+    h.run_steps(2);
+    assert_eq!(rows(&h), 10);
+    // Its row is under SCOPES. DOCK puts it back in the tab.
+    let dock = h
+        .get_all_by_label(labels::DOCK)
+        .nth(8)
+        .unwrap()
+        .rect()
+        .center();
+    drag(&mut h, dock, dock);
+    assert!(workspace(&h).in_scopes_tab(ScopeKind::Histogram));
+    assert_eq!(rows(&h), 9);
+}
+
+#[test]
+fn a_scope_docks_after_the_scopes_group() {
+    let mut h = scopes_harness();
+    h.state_mut().vm.scopes.kinds = vec![ScopeKind::Waveform];
+    h.run_steps(2);
+    let from = scope_grip(&h, ScopeKind::Waveform);
+    let tabs = regions(&h).tabs;
+    drag(
+        &mut h,
+        from,
+        egui::pos2(tabs.center().x, tabs.bottom() - 8.0),
+    );
+    let w = workspace(&h);
+    let (side, at, _) = w.find(Unit::Scope(ScopeKind::Waveform)).expect("out");
+    assert_eq!((side, at), (DockSide::Right, w.find(SCOPES).unwrap().1 + 1));
+}
+
+#[test]
+fn restore_defaults_shows_a_scope_that_was_out_and_off() {
+    let mut h = scopes_harness();
+    h.set_size(vec2(1440.0, 2400.0));
+    h.state_mut().vm.scopes.kinds = vec![ScopeKind::Waveform];
+    let unit = Unit::Scope(ScopeKind::Parade);
+    let w = &mut h.state_mut().shell.view.workspace;
+    assert!(w.move_to(unit, Target::Side(DockSide::Left)));
+    h.state_mut().shell.view.settings_open = true;
+    h.run_steps(3);
+    let at = h.get_by_label(labels::RESTORE_DEFAULTS).rect().center();
+    drag(&mut h, at, at);
+    assert!(workspace(&h).is_default());
+    let asked = Action::ToggleScopeKind(ScopeKind::Parade);
+    assert!(h.state().actions.contains(&asked));
 }

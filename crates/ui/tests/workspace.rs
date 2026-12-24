@@ -1,5 +1,6 @@
 //! The layout model of the workspace, with no egui.
 
+use anyplay_scopes::ScopeKind;
 use anyplay_ui::model::Tab;
 use anyplay_ui::panels::meters;
 use anyplay_ui::shell::Regions;
@@ -35,7 +36,10 @@ fn check(w: &Workspace) {
             .filter(|u| **u == unit)
             .count();
         let away = w.away.iter().filter(|a| a.unit == unit).count();
-        assert_eq!(docked + away, 1, "{unit:?} in {w:?}");
+        // A scope with no place is in the SCOPES tab.
+        let places = docked + away;
+        let in_tab = matches!(unit, Unit::Scope(_)) && places == 0;
+        assert!(places == 1 || in_tab, "{unit:?} in {w:?}");
         if unit.always_shown() {
             let (s, g, _) = w.find(unit).expect("docked");
             assert_eq!(w.side(s).groups[g].units, [unit]);
@@ -159,7 +163,8 @@ fn every_side_takes_a_unit_and_the_areas_stay_whole() {
 fn a_side_can_be_empty_and_the_picture_takes_its_room() {
     let mut w = Workspace::default();
     for u in Unit::ALL {
-        assert_eq!(w.send_away(u, Place::Hidden), !u.always_shown(), "{u:?}");
+        let hides = !u.always_shown() && !matches!(u, Unit::Scope(_));
+        assert_eq!(w.send_away(u, Place::Hidden), hides, "{u:?}");
     }
     check(&w);
     let size = [1440.0, 900.0];
@@ -206,6 +211,9 @@ fn the_alarms_and_the_timeline_always_show() {
 fn a_unit_comes_back_where_it_was() {
     for unit in Unit::ALL.into_iter().filter(|u| !u.always_shown()) {
         for place in [Place::Hidden, Place::Floating(None)] {
+            if matches!(unit, Unit::Scope(_)) && place == Place::Hidden {
+                continue;
+            }
             let mut w = Workspace::default();
             assert!(w.send_away(unit, place));
             check(&w);
@@ -377,4 +385,26 @@ fn the_pointer_picks_a_target() {
     assert_eq!(at(Unit::Timeline, c + vec2(0.0, 200.0)), None);
     let top = Some(Target::Side(DockSide::Top));
     assert_eq!(at(Unit::Timeline, pic.center_top()), top);
+}
+
+#[test]
+fn a_scope_leaves_the_tab_and_comes_back() {
+    let scope = Unit::Scope(ScopeKind::Vectorscope);
+    let mut w = Workspace::default();
+    // In the tab: no place of its own, and nothing to dock or hide.
+    assert_eq!((w.find(scope), w.place(scope)), (None, None));
+    assert!(!w.dock(scope));
+    assert!(w.send_away(scope, Place::Floating(None)));
+    assert!(!w.in_scopes_tab(ScopeKind::Vectorscope));
+    assert!(w.dock(scope));
+    assert!(w.is_default());
+    assert!(w.move_to(scope, Target::Side(DockSide::Left)));
+    assert!(w.is_visible(scope));
+    assert!(w.move_to(scope, Target::Scopes));
+    assert!(w.is_default());
+    // Only a scope goes into the tab.
+    assert!(!w.allows(Unit::Meters, Target::Scopes));
+    // The tab turns a scope off; there is no hidden one.
+    assert!(!w.send_away(scope, Place::Hidden));
+    assert!(w.is_default());
 }

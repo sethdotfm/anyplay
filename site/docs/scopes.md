@@ -11,6 +11,8 @@ The SCOPES tab shows scopes of the picture that you see, with the LUT if one is 
 
 Press a name to turn that scope on or off. One is always on. COLOR draws the traces in color, and MONO draws them in gray. A red or yellow trace is a picture color, not a warning.
 
+Point at the top of a scope to show its grip, then drag the grip to give that scope its own place, beside the picture or in its own window. To put it back, drag it onto the SCOPES tab, press its name there, or close its window.
+
 OVERLAY, or the S key, shows the same scopes over the picture. Drag the overlay by its top edge.
 
 The scopes read a copy of the picture reduced to 480 x 270 or less. A very small detail can be missing from the trace.

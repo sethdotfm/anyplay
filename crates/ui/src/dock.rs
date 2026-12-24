@@ -5,7 +5,7 @@ use crate::action::Action;
 use crate::focus::Focus;
 use crate::labels;
 use crate::model::{Session, Tab};
-use crate::panels::{alarm_sidebar, loudness, meters, tabs};
+use crate::panels::{alarm_sidebar, loudness, meters, scopes_tab, tabs};
 use crate::shell::{Cx, child_ui};
 use crate::theme;
 use crate::widgets::font;
@@ -23,7 +23,8 @@ use std::sync::Arc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Main,
-    Floating,
+    /// The window of this unit. It can be a scope that left the SCOPES tab in that window.
+    Floating(Unit),
 }
 
 /// A unit that the pointer holds.
@@ -184,6 +185,7 @@ fn group(ui: &mut Ui, cx: &mut Cx, g: &Placed, enabled: bool) {
         Unit::Alarms => alarm_sidebar::show(&mut child, cx, g.rect),
         Unit::Meters => meters::show(&mut child, cx, g.rect),
         Unit::Loudness => loudness::show(&mut child, cx, g.rect),
+        Unit::Scope(kind) => scopes_tab::show_unit(&mut child, cx, kind, g.rect),
         Unit::Timeline | Unit::Tab(_) => {}
     }
     grip(ui, cx, first, g.rect, Source::Main);
@@ -235,6 +237,14 @@ pub fn grip(ui: &mut Ui, cx: &mut Cx, unit: Unit, rect: Rect, source: Source) {
     } else {
         theme::now().text_muted
     };
+    // A scope has its captions under the grip.
+    if matches!(unit, Unit::Scope(_)) {
+        ui.painter().rect_filled(
+            at,
+            CornerRadius::same(theme::RADIUS_CONTROL as u8),
+            theme::now().surface_overlay,
+        );
+    }
     let gap = 5.0;
     let c = at.center();
     for i in -2..=3 {
@@ -417,6 +427,8 @@ pub fn drag(ui: &mut Ui, cx: &mut Cx, arranged: &Arranged, window: Rect) {
         });
     }
     let plan = target_at(&cx.view.workspace, arranged, window, unit, pointer)
+        // Outside the window floats a unit that is docked, but not from another window.
+        .filter(|_| pointer != NOWHERE)
         .and_then(|t| after(cx, window, unit, t).map(|(w, a)| (t, w, a)));
     if !drop {
         if let Some((target, _, next)) = &plan {
@@ -437,7 +449,15 @@ pub fn drag(ui: &mut Ui, cx: &mut Cx, arranged: &Arranged, window: Rect) {
         return;
     }
     cx.view.workspace = next;
-    if let Some(front) = cx.view.front_before.take() {
+    if target == Target::Scopes {
+        turn_on(cx, unit);
+    }
+    if let Some(front) = cx
+        .view
+        .front_before
+        .take()
+        .filter(|_| target != Target::Scopes)
+    {
         let w = &mut cx.view.workspace;
         let group = |u| w.find(u).map(|(side, index, _)| (side, index));
         if group(front) != group(unit) {
@@ -455,11 +475,29 @@ pub fn drag(ui: &mut Ui, cx: &mut Cx, arranged: &Arranged, window: Rect) {
         cx.view.tab = tab;
         cx.view.tab_shown = tab;
     }
-    if drag.source == Source::Floating {
+    if drag.source != Source::Main {
         ui.ctx()
             .send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Focus);
     }
     cx.actions.push(Action::WorkspaceChanged);
+}
+
+/// Puts a unit back where it was.
+pub(crate) fn put_back(cx: &mut Cx, unit: Unit) -> bool {
+    let moved = cx.view.workspace.dock(unit);
+    if moved {
+        turn_on(cx, unit);
+    }
+    moved
+}
+
+/// A scope that goes back into the tab must show there.
+fn turn_on(cx: &mut Cx, unit: Unit) {
+    if let Unit::Scope(kind) = unit
+        && !cx.vm.scopes.is_on(kind)
+    {
+        cx.actions.push(Action::ToggleScopeKind(kind));
+    }
 }
 
 /// The window of a unit starts as large as the unit is now.
@@ -501,6 +539,10 @@ fn preview(
             Rect::from_min_size(drag.pointer - FLOAT_HOLD, size.min(vec2(360.0, 240.0)))
         }
         _ if drag.unit == Unit::Timeline => next.regions.timeline,
+        Target::Scopes => match arranged.group_of(Unit::Tab(Tab::Scopes)) {
+            Some(g) => g.rect,
+            None => return,
+        },
         // With no room the new layout is squeezed, so the outline is around what is there now.
         _ if !room => arranged
             .groups
@@ -640,9 +682,9 @@ pub fn floats(ui: &mut Ui, cx: &mut Cx) {
     let now = ui.input(|i| i.time);
     cx.view.floats.main = window_at(ui);
     // Its window closed under the pointer.
-    if cx.view.dock_drag.is_some_and(|d| {
-        d.source == Source::Floating && !floating.iter().any(|(u, _)| *u == d.unit)
-    }) {
+    if cx.view.dock_drag.is_some_and(
+        |d| matches!(d.source, Source::Floating(w) if !floating.iter().any(|(u, _)| *u == w)),
+    ) {
         cx.view.dock_drag = None;
     }
     for (unit, rect) in floating {
@@ -678,7 +720,7 @@ pub fn floats(ui: &mut Ui, cx: &mut Cx) {
             float_window(ui, cx, unit, class)
         });
         if close {
-            cx.view.workspace.dock(unit);
+            put_back(cx, unit);
             cx.actions.push(Action::WorkspaceChanged);
             ctx.request_repaint();
         } else if at.is_some() && at != rect {
@@ -717,7 +759,7 @@ fn float_window(
     };
     ui.painter()
         .rect_filled(rect, 0.0, theme::now().surface_raised);
-    let held = |d: Drag| d.source == Source::Floating && d.unit == unit;
+    let held = |d: Drag| d.source == Source::Floating(unit);
     // Before the keys go to the main window, so this Escape closes nothing there.
     if cx.view.dock_drag.is_some_and(held)
         && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
@@ -731,6 +773,7 @@ fn float_window(
     match unit {
         Unit::Meters => meters::show(&mut child, cx, rect),
         Unit::Loudness => loudness::show(&mut child, cx, rect),
+        Unit::Scope(kind) => scopes_tab::show_unit(&mut child, cx, kind, rect),
         Unit::Tab(tab) => {
             let mut inner = rect.shrink2(vec2(theme::SPACE_5, theme::SPACE_4));
             // Clear of the grip.
@@ -741,7 +784,7 @@ fn float_window(
     }
     // Fullscreen has no docked units, so there is nowhere to drop.
     if !(unit.always_shown() || cx.vm.fullscreen && enabled) {
-        grip(ui, cx, unit, rect, Source::Floating);
+        grip(ui, cx, unit, rect, Source::Floating(unit));
     }
     follow_drag(ui, cx, unit, rect, class);
     ui.input(|i| {
@@ -765,7 +808,7 @@ fn follow_drag(ui: &Ui, cx: &mut Cx, unit: Unit, rect: Rect, class: ViewportClas
     let Some(mut drag) = cx.view.dock_drag else {
         return;
     };
-    if drag.source != Source::Floating || drag.unit != unit || drag.released {
+    if drag.source != Source::Floating(unit) || drag.released {
         return;
     }
     let (down, latest) = ui.input(|i| (i.pointer.primary_down(), i.pointer.latest_pos()));

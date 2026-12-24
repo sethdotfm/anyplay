@@ -4,14 +4,16 @@
 //! never the status colors, so a scope still carries no state.
 
 use crate::action::Action;
+use crate::dock::{self, Source};
 use crate::labels;
-use crate::model::ScopesView;
+use crate::model::{ScopesView, Session, Tab};
 use crate::panels::tabs::scrolled;
 use crate::shell::Cx;
 use crate::theme;
 use crate::widgets::button::{Button, Size};
 use crate::widgets::segment::Segments;
 use crate::widgets::{border, text};
+use crate::workspace::Unit;
 use anyplay_scopes::{
     Histogram, LEVELS, Parade, Scale, ScopeData, ScopeKind, Target, TraceMode, VECTOR_SIZE,
     Vectorscope, Waveform, graticule, skin_tone_line,
@@ -424,9 +426,9 @@ pub fn area_min_height(count: usize) -> f32 {
     }
 }
 
-/// Every scope that is on, each in its cell of `cells`.
-pub fn paint_all(ui: &Ui, cells: &[Rect], s: &ScopesView, id: Id) {
-    for (kind, cell) in s.kinds.iter().zip(cells) {
+/// Each scope of `kinds` in its cell of `cells`.
+pub fn paint_all(ui: &Ui, cells: &[Rect], s: &ScopesView, kinds: &[ScopeKind], id: Id) {
+    for (kind, cell) in kinds.iter().zip(cells) {
         paint(ui, *cell, s, *kind, id.with(kind));
     }
 }
@@ -482,20 +484,49 @@ pub fn paint(ui: &Ui, rect: Rect, s: &ScopesView, kind: ScopeKind, id: Id) {
     }
 }
 
+/// One scope that left the tab, in its own place. `rect` is the whole unit.
+pub fn show_unit(ui: &mut Ui, cx: &mut Cx, kind: ScopeKind, rect: Rect) {
+    let inner = rect.shrink2(vec2(theme::SPACE_5, theme::SPACE_4));
+    let id = ui.scope_id().with("scope_unit");
+    paint(ui, inner, &cx.vm.scopes, kind, id);
+}
+
 pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
     let s = &cx.vm.scopes;
+    // A scope that left the tab has its own place. Its name brings it back.
+    let out: Vec<ScopeKind> = KINDS
+        .into_iter()
+        .filter(|k| !cx.view.workspace.in_scopes_tab(*k))
+        .collect();
+    let here: Vec<ScopeKind> = s
+        .kinds
+        .iter()
+        .copied()
+        .filter(|k| !out.contains(k))
+        .collect();
+    let window = dock::viewport_id(Unit::Tab(Tab::Scopes));
+    let source = if ui.ctx().viewport_id() == window {
+        Source::Floating(Unit::Tab(Tab::Scopes))
+    } else {
+        Source::Main
+    };
     scrolled(ui, rect, |ui| {
         // Toggles: any set of scopes can be on, but not none.
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = theme::SPACE_1;
             for kind in KINDS {
-                let on = s.is_on(kind);
+                let is_out = out.contains(&kind);
+                let on = s.is_on(kind) && !is_out;
                 let pressed = Button::new(kind_label(kind))
                     .size(Size::Compact)
                     .selected(on)
                     .show(ui)
                     .pressed;
-                if pressed && s.toggled(kind) != s.kinds {
+                if pressed && is_out {
+                    if dock::put_back(cx, Unit::Scope(kind)) {
+                        cx.actions.push(Action::WorkspaceChanged);
+                    }
+                } else if pressed && s.toggled(kind) != s.kinds {
                     cx.actions.push(Action::ToggleScopeKind(kind));
                 }
             }
@@ -524,14 +555,16 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         ui.add_space(theme::SPACE_2);
         // The scopes fill the rest of the drawer, and scroll when it is too short for them.
         let rest = rect.bottom() - ui.cursor().top() - theme::SPACE_2;
-        let height = rest.max(area_min_height(s.kinds.len()));
+        let height = rest.max(area_min_height(here.len()));
         let (area, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
-        paint_all(
-            ui,
-            &cells(area, s.kinds.len()),
-            s,
-            ui.scope_id().with("scope_tab"),
-        );
+        let cells = cells(area, here.len());
+        paint_all(ui, &cells, s, &here, ui.scope_id().with("scope_tab"));
+        // Fullscreen has no docked units, so there is nowhere to drag to.
+        if !(cx.vm.fullscreen && cx.vm.session != Session::Empty) {
+            for (kind, cell) in here.iter().zip(cells) {
+                dock::grip(ui, cx, Unit::Scope(*kind), cell, source);
+            }
+        }
     });
 }

@@ -84,6 +84,8 @@ pub struct AnyPlay {
     guides: bool,
     /// The scope choice, the overlay and the last bins. Not saved (SPEC 7.16).
     scopes: anyplay_ui::model::ScopesView,
+    /// The scopes that the last frame put on screen.
+    binned: Vec<anyplay_scopes::ScopeKind>,
     binner: ScopeBinner,
     persist: Persist,
     lost_windows: crate::workspace::LostWindows,
@@ -705,6 +707,7 @@ impl AnyPlay {
             framing: anyplay_ui::panels::picture::Framing::default(),
             guides: false,
             scopes: anyplay_ui::model::ScopesView::default(),
+            binned: Vec::new(),
             binner: {
                 let ctx = cc.egui_ctx.clone();
                 ScopeBinner::new(move || ctx.request_repaint())
@@ -919,13 +922,7 @@ impl AnyPlay {
                 );
             }
             Action::SetGuides(on) => self.guides = on,
-            Action::ToggleScopeKind(kind) => {
-                self.scopes.kinds = self.scopes.toggled(kind);
-                let kinds = &self.scopes.kinds;
-                self.scopes.data.retain(|d| kinds.contains(&d.kind()));
-                // A scope just turned on needs a read, also on a paused frame.
-                self.surface.read_scope_again();
-            }
+            Action::ToggleScopeKind(kind) => self.scopes.kinds = self.scopes.toggled(kind),
             Action::SetScopeMode(mode) => {
                 // MONO bins carry no color, so the frame bins again.
                 self.scopes.mode = mode;
@@ -1017,6 +1014,11 @@ impl AnyPlay {
     /// A unit whose window is on no monitor comes back to the main window.
     fn dock_lost_windows(&mut self, ctx: &egui::Context) {
         let windows = ctx.input(|i| i.raw.viewports.clone());
+        let out = |w: &anyplay_ui::workspace::Workspace, k| !w.in_scopes_tab(k);
+        let was_out: Vec<_> = anyplay_scopes::ScopeKind::ALL
+            .into_iter()
+            .filter(|k| out(&self.shell.view.workspace, *k))
+            .collect();
         let (docked, wait) =
             self.lost_windows
                 .check(&mut self.shell.view, Instant::now(), |unit| {
@@ -1024,6 +1026,12 @@ impl AnyPlay {
                     crate::workspace::on_monitor(info)
                 });
         if docked {
+            // A scope that is off would go back to the tab and not show.
+            for k in was_out {
+                if !out(&self.shell.view.workspace, k) && !self.scopes.is_on(k) {
+                    self.scopes.kinds = self.scopes.toggled(k);
+                }
+            }
             self.save_workspace();
             ctx.request_repaint();
         } else if wait {
@@ -1483,12 +1491,21 @@ impl eframe::App for AnyPlay {
             ctx.request_repaint();
         }
         self.surface.set_scopes_wanted(out.scopes_wanted);
+        // A scope that came on screen needs a read, also on a paused frame.
+        // Also when the set shrinks: the bins on the way are for the old set and are dropped.
+        if out.scope_kinds != self.binned {
+            self.surface.read_scope_again();
+        }
+        self.scopes
+            .data
+            .retain(|d| out.scope_kinds.contains(&d.kind()));
+        self.binned = out.scope_kinds.clone();
         if !out.scopes_wanted {
             self.scopes.data.clear();
             self.binner.clear();
         } else {
             let what = BinFor {
-                kinds: self.scopes.kinds.clone(),
+                kinds: out.scope_kinds,
                 mode: self.scopes.mode,
             };
             if let Some(frame) = self.surface.take_scope_frame() {

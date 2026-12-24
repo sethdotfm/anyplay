@@ -3,9 +3,10 @@
 
 use crate::labels;
 use crate::model::Tab;
-use crate::panels::meters;
+use crate::panels::{meters, scopes_tab};
 use crate::shell::{self, Regions, clamp_right_width};
 use crate::theme;
+use anyplay_scopes::ScopeKind;
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
 
 /// A part of the window that the operator can move. The picture, the transport band, the top bar
@@ -17,10 +18,12 @@ pub enum Unit {
     Meters,
     Loudness,
     Tab(Tab),
+    /// A scope that left the SCOPES tab. A scope with no place here is in the tab.
+    Scope(ScopeKind),
 }
 
 impl Unit {
-    pub const ALL: [Unit; 11] = [
+    pub const ALL: [Unit; 15] = [
         Unit::Alarms,
         Unit::Timeline,
         Unit::Meters,
@@ -31,6 +34,10 @@ impl Unit {
         Unit::Tab(Tab::Color),
         Unit::Tab(Tab::Metadata),
         Unit::Tab(Tab::Scopes),
+        Unit::Scope(ScopeKind::Waveform),
+        Unit::Scope(ScopeKind::Parade),
+        Unit::Scope(ScopeKind::Vectorscope),
+        Unit::Scope(ScopeKind::Histogram),
         Unit::Tab(Tab::Captions),
     ];
 
@@ -47,6 +54,7 @@ impl Unit {
             Unit::Meters => labels::METER_OVERLAY,
             Unit::Loudness => labels::LOUDNESS,
             Unit::Tab(t) => t.label(),
+            Unit::Scope(k) => scopes_tab::kind_label(k),
         }
     }
 
@@ -63,6 +71,10 @@ impl Unit {
             Unit::Tab(_) => vec2(
                 theme::RIGHT_COLUMN_MIN_WIDTH,
                 theme::TABS_CONTENT_DRAG_MIN_HEIGHT + 2.0 * theme::SPACE_2,
+            ),
+            Unit::Scope(_) => vec2(
+                NARROW_MIN,
+                scopes_tab::CELL_MIN_HEIGHT + 2.0 * theme::SPACE_4,
             ),
         }
     }
@@ -183,6 +195,8 @@ pub enum Target {
     },
     /// A group of its own at the end of a side.
     Side(DockSide),
+    /// A scope goes back into the SCOPES tab.
+    Scopes,
     Float,
 }
 
@@ -276,6 +290,11 @@ impl Workspace {
             })
     }
 
+    pub fn in_scopes_tab(&self, kind: ScopeKind) -> bool {
+        let unit = Unit::Scope(kind);
+        self.find(unit).is_none() && self.place(unit).is_none()
+    }
+
     /// Brings a docked unit to the front of its group.
     pub fn activate(&mut self, unit: Unit) {
         if let Some((s, g, at)) = self.find(unit) {
@@ -299,6 +318,7 @@ impl Workspace {
         let mut left: Vec<&Away> = self
             .away
             .iter()
+            .filter(|a| !matches!(a.unit, Unit::Scope(_)))
             .filter(|a| a.home.mates.iter().any(|m| group.units.contains(m)))
             .collect();
         // `at` counts in the full strip, so from the front each lands on its own place.
@@ -335,7 +355,9 @@ impl Workspace {
 
     /// Hides a unit or gives it its own window. The timeline and the alarms refuse.
     pub fn send_away(&mut self, unit: Unit, place: Place) -> bool {
-        if unit.always_shown() {
+        // The names in the SCOPES tab turn a scope off.
+        let hidden_scope = matches!(unit, Unit::Scope(_)) && place == Place::Hidden;
+        if unit.always_shown() || hidden_scope {
             return false;
         }
         if let Some(a) = self.away.iter_mut().find(|a| a.unit == unit) {
@@ -343,15 +365,30 @@ impl Workspace {
             a.place = place;
             return changed;
         }
-        let Some(home) = self.take(unit) else {
-            return false;
+        let home = match (self.take(unit), unit) {
+            (Some(home), _) => home,
+            // Out of the SCOPES tab, which it goes back to.
+            (None, Unit::Scope(_)) => Home {
+                side: DockSide::Right,
+                index: 0,
+                mates: Vec::new(),
+                at: 0,
+            },
+            (None, _) => return false,
         };
         self.away.push(Away { unit, place, home });
         true
     }
 
-    /// Puts a hidden or floating unit back where it was.
+    /// Puts a hidden or floating unit back where it was. A scope goes back into the SCOPES tab,
+    /// also from a place beside the picture.
     pub fn dock(&mut self, unit: Unit) -> bool {
+        if let Unit::Scope(_) = unit {
+            let out = self.find(unit).is_some() || self.place(unit).is_some();
+            self.leave(unit);
+            self.drop_empty_sizes();
+            return out;
+        }
         let Some(i) = self.away.iter().position(|a| a.unit == unit) else {
             return false;
         };
@@ -400,6 +437,7 @@ impl Workspace {
         let side_ok = |side: DockSide| unit != Unit::Timeline || !side.is_column();
         match target {
             Target::Float => !unit.always_shown(),
+            Target::Scopes => matches!(unit, Unit::Scope(_)),
             Target::Side(side) => side_ok(side),
             Target::Beside { side, index } => {
                 side_ok(side) && index <= self.side(side).groups.len()
@@ -427,6 +465,7 @@ impl Workspace {
             Target::Float => {
                 return !self.is_floating(unit) && self.send_away(unit, Place::Floating(None));
             }
+            Target::Scopes => return self.dock(unit),
             Target::Into { side, group, at } => {
                 let mut at = at;
                 // A group of one that goes into itself stays as it is.
@@ -520,10 +559,13 @@ impl Workspace {
                 }
             }
         }
-        self.away
-            .retain(|a| !a.unit.always_shown() && first(&a.unit));
+        self.away.retain(|a| {
+            // A hidden scope is one that is in the SCOPES tab and off.
+            let hidden_scope = matches!(a.unit, Unit::Scope(_)) && a.place == Place::Hidden;
+            !a.unit.always_shown() && !hidden_scope && first(&a.unit)
+        });
         for unit in Unit::ALL {
-            if !seen.contains(&unit) {
+            if !seen.contains(&unit) && !matches!(unit, Unit::Scope(_)) {
                 self.add_missing(unit);
             }
         }
@@ -553,7 +595,7 @@ impl Workspace {
             Unit::Timeline => (DockSide::Bottom, 0),
             Unit::Meters => (DockSide::Right, 0),
             Unit::Loudness => (DockSide::Right, 1),
-            Unit::Tab(_) => (DockSide::Right, usize::MAX),
+            Unit::Tab(_) | Unit::Scope(_) => (DockSide::Right, usize::MAX),
         };
         let groups = &mut self.side_mut(side).groups;
         groups.insert(index.min(groups.len()), Group::of(&[unit]));
@@ -991,6 +1033,25 @@ fn over_group(workspace: &Workspace, g: &Placed, unit: Unit, p: Pos2) -> Option<
         (p.x - g.rect.left()) / g.rect.width().max(1.0)
     };
     let edge = if can_join { BESIDE_PART } else { 0.5 };
+    let scopes = g.units.get(g.active) == Some(&Unit::Tab(Tab::Scopes));
+    if scopes && matches!(unit, Unit::Scope(_)) {
+        // The ends still put it before or after the group. A scope that is in the tab has its grip
+        // near the start, so a small slip there must not take it out.
+        let out = workspace.find(unit).is_some() || workspace.place(unit).is_some();
+        return Some(if along >= 1.0 - BESIDE_PART {
+            Target::Beside {
+                side: g.side,
+                index: g.index + 1,
+            }
+        } else if along < BESIDE_PART && out {
+            Target::Beside {
+                side: g.side,
+                index: g.index,
+            }
+        } else {
+            Target::Scopes
+        });
+    }
     let beside = if along < edge {
         Some(g.index)
     } else if along >= 1.0 - edge {

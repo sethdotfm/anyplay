@@ -1,6 +1,7 @@
 //! The SETTINGS panel of SPEC 7.12: one row for each setting, name at the left, state at the right.
 
 use crate::action::{Action, Setting};
+use crate::dock;
 use crate::labels;
 use crate::model::{
     AlphaBackground, Ballistics, CaptionColor, CaptionPosition, CaptionSettings, CaptionSize,
@@ -368,23 +369,33 @@ const PLACE_WIDTHS: [f32; 3] = [80.0; 3];
 fn workspace_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
     section(ui, width, labels::WORKSPACE);
     let h = theme::CONTROL_H_SM;
-    for unit in Unit::ALL.into_iter().filter(|u| !u.always_shown()) {
+    // A scope has a row only while it is out of the SCOPES tab, and no HIDE: the tab turns it off.
+    let out = |unit: Unit, w: &Workspace| match unit {
+        Unit::Scope(kind) => !w.in_scopes_tab(kind),
+        _ => !unit.always_shown(),
+    };
+    for unit in Unit::ALL {
+        if !out(unit, &cx.view.workspace) {
+            continue;
+        }
+        let scope = matches!(unit, Unit::Scope(_));
         row(ui, width, unit.label(), None, h, |ui| {
+            // A scope that is beside the picture is not DOCK: DOCK puts it back in the tab.
             let at = match cx.view.workspace.place(unit) {
-                None => 0,
-                Some(Place::Floating(_)) => 1,
-                Some(Place::Hidden) => 2,
+                None => (!scope).then_some(0),
+                Some(Place::Floating(_)) => Some(1),
+                Some(Place::Hidden) => Some(2),
             };
             let names = [labels::DOCK, labels::FLOAT, labels::HIDE];
-            let pressed = segments(ui.scope_id().with(("place", unit)), &names)
-                .chosen(Some(at))
-                .widths(&PLACE_WIDTHS)
+            let count = if scope { 2 } else { 3 };
+            let pressed = segments(ui.scope_id().with(("place", unit)), &names[..count])
+                .chosen(at)
+                .widths(&PLACE_WIDTHS[..count])
                 .show(ui);
-            let workspace = &mut cx.view.workspace;
-            let moved = match pressed.filter(|i| *i != at) {
-                Some(0) => workspace.dock(unit),
-                Some(1) => workspace.send_away(unit, Place::Floating(None)),
-                Some(_) => workspace.send_away(unit, Place::Hidden),
+            let moved = match pressed.filter(|i| Some(*i) != at) {
+                Some(0) => dock::put_back(cx, unit),
+                Some(1) => cx.view.workspace.send_away(unit, Place::Floating(None)),
+                Some(_) => cx.view.workspace.send_away(unit, Place::Hidden),
                 None => false,
             };
             if moved {
@@ -406,6 +417,12 @@ fn workspace_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
             .show(ui)
             .pressed
         {
+            // Each scope goes back to the tab and shows there.
+            for unit in Unit::ALL {
+                if let Unit::Scope(_) = unit {
+                    dock::put_back(cx, unit);
+                }
+            }
             cx.view.workspace = Workspace::default();
             // The chosen tab stays in front.
             cx.view.workspace.activate(Unit::Tab(cx.view.tab));
