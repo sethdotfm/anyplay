@@ -44,6 +44,9 @@ pub struct ViewState {
     pub workspace: Workspace,
     /// A unit that the pointer holds.
     pub dock_drag: Option<dock::Drag>,
+    /// The unit that was in front before the last press on a tab strip. A drag that takes the
+    /// pressed tab away puts it in front again.
+    pub front_before: Option<Unit>,
     /// The windows of the floating units.
     pub floats: dock::Floats,
     /// Where the shell drew the alarms: the minimap goes under them.
@@ -589,7 +592,12 @@ impl Shell {
         }
 
         // The other regions are disabled in the Empty state and keep their place.
-        // PANEL: timeline
+
+        // PANEL: alarm_sidebar, meters, loudness, tabs, timeline
+        // The order counts: at a fractional scale the fill of a region covers half of the line of
+        // the one before it.
+        let left = [DockSide::Left, DockSide::Top, DockSide::Bottom];
+        dock::show(ui, &mut cx, &arranged, &left);
         dock::timeline_band(ui, &mut cx, &arranged);
 
         fill(ui, regions.transport, theme::now().surface_raised);
@@ -602,8 +610,7 @@ impl Shell {
             regions.transport.right_top(),
         );
 
-        // PANEL: alarm_sidebar, meters, loudness, tabs
-        dock::show(ui, &mut cx, &arranged);
+        dock::show(ui, &mut cx, &arranged, &[DockSide::Right]);
         // Over the regions they border, under the overlays.
         if arranged.side(DockSide::Right).width() >= theme::RIGHT_COLUMN_MIN_WIDTH {
             column_handle(ui, &mut cx, &regions, window);

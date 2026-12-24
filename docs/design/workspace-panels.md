@@ -8,7 +8,7 @@ A **unit** is a part of the window that the operator can move. There are 11.
 
 | Unit | Smallest size (px) | Can hide or float |
 | --- | --- | --- |
-| ALARMS | 200 x 120 | No |
+| ALARMS | 168 x 120 | No |
 | TIMELINE | 360 x 60, always the full width of the band | No |
 | METERS | 360 x 260 | Yes |
 | LOUDNESS | 360 x 128 | Yes |

@@ -64,10 +64,10 @@ fn unit_ui(ui: &mut Ui, unit: Unit, floats: bool, rect: Rect, enabled: bool) -> 
     child
 }
 
-/// Fills the sides and draws their groups with the lines between them.
-pub fn show(ui: &mut Ui, cx: &mut Cx, arranged: &Arranged) {
+/// Fills `sides` and draws their groups with the lines between them.
+pub fn show(ui: &mut Ui, cx: &mut Cx, arranged: &Arranged, sides: &[DockSide]) {
     let enabled = cx.vm.session != Session::Empty;
-    for side in DockSide::ALL {
+    for side in sides.iter().copied() {
         let area = arranged.side(side);
         if !area.is_positive() {
             continue;
@@ -362,6 +362,13 @@ pub fn drag(ui: &mut Ui, cx: &mut Cx, arranged: &Arranged, window: Rect) {
         return;
     }
     cx.view.workspace = next;
+    if let Some(front) = cx.view.front_before.take() {
+        let w = &mut cx.view.workspace;
+        let group = |u| w.find(u).map(|(side, index, _)| (side, index));
+        if group(front) != group(unit) {
+            w.activate(front);
+        }
+    }
     if target == Target::Float {
         let origin = ui.input(|i| i.viewport().inner_rect).map(|r| r.min);
         let rect = origin.map(|o| {

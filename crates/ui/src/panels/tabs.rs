@@ -161,6 +161,7 @@ pub fn show_group(ui: &mut Ui, cx: &mut Cx, rect: Rect, units: &[Unit], active: 
         }
     }
     if let Some(pressed) = strip(ui, cx, bar(rect), units, current) {
+        cx.view.front_before = current;
         cx.view.bring_to_front(pressed);
         current = Some(pressed);
         if let Unit::Tab(tab) = pressed {

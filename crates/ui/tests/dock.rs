@@ -182,6 +182,8 @@ fn a_tab_docks_beside_the_picture_also_with_no_file() {
         drag(&mut h, from, r.picture.left_center() + vec2(20.0, 0.0));
         let found = workspace(&h).find(Unit::Tab(Tab::Captions));
         assert_eq!(found, Some((DockSide::Left, 1, 0)));
+        // The tab that was in front before the press is in front again.
+        assert!(workspace(&h).is_in_front(Unit::Tab(Tab::File)));
     }
 }
 
