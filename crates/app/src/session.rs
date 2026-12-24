@@ -213,6 +213,10 @@ pub trait Player {
         None
     }
     fn audio_command(&mut self, _cmd: AudioCmd) {}
+    /// The sound goes to mpv's null output, because no device opened.
+    fn no_audio_output(&self) -> bool {
+        false
+    }
     /// The stream time of the audio that the meters show now. Live mode ties it to the clock.
     fn audio_pts(&self) -> Option<f64> {
         None
@@ -843,6 +847,9 @@ impl Session {
     /// The meters, the loudness cells and the audio faults for the view model.
     pub fn audio_view(&mut self, limit_dbtp: f32) -> AudioView {
         let mut view = self.meters_view(limit_dbtp);
+        if self.player.as_ref().is_some_and(|p| p.no_audio_output()) {
+            view.faults.push(Fault::new(FaultKind::NoAudioOutput));
+        }
         if !self.is_live() {
             view.audio.active_track = self.tracks.pick();
             view.audio.track_choices = self

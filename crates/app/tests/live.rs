@@ -1404,3 +1404,21 @@ fn live_player_faults_are_on_the_live_clock() {
     let decode = vm.faults.iter().find(|f| f.kind == FaultKind::DecodeError);
     assert_eq!(decode.unwrap().first_time, Some(CLOCK_START));
 }
+
+/// Timecode numbers at 29.97 fps run 3.6 s an hour behind the clock.
+#[test]
+fn a_camera_shows_the_real_time_since_open() {
+    let (mut session, events, position) = metered();
+    session.open_camera();
+    session.open_camera_with(0, 2, None);
+    settle(&mut session);
+    events.borrow_mut().push(PlayerEvent::FirstFrame);
+    session.poll();
+    assert_eq!(
+        session.time.rate.map(|r| (r.num, r.den)),
+        Some((30000, 1001))
+    );
+    position.set(3601.0);
+    let vm = view_model(&mut session, false);
+    assert_eq!(vm.transport.timecode, "01:00:01");
+}

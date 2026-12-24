@@ -42,6 +42,14 @@ struct Live {
     silence: anyplay_player::stream::Silence,
 }
 
+impl Live {
+    /// Seconds since the first frame: the position of a live source.
+    fn since_first_frame(&self) -> f64 {
+        self.first_frame_at
+            .map_or(0.0, |t| t.elapsed().as_secs_f64())
+    }
+}
+
 pub struct MpvPlayer {
     core: Arc<Core>,
     window: Option<Window>,
@@ -79,6 +87,7 @@ pub struct MpvPlayer {
     /// A network stream: its protocol, and for SRT the receiver that feeds the core.
     stream: Option<Protocol>,
     srt: Option<SrtReceiver>,
+    catch_up: anyplay_player::stream::CatchUp,
     /// Deleted once the core is gone, so only a crashed run leaves it.
     mpv_log: Option<crate::crash::MpvLog>,
     /// The develop of an open photo (SPEC 4.1). Its failure is reported once.
@@ -96,6 +105,7 @@ pub struct MpvPlayer {
     captions_unread: bool,
     /// Faults from this index came during a seek, and if mpv has ended that seek.
     seek_faults: Option<(usize, bool)>,
+    null_audio_wanted: bool,
 }
 
 const MAX_FAULTS: usize = 200;
@@ -143,6 +153,15 @@ impl ReportReads {
         }
         self.settled = agree || now - since >= REPORT_SETTLE_S;
     }
+}
+
+/// The mpv properties that `read_video_info` reads.
+fn in_video_report(property: &str) -> bool {
+    property.starts_with("video-out-params/")
+        || matches!(
+            property,
+            "video-params/pixelformat" | "hwdec-current" | "video-codec"
+        )
 }
 
 fn complete(r: &VideoReport) -> bool {
@@ -325,6 +344,7 @@ impl MpvPlayer {
             live: None,
             stream: None,
             srt: None,
+            catch_up: Default::default(),
             mpv_log,
             photo: None,
             photo_failed: false,
@@ -335,6 +355,7 @@ impl MpvPlayer {
             captions_shown: false,
             captions_unread: false,
             seek_faults: None,
+            null_audio_wanted: options.null_audio(),
         })
     }
 
@@ -633,7 +654,11 @@ impl Player for MpvPlayer {
                 && self.faults.len() < MAX_FAULTS
                 && !(self.tap_settle.is_some() && matches!(f, LogFault::Decode(_)))
             {
-                let time = self.core.watched_f64("time-pos").unwrap_or(0.0).max(0.0);
+                // A live source counts from its first frame: `time-pos` is the sender's clock.
+                let time = match &self.live {
+                    Some(l) => l.since_first_frame(),
+                    None => self.core.watched_f64("time-pos").unwrap_or(0.0).max(0.0),
+                };
                 self.faults.push(match f {
                     LogFault::Read(text) => PlayerFault {
                         kind: PlayerFaultKind::Read,
@@ -647,7 +672,9 @@ impl Player for MpvPlayer {
                     },
                 });
             }
-            self.place_seek_faults(&ev);
+            if self.live.is_none() {
+                self.place_seek_faults(&ev);
+            }
             match ev {
                 Event::FileLoaded => self.tap_due = true,
                 Event::Property {
@@ -663,6 +690,14 @@ impl Player for MpvPlayer {
                         self.caption_added = None;
                         self.captions = list;
                     }
+                }
+                // A sender can change its format in one connection. Each value comes on its own, so
+                // the read after the last one is the whole new format.
+                Event::Property { ref name, .. }
+                    if self.live.is_some() && self.first_frame_sent && in_video_report(name) =>
+                {
+                    self.report = None;
+                    self.report_reads = ReportReads::default();
                 }
                 Event::Seek => {
                     settled = false;
@@ -846,6 +881,9 @@ impl Player for MpvPlayer {
     fn tick(&mut self, now: f64) -> bool {
         let playing = if self.live.is_some() {
             self.drops.track(&Watched(&self.core), self.hidden, now);
+            if self.stream.is_some() && self.first_frame_sent {
+                self.catch_up.update(&self.core);
+            }
             true
         } else {
             let _ = self.transport.tick(&*self.core, now);
@@ -882,7 +920,7 @@ impl Player for MpvPlayer {
         if let Some(l) = &self.live {
             // The readout counts the time since the first frame.
             return TransportState {
-                position: l.first_frame_at.map_or(0.0, |t| t.elapsed().as_secs_f64()),
+                position: l.since_first_frame(),
                 ..TransportState::default()
             };
         }
@@ -920,6 +958,10 @@ impl Player for MpvPlayer {
 
     fn caption_text(&self) -> Option<String> {
         anyplay_player::captions::text(&self.core)
+    }
+
+    fn no_audio_output(&self) -> bool {
+        !self.null_audio_wanted && self.core.watched_string("current-ao").as_deref() == Some("null")
     }
 
     fn audio_filter(&self) -> Option<String> {

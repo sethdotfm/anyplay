@@ -5,7 +5,7 @@
 //! changes at run time without touching the measuring stages. Channels are
 //! numbered from 1 across all tracks, as in SPEC section 6.1. Filter index `cN` is channel N+1.
 
-use crate::parse::{LoudnessSource, MAX_CHANNELS};
+use crate::parse::{END_KEY, FILL_KEY, LoudnessSource, MAX_CHANNELS};
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -130,8 +130,20 @@ pub(crate) const EBUR128: &str = "ebur128=metadata=1:peak=true";
 /// levels at 192 kHz (what its own true peak uses) give the true peak of each record.
 const EBUR128_TAP: &str = "ebur128=metadata=1,aresample=192000,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none";
 
+/// FFmpeg sends a datagram only when this many bytes have come.
+const DATAGRAM: usize = 1472;
+
+/// `ametadata` does not flush, so without more text the last records of a file stay in its buffer.
+/// Over UDP each record ends with a mark and then text that pushes the record out.
 pub(crate) fn ametadata(target: &TapTarget) -> String {
-    format!("ametadata=mode=print:file={}", target.escaped())
+    let print = format!("ametadata=mode=print:file={}", target.escaped());
+    match target {
+        TapTarget::Udp(_) => format!(
+            "ametadata=mode=add:key={END_KEY}:value=1,ametadata=mode=add:key={FILL_KEY}:value={},{print}",
+            "0".repeat(DATAGRAM)
+        ),
+        TapTarget::Path(_) => print,
+    }
 }
 
 /// A measuring stage that ends in `anullsink`. It sits on a branch, so the audible path has no
@@ -741,7 +753,8 @@ mod tests {
             .chain((1..=16).map(|n| format!("[m{n}]")))
             .collect();
         let want = format!(
-            "{ins}amerge=inputs=16,asplit[ao][t];[t]astats=metadata=1:reset=1:measure_perchannel=Peak_level+RMS_level+Flat_factor+Peak_count:measure_overall=none,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9000,anullsink"
+            "{ins}amerge=inputs=16,asplit[ao][t];[t]astats=metadata=1:reset=1:measure_perchannel=Peak_level+RMS_level+Flat_factor+Peak_count:measure_overall=none,{},anullsink",
+            ametadata(&TapTarget::Udp(9000))
         );
         assert_eq!(g.lavfi_complex, want);
         assert_eq!(g.channels, 16);
@@ -755,10 +768,13 @@ mod tests {
         let tracks = [stereo(1), surround(2), mono(3), mono(4)];
         let g = build_lavfi_complex(&tracks, &targets(4)).unwrap();
         let s = &g.lavfi_complex;
-        assert!(s.starts_with(
-            "[aid1]asplit[a1][b1];[b1]ebur128=metadata=1,aresample=192000,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9100,anullsink;\
-             [aid2]asplit[a2][b2];[b2]ebur128=metadata=1,aresample=192000,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9101,anullsink;"
-        ), "{s}");
+        let out = |port| ametadata(&TapTarget::Udp(port));
+        assert!(s.starts_with(&format!(
+            "[aid1]asplit[a1][b1];[b1]ebur128=metadata=1,aresample=192000,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,{},anullsink;\
+             [aid2]asplit[a2][b2];[b2]ebur128=metadata=1,aresample=192000,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,{},anullsink;",
+            out(9100),
+            out(9101)
+        )), "{s}");
         assert!(
             s.contains("[aid3]pan=FL|c0=c0[m3];[aid4]pan=FL|c0=c0[m4];[a1][a2][m3][m4]amerge=inputs=4,asplit[ao][t];[t]astats="),
             "{s}"
@@ -952,7 +968,10 @@ mod tests {
         assert_eq!(af_string(&m, 16, None), "lavfi=[pan=stereo|c0=c0|c1=c1]");
         assert_eq!(
             af_string(&m, 16, Some(&TapTarget::Udp(9200))),
-            "lavfi=[asplit[a][b];[b]pan=stereo|c0=c0|c1=c1,ebur128=metadata=1,aresample=192000,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,ametadata=mode=print:file=udp\\\\://127.0.0.1\\\\:9200,anullsink;[a]anull],lavfi=[pan=stereo|c0=c0|c1=c1]"
+            format!(
+                "lavfi=[asplit[a][b];[b]pan=stereo|c0=c0|c1=c1,ebur128=metadata=1,aresample=192000,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,{},anullsink;[a]anull],lavfi=[pan=stereo|c0=c0|c1=c1]",
+                ametadata(&TapTarget::Udp(9200))
+            )
         );
         // Solo and mute change what is heard, not what is measured.
         let m = monitor((3, 4), &[7], &[3]);
@@ -983,6 +1002,18 @@ mod tests {
         assert_eq!(loudness_source((0, 1), &tracks), LoudnessSource::Pair);
         // One channel on both outputs inside a stereo track still selects the track.
         assert_eq!(loudness_source((2, 2), &tracks), LoudnessSource::Track(0));
+    }
+
+    #[test]
+    fn a_datagram_record_ends_with_a_mark_and_a_file_record_does_not() {
+        let udp = ametadata(&TapTarget::Udp(9123));
+        let (end, fill) = (udp.find(END_KEY).unwrap(), udp.find(FILL_KEY).unwrap());
+        assert!(end < fill && fill < udp.find("mode=print").unwrap());
+        assert!(udp.ends_with("mode=print:file=udp\\\\://127.0.0.1\\\\:9123"));
+        assert_eq!(
+            ametadata(&TapTarget::Path("a.txt".into())),
+            "ametadata=mode=print:file=a.txt"
+        );
     }
 
     #[test]

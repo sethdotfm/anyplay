@@ -529,3 +529,13 @@ fn a_reconnect_keeps_the_zoom_and_a_new_open_resets_it() {
     assert_ne!(new.open_count, vm.open_count);
     assert_eq!(r.framing.borrow().len(), 2);
 }
+
+/// A stream gives no frame rate, and the time since open does not need one.
+#[test]
+fn a_stream_shows_its_time_since_open() {
+    let mut r = rig(None);
+    r.session.open_stream(srt_with_passphrase());
+    r.send(PlayerEvent::FirstFrame);
+    let vm = view_model(&mut r.session, false);
+    assert_eq!(vm.transport.timecode, "00:00:00");
+}
