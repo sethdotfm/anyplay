@@ -61,6 +61,8 @@ pub struct PacketLine {
     pub pos: Option<u64>,
     pub keyframe: bool,
     pub corrupt: bool,
+    /// Outside the edit list: the decoder needs it, and its frame does not show.
+    pub discard: bool,
 }
 
 fn optional_secs(field: &str) -> Option<f64> {
@@ -98,6 +100,7 @@ pub fn parse_packet_line(line: &str) -> Option<PacketLine> {
         pos: f[6].parse().ok(),
         keyframe: f[7].contains('K'),
         corrupt: f[7].contains('C'),
+        discard: f[7].contains('D'),
     })
 }
 
@@ -344,7 +347,7 @@ impl PacketScanner {
             if let Some(n) = &mut st.since_keyframe {
                 *n += 1;
             }
-            if !p.corrupt {
+            if !p.corrupt && !p.discard {
                 st.frames += 1;
                 // AVI has no presentation times, and its decode times are in display order.
                 match p.pts_secs.or(p.dts_secs) {

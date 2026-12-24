@@ -807,3 +807,21 @@ fn one_packet_with_a_wrong_time_does_not_fill_the_memory() {
     let mean = scan.tracks[0].bitrate.unwrap().mean_bps;
     assert!((mean - 220_000.0).abs() < 1.0, "{mean}");
 }
+
+#[test]
+fn packets_that_an_edit_list_discards_are_not_frames() {
+    // ffprobe marks a packet before the edit list with D. The decoder needs it and drops it.
+    let mut text = String::new();
+    for i in 0..15 {
+        text += &video_line(f64::from(i) / 25.0 - 0.6, 1000, "_D_");
+        text.push('\n');
+    }
+    for i in 0..85 {
+        text += &video_line(f64::from(i) / 25.0, 1000, "___");
+        text.push('\n');
+    }
+    let scan = scan_text(&text);
+    let v = video_of(&scan);
+    assert_eq!(v.frame_count, 85);
+    assert_eq!(frame_number_at(&v.frame_times, 0.0), Some(0));
+}
