@@ -5,7 +5,7 @@
 **The run is not complete.** The long group on macOS is not green, so I did not merge the main part.
 
 - **#313**, the draft into `main`, is open. It holds only the license, the documentation site with F1, and two fixes. It does not have the label `long` yet, and its long group did not run.
-- **#291**, into the integration branch, holds all the rest. It is reviewed and waits for its long group on macOS. On its last commit, e6f77bb, these are green: the fast group on macOS, Windows and Linux, the long group on Windows (292 passed, 0 failed) and the Windows package. The macOS native build, long group and package were not finished at 16:40 UTC.
+- **#291**, into the integration branch, holds all the rest. It is reviewed and waits for its long group on macOS. On its last commit, e6f77bb, these are green: the fast group on macOS, Windows and Linux, the native libraries on macOS and Windows, the long group on Windows (292 passed, 0 failed) and the Windows package. The macOS long group started at 16:43 UTC and ends after the deadline, at about 17:15 UTC. The macOS package waits for a runner. If both are green, #291 can merge.
 - The two causes of the delay: GitHub gave few macOS runners, and the first macOS long group with all parts together (14:30 UTC) found real failures.
 
 ## Get the Mac package
@@ -82,17 +82,17 @@ The packages are from commit b70d1be of #291. The commits after it are not in th
 
 | Issue | Stream | State | Pull request or commit |
 |---|---|---|---|
-| #177 | playback | in PR 291, not merged | PR 190 reviewed |
+| #177 | playback | in PR 291, not merged | PR 190 |
 | #178 | playback | deferred | PR 264 is in PR 291, and commit 399 takes the ring out; PR 314 brings it back: two long tests fail with it on machines with no hardware decode |
 | #184 | license | merged | PR 189 merged. The -Dgpl=false trial comes last |
-| #176 | linux | in PR 291, not merged | PR 194 reviewed |
+| #176 | linux | in PR 291, not merged | PR 194 |
 | #179 | ui | in PR 291, not merged | PR 191 reviewed |
 | #149 | ui | in PR 291, not merged | PR 292 is reviewed; its author ran the long group on Linux: 195 passed, 10 failed, each explained |
 | #169 | panels | in PR 291, not merged | PR 234 reviewed. Follow-ups in #266 |
 | #180 | site | merged | PR 193 merged. Owner: SPEC 6.2 and the code disagree on the TRUE PEAK limit |
 | #181 | site | in PR 291, not merged | PR 192 reviewed; the MIT license and page.html are in |
-| #182 | plugins | merged | PR 2 of anyplay-decklink is open, CI run green; the SDK build and a real card are not proven |
-| #183 | plugins | merged | PR 2 of anyplay-ndi is open, CI run green; the SDK build is not proven |
+| #182 | plugins | done, pull request open for review | PR 2 of anyplay-decklink is open, CI run green; the SDK build and a real card are not proven |
+| #183 | plugins | done, pull request open for review | PR 2 of anyplay-ndi is open, CI run green; the SDK build is not proven |
 | #185 | quality | merged | report only; closing summary posted |
 | #186 | quality | merged | report complete; its PRs are in PR 291 |
 | #187 | quality | in PR 291, not merged | PR 301 and PR 302 |
