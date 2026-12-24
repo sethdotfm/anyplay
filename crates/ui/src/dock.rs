@@ -25,11 +25,18 @@ pub struct Drag {
     pub unit: Unit,
     /// Kept, because the pointer has no position while it is outside the window on some systems.
     pub pointer: Pos2,
+    /// The pointer let go. The drop waits one frame, so the main window gets its arrow cursor
+    /// back before a new window opens under the pointer and takes the pointer away from it.
+    pub released: bool,
 }
 
 impl Drag {
     pub fn new(unit: Unit, pointer: Pos2) -> Self {
-        Self { unit, pointer }
+        Self {
+            unit,
+            pointer,
+            released: false,
+        }
     }
 }
 
@@ -170,7 +177,8 @@ pub fn grip(ui: &mut Ui, cx: &mut Cx, unit: Unit, rect: Rect) {
     if !(near || held || response.hovered()) {
         return;
     }
-    let ink = if response.hovered() || held {
+    // Not `hovered`: egui keeps that on the dragged widget wherever the pointer goes.
+    let ink = if response.contains_pointer() || held {
         ui.ctx().set_cursor_icon(CursorIcon::Grab);
         theme::now().text
     } else {
@@ -338,18 +346,30 @@ pub fn drag(ui: &mut Ui, cx: &mut Cx, arranged: &Arranged, window: Rect) {
     let Some(mut drag) = cx.view.dock_drag else {
         return;
     };
-    let (down, latest) = ui.input(|i| (i.pointer.primary_down(), i.pointer.latest_pos()));
-    if let Some(p) = latest {
-        drag.pointer = p;
+    let drop = drag.released;
+    if !drop {
+        let (down, latest) = ui.input(|i| (i.pointer.primary_down(), i.pointer.latest_pos()));
+        drag.pointer = latest.unwrap_or(drag.pointer);
+        drag.released = !down;
     }
-    cx.view.dock_drag = down.then_some(drag);
-    let Drag { unit, pointer } = drag;
+    cx.view.dock_drag = (!drop).then_some(drag);
+    let Drag { unit, pointer, .. } = drag;
+    // The closed hand only inside the window: macOS leaves it there when the drag ends outside,
+    // and egui cannot set a cursor without the pointer.
+    let held = !drag.released && window.contains(pointer);
+    ui.ctx().set_cursor_icon(if held {
+        CursorIcon::Grabbing
+    } else {
+        CursorIcon::Default
+    });
     let plan = target_at(&cx.view.workspace, arranged, window, unit, pointer)
         .and_then(|t| after(cx, window, unit, t).map(|(w, a)| (t, w, a)));
-    if down {
-        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+    if !drop {
         if let Some((target, _, next)) = &plan {
             preview(ui, arranged, next, window, &drag, *target);
+        }
+        if drag.released {
+            ui.ctx().request_repaint();
         }
         return;
     }

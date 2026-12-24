@@ -54,7 +54,7 @@ The operator drags a tab, or the grip of a unit with no strip. The grip is six p
 | The middle of a group | Joins the group as its last tab |
 | The first or last 25% of a group | A group of its own before or after it |
 
-While the drag runs, an outline with the name of the unit shows the exact area that it gets. If a unit would go under its smallest size, the outline is grey with NO ROOM and the drop does nothing. Escape stops the drag.
+While the drag runs, an outline with the name of the unit shows the exact area that it gets. It drops one frame after the release, so the main window gets its arrow cursor back before a new window can open under the pointer. If a unit would go under its smallest size, the outline is grey with NO ROOM and the drop does nothing. Escape stops the drag.
 
 ## Floating windows
 

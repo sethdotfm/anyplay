@@ -7,7 +7,7 @@ use anyplay_ui::panels::tabs;
 use anyplay_ui::shell::{Output, Shell, scopes_wanted};
 use anyplay_ui::workspace::{DockSide, Place, Target, Unit, Workspace};
 use anyplay_ui::{fonts, labels, testing, theme};
-use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
+use egui::{CursorIcon, Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::{Harness, kittest::Queryable};
 
 struct App {
@@ -464,4 +464,67 @@ fn fullscreen_hides_its_meters_while_they_float() {
         h.run_steps(8);
         assert_eq!(overlay(&h).is_some(), shown, "{place:?}");
     }
+}
+
+fn cursor(h: &Harness<App>) -> CursorIcon {
+    h.output().platform_output.cursor_icon
+}
+
+/// The closed hand shows only during a drag inside the window, and the unit gets its window one
+/// frame after the release: the main window can still set its cursor then.
+#[test]
+fn the_cursor_comes_back_before_a_window_opens() {
+    let mut h = harness(testing::normal_file());
+    let r = regions(&h);
+    let from = grip(&h, Unit::Meters, r.meters);
+    let to = r.picture.center();
+    hold(&mut h, from, to);
+    assert_eq!(cursor(&h), CursorIcon::Grabbing);
+    button(&mut h, to, false);
+    assert_eq!(cursor(&h), CursorIcon::Default);
+    assert!(!workspace(&h).is_floating(Unit::Meters));
+    h.step();
+    assert!(workspace(&h).is_floating(Unit::Meters));
+    assert_eq!(cursor(&h), CursorIcon::Default);
+
+    // A tab, the same way. The test backend draws the window of METERS over the picture.
+    h.state_mut().shell.view.workspace.dock(Unit::Meters);
+    h.run_steps(2);
+    let p = tab_cell(&h, Tab::Color);
+    hold(&mut h, p, to);
+    assert_eq!(cursor(&h), CursorIcon::Grabbing);
+    button(&mut h, to, false);
+    assert_eq!(cursor(&h), CursorIcon::Default);
+}
+
+#[test]
+fn the_cursor_is_an_arrow_outside_the_window_and_after_escape() {
+    let mut h = harness(testing::normal_file());
+    let r = regions(&h);
+    let from = grip(&h, Unit::Meters, r.meters);
+    let outside = egui::pos2(SIZE[0] + 100.0, 200.0);
+    hold(&mut h, from, outside);
+    assert_eq!(cursor(&h), CursorIcon::Default);
+    button(&mut h, outside, false);
+    assert_eq!(cursor(&h), CursorIcon::Default);
+    h.run_steps(2);
+    assert!(workspace(&h).is_floating(Unit::Meters));
+    h.state_mut().shell.view.workspace.dock(Unit::Meters);
+    h.run_steps(2);
+
+    let from = grip(&h, Unit::Loudness, regions(&h).loudness);
+    let to = r.picture.center();
+    hold(&mut h, from, to);
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert_eq!(h.state().shell.view.dock_drag, None);
+    assert_ne!(cursor(&h), CursorIcon::Grabbing);
+    button(&mut h, to, false);
+    h.run_steps(2);
+    // The picture has its own hand under the pointer.
+    assert!(!matches!(
+        cursor(&h),
+        CursorIcon::Grab | CursorIcon::Grabbing
+    ));
+    assert!(!workspace(&h).is_floating(Unit::Loudness));
 }
