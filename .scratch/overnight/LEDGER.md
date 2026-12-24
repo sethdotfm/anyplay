@@ -17,10 +17,10 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #181 | site | running | claude/gallant-wright-n67n42 | PR 192 is open; reviewed; the MIT license and page.html are in |
 | #182 | plugins | running |  | in sethdotfm/anyplay-decklink |
 | #183 | plugins | running |  | in sethdotfm/anyplay-ndi |
-| #185 | quality | running |  | report only |
+| #185 | quality | merged |  | report only; closing summary posted |
 | #186 | quality | running |  |  |
 | #187 | quality | running |  |  |
-| #188 | quality | running |  | subagent of the orchestrator, on a local merge of the open PRs |
+| #188 | quality | merged |  | report posted; gaps are #283 to #290 |
 | #137 | none | deferred |  | needs a trace from a Windows PC |
 | #140 | none | deferred |  | needs a NotchLC alpha sample that is not client media |
 | #127 | none | deferred |  | release needs the SDK and a check of its license terms |
@@ -61,7 +61,7 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #232 | findings | running | claude/overnight-fixes | fixed locally as commit 240, goes into the one fixes PR after the rows that it builds on |
 | #228 | findings | merged | claude/brave-volta-lj7deg-231 | PR 237 merged |
 | #223 | findings | running | claude/overnight-fixes | fixed locally as commit 209,243, goes into the one fixes PR after the rows that it builds on |
-| #229 | findings | running |  | security, given to the session of #185 and #186, commit 216 |
+| #229 | findings | running | claude/brave-volta-lj7deg-b2 | PR 282 has the log part; the rest waits for the owner |
 | #225 | findings | running | claude/overnight-fixes | fixed locally as commit 242, goes into the one fixes PR |
 | #226 | findings | running | claude/overnight-fix-f | fixer F, commit 244 |
 | #227 | findings | running | claude/overnight-fix-f | fixer F, commit 245 |
@@ -96,3 +96,24 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #261 | findings | deferred |  | P3: a list of small faults, many only by reading |
 | #262 | findings | deferred |  | P3: a list of small faults, many only by reading |
 | #263 | findings | deferred |  | P3: suspicions, none proven |
+| #268 | findings | running | claude/overnight-fix-i | fixer I, commit 257 |
+| #269 | findings | running | claude/overnight-fix-i | fixer I, commit 258 |
+| #270 | findings | running | claude/overnight-fix-i | fixer I, commit 259 |
+| #276 | findings | running | claude/overnight-fix-i | fixer I, commit 260 |
+| #280 | findings | running | claude/overnight-fix-i | fixer I, commit 261 |
+| #281 | findings | running | claude/overnight-fix-i | fixer I, commit 262 |
+| #275 | findings | running | claude/overnight-fix-i | fixer I, commit 263 |
+| #271 | findings | running | claude/overnight-fix-i | fixer I, commit 264 |
+| #272 | findings | running | claude/overnight-fix-j | fixer J, commit 265 |
+| #273 | findings | running | claude/overnight-fix-j | fixer J, commit 266 |
+| #274 | findings | running | claude/overnight-fix-j | fixer J, commit 267 |
+| #278 | findings | running | claude/overnight-fix-j | fixer J, commit 268 |
+| #279 | findings | running | claude/overnight-fix-j | fixer J, commit 269 |
+| #277 | findings | running | claude/brave-volta-lj7deg-b2 | PR 282 |
+| #283 | findings | todo |  | fixer after the running ones |
+| #284 | findings | todo |  | confirmed by the orchestrator; fixer next |
+| #285 | findings | deferred |  | SPEC must say which channels |
+| #286 | findings | running | claude/overnight-fix-i | with #270 and #276 |
+| #287 | findings | todo |  |  |
+| #289 | findings | deferred |  | new message, design |
+| #290 | findings | deferred |  | small points for the owner |
