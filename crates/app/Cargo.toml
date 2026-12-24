@@ -58,6 +58,13 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = "0.3"
 
+# Linux is experimental. X11 is the one window system: it runs under Xvfb and, through XWayland,
+# on a Wayland desktop. GTK draws the open dialog with no desktop service behind it. Neither
+# feature reaches the macOS and Windows builds.
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["x11"] }
+rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
+
 # The local time of day for the live clock. Already in the tree through eframe.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -1,5 +1,5 @@
-# Pinned native dependencies. deps/build-macos.sh and deps/build-windows.sh read this file
-# (python3 tomllib); xtask/src/deps.rs reads [prebuilt] and [output]. Update a version and its
+# Pinned native dependencies. deps/build-macos.sh, deps/build-windows.sh and deps/build-linux.sh
+# read this file (python3 tomllib); xtask/src/deps.rs reads [prebuilt] and [output]. Update a version and its
 # sha256 together. Every source comes from the project's own upstream.
 #
 # Measured output sizes: see [output].
@@ -74,6 +74,9 @@ configure_windows = [
   "--enable-indev=dshow",
   "--enable-schannel",
 ]
+# Linux is experimental (deps/build-linux.sh): no camera input and no hardware decode. TLS comes
+# from the mbedTLS that libsrt uses, which needs FFmpeg's version3 switch (LGPL-3.0 or later).
+configure_linux = ["--enable-mbedtls", "--enable-version3"]
 
 [mpv]
 version = "0.42.0"
@@ -118,6 +121,8 @@ meson_windows = [
   "-Dwasapi=enabled",
   "-Dwin32-threads=enabled",
 ]
+# plain-gl is the OpenGL render API with no window system of its own.
+meson_linux = ["-Dplain-gl=enabled", "-Dpulse=enabled", "-Dalsa=enabled"]
 
 [libplacebo]
 version = "7.387.0"
@@ -243,6 +248,7 @@ sha256 = "2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc"
 configure = ["--disable-shared", "--enable-static", "--disable-fontconfig", "--disable-libunibreak"]
 configure_macos = ["--enable-coretext"]
 configure_windows = ["--enable-directwrite"]
+configure_linux = ["--enable-fontconfig"]
 
 [zlib]
 # Windows only. macOS uses the system zlib.
@@ -259,6 +265,8 @@ sha256 = "18ff5504fa9cc8a2b1f3591180d90ead16c8a2ea78e530523b46eab70e1ca6b9"
 version = "2.15.0"
 url = "https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz"
 sha256 = "93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5"
+# Savannah sends each download to a random mirror host, which a cloud session cannot allow by name.
+mirror = "https://downloads.sourceforge.net/project/freetype/freetype2/2.15.0/freetype-2.15.0.tar.xz"
 
 [harfbuzz]
 version = "15.2.0"

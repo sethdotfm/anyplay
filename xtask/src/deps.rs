@@ -1,7 +1,8 @@
 //! `cargo xtask deps`: put the pinned FFmpeg and libmpv into `target/deps/<platform>`.
 //! Pins live in `deps/versions.toml`. The default downloads the prebuilt archive that the
 //! deps workflow published; `--build` (and macOS before an archive is pinned) runs
-//! `deps/build-macos.sh`. Windows is cross-built by `deps/build-windows.sh` on macOS or Linux.
+//! `deps/build-macos.sh`. Linux always builds, with `deps/build-linux.sh`. Windows is cross-built
+//! by `deps/build-windows.sh` on macOS or Linux.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,6 +26,7 @@ fn platform_for(arch: &str, os: &str) -> Option<String> {
         ("macos", "aarch64" | "arm64") => Some("macos-arm64".into()),
         ("macos", "x86_64") => Some("macos-x86_64".into()),
         ("windows", "x86_64") => Some("windows-x64".into()),
+        ("linux", "x86_64") => Some("linux-x64".into()),
         _ => None,
     }
 }
@@ -48,6 +50,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
         (_, _) if platform.starts_with("macos-") => {
             run_script("build-macos.sh", platform.trim_start_matches("macos-"))?
+        }
+        (_, _) if platform.starts_with("linux-") => {
+            run_script("build-linux.sh", platform.trim_start_matches("linux-"))?
         }
         (true, _) => {
             return Err("Windows deps are cross-built on macOS or Linux with \
@@ -610,7 +615,7 @@ mod tests {
         assert!(decoder_names(" V..... = Video\n V....D dnxhd x\n").is_empty());
     }
 
-    /// The bundled ffmpeg of this host. Linux has no pinned build, so the test reports a skip.
+    /// The bundled ffmpeg of this host. A host with no pinned build reports a skip.
     #[test]
     #[ignore = "long"]
     fn pinned_ffmpeg_has_dnxhd() {
@@ -757,7 +762,7 @@ mod tests {
     }
 
     #[test]
-    fn platform_names_cover_only_macos_for_now() {
+    fn platform_names_cover_macos_windows_and_linux_x64() {
         assert_eq!(
             platform_for("aarch64", "macos").as_deref(),
             Some("macos-arm64")
@@ -769,6 +774,10 @@ mod tests {
         assert_eq!(
             platform_for("x86_64", "windows").as_deref(),
             Some("windows-x64")
+        );
+        assert_eq!(
+            platform_for("x86_64", "linux").as_deref(),
+            Some("linux-x64")
         );
         assert_eq!(platform_for("aarch64", "linux"), None);
     }
