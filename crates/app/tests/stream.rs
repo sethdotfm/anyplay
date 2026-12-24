@@ -2,6 +2,7 @@
 
 use anyplay_app::app::view_model;
 use anyplay_app::audio::{AudioCmd, LiveClock, TimeOfDay};
+use anyplay_app::faults::{PlayerFault, PlayerFaultKind};
 use anyplay_app::session::{LiveState, PictureInfo, Player, PlayerEvent, Session, State};
 use anyplay_app::settings::{Persist, Store};
 use anyplay_app::stream::StreamStats;
@@ -80,7 +81,19 @@ struct Fake {
     stats: Option<StreamStats>,
 }
 
+/// The fourth player has it at its first frame.
+fn decode_fault() -> PlayerFault {
+    PlayerFault {
+        kind: PlayerFaultKind::Decode,
+        time: 0.0,
+        text: "Error while decoding frame!".into(),
+    }
+}
+
 impl Player for Fake {
+    fn faults(&self) -> Vec<PlayerFault> {
+        Vec::from_iter((self.id == 3).then(decode_fault))
+    }
     fn load(&mut self, _: &Path) -> Result<(), String> {
         Ok(())
     }
@@ -272,6 +285,49 @@ fn no_signal_uses_the_live_clock() {
         .expect("NO SIGNAL");
     assert_eq!(e.start, 50_030.5);
     assert_eq!(e.kind.level(), anyplay_ui::model::Level::Warning);
+}
+
+#[test]
+fn stream_events_stay_in_order_after_midnight() {
+    let mut r = rig(None);
+    let t0 = Instant::now();
+    r.at(86_000.0);
+    r.session.open_stream(srt_with_passphrase());
+    r.send(PlayerEvent::FirstFrame);
+    // One dropout in the evening, one across midnight, one in the morning.
+    for (i, (lost, back)) in [(86_300.0, 86_310.0), (86_398.0, 5.0), (60.0, 70.0)]
+        .into_iter()
+        .enumerate()
+    {
+        r.at(lost);
+        r.send(PlayerEvent::LiveFailed(LiveError::CameraDisconnected));
+        r.at(back);
+        r.session
+            .poll_stream(t0 + Duration::from_secs(10 * (i as u64 + 1)));
+        r.send(PlayerEvent::FirstFrame);
+    }
+    let vm = view_model(&mut r.session, false);
+    let time = |t| anyplay_ui::panels::timeline::timecode_at(&vm.transport, t);
+    let ranges: Vec<_> = vm
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::StreamNoSignal)
+        .map(|e| (time(e.start), time(e.end.unwrap())))
+        .collect();
+    let want = [
+        ("23:58:20", "23:58:30"),
+        ("23:59:58", "00:00:05"),
+        ("00:01:00", "00:01:10"),
+    ];
+    assert_eq!(ranges, want.map(|(a, b)| (a.to_owned(), b.to_owned())));
+    // The sidebar names the first one.
+    let entries = anyplay_ui::panels::alarm_sidebar::entries(&vm);
+    let entry = entries.iter().find(|e| e.kind == labels::NO_SIGNAL);
+    assert_eq!(entry.unwrap().first.map(time).as_deref(), Some("23:58:20"));
+    // The last player has a fault, which comes after them all.
+    let last = vm.events.last().unwrap();
+    assert_eq!(last.kind, EventKind::DecodeError);
+    assert_eq!(time(last.start), "00:01:10");
 }
 
 #[test]

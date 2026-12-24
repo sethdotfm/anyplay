@@ -325,6 +325,8 @@ struct LiveCtx {
     clock: LiveClock,
     /// The open network stream, across its reconnects.
     stream: Option<StreamCtx>,
+    /// The time of day of OPEN STREAM, and when that was.
+    stream_opened: Option<(f64, Instant)>,
     stream_factory: Option<StreamFactory>,
 }
 
@@ -530,6 +532,7 @@ impl Session {
                 video_fault: None,
                 clock: LiveClock::system(),
                 stream: None,
+                stream_opened: None,
                 stream_factory: None,
             },
             slow_decode: None,
@@ -1145,9 +1148,11 @@ impl Session {
                     (PlayerEvent::FirstFrame, LiveState::Opening) => {
                         self.first_frame = self.opened_at.map(|t| t.elapsed());
                         // The player position counts from this frame, so the clock does.
-                        self.live.clock.start(None);
-                        self.state = State::Live(LiveState::Ready);
                         let clock = self.stream_clock();
+                        self.live
+                            .clock
+                            .start(self.live.stream.is_some().then_some(clock));
+                        self.state = State::Live(LiveState::Ready);
                         if let Some(s) = self.live.stream.as_mut() {
                             s.playing(clock);
                         }
@@ -2117,6 +2122,7 @@ impl Session {
         self.live.current = None;
         self.live.video_fault = None;
         self.live.stream = Some(StreamCtx::new(spec));
+        self.live.stream_opened = Some((self.live.clock.time_of_day(), Instant::now()));
         self.connect_stream(Instant::now());
     }
 
@@ -2156,9 +2162,16 @@ impl Session {
     }
 
     /// The live clock now. A stream carries no timecode, so its clock is the time of day,
-    /// with or without a picture.
+    /// with or without a picture. It counts on past 24 h, so the events of the next day sort
+    /// after those of the evening; the text of a live time wraps at midnight.
     fn stream_clock(&self) -> f64 {
-        self.live.clock.time_of_day()
+        const DAY_S: f64 = 86_400.0;
+        let day = self.live.clock.time_of_day();
+        // Rounded, so a clock change of some hours does not count as a day.
+        let days = self.live.stream_opened.map_or(0.0, |(from, at)| {
+            ((from + at.elapsed().as_secs_f64() - day) / DAY_S).round()
+        });
+        day + days * DAY_S
     }
 
     /// Starts the next try when it is due, and reads the stream's numbers. Returns true when
