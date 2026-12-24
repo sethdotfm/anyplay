@@ -63,13 +63,16 @@ fn play(parts: Vec<(Vec<u8>, usize)>, seconds: u64, mut see: impl FnMut(&mut Ses
     );
     let mut pipe = tx.0.stdin.take().unwrap();
     let feed = std::thread::spawn(move || {
+        // A sleep on a busy macOS runner takes much longer than asked, so each part has its due time.
+        let mut due = Instant::now();
         for (data, seconds) in parts {
             let step = data.len().div_ceil(seconds * 50);
             for part in data.chunks(step) {
                 if pipe.write_all(part).is_err() {
                     return;
                 }
-                std::thread::sleep(Duration::from_millis(20));
+                due += Duration::from_millis(20);
+                std::thread::sleep(due.saturating_duration_since(Instant::now()));
             }
         }
     });
