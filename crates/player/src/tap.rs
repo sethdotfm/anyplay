@@ -461,7 +461,7 @@ impl TapSession {
             discarded: 0,
             min_pts_since_seek: None,
         };
-        core.set_property("lavfi-complex", &session.graph.lavfi_complex)?;
+        set_graph(core, &session.graph.lavfi_complex)?;
         session.apply_monitor(core)?;
         Ok(session)
     }
@@ -758,9 +758,21 @@ impl TapSession {
     /// Stops the readers and clears the graph in mpv. Dropping the session stops the readers
     /// only: use this when the core goes on to play another file.
     pub fn detach(self, core: &Core) -> Result<(), Error> {
-        core.set_property("lavfi-complex", "")?;
+        set_graph(core, "")?;
         core.command(&["af", "clr", ""])
     }
+}
+
+/// mpv stops the read of every caption track when the graph changes, and `sid` keeps its value.
+/// Only a change of `sid` starts it again. Async, as mpv can hold a call for 200 ms here.
+fn set_graph(core: &Core, graph: &str) -> Result<(), Error> {
+    let sid = core.property_string("sid");
+    core.set_property("lavfi-complex", graph)?;
+    if let Some(sid) = sid.filter(|s| s != "no" && s != "auto") {
+        core.command_async(&["set", "sid", "no"])?;
+        core.command_async(&["set", "sid", &sid])?;
+    }
+    Ok(())
 }
 
 /// The audio position in the time base of the tap, from mpv.

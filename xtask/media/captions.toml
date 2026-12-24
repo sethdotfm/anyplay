@@ -149,3 +149,36 @@ args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv
 [[file.subtitle]]
 file = "caption_late.srt"
 language = "eng"
+
+# With sound, so the audio tap runs. The second cue is far from the start: mpv has not read it
+# when the tap starts.
+[[file]]
+name = "caption_far_cues.srt"
+video = false
+content = """1
+00:00:01,000 --> 00:00:03,000
+NEAR CUE
+
+2
+00:00:25,000 --> 00:00:28,000
+FAR CUE
+"""
+
+[[file]]
+name = "captions_sound.mkv"
+video_size = "640x360"
+duration_s = 30.0
+args = ["-c:v", "libx264", "-preset", "veryfast", "-b:v", "3M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-c:s", "srt"]
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 1000.0, level_dbfs = -20.0, count = 2 }]
+
+[[file.track]]
+layout = "stereo"
+channels = [{ freq = 500.0, level_dbfs = -20.0, count = 2 }]
+
+[[file.subtitle]]
+file = "caption_far_cues.srt"
+language = "eng"
+default = true

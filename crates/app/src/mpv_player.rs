@@ -384,6 +384,8 @@ impl MpvPlayer {
             t.set_ballistics(self.ballistics);
         }
         self.tapped = tracks.to_vec();
+        // The new graph selected the caption track again.
+        self.captions_unread |= self.caption_sid.is_some();
         self.sync_audio();
         self.restart_decoding();
     }

@@ -534,6 +534,42 @@ fn a_sidecar_loads_with_its_file() {
     s.wait_released(std::time::Duration::from_secs(2));
 }
 
+/// Polls as the window does, which picks the caption track in its first pass, until `cue` shows.
+fn poll_until_cue(s: &mut Session, what: &str, cue: &str) {
+    let t0 = Instant::now();
+    while s.caption_text().as_deref() != Some(cue) {
+        assert!(t0.elapsed() < Duration::from_secs(10), "timed out: {what}");
+        s.poll();
+        let _ = s.caption_view(&|t| t.to_string());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+#[ignore = "long"]
+fn captions_stay_on_when_the_audio_tap_starts() {
+    let mut s = real_session();
+    s.open(&media("captions_sound.mkv"));
+    let t0 = Instant::now();
+    // The tap starts some moments after the first frame, with the caption track on.
+    while t0.elapsed() < Duration::from_secs(2) {
+        s.poll();
+        let _ = s.caption_view(&|t| t.to_string());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    s.command(Cmd::SeekTo(26.0), t0.elapsed().as_secs_f64());
+    poll_until_cue(&mut s, "a cue after the tap started", "FAR CUE");
+    // A change of the audio track starts the tap again, here while paused in a cue.
+    s.command(Cmd::SeekTo(2.0), t0.elapsed().as_secs_f64());
+    poll_until_cue(&mut s, "the first cue", "NEAR CUE");
+    s.pick_audio_track(anyplay_ui::model::ActiveTrack::Track(1))
+        .unwrap();
+    s.command(Cmd::SeekTo(26.0), t0.elapsed().as_secs_f64());
+    poll_until_cue(&mut s, "a cue after a new audio track", "FAR CUE");
+    s.close();
+    s.wait_released(Duration::from_secs(2));
+}
+
 #[test]
 #[ignore = "long"]
 fn a_track_picked_while_paused_in_a_cue_shows_at_once() {
