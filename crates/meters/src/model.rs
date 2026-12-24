@@ -398,6 +398,16 @@ impl MeterModel {
         }
     }
 
+    /// Empties the bars and the hold marks: a stopped file moved, and nothing makes them fall.
+    pub fn clear_bars(&mut self) {
+        for c in &mut self.channels {
+            c.peak_bar_db = f32::NEG_INFINITY;
+            c.meter.bar_db = f32::NEG_INFINITY;
+            c.meter.rms_db = f32::NEG_INFINITY;
+            c.meter.hold_db = f32::NEG_INFINITY;
+        }
+    }
+
     /// Every fault range since the last reset, earliest start first. Ranges that are still
     /// active have no end.
     pub fn events(&self) -> Vec<MeterEvent> {

@@ -705,6 +705,11 @@ impl TapSession {
             && self.place.since.is_none_or(|s| now - s < WAIT_S)
     }
 
+    /// Takes the bars of the old place away. While a file plays they fall by themselves.
+    pub fn clear_bars(&mut self) {
+        self.model.clear_bars();
+    }
+
     /// How the bars move. Hold, clip and the loudness do not change.
     pub fn set_ballistics(&mut self, ballistics: anyplay_meters::model::Ballistics) {
         self.model.set_ballistics(ballistics);

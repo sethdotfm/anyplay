@@ -552,6 +552,7 @@ impl Player for MpvPlayer {
             out.push(PlayerEvent::LoadFailed(reason));
         }
         let now = self.t0.elapsed().as_secs_f64();
+        let mut settled = false;
         while let Some(ev) = self.core.next_event(Duration::ZERO) {
             if self.live.is_none() {
                 // FileLoaded reads `container-fps`, which blocks until the first frame is drawn.
@@ -632,12 +633,14 @@ impl Player for MpvPlayer {
                         self.captions = list;
                     }
                 }
-                Event::PlaybackRestart => {
-                    // A seek settled: frames of the old position are stale.
-                    let pts = watched_audio_position(&self.core).unwrap_or(0.0);
+                Event::Seek => {
+                    settled = false;
                     if let Some(t) = self.tap.as_mut() {
-                        t.seek(pts);
+                        t.seek_begins();
                     }
+                }
+                Event::PlaybackRestart => {
+                    settled = true;
                     // mpv sends it after the first frame of a load that starts paused.
                     if self.tap_due {
                         self.tap_due = false;
@@ -674,6 +677,14 @@ impl Player for MpvPlayer {
                     out.push(PlayerEvent::PlaybackFailed(reason))
                 }
                 _ => {}
+            }
+        }
+        // After the loop: the new position comes behind the event.
+        if settled && let Some(t) = self.tap.as_mut() {
+            let pts = watched_audio_position(&self.core).unwrap_or(0.0);
+            let moved = t.seek(pts);
+            if moved && self.live.is_none() && !self.transport.shuttle().is_playing() {
+                t.clear_bars();
             }
         }
         self.refill_captions();

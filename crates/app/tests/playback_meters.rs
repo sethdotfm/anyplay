@@ -147,6 +147,17 @@ fn momentary_loudness_ends_with_the_sound() {
 
 #[test]
 #[ignore = "long"]
+fn a_clip_at_the_start_of_the_file_is_found() {
+    let tone = "aevalsrc='if(between(t,0.05,0.07),1,0.05)*sin(1000*2*PI*t)':s=48000:d=4";
+    let mut r = Rig::av("start.mkv", 4, tone, &[]);
+    r.command(Cmd::Play);
+    r.play_to(1.5);
+    let highest = r.highest();
+    assert!(highest > -0.2, "highest peak {highest} dBFS");
+}
+
+#[test]
+#[ignore = "long"]
 fn a_pause_keeps_the_loudness_cells() {
     let tone = "aevalsrc='0.1*sin(1000*2*PI*t)':s=48000:d=12";
     let mut r = Rig::av("pause.mkv", 12, tone, &["-ac", "2"]);
@@ -171,6 +182,27 @@ fn a_pause_keeps_the_loudness_cells() {
     });
     assert!(!blank, "{:?}", r.loudness());
     assert!(r.loudness().counted_from.is_some_and(|t| t < 0.1));
+}
+
+#[test]
+#[ignore = "long"]
+fn a_seek_while_paused_shows_the_levels_of_the_new_place() {
+    let mut r = Rig::av("paused-seek.mkv", 8, LOUD_THEN_QUIET, &["-ac", "2"]);
+    let bar =
+        |s: &mut anyplay_app::session::Session| s.audio_view(-1.0).audio.channels[0].peak_dbfs;
+    r.command(Cmd::Play);
+    r.play_to(1.0);
+    r.command(Cmd::Pause);
+    r.run_until(0.3, |_| false);
+    assert!(bar(&mut r.session) > -6.0);
+    r.command(Cmd::SeekTo(5.0));
+    r.run_until(1.0, |_| false);
+    let quiet = bar(&mut r.session);
+    assert!((-46.0..-36.0).contains(&quiet), "at 5 s: {quiet} dBFS");
+    r.command(Cmd::SeekTo(0.5));
+    r.run_until(1.0, |_| false);
+    let loud = bar(&mut r.session);
+    assert!(loud > -6.0, "at 0.5 s: {loud} dBFS");
 }
 
 /// Two mono tracks, so the loudness is that of the routes (SPEC 6.2).
