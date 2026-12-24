@@ -106,16 +106,16 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #281 | findings | running | claude/overnight-candidate | commit 362 |
 | #275 | findings | running | claude/overnight-candidate | commit 363 |
 | #271 | findings | running | claude/overnight-candidate | commit 364 |
-| #272 | findings | running | claude/overnight-fix-j | fixer J, commit 265 |
-| #273 | findings | running | claude/overnight-fix-j | fixer J, commit 266 |
-| #274 | findings | running | claude/overnight-fix-j | fixer J, commit 267 |
-| #278 | findings | running | claude/overnight-fix-j | fixer J, commit 268 |
-| #279 | findings | running | claude/overnight-fix-j | fixer J, commit 269 |
+| #272 | findings | running | claude/overnight-candidate | commit 365 |
+| #273 | findings | running | claude/overnight-candidate | commit 366 |
+| #274 | findings | running | claude/overnight-candidate | commit 367 |
+| #278 | findings | running | claude/overnight-candidate | commit 368 |
+| #279 | findings | deferred | claude/overnight-fix-j | the proposed fix refuses pipes that open today. Question: refuse a pipe with no writer, or open each pipe off the window thread? |
 | #277 | findings | running | claude/brave-volta-lj7deg-b2 | PR 282 |
-| #283 | findings | running | claude/overnight-fix-k | fixer K, commit 371 |
-| #284 | findings | running | claude/overnight-fix-k | fixer K, commit 370 |
+| #283 | findings | running | claude/overnight-candidate | commit 371 |
+| #284 | findings | running | claude/overnight-candidate | commit 370 |
 | #285 | findings | deferred |  | SPEC must say which channels |
 | #286 | findings | running | claude/overnight-candidate | in commit 362 |
-| #287 | findings | running | claude/overnight-fix-k | fixer K, commit 372 |
+| #287 | findings | running | claude/overnight-candidate | commit 372, the false mark. Question: must PLAY there stay stopped or start again? |
 | #289 | findings | deferred |  | new message, design |
 | #290 | findings | deferred |  | small points for the owner |
