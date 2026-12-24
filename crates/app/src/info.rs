@@ -482,7 +482,10 @@ fn source_name(
             // A scan of one track numbers its only source 0.
             let i = match analyzed {
                 Some(ActiveTrack::Track(n)) => n as u32 - 1 + u32::from(i),
-                _ => u32::from(i),
+                // The scan left out the tracks with no channels (`measure::audio_tracks`).
+                _ => media
+                    .and_then(|m| crate::measure::audio_tracks(m).get(usize::from(i)).copied())
+                    .map_or(u32::from(i), |t| t.aid - 1),
             };
             let audio = media
                 .and_then(|m| m.audio_tracks().nth(i as usize))

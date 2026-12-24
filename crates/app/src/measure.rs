@@ -338,6 +338,8 @@ pub fn audio_tracks(media: &MediaInfo) -> Vec<AudioTrack> {
         // Numbered before the filter, as mpv numbers `aid` and as `TrackFacts::of` counts.
         .enumerate()
         .filter_map(|(i, t)| Some((i, t.audio()?)))
+        // A transport stream can have a track whose channels are not known. The graph refuses it.
+        .filter(|(_, a)| a.channels > 0)
         .map(|(i, a)| AudioTrack {
             aid: i as u32 + 1,
             channels: a.channels,

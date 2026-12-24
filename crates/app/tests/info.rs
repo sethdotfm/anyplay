@@ -1113,3 +1113,22 @@ fn a_duration_over_one_day_does_not_wrap() {
     });
     assert_eq!(strip_text(&strip, Duration), "25:00:00:00");
 }
+
+#[test]
+fn a_loudness_source_after_a_track_with_no_channels_keeps_its_number() {
+    let empty = AUDIO
+        .replace("\"channels\":2", "\"channels\":0")
+        .replace("\"index\":1", "\"index\":0");
+    let m = media_of(&format!("{empty},{AUDIO}"));
+    let scan = loudness_scan();
+    let tabs = info::tabs(&info::Facts {
+        media: Some(&m),
+        loudness: Some(&scan),
+        ..info::Facts::default()
+    });
+    assert!(
+        tabs.audio.sources[0].source.starts_with("TRACK 2"),
+        "{}",
+        tabs.audio.sources[0].source
+    );
+}
