@@ -20,7 +20,7 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #182 | plugins | merged | claude/amazing-volta-pmhcwi | PR 2 of anyplay-decklink is open, CI run green; the SDK build and a real card are not proven |
 | #183 | plugins | merged | claude/admiring-fermat-7kxtq8 | PR 2 of anyplay-ndi is open, CI run green; the SDK build is not proven |
 | #185 | quality | merged |  | report only; closing summary posted |
-| #186 | quality | running |  |  |
+| #186 | quality | merged |  | report complete; its PRs are in PR 291 |
 | #187 | quality | running |  |  |
 | #188 | quality | merged |  | report posted; gaps are #283 to #290 |
 | #137 | none | deferred |  | needs a trace from a Windows PC |
