@@ -192,17 +192,25 @@ fn same_mode(a: &Mode, b: &Mode) -> bool {
     a.width == b.width && a.height == b.height && (a.fps - b.fps).abs() < 0.005
 }
 
+/// A card input is in the lists but not in the system's, so its index names another device.
+fn is_card(unique_id: &str) -> bool {
+    unique_id.starts_with(anyplay_capture::aja::ID_PREFIX)
+}
+
 /// OPEN CAMERA: the remembered camera if it is still there, else the first one. `None` when
-/// there is no camera.
+/// there is no camera. A card input cannot play yet, so only the operator picks one.
 pub fn choose(devices: &Devices, memory: &Memory) -> Option<Selection> {
-    if devices.cameras.is_empty() {
-        return None;
-    }
+    let find = |want: &dyn Fn(&Camera) -> bool| {
+        devices
+            .cameras
+            .iter()
+            .position(|c| !is_card(&c.unique_id) && want(c))
+    };
     let camera = memory
         .last
         .as_deref()
-        .and_then(|id| devices.cameras.iter().position(|c| c.unique_id == id))
-        .unwrap_or(0);
+        .and_then(|id| find(&|c| c.unique_id == id))
+        .or_else(|| find(&|_| true))?;
     Some(for_camera(devices, memory, camera))
 }
 
@@ -218,7 +226,8 @@ pub fn for_camera(devices: &Devices, memory: &Memory, camera: usize) -> Selectio
         &cam.name,
         &devices.audio_inputs,
         prefs.and_then(|p| p.audio.as_ref()),
-    );
+    )
+    .filter(|i| !is_card(&devices.audio_inputs[*i].unique_id));
     Selection {
         camera,
         mode,
@@ -248,11 +257,14 @@ pub fn resolve(
     })
 }
 
-pub fn request(devices: &Devices, s: Selection) -> Result<LiveRequest, UrlError> {
+pub fn request(devices: &Devices, s: Selection) -> Result<LiveRequest, LiveError> {
     let camera = &devices.cameras[s.camera];
     let audio = s
         .audio
         .and_then(|i| devices.audio_inputs.get(i).map(|a| (a, i)));
+    if is_card(&camera.unique_id) || audio.is_some_and(|(a, _)| is_card(&a.unique_id)) {
+        return Err(LiveError::Other("a card input cannot play yet".into()));
+    }
     LiveRequest::new(
         Platform::current(),
         Some((camera, s.camera)),
@@ -260,6 +272,7 @@ pub fn request(devices: &Devices, s: Selection) -> Result<LiveRequest, UrlError>
         camera.modes.get(s.mode),
         None,
     )
+    .map_err(|e| LiveError::Other(e.to_string()))
 }
 
 pub fn permissions(d: &Devices) -> Permissions {

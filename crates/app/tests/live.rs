@@ -401,6 +401,61 @@ fn selector_change_reopens() {
     );
 }
 
+/// The system devices, then one card input with its embedded audio, as `merge` lists them.
+fn with_card(mut d: Devices) -> Devices {
+    let id = format!("{}1234/0", anyplay_capture::aja::ID_PREFIX);
+    d.cameras.push(Camera {
+        unique_id: id.clone(),
+        ..camera("Card")
+    });
+    d.audio_inputs.push(AudioInput {
+        name: "Card \u{b7} SDI AUDIO".into(),
+        unique_id: id,
+    });
+    d
+}
+
+#[test]
+fn a_card_input_gives_an_error_and_opens_nothing() {
+    let mut r = rig(with_card(devices(&["Alpha"], &["Mic"])));
+    r.session.refresh_devices();
+    r.session.open_camera_with(1, 0, None);
+    assert!(r.requests.borrow().is_empty(), "{:?}", r.requests.borrow());
+    let vm = view_model(&mut r.session, false);
+    let (fault, reason) = vm.picture.error.as_ref().expect("an error");
+    assert_eq!(
+        fault.kind,
+        FaultKind::CannotOpenMode("1920X1080 30 FPS".into())
+    );
+    assert_eq!(reason, "Card");
+}
+
+#[test]
+fn a_card_audio_input_opens_no_other_input() {
+    let mut r = rig(with_card(devices(&["Alpha"], &["Mic"])));
+    r.session.open_camera();
+    let n = r.requests.borrow().len();
+    r.session.open_camera_with(0, 0, Some(1));
+    assert_eq!(r.requests.borrow().len(), n);
+    assert!(matches!(
+        r.session.state(),
+        State::Live(LiveState::Failed(LiveError::Other(_)))
+    ));
+}
+
+#[test]
+fn open_camera_never_picks_a_card_by_itself() {
+    let mut m = Memory::default();
+    let only_card = with_card(devices(&[], &[]));
+    assert_eq!(choose(&only_card, &m), None);
+    let d = with_card(devices(&["Alpha"], &["Mic"]));
+    m.remember_camera(&d.cameras[1]);
+    assert_eq!(choose(&d, &m).unwrap().camera, 0);
+    // The pairing by name does not reach the audio of a card.
+    let named = with_card(devices(&["Card"], &["Mic"]));
+    assert_eq!(choose(&named, &m).unwrap().audio, None);
+}
+
 #[test]
 fn resolve_checks_the_indexes() {
     let d = devices(&["Alpha"], &["Mic"]);

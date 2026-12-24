@@ -1766,8 +1766,8 @@ impl Session {
         let request = match request {
             Ok(r) => r,
             Err(e) => {
-                return self.state =
-                    State::Live(LiveState::Failed(LiveError::Other(e.to_string())));
+                self.state = State::Live(LiveState::Failed(e));
+                return;
             }
         };
         if let Some(e) = live::denied(request.wanted, perms) {
