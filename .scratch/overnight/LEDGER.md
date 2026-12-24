@@ -21,7 +21,7 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #183 | plugins | merged | claude/admiring-fermat-7kxtq8 | PR 2 of anyplay-ndi is open, CI run green; the SDK build is not proven |
 | #185 | quality | merged |  | report only; closing summary posted |
 | #186 | quality | merged |  | report complete; its PRs are in PR 291 |
-| #187 | quality | running |  |  |
+| #187 | quality | running | claude/affectionate-pasteur-kob7yu | PR 301 and PR 302 are open; they merge after PR 291 |
 | #188 | quality | merged |  | report posted; gaps are #283 to #290 |
 | #137 | none | deferred |  | needs a trace from a Windows PC |
 | #140 | none | deferred |  | needs a NotchLC alpha sample that is not client media |
@@ -119,3 +119,11 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #287 | findings | running | claude/overnight-candidate | commit 372, the false mark. Question: must PLAY there stay stopped or start again? |
 | #289 | findings | deferred |  | new message, design |
 | #290 | findings | deferred |  | small points for the owner |
+| #293 | findings | running | claude/overnight-fix-m | fixer M, commit 376 |
+| #294 | findings | running | claude/overnight-fix-m | fixer M, commit 377 |
+| #295 | findings | running | claude/overnight-fix-m | fixer M, commit 378 |
+| #296 | findings | running | claude/overnight-fix-l | fixer L, commit 373 |
+| #297 | findings | running | claude/overnight-fix-l | fixer L, commit 374 |
+| #298 | findings | running | claude/overnight-fix-n | fixer N, commit 380 |
+| #299 | findings | running | claude/overnight-fix-l | fixer L, commit 375 |
+| #300 | findings | running | claude/overnight-fix-m | fixer M, commit 379 |
