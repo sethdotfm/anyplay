@@ -53,6 +53,31 @@ fn ajantv2_is_pinned_with_a_commit() {
     assert!(notices.contains("libajantv2"), "the MIT notice ships");
 }
 
+/// Rust refuses a library with another number, so a change on one side alone hides every card.
+#[test]
+fn the_shim_and_the_crate_agree_on_the_abi() {
+    let number = |text: &str, before: &str| -> u32 {
+        let at = text.find(before).unwrap_or_else(|| panic!("no {before:?}"));
+        let rest = &text[at + before.len()..];
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().unwrap()
+    };
+    let header = read("crates/aja/shim/anyplay_aja.h");
+    let rust = read("crates/aja/src/ntv2.rs");
+    assert_eq!(
+        number(&header, "#define AP_AJA_ABI "),
+        number(&rust, "const ABI: u32 = ")
+    );
+    // The text fields are fixed arrays on both sides of the boundary.
+    for (field, c, r) in [
+        ("serial", "char serial[", "serial: [c_char; "),
+        ("name", "char name[", "name: [c_char; "),
+        ("id", "char id[", "id: [c_char; "),
+    ] {
+        assert_eq!(number(&header, c), number(&rust, r), "{field}");
+    }
+}
+
 fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     let read = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     for entry in read.flatten() {
