@@ -1177,6 +1177,8 @@ impl Session {
                             .clock
                             .start(self.live.stream.is_some().then_some(clock));
                         self.state = State::Live(LiveState::Ready);
+                        // A stream that connects again has a new player with the default mix.
+                        self.send_monitor(self.audio.monitor().cloned());
                         if let Some(s) = self.live.stream.as_mut() {
                             s.playing(clock);
                         }
