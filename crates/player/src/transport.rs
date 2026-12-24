@@ -271,6 +271,10 @@ pub enum ScrubMode {
     Quality,
 }
 
+/// How far a time in whole ms can be before the start of its frame: half a ms for the frame and
+/// half for the first frame, with some room. A quarter of a frame at 120 fps is 2 ms.
+const MS_TIMES_SLACK_S: f64 = 0.0012;
+
 /// The mpv calls that transport makes.
 pub trait Backend {
     fn command(&self, args: &[&str]) -> Result<(), Error>;
@@ -310,6 +314,8 @@ pub struct Transport {
     set_speed: Option<f32>,
     /// Seconds in one frame of the loaded file.
     frame_s: Option<f64>,
+    /// The file keeps its times in whole ms (Matroska, WebM).
+    ms_times: bool,
     /// Seconds of the first frame: the frames start at whole frames from here.
     first_frame: f64,
     /// Backward shuttle: the playhead that the seeks chase.
@@ -359,6 +365,7 @@ impl Transport {
             next_exact: true,
             set_speed: None,
             frame_s: None,
+            ms_times: false,
             first_frame: 0.0,
             back_pos: 0.0,
             last_chase: None,
@@ -479,6 +486,7 @@ impl Transport {
             .or_else(|| b.property_f64("estimated-vf-fps"))
             .filter(|f| *f > 0.0)
             .map(|f| 1.0 / f);
+        self.ms_times = b.property_str("file-format").as_deref() == Some("mkv");
     }
 
     /// Sets the loop between IN and OUT, or clears it. mpv wraps at OUT only on a play that
@@ -779,7 +787,12 @@ impl Transport {
         let t = t.max(0.0);
         match self.frame_s {
             Some(fd) => {
-                let frame = ((t - self.first_frame) / fd + 1e-3).floor();
+                let slack = if self.ms_times {
+                    MS_TIMES_SLACK_S
+                } else {
+                    fd * 1e-3
+                };
+                let frame = ((t - self.first_frame + slack) / fd).floor();
                 (self.first_frame + frame * fd - fd / 4.0).max(0.0)
             }
             None => t,
@@ -1007,6 +1020,7 @@ mod tests {
         time_pos: f64,
         fps: f64,
         duration: Option<f64>,
+        format: &'static str,
         /// Other numeric properties, such as `video-bitrate`, `width` and `height`.
         props: Vec<(&'static str, f64)>,
     }
@@ -1027,6 +1041,9 @@ mod tests {
                 "duration" => self.duration,
                 n => self.props.iter().find(|(k, _)| *k == n).map(|(_, v)| *v),
             }
+        }
+        fn property_str(&self, name: &str) -> Option<String> {
+            (name == "file-format").then(|| self.format.to_owned())
         }
     }
 
@@ -1558,6 +1575,34 @@ mod tests {
                     assert!(
                         (early - 0.25).abs() < 0.01,
                         "{num}/{den} frame {n} at {x}: {early} frames early"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn aim_finds_each_frame_from_a_time_in_whole_ms() {
+        for (num, den) in [(24000, 1001), (30000, 1001), (60000, 1001), (120, 1)] {
+            let m = Mock {
+                fps: f64::from(num) / f64::from(den),
+                format: "mkv",
+                ..mock()
+            };
+            let mut t = Transport::new();
+            t.file_loaded(&m);
+            let fd = t.frame_duration().unwrap();
+            let ms = |s: f64| (s * 1000.0).round() / 1000.0;
+            // An AAC track moves the first picture off zero, and that time is rounded too.
+            for first in [0.0, 0.0214] {
+                t.set_first_frame(ms(first));
+                for n in 1..=60 * num / den {
+                    let start = |n: i32| ms(first + f64::from(n) * fd);
+                    let aim = t.aim(start(n));
+                    assert!(
+                        aim > start(n - 1) && aim < start(n),
+                        "{num}/{den} from {first}: frame {n} at {} aims at {aim}",
+                        start(n)
                     );
                 }
             }

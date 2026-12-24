@@ -512,3 +512,43 @@ fn a_click_shows_the_frame_under_it_off_the_grid() {
     drop(r);
     let _ = std::fs::remove_file(&file);
 }
+
+/// Matroska keeps times in whole ms, so the time of a picture can be before the start of its
+/// frame on the grid of the rate.
+#[test]
+#[ignore = "long"]
+fn a_seek_to_the_time_of_a_picture_in_an_mkv_shows_it_again() {
+    let _g = serial();
+    let file = std::env::temp_dir().join(format!("anyplay-ms-times-{}.mkv", std::process::id()));
+    let made = std::process::Command::new(
+        std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+    )
+    .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i"])
+    .arg("testsrc2=size=320x180:rate=30000/1001:duration=3")
+    .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+    .arg(&file)
+    .status()
+    .expect("ffmpeg");
+    assert!(made.success());
+    let mut r = Rig::open(file.to_str().unwrap());
+    let mut land = |t: f64| {
+        let now = r.now();
+        r.t.seek(&r.h.core, t, now).unwrap();
+        r.run_for(Duration::from_millis(150));
+        r.h.settled_frame();
+        r.h.core.property_f64("time-pos").unwrap()
+    };
+    let mut wrong = Vec::new();
+    for n in (1..40).map(f64::from) {
+        let shown = land((n + 0.5) * 1001.0 / 30000.0);
+        // Away first, so the picture that stays cannot stand in for a seek.
+        land(2.5);
+        let again = land(shown);
+        if again != shown {
+            wrong.push((shown, again));
+        }
+    }
+    assert!(wrong.is_empty(), "(shown, after the seek): {wrong:?}");
+    drop(r);
+    let _ = std::fs::remove_file(&file);
+}
