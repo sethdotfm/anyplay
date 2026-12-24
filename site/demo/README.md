@@ -7,14 +7,18 @@ says what is synthetic and what the demo cannot do.
 ## Build
 
 ```
-rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.130 --locked   # the version in Cargo.lock
 site/demo/build.sh
 ```
+
+It adds the Wasm target, and puts the `wasm-bindgen` tool in `target/demo/tools` if it is not
+installed.
 
 The result is `site/demo/dist`, which git ignores. It has static files with relative links, so it
 works in any folder of a site and also alone. It needs a web server: a browser does not load Wasm
 from `file://`. For a local look, run `python3 -m http.server -d site/demo/dist`.
+
+`page.html` is the body of the page. The docs site (`site/README.md`) shows it in its own frame and
+copies `dist` to `demo/`. `build.sh` makes `dist/index.html` from the same file.
 
 ## Test
 

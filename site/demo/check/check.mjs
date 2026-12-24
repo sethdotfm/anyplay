@@ -133,22 +133,32 @@ async function wide() {
   assert.deepEqual([...seen].sort(), [...tabs].sort());
   step("each tab opens");
 
-  const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
-  assert.equal(await theme(), "dark");
+  // The colors of the page and the theme of the app change together.
+  const PAGE = { dark: "rgb(15, 16, 18)", light: "rgb(243, 244, 245)" };
+  const themeIs = async (want) => {
+    await until(want, (d) => d.theme === want);
+    const color = () =>
+      page.evaluate(() => getComputedStyle(document.querySelector(".demo")).backgroundColor);
+    assert.equal(await color(), PAGE[want]);
+  };
+  await themeIs("dark");
   await page.emulateMedia({ colorScheme: "light" });
-  await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
+  await themeIs("light");
   await shot("06-light");
   step("the theme follows the system");
   await page.emulateMedia({ colorScheme: "dark" });
-  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  await themeIs("dark");
   await page.keyboard.press("Control+Comma");
   await shot("07-settings");
   // LIGHT in the THEME row, from the top right of the canvas. 07-settings.png shows the place.
   const box = await canvas.boundingBox();
   await page.mouse.click(box.x + box.width - 155, box.y + 524);
-  await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
+  await themeIs("light");
   await shot("08-theme-light");
   step("THEME in SETTINGS changes the theme");
+  await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+  await themeIs("dark");
+  step("the theme of the page changes the app");
   await page.keyboard.press("Escape");
   const isFull = (want) =>
     page.waitForFunction((want) => Boolean(document.fullscreenElement) === want, want);

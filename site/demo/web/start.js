@@ -1,12 +1,16 @@
-import init, { start } from "./anyplay_demo.js";
+import init, { start, wake } from "./anyplay_demo.js";
 
 const canvas = document.getElementById("app");
-const state = document.getElementById("state");
+const state = document.getElementById("demo-state");
 
 try {
   await init();
   await start(canvas);
   state.hidden = true;
+  // The demo sleeps while nothing moves. Wake it to read a new theme of the page.
+  new MutationObserver(() => wake()).observe(document.documentElement, {
+    attributeFilter: ["data-theme"],
+  });
   canvas.focus({ preventScroll: true });
 } catch (error) {
   console.error(error);

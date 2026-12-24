@@ -2,7 +2,9 @@
 
 use crate::demo::Demo;
 use crate::transport::DURATION;
+use anyplay_ui::action::{Action, Setting};
 use anyplay_ui::panels::tabs;
+use anyplay_ui::theme::ThemeSetting;
 use eframe::egui::{self, Rect};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, js_sys::Promise, spawn_local};
@@ -27,8 +29,17 @@ struct Page {
     was_full: bool,
     /// The fullscreen state that the demo had in the last frame, so that each change asks once.
     asked: bool,
+    /// `data-theme` of the page in the last frame.
+    page_theme: Option<egui::Theme>,
     /// What `data` last wrote, so that a frame with no change writes nothing.
     written: std::collections::HashMap<&'static str, String>,
+}
+
+fn name(theme: egui::Theme) -> &'static str {
+    match theme {
+        egui::Theme::Dark => "dark",
+        egui::Theme::Light => "light",
+    }
 }
 
 impl Page {
@@ -59,25 +70,51 @@ impl Page {
         self.was_full = is_full;
     }
 
+    /// THEME in the demo and the theme button of the page change each other. The last change wins.
+    fn sync_theme(&mut self, ctx: &egui::Context) {
+        let Some(root) = self.document.document_element() else {
+            return;
+        };
+        let of_page = match root.get_attribute("data-theme").as_deref() {
+            Some("light") => Some(egui::Theme::Light),
+            Some("dark") => Some(egui::Theme::Dark),
+            _ => None,
+        };
+        if of_page != self.page_theme {
+            self.page_theme = of_page;
+            if let Some(theme) = of_page.filter(|t| *t != ctx.theme()) {
+                let setting = match theme {
+                    egui::Theme::Light => ThemeSetting::Light,
+                    egui::Theme::Dark => ThemeSetting::Dark,
+                };
+                self.demo
+                    .act(ctx, Action::SetSetting(Setting::Theme(setting)));
+                ctx.request_repaint();
+            }
+        } else if of_page.or(ctx.system_theme()) != Some(ctx.theme()) {
+            let button = self.document.query_selector("[data-theme-button]");
+            if let Ok(Some(button)) = button
+                && let Ok(button) = button.dyn_into::<HtmlElement>()
+            {
+                // The button of the docs site also changes its label and keeps the choice.
+                button.click();
+            } else {
+                let _ = root.set_attribute("data-theme", name(ctx.theme()));
+            }
+            self.page_theme = Some(ctx.theme());
+        }
+        self.data("theme", name(ctx.theme()).to_owned());
+    }
+
     fn sync_page(&mut self, ctx: &egui::Context) {
         let text = self.demo.notice.unwrap_or_default();
         if self.written.get("notice").map_or("", String::as_str) != text
-            && let Some(line) = self.document.get_element_by_id("notice")
+            && let Some(line) = self.document.get_element_by_id("demo-notice")
         {
             line.set_text_content(Some(text));
             self.written.insert("notice", text.to_owned());
         }
-        let theme = match ctx.theme() {
-            egui::Theme::Dark => "dark",
-            egui::Theme::Light => "light",
-        };
-        if self.written.get("theme").map(String::as_str) != Some(theme)
-            && let Some(root) = self.document.document_element()
-            && let Ok(root) = root.dyn_into::<HtmlElement>()
-        {
-            let _ = root.dataset().set("theme", theme);
-            self.written.insert("theme", theme.to_owned());
-        }
+        self.sync_theme(ctx);
         // CSS pixels in the canvas.
         let zoom = ctx.zoom_factor();
         let css = |r: Rect| {
@@ -127,6 +164,20 @@ impl eframe::App for Page {
     }
 }
 
+std::thread_local! {
+    static CONTEXT: std::cell::OnceCell<egui::Context> = const { std::cell::OnceCell::new() };
+}
+
+/// Draws a frame, for a change on the page that the demo cannot see while it sleeps.
+#[wasm_bindgen]
+pub fn wake() {
+    CONTEXT.with(|c| {
+        if let Some(ctx) = c.get() {
+            ctx.request_repaint();
+        }
+    });
+}
+
 /// Starts the demo on a canvas of the page.
 #[wasm_bindgen]
 pub async fn start(canvas: HtmlCanvasElement) -> Result<(), JsValue> {
@@ -137,12 +188,14 @@ pub async fn start(canvas: HtmlCanvasElement) -> Result<(), JsValue> {
             canvas,
             eframe::WebOptions::default(),
             Box::new(move |cc| {
+                CONTEXT.with(|c| c.set(cc.egui_ctx.clone())).ok();
                 Ok(Box::new(Page {
                     demo: Demo::new(&cc.egui_ctx),
                     document,
                     canvas: page_canvas,
                     was_full: false,
                     asked: false,
+                    page_theme: None,
                     written: Default::default(),
                 }))
             }),

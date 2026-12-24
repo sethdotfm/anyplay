@@ -41,13 +41,12 @@ jobs:
           rustup toolchain install
           rustup target add wasm32-unknown-unknown
 
-      - name: Cache cargo registry, target and wasm-bindgen
+      - name: Cache cargo registry and target
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-            ~/.cargo/bin/wasm-bindgen
             target/demo
           key: demo-${{ hashFiles('site/demo/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: demo-
@@ -62,13 +61,6 @@ jobs:
 
       - name: Tests
         run: cargo test --locked --target-dir ../../target/demo
-
-      - name: Install wasm-bindgen
-        run: |
-          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p}' Cargo.lock)
-          if [ "$(wasm-bindgen --version 2>/dev/null)" != "wasm-bindgen $version" ]; then
-            cargo install wasm-bindgen-cli --version "$version" --locked --force
-          fi
 
       - name: Build the page
         run: ./build.sh
