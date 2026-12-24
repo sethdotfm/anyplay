@@ -535,6 +535,12 @@ fn a_seek_to_the_time_of_a_picture_in_an_mkv_shows_it_again() {
         let now = r.now();
         r.t.seek(&r.h.core, t, now).unwrap();
         r.run_for(Duration::from_millis(150));
+        // On a busy machine the seek can outlast any fixed wait.
+        let end = Instant::now() + Duration::from_secs(10);
+        while r.t.seeking() && Instant::now() < end {
+            r.run_for(Duration::from_millis(20));
+        }
+        assert!(!r.t.seeking(), "the seek to {t} s did not land in 10 s");
         r.h.settled_frame();
         r.h.core.property_f64("time-pos").unwrap()
     };
