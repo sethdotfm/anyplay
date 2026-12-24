@@ -259,6 +259,26 @@ fn a_drop_on_the_picture_floats_the_unit() {
     assert_eq!(regions(&h), r);
 }
 
+/// The new window starts as large as the unit was, with its grip under the pointer.
+#[test]
+fn a_floating_window_starts_with_the_size_of_the_unit() {
+    let mut h = harness(testing::normal_file());
+    let r = regions(&h);
+    // The place of the main window on the desktop, which the test backend does not give.
+    let origin = egui::pos2(100.0, 50.0);
+    let main = Rect::from_min_size(origin, h.ctx.content_rect().size());
+    let root = h.input_mut().viewports.entry(egui::ViewportId::ROOT);
+    root.or_default().inner_rect = Some(main);
+    let from = grip(&h, Unit::Meters, r.meters);
+    let to = r.picture.center();
+    drag(&mut h, from, to);
+    let Some(Place::Floating(Some(window))) = workspace(&h).place(Unit::Meters) else {
+        panic!("no window with a place");
+    };
+    assert_eq!(window.size(), r.meters.size().min(egui::vec2(900.0, 700.0)));
+    assert!(window.contains(origin + to.to_vec2()), "{window:?}");
+}
+
 #[test]
 fn a_show_tab_finds_the_unit_wherever_it_is() {
     for place in [None, Some(Place::Hidden), Some(Place::Floating(None))] {
