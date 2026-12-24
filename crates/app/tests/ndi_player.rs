@@ -183,3 +183,19 @@ fn an_ndi_source_that_is_not_there_waits_and_closes_at_once() {
     );
     assert_eq!(anyplay_jobs::live_children(), children);
 }
+
+#[test]
+#[ignore = "long"]
+fn an_ndi_source_with_alpha_gives_a_picture() {
+    let _serial = serial();
+    let mut o = Open::new("(Alpha)", true);
+    o.until("a picture", |p| p.picture().is_some());
+    let report = o.player.video_report().expect("a report");
+    assert_eq!((report.width, report.height), (64, 36));
+    assert!(
+        report.pixel_format.as_deref() == Some("bgra"),
+        "{:?}",
+        report.pixel_format
+    );
+    o.close();
+}

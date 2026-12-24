@@ -5,10 +5,10 @@
 //!
 //! A source on the computer `LIVE-PC` sends pictures and audio into shared memory, so that the
 //! app needs no flags: `(Bars)` runs, `(Offline)` is never there, `(Silent)` has no audio,
-//! `(Resize)` changes its size and `(Loss)` goes away and comes back.
+//! `(Resize)` changes its size, `(Loss)` goes away and comes back and `(Alpha)` has an alpha plane.
 
 use anyplay_ndi_client::protocol::*;
-use anyplay_ndi_client::shm::{FLAG_GAP, Writer};
+use anyplay_ndi_client::shm::{FLAG_ALPHA, FLAG_GAP, Writer};
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -88,7 +88,8 @@ fn send_pictures(source: &str, bandwidth: Bandwidth, stop: &AtomicBool) {
             })
             .collect();
         let ticks = 360_000_000_000 + i64::from(n) * 10_000_000 / i64::from(fps);
-        writer.write(&picture, &audio, ticks, gap);
+        let alpha = if source == "(Alpha)" { FLAG_ALPHA } else { 0 };
+        writer.write(&picture, &audio, ticks, alpha | gap);
         gap = 0;
         send(&mut out, &Message::Timecode { ticks });
         n += 1;
