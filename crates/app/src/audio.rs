@@ -512,6 +512,14 @@ impl LiveClock {
         self.stream_zero = None;
     }
 
+    /// A source timecode at `since_open`: the clock follows the sender.
+    pub fn follow(&mut self, timecode: f64, since_open: f64) {
+        if let Some(origin) = self.origin.as_mut() {
+            // A millisecond over, so a rounding step never shows the frame before.
+            *origin = timecode - since_open + 0.001;
+        }
+    }
+
     pub fn stop(&mut self) {
         self.origin = None;
         self.stream_zero = None;

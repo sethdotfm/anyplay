@@ -5,11 +5,13 @@
 use crate::audio::{AudioCmd, AudioSnapshot, MeterSink, TrackInfo, step_meters};
 use crate::faults::{PlayerFault, PlayerFaultKind};
 use crate::live::Watch;
+use crate::ndi::NdiNow;
 use crate::session::{PictureInfo, Player, PlayerEvent};
 use crate::transport::{self, Cmd, TransportState};
 use crate::video::Surface;
 use anyplay_meters::parse::LoudnessSource;
 use anyplay_player::live::{LiveRequest, OPEN_TIMEOUT, Permissions};
+use anyplay_player::ndi::NdiInput;
 use anyplay_player::srt::SrtReceiver;
 use anyplay_player::stream::StreamRequest;
 use anyplay_player::video_info::{
@@ -87,6 +89,8 @@ pub struct MpvPlayer {
     /// A network stream: its protocol, and for SRT the receiver that feeds the core.
     stream: Option<Protocol>,
     srt: Option<SrtReceiver>,
+    /// An NDI source: the helper program and the stream that it feeds to the core.
+    ndi: Option<NdiInput>,
     catch_up: anyplay_player::stream::CatchUp,
     /// Deleted once the core is gone, so only a crashed run leaves it.
     mpv_log: Option<crate::crash::MpvLog>,
@@ -155,6 +159,11 @@ impl ReportReads {
     }
 }
 
+/// The NDI name of a request that `live::request` made for a source.
+fn ndi_source(request: &LiveRequest) -> Option<&str> {
+    request.url.strip_prefix(anyplay_capture::ndi::ID_PREFIX)
+}
+
 /// The mpv properties that `read_video_info` reads.
 fn in_video_report(property: &str) -> bool {
     property.starts_with("video-out-params/")
@@ -195,9 +204,60 @@ impl MpvPlayer {
         surface: &Surface,
         ctx: &egui::Context,
     ) -> Result<Self, String> {
+        if let Some(source) = ndi_source(request) {
+            let program = crate::ndi::helper_program().ok_or("No NDI plugin is installed.")?;
+            let mut p = Self::windowed(&Self::ndi_options(request, base), surface, ctx)?;
+            p.set_ndi(request, &program, source)?;
+            return Ok(p);
+        }
         let mut p = Self::windowed(&Self::live_options(request.options(), base), surface, ctx)?;
         p.set_live(request, perms);
         Ok(p)
+    }
+
+    /// A camera's options with those of the NDI stream.
+    fn ndi_options(request: &LiveRequest, base: &Options) -> Options {
+        let mut o = Self::live_options(request.options(), base);
+        o.extra.extend(anyplay_player::ndi::options());
+        o
+    }
+
+    /// An NDI source with no window, with the caller's outputs and the helper at `program`.
+    pub fn headless_ndi(
+        base: &Options,
+        request: &LiveRequest,
+        program: &Path,
+    ) -> Result<Self, String> {
+        let source = ndi_source(request).ok_or("not an NDI source")?;
+        let mut p = Self::create(&Self::ndi_options(request, base), None)?;
+        p.set_ndi(request, program, source)?;
+        Ok(p)
+    }
+
+    fn set_ndi(
+        &mut self,
+        request: &LiveRequest,
+        program: &Path,
+        source: &str,
+    ) -> Result<(), String> {
+        NdiInput::prepare(&self.core).map_err(|e| e.to_string())?;
+        self.ndi = Some(NdiInput::start(program, source, request.wanted.audio));
+        let granted = Permissions {
+            camera: anyplay_capture::Permission::Granted,
+            audio: anyplay_capture::Permission::Granted,
+        };
+        // No deadline: a source that is away shows NO SIGNAL and may come.
+        self.live = Some(Live {
+            watch: Watch::new(
+                request.wanted,
+                granted,
+                Instant::now(),
+                anyplay_player::stream::LISTENER_OPEN_TIMEOUT,
+            ),
+            first_frame_at: None,
+            silence: Default::default(),
+        });
+        Ok(())
     }
 
     /// The settings of `base` (audio device, LUT, decode, color, captions), then the options of
@@ -343,6 +403,7 @@ impl MpvPlayer {
             live: None,
             stream: None,
             srt: None,
+            ndi: None,
             catch_up: Default::default(),
             mpv_log,
             photo: None,
@@ -583,6 +644,12 @@ impl MeterSink for TapSession {
 
 impl Player for MpvPlayer {
     fn load(&mut self, path: &Path) -> Result<(), String> {
+        // The crash log names no NDI source.
+        if let Some(n) = &self.ndi {
+            crate::crash::set_open_file(Some(Path::new("NDI")));
+            self.pending_load = Some(PathBuf::from(n.url()));
+            return self.start_pending_load();
+        }
         crate::crash::set_open_file(Some(path));
         self.sidecars = crate::captions::sidecars(path);
         self.pending_load = Some(path.to_path_buf());
@@ -778,6 +845,18 @@ impl Player for MpvPlayer {
             }
         }
         out
+    }
+
+    fn ndi(&self) -> Option<NdiNow> {
+        let n = self.ndi.as_ref()?;
+        Some(NdiNow {
+            status: n.status(),
+            timecode: self
+                .core
+                .watched_f64("time-pos")
+                .filter(|_| self.first_frame_sent)
+                .and_then(|pts| n.timecode_at(pts)),
+        })
     }
 
     fn stream_stats(&self) -> Option<crate::stream::StreamStats> {
@@ -1061,6 +1140,11 @@ impl Player for MpvPlayer {
         if let Some(srt) = srt.as_mut() {
             srt.signal_stop();
         }
+        // Ends mpv's read, which waits for the next picture.
+        let ndi = self.ndi.take();
+        if let Some(n) = &ndi {
+            n.stop();
+        }
         let _ = self.core.unload();
         crate::crash::set_open_file(None);
         let this = *self;
@@ -1079,6 +1163,8 @@ impl Player for MpvPlayer {
             }
             // Joins the receiver thread. Last, as nothing else needs it to end first.
             drop(srt);
+            // Waits for the helper to exit.
+            drop(ndi);
         })
     }
 }

@@ -22,6 +22,7 @@ pub mod live_color;
 pub mod lut;
 pub mod measure;
 pub mod mpv_player;
+pub mod ndi;
 pub mod open_dialog;
 pub mod open_with;
 pub mod photo;

@@ -478,6 +478,7 @@ fn view_model_covers_spec() {
         FaultKind::StatsNotAvailable,
         FaultKind::AnalysisFailed,
         FaultKind::CameraDisconnected,
+        FaultKind::NoSignal,
         FaultKind::NoCameraPermission,
         FaultKind::NoAudioInputPermission,
         FaultKind::NoAudioOutput,
@@ -486,7 +487,7 @@ fn view_model_covers_spec() {
         FaultKind::AlphaNotDecoded,
         FaultKind::SettingsNotSaved,
     ];
-    assert_eq!(kinds.len(), 20, "SPEC 9 lists 20 rows with an annunciator");
+    assert_eq!(kinds.len(), 21, "SPEC 9 lists 21 rows with an annunciator");
     for kind in kinds {
         match kind {
             FaultKind::ChNoSignal(_)
@@ -502,6 +503,7 @@ fn view_model_covers_spec() {
             | FaultKind::StatsNotAvailable
             | FaultKind::AnalysisFailed
             | FaultKind::CameraDisconnected
+            | FaultKind::NoSignal
             | FaultKind::NoCameraPermission
             | FaultKind::NoAudioInputPermission
             | FaultKind::NoAudioOutput
@@ -529,6 +531,7 @@ fn fault_levels_and_evidence_follow_spec_9_and_7_4() {
         CannotOpenMode(String::new()),
         AnalysisFailed,
         CameraDisconnected,
+        NoSignal,
         NoCameraPermission,
         NoAudioInputPermission,
     ];
@@ -616,6 +619,7 @@ fn no_audio_is_not_a_fault_kind() {
             | FaultKind::StatsNotAvailable
             | FaultKind::AnalysisFailed
             | FaultKind::CameraDisconnected
+            | FaultKind::NoSignal
             | FaultKind::NoCameraPermission
             | FaultKind::NoAudioInputPermission
             | FaultKind::OneFileOnly

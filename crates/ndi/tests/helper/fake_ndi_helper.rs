@@ -8,7 +8,7 @@
 //! `(Resize)` changes its size and `(Loss)` goes away and comes back.
 
 use anyplay_ndi_client::protocol::*;
-use anyplay_ndi_client::shm::{FLAG_ALPHA, FLAG_GAP, Writer};
+use anyplay_ndi_client::shm::{FLAG_GAP, Writer};
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -88,7 +88,7 @@ fn send_pictures(source: &str, bandwidth: Bandwidth, stop: &AtomicBool) {
             })
             .collect();
         let ticks = 360_000_000_000 + i64::from(n) * 10_000_000 / i64::from(fps);
-        writer.write(&picture, &audio, ticks, FLAG_ALPHA | gap);
+        writer.write(&picture, &audio, ticks, gap);
         gap = 0;
         send(&mut out, &Message::Timecode { ticks });
         n += 1;

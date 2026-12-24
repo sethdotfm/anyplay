@@ -22,6 +22,7 @@ path = "src/main.rs"
 anyplay-capture = { path = "../capture" }
 anyplay-jobs = { path = "../jobs" }
 anyplay-meters = { path = "../meters" }
+anyplay-ndi-client = { path = "../ndi", default-features = false }
 anyplay-photo = { path = "../photo" }
 anyplay-probe = { path = "../probe" }
 anyplay-scopes = { path = "../scopes" }

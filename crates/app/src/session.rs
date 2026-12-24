@@ -8,6 +8,7 @@ use crate::faults::{self, DropLog, FaultInputs, PlayerFault};
 use crate::info::{self, Facts};
 use crate::live::{self, Capture, Memory, Selection};
 use crate::measure::{HeaderProbe, Measure, NoTools, Tools, Wake};
+use crate::ndi::{NdiCtx, NdiNow, NdiSource};
 use crate::photo::{PhotoHeader, PhotoReader};
 use crate::stream::{StreamCtx, StreamStats};
 use crate::transport::{Cmd, TimeBase, TransportState, file_rate, snap_rate};
@@ -271,6 +272,10 @@ pub trait Player {
     fn set_lut(&mut self, _path: Option<&std::path::Path>) {}
     /// Zoom (1 is fit) and the video point at the middle of the view, 0 to 1 on each axis.
     fn set_framing(&mut self, _zoom: f64, _center: (f64, f64)) {}
+    /// An NDI source's signal, format and timecode. `None` for anything else.
+    fn ndi(&self) -> Option<NdiNow> {
+        None
+    }
     /// A network stream's numbers. `None` for a file and a camera.
     fn stream_stats(&self) -> Option<StreamStats> {
         None
@@ -344,6 +349,10 @@ struct LiveCtx {
     /// The time of day of OPEN STREAM, and when that was.
     stream_opened: Option<(f64, Instant)>,
     stream_factory: Option<StreamFactory>,
+    /// The open NDI source, across a change of its format.
+    ndi: Option<NdiCtx>,
+    /// The sources that discovery named last.
+    ndi_sources: Vec<anyplay_ndi_client::protocol::SourceInfo>,
 }
 
 /// The longest keyframe interval of a scan in seconds: it bounds what an exact seek decodes. One
@@ -568,6 +577,8 @@ impl Session {
                 stream: None,
                 stream_opened: None,
                 stream_factory: None,
+                ndi: None,
+                ndi_sources: Vec::new(),
             },
             slow_decode: None,
             reading: Reading::default(),
@@ -975,6 +986,7 @@ impl Session {
     pub fn close(&mut self) {
         self.release();
         self.live.stream = None;
+        self.live.ndi = None;
         self.live.current = None;
         self.live.video_fault = None;
         self.state = State::Empty;
@@ -1218,6 +1230,7 @@ impl Session {
         changed |= self.poll_listing();
         changed |= self.cues.poll();
         changed |= self.poll_player();
+        changed |= self.poll_ndi();
         self.sync_first_frame();
         changed |= self.check_reading();
         changed | self.check_opening(Instant::now())
@@ -1952,11 +1965,135 @@ impl Session {
         if self.live.waiting.is_some() {
             return;
         }
-        self.live.devices = self
+        let devices = self
             .live
             .capture
             .devices()
             .unwrap_or_else(|_| live::empty_devices());
+        self.live.devices = self.with_ndi(devices);
+    }
+
+    fn with_ndi(&self, devices: Devices) -> Devices {
+        let keep = self
+            .live
+            .current
+            .as_ref()
+            .map(|c| c.camera.unique_id.as_str());
+        crate::ndi::with_sources(devices, &self.live.ndi_sources, keep)
+    }
+
+    /// A new list from discovery. The other devices stay as they were read.
+    pub fn set_ndi_sources(&mut self, sources: Vec<anyplay_ndi_client::protocol::SourceInfo>) {
+        self.live.ndi_sources = sources;
+        // The wait holds indexes into the lists that it was started with.
+        if self.live.waiting.is_none() {
+            let devices = std::mem::replace(&mut self.live.devices, live::empty_devices());
+            self.live.devices = self.with_ndi(devices);
+        }
+    }
+
+    /// The sources of the last discovery, for a picker.
+    pub fn ndi_sources(&self) -> Vec<NdiSource> {
+        let open = self
+            .live
+            .current
+            .as_ref()
+            .and_then(|c| anyplay_capture::ndi::source_name(&c.camera));
+        let now = self.ndi();
+        self.live
+            .ndi_sources
+            .iter()
+            .map(|s| {
+                let now = now.filter(|_| open == Some(s.name.as_str()));
+                NdiSource {
+                    name: s.name.clone(),
+                    host: s.host().into(),
+                    source: s.source().into(),
+                    signal: now.map(NdiCtx::signal_now),
+                    format: now.and_then(|n| n.format),
+                }
+            })
+            .collect()
+    }
+
+    /// The open NDI source, for the view.
+    pub fn ndi(&self) -> Option<&NdiCtx> {
+        self.live.ndi.as_ref()
+    }
+
+    fn is_ndi(&self) -> bool {
+        self.live
+            .current
+            .as_ref()
+            .is_some_and(|c| anyplay_capture::ndi::is_ndi(&c.camera))
+    }
+
+    /// What the NDI source does now: signal, format, timecode, and a failure.
+    fn poll_ndi(&mut self) -> bool {
+        if self.live.ndi.is_none() {
+            return false;
+        }
+        let Some(now) = self.player.as_ref().and_then(|p| p.ndi()) else {
+            return false;
+        };
+        if let Some(reason) = now.status.error {
+            if let Some(n) = self.live.ndi.as_mut() {
+                n.error = Some(reason.clone());
+            }
+            self.fail_live(LiveError::Other(reason));
+            return true;
+        }
+        if now.status.changed {
+            self.reopen_ndi();
+            return true;
+        }
+        let position = self.transport().position;
+        if let Some(tc) = now.timecode {
+            self.live.clock.follow(tc, position);
+        }
+        let clock = if self.live.clock.is_running() {
+            self.live.clock.at_position(position)
+        } else {
+            self.live.clock.time_of_day()
+        };
+        let Some(ctx) = self.live.ndi.as_mut() else {
+            return false;
+        };
+        let mut changed = ctx.signal(now.status.signal, clock);
+        let format = now.status.format.filter(|f| ctx.format != Some(*f));
+        if let Some(f) = format {
+            ctx.format = Some(f);
+            let mode = Mode {
+                width: f.width,
+                height: f.height,
+                fps: f.fps(),
+            };
+            if let Some(c) = self.live.current.as_mut() {
+                c.mode = Some(mode);
+            }
+            self.time.rate = snap_rate(mode.fps);
+            changed = true;
+        }
+        changed
+    }
+
+    /// The source changed its size, rate or audio: a new player, so the meters and the picture
+    /// start on the new format. The dropouts stay.
+    fn reopen_ndi(&mut self) {
+        let sel =
+            self.live.current.as_ref().and_then(|c| {
+                live::find_again(&self.live.devices, &c.camera, None, c.audio.as_ref())
+            });
+        self.release();
+        match sel {
+            Some(sel) => {
+                if let Some(n) = self.live.ndi.as_mut() {
+                    n.format = None;
+                }
+                self.open_live(sel);
+            }
+            None => self.fail_live(LiveError::CameraDisconnected),
+        }
     }
 
     /// OPEN CAMERA: the camera used last, or the first one, with its remembered mode and pairing.
@@ -1999,6 +2136,10 @@ impl Session {
         let cam = devices.cameras[sel.camera].clone();
         let mode = cam.modes.get(sel.mode).copied();
         let audio_input = sel.audio.and_then(|i| devices.audio_inputs.get(i)).cloned();
+        // A pair with an NDI source and another device does not exist: nothing changes.
+        if !live::pair_ok(&cam, audio_input.as_ref()) {
+            return;
+        }
         self.live
             .memory
             .remember_choice(&cam, mode, audio_input.as_ref());
@@ -2009,6 +2150,7 @@ impl Session {
         self.release();
         self.count_open();
         self.live.stream = None;
+        self.live.ndi = None;
         self.first_frame = None;
         self.time = TimeBase::default();
         self.first_shown = FirstShown::default();
@@ -2021,6 +2163,7 @@ impl Session {
     /// run. Permission and device loss are other states with their own text (SPEC 5.4).
     fn audio_can_run_alone(&self, e: &LiveError) -> bool {
         matches!(e, LiveError::Other(_))
+            && !self.is_ndi()
             && self.live.video_fault.is_none()
             && self
                 .live
@@ -2098,11 +2241,11 @@ impl Session {
         };
         // The access was checked before this list, and a prompt can have just changed it.
         let perms = live::permissions(&self.live.devices);
-        self.live.devices = Devices {
+        self.live.devices = self.with_ndi(Devices {
             camera_permission: perms.camera,
             audio_permission: perms.audio,
             ..list.unwrap_or_else(|_| live::empty_devices())
-        };
+        });
         match then {
             Then::AudioAlone(video_error) => self.open_audio_alone(video_error),
             Then::Camera => {
@@ -2131,7 +2274,12 @@ impl Session {
     /// Opens a selection of a list that can be old.
     fn start_live(&mut self, sel: Selection) {
         if self.prepare_live(sel) {
-            self.list_again(Then::Camera);
+            // A source opens by its name, so an old list is no matter.
+            if self.is_ndi() {
+                self.open_live(sel);
+            } else {
+                self.list_again(Then::Camera);
+            }
         }
     }
 
@@ -2159,6 +2307,10 @@ impl Session {
                 return false;
             }
         };
+        // An NDI source comes from the network: the system has no prompt for it here.
+        if self.is_ndi() {
+            return true;
+        }
         if let Some(e) = live::denied(request.wanted, perms) {
             self.state = State::Live(LiveState::Failed(e));
             return false;
@@ -2181,6 +2333,9 @@ impl Session {
     /// Makes the player. `sel` points into the lists as they are now.
     fn open_live(&mut self, sel: Selection) {
         self.set_current(sel);
+        if self.is_ndi() {
+            self.live.ndi.get_or_insert_default();
+        }
         let mode = self.live_mode();
         let perms = live::permissions(&self.live.devices);
         let request = match live::request(&self.live.devices, sel) {
