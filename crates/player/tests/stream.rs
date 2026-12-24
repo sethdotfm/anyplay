@@ -4,6 +4,7 @@
 mod common;
 mod stream_support;
 
+use anyplay_player::srt::{SrtReceiver, SrtState};
 use anyplay_player::stream::{StreamEvent, StreamSession};
 use anyplay_player::{AudioOut, Options, VideoOut};
 use anyplay_stream::StreamSpec;
@@ -356,6 +357,44 @@ fn rtmp_listen_waits_past_the_limit_then_ends_on_silence() {
     sees_frames_and_audio(&mut s, Duration::from_secs(15));
     silence_ends_the_stream(&mut s, &tx);
     s.close();
+}
+
+/// The lookup is on the receiver's thread: `start` cannot fail on it or wait for it.
+#[test]
+#[ignore = "long"]
+fn srt_name_lookup_failure_ends_the_receiver() {
+    let _g = serial();
+    let spec = StreamSpec::parse("srt://no-such-host.invalid:9000").unwrap();
+    let r = SrtReceiver::start(&spec).unwrap();
+    let until = Instant::now() + Duration::from_secs(30);
+    let reason = loop {
+        if let SrtState::Ended(reason) = r.state() {
+            break reason;
+        }
+        assert!(Instant::now() < until, "the lookup never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(reason.contains("no-such-host.invalid"), "{reason}");
+}
+
+/// The old receiver of a listener stops on the release thread, so the port can still be in use
+/// when the operator opens the same URL again.
+#[test]
+#[ignore = "long"]
+fn srt_listener_takes_the_port_from_one_that_stops() {
+    let _g = serial();
+    let url = format!("srt://127.0.0.1:{}?mode=listener", free_port());
+    let spec = StreamSpec::parse(&url).unwrap();
+    let mut old = SrtReceiver::start(&spec).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    for _ in 0..5 {
+        old.signal_stop();
+        let new = SrtReceiver::start(&spec).unwrap();
+        old.stop();
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(new.state(), SrtState::Connecting);
+        old = new;
+    }
 }
 
 /// SPEC 5.8: only 5 s with no data is a lost signal.

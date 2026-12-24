@@ -899,10 +899,12 @@ impl Player for MpvPlayer {
 
     fn release(mut self: Box<Self>) -> Option<JoinHandle<()>> {
         // Readers first: nothing then waits on a core that is going away. The SRT receiver ends
-        // the stream callback's read, so mpv's demuxer thread is not left waiting on it.
+        // the stream callback's read, so mpv's demuxer thread is not left waiting on it. Its
+        // thread can sit in a connect for 3 s, so the release thread waits for it.
         self.tap = None;
-        if let Some(srt) = self.srt.take() {
-            srt.stop();
+        let mut srt = self.srt.take();
+        if let Some(srt) = srt.as_mut() {
+            srt.signal_stop();
         }
         let _ = self.core.unload();
         crate::crash::set_open_file(None);
@@ -920,6 +922,8 @@ impl Player for MpvPlayer {
             if destroyed && let Some(l) = log {
                 l.remove();
             }
+            // Joins the receiver thread. Last, as nothing else needs it to end first.
+            drop(srt);
         })
     }
 }
@@ -990,6 +994,25 @@ mod tests {
         assert!(vf.contains("@lut:"), "{vf:?}");
         let _ = Box::new(p).release().map(JoinHandle::join);
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// SPEC 10.2: the wait for the connect timeout is on the release thread, which still joins it.
+    #[test]
+    #[ignore = "long"]
+    fn close_does_not_wait_for_an_srt_connect() {
+        // A bound socket that never answers: the caller stays in its 3 s connect.
+        let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let url = format!("srt://{}", silent.local_addr().unwrap());
+        let spec = StreamSpec::parse(&url).unwrap();
+        let p = MpvPlayer::headless_stream(&spec, &Options::null()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let t = Instant::now();
+        let release = Box::new(p).release().unwrap();
+        let took = t.elapsed();
+        assert!(took < Duration::from_millis(200), "close took {took:?}");
+        release.join().unwrap();
+        let took = t.elapsed();
+        assert!(took > Duration::from_secs(1), "not joined: {took:?}");
     }
 
     #[test]

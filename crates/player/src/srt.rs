@@ -137,7 +137,7 @@ impl SrtReceiver {
             received: AtomicU64::new(0),
         });
         let registration = Registration::new(PROTOCOL, Arc::new(Reader(shared.clone())));
-        let job = Job::new(spec)?;
+        let job = Job::new(spec);
         let sh = shared.clone();
         let thread = std::thread::Builder::new()
             .name("anyplay-srt".into())
@@ -177,15 +177,21 @@ impl SrtReceiver {
         s
     }
 
-    /// Stops the connection and waits for its thread (at most a receive timeout).
+    /// Tells the connection to stop and ends mpv's read. Does not wait: `stop` or the drop does.
+    pub fn signal_stop(&mut self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        self.shared.data.notify_all();
+        self.registration = None;
+    }
+
+    /// Stops the connection and waits for its thread: a receive timeout, or for a caller that
+    /// still connects the name lookup and the 3 s connect timeout. Not for the window thread.
     pub fn stop(mut self) {
         self.halt();
     }
 
     fn halt(&mut self) {
-        self.shared.stop.store(true, Ordering::SeqCst);
-        self.shared.data.notify_all();
-        self.registration = None;
+        self.signal_stop();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -202,27 +208,34 @@ impl Drop for SrtReceiver {
 #[cfg_attr(not(anyplay_srt), allow(dead_code))]
 struct Job {
     mode: SrtMode,
-    addr: std::net::SocketAddr,
+    host: String,
+    port: u16,
     latency_ms: i32,
     stream_id: Option<String>,
     passphrase: Option<anyplay_stream::Passphrase>,
 }
 
+#[cfg_attr(not(anyplay_srt), allow(dead_code))]
 impl Job {
-    fn new(spec: &StreamSpec) -> Result<Job, String> {
-        use std::net::ToSocketAddrs;
-        let addr = (spec.host.as_str(), spec.port)
-            .to_socket_addrs()
-            .map_err(|e| format!("cannot find {}: {e}", spec.host))?
-            .next()
-            .ok_or_else(|| format!("cannot find {}", spec.host))?;
-        Ok(Job {
+    fn new(spec: &StreamSpec) -> Job {
+        Job {
             mode: spec.srt_mode,
-            addr,
+            host: spec.host.clone(),
+            port: spec.port,
             latency_ms: spec.srt_latency_ms as i32,
             stream_id: spec.srt_stream_id.clone(),
             passphrase: spec.srt_passphrase.clone(),
-        })
+        }
+    }
+
+    /// Can block on the network, so only the receiver's thread calls it.
+    fn lookup(&self) -> Result<std::net::SocketAddr, String> {
+        use std::net::ToSocketAddrs;
+        (self.host.as_str(), self.port)
+            .to_socket_addrs()
+            .map_err(|e| format!("cannot find {}: {e}", self.host))?
+            .next()
+            .ok_or_else(|| format!("cannot find {}", self.host))
     }
 }
 
@@ -273,6 +286,8 @@ mod ffi {
 
     const RECV_TIMEOUT_MS: c_int = 200;
     const CONNECT_TIMEOUT_MS: c_int = 3000;
+    /// The receiver of the last open can still hold the port: it stops on the release thread.
+    const PORT_WAIT: Duration = Duration::from_secs(1);
 
     /// `SRT_TRACEBSTATS` up to `msRTT`, in srt.h order. libsrt writes the whole struct, which
     /// grows between versions, so it is read into a larger zeroed buffer.
@@ -445,6 +460,13 @@ mod ffi {
     }
 
     pub(super) fn run(job: Job, sh: &Shared) {
+        let target = match job.lookup() {
+            Ok(a) => a,
+            Err(e) => return sh.end(e),
+        };
+        if sh.stop.load(Ordering::SeqCst) {
+            return sh.end("stopped".into());
+        }
         startup();
         let s = unsafe { srt_create_socket() };
         if s == INVALID {
@@ -455,7 +477,7 @@ mod ffi {
             unsafe { srt_close(s) };
             return sh.end(e);
         }
-        let addr = sockaddr(&job.addr);
+        let addr = sockaddr(&target);
         let conn = match job.mode {
             SrtMode::Caller => {
                 if unsafe { srt_connect(s, addr.as_ptr().cast(), addr.len() as c_int) } == ERROR {
@@ -464,7 +486,7 @@ mod ffi {
                     return sh.end(e);
                 }
                 *sh.stats.lock().unwrap_or_else(|e| e.into_inner()) = super::SrtStats {
-                    peer: Some(job.addr.to_string()),
+                    peer: Some(target.to_string()),
                     ..Default::default()
                 };
                 s
@@ -492,8 +514,12 @@ mod ffi {
         if unsafe { srt_bind(s, addr.as_ptr().cast(), addr.len() as c_int) } == ERROR {
             return fail(sh);
         }
-        if unsafe { srt_listen(s, 1) } == ERROR {
-            return fail(sh);
+        let until = Instant::now() + PORT_WAIT;
+        while unsafe { srt_listen(s, 1) } == ERROR {
+            if Instant::now() >= until || sh.stop.load(Ordering::SeqCst) {
+                return fail(sh);
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
         set_bool(s, SRTO_RCVSYN, false);
         loop {

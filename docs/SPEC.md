@@ -767,6 +767,7 @@ A crash shows nothing in the window: the process is gone. It leaves files that t
 
 - one mpv core and its render context
 - one tap pipe and one reader thread
+- for an SRT stream, one receiver thread and its socket
 - zero to two job child processes
 - the header probe child process, for at most 5 seconds
 - probe results and job results in memory
@@ -781,7 +782,7 @@ Close, open-over, window close, device loss and read error all run the same step
 4. The reader thread sees end of stream and ends. Remove the pipe.
 5. Drop probe and job results.
 
-The UI shows the Empty state as soon as step 1 starts. Steps 3 and 4 run on a release thread so that a slow share cannot freeze the window. At window close, the process waits up to 2 seconds for the release thread, then exits.
+The UI shows the Empty state as soon as step 1 starts. Steps 3 and 4 run on a release thread so that a slow share cannot freeze the window. The SRT receiver of a stream is told to stop before step 2, and its thread is joined on the release thread, because a connect can take 3 s. At window close, the process waits up to 2 seconds for the release thread, then exits.
 
 ### 10.3 Limits
 
