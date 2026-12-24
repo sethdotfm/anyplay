@@ -77,14 +77,15 @@ pub fn bit_rate_text(bps: f64) -> String {
 }
 
 pub fn duration_text(secs: f64) -> String {
-    let t = secs.max(0.0);
-    let whole = t as u64;
+    // Cut to a tenth. The small part keeps 10.1 from its float value of 10.0999.
+    let tenths = (secs.max(0.0) * 10.0 + 1e-6) as u64;
+    let whole = tenths / 10;
     format!(
         "{:02}:{:02}:{:02}.{}",
         whole / 3600,
         whole / 60 % 60,
         whole % 60,
-        ((t - whole as f64) * 10.0) as u64
+        tenths % 10
     )
 }
 
@@ -926,7 +927,11 @@ fn duration_cell(media: &MediaInfo) -> FactCell {
         .map(|s| match rate {
             Some(r) => {
                 let frames = (s * r.rate().as_f64()).round() as u64;
-                r.frame_to_timecode(frames, false).to_string()
+                let days = frames / r.frames_per_day(false);
+                let mut tc = r.frame_to_timecode(frames, false);
+                // A length does not wrap at 24 hours, as a time of day does.
+                tc.hours += (days * 24) as u32;
+                tc.to_string()
             }
             None => duration_text(s),
         });

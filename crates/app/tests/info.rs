@@ -1091,3 +1091,25 @@ fn field_orders_in_one_frame_read_tff_or_bff() {
         assert_eq!(strip_text(&strip, Scan), want);
     }
 }
+
+#[test]
+fn duration_text_does_not_lose_a_tenth() {
+    assert_eq!(info::duration_text(10.1), "00:00:10.1");
+    assert_eq!(info::duration_text(2.3), "00:00:02.3");
+    // Cut, not rounded: the time is not there yet.
+    assert_eq!(info::duration_text(9.96), "00:00:09.9");
+}
+
+#[test]
+fn a_duration_over_one_day_does_not_wrap() {
+    use anyplay_ui::model::FactId::Duration;
+    let m = parse_ffprobe(&format!(
+        r#"{{"streams":[{VIDEO}],"format":{{"format_name":"mov","duration":"90000.0"}}}}"#
+    ))
+    .unwrap();
+    let strip = info::fact_strip(&info::Facts {
+        media: Some(&m),
+        ..info::Facts::default()
+    });
+    assert_eq!(strip_text(&strip, Duration), "25:00:00:00");
+}
