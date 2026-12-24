@@ -1,9 +1,13 @@
 name: ci
 
-# The fast group runs on every push and pull request. The long group and the packages run on
-# push to main and on pull requests that carry the `long` label (a label event starts a new run).
+# The fast group runs on every pull request, and on a push to main, an integration branch or a
+# tag. A push to another branch runs nothing: its pull request does, and macOS runners are few.
+# The long group and the packages run on push to main and on pull requests that carry the `long`
+# label (a label event starts a new run).
 on:
   push:
+    branches: [main, "integration/**"]
+    tags: ["**"]
   pull_request:
     types: [opened, synchronize, reopened, labeled]
 
