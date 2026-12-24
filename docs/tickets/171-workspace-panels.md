@@ -45,7 +45,7 @@ Follow `AGENTS.md` and `docs/tickets/BUILDER-BRIEF.md`.
 - `a_drag_with_no_room_does_nothing`
 - `a_drop_on_the_picture_floats_the_unit`
 - `a_show_tab_finds_the_unit_wherever_it_is`
-- `an_alarm_press_brings_a_hidden_unit_back`
+- `a_fact_press_finds_its_unit_wherever_it_is`
 - `scopes_are_read_only_while_one_shows`
 - `settings_hide_float_and_restore`
 - `a_side_edge_resizes_and_resets`

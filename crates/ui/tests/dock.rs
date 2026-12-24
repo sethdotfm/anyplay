@@ -294,28 +294,31 @@ fn a_show_tab_finds_the_unit_wherever_it_is() {
     assert!(workspace(&h).is_visible(Unit::Tab(Tab::File)));
 }
 
-/// A press on an alarm in the sidebar, with its tab hidden.
+/// AUDIO is the chosen tab before the press, so only the press itself can bring it back.
 #[test]
-fn an_alarm_press_brings_a_hidden_unit_back() {
-    let mut h = harness(testing::faulty_file());
-    for t in Tab::ALL {
+fn a_fact_press_finds_its_unit_wherever_it_is() {
+    for place in [Some(Place::Hidden), Some(Place::Floating(None)), None] {
+        let mut h = harness(testing::normal_file());
+        h.state_mut().shell.view.tab = Tab::Audio;
+        h.run_steps(2);
         let w = &mut h.state_mut().shell.view.workspace;
-        w.send_away(Unit::Tab(t), Place::Hidden);
+        match place {
+            Some(p) => assert!(w.send_away(AUDIO, p)),
+            None => assert!(w.move_to(AUDIO, Target::Side(DockSide::Left))),
+        }
+        h.run_steps(2);
+        changed(&mut h);
+        let strip = regions(&h).fact_strip;
+        let cell = h
+            .get_all_by_label(labels::TAB_AUDIO)
+            .map(|n| n.rect())
+            .find(|r| strip.contains_rect(*r))
+            .expect("the AUDIO fact");
+        drag(&mut h, cell.center(), cell.center());
+        assert!(h.state().actions.contains(&Action::ShowTab(Tab::Audio)));
+        assert!(workspace(&h).is_visible(AUDIO), "{place:?}");
+        assert_eq!(changed(&mut h), place == Some(Place::Hidden));
     }
-    h.run_steps(2);
-    let row = h.get_by_label_contains("CH 2 CLIP").rect().center();
-    drag(&mut h, row, row);
-    let shown = Tab::ALL.map(Unit::Tab).map(|u| workspace(&h).is_visible(u));
-    let meters = workspace(&h).is_visible(Unit::Meters);
-    assert!(shown.contains(&true) || meters);
-    let tab = h.state().shell.view.tab;
-    assert_eq!(
-        workspace(&h).is_visible(Unit::Tab(tab)),
-        h.state()
-            .actions
-            .iter()
-            .any(|a| matches!(a, Action::ShowTab(_)))
-    );
 }
 
 #[test]
@@ -388,13 +391,13 @@ fn fullscreen_hides_its_meters_while_they_float() {
     let mut vm = testing::normal_file();
     vm.fullscreen = true;
     let mut h = harness(vm);
-    h.event(Event::PointerMoved(Pos2::new(700.0, 890.0)));
+    let overlay = |h: &Harness<App>| h.state().last.as_ref().unwrap().overlay;
     h.run_steps(3);
-    let clip_words = |h: &Harness<App>| painted(h).len();
-    let with = clip_words(&h);
-    let w = &mut h.state_mut().shell.view.workspace;
-    w.send_away(Unit::Meters, Place::Floating(None));
-    w.send_away(Unit::Meters, Place::Hidden);
-    h.run_steps(2);
-    assert_eq!(clip_words(&h), with, "hidden meters keep the overlay");
+    assert!(overlay(&h).is_some());
+    for (place, shown) in [(Place::Floating(None), false), (Place::Hidden, true)] {
+        let w = &mut h.state_mut().shell.view.workspace;
+        w.send_away(Unit::Meters, place);
+        h.run_steps(8);
+        assert_eq!(overlay(&h).is_some(), shown, "{place:?}");
+    }
 }
