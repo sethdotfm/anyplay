@@ -24,6 +24,8 @@ const CFR_TOLERANCE_FRACTION: f64 = 0.01;
 const LOOKUP_EPSILON_SECS: f64 = 1e-6;
 /// A gap above this multiple of the usual frame gap is a hole, not jitter.
 const GAP_FACTOR: f64 = 1.5;
+/// A hole this far from a whole number of frames, as a fraction of a frame, is not whole.
+const WHOLE_FRAME_FRACTION: f64 = 0.2;
 /// More holes than this fraction of the gaps is a pattern of the track (pulldown, VFR), not a cut.
 const GAP_MAX_FRACTION: f64 = 0.1;
 /// Tolerance at both ends of a range (timestamp rounding): a packet this close before the start
@@ -439,11 +441,16 @@ pub fn frame_gaps(sorted_times: &[f64]) -> Vec<FrameGap> {
     }
     let mut sorted: Vec<f64> = sorted_times.windows(2).map(|w| w[1] - w[0]).collect();
     sorted.sort_by(f64::total_cmp);
-    let usual = sorted[sorted.len() / 2];
-    if usual <= 0.0 {
+    let median = sorted[sorted.len() / 2];
+    if median <= 0.0 {
         return Vec::new();
     }
-    let tolerance = CFR_TOLERANCE_SECS + CFR_TOLERANCE_FRACTION * usual;
+    let tolerance = CFR_TOLERANCE_SECS + CFR_TOLERANCE_FRACTION * median;
+    // The median is a rounded gap (33 or 34 ms for 29.97 in Matroska). The mean of the regular
+    // gaps is the real one, and its error does not grow over a long hole as the median's does.
+    let regular = sorted.iter().filter(|g| (*g - median).abs() <= tolerance);
+    let (sum, count) = regular.fold((0.0, 0.0), |(s, n), g| (s + g, n + 1.0));
+    let usual = sum / count;
     let mut gaps = Vec::new();
     for (w, g) in sorted_times
         .windows(2)
@@ -453,7 +460,9 @@ pub fn frame_gaps(sorted_times: &[f64]) -> Vec<FrameGap> {
             continue;
         }
         let n = (g / usual).round();
-        if g <= GAP_FACTOR * usual || (g - n * usual).abs() > tolerance * n {
+        // What is left of the rounding error of the mean adds up over the hole.
+        let whole = (tolerance + n * CFR_TOLERANCE_SECS / count).min(usual * WHOLE_FRAME_FRACTION);
+        if g <= GAP_FACTOR * usual || (g - n * usual).abs() > whole {
             return Vec::new();
         }
         gaps.push(FrameGap {

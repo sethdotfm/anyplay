@@ -696,6 +696,45 @@ fn scan_finds_a_timestamp_gap_in_a_cfr_track() {
 }
 
 #[test]
+fn a_long_pause_that_is_not_whole_frames_makes_the_track_variable() {
+    let with_pause = |frames: f64| -> Vec<f64> {
+        let step = 0.04;
+        (0..100)
+            .map(|i| f64::from(i) * step + if i >= 50 { (frames - 1.0) * step } else { 0.0 })
+            .collect()
+    };
+    for frames in [11.5, 12.25, 12.5, 100.5] {
+        let times = with_pause(frames);
+        assert!(anyplay_probe::frame_gaps(&times).is_empty(), "{frames}");
+        let scan = scan_text(&video_lines(&times));
+        let v = scan.track(0).unwrap().video.as_ref().unwrap();
+        assert_eq!(v.frame_rate_type, Some(FrameRateType::Variable));
+    }
+    let whole = anyplay_probe::frame_gaps(&with_pause(12.0));
+    assert_eq!(whole.iter().map(|g| g.missing).collect::<Vec<_>>(), [11]);
+}
+
+/// Matroska keeps milliseconds, so the error of one gap must not add up over a long hole.
+#[test]
+fn a_long_hole_in_a_matroska_file_is_whole_frames() {
+    for (rate, hole) in [
+        (30_000.0 / 1001.0, 300u32),
+        (60_000.0 / 1001.0, 600),
+        (24_000.0 / 1001.0, 240),
+        (25.0, 1500),
+    ] {
+        let times: Vec<f64> = (0..900)
+            .filter(|i| *i < 200)
+            .chain(200 + hole..900 + hole)
+            .map(|i| (f64::from(i) / rate * 1000.0).round() / 1000.0)
+            .collect();
+        let gaps = anyplay_probe::frame_gaps(&times);
+        let missing: Vec<u64> = gaps.iter().map(|g| g.missing).collect();
+        assert_eq!(missing, [u64::from(hole)], "{rate}");
+    }
+}
+
+#[test]
 fn scan_reports_no_gap_in_a_clean_file() {
     let times: Vec<f64> = (0..100).map(|i| f64::from(i) * 0.04).collect();
     let v = scan_text(&video_lines(&times));
