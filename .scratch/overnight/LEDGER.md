@@ -6,7 +6,7 @@ Status is the only truth. `merged` means merged into `integration/overnight-2026
 |---|---|---|---|---|
 | #177 | playback | todo | claude/161-* | cloud session |
 | #178 | playback | todo | claude/162-* | session on the owner's Mac; blocks nothing |
-| #184 | license | todo |  | the orchestrator does this first |
+| #184 | license | running | claude/zen-lovelace-bsj7pe | the orchestrator does this first |
 | #176 | linux | todo |  | check results are on the issue |
 | #179 | ui | todo |  | one session with #149, goes first |
 | #149 | ui | todo |  | the rest of ticket 158, after #179 |
