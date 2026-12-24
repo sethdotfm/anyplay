@@ -779,7 +779,11 @@ pub fn tabs(f: &Facts) -> Tabs {
     if let Some(m) = f.media {
         tabs.video.tracks = m
             .video_tracks()
-            .filter_map(|t| video_track(t, f.scan, f.crop))
+            .filter_map(|t| {
+                // The step measures the first picture only.
+                let measured = m.picture_tracks().next().map(|p| p.index) == Some(t.index);
+                video_track(t, f.scan, f.crop.filter(|_| measured))
+            })
             .collect();
         tabs.metadata = metadata_tab(m);
     }

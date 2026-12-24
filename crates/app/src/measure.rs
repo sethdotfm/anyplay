@@ -193,7 +193,8 @@ impl RealTools {
         }
         // In the frame that the header gives, so a turned clip has no false bars.
         args.push("-noautorotate".into());
-        args.extend(["-i".into(), file.into()]);
+        // The first picture track, without cover art.
+        args.extend(["-i".into(), file.into(), "-map".into(), "0:V:0".into()]);
         args.extend(
             [
                 "-an",

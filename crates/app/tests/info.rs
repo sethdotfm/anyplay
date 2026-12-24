@@ -1018,3 +1018,45 @@ fn reset_clears_player_drops_and_keeps_file_gaps() {
         .collect();
     assert_eq!(gaps, [(3.0, Some(2))]);
 }
+
+/// The strip of a file with one more track in the header.
+fn media_of(streams: &str) -> MediaInfo {
+    parse_ffprobe(&format!(
+        r#"{{"streams":[{streams}],"format":{{"format_name":"mov","duration":"10.0"}}}}"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn active_picture_belongs_to_the_track_it_was_measured_on() {
+    let second = VIDEO
+        .replace("\"index\":0", "\"index\":1")
+        .replace("1920", "3840")
+        .replace("1080", "2160");
+    let m = media_of(&format!("{VIDEO},{second}"));
+    let tabs = info::tabs(&info::Facts {
+        media: Some(&m),
+        crop: Some(anyplay_probe::CropRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        }),
+        ..info::Facts::default()
+    });
+    // The step decodes one track, and its picture is full. Track 2 has no bars that were read.
+    let bars: Vec<String> = tabs
+        .video
+        .tracks
+        .iter()
+        .map(|t| format!("{:?}", t.rows))
+        .filter(|rows| rows.contains("RIGHT 1920"))
+        .collect();
+    assert!(bars.is_empty(), "{bars:?}");
+    // Only track 1 has the rows.
+    let own = |t: &anyplay_ui::model::VideoTrack| format!("{:?}", t.rows).contains("BARS");
+    assert_eq!(
+        tabs.video.tracks.iter().map(own).collect::<Vec<_>>(),
+        [true, false]
+    );
+}
