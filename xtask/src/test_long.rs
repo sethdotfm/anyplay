@@ -239,6 +239,18 @@ mod tests {
         }
     }
 
+    /// A crash ends the output in the middle of a test: no FAILED line, only cargo's exit code.
+    #[test]
+    fn a_crashed_test_binary_is_an_error_and_shows_in_the_summary() {
+        let r = parse_results("running 2 tests\ntest a::first ... ok\ntest a::second ... ");
+        assert_eq!(r.passed, ["a::first"]);
+        assert!(r.failed.is_empty());
+        assert!(verdict(&r, false).is_err());
+        let text = render_summary("macos", &r, &[], "", false);
+        assert!(text.contains("cargo reported an error"), "{text}");
+        assert!(!render_summary("macos", &r, &[], "", true).contains("error"));
+    }
+
     #[test]
     fn a_run_without_skips_says_none() {
         let text = render_summary("windows", &Results::default(), &[], "", true);

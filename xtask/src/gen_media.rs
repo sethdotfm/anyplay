@@ -990,8 +990,9 @@ mod tests {
     fn clipped_sine_peaks_at_full_scale_with_analytic_rms() {
         let (peak, rms) = intended_levels(20.0 * 2f64.log10());
         assert_eq!(peak, 0.0);
-        // sqrt(0.782008) for amplitude 2 clipped at 1, worked out by hand.
-        assert!((rms - -1.0675).abs() < 0.005, "rms {rms}");
+        // sin(t) = 1/2 at t = pi/6, so the mean square is (4(t/2 - sin(2t)/4) + pi/2 - t) / (pi/2)
+        // = 0.7820044 for amplitude 2 clipped at 1.
+        assert!((rms - -1.067_908).abs() < 1e-5, "rms {rms}");
     }
 
     #[test]
@@ -1303,17 +1304,17 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
             }
         }
         let sine = &manifest.files["sine_m20_stereo.mov"].reference[0];
+        // BS.1770: a 1 kHz sine at -20 dBFS in both channels is -20.0 LUFS. SPEC 14 compares the
+        // meters with these values to 0.1, and ebur128 prints one decimal.
         let lufs = sine.integrated_lufs.unwrap();
-        assert!(
-            (lufs - -20.0).abs() < 1.0,
-            "stereo -20 dBFS sine is about -20 LUFS, got {lufs}"
-        );
+        assert!((lufs - -20.0).abs() < 0.11, "loudness {lufs}");
         let tp = sine.true_peak_dbtp.unwrap();
-        assert!((tp - -20.0).abs() < 0.5, "true peak {tp}");
+        assert!((tp - -20.0).abs() < 0.11, "true peak {tp}");
         let clipped = manifest.files["clipped.mov"].reference[0]
             .true_peak_dbtp
             .unwrap();
-        assert!(clipped > -0.5, "clipped true peak {clipped}");
+        // The samples reach full scale, so the true peak is there or a little over.
+        assert!((0.0..1.0).contains(&clipped), "clipped true peak {clipped}");
     }
 
     const VIDEO_FILES: [&str; 17] = [

@@ -1798,6 +1798,9 @@ mod tests {
             let has = |f: &str| entries.iter().any(|e| e == &format!("{root}/{f}"));
             for f in [
                 "libmpv-2.dll",
+                "libraw_r.dll",
+                "libheif.dll",
+                "libsrt.dll",
                 "avcodec-63.dll",
                 "avformat-63.dll",
                 "avutil-61.dll",
@@ -1817,6 +1820,7 @@ mod tests {
                 "MIT-AnyPlay.txt",
                 "GPL-3.0.txt",
                 "LGPL-2.1.txt",
+                "LGPL-3.0.txt",
                 "THIRD-PARTY-NOTICES.txt",
                 "OFL.txt",
                 "OFL-Mono.txt",

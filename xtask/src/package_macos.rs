@@ -639,6 +639,7 @@ mod tests {
                 "Resources/MIT-AnyPlay.txt",
                 "Resources/GPL-3.0.txt",
                 "Resources/LGPL-2.1.txt",
+                "Resources/LGPL-3.0.txt",
                 "Resources/THIRD-PARTY-NOTICES.txt",
                 "Resources/SOURCES.txt",
             ] {

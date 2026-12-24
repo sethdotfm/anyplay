@@ -1268,6 +1268,33 @@ mod tests {
         assert!(scope_cost_rows("scope 4k: median ? ms").is_empty());
     }
 
+    /// The rows that the long tests print, against the budgets of SPEC 11.
+    #[test]
+    fn rows_from_the_long_tests_have_the_spec_budgets() {
+        let one = |rows: Vec<Row>| (rows.len(), rows[0].limit);
+        assert_eq!(
+            one(live_latency_rows(
+                "live latency, x: median 1 ms, p90 2 ms, max 3 ms, 4 frames"
+            )),
+            (1, Some(150.0))
+        );
+        assert_eq!(
+            one(scope_cost_rows("scope 4k: median 1 ms, worst of 4 scopes")),
+            (1, Some(4.0))
+        );
+        assert_eq!(
+            one(scrub_rows("scrub 4k step: worst 1 ms over 200 steps")),
+            (1, Some(200.0))
+        );
+        assert_eq!(
+            one(scrub_rows(
+                "scrub drag scrub_uhd_gop250.mp4 Speed: 3 pictures in 2 s (1.5/s), worst gap 1 ms, x"
+            )),
+            (1, Some(2500.0))
+        );
+        assert_eq!(BACKWARD_1X_INTERVAL_MS, 1000.0 / 24.0);
+    }
+
     #[test]
     fn cpu_time_formats() {
         assert_eq!(parse_cpu_time("0:01.23\n"), Some(1.23));
@@ -1554,6 +1581,7 @@ scrub 4k step: worst 120 ms";
             return;
         };
         let rows = c.empty().unwrap();
+        assert!(rows[1].value > 0.0, "no RSS was read");
         check(&rows[1]);
     }
 
@@ -1578,6 +1606,7 @@ scrub 4k step: worst 120 ms";
         let clips = make_clips(&c.tmp).unwrap();
         for (file, limit) in [(&clips.h264_1080, 300.0), (&clips.prores_uhd, 700.0)] {
             let (_, rss, _) = c.playing(file).unwrap();
+            assert!(rss > 0.0, "no RSS was read");
             check(&Row::new("RSS playing", rss, "MB", Some(limit)));
         }
         let _ = std::fs::remove_dir_all(&c.tmp);

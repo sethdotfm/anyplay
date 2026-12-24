@@ -569,6 +569,51 @@ mod tests {
         }
     }
 
+    /// A moved tag or a changed archive must not enter the package unseen.
+    #[test]
+    fn every_downloaded_source_is_pinned() {
+        let v: toml::Table = toml::from_str(&read_versions().unwrap()).unwrap();
+        let hex = |t: &toml::Value, key: &str, len: usize| {
+            t.get(key).and_then(|x| x.as_str()).is_some_and(|x| {
+                x.len() == len && x.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            })
+        };
+        let mut seen = 0;
+        for (name, t) in &v {
+            let (place, pinned) = if let Some(url) = t.get("url") {
+                (url, hex(t, "sha256", 64))
+            } else if let Some(git) = t.get("git") {
+                (git, hex(t, "commit", 40))
+            } else {
+                continue;
+            };
+            seen += 1;
+            assert!(pinned, "[{name}] has no full hash");
+            assert!(
+                place.as_str().unwrap().starts_with("https://"),
+                "[{name}] {place}"
+            );
+        }
+        assert!(seen > 10, "only {seen} sources");
+    }
+
+    /// The notices say that FFmpeg ships under the LGPL 2.1 with no GPL or nonfree part.
+    #[test]
+    fn ffmpeg_build_stays_lgpl() {
+        let v: toml::Table = toml::from_str(&read_versions().unwrap()).unwrap();
+        for (key, flags) in v["ffmpeg"].as_table().unwrap() {
+            for flag in flags.as_array().into_iter().flatten() {
+                let flag = flag.as_str().unwrap();
+                assert!(
+                    !["gpl", "nonfree", "version3"]
+                        .iter()
+                        .any(|part| flag.strip_prefix("--enable-") == Some(part)),
+                    "{key}: {flag}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn otool_output_gives_one_path_per_library() {
         let out = "bin/ffprobe:\n\t@rpath/libavcodec.62.dylib (compatibility version 62.0.0, current version 62.1.100)\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1351.0.0)\n";
