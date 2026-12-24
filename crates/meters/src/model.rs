@@ -879,7 +879,11 @@ mod tests {
         m.push_frame(frame(0, &[level(0.0, -3.0)]));
         m.push_frame(frame(2, &[level(0.0, -3.0)]));
         m.update(1.0, 1.0);
-        assert_eq!(m.events().len(), 2);
+        let ev = m.events();
+        assert_eq!(ev.len(), 2);
+        // The first range covers its one frame, so it is not empty.
+        assert!(ev[0].end.is_some_and(|e| e > ev[0].start), "{ev:?}");
+        assert_eq!((ev[1].start, ev[1].end), (2.0 * FRAME_S, None));
     }
 
     #[test]
@@ -924,7 +928,7 @@ mod tests {
         push(&mut m, 0, 5, &[level(0.0, -3.0)]);
         m.update(1.0, 100.0);
         m.seek();
-        assert!(m.events()[0].end.is_some());
+        assert_eq!(m.events()[0].end, Some(4.0 * FRAME_S));
         m.reset();
         assert!(m.events().is_empty());
     }
@@ -974,6 +978,134 @@ mod tests {
         assert_eq!(m.channel(0).unwrap().bar_db, -6.0);
         assert_eq!(m.channel(1).unwrap().bar_db, -6.0);
         assert!(m.channel(2).is_none());
+    }
+
+    #[test]
+    fn full_queue_drops_the_oldest_frame() {
+        let mut m = MeterModel::new(1);
+        m.push_frame(frame(0, &[level(0.0, -3.0)]));
+        push(&mut m, 1, MAX_QUEUE as u64 - 1, &[level(-20.0, -23.0)]);
+        m.push_frame(frame(MAX_QUEUE as u64, &[level(-10.0, -13.0)]));
+        m.update(1.0, f64::MAX);
+        assert_eq!(m.channel(0).unwrap().highest_db, -10.0);
+    }
+
+    #[test]
+    fn noise_below_minus_90_is_no_signal() {
+        let mut m = MeterModel::new(2);
+        push(&mut m, 0, 120, &[level(-90.1, -95.0), level(-90.0, -95.0)]);
+        m.update(1.0, 100.0);
+        assert!(m.channel(0).unwrap().no_signal);
+        assert!(!m.channel(1).unwrap().no_signal);
+    }
+
+    #[test]
+    fn rms_after_a_seek_has_no_old_frames() {
+        let mut m = MeterModel::new(1);
+        push(&mut m, 100, 14, &[level(-6.0, -9.0)]);
+        m.update(1.0, 100.0);
+        // Back to the start: every old frame has a later pts than the new one.
+        m.seek();
+        m.push_frame(frame(0, &[level(-40.0, -43.0)]));
+        m.update(1.0, 100.0);
+        let rms = m.channel(0).unwrap().rms_db;
+        assert!((rms + 43.0).abs() < 0.01, "{rms}");
+    }
+
+    #[test]
+    fn seek_gap_adds_no_silence() {
+        let mut m = MeterModel::new(1);
+        // 93 frame lengths are 1.98 s, just under the limit.
+        push(&mut m, 0, 94, &[silent()]);
+        m.update(1.0, 100.0);
+        assert!(!m.channel(0).unwrap().no_signal);
+        m.seek();
+        m.push_frame(TapFrame::from_levels(0, 600.0, &[silent()]));
+        m.update(1.1, 700.0);
+        assert!(!m.channel(0).unwrap().no_signal);
+    }
+
+    #[test]
+    fn reset_drops_open_ranges_and_the_silence_count() {
+        let mut m = MeterModel::new(2);
+        push(&mut m, 0, 120, &[level(0.0, -3.0), silent()]);
+        m.update(1.0, 100.0);
+        assert_eq!(m.events().len(), 2);
+        m.reset();
+        assert!(m.events().is_empty());
+        // One more second of silence is not 2 s.
+        push(&mut m, 120, 47, &[level(-20.0, -23.0), silent()]);
+        m.update(2.0, 100.0);
+        assert!(!m.channel(1).unwrap().no_signal);
+        assert!(m.events().is_empty(), "{:?}", m.events());
+    }
+
+    #[test]
+    fn rms_never_reads_above_the_bar() {
+        let mut m = MeterModel::new(1);
+        push(&mut m, 0, 14, &[level(-6.0, -9.0)]);
+        m.update(1.0, 100.0);
+        // No frames for 1 s: the bar falls 20 dB and the window still holds the loud frames.
+        m.update(2.0, 100.0);
+        let c = m.channel(0).unwrap();
+        assert!((c.bar_db + 26.0).abs() < 1e-3, "{}", c.bar_db);
+        assert!(c.rms_db <= c.bar_db, "{} over {}", c.rms_db, c.bar_db);
+    }
+
+    #[test]
+    fn steady_tone_holds_the_ppm_bar() {
+        for b in [Ballistics::PpmTypeI, Ballistics::PpmTypeII, Ballistics::Vu] {
+            let mut m = MeterModel::new(1);
+            m.set_ballistics(b);
+            // One frame for each UI update, 2 s: the frames cover the time, so nothing falls.
+            for n in 0..94 {
+                m.push_frame(frame(n, &[level(-20.0, -23.0)]));
+                m.update(n as f64 * FRAME_S, 100.0);
+            }
+            let bar = m.channel(0).unwrap().bar_db;
+            assert!((bar + 20.0).abs() < 0.1, "{b:?} {bar}");
+        }
+    }
+
+    #[test]
+    fn events_come_in_time_order_across_channels() {
+        let mut m = MeterModel::new(2);
+        let (hot, quiet) = (level(0.0, -3.0), level(-20.0, -23.0));
+        m.push_frame(frame(0, &[quiet, hot]));
+        m.push_frame(frame(1, &[hot, quiet]));
+        m.push_frame(frame(2, &[quiet, quiet]));
+        m.update(1.0, 100.0);
+        let order: Vec<u32> = m.events().iter().map(|e| e.channel).collect();
+        assert_eq!(order, [2, 1]);
+    }
+
+    #[test]
+    fn clear_clip_keeps_the_silence_ranges() {
+        let mut m = MeterModel::new(1);
+        push(&mut m, 0, 120, &[silent()]);
+        push(&mut m, 120, 1, &[level(0.0, -3.0)]);
+        push(&mut m, 121, 1, &[level(-20.0, -23.0)]);
+        m.update(1.0, 100.0);
+        assert_eq!(m.events().len(), 2);
+        m.clear_clip(Some(1));
+        let kinds: Vec<_> = m.events().iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, [MeterEventKind::NoSignal]);
+    }
+
+    #[test]
+    fn silences_past_the_cap_are_still_counted() {
+        let mut m = MeterModel::new(1);
+        let mut n = 0;
+        for _ in 0..MAX_EVENTS {
+            push(&mut m, n, 1, &[level(0.0, -3.0)]);
+            push(&mut m, n + 1, 1, &[level(-20.0, -23.0)]);
+            n += 2;
+            m.update(1.0, f64::MAX);
+        }
+        push(&mut m, n, 120, &[silent()]);
+        push(&mut m, n + 120, 1, &[level(-20.0, -23.0)]);
+        m.update(2.0, f64::MAX);
+        assert_eq!(m.uncounted_events(), [(MeterEventKind::NoSignal, 1, 1)]);
     }
 
     #[test]

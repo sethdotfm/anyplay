@@ -660,6 +660,39 @@ mod tests {
     }
 
     #[test]
+    fn series_keep_file_time_across_a_gap() {
+        // write_levels adds a scan directory that scan_no_audio counts.
+        let _lock = serial();
+        // Frames 5, 6 and 9, so the records of 0.7 s and 0.8 s are lost.
+        let level = |n: u64| {
+            format!(
+                "frame:{n} pts:0 pts_time:{}\nlavfi.astats.1.Peak_level=-{n}\n",
+                n as f64 / 10.0
+            )
+        };
+        let levels = write_levels("gap.txt", &(level(5) + &level(6) + &level(9)));
+        let peaks = read_peak_series(&levels).unwrap();
+        let loud = |n: u64| {
+            format!(
+                "frame:{n} pts:0 pts_time:{}\nlavfi.r128.M=-{n}\n",
+                n as f64 / 10.0
+            )
+        };
+        let text = write_levels("gap-m.txt", &(loud(5) + &loud(6) + &loud(9)));
+        let momentary = read_momentary(&text, LoudnessSource::Pair).unwrap();
+        for f in [&levels, &text] {
+            std::fs::remove_dir_all(f.parent().unwrap()).unwrap();
+        }
+        for s in [&peaks[0], &momentary] {
+            assert_eq!(s.at(0.45), None, "before the first record");
+            assert_eq!(s.at(0.55), Some(-5.0));
+            assert_eq!(s.at(0.65), Some(-6.0));
+            assert_eq!(s.at(0.85), None, "lost records");
+            assert_eq!(s.at(0.95), Some(-9.0));
+        }
+    }
+
+    #[test]
     fn scan_returns_a_peak_and_loudness_time_series() {
         // write_levels adds a scan directory that scan_no_audio counts.
         let _lock = serial();

@@ -87,3 +87,37 @@ fn without_a_range_everything_counts_from_the_last_seek() {
     let step = r.step(None, 12.1);
     assert!(step.clear && step.restart_graph);
 }
+
+#[test]
+fn a_short_loop_and_a_short_seek_clear_the_values() {
+    let short = Span {
+        start: 10.0,
+        end: 12.0,
+    };
+    let mut r = RangeLoudness::default();
+    walk(&mut r, Some(short), 10.0, 12.0);
+    assert_eq!(r.gate(raw(-23.0, -2.0)), raw(-23.0, -2.0));
+    assert!(r.step(Some(short), 10.0).clear, "a 2 s loop wraps");
+
+    let mut r = RangeLoudness::default();
+    walk(&mut r, Some(RANGE), 10.0, 12.0);
+    assert!(r.step(Some(RANGE), 17.0).clear, "a 5 s seek inside");
+    assert_eq!(r.from(), Some(17.0));
+}
+
+#[test]
+fn a_small_step_back_of_the_clock_is_not_a_seek() {
+    let mut r = RangeLoudness::default();
+    walk(&mut r, Some(RANGE), 10.0, 12.0);
+    assert!(!r.step(Some(RANGE), 11.98).clear);
+    assert_eq!(r.gate(raw(-23.0, -2.0)), raw(-23.0, -2.0));
+}
+
+#[test]
+fn before_in_the_values_of_the_last_pass_do_not_show() {
+    let mut r = RangeLoudness::default();
+    walk(&mut r, Some(RANGE), 10.0, 15.0);
+    assert_eq!(r.gate(raw(-23.0, -2.0)), raw(-23.0, -2.0));
+    r.step(Some(RANGE), 5.0);
+    assert_eq!(r.gate(raw(-30.0, -3.0)), Gated::NONE);
+}

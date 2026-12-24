@@ -527,6 +527,27 @@ mod tests {
     }
 
     #[test]
+    fn line_with_no_end_does_not_grow_the_buffer() {
+        let mut p = TapParser::new();
+        for _ in 0..256 {
+            p.feed(&[b'x'; MAX_LINE], |_| {});
+        }
+        assert!(p.line.capacity() <= 2 * MAX_LINE, "{}", p.line.capacity());
+        // An oversize line is dropped as a whole, even when its start is a good key.
+        let mut p = TapParser::new();
+        p.feed(
+            b"frame:0 pts:0 pts_time:0\nlavfi.astats.1.Peak_level=-1",
+            |_| {},
+        );
+        p.feed(&[b'0'; MAX_LINE], |_| {});
+        let mut out = vec![];
+        p.feed(b"\nlavfi.astats.2.Peak_level=-2\n", |f| out.push(*f));
+        p.finish(|f| out.push(*f));
+        assert_eq!(out[0].channels()[0].peak_db, f32::NEG_INFINITY);
+        assert_eq!(out[0].channels()[1].peak_db, -2.0);
+    }
+
+    #[test]
     fn tap_parse_counts_lost_frames_and_handles_crlf() {
         let text = "frame:4 pts:0 pts_time:0.1\r\nlavfi.astats.1.Peak_level=-1\r\n\
                     frame:7 pts:0 pts_time:0.2\r\nlavfi.astats.1.Peak_level=-2\r\n";

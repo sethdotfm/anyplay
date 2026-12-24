@@ -386,3 +386,48 @@ fn audio_over_time_matches_the_scan_totals() {
     assert!(top >= s.sources[0].integrated_lufs - 0.5, "{top}");
     assert_eq!(live_children(), 0);
 }
+
+/// Only the range is read, and every time in the result is a time of the file.
+#[test]
+#[ignore = "long"]
+fn scan_of_a_range_gives_file_times() {
+    let _lock = serial();
+    let dir = std::env::temp_dir().join(format!("anyplay-scan-range-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("clip_2_to_3.wav");
+    let ok = Command::new(reference_ffmpeg())
+        .args(["-nostdin", "-hide_banner", "-v", "error", "-y"])
+        .args(["-f", "lavfi", "-i"])
+        .arg("sine=f=1000:d=6:r=48000,volume=24dB:enable='between(t,2,3)'")
+        .args(["-ac", "2", "-c:a", "pcm_s16le"])
+        .arg(&file)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    let mut req = request(file, vec![track(1, 2, true)], 1.0);
+    req.range = Some((1.5, 5.0));
+    let mut seen = vec![];
+    let out = run_loudness_scan(&req, &CancelToken::new(), |p| seen.push(p)).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let ScanOutcome::Done(s) = out else {
+        panic!("{out:?}")
+    };
+    // The duration above is too short on purpose: progress stays at 1.
+    assert!(seen.iter().all(|p| (0.0..=1.0).contains(p)), "{seen:?}");
+    // One run for each channel. A measuring frame is 0.1 s.
+    assert_eq!(s.clips.len(), 2, "{:?}", s.clips);
+    for c in &s.clips {
+        assert!((c.start_s - 2.0).abs() <= 0.11, "{c:?}");
+        assert!((c.end_s - 3.0).abs() <= 0.11, "{c:?}");
+    }
+    let peaks = &s.series.peaks[0];
+    assert!((peaks.start_s - 1.5).abs() <= 0.01, "{}", peaks.start_s);
+    let length = peaks.step_s * peaks.values.len() as f64;
+    assert!((length - 3.5).abs() <= 0.11, "{length}");
+    assert!(peaks.at(1.7).unwrap() < -10.0 && peaks.at(3.3).unwrap() < -10.0);
+    assert!(peaks.at(2.5).unwrap() >= -0.1);
+    // Momentary covers the last 400 ms, so it is loud at the end of the clip and not before it.
+    let (_, momentary) = &s.series.momentary[0];
+    assert!(momentary.at(2.9).unwrap() > momentary.at(1.95).unwrap() + 10.0);
+}
