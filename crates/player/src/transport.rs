@@ -1229,6 +1229,38 @@ mod tests {
     }
 
     #[test]
+    fn aim_finds_each_frame_from_its_own_time_at_every_rate() {
+        for (num, den) in [
+            (24000, 1001),
+            (24, 1),
+            (25, 1),
+            (30000, 1001),
+            (50, 1),
+            (60000, 1001),
+        ] {
+            let m = Mock {
+                fps: f64::from(num) / f64::from(den),
+                ..mock()
+            };
+            let mut t = Transport::new();
+            t.file_loaded(&m);
+            let fd = t.frame_duration().unwrap();
+            // The first minute and a minute after two hours, as a rounding fault grows with time.
+            let hour_2 = 2 * 3600 * num / den;
+            for n in (1..=60 * num / den).chain(hour_2..=hour_2 + 60 * num / den) {
+                let start = f64::from(n) * f64::from(den) / f64::from(num);
+                for x in [start, start + fd * 0.9] {
+                    let early = (start - t.aim(x)) / fd;
+                    assert!(
+                        (early - 0.25).abs() < 0.01,
+                        "{num}/{den} frame {n} at {x}: {early} frames early"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn backward_shuttle_chases_the_playhead_and_stops_at_start() {
         let m = Mock {
             time_pos: 1.0,
