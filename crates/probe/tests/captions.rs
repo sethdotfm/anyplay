@@ -205,6 +205,28 @@ fn packet_scan_skips_empty_mov_text_samples() {
     assert_eq!(cues.last_secs, Some(4.0));
 }
 
+#[test]
+fn packet_scan_counts_short_captions() {
+    // "Hello there", "No" and "OK". ffprobe prints the codec of each track after the packets.
+    let packets = [(0.5, 11), (2.0, 2), (4.0, 2)];
+    let cues = |codec: &str| {
+        let mut s = PacketScanner::new(0, Some(6.0));
+        for (t, size) in packets {
+            s.push_line(&format!("subtitle,1,{t:.6},{t:.6},0.500000,{size},100,K__"));
+        }
+        s.push_line("0,h264");
+        s.push_line("2");
+        s.push_line(&format!("1,{codec}"));
+        let scan = s.finish();
+        assert_eq!(scan.bad_lines, 0);
+        scan.track(1).unwrap().cues.unwrap()
+    };
+    let srt = cues("subrip");
+    assert_eq!((srt.count, srt.last_secs), (3, Some(4.0)));
+    // In mov_text the same size is the gap between two cues.
+    assert_eq!(cues("mov_text").count, 1);
+}
+
 fn ffprobe() -> PathBuf {
     if let Some(p) = std::env::var_os("ANYPLAY_REF_FFPROBE") {
         return p.into();
