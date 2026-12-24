@@ -25,6 +25,7 @@ fn mode(w: u32, h: u32, fps: f64) -> Mode {
         width: w,
         height: h,
         fps,
+        format: None,
     }
 }
 
@@ -53,6 +54,7 @@ fn devices(cameras: &[&str], inputs: &[&str]) -> Devices {
         audio_inputs: inputs.iter().map(|n| input(n)).collect(),
         camera_permission: Permission::Granted,
         audio_permission: Permission::Granted,
+        busy: Vec::new(),
     }
 }
 

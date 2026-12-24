@@ -45,11 +45,13 @@ fn devices() -> Devices {
                     width: 1920,
                     height: 1080,
                     fps: 30.0,
+                    format: None,
                 },
                 Mode {
                     width: 1280,
                     height: 720,
                     fps: 59.94,
+                    format: None,
                 },
             ],
         }],
@@ -59,6 +61,7 @@ fn devices() -> Devices {
         }],
         camera_permission: Permission::Granted,
         audio_permission: Permission::Granted,
+        busy: Vec::new(),
     }
 }
 

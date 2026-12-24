@@ -111,12 +111,20 @@ fn check_dshow_name(kind: Kind, name: &str) -> Result<(), UrlError> {
 }
 
 /// Pixel format request. The camera must offer it, or FFmpeg picks another and logs a warning.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Declared best first: the order that COLOR lists them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PixelFormat {
     Uyvy422,
     Yuyv422,
+    Yvyu422,
     Nv12,
+    Yuv420p,
     Bgr0,
+    Zrgb,
+    Bgr24,
+    Rgb24,
+    Rgb565,
+    Rgb555,
 }
 
 /// Whether the samples are luma and chroma, which need a matrix, or red, green and blue.
@@ -127,19 +135,48 @@ pub enum Family {
 }
 
 impl PixelFormat {
-    fn ffmpeg_name(self) -> &'static str {
+    pub const ALL: [PixelFormat; 11] = [
+        PixelFormat::Uyvy422,
+        PixelFormat::Yuyv422,
+        PixelFormat::Yvyu422,
+        PixelFormat::Nv12,
+        PixelFormat::Yuv420p,
+        PixelFormat::Bgr0,
+        PixelFormat::Zrgb,
+        PixelFormat::Bgr24,
+        PixelFormat::Rgb24,
+        PixelFormat::Rgb565,
+        PixelFormat::Rgb555,
+    ];
+
+    pub fn ffmpeg_name(self) -> &'static str {
         match self {
             PixelFormat::Uyvy422 => "uyvy422",
             PixelFormat::Yuyv422 => "yuyv422",
+            PixelFormat::Yvyu422 => "yvyu422",
             PixelFormat::Nv12 => "nv12",
+            PixelFormat::Yuv420p => "yuv420p",
             PixelFormat::Bgr0 => "bgr0",
+            PixelFormat::Zrgb => "0rgb",
+            PixelFormat::Bgr24 => "bgr24",
+            PixelFormat::Rgb24 => "rgb24",
+            PixelFormat::Rgb565 => "rgb565le",
+            PixelFormat::Rgb555 => "rgb555le",
         }
+    }
+
+    pub fn from_name(name: &str) -> Option<PixelFormat> {
+        Self::ALL.into_iter().find(|p| p.ffmpeg_name() == name)
     }
 
     pub fn family(self) -> Family {
         match self {
-            PixelFormat::Bgr0 => Family::Rgb,
-            _ => Family::Yuv,
+            PixelFormat::Uyvy422
+            | PixelFormat::Yuyv422
+            | PixelFormat::Yvyu422
+            | PixelFormat::Nv12
+            | PixelFormat::Yuv420p => Family::Yuv,
+            _ => Family::Rgb,
         }
     }
 }
@@ -199,7 +236,12 @@ mod tests {
     }
 
     fn mode(width: u32, height: u32, fps: f64) -> Mode {
-        Mode { width, height, fps }
+        Mode {
+            width,
+            height,
+            fps,
+            format: None,
+        }
     }
 
     #[test]

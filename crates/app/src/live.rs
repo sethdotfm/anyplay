@@ -70,6 +70,7 @@ pub fn empty_devices() -> Devices {
         audio_inputs: Vec::new(),
         camera_permission: Permission::NotDetermined,
         audio_permission: Permission::NotDetermined,
+        busy: Vec::new(),
     }
 }
 

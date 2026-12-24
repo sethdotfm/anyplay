@@ -686,6 +686,7 @@ fn live_strip_gives_the_mode_and_no_header_for_the_rest() {
         width: 1920,
         height: 1080,
         fps: 29.97,
+        format: None,
     }));
     assert_eq!(strip_text(&strip, FactId::FrameSize), "1920\u{d7}1080");
     assert_eq!(strip_text(&strip, FactId::FrameRate), "29.97 fps");
