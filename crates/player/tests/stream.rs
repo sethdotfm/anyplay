@@ -295,6 +295,69 @@ fn stream_ends_when_the_sender_stops() {
     s.close();
 }
 
+/// SPEC 5.8: a sender that goes silent but keeps its connection has lost its signal after 5 s.
+#[cfg(unix)]
+fn silence_ends_the_stream(s: &mut StreamSession, tx: &Sender) {
+    tx.pause();
+    let from = Instant::now();
+    while !s
+        .poll()
+        .iter()
+        .any(|e| matches!(e, StreamEvent::Ended { .. }))
+    {
+        assert!(
+            from.elapsed() < Duration::from_secs(9),
+            "a silent sender must end the stream"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let after = from.elapsed();
+    assert!(after > Duration::from_secs(4), "ended after {after:?}");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "long"]
+fn rtmp_pull_ends_when_the_sender_goes_silent() {
+    let _g = serial();
+    let port = free_port();
+    let tx = send(
+        &[
+            "-f",
+            "flv",
+            "-listen",
+            "1",
+            &format!("rtmp://127.0.0.1:{port}/live/test"),
+        ],
+        40,
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let mut s = open(&format!("rtmp://127.0.0.1:{port}/live/test"));
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    silence_ends_the_stream(&mut s, &tx);
+    s.close();
+}
+
+/// The limit on silence must not end the wait for a publisher, which has no deadline.
+#[cfg(unix)]
+#[test]
+#[ignore = "long"]
+fn rtmp_listen_waits_past_the_limit_then_ends_on_silence() {
+    let _g = serial();
+    let port = free_port();
+    let mut s = open(&format!("rtmp://127.0.0.1:{port}/live?listen=1"));
+    std::thread::sleep(Duration::from_secs(12));
+    let events = s.poll();
+    assert!(events.is_empty(), "a listener waits: {events:?}");
+    let tx = send(
+        &["-f", "flv", &format!("rtmp://127.0.0.1:{port}/live/test")],
+        40,
+    );
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    silence_ends_the_stream(&mut s, &tx);
+    s.close();
+}
+
 /// SPEC 5.8: only 5 s with no data is a lost signal.
 #[cfg(unix)]
 #[test]
