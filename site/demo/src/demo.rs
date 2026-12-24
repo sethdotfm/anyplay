@@ -268,6 +268,7 @@ impl Demo {
             Action::Exit | Action::QuitAll => {
                 self.notice = Some("The demo cannot close the browser window.");
             }
+            Action::OpenHelp => self.notice = Some("The documentation is not in the demo."),
             Action::OpenCaptionsDialog => {
                 self.notice = Some("The demo cannot open a caption file.");
             }

@@ -150,6 +150,7 @@ fn an_action_that_the_demo_cannot_do_says_so() {
         Action::NewWindow,
         Action::LoadLut,
         Action::Exit,
+        Action::OpenHelp,
     ] {
         act(&mut h, action.clone());
         assert!(state(&mut h).notice.is_some(), "{action:?}");
