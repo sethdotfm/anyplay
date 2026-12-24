@@ -26,11 +26,16 @@ const LOOKUP_EPSILON_SECS: f64 = 1e-6;
 const GAP_FACTOR: f64 = 1.5;
 /// More holes than this fraction of the gaps is a pattern of the track (pulldown, VFR), not a cut.
 const GAP_MAX_FRACTION: f64 = 0.1;
-/// A packet this close before the range start still belongs to it (timestamp rounding).
+/// Tolerance at both ends of a range (timestamp rounding): a packet this close before the start
+/// belongs to it, one this close before the end is the frame at the end and does not.
 const RANGE_EPSILON_SECS: f64 = 1e-6;
 /// The bit rate graph holds one value for each second, so a damaged time must not set its length.
 /// Seven days is longer than any recording.
 const MAX_GRAPH_SECS: usize = 7 * 24 * 60 * 60;
+/// ffprobe stops at the first packet of any track at or after the end of the interval. Frame
+/// reorder and interleaving put packets of the range after that one, so it reads on for this
+/// long. The scanner drops what lies outside.
+const RANGE_READ_ON_SECS: f64 = 5.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScanKind {
@@ -246,7 +251,7 @@ impl PacketScanner {
     fn push(&mut self, p: &PacketLine) {
         if let Some((start, end)) = self.range
             && let Some(t) = p.pts_secs.or(p.dts_secs)
-            && (t < start - RANGE_EPSILON_SECS || t >= end)
+            && (t < start - RANGE_EPSILON_SECS || t >= end - RANGE_EPSILON_SECS)
         {
             return;
         }
@@ -488,9 +493,10 @@ pub fn scan_packets(
     scan_packets_range(ffprobe, file, duration_secs, None, cancel, on_progress)
 }
 
-/// The `-read_intervals` value for a range: `START%END`, in the container's own times.
+/// The `-read_intervals` value for a range: `START%END`, in the container's own times, with the
+/// end moved by `RANGE_READ_ON_SECS`.
 pub fn read_interval(start_secs: f64, end_secs: f64) -> String {
-    format!("{start_secs:.6}%{end_secs:.6}")
+    format!("{start_secs:.6}%{:.6}", end_secs + RANGE_READ_ON_SECS)
 }
 
 /// The ffprobe arguments of a packet scan.

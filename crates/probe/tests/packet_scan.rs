@@ -620,9 +620,39 @@ fn packet_scan_range_sets_read_intervals() {
     assert!(!args(None).contains(&"-read_intervals".to_owned()));
     let with = args(Some((70.0, 80.5)));
     let at = with.iter().position(|a| a == "-read_intervals").unwrap();
-    assert_eq!(with[at + 1], "70.000000%80.500000");
+    // ffprobe reads 5 s more than the range, and the scanner drops the packets past OUT.
+    assert_eq!(with[at + 1], "70.000000%85.500000");
     // The input comes last, after the options.
     assert_eq!(&with[with.len() - 2..], ["-i", "a.mov"]);
+}
+
+/// A P frame past OUT comes before the B frames that belong to the range.
+#[test]
+#[ignore = "long"]
+fn packet_scan_range_counts_the_b_frames_before_out() {
+    let ffmpeg = std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
+    let dir = std::env::temp_dir().join(format!("anyplay-range-b-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("b.mkv");
+    let made = Command::new(ffmpeg)
+        .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc=size=160x90:rate=25:duration=4")
+        .args(["-c:v", "libx264", "-bf", "3", "-b_strategy", "0"])
+        .args(["-pix_fmt", "yuv420p"])
+        .arg(&file)
+        .status()
+        .expect("ffmpeg runs");
+    assert!(made.success(), "ffmpeg could not make the sample");
+
+    for frames in 17u32..=24 {
+        let range = Some((1.0, 1.0 + f64::from(frames) / 25.0));
+        let cancel = CancelToken::new();
+        let scan =
+            anyplay_probe::scan_packets_range(&ffprobe(), &file, None, range, &cancel, |_| {})
+                .unwrap();
+        assert_eq!(video_of(&scan).frame_count, u64::from(frames));
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
