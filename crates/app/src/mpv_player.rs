@@ -159,16 +159,25 @@ impl MpvPlayer {
         Ok(p)
     }
 
-    /// A camera in the window. The request's options carry the low-latency profile.
+    /// A camera in the window. The request's options carry the low-latency profile, and `base`
+    /// the settings of the next player.
     pub fn windowed_live(
         request: &LiveRequest,
         perms: Permissions,
+        base: &Options,
         surface: &Surface,
         ctx: &egui::Context,
     ) -> Result<Self, String> {
-        let mut p = Self::windowed(&request.options(), surface, ctx)?;
+        let mut p = Self::windowed(&Self::live_options(request, base), surface, ctx)?;
         p.set_live(request, perms);
         Ok(p)
+    }
+
+    /// The camera's own options with the LUT of `base`.
+    fn live_options(request: &LiveRequest, base: &Options) -> Options {
+        let mut options = request.options();
+        options.extra.extend(anyplay_player::lut::from_base(base));
+        options
     }
 
     /// A live source with no window, with the caller's options (`VideoOut::Null`).
@@ -990,6 +999,39 @@ mod tests {
         // Port 9 never answers: the filter chain is there before a picture is.
         let spec = StreamSpec::parse("rtmp://127.0.0.1:9/live/x").unwrap();
         let p = MpvPlayer::headless_stream(&spec, &with_lut(&path)).unwrap();
+        let vf = p.core.property_string("vf").unwrap_or_default();
+        assert!(vf.contains("@lut:"), "{vf:?}");
+        let _ = Box::new(p).release().map(JoinHandle::join);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A camera request for a source that no machine has: the core is there without a picture.
+    fn camera() -> LiveRequest {
+        LiveRequest {
+            url: "av://none:0".into(),
+            lavf_options: Vec::new(),
+            wanted: anyplay_player::live::Wanted {
+                video: true,
+                audio: false,
+            },
+        }
+    }
+
+    #[test]
+    #[ignore = "long"]
+    fn a_camera_starts_with_the_lut() {
+        let path = cube("camera-lut");
+        let request = camera();
+        let options = Options {
+            video_out: anyplay_player::VideoOut::Null,
+            audio_out: anyplay_player::AudioOut::Null,
+            ..MpvPlayer::live_options(&request, &with_lut(&path))
+        };
+        let granted = Permissions {
+            camera: anyplay_capture::Permission::Granted,
+            audio: anyplay_capture::Permission::Granted,
+        };
+        let p = MpvPlayer::headless_live(&options, &request, granted).unwrap();
         let vf = p.core.property_string("vf").unwrap_or_default();
         assert!(vf.contains("@lut:"), "{vf:?}");
         let _ = Box::new(p).release().map(JoinHandle::join);

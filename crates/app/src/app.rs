@@ -647,13 +647,14 @@ impl AnyPlay {
             Some(Arc::new(move || wake_ctx.request_repaint())),
         )
         .with_access(Arc::new(anyplay_capture::SystemRequester))
-        .with_live(
-            Arc::new(crate::live::SystemCapture),
+        .with_live(Arc::new(crate::live::SystemCapture), {
+            let options = options.clone();
             Box::new(move |request, perms| {
-                MpvPlayer::windowed_live(request, perms, &ls, &lctx)
+                let base = options.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                MpvPlayer::windowed_live(request, perms, &base, &ls, &lctx)
                     .map(|p| Box::new(p) as Box<dyn Player>)
-            }),
-        )
+            })
+        })
         .with_streams({
             let options = options.clone();
             Box::new(move |spec| {
