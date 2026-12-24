@@ -74,6 +74,7 @@ pub fn watch_for_display(core: &Core) {
         ("decoder-frame-drop-count", Int),
         ("track-list", Str),
         ("hwdec-current", Str),
+        ("current-ao", Str),
         ("video-codec", Str),
         ("video-out-params/w", Int),
         ("video-out-params/h", Int),

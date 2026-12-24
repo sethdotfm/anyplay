@@ -96,6 +96,7 @@ pub struct MpvPlayer {
     captions_unread: bool,
     /// Faults from this index came during a seek, and if mpv has ended that seek.
     seek_faults: Option<(usize, bool)>,
+    null_audio_wanted: bool,
 }
 
 const MAX_FAULTS: usize = 200;
@@ -335,6 +336,7 @@ impl MpvPlayer {
             captions_shown: false,
             captions_unread: false,
             seek_faults: None,
+            null_audio_wanted: options.null_audio(),
         })
     }
 
@@ -920,6 +922,10 @@ impl Player for MpvPlayer {
 
     fn caption_text(&self) -> Option<String> {
         anyplay_player::captions::text(&self.core)
+    }
+
+    fn no_audio_output(&self) -> bool {
+        !self.null_audio_wanted && self.core.watched_string("current-ao").as_deref() == Some("null")
     }
 
     fn audio_filter(&self) -> Option<String> {
