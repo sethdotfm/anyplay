@@ -1051,7 +1051,7 @@ impl Range {
     }
 }
 
-/// One selector of the live input bar (SPEC 7.11). `selected` is `None` for NO AUDIO.
+/// A list of names and the one in use. `selected` is `None` for none of them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Selector {
     pub options: Vec<String>,
@@ -1634,9 +1634,8 @@ pub struct ViewModel {
     /// The IN and OUT points. Empty in live mode.
     pub range: Range,
     pub marks: Vec<Mark>,
-    pub video_in: Selector,
-    pub mode: Selector,
-    pub audio_in: Selector,
+    /// The live sources, filled while the CAMERA panel or the live input bar shows them.
+    pub sources: crate::source::Sources,
     /// The system prompt for camera or microphone access is open (SPEC 5.4). The live bar says so
     /// in place of the selectors, and the open waits with no deadline.
     pub live_wait: Option<AccessWait>,

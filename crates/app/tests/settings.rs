@@ -1695,3 +1695,19 @@ fn make_portable_failure_removes_only_its_own_copies() {
     assert_eq!(read("B.cube"), None);
     assert!(blocked.is_dir());
 }
+
+#[test]
+fn the_color_of_a_camera_mode_is_remembered_and_old_files_load() {
+    let mut camera = devices().cameras[0].clone();
+    camera.modes[0].format = Some(anyplay_capture::url::PixelFormat::Uyvy422);
+    let mut m = Memory::default();
+    m.remember_choice(&camera, Some(camera.modes[0]), None);
+    let saved = m.to_json();
+    assert_eq!(
+        Memory::from_json(&saved).mode(&camera.unique_id),
+        Some(camera.modes[0])
+    );
+    let old = serde_json::json!({"cameras": {"a": {"mode": [1280, 720, 30.0]}}});
+    let mode = Memory::from_json(&old).mode("a").expect("the mode");
+    assert_eq!((mode.width, mode.format), (1280, None));
+}

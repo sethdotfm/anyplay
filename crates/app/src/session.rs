@@ -9,6 +9,7 @@ use crate::info::{self, Facts};
 use crate::live::{self, Capture, Memory, Selection};
 use crate::measure::{HeaderProbe, Measure, NoTools, Tools, Wake};
 use crate::photo::{PhotoHeader, PhotoReader};
+use crate::sources;
 use crate::stream::{StreamCtx, StreamStats};
 use crate::transport::{Cmd, TimeBase, TransportState, file_rate, snap_rate};
 use anyplay_capture::{Camera, Devices, ListError, Media, Mode, Pending, Permission, Requester};
@@ -19,9 +20,9 @@ use anyplay_probe::{MediaInfo, start_timecode};
 use anyplay_stream::StreamSpec;
 use anyplay_ui::action::Action;
 use anyplay_ui::model::{
-    CaptionsView, CueList, FactStrip, FactTag, Fault, FaultEvent, FaultKind, Job, Mark, Range,
-    Selector, Tabs,
+    CaptionsView, CueList, FactStrip, FactTag, Fault, FaultEvent, FaultKind, Job, Mark, Range, Tabs,
 };
+use anyplay_ui::source::{InUse, SourceMode, Sources};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -325,14 +326,21 @@ struct Listing {
     then: Then,
 }
 
+/// How often the open panel reads the device lists.
+const DEVICE_SCAN_EVERY: Duration = Duration::from_secs(2);
+
 struct LiveCtx {
     capture: Arc<dyn Capture>,
     access: Arc<dyn Requester>,
     waiting: Option<Waiting>,
     listing: Option<Listing>,
     factory: Option<LiveFactory>,
-    /// As read when OPEN CAMERA ran or a selector opened: the bar's indexes point into it.
+    /// As read when OPEN CAMERA ran or the panel opened: a waiting open holds indexes into it.
     devices: Devices,
+    list_failed: bool,
+    /// A list that the open panel asked for, and when the last one started.
+    scan: Option<Receiver<Result<Devices, ListError>>>,
+    scanned: Option<Instant>,
     current: Option<Current>,
     memory: Memory,
     /// The video input failed to open and the audio input runs alone.
@@ -561,6 +569,9 @@ impl Session {
                 listing: None,
                 factory: None,
                 devices: live::empty_devices(),
+                list_failed: false,
+                scan: None,
+                scanned: None,
                 current: None,
                 memory: Memory::default(),
                 video_fault: None,
@@ -1216,6 +1227,7 @@ impl Session {
         let mut changed = self.poll_info();
         changed |= self.poll_access();
         changed |= self.poll_listing();
+        changed |= self.poll_scan();
         changed |= self.cues.poll();
         changed |= self.poll_player();
         self.sync_first_frame();
@@ -1945,18 +1957,84 @@ impl Session {
         matches!(self.state, State::Live(_))
     }
 
-    /// The lists are read when OPEN CAMERA runs and when a selector opens (SPEC 7.11). A list
+    /// The lists are read when OPEN CAMERA runs and when the panel opens (SPEC 7.11). A list
     /// that cannot be read is an empty one. An open session is not touched.
     pub fn refresh_devices(&mut self) {
         // The wait holds indexes into the lists that it was started with.
         if self.live.waiting.is_some() {
             return;
         }
-        self.live.devices = self
-            .live
-            .capture
-            .devices()
-            .unwrap_or_else(|_| live::empty_devices());
+        let list = self.live.capture.devices();
+        self.live.list_failed = list.is_err();
+        self.live.devices = list.unwrap_or_else(|_| live::empty_devices());
+        self.live.scanned = Some(Instant::now());
+    }
+
+    /// Call while the panel is open: reads the lists on another thread, so devices that come and
+    /// go show. A slow bus or a network search never holds the window.
+    pub fn watch_devices(&mut self) {
+        let recent = |at: Instant| at.elapsed() < DEVICE_SCAN_EVERY;
+        if self.live.waiting.is_some()
+            || self.live.scan.is_some()
+            || self.live.scanned.is_some_and(recent)
+        {
+            return;
+        }
+        let (tx, list) = channel();
+        let (capture, wake) = (self.live.capture.clone(), self.wake.clone());
+        // A thread that cannot start drops `tx`, and the next scan tries again.
+        let _ = std::thread::Builder::new()
+            .name("anyplay-scan".into())
+            .spawn(move || {
+                let _ = tx.send(capture.devices());
+                if let Some(wake) = wake {
+                    wake();
+                }
+            });
+        self.live.scan = Some(list);
+        self.live.scanned = Some(Instant::now());
+    }
+
+    fn poll_scan(&mut self) -> bool {
+        let Some(scan) = self.live.scan.as_ref() else {
+            return false;
+        };
+        let list = match scan.try_recv() {
+            Err(TryRecvError::Empty) => return false,
+            list => list.unwrap_or(Err(ListError::Failed)),
+        };
+        self.live.scan = None;
+        if self.live.waiting.is_some() {
+            return false;
+        }
+        self.live.list_failed = list.is_err();
+        // A list that failed says nothing about the devices, so the old one stays.
+        if let Ok(list) = list {
+            self.live.devices = list;
+        }
+        true
+    }
+
+    /// The sources of the panel and of the live input bar.
+    pub fn sources(&self) -> Sources {
+        let mut out = sources::view(&self.live.devices, &self.live.memory);
+        out.list_failed = self.live.list_failed;
+        let live = self.is_live() && self.live.stream.is_none();
+        let Some(current) = self.live.current.as_ref().filter(|_| live) else {
+            return out;
+        };
+        let report = self.report.as_ref().filter(|r| r.width > 0);
+        out.in_use = Some(InUse {
+            id: current.camera.unique_id.clone(),
+            name: sources::name(&current.camera),
+            mode: current.mode.as_ref().map(sources::source_mode),
+            audio: current.audio.as_ref().map(sources::audio_choice),
+            size: report.map(|r| anyplay_ui::source::size_label((r.width, r.height))),
+            rate: None,
+            running: !matches!(self.state, State::Live(LiveState::Failed(_)))
+                && self.live.video_fault.is_none(),
+        });
+        out
     }
 
     /// OPEN CAMERA: the camera used last, or the first one, with its remembered mode and pairing.
@@ -1983,18 +2061,17 @@ impl Session {
         }
     }
 
-    /// A choice in the live input bar: closes the session and opens it again.
-    pub fn open_camera_with(&mut self, camera: usize, mode: usize, audio: Option<usize>) {
+    /// OPEN or APPLY of the panel: closes the session and opens this choice. A device that left
+    /// the list since the panel was drawn opens nothing.
+    pub fn open_source(&mut self, id: &str, mode: Option<SourceMode>, audio: Option<&str>) {
         let devices = &self.live.devices;
-        let current = self.live.current.as_ref().and_then(|c| {
-            devices
-                .cameras
-                .iter()
-                .position(|x| x.unique_id == c.camera.unique_id)
-        });
-        let Some(sel) = live::resolve(devices, &self.live.memory, current, camera, mode, audio)
-        else {
+        let Some(index) = devices.cameras.iter().position(|c| c.unique_id == id) else {
             return;
+        };
+        let sel = Selection {
+            camera: index,
+            mode: sources::mode_index(&devices.cameras[index], mode),
+            audio: audio.and_then(|a| devices.audio_inputs.iter().position(|x| x.unique_id == a)),
         };
         let cam = devices.cameras[sel.camera].clone();
         let mode = cam.modes.get(sel.mode).copied();
@@ -2347,50 +2424,6 @@ impl Session {
         self.stream_clock()
     }
 
-    /// The three selectors of the live input bar, from the lists and the device in use.
-    pub fn live_selectors(&self) -> (Selector, Selector, Selector) {
-        let devices = &self.live.devices;
-        let current = self.live.current.as_ref();
-        let cameras = devices.cameras.iter().map(|c| c.name.clone()).collect();
-        let video = Selector {
-            options: cameras,
-            selected: current.and_then(|c| {
-                devices
-                    .cameras
-                    .iter()
-                    .position(|x| x.unique_id == c.camera.unique_id)
-            }),
-        };
-        let modes: &[Mode] = current.map_or(&[], |c| {
-            devices
-                .cameras
-                .iter()
-                .find(|x| x.unique_id == c.camera.unique_id)
-                .map_or(&c.camera.modes, |x| &x.modes)
-        });
-        let mode = Selector {
-            options: modes.iter().map(live::mode_text).collect(),
-            selected: current
-                .and_then(|c| c.mode)
-                .and_then(|m| modes.iter().position(|x| x == &m)),
-        };
-        let audio = Selector {
-            options: devices
-                .audio_inputs
-                .iter()
-                .map(|a| a.name.clone())
-                .collect(),
-            selected: current.and_then(|c| c.audio.as_ref()).and_then(|a| {
-                devices
-                    .audio_inputs
-                    .iter()
-                    .position(|x| x.unique_id == a.unique_id)
-            }),
-        };
-        (video, mode, audio)
-    }
-
-    /// The name of the camera in use, and its mode, for the top bar and the FILE tab.
     /// The size and rate of the camera mode in use.
     pub fn live_mode(&self) -> Option<Mode> {
         self.live.current.as_ref()?.mode

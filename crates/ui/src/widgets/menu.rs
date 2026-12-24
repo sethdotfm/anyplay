@@ -90,6 +90,8 @@ pub struct Menu<'a> {
     items: Vec<Item<'a>>,
     selected: Option<usize>,
     size: Size,
+    focus: Option<usize>,
+    filter: egui::EventFilter,
 }
 
 pub struct Outcome {
@@ -305,6 +307,8 @@ impl<'a> Menu<'a> {
             items: Vec::new(),
             selected: None,
             size: Size::Default,
+            focus: None,
+            filter: egui::EventFilter::default(),
         }
     }
 
@@ -316,6 +320,18 @@ impl<'a> Menu<'a> {
     /// Drawn latched, and in view when the menu opens.
     pub fn selected(mut self, selected: Option<usize>) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// The row that has the keyboard, for a list that the caller moves with the arrows.
+    pub fn focus(mut self, row: Option<usize>) -> Self {
+        self.focus = row;
+        self
+    }
+
+    /// The keys that the focused row keeps from egui's own focus moves.
+    pub fn filter(mut self, filter: egui::EventFilter) -> Self {
+        self.filter = filter;
         self
     }
 
@@ -473,6 +489,12 @@ impl<'a> Menu<'a> {
                                 }
                                 if out.pressed {
                                     chosen = Some(i);
+                                }
+                                if self.focus == Some(i) {
+                                    out.response.request_focus();
+                                    out.response.scroll_to_me(None);
+                                    let id = out.response.id;
+                                    ui.memory_mut(|m| m.set_focus_lock_filter(id, self.filter));
                                 }
                             }
                         });

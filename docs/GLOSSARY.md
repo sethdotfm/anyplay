@@ -33,6 +33,9 @@ _Avoid_: Instance, tab
 A UVC video device that the computer sees.
 _Avoid_: Webcam, capture device, video input
 
+**Source**:
+Anything that live mode opens: a camera, a card input or an NDI source. The CAMERA panel calls its picker DEVICE.
+
 **Audio input**:
 A UAC audio device that the computer sees.
 _Avoid_: Microphone, sound card

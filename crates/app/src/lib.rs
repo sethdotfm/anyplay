@@ -29,6 +29,7 @@ pub mod pointer;
 pub mod release;
 pub mod session;
 pub mod settings;
+pub mod sources;
 pub mod spawn;
 pub mod stream;
 pub mod transport;

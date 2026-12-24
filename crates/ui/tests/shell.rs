@@ -288,9 +288,7 @@ fn view_model_covers_spec() {
         transport,       // 4.3, 4.4, 7.7: buttons, timecode, speed
         range,           // 4.3, 7.7: IN and OUT points and the loop
         marks,           // 7.7: fault marks on the timeline
-        video_in,        // 7.11
-        mode,            // 7.11
-        audio_in,        // 7.11
+        sources,         // 7.11: the CAMERA panel and the live bar
         live_wait,       // 5.4: waiting for the system prompt
         audio,           // 6, 7.5: channels, tracks, true-peak limit
         loudness,        // 7.6
@@ -321,9 +319,7 @@ fn view_model_covers_spec() {
         transport,
         range,
         marks,
-        video_in,
-        mode,
-        audio_in,
+        sources,
         live_wait,
         audio,
         loudness,

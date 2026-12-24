@@ -1,8 +1,8 @@
 mod common;
 
 use anyplay_ui::model::*;
-use anyplay_ui::panels::{live_bar, timeline, top_bar};
-use anyplay_ui::shell::Regions;
+use anyplay_ui::panels::source_panel::{self, Picker};
+use anyplay_ui::panels::{timeline, top_bar};
 use anyplay_ui::widgets::button::Button;
 use anyplay_ui::widgets::menu::{self, Item, Menu};
 use anyplay_ui::widgets::{Elide, elide};
@@ -359,13 +359,15 @@ fn device_value_wraps_and_the_menu_row_is_whole() {
     // Nothing draws this output; the font atlas upload is dropped on purpose.
     out.textures_delta.clear();
 
-    // The AUDIO IN selector and its menu rows.
+    // The AUDIO IN value of the live bar.
     let mut vm = testing::live();
-    vm.audio_in = Selector {
-        options: vec![DEVICE.into(), "Input B".into()],
-        selected: Some(0),
+    let choice = anyplay_ui::source::AudioChoice {
+        id: "usb".into(),
+        name: DEVICE.into(),
     };
-    let mut h = band(vm);
+    vm.sources.in_use.as_mut().unwrap().audio = Some(choice.clone());
+    vm.sources.list[0].audio = vec![choice];
+    let mut h = band(vm.clone());
     h.run();
     let field = h.get_by_label(labels::AUDIO_IN).rect();
     let (_, value) = text_rects(&h)
@@ -375,6 +377,8 @@ fn device_value_wraps_and_the_menu_row_is_whole() {
     assert!(field.contains_rect(value), "{value:?} outside {field:?}");
     assert!(!texts(&h).iter().any(|t| t.contains(ELLIPSIS)));
 
+    // Its row in the list of the CAMERA panel.
+    let mut h = panel(vm);
     h.get_by_label(labels::AUDIO_IN).click();
     h.run();
     let item = h.get_by_label(DEVICE).rect();
@@ -410,6 +414,15 @@ fn band<'a>(vm: ViewModel) -> Harness<'a, Panel> {
     harness(vm, BIG, |r| r.timeline, timeline::show)
 }
 
+/// The CAMERA panel over the band.
+fn panel<'a>(vm: ViewModel) -> Harness<'a, Panel> {
+    let mut h = harness(vm, BIG, |r| r.timeline, source_panel::show);
+    h.state_mut().view.source.show_at(Picker::Device);
+    h.run();
+    h.run();
+    h
+}
+
 fn bar<'a>(vm: ViewModel) -> Harness<'a, Panel> {
     harness(vm, BIG, |r| r.top_bar, top_bar::show)
 }
@@ -441,35 +454,31 @@ fn assert_one_scrolling_menu<S>(h: &Harness<S>, size: [f32; 2]) -> Rect {
 }
 
 #[test]
-fn live_bar_menus_use_menu_widget() {
-    let many: Vec<String> = (1..=40).map(|i| format!("Device {i}")).collect();
+fn camera_panel_lists_use_menu_widget() {
+    use anyplay_ui::source::{Formats, Source, SourceKind, Sources};
     let mut vm = testing::live();
-    vm.video_in = Selector {
-        options: many.clone(),
-        selected: Some(0),
+    let list = (1..=40)
+        .map(|i| Source {
+            id: format!("d{i}"),
+            kind: SourceKind::Camera,
+            name: format!("Device {i}"),
+            formats: Formats::Modes(Vec::new()),
+            audio: Vec::new(),
+            last_mode: None,
+            default_audio: None,
+            busy: false,
+            playable: true,
+        })
+        .collect();
+    vm.sources = Sources {
+        list,
+        ..Sources::default()
     };
-    vm.mode = Selector {
-        options: many.clone(),
-        selected: Some(0),
-    };
-    vm.audio_in = Selector {
-        options: many,
-        selected: Some(0),
-    };
-    let mut h = band(vm);
-    h.run();
+    let mut h = panel(vm);
     assert!(menu::shown(&h.ctx).is_empty());
-    let screen = Regions::of(window(BIG));
-    let l = live_bar::layout(screen.timeline, 0.0);
-    for caption in [labels::VIDEO_IN, labels::MODE, labels::AUDIO_IN] {
-        h.get_by_label(caption).click();
-        h.run();
-        let rect = assert_one_scrolling_menu(&h, BIG);
-        // The band is at the bottom of the window, so the menu opens above it.
-        assert!(rect.bottom() <= l.selectors[0].top(), "{caption}: {rect:?}");
-        h.get_by_label(caption).click();
-        h.run();
-    }
+    h.get_by_label(labels::DEVICE).click();
+    h.run();
+    assert_one_scrolling_menu(&h, BIG);
 }
 
 #[test]

@@ -129,15 +129,15 @@ The timeline shows both, in a large monospace readout.
 
 ### 5.1 Open
 
-OPEN CAMERA opens the camera that the operator used last, or the first camera in the list, with its remembered mode and pairing. The picture area shows the camera at once, and the operator changes the camera, the mode or the audio input in the live input bar (section 7.11).
+OPEN CAMERA opens the CAMERA panel (section 7.11). The panel starts on the source that the operator used last, or the first one that can open, with its default mode and pairing, and with the focus on OPEN: Enter opens it. The picture area shows the camera at once. `--camera` on the command line opens without the panel, with the same defaults.
 
 AnyPlay opens the camera through libmpv with the device URL (`av://avfoundation:<video>:<audio>` on macOS, `av://dshow:video=<name>:audio=<name>` on Windows). The spike confirms the exact form and whether to address a device by name or by index. The player uses mpv's low-latency profile with no cache.
 
-macOS addresses a device by its place in the device list, and that place moves when another device comes or goes. So after a choice in the live input bar, after an answer to the system prompt, and before the audio input runs alone, AnyPlay reads the device lists again, finds the camera and the audio input by their unique ids, and then opens them. The window does not wait for this list, and close cancels the open. If the camera or its audio input is gone, or the list cannot be read, the session goes to Failed with "CAMERA DISCONNECTED".
+macOS addresses a device by its place in the device list, and that place moves when another device comes or goes. So after a press of OPEN or APPLY in the CAMERA panel, after an answer to the system prompt, and before the audio input runs alone, AnyPlay reads the device lists again, finds the camera and the audio input by their unique ids, and then opens them. The window does not wait for this list, and close cancels the open. If the camera or its audio input is gone, or the list cannot be read, the session goes to Failed with "CAMERA DISCONNECTED".
 
 ### 5.2 Pairing
 
-A camera usually has no audio of its own, and its sound arrives on a separate audio input. The AUDIO IN selector shows every audio input and the choice "NO AUDIO". On the first open of a camera, AnyPlay selects the audio input whose name contains the camera name, or "NO AUDIO" if none matches. The operator can change the choice. AnyPlay remembers the last pairing for each camera name in the settings file.
+A camera usually has no audio of its own, and its sound arrives on a separate audio input. AUDIO IN in the CAMERA panel shows every audio input and the choice "NO AUDIO". On the first open of a camera, AnyPlay selects the audio input whose name contains the camera name, or "NO AUDIO" if none matches. The operator can change the choice. AnyPlay remembers the last pairing for each camera name in the settings file.
 
 ### 5.3 Differences from file mode
 
@@ -157,7 +157,7 @@ A camera usually has no audio of its own, and its sound arrives on a separate au
 
 If the camera stops (unplugged, or taken by another app), the session goes to Failed with "CAMERA DISCONNECTED". AnyPlay does not reconnect. The operator opens the camera again.
 
-On macOS, when the system has not yet decided on camera or microphone access, OPEN CAMERA asks for it first. The live input bar then shows "ALLOW CAMERA ACCESS IN THE SYSTEM PROMPT" (or the microphone line) in place of the selectors. This wait has no deadline, because the operator reads the prompt. Close cancels it. After the operator allows access, the open runs with its normal deadline.
+On macOS, when the system has not yet decided on camera or microphone access, the open asks for it first. The CAMERA panel closes, and the live input bar then shows "ALLOW CAMERA ACCESS IN THE SYSTEM PROMPT" (or the microphone line) in place of the selectors. This wait has no deadline, because the operator reads the prompt. Close cancels it. After the operator allows access, the open runs with its normal deadline.
 
 On macOS, if the system denies camera or microphone access, the session goes to Failed with "NO CAMERA PERMISSION" or "NO AUDIO INPUT PERMISSION" and one line that says where the system setting is.
 
@@ -167,18 +167,18 @@ DeckLink input and output come from a separate helper program, `anyplay-decklink
 
 - **Install.** INSTALL DECKLINK PLUGIN is OFF by default. Nothing downloads until the operator sets it ON. ON downloads the helper for this platform from a release of `sethdotfm/anyplay` over HTTPS, checks its SHA-256 against the value in the release, and installs it in the per-user app data folder. A wrong checksum, or a failed download, installs nothing and shows FAILED with the reason. OFF removes the helper.
 - **Row states.** NOT INSTALLED, INSTALLING (with a spinner), INSTALLED with the version, FAILED with the reason in plain words, and NOT AVAILABLE while no helper is published for this build: the switch then stays OFF and takes no press, and a line says "No plugin is available to install in this build." Under the row, a help line says what the plugin shows, and on its last line what to install first. In that line "Blackmagic Desktop Video" is an inline link at body text size that always shows and opens Blackmagic's download page; without Blackmagic Desktop Video the row also says "Blackmagic Desktop Video is not installed." The plugin rows are the last rows of SETTINGS.
-- **Input.** Each card that can capture shows in the VIDEO IN list after the cameras. The MODE list holds only the modes that the card reports, sorted like the modes of a camera. The embedded SDI audio of the card is one AUDIO IN choice, with its channel count. The live clock follows the RP 188 timecode of the SDI source when the source has one.
+- **Input.** Each card that can capture shows in the DEVICE list after the cameras. The pickers hold only the modes that the card reports. The embedded SDI audio of the card is one AUDIO IN choice, with its channel count. The live clock follows the RP 188 timecode of the SDI source when the source has one.
 - **Output.** OUTPUT lists NO OUTPUT and each card output with its modes. Playback sends the picture and audio to the chosen output in sync. A card that can send key and fill does so for a file with alpha.
-- **Helper process.** AnyPlay starts the helper through `anyplay-jobs`, so close ends it. The helper starts only after the operator opens a DeckLink input or output, or opens the VIDEO IN list.
+- **Helper process.** AnyPlay starts the helper through `anyplay-jobs`, so close ends it. The helper starts only after the operator opens a DeckLink input or output, or opens the CAMERA panel.
 - **Latency.** The budget of section 11 applies to DeckLink input as it does to cameras.
 
 ### 5.6 AJA cards
 
 AJA cards come from the AJA NTV2 SDK (`libajantv2`, MIT), which AnyPlay links in process (ticket 122). AnyPlay never ships the AJA driver. Without the driver the SDK sees no card, and OPEN CAMERA shows no AJA input and no message.
 
-- Each SDI or HDMI input of a card is one entry in the camera list, after the cameras: the card name, and `· IN n` when the card has more than one input. Its modes are the formats that the card reports, progressive before interlaced, sorted like camera modes.
+- Each SDI or HDMI input of a card is one entry in the DEVICE list, in the CARD group after the cameras: the card name, and `· IN n` when the card has more than one input. Its modes are the formats that the card reports, progressive before interlaced, sorted like camera modes.
 - The embedded audio is an audio input with the same id, named `<input> · SDI AUDIO · <n> CH`.
-- A card input is in the lists but cannot play yet. A card input or its embedded audio opens nothing and shows "CANNOT OPEN" and the mode, over the name in VIDEO IN. OPEN CAMERA and the pairing by name never pick one.
+- A card input is in the lists but cannot play yet. The CAMERA panel says CARD INPUT CANNOT PLAY YET and OPEN stays disabled. Its embedded audio pairs with it only, and the panel never starts on it.
 - The RP 188 timecode of an SDI input is the live clock. An input without RP 188 keeps the clock of section 5.3.
 - ST 2110 on KONA IP and Io IP cards needs a stream setup and is not part of v1.
 
@@ -186,8 +186,8 @@ AJA cards come from the AJA NTV2 SDK (`libajantv2`, MIT), which AnyPlay links in
 
 NDI input comes from a separate helper program, `anyplay-ndi`, that the operator installs from the settings with INSTALL NDI PLUGIN (ADR 0013, NDI section). AnyPlay never links the NDI SDK and never ships the NDI runtime. The row shows "NDI® is a registered trademark of Vizrt NDI AB."
 
-- **Sources.** Each NDI source on the network is one entry in the camera list, after the cameras and cards, grouped by computer and sorted by name: `NDI · HOST · SOURCE`. Its audio is an audio input with the same id, so pairing picks it by default.
-- **Format.** An NDI source has no mode list: the sender sets size and rate. The fact strip shows `NDI` or `NDI HX`, the frame rate and the bandwidth (`HIGHEST`, `LOWEST`). AnyPlay asks for the highest bandwidth.
+- **Sources.** Each NDI source on the network is one entry in the DEVICE list, in the NDI group after the cameras and cards, named by computer and source and sorted by name. Its audio is an audio input with the same id, so pairing picks it by default.
+- **Format.** An NDI source has no mode pickers: the sender sets size and rate, and the CAMERA panel shows them as facts. The fact strip shows `NDI` or `NDI HX`, the frame rate and the bandwidth (`HIGHEST`, `LOWEST`). AnyPlay asks for the highest bandwidth.
 - **Timecode.** The NDI timecode (100 ns ticks) becomes HH:MM:SS:FF at the source's rate, drop frame at 29.97 and 59.94, and is the live clock. The "no timecode" value keeps the clock of section 5.3.
 - **No runtime.** In the help line, "NDI Tools" is an inline link at body text size that always shows and opens https://ndi.video/tools/. Without the NDI runtime, the row also says "The NDI runtime is not installed." The row has the same states, help line and NOT AVAILABLE rule as the DeckLink row.
 
@@ -343,7 +343,7 @@ A second drag handle sits on the divider under the meters. The operator drags it
 
 | Control | Action |
 | --- | --- |
-| OPEN | The button has a caret. It shows three choices, OPEN FILE (Cmd/Ctrl+O, the system file dialog), OPEN CAMERA (Cmd/Ctrl+Shift+O) and OPEN STREAM (section 5.8), then, under a horizontal rule, the eight newest recent files by name with FILE at the right and the five newest recent streams with STREAM at the right. The recent rows are link text. With no recent files or streams there is no rule. A recent file opens as a drop on this window does. A recent stream opens the OPEN STREAM panel with its URL filled, because the saved URL has no passphrase or password. The settings file keeps the 10 newest files that opened, as full paths; a file that opens again moves to the top |
+| OPEN | The button has a caret. It shows three choices, OPEN FILE (Cmd/Ctrl+O, the system file dialog), OPEN CAMERA (Cmd/Ctrl+Shift+O, the panel of section 7.11) and OPEN STREAM (section 5.8), then, under a horizontal rule, the eight newest recent files by name with FILE at the right and the five newest recent streams with STREAM at the right. The recent rows are link text. With no recent files or streams there is no rule. A recent file opens as a drop on this window does. A recent stream opens the OPEN STREAM panel with its URL filled, because the saved URL has no passphrase or password. The settings file keeps the 10 newest files that opened, as full paths; a file that opens again moves to the top |
 | Name | File name, camera name, or the stream URL without its secrets. Hover shows the full path. No action |
 | Summary | Container, duration and file size from the header probe. Empty until the probe returns |
 | ANALYZE | The first control of the FILE tab (the drawer in the right column), in file mode only. The button has a caret and its label is centered in the part left of the caret. It opens a menu with two rows: ANALYZE FILE with the file length at the right (timecode from zero, "00:02:00:00"), which starts the jobs of section 8, and ANALYZE RANGE with the length of IN to OUT at the right (the same format), which starts the same jobs over the range (section 8). The row is off with no range. Hover on ANALYZE FILE gives the help line "Reads the whole file. This can take a long time." Hover on ANALYZE RANGE gives "Reads the file from IN to OUT." The ANALYZE button uses the warning color on hover. During the jobs the row shows a spinner, ANALYZE FILE or ANALYZE RANGE, the percentage and CANCEL, and keeps its height. The row is absent in live mode and in the Empty state. |
@@ -491,11 +491,48 @@ While a file hovers over the window, an opaque overlay covers the window.
 
 If the drop has more than one file, AnyPlay uses the first and the top bar shows the caution notice "ONE FILE ONLY" for 10 s. There is no playlist and AnyPlay registers no file associations.
 
-### 7.11 Live input bar
+### 7.11 CAMERA panel and live input bar
 
-In live mode the timeline band holds the LIVE tag and three selectors: VIDEO IN (camera), MODE (frame size and frame rate) and AUDIO IN (audio input, with the choice "NO AUDIO"). A change of any selector closes the session and opens it again with the new choice. The device lists are read when a selector opens, and again just before the open (section 5.1). If there is no camera, VIDEO IN shows "NO CAMERA FOUND". A long device name wraps to a second line in its selector and is not cut.
+In live mode the timeline band holds the LIVE tag and three fields: DEVICE, MODE (size, frame rate and color in use) and AUDIO IN. A press on a field opens the CAMERA panel above the band, with that row's list ready. OPEN CAMERA opens the same panel under the OPEN button. A long device name wraps to a second line and is not cut.
 
-- The MODE list holds only modes that open. A mode that only a compressed format offers is not in the list, because the raw capture of FFmpeg cannot open it. If no mode is known to open, the list keeps all of them. A mode is a size, a frame rate and a pixel format. The list has no repeats, and 29.97 and 30 stay apart. A rate range gives both its ends on Windows and only its top on macOS, because FFmpeg opens no other rate of the range there. The modes are grouped by aspect ratio, the group with the largest picture first. Inside a group the largest picture comes first, then the highest rate.
+The panel is one form, a row for each choice:
+
+| Row | Holds |
+| --- | --- |
+| DEVICE | The sources by name, grouped by kind: CAMERA, CARD, NDI. The kind is at the right of each row |
+| SIZE | The frame sizes, the largest first, each with its shape (16:9, 4:3) |
+| FRAME RATE | The rates of the chosen size, the highest first. 29.97 and 59.94 stay apart from 30 and 60 |
+| COLOR | The pixel formats of the chosen size and rate, in plain words with the technical name, for example YUV 4:2:2 (UYVY) |
+| AUDIO IN | The audio inputs and NO AUDIO |
+
+A row with one value shows it as text and has no list. An NDI source sets its own size and rate, so SIZE and FRAME RATE say SET BY SOURCE, or show the value in use when it is known, and there is no COLOR row.
+
+**Which values are offered.** The rows depend on each other from the top down. SIZE offers every size of the device. FRAME RATE offers only the rates of that size, and COLOR only the formats of that size and rate, so the panel cannot hold a mode that the device does not have. When a choice makes a lower value impossible, that row moves to the nearest one and says what it was, for example WAS 60 fps. Nearest means the same size if the device has it, else the nearest number of pixels; then the nearest rate, the higher of two; then the same color, else the best one.
+
+**Default.** The mode that the operator used last on this device, or the nearest one if the device no longer has it. Else the best mode, in this order:
+
+1. A video rate, 23.98 to 60, before a still-picture rate or a high-speed rate.
+2. 16:9 at 720 lines or more, which is what the media that the operator checks looks like.
+3. The most pixels.
+4. The highest rate.
+5. The color nearest to the signal: 4:2:2, then 4:2:0, then RGB. RGB is a conversion that the device made.
+
+**Apply.** Nothing opens until the operator presses OPEN. On an open source the button is APPLY and is disabled until a value differs. A change does not apply by itself, because each one closes the device and opens it again: the picture goes black and the integrated loudness starts again, and three rows that depend on each other would cause that three times. After a failed open or a lost device the button is OPEN and takes the same choice.
+
+**Keyboard.** The focus stays in the panel: Tab and Shift+Tab move through the rows and the button. Enter or Space opens the list of a row, the arrows, Home and End move in it, Enter takes a row, Esc closes the list and then the panel. A press outside closes the panel. The transport keys do nothing while it is open.
+
+**The device lists** are read when the panel opens, then every 2 seconds while it is open, off the window thread, and again just before the open (section 5.1). The messages:
+
+| State | Panel |
+| --- | --- |
+| No device | NO SOURCE FOUND |
+| The list cannot be read | DEVICE LIST FAILED |
+| The chosen device goes away | Its name stays, with DEVICE DISCONNECTED, and OPEN is disabled. It comes back by itself when the device does |
+| Another app holds the device (macOS) | IN USE BY ANOTHER APP. OPEN stays enabled, because macOS can share a camera |
+| Camera access denied | NO CAMERA PERMISSION, the line that says where the setting is, and OPEN disabled |
+| Audio access denied and an audio input chosen | NO AUDIO INPUT PERMISSION and its line. NO AUDIO opens |
+
+- The pickers hold only modes that open. A mode that only a compressed format offers is left out, because the raw capture of FFmpeg cannot open it. If no mode is known to open, all of them stay. A mode is a size, a frame rate and a pixel format. A rate range gives both its ends on Windows and only its top on macOS, because FFmpeg opens no other rate of the range there.
 - A mode that fails to open shows "CANNOT OPEN" and the mode, for example "CANNOT OPEN 1920X1080 30 FPS", over the camera name. It never shows "CANNOT PLAY THIS FILE" or the player's own text.
 - A video input that fails to open does not stop the audio input. The session opens the audio input alone, the meters and the loudness run, and the picture area shows the failure. If the audio input fails as well, the session is Failed. A camera that stops while it runs, and a denied permission, still end the whole session (section 5.4).
 - Every time in live mode comes from one clock: the sidebar FROM and TO, the CLIP time, the TRUE PEAK time, the PLAYER DROPPED FRAMES and DECODE ERROR times and the loudness FROM. The clock is the time of day on this computer, as `HH:MM:SS`, or the timecode of the source when the source carries one. It starts at the first frame. The events of a stream that plays past midnight stay in the order in which they came. The readout at the left of the transport band still counts the time since open. The meters stamp frames with the stream time of the device, which is not the time since open, so every meter time goes through the clock before a panel shows it.
@@ -548,6 +585,8 @@ Every label comes from this table, from the field names in section 7.8, from the
 | --- | --- | --- |
 | OPEN | Start a session from a source | Load, import |
 | CLOSE | End the session | Eject, unload |
+| DEVICE | The source that live mode opens | Input, camera (as the picker's name) |
+| APPLY | Open the source in use again with the new choices | Save, update |
 | EXIT | Close the window, when no session is open | Quit, leave |
 | PLAY | Move forward in time at a speed | Run, start |
 | PAUSE | Hold on the current frame | Stop, halt |
@@ -603,7 +642,7 @@ The design owner must settle these. Until then the build follows the "build as" 
 | Item | Gap | Build as |
 | --- | --- | --- |
 | OPEN with a session open | The mock shows one OPEN button | A two-choice menu, OPEN FILE and OPEN CAMERA |
-| MODE selector | Not in the live input bar of the mock | A third selector between VIDEO IN and AUDIO IN |
+| Live input bar | The mock shows VIDEO IN and AUDIO IN selectors | DEVICE, MODE and AUDIO IN fields that open the CAMERA panel |
 | ANALYZE FILE in progress | No progress, CANCEL or result layout | Progress and CANCEL replace the ANALYZE button in the FILE tab. Results are readout rows and one graph in the FILE tab |
 | Error text in the picture area | Not in the mock | Label style, centered, with the warning color and one line of reason |
 

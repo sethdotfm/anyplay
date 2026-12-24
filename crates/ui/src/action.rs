@@ -79,14 +79,15 @@ pub enum Action {
     CancelJob,
     /// Text for the clipboard. COPY AS JSON sends the full ffprobe JSON.
     CopyText(String),
-    /// A new choice in the live input bar. Closes the session and opens it again with these indexes.
-    OpenCameraWith {
-        camera: usize,
-        mode: usize,
-        /// `None` is NO AUDIO.
-        audio: Option<usize>,
+    /// OPEN or APPLY of the CAMERA panel. Ids, because the device lists can change under it.
+    OpenSource {
+        id: String,
+        /// `None` for a source with no mode list.
+        mode: Option<crate::source::SourceMode>,
+        /// The id of the audio input. `None` is NO AUDIO.
+        audio: Option<String>,
     },
-    /// A live selector opened, so `app` reads the device lists again (SPEC 7.11).
+    /// The CAMERA panel opened from the live bar, so `app` reads the device lists (SPEC 7.11).
     RefreshDevices,
     /// A file dropped on the zone that plays it in this window.
     OpenFile(PathBuf),
