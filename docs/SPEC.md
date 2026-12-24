@@ -212,6 +212,8 @@ AnyPlay numbers every channel across all audio tracks from 1, in track order. Th
 
 Both layouts are first-class: many mono tracks (MXF) and one multichannel track (MOV).
 
+A track whose channel count is not known (some transport streams) has no meters and no channel numbers. The other tracks keep their track numbers.
+
 **Active track.** One audio track, or ALL TRACKS, plays and is measured: the meters, the loudness cells, MONITOR and ANALYZE all follow it.
 
 - At open: if every audio track is mono and there are two or more (the many-mono case), ALL TRACKS; else the first track with the `default` disposition flag, or the first track if none has it. ALL TRACKS exists only with two or more tracks and is the merge of every track, channels numbered across the tracks as above.

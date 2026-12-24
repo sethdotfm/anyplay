@@ -274,6 +274,28 @@ impl Player for Fake {
     }
 }
 
+/// A track with no channel count is in the file but not in the meters.
+#[test]
+fn a_track_with_no_channel_count_does_not_move_the_names() {
+    let mut snap = snapshot(2);
+    let track = |channels, layout: &str| TrackInfo {
+        channels,
+        layout: layout.into(),
+    };
+    snap.tracks = vec![track(0, ""), track(2, "stereo")];
+    snap.source = LoudnessSource::Track(1);
+    let v = AudioState::default().view(&snap, -1.0, 0.0);
+    assert_eq!(v.audio.channels.len(), 2);
+    assert_eq!(v.loudness.source, "TRACK 2  \u{2009}  STEREO");
+    let shown: Vec<_> = v
+        .audio
+        .tracks
+        .iter()
+        .map(|t| (t.number, t.channel_count))
+        .collect();
+    assert_eq!(shown, [(2, 2)]);
+}
+
 fn temp_file(name: &str) -> PathBuf {
     let p = std::env::temp_dir().join(format!("anyplay-audio-{}-{name}", std::process::id()));
     std::fs::write(&p, b"x").unwrap();

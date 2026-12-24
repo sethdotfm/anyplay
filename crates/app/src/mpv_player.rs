@@ -8,6 +8,7 @@ use crate::live::Watch;
 use crate::session::{PictureInfo, Player, PlayerEvent};
 use crate::transport::{self, Cmd, TransportState};
 use crate::video::Surface;
+use anyplay_meters::parse::LoudnessSource;
 use anyplay_player::live::{LiveRequest, OPEN_TIMEOUT, Permissions};
 use anyplay_player::srt::SrtReceiver;
 use anyplay_player::stream::StreamRequest;
@@ -485,6 +486,23 @@ impl MpvPlayer {
     }
 }
 
+/// The tap counts the tracks that it measures. With all tracks shown, the snapshot has every audio
+/// track of the file, also one that the tap left out because its channel count is not known.
+fn source_in_file(
+    source: LoudnessSource,
+    tapped: &[anyplay_meters::graph::AudioTrack],
+    pick: Option<anyplay_ui::model::ActiveTrack>,
+) -> LoudnessSource {
+    match (source, pick) {
+        (LoudnessSource::Track(_), Some(anyplay_ui::model::ActiveTrack::Track(_))) => source,
+        (LoudnessSource::Track(i), _) => tapped
+            .get(i as usize)
+            .and_then(|t| u8::try_from(t.aid.checked_sub(1)?).ok())
+            .map_or(source, LoudnessSource::Track),
+        (LoudnessSource::Pair, _) => source,
+    }
+}
+
 impl MeterSink for TapSession {
     fn update(&mut self, now: f64, audio_pts: Option<f64>) -> bool {
         // Below the scale floor a bar draws the same, and a falling bar never stops falling.
@@ -827,7 +845,7 @@ impl Player for MpvPlayer {
                 events: Vec::new(),
                 uncounted_events: Vec::new(),
                 loudness: None,
-                source: anyplay_meters::parse::LoudnessSource::Pair,
+                source: LoudnessSource::Pair,
             });
         };
         let model = tap.model();
@@ -840,7 +858,7 @@ impl Player for MpvPlayer {
             events: model.events(),
             uncounted_events: model.uncounted_events(),
             loudness: tap.loudness(),
-            source: tap.source(),
+            source: source_in_file(tap.source(), &self.tapped, self.pick),
         })
     }
 
@@ -956,6 +974,30 @@ mod tests {
         if let Some(h) = Box::new(p).release() {
             h.join().unwrap();
         }
+    }
+
+    #[test]
+    fn loudness_source_counts_the_tracks_of_the_file() {
+        use anyplay_ui::model::ActiveTrack;
+        let track = |aid| anyplay_meters::graph::AudioTrack {
+            aid,
+            channels: 2,
+            standard_layout: true,
+        };
+        // Track 1 of the file has no channel count, so the tap has tracks 2 and 3.
+        let tapped = [track(2), track(3)];
+        let first = LoudnessSource::Track(0);
+        for pick in [None, Some(ActiveTrack::All)] {
+            assert_eq!(
+                source_in_file(first, &tapped, pick),
+                LoudnessSource::Track(1)
+            );
+        }
+        // One active track: the view has that track only.
+        let one = Some(ActiveTrack::Track(3));
+        assert_eq!(source_in_file(first, &tapped[1..], one), first);
+        let pair = LoudnessSource::Pair;
+        assert_eq!(source_in_file(pair, &tapped, None), pair);
     }
 
     fn report(range: Option<&str>) -> VideoReport {

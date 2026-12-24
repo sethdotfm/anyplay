@@ -458,6 +458,54 @@ fn stream_with_a_jump() -> std::path::PathBuf {
     path
 }
 
+/// A transport stream with two stereo tones. The table names both, but the first has no sound data,
+/// so nothing tells its channel count.
+fn stream_with_an_unknown_track() -> std::path::PathBuf {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("unknown_track.ts");
+    let out = std::process::Command::new(
+        std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+    )
+    .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i"])
+    .arg("sine=frequency=1000:sample_rate=48000:duration=5")
+    .args(["-map", "0", "-map", "0", "-ac", "2", "-c:a", "mp2"])
+    .args(["-streamid", "0:256", "-streamid", "1:257"])
+    .args(["-f", "mpegts", "pipe:1"])
+    .output()
+    .expect("ffmpeg");
+    assert!(out.status.success(), "{out:?}");
+    let mut stream = out.stdout;
+    for p in stream.as_chunks_mut::<188>().0 {
+        if u16::from_be_bytes([p[1] & 0x1f, p[2]]) == 256 {
+            // No start flag and no payload that a parser can read.
+            p[1] &= !0x40;
+            p[4..].fill(0);
+            p[3] = 0x10 | (p[3] & 0x0f);
+        }
+    }
+    std::fs::write(&path, stream).unwrap();
+    path
+}
+
+#[test]
+#[ignore = "long"]
+fn tap_leaves_out_a_track_with_no_channel_count() {
+    let _g = serial();
+    let mut r = Rig::open_path(&stream_with_an_unknown_track(), Options::null());
+    let counts: Vec<u32> = r.core.tracks().iter().map(|t| t.channels).collect();
+    assert_eq!(counts, [0, 2]);
+    // The good track keeps its number in the file.
+    let aids: Vec<u32> = anyplay_player::audio_tracks(&r.core)
+        .iter()
+        .map(|t| t.aid)
+        .collect();
+    assert_eq!(aids, [2]);
+    assert_eq!(r.tap().channels(), 2);
+    r.play();
+    r.run_for(Duration::from_secs(2));
+    let peak = r.tap().model().channel(0).unwrap().highest_db;
+    assert!(peak > -30.0, "peak {peak}");
+}
+
 #[test]
 #[ignore = "long"]
 fn tap_recovers_from_a_jump_in_the_timestamps() {

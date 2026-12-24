@@ -348,6 +348,8 @@ impl AudioState {
                     layout: t.layout.clone(),
                 }
             })
+            // A track with no channel count has no meters, so no bracket either.
+            .filter(|t| t.channel_count > 0)
             .collect();
         AudioView {
             audio: Audio {

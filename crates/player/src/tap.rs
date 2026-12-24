@@ -58,11 +58,12 @@ impl From<Error> for TapError {
 }
 
 /// The audio tracks of the loaded file, as the graph builder wants them. A layout that mpv
-/// names (`stereo`, `5.1`) is a standard layout. `unknown16` is not.
+/// names (`stereo`, `5.1`) is a standard layout. `unknown16` is not. A track with no channel
+/// count is left out, because the graph refuses it and then no track has meters.
 pub fn audio_tracks(core: &Core) -> Vec<AudioTrack> {
     core.tracks()
         .into_iter()
-        .filter(|t| t.kind == crate::core::TrackKind::Audio)
+        .filter(|t| t.kind == crate::core::TrackKind::Audio && t.channels > 0)
         .map(|t| AudioTrack {
             aid: t.id,
             channels: t.channels,
