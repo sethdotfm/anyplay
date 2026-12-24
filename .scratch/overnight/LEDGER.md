@@ -48,18 +48,18 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #217 | findings | running | claude/overnight-fixes | fixed locally as commit 233, goes into the one fixes PR after the rows that it builds on |
 | #208 | findings | running | claude/overnight-fix-f | fixer F, commit 234 |
 | #210 | findings | running | claude/overnight-fix-f | fixer F, commit 235 |
-| #219 | findings | running | claude/overnight-fix-e | fixer E, commit 236 |
+| #219 | findings | running | claude/overnight-fixes2 | fixed locally as commit 236 |
 | #211 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
 | #212 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
 | #213 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
-| #214 | findings | running |  | given to the session of #186, one PR for scan.rs and graph.rs |
+| #214 | findings | running | claude/overnight-fix-h | fixer H, commit 256: needs the filter apad in the FFmpeg build, together with the rebuild for #265 |
 | #215 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
 | #216 | findings | running | claude/brave-volta-lj7deg | in PR 267; reviewed, waits for CI |
 | #222 | findings | running | claude/overnight-fixes | fixed locally as commit 237, goes into the one fixes PR after the rows that it builds on |
 | #230 | findings | running | claude/overnight-fixes | fixed locally as commit 238, goes into the one fixes PR after the rows that it builds on |
 | #231 | findings | running | claude/overnight-fixes | fixed locally as commit 239, goes into the one fixes PR after the rows that it builds on |
 | #232 | findings | running | claude/overnight-fixes | fixed locally as commit 240, goes into the one fixes PR after the rows that it builds on |
-| #228 | findings | running | claude/brave-volta-lj7deg-231 | PR 237 is open; reviewed, waits for CI |
+| #228 | findings | merged | claude/brave-volta-lj7deg-231 | PR 237 merged |
 | #223 | findings | running | claude/overnight-fixes | fixed locally as commit 209,243, goes into the one fixes PR after the rows that it builds on |
 | #229 | findings | running |  | security, given to the session of #185 and #186, commit 216 |
 | #225 | findings | running | claude/overnight-fixes | fixed locally as commit 242, goes into the one fixes PR |
@@ -68,9 +68,9 @@ Owner, during the run (about 08:12 UTC on 2026-12-24): the overall deadline is 0
 | #233 | findings | running | claude/overnight-fixes | fixed locally as commit 246, goes into the one fixes PR; the open path waits for the owner |
 | #224 | findings | deferred |  | P1 if true. Question: with two windows open on a Mac, does Cmd+Q close both? |
 | #235 | findings | running | claude/overnight-fixes | measure.rs is in PR 267; the order in session.rs is fixed locally as commit 254 |
-| #265 | findings | running | claude/overnight-fix-e | fixer E, commit 248 |
-| #246 | findings | running | claude/overnight-fix-e | fixer E, commit 249 |
-| #242 | findings | running | claude/overnight-fix-e | fixer E, commit 250 |
+| #265 | findings | running | claude/overnight-fixes2 | fixed locally as commit 248: a patch of the pinned mpv, so all systems build the libraries again. 7.1 in MOV also had no sound |
+| #246 | findings | running | claude/overnight-fixes2 | measure.rs is in PR 267; tap.rs is fixed locally as commit 249 |
+| #242 | findings | running | claude/overnight-fixes2 | fixed locally as commit 250 |
 | #251 | findings | running | claude/overnight-fix-f | fixer F, commit 251 |
 | #255 | findings | running | claude/overnight-fix-f | fixer F, commit 252 |
 | #252 | findings | running | claude/overnight-fix-f | fixer F, commit 253 |
