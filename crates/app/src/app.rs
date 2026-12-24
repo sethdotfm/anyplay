@@ -457,7 +457,11 @@ fn fill_playback(session: &mut Session, vm: &mut ViewModel) {
     vm.occurrences = anyplay_ui::model::group_occurrences(&vm.events);
     faults::count_uncounted(&mut vm.occurrences, &av.uncounted);
     let st = session.transport();
-    let r = readout(&session.time, st.position);
+    let mut r = readout(&session.time, st.position);
+    if session.is_live() {
+        // Seconds since open, which need no frame rate: a stream does not give one.
+        r.timecode = anyplay_ui::clock::hms(st.position.max(0.0) as u64);
+    }
     vm.range = session.range();
     // The image demuxer gives a still a duration of one frame. A still has no length.
     let still = session.is_still();
