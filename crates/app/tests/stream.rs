@@ -350,6 +350,19 @@ fn a_listener_waits_for_its_sender() {
 }
 
 #[test]
+fn a_stream_with_no_events_is_still_polled() {
+    let mut r = rig(None);
+    let now = Instant::now();
+    assert_eq!(r.session.opening_deadline(now), None);
+    r.session.open_stream(srt_with_passphrase());
+    r.send(PlayerEvent::FirstFrame);
+    let wait = r.session.opening_deadline(now).expect("a timer");
+    assert!(wait <= Duration::from_secs(1), "{wait:?}");
+    r.session.close();
+    assert_eq!(r.session.opening_deadline(now), None);
+}
+
+#[test]
 fn stream_view_fills_the_file_tab_and_the_bit_rate_cell() {
     let stats = StreamStats {
         bit_rate: None,
@@ -452,6 +465,43 @@ fn stream_reconnects_after_the_sender_stops() {
     assert_eq!(no_signal.len(), 1);
     let (start, end) = (no_signal[0].start, no_signal[0].end.expect("closed"));
     assert!(end > start, "{start} .. {end}");
+    session.close();
+    session.wait_released(Duration::from_secs(5));
+}
+
+/// SPEC 5.8: 5 s with no data is a lost signal, also when the RTSP connection stays open.
+#[cfg(unix)]
+#[test]
+#[ignore = "long"]
+fn an_rtsp_stream_with_no_media_shows_no_signal() {
+    use anyplay_app::mpv_player::MpvPlayer;
+    use stream_support::{RtspServer, send};
+    let server = RtspServer::start();
+    let rtp = format!("rtp://127.0.0.1:{}", server.rtp_port);
+    let tx = send(&["-f", "rtp_mpegts", &rtp], 40);
+    let mut session = Session::new(Box::new(|| Err("no file player".into()))).with_streams(
+        Box::new(|spec: &StreamSpec| {
+            MpvPlayer::headless_stream(spec, &anyplay_player::Options::headless())
+                .map(|p| Box::new(p) as Box<dyn Player>)
+        }),
+    );
+    session.open_stream(StreamSpec::parse(&server.url()).unwrap());
+    let wait = |session: &mut Session, limit: u64, done: &dyn Fn(StreamStatus) -> bool| {
+        let from = Instant::now();
+        while !done(view_model(session, false).stream.unwrap().status) {
+            assert!(from.elapsed() < Duration::from_secs(limit), "{limit} s");
+            session.poll();
+            session.poll_stream(Instant::now());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        from.elapsed()
+    };
+    wait(&mut session, 20, &|s| s == StreamStatus::Playing);
+    tx.pause();
+    let after = wait(&mut session, 9, &|s| {
+        matches!(s, StreamStatus::NoSignal { .. })
+    });
+    assert!(after > Duration::from_secs(4), "{after:?}");
     session.close();
     session.wait_released(Duration::from_secs(5));
 }

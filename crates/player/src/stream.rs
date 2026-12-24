@@ -1,9 +1,9 @@
 //! Network streams in mpv (SPEC 5.8). A stream is a live source: no timeline, the low-latency
 //! profile of `LiveRequest`, and a picture on its own clock. Each protocol adds its options:
-//! RTSP its transport and socket timeout, RTMP its read timeout and the listen flag, SRT the
+//! RTSP its transport and socket timeout (and `Silence`), RTMP its read timeout and the listen flag, SRT the
 //! stream callback of the receiver in `srt`. The URL that mpv sees never holds the SRT passphrase.
 
-use crate::core::{Core, Error};
+use crate::core::{Core, Error, ObserveFormat};
 use crate::events::{EndReason, Event};
 use crate::live::{LiveRequest, Wanted};
 use crate::options::Options;
@@ -29,6 +29,42 @@ pub fn open_timeout(spec: &StreamSpec) -> Duration {
         LISTENER_OPEN_TIMEOUT
     } else {
         CALLER_OPEN_TIMEOUT
+    }
+}
+
+/// Finds an open RTSP stream with no more data. The socket timeout alone does not end it: FFmpeg
+/// hides the first one, and mpv reads again 10 times after the next, which takes a minute. The
+/// play time stands still when no data comes.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Silence {
+    last: Option<(f64, Instant)>,
+}
+
+impl Silence {
+    /// At its timeout FFmpeg gives out the last picture that it held. So once the time stood
+    /// still for a second, one small step is no new data.
+    const STEP_S: f64 = 0.2;
+
+    /// Call it often with mpv's `time-pos`. True once it stood still for `NETWORK_TIMEOUT_S`.
+    /// The time before the first picture does not count.
+    pub fn update(&mut self, time_pos: Option<f64>, now: Instant) -> bool {
+        let Some((t, since)) = self.last else {
+            self.last = time_pos.map(|p| (p, now));
+            return false;
+        };
+        let still = now.saturating_duration_since(since);
+        let step = if still > Duration::from_secs(1) {
+            Self::STEP_S
+        } else {
+            f64::MIN_POSITIVE
+        };
+        if let Some(p) = time_pos
+            && (p - t).abs() >= step
+        {
+            self.last = Some((p, now));
+            return false;
+        }
+        still >= Duration::from_secs(NETWORK_TIMEOUT_S.into())
     }
 }
 
@@ -131,6 +167,8 @@ pub enum StreamEvent {
 pub struct StreamSession {
     core: Option<Core>,
     srt: Option<SrtReceiver>,
+    /// Only for RTSP: the other protocols end by themselves.
+    silence: Option<Silence>,
     deadline: Instant,
     open: bool,
     ended: bool,
@@ -164,11 +202,14 @@ impl StreamSession {
         };
         let core = Core::create(&options).map_err(|e| e.to_string())?;
         prepare(&core, spec.protocol).map_err(|e| e.to_string())?;
+        core.watch("time-pos", ObserveFormat::Double)
+            .map_err(|e| e.to_string())?;
         core.load_url(&request.live.url)
             .map_err(|e| e.to_string())?;
         Ok(StreamSession {
             core: Some(core),
             srt,
+            silence: (spec.protocol == Protocol::Rtsp).then(Silence::default),
             deadline: Instant::now() + request.open_timeout(),
             open: false,
             ended: false,
@@ -214,6 +255,16 @@ impl StreamSession {
                 }
                 _ => {}
             }
+        }
+        if self.open
+            && !self.ended
+            && let Some(silence) = self.silence.as_mut()
+            && silence.update(core.watched_f64("time-pos"), Instant::now())
+        {
+            self.ended = true;
+            out.push(StreamEvent::Ended {
+                reason: "no data".into(),
+            });
         }
         if !self.open && !self.ended && Instant::now() >= self.deadline {
             self.ended = true;
@@ -293,6 +344,28 @@ mod tests {
             get(&r.options(), "demuxer-lavf-o"),
             Some("rtsp_transport=udp,timeout=5000000")
         );
+    }
+
+    #[test]
+    fn a_play_time_that_stands_still_for_5_s_is_silence() {
+        let t0 = Instant::now();
+        let at = |s: f64| t0 + Duration::from_secs_f64(s);
+        let mut s = Silence::default();
+        // No picture yet: the open has its own deadline.
+        assert!(!s.update(None, at(0.0)));
+        assert!(!s.update(None, at(60.0)));
+        assert!(!s.update(Some(0.5), at(61.0)));
+        assert!(!s.update(Some(0.54), at(61.04)));
+        assert!(!s.update(Some(0.54), at(65.5)));
+        // Data comes again in time, one picture after the other, and the count starts again.
+        for i in 1..=10 {
+            let t = f64::from(i) * 0.04;
+            assert!(!s.update(Some(0.54 + t), at(65.5 + t)), "{t}");
+        }
+        assert!(!s.update(None, at(70.8)), "no value is no new data");
+        // The picture that FFmpeg held back is not new data.
+        assert!(!s.update(Some(0.98), at(70.85)));
+        assert!(s.update(Some(0.98), at(70.91)));
     }
 
     #[test]

@@ -39,6 +39,7 @@ struct Window {
 struct Live {
     watch: Watch,
     first_frame_at: Option<Instant>,
+    silence: anyplay_player::stream::Silence,
 }
 
 pub struct MpvPlayer {
@@ -208,6 +209,7 @@ impl MpvPlayer {
         self.live = Some(Live {
             watch: Watch::new(request.wanted, perms, Instant::now(), OPEN_TIMEOUT),
             first_frame_at: None,
+            silence: Default::default(),
         });
     }
 
@@ -269,6 +271,7 @@ impl MpvPlayer {
                 request.open_timeout(),
             ),
             first_frame_at: None,
+            silence: Default::default(),
         });
         self.stream = Some(spec.protocol);
         self.srt = srt;
@@ -725,6 +728,18 @@ impl Player for MpvPlayer {
         if let Some(l) = self.live.as_mut() {
             let core = &self.core;
             if let Some(e) = l.watch.poll(Instant::now(), &|| core.log_tail()) {
+                out.push(PlayerEvent::LiveFailed(e));
+            }
+            // mpv has not ended the stream yet, but for the watch it is over.
+            if self.stream == Some(Protocol::Rtsp)
+                && l.silence
+                    .update(core.watched_f64("time-pos"), Instant::now())
+                && let Some(e) = l.watch.event(
+                    &Event::EndFile(anyplay_player::EndReason::Eof),
+                    Instant::now(),
+                    &|| core.log_tail(),
+                )
+            {
                 out.push(PlayerEvent::LiveFailed(e));
             }
         }

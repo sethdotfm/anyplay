@@ -447,6 +447,39 @@ fn rtmp_listen_waits_past_the_limit_then_ends_on_silence() {
     s.close();
 }
 
+/// The RTSP connection stays open here: only the media stops.
+#[cfg(unix)]
+fn rtsp_silence(transport: &str) {
+    let _g = serial();
+    let server = RtspServer::start();
+    let tx = send(
+        &[
+            "-f",
+            "rtp_mpegts",
+            &format!("rtp://127.0.0.1:{}", server.rtp_port),
+        ],
+        40,
+    );
+    let mut s = open(&format!("{}?rtsp_transport={transport}", server.url()));
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    silence_ends_the_stream(&mut s, &tx);
+    s.close();
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "long"]
+fn rtsp_tcp_ends_when_the_media_stops() {
+    rtsp_silence("tcp");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "long"]
+fn rtsp_udp_ends_when_the_media_stops() {
+    rtsp_silence("udp");
+}
+
 /// The lookup is on the receiver's thread: `start` cannot fail on it or wait for it.
 #[test]
 #[ignore = "long"]

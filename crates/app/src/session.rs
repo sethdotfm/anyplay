@@ -1190,8 +1190,12 @@ impl Session {
         false
     }
 
-    /// How long until `check_opening` must run again with no event, while a file opens.
+    /// How long until `poll` must run again with no event: while a file opens, and during a
+    /// stream, as one with no data sends none.
     pub fn opening_deadline(&self, now: Instant) -> Option<Duration> {
+        if self.live.stream.is_some() {
+            return Some(Duration::from_secs(1));
+        }
         match (&self.state, self.opened_at) {
             (State::Opening { .. }, Some(t)) if self.photo.kind.is_none() => {
                 Some((t + NO_PICTURE_WAIT).saturating_duration_since(now))
