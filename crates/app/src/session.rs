@@ -1452,6 +1452,26 @@ impl Session {
 
     /// The file's part of the view model, and the faults that do not come from the meters.
     pub fn file_view(&mut self, display_correction: bool) -> FileView {
+        let mut view = self.position_view(display_correction);
+        if self.is_live() {
+            // After the cache, which can hold a view from before the clock ran.
+            let clock = &self.live.clock;
+            for e in &mut view.events {
+                e.start = clock.at_position(e.start);
+                e.end = e.end.map(|t| clock.at_position(t));
+            }
+            for f in &mut view.faults {
+                f.first_time = f.first_time.map(|t| clock.at_position(t));
+            }
+            for m in &mut view.marks {
+                m.seconds = clock.at_position(m.seconds);
+            }
+        }
+        view
+    }
+
+    /// `file_view` with every time as the player position.
+    fn position_view(&mut self, display_correction: bool) -> FileView {
         let position = self.transport().position;
         let (report, dropped, player_faults, live_rate) = match self.player.as_mut() {
             Some(p) => (

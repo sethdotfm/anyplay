@@ -1,5 +1,6 @@
 use anyplay_app::app::view_model;
 use anyplay_app::audio::AudioCmd;
+use anyplay_app::faults::{PlayerFault, PlayerFaultKind};
 use anyplay_app::live::{Capture, Memory, Selection, Watch, choose, mode_text, resolve};
 use anyplay_app::session::{LiveState, PictureInfo, Player, PlayerEvent, Session, State};
 use anyplay_capture::url::Platform;
@@ -9,7 +10,7 @@ use anyplay_capture::{
 use anyplay_meters::model::Ballistics;
 use anyplay_player::live::{LiveError, LiveRequest, Permissions, Wanted};
 use anyplay_player::{EndReason, Event, LogLevel, LogLine};
-use anyplay_ui::model::{AccessWait, FaultKind, Session as UiSession};
+use anyplay_ui::model::{AccessWait, EventKind, FaultKind, Session as UiSession};
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
@@ -1278,6 +1279,20 @@ impl Player for Metered {
             ..Default::default()
         }
     }
+    fn dropped_frames(&self) -> u64 {
+        if self.position.get() >= 12.0 { 3 } else { 0 }
+    }
+    fn faults(&self) -> Vec<PlayerFault> {
+        // Before the first frame, as a stream that is joined between two keyframes gives.
+        [0.0, 5.0]
+            .into_iter()
+            .map(|time| PlayerFault {
+                kind: PlayerFaultKind::Decode,
+                time,
+                text: "Error while decoding frame!".into(),
+            })
+            .collect()
+    }
     fn audio_pts(&self) -> Option<f64> {
         Some(DEVICE_START + self.position.get())
     }
@@ -1313,13 +1328,12 @@ impl Player for Metered {
     }
 }
 
-#[test]
-fn live_view_puts_every_time_on_one_clock() {
+fn metered() -> (Session, Events, Rc<std::cell::Cell<f64>>) {
     let events: Events = Rc::default();
     let position = Rc::new(std::cell::Cell::new(0.0));
     let (e, p) = (events.clone(), position.clone());
     let capture = Arc::new(FakeCapture(Mutex::new(devices(&["Alpha"], &["Alpha"]))));
-    let mut session = Session::new(Box::new(|| Err("no files here".into())))
+    let session = Session::new(Box::new(|| Err("no files here".into())))
         .with_live(
             capture,
             Box::new(move |_, _| {
@@ -1330,6 +1344,12 @@ fn live_view_puts_every_time_on_one_clock() {
             }),
         )
         .with_live_clock(anyplay_app::audio::LiveClock::new(Box::new(Fixed)));
+    (session, events, position)
+}
+
+#[test]
+fn live_view_puts_every_time_on_one_clock() {
+    let (mut session, events, position) = metered();
     session.open_camera();
     events.borrow_mut().push(PlayerEvent::FirstFrame);
     session.poll();
@@ -1354,4 +1374,33 @@ fn live_view_puts_every_time_on_one_clock() {
             "FROM {from} is not on the clock"
         );
     }
+}
+
+#[test]
+fn live_player_faults_are_on_the_live_clock() {
+    let (mut session, events, position) = metered();
+    session.open_camera();
+    // A view before the first frame, so that nothing stays from a clock that did not run.
+    view_model(&mut session, false);
+    events.borrow_mut().push(PlayerEvent::FirstFrame);
+    session.poll();
+    view_model(&mut session, false);
+    position.set(12.0);
+
+    let vm = view_model(&mut session, false);
+    let times = |kind: EventKind| -> Vec<(f64, Option<f64>)> {
+        vm.events
+            .iter()
+            .filter(|e| e.kind == kind)
+            .map(|e| (e.start, e.end))
+            .collect()
+    };
+    let at = |t: f64| (CLOCK_START + t, Some(CLOCK_START + t));
+    assert_eq!(times(EventKind::DecodeError), [at(0.0), at(5.0)]);
+    assert_eq!(
+        times(EventKind::PlayerDroppedFrames),
+        [(CLOCK_START + 12.0, None)]
+    );
+    let decode = vm.faults.iter().find(|f| f.kind == FaultKind::DecodeError);
+    assert_eq!(decode.unwrap().first_time, Some(CLOCK_START));
 }
