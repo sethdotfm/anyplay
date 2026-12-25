@@ -185,14 +185,17 @@ fn docs_have_an_entry_for_each_alarm() {
         ChNoSignal(1), ChClip(1), TruePeak, ColorAssumed, FramesMissingInFile, DecodeError,
         CannotPlayThisFile, FileNotFound, CannotReadFile, CannotOpenMode("mode".into()), NoSignal,
         StatsNotAvailable, AnalysisFailed, CameraDisconnected, NoCameraPermission,
-        NoAudioInputPermission, NoAudioOutput, MoreThan32Channels, OneFileOnly, AlphaNotDecoded,
+        NoAudioInputPermission, NoAudioOutput, MoreThan32Channels(1), OneFileOnly, AlphaNotDecoded,
         SettingsNotSaved,
     });
     let mut want: Vec<(String, Level)> = states
         .into_iter()
         .map(|kind| {
             let fault = Fault::new(kind);
-            (fault.label().replace("CH 1", "CH n"), fault.level())
+            // The number in the text changes, so the entry has the name only.
+            let label = fault.label().replace("CH 1", "CH n");
+            let name = label.split(". ").next().unwrap_or_default().to_owned();
+            (name, fault.level())
         })
         .collect();
     let events = each!(EventKind {

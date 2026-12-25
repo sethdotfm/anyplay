@@ -220,6 +220,20 @@ fn metadata_long_values_wrap() {
 }
 
 #[test]
+fn a_long_value_with_wide_characters_keeps_its_row() {
+    let mut vm = model();
+    vm.tabs.metadata.groups[0].tags[0].1 = "\u{6620}\u{50cf}\u{306e}".repeat(150);
+    let h = sized(vm, TALL);
+    let (_, value) = text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t.starts_with('\u{6620}'))
+        .expect("the value shows");
+    let next = y_of(&h, "creation_time");
+    assert!(next >= value.bottom() - 1.0, "{next} {value:?}");
+    assert!(next <= value.bottom() + 20.0, "a hole under the value");
+}
+
+#[test]
 fn metadata_1000_tags_fast() {
     let mut vm = model();
     vm.tabs.metadata.groups = vec![group(
