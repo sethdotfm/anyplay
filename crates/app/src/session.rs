@@ -1119,9 +1119,11 @@ impl Session {
     /// keeps running. Close and the next open release it.
     fn fail(&mut self, path: PathBuf, failure: Failure) {
         let (header, media) = (self.header.take(), self.media.take());
+        let probe_failed = self.probe_failed;
         self.release();
         self.header = header;
         self.media = media;
+        self.probe_failed = probe_failed;
         self.state = State::Failed { path, failure };
     }
 
