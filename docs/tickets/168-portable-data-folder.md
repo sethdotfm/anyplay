@@ -6,7 +6,7 @@ An operator who runs AnyPlay from a zip on a USB drive or a share keeps their se
 
 ## Design
 
-- `config_dir` chooses the settings folder: `ANYPLAY_CONFIG_DIR`, then `AnyPlay Data` beside the app when it exists, then the OS folder. On macOS "beside the app" means beside `AnyPlay.app`, never inside it. AnyPlay never makes the folder (ADR 0014).
+- `config_dir` chooses the settings folder: `ANYPLAY_CONFIG_DIR`, then `AnyPlay Data` beside the app when it exists, then the OS folder. On macOS "beside the app" means beside `AnyPlay.app`, never inside it. AnyPlay never makes the folder (ADR 0015).
 - `LUTs` beside the settings file. LOAD lists its `.cube` files by name, with OPEN FILE (the system dialog) last. With no files, LOAD opens the dialog as before, starting in that folder. The folder is read when SETTINGS opens; a file is parsed only when chosen.
 - The LUT in use stays unsaved (ADR 0012).
 - SPEC 7.x (the LUT row) and the new 13.1, ADR 0015, and two rows in `docs/VERIFICATION.md`.
