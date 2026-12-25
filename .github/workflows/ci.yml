@@ -175,6 +175,17 @@ jobs:
       - name: Fetch or build the deps
         if: steps.cache.outputs.cache-hit != 'true'
         run: cargo xtask deps
+      # The two jobs that need the deps can wait hours for a runner, and the cache can drop them
+      # in that time. A tar keeps the links and the execute bits, which an artifact loses.
+      - name: Pack the deps
+        run: tar -czf target/deps/ci-deps-macos-arm64.tar.gz -C target/deps macos-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-deps-macos-arm64
+          path: target/deps/ci-deps-macos-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
 
   deps-windows:
     name: native deps (Windows x64, cross-built)
@@ -229,12 +240,14 @@ jobs:
           key: long-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             long-${{ runner.os }}-
-      - name: Restore the native deps
-        uses: actions/cache/restore@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: target/deps/macos-arm64
-          key: native-macos-arm64-${{ hashFiles('deps/**') }}
-          fail-on-cache-miss: true
+          name: ci-deps-macos-arm64
+          path: dl
+      - name: Unpack the native deps
+        run: |
+          mkdir -p target/deps
+          tar -xzf dl/ci-deps-macos-arm64.tar.gz -C target/deps
       # The plain ffmpeg formula has no HAP (snappy) encoder, which the codec set needs.
       # ffmpeg-full is keg-only, so its bin goes first on PATH and names the reference tools.
       - name: Full FFmpeg for the test media and the reference values
@@ -344,12 +357,14 @@ jobs:
           key: package-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             package-${{ runner.os }}-
-      - name: Restore the native deps
-        uses: actions/cache/restore@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: target/deps/macos-arm64
-          key: native-macos-arm64-${{ hashFiles('deps/**') }}
-          fail-on-cache-miss: true
+          name: ci-deps-macos-arm64
+          path: dl
+      - name: Unpack the native deps
+        run: |
+          mkdir -p target/deps
+          tar -xzf dl/ci-deps-macos-arm64.tar.gz -C target/deps
       # Fails above 80 MB and prints the size. The zip stays on disk for the upload.
       - name: Package
         run: cargo xtask package
