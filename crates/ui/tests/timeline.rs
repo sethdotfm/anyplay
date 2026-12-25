@@ -1695,3 +1695,19 @@ fn a_late_picture_counts_from_its_first_frame() {
     }
     assert_eq!(typed("00:59:59:00"), Err(Refusal::BeforeFile));
 }
+
+/// A damaged header can give any number. The search for the step must end.
+#[test]
+fn an_enormous_duration_gives_a_ruler_at_once() {
+    let day = 86_400.0;
+    // The same steps as before for the lengths that exist.
+    for (days, steps) in [(1.0, 1.0), (1.9, 1.0), (2.0, 2.0), (30.0, 16.0)] {
+        assert_eq!(timeline::tick_step(days * day), steps * 21_600.0, "{days}");
+    }
+    for duration in [1e9, 1e15, 1e18, f64::MAX] {
+        assert!(timeline::ticks(duration).len() <= timeline::MAX_TICKS + 1);
+        let mut t = framed(25.0, "00:00:00:00", 10.0);
+        t.duration = duration;
+        assert!(timeline::ruler(&t, timeline::MAX_TICKS).majors.len() <= timeline::MAX_TICKS + 1);
+    }
+}
