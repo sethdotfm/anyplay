@@ -1430,6 +1430,8 @@ pub struct Ndi {
     pub state: PluginState,
     /// The NDI runtime is not on this computer.
     pub runtime_missing: bool,
+    /// AnyPlay did not install the plugin that is there, so OFF must not remove it.
+    pub by_hand: bool,
 }
 
 /// The delivery target that the loudness readout and the meters show (SPEC 6.2). NONE is the
@@ -1639,6 +1641,8 @@ pub struct ViewModel {
     /// Plain forward play at 1x stayed below the file's frame rate: the measured rate and the
     /// file's rate, in frames per second.
     pub slow_decode: Option<(f64, f64)>,
+    /// The pictures arrive decoded (NDI), so HARDWARE DECODE cannot help.
+    pub no_decode: bool,
     /// The window is fullscreen: the picture, the transport band and the meter overlay only.
     pub fullscreen: bool,
     pub top_bar: TopBar,

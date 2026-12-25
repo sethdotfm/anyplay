@@ -394,6 +394,13 @@ fn shows_hint(vm: ViewModel) -> bool {
 }
 
 #[test]
+fn drop_hint_does_not_show_for_pictures_that_arrive_decoded() {
+    let mut vm = drops_with_setting(false, None);
+    vm.no_decode = true;
+    assert!(!shows_hint(vm));
+}
+
+#[test]
 fn drop_hint_shows_when_hardware_decode_is_off() {
     assert!(shows_hint(drops_with_setting(false, None)));
     // The setting decides, not the decoder that a previous file used.
