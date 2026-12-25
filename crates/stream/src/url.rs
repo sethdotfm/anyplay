@@ -173,10 +173,10 @@ impl StreamSpec {
     }
 
     fn read_srt(&mut self, pairs: Vec<(String, String)>) -> Result<(), StreamError> {
-        let wildcard = self.host.is_empty() || self.host == "0.0.0.0";
         if self.host.is_empty() {
             self.host = "0.0.0.0".into();
         }
+        let wildcard = self.is_wildcard();
         self.srt_mode = if wildcard {
             SrtMode::Listener
         } else {
@@ -285,7 +285,7 @@ impl StreamSpec {
         let mut q: Vec<(String, String)> = Vec::new();
         match self.protocol {
             Protocol::Srt => {
-                if self.srt_mode == SrtMode::Listener && self.host != "0.0.0.0" {
+                if self.srt_mode == SrtMode::Listener && !self.is_wildcard() {
                     q.push(("mode".into(), "listener".into()));
                 }
                 if self.srt_latency_ms != DEFAULT_SRT_LATENCY_MS {
@@ -323,6 +323,13 @@ impl StreamSpec {
         } else {
             format!("{}:{}", self.host, self.port)
         }
+    }
+
+    /// The host means "every interface" (`0.0.0.0` or `::`), so nobody can call it.
+    pub fn is_wildcard(&self) -> bool {
+        self.host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|a| a.is_unspecified())
     }
 
     /// AnyPlay waits for the sender to connect.

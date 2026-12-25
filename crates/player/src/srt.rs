@@ -264,7 +264,7 @@ mod ffi {
 mod ffi {
     use super::{Job, Ordering, SILENCE, Shared, SrtMode, SrtState, push};
     use std::ffi::{CStr, c_char, c_int, c_void};
-    use std::net::SocketAddr;
+    use std::net::{IpAddr, SocketAddr};
     use std::time::{Duration, Instant};
 
     type Socket = c_int;
@@ -278,6 +278,7 @@ mod ffi {
     const SRTO_CONNTIMEO: c_int = 36;
     const SRTO_RCVLATENCY: c_int = 43;
     const SRTO_STREAMID: c_int = 46;
+    const SRTO_IPV6ONLY: c_int = 54;
 
     /// `SRT_EASYNCRCV`: a non-blocking accept has no caller yet.
     const EASYNCRCV: c_int = 6002;
@@ -404,15 +405,16 @@ mod ffi {
         unsafe { srt_setsockflag(s, opt, v.as_ptr().cast(), v.len() as c_int) != ERROR }
     }
 
+    #[cfg(target_os = "macos")]
+    const AF_INET6: u16 = 30;
+    #[cfg(windows)]
+    const AF_INET6: u16 = 23;
+    #[cfg(not(any(target_os = "macos", windows)))]
+    const AF_INET6: u16 = 10;
+
     /// A `sockaddr_in` or `sockaddr_in6` in the platform's layout. macOS has a length byte
     /// before an 8-bit family; Linux and Windows a 16-bit family. AF_INET6 differs by OS.
     fn sockaddr(addr: &SocketAddr) -> Vec<u8> {
-        #[cfg(target_os = "macos")]
-        const AF_INET6: u16 = 30;
-        #[cfg(windows)]
-        const AF_INET6: u16 = 23;
-        #[cfg(not(any(target_os = "macos", windows)))]
-        const AF_INET6: u16 = 10;
         let (family, mut out) = match addr {
             SocketAddr::V4(_) => (2u16, vec![0u8; 16]),
             SocketAddr::V6(_) => (AF_INET6, vec![0u8; 28]),
@@ -442,7 +444,13 @@ mod ffi {
             u16::from_ne_bytes([raw[0], raw[1]])
         };
         let port = u16::from_be_bytes([raw[2], raw[3]]);
-        (family == 2).then(|| format!("{}.{}.{}.{}:{port}", raw[4], raw[5], raw[6], raw[7]))
+        let ip = match family {
+            2 => IpAddr::from(*raw[4..].first_chunk::<4>()?),
+            AF_INET6 => IpAddr::from(*raw[8..].first_chunk::<16>()?),
+            _ => return None,
+        };
+        // A listener on [::] gives an IPv4 sender as ::ffff:a.b.c.d.
+        Some(SocketAddr::new(ip.to_canonical(), port).to_string())
     }
 
     fn configure(s: Socket, job: &Job) -> bool {
@@ -511,6 +519,8 @@ mod ffi {
             sh.end(e);
             None
         };
+        // libsrt refuses to bind [::] until this is set. Off: IPv4 senders connect too.
+        set_int(s, SRTO_IPV6ONLY, 0);
         if unsafe { srt_bind(s, addr.as_ptr().cast(), addr.len() as c_int) } == ERROR {
             return fail(sh);
         }
@@ -603,6 +613,14 @@ mod ffi {
             assert_eq!(raw.len(), 16);
             assert_eq!(&raw[2..8], &[0x23, 0x28, 10, 1, 2, 3]);
             assert_eq!(peer(&raw).as_deref(), Some("10.1.2.3:9000"));
+            for (addr, shown) in [
+                ("[2001:db8::5]:9000", "[2001:db8::5]:9000"),
+                // An IPv4 sender at a listener on [::].
+                ("[::ffff:10.1.2.3]:9000", "10.1.2.3:9000"),
+            ] {
+                let raw = sockaddr(&addr.parse().unwrap());
+                assert_eq!(peer(&raw).as_deref(), Some(shown));
+            }
             assert_eq!(std::mem::offset_of!(PerfHead, byte_sent_total), 80);
         }
 

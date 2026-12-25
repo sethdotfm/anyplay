@@ -302,3 +302,14 @@ fn passphrase_limit_counts_bytes() {
     assert!(Passphrase::new("\u{e9}".repeat(40)).is_none());
     assert!(Passphrase::new("\u{e9}".repeat(5)).is_some());
 }
+
+#[test]
+fn srt_url_with_the_ipv6_wildcard_listens() {
+    let s = parse("srt://[::]:9000");
+    assert_eq!(s.srt_mode, SrtMode::Listener);
+    assert_eq!((s.host.as_str(), s.port), ("::", 9000));
+    assert_eq!(s.display_url(), "srt://[::]:9000");
+    assert_eq!(parse(&s.display_url()), s);
+    assert!(StreamSpec::parse("srt://[::]:9000?mode=caller").is_err());
+    assert_eq!(parse("srt://[::1]:9000").srt_mode, SrtMode::Caller);
+}
