@@ -1114,6 +1114,20 @@ fn volume_fader_stops_at_zero_db() {
 }
 
 #[test]
+fn the_hand_pointer_shows_only_on_the_volume_fader() {
+    let v = layout(4).volume;
+    let mut h = panel(volume_model(-12.0), SIZE);
+    let mut cursor_at = |p| {
+        h.hover_at(p);
+        h.run();
+        h.output().platform_output.cursor_icon
+    };
+    let hand = egui::CursorIcon::PointingHand;
+    assert_eq!(cursor_at(v.center()), hand);
+    assert_ne!(cursor_at(egui::pos2(2.0, 2.0)), hand);
+}
+
+#[test]
 fn volume_fader_double_click_goes_back_to_zero_db() {
     let l = layout(4);
     // 20 ms a frame keeps both presses inside egui's double click time.
