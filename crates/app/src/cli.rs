@@ -59,6 +59,13 @@ impl Cli {
             || self.release_cycles.is_some()
     }
 
+    /// The path from the root, as RECENT keeps it and a new window gets it. The file does not
+    /// have to exist.
+    pub fn with_full_path(mut self) -> Cli {
+        self.open = self.open.map(|p| std::path::absolute(&p).unwrap_or(p));
+        self
+    }
+
     pub fn parse<I, S>(args: I) -> Result<Cli, CliError>
     where
         I: IntoIterator<Item = S>,
