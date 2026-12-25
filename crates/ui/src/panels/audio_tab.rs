@@ -66,11 +66,6 @@ fn highest_peaks(ui: &mut Ui, channels: &[Channel]) {
     readout_table::show(ui, &lines);
 }
 
-/// The AUDIO TRACK list is open.
-fn list_id() -> Id {
-    Id::NULL.with("audio_track_list")
-}
-
 /// A group of tracks is open; the default is open below `GROUP_COLLAPSED_FROM` tracks.
 fn group_id(first: usize) -> Id {
     Id::NULL.with(("audio_track_group", first))
@@ -89,6 +84,7 @@ fn pick_enabled(cx: &Cx) -> bool {
 fn track_control(ui: &mut Ui, cx: &mut Cx) {
     let audio = &cx.vm.audio;
     if audio.track_choices.is_empty() {
+        cx.view.audio_track_open = false;
         return;
     }
     let enabled = pick_enabled(cx);
@@ -113,11 +109,7 @@ fn track_control(ui: &mut Ui, cx: &mut Cx) {
         pos2(row.right() - button_w / 2.0, row.center().y),
         vec2(button_w, theme::CONTROL_H),
     );
-    let mut open = enabled
-        && ui
-            .ctx()
-            .data(|d| d.get_temp::<bool>(list_id()))
-            .unwrap_or(false);
+    let mut open = enabled && cx.view.audio_track_open;
     let out = at(ui, button, |ui| {
         ui.add_enabled_ui(enabled, |ui| {
             Button::new(&shown)
@@ -155,7 +147,7 @@ fn track_control(ui: &mut Ui, cx: &mut Cx) {
             .iter()
             .map(|c| c.text.as_str())
             .collect();
-        let menu = Menu::new(list_id().with("menu"), button)
+        let menu = Menu::new(Id::NULL.with("audio_track_list"), button)
             .size(Size::Compact)
             .items(texts.iter().map(|t| Item::new(t)).collect())
             .selected(chosen)
@@ -164,13 +156,11 @@ fn track_control(ui: &mut Ui, cx: &mut Cx) {
             cx.actions
                 .push(Action::PickAudioTrack(audio.track_choices[i].pick));
         }
-        // The shell takes the key first for a layer above this list.
-        let escape = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-        if menu.chosen.is_some() || menu.dismissed || escape {
+        if menu.chosen.is_some() || menu.dismissed {
             open = false;
         }
     }
-    ui.ctx().data_mut(|d| d.insert_temp(list_id(), open));
+    cx.view.audio_track_open = open;
 }
 
 /// A track heading as a button: latched for the active track, a press picks the track.
