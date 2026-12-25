@@ -384,15 +384,10 @@ fn scan_progress_from_file_offsets_and_times() {
 
 #[cfg(unix)]
 fn slow_tool(dir: &Path, lines: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let p = dir.join("slow_ffprobe");
-    std::fs::write(
-        &p,
-        format!("#!/bin/sh\ncat <<'EOF'\n{lines}EOF\nexec sleep 60\n"),
+    common::script(
+        dir.join("slow_ffprobe"),
+        &format!("cat <<'EOF'\n{lines}EOF\nexec sleep 60"),
     )
-    .unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    p
 }
 
 #[cfg(windows)]
@@ -829,12 +824,11 @@ fn packets_that_an_edit_list_discards_are_not_frames() {
 }
 
 #[cfg(unix)]
+mod common;
+
+#[cfg(unix)]
 fn failing_tool(dir: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let p = dir.join("failing_ffprobe");
-    std::fs::write(&p, "#!/bin/sh\necho boom >&2\nexit 3\n").unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    p
+    common::failing(dir)
 }
 
 #[cfg(windows)]
