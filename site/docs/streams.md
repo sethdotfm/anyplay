@@ -18,7 +18,7 @@ HLS and DASH are not supported.
 | --- | --- |
 | LATENCY | In milliseconds. The start value is 120, and the highest is 60000 |
 | STREAM ID | If the sender needs one |
-| PASSPHRASE | 10 to 79 characters. It must be the same on both sides |
+| PASSPHRASE | 10 to 79 characters. A character that is not in ASCII counts as 2 to 4. It must be the same on both sides |
 
 AnyPlay does not save a passphrase or a password. The recent list keeps the URL without them.
 

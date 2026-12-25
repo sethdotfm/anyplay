@@ -85,7 +85,7 @@ impl fmt::Display for StreamError {
             StreamError::NoPort => f.write_str("the URL has no port"),
             StreamError::BadPort => f.write_str("the port is not 1 to 65535"),
             StreamError::NoPath => f.write_str("the URL has no application name"),
-            StreamError::BadPassphrase => f.write_str("the passphrase is not 10 to 79 characters"),
+            StreamError::BadPassphrase => f.write_str("the passphrase is not 10 to 79 bytes"),
             StreamError::Repeated(k) => write!(f, "{k} is given more than once"),
             StreamError::BadValue { key } => write!(f, "the value of {key} is not valid"),
         }

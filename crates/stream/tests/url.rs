@@ -57,7 +57,7 @@ fn srt_url_reads_latency_stream_id_and_passphrase() {
     let s = parse("srt://h:9000?stream_id=b");
     assert_eq!(s.srt_stream_id.as_deref(), Some("b"));
 
-    // SRT takes a passphrase of 10 to 79 characters.
+    // SRT takes a passphrase of 10 to 79 bytes.
     assert!(matches!(
         StreamSpec::parse("srt://h:9000?passphrase=short"),
         Err(StreamError::BadPassphrase)
