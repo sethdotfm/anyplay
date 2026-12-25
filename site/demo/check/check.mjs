@@ -152,7 +152,7 @@ async function wide() {
   await shot("07-settings");
   // LIGHT in the THEME row, from the top right of the canvas. 07-settings.png shows the place.
   const box = await canvas.boundingBox();
-  await page.mouse.click(box.x + box.width - 155, box.y + 524);
+  await page.mouse.click(box.x + box.width - 155, box.y + 470);
   await themeIs("light");
   await shot("08-theme-light");
   step("THEME in SETTINGS changes the theme");

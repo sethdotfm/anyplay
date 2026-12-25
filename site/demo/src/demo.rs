@@ -169,7 +169,6 @@ impl Demo {
             }
             Setting::PlayOnOpen(on) => s.play_on_open = on,
             Setting::HardwareDecode(on) => s.hardware_decode = on,
-            Setting::DisplayColorCorrection(on) => s.display_color_correction = on,
             Setting::AlphaBackground(b) => s.alpha_background = b,
             Setting::Scrub(m) => s.scrub = m,
             Setting::Smoothing(v) => s.smoothing = v,
@@ -400,7 +399,6 @@ impl Demo {
         vm.scopes = self.scopes.clone();
         vm.tabs = facts::tabs(self.results.as_ref(), &self.cues);
         vm.tabs.video.captions = self.captions();
-        vm.tabs.color.display_correction = self.settings.display_color_correction;
         vm.job = match (&self.analyzing, &self.results) {
             (Some(a), _) => Job::Running {
                 percent: (a.done_s / ANALYZE_S * 100.0) as f32,

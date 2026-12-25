@@ -1354,7 +1354,6 @@ pub struct AudioTab {
 pub struct ColorTab {
     pub rows: Vec<Row>,
     pub tone_mapped: bool,
-    pub display_correction: bool,
     /// The name of the active LUT. `None` shows NONE.
     pub lut: Option<String>,
     pub lut_status: Option<LutStatus>,
@@ -1555,7 +1554,6 @@ pub struct LoudnessTargetView {
 pub struct Settings {
     pub play_on_open: bool,
     pub hardware_decode: bool,
-    pub display_color_correction: bool,
     pub audio_output: Selector,
     pub alpha_background: AlphaBackground,
     pub loudness_target: LoudnessTargetKind,

@@ -342,7 +342,7 @@ fn picture_does_not_wait_for_probe() {
     s.poll();
     // The first frame came while the probe still runs.
     assert!(matches!(s.state(), State::Ready { .. }));
-    let v = s.file_view(false);
+    let v = s.file_view();
     assert!(v.tabs.file.rows.is_empty() && v.tabs.video.tracks.is_empty());
     assert!(v.summary.is_none());
     // No fault for a probe that has not answered.
@@ -353,7 +353,7 @@ fn picture_does_not_wait_for_probe() {
     );
     tools.release_header();
     wait(&mut s, "the probe", |s| s.media().is_some());
-    let v = s.file_view(false);
+    let v = s.file_view();
     assert_eq!(v.tabs.file.rows.len(), 8);
     assert_eq!(v.tabs.video.tracks.len(), 1);
     assert_eq!(
@@ -368,12 +368,12 @@ fn probe_failure_gives_fault() {
     let (mut s, commands) = session(tools, None);
     s.open(&temp_file("timeout"));
     wait(&mut s, "the failure", |s| {
-        s.file_view(false)
+        s.file_view()
             .faults
             .iter()
             .any(|f| f.kind == FaultKind::StatsNotAvailable)
     });
-    let v = s.file_view(false);
+    let v = s.file_view();
     let fault = v
         .faults
         .iter()
@@ -394,7 +394,7 @@ fn probe_failure_gives_fault() {
 }
 
 fn finished(s: &mut Session) -> bool {
-    if matches!(s.file_view(false).job, Job::Running { .. }) {
+    if matches!(s.file_view().job, Job::Running { .. }) {
         return false;
     }
     // The job can end between a poll and this check, so one poll more applies its results (the
@@ -412,7 +412,7 @@ fn measure_starts_two_jobs() {
     wait(&mut s, "the jobs", finished);
     assert_eq!(tools.packet_calls.load(Ordering::SeqCst), 1);
     assert_eq!(tools.loudness_calls.load(Ordering::SeqCst), 1);
-    let v = s.file_view(false);
+    let v = s.file_view();
     assert_eq!(v.job, Job::Done);
     let m = v.tabs.file.measured.expect("packet results");
     assert_eq!(m.bit_rate_graph[0].len(), 10);
@@ -450,7 +450,7 @@ fn measure_one_fails_other_continues() {
     let mut s = opened(tools, None);
     s.measure_file();
     wait(&mut s, "the jobs", finished);
-    let v = s.file_view(false);
+    let v = s.file_view();
     let Job::Failed { reason } = &v.job else {
         panic!("{:?}", v.job)
     };
@@ -461,7 +461,7 @@ fn measure_one_fails_other_continues() {
     assert!(v.tabs.audio.channel_peaks.is_empty());
     // The next MEASURE FILE clears the failure when it runs again.
     s.cancel_measure();
-    let v = s.file_view(false);
+    let v = s.file_view();
     assert_eq!(v.job, Job::Idle);
     assert!(!v.faults.iter().any(|f| f.kind == FaultKind::AnalysisFailed));
 }
@@ -474,7 +474,7 @@ fn close_drops_what_the_probe_gave() {
     s.close();
     assert!(s.media().is_none());
     assert_eq!(s.measure_job_count(), 0);
-    assert!(s.file_view(false).tabs.file.rows.is_empty());
+    assert!(s.file_view().tabs.file.rows.is_empty());
 }
 
 #[test]
@@ -483,7 +483,7 @@ fn color_assumed_comes_from_untagged_file_only_with_a_player_value() {
         Fake::new(Header::Ok(media(true, false))),
         player_report(true),
     );
-    let v = s.file_view(false);
+    let v = s.file_view();
     assert!(v.faults.iter().any(|f| f.kind == FaultKind::ColorAssumed));
     let primaries = v
         .tabs
@@ -501,7 +501,7 @@ fn color_assumed_comes_from_untagged_file_only_with_a_player_value() {
         Fake::new(Header::Ok(media(true, true))),
         player_report(true),
     );
-    let v = s.file_view(false);
+    let v = s.file_view();
     assert!(!v.faults.iter().any(|f| f.kind == FaultKind::ColorAssumed));
     assert!(!v.assumed_tag());
 
@@ -511,7 +511,7 @@ fn color_assumed_comes_from_untagged_file_only_with_a_player_value() {
         player_report(false),
     );
     assert!(
-        !s.file_view(false)
+        !s.file_view()
             .faults
             .iter()
             .any(|f| f.kind == FaultKind::ColorAssumed)
@@ -885,7 +885,7 @@ fn analyze_shows_where_a_cut_file_ends() {
     });
     s.measure_file();
     wait(&mut s, "the jobs", finished);
-    let v = s.file_view(false);
+    let v = s.file_view();
     // The cut can also leave out B frames just before the last frame, as a hole of its own.
     let cuts: Vec<_> = v
         .events
@@ -918,7 +918,7 @@ fn analyze_range_says_nothing_about_the_end_of_a_cut_file() {
     s.measure_range();
     assert!(s.measure_job_count() > 0);
     wait(&mut s, "the jobs", finished);
-    let v = s.file_view(false);
+    let v = s.file_view();
     let cuts: Vec<_> = v
         .events
         .iter()
@@ -946,7 +946,7 @@ fn a_seek_past_the_end_of_the_media_marks_the_error_in_the_media() {
     });
     let end = s.transport().position;
     let errors: Vec<_> = s
-        .file_view(false)
+        .file_view()
         .events
         .iter()
         .filter(|e| e.kind == EventKind::DecodeError)
@@ -1076,7 +1076,7 @@ fn reset_clears_player_drops_and_keeps_file_gaps() {
     wait(&mut s, "the jobs", finished);
 
     drops.store(6, Ordering::SeqCst);
-    let v = s.file_view(false);
+    let v = s.file_view();
     let kinds =
         |v: &anyplay_app::session::FileView| v.events.iter().map(|e| e.kind).collect::<Vec<_>>();
     assert_eq!(v.tabs.video.player_dropped_frames, 6);
@@ -1091,7 +1091,7 @@ fn reset_clears_player_drops_and_keeps_file_gaps() {
     );
 
     s.reset_meters();
-    let v = s.file_view(false);
+    let v = s.file_view();
     assert_eq!(v.tabs.video.player_dropped_frames, 0);
     assert!(!kinds(&v).contains(&EventKind::PlayerDroppedFrames));
     assert_eq!(v.tabs.video.file_missing_frames, Some(2));

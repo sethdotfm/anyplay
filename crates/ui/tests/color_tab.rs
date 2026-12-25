@@ -41,7 +41,6 @@ fn tagged() -> ViewModel {
             Row::new(labels::MAX_CLL, Field::None),
         ],
         tone_mapped: false,
-        display_correction: false,
         lut: None,
         ..Default::default()
     };
@@ -148,23 +147,8 @@ fn color_tab_display_row() {
         text_color(&h, labels::TONE_MAPPED_TO_SDR),
         Some(theme::STATUS_WARN)
     );
-    assert_eq!(count(&h, labels::DISPLAY_CORRECTION_ON), 0);
 
-    let mut icc = tagged();
-    icc.tabs.color.display_correction = true;
-    let h = color_tab(icc);
-    assert_eq!(count(&h, labels::DISPLAY_CORRECTION_ON), 1);
-    assert_eq!(count(&h, labels::TONE_MAPPED_TO_SDR), 0);
-
-    let mut both = tagged();
-    both.tabs.color.tone_mapped = true;
-    both.tabs.color.display_correction = true;
-    let h = color_tab(both);
-    assert_eq!(count(&h, labels::DISPLAY), 1);
-    assert_eq!(count(&h, labels::TONE_MAPPED_TO_SDR), 1);
-    assert_eq!(count(&h, labels::DISPLAY_CORRECTION_ON), 1);
-
-    // Neither: no display row.
+    // An SDR file: no display row.
     assert_eq!(count(&color_tab(tagged()), labels::DISPLAY), 0);
 }
 

@@ -18,10 +18,6 @@ ON uses the video decoder of the graphics hardware. It applies at the next open.
 
 ## PICTURE
 
-### COLOR CORRECTION
-
-ON uses the color profile of your display. The COLOR tab then shows DISPLAY CORRECTION ON. The start value is OFF.
-
 ### ALPHA BACKGROUND
 
 What shows behind the transparent parts of a picture: CHECKERBOARD, BLACK, WHITE or GRAY.

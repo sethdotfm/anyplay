@@ -152,7 +152,7 @@ A camera usually has no audio of its own, and its sound arrives on a separate au
 | FILE, VIDEO and AUDIO tabs | Device names, mode, measured frame rate, pixel format, dropped frames |
 | COLOR tab | Same readout. Cameras rarely set colour tags, so ASSUMED is common here and still shows |
 | Meters | Same as file mode. Integrated loudness counts from open or from RESET |
-| Settings | AUDIO OUTPUT, HARDWARE DECODE, color correction and the LUT work as in file mode. The low-latency options stay in force |
+| Settings | AUDIO OUTPUT, HARDWARE DECODE and the LUT work as in file mode. The low-latency options stay in force |
 | Picture timing | The picture runs on its own clock, and a late frame shows at once. The picture does not wait for the audio output, so a paired audio input cannot delay it, and a slow start does not stay as delay (section 11, live latency) |
 
 ### 5.4 Device loss and permission
@@ -456,7 +456,7 @@ For a photo, the FILE tab also has the PHOTO group: MAKE, MODEL, LENS, ISO, SHUT
 | Chroma subsampling | from pixel format | |
 | HDR mastering display (primaries, white point, minimum and maximum luminance) | track side data, or the first decoded frame | "NONE" |
 | MaxCLL, MaxFALL | track side data, or the first decoded frame | "NONE" |
-| Display | "TONE-MAPPED TO SDR" when the transfer is PQ or HLG. "DISPLAY CORRECTION ON" when the ICC setting is on | empty |
+| Display | "TONE-MAPPED TO SDR" when the transfer is PQ or HLG. | empty |
 
 The file values come from the header probe. The player values come from mpv after the first frame, which the player decodes anyway. No extra decode runs for this tab.
 
@@ -553,14 +553,13 @@ One SETTINGS button in the top bar (section 7.3) opens one panel under it, 560 p
 
 **Escape.** One rule in the shell: each press of Esc closes the topmost open layer and no other. From top to bottom the layers are the shortcuts panel, the ANALYZE menu, the OPEN menu, the lists inside the settings panel (AUDIO OUTPUT, OUTPUT, LOUDNESS TARGET, LOAD, REPLACE, the factory LUTs) and the settings panel.
 
-The panel has one row for each setting, and each row is in a section under a heading in larger type with a strong line. The sections, in order: PLAYBACK (PLAY ON OPEN, SCRUB, HARDWARE DECODE), PICTURE (COLOR CORRECTION, ALPHA BACKGROUND, LUT, LOG TO 709), AUDIO (AUDIO OUTPUT, BALLISTICS, LOUDNESS TARGET), CAPTIONS, WORKSPACE, APPLICATION (THEME, HELP), PLUGINS and PORTABLE. The rows of CAPTIONS are POSITION, SIZE, TEXT, BOX and OUTLINE. The panel scrolls inside the window when it is taller than the space under the top bar. The name is at the left and its state is at the right, so the operator sees both without a press. The last line of the panel is the build: "AnyPlay 0.1.0 · a1b2c3d · 2026-12-01", with "UNKNOWN BUILD" in place of the commit and date for a build with no git (a source zip).  The Empty state does not show the version.
+The panel has one row for each setting, and each row is in a section under a heading in larger type with a strong line. The sections, in order: PLAYBACK (PLAY ON OPEN, SCRUB, HARDWARE DECODE), PICTURE (ALPHA BACKGROUND, LUT, LOG TO 709), AUDIO (AUDIO OUTPUT, BALLISTICS, LOUDNESS TARGET), CAPTIONS, WORKSPACE, APPLICATION (THEME, HELP), PLUGINS and PORTABLE. The rows of CAPTIONS are POSITION, SIZE, TEXT, BOX and OUTLINE. The panel scrolls inside the window when it is taller than the space under the top bar. The name is at the left and its state is at the right, so the operator sees both without a press. The last line of the panel is the build: "AnyPlay 0.1.0 · a1b2c3d · 2026-12-01", with "UNKNOWN BUILD" in place of the commit and date for a build with no git (a source zip).  The Empty state does not show the version.
 
 | Setting | Control | Default | Effect |
 | --- | --- | --- | --- |
 | Play on open | OFF and ON, two joined segments | Off | A file starts to play when it opens |
 | Scrub | SPEED and QUALITY, two joined segments | Speed | SPEED: keyframe seeks while the pointer drags, one exact seek on release. QUALITY: exact seeks all the way. Applies at once. SPEED also names the playback speed control; the operator chose the word |
 | Hardware decode | OFF and ON | Off | Uses `hwdec=auto-copy`. Applies at the next open. The row says so |
-| Color correction | OFF and ON | Off | Uses the display ICC profile. When on, the COLOR tab says so |
 | Alpha background | CHECKERBOARD, BLACK, WHITE and GRAY, four joined segments | Checkerboard | What shows behind transparent pixels. Applies to the picture at once |
 | LUT | LOAD and CLEAR buttons, and LOG TO 709 with four slots as buttons, stacked at the full width of the control column: S-LOG3, LOGC3, V-LOG and C-LOG3 until the operator replaces them. REPLACE shows after CLEAR while a LUT is in use. A "..." button at the end of the row lists the factory LUTs | None | LOAD opens the system file dialog in the `LUTs` folder of section 13.1. When that folder has `.cube` files, LOAD shows them by name with OPEN FILE (the dialog) last. AnyPlay reads the folder when SETTINGS opens and parses a file only when the operator chooses it. A `.cube` file or a built-in log to Rec.709 curve changes the picture at once, as a `lut3d` filter in the video chain, or as a GPU shader where the filter cannot take the picture (ADR 0012). The row shows the name. Under the name, and on the LUT row of the COLOR tab, is what the picture does with it: APPLIED (grey), NOT AVAILABLE. NO PICTURE (caution) or FAULT with the reason (warning color; the picture is then plain). The line shows from the first picture, and comes from what mpv did, not from what was asked. A bad file keeps the old LUT and shows BAD LUT FILE with the reason. Only the picture changes: the meters, the scans and the facts do not. The LUT in use is not saved in the settings file. The COLOR tab shows the name, the state and a BAD LUT FILE line. The built-ins are curves only, with no gamut change. REPLACE lists the four slots by full name; a press puts the LUT in use, a file or a factory LUT, into that slot, latches it and saves the slots at once. "..." lists S-LOG3, LOGC3, V-LOG and C-LOG3, then RESET ALL. A press on a factory LUT puts it on the picture, whatever the slots hold, so REPLACE can put it in any slot. A slot shows the full file name, or the name cut in the middle when it is longer than the button, with the full name as its hover text. RESET ALL brings each slot back to its own factory LUT and leaves the picture as it is. It is off while each slot has its own. A press on a slot whose file is gone keeps the old LUT and shows BAD LUT FILE. An open window reads the slots of the other windows when SETTINGS opens |
 | Audio output | A button with the device name and a caret | System device | Selects the output device |
@@ -808,7 +807,7 @@ The "~" mark on an approximate frame number is grey. It is not a fault.
 
 ### Caution values
 
-A word that stands in place of a value, or that says the player supplied or doubts the value, shows in the caution color (`status-warn`) in the fact strip, the tabs and the readout caption. The words are NOT SET, NOT IN HEADER, STATS NOT AVAILABLE, TIMECODE NOT SET, ASSUMED, VFR LIKELY, VFR, TONE-MAPPED TO SDR, HDR · TONE-MAPPED, DISPLAY CORRECTION ON, and for captions NO CUES, NOT SUPPORTED, UNDEFINED and UNKNOWN CODE. One function in `crates/ui/src/caution.rs` holds the list. NONE, NO AUDIO, real values, the "~" mark and "--" in live mode or the Empty state keep their normal color. A caution value adds no entry to the alarm sidebar; only the states in the table above do.
+A word that stands in place of a value, or that says the player supplied or doubts the value, shows in the caution color (`status-warn`) in the fact strip, the tabs and the readout caption. The words are NOT SET, NOT IN HEADER, STATS NOT AVAILABLE, TIMECODE NOT SET, ASSUMED, VFR LIKELY, VFR, TONE-MAPPED TO SDR, HDR · TONE-MAPPED, and for captions NO CUES, NOT SUPPORTED, UNDEFINED and UNKNOWN CODE. One function in `crates/ui/src/caution.rs` holds the list. NONE, NO AUDIO, real values, the "~" mark and "--" in live mode or the Empty state keep their normal color. A caution value adds no entry to the alarm sidebar; only the states in the table above do.
 
 ### 9.1 Fault events
 
@@ -913,7 +912,7 @@ UHD 60 fps 10-bit HEVC with software decode can drop frames on the reference mac
 
 - AnyPlay honours the colour tags of the file.
 - If a tag is not set, mpv selects a value by its own rules (from resolution), and the COLOR tab shows that value with ASSUMED.
-- The display ICC profile is not applied unless the operator turns the setting on.
+- The display ICC profile is not applied. There is no setting for it.
 - HDR (PQ or HLG) is tone-mapped to SDR, with the "HDR · TONE-MAPPED" tag in the COLOR cell of the fact strip. HDR output to an HDR display is out of scope.
 - The picture is never stretched. Non-square pixels follow the aspect in the file.
 
@@ -943,7 +942,7 @@ The file has two parts. The top level holds the values that go with the file. `c
 
 | Goes with the file | Stays with each computer |
 | --- | --- |
-| Play on open, color correction, alpha background, alpha view, scrub, smoothing, ballistics, theme, captions, loudness target and its CUSTOM values, recent streams, the `LUTs` folder, the LUT slots | Hardware decode, audio output, card output, plugins, right column width, meter height, workspace, cameras, recent files |
+| Play on open, alpha background, alpha view, scrub, smoothing, ballistics, theme, captions, loudness target and its CUSTOM values, recent streams, the `LUTs` folder, the LUT slots | Hardware decode, audio output, card output, plugins, right column width, meter height, workspace, cameras, recent files |
 
 A new setting goes in one of the two parts. A device, a path, a screen size or an installed program is for one computer; any other choice goes with the file. A file from before has everything at the top level: the first computer that saves it takes those values into its section. A save changes only the values that this version knows, so the settings of a newer version stay in the file. It also changes only the values that its own window changed, so opening a file does not revert what another window saved (ADR 0007). Windows that save in the same moment save one after the other: each holds a lock on `settings.json.lock`, an empty file beside the settings file, from its read to its write. A window waits for the lock for 0.5 s at most, and then, or where no lock can be made, it saves without it.
 

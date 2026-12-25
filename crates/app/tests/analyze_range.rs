@@ -167,7 +167,7 @@ fn finished(s: &mut Session) {
     let end = Instant::now() + Duration::from_secs(5);
     loop {
         s.poll();
-        if !matches!(s.file_view(false).job, Job::Running { .. }) {
+        if !matches!(s.file_view().job, Job::Running { .. }) {
             // The job can end between the poll and this check. One poll more applies its results.
             s.poll();
             return;

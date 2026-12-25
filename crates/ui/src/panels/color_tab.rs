@@ -59,13 +59,6 @@ pub fn lines(tab: &ColorTab) -> (Vec<Line>, Vec<Line>) {
             vec![Cell::word(labels::TONE_MAPPED_TO_SDR, Tone::Normal)],
         ));
     }
-    if tab.display_correction {
-        let name = if tab.tone_mapped { "" } else { labels::DISPLAY };
-        rest.push(Line::new(
-            name,
-            vec![Cell::word(labels::DISPLAY_CORRECTION_ON, Tone::Normal)],
-        ));
-    }
     let lut = match &tab.lut {
         Some(name) => Cell::new(name.clone(), Tone::Normal),
         None => Cell::word(labels::NONE, Tone::Secondary),

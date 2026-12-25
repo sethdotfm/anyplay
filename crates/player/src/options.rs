@@ -66,8 +66,6 @@ pub struct Options {
     pub audio_out: AudioOut,
     /// Setting: hardware decode (`hwdec=auto-copy`). Software decode is the default (ADR 0002).
     pub hwdec: bool,
-    /// Setting: use the display's ICC profile. Off by default (ADR 0008).
-    pub icc_profile: bool,
     /// The app may keep a log of this core for a crash report. Off where the log would hold the
     /// address of a stream.
     pub keep_log: bool,
@@ -83,7 +81,6 @@ impl Default for Options {
             video_out: VideoOut::Render,
             audio_out: AudioOut::Default,
             hwdec: false,
-            icc_profile: false,
             keep_log: true,
             lut: None,
             extra: Vec::new(),
@@ -143,10 +140,8 @@ impl Options {
             },
         );
         set("hwdec", if self.hwdec { "auto-copy" } else { "no" });
-        set(
-            "icc-profile-auto",
-            if self.icc_profile { "yes" } else { "no" },
-        );
+        // AnyPlay gives mpv no display profile (ADR 0008).
+        set("icc-profile-auto", "no");
         v.retain(|(k, val)| !(k == "ao" && val.is_empty()));
         v.extend(
             crate::lut::options(self.lut.as_deref())
@@ -279,13 +274,8 @@ mod tests {
     }
 
     #[test]
-    fn icc_off_by_default() {
+    fn icc_is_off() {
         assert_eq!(get(&Options::default(), "icc-profile-auto").unwrap(), "no");
-        let on = Options {
-            icc_profile: true,
-            ..Options::default()
-        };
-        assert_eq!(get(&on, "icc-profile-auto").unwrap(), "yes");
     }
 
     #[test]

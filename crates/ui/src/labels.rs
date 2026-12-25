@@ -89,7 +89,6 @@ labels! {
         LOW = "LOW";
         HIGH = "HIGH";
         SMOOTH = "SMOOTH";
-        COLOR_CORRECTION = "COLOR CORRECTION";
         CHECKERBOARD = "CHECKERBOARD";
         BLACK = "BLACK";
         WHITE = "WHITE";
@@ -181,7 +180,6 @@ labels! {
         NO_TAG_FOUND = "NO TAG FOUND";
         CHARACTERS_COUNT = "{n} CHARACTERS";
         TONE_MAPPED_TO_SDR = "TONE-MAPPED TO SDR";
-        DISPLAY_CORRECTION_ON = "DISPLAY CORRECTION ON";
         SOFTWARE = "SOFTWARE";
         HARDWARE = "HARDWARE";
         SDR = "SDR";
@@ -429,7 +427,6 @@ labels! {
         // The attribution line that the NDI SDK license asks for. Not an STE sentence.
         NDI_TRADEMARK = "NDI\u{ae} is a registered trademark of Vizrt NDI AB.";
         HWDEC_NOTE = "Applies at the next open.";
-        COLOR_NOTE = "Uses the display profile.";
         PORTABLE_FAILED = "AnyPlay cannot make the folder. The settings stay on this computer.";
         PORTABLE_HELP = "MAKE PORTABLE copies your settings and LUT files to a folder beside the app. Keep the app and the folder on one USB drive, and each Mac and PC uses the same settings. Audio output, hardware decode, layout, cameras and recent files stay with each computer. To stop, remove the folder.";
         HELP_CAP_IN = "Drag to set IN. Press to type a timecode.";

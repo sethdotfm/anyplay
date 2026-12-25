@@ -350,7 +350,6 @@ fn view_model_covers_spec() {
     let Settings {
         play_on_open,
         hardware_decode,
-        display_color_correction,
         audio_output,
         alpha_background, // 7.12
         ballistics,       // 6.2
@@ -370,7 +369,6 @@ fn view_model_covers_spec() {
     let _ = (
         play_on_open,
         hardware_decode,
-        display_color_correction,
         audio_output,
         alpha_background,
         ballistics,

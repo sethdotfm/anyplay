@@ -72,7 +72,7 @@ fn settings_defaults() {
     let (s, m) = store.load();
     // SPEC 7.12: everything off, the system device.
     assert_eq!(s, Settings::default());
-    assert!(!s.play_on_open && !s.hardware_decode && !s.display_color_correction);
+    assert!(!s.play_on_open && !s.hardware_decode);
     assert_eq!(s.audio_output, None);
     assert_eq!(m.last_camera(), None);
     // Loading does not create the file.
@@ -131,7 +131,6 @@ fn settings_round_trip() {
     let s = Settings {
         play_on_open: true,
         hardware_decode: true,
-        display_color_correction: true,
         audio_output: Some("coreaudio/Built-in \"Out\"\n\u{e9}".into()),
         right_width: Some(612),
         alpha_background: AlphaBackground::Gray,
@@ -346,17 +345,35 @@ fn hwdec_applies_next_open() {
     let _ = std::fs::remove_file(file);
 }
 
+/// A file from a version that had COLOR CORRECTION still opens. The key does nothing.
+#[test]
+fn a_file_with_color_correction_still_loads() {
+    let d = dir("color_correction");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(
+        &path,
+        r#"{"play_on_open": true, "display_color_correction": true}"#,
+    )
+    .unwrap();
+    let (s, _) = Store::new(path).load();
+    let want = Settings {
+        play_on_open: true,
+        ..Settings::default()
+    };
+    assert_eq!(s, want);
+}
+
 #[test]
 fn options_follow_the_settings() {
     let list = [dev("coreaudio/a"), dev("coreaudio/b")];
     let on = Settings {
         hardware_decode: true,
-        display_color_correction: true,
         audio_output: Some("coreaudio/b".into()),
         ..Settings::default()
     };
     let o = on.options(&list);
-    assert!(o.hwdec && o.icc_profile);
+    assert!(o.hwdec);
     assert!(
         o.extra
             .contains(&("audio-device".into(), "coreaudio/b".into()))

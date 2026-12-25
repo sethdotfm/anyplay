@@ -211,16 +211,6 @@ fn playback_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
 
 fn picture_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     section(ui, width, labels::PICTURE);
-    let on = cx.vm.settings.display_color_correction;
-    switch_row(
-        ui,
-        cx,
-        width,
-        labels::COLOR_CORRECTION,
-        Some(labels::COLOR_NOTE),
-        on,
-        Setting::DisplayColorCorrection,
-    );
     let current = cx.vm.settings.alpha_background;
     row(
         ui,

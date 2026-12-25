@@ -21,7 +21,7 @@ The COLOR tab also shows MASTERING DISPLAY, MAXCLL and MAXFALL when the file has
 
 ## Display profile
 
-AnyPlay does not use the color profile of your display unless you set [COLOR CORRECTION](settings.md#color-correction) to ON.
+AnyPlay does not use the color profile of your display. Do not judge exact colors on a wide-gamut display.
 
 ## LUT
 
