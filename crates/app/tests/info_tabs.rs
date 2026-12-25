@@ -101,6 +101,7 @@ fn scan(kind: FrameRateType) -> PacketScan {
             cues: None,
         }],
         bad_lines: 0,
+        mean_bps: Some(5.2e6),
     }
 }
 
@@ -201,13 +202,15 @@ fn the_measured_bit_rate_of_the_strip_is_the_one_of_the_file() {
         max_bps: 1.5e6,
     });
     scan.tracks.push(sound);
+    // The sound is shorter than the picture, so the file has less than the sum.
+    scan.mean_bps = Some(5.4e6);
     let facts = Facts {
         media: Some(&media),
         scan: Some(&scan),
         ..Facts::default()
     };
     let (rate, _) = cell(&info::fact_strip(&facts), FactId::BitRate);
-    assert_eq!(rate, "6.7 Mb/s");
+    assert_eq!(rate, "5.4 Mb/s");
 }
 
 #[test]

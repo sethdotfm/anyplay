@@ -3043,6 +3043,7 @@ mod tests {
                     cues: None,
                 }],
                 bad_lines: 0,
+                mean_bps: None,
             })
         }
         fn loudness(

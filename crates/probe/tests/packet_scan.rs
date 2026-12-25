@@ -923,3 +923,20 @@ fn a_whole_file_has_no_cut_end() {
     one.add_cut_ends(&header(250));
     assert!(video_of(&one).gaps.is_empty());
 }
+
+#[test]
+fn the_mean_rate_of_a_file_counts_its_whole_length() {
+    // 100 s of video at 5 Mb/s, and 10 s of audio at 1.5 Mb/s from second 50.
+    let mut text = String::new();
+    for s in 0..100 {
+        text += &format!("video,0,{s}.0,{s}.0,1.0,625000,0,K__\n");
+    }
+    for s in 50..60 {
+        text += &format!("audio,1,{s}.0,{s}.0,1.0,187500,0,K__\n");
+    }
+    assert_eq!(scan_text(&text).mean_bps, Some(5.15e6));
+    // A track that starts later than the others makes the file longer.
+    let text = "video,0,0.0,0.0,1.0,1000,0,K__\naudio,1,3.0,3.0,1.0,1000,0,K__\n";
+    assert_eq!(scan_text(text).mean_bps, Some(4000.0));
+    assert_eq!(scan_text("").mean_bps, None);
+}
