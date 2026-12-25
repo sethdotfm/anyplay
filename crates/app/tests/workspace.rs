@@ -14,7 +14,7 @@ const FILE: Unit = Unit::Tab(Tab::File);
 /// One unit in each kind of place, with sizes.
 fn moved() -> Workspace {
     let mut w = Workspace::default();
-    assert!(w.move_to(Unit::Timeline, Target::Side(DockSide::Top)));
+    assert!(w.move_to(Unit::Playback, Target::Side(DockSide::Top)));
     assert!(w.move_to(Unit::Meters, Target::Side(DockSide::Bottom)));
     assert!(w.move_to(Unit::Loudness, Target::Side(DockSide::Left)));
     w.side_mut(DockSide::Bottom).size = Some(300.0);
@@ -54,7 +54,7 @@ fn damaged_workspace_loses_no_unit() {
             let scope = matches!(u, Unit::Scope(_));
             assert!(places == 1 || scope && places == 0, "{u:?}");
         }
-        assert!(w.find(Unit::Alarms).is_some() && w.find(Unit::Timeline).is_some());
+        assert!(w.find(Unit::Alarms).is_some() && w.find(Unit::Playback).is_some());
     };
     for v in [
         json!({}),
@@ -203,4 +203,22 @@ fn a_scope_that_left_the_tab_is_saved() {
     // A file that hides a scope: it is in the tab.
     let hidden = json!({"away": [{"unit": "parade", "state": "hidden"}]});
     assert!(from_json(Some(&hidden)).in_scopes_tab(ScopeKind::Parade));
+}
+
+/// The unit was the TIMELINE alone when this word went into settings files.
+#[test]
+fn a_layout_with_the_timeline_word_keeps_its_place() {
+    for (saved, side) in [
+        ("top", DockSide::Top),
+        ("bottom", DockSide::Bottom),
+        ("left", DockSide::Bottom),
+    ] {
+        let v = json!({saved: {"groups": [{"units": ["timeline"], "size": null}]}});
+        let w = from_json(Some(&v));
+        assert_eq!(w.find(Unit::Playback).unwrap().0, side, "{saved}");
+    }
+    let mut w = Workspace::default();
+    assert!(w.move_to(Unit::Playback, Target::Side(DockSide::Top)));
+    let v = to_json(&w).unwrap();
+    assert_eq!(v["top"]["groups"][0]["units"], json!(["timeline"]));
 }

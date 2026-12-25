@@ -419,7 +419,7 @@ fn speed_button(
     ui.data_mut(|d| d.insert_temp(id, state));
 }
 
-/// The dial covers the transport band, never the timeline above it. The buttons under it have
+/// The dial covers the transport band, never the timeline. The buttons under it have
 /// no use during the gesture.
 fn dial_rect(band: Rect) -> Rect {
     band.shrink2(Vec2::new(theme::SPACE_5, theme::SPACE_2))

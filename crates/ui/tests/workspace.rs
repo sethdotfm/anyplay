@@ -136,7 +136,7 @@ fn every_side_takes_a_unit_and_the_areas_stay_whole() {
                 let mut w = Workspace::default();
                 let ok = w.move_to(unit, Target::Side(side));
                 check(&w);
-                if unit == Unit::Timeline && side.is_column() {
+                if unit == Unit::Playback && side.is_column() {
                     assert!(!ok, "a narrow playhead");
                     continue;
                 }
@@ -176,9 +176,9 @@ fn a_side_can_be_empty_and_the_picture_takes_its_room() {
 }
 
 #[test]
-fn the_alarms_and_the_timeline_always_show() {
+fn the_alarms_and_playback_always_show() {
     let mut w = Workspace::default();
-    for unit in [Unit::Alarms, Unit::Timeline] {
+    for unit in [Unit::Alarms, Unit::Playback] {
         assert!(!w.send_away(unit, Place::Hidden));
         assert!(!w.move_to(unit, Target::Float));
         assert!(!w.move_to(
@@ -200,10 +200,11 @@ fn the_alarms_and_the_timeline_always_show() {
         }
     ));
     assert!(w.is_default());
-    assert!(w.move_to(Unit::Timeline, Target::Side(DockSide::Top)));
+    assert!(w.move_to(Unit::Playback, Target::Side(DockSide::Top)));
     let a = lay(&w, SIZES[1]);
-    assert_eq!(a.regions.timeline.top(), a.regions.fact_strip.bottom());
-    assert_eq!(a.regions.picture.bottom(), a.regions.transport.top());
+    assert_eq!(a.regions.transport.top(), a.regions.fact_strip.bottom());
+    assert_eq!(a.regions.timeline.top(), a.regions.transport.bottom());
+    assert_eq!(a.regions.picture.top(), a.regions.timeline.bottom());
     check_areas(&a, SIZES[1]);
 }
 
@@ -258,7 +259,7 @@ fn normalize_repairs_any_layout() {
     // A unit twice, the timeline in a column and in a strip, the alarms hidden, no other unit.
     let mut w = Workspace::empty();
     w.side_mut(DockSide::Left).groups = vec![
-        Group::of(&[Unit::Meters, Unit::Timeline, Unit::Meters]),
+        Group::of(&[Unit::Meters, Unit::Playback, Unit::Meters]),
         Group::of(&[]),
     ];
     w.side_mut(DockSide::Top).groups = vec![Group::of(&[Unit::Meters, VIDEO])];
@@ -275,7 +276,7 @@ fn normalize_repairs_any_layout() {
     let w = w.normalize();
     check(&w);
     assert_eq!(w.find(Unit::Meters), Some((DockSide::Left, 1, 0)));
-    assert_eq!(w.find(Unit::Timeline).unwrap().0, DockSide::Bottom);
+    assert_eq!(w.find(Unit::Playback).unwrap().0, DockSide::Bottom);
     // The tabs that the file does not name join the one that it does.
     assert_eq!(w.find(SCOPES).unwrap().0, DockSide::Top);
     let again = w.clone().normalize();
@@ -382,9 +383,9 @@ fn the_pointer_picks_a_target() {
         Some(beside(2))
     );
     // The timeline has two places.
-    assert_eq!(at(Unit::Timeline, c + vec2(0.0, 200.0)), None);
+    assert_eq!(at(Unit::Playback, c + vec2(0.0, 200.0)), None);
     let top = Some(Target::Side(DockSide::Top));
-    assert_eq!(at(Unit::Timeline, pic.center_top()), top);
+    assert_eq!(at(Unit::Playback, pic.center_top()), top);
 }
 
 #[test]

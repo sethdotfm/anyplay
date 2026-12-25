@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 fn unit_word(unit: Unit) -> &'static str {
     match unit {
         Unit::Alarms => "alarms",
-        Unit::Timeline => "timeline",
+        // The word from before the transport was part of the unit.
+        Unit::Playback => "timeline",
         Unit::Meters => "meters",
         Unit::Loudness => "loudness",
         Unit::Tab(Tab::File) => "file",

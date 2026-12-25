@@ -9,12 +9,13 @@ use crate::theme;
 use anyplay_scopes::ScopeKind;
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
 
-/// A part of the window that the operator can move. The picture, the transport band, the top bar
-/// and the fact strip are not units: they keep their place.
+/// A part of the window that the operator can move. The picture, the top bar and the fact strip are
+/// not units: they keep their place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Unit {
     Alarms,
-    Timeline,
+    /// The timeline (the input bar in live mode) and the transport band, as one.
+    Playback,
     Meters,
     Loudness,
     Tab(Tab),
@@ -25,7 +26,7 @@ pub enum Unit {
 impl Unit {
     pub const ALL: [Unit; 15] = [
         Unit::Alarms,
-        Unit::Timeline,
+        Unit::Playback,
         Unit::Meters,
         Unit::Loudness,
         Unit::Tab(Tab::File),
@@ -44,13 +45,13 @@ impl Unit {
     /// The operator must always see the alarms and a playhead, so these stay docked in the main
     /// window, alone in their group.
     pub fn always_shown(self) -> bool {
-        matches!(self, Unit::Alarms | Unit::Timeline)
+        matches!(self, Unit::Alarms | Unit::Playback)
     }
 
     pub fn label(self) -> &'static str {
         match self {
             Unit::Alarms => labels::UNIT_ALARMS,
-            Unit::Timeline => labels::UNIT_TIMELINE,
+            Unit::Playback => labels::UNIT_PLAYBACK,
             Unit::Meters => labels::METER_OVERLAY,
             Unit::Loudness => labels::LOUDNESS,
             Unit::Tab(t) => t.label(),
@@ -62,7 +63,8 @@ impl Unit {
     pub fn min_size(self) -> Vec2 {
         match self {
             Unit::Alarms => vec2(theme::ALARM_SIDEBAR_WIDTH, 120.0),
-            Unit::Timeline => vec2(NARROW_MIN, theme::TIMELINE_BAND_HEIGHT),
+            // As wide as the transport needs for one row.
+            Unit::Playback => vec2(theme::LEFT_COLUMN_MIN_WIDTH, PLAYBACK_HEIGHT),
             Unit::Meters => vec2(
                 NARROW_MIN,
                 meters::section_height(theme::METER_BAR_MIN_HEIGHT),
@@ -80,8 +82,9 @@ impl Unit {
     }
 }
 
-/// The least width of METERS, LOUDNESS and the timeline. The loudness cells need it.
+/// The least width of METERS and LOUDNESS. The loudness cells need it.
 pub const NARROW_MIN: f32 = 360.0;
+pub const PLAYBACK_HEIGHT: f32 = theme::TIMELINE_BAND_HEIGHT + theme::TRANSPORT_BAND_HEIGHT;
 /// The picture never gets smaller than this for a unit.
 pub const PICTURE_MIN: Vec2 = vec2(320.0, 180.0);
 
@@ -221,7 +224,7 @@ impl Default for Workspace {
                 side(&[&[Unit::Alarms]]),
                 side(&[]),
                 side(&[&[Unit::Meters], &[Unit::Loudness], &Tab::ALL.map(Unit::Tab)]),
-                side(&[&[Unit::Timeline]]),
+                side(&[&[Unit::Playback]]),
             ],
             away: Vec::new(),
         }
@@ -353,7 +356,7 @@ impl Workspace {
         })
     }
 
-    /// Hides a unit or gives it its own window. The timeline and the alarms refuse.
+    /// Hides a unit or gives it its own window. PLAYBACK and the alarms refuse.
     pub fn send_away(&mut self, unit: Unit, place: Place) -> bool {
         // The names in the SCOPES tab turn a scope off.
         let hidden_scope = matches!(unit, Unit::Scope(_)) && place == Place::Hidden;
@@ -434,7 +437,7 @@ impl Workspace {
 
     /// Whether the unit may go there at all. `Arranged::fits` says if there is room.
     pub fn allows(&self, unit: Unit, target: Target) -> bool {
-        let side_ok = |side: DockSide| unit != Unit::Timeline || !side.is_column();
+        let side_ok = |side: DockSide| unit != Unit::Playback || !side.is_column();
         match target {
             Target::Float => !unit.always_shown(),
             Target::Scopes => matches!(unit, Unit::Scope(_)),
@@ -519,7 +522,7 @@ impl Workspace {
         }
     }
 
-    /// Repairs a layout from a file: each unit is in one place, the timeline and the alarms are
+    /// Repairs a layout from a file: each unit is in one place, PLAYBACK and the alarms are
     /// docked and alone, and a unit that the file does not name goes to its default place.
     pub fn normalize(mut self) -> Self {
         let mut seen: Vec<Unit> = Vec::new();
@@ -543,7 +546,7 @@ impl Workspace {
                     .collect();
                 g.units.retain(|u| !u.always_shown());
                 for u in shown {
-                    let to = if u == Unit::Timeline && side.is_column() {
+                    let to = if u == Unit::Playback && side.is_column() {
                         DockSide::Bottom
                     } else {
                         side
@@ -592,7 +595,7 @@ impl Workspace {
         }
         let (side, index) = match unit {
             Unit::Alarms => (DockSide::Left, 0),
-            Unit::Timeline => (DockSide::Bottom, 0),
+            Unit::Playback => (DockSide::Bottom, 0),
             Unit::Meters => (DockSide::Right, 0),
             Unit::Loudness => (DockSide::Right, 1),
             Unit::Tab(_) | Unit::Scope(_) => (DockSide::Right, usize::MAX),
@@ -620,7 +623,7 @@ pub struct Placed {
 pub struct Arranged {
     pub regions: Regions,
     pub groups: Vec<Placed>,
-    /// The area of each side, in the order of `DockSide::ALL`, without the timeline. Empty sides
+    /// The area of each side, in the order of `DockSide::ALL`, without PLAYBACK. Empty sides
     /// have no area.
     pub sides: [Rect; 4],
     /// Every unit and the picture have their minimum size.
@@ -749,8 +752,8 @@ fn split(room: f32, needs: &[Need]) -> (Vec<f32>, bool) {
     (sizes, true)
 }
 
-/// Lays the workspace out in `window`. From the outside in: the right column, the transport band,
-/// the timeline, the bottom row, the top row, the left column. The rest is the picture.
+/// Lays the workspace out in `window`. From the outside in: the right column, PLAYBACK, the bottom
+/// row, the top row, the left column. The rest is the picture.
 pub fn arrange(
     window: Rect,
     workspace: &Workspace,
@@ -769,10 +772,10 @@ pub fn arrange(
     );
     let mut rest = Rect::from_min_max(fact_strip.left_bottom(), window.max);
 
-    // The timeline is a band of its own across the full width, not one of the row's groups.
+    // PLAYBACK is a band of its own across the full width, not one of the row's groups.
     let docked = |side: DockSide| -> Vec<(usize, &Group)> {
         let all = workspace.side(side).groups.iter().enumerate();
-        all.filter(|(_, g)| g.units != [Unit::Timeline]).collect()
+        all.filter(|(_, g)| g.units != [Unit::Playback]).collect()
     };
     let across = |side: DockSide| {
         docked(side)
@@ -808,29 +811,27 @@ pub fn arrange(
     };
     rest.max.x = right.left();
 
-    let transport = Rect::from_min_max(
-        pos2(
-            rest.left(),
-            (rest.bottom() - theme::TRANSPORT_BAND_HEIGHT).max(rest.top()),
-        ),
-        rest.max,
-    );
-    rest.max.y = transport.top();
-
-    let timeline_side = workspace
-        .find(Unit::Timeline)
-        .map_or(DockSide::Bottom, |(s, ..)| s);
-    let timeline = if timeline_side == DockSide::Top {
-        let y = (rest.top() + theme::TIMELINE_BAND_HEIGHT).min(rest.bottom());
-        let band = Rect::from_min_max(rest.min, pos2(rest.right(), y));
-        rest.min.y = band.bottom();
-        band
-    } else {
-        let y = (rest.bottom() - theme::TIMELINE_BAND_HEIGHT).max(rest.top());
-        let band = Rect::from_min_max(pos2(rest.left(), y), rest.max);
-        rest.max.y = band.top();
-        band
+    // The timeline is the row next to the picture at both docks, so what opens from it goes over
+    // the picture, and the transport keeps to the window edge.
+    let on_top = workspace
+        .find(Unit::Playback)
+        .is_some_and(|(s, ..)| s == DockSide::Top);
+    let mut cut = |height: f32| {
+        if on_top {
+            let y = (rest.top() + height).min(rest.bottom());
+            let band = Rect::from_min_max(rest.min, pos2(rest.right(), y));
+            rest.min.y = band.bottom();
+            band
+        } else {
+            let y = (rest.bottom() - height).max(rest.top());
+            let band = Rect::from_min_max(pos2(rest.left(), y), rest.max);
+            rest.max.y = band.top();
+            band
+        }
     };
+    // From the window edge inward.
+    let transport = cut(theme::TRANSPORT_BAND_HEIGHT);
+    let timeline = cut(theme::TIMELINE_BAND_HEIGHT);
 
     // The thickness of a side: the size the operator dragged, else the minimum, and never so much
     // that the picture and the side across go under theirs.
@@ -971,9 +972,9 @@ fn pick(
     if !window.contains(p) {
         return Some(Target::Float);
     }
-    if unit == Unit::Timeline {
+    if unit == Unit::Playback {
         // Only two places, so the whole window height picks one.
-        let middle = (r.fact_strip.bottom() + r.transport.top()) / 2.0;
+        let middle = (r.fact_strip.bottom() + window.bottom()) / 2.0;
         let side = if p.y < middle {
             DockSide::Top
         } else {
@@ -1003,13 +1004,8 @@ fn pick(
             Target::Float
         });
     }
-    if r.timeline.contains(p) || r.transport.contains(p) {
-        let side = if r.timeline.contains(p) {
-            workspace.find(Unit::Timeline)?.0
-        } else {
-            DockSide::Bottom
-        };
-        return Some(Target::Side(side));
+    if r.playback().contains(p) {
+        return Some(Target::Side(workspace.find(Unit::Playback)?.0));
     }
     None
 }
