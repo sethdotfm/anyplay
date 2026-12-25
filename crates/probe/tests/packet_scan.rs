@@ -107,6 +107,22 @@ fn scan_parse_lines() {
     }
 }
 
+/// ffprobe 6.1.1 writes the comma after the flags of a packet that has side data.
+#[test]
+fn scan_reads_lines_that_end_with_a_comma() {
+    let scan =
+        scan_text("video,0,0.0,0.0,0.04,100,0,K__,\nvideo,0,0.04,0.04,0.04,50,0,___\n0,h264,\n");
+    assert_eq!(scan.bad_lines, 0);
+    let v = scan.track(0).unwrap();
+    assert_eq!((v.packets, v.bytes), (2, 150));
+    assert_eq!(v.video.as_ref().unwrap().keyframes, 1);
+    // One more field is still a damaged line.
+    assert_eq!(scan_text("video,0,0.0,0.0,0.04,100,0,K__,x\n").bad_lines, 1);
+    // The codec of a caption track decides what a 2 byte packet is.
+    let cues = scan_text("subtitle,2,1.0,1.0,1.0,2,0,K__,\n2,mov_text,\n");
+    assert_eq!(cues.track(2).unwrap().cues.unwrap().count, 0);
+}
+
 #[test]
 fn scan_bad_lines_are_counted_and_skipped() {
     let scan = scan_text(&fixture("packets_bad"));

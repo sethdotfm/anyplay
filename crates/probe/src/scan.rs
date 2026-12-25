@@ -70,17 +70,23 @@ fn optional_secs(field: &str) -> Option<f64> {
     field.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
+/// ffprobe 6.1 ends the line of a packet that has side data with a comma.
+fn without_last_comma(line: &str) -> &str {
+    let line = line.trim();
+    line.strip_suffix(',').unwrap_or(line)
+}
+
 /// A line with the `STREAM_FIELDS` columns. A packet line never starts with a number. ffprobe
 /// leaves the codec out when it does not know it.
 fn parse_stream_line(line: &str) -> Option<(u32, Option<&str>)> {
-    let line = line.trim();
+    let line = without_last_comma(line);
     let (index, codec) = line.split_once(',').unwrap_or((line, ""));
     Some((index.parse().ok()?, Some(codec).filter(|c| !c.is_empty())))
 }
 
 /// One line of `ffprobe -of csv=p=0` with the `PACKET_FIELDS` columns. `None` for any other line.
 pub fn parse_packet_line(line: &str) -> Option<PacketLine> {
-    let f: Vec<&str> = line.trim().split(',').collect();
+    let f: Vec<&str> = without_last_comma(line).split(',').collect();
     if f.len() != FIELD_COUNT {
         return None;
     }
