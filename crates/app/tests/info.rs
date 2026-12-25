@@ -127,6 +127,7 @@ fn scan(gaps: &[FrameGap]) -> PacketScan {
             cues: None,
         }],
         bad_lines: 0,
+        mean_bps: Some(5.0e6),
     }
 }
 

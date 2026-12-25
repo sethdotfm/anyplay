@@ -384,15 +384,10 @@ fn scan_progress_from_file_offsets_and_times() {
 
 #[cfg(unix)]
 fn slow_tool(dir: &Path, lines: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let p = dir.join("slow_ffprobe");
-    std::fs::write(
-        &p,
-        format!("#!/bin/sh\ncat <<'EOF'\n{lines}EOF\nexec sleep 60\n"),
+    common::script(
+        dir.join("slow_ffprobe"),
+        &format!("cat <<'EOF'\n{lines}EOF\nexec sleep 60"),
     )
-    .unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    p
 }
 
 #[cfg(windows)]
@@ -829,12 +824,11 @@ fn packets_that_an_edit_list_discards_are_not_frames() {
 }
 
 #[cfg(unix)]
+mod common;
+
+#[cfg(unix)]
 fn failing_tool(dir: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let p = dir.join("failing_ffprobe");
-    std::fs::write(&p, "#!/bin/sh\necho boom >&2\nexit 3\n").unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    p
+    common::failing(dir)
 }
 
 #[cfg(windows)]
@@ -922,4 +916,21 @@ fn a_whole_file_has_no_cut_end() {
     let mut one = scan_text(&video_lines(&[0.0]));
     one.add_cut_ends(&header(250));
     assert!(video_of(&one).gaps.is_empty());
+}
+
+#[test]
+fn the_mean_rate_of_a_file_counts_its_whole_length() {
+    // 100 s of video at 5 Mb/s, and 10 s of audio at 1.5 Mb/s from second 50.
+    let mut text = String::new();
+    for s in 0..100 {
+        text += &format!("video,0,{s}.0,{s}.0,1.0,625000,0,K__\n");
+    }
+    for s in 50..60 {
+        text += &format!("audio,1,{s}.0,{s}.0,1.0,187500,0,K__\n");
+    }
+    assert_eq!(scan_text(&text).mean_bps, Some(5.15e6));
+    // A track that starts later than the others makes the file longer.
+    let text = "video,0,0.0,0.0,1.0,1000,0,K__\naudio,1,3.0,3.0,1.0,1000,0,K__\n";
+    assert_eq!(scan_text(text).mean_bps, Some(4000.0));
+    assert_eq!(scan_text("").mean_bps, None);
 }

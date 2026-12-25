@@ -155,8 +155,18 @@ fn mpv_log_removed_after_close() {
     use anyplay_app::session::{Player, PlayerEvent};
     use std::time::{Duration, Instant};
 
-    let log = dir().join(format!("mpv-{}.log", std::process::id()));
+    // The first call installs the folder, which must come before the player.
+    let folder = dir();
     let mut p = MpvPlayer::headless(&anyplay_player::Options::null()).unwrap();
+    let start = format!("mpv-{}-", std::process::id());
+    let find = || {
+        let files = fs::read_dir(folder).unwrap().flatten().map(|e| e.path());
+        files.into_iter().find(|p| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with(&start)
+        })
+    };
+    let log = find().expect("mpv makes its log with the player");
     p.load(&media("prores422hq.mov")).unwrap();
     let end = Instant::now() + Duration::from_secs(10);
     let mut first = false;
