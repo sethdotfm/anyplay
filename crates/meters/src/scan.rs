@@ -198,13 +198,18 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new() -> io::Result<Self> {
         static N: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "anyplay-scan-{}-{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&dir)?;
-        Ok(TempDir(dir))
+        loop {
+            let dir = std::env::temp_dir().join(format!(
+                "anyplay-scan-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::Relaxed)
+            ));
+            match std::fs::create_dir(&dir) {
+                // A crashed process with this number left it.
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                made => return made.map(|()| TempDir(dir)),
+            }
+        }
     }
 }
 
@@ -787,6 +792,27 @@ mod tests {
         .thinned(5);
         assert_eq!(s.values, vec![0.0, 0.0, 5.0, 0.0, 0.0]);
         assert!((s.step_s - 0.2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_folder_from_a_crash_does_not_stop_the_scan() {
+        let _lock = serial();
+        // The names that the next folders would get.
+        let next = TempDir::new().unwrap();
+        let name = next.0.to_string_lossy().into_owned();
+        let (stem, n) = name.rsplit_once('-').unwrap();
+        let n: u64 = n.parse().unwrap();
+        let left: Vec<PathBuf> = (1..=3)
+            .map(|i| format!("{stem}-{}", n + i).into())
+            .collect();
+        for d in &left {
+            std::fs::create_dir(d).unwrap();
+        }
+        let made = TempDir::new();
+        for d in &left {
+            std::fs::remove_dir(d).unwrap();
+        }
+        assert_eq!(made.unwrap().0, PathBuf::from(format!("{stem}-{}", n + 4)));
     }
 
     #[test]
