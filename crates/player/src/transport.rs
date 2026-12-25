@@ -313,6 +313,8 @@ pub struct Transport {
     /// The seek target that the chase asked for last. The same frame is not asked for twice: a
     /// 1x backward play moves less than a frame between two ticks.
     last_chase: Option<f64>,
+    /// The chain's playhead when the last trial of a ring began, and when that was.
+    trial_from: Option<(f64, f64)>,
     last_tick: Option<f64>,
     seeks_sent: u64,
     /// IN and OUT in seconds while the loop is on. A forward play from outside it starts at IN.
@@ -351,6 +353,7 @@ impl Transport {
             first_frame: 0.0,
             back_pos: 0.0,
             last_chase: None,
+            trial_from: None,
             last_tick: None,
             seeks_sent: 0,
             loop_range: None,
@@ -844,16 +847,27 @@ impl Transport {
                     return Ok(true);
                 }
                 Step::Leave { .. } => {
-                    // The chain goes on from the picture on screen.
-                    self.back_pos = self.ring.leave(b, now)?.unwrap_or(self.back_pos);
+                    let took_over = self.ring.showing();
+                    let shown = self.ring.leave(b, now)?;
+                    self.back_pos = match (took_over, self.trial_from) {
+                        // The chain keeps its time: a trial is one more slow seek to it.
+                        (false, Some((at, since))) => (at - speed * (now - since)).max(0.0),
+                        // The chain goes on from the picture on screen.
+                        _ => shown.unwrap_or(self.back_pos),
+                    };
                     self.last_chase = None;
                     return Ok(false);
                 }
             }
         }
         if let Some(frame_s) = self.frame_s
-            && let Some(shown) = self.ring.start_due(b, frame_s, now)?
+            && self.ring.is_due()
+            && let end = (self.loop_range.map(|l| l.1))
+                .or_else(|| b.property_f64("duration"))
+                .unwrap_or(f64::INFINITY)
+            && let Some(shown) = self.ring.start_due(b, frame_s, end, now)?
         {
+            self.trial_from = Some((self.back_pos, now));
             self.back_pos = shown;
             self.seeks.clear();
             // The first chunk is asked for in the next update.
@@ -870,7 +884,9 @@ impl Transport {
             self.seeks_sent += 1;
             let chase = matches!(self.shuttle, Shuttle::Backward(_)) && self.next_exact;
             // A replaced chase keeps its start, so the wait for a picture still counts as slow.
-            self.exact_chase_since = chase.then(|| self.exact_chase_since.unwrap_or(now));
+            // The first seek after a ring also waits for what mpv still does for it.
+            let timed = chase && !self.ring.busy();
+            self.exact_chase_since = timed.then(|| self.exact_chase_since.unwrap_or(now));
             if chase {
                 self.ring.chase_sent(t);
             }
@@ -2679,6 +2695,39 @@ mod tests {
             reel.screen
         );
         reel.never_forward();
+    }
+
+    /// Steps a little over the limit end the three timed ones, with no seek for a run. The chain
+    /// then goes on where the playhead is by then.
+    #[test]
+    fn a_refused_trial_is_short_and_loses_no_time() {
+        for step_s in [0.034, 0.2] {
+            let (reel, mut t) = reel_of(44, 40.0, 0.1, step_s);
+            t.press_j(&reel, 0.0).unwrap();
+            reel.run(&mut t, 3.0);
+            let steps = reel
+                .log
+                .borrow()
+                .iter()
+                .filter(|l| *l == "frame-step")
+                .count();
+            assert!((1..=3).contains(&steps), "{steps} steps of {step_s} s");
+            let screen = reel.screen.borrow();
+            let worst = screen
+                .windows(2)
+                .map(|w| w[1].0 - w[0].0)
+                .fold(0.0, f64::max);
+            // The timed steps, then one seek.
+            assert!(
+                worst < 0.1 + 0.1 + 0.03,
+                "{worst:.3} s for steps of {step_s} s"
+            );
+            // One seek behind the time, as without a trial.
+            let at = screen.last().unwrap().1;
+            assert!((36.9..=37.3).contains(&at), "after 3 s from 40 s: {at}");
+            drop(screen);
+            reel.never_forward();
+        }
     }
 
     #[test]

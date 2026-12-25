@@ -17,7 +17,10 @@ pub const MIN_SLOTS: usize = 8;
 /// The most pictures of one chunk. A longer chunk only costs memory.
 pub const MAX_CHUNK: usize = 32;
 /// The trial is short: the picture on screen stands still for it.
-const TRIAL_CHUNK: usize = 8;
+const TRIAL_CHUNK: usize = 5;
+/// Frame steps up from the chain's picture that are timed before a trial. They need no seek, so a
+/// slow machine is refused at a small cost.
+const PROBE_STEPS: usize = 3;
 /// Chase seeks in a row that must be slow before a trial. One slow seek is a hiccup.
 const SLOW_SEEKS: u32 = 2;
 /// Trials and rings of one file that may fail before the file stays on the seek chain.
@@ -105,8 +108,6 @@ struct Io {
     show: Option<usize>,
     /// Paints so far. A covered window has none, and then nothing is waited for.
     paints: u64,
-    /// New frames that the renderer drew.
-    frames: u64,
     frame_s: f64,
     /// Slots with no picture that is needed.
     free: Vec<usize>,
@@ -128,6 +129,8 @@ struct Fill {
     slot: Option<usize>,
     /// The seek to `from` has not restarted yet.
     seeking: bool,
+    /// Only the time counts: it ends after `len` pictures, and none of them is shown.
+    probe: bool,
     /// mpv is at `top`: the chunk is complete.
     whole: bool,
     /// The lowest pictures went, so the chunk does not reach down to `from`.
@@ -174,7 +177,6 @@ impl RingLink {
     pub fn painted(&self, new_picture: bool) -> Option<usize> {
         let mut io = self.io();
         io.paints += 1;
-        io.frames += u64::from(new_picture);
         io.fresh |= new_picture;
         let (slot, drawn_will_do) = io.want?;
         if !(new_picture || drawn_will_do && io.fresh) {
@@ -213,6 +215,7 @@ impl Io {
             got: Vec::new(),
             slot: self.free.pop(),
             seeking: true,
+            probe: false,
             whole: false,
             cut: false,
             seek_s: 0.0,
@@ -220,6 +223,27 @@ impl Io {
         });
         self.fresh = false;
         b.command(&["seek", &format!("{from:.6}"), "absolute+exact"])
+    }
+
+    /// Asks for the frames above `shown`, where mpv stands, to time them.
+    fn probe(&mut self, b: &impl Backend, shown: f64) -> Result<(), Error> {
+        let slot = self.free.pop();
+        self.fill = Some(Fill {
+            // A redraw of `shown` is then too early to count.
+            from: shown + 1.5 * self.frame_s,
+            top: f64::INFINITY,
+            len: PROBE_STEPS,
+            got: Vec::new(),
+            slot,
+            seeking: false,
+            probe: true,
+            whole: false,
+            cut: false,
+            seek_s: 0.0,
+            pictures_s: 0.0,
+        });
+        self.want = slot.map(|s| (s, false));
+        b.command(&["frame-step"])
     }
 
     /// Goes on with a chunk that had no slot, once the screen has let go of a picture.
@@ -261,6 +285,10 @@ impl Io {
         // `top` is a frame of the file, so stepping up to it ends, also with a varying rate.
         if t < f.top - tiny {
             f.got.push((t, slot));
+            if f.probe && f.got.len() == f.len {
+                f.whole = true;
+                return Ok(());
+            }
             f.slot = if f.got.len() > f.len {
                 // More frames than expected: the lowest goes, so the chunk still ends at `top`.
                 f.cut = true;
@@ -311,6 +339,8 @@ struct RingPlay {
     epoch: u64,
     /// Nothing is shown yet: the first chunk is measured.
     trial: bool,
+    /// The steps before the first chunk are still to be timed.
+    probe: bool,
     /// Kept pictures, seconds and slot, lowest first.
     kept: VecDeque<(f64, usize)>,
     /// Pictures of the next chunk. It doubles up to `chunk`: a long second chunk would not be
@@ -328,7 +358,13 @@ struct RingPlay {
 
 impl RingPlay {
     /// `shown`: seconds of the picture on screen. The ring goes on with the frame below it.
-    fn new(link: RingLink, rule: RingRule, frame_s: f64, shown: f64, now: f64) -> Self {
+    fn new(
+        link: RingLink,
+        rule: RingRule,
+        frame_s: f64,
+        (shown, probe): (f64, bool),
+        now: f64,
+    ) -> Self {
         link.show_from(Screen::Kept);
         let (slots, epoch, paints) = {
             let mut io = link.io();
@@ -344,6 +380,7 @@ impl RingPlay {
             chunk,
             epoch,
             trial: true,
+            probe,
             kept: VecDeque::new(),
             next_len: TRIAL_CHUNK.min(chunk),
             shown,
@@ -386,23 +423,32 @@ impl RingPlay {
             dt = (now - self.seen.0).clamp(0.0, MAX_WAIT_STEP_S);
             self.seen = (now, paints);
         }
-        if let Some(f) = self.link.io().fill.as_mut().filter(|f| !f.whole) {
+        // Also a chunk that became whole since the last update: its last picture took time too.
+        if let Some(f) = self.link.io().fill.as_mut() {
             if f.seeking {
                 f.seek_s += dt;
                 if f.seek_s > SEEK_PATIENCE_S {
                     return Ok(Step::Leave { failed: true });
                 }
-            } else if f.slot.is_some() {
+            } else if f.slot.is_some() || f.whole {
                 f.pictures_s += dt;
+                // What is left for a picture once the seek is paid.
+                let spare = self.rule.headroom * need_s - pace.seek_s() / self.chunk as f64;
                 let share = self.rule.headroom * need_s * f.got.len() as f64;
-                if self.trial && f.pictures_s > share + self.rule.trial_slack_s {
+                let behind = !f.probe && f.pictures_s > share + self.rule.trial_slack_s;
+                // Over the time for all its steps: it cannot pass any more. A chunk also steps
+                // onto the picture above it.
+                let steps = f.len + usize::from(!f.probe);
+                let hopeless = f.pictures_s > spare * steps as f64 && f.from > 0.0;
+                if self.trial && (hopeless || behind) {
                     return Ok(Step::Leave { failed: true });
                 }
             }
         }
+        self.end_probe();
         if let Some(done) = self.take_chunk() {
             pace.seek(done.seek_s);
-            pace.picture_s = done.pictures_s / done.pictures as f64;
+            pace.picture_s = done.pictures_s / (done.pictures + 1) as f64;
             if self.trial {
                 let fits = self.bottom
                     || self
@@ -427,6 +473,9 @@ impl RingPlay {
         }
         let mut io = self.link.io();
         io.feed(b)?;
+        if std::mem::take(&mut self.probe) {
+            return io.probe(b, self.shown).map(|()| Step::Running);
+        }
         if io.fill.is_none() && !self.bottom && !io.free.is_empty() {
             let top = self.kept.front().map_or(self.shown, |&(low, _)| low);
             io.start(b, top, self.next_len, self.next_len as f64)?;
@@ -464,6 +513,14 @@ impl RingPlay {
                 .is_none_or(|&(low, _)| self.shown <= low + tiny)
     }
 
+    /// The timed steps were fast enough. Their pictures are of frames that are gone.
+    fn end_probe(&self) {
+        let mut io = self.link.io();
+        if let Some(f) = io.fill.take_if(|f| f.probe && f.whole) {
+            io.free.extend(f.got.into_iter().map(|(_, slot)| slot));
+        }
+    }
+
     /// Moves a whole chunk to the kept pictures. Returns what it took.
     fn take_chunk(&mut self) -> Option<Chunk> {
         let f = self.link.io().fill.take_if(|f| f.whole)?;
@@ -497,7 +554,7 @@ impl Drop for RingPlay {
 struct Pace {
     /// The last three seeks.
     seeks: VecDeque<f64>,
-    /// One picture of a chunk: decode, draw and copy.
+    /// One step of a chunk: decode, draw and copy a picture.
     picture_s: f64,
 }
 
@@ -547,8 +604,6 @@ pub(crate) struct Gate {
     landed: Cell<Option<(f64, f64)>>,
     pace: Pace,
     slow_seeks: u32,
-    /// Frames drawn when the last chase seek went out.
-    frames_before: u64,
     /// A trial waits for the chain's picture of this time, for so many updates.
     due: Option<(f64, u8)>,
     /// This backward play stays on the seek chain.
@@ -638,9 +693,6 @@ impl Gate {
 
     /// The chain sends an exact seek to `t`.
     pub(crate) fn chase_sent(&mut self, t: f64) {
-        if let Some(l) = &self.link {
-            self.frames_before = l.io().frames;
-        }
         if let Some(h) = self.hold.as_mut() {
             h.next = Some(t);
         }
@@ -690,17 +742,18 @@ impl Gate {
     }
 
     /// Starts the trial that waits, once the renderer drew the chain's picture. Returns the
-    /// place that it goes on from.
+    /// place that it goes on from. mpv goes to `end` at most: the end of the file or of a loop.
     pub(crate) fn start_due(
         &mut self,
         b: &impl Backend,
         frame_s: f64,
+        end: f64,
         now: f64,
     ) -> Result<Option<f64>, Error> {
         let (Some((shown, left)), Some(link)) = (self.due, self.link.clone()) else {
             return Ok(None);
         };
-        if link.io().frames <= self.frames_before {
+        if !link.io().fresh {
             self.due = left.checked_sub(1).map(|n| (shown, n));
             return Ok(None);
         }
@@ -708,7 +761,9 @@ impl Gate {
         self.landed.set(None);
         // A frame step then ends when the frame is decoded, not when its time is up.
         b.set_property("untimed", "yes")?;
-        self.play = Some(RingPlay::new(link, self.rule, frame_s, shown, now));
+        let probe = shown + (PROBE_STEPS as f64 + 1.5) * frame_s < end;
+        let from = (shown, probe);
+        self.play = Some(RingPlay::new(link, self.rule, frame_s, from, now));
         Ok(Some(shown))
     }
 
@@ -792,9 +847,14 @@ impl Gate {
 
     /// mpv begins a seek: what it drew until now is not its picture.
     pub(crate) fn seek_begins(&mut self) {
+        if self.play.is_some() {
+            return;
+        }
+        if let Some(l) = &self.link {
+            l.io().fresh = false;
+        }
         if let Some(h) = self.hold.as_mut() {
             h.landed = None;
-            h.link.io().fresh = false;
         }
     }
 
