@@ -33,7 +33,6 @@ pub struct Facts<'a> {
     pub loudness: Option<&'a LoudnessScan>,
     /// The monitor pair, for the caption of a pair source.
     pub pair: (u32, u32),
-    pub display_correction: bool,
     /// Extension of the file, for a container whose brand says nothing.
     pub extension: Option<&'a str>,
     /// The active audio track: the AUDIO cell names it and the AUDIO tab latches it.
@@ -77,14 +76,15 @@ pub fn bit_rate_text(bps: f64) -> String {
 }
 
 pub fn duration_text(secs: f64) -> String {
-    let t = secs.max(0.0);
-    let whole = t as u64;
+    // Cut to a tenth. The small part keeps 10.1 from its float value of 10.0999.
+    let tenths = (secs.max(0.0) * 10.0 + 1e-6) as u64;
+    let whole = tenths / 10;
     format!(
         "{:02}:{:02}:{:02}.{}",
         whole / 3600,
         whole / 60 % 60,
         whole % 60,
-        ((t - whole as f64) * 10.0) as u64
+        tenths % 10
     )
 }
 
@@ -255,8 +255,9 @@ fn scan_field(v: &anyplay_probe::VideoInfo) -> Field {
     match v.field_order.as_deref() {
         None | Some("progressive") => Field::Header(labels::PROGRESSIVE.to_owned()),
         Some("unknown") => Field::NotInHeader,
-        Some("tt") => Field::Header(format!("{} {}", labels::INTERLACED, labels::TFF)),
-        Some("bb") => Field::Header(format!("{} {}", labels::INTERLACED, labels::BFF)),
+        // The second letter is the display order, for two fields in one frame (ProRes in MOV).
+        Some("tt" | "tb") => Field::Header(format!("{} {}", labels::INTERLACED, labels::TFF)),
+        Some("bb" | "bt") => Field::Header(format!("{} {}", labels::INTERLACED, labels::BFF)),
         Some(order) => Field::Header(format!("{} {}", labels::INTERLACED, order.to_uppercase())),
     }
 }
@@ -480,7 +481,10 @@ fn source_name(
             // A scan of one track numbers its only source 0.
             let i = match analyzed {
                 Some(ActiveTrack::Track(n)) => n as u32 - 1 + u32::from(i),
-                _ => u32::from(i),
+                // The scan left out the tracks with no channels (`measure::audio_tracks`).
+                _ => media
+                    .and_then(|m| crate::measure::audio_tracks(m).get(usize::from(i)).copied())
+                    .map_or(u32::from(i), |t| t.aid - 1),
             };
             let audio = media
                 .and_then(|m| m.audio_tracks().nth(i as usize))
@@ -593,10 +597,7 @@ pub fn color(media: &MediaInfo, report: Option<&VideoReport>) -> Option<ColorRep
 }
 
 fn color_tab(f: &Facts) -> ColorTab {
-    let mut tab = ColorTab {
-        display_correction: f.display_correction,
-        ..ColorTab::default()
-    };
+    let mut tab = ColorTab::default();
     let Some(media) = f.media else {
         if f.probe_failed {
             tab.rows = [
@@ -779,7 +780,11 @@ pub fn tabs(f: &Facts) -> Tabs {
     if let Some(m) = f.media {
         tabs.video.tracks = m
             .video_tracks()
-            .filter_map(|t| video_track(t, f.scan, f.crop))
+            .filter_map(|t| {
+                // The step measures the first picture only.
+                let measured = m.picture_tracks().next().map(|p| p.index) == Some(t.index);
+                video_track(t, f.scan, f.crop.filter(|_| measured))
+            })
             .collect();
         tabs.metadata = metadata_tab(m);
     }
@@ -912,7 +917,7 @@ fn audio_cell(media: &MediaInfo, active: Option<ActiveTrack>) -> FactCell {
 fn duration_cell(media: &MediaInfo) -> FactCell {
     let secs = media.container.duration_secs;
     let rate = media
-        .video_tracks()
+        .picture_tracks()
         .find_map(Track::video)
         .and_then(|v| v.avg_frame_rate.or(v.r_frame_rate))
         .and_then(TimecodeRate::new);
@@ -921,7 +926,11 @@ fn duration_cell(media: &MediaInfo) -> FactCell {
         .map(|s| match rate {
             Some(r) => {
                 let frames = (s * r.rate().as_f64()).round() as u64;
-                r.frame_to_timecode(frames, false).to_string()
+                let days = frames / r.frames_per_day(false);
+                let mut tc = r.frame_to_timecode(frames, false);
+                // A length does not wrap at 24 hours, as a time of day does.
+                tc.hours += (days * 24) as u32;
+                tc.to_string()
             }
             None => duration_text(s),
         });
@@ -948,7 +957,7 @@ pub fn fact_strip(f: &Facts) -> FactStrip {
                 .collect(),
         };
     };
-    let track = media.video_tracks().next();
+    let track = media.picture_tracks().next();
     let video = track.and_then(Track::video);
     let measured_type = f
         .scan
@@ -1111,6 +1120,6 @@ pub fn vfr(media: Option<&MediaInfo>, scan: Option<&PacketScan>) -> bool {
         return t == FrameRateType::Variable;
     }
     media
-        .and_then(|m| m.video_tracks().find_map(Track::video))
+        .and_then(|m| m.picture_tracks().find_map(Track::video))
         .is_some_and(|v| v.vfr_likely)
 }

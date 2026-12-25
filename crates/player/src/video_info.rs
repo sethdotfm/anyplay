@@ -59,17 +59,22 @@ pub fn watch_for_display(core: &Core) {
         ("time-pos", Double),
         ("audio-pts", Double),
         ("duration", Double),
+        ("demuxer-start-time", Double),
+        ("stream-pos", Int),
         ("width", Int),
         ("height", Int),
         ("dwidth", Int),
         ("dheight", Int),
         ("container-fps", Double),
         ("estimated-vf-fps", Double),
+        ("video-bitrate", Double),
+        ("audio-bitrate", Double),
         ("estimated-display-fps", Double),
         ("frame-drop-count", Int),
         ("decoder-frame-drop-count", Int),
         ("track-list", Str),
         ("hwdec-current", Str),
+        ("current-ao", Str),
         ("video-codec", Str),
         ("video-out-params/w", Int),
         ("video-out-params/h", Int),
@@ -422,10 +427,11 @@ pub fn classify_log(line: &LogLine) -> Option<Fault> {
     }
     let text = line.text.to_ascii_lowercase();
     let p = line.prefix.as_str();
-    if p.starts_with("ffmpeg/demuxer") || p == "demux" || p == "lavf" {
+    if p.starts_with("ffmpeg/demuxer") || p == "demux" || p == "lavf" || p == "mkv" {
         let damaged = [
             "packet corrupt",
             "partial file",
+            "incomplete file",
             "truncated",
             "invalid data",
             "error while reading",
@@ -436,23 +442,57 @@ pub fn classify_log(line: &LogLine) -> Option<Fault> {
             .any(|k| text.contains(k))
             .then(|| Fault::Read(line.text.clone()));
     }
-    if p == "vd" || p.starts_with("ffmpeg/video") {
-        let bad = [
-            "error while decoding",
-            "invalid nal",
-            "error splitting",
-            "decode error",
-            "corrupt",
-            "missing picture",
-            "invalid data",
-        ];
-        return bad
-            .iter()
-            .any(|k| text.contains(k))
-            .then(|| Fault::Decode(line.text.clone()));
+    let decoder = p.starts_with("ffmpeg/video") || p.starts_with("ffmpeg/audio");
+    if decoder && NOT_DAMAGE.iter().any(|k| text.contains(k)) {
+        return None;
     }
-    None
+    // Each codec has its own words for damage, so the level decides. At level warn a decoder also
+    // reports things that are not damage, so there the words decide. `ad` stays out: it has one
+    // line for all causes, and a seek in a good MPEG program stream gives it too.
+    let bad = [
+        "error while decoding",
+        "invalid nal",
+        "error splitting",
+        "decode error",
+        "corrupt",
+        "missing picture",
+        "invalid data",
+    ];
+    let damaged = (decoder && line.level <= LogLevel::Error)
+        || ((p == "vd" || p.starts_with("ffmpeg/video")) && bad.iter().any(|k| text.contains(k)));
+    damaged.then(|| Fault::Decode(line.text.clone()))
 }
+
+/// Decoder lines that a good file gives, in lower case: from the pinned FFmpeg, on good files.
+const NOT_DAMAGE: &[&str] = &[
+    // A start or a seek between keyframes: the pictures before them were never read.
+    "mmco: unref short failure",
+    "number of reference frames",
+    "missing reference picture",
+    "reference picture missing",
+    "co located pocs unavailable",
+    "could not find ref with poc",
+    "error constructing the frame rps",
+    "not all references are available",
+    "keyframe",
+    "non-existing pps",
+    "non-existing sps",
+    "pps id out of range",
+    "no frame!",
+    "invalid frame dimensions 0x0",
+    // The same for MPEG audio: a seek lands inside a frame.
+    "header missing",
+    // Hardware decode that does not work on this computer. A picture that it cannot decode also
+    // gives the `vd` line, which counts.
+    "hwaccel",
+    "hardware",
+    "videotoolbox",
+    "vt decoder",
+    "setup for format",
+    "get_format",
+    "get_buffer",
+    "failed to ",
+];
 
 /// Counts faults from the event stream. Feed it every event.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -488,14 +528,11 @@ impl FaultTracker {
 pub struct DisplaySettings {
     /// `hwdec=auto-copy`. Software decode otherwise.
     pub hwdec: bool,
-    /// Use the display's ICC profile. Off by default (ADR 0008).
-    pub icc_profile: bool,
 }
 
 /// Applies the settings to a running core. mpv restarts the decoder on a `hwdec` change.
 pub fn apply_display_settings(core: &Core, s: &DisplaySettings) -> Result<(), Error> {
-    core.set_property("hwdec", if s.hwdec { "auto-copy" } else { "no" })?;
-    core.set_property("icc-profile-auto", if s.icc_profile { "yes" } else { "no" })
+    core.set_property("hwdec", if s.hwdec { "auto-copy" } else { "no" })
 }
 
 #[cfg(test)]
@@ -657,6 +694,16 @@ mod tests {
         let m = r.mastering_display.unwrap();
         assert_eq!(m.max_luminance_nits, 1000.0);
         assert_eq!(m.red, (0.68, 0.32));
+        assert_eq!((m.green, m.blue), ((0.265, 0.69), (0.15, 0.06)));
+        assert_eq!(m.white_point, (0.3127, 0.329));
+        assert_eq!(m.min_luminance_nits, 0.0001);
+        // Many files state only one of the two light levels. Two zeros state neither.
+        for (cll, fall, want) in [("1000", "0", true), ("0", "400", true), ("0", "0", false)] {
+            f.set("video-out-params/max-cll", cll);
+            f.set("video-out-params/max-fall", fall);
+            let r = read_video_info(&f).unwrap();
+            assert_eq!(r.content_light_level.is_some(), want, "{cll} {fall}");
+        }
     }
 
     #[test]
@@ -751,6 +798,19 @@ mod tests {
     }
 
     #[test]
+    fn a_matroska_file_that_is_cut_is_a_read_fault() {
+        // mpv reads Matroska with its own demuxer, so the line has another prefix than MP4.
+        let t = "mkv metadata beyond end of file - incomplete file?";
+        assert!(
+            matches!(
+                classify_log(&line(LogLevel::Warn, "mkv", t)),
+                Some(Fault::Read(_))
+            ),
+            "{t}"
+        );
+    }
+
+    #[test]
     fn ordinary_log_lines_are_not_faults() {
         for (l, p, t) in [
             (LogLevel::Warn, "cplayer", "Audio device underrun detected."),
@@ -764,6 +824,136 @@ mod tests {
                 LogLevel::Error,
                 "ffmpeg",
                 "NULL: missing picture in access unit with size 453",
+            ),
+        ] {
+            assert_eq!(classify_log(&line(l, p, t)), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn each_codec_has_its_own_words_for_damage() {
+        // From files with random bytes in them, one group for each codec.
+        for (p, t) in [
+            ("ffmpeg/video", "prores: ac tex damaged 1024, 1024"),
+            ("ffmpeg/video", "prores: invalid plane data size"),
+            ("ffmpeg/video", "hevc: CABAC_MAX_BIN : 32"),
+            (
+                "ffmpeg/video",
+                "hevc: The cu_qp_delta 28 is outside the valid range [-26, 25].",
+            ),
+            ("ffmpeg/video", "mpeg2video: ac-tex damaged at 4 12"),
+            ("ffmpeg/video", "mpeg2video: slice mismatch"),
+            ("ffmpeg/video", "h264: Reference 4 >= 4"),
+            (
+                "ffmpeg/video",
+                "h264: cabac decode of qscale diff failed at 8 11",
+            ),
+            ("ffmpeg/video", "dnxhd: 3 lines with errors"),
+            ("ffmpeg/video", "mjpeg: overread 8"),
+            (
+                "ffmpeg/audio",
+                "aac: Input buffer exhausted before END element found",
+            ),
+            ("ffmpeg/audio", "ac3: error decoding the audio block"),
+        ] {
+            assert!(
+                matches!(
+                    classify_log(&line(LogLevel::Error, p, t)),
+                    Some(Fault::Decode(_))
+                ),
+                "{t}"
+            );
+        }
+    }
+
+    #[test]
+    fn decoder_lines_of_a_good_file_are_not_faults() {
+        for (l, p, t) in [
+            // A seek, or the start of a recording, between keyframes.
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "h264: mmco: unref short failure",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "h264: number of reference frames (0+4) exceeds max (3; probably corrupt input), discarding one",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "h264: Missing reference picture, default is 65536",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "h264: reference picture missing during reorder",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "h264: co located POCs unavailable",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "h264: non-existing PPS 0 referenced",
+            ),
+            (LogLevel::Error, "ffmpeg/video", "h264: no frame!"),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "hevc: Could not find ref with POC 41",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "hevc: Error constructing the frame RPS.",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "hevc: PPS id out of range: 0",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "mpeg2video: Invalid frame dimensions 0x0.",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "mpeg4: warning: first frame is no keyframe",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "vp9: Not all references are available",
+            ),
+            (LogLevel::Error, "ffmpeg/audio", "mp2: Header missing"),
+            (LogLevel::Error, "ad", "Error decoding audio."),
+            // Things a decoder says that are not damage.
+            (
+                LogLevel::Warn,
+                "ffmpeg/video",
+                "hevc: Skipping invalid undecodable NALU: 1",
+            ),
+            (
+                LogLevel::Warn,
+                "ffmpeg/audio",
+                "aac: Gain control is not implemented.",
+            ),
+            // Hardware decode that does not start.
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "hevc: Failed setup for format videotoolbox_vld: hwaccel initialisation returned error.",
+            ),
+            (
+                LogLevel::Error,
+                "ffmpeg/video",
+                "h264: Failed to create D3D11VA video decoder",
             ),
         ] {
             assert_eq!(classify_log(&line(l, p, t)), None, "{t}");
@@ -796,6 +986,65 @@ mod tests {
             last = r.update(f64::from(i) * 0.1, 0, Some(59.94), true);
         }
         assert_eq!(last, Some(59.94));
+    }
+
+    #[test]
+    fn the_shown_rate_covers_the_last_second_only_late_in_a_play() {
+        let (mut shown, mut meter) = (ShownRate::default(), RateMeter::default());
+        // Updates at 10 a second, two hours in. 5 frames drop at once after 10 s.
+        let at = |i: u32| 7200.0 + f64::from(i) * 0.1;
+        for i in 0..=120 {
+            let dropped = if i < 100 { 0 } else { 5 };
+            let rate = shown.update(at(i), dropped, Some(25.0), true).unwrap();
+            meter.update(
+                at(i),
+                Some(if i < 100 { 25.0 } else { 20.0 }),
+                Some(25.0),
+                true,
+            );
+            match i {
+                100 => assert!((rate - 20.0).abs() < 0.6, "at the drop: {rate}"),
+                0..100 | 112.. => assert_eq!(rate, 25.0, "update {i}"),
+                _ => {}
+            }
+            if i == 105 {
+                // Six updates at 20 and four or five at 25.
+                let mean = meter.read().unwrap().measured;
+                assert!((21.9..22.6).contains(&mean), "{mean}");
+            }
+        }
+        // The last 2 s ran at 20: the 10 good seconds before them do not count.
+        assert_eq!(meter.read().unwrap().measured, 20.0);
+        for bad in [0.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(shown.update(at(121), 5, Some(bad), true), None, "{bad}");
+        }
+        meter.update(at(121), Some(f64::NAN), Some(25.0), true);
+        assert_eq!(meter.read(), None);
+        // One drop in the first half second of a play is a rate of two a second.
+        shown.update(0.0, 0, Some(25.0), true);
+        assert_eq!(shown.update(0.5, 1, Some(25.0), true), Some(23.0));
+    }
+
+    #[test]
+    fn a_seek_in_a_second_file_hides_none_of_its_later_drops() {
+        let f = Fake::default();
+        // mpv still counts the drops of the file before.
+        f.set("frame-drop-count", "100");
+        f.set("decoder-frame-drop-count", "40");
+        let mut c = DropCounter::default();
+        c.reset(&f);
+        // 3 pictures and 4 decoder frames drop in the seek and just after it.
+        f.set("frame-drop-count", "102");
+        f.set("decoder-frame-drop-count", "43");
+        c.track(&f, true, 10.0);
+        f.set("frame-drop-count", "103");
+        f.set("decoder-frame-drop-count", "44");
+        c.track(&f, false, 10.1);
+        c.track(&f, false, 10.1 + DROP_SETTLE_S + 0.1);
+        f.set("frame-drop-count", "106");
+        f.set("decoder-frame-drop-count", "46");
+        let d = c.read(&f);
+        assert_eq!((d.output, d.decoder), (3, 2));
     }
 
     #[test]

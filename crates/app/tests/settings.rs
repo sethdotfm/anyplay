@@ -67,7 +67,7 @@ fn settings_defaults() {
     let (s, m) = store.load();
     // SPEC 7.12: everything off, the system device.
     assert_eq!(s, Settings::default());
-    assert!(!s.play_on_open && !s.hardware_decode && !s.display_color_correction);
+    assert!(!s.play_on_open && !s.hardware_decode);
     assert_eq!(s.audio_output, None);
     assert_eq!(m.last_camera(), None);
     // Loading does not create the file.
@@ -126,12 +126,12 @@ fn settings_round_trip() {
     let s = Settings {
         play_on_open: true,
         hardware_decode: true,
-        display_color_correction: true,
         audio_output: Some("coreaudio/Built-in \"Out\"\n\u{e9}".into()),
         right_width: Some(612),
         alpha_background: AlphaBackground::Gray,
         ballistics: Ballistics::PpmII,
         meter_height: Some(310),
+        workspace: Some(serde_json::json!({"away": [], "left": {"size": 240, "groups": []}})),
         scrub: ScrubMode::Quality,
         smoothing: Smoothing::High,
         alpha_view: AlphaView::Split,
@@ -251,7 +251,11 @@ fn settings_atomic_write() {
     let bad = Store::new(blocked.clone());
     assert!(bad.save(&Settings::default(), &Memory::default()).is_err());
     assert!(blocked.join("sub").is_dir());
-    assert!(!d.join("blocked.json.tmp").exists());
+    let left_over = std::fs::read_dir(&d)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .find(|n| n.ends_with(".tmp"));
+    assert_eq!(left_over, None);
 
     // A reader that runs while saves go on sees a whole file every time.
     let reader_path = path.clone();
@@ -335,17 +339,35 @@ fn hwdec_applies_next_open() {
     let _ = std::fs::remove_file(file);
 }
 
+/// A file from a version that had COLOR CORRECTION still opens. The key does nothing.
+#[test]
+fn a_file_with_color_correction_still_loads() {
+    let d = dir("color_correction");
+    let path = d.join(FILE_NAME);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(
+        &path,
+        r#"{"play_on_open": true, "display_color_correction": true}"#,
+    )
+    .unwrap();
+    let (s, _) = Store::new(path).load();
+    let want = Settings {
+        play_on_open: true,
+        ..Settings::default()
+    };
+    assert_eq!(s, want);
+}
+
 #[test]
 fn options_follow_the_settings() {
     let list = [dev("coreaudio/a"), dev("coreaudio/b")];
     let on = Settings {
         hardware_decode: true,
-        display_color_correction: true,
         audio_output: Some("coreaudio/b".into()),
         ..Settings::default()
     };
     let o = on.options(&list);
-    assert!(o.hwdec && o.icc_profile);
+    assert!(o.hwdec);
     assert!(
         o.extra
             .contains(&("audio-device".into(), "coreaudio/b".into()))
@@ -1305,10 +1327,17 @@ fn make_portable_failure_keeps_the_old_folder() {
     std::fs::create_dir_all(old.join(LUTS_DIR)).unwrap();
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
         let lut = old.join(LUTS_DIR).join("a.cube");
-        std::fs::write(&lut, "x").unwrap();
-        std::fs::set_permissions(&lut, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // A file that cannot be read. Agents run as root in a container, and root reads a file
+        // of mode 0, so Linux takes a file whose first byte is never readable.
+        #[cfg(target_os = "linux")]
+        std::os::unix::fs::symlink("/proc/self/mem", &lut).unwrap();
+        #[cfg(not(target_os = "linux"))]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&lut, "x").unwrap();
+            std::fs::set_permissions(&lut, std::fs::Permissions::from_mode(0o000)).unwrap();
+        }
         assert!(p.make_portable(&memory).is_err());
         assert!(
             !blocked.exists(),
@@ -1414,4 +1443,193 @@ fn portable_folder_shares_the_lut_slots() {
     let pc = Store::for_computer(target.join(FILE_NAME), "pc".into());
     let (p, _) = Persist::new(Some(pc));
     assert_eq!(p.lut_slots(), [None, Some(moved), None, None]);
+}
+
+#[test]
+fn a_save_keeps_what_another_window_changed() {
+    let file = dir("two-windows").join(FILE_NAME);
+    let window = || Persist::new(Some(Store::new(file.clone())));
+    let (mut first, memory) = window();
+    first.set(Setting::HardwareDecode(true), &[]);
+    first.sheet_closed(&memory);
+
+    let (mut a, mut pairing) = window();
+    let (mut b, memory) = window();
+    a.set(Setting::PlayOnOpen(true), &[]);
+    a.sheet_closed(&pairing);
+    a.set_right_width(600.0, &pairing);
+    a.file_opened(Path::new("/m/a.mov"), &pairing);
+    pairing.remember_choice(&devices().cameras[0], None, None);
+    a.pairing_changed(&pairing);
+
+    b.file_opened(Path::new("/m/b.mov"), &memory);
+    b.set_meter_height(Some(300.0), &memory);
+    b.set(Setting::Theme(ThemeSetting::Light), &[]);
+    b.sheet_closed(&memory);
+
+    let (now, live) = Store::new(file.clone()).load();
+    assert!(now.play_on_open, "the other window's setting was reverted");
+    assert!(now.hardware_decode);
+    assert_eq!(now.right_width, Some(600));
+    assert_eq!(now.recent_files, ["/m/b.mov", "/m/a.mov"]);
+    assert_eq!(live.last_camera(), Some("id-alpha"));
+    // What this window changed is written too.
+    assert_eq!(now.meter_height, Some(300));
+    assert_eq!(now.theme, ThemeSetting::Light);
+
+    // A change back to the value from the start still counts.
+    a.set(Setting::PlayOnOpen(false), &[]);
+    a.sheet_closed(&pairing);
+    assert!(!window().0.settings.play_on_open);
+}
+
+#[test]
+fn a_save_writes_all_settings_when_the_file_is_gone() {
+    let file = dir("file-gone").join(FILE_NAME);
+    let (mut p, memory) = Persist::new(Some(Store::new(file.clone())));
+    p.set(Setting::PlayOnOpen(true), &[]);
+    p.sheet_closed(&memory);
+    std::fs::remove_file(&file).unwrap();
+    p.file_opened(Path::new("/m/a.mov"), &memory);
+    let now = Store::new(file).load().0;
+    assert!(now.play_on_open);
+    assert_eq!(now.recent_files, ["/m/a.mov"]);
+}
+
+#[test]
+fn a_second_window_does_not_revert_the_portable_settings() {
+    let d = dir("portable-two-windows");
+    let old = d.join("os").join(FILE_NAME);
+    let target = d.join("usb").join(DATA_DIR);
+    std::fs::create_dir_all(d.join("usb")).unwrap();
+    let window = || {
+        let (p, memory) = Persist::new(Some(Store::new(old.clone())));
+        (p.with_portable(Some(target.clone())), memory)
+    };
+    let (mut a, memory) = window();
+    let (mut b, _) = window();
+    // A change of another window comes along into the new folder.
+    b.set(Setting::Theme(ThemeSetting::Light), &[]);
+    b.sheet_closed(&memory);
+    a.make_portable(&memory).unwrap();
+    let made = Store::new(target.join(FILE_NAME)).load().0;
+    assert_eq!(made.theme, ThemeSetting::Light);
+    a.set(Setting::PlayOnOpen(true), &[]);
+    a.sheet_closed(&memory);
+    let slot = std::env::temp_dir().join("B.cube");
+    a.set_lut_slots(&[Some(slot.clone()), None, None, None], &memory);
+
+    b.make_portable(&memory).unwrap();
+    assert_eq!(b.lut_slots()[0], Some(slot));
+    b.file_opened(Path::new("/m/b.mov"), &memory);
+    let now = Store::new(target.join(FILE_NAME)).load().0;
+    assert!(
+        now.play_on_open,
+        "MAKE PORTABLE in a second window reverted it"
+    );
+    assert_eq!(now.recent_files, ["/m/b.mov"]);
+}
+
+#[test]
+fn a_damaged_file_is_kept_as_a_copy() {
+    let d = dir("damaged-copy");
+    std::fs::create_dir_all(&d).unwrap();
+    let file = d.join(FILE_NAME);
+    let copy = d.join("settings.json.bad");
+    let damaged = r#"{"theme": "light", "computers": {"pc": {"audio_output": "pc-out"}"#;
+    std::fs::write(&file, damaged).unwrap();
+    let (mut p, memory) = Persist::new(Some(Store::new(file.clone())));
+    assert!(file.is_file() && !copy.exists(), "a start changes nothing");
+    p.file_opened(Path::new("/m/a.mov"), &memory);
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), damaged);
+    assert_eq!(json_of(&file)["settings_version"], 2);
+
+    // An empty file has nothing to keep, so it does not replace the copy.
+    std::fs::write(&file, "").unwrap();
+    p.file_opened(Path::new("/m/b.mov"), &memory);
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), damaged);
+    assert!(json_of(&file).is_object());
+}
+
+#[test]
+fn a_save_does_not_use_the_temporary_file_of_another_window() {
+    let d = dir("temporary-name");
+    // The other window writes its file now. A folder in its place makes a clash fail.
+    std::fs::create_dir_all(d.join("settings.json.tmp")).unwrap();
+    let (mut p, memory) = Persist::new(Some(Store::new(d.join(FILE_NAME))));
+    p.file_opened(Path::new("/m/a.mov"), &memory);
+    assert!(!p.take_save_failed());
+}
+
+/// A window on a settings file that it can read and cannot save, and the slots of a REPLACE in
+/// it. The file has room for its own name, and none for that of the temporary file.
+fn unsaved_slot(name: &str) -> (PathBuf, Persist, Memory, [Option<PathBuf>; 4]) {
+    let d = dir(name);
+    std::fs::create_dir_all(&d).unwrap();
+    let file = d.join(format!("{}.json", "s".repeat(247)));
+    std::fs::write(&file, r#"{"lut_slots": ["Old.cube", null, null, null]}"#).unwrap();
+    let (mut p, memory) = Persist::new(Some(Store::new(file)));
+    let slots = [
+        Some(std::env::temp_dir().join("New.cube")),
+        None,
+        None,
+        None,
+    ];
+    p.set_lut_slots(&slots, &memory);
+    assert!(p.take_save_failed(), "the save must fail for this test");
+    (d, p, memory, slots)
+}
+
+#[test]
+fn an_unsaved_lut_slot_stays_when_settings_opens() {
+    let (_, mut p, _, slots) = unsaved_slot("lut-unsaved-settings");
+    p.reload_lut_slots();
+    assert_eq!(p.lut_slots(), slots);
+}
+
+#[test]
+fn an_unsaved_lut_slot_stays_when_a_file_opens() {
+    let (_, mut p, memory, slots) = unsaved_slot("lut-unsaved-open");
+    p.file_opened(Path::new("/m/a.mov"), &memory);
+    assert_eq!(p.lut_slots(), slots);
+}
+
+#[test]
+fn an_unsaved_lut_slot_goes_into_the_portable_folder() {
+    let (d, p, memory, slots) = unsaved_slot("lut-unsaved-portable");
+    let target = d.join(DATA_DIR);
+    let mut p = p.with_portable(Some(target.clone()));
+    p.make_portable(&memory).unwrap();
+    assert_eq!(p.lut_slots(), slots);
+    let saved = Store::new(target.join(FILE_NAME)).load().0.lut_slots;
+    assert_eq!(saved, p.settings.lut_slots);
+}
+
+#[test]
+fn make_portable_failure_removes_only_its_own_copies() {
+    let d = dir("make_fails_there");
+    let old = d.join("os");
+    std::fs::create_dir_all(old.join(LUTS_DIR)).unwrap();
+    std::fs::write(old.join(LUTS_DIR).join("A.cube"), "new").unwrap();
+    std::fs::write(old.join(LUTS_DIR).join("B.cube"), "new").unwrap();
+    let memory = Memory::default();
+    let target = d.join("usb").join(DATA_DIR);
+    // A folder in the place of the settings file makes the last step fail.
+    let blocked = target.join(FILE_NAME);
+    let make = || {
+        let (p, _) = Persist::new(Some(Store::new(old.join(FILE_NAME))));
+        p.with_portable(Some(target.clone())).make_portable(&memory)
+    };
+    std::fs::create_dir_all(&blocked).unwrap();
+    assert!(make().is_err());
+    assert!(!target.join(LUTS_DIR).exists(), "the LUT folder stays");
+
+    // What was there before stays as it was.
+    std::fs::create_dir_all(target.join(LUTS_DIR)).unwrap();
+    std::fs::write(target.join(LUTS_DIR).join("A.cube"), "old").unwrap();
+    assert!(make().is_err());
+    let read = |f: &str| std::fs::read_to_string(target.join(LUTS_DIR).join(f)).ok();
+    assert_eq!(read("A.cube").as_deref(), Some("old"));
+    assert_eq!(read("B.cube"), None);
+    assert!(blocked.is_dir());
 }

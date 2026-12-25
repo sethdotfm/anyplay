@@ -61,6 +61,7 @@ fn aja_inputs_show_in_the_device_list() {
     let card = &devices.cameras[1];
     assert_eq!(card.name, "KONA 5");
     assert!(aja::is_aja(card));
+    assert!(!aja::is_aja(&devices.cameras[0]));
     assert_eq!(aja::input_of(card), Some(("00T12345", 0)));
     // A card needs no camera permission, so the system's answer stays.
     assert_eq!(devices.camera_permission, Permission::Granted);
@@ -95,6 +96,22 @@ fn aja_modes_are_the_cards_modes_sorted_like_cameras() {
         fps: 30.0,
     };
     assert_eq!(aja::mode_id(&card, absent), None);
+}
+
+#[test]
+fn aja_30_and_29_97_open_their_own_format() {
+    let mut card = kona(1);
+    card.modes = vec![
+        mode("1080p30", 1920, 1080, 30, 1, false),
+        mode("1080p29.97", 1920, 1080, 30000, 1001, false),
+    ];
+    let devices = aja::merge(webcam(), &Listing::Cards(vec![card.clone()]));
+    let ids: Vec<_> = devices.cameras[1]
+        .modes
+        .iter()
+        .map(|m| aja::mode_id(&card, *m))
+        .collect();
+    assert_eq!(ids, [Some("1080p30"), Some("1080p29.97")]);
 }
 
 #[test]

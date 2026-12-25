@@ -30,6 +30,10 @@ fn error_text_each_failed_state() {
         (FaultKind::CannotPlayThisFile, "The codec is not supported."),
         (FaultKind::FileNotFound, "The file is not at this path."),
         (FaultKind::CannotReadFile, "The read failed."),
+        (
+            FaultKind::CannotOpenMode("1080p59.94".into()),
+            "The device refused the mode.",
+        ),
         (FaultKind::CameraDisconnected, "The camera stopped."),
         (FaultKind::NoCameraPermission, "The system denied access."),
         (

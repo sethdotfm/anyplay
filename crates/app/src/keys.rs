@@ -3,6 +3,7 @@
 
 use crate::transport::Cmd;
 use anyplay_ui::action::Action;
+use anyplay_ui::focus::Focus;
 use anyplay_ui::model::ShortcutRow;
 use eframe::egui::{self, Key, Modifiers};
 
@@ -77,6 +78,7 @@ pub fn table() -> Vec<(Key, Modifiers, Binding)> {
         (Key::Q, CMD, A(Action::QuitAll)),
         (Key::Comma, CMD, A(Action::OpenSettings)),
         (Key::Slash, CMD, A(Action::ToggleShortcuts)),
+        (Key::F1, NONE, A(Action::OpenHelp)),
         (Key::A, NONE, Binding::AlphaView),
         (Key::F, NONE, Binding::Fullscreen),
         (Key::F11, NONE, Binding::Fullscreen),
@@ -143,6 +145,7 @@ fn key_name(key: Key) -> String {
         Key::Comma => l::KEY_COMMA,
         Key::Slash => l::KEY_SLASH,
         Key::F => l::KEY_F,
+        Key::F1 => l::KEY_F1,
         Key::F11 => l::KEY_F11,
         Key::M => l::KEY_M,
         Key::G => l::KEY_G,
@@ -216,6 +219,7 @@ fn what(binding: &Binding) -> String {
             Action::QuitAll => l::CLOSE_ALL_WINDOWS,
             Action::OpenSettings => l::SETTINGS,
             Action::ToggleShortcuts => l::SHORTCUTS,
+            Action::OpenHelp => l::HELP,
             Action::MarkIn => l::SET_IN,
             Action::MarkOut => l::SET_OUT,
             Action::ClearIn => l::RESET_IN,
@@ -268,11 +272,12 @@ pub fn jump_cmd(n: usize, duration: f64, live: bool) -> Option<Cmd> {
     })
 }
 
-/// The bindings pressed in this frame, in order. Keys that the app handles are consumed, so a
-/// focused button does not also act on Space. While the operator types in a text field
-/// (the FIND field), plain keys do nothing and only the Cmd/Ctrl shortcuts work.
+/// The bindings pressed in this frame, in order. Keys that the app handles are consumed. While
+/// the operator types in a text field (the FIND field), plain keys do nothing and only the
+/// Cmd/Ctrl shortcuts work. Another control that has the focus takes only the keys of
+/// `Focus::keeps`.
 pub fn poll(ctx: &egui::Context) -> Vec<Binding> {
-    let typing = ctx.egui_wants_keyboard_input();
+    let focus = Focus::of(ctx);
     let table = table();
     let mut out = Vec::new();
     ctx.input_mut(|input| {
@@ -308,7 +313,7 @@ pub fn poll(ctx: &egui::Context) -> Vec<Binding> {
             ) {
                 continue;
             }
-            if typing && !m.command {
+            if focus.keeps(key, *m) {
                 continue;
             }
             input.consume_key(*m, key);

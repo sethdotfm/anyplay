@@ -16,6 +16,7 @@ use crate::widgets::button::{Button, Size, look};
 use crate::widgets::menu::{Item, Menu};
 use crate::widgets::segment::Segments;
 use crate::widgets::{Elide, at, elide, font, menu};
+use crate::workspace::{Place, Unit, Workspace};
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
 use egui::{
@@ -44,7 +45,7 @@ struct Switch {
     set: fn(bool) -> Setting,
 }
 
-fn switches(cx: &Cx) -> [Switch; 3] {
+fn switches(cx: &Cx) -> [Switch; 2] {
     let s = &cx.vm.settings;
     [
         Switch {
@@ -58,12 +59,6 @@ fn switches(cx: &Cx) -> [Switch; 3] {
             line: Some(labels::HWDEC_NOTE),
             on: s.hardware_decode,
             set: Setting::HardwareDecode,
-        },
-        Switch {
-            name: labels::COLOR_CORRECTION,
-            line: Some(labels::COLOR_NOTE),
-            on: s.display_color_correction,
-            set: Setting::DisplayColorCorrection,
         },
     ]
 }
@@ -227,7 +222,9 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         }
     });
     loudness_target_rows(ui, cx, width, keep);
+    help_row(ui, cx, width);
     caption_rows(ui, cx, width);
+    workspace_rows(ui, cx, width);
     // The plugins come last: few operators use them, and today none is published.
     section(ui, width, labels::PLUGINS);
     decklink_row(ui, cx, width);
@@ -257,6 +254,18 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
             theme::now().text_muted,
         );
     }
+}
+
+/// HELP opens the documentation that ships with the app.
+fn help_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
+    row(ui, width, labels::HELP, None, theme::CONTROL_H_SM, |ui| {
+        let help = Button::new(labels::OPEN_HELP)
+            .size(Size::Small)
+            .width(theme::SETTINGS_CONTROL_WIDTH);
+        if help.show(ui).pressed {
+            cx.actions.push(Action::OpenHelp);
+        }
+    });
 }
 
 /// SIZE: four letters. The four add up to the control width.
@@ -345,6 +354,64 @@ fn caption_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
     if let Some(n) = next {
         cx.actions.push(Action::SetSetting(Setting::Captions(n)));
     }
+}
+
+const PLACE_WIDTHS: [f32; 3] = [80.0; 3];
+
+/// The WORKSPACE section (SPEC 7.12): where each unit is, for all that may leave the window.
+fn workspace_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
+    section(ui, width, labels::WORKSPACE);
+    let h = theme::CONTROL_H_SM;
+    for unit in Unit::ALL.into_iter().filter(|u| !u.always_shown()) {
+        row(ui, width, unit.label(), None, h, |ui| {
+            let at = match cx.view.workspace.place(unit) {
+                None => 0,
+                Some(Place::Floating(_)) => 1,
+                Some(Place::Hidden) => 2,
+            };
+            let names = [labels::DOCK, labels::FLOAT, labels::HIDE];
+            let pressed = segments(ui.scope_id().with(("place", unit)), &names)
+                .chosen(Some(at))
+                .widths(&PLACE_WIDTHS)
+                .show(ui);
+            let workspace = &mut cx.view.workspace;
+            let moved = match pressed.filter(|i| *i != at) {
+                Some(0) => workspace.dock(unit),
+                Some(1) => workspace.send_away(unit, Place::Floating(None)),
+                Some(_) => workspace.send_away(unit, Place::Hidden),
+                None => false,
+            };
+            if moved {
+                cx.actions.push(Action::WorkspaceChanged);
+            }
+        });
+    }
+    let changed = !cx.view.workspace.is_default()
+        || cx.view.meter_height.is_some()
+        || cx
+            .view
+            .right_width
+            .is_some_and(|w| w != theme::RIGHT_COLUMN_WIDTH);
+    row(ui, width, labels::FACT_ALL, None, h, |ui| {
+        if Button::new(labels::RESTORE_DEFAULTS)
+            .size(Size::Small)
+            .width(theme::SETTINGS_CONTROL_WIDTH)
+            .enabled(changed)
+            .show(ui)
+            .pressed
+        {
+            cx.view.workspace = Workspace::default();
+            // The chosen tab stays in front.
+            cx.view.workspace.activate(Unit::Tab(cx.view.tab));
+            cx.view.right_width = None;
+            cx.view.meter_height = None;
+            cx.actions.extend([
+                Action::SetRightWidth(theme::RIGHT_COLUMN_WIDTH),
+                Action::SetMeterHeight(None),
+                Action::WorkspaceChanged,
+            ]);
+        }
+    });
 }
 
 /// The operator's color as `#RRGGBB`, with its swatch. Gives a color as soon as the text is one;

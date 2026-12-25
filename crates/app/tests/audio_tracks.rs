@@ -278,7 +278,7 @@ fn finished(s: &mut Session) {
     let end = Instant::now() + Duration::from_secs(5);
     loop {
         s.poll();
-        if !matches!(s.file_view(false).job, Job::Running { .. }) {
+        if !matches!(s.file_view().job, Job::Running { .. }) {
             s.poll();
             return;
         }
@@ -671,15 +671,12 @@ fn analyze_results_name_the_track() {
     let mut rig = open(two_langs(), "analyze-name");
     rig.s.measure_file();
     finished(&mut rig.s);
-    assert_eq!(
-        rig.s.file_view(false).analyzed_track.as_deref(),
-        Some("TRACK 1")
-    );
+    assert_eq!(rig.s.file_view().analyzed_track.as_deref(), Some("TRACK 1"));
     let mut rig = open(monos(4), "analyze-name-all");
     rig.s.measure_file();
     finished(&mut rig.s);
     assert_eq!(
-        rig.s.file_view(false).analyzed_track.as_deref(),
+        rig.s.file_view().analyzed_track.as_deref(),
         Some(labels::ALL_TRACKS)
     );
     assert_eq!(
@@ -700,7 +697,7 @@ fn analyze_range_caption_names_the_track_and_the_range() {
     rig.s.range_action(&Action::SetOut(50.0));
     rig.s.measure_range();
     finished(&mut rig.s);
-    let fv = rig.s.file_view(false);
+    let fv = rig.s.file_view();
     assert_eq!(fv.analyzed_track.as_deref(), Some("TRACK 2"));
     assert_eq!(fv.analyzed_range, Some((20.0, 50.0)));
 }
@@ -712,7 +709,7 @@ fn old_results_keep_the_caption_of_the_analyzed_track() {
     finished(&mut rig.s);
     rig.s.pick_audio_track(ActiveTrack::Track(2)).unwrap();
     assert_eq!(
-        rig.s.file_view(false).analyzed_track.as_deref(),
+        rig.s.file_view().analyzed_track.as_deref(),
         Some("TRACK 1"),
         "the results are of track 1 and say so"
     );
@@ -1058,4 +1055,16 @@ fn analyze_names_the_track_it_analyzed() {
         vm.tabs.audio.sources
     );
     close(s);
+}
+
+#[test]
+fn a_track_with_no_channels_does_not_stop_the_scan() {
+    let m = media_of(&[
+        stream(0, 2, None, None, true),
+        stream(1, 0, None, None, false),
+        stream(2, 1, None, None, false),
+    ]);
+    let tracks = anyplay_app::measure::audio_tracks(&m);
+    // The numbers stay those of mpv.
+    assert_eq!(tracks.iter().map(|t| t.aid).collect::<Vec<_>>(), [1, 3]);
 }

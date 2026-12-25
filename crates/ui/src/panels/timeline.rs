@@ -3,7 +3,7 @@
 
 use crate::action::Action;
 use crate::model::{
-    EventKind, FaultEvent, Level, Occurrence, Range, Session, Transport, ViewModel,
+    EventKind, FaultEvent, Level, Mark, Occurrence, Range, Session, Transport, ViewModel,
 };
 use crate::panels::alarm_sidebar::occurrence_entry;
 use crate::panels::live_bar;
@@ -15,6 +15,7 @@ use egui::{
     Color32, CornerRadius, LayerId, Order, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
     Vec2,
 };
+use std::sync::Arc;
 
 /// The mark box floats this far over the band.
 const TIP_GAP: f32 = theme::SPACE_2;
@@ -324,11 +325,13 @@ fn frame_number_at(t: &Transport, seconds: f64) -> Option<u64> {
     Some(Frames::of(t).map_or(n, |f| f.shown_index(seconds, t.duration).max(0) as u64))
 }
 
-/// The frame grid of a file with a frame rate. Index 0 is the first frame of the file, at 0 s,
-/// and every time on screen is a frame index.
+/// The frame grid of a file with a frame rate. Index 0 is the first frame of the file, and every
+/// time on screen is a frame index. A time before the first frame counts as frame 0.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frames {
     pub rate: f64,
+    /// Seconds of index 0.
+    first: f64,
     nominal: u64,
     /// Frame numbers that drop frame skips at each minute, 0 without drop frame.
     drop: u64,
@@ -354,12 +357,17 @@ impl Frames {
         };
         // The shown frame comes from the player, not from a floor of a raw time: mpv clamps
         // the time near the end, off a frame start.
-        let shown = t
-            .frame_number
-            .map_or_else(|| (t.position * rate).round() as i64, |n| n as i64);
-        let start = parse_timecode(&t.timecode).map(|f| to_frames(f, nominal, drop) as i64 - shown);
+        let shown = t.frame_number.map_or_else(
+            || ((t.position - t.first_frame) * rate).round().max(0.0) as i64,
+            |n| n as i64,
+        );
+        // Past midnight the shown timecode is less than the frame index, so the start wraps back.
+        let start = parse_timecode(&t.timecode).map(|f| {
+            (to_frames(f, nominal, drop) as i64 - shown).rem_euclid(day_frames(nominal, drop))
+        });
         Some(Self {
             rate,
+            first: t.first_frame,
             nominal,
             drop,
             start,
@@ -367,17 +375,22 @@ impl Frames {
         })
     }
 
+    /// Frames from index 0 to `seconds`, with the part of a frame.
+    pub fn place(&self, seconds: f64) -> f64 {
+        (seconds - self.first) * self.rate
+    }
+
     /// The frame that holds `seconds`, the frame a seek there shows. It floors, it does not
     /// round: a time 0.7 of the way into a frame is on that frame. The small lead keeps a time
     /// that sits on a frame start on that frame.
     pub fn index_at(&self, seconds: f64) -> i64 {
-        (seconds.max(0.0) * self.rate + FRAME_LEAD).floor() as i64
+        (self.place(seconds) + FRAME_LEAD).floor().max(0.0) as i64
     }
 
     /// The index of the last frame of a file of `duration` seconds. The container duration can
     /// be rounded to the millisecond or padded by audio, so the count is the nearest whole one.
     pub fn last_index(&self, duration: f64) -> i64 {
-        ((duration * self.rate).round() as i64 - 1).max(0)
+        (self.place(duration).round() as i64 - 1).max(0)
     }
 
     /// The frame a time names on screen: the end of the file, or a time past it, is on the last
@@ -393,12 +406,12 @@ impl Frames {
 
     /// The start of frame `index`, in seconds.
     pub fn seconds_of(&self, index: i64) -> f64 {
-        index as f64 / self.rate
+        self.first + index as f64 / self.rate
     }
 
     /// The nearest frame start to `seconds`.
     pub fn snap(&self, seconds: f64) -> f64 {
-        (seconds * self.rate).round() / self.rate
+        self.first + self.place(seconds).round() / self.rate
     }
 
     pub fn has_timecode(&self) -> bool {
@@ -448,6 +461,11 @@ fn parse_timecode(tc: &str) -> Option<[u64; 4]> {
 fn to_frames([h, m, s, f]: [u64; 4], nominal: u64, drop: u64) -> u64 {
     let minutes = h * 60 + m;
     ((h * 3600 + m * 60 + s) * nominal + f).saturating_sub(drop * (minutes - minutes / 10))
+}
+
+/// Frames in 24 hours of timecode, where the timecode wraps.
+fn day_frames(nominal: u64, drop: u64) -> i64 {
+    to_frames([24, 0, 0, 0], nominal, drop) as i64
 }
 
 /// The number that a timecode frame count shows, with the numbers that drop frame skips.
@@ -794,7 +812,8 @@ fn cap_geometry(
 /// The nearest frame, so a cap moves one frame at a time. A file with no rate moves freely.
 fn snap_to_frame(t: &Transport, seconds: f64) -> f64 {
     match t.frame_rate.filter(|r| r.is_finite() && *r >= 1.0) {
-        Some(rate) => (seconds * rate).round() / rate,
+        // A cap at the start of the file stays there, off the grid of a late picture.
+        Some(rate) => (t.first_frame + ((seconds - t.first_frame) * rate).round() / rate).max(0.0),
         None => seconds,
     }
 }
@@ -867,6 +886,10 @@ fn caps_input(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64) 
             cx.view.cap_field = Some(CapField::new(&cx.vm.transport, &range, duration, point));
         }
         response.on_hover_text(point.help());
+    }
+    // The lift can come while this timeline is not drawn (fullscreen), so no cap reports it.
+    if !ui.input(|i| i.pointer.primary_down()) {
+        drag = None;
     }
     ui.data_mut(|d| d.insert_temp(id, drag));
     drag.is_some()
@@ -990,13 +1013,25 @@ fn typed_seconds(t: &Transport, current: f64, text: &str) -> Result<f64, Refusal
         n
     };
     // Timecode count of frame index 0, so a typed timecode does not depend on the play position.
-    let first = Frames::of(t).and_then(|f| f.start).unwrap_or(0);
-    let seconds = if text.starts_with('+') || text.ends_with(['f', 'F']) || t.timecode_not_set {
-        target as f64 / rate
+    let grid = Frames::of(t).ok_or(Refusal::NotATimecode)?;
+    let first = grid.start.unwrap_or(0);
+    let index = if text.starts_with('+') || text.ends_with(['f', 'F']) || t.timecode_not_set {
+        target as i64
     } else {
-        (target as i64 - first) as f64 / rate
+        let mut index = target as i64 - first;
+        // In a file that crosses midnight, a value below the start can be on the next day. One
+        // that is in neither part of the file belongs to the end that it is nearer to.
+        let day = day_frames(nominal, drop);
+        let last = grid.place(t.duration).round() as i64 - 1;
+        if index < 0 && first + last >= day && index + day - last <= -index {
+            index += day;
+        }
+        index
     };
-    Ok(snap_to_frame(t, seconds))
+    if index < 0 {
+        return Err(Refusal::BeforeFile);
+    }
+    Ok(grid.seconds_of(index))
 }
 
 /// The action that a typed value gives for `point`, or why it does not. A value at the resting
@@ -1272,6 +1307,55 @@ fn seconds_at(track: Rect, x: f32, duration: f64) -> f64 {
     f64::from(fraction) * duration
 }
 
+/// The drawn marks and what they were placed from. The timeline can move and change size, so the
+/// track is a part of it.
+struct MarkCache {
+    track: Rect,
+    duration: f64,
+    /// Kind, start and end of each event. Without events, the marks of the view model.
+    events: Vec<(EventKind, f64, Option<f64>)>,
+    marks: Vec<Mark>,
+    boxes: Vec<MarkBox>,
+}
+
+impl MarkCache {
+    /// Compares in place, with no copy.
+    fn holds(&self, track: Rect, duration: f64, vm: &ViewModel) -> bool {
+        self.track == track
+            && self.duration == duration
+            && self.events.len() == vm.events.len()
+            && self
+                .events
+                .iter()
+                .zip(&vm.events)
+                .all(|(a, e)| *a == (e.kind, e.start, e.end))
+            && (!vm.events.is_empty() || self.marks == vm.marks)
+    }
+}
+
+/// The boxes of `mark_boxes`, from the last frame while the events and the track are the same.
+fn cached_marks(ui: &Ui, track: Rect, duration: f64, vm: &ViewModel) -> Arc<MarkCache> {
+    let id = ui.scope_id().with("mark_boxes");
+    if let Some(cache) = ui.data(|d| d.get_temp::<Arc<MarkCache>>(id))
+        && cache.holds(track, duration, vm)
+    {
+        return cache;
+    }
+    let cache = Arc::new(MarkCache {
+        track,
+        duration,
+        events: vm.events.iter().map(|e| (e.kind, e.start, e.end)).collect(),
+        marks: if vm.events.is_empty() {
+            vm.marks.clone()
+        } else {
+            Vec::new()
+        },
+        boxes: mark_boxes(track, duration, vm),
+    });
+    ui.data_mut(|d| d.insert_temp(id, cache.clone()));
+    cache
+}
+
 /// One drawn fault mark. `event` indexes `vm.events`; a mark with no event has no hover box.
 struct MarkBox {
     rect: Rect,
@@ -1330,6 +1414,11 @@ fn event_key(e: &FaultEvent) -> EventKey {
         kind: e.kind,
         channels: e.data.channels.clone(),
     }
+}
+
+/// Whether `e` belongs to the sidebar entry of `key`.
+fn has_key(e: &FaultEvent, key: &EventKey) -> bool {
+    e.kind == key.kind && e.data.channels == key.channels
 }
 
 /// The lines of the hover box for one event: kind, data and time or range.
@@ -1602,11 +1691,8 @@ pub fn show_with(ui: &mut Ui, cx: &mut Cx, rect: Rect, compact: bool) {
     let track = track_rect_with(rect, compact);
     let duration = cx.vm.transport.duration;
     let has_file = duration > 0.0 && duration.is_finite();
-    let boxes = if has_file {
-        mark_boxes(track, duration, cx.vm)
-    } else {
-        Vec::new()
-    };
+    let cache = has_file.then(|| cached_marks(ui, track, duration, cx.vm));
+    let boxes: &[MarkBox] = cache.as_ref().map_or(&[], |c| &c.boxes);
 
     // Input first, so this frame already draws the scrub it starts.
     let mut hover = None;
@@ -1685,8 +1771,7 @@ pub fn show_with(ui: &mut Ui, cx: &mut Cx, rect: Rect, compact: bool) {
         paint_to_end(ui, rect, track, t, shown);
     }
 
-    let linked = cx.view.hovered_event.clone();
-    for mark in &boxes {
+    for mark in boxes {
         let color = match mark.level {
             Level::Info => theme::now().text_muted,
             Level::Caution => theme::now().lamp_warn,
@@ -1695,13 +1780,15 @@ pub fn show_with(ui: &mut Ui, cx: &mut Cx, rect: Rect, compact: bool) {
         painter.rect_filled(mark.rect, 0.0, color);
     }
     // Outlines after all fills, so a red mark does not cover the outline of an amber one.
-    for mark in &boxes {
+    let linked = cx.view.hovered_event.clone();
+    let under = hits.first().map(|&h| event_key(&cx.vm.events[h]));
+    for mark in boxes {
         let Some(i) = mark.event else { continue };
-        let key = event_key(&cx.vm.events[i]);
-        if Some(&key) == linked.as_ref()
-            || hits
-                .first()
-                .is_some_and(|&h| event_key(&cx.vm.events[h]) == key)
+        let e = &cx.vm.events[i];
+        if [&linked, &under]
+            .into_iter()
+            .flatten()
+            .any(|key| has_key(e, key))
         {
             painter.rect_stroke(
                 mark.rect,

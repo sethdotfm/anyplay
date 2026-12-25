@@ -21,6 +21,8 @@ pub enum Action {
     OpenSettings,
     /// Cmd+/ : show or hide the shortcuts panel.
     ToggleShortcuts,
+    /// F1 and OPEN HELP: show the bundled documentation in the browser.
+    OpenHelp,
     /// The PAUSE button: hold the picture while playing; while paused, STOP to the first frame.
     Pause,
     /// A click on the picture, as Space: pause while playing, play while paused. Never moves the playhead.
@@ -97,6 +99,8 @@ pub enum Action {
     SetRightWidth(f32),
     /// The meter section's height in pixels, once at the end of a drag. `None` is the shared default.
     SetMeterHeight(Option<f32>),
+    /// A unit moved, or a side or group changed its size. `app` saves `ViewState::workspace`.
+    WorkspaceChanged,
     /// F, F11 or Cmd+Ctrl+F, and Escape to leave: `app` sends the viewport command.
     SetFullscreen(bool),
     /// MAKE PORTABLE in the settings: `app` moves the settings into a folder beside the app.
@@ -147,7 +151,6 @@ pub enum Action {
 pub enum Setting {
     PlayOnOpen(bool),
     HardwareDecode(bool),
-    DisplayColorCorrection(bool),
     /// Index into the audio output options.
     AudioOutput(usize),
     AlphaBackground(AlphaBackground),

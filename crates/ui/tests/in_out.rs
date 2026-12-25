@@ -220,10 +220,22 @@ fn out_cap_drags_from_the_right_end() {
     h.run();
     h.run();
     let actions = &h.state().actions;
-    assert!(
-        actions.iter().any(|a| matches!(a, Action::SetOut(_))),
-        "{actions:?}"
-    );
+    // OUT and the picture go to the same frame, and at the end the playhead returns.
+    let [
+        ..,
+        Action::SetOut(set),
+        Action::Scrub(shown),
+        Action::SeekTo(back),
+    ] = actions[..]
+    else {
+        panic!("{actions:?}");
+    };
+    assert_eq!(shown, set);
+    // The grab point keeps its place in the cap, so OUT moves as far as the pointer.
+    let moved = f64::from((end.x - out_cap.center().x) / t.width()) * DURATION;
+    assert!((set - DURATION - moved).abs() <= FRAME, "OUT at {set}");
+    assert!((set / FRAME - (set / FRAME).round()).abs() < 1e-6, "{set}");
+    assert!((back - 12.0).abs() < 1e-9, "{actions:?}");
     assert!(!actions.iter().any(|a| matches!(a, Action::SetIn(_))));
 }
 

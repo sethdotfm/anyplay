@@ -1,9 +1,13 @@
 name: ci
 
-# The fast group runs on every push and pull request. The long group and the packages run on
-# push to main and on pull requests that carry the `long` label (a label event starts a new run).
+# The fast group runs on every pull request, and on a push to main, an integration branch or a
+# tag. A push to another branch runs nothing: its pull request does, and macOS runners are few.
+# The long group and the packages run on push to main and on pull requests that carry the `long`
+# label (a label event starts a new run).
 on:
   push:
+    branches: [main, "integration/**"]
+    tags: ["**"]
   pull_request:
     types: [opened, synchronize, reopened, labeled]
 
@@ -59,6 +63,73 @@ jobs:
       - name: Fast tests
         run: cargo test --workspace
 
+  # Linux is experimental: a failure here shows but does not fail the run, and no job needs it.
+  # It builds its own deps on a cache miss, links them, and plays a clip under Xvfb.
+  linux:
+    name: linux (experimental)
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends meson ninja-build cmake pkg-config \
+            nasm patchelf patch make g++ git curl python3 xz-utils libpulse-dev libasound2-dev \
+            libfontconfig-dev zlib1g-dev libgtk-3-dev libegl1 libgl1-mesa-dri \
+            libxkbcommon-x11-0 xvfb xauth imagemagick ffmpeg
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Cache the native deps
+        id: deps
+        uses: actions/cache@v4
+        with:
+          path: target/deps/linux-x64
+          key: native-linux-x64-${{ hashFiles('deps/**') }}
+      - name: Build the native deps
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: cargo xtask deps
+      - name: Cache cargo registry and build output
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug
+          key: linux-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            linux-
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Fast tests
+        env:
+          ANYPLAY_REQUIRE_MPV: "1"
+          ANYPLAY_REQUIRE_PHOTO: "1"
+        run: cargo test --workspace
+      - name: Play a clip in a window
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          mkdir -p target/linux-check
+          cd target/linux-check
+          ffmpeg -v error -y -f lavfi -i testsrc2=size=1280x720:rate=25 \
+            -f lavfi -i sine=frequency=1000:sample_rate=48000 -t 10 \
+            -c:v libx264 -pix_fmt yuv420p -c:a aac -ac 2 -timecode 01:00:00:00 clip.mp4
+          screen=(xvfb-run -a -s "-screen 0 1600x1000x24")
+          timeout 120 "${screen[@]}" ../debug/anyplay --check-play clip.mp4
+          timeout 120 "${screen[@]}" ../debug/anyplay --play --screenshot shot.ppm clip.mp4
+          convert shot.ppm shot.png
+      - name: Upload the screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-screenshot
+          path: target/linux-check/shot.png
+          if-no-files-found: warn
+          retention-days: 7
+
   # One place for the "long or not" rule, so the jobs below only test an output.
   plan:
     name: plan
@@ -104,6 +175,17 @@ jobs:
       - name: Fetch or build the deps
         if: steps.cache.outputs.cache-hit != 'true'
         run: cargo xtask deps
+      # The two jobs that need the deps can wait hours for a runner, and the cache can drop them
+      # in that time. A tar keeps the links and the execute bits, which an artifact loses.
+      - name: Pack the deps
+        run: tar -czf target/deps/ci-deps-macos-arm64.tar.gz -C target/deps macos-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-deps-macos-arm64
+          path: target/deps/ci-deps-macos-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
 
   deps-windows:
     name: native deps (Windows x64, cross-built)
@@ -143,6 +225,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install the pinned toolchain
         run: rustup toolchain install
+      # The package holds the offline documentation, which npm builds.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Cache cargo registry and build output
         uses: actions/cache@v4
         with:
@@ -154,12 +240,14 @@ jobs:
           key: long-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             long-${{ runner.os }}-
-      - name: Restore the native deps
-        uses: actions/cache/restore@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: target/deps/macos-arm64
-          key: native-macos-arm64-${{ hashFiles('deps/**') }}
-          fail-on-cache-miss: true
+          name: ci-deps-macos-arm64
+          path: dl
+      - name: Unpack the native deps
+        run: |
+          mkdir -p target/deps
+          tar -xzf dl/ci-deps-macos-arm64.tar.gz -C target/deps
       # The plain ffmpeg formula has no HAP (snappy) encoder, which the codec set needs.
       # ffmpeg-full is keg-only, so its bin goes first on PATH and names the reference tools.
       - name: Full FFmpeg for the test media and the reference values
@@ -189,6 +277,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install the pinned toolchain
         run: rustup toolchain install
+      # The package holds the offline documentation, which npm builds.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Cache cargo registry and build output
         uses: actions/cache@v4
         with:
@@ -250,6 +342,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install the pinned toolchain
         run: rustup toolchain install
+      # The package holds the offline documentation, which npm builds.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Cache cargo registry and release build output
         uses: actions/cache@v4
         with:
@@ -261,12 +357,14 @@ jobs:
           key: package-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             package-${{ runner.os }}-
-      - name: Restore the native deps
-        uses: actions/cache/restore@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: target/deps/macos-arm64
-          key: native-macos-arm64-${{ hashFiles('deps/**') }}
-          fail-on-cache-miss: true
+          name: ci-deps-macos-arm64
+          path: dl
+      - name: Unpack the native deps
+        run: |
+          mkdir -p target/deps
+          tar -xzf dl/ci-deps-macos-arm64.tar.gz -C target/deps
       # Fails above 80 MB and prints the size. The zip stays on disk for the upload.
       - name: Package
         run: cargo xtask package
@@ -291,6 +389,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install the pinned toolchain
         run: rustup toolchain install
+      # The package holds the offline documentation, which npm builds.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Cache cargo registry and release build output
         uses: actions/cache@v4
         with:

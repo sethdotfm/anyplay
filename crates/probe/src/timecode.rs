@@ -323,6 +323,25 @@ mod tests {
     }
 
     #[test]
+    fn tc_parse_takes_the_last_second_of_an_hour() {
+        assert_eq!(
+            parse_timecode("23:59:59:24"),
+            Some(tc(23, 59, 59, 24, false))
+        );
+        assert_eq!(parse_timecode("00:59:59;29"), Some(tc(0, 59, 59, 29, true)));
+    }
+
+    #[test]
+    fn tc_non_drop_at_2997_counts_30_frames_every_second() {
+        let rate = rate(30000, 1001);
+        let at = |f| rate.frame_to_timecode(f, false).to_string();
+        // No number is skipped, so one hour of frames reads 3.6 s short of an hour.
+        assert_eq!(at(1800), "00:01:00:00");
+        assert_eq!(at(107892), "00:59:56:12");
+        assert_eq!(rate.timecode_to_frame(tc(0, 1, 0, 0, false)), Some(1800));
+    }
+
+    #[test]
     fn tc_parse_rejects_bad_text() {
         for bad in [
             "",
@@ -378,6 +397,9 @@ mod tests {
         assert_eq!(rate(120, 1).nominal, 120);
         // The frame field is out of range for the rate.
         assert_eq!(rate(25, 1).timecode_to_frame(tc(0, 0, 0, 25, false)), None);
+        // So is minute or second 60.
+        assert_eq!(rate(25, 1).timecode_to_frame(tc(0, 60, 0, 0, false)), None);
+        assert_eq!(rate(25, 1).timecode_to_frame(tc(0, 0, 60, 0, false)), None);
     }
 
     #[test]

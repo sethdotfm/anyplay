@@ -5,6 +5,7 @@ use crate::action::Action;
 use crate::labels;
 use crate::shell::Cx;
 use crate::theme;
+use crate::widgets::Elide;
 use crate::widgets::button::{Button, Size};
 use crate::widgets::segment::Segments;
 use crate::widgets::{at, font};
@@ -107,6 +108,10 @@ impl StreamForm {
         self.srt_mode = None;
         self.rtsp_transport = None;
         self.rtmp_listen = None;
+        // The fields win over the URL, so text from the last stream would go to this one.
+        self.latency.clear();
+        self.stream_id.clear();
+        self.passphrase = Secret::default();
         self.error = None;
     }
 }
@@ -297,6 +302,7 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, focus_url: bool) {
                 Button::new(url)
                     .size(Size::Compact)
                     .width(width)
+                    .elide(Elide::Middle)
                     .show(ui)
                     .pressed
             }) {

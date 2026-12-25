@@ -13,9 +13,8 @@ const H: usize = 2160;
 const BUDGET_MS: f64 = 4.0;
 const RUNS: usize = 15;
 
-fn report(line: &str) {
-    println!("{line}");
-    if let Some(p) = std::env::var_os("ANYPLAY_METRICS_FILE") {
+fn append_line(var: &str, line: &str) {
+    if let Some(p) = std::env::var_os(var) {
         let mut f = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -23,6 +22,23 @@ fn report(line: &str) {
             .unwrap();
         writeln!(f, "{line}").unwrap();
     }
+}
+
+fn report(line: &str) {
+    println!("{line}");
+    append_line("ANYPLAY_METRICS_FILE", line);
+}
+
+/// Fails over the budget in a release build. A debug build is slow by design, so it records a
+/// skip for the summary of `cargo xtask test-long`: the budget was not checked.
+fn hold_to_budget(test: &str, worst: f64, budget: f64, times: &str) {
+    if cfg!(debug_assertions) {
+        let reason = format!("{budget} ms budget not checked: debug build");
+        eprintln!("skipped {test}: {reason}");
+        append_line("ANYPLAY_SKIP_FILE", &format!("{test}: {reason}"));
+        return;
+    }
+    assert!(worst <= budget, "{times} over {budget} ms");
 }
 
 #[test]
@@ -54,10 +70,12 @@ fn scope_4k_playback_keeps_its_frame_rate() {
     report(&format!(
         "scope 4k: median {worst:.2} ms, worst of 4 scopes"
     ));
-    // A debug build is slow by design, so only a release build is held to the budget.
-    if !cfg!(debug_assertions) {
-        assert!(worst <= BUDGET_MS, "{times:?} over {BUDGET_MS} ms");
-    }
+    hold_to_budget(
+        "scope_4k_playback_keeps_its_frame_rate",
+        worst,
+        BUDGET_MS,
+        &format!("{times:?}"),
+    );
 }
 
 /// The median ms of `RUNS` updates of `kind` in `mode`, reduce and bin.
@@ -96,9 +114,12 @@ fn scope_update_uhd_under_4ms() {
     report(&format!(
         "scope 4k both modes: median {worst:.2} ms, worst of 4 scopes"
     ));
-    if !cfg!(debug_assertions) {
-        assert!(worst <= BUDGET_MS, "{times:?} over {BUDGET_MS} ms");
-    }
+    hold_to_budget(
+        "scope_update_uhd_under_4ms",
+        worst,
+        BUDGET_MS,
+        &format!("{times:?}"),
+    );
 }
 
 /// SPEC 11: the slowest scope gets 4 ms and each other one 2 ms, for one UHD frame.
@@ -128,7 +149,10 @@ fn four_scopes_uhd_within_budget() {
     report(&format!(
         "scope 4k four scopes: median {worst:.2} ms, budget {budget:.0} ms"
     ));
-    if !cfg!(debug_assertions) {
-        assert!(worst <= budget, "{worst:.2} ms over {budget} ms");
-    }
+    hold_to_budget(
+        "four_scopes_uhd_within_budget",
+        worst,
+        budget,
+        &format!("{worst:.2} ms"),
+    );
 }

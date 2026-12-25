@@ -63,6 +63,11 @@ fn main() {
             sleep(Duration::from_millis(400));
             say("second");
         }
+        "lines" => {
+            for n in 0..args[1].parse::<u32>().unwrap() {
+                say(&format!("line {n}"));
+            }
+        }
         "fail" => {
             say("one");
             say("two");
@@ -72,6 +77,11 @@ fn main() {
             std::process::exit(3);
         }
         "nice" => say(&priority()),
+        "burst" => {
+            for n in 0..200 {
+                say(&format!("line {n}"));
+            }
+        }
         "tree" | "daemon" => {
             // "daemon" leaves it unreaped on purpose.
             #[allow(clippy::zombie_processes)]

@@ -2,14 +2,12 @@
 
 mod common;
 
-use anyplay_player::video_info::apply_display_settings;
-#[cfg(target_os = "macos")]
-use anyplay_player::video_info::read_decoder;
-use anyplay_player::{
-    DisplaySettings, DropCounter, Event, FaultTracker, Options, VideoReport, read_video_info,
-};
-use anyplay_probe::{ColorReport, MediaInfo, color_report, probe_header};
+use anyplay_player::video_info::{PropertySource, read_decoder};
+use anyplay_player::{Core, DropCounter, Event, FaultTracker, VideoReport, read_video_info};
+use anyplay_probe::{ColorReport, MediaInfo, TagValue, color_report, probe_header};
 use common::*;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 fn probe(name: &str) -> MediaInfo {
@@ -43,36 +41,6 @@ fn report(name: &str) -> (VideoReport, ColorReport) {
 }
 
 #[test]
-fn icc_off_by_default() {
-    let pairs = Options::default().pairs();
-    let v = pairs.iter().rev().find(|(k, _)| k == "icc-profile-auto");
-    assert_eq!(v.map(|(_, v)| v.as_str()), Some("no"));
-}
-
-#[test]
-#[ignore = "long"]
-fn icc_option_reaches_mpv() {
-    let _g = serial();
-    let h = sw::Harness::open("h264_709.mp4");
-    assert_eq!(
-        h.core.property_string("icc-profile-auto").as_deref(),
-        Some("no")
-    );
-    apply_display_settings(
-        &h.core,
-        &DisplaySettings {
-            hwdec: false,
-            icc_profile: true,
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        h.core.property_string("icc-profile-auto").as_deref(),
-        Some("yes")
-    );
-}
-
-#[test]
 #[ignore = "long"]
 fn untagged_file_reports_used_values() {
     let _g = serial();
@@ -102,7 +70,15 @@ fn tagged_file_matches_tags() {
     assert_eq!(colors.primaries.player.as_deref(), Some("BT.709"));
     assert_eq!(colors.matrix.player.as_deref(), Some("BT.709"));
     assert_eq!(colors.range.player.as_deref(), Some("LIMITED"));
-    assert_eq!(colors.range.file, colors.range.file.clone());
+    // The tag itself, in ffprobe's word: the readout shows it next to what mpv used.
+    assert_eq!(
+        colors.range.file,
+        TagValue::Set {
+            raw: "tv".into(),
+            name: "LIMITED".into()
+        }
+    );
+    assert_eq!(r.color.transfer.as_deref(), Some("bt.1886"));
     assert!(!colors.any_assumed(), "{colors:?}");
     assert!(
         colors
@@ -191,6 +167,29 @@ fn hlg_is_tone_mapped_without_static_metadata() {
     assert_eq!(r.content_light_level, None);
 }
 
+/// A copy of a media file with bursts of 16 other bytes in the middle 60 % of it.
+fn damaged(name: &str) -> std::path::PathBuf {
+    let mut bytes = std::fs::read(media(name)).unwrap();
+    let (from, span) = (bytes.len() / 5, bytes.len() * 3 / 5);
+    // A fixed sequence, so each run has the same damage.
+    let mut x: u64 = 7;
+    let mut next = || {
+        x = x
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (x >> 33) as usize
+    };
+    for _ in 0..40 {
+        let at = from + next() % span;
+        for b in &mut bytes[at..at + 16] {
+            *b = next() as u8;
+        }
+    }
+    let path = std::env::temp_dir().join(format!("anyplay-damaged-{}-{name}", std::process::id()));
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
 /// Plays to the end at 8x, drawing as the window does, and feeds every event to a tracker.
 fn play_to_end(name: &str) -> (FaultTracker, sw::Harness) {
     let mut h = sw::Harness::open(name);
@@ -226,12 +225,62 @@ fn truncated_file_reports_decode_error() {
     let _g = serial();
     let (tracker, h) = play_to_end("truncated.mp4");
     assert!(tracker.total() > 0, "no fault reported: {tracker:?}");
-    assert!(tracker.decode_errors > 0 || tracker.read_errors > 0);
+    // The cut packet is a read fault, and the half picture in it is a decode fault.
+    assert!(
+        tracker.read_errors > 0 && tracker.decode_errors > 0,
+        "{tracker:?}"
+    );
     // The core is still destroyable: render context first, then the core, quickly.
     let sw::Harness { rc, core, .. } = h;
     drop(rc);
     let took = core.destroy().unwrap();
     assert!(took < Duration::from_millis(500), "{took:?}");
+}
+
+#[test]
+#[ignore = "long"]
+fn damaged_prores_reports_decode_errors() {
+    let _g = serial();
+    let path = damaged("prores_hq.mov");
+    let (tracker, _h) = play_to_end(path.to_str().unwrap());
+    let _ = std::fs::remove_file(&path);
+    // 40 places over 45 frames: one or two lines would mean that most of them are lost.
+    assert!(tracker.decode_errors >= 15, "{tracker:?}");
+}
+
+/// A seek starts the decoder between keyframes. What it then says is not a fault of the file.
+#[test]
+#[ignore = "long"]
+fn seeks_in_a_good_file_report_no_fault() {
+    let _g = serial();
+    for name in [
+        "mpeg2.ts",
+        "mpeg2.mpg",
+        "scrub_hd_gop250.mp4",
+        "hevc10.mkv",
+        "prores_hq.mov",
+    ] {
+        let mut h = sw::Harness::open(name);
+        first_frame(&mut h);
+        let length = h.core.property_f64("duration").unwrap();
+        let mut tracker = FaultTracker::default();
+        for part in [0.6, 0.2, 0.9, 0.45, 0.75, 0.1] {
+            h.core
+                .command(&["seek", &format!("{:.3}", length * part), "absolute+exact"])
+                .unwrap();
+            let end = Instant::now() + Duration::from_secs(10);
+            let mut landed = false;
+            while !landed {
+                assert!(Instant::now() < end, "{name}: no picture after the seek");
+                h.service();
+                if let Some(ev) = h.core.next_event(Duration::from_millis(10)) {
+                    tracker.observe(&ev);
+                    landed = matches!(ev, Event::PlaybackRestart);
+                }
+            }
+        }
+        assert_eq!(tracker, FaultTracker::default(), "{name}");
+    }
 }
 
 #[test]
@@ -246,12 +295,13 @@ fn clean_file_reports_no_fault() {
 #[ignore = "long"]
 #[cfg(target_os = "macos")]
 fn hwdec_option_applies() {
+    use anyplay_player::{DisplaySettings, video_info::apply_display_settings};
     let _g = serial();
     let mut on = sw::Harness::open_with(
         "h264_709.mp4",
-        Options {
+        anyplay_player::Options {
             hwdec: true,
-            ..Options::headless()
+            ..anyplay_player::Options::headless()
         },
     );
     first_frame(&mut on);
@@ -266,14 +316,7 @@ fn hwdec_option_applies() {
     assert!(!d.name.is_empty());
 
     // The setting also applies to a file that is already open.
-    apply_display_settings(
-        &off.core,
-        &DisplaySettings {
-            hwdec: true,
-            icc_profile: false,
-        },
-    )
-    .unwrap();
+    apply_display_settings(&off.core, &DisplaySettings { hwdec: true }).unwrap();
     off.core.command(&["seek", "1", "absolute+exact"]).unwrap();
     let end = Instant::now() + Duration::from_secs(5);
     while !read_decoder(&off.core).hardware && Instant::now() < end {
@@ -296,6 +339,69 @@ fn dropped_frame_counter_reads_mpv() {
     // mpv's own counters exist and never read lower than the baseline.
     assert!(h.core.property_i64("frame-drop-count").is_some());
     assert!(h.core.property_i64("decoder-frame-drop-count").is_some());
+    // Nobody draws the pictures of this play, so mpv drops them.
+    h.core.set_property("pause", "no").unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while c.read(&h.core).output == 0 {
+        assert!(Instant::now() < end, "no drop counted");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Reads from the core, and notes the name of each value that it has.
+struct Noted<'a>(&'a Core, RefCell<BTreeSet<String>>);
+
+impl Noted<'_> {
+    fn note<T>(&self, name: &str, value: Option<T>) -> Option<T> {
+        if value.is_some() {
+            self.1.borrow_mut().insert(name.to_owned());
+        }
+        value
+    }
+}
+
+impl PropertySource for Noted<'_> {
+    fn prop_string(&self, name: &str) -> Option<String> {
+        self.note(name, self.0.property_string(name))
+    }
+    fn prop_f64(&self, name: &str) -> Option<f64> {
+        self.note(name, self.0.property_f64(name))
+    }
+    fn prop_i64(&self, name: &str) -> Option<i64> {
+        self.note(name, self.0.property_i64(name))
+    }
+}
+
+/// The window reads only watched values. One that nobody watches stays empty for ever.
+#[test]
+#[ignore = "long"]
+fn every_value_of_the_readouts_is_watched() {
+    let _g = serial();
+    let mut h = sw::Harness::open("hevc10_hdr10.mkv");
+    anyplay_player::watch_for_display(&h.core);
+    first_frame(&mut h);
+    let noted = Noted(&h.core, RefCell::default());
+    read_video_info(&noted).expect("report");
+    read_decoder(&noted);
+    DropCounter::default().read(&noted);
+    let names = noted.1.into_inner();
+    assert!(names.contains("frame-drop-count"), "{names:?}");
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        while h.core.next_event(Duration::ZERO).is_some() {}
+        let w = anyplay_player::Watched(&h.core);
+        let missing: Vec<_> = names
+            .iter()
+            .filter(|n| {
+                w.prop_string(n).is_none() && w.prop_f64(n).is_none() && w.prop_i64(n).is_none()
+            })
+            .collect();
+        if missing.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < end, "not watched: {missing:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]

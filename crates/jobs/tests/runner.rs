@@ -3,9 +3,7 @@ mod common;
 use std::thread;
 use std::time::{Duration, Instant};
 
-#[cfg(unix)]
-use anyplay_jobs::Priority;
-use anyplay_jobs::{CancelToken, JobSpec, run_job};
+use anyplay_jobs::{CancelToken, JobSpec, Priority, run_job};
 use common::{alive, field, gone_within, helper_path};
 
 fn spec(args: &[&str]) -> JobSpec {
@@ -34,6 +32,22 @@ fn job_streams_lines() {
     assert!(result.success());
     assert!(!result.cancelled && !result.timed_out);
     assert_eq!(result.last_stderr, None);
+}
+
+#[test]
+fn lines_that_wait_when_the_child_exits_still_arrive() {
+    let mut lines = Vec::new();
+    let result = run_job(&spec(&["burst"]), &CancelToken::new(), |l| {
+        if lines.is_empty() {
+            // The child writes the rest and exits while the first line is in work.
+            thread::sleep(Duration::from_millis(200));
+        }
+        lines.push(l.to_owned());
+    })
+    .unwrap();
+    assert!(result.success());
+    let want: Vec<String> = (0..200).map(|n| format!("line {n}")).collect();
+    assert_eq!(&lines[1..], want);
 }
 
 #[test]
@@ -66,15 +80,35 @@ fn job_low_priority() {
 }
 
 #[cfg(unix)]
+fn priority_of_a_plain_child() -> String {
+    // SAFETY: plain syscall.
+    let nice = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+    format!("nice={nice}")
+}
+
+#[cfg(windows)]
+fn priority_of_a_plain_child() -> String {
+    use windows_sys::Win32::System::Threading::{
+        BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetPriorityClass, IDLE_PRIORITY_CLASS,
+        NORMAL_PRIORITY_CLASS,
+    };
+    // SAFETY: the pseudo handle of the current process is always valid.
+    let own = unsafe { GetPriorityClass(GetCurrentProcess()) };
+    // A child inherits only the two classes under normal.
+    let class = match own {
+        IDLE_PRIORITY_CLASS | BELOW_NORMAL_PRIORITY_CLASS => own,
+        _ => NORMAL_PRIORITY_CLASS,
+    };
+    format!("class={class:#x}")
+}
+
 #[test]
 fn normal_priority_job_keeps_the_parent_priority() {
-    // SAFETY: plain syscall.
-    let own = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
     let mut job = spec(&["nice"]);
     job.priority = Priority::Normal;
     let mut lines = Vec::new();
     run_job(&job, &CancelToken::new(), |l| lines.push(l.to_owned())).unwrap();
-    assert!(lines.contains(&format!("nice={own}")), "{lines:?}");
+    assert!(lines.contains(&priority_of_a_plain_child()), "{lines:?}");
 }
 
 #[test]
@@ -231,4 +265,19 @@ fn missing_program_is_an_error() {
     let job = JobSpec::new("anyplay-no-such-program", Vec::<String>::new());
     let err = run_job(&job, &CancelToken::new(), |_| {}).err().unwrap();
     assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+}
+
+/// The packet scan parses each line, so its reader can be behind the child when the child exits.
+#[test]
+fn a_slow_reader_still_gets_every_line_of_a_finished_job() {
+    let mut count = 0;
+    let result = run_job(&spec(&["lines", "400"]), &CancelToken::new(), |_| {
+        count += 1;
+        thread::sleep(Duration::from_millis(2));
+    })
+    .unwrap();
+
+    assert!(result.success());
+    // The pid line and the 400 lines.
+    assert_eq!(count, 401);
 }

@@ -27,6 +27,59 @@ fn cube_parser_reads_a_valid_lut() {
 }
 
 #[test]
+fn cube_parser_reads_a_byte_order_mark_and_the_keywords_of_other_writers() {
+    let want = parse_cube(INVERT).unwrap();
+    let marked = format!(
+        "\u{feff}{}",
+        INVERT.trim_start_matches("# an inverting LUT\n")
+    );
+    assert_eq!(parse_cube(&marked).unwrap(), want);
+    // Resolve writes the range with a digit in the keyword.
+    let ranged = INVERT.replace(
+        "LUT_3D_SIZE 2\n",
+        "LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0.0 1.0\n",
+    );
+    assert_eq!(parse_cube(&ranged).unwrap(), want);
+    let extra = INVERT.replace("LUT_3D_SIZE 2\n", "LUT_3D_SIZE 2\nVENDOR_KEY2 abc\n");
+    assert_eq!(parse_cube(&extra).unwrap(), want);
+}
+
+#[test]
+fn cube_text_keeps_the_domain_and_drops_other_keywords() {
+    let text = INVERT.replace(
+        "LUT_3D_SIZE 2\n",
+        "DOMAIN_MIN 0 0 0\nDOMAIN_MAX 4 5 6.5\nLUT_3D_SIZE 2\nVENDOR abc\n",
+    );
+    let c = parse_cube(&text).unwrap();
+    assert_eq!(c.domain, [[0.0; 3], [4.0, 5.0, 6.5]]);
+    let out = c.to_text();
+    assert!(!out.contains("VENDOR"));
+    // The lut3d filter reads the domain only after the size.
+    assert!(out.find("LUT_3D_SIZE").unwrap() < out.find("DOMAIN_MAX 4 5 6.5").unwrap());
+    assert_eq!(parse_cube(&out).unwrap(), c);
+    let range = INVERT.replace("LUT_3D_SIZE 2\n", "LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0 8\n");
+    assert_eq!(parse_cube(&range).unwrap().domain, [[0.0; 3], [8.0; 3]]);
+    // Every digit of the table stays.
+    let fine = INVERT.replacen("1 1 1\n", "0.12345679 1e-9 1\n", 1);
+    let fine = parse_cube(&fine).unwrap();
+    assert_eq!(parse_cube(&fine.to_text()).unwrap(), fine);
+}
+
+#[test]
+fn cube_parser_rejects_a_bad_domain() {
+    for bad in [
+        "DOMAIN_MAX 1 1",
+        "DOMAIN_MAX a b c",
+        "LUT_3D_INPUT_RANGE 0",
+        "LUT_3D_INPUT_RANGE 1 0",
+        "DOMAIN_MIN 1 0 0",
+    ] {
+        let text = INVERT.replace("LUT_3D_SIZE 2\n", &format!("{bad}\nLUT_3D_SIZE 2\n"));
+        assert_eq!(parse_cube(&text), Err(CubeError::BadDomain), "{bad}");
+    }
+}
+
+#[test]
 fn cube_parser_rejects_a_missing_size() {
     assert_eq!(
         parse_cube("TITLE \"x\"\n0 0 0\n1 1 1\n"),
@@ -81,12 +134,13 @@ fn cube_parser_rejects_a_non_numeric_row() {
     ));
 }
 
-/// Mid grey, 18% reflectance, as each maker publishes it for the log curve (full range, 0 to 1).
+/// Mid grey, 18% reflectance (full range, 0 to 1), from the unit tests of colour-science
+/// (`colour/models/rgb/transfer_functions`). OpenColorIO has the same curves.
 const GREY_CODE: [(Transform, f32); 4] = [
     (Transform::SLog3, 0.410_557),
     (Transform::LogC3, 0.391_007),
     (Transform::VLog, 0.423_311),
-    (Transform::CLog3, 0.330_958),
+    (Transform::CLog3, 0.343_389),
 ];
 /// Rec.709 encodes 18% grey at 0.4090.
 const GREY_709: f32 = 0.409_0;
@@ -126,6 +180,40 @@ fn check_grey(t: Transform) {
         row.iter().all(|v| (v - want).abs() < 2e-3),
         "{t:?} {row:?} {want}"
     );
+}
+
+#[test]
+fn log_curves_match_the_values_of_colour_science() {
+    // Reflectance and code value, from the tests and doctests of colour-science: canon.py
+    // (CanonLog3 v1.2), sony.py (SLog3), arri.py (LogC3, EI 800) and panasonic_v_log.py (VLog).
+    // V-Log at 0 and 90% is the 10-bit code of Panasonic's own table, so it has a wide limit.
+    for (t, reflectance, code, limit) in [
+        (Transform::CLog3, -0.1f32, -0.028_494_5f32, 1e-5f32),
+        (Transform::CLog3, 0.0, 0.125_122_2, 1e-5),
+        (Transform::CLog3, 0.18, 0.343_389_4, 1e-5),
+        (Transform::CLog3, 1.0, 0.580_277_8, 1e-5),
+        (Transform::SLog3, 0.0, 0.092_864_1, 1e-5),
+        (Transform::SLog3, 0.18, 0.410_557_2, 1e-5),
+        (Transform::SLog3, 1.0, 0.596_027_3, 1e-5),
+        (Transform::LogC3, 0.0, 0.092_809, 1e-5),
+        (Transform::LogC3, 0.18, 0.391_006_8, 1e-5),
+        (Transform::LogC3, 1.0, 0.570_631_6, 1e-5),
+        (Transform::VLog, 0.0, 128.0 / 1023.0, 0.5 / 1023.0),
+        (Transform::VLog, 0.18, 0.423_311_4, 1e-5),
+        (Transform::VLog, 0.9, 602.0 / 1023.0, 0.5 / 1023.0),
+    ] {
+        let got = t.encode(reflectance);
+        assert!(
+            (got - code).abs() <= limit,
+            "{t:?} encode {reflectance}: {got}, not {code}"
+        );
+        // A code error of `limit` is at most 10 times that in light at these points.
+        let back = t.decode(code);
+        assert!(
+            (back - reflectance).abs() <= 10.0 * limit,
+            "{t:?} decode {code}: {back}, not {reflectance}"
+        );
+    }
 }
 
 #[test]
@@ -204,4 +292,29 @@ fn transforms_decode_what_they_encode() {
             );
         }
     }
+}
+
+#[test]
+fn dark_values_use_the_linear_part_of_rec709() {
+    // BT.709: below 0.018 the code value is 4.5 times the light.
+    for t in [
+        Transform::SLog3,
+        Transform::LogC3,
+        Transform::VLog,
+        Transform::CLog3,
+    ] {
+        let out = t.apply(t.encode(0.01));
+        assert!((out - 0.045).abs() < 1e-3, "{t:?} {out}");
+    }
+}
+
+#[test]
+fn built_in_cube_keeps_the_channels_apart() {
+    let t = Transform::SLog3;
+    let c = t.cube(3);
+    let (dark, half) = (t.apply(0.0), t.apply(0.5));
+    // Red changes fastest, then green, then blue.
+    assert_eq!(c.table[1], [half, dark, dark]);
+    assert_eq!(c.table[3], [dark, half, dark]);
+    assert_eq!(c.table[9], [dark, dark, half]);
 }

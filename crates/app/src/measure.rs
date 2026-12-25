@@ -191,7 +191,10 @@ impl RealTools {
         if let Some(d) = duration_s.filter(|d| *d > 2.0) {
             args.extend(["-ss".into(), format!("{:.3}", d / 2.0).into()]);
         }
-        args.extend(["-i".into(), file.into()]);
+        // In the frame that the header gives, so a turned clip has no false bars.
+        args.push("-noautorotate".into());
+        // The first picture track, without cover art.
+        args.extend(["-i".into(), file.into(), "-map".into(), "0:V:0".into()]);
         args.extend(
             [
                 "-an",
@@ -335,6 +338,8 @@ pub fn audio_tracks(media: &MediaInfo) -> Vec<AudioTrack> {
         // Numbered before the filter, as mpv numbers `aid` and as `TrackFacts::of` counts.
         .enumerate()
         .filter_map(|(i, t)| Some((i, t.audio()?)))
+        // A transport stream can have a track whose channels are not known. The graph refuses it.
+        .filter(|(_, a)| a.channels > 0)
         .map(|(i, a)| AudioTrack {
             aid: i as u32 + 1,
             channels: a.channels,
@@ -377,6 +382,8 @@ impl Measure {
         let base = media.container.start_time_secs.unwrap_or(0.0);
         let packet_range = range.map(|(a, b)| (a + base, b + base));
         let work = range.map_or(duration, |(a, b)| Some(b - a));
+        // A range says nothing about the end of the file.
+        let whole = range.is_none().then(|| media.clone());
         let mut threads = Vec::new();
         let has_video = media.video_tracks().next().is_some();
         let ping = move |w: &Option<Wake>| {
@@ -415,7 +422,10 @@ impl Measure {
                     g.packet_running = false;
                     g.active_picture = crop;
                     match r {
-                        Ok(scan) => {
+                        Ok(mut scan) => {
+                            if let Some(media) = &whole {
+                                scan.add_cut_ends(media);
+                            }
                             g.packet_percent = 100.0;
                             g.packets = Some(Ok(Arc::new(scan)));
                         }
@@ -531,6 +541,8 @@ impl Drop for Measure {
 mod tests {
     use super::*;
     use anyplay_probe::{CropRect, parse_ffprobe};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+    use std::time::{Duration, Instant};
 
     /// Header and packets answer at once; the crop step answers with a letterboxed rectangle.
     struct Letterbox;
@@ -596,5 +608,165 @@ mod tests {
         assert_eq!((crop.width, crop.height, crop.x, crop.y), (320, 136, 0, 22));
         // The crop step runs after the packet scan in the same thread: no extra job.
         assert_eq!(measure.job_count(), 1);
+    }
+
+    fn media(streams: &str) -> MediaInfo {
+        parse_ffprobe(&format!(
+            r#"{{"streams":[{streams}],"format":{{"format_name":"mov","duration":"10.0"}}}}"#
+        ))
+        .unwrap()
+    }
+
+    const VIDEO: &str = r#"{"index":0,"codec_type":"video","codec_name":"h264"}"#;
+    const AUDIO: &str = r#"{"index":1,"codec_type":"audio","codec_name":"aac","channels":2,"channel_layout":"stereo"}"#;
+
+    /// Each job reports some progress, then waits for its gate or for the cancel.
+    #[derive(Default)]
+    struct Steps {
+        packets_gate: AtomicBool,
+        loudness_gate: AtomicBool,
+        /// Jobs that ended because of the cancel.
+        cancelled: AtomicUsize,
+    }
+
+    impl Steps {
+        fn wait(&self, gate: &AtomicBool, cancel: &CancelToken) {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !gate.load(SeqCst) && Instant::now() < end {
+                if cancel.is_cancelled() {
+                    self.cancelled.fetch_add(1, SeqCst);
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    impl Tools for Steps {
+        fn header(&self, _: &Path, _: &CancelToken) -> Result<MediaInfo, ProbeError> {
+            Err(ProbeError::Cancelled)
+        }
+        fn packets(
+            &self,
+            _: &Path,
+            _: Option<f64>,
+            _: Option<(f64, f64)>,
+            cancel: &CancelToken,
+            progress: &mut dyn FnMut(u8),
+        ) -> Result<PacketScan, ProbeError> {
+            progress(40);
+            self.wait(&self.packets_gate, cancel);
+            Err(ProbeError::Failed {
+                code: Some(1),
+                stderr: Some("moov atom not found".into()),
+            })
+        }
+        fn loudness(
+            &self,
+            _: &LoudnessJob,
+            cancel: &CancelToken,
+            progress: &mut dyn FnMut(f32),
+        ) -> Result<ScanOutcome, ScanError> {
+            progress(0.5);
+            self.wait(&self.loudness_gate, cancel);
+            Err(ScanError::Failed { last_error: None })
+        }
+    }
+
+    /// ANALYZE with `tools`, and a receiver that gets one message for each wake of the window.
+    fn started(tools: &Arc<Steps>) -> (Measure, Receiver<()>) {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let wake: Wake = Arc::new(move || {
+            let _ = tx.lock().unwrap().send(());
+        });
+        let media = media(&format!("{VIDEO},{AUDIO}"));
+        let file = Path::new("clip.mov");
+        let m = Measure::start(tools.clone(), file, &media, None, None, Some(wake));
+        (m, rx)
+    }
+
+    #[test]
+    fn progress_is_the_mean_of_both_jobs_and_each_step_wakes_the_window() {
+        let tools = Arc::new(Steps::default());
+        let (measure, woken) = started(&tools);
+        let next = |what: &str| {
+            woken
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap_or_else(|_| panic!("no wake: {what}"));
+        };
+        next("the progress of one job");
+        next("the progress of the other job");
+        assert_eq!(measure.view().percent, 45.0);
+        assert!(measure.view().running);
+        tools.packets_gate.store(true, SeqCst);
+        next("the end of the packet scan");
+        let v = measure.view();
+        assert_eq!(v.percent, 75.0, "a job that ended counts as all done");
+        assert!(v.running, "the loudness scan still runs");
+        // The line of the tool, not the wording of the error around it.
+        assert_eq!(v.errors, ["moov atom not found"]);
+        tools.loudness_gate.store(true, SeqCst);
+        next("the end of the loudness scan");
+        let v = measure.view();
+        assert_eq!((v.percent, v.running, v.errors.len()), (100.0, false, 2));
+    }
+
+    #[test]
+    fn cancel_and_drop_stop_both_jobs() {
+        let tools = Arc::new(Steps::default());
+        let (measure, woken) = started(&tools);
+        measure.cancel();
+        // Two steps of progress, then two ends.
+        for _ in 0..4 {
+            woken.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        assert!(!measure.view().running);
+        assert_eq!(tools.cancelled.load(SeqCst), 2);
+
+        let tools = Arc::new(Steps::default());
+        drop(started(&tools).0);
+        assert_eq!(tools.cancelled.load(SeqCst), 2, "the drop waits for both");
+    }
+
+    #[test]
+    fn a_file_with_no_picture_has_no_active_picture_area() {
+        let file = Path::new("clip.wav");
+        let mut m = Measure::start(Arc::new(Letterbox), file, &media(AUDIO), None, None, None);
+        for t in m.threads.drain(..) {
+            t.join().unwrap();
+        }
+        assert_eq!(m.view().active_picture, None);
+    }
+
+    #[test]
+    fn only_a_named_layout_is_a_standard_layout() {
+        let layout = |l: &str| {
+            let m = media(&AUDIO.replace("stereo", l));
+            audio_tracks(&m)[0].standard_layout
+        };
+        assert!(layout("stereo"));
+        assert!(!layout("unknown"));
+        assert!(!layout(""));
+    }
+
+    #[test]
+    fn the_crop_step_reads_gray_frames_from_the_middle() {
+        let args = |d| {
+            RealTools::crop_args(Path::new("clip.mov"), d)
+                .into_iter()
+                .map(|a| a.into_string().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let long = args(Some(10.0));
+        // Before the input, so ffmpeg seeks and does not decode up to the middle.
+        let at = |name: &str| long.iter().position(|a| a == name).unwrap();
+        assert!(at("-ss") < at("-i"), "{long:?}");
+        assert_eq!(long[at("-ss") + 1], "5.000");
+        assert_eq!(long[at("-i") + 1], "clip.mov");
+        assert!(long.iter().any(|a| a.starts_with("format=gray,bbox")));
+        for d in [None, Some(1.0)] {
+            assert!(!args(d).contains(&"-ss".to_owned()), "{d:?}");
+        }
     }
 }

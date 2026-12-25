@@ -369,6 +369,9 @@ fn to_end_readout_shows_runtime_over_the_time_left() {
         "{:?}",
         texts(&h)
     );
+    // 100 s at 29.97 is 2997 frames, so the count is 3 frames short of 100 s.
+    let t = framed(NTSC_30, "", 100.0);
+    assert_eq!(timeline::runtime_text(&t), "00:01:39:27");
     // No duration: nothing to count (the Empty state).
     let h = line(testing::empty(), W1440);
     assert!(texts(&h).is_empty(), "{:?}", texts(&h));
@@ -553,11 +556,7 @@ fn mark_press_goes_to_its_start() {
     h.run();
     h.drag_at(p);
     h.run();
-    assert!(
-        h.state().actions.contains(&Action::SeekTo(30.0)),
-        "{:?}",
-        h.state().actions
-    );
+    assert_eq!(h.state().actions.first(), Some(&Action::SeekTo(30.0)));
     // On the bare track the press seeks to the pointer.
     let mut h = line(
         with_events(vec![event(EventKind::Clip, &[2], 30.0, Some(60.0))]),
@@ -787,11 +786,20 @@ fn drag_on_in_cap_moves_the_point_and_opens_nothing() {
     h.run();
     h.run();
     assert!(field(&h).is_none());
-    assert!(
-        h.state().actions.iter().any(|a| matches!(a, Act::SetIn(_))),
-        "{:?}",
-        h.state().actions
-    );
+    let tr = timeline::track_rect(band_rect(W1440));
+    let moved = f64::from(80.0 / tr.width()) * 120.0;
+    let set = h
+        .state()
+        .actions
+        .iter()
+        .rev()
+        .find_map(|a| match a {
+            Act::SetIn(s) => Some(*s),
+            _ => None,
+        })
+        .expect("no SetIn");
+    // The grab point keeps its place in the cap, so the point moves as far as the pointer.
+    assert!((set - 30.0 - moved).abs() <= 0.04, "IN at {set}");
 }
 
 #[test]
@@ -1085,6 +1093,52 @@ fn timecode_at_does_not_depend_on_the_play_position() {
     let t = framed(25.0, "00:00:00:00", 10.0);
     assert_eq!(timeline::timecode_at(&t, 50.7 / 25.0), "00:00:02:00");
     assert_eq!(timeline::timecode_at(&t, 2.0), "00:00:02:00");
+}
+
+#[test]
+fn timecode_across_midnight_does_not_depend_on_the_play_position() {
+    for (rate, start) in [(25.0, "23:59:00:00"), (NTSC_30, "23:59:00;02")] {
+        let base = framed(rate, start, 120.0);
+        let probes = [0.0, 30.0, 59.0, 70.0, 119.0];
+        let want = probes.map(|s| timeline::timecode_at(&base, s));
+        assert_eq!(want[0], start);
+        assert!(want[3].starts_with("00:00:"), "{want:?}");
+        let ruler = timeline::ruler(&base, timeline::MAX_TICKS);
+        for frame in [0u64, 1500, 1798, 1800, 2997] {
+            let t = on_frame(&base, frame, 0.0);
+            let got = probes.map(|s| timeline::timecode_at(&t, s));
+            assert_eq!(got, want, "{rate} fps, playhead on {frame}");
+            assert_eq!(timeline::ruler(&t, timeline::MAX_TICKS), ruler);
+        }
+    }
+}
+
+#[test]
+fn typed_timecode_across_midnight_sets_the_point() {
+    let r = Range::default();
+    for (rate, start) in [(25.0, "23:59:00:00"), (NTSC_30, "23:59:00;02")] {
+        let base = framed(rate, start, 120.0);
+        for playhead in [0u64, 2500] {
+            let t = on_frame(&base, playhead, 0.0);
+            for frame in [750.0, 2250.0] {
+                let text = timeline::timecode_at(&base, frame / rate);
+                assert_eq!(
+                    parse_point(&t, &r, Point::In, &text),
+                    Ok(Act::SetIn(frame / rate)),
+                    "{text}, playhead on {playhead}"
+                );
+            }
+            let refused = |text: &str| parse_point(&t, &r, Point::In, text);
+            assert_eq!(refused("23:58:10:00"), Err(Refusal::BeforeFile));
+            assert_eq!(refused("00:10:00:00"), Err(Refusal::PastEnd));
+        }
+    }
+    // A file inside one day: an earlier time stays before the file.
+    let t = framed(25.0, "10:00:00:00", 120.0);
+    assert_eq!(
+        parse_point(&t, &r, Point::In, "09:00:00:00"),
+        Err(Refusal::BeforeFile)
+    );
 }
 
 /// A drop-frame timecode that names a number drop frame skips: frames under `drop` at the
@@ -1485,4 +1539,159 @@ fn a_rounded_container_duration_ends_on_the_last_frame() {
     let last = timeline::timecode_at(&t, 99.0 / rate);
     assert_eq!(timeline::frame_timecode_at(&t, 4.171), last);
     assert_eq!(timeline::frame_timecode_at(&t, 9.0), last);
+}
+
+#[test]
+fn typed_time_without_a_timecode_is_file_time() {
+    let mut vm = ranged(None, None);
+    vm.transport.timecode.clear();
+    vm.transport.duration = 7200.0;
+    for rate in [None, Some(25.0)] {
+        vm.transport.frame_rate = rate;
+        let ok = |text: &str| parse_point(&vm.transport, &vm.range, Point::In, text);
+        for (text, seconds) in [
+            ("20", 20.0),
+            ("01:20", 80.0),
+            ("1:02:03", 3723.0),
+            ("20.5", 20.5),
+            ("20.25", 20.25),
+            ("01:20.125", 80.125),
+        ] {
+            match ok(text) {
+                Ok(Act::SetIn(s)) => assert!((s - seconds).abs() < 1e-9, "{text}: {s}"),
+                other => panic!("{text}: {other:?}"),
+            }
+        }
+        for bad in ["", "abc", "1:2:3:4", "20.1234", "100", "-5", "+500", "1::2"] {
+            assert_eq!(ok(bad), Err(Refusal::NotATimecode), "{bad:?}");
+        }
+    }
+}
+
+#[test]
+fn typed_timecode_before_the_file_is_refused() {
+    let vm = ranged(None, None);
+    let (t, r) = (&vm.transport, &vm.range);
+    // The file starts at 01:00:00:05.
+    for point in [Point::In, Point::Out] {
+        assert_eq!(
+            parse_point(t, r, point, "00:59:59:00"),
+            Err(Refusal::BeforeFile),
+            "{point:?}"
+        );
+    }
+    // OUT on the first frame leaves no frame to play.
+    assert_eq!(
+        parse_point(t, r, Point::Out, "01:00:00:05"),
+        Err(Refusal::BeforeFile)
+    );
+}
+
+#[test]
+fn timecode_wraps_at_midnight() {
+    let mut vm = ranged(None, None);
+    vm.transport.timecode = "23:59:50:00".into();
+    vm.transport.position = 0.0;
+    vm.transport.frame_number = Some(0);
+    let at = |s: f64| timeline::timecode_at(&vm.transport, s);
+    assert_eq!(at(9.96), "23:59:59:24");
+    assert_eq!(at(10.0), "00:00:00:00");
+    assert_eq!(at(71.0), "00:01:01:00");
+}
+
+#[test]
+fn ruler_marks_an_approximate_timecode() {
+    let mut t = framed(25.0, "~01:00:00:00", 10.0);
+    let all = ruler_labels(&t);
+    assert!(
+        !all.is_empty() && all.iter().all(|l| l.starts_with('~')),
+        "{all:?}"
+    );
+    t.timecode = "01:00:00:00".into();
+    let all = ruler_labels(&t);
+    assert!(all.iter().all(|l| !l.starts_with('~')), "{all:?}");
+}
+
+/// The boxes of the marks are kept between frames, so new events, a new length and a new track
+/// must each give what a first draw gives.
+#[test]
+fn marks_follow_the_events_and_the_track() {
+    let clips = |n: usize| -> Vec<FaultEvent> {
+        (0..n)
+            .map(|i| event(EventKind::Clip, &[2], 5.0 * i as f64, None))
+            .collect()
+    };
+    let mut h = line(with_events(clips(3)), W1440);
+    let mut same_as_new = |vm: ViewModel, size: [f32; 2]| {
+        h.state_mut().vm = vm.clone();
+        h.set_size(vec2(size[0], size[1]));
+        h.run();
+        let kept = mark_rects(&h, size, theme::LAMP_ERROR);
+        assert!(!kept.is_empty());
+        assert_eq!(kept, mark_rects(&line(vm, size), size, theme::LAMP_ERROR));
+        kept.len()
+    };
+    assert_eq!(same_as_new(with_events(clips(3)), W1440), 3);
+    assert_eq!(same_as_new(with_events(clips(5)), W1440), 5);
+    let mut moved = with_events(clips(5));
+    moved.events[4].start = 100.0;
+    assert_eq!(same_as_new(moved.clone(), W1440), 5);
+    moved.transport.duration = 240.0;
+    assert_eq!(same_as_new(moved.clone(), W1440), 5);
+    assert_eq!(same_as_new(moved, [1280.0, 720.0]), 5);
+}
+
+/// A view with no events draws the marks of the view model, which are kept between frames too.
+#[test]
+fn marks_with_no_events_follow_the_view() {
+    let mark = |seconds| Mark {
+        seconds,
+        level: Level::Warning,
+    };
+    let vm = |seconds: &[f64]| ViewModel {
+        marks: seconds.iter().copied().map(mark).collect(),
+        ..with_events(Vec::new())
+    };
+    let mut h = line(vm(&[5.0]), W1440);
+    h.run();
+    for seconds in [&[5.0][..], &[20.0], &[5.0, 20.0]] {
+        h.state_mut().vm = vm(seconds);
+        h.run();
+        let kept = mark_rects(&h, W1440, theme::LAMP_ERROR);
+        assert_eq!(kept.len(), seconds.len());
+        let new = line(vm(seconds), W1440);
+        assert_eq!(kept, mark_rects(&new, W1440, theme::LAMP_ERROR));
+    }
+}
+
+/// The picture starts 3 s after the sound, so frame 0 is at 3 s.
+#[test]
+fn a_late_picture_counts_from_its_first_frame() {
+    let t = Transport {
+        position: 3.0,
+        first_frame: 3.0,
+        ..framed(25.0, "01:00:00:00", 7.0)
+    };
+    assert_eq!(timeline::timecode_at(&t, 3.0), "01:00:00:00");
+    assert_eq!(timeline::timecode_at(&t, 4.04), "01:00:01:01");
+    assert_eq!(timeline::frame_timecode_at(&t, 7.0), "01:00:03:24");
+    // Nothing is on screen before the first frame.
+    assert_eq!(timeline::timecode_at(&t, 1.0), "01:00:00:00");
+    let r = timeline::ruler(&t, timeline::MAX_TICKS);
+    assert!(!r.majors.is_empty());
+    for (s, _) in &r.majors {
+        assert!(*s >= 3.0, "{:?}", r.majors);
+        let tc = timeline::timecode_at(&t, *s);
+        if r.step >= 1.0 {
+            assert!(tc.ends_with(":00"), "{tc} at {s}");
+        }
+    }
+    let typed = |text: &str| parse_point(&t, &Range::default(), Point::In, text);
+    for text in ["01:00:01:00", "+25", "25f"] {
+        match typed(text) {
+            Ok(Act::SetIn(s)) => assert!((s - 4.0).abs() < 1e-9, "{text}: {s}"),
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+    assert_eq!(typed("00:59:59:00"), Err(Refusal::BeforeFile));
 }

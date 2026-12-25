@@ -428,6 +428,9 @@ fn backward_play_frame_interval_is_even() {
             rate >= MIN_BACK_PICTURES_PER_S,
             "{speed}x backward: {rate:.1} pictures/s"
         );
+        // New pictures alone do not show that the play goes backward.
+        let at = r.h.core.property_f64("time-pos").expect("time-pos");
+        assert!(at < 8.5, "{speed}x backward: from 9 s to {at:.3} s only");
         assert!(
             draws.worst_gap_ms() <= MAX_BACK_GAP_MS,
             "{speed}x backward: worst gap {:.0} ms",
@@ -445,3 +448,110 @@ fn backward_play_frame_interval_is_even() {
 const MIN_BACK_PICTURES_PER_S: f64 = 10.0;
 const MAX_BACK_GAP_MS: f64 = 500.0;
 const MAX_BACK_SPREAD: f64 = 1.2;
+
+/// At 25 fps with the first frame at 0.02 s, 2.045 s is inside the frame that starts at 2.02 s.
+#[test]
+#[ignore = "long"]
+fn a_click_shows_the_frame_under_it_off_the_grid() {
+    let _g = serial();
+    let file = std::env::temp_dir().join(format!("anyplay-off-grid-{}.mp4", std::process::id()));
+    let made = std::process::Command::new(
+        std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+    )
+    .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i"])
+    .arg("testsrc2=size=640x360:rate=25:duration=4")
+    .args(["-f", "lavfi", "-i", "anullsrc=r=48000:d=4"])
+    .args(["-vf", "settb=1/1000,setpts=PTS+0.02/TB"])
+    .args(["-enc_time_base", "1/1000", "-fps_mode", "passthrough"])
+    .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+    .arg(&file)
+    .status()
+    .expect("ffmpeg");
+    assert!(made.success());
+    let mut r = Rig::open(file.to_str().unwrap());
+    r.t.set_first_frame(0.02);
+    let mut picture = |click: Option<f64>, raw: &str| {
+        // Away first, so the picture of the seek before cannot stand in for this one.
+        for click in [Some(3.0), click] {
+            match click {
+                Some(at) => {
+                    let now = r.now();
+                    r.t.seek(&r.h.core, at, now).unwrap();
+                    let end = Instant::now() + Duration::from_secs(10);
+                    while r.t.seeking() && Instant::now() < end {
+                        r.pump();
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
+                None => {
+                    r.h.core.command(&["seek", raw, "absolute+exact"]).unwrap();
+                    let end = Instant::now() + Duration::from_secs(10);
+                    while Instant::now() < end {
+                        r.h.service();
+                        match r.h.core.next_event(Duration::from_millis(5)) {
+                            Some(Event::PlaybackRestart) => break,
+                            _ => continue,
+                        }
+                    }
+                }
+            }
+            r.h.settled_frame();
+        }
+        r.h.pixels().to_vec()
+    };
+    let (this, next) = (picture(None, "2.015"), picture(None, "2.055"));
+    assert!(this != next, "two frames that differ");
+    for (click, want, other) in [(2.045, &this, &next), (2.065, &next, &this)] {
+        let shown = picture(Some(click), "");
+        assert!(shown != **other, "a click at {click} s shows the neighbor");
+        assert!(shown == **want, "a click at {click} s shows another frame");
+    }
+    drop(r);
+    let _ = std::fs::remove_file(&file);
+}
+
+/// Matroska keeps times in whole ms, so the time of a picture can be before the start of its
+/// frame on the grid of the rate.
+#[test]
+#[ignore = "long"]
+fn a_seek_to_the_time_of_a_picture_in_an_mkv_shows_it_again() {
+    let _g = serial();
+    let file = std::env::temp_dir().join(format!("anyplay-ms-times-{}.mkv", std::process::id()));
+    let made = std::process::Command::new(
+        std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+    )
+    .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i"])
+    .arg("testsrc2=size=320x180:rate=30000/1001:duration=3")
+    .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+    .arg(&file)
+    .status()
+    .expect("ffmpeg");
+    assert!(made.success());
+    let mut r = Rig::open(file.to_str().unwrap());
+    let mut land = |t: f64| {
+        let now = r.now();
+        r.t.seek(&r.h.core, t, now).unwrap();
+        r.run_for(Duration::from_millis(150));
+        // On a busy machine the seek can outlast any fixed wait.
+        let end = Instant::now() + Duration::from_secs(10);
+        while r.t.seeking() && Instant::now() < end {
+            r.run_for(Duration::from_millis(20));
+        }
+        assert!(!r.t.seeking(), "the seek to {t} s did not land in 10 s");
+        r.h.settled_frame();
+        r.h.core.property_f64("time-pos").unwrap()
+    };
+    let mut wrong = Vec::new();
+    for n in (1..40).map(f64::from) {
+        let shown = land((n + 0.5) * 1001.0 / 30000.0);
+        // Away first, so the picture that stays cannot stand in for a seek.
+        land(2.5);
+        let again = land(shown);
+        if again != shown {
+            wrong.push((shown, again));
+        }
+    }
+    assert!(wrong.is_empty(), "(shown, after the seek): {wrong:?}");
+    drop(r);
+    let _ = std::fs::remove_file(&file);
+}

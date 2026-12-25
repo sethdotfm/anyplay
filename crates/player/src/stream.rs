@@ -1,9 +1,9 @@
 //! Network streams in mpv (SPEC 5.8). A stream is a live source: no timeline, the low-latency
 //! profile of `LiveRequest`, and a picture on its own clock. Each protocol adds its options:
-//! RTSP its transport and socket timeout, RTMP the listen flag, SRT the stream callback of the
-//! receiver in `srt`. The URL that mpv sees never holds the SRT passphrase.
+//! RTSP its transport and socket timeout (and `Silence`), RTMP its read timeout and the listen flag, SRT the
+//! stream callback of the receiver in `srt`. The URL that mpv sees never holds the SRT passphrase.
 
-use crate::core::{Core, Error};
+use crate::core::{Core, Error, ObserveFormat};
 use crate::events::{EndReason, Event};
 use crate::live::{LiveRequest, Wanted};
 use crate::options::Options;
@@ -20,15 +20,54 @@ pub const CALLER_OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// in `app` takes a `Duration`, so this stands for "none".
 pub const LISTENER_OPEN_TIMEOUT: Duration = Duration::from_secs(365 * 24 * 3600);
 
-/// Socket read timeout for RTSP and RTMP pull, so a dead sender ends the stream and the
+/// Socket read timeout for RTSP and RTMP, so a dead sender ends the stream and the
 /// reconnect starts. Matches `srt::SILENCE`.
 pub const NETWORK_TIMEOUT_S: u32 = 5;
+
+/// More than a picture can be behind.
+const READAHEAD_S: u32 = 3600;
 
 pub fn open_timeout(spec: &StreamSpec) -> Duration {
     if spec.is_listener() {
         LISTENER_OPEN_TIMEOUT
     } else {
         CALLER_OPEN_TIMEOUT
+    }
+}
+
+/// Finds an open RTSP stream with no more data. The socket timeout alone does not end it: FFmpeg
+/// hides the first one, and mpv reads again 10 times after the next, which takes a minute. The
+/// play time stands still when no data comes.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Silence {
+    last: Option<(f64, Instant)>,
+}
+
+impl Silence {
+    /// At its timeout FFmpeg gives out the last picture that it held. So once the time stood
+    /// still for a second, one small step is no new data.
+    const STEP_S: f64 = 0.2;
+
+    /// Call it often with mpv's `time-pos`. True once it stood still for `NETWORK_TIMEOUT_S`.
+    /// The time before the first picture does not count.
+    pub fn update(&mut self, time_pos: Option<f64>, now: Instant) -> bool {
+        let Some((t, since)) = self.last else {
+            self.last = time_pos.map(|p| (p, now));
+            return false;
+        };
+        let still = now.saturating_duration_since(since);
+        let step = if still > Duration::from_secs(1) {
+            Self::STEP_S
+        } else {
+            f64::MIN_POSITIVE
+        };
+        if let Some(p) = time_pos
+            && (p - t).abs() >= step
+        {
+            self.last = Some((p, now));
+            return false;
+        }
+        still >= Duration::from_secs(NETWORK_TIMEOUT_S.into())
     }
 }
 
@@ -67,15 +106,20 @@ impl StreamRequest {
                 spec.player_url()
             }
             Protocol::Rtmp | Protocol::Rtmps => {
+                // Microseconds with no data. mpv ignores `network-timeout` for RTMP.
+                let mut lavf = format!("rw_timeout={}", NETWORK_TIMEOUT_S * 1_000_000);
                 if spec.listen {
-                    // rtmpproto: wait for one publisher, with no deadline (-1).
-                    extra.push(("stream-lavf-o".into(), "listen=1,timeout=-1".into()));
-                } else {
-                    extra.push(("network-timeout".into(), NETWORK_TIMEOUT_S.to_string()));
+                    // rtmpproto: wait for one publisher, with no deadline (-1). `rw_timeout`
+                    // counts only once the publisher is in.
+                    lavf.push_str(",listen=1,timeout=-1");
                 }
+                extra.push(("stream-lavf-o".into(), lavf));
                 spec.player_url()
             }
         };
+        // mpv stops 1 s ahead of the picture and leaves the rest with the network. `CatchUp` then
+        // sees no more than that 1 s, however late the picture is. `demuxer-max-bytes` is the limit.
+        extra.push(("demuxer-readahead-secs".into(), READAHEAD_S.to_string()));
         StreamRequest {
             live: LiveRequest {
                 url,
@@ -108,12 +152,48 @@ impl StreamRequest {
     }
 }
 
-/// Installs what a core needs before it loads a stream: the SRT stream callback.
+/// Installs what a core needs before it loads a stream: the SRT stream callback, and the time
+/// that `CatchUp` reads.
 pub fn prepare(core: &Core, protocol: Protocol) -> Result<(), Error> {
     if protocol == Protocol::Srt {
         stream_cb::install(core, srt::PROTOCOL)?;
     }
-    Ok(())
+    core.watch("demuxer-cache-time", ObserveFormat::Double)
+}
+
+/// Brings a late picture back to live. With `video-latency-hacks` mpv holds one frame only, so it
+/// does not know how long a frame of a stream lasts and never drops one: a window that draws
+/// slowly or not at all gets each frame later than the one before. While the picture is late, mpv
+/// holds two frames and drops the late ones. The sound and the packets are not touched.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CatchUp {
+    on: bool,
+}
+
+impl CatchUp {
+    const LATE_S: f64 = 1.0;
+    const LIVE_S: f64 = 0.5;
+
+    /// `behind` is how far the picture is behind, in seconds. Returns the new state on a change.
+    fn step(&mut self, behind: f64) -> Option<bool> {
+        let on = behind > if self.on { Self::LIVE_S } else { Self::LATE_S };
+        (on != std::mem::replace(&mut self.on, on)).then_some(on)
+    }
+
+    /// Call it often, also while the window is hidden. The core must watch `time-pos` and
+    /// `audio-pts`.
+    pub fn update(&mut self, core: &Core) {
+        // The sound is the measure, so data that the network brings late is not a late picture.
+        let live = core
+            .watched_f64("audio-pts")
+            .or_else(|| core.watched_f64("demuxer-cache-time"));
+        let (Some(live), Some(shown)) = (live, core.watched_f64("time-pos")) else {
+            return;
+        };
+        if let Some(on) = self.step(live - shown) {
+            let _ = core.set_property("video-latency-hacks", if on { "no" } else { "yes" });
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -129,6 +209,9 @@ pub enum StreamEvent {
 pub struct StreamSession {
     core: Option<Core>,
     srt: Option<SrtReceiver>,
+    /// Only for RTSP: the other protocols end by themselves.
+    silence: Option<Silence>,
+    catch_up: CatchUp,
     deadline: Instant,
     open: bool,
     ended: bool,
@@ -162,11 +245,17 @@ impl StreamSession {
         };
         let core = Core::create(&options).map_err(|e| e.to_string())?;
         prepare(&core, spec.protocol).map_err(|e| e.to_string())?;
+        for name in ["time-pos", "audio-pts"] {
+            core.watch(name, ObserveFormat::Double)
+                .map_err(|e| e.to_string())?;
+        }
         core.load_url(&request.live.url)
             .map_err(|e| e.to_string())?;
         Ok(StreamSession {
             core: Some(core),
             srt,
+            silence: (spec.protocol == Protocol::Rtsp).then(Silence::default),
+            catch_up: CatchUp::default(),
             deadline: Instant::now() + request.open_timeout(),
             open: false,
             ended: false,
@@ -212,6 +301,19 @@ impl StreamSession {
                 }
                 _ => {}
             }
+        }
+        if self.open && !self.ended {
+            self.catch_up.update(core);
+        }
+        if self.open
+            && !self.ended
+            && let Some(silence) = self.silence.as_mut()
+            && silence.update(core.watched_f64("time-pos"), Instant::now())
+        {
+            self.ended = true;
+            out.push(StreamEvent::Ended {
+                reason: "no data".into(),
+            });
         }
         if !self.open && !self.ended && Instant::now() >= self.deadline {
             self.ended = true;
@@ -294,16 +396,60 @@ mod tests {
     }
 
     #[test]
+    fn a_play_time_that_stands_still_for_5_s_is_silence() {
+        let t0 = Instant::now();
+        let at = |s: f64| t0 + Duration::from_secs_f64(s);
+        let mut s = Silence::default();
+        // No picture yet: the open has its own deadline.
+        assert!(!s.update(None, at(0.0)));
+        assert!(!s.update(None, at(60.0)));
+        assert!(!s.update(Some(0.5), at(61.0)));
+        assert!(!s.update(Some(0.54), at(61.04)));
+        assert!(!s.update(Some(0.54), at(65.5)));
+        // Data comes again in time, one picture after the other, and the count starts again.
+        for i in 1..=10 {
+            let t = f64::from(i) * 0.04;
+            assert!(!s.update(Some(0.54 + t), at(65.5 + t)), "{t}");
+        }
+        assert!(!s.update(None, at(70.8)), "no value is no new data");
+        // The picture that FFmpeg held back is not new data.
+        assert!(!s.update(Some(0.98), at(70.85)));
+        assert!(s.update(Some(0.98), at(70.91)));
+    }
+
+    #[test]
+    fn a_stream_reads_all_that_the_network_has() {
+        for url in ["srt://h:1", "rtsp://h/live", "rtmp://h/live/key"] {
+            let o = StreamRequest::new(&spec(url), Some("anyplay-srt://7")).options();
+            let ahead: f64 = get(&o, "demuxer-readahead-secs").unwrap().parse().unwrap();
+            assert!(ahead > 60.0 * CatchUp::LATE_S, "{url}: {ahead}");
+        }
+    }
+
+    #[test]
+    fn the_catch_up_starts_late_and_ends_near_live() {
+        let mut c = CatchUp::default();
+        assert_eq!(c.step(-0.3), None);
+        assert_eq!(c.step(0.9), None, "a small delay is no reason to drop");
+        assert_eq!(c.step(1.1), Some(true));
+        assert_eq!(c.step(0.7), None);
+        assert_eq!(c.step(0.4), Some(false));
+        assert_eq!(c.step(0.7), None);
+    }
+
+    #[test]
     fn rtmp_listen_waits_with_no_deadline() {
         let r = StreamRequest::new(&spec("rtmp://0.0.0.0:1935/live"), None);
         assert_eq!(
             get(&r.options(), "stream-lavf-o"),
-            Some("listen=1,timeout=-1")
+            Some("rw_timeout=5000000,listen=1,timeout=-1")
         );
         assert!(r.listener);
         assert_eq!(r.open_timeout(), LISTENER_OPEN_TIMEOUT);
         let r = StreamRequest::new(&spec("rtmp://h/live/key"), None);
-        assert_eq!(get(&r.options(), "network-timeout"), Some("5"));
-        assert_eq!(get(&r.options(), "stream-lavf-o"), None);
+        assert_eq!(
+            get(&r.options(), "stream-lavf-o"),
+            Some("rw_timeout=5000000")
+        );
     }
 }

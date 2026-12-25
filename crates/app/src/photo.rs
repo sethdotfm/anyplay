@@ -4,7 +4,7 @@
 use crate::measure::Wake;
 use anyplay_photo::{PhotoError, PhotoFacts};
 use anyplay_ui::labels;
-use anyplay_ui::model::{FactCell, FactId, FactStrip, FactValue, Field, MetaGroup, Row};
+use anyplay_ui::model::{FactCell, FactId, FactStrip, FactTag, FactValue, Field, MetaGroup, Row};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
@@ -18,7 +18,7 @@ pub fn system_reader() -> PhotoReader {
 }
 
 /// The header read of a photo, in place of the ffprobe header probe. LibRaw and libheif read
-/// the header only; dropping this waits for the read to end.
+/// the header only. Nothing can stop a read, so the owner hands `into_thread` to the release.
 pub struct PhotoHeader {
     rx: Receiver<Result<PhotoFacts, String>>,
     thread: Option<JoinHandle<()>>,
@@ -42,13 +42,10 @@ impl PhotoHeader {
     pub fn poll(&mut self) -> Option<Result<PhotoFacts, String>> {
         self.rx.try_recv().ok()
     }
-}
 
-impl Drop for PhotoHeader {
-    fn drop(&mut self) {
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
+    /// The thread that holds the file until its read ends.
+    pub fn into_thread(self) -> Option<JoinHandle<()>> {
+        self.thread
     }
 }
 
@@ -119,7 +116,16 @@ pub fn fact_strip(f: &PhotoFacts) -> FactStrip {
             cell(FactId::FrameSize, text(anyplay_photo::size_text(w, h))),
             cell(FactId::FrameRate, FactValue::NoHeader),
             cell(FactId::Scan, FactValue::NoHeader),
-            cell(FactId::Color, text(f.color.text())),
+            FactCell {
+                id: FactId::Color,
+                value: text(f.color.text()),
+                tags: f
+                    .color
+                    .assumed
+                    .then(|| FactTag::new(labels::ASSUMED))
+                    .into_iter()
+                    .collect(),
+            },
             cell(FactId::Audio, text(labels::NO_AUDIO.to_owned())),
             cell(FactId::Duration, text(labels::STILL.to_owned())),
             cell(FactId::BitRate, FactValue::NoHeader),

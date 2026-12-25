@@ -35,6 +35,7 @@ fn main() {
             &["libmpv.dylib"],
         ),
         "windows" => ("windows-x64", &["mpv.lib"]),
+        "linux" if arch == "x86_64" => ("linux-x64", &["libmpv.so"]),
         _ => ("", &["libmpv.so"]),
     };
     if !platform.is_empty() {
