@@ -826,7 +826,7 @@ A file or live input with no audio is not a fault. The meter area shows the grey
 
 A read error during playback puts the session in Failed and runs the release steps, so the file handle is free even after an error. mpv takes a read error as the end of the file. So when a forward play stops or wraps before its end, or mpv reports a read fault, AnyPlay reads up to 16 MiB of the file from the place where play stopped, on its own thread. An error gives CANNOT READ FILE. A file that reads stays open: it is cut or damaged.
 
-### 9.1 Crash log
+### 9.2 Crash log
 
 A crash shows nothing in the window: the process is gone. It leaves files that the operator can send with the report. The settings sheet has no control for this.
 
@@ -931,7 +931,7 @@ UHD 60 fps 10-bit HEVC with software decode can drop frames on the reference mac
 
 ### 13.1 Where the settings live
 
-AnyPlay keeps one settings file, `settings.json`, and a `LUTs` folder beside it. It looks for their folder in this order (ADR 0014):
+AnyPlay keeps one settings file, `settings.json`, and a `LUTs` folder beside it. It looks for their folder in this order (ADR 0015):
 
 1. `ANYPLAY_CONFIG_DIR`, for tests.
 2. A folder named `AnyPlay Data` beside the app (beside `AnyPlay.app` on macOS, beside `AnyPlay.exe` on Windows), or one folder up from there. The operator makes this folder, by hand or with MAKE PORTABLE (section 7.12); AnyPlay never makes it without a press. With it, a copy of AnyPlay on a USB drive or a share keeps its own settings and LUTs. On macOS the app must not be translocated, so step 2 of the packaged-app check (remove the quarantine flag) comes first.
@@ -998,7 +998,7 @@ Each line gives the assumption that the spec uses until someone answers.
 4. Windows tester. Unknown. Until someone is named, the Windows GUI is unverified and the release notes must say so.
 5. Distribution. Assumed: a zip on the internal file share (and an MSI beside the Windows zip), no signing. macOS Gatekeeper will block a downloaded ad-hoc app until the operator clears the quarantine flag, and Windows SmartScreen can warn about the unsigned MSI and exe. The verification checklist gives the steps. Is that acceptable for operators?
 6. Play on open. Assumed: off, so that a file never makes sound before the operator presses PLAY.
-7. Settings location. Answered: the OS config folder, or `AnyPlay Data` beside the app or one folder up when the operator makes it (section 13.1, ADR 0014). Crash logs stay in the OS folder.
+7. Settings location. Answered: the OS config folder, or `AnyPlay Data` beside the app or one folder up when the operator makes it (section 13.1, ADR 0015). Crash logs stay in the OS folder.
 8. STE review. Assumed: the label table in section 7.13 is enough for the build, and one person checks it against the ASD-STE100 dictionary before release. Who?
 9. Design gaps. Section 7.14 lists seven places where this spec needs something that DESIGN.md and the mock do not show or define differently. Assumed: the "build as" column.
 10. More than one file in a drop. Assumed: the first file opens and the others are ignored with a message.
