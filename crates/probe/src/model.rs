@@ -91,7 +91,7 @@ pub struct TimecodeTrack {
     pub timecode: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct VideoInfo {
     pub width: Option<u32>,
     pub height: Option<u32>,
