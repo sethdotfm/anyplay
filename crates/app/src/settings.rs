@@ -1087,15 +1087,14 @@ impl Persist {
         };
         let state = if store.path().parent() == Some(target) {
             PortableState::On
-        } else if self.portable_error.is_some() {
-            PortableState::Failed
+        } else if let Some(reason) = &self.portable_error {
+            PortableState::Failed(reason.clone())
         } else {
             PortableState::Off
         };
         PortableView {
             state,
             folder: target.display().to_string(),
-            reason: self.portable_error.clone().unwrap_or_default(),
         }
     }
 

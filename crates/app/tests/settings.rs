@@ -1320,14 +1320,13 @@ fn make_portable_failure_gives_its_reason() {
     std::fs::write(&blocked, "").unwrap();
     let (p, memory) = Persist::new(Some(Store::new(old.join(FILE_NAME))));
     let mut p = p.with_portable(Some(blocked.clone()));
-    assert_eq!(p.portable_view().reason, "");
     let error = p.make_portable(&memory).unwrap_err().to_string();
     assert!(!error.is_empty());
-    assert_eq!(p.portable_view().reason, error);
+    assert_eq!(p.portable_view().state, PortableState::Failed(error));
     // The next press can work.
     std::fs::remove_file(&blocked).unwrap();
     p.make_portable(&memory).unwrap();
-    assert_eq!(p.portable_view().reason, "");
+    assert_eq!(p.portable_view().state, PortableState::On);
 }
 
 #[test]
@@ -1343,7 +1342,7 @@ fn make_portable_failure_keeps_the_old_folder() {
     let (p, memory) = Persist::new(Some(Store::new(old.join(FILE_NAME))));
     let mut p = p.with_portable(Some(blocked.clone()));
     assert!(p.make_portable(&memory).is_err());
-    assert_eq!(p.portable_view().state, PortableState::Failed);
+    assert!(matches!(p.portable_view().state, PortableState::Failed(_)));
     assert_eq!(p.luts_dir(), Some(old.join(LUTS_DIR)));
     std::fs::remove_file(&blocked).unwrap();
 

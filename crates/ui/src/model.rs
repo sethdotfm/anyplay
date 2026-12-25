@@ -1587,19 +1587,18 @@ pub struct PortableView {
     pub state: PortableState,
     /// The path of the portable folder, in use or to make.
     pub folder: String,
-    /// Why the last press failed, in the words of the system.
-    pub reason: String,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum PortableState {
     /// No row: a test folder rules, or nothing is saved.
     #[default]
     Hidden,
     Off,
     On,
-    /// The folder could not be made. The old folder stays in use.
-    Failed,
+    /// The folder could not be made, with the reason in the words of the system. The old folder
+    /// stays in use.
+    Failed(String),
 }
 
 /// What the picture on screen does with the LUT, from what mpv did.
