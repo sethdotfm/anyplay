@@ -4,15 +4,16 @@
 
 - **All of the run is in the integration branch**, except what waits for you below. #291 merged at 17:18 UTC, 18 minutes after the deadline for the report, because macOS runners were late. All its checks were green: the long group on macOS (308 passed, 0 failed) and Windows (292 passed, 0 failed), and both packages.
 - **#313** is the draft into `main`, with the label `long`. Its own checks were green on d68b03c (20:14 UTC, run 51632865061): the fast group on macOS, Windows and Linux, the long group on macOS (308 passed, 0 failed) and Windows (292 passed, 0 failed), and both packages. The macOS jobs waited up to three hours for a runner and I started them again; no test failed. GitHub can still show cancelled jobs from older runs of the same commit. Nothing is in `main`.
-- **After the run**, the owner decided #199: COLOR CORRECTION is removed (#315, merged as 94c94fb). On that commit the long group of #313 on macOS had 305 passed and 2 failed (run 51681176219); Windows (291 passed, 0 failed) and both packages were good. `a_late_picture_starts_at_frame_0` was a real fault: in a file whose picture starts late, FRAME and the ruler could be one frame off until ANALYZE. It is corrected in 402 (#316, merged as 6c236d5). `scrub_4k_worst_step_within_budget` was too slow (377 ms, budget 200 ms), as at times before the run; it is not changed. All checks of #313 run again on 6c236d5. The package below is from before both changes, so it still shows the setting.
+- **After the run**, the owner decided #199: COLOR CORRECTION is removed (#315, merged as 94c94fb). On that commit the long group of #313 on macOS had 305 passed and 2 failed (run 51681176219); Windows (291 passed, 0 failed) and both packages were good. `a_late_picture_starts_at_frame_0` was a real fault: in a file whose picture starts late, FRAME and the ruler could be one frame off until ANALYZE. It is corrected in 402 (#316, merged as 6c236d5). `scrub_4k_worst_step_within_budget` was too slow (377 ms, budget 200 ms), as at times before the run; it is not changed. On 6c236d5 (run 51710085124) Windows had 293 passed, 0 failed, and both packages are good. On macOS both tests above passed, and one other failed (306 passed, 1 failed): `window_keeps_drawing_after_first_frame_with_16_channels` saw no picture in 3.5 s. The time to the first picture is the same with and without 402 on Linux under load (24 opens each), so 402 is probably not the cause. A busy runner is likely, not proven. The repeat of that group never started, because the CI cache dropped the macOS libraries. 403 (#328) corrects that, and all checks of #313 run again on it.
+- **The work goes on in `integration/feedback-2026-12-24`**, which holds the code of this run up to 402. #318 is the review guide for both.
 
 ## Get the Mac package
 
 ```bash
-gh run download 51632865061 --repo sethdotfm/anyplay --name AnyPlay-macos-arm64 --dir ~/Downloads/anyplay-overnight
+gh run download 51710085124 --repo sethdotfm/anyplay --name AnyPlay-macos-arm64 --dir ~/Downloads/anyplay-overnight
 ```
 
-The Windows package is `AnyPlay-windows-x64` in the same run. GitHub keeps both for 14 days. I did not open either package: this session cannot download them. They are from #313, the integration branch at d68b03c.
+The Windows package is `AnyPlay-windows-x64` in the same run. GitHub keeps both for 14 days. I did not open either package: this session cannot download them. They are from #313, the integration branch at 6c236d5: without COLOR CORRECTION and with 402.
 
 ## Try first
 
