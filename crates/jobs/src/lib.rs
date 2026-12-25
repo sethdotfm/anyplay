@@ -327,14 +327,14 @@ pub fn run_job(
     })
 }
 
-/// Calls `f` for each line (`\n` or `\r\n` ended, lossy UTF-8) until EOF, a read error, or `f` returns false.
-/// A final line without a newline counts. Lines over `MAX_LINE` bytes are cut.
 /// Windows tools and cmd scripts leave trailing spaces and CR on a line.
 fn stderr_line(line: &str) -> Option<String> {
     let line = line.trim_end();
     (!line.trim_start().is_empty()).then(|| line.to_string())
 }
 
+/// Calls `f` for each line (`\n` or `\r\n` ended, lossy UTF-8) until EOF, a read error, or `f` returns false.
+/// A final line without a newline counts. Lines over `max` bytes are cut.
 fn read_lines(mut reader: impl Read, max: usize, mut f: impl FnMut(String) -> bool) {
     let mut chunk = [0u8; 8192];
     let mut line: Vec<u8> = Vec::new();

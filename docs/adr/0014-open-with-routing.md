@@ -26,7 +26,7 @@ On macOS, `crates/app/src/open_with.rs` sets an `NSAppleEventManager` handler fo
 A window routes files from the OS by its state:
 
 - An Empty window opens the first file in place. A cold start is Empty, so the file opens in the window that the launch made.
-- A window in any other state (a file, a failed file, a camera or a stream) sends the file to a new window, the same as OPEN IN NEW WINDOW. A file from Finder never replaces what the operator has open.
+- A window in any other state (a file, a failed file, a camera or a stream) sends the file to a new window, the same as OPEN NEW WINDOW. A file from Finder never replaces what the operator has open.
 - More files in one event each get a new window, because the command line takes one path.
 
 ## Consequences

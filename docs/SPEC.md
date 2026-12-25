@@ -55,7 +55,7 @@ Open on a window that already has a session closes that session first.
 
 The operator opens a file with OPEN, with a drop on the window, or with a path on the command line (`anyplay <path>`).
 
-The operator can also right-click a file in Finder or Explorer and select Open With, then AnyPlay (section 13 and ADR 0014). An Empty window, which is also the window of a cold start, opens the file in place. A window in any other state sends the file to a new window, as OPEN IN NEW WINDOW does, so a file from Finder or Explorer never replaces what the operator has open.
+The operator can also right-click a file in Finder or Explorer and select Open With, then AnyPlay (section 13 and ADR 0014). An Empty window, which is also the window of a cold start, opens the file in place. A window in any other state sends the file to a new window, as OPEN NEW WINDOW does, so a file from Finder or Explorer never replaces what the operator has open.
 
 On open, AnyPlay does two things in parallel and nothing else.
 
@@ -282,7 +282,7 @@ The scale goes from 0 to -60 dBFS with marks at 0, -6, -12, -20, -30, -40 and -6
 
 ### 6.4 Meter source
 
-The meters read from the audio tap inside mpv's audio path (ADR 0004). All audio tracks merge into one stream, a measuring stage writes sample peak and RMS for each channel and loudness for each qualifying track to a pipe, and a later stage builds the outputs from the monitor pair, solo and mute. Each value carries its time. AnyPlay shows a value when mpv's audio position reaches that time, so the meters match what the operator hears. No value between two screen frames is lost: a peak that falls between frames still moves the peak hold and the CLIP badge. A pause and the end of the file keep the meters and the four loudness cells as they are. A seek while paused shows the levels of the new place. When the sound of a file ends before its picture, momentary loudness shows no value after 0.6 s and short-term loudness after 3.2 s, and the other two cells stay.
+The meters read from the audio tap inside mpv's audio path (ADR 0004). All audio tracks merge into one stream, a measuring stage writes sample peak and RMS for each channel and loudness for each qualifying track to a UDP socket on the loopback address, and a later stage builds the outputs from the monitor pair, solo and mute. Each value carries its time. AnyPlay shows a value when mpv's audio position reaches that time, so the meters match what the operator hears. No value between two screen frames is lost: a peak that falls between frames still moves the peak hold and the CLIP badge. A pause and the end of the file keep the meters and the four loudness cells as they are. A seek while paused shows the levels of the new place. When the sound of a file ends before its picture, momentary loudness shows no value after 0.6 s and short-term loudness after 3.2 s, and the other two cells stay.
 
 If mpv has no audio output device, playback continues with a null output, the meters work, and the fault strip shows the caution "NO AUDIO OUTPUT".
 
@@ -496,7 +496,7 @@ While a file hovers over the window, an opaque overlay covers the window.
 
 "OPEN NEW WINDOW" starts a second AnyPlay process with the path. The two windows share nothing (ADR 0007).
 
-If the drop has more than one file, AnyPlay uses the first and the top bar shows the caution notice "ONE FILE ONLY" for 10 s. There is no playlist and AnyPlay registers no file associations.
+If the drop has more than one file, AnyPlay uses the first and the top bar shows the caution notice "ONE FILE ONLY" for 10 s. There is no playlist. AnyPlay is never the default app for a file type, and the Open With entries are in section 13.
 
 ### 7.11 CAMERA panel and live input bar
 
@@ -659,7 +659,7 @@ A video track has alpha when the header probe gives a pixel format with an alpha
 - The CODEC cell of the fact strip shows the tag "ALPHA" (7.9).
 - The picture has no badge: the tag in the fact strip is the only sign of alpha, so nothing on the picture looks like a button.
 - The ALPHA VIEW switch shows in the top bar, at the right, before SETTINGS and FULLSCREEN. The name and the summary give up the width that it takes. It has three positions, FILL, KEY and SPLIT, and the chosen one is latched. A press on a position goes there. It is hidden for a track without alpha and for a picture with error text.
-- The A key goes to the next position from anywhere. It waits while the settings sheet or the drop overlay is open. Fullscreen hides the top bar, so there the A key shows a short notice that names the new view (`ALPHA VIEW: KEY`) for 2 s, centered just above the transport band.
+- The A key goes to the next position from anywhere. It waits while the settings panel or the drop overlay is open. Fullscreen hides the top bar, so there the A key shows a short notice that names the new view (`ALPHA VIEW: KEY`) for 2 s, centered just above the transport band.
 
 | View | Picture |
 | --- | --- |
@@ -826,9 +826,9 @@ A file or live input with no audio is not a fault. The meter area shows the grey
 
 A read error during playback puts the session in Failed and runs the release steps, so the file handle is free even after an error. mpv takes a read error as the end of the file. So when a forward play stops or wraps before its end, or mpv reports a read fault, AnyPlay reads up to 16 MiB of the file from the place where play stopped, on its own thread. An error gives CANNOT READ FILE. A file that reads stays open: it is cut or damaged.
 
-### 9.1 Crash log
+### 9.2 Crash log
 
-A crash shows nothing in the window: the process is gone. It leaves files that the operator can send with the report. The settings sheet has no control for this.
+A crash shows nothing in the window: the process is gone. It leaves files that the operator can send with the report. The settings panel has no control for this.
 
 | OS | Folder |
 | --- | --- |
@@ -845,7 +845,7 @@ A crash shows nothing in the window: the process is gone. It leaves files that t
 ### 10.1 What a session owns
 
 - one mpv core and its render context
-- one tap pipe and one reader thread
+- the loopback UDP sockets of the audio tap, each with a reader thread
 - for an SRT stream, one receiver thread and its socket
 - zero to two job child processes
 - the header probe child process, for at most 5 seconds
@@ -857,8 +857,8 @@ Close, open-over, window close, device loss and read error all run the same step
 
 1. Kill every child process of the session and wait for each to exit.
 2. Tell mpv to stop. Free the render context on the GL thread.
-3. Destroy the mpv core. This closes the file handles and the write end of the tap pipe.
-4. The reader thread sees end of stream and ends. Remove the pipe.
+3. Destroy the mpv core. This closes the file handles and ends the tap.
+4. Stop the reader threads of the tap and close their sockets.
 5. Drop probe and job results.
 
 The UI shows the Empty state as soon as step 1 starts. Steps 3 and 4 run on a release thread so that a slow share cannot freeze the window. The SRT receiver of a stream is told to stop before step 2, and its thread is joined on the release thread, because a connect can take 3 s. The header read of a photo and the read check of section 9.1 cannot be stopped, so they end on their own threads, and the window does not wait for them. At window close, the process waits up to 2 seconds for these threads, then exits.
@@ -877,7 +877,7 @@ The test `release_loop` (ticket 049) checks every row except the crash row, whic
 
 ## 11. Performance budgets
 
-Reference machine: an M-series MacBook, local SSD. `cargo xtask bench` measures these (ticket 050). Windows numbers come from CI runners and are recorded, not gated.
+Reference machine: an M-series MacBook, local SSD. `cargo xtask bench` measures these on that machine (ticket 050), except the rows that name a test or a check by hand, and three more. The header probe has the long test `header_probe_large_file`. The meter delay has `tap_alignment_under_50ms`, which needs an audio device. The 150 ms of the 1080p H.264 scrub has no measurement yet. No CI job runs `bench`. CI runs the long tests and the package size check, on macOS and Windows.
 
 | Item | Budget |
 | --- | --- |
@@ -931,7 +931,7 @@ UHD 60 fps 10-bit HEVC with software decode can drop frames on the reference mac
 
 ### 13.1 Where the settings live
 
-AnyPlay keeps one settings file, `settings.json`, and a `LUTs` folder beside it. It looks for their folder in this order (ADR 0014):
+AnyPlay keeps one settings file, `settings.json`, and a `LUTs` folder beside it. It looks for their folder in this order (ADR 0015):
 
 1. `ANYPLAY_CONFIG_DIR`, for tests.
 2. A folder named `AnyPlay Data` beside the app (beside `AnyPlay.app` on macOS, beside `AnyPlay.exe` on Windows), or one folder up from there. The operator makes this folder, by hand or with MAKE PORTABLE (section 7.12); AnyPlay never makes it without a press. With it, a copy of AnyPlay on a USB drive or a share keeps its own settings and LUTs. On macOS the app must not be translocated, so step 2 of the packaged-app check (remove the quarantine flag) comes first.
@@ -967,7 +967,7 @@ The crash logs stay in the OS folder of section 9 in every case. The settings fi
 | Packaged app | Camera and microphone permission, launch from Finder, size | By hand on macOS (ticket 054) |
 | Windows package | Folder layout, every import resolves, `--version` and the bundled ffprobe from another path with a clean `PATH`, the start box when `runtime\` is gone, MSI install, upgrade and uninstall for the current user | Long group, Windows CI. The step that opens a picture reports a skip on a runner with no GL context |
 
-Windows statement: the dev machine is a Mac. CI is the only Windows evidence, and CI runners have no GPU and no camera. On Windows, the logic, the player without a window, the release loop and the package (zip and MSI) are tested. The window, the mpv picture in the GL context, drag and drop, the named pipe under a real audio device, and cameras are unverified until a person runs the checklist in `docs/VERIFICATION.md` on a Windows PC.
+Windows statement: the dev machine is a Mac. CI is the only Windows evidence, and CI runners have no GPU and no camera. On Windows, the logic, the player without a window, the release loop and the package (zip and MSI) are tested. The window, the mpv picture in the GL context, drag and drop, the meters with a real audio device, and cameras are unverified until a person runs the checklist in `docs/VERIFICATION.md` on a Windows PC.
 
 Test media is generated by `cargo xtask gen-media` and is not in git (ADR 0010). The set: a sine at a known dBFS, 16 mono tracks with one silent, clipped audio, a 5.1 track, files with missing colour tags and with wrong colour tags, a VFR file, AVI, ProRes, 10-bit HEVC with HDR side data, MXF, drop-frame timecode, and a truncated file.
 
@@ -980,7 +980,7 @@ Test media is generated by `cargo xtask gen-media` and is not in git (ADR 0010).
 - Code signing, notarisation, a macOS installer, auto-update. The Windows MSI is in v1 and is not signed.
 - Playlists.
 - Vendor binary metadata.
-- HDR output, waveform monitor, vectorscope, histogram.
+- HDR output.
 - Codecs outside section 2 (AV1, MPEG-2 and others).
 - Image sequences.
 - Network streams other than SRT, RTSP, RTMP and RTMPS (for example HLS and DASH; NDI is section 5.7), and RTSP or RTMP sign-in other than a user and password in the URL.
@@ -998,7 +998,7 @@ Each line gives the assumption that the spec uses until someone answers.
 4. Windows tester. Unknown. Until someone is named, the Windows GUI is unverified and the release notes must say so.
 5. Distribution. Assumed: a zip on the internal file share (and an MSI beside the Windows zip), no signing. macOS Gatekeeper will block a downloaded ad-hoc app until the operator clears the quarantine flag, and Windows SmartScreen can warn about the unsigned MSI and exe. The verification checklist gives the steps. Is that acceptable for operators?
 6. Play on open. Assumed: off, so that a file never makes sound before the operator presses PLAY.
-7. Settings location. Answered: the OS config folder, or `AnyPlay Data` beside the app or one folder up when the operator makes it (section 13.1, ADR 0014). Crash logs stay in the OS folder.
+7. Settings location. Answered: the OS config folder, or `AnyPlay Data` beside the app or one folder up when the operator makes it (section 13.1, ADR 0015). Crash logs stay in the OS folder.
 8. STE review. Assumed: the label table in section 7.13 is enough for the build, and one person checks it against the ASD-STE100 dictionary before release. Who?
 9. Design gaps. Section 7.14 lists seven places where this spec needs something that DESIGN.md and the mock do not show or define differently. Assumed: the "build as" column.
 10. More than one file in a drop. Assumed: the first file opens and the others are ignored with a message.

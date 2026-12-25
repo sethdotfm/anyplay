@@ -16,8 +16,8 @@
 use crate::deps::pe;
 use crate::docs;
 use crate::package::{
-    dir_size, open_with_extensions, run_checked, run_output, size_verdict, summary, target_dir,
-    version, workspace_root, write_notices,
+    BUILD_ARGS, dir_size, open_with_extensions, run_checked, run_output, size_verdict, summary,
+    target_dir, version, workspace_root, write_notices,
 };
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -842,7 +842,8 @@ fn build_release(res: &Path, msvc: &Path) -> Result<PathBuf, String> {
     // `--target` keeps these flags off the build scripts.
     run_checked(
         Command::new(cargo)
-            .args(["build", "--release", "-p", "anyplay", "--target", TARGET])
+            .args(BUILD_ARGS)
+            .args(["--target", TARGET])
             .env("CARGO_ENCODED_RUSTFLAGS", rustflags(res))
             .env_remove("RUSTFLAGS")
             .envs(build_env(msvc))

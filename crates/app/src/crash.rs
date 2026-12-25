@@ -1,4 +1,4 @@
-//! The crash log (SPEC 9.1): a text log for a panic, a minidump for a native crash on Windows,
+//! The crash log (SPEC 9.2): a text log for a panic, a minidump for a native crash on Windows,
 //! and the place of the mpv log.
 
 use anyplay_player::Options;

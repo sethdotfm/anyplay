@@ -150,7 +150,7 @@ jobs:
           echo "long=$long" >> "$GITHUB_OUTPUT"
 
   # Native deps. Each platform builds once per change to deps/ and caches the result; the long
-  # and package jobs restore it. deps/versions.toml has no pinned sha256 for the prebuilt
+  # and package jobs get it as an artifact of the run. deps/versions.toml has no pinned sha256 for the prebuilt
   # archives yet, so macOS builds from source here (`cargo xtask deps` decides) and Windows is
   # cross-built on Linux as in deps.yml.
   deps-macos:
@@ -165,7 +165,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: target/deps/macos-arm64
-          key: native-macos-arm64-${{ hashFiles('deps/**') }}
+          key: native-macos-arm64-${{ hashFiles('deps/**', 'crates/aja/shim/**') }}
       - name: Build tools
         if: steps.cache.outputs.cache-hit != 'true'
         run: brew install meson ninja
@@ -175,6 +175,14 @@ jobs:
       - name: Fetch or build the deps
         if: steps.cache.outputs.cache-hit != 'true'
         run: cargo xtask deps
+      # The cache can lose the entry before the next jobs start. The tar keeps the links and modes.
+      - name: Pack the deps
+        run: tar -czf target/deps-macos-arm64.tgz -C target/deps macos-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deps-macos-arm64
+          path: target/deps-macos-arm64.tgz
+          if-no-files-found: error
 
   deps-windows:
     name: native deps (Windows x64, cross-built)
@@ -229,12 +237,12 @@ jobs:
           key: long-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             long-${{ runner.os }}-
-      - name: Restore the native deps
-        uses: actions/cache/restore@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: target/deps/macos-arm64
-          key: native-macos-arm64-${{ hashFiles('deps/**') }}
-          fail-on-cache-miss: true
+          name: deps-macos-arm64
+          path: target
+      - name: Unpack the native deps
+        run: mkdir -p target/deps && tar -xzf target/deps-macos-arm64.tgz -C target/deps
       # The plain ffmpeg formula has no HAP (snappy) encoder, which the codec set needs.
       # ffmpeg-full is keg-only, so its bin goes first on PATH and names the reference tools.
       - name: Full FFmpeg for the test media and the reference values
@@ -344,12 +352,12 @@ jobs:
           key: package-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             package-${{ runner.os }}-
-      - name: Restore the native deps
-        uses: actions/cache/restore@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: target/deps/macos-arm64
-          key: native-macos-arm64-${{ hashFiles('deps/**') }}
-          fail-on-cache-miss: true
+          name: deps-macos-arm64
+          path: target
+      - name: Unpack the native deps
+        run: mkdir -p target/deps && tar -xzf target/deps-macos-arm64.tgz -C target/deps
       # Fails above 80 MB and prints the size. The zip stays on disk for the upload.
       - name: Package
         run: cargo xtask package
