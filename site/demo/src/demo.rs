@@ -257,7 +257,7 @@ impl Demo {
             }
             Action::ShowCaptions(on) => self.captions_on = on,
             Action::SelectCaptionTrack(_) => self.captions_on = true,
-            Action::OpenCamera | Action::OpenCameraWith { .. } => {
+            Action::OpenCamera => {
                 self.notice = Some("The demo cannot open a camera.");
             }
             Action::OpenStream(_) => self.notice = Some("The demo cannot open a stream."),
