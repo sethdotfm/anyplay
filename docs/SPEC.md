@@ -877,7 +877,7 @@ The test `release_loop` (ticket 049) checks every row except the crash row, whic
 
 ## 11. Performance budgets
 
-Reference machine: an M-series MacBook, local SSD. `cargo xtask bench` measures these on that machine (ticket 050), except the rows that name a test or a check by hand, and three more. The header probe has the long test `header_probe_large_file`. The meter delay has `tap_alignment_under_50ms`, which needs an audio device. The scrub of 1080p H.264 is a check by hand. No CI job runs `bench`. CI runs the long tests and the package size check, on macOS and Windows.
+Reference machine: an M-series MacBook, local SSD. `cargo xtask bench` measures these on that machine (ticket 050), except the rows that name a test or a check by hand, and three more. The header probe has the long test `header_probe_large_file`. The meter delay has `tap_alignment_under_50ms`, which needs an audio device. The 150 ms of the 1080p H.264 scrub has no measurement yet. No CI job runs `bench`. CI runs the long tests and the package size check, on macOS and Windows.
 
 | Item | Budget |
 | --- | --- |
