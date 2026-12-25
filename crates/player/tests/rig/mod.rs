@@ -3,13 +3,26 @@
 #![allow(dead_code)]
 
 use super::common::*;
-use anyplay_player::Transport;
+use anyplay_player::options::ring_slots;
+use anyplay_player::{RingLink, Screen, Transport};
 use std::time::{Duration, Instant};
 
 pub struct Rig {
     pub h: sw::Harness,
     pub t: Transport,
     pub clock: Instant,
+    pub ring: Kept,
+}
+
+/// The renderer's side of a ring, with software pictures in place of textures.
+pub struct Kept {
+    pub link: RingLink,
+    pictures: Vec<Vec<u8>>,
+    last: Screen,
+    /// The picture on screen.
+    pub screen: Vec<u8>,
+    /// A ring has shown a picture.
+    pub used: bool,
 }
 
 impl Rig {
@@ -18,10 +31,19 @@ impl Rig {
         let mut t = Transport::new();
         Transport::observe(&h.core).unwrap();
         t.file_loaded(&h.core);
+        let link = RingLink::default();
+        t.set_ring_link(link.clone());
         Rig {
             h,
             t,
             clock: Instant::now(),
+            ring: Kept {
+                link,
+                pictures: Vec::new(),
+                last: Screen::Mpv,
+                screen: Vec::new(),
+                used: false,
+            },
         }
     }
 
@@ -31,7 +53,10 @@ impl Rig {
 
     /// Drains events into the transport and ticks it.
     pub fn pump(&mut self) {
-        self.h.service();
+        self.pump_drew();
+    }
+
+    fn events_and_tick(&mut self) {
         while let Some(ev) = self.h.core.next_event(Duration::ZERO) {
             let now = self.now();
             self.t.on_event(&self.h.core, &ev, now).unwrap();
@@ -125,16 +150,53 @@ impl Draws {
 }
 
 impl Rig {
-    /// One UI update: events, a draw if one is due, the tick. Returns true on a new picture.
+    /// One UI update: a draw if one is due, events, the tick. Returns true on a new picture. The
+    /// draw is first: the end of a seek can come just after its picture, and `drag` waits for both
+    /// in one update.
     pub fn pump_drew(&mut self) -> bool {
-        let drew = self.h.service();
-        while let Some(ev) = self.h.core.next_event(Duration::ZERO) {
-            let now = self.now();
-            self.t.on_event(&self.h.core, &ev, now).unwrap();
-        }
-        let now = self.now();
-        self.t.tick(&self.h.core, now).unwrap();
+        let drew = self.paint();
+        self.events_and_tick();
         drew
+    }
+
+    /// One update in the order of the app, so the readout and the picture are of one moment.
+    pub fn update(&mut self) {
+        self.events_and_tick();
+        self.paint();
+    }
+
+    /// The paint of the app's surface, with pictures in memory.
+    fn paint(&mut self) -> bool {
+        let (w, h) = (self.h.w as i32, self.h.h as i32);
+        self.ring.link.set_picture((w, h), ring_slots(w, h));
+        let screen = self.ring.link.screen();
+        let changed = std::mem::replace(&mut self.ring.last, screen) != screen;
+        let (due, new) = self.h.service_new();
+        let k = &mut self.ring;
+        if let Some(slot) = k.link.painted(new) {
+            let need = k.pictures.len().max(slot + 1);
+            k.pictures.resize(need, Vec::new());
+            k.pictures[slot] = self.h.picture().to_vec();
+            k.link.copied(&self.h.core).unwrap();
+        }
+        if screen != Screen::Kept {
+            k.pictures.clear();
+        }
+        match screen {
+            Screen::Mpv if due || changed => {
+                k.screen = self.h.picture().to_vec();
+                true
+            }
+            Screen::Kept => match k.link.shown() {
+                Some(slot) if k.pictures[slot] != k.screen => {
+                    k.screen.clone_from(&k.pictures[slot]);
+                    k.used = true;
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     /// The pointer crosses the whole file in `secs`, 60 updates a second, then lifts. Returns the
@@ -199,8 +261,8 @@ impl Rig {
         let mut draws = Vec::new();
         let mut last = Vec::new();
         while start.elapsed().as_secs_f64() < secs {
-            if self.pump_drew() && last != self.h.picture() {
-                last = self.h.picture().to_vec();
+            if self.pump_drew() && last != self.ring.screen {
+                last.clone_from(&self.ring.screen);
                 draws.push(start.elapsed().as_secs_f64());
             }
             std::thread::sleep(Duration::from_micros(8_000));

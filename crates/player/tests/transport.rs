@@ -404,7 +404,8 @@ fn scrub_updates_the_picture_during_the_drag() {
 fn backward_mode_from_env() -> BackwardMode {
     match std::env::var("ANYPLAY_BACKWARD_MODE").as_deref() {
         Ok("mpv") => BackwardMode::Mpv,
-        _ => BackwardMode::Seeks,
+        Ok("seeks") => BackwardMode::Seeks,
+        _ => BackwardMode::Auto,
     }
 }
 

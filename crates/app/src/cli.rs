@@ -3,7 +3,7 @@
 use anyplay_ui::model::Tab;
 use std::path::PathBuf;
 
-pub const USAGE: &str = "usage: anyplay [PATH | --camera] [--exit-after-first-frame] [--exit-after-ms N] [--screenshot FILE.ppm] [--play] [--check-play] [--release-cycles N] | --version";
+pub const USAGE: &str = "usage: anyplay [PATH | --camera] [--exit-after-first-frame] [--exit-after-ms N] [--screenshot FILE.ppm] [--play] [--check-play] [--release-cycles N [--play-backward]] | --version";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cli {
@@ -26,6 +26,8 @@ pub struct Cli {
     /// Opens the file, closes it and opens it again N times through the real window, and prints
     /// a line after each close for the release test to measure (SPEC 10.3). Needs a PATH.
     pub release_cycles: Option<u32>,
+    /// With `--release-cycles`: closes each file during a backward play from kept pictures.
+    pub play_backward: bool,
     /// Print the version and exit 0, with no window.
     pub version: bool,
 }
@@ -81,6 +83,7 @@ impl Cli {
                 "--exit-after-first-frame" => cli.exit_after_first_frame = true,
                 "--check-play" => cli.check_play = true,
                 "--play" => cli.play = true,
+                "--play-backward" => cli.play_backward = true,
                 "--camera" => cli.camera = true,
                 "--version" => cli.version = true,
                 "--release-cycles" => {
