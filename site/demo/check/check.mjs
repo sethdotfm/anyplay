@@ -149,10 +149,13 @@ async function wide() {
   await page.emulateMedia({ colorScheme: "dark" });
   await themeIs("dark");
   await page.keyboard.press("Control+Comma");
+  const box = await canvas.boundingBox();
+  // THEME is below the first screen of the panel. The end of the panel is a fixed place.
+  await page.mouse.move(box.x + box.width - 155, box.y + 425);
+  await page.mouse.wheel(0, 10_000);
   await shot("07-settings");
   // LIGHT in the THEME row, from the top right of the canvas. 07-settings.png shows the place.
-  const box = await canvas.boundingBox();
-  await page.mouse.click(box.x + box.width - 155, box.y + 470);
+  await page.mouse.click(box.x + box.width - 155, box.y + 425);
   await themeIs("light");
   await shot("08-theme-light");
   step("THEME in SETTINGS changes the theme");
