@@ -61,7 +61,7 @@ fn main() {
     if let Some(dir) = anyplay_app::crash::crash_dir() {
         anyplay_app::crash::install(dir);
     }
-    let cli = match Cli::parse(std::env::args().skip(1)) {
+    let cli = match Cli::parse(std::env::args_os().skip(1)) {
         Ok(c) => c.with_full_path(),
         Err(e) => {
             attach_console();

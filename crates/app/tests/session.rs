@@ -353,6 +353,29 @@ fn a_relative_path_opens_as_a_full_path() {
     assert_eq!(Cli::default().with_full_path().open, None);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_path_that_is_not_unicode_is_a_path() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let odd = OsStr::from_bytes(b"/media/caf\xe9.mov");
+    let c = Cli::parse([odd]).unwrap();
+    assert_eq!(c.open.as_deref(), Some(Path::new(odd)));
+    let c = Cli::parse([OsStr::new("--"), odd]).unwrap();
+    assert_eq!(c.open.as_deref(), Some(Path::new(odd)));
+    // The program itself: it must print its version, not stop on the argument.
+    let out = Command::new(env!("CARGO_BIN_EXE_anyplay"))
+        .arg(odd)
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 #[test]
 fn unknown_flag_prints_usage_and_exits_2() {
     let out = Command::new(env!("CARGO_BIN_EXE_anyplay"))
