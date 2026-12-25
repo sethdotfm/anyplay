@@ -37,6 +37,7 @@ A ticket names the files it owns. Edit only those files. If you need a change in
 ## Commands
 
 ```
+cargo check                   # first after a change of a dependency: cargo xtask stops on a wrong Cargo.lock
 cargo xtask deps              # fetch or build the pinned FFmpeg and libmpv into target/deps. Not on Windows (deps/build-windows.sh on macOS or Linux)
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
