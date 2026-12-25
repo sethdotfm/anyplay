@@ -194,6 +194,7 @@ impl MpvPlayer {
         let c = ctx.clone();
         // Runs on an mpv thread: it only asks egui to repaint.
         let mut p = Self::create(options, Some(Arc::new(move || c.request_repaint())))?;
+        p.transport.set_ring_link(surface.new_ring());
         let attach_id = surface.attach(&p.core);
         p.window = Some(Window {
             surface: surface.clone(),
@@ -429,6 +430,16 @@ impl MpvPlayer {
         })
     }
 
+    /// The limits of the picture ring of a backward play. The app keeps the default ones.
+    pub fn set_ring_rule(&mut self, rule: anyplay_player::RingRule) {
+        self.transport.set_ring_rule(rule);
+    }
+
+    /// What the gate measured last: seconds of the slowest of three seeks, and of a picture.
+    pub fn ring_pace(&self) -> (f64, f64) {
+        self.transport.ring_pace()
+    }
+
     fn start_pending_load(&mut self) -> Result<(), String> {
         if self
             .window
@@ -601,6 +612,10 @@ impl MpvPlayer {
 
     fn audio_pts(&self) -> Option<f64> {
         self.tap.as_ref()?;
+        // mpv decodes elsewhere for the ring, and the meters belong to the picture on screen.
+        if let Some(at) = self.transport.away_from_mpv() {
+            return Some(at);
+        }
         watched_audio_position(&self.core)
     }
 
@@ -729,7 +744,11 @@ impl Player for MpvPlayer {
             if let Event::Log(line) = &ev
                 && let Some(l) = self.lut.as_mut()
             {
+                let before = l.status();
                 l.on_log(&self.core, &line.prefix, &line.text);
+                if l.status() != before {
+                    self.transport.picture_changed();
+                }
             }
             if let Event::Log(line) = &ev
                 && self.live.is_none()
@@ -913,6 +932,7 @@ impl Player for MpvPlayer {
         let option = self.core.property_string("hwdec");
         let current = self.core.property_string("hwdec-current");
         if crate::video::needs_software(option.as_deref(), current.as_deref()) {
+            self.transport.picture_changed();
             // mpv applies it at once and keeps the position.
             let _ = self.core.set_property("hwdec", "no");
         }
@@ -933,6 +953,7 @@ impl Player for MpvPlayer {
     fn set_lut(&mut self, path: Option<&std::path::Path>) {
         let matrix = self.core.watched_string("video-params/colormatrix");
         let seekable = self.photo.is_none();
+        self.transport.picture_changed();
         self.lut = None;
         match path {
             Some(p) => {
@@ -955,6 +976,7 @@ impl Player for MpvPlayer {
 
     fn set_framing(&mut self, zoom: f64, center: (f64, f64)) {
         let _ = anyplay_player::framing::apply(&self.core, zoom, center);
+        self.transport.picture_changed();
     }
 
     fn caption_tracks(&self) -> Vec<anyplay_probe::CaptionTrack> {
@@ -963,6 +985,7 @@ impl Player for MpvPlayer {
 
     fn set_captions(&mut self, sid: Option<u32>, visible: bool) {
         let _ = anyplay_player::captions::select(&self.core, sid, visible);
+        self.transport.picture_changed();
         self.captions_unread |= sid != self.caption_sid;
         self.caption_sid = sid;
         self.captions_shown = visible;
@@ -978,6 +1001,7 @@ impl Player for MpvPlayer {
 
     fn set_caption_style(&mut self, options: &[(String, String)]) {
         let _ = anyplay_player::captions::apply_style(&self.core, options);
+        self.transport.picture_changed();
     }
 
     fn picture(&self) -> Option<PictureInfo> {
@@ -1006,8 +1030,17 @@ impl Player for MpvPlayer {
         self.sync_audio();
     }
 
+    fn run_ring_always(&mut self) {
+        self.set_ring_rule(anyplay_player::RingRule::always());
+    }
+
+    fn ring_play(&self) -> bool {
+        self.transport.ring_play()
+    }
+
     fn set_hidden(&mut self, hidden: bool) {
         self.hidden = hidden;
+        self.transport.set_hidden(hidden);
     }
 
     fn tick(&mut self, now: f64) -> bool {
@@ -1059,7 +1092,10 @@ impl Player for MpvPlayer {
         }
         transport::state_of(
             &self.transport,
-            self.core.watched_f64("time-pos").unwrap_or(0.0).max(0.0),
+            self.transport
+                .position(self.core.watched_f64("time-pos"))
+                .unwrap_or(0.0)
+                .max(0.0),
             self.core.watched_f64("duration").unwrap_or(0.0).max(0.0),
         )
     }
