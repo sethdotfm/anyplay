@@ -9,6 +9,7 @@
 use crate::stream_cb::{ByteSource, Registration};
 use anyplay_stream::{SrtMode, StreamSpec};
 use std::collections::VecDeque;
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -229,14 +230,37 @@ impl Job {
     }
 
     /// Can block on the network, so only the receiver's thread calls it.
-    fn lookup(&self) -> Result<std::net::SocketAddr, String> {
+    fn lookup(&self) -> Result<Vec<SocketAddr>, String> {
         use std::net::ToSocketAddrs;
-        (self.host.as_str(), self.port)
+        let found: Vec<SocketAddr> = (self.host.as_str(), self.port)
             .to_socket_addrs()
             .map_err(|e| format!("cannot find {}: {e}", self.host))?
-            .next()
-            .ok_or_else(|| format!("cannot find {}", self.host))
+            .collect();
+        if found.is_empty() {
+            return Err(format!("cannot find {}", self.host));
+        }
+        Ok(found)
     }
+}
+
+/// Calls the addresses in order until one answers. The error is the one of the last call.
+#[cfg_attr(not(anyplay_srt), allow(dead_code))]
+fn first_answer<T>(
+    addrs: &[SocketAddr],
+    stopped: impl Fn() -> bool,
+    mut call: impl FnMut(&SocketAddr) -> Result<T, String>,
+) -> Result<(T, SocketAddr), String> {
+    let mut last = "no address".to_owned();
+    for a in addrs {
+        if stopped() {
+            return Err("stopped".into());
+        }
+        match call(a) {
+            Ok(t) => return Ok((t, *a)),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
 }
 
 #[cfg_attr(not(anyplay_srt), allow(dead_code))]
@@ -262,7 +286,7 @@ mod ffi {
 
 #[cfg(anyplay_srt)]
 mod ffi {
-    use super::{Job, Ordering, SILENCE, Shared, SrtMode, SrtState, push};
+    use super::{Job, Ordering, SILENCE, Shared, SrtMode, SrtState, first_answer, push};
     use std::ffi::{CStr, c_char, c_int, c_void};
     use std::net::{IpAddr, SocketAddr};
     use std::time::{Duration, Instant};
@@ -467,8 +491,33 @@ mod ffi {
         ok
     }
 
+    fn socket(job: &Job) -> Result<Socket, String> {
+        let s = unsafe { srt_create_socket() };
+        if s == INVALID {
+            return Err(last_error().1);
+        }
+        if !configure(s, job) {
+            let e = last_error().1;
+            unsafe { srt_close(s) };
+            return Err(e);
+        }
+        Ok(s)
+    }
+
+    /// A socket that failed to connect cannot call again, so each address has its own.
+    fn connect(job: &Job, to: &SocketAddr) -> Result<Socket, String> {
+        let s = socket(job)?;
+        let addr = sockaddr(to);
+        if unsafe { srt_connect(s, addr.as_ptr().cast(), addr.len() as c_int) } == ERROR {
+            let e = last_error().1;
+            unsafe { srt_close(s) };
+            return Err(e);
+        }
+        Ok(s)
+    }
+
     pub(super) fn run(job: Job, sh: &Shared) {
-        let target = match job.lookup() {
+        let found = match job.lookup() {
             Ok(a) => a,
             Err(e) => return sh.end(e),
         };
@@ -476,33 +525,30 @@ mod ffi {
             return sh.end("stopped".into());
         }
         startup();
-        let s = unsafe { srt_create_socket() };
-        if s == INVALID {
-            return sh.end(last_error().1);
-        }
-        if !configure(s, &job) {
-            let e = last_error().1;
-            unsafe { srt_close(s) };
-            return sh.end(e);
-        }
-        let addr = sockaddr(&target);
         let conn = match job.mode {
             SrtMode::Caller => {
-                if unsafe { srt_connect(s, addr.as_ptr().cast(), addr.len() as c_int) } == ERROR {
-                    let e = last_error().1;
-                    unsafe { srt_close(s) };
-                    return sh.end(e);
+                let stopped = || sh.stop.load(Ordering::SeqCst);
+                match first_answer(&found, stopped, |a| connect(&job, a)) {
+                    Ok((s, target)) => {
+                        *sh.stats.lock().unwrap_or_else(|e| e.into_inner()) = super::SrtStats {
+                            peer: Some(target.to_string()),
+                            ..Default::default()
+                        };
+                        s
+                    }
+                    Err(e) => return sh.end(e),
                 }
-                *sh.stats.lock().unwrap_or_else(|e| e.into_inner()) = super::SrtStats {
-                    peer: Some(target.to_string()),
-                    ..Default::default()
-                };
-                s
             }
-            SrtMode::Listener => match accept(s, &addr, sh) {
-                Some(c) => c,
-                None => return,
-            },
+            SrtMode::Listener => {
+                let s = match socket(&job) {
+                    Ok(s) => s,
+                    Err(e) => return sh.end(e),
+                };
+                match accept(s, &sockaddr(&found[0]), sh) {
+                    Some(c) => c,
+                    None => return,
+                }
+            }
         };
         set_int(conn, SRTO_RCVTIMEO, RECV_TIMEOUT_MS);
         *sh.state.lock().unwrap_or_else(|e| e.into_inner()) = SrtState::Connected;
@@ -662,6 +708,34 @@ mod tests {
         // The bytes before the end still reach mpv; then the end.
         assert_eq!(r.read(&mut out).unwrap(), 0);
         assert_eq!(sh.received.load(Ordering::Relaxed), 5);
+    }
+
+    #[test]
+    fn a_caller_tries_each_address_until_one_answers() {
+        let addrs = ["[::1]:9000", "10.0.0.1:9000", "10.0.0.2:9000"].map(|a| a.parse().unwrap());
+        let mut called = Vec::new();
+        let mut call = |up: &str, stop_after: usize| {
+            called.clear();
+            let n = std::cell::Cell::new(0);
+            let r = first_answer(
+                &addrs,
+                || n.get() >= stop_after,
+                |a| {
+                    n.set(n.get() + 1);
+                    called.push(a.to_string());
+                    (a.to_string() == up)
+                        .then_some(7)
+                        .ok_or_else(|| format!("no answer from {a}"))
+                },
+            );
+            (r, called.len())
+        };
+        assert_eq!(call("10.0.0.1:9000", 9), (Ok((7, addrs[1])), 2));
+        assert_eq!(
+            call("none", 9),
+            (Err("no answer from 10.0.0.2:9000".into()), 3)
+        );
+        assert_eq!(call("none", 1), (Err("stopped".into()), 1));
     }
 
     #[test]
