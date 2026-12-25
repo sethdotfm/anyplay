@@ -1587,6 +1587,8 @@ pub struct PortableView {
     pub state: PortableState,
     /// The path of the portable folder, in use or to make.
     pub folder: String,
+    /// Why the last press failed, in the words of the system.
+    pub reason: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

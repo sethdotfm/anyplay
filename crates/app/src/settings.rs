@@ -1054,7 +1054,7 @@ pub struct Persist {
     save_failed: bool,
     /// The portable folder in use or to make (`portable_target`).
     portable: Option<PathBuf>,
-    portable_failed: bool,
+    portable_error: Option<String>,
 }
 
 impl Persist {
@@ -1069,7 +1069,7 @@ impl Persist {
                 dirty: false,
                 save_failed: false,
                 portable: None,
-                portable_failed: false,
+                portable_error: None,
             },
             memory,
         )
@@ -1087,7 +1087,7 @@ impl Persist {
         };
         let state = if store.path().parent() == Some(target) {
             PortableState::On
-        } else if self.portable_failed {
+        } else if self.portable_error.is_some() {
             PortableState::Failed
         } else {
             PortableState::Off
@@ -1095,6 +1095,7 @@ impl Persist {
         PortableView {
             state,
             folder: target.display().to_string(),
+            reason: self.portable_error.clone().unwrap_or_default(),
         }
     }
 
@@ -1107,7 +1108,7 @@ impl Persist {
             return Ok(());
         };
         let result = copy_to_portable(store, target, &self.saved, &self.settings, memory);
-        self.portable_failed = result.is_err();
+        self.portable_error = result.as_ref().err().map(ToString::to_string);
         self.store = Some(result?);
         // The folder can be there from another window, with other slots in it.
         self.reload_lut_slots();

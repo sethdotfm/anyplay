@@ -1138,6 +1138,9 @@ fn portable_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
     );
     if p.state == PortableState::Failed {
         note(ui, width, labels::PORTABLE_FAILED, theme::now().status_warn);
+        if !p.reason.is_empty() {
+            note(ui, width, &p.reason, theme::now().status_warn);
+        }
     }
     if cx.view.portable_help_open {
         note(ui, width, labels::PORTABLE_HELP, theme::now().text_muted);
