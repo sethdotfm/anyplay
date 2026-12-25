@@ -22,7 +22,7 @@ const TRIAL_CHUNK: usize = 5;
 /// slow machine is refused at a small cost.
 const PROBE_STEPS: usize = 3;
 /// Chase seeks in a row that must be slow before a trial. One slow seek is a hiccup.
-const SLOW_SEEKS: u32 = 2;
+const SLOW_SEEKS: u32 = 3;
 /// Trials and rings of one file that may fail before the file stays on the seek chain.
 const MAX_FAILURES: u8 = 2;
 /// Seconds. Only a lost restart ends the wait for a seek: a UHD seek of a long GOP takes seconds.
@@ -37,7 +37,8 @@ const DRAW_WAIT: u8 = 4;
 /// The limits of the gate (SPEC 7.12).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RingRule {
-    /// A chase seek longer than this many frames cannot keep the file rate.
+    /// A chase seek longer than this many frames is slow. The chain also shows most frames a
+    /// little under it, and a trial could then cost more than the ring wins.
     pub slow_seek_frames: f64,
     /// Share of the time on screen of a chunk that the decode of the next one may take.
     pub headroom: f64,
@@ -50,7 +51,7 @@ pub struct RingRule {
 impl Default for RingRule {
     fn default() -> Self {
         RingRule {
-            slow_seek_frames: 1.25,
+            slow_seek_frames: 1.75,
             headroom: 0.8,
             trial_slack_s: 0.06,
             max_late_s: 0.5,
@@ -106,6 +107,8 @@ struct Io {
     /// mpv drew a new frame since the last seek. A seek's restart can come before its frame.
     fresh: bool,
     show: Option<usize>,
+    /// New frames that the renderer drew.
+    frames: u64,
     /// Paints so far. A covered window has none, and then nothing is waited for.
     paints: u64,
     frame_s: f64,
@@ -177,6 +180,7 @@ impl RingLink {
     pub fn painted(&self, new_picture: bool) -> Option<usize> {
         let mut io = self.io();
         io.paints += 1;
+        io.frames += u64::from(new_picture);
         io.fresh |= new_picture;
         let (slot, drawn_will_do) = io.want?;
         if !(new_picture || drawn_will_do && io.fresh) {
@@ -604,6 +608,9 @@ pub(crate) struct Gate {
     landed: Cell<Option<(f64, f64)>>,
     pace: Pace,
     slow_seeks: u32,
+    /// Frames drawn when the last chase seek went out, and how many there are with its picture.
+    /// The seek can go out before the picture of the one before is drawn.
+    drawn: (u64, u64),
     /// A trial waits for the chain's picture of this time, for so many updates.
     due: Option<(f64, u8)>,
     /// This backward play stays on the seek chain.
@@ -693,6 +700,10 @@ impl Gate {
 
     /// The chain sends an exact seek to `t`.
     pub(crate) fn chase_sent(&mut self, t: f64) {
+        if let Some(l) = &self.link {
+            let frames = l.io().frames;
+            self.drawn = (frames, frames.max(self.drawn.1) + 1);
+        }
         if let Some(h) = self.hold.as_mut() {
             h.next = Some(t);
         }
@@ -753,9 +764,17 @@ impl Gate {
         let (Some((shown, left)), Some(link)) = (self.due, self.link.clone()) else {
             return Ok(None);
         };
-        if !link.io().fresh {
-            self.due = left.checked_sub(1).map(|n| (shown, n));
-            return Ok(None);
+        let frames = link.io().frames;
+        if frames < self.drawn.1 {
+            // A seek that another one replaced has no picture: any since the last one will do then.
+            if left > 0 {
+                self.due = Some((shown, left - 1));
+                return Ok(None);
+            }
+            if frames <= self.drawn.0 {
+                self.due = None;
+                return Ok(None);
+            }
         }
         self.due = None;
         self.landed.set(None);
@@ -847,14 +866,9 @@ impl Gate {
 
     /// mpv begins a seek: what it drew until now is not its picture.
     pub(crate) fn seek_begins(&mut self) {
-        if self.play.is_some() {
-            return;
-        }
-        if let Some(l) = &self.link {
-            l.io().fresh = false;
-        }
         if let Some(h) = self.hold.as_mut() {
             h.landed = None;
+            h.link.io().fresh = false;
         }
     }
 

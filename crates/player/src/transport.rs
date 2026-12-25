@@ -2348,6 +2348,9 @@ mod tests {
         step_s: Cell<f64>,
         /// Updates that the frame of a seek trails its restart by.
         late: Cell<u32>,
+        /// The events of a seek come together, one update after its frame, as in a slow window.
+        slow_events: Cell<bool>,
+        landed: Cell<bool>,
         /// Seconds of the first frame, and of each frame.
         first: f64,
         frame: f64,
@@ -2423,6 +2426,8 @@ mod tests {
             seek_s: Cell::new(seek_s),
             step_s: Cell::new(step_s),
             late: Cell::new(0),
+            slow_events: Cell::default(),
+            landed: Cell::default(),
             first: 0.0,
             frame: 0.04,
             at: Cell::new(from),
@@ -2472,7 +2477,12 @@ mod tests {
                 self.picture.set(self.at.get());
                 self.fresh.set(true);
             };
-            if self.begins.take() {
+            if self.landed.take() {
+                self.begins.set(false);
+                t.on_event(self, &Event::Seek, now).unwrap();
+                t.on_event(self, &Event::PlaybackRestart, now).unwrap();
+            }
+            if !self.slow_events.get() && self.begins.take() {
                 t.on_event(self, &Event::Seek, now).unwrap();
             }
             if let Some((to, _)) = self.seeking.get().filter(|s| now >= s.1) {
@@ -2482,7 +2492,11 @@ mod tests {
                     0 => draw(),
                     n => self.trailing.set(Some(n)),
                 }
-                t.on_event(self, &Event::PlaybackRestart, now).unwrap();
+                if self.slow_events.get() {
+                    self.landed.set(true);
+                } else {
+                    t.on_event(self, &Event::PlaybackRestart, now).unwrap();
+                }
             } else if let Some(n) = self.trailing.get() {
                 self.trailing.set((n > 1).then(|| n - 1));
                 if n == 1 {
@@ -2630,6 +2644,27 @@ mod tests {
             reel.log.take()
         };
         assert_eq!(play(BackwardMode::Auto), play(BackwardMode::Seeks));
+    }
+
+    /// At 1.5 frames a seek the chain shows two of three frames, and a trial could cost more.
+    #[test]
+    fn a_chain_that_is_a_little_slow_starts_no_trial() {
+        let (reel, mut t) = reel_of(44, 20.0, 0.06, 0.005);
+        t.press_j(&reel, 0.0).unwrap();
+        reel.run(&mut t, 5.0);
+        assert!(!reel.log.borrow().iter().any(|l| l.contains("untimed")));
+        reel.never_forward();
+    }
+
+    #[test]
+    fn a_window_that_reads_the_events_late_still_gets_the_ring() {
+        let (reel, mut t) = fast();
+        reel.slow_events.set(true);
+        t.press_j(&reel, 0.0).unwrap();
+        reel.run_until(&mut t, 3.0, Transport::ring_play);
+        reel.run(&mut t, 2.0);
+        assert!(t.ring_play());
+        reel.never_forward();
     }
 
     #[test]
@@ -2931,7 +2966,7 @@ mod tests {
         assert_eq!(ring_slots(7680, 4320), 0, "8K stays on the seek chain");
         for slots in 8..50 {
             // Fast enough for the shortest chunk. `kept` has no more slots, so one more panics.
-            let (reel, mut t) = reel_of(slots, 20.0, 0.055, 0.005);
+            let (reel, mut t) = reel_of(slots, 20.0, 0.075, 0.005);
             t.press_j(&reel, 0.0).unwrap();
             reel.run(&mut t, 5.0);
             assert!(t.ring_play(), "{slots} slots");
