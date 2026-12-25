@@ -163,11 +163,6 @@ pub fn system_layer() -> Box<dyn CardLayer> {
     }
 }
 
-/// True when the `anyplay_aja` library (and so `libajantv2`) loaded.
-pub fn has_sdk() -> bool {
-    ntv2::Ntv2::load().is_some()
-}
-
 /// The seam for the live clock (ticket 109). Same shape as DeckLink's (ticket 113).
 pub trait LiveClock {
     fn set_source_timecode(&mut self, tc: Timecode);

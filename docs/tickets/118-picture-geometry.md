@@ -40,7 +40,6 @@ Source: operator feedback of 2026-12-16 (spec 23). The GUI is full: this ticket 
 - `fact_strip_shows_dar`
 - `container_and_stream_aspect_mismatch_is_a_caution`
 - `container_and_stream_field_order_mismatch_is_a_caution`
-- `cropdetect_output_parses_to_a_rectangle`
 - `analyze_reports_the_active_picture_area`
 - `safe_area_guides_toggle_on_the_picture`
 - `letterboxed_sample_reports_its_bars` (long)

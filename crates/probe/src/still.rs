@@ -53,9 +53,4 @@ impl MediaInfo {
     pub fn is_still(&self) -> bool {
         self.still_image().is_some()
     }
-
-    /// A still has no length. The image demuxer's one-frame duration is not one.
-    pub fn still_duration(&self) -> Option<f64> {
-        None
-    }
 }

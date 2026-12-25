@@ -30,14 +30,12 @@ fn apng_is_a_still() {
     assert_eq!(still.codec, "apng");
 }
 
-/// The image2 demuxer gives a JPEG a duration of one frame at 25 fps. That is not a length.
 #[test]
-fn still_has_no_duration_and_no_audio() {
+fn still_has_no_audio() {
     for name in ["still_png", "still_jpeg", "still_apng"] {
         let media = fixture(name);
         assert!(media.is_still(), "{name}");
         assert_eq!(media.audio_tracks().count(), 0, "{name}");
-        assert_eq!(media.still_duration(), None, "{name}");
     }
 }
 

@@ -20,6 +20,8 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 pub struct LoudnessJob {
     pub file: PathBuf,
     pub tracks: Vec<AudioTrack>,
+    /// Samples per second of the first track, from the header.
+    pub sample_rate: Option<u32>,
     pub duration_s: f64,
     pub pair: Option<(u32, u32)>,
     /// IN and OUT in seconds from the start of the file. `None` reads the whole file.
@@ -136,6 +138,7 @@ impl Tools for RealTools {
                 ffmpeg: self.ffmpeg.clone(),
                 file: job.file.clone(),
                 tracks: job.tracks.clone(),
+                sample_rate: job.sample_rate,
                 duration_s: job.duration_s,
                 pair: job.pair,
                 input_args: self.input_args.clone(),
@@ -351,6 +354,12 @@ pub fn audio_tracks(media: &MediaInfo) -> Vec<AudioTrack> {
         .collect()
 }
 
+/// The sample rate of the first of `tracks`, which `audio_tracks` numbered.
+fn first_rate(media: &MediaInfo, tracks: &[AudioTrack]) -> Option<u32> {
+    let n = tracks.first()?.aid as usize - 1;
+    media.audio_tracks().nth(n)?.audio()?.sample_rate
+}
+
 impl Measure {
     /// ANALYZE over every audio track.
     pub fn start(
@@ -443,6 +452,7 @@ impl Measure {
         if !tracks.is_empty() {
             let job = LoudnessJob {
                 file: file.to_path_buf(),
+                sample_rate: first_rate(media, &tracks),
                 tracks,
                 duration_s: work.unwrap_or(0.0),
                 pair,
@@ -619,6 +629,29 @@ mod tests {
 
     const VIDEO: &str = r#"{"index":0,"codec_type":"video","codec_name":"h264"}"#;
     const AUDIO: &str = r#"{"index":1,"codec_type":"audio","codec_name":"aac","channels":2,"channel_layout":"stereo"}"#;
+
+    #[test]
+    fn the_loudness_scan_gets_the_rate_of_its_first_track() {
+        let audio = |i: u32, rate: &str| {
+            format!(
+                r#"{{"index":{i},"codec_type":"audio","codec_name":"pcm_s16le","channels":1{rate}}}"#
+            )
+        };
+        let media = media(
+            &[
+                audio(0, r#","sample_rate":"8000""#),
+                audio(1, r#","sample_rate":"96000""#),
+                audio(2, ""),
+            ]
+            .join(","),
+        );
+        let tracks = audio_tracks(&media);
+        assert_eq!(first_rate(&media, &tracks), Some(8000));
+        // The active track alone, as ANALYZE sends it.
+        assert_eq!(first_rate(&media, &tracks[1..2]), Some(96_000));
+        assert_eq!(first_rate(&media, &tracks[2..]), None);
+        assert_eq!(first_rate(&media, &[]), None);
+    }
 
     /// Each job reports some progress, then waits for its gate or for the cancel.
     #[derive(Default)]
