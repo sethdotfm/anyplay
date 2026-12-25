@@ -210,6 +210,10 @@ pub trait Player {
     fn transport(&self) -> TransportState {
         TransportState::default()
     }
+    /// The position of the first picture of a file. `None` before it.
+    fn first_position(&self) -> Option<f64> {
+        None
+    }
     /// `None` until mpv has the track list.
     fn audio(&self) -> Option<AudioSnapshot> {
         None
@@ -390,7 +394,6 @@ pub struct Session {
     releasing: Vec<JoinHandle<()>>,
     /// What the timecode readout knows about the open file. Reset by each open.
     pub time: TimeBase,
-    first_shown: FirstShown,
     /// The mode row's state.
     pub audio: AudioState,
     tools: Arc<dyn Tools>,
@@ -520,13 +523,6 @@ pub struct FileView {
 /// of its own: ffprobe gives it the container's.
 const HEADER_REACH_S: f64 = 1.0;
 
-/// Where the player stands before the first transport command: on the first picture.
-#[derive(Default)]
-struct FirstShown {
-    at: Option<f64>,
-    moved: bool,
-}
-
 fn classify(path: &Path) -> Option<Failure> {
     match std::fs::metadata(path) {
         Ok(m) if m.is_dir() => Some(Failure::new(FailKind::CannotPlay, "this is a folder")),
@@ -558,7 +554,6 @@ impl Session {
             first_frame: None,
             releasing: Vec::new(),
             time: TimeBase::default(),
-            first_shown: FirstShown::default(),
             audio: AudioState::default(),
             tools,
             wake,
@@ -684,7 +679,6 @@ impl Session {
             && !self.is_still()
             && let Some(p) = self.player.as_mut()
         {
-            self.first_shown.moved = true;
             p.command(cmd, now);
             // A pause is not a stop that needs a check, and a play can end before the next poll.
             let t = p.transport();
@@ -1069,7 +1063,6 @@ impl Session {
         self.tracks = ActiveTracks::default();
         self.first_frame = None;
         self.time = TimeBase::default();
-        self.first_shown = FirstShown::default();
         self.audio.clear();
         self.forget_file();
         self.transient.clear();
@@ -1341,16 +1334,6 @@ impl Session {
         if self.is_live() {
             return;
         }
-        if !self.first_shown.moved
-            && matches!(self.state, State::Ready { .. })
-            && let Some(p) = &self.player
-        {
-            // The start of the meters can leave the player one frame further, so the earliest counts.
-            let at = p.transport().position;
-            if at >= HEADER_REACH_S {
-                self.first_shown.at = Some(self.first_shown.at.map_or(at, |t| t.min(at)));
-            }
-        }
         let scanned = self
             .time
             .scan_times
@@ -1369,7 +1352,8 @@ impl Session {
         let media = self.media.as_ref()?;
         let start = media.picture_tracks().next()?.start_time_secs?;
         let no_start = media.container.start_time_secs == Some(start);
-        let shown = self.first_shown.at.filter(|_| no_start);
+        let shown = self.player.as_ref().and_then(|p| p.first_position());
+        let shown = shown.filter(|at| no_start && *at >= HEADER_REACH_S);
         Some(shown.unwrap_or(start - self.clock_base()))
     }
 
@@ -2243,7 +2227,6 @@ impl Session {
         self.live.ndi = None;
         self.first_frame = None;
         self.time = TimeBase::default();
-        self.first_shown = FirstShown::default();
         self.audio.clear();
         self.forget_file();
         self.transient.clear();
@@ -2960,6 +2943,50 @@ mod tests {
         s.open(&path);
         s.file_view();
         assert!(s.generation() > g + 1);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A player that the start of the meters left one frame after the first picture.
+    struct OneFrameOn(Vec<PlayerEvent>);
+
+    impl Player for OneFrameOn {
+        fn load(&mut self, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn poll(&mut self) -> Vec<PlayerEvent> {
+            std::mem::take(&mut self.0)
+        }
+        fn picture(&self) -> Option<PictureInfo> {
+            None
+        }
+        fn transport(&self) -> TransportState {
+            TransportState {
+                position: 3.061,
+                ..TransportState::default()
+            }
+        }
+        fn first_position(&self) -> Option<f64> {
+            Some(3.021)
+        }
+        fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
+            None
+        }
+    }
+
+    #[test]
+    fn frame_0_of_a_late_picture_is_the_first_one_shown() {
+        // ffprobe gives a picture past its reach the start of the container.
+        const LATE_TS: &str = r#"{
+            "streams": [{"index": 0, "codec_type": "video", "codec_name": "mpeg4",
+                         "width": 320, "height": 180, "start_time": "1.400000"}],
+            "format": {"format_name": "mpegts", "start_time": "1.400000"}
+        }"#;
+        let make: Factory =
+            Box::new(|| Ok(Box::new(OneFrameOn(vec![PlayerEvent::FirstFrame])) as Box<dyn Player>));
+        let mut s = Session::with_tools(make, Arc::new(Probe(LATE_TS)), None);
+        let path = temp_avi("late-picture");
+        open_ready(&mut s, &path);
+        assert_eq!(s.time.first_frame_secs, 3.021);
         let _ = std::fs::remove_file(path);
     }
 

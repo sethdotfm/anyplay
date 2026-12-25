@@ -58,6 +58,8 @@ pub struct MpvPlayer {
     core: Arc<Core>,
     window: Option<Window>,
     first_frame_sent: bool,
+    /// `time-pos` of the first picture, read before the start of the meters can move mpv.
+    first_position: Option<f64>,
     tap_due: bool,
     /// Open from the tap start until mpv has settled after the seek that follows it.
     tap_settle: Option<TapSettle>,
@@ -383,6 +385,7 @@ impl MpvPlayer {
             core,
             window: None,
             first_frame_sent: false,
+            first_position: None,
             tap_due: false,
             tap_settle: None,
             ballistics: Default::default(),
@@ -786,6 +789,9 @@ impl Player for MpvPlayer {
                 }
                 Event::PlaybackRestart => {
                     settled = true;
+                    if !self.first_frame_sent && self.live.is_none() {
+                        self.first_position = self.core.property_f64("time-pos");
+                    }
                     // mpv sends it after the first frame of a load that starts paused.
                     if self.tap_due {
                         self.tap_due = false;
@@ -1050,6 +1056,10 @@ impl Player for MpvPlayer {
             self.core.watched_f64("time-pos").unwrap_or(0.0).max(0.0),
             self.core.watched_f64("duration").unwrap_or(0.0).max(0.0),
         )
+    }
+
+    fn first_position(&self) -> Option<f64> {
+        self.first_position
     }
 
     fn file_position(&self) -> Option<u64> {
