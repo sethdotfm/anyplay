@@ -164,7 +164,9 @@ fn track_control(ui: &mut Ui, cx: &mut Cx) {
             cx.actions
                 .push(Action::PickAudioTrack(audio.track_choices[i].pick));
         }
-        if menu.chosen.is_some() || menu.dismissed {
+        // The shell takes the key first for a layer above this list.
+        let escape = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if menu.chosen.is_some() || menu.dismissed || escape {
             open = false;
         }
     }

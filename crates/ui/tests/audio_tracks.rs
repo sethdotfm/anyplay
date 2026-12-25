@@ -338,6 +338,19 @@ fn audio_track_control_lists_tracks_and_all_tracks() {
 }
 
 #[test]
+fn escape_closes_the_audio_track_list() {
+    let mut h = audio_tab(two_langs(ActiveTrack::Track(1)), TALL);
+    let open = |h: &Harness<'_, Panel>| h.query_by_label(labels::ALL_TRACKS).is_some();
+    h.get_by_label("TRACK 1").click();
+    h.run();
+    assert!(open(&h));
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!open(&h));
+    assert!(h.state().actions.is_empty());
+}
+
+#[test]
 fn audio_track_control_press_sends_the_pick() {
     let mut h = audio_tab(two_langs(ActiveTrack::Track(1)), TALL);
     h.get_by_label("TRACK 1").click();
