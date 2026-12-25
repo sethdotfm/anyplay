@@ -89,6 +89,8 @@ pub struct MpvPlayer {
     /// Capped: a file that fails on every frame must not grow this without bound.
     faults: Vec<PlayerFault>,
     t0: Instant,
+    /// Seconds that the clock of the last tick is ahead of `t0`.
+    tick_ahead: f64,
     live: Option<Live>,
     /// A network stream: its protocol, and for SRT the receiver that feeds the core.
     stream: Option<Protocol>,
@@ -406,6 +408,7 @@ impl MpvPlayer {
             tracker: FaultTracker::default(),
             faults: Vec::new(),
             t0: Instant::now(),
+            tick_ahead: 0.0,
             live: None,
             stream: None,
             srt: None,
@@ -680,6 +683,8 @@ impl Player for MpvPlayer {
             out.push(PlayerEvent::LoadFailed(reason));
         }
         let now = self.t0.elapsed().as_secs_f64();
+        // The transport times a seek from a tick to an event, so both need one clock.
+        let on_ticks = now + self.tick_ahead;
         let mut settled = false;
         while let Some(ev) = self.core.next_event(Duration::ZERO) {
             if self.live.is_none() {
@@ -690,8 +695,8 @@ impl Player for MpvPlayer {
                         self.loaded_due = false;
                         let _ = self
                             .transport
-                            .on_event(&*self.core, &Event::FileLoaded, now);
-                        let _ = self.transport.on_event(&*self.core, &ev, now);
+                            .on_event(&*self.core, &Event::FileLoaded, on_ticks);
+                        let _ = self.transport.on_event(&*self.core, &ev, on_ticks);
                         // After the first frame, as `sub-add` waits for the core thread too. A
                         // sidecar that fails to load is left out.
                         for p in std::mem::take(&mut self.sidecars) {
@@ -699,7 +704,7 @@ impl Player for MpvPlayer {
                         }
                     }
                     _ => {
-                        let _ = self.transport.on_event(&*self.core, &ev, now);
+                        let _ = self.transport.on_event(&*self.core, &ev, on_ticks);
                     }
                 }
             }
@@ -1006,6 +1011,7 @@ impl Player for MpvPlayer {
     }
 
     fn tick(&mut self, now: f64) -> bool {
+        self.tick_ahead = now - self.t0.elapsed().as_secs_f64();
         let playing = if self.live.is_some() {
             self.drops.track(&Watched(&self.core), self.hidden, now);
             if self.stream.is_some() && self.first_frame_sent {
