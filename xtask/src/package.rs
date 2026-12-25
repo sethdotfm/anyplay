@@ -160,6 +160,9 @@ pub fn run_output(cmd: &mut Command) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// The release build of a package. A wrong `Cargo.lock` stops it.
+pub const BUILD_ARGS: [&str; 5] = ["build", "--release", "--locked", "-p", "anyplay"];
+
 /// Copies the notice files and writes `SOURCES.txt` into `dest`.
 pub fn write_notices(dest: &Path, platform: &str) -> Result<(), String> {
     let root = workspace_root();
@@ -191,6 +194,8 @@ fn source_revision() -> String {
 }
 
 /// Where to get the source of everything in the package (GPL: source for the binaries).
+///
+/// It names what the package holds: macOS has a zlib of its own, and only macOS gets the AJA library.
 pub fn sources_text(
     versions_toml: &str,
     version: &str,
@@ -225,12 +230,20 @@ pub fn sources_text(
         ("freetype", "FreeType"),
         ("harfbuzz", "HarfBuzz"),
         ("fribidi", "FriBidi"),
+        ("dav1d", "dav1d"),
         ("zlib", "zlib"),
         ("ajantv2", "libajantv2 (AJA NTV2 SDK)"),
         ("srt", "SRT"),
         ("mbedtls", "Mbed TLS"),
     ] {
-        let Some(c) = t.get(key) else { continue };
+        let in_package = match key {
+            "zlib" => platform.starts_with("windows"),
+            "ajantv2" => platform.starts_with("macos"),
+            _ => true,
+        };
+        let Some(c) = t.get(key).filter(|_| in_package) else {
+            continue;
+        };
         let version = c.get("version").and_then(|v| v.as_str()).unwrap_or("?");
         let place = c
             .get("url")
@@ -455,15 +468,22 @@ mod tests {
     fn sources_text_follows_the_list_of_built_libraries() {
         let versions =
             std::fs::read_to_string(workspace_root().join("deps/versions.toml")).unwrap();
-        let text = sources_text(&versions, "0.1.0", "macos-arm64", "abc123").unwrap();
         let components = components();
         assert!(components.len() > 10, "{components:?}");
-        for (key, version, place) in components {
-            // SOURCES.txt does not name dav1d yet.
-            if key != "dav1d" {
-                assert!(
+        for (platform, script) in [
+            ("macos-arm64", "deps/build-macos.sh"),
+            ("windows-x64", "deps/build-windows.sh"),
+        ] {
+            let text = sources_text(&versions, "0.1.0", platform, "abc123").unwrap();
+            let script = std::fs::read_to_string(workspace_root().join(script)).unwrap();
+            for (key, version, place) in &components {
+                let built = script
+                    .lines()
+                    .any(|l| l.starts_with(&format!("stamped {key} ")));
+                assert_eq!(
                     text.contains(&format!(" {version}\n    {place}\n")),
-                    "{key} {version} is not in SOURCES.txt:\n{text}"
+                    built,
+                    "{key} {version} on {platform}:\n{text}"
                 );
             }
         }
@@ -476,12 +496,13 @@ mod tests {
         let notices =
             std::fs::read_to_string(root.join("packaging/licenses/THIRD-PARTY-NOTICES.txt"))
                 .unwrap();
-        let text = sources_text(&versions, "0.1.0", "macos-arm64", "abc123").unwrap();
+        let mut text = sources_text(&versions, "0.1.0", "macos-arm64", "abc123").unwrap();
+        text += &sources_text(&versions, "0.1.0", "windows-x64", "abc123").unwrap();
         // `  <name> <version>` above each place.
         let names: Vec<&str> = text
             .lines()
-            .skip_while(|l| !l.starts_with("Libraries in this package"))
             .filter(|l| l.starts_with("  ") && !l.starts_with("    "))
+            .filter(|l| !l.contains("https://") && !l.contains("revision"))
             .filter_map(|l| l.trim().rsplit_once(' ').map(|(name, _)| name))
             .collect();
         assert!(names.len() > 10, "{names:?}");
@@ -522,7 +543,7 @@ mod tests {
             "FreeType",
             "HarfBuzz",
             "FriBidi",
-            "zlib",
+            "dav1d 1.5.5",
             "libajantv2 (AJA NTV2 SDK) 18.0.0",
             "https://github.com/aja-video/libajantv2.git",
             "https://github.com/meyerproinc/anyplay\n",
@@ -530,6 +551,16 @@ mod tests {
             "ffmpeg-9.1.tar.xz",
         ] {
             assert!(text.contains(name), "missing {name}:\n{text}");
+        }
+    }
+
+    #[test]
+    fn a_package_build_keeps_to_the_lock_file() {
+        assert!(BUILD_ARGS.contains(&"--locked"));
+        for file in ["package_macos.rs", "package_windows.rs"] {
+            let code =
+                std::fs::read_to_string(workspace_root().join("xtask/src").join(file)).unwrap();
+            assert!(code.contains(".args(BUILD_ARGS)"), "{file}");
         }
     }
 

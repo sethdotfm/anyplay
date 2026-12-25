@@ -1,4 +1,4 @@
-//! What a stream leaves in the crash folder (SPEC 9.1).
+//! What a stream leaves in the crash folder (SPEC 9.2).
 
 use anyplay_app::crash;
 use anyplay_app::mpv_player::MpvPlayer;
