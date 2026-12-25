@@ -100,7 +100,9 @@ fn an_ndi_source_gives_picture_audio_and_timecode_and_close_frees_all() {
     });
     let level = o.player.audio().unwrap().channels[1].bar_db;
     assert!((-22.0..=-18.0).contains(&level), "{level} dBFS");
-    let report = o.player.video_report().expect("a report");
+    // mpv tells the size and the format of the picture one after the other.
+    o.until("a report", |p| p.video_report().is_some());
+    let report = o.player.video_report().unwrap();
     assert_eq!((report.width, report.height), (64, 36));
     assert_eq!(o.player.frame_rate(), Some(25.0));
     // The fake starts at 10:00:00:00, and the clock runs with its pictures.
@@ -246,7 +248,9 @@ fn an_ndi_source_with_alpha_gives_a_picture() {
     let _serial = serial();
     let mut o = Open::new("(Alpha)", true);
     o.until("a picture", |p| p.picture().is_some());
-    let report = o.player.video_report().expect("a report");
+    // mpv tells the size and the format of the picture one after the other.
+    o.until("a report", |p| p.video_report().is_some());
+    let report = o.player.video_report().unwrap();
     assert_eq!((report.width, report.height), (64, 36));
     assert!(
         report.pixel_format.as_deref() == Some("bgra"),
