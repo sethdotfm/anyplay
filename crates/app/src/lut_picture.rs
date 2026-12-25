@@ -71,6 +71,14 @@ impl LutPicture {
         }
     }
 
+    /// Leaves the shader for the filter when an override gave the picture a matrix that the
+    /// scaler converts. The two forms differ at the edges of a 4:2:0 picture (ADR 0012).
+    pub fn back_to_filter(&mut self, core: &Core, matrix: &str) {
+        if self.shader.is_some() && lut::filter_takes(matrix) {
+            *self = Self::set(core, &self.cube, Some(matrix), true);
+        }
+    }
+
     pub fn on_log(&mut self, core: &Core, prefix: &str, text: &str) {
         if lut::is_filter_failure(prefix, text) {
             self.lost_frame = std::mem::take(&mut self.at_open);

@@ -1,6 +1,7 @@
 use anyplay_jobs::CancelToken;
 use anyplay_probe::{
-    HEADER_TIMEOUT, ProbeError, ToolSearch, TrackKind, probe_header, probe_header_with,
+    ColorField, HEADER_TIMEOUT, ProbeError, ToolSearch, TrackKind, has_two_tag_places,
+    probe_header, probe_header_with, read_tag_sources,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -60,15 +61,14 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 #[cfg(unix)]
+mod common;
+
+#[cfg(unix)]
 mod fake {
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
     pub fn tool(dir: &Path, name: &str, body: &str) -> PathBuf {
-        let p = dir.join(name);
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        p
+        super::common::script(dir.join(name), body)
     }
 
     /// Writes its pid to `pid_file`, then sleeps far past any timeout.
@@ -559,6 +559,97 @@ fn locate_tools_explicit_path_that_is_missing_is_an_error() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// H.264 whose bitstream says BT.709 full and whose container says BT.2020 PQ limited.
+fn make_conflict(dir: &Path, name: &str, frames: &str) -> Option<PathBuf> {
+    let out = dir.join(name);
+    let r = Command::new(ffmpeg())
+        .args(["-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc2=s=320x180:r=25")
+        .args([
+            "-frames:v",
+            frames,
+            "-pix_fmt",
+            "yuv420p",
+            "-c:v",
+            "libx264",
+        ])
+        .args([
+            // The tags of the frames go to the container. The options -color_trc and
+            // -color_primaries do not, in FFmpeg 9.
+            "-vf",
+            "format=yuv420p,setparams=color_primaries=bt2020:color_trc=smpte2084:\
+             colorspace=bt2020nc:range=tv",
+            "-bsf:v",
+            "h264_metadata=colour_primaries=1:transfer_characteristics=1:\
+             matrix_coefficients=1:video_full_range_flag=1",
+            "-movflags",
+            "+write_colr",
+        ])
+        .arg(&out)
+        .output()
+        .unwrap();
+    // A build of FFmpeg without x264 cannot make the file.
+    if !r.status.success() {
+        eprintln!("skipped: {}", String::from_utf8_lossy(&r.stderr));
+        return None;
+    }
+    Some(out)
+}
+
+#[test]
+#[ignore = "long"]
+fn tag_sources_keep_the_container_and_the_bitstream_apart() {
+    let dir = scratch("tag-sources");
+    for name in ["conflict.mp4", "conflict.mkv"] {
+        let Some(file) = make_conflict(&dir, name, "50") else {
+            return;
+        };
+        let before = std::fs::read(&file).unwrap();
+        let info = probe_header(&ffprobe(), &file).unwrap();
+        assert!(has_two_tag_places(&info), "{name}");
+        let s = read_tag_sources(&ffprobe(), &file, HEADER_TIMEOUT, &CancelToken::new())
+            .unwrap()
+            .unwrap();
+        let c = s.conflict(ColorField::Matrix).unwrap();
+        assert_eq!(c.container, "BT.2020 NC", "{name}");
+        assert_eq!(c.bitstream, "BT.709", "{name}");
+        assert!(s.conflict(ColorField::Primaries).is_some(), "{name}");
+        assert!(s.conflict(ColorField::Transfer).is_some(), "{name}");
+        let c = s.conflict(ColorField::Range).unwrap();
+        assert_eq!(
+            (&*c.container, &*c.bitstream),
+            ("LIMITED", "FULL"),
+            "{name}"
+        );
+        assert!(std::fs::read(&file).unwrap() == before, "{name} changed");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+#[cfg(unix)]
+fn tag_sources_cancel_ends_the_child() {
+    let dir = scratch("tags-cancel");
+    let pid_file = dir.join("pid");
+    let tool = fake::sleeper(&dir, &pid_file);
+    let media = dir.join("media.mp4");
+    std::fs::write(&media, b"x").unwrap();
+    let cancel = CancelToken::new();
+    let (stop, seen) = (cancel.clone(), pid_file.clone());
+    let t = std::thread::spawn(move || {
+        while std::fs::read_to_string(&seen).map_or(true, |s| s.trim().is_empty()) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        stop.cancel();
+    });
+    let r = read_tag_sources(&tool, &media, HEADER_TIMEOUT, &cancel);
+    t.join().unwrap();
+    assert_eq!(r, Err(ProbeError::Cancelled));
+    let pid = std::fs::read_to_string(&pid_file).unwrap();
+    assert!(!fake::alive(pid.trim().parse().unwrap()));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn locate_tools_in_this_checkout_finds_the_one_on_path_or_the_bundled_one() {
     // Smoke test that from_process builds a search from the real environment.
@@ -594,5 +685,24 @@ fn a_long_tag_does_not_cost_the_header() {
     std::fs::write(&file, b"x").unwrap();
     let got = probe_header(&tool, &file);
     assert!(got.is_ok(), "{:?}", got.err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fake_tool_runs_while_other_tests_start_programs() {
+    let dir = scratch("busy");
+    std::thread::scope(|s| {
+        for t in 0..8 {
+            let dir = &dir;
+            s.spawn(move || {
+                for i in 0..25 {
+                    let tool = fake::tool(dir, &format!("tool-{t}-{i}"), "exit 0");
+                    let ran = std::process::Command::new(&tool).status();
+                    assert!(ran.is_ok(), "{ran:?}");
+                }
+            });
+        }
+    });
     let _ = std::fs::remove_dir_all(&dir);
 }

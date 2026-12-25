@@ -23,6 +23,7 @@ use anyplay_player::{
     Core, Event, Options, TapSession, TrackKind, Transport, VideoOut, Watched, watch_for_display,
     watched_audio_position,
 };
+use anyplay_probe::ColorOverrides;
 use anyplay_stream::{Protocol, StreamSpec};
 use anyplay_ui::model::LutStatus;
 use eframe::egui;
@@ -101,6 +102,7 @@ pub struct MpvPlayer {
     /// The develop of an open photo (SPEC 4.1). Its failure is reported once.
     photo: Option<anyplay_player::photo::PhotoLoad>,
     lut: Option<LutPicture>,
+    color: ColorOverrides,
     photo_failed: bool,
     /// Caption files next to the open file, added as tracks once mpv has loaded it.
     sidecars: Vec<PathBuf>,
@@ -169,12 +171,19 @@ fn ndi_source(request: &LiveRequest) -> Option<&str> {
     request.url.strip_prefix(anyplay_capture::ndi::ID_PREFIX)
 }
 
+/// The matrix that the LUT meets: the operator's, else the decoder's.
+fn matrix_in_use(core: &Core, overrides: &ColorOverrides) -> Option<String> {
+    let decoded = core.watched_string("video-params/colormatrix");
+    let over = overrides.for_picture(decoded.as_deref()).matrix;
+    over.map(str::to_owned).or(decoded)
+}
+
 /// The mpv properties that `read_video_info` reads.
 fn in_video_report(property: &str) -> bool {
-    property.starts_with("video-out-params/")
+    property.starts_with("video-params/")
         || matches!(
             property,
-            "video-params/pixelformat" | "hwdec-current" | "video-codec"
+            "video-out-params/w" | "video-out-params/h" | "hwdec-current" | "video-codec"
         )
 }
 
@@ -414,6 +423,7 @@ impl MpvPlayer {
             mpv_log,
             photo: None,
             lut: options.lut.as_deref().map(LutPicture::started),
+            color: ColorOverrides::default(),
             photo_failed: false,
             sidecars: Vec::new(),
             captions: Vec::new(),
@@ -832,7 +842,7 @@ impl Player for MpvPlayer {
             }
         }
         if let Some(l) = self.lut.as_mut()
-            && let Some(matrix) = self.core.watched_string("video-params/colormatrix")
+            && let Some(matrix) = matrix_in_use(&self.core, &self.color)
         {
             l.on_matrix(&self.core, &matrix);
         }
@@ -926,7 +936,7 @@ impl Player for MpvPlayer {
     }
 
     fn set_lut(&mut self, path: Option<&std::path::Path>) {
-        let matrix = self.core.watched_string("video-params/colormatrix");
+        let matrix = matrix_in_use(&self.core, &self.color);
         let seekable = self.photo.is_none();
         self.lut = None;
         match path {
@@ -934,6 +944,24 @@ impl Player for MpvPlayer {
                 self.lut = Some(LutPicture::set(&self.core, p, matrix.as_deref(), seekable));
             }
             None => anyplay_player::lut::clear(&self.core),
+        }
+    }
+
+    fn set_color(&mut self, overrides: &ColorOverrides) {
+        // mpv cannot read a developed photo again, so no filter change would show.
+        if self.photo.is_some() || *overrides == self.color {
+            return;
+        }
+        self.color = *overrides;
+        let matrix = matrix_in_use(&self.core, overrides);
+        // First the shader when the LUT filter cannot take the new matrix, so mpv never meets
+        // that pair and never drops the filter.
+        if let (Some(l), Some(m)) = (self.lut.as_mut(), &matrix) {
+            l.on_matrix(&self.core, m);
+        }
+        let _ = anyplay_player::color::apply(&self.core, overrides);
+        if let (Some(l), Some(m)) = (self.lut.as_mut(), &matrix) {
+            l.back_to_filter(&self.core, m);
         }
     }
 

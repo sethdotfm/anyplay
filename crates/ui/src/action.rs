@@ -126,6 +126,10 @@ pub enum Action {
     /// A press on G: the safe-area guides on or off (SPEC 7.17).
     SetGuides(bool),
     SetAids(anyplay_scopes::Aids),
+    /// The value over one color tag, by its place in the row's `choices`. `None` is AUTO.
+    OverrideColor(crate::model::ColorTag, Option<usize>),
+    /// Every color tag back to AUTO.
+    ColorAuto,
     /// The AUDIO OUTPUT list opened, so `app` reads the output devices again.
     RefreshAudioOutputs,
     /// A press on a scope name in the SCOPES tab: turn that scope on or off.

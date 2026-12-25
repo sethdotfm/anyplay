@@ -5,12 +5,13 @@ use crate::labels;
 use crate::theme;
 use egui::Color32;
 
-const WORDS: [&str; 17] = [
+const WORDS: [&str; 18] = [
     labels::NOT_SET,
     labels::NOT_IN_HEADER,
     labels::STATS_NOT_AVAILABLE,
     labels::TIMECODE_NOT_SET,
     labels::ASSUMED,
+    labels::OVERRIDE,
     labels::VFR_LIKELY,
     labels::VFR,
     labels::TONE_MAPPED_TO_SDR,

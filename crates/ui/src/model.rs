@@ -82,6 +82,10 @@ pub enum FaultKind {
     ChClip(usize),
     TruePeak,
     ColorAssumed,
+    /// The container and the bitstream have different color tags.
+    ColorConflict,
+    /// The operator put a value over a color tag.
+    ColorOverride,
     FramesMissingInFile,
     DecodeError,
     CannotPlayThisFile,
@@ -151,9 +155,9 @@ impl Fault {
             | NoSignal
             | NoCameraPermission
             | NoAudioInputPermission => Level::Warning,
-            ChNoSignal(_) | ColorAssumed | FramesMissingInFile | StatsNotAvailable
-            | NoAudioOutput | MoreThan32Channels | OneFileOnly | AlphaNotDecoded
-            | SettingsNotSaved => Level::Caution,
+            ChNoSignal(_) | ColorAssumed | ColorConflict | ColorOverride | FramesMissingInFile
+            | StatsNotAvailable | NoAudioOutput | MoreThan32Channels | OneFileOnly
+            | AlphaNotDecoded | SettingsNotSaved => Level::Caution,
         }
     }
 
@@ -164,6 +168,8 @@ impl Fault {
             ChClip(n) => labels::ch_clip(*n),
             TruePeak => labels::TRUE_PEAK_WARNING.into(),
             ColorAssumed => labels::COLOR_ASSUMED.into(),
+            ColorConflict => labels::COLOR_CONFLICT.into(),
+            ColorOverride => labels::COLOR_OVERRIDE.into(),
             FramesMissingInFile => labels::FRAMES_MISSING_IN_FILE.into(),
             DecodeError => labels::DECODE_ERROR.into(),
             CannotPlayThisFile => labels::CANNOT_PLAY_THIS_FILE.into(),
@@ -192,13 +198,8 @@ impl Fault {
                 Evidence::Time(t)
             }
             (FramesMissingInFile, None) | (AlphaNotDecoded, _) => Evidence::Tab(Tab::Video),
-            (ColorAssumed | StatsNotAvailable | AnalysisFailed, _) => {
-                Evidence::Tab(if self.kind == ColorAssumed {
-                    Tab::Color
-                } else {
-                    Tab::File
-                })
-            }
+            (ColorAssumed | ColorConflict | ColorOverride, _) => Evidence::Tab(Tab::Color),
+            (StatsNotAvailable | AnalysisFailed, _) => Evidence::Tab(Tab::File),
             _ => Evidence::Nothing,
         }
     }
@@ -1350,8 +1351,67 @@ pub struct AudioTab {
     pub sources: Vec<SourceLoudness>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ColorTag {
+    Primaries,
+    Transfer,
+    Matrix,
+    Range,
+}
+
+impl ColorTag {
+    pub const ALL: [ColorTag; 4] = [
+        ColorTag::Primaries,
+        ColorTag::Transfer,
+        ColorTag::Matrix,
+        ColorTag::Range,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ColorTag::Primaries => labels::PRIMARIES,
+            ColorTag::Transfer => labels::TRANSFER,
+            ColorTag::Matrix => labels::MATRIX,
+            ColorTag::Range => labels::RANGE,
+        }
+    }
+}
+
+/// One color tag: what the file says next to what the picture has.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColorTagRow {
+    pub tag: ColorTag,
+    pub file: Field,
+    /// The container's value and the bitstream's value, when they disagree.
+    pub conflict: Option<(String, String)>,
+    /// `None` when nothing says.
+    pub in_use: Option<String>,
+    /// The player selected the value in use, because the file does not set the tag.
+    pub assumed: bool,
+    /// The values that the operator can put over the tag. Empty shows no menu.
+    pub choices: Vec<String>,
+    /// The place in `choices` of the override in use. `None` is AUTO.
+    pub chosen: Option<usize>,
+}
+
+impl ColorTagRow {
+    pub fn new(tag: ColorTag, file: Field) -> Self {
+        Self {
+            tag,
+            file,
+            conflict: None,
+            in_use: None,
+            assumed: false,
+            choices: Vec::new(),
+            chosen: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ColorTab {
+    /// The four color tags. Empty for a source without a video track.
+    pub tags: Vec<ColorTagRow>,
     pub rows: Vec<Row>,
     pub tone_mapped: bool,
     /// The name of the active LUT. `None` shows NONE.

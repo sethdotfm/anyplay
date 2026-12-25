@@ -55,6 +55,8 @@ pub struct ViewState {
     pub open_menu: bool,
     /// The caption selector in the top bar.
     pub caption_menu: bool,
+    /// The open menu of the COLOR tab.
+    pub color_menu: Option<crate::model::ColorTag>,
     /// The ANALYZE menu in the top bar.
     pub analyze_menu: bool,
     /// The event that the panels outline and fill this frame. It is last frame's `hovering_event`,
@@ -495,10 +497,14 @@ fn float_units(ui: &mut Ui, cx: &mut Cx) {
 }
 
 /// The one Escape rule: closes the topmost open layer and nothing else. Top to bottom: the
-/// timecode field of a cap, the shortcuts panel, the ANALYZE menu, the OPEN menu, the caption selector, the lists inside the settings panel, the
+/// timecode field of a cap, a menu of the COLOR tab, the shortcuts panel, the ANALYZE menu, the
+/// OPEN menu, the caption selector, the lists inside the settings panel, the
 /// settings panel. Returns whether it closed one.
 pub fn close_topmost(view: &mut ViewState) -> bool {
     if view.cap_field.take().is_some() {
+        return true;
+    }
+    if view.color_menu.take().is_some() {
         return true;
     }
     if view.source.escape() {
