@@ -153,6 +153,7 @@ pub fn live() -> ViewModel {
                 audio: Vec::new(),
                 last_mode: None,
                 default_audio: None,
+                missing_audio: None,
                 busy: false,
                 playable: true,
             }],

@@ -111,6 +111,8 @@ pub struct Source {
     pub last_mode: Option<SourceMode>,
     /// The audio input that goes with this source by default. `None` is NO AUDIO.
     pub default_audio: Option<String>,
+    /// The name of the paired input while it is not in the list.
+    pub missing_audio: Option<String>,
     /// Another application holds it.
     pub busy: bool,
     /// False for a source that is listed but cannot open.
@@ -470,6 +472,7 @@ mod tests {
             audio: Vec::new(),
             last_mode: None,
             default_audio: None,
+            missing_audio: None,
             busy: false,
             playable,
         };

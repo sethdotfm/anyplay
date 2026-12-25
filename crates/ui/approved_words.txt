@@ -483,7 +483,6 @@ reading
 # Workspace: move, dock, float and hide the units
 workspace
 alarms
-timeline
 dock
 float
 room

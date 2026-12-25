@@ -90,6 +90,8 @@ fn window_at(ui: &Ui) -> Option<WindowAt> {
 /// The grip of a group with no strip. It is over the empty margin of the unit, clear of the drag
 /// edge above it: 4 px down, where that edge ends.
 const GRIP: Vec2 = vec2(48.0, 9.0);
+/// The margin of the timeline band that the PLAYBACK grip takes, from its left edge.
+pub const PLAYBACK_GRIP_END: f32 = theme::SPACE_2 + GRIP.y;
 /// The size of a new window for a unit, at most.
 const FLOAT_MAX: Vec2 = vec2(900.0, 700.0);
 const FLOAT_DEFAULT: Vec2 = vec2(560.0, 420.0);
@@ -186,14 +188,14 @@ fn group(ui: &mut Ui, cx: &mut Cx, g: &Placed, enabled: bool) {
         Unit::Meters => meters::show(&mut child, cx, g.rect),
         Unit::Loudness => loudness::show(&mut child, cx, g.rect),
         Unit::Scope(kind) => scopes_tab::show_unit(&mut child, cx, kind, g.rect),
-        Unit::Timeline | Unit::Tab(_) => {}
+        Unit::Playback | Unit::Tab(_) => {}
     }
     grip(ui, cx, first, g.rect, Source::Main);
 }
 
 /// Where the grip of a unit with no strip is.
 pub fn grip_rect(unit: Unit, rect: Rect) -> Rect {
-    if unit == Unit::Timeline {
+    if unit == Unit::Playback {
         // The top of the band has the caps of IN and OUT, so the grip is in the left margin.
         return Rect::from_center_size(
             pos2(rect.left() + theme::SPACE_2 + GRIP.y / 2.0, rect.center().y),
@@ -213,6 +215,11 @@ pub fn grip_rect(unit: Unit, rect: Rect) -> Rect {
 /// the normal screen has nothing extra. A floating window always shows them: its title bar cannot
 /// dock it, so the way back must be in sight.
 pub fn grip(ui: &mut Ui, cx: &mut Cx, unit: Unit, rect: Rect, source: Source) {
+    grip_near(ui, cx, unit, rect, rect, source);
+}
+
+/// As `grip`, with the area that shows the dots apart from the one that places them.
+fn grip_near(ui: &mut Ui, cx: &mut Cx, unit: Unit, rect: Rect, over: Rect, source: Source) {
     let at = grip_rect(unit, rect);
     let id = ui.scope_id().with(("grip", unit));
     let response = ui.interact(at, id, Sense::drag());
@@ -227,7 +234,7 @@ pub fn grip(ui: &mut Ui, cx: &mut Cx, unit: Unit, rect: Rect, source: Source) {
         });
     }
     let floating = matches!(source, Source::Floating(_));
-    let near = ui.rect_contains_pointer(rect) && !ui.input(|i| i.pointer.any_down());
+    let near = ui.rect_contains_pointer(over) && !ui.input(|i| i.pointer.any_down());
     let held = cx.view.dock_drag.is_some_and(|d| d.unit == unit);
     if !(floating || near || held || response.hovered()) {
         return;
@@ -252,7 +259,7 @@ pub fn grip(ui: &mut Ui, cx: &mut Cx, unit: Unit, rect: Rect, source: Source) {
     for i in -2..=3 {
         for j in [-0.5f32, 0.5] {
             let (along, across) = ((i as f32 - 0.5) * gap, j * gap);
-            let d = if unit == Unit::Timeline {
+            let d = if unit == Unit::Playback {
                 vec2(across, along)
             } else {
                 vec2(along, across)
@@ -540,7 +547,7 @@ fn preview(
             // Small enough to see the window behind it.
             Rect::from_min_size(drag.pointer - FLOAT_HOLD, size.min(vec2(360.0, 240.0)))
         }
-        _ if drag.unit == Unit::Timeline => next.regions.timeline,
+        _ if drag.unit == Unit::Playback => next.regions.playback(),
         Target::Scopes => match arranged.group_of(Unit::Tab(Tab::Scopes)) {
             Some(g) => g.rect,
             None => return,
@@ -782,7 +789,7 @@ fn float_window(
             inner.min.y += theme::SPACE_2;
             tabs::show_tab(&mut child, cx, tab, inner);
         }
-        Unit::Alarms | Unit::Timeline => {}
+        Unit::Alarms | Unit::Playback => {}
     }
     // Fullscreen has no docked units, so there is nowhere to drop.
     if !(unit.always_shown() || cx.vm.fullscreen && enabled) {
@@ -926,24 +933,34 @@ pub fn reveal(ctx: &egui::Context, view: &mut crate::shell::ViewState, tab: Tab)
     moved
 }
 
-/// The band of the timeline, with its grip and the line next to the picture.
-pub fn timeline_band(ui: &mut Ui, cx: &mut Cx, arranged: &Arranged) {
-    let band = arranged.regions.timeline;
-    ui.painter()
-        .rect_filled(band, 0.0, theme::now().surface_raised);
-    let mut child = child_ui(ui, band, cx.vm.session != Session::Empty);
-    crate::panels::timeline::show(&mut child, cx, band);
+/// PLAYBACK: the timeline and the transport band, with one grip and the line next to the picture.
+pub fn playback(ui: &mut Ui, cx: &mut Cx, arranged: &Arranged, enabled: bool) {
+    let (line, band) = (arranged.regions.timeline, arranged.regions.transport);
+    let raised = theme::now().surface_raised;
     let on_top = cx
         .view
         .workspace
-        .find(Unit::Timeline)
+        .find(Unit::Playback)
         .is_some_and(|(s, ..)| s == DockSide::Top);
+    ui.painter().rect_filled(line, 0.0, raised);
+    let mut child = child_ui(ui, line, enabled);
+    crate::panels::timeline::show(&mut child, cx, line);
+    if !on_top {
+        divider(ui, line.left_top(), line.right_top());
+    }
+    ui.painter().rect_filled(band, 0.0, raised);
+    let mut child = child_ui(ui, band, enabled);
+    crate::panels::transport::show(&mut child, cx, band);
+    // After both fills, which would cover half of a line at a fractional scale.
     if on_top {
         divider(ui, band.left_bottom(), band.right_bottom());
+        divider(ui, line.left_bottom(), line.right_bottom());
     } else {
         divider(ui, band.left_top(), band.right_top());
     }
-    grip(ui, cx, Unit::Timeline, band, Source::Main);
+    // In the timeline's margin, but in sight while the pointer is on either row.
+    let unit = arranged.regions.playback();
+    grip_near(ui, cx, Unit::Playback, line, unit, Source::Main);
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ A **unit** is a part of the window that the operator can move. There are 15.
 | Unit | Smallest size (px) | Can hide or float |
 | --- | --- | --- |
 | ALARMS | 168 x 120 | No |
-| TIMELINE | 360 x 60, always the full width of the band | No |
+| PLAYBACK | 800 x 140, always the full width of the left column | No |
 | METERS | 360 x 260 | Yes |
 | LOUDNESS | 360 x 128 | Yes |
 | FILE, VIDEO, AUDIO, COLOR, METADATA, SCOPES, CAPTIONS | 440 x 168 | Yes |
@@ -17,7 +17,9 @@ A **unit** is a part of the window that the operator can move. There are 15.
 
 `Unit::min_size` has the values, from the tokens in `theme.rs`. The picture keeps 320 x 180.
 
-The picture, the transport band, the top bar and the fact strip are not units. They keep their place. So the operator always has one picture, one playhead and one alarm list.
+PLAYBACK is the timeline band (the input bar in live mode) and the transport band, as one unit. The operator reads the playhead and drives it in one place, so the two never part.
+
+The picture, the top bar and the fact strip are not units. They keep their place. So the operator always has one picture, one playhead and one alarm list.
 
 ### Scopes
 
@@ -32,26 +34,27 @@ A scope that goes back gives up its place. It has no home to return to outside t
 - A **group** is one or more units in one place. Two or more units, or one readout tab, have a tab strip.
 - A **dock side** is left, top, right or bottom of the picture. Left and right stack their groups. Top and bottom put them side by side.
 - A unit that is not docked is **away**: hidden or floating. It keeps its home (side, group, neighbors), so it goes back to its place.
-- ALARMS and TIMELINE are alone in their group, so neither can go behind a tab.
+- ALARMS and PLAYBACK are alone in their group, so neither can go behind a tab.
 
 `arrange` gives the areas. From the outside in:
 
 1. The right column, full height.
-2. The transport band.
-3. The timeline, as a band of its own at the full width that is left.
-4. The bottom row, then the top row.
-5. The left column.
-6. The picture gets the rest.
+2. PLAYBACK, as a band of its own at the full width that is left. The transport is at the window edge and the timeline is inward of it.
+3. The bottom row, then the top row.
+4. The left column.
+5. The picture gets the rest.
 
 The default workspace gives the regions of the window before this ticket, to the pixel.
 
 In a side, a group has the size that the operator dragged, or a share of the spare height or width. The last group takes what is left, so there are no gaps. LOUDNESS alone in a column has one height. In a window that is too small for the layout, the units shrink and nothing goes to zero.
 
-TIMELINE docks at the top or the bottom only. In a column its playhead would move less than one pixel for many frames, and the live input bar does not fit.
+PLAYBACK docks at the top or the bottom only. In a column its playhead would move less than one pixel for many frames, and neither the transport row nor the live input bar fits.
+
+The two rows change order at the top. The timeline stays next to the picture, so the hover tag, the fault box, the IN and OUT field and the CAMERA panel open over the picture at both places, and never over the transport. `shell::opens_below` picks the direction from the place of the band on screen, not from the layout, so the fullscreen band needs no rule.
 
 ## Dock targets
 
-The operator drags a tab, or the grip of a unit with no strip. The grip is six pairs of dots at the top of METERS, LOUDNESS and ALARMS, and at the left end of TIMELINE. It shows only while the pointer is over the unit. In a floating window it always shows.
+The operator drags a tab, or the grip of a unit with no strip. The grip is six pairs of dots at the top of METERS, LOUDNESS and ALARMS, and at the left end of the timeline band for PLAYBACK. It shows only while the pointer is over the unit. In a floating window it always shows.
 
 | Pointer over | Result |
 | --- | --- |
@@ -98,6 +101,7 @@ The key `workspace` is in the section of each computer in `settings.json`, becau
 }
 ```
 
+- PLAYBACK is saved as `timeline`, the word from when the transport was not part of it. A new word would gain nothing, and an older file or an older build keeps the place.
 - `right_width` and `meter_height` keep their keys, so the sizes of an older file stay.
 - The tab in front is not saved. It was not saved before.
 - After a load, `normalize` puts each unit in one place. A unit that the file does not name goes to its default place, so a damaged file or an older one never loses a unit.

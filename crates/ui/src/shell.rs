@@ -610,22 +610,12 @@ impl Shell {
 
         // The other regions are disabled in the Empty state and keep their place.
 
-        // PANEL: alarm_sidebar, meters, loudness, tabs, timeline
+        // PANEL: alarm_sidebar, meters, loudness, tabs, timeline, transport
         // The order counts: at a fractional scale the fill of a region covers half of the line of
         // the one before it.
         let left = [DockSide::Left, DockSide::Top, DockSide::Bottom];
         dock::show(ui, &mut cx, &arranged, &left);
-        dock::timeline_band(ui, &mut cx, &arranged);
-
-        fill(ui, regions.transport, theme::now().surface_raised);
-        // PANEL: transport
-        let mut band = child_ui(ui, regions.transport, !empty_state);
-        transport::show(&mut band, &mut cx, regions.transport);
-        divider(
-            ui,
-            regions.transport.left_top(),
-            regions.transport.right_top(),
-        );
+        dock::playback(ui, &mut cx, &arranged, !empty_state);
 
         dock::show(ui, &mut cx, &arranged, &[DockSide::Right]);
         // Over the regions they border, under the overlays.
@@ -1046,7 +1036,18 @@ pub fn overlay_handle(overlay: Rect) -> Rect {
     Rect::from_min_max(h.min, Pos2::new(overlay_hide(overlay).left(), h.bottom()))
 }
 
+/// A popup of the timeline or the input bar opens toward the middle of the window: below `band`
+/// when PLAYBACK is at the top. By geometry, so fullscreen needs no rule of its own.
+pub fn opens_below(ctx: &egui::Context, band: Rect) -> bool {
+    band.height() > 0.0 && band.center().y < ctx.content_rect().center().y
+}
+
 impl Regions {
+    /// The whole PLAYBACK unit. Windowed only: fullscreen has its own band.
+    pub fn playback(&self) -> Rect {
+        self.timeline.union(self.transport)
+    }
+
     /// Fullscreen: the picture takes the window, and the transport band lies over its bottom edge.
     /// `pinned` (0 to 1) lifts the picture's bottom edge to the band's top, so a pinned band
     /// covers no video.

@@ -466,6 +466,7 @@ fn camera_panel_lists_use_menu_widget() {
             audio: Vec::new(),
             last_mode: None,
             default_audio: None,
+            missing_audio: None,
             busy: false,
             playable: true,
         })

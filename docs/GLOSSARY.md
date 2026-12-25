@@ -254,8 +254,12 @@ _Avoid_: Warning text, missing value
 ## Workspace
 
 **Unit**:
-A part of the main window that the operator can move: the alarms, the timeline, the meters, the loudness cells, and each tab.
+A part of the main window that the operator can move: the alarms, PLAYBACK, the meters, the loudness cells, and each tab.
 _Avoid_: Panel (in the UI), pane, widget
+
+**PLAYBACK**:
+The unit with the timeline (the input bar in live mode) and the transport band. It docks at the top or the bottom of the picture and always shows.
+_Avoid_: Transport unit, control bar
 
 **Workspace**:
 Where each unit is: docked, floating or hidden, with the sizes.

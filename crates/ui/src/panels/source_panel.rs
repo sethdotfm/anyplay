@@ -1,9 +1,9 @@
 //! The CAMERA panel of SPEC 7.11: DEVICE, then what that device can do, then OPEN. It opens from
-//! OPEN CAMERA under OPEN, and from the live input bar above the band.
+//! OPEN CAMERA under OPEN, and from the live input bar next to it.
 
 use crate::action::Action;
 use crate::labels;
-use crate::shell::Cx;
+use crate::shell::{Cx, opens_below};
 use crate::source::{self, Change, Formats, Source, SourceKind, SourceMode, Sources};
 use crate::theme;
 use crate::widgets::button::{Button, Size, compact_width};
@@ -35,7 +35,7 @@ enum FocusOn {
 #[derive(Clone, Debug, Default)]
 pub struct SourceForm {
     pub open: bool,
-    /// Opened from the live input bar, so the panel sits over the band.
+    /// Opened from the live input bar, so the panel sits next to the band.
     from_bar: bool,
     id: Option<String>,
     /// Kept so a device that leaves still has its name.
@@ -101,6 +101,8 @@ struct Draft<'a> {
     mode: Option<SourceMode>,
     audio: Option<String>,
     was: [Option<String>; 3],
+    /// The input that the pairing wants and the list does not have.
+    missing_audio: Option<&'a str>,
 }
 
 fn draft<'a>(form: &SourceForm, sources: &'a Sources, source: &'a Source) -> Draft<'a> {
@@ -116,16 +118,27 @@ fn draft<'a>(form: &SourceForm, sources: &'a Sources, source: &'a Source) -> Dra
     if let (Some(want), Some(got), None) = (wanted, mode, form.mode) {
         was = moved(want, got);
     }
+    let listed = |id: &str| source.audio.iter().any(|a| a.id == id);
+    let missing_audio = match in_use {
+        Some(u) => u
+            .audio
+            .as_ref()
+            .filter(|a| !listed(&a.id))
+            .map(|a| a.name.as_str()),
+        None => source.missing_audio.as_deref(),
+    }
+    .filter(|_| form.audio.is_none());
     let audio = form
         .audio
         .clone()
         .unwrap_or(base_audio)
-        .filter(|id| source.audio.iter().any(|a| &a.id == id));
+        .filter(|id| listed(id));
     Draft {
         source,
         mode,
         audio,
         was,
+        missing_audio,
     }
 }
 
@@ -207,7 +220,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
     }
     let ctx = ui.ctx().clone();
     let from_bar = cx.view.source.from_bar;
-    let (pos, pivot) = if from_bar {
+    let (pos, pivot) = if from_bar && !opens_below(&ctx, anchor) {
         (
             pos2(
                 anchor.left() + theme::SPACE_5,
@@ -216,8 +229,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
             Align2::LEFT_BOTTOM,
         )
     } else {
+        let inset = if from_bar { theme::SPACE_5 } else { 0.0 };
         (
-            pos2(anchor.left(), anchor.bottom() + theme::SPACE_2),
+            pos2(anchor.left() + inset, anchor.bottom() + theme::SPACE_2),
             Align2::LEFT_TOP,
         )
     };
@@ -508,7 +522,8 @@ fn body(ui: &mut Ui, cx: &mut Cx, width: f32, list_rect: &mut Option<Rect>) {
                 Picker::Size => 0,
                 Picker::Rate => 1,
                 Picker::Color => 2,
-                Picker::Device | Picker::Audio => return None,
+                Picker::Audio => return d.missing_audio,
+                Picker::Device => return None,
             };
             d.was[i].as_deref()
         });
