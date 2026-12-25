@@ -29,7 +29,7 @@ During play, FRAME RATE also shows the measured rate. An amber `--` means that t
 | SCOPES | [Waveform, parade, vectorscope and histogram](scopes.md) |
 | CAPTIONS | [The list of captions](captions.md) |
 
-For a camera or a stream, the VIDEO tab opens first.
+A camera has no FILE tab, so the VIDEO tab shows. A stream has its connection in the FILE tab.
 
 ## Words in place of a value
 

@@ -38,4 +38,4 @@ Of the RAW formats, only DNG has been tested. An animated PNG shows its first fr
 
 ## Live
 
-Cameras that give raw YUV or MJPEG over USB (UVC), AJA cards, and SRT, RTSP, RTMP and RTMPS streams.
+Cameras that give raw YUV or MJPEG over USB (UVC), and SRT, RTSP, RTMP and RTMPS streams. AJA card inputs show in the list, but they [cannot play yet](cameras.md#aja-cards).

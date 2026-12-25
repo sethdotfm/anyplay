@@ -1,10 +1,14 @@
 //! The demo as an operator uses it, on the desktop and with no browser.
 
 use anyplay_demo::demo::Demo;
+use anyplay_demo::picture;
 use anyplay_demo::transport::{Cmd, DURATION, Transport};
+use anyplay_demo::view::aided;
+use anyplay_scopes::{Aids, Band, Matrix};
 use anyplay_ui::action::{Action, Setting};
-use anyplay_ui::model::{EventKind, FaultKind, Job, Session, Tab};
+use anyplay_ui::model::{EventKind, FaultKind, Job, LutStatus, Session, Tab};
 use anyplay_ui::theme::ThemeSetting;
+use anyplay_ui::workspace::{Place, Unit};
 use eframe::egui::{Context, Key, Theme};
 use egui_kittest::Harness;
 
@@ -146,7 +150,6 @@ fn close_shows_the_empty_window_and_open_brings_the_file_back() {
 fn an_action_that_the_demo_cannot_do_says_so() {
     let mut h = demo();
     for action in [
-        Action::OpenCamera,
         Action::NewWindow,
         Action::LoadLut,
         Action::Exit,
@@ -187,4 +190,90 @@ fn a_loop_goes_back_to_in() {
     t.advance(1.5);
     assert!(t.playing());
     assert_eq!(t.position(), 10.0);
+}
+
+#[test]
+fn the_camera_panel_opens_a_made_up_device_and_close_ends_it() {
+    let mut h = demo();
+    act(&mut h, Action::OpenCamera);
+    assert!(state(&mut h).shell.view.source.open);
+    run(&mut h, 0.2);
+    h.key_press(Key::Enter);
+    run(&mut h, 2.0);
+    let vm = state(&mut h).view_model();
+    assert_eq!(vm.session, Session::Live);
+    let in_use = vm.sources.in_use.as_ref().unwrap();
+    assert_eq!(in_use.name, "Studio Camera");
+    assert_eq!(vm.audio.channels.len(), 2);
+    assert!(vm.audio.channels[0].peak_dbfs > -30.0);
+    assert!(vm.loudness.momentary_lufs.is_some());
+    // The keys of a file do nothing here.
+    let at = state(&mut h).transport.position();
+    h.key_press(Key::Space);
+    run(&mut h, 0.5);
+    assert_eq!(state(&mut h).transport.position(), at);
+    act(&mut h, Action::Close);
+    let vm = state(&mut h).view_model();
+    assert_eq!(vm.session, Session::Empty);
+    assert_eq!(vm.sources.in_use, None);
+}
+
+#[test]
+fn e_and_p_turn_the_picture_aids_on() {
+    let mut h = demo();
+    h.key_press(Key::E);
+    h.step();
+    h.key_press(Key::P);
+    h.step();
+    let aids = state(&mut h).view_model().picture.aids;
+    assert!(aids.false_color && aids.peaking);
+
+    // The gray steps under the bars go from black to white, so all the picture is a band or gray.
+    let rgb = picture::frame(0);
+    let look = Aids {
+        false_color: true,
+        ..Aids::default()
+    };
+    let out = aided(&rgb, look, Matrix::Bt709);
+    let first = picture::WIDTH * (picture::HEIGHT - 1) * 3;
+    let color = anyplay_ui::panels::view_aids::false_color(Band::Crushed);
+    assert_eq!(out[first..first + 3], [color.r(), color.g(), color.b()]);
+}
+
+#[test]
+fn a_factory_lut_changes_the_picture_and_says_applied() {
+    let mut h = demo();
+    act(&mut h, Action::SetLutSlot(0));
+    let vm = state(&mut h).view_model();
+    assert_eq!(vm.settings.lut.slot, Some(0));
+    assert_eq!(vm.tabs.color.lut_status, Some(LutStatus::Applied));
+    act(&mut h, Action::LoadFactoryLut(2));
+    act(&mut h, Action::ReplaceLutSlot(0));
+    let lut = state(&mut h).view_model().settings.lut;
+    assert_eq!(
+        (lut.slot, lut.slots[0].as_deref()),
+        (Some(0), Some("V-LOG"))
+    );
+    act(&mut h, Action::ResetLutSlots);
+    let lut = state(&mut h).view_model().settings.lut;
+    assert_eq!((lut.slot, lut.slots[0].as_deref()), (Some(2), None));
+    act(&mut h, Action::ClearLut);
+    assert_eq!(state(&mut h).view_model().settings.lut.status, None);
+}
+
+#[test]
+fn a_panel_in_its_own_window_draws_and_docks_again() {
+    let mut h = demo();
+    let meters = Unit::Meters;
+    let workspace = |h: &mut Harness<'_, Option<Demo>>| state(h).shell.view.workspace.clone();
+    state(&mut h)
+        .shell
+        .view
+        .workspace
+        .send_away(meters, Place::Floating(None));
+    run(&mut h, 0.3);
+    assert!(workspace(&mut h).is_floating(meters));
+    state(&mut h).shell.view.workspace.dock(meters);
+    run(&mut h, 0.3);
+    assert!(workspace(&mut h).is_default());
 }
