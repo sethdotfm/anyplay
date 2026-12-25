@@ -192,13 +192,19 @@ pub mod sw {
         /// waits for the draw before it finishes a seek, so a test that never draws runs slowly.
         /// True when it drew a new frame.
         pub fn service(&mut self) -> bool {
+            self.service_new().0
+        }
+
+        /// `service`, and whether the frame it drew is new: a redraw of the last one is not.
+        pub fn service_new(&mut self) -> (bool, bool) {
             let due = self.rc.update();
+            let new = due && !self.rc.next_is_redraw();
             if due {
                 self.rc
                     .render_sw(&mut self.buf, self.w, self.h, self.w * 4, SwFormat::Rgb0)
                     .unwrap();
             }
-            due
+            (due, new)
         }
 
         /// The RGB0 bytes of the last picture that `service` drew.
