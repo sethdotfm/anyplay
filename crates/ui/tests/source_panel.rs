@@ -43,6 +43,7 @@ fn source(id: &str, kind: SourceKind, name: &str, modes: Vec<SourceMode>) -> Sou
         audio: vec![input("mic", "Desk Mic"), input("line", "Line In")],
         last_mode: None,
         default_audio: Some("mic".into()),
+        missing_audio: None,
         busy: false,
         playable: true,
     }
@@ -201,6 +202,19 @@ fn the_keyboard_picks_from_a_list_and_opens() {
     key(&mut h, Key::Enter);
     let (_, m, _) = opened(&h).expect("opened");
     assert_eq!(m, Some(mode(1280, 720, 60.0, Color::Uyvy)));
+}
+
+#[test]
+fn a_paired_input_that_is_away_is_named() {
+    let mut s = studio();
+    s.default_audio = None;
+    s.missing_audio = Some("Boom Mic".into());
+    let mut h = open(with(vec![s]));
+    assert!(shows(&h, "WAS Boom Mic"));
+    // A choice of the operator answers it.
+    click(&mut h, labels::AUDIO_IN);
+    click(&mut h, "Desk Mic");
+    assert!(!shows(&h, "WAS Boom Mic"));
 }
 
 #[test]

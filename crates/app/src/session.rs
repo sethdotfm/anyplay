@@ -2216,9 +2216,24 @@ impl Session {
         if !live::pair_ok(&cam, audio_input.as_ref()) {
             return;
         }
-        self.live
-            .memory
-            .remember_choice(&cam, mode, audio_input.as_ref());
+        // With the paired input away, the panel sends what stands in for it. That is not a new
+        // choice, or a cable that was out for a moment would cost the sound from then on.
+        let stands_in = self.live.memory.missing_audio(devices, &cam).is_some()
+            && sel.audio == live::for_camera(devices, &self.live.memory, index).audio;
+        let audio_left = audio.is_some() && sel.audio.is_none();
+        if stands_in || audio_left {
+            self.live.memory.remember_mode(&cam, mode);
+        } else {
+            self.live
+                .memory
+                .remember_choice(&cam, mode, audio_input.as_ref());
+        }
+        if audio_left {
+            self.reset_for_open();
+            self.live.current = None;
+            self.fail_live(LiveError::CameraDisconnected);
+            return;
+        }
         self.start_live(sel);
     }
 
