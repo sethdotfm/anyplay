@@ -422,7 +422,9 @@ labels! {
         NDI_LINK = "NDI Tools";
         PLUGIN_HELP_INSTALL = "Install";
         PLUGIN_HELP_TAIL = "first, then set ON.";
-        PLUGIN_NOT_PUBLISHED = "No plugin is available to install in this build.";
+        PLUGIN_NOT_PUBLISHED = "No plugin is available to install yet.";
+        // AnyPlay did not install it, so OFF must not delete it.
+        PLUGIN_BY_HAND = "This plugin is not from AnyPlay. AnyPlay cannot remove the file.";
         NDI_NO_RUNTIME = "The NDI runtime is not installed.";
         // The attribution line that the NDI SDK license asks for. Not an STE sentence.
         NDI_TRADEMARK = "NDI\u{ae} is a registered trademark of Vizrt NDI AB.";
@@ -904,8 +906,11 @@ pub fn move_unit(unit: &str) -> String {
     MOVE_UNIT.replace("{s}", unit)
 }
 
-/// The state of the DeckLink plugin row once the plugin is there, with its version.
+/// The state of a plugin row once the plugin is there, with its version when that is known.
 pub fn installed(version: &str) -> String {
+    if version.is_empty() {
+        return INSTALLED.to_owned();
+    }
     [INSTALLED, version].join(" ")
 }
 

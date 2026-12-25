@@ -68,6 +68,8 @@ pub struct AnyPlay {
     /// Lives while the live bar shows a device list.
     ndi_list: Option<crate::ndi::Discovery>,
     ndi_runtime_missing: bool,
+    /// Why the last OFF of the NDI plugin row removed nothing.
+    ndi_plugin_failed: Option<String>,
     session: Session,
     shell: Shell,
     surface: Surface,
@@ -721,6 +723,7 @@ impl AnyPlay {
         let mut app = Self {
             ndi_list: None,
             ndi_runtime_missing: false,
+            ndi_plugin_failed: None,
             session,
             shell,
             surface,
@@ -965,8 +968,8 @@ impl AnyPlay {
             }
             Action::SetScopeOverlay(on) => self.scopes.overlay = on,
             Action::SetSetting(s) => {
-                if let anyplay_ui::action::Setting::InstallNdi(false) = s {
-                    crate::ndi::remove_plugin();
+                if let anyplay_ui::action::Setting::InstallNdi(on) = s {
+                    self.ndi_plugin_failed = (!on).then(crate::ndi::remove_plugin).flatten();
                 }
                 if let anyplay_ui::action::Setting::Theme(t) = s {
                     theme::apply_setting(ctx, t);
@@ -1566,7 +1569,10 @@ impl eframe::App for AnyPlay {
         vm.settings.lut.status = self.session.lut_status();
         vm.settings.portable = self.persist.portable_view();
         if panels_open.0 {
-            vm.settings.ndi = crate::ndi::plugin_view(self.ndi_runtime_missing);
+            vm.settings.ndi = crate::ndi::plugin_view(
+                self.ndi_runtime_missing,
+                self.ndi_plugin_failed.as_deref(),
+            );
         }
         vm.tabs.color.lut = self.lut.name();
         vm.tabs.color.lut_status = vm.settings.lut.status.clone();

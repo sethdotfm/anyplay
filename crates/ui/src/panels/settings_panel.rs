@@ -1194,6 +1194,8 @@ struct PluginRow<'a> {
     missing_line: &'static str,
     /// That driver or runtime is not on this computer.
     missing: bool,
+    /// AnyPlay did not install it: the row says so, and OFF takes no press.
+    by_hand: bool,
     /// A line that always shows under the row (a trademark line).
     note: Option<&'static str>,
 }
@@ -1208,6 +1210,7 @@ fn decklink_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
         url: labels::BLACKMAGIC_DOWNLOAD_URL,
         missing_line: labels::DECKLINK_NO_DRIVER,
         missing: d.driver_missing,
+        by_hand: false,
         note: None,
     };
     if let Some(on) = plugin_row(ui, width, &row) {
@@ -1226,6 +1229,7 @@ fn ndi_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
         url: labels::NDI_DOWNLOAD_URL,
         missing_line: labels::NDI_NO_RUNTIME,
         missing: n.runtime_missing,
+        by_hand: n.by_hand,
         note: Some(labels::NDI_TRADEMARK),
     };
     if let Some(on) = plugin_row(ui, width, &row) {
@@ -1243,8 +1247,8 @@ fn plugin_row(ui: &mut Ui, width: f32, p: &PluginRow) -> Option<bool> {
     let mut pressed = None;
     let available = *p.state != PluginState::NotAvailable;
     group_head(ui, width, p.name, theme::CONTROL_H_SM, |ui| {
-        // Nothing to install: the switch stays OFF and takes no press.
-        ui.add_enabled_ui(available, |ui| {
+        // Nothing to install, or not AnyPlay's to remove: the switch takes no press.
+        ui.add_enabled_ui(available && !p.by_hand, |ui| {
             pressed = segments(ui.scope_id().with(p.name), &[labels::OFF, labels::ON])
                 .chosen(Some(on as usize))
                 .widths(&SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR)
@@ -1285,6 +1289,9 @@ fn plugin_row(ui: &mut Ui, width: f32, p: &PluginRow) -> Option<bool> {
     }
     if !available {
         note(ui, width, labels::PLUGIN_NOT_PUBLISHED, theme::now().text);
+    }
+    if p.by_hand {
+        note(ui, width, labels::PLUGIN_BY_HAND, theme::now().text);
     }
     if p.missing {
         note(ui, width, p.missing_line, theme::now().text);

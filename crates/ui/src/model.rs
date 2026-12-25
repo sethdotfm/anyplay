@@ -1430,6 +1430,8 @@ pub struct Ndi {
     pub state: PluginState,
     /// The NDI runtime is not on this computer.
     pub runtime_missing: bool,
+    /// AnyPlay did not install the plugin that is there, so OFF must not remove it.
+    pub by_hand: bool,
 }
 
 /// The delivery target that the loudness readout and the meters show (SPEC 6.2). NONE is the

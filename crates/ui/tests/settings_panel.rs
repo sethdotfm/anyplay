@@ -706,8 +706,29 @@ fn with_ndi(state: PluginState, runtime_missing: bool) -> ViewModel {
     vm.settings.ndi = Ndi {
         state,
         runtime_missing,
+        by_hand: false,
     };
     vm
+}
+
+#[test]
+fn ndi_plugin_put_there_by_hand_says_so_and_takes_no_press() {
+    let version = "1.1.0".to_owned();
+    let mut vm = with_ndi(PluginState::Installed { version }, false);
+    vm.settings.ndi.by_hand = true;
+    let mut h = open(vm, TALL);
+    let shown = texts(&h);
+    assert!(shown.contains(&labels::installed("1.1.0")), "{shown:?}");
+    assert!(shown.contains(&labels::PLUGIN_BY_HAND.to_owned()));
+    let name = painted(&h, labels::INSTALL_NDI_PLUGIN);
+    let off = (0..8)
+        .map(|n| nth(&h, labels::OFF, n))
+        .find(|r| (r.center().y - name.center().y).abs() < 20.0)
+        .expect("an OFF segment in the NDI row");
+    press_at(&mut h, off.center());
+    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
+    // A helper that was named by hand has no known version.
+    assert_eq!(labels::installed(""), labels::INSTALLED);
 }
 
 #[test]

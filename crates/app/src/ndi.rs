@@ -70,28 +70,47 @@ pub fn helper_program() -> Option<PathBuf> {
     }
 }
 
-/// The SETTINGS row.
-pub fn plugin_view(runtime_missing: bool) -> Ndi {
-    let state = if std::env::var_os(HELPER_ENV).is_some_and(|v| !v.is_empty()) {
-        helper_program().map(|_| PluginState::Installed {
-            version: anyplay_ndi_client::install::HELPER_VERSION.into(),
-        })
-    } else {
-        plugin().and_then(|p| match p.state() {
-            Installed::Installed { version } => Some(PluginState::Installed { version }),
-            _ => None,
-        })
+/// The SETTINGS row. `failed` is what `remove_plugin` said last.
+pub fn plugin_view(runtime_missing: bool, failed: Option<&str>) -> Ndi {
+    if std::env::var_os(HELPER_ENV).is_some_and(|v| !v.is_empty()) {
+        // It says its version only when it runs.
+        let version = String::new();
+        return Ndi {
+            state: helper_program().map_or(PluginState::NotAvailable, |_| PluginState::Installed {
+                version,
+            }),
+            runtime_missing,
+            by_hand: helper_program().is_some(),
+        };
+    }
+    view_of(plugin().as_ref(), runtime_missing, failed)
+}
+
+fn view_of(plugin: Option<&Plugin>, runtime_missing: bool, failed: Option<&str>) -> Ndi {
+    let state = match (failed, plugin.map(Plugin::state)) {
+        (Some(reason), _) => PluginState::Failed {
+            reason: reason.to_owned(),
+        },
+        (None, Some(Installed::Installed { version })) => PluginState::Installed { version },
+        // No release exists, so ON can do nothing.
+        _ => PluginState::NotAvailable,
     };
     Ndi {
-        state: state.unwrap_or(PluginState::NotAvailable),
+        by_hand: failed.is_none() && plugin.is_some_and(Plugin::by_hand),
+        state,
         runtime_missing,
     }
 }
 
-/// OFF in the SETTINGS row removes the installed helper.
-pub fn remove_plugin() {
-    if let Some(p) = plugin() {
-        p.set_checked(false);
+/// OFF in the SETTINGS row removes a helper that AnyPlay installed. Gives the reason when the
+/// helper is still there.
+pub fn remove_plugin() -> Option<String> {
+    let named = std::env::var_os(HELPER_ENV).is_some_and(|v| !v.is_empty());
+    let plugin = plugin().filter(|_| !named)?;
+    plugin.set_checked(false);
+    match plugin.state() {
+        Installed::Failed { reason } => Some(reason),
+        _ => None,
     }
 }
 
@@ -301,5 +320,32 @@ mod tests {
         let events = c.events();
         assert_eq!(events.len(), 1);
         assert_eq!((events[0].start, events[0].end), (4.0, Some(6.0)));
+    }
+
+    #[test]
+    fn the_ndi_row_says_that_nothing_is_released_or_that_the_plugin_was_put_there_by_hand() {
+        let dir = std::env::temp_dir().join(format!("anyplay-ndi-row-{}", std::process::id()));
+        let release = Release::new("1.1.0", "macos-aarch64");
+        let plugin = || Plugin::new(dir.clone(), release.clone(), Arc::new(NoFetch));
+        let row = view_of(Some(&plugin()), false, None);
+        assert_eq!((row.state, row.by_hand), (PluginState::NotAvailable, false));
+        assert_eq!(
+            view_of(None, false, None).state,
+            PluginState::NotAvailable,
+            "no helper for this computer"
+        );
+
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(release.asset_name()), "x").unwrap();
+        let row = view_of(Some(&plugin()), true, None);
+        let version = String::new();
+        assert_eq!(row.state, PluginState::Installed { version });
+        assert!(row.by_hand && row.runtime_missing);
+
+        // A removal that failed shows its reason, and the switch takes a press again.
+        let row = view_of(Some(&plugin()), false, Some("in use"));
+        assert!(matches!(row.state, PluginState::Failed { reason } if reason == "in use"));
+        assert!(!row.by_hand);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
