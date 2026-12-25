@@ -293,3 +293,12 @@ fn choices_given_in_full_read_as_the_defaults() {
         );
     }
 }
+
+/// libsrt reads the length of the UTF-8 text, not the number of its characters.
+#[test]
+fn passphrase_limit_counts_bytes() {
+    assert!(Passphrase::new("e".repeat(79)).is_some());
+    assert!(Passphrase::new("\u{e9}".repeat(39)).is_some());
+    assert!(Passphrase::new("\u{e9}".repeat(40)).is_none());
+    assert!(Passphrase::new("\u{e9}".repeat(5)).is_some());
+}
