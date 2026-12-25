@@ -823,16 +823,16 @@ fn ndi_row_shows_the_trademark_line() {
 #[test]
 fn ndi_format_shows_codec_bandwidth_and_rate() {
     assert_eq!(
-        labels::ndi_format(false, 25.0, false),
+        labels::ndi_format(false, 25.0, false, false),
         "NDI  \u{2009}  25 fps  \u{2009}  HIGHEST"
     );
     assert_eq!(
-        labels::ndi_format(true, 60000.0 / 1001.0, true),
+        labels::ndi_format(true, 60000.0 / 1001.0, false, true),
         "NDI HX  \u{2009}  59.94 fps  \u{2009}  LOWEST"
     );
     assert_eq!(
-        labels::ndi_format(true, 30000.0 / 1001.0, false),
-        "NDI HX  \u{2009}  29.97 fps  \u{2009}  HIGHEST"
+        labels::ndi_format(true, 30000.0 / 1001.0, true, false),
+        "NDI HX  \u{2009}  29.97 fps  \u{2009}  INTERLACED  \u{2009}  HIGHEST"
     );
 }
 

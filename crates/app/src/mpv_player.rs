@@ -16,8 +16,8 @@ use anyplay_player::ndi::NdiInput;
 use anyplay_player::srt::SrtReceiver;
 use anyplay_player::stream::StreamRequest;
 use anyplay_player::video_info::{
-    DropCounter, Fault as LogFault, FaultTracker, LiveRate, RateMeter, ShownRate, VideoReport,
-    read_video_info,
+    DropCounter, Fault as LogFault, FaultTracker, LiveRate, PropertySource, RateMeter, ShownRate,
+    VideoReport, read_video_info,
 };
 use anyplay_player::{
     Core, Event, Options, TapSession, TrackKind, Transport, VideoOut, Watched, watch_for_display,
@@ -51,6 +51,29 @@ impl Live {
     fn since_first_frame(&self) -> f64 {
         self.first_frame_at
             .map_or(0.0, |t| t.elapsed().as_secs_f64())
+    }
+}
+
+/// The drop counters of mpv, with the pictures that an NDI source sent and mpv never got.
+struct Drops<'a>(&'a Core, Option<&'a NdiInput>);
+
+impl PropertySource for Drops<'_> {
+    fn prop_string(&self, name: &str) -> Option<String> {
+        Watched(self.0).prop_string(name)
+    }
+
+    fn prop_f64(&self, name: &str) -> Option<f64> {
+        Watched(self.0).prop_f64(name)
+    }
+
+    fn prop_i64(&self, name: &str) -> Option<i64> {
+        let mpv = Watched(self.0).prop_i64(name);
+        match self.1 {
+            Some(ndi) if name == "decoder-frame-drop-count" => {
+                Some(mpv.unwrap_or(0).saturating_add(ndi.status().skipped as i64))
+            }
+            _ => mpv,
+        }
     }
 }
 
@@ -814,7 +837,7 @@ impl Player for MpvPlayer {
                             ]);
                         }
                         // The load itself drops frames while mpv starts up; only later drops count.
-                        self.drops.reset(&Watched(&self.core));
+                        self.drops.reset(&Drops(&self.core, self.ndi.as_ref()));
                         if let Some(l) = self.live.as_mut() {
                             l.first_frame_at = Some(Instant::now());
                         }
@@ -1007,7 +1030,8 @@ impl Player for MpvPlayer {
 
     fn tick(&mut self, now: f64) -> bool {
         let playing = if self.live.is_some() {
-            self.drops.track(&Watched(&self.core), self.hidden, now);
+            self.drops
+                .track(&Drops(&self.core, self.ndi.as_ref()), self.hidden, now);
             if self.stream.is_some() && self.first_frame_sent {
                 self.catch_up.update(&self.core);
             }
@@ -1016,7 +1040,8 @@ impl Player for MpvPlayer {
             let _ = self.transport.tick(&*self.core, now);
             // While hidden, and just after, mpv drops the frames that nothing takes.
             let set_aside = self.transport.seeking() || self.hidden;
-            self.drops.track(&Watched(&self.core), set_aside, now);
+            self.drops
+                .track(&Drops(&self.core, self.ndi.as_ref()), set_aside, now);
             self.sync_audio();
             // Backward shuttle and speeds above 2x skip frames on purpose, so only plain forward play is judged.
             let judged = self.first_frame_sent && self.transport.audio_on() && !set_aside;
@@ -1136,7 +1161,11 @@ impl Player for MpvPlayer {
         if !self.first_frame_sent {
             return 0;
         }
-        u64::from(self.drops.read(&Watched(&self.core)).total())
+        u64::from(
+            self.drops
+                .read(&Drops(&self.core, self.ndi.as_ref()))
+                .total(),
+        )
     }
 
     fn live_rate(&self) -> Option<LiveRate> {
@@ -1149,7 +1178,7 @@ impl Player for MpvPlayer {
 
     fn audio_command(&mut self, cmd: AudioCmd) {
         if cmd == AudioCmd::Reset {
-            self.drops.reset(&Watched(&self.core));
+            self.drops.reset(&Drops(&self.core, self.ndi.as_ref()));
         }
         // The player keeps the choice, because the tap starts after the file loads.
         if let AudioCmd::SetBallistics(b) = cmd {

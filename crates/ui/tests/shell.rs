@@ -278,6 +278,7 @@ fn view_model_covers_spec() {
         open_count: _,   // 7.1: an open sets the zoom back to fit
         session,         // 3, 5.3: Empty, File, Live
         slow_decode,     // 2, 9: the DECODE IS SLOW line of PLAYER DROPPED FRAMES
+        no_decode: _,    // 5.7: an NDI source gives no HARDWARE DECODE advice
         fullscreen,      // 7.1: the picture, the transport band and the meter overlay
         top_bar,         // 7.3: name, path on hover, summary
         faults,          // 7.4, 9: the alarm sidebar

@@ -2,7 +2,7 @@
 //! what one open source adds to live mode.
 
 use anyplay_capture::{Devices, ndi};
-use anyplay_ndi_client::helper::Helper;
+use anyplay_ndi_client::helper::{Helper, HelperError};
 use anyplay_ndi_client::install::PluginState as Installed;
 use anyplay_ndi_client::install::{Fetch, FetchError, Plugin, Release, data_dir};
 use anyplay_ndi_client::protocol::{Format, SourceInfo};
@@ -12,6 +12,7 @@ use anyplay_ui::model::{EventData, EventKind, FaultEvent, Ndi, PluginState};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// Names a helper built by hand, in place of the installed one.
@@ -21,6 +22,8 @@ pub const HELPER_ENV: &str = "ANYPLAY_NDI_HELPER";
 const ANSWER_WAIT: Duration = Duration::from_secs(5);
 /// Between two lists while the list is open.
 const LIST_EVERY: Duration = Duration::from_secs(1);
+/// Before a new helper takes the place of one that crashed or gave no answer.
+const START_AGAIN: Duration = Duration::from_secs(3);
 
 /// What a source's picture, audio and timecode are doing now.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -122,6 +125,7 @@ struct Found {
 pub struct Discovery {
     stop: Arc<AtomicBool>,
     found: Arc<Mutex<Found>>,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl Discovery {
@@ -130,10 +134,28 @@ impl Discovery {
         let found = Arc::new(Mutex::new(Found::default()));
         let (s, f, program) = (stop.clone(), found.clone(), program.to_path_buf());
         // With no thread the list shows no sources, as with no plugin.
-        let _ = std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("anyplay-ndi-list".into())
-            .spawn(move || list(&program, &s, &f, &wake));
-        Discovery { stop, found }
+            .spawn(move || {
+                while !s.load(Ordering::Relaxed) && list(&program, &s, &f, &wake) {
+                    pause(START_AGAIN, &s);
+                }
+            })
+            .ok();
+        Discovery {
+            stop,
+            found,
+            thread,
+        }
+    }
+
+    /// Ends the helper and waits for it, for the exit of AnyPlay: a helper that hangs would
+    /// outlive it.
+    pub fn finish(mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Found> {
@@ -152,36 +174,50 @@ impl Discovery {
 
 impl Drop for Discovery {
     fn drop(&mut self) {
-        // Not joined: the thread ends the helper, and that waits for it to exit.
+        // Not joined: the thread ends the helper, and that waits for it to exit. See `finish`.
         self.stop.store(true, Ordering::Relaxed);
     }
 }
 
-fn list(program: &Path, stop: &AtomicBool, found: &Mutex<Found>, wake: &dyn Fn()) {
+fn pause(time: Duration, stop: &AtomicBool) {
+    let end = Instant::now() + time;
+    while Instant::now() < end && !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Lists with one helper until `stop`. True when the helper ended first and a new one can do
+/// better.
+fn list(program: &Path, stop: &Arc<AtomicBool>, found: &Mutex<Found>, wake: &dyn Fn()) -> bool {
     let lock = || found.lock().unwrap_or_else(|e| e.into_inner());
-    let Ok(mut helper) = Helper::start(program, &[], ANSWER_WAIT) else {
-        return;
+    let stopped = stop.clone();
+    let stopped = move || stopped.load(Ordering::Relaxed);
+    let mut helper = match Helper::start_until(program, &[], ANSWER_WAIT, stopped) {
+        Ok(helper) => helper,
+        // The program is wrong, not the moment.
+        Err(HelperError::Spawn(_) | HelperError::Version(_)) => return false,
+        Err(_) => return true,
     };
-    if !helper.runtime() {
-        lock().runtime_missing = true;
+    let missing = !helper.runtime();
+    if std::mem::replace(&mut lock().runtime_missing, missing) != missing {
         wake();
-        return;
+    }
+    if missing {
+        return false;
     }
     let mut last = None;
     while !stop.load(Ordering::Relaxed) {
         let Ok(sources) = helper.list_sources(ANSWER_WAIT) else {
-            return;
+            return true;
         };
         if last.as_ref() != Some(&sources) {
             lock().sources = Some(sources.clone());
             last = Some(sources);
             wake();
         }
-        let next = Instant::now() + LIST_EVERY;
-        while Instant::now() < next && !stop.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        pause(LIST_EVERY, stop);
     }
+    false
 }
 
 /// What one open source adds to the session, across a change of its format.

@@ -560,6 +560,7 @@ fn live_view_model(session: &mut Session, mut vm: ViewModel, phase: &LiveState) 
     vm.marks = file.marks;
     vm.events = file.events;
     if let Some(ndi) = session.ndi() {
+        vm.no_decode = true;
         let error = match ndi_failed {
             Some(reason) => Some((FaultKind::CannotOpenMode(labels::NDI_SOURCE.into()), reason)),
             None => ndi.is_lost().then(|| (FaultKind::NoSignal, String::new())),
@@ -572,6 +573,7 @@ fn live_view_model(session: &mut Session, mut vm: ViewModel, phase: &LiveState) 
             let text = labels::ndi_format(
                 f.codec == anyplay_ndi_client::protocol::Codec::Hx,
                 f.fps(),
+                !f.progressive,
                 f.bandwidth == anyplay_ndi_client::protocol::Bandwidth::Lowest,
             );
             vm.fact_strip.cells.push(FactCell {
@@ -1692,6 +1694,9 @@ impl eframe::App for AnyPlay {
         self.session.close();
         if let Some(gl) = gl {
             self.surface.flush(gl);
+        }
+        if let Some(list) = self.ndi_list.take() {
+            list.finish();
         }
         self.session.wait_released(EXIT_RELEASE_WAIT);
     }

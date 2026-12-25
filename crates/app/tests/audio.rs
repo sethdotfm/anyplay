@@ -1278,6 +1278,21 @@ fn a_stream_time_before_the_anchor_is_unchanged_and_one_before_the_open_is_held(
     assert_eq!(clock.at_stream(DEVICE_START - 3.0), 100.0);
 }
 
+#[test]
+fn a_stream_time_after_a_source_was_away_keeps_the_clock() {
+    let mut clock = LiveClock::new(Box::new(Fixed(100.0)));
+    clock.start(None);
+    clock.anchor(10.0, 0.0);
+    clock.anchor(15.0, 5.0);
+    // The source is away for 4 s: the position runs on and the stream time stands still.
+    clock.anchor(15.0, 7.0);
+    clock.anchor(15.0, 9.0);
+    clock.anchor(16.0, 10.0);
+    assert_eq!(clock.at_stream(16.0), 110.0);
+    // A clip from before the loss keeps its time.
+    assert_eq!(clock.at_stream(14.0), 104.0);
+}
+
 /// An open session over a fake player with `channels` channels, past its first poll.
 type Sent = Rc<RefCell<Vec<AudioCmd>>>;
 

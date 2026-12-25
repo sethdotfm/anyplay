@@ -1639,6 +1639,8 @@ pub struct ViewModel {
     /// Plain forward play at 1x stayed below the file's frame rate: the measured rate and the
     /// file's rate, in frames per second.
     pub slow_decode: Option<(f64, f64)>,
+    /// The pictures arrive decoded (NDI), so HARDWARE DECODE cannot help.
+    pub no_decode: bool,
     /// The window is fullscreen: the picture, the transport band and the meter overlay only.
     pub fullscreen: bool,
     pub top_bar: TopBar,

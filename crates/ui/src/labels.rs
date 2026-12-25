@@ -927,16 +927,18 @@ pub const BLACKMAGIC_DOWNLOAD_URL: &str =
 /// Where NDI Tools, with the NDI runtime, comes from. AnyPlay never ships the runtime.
 pub const NDI_DOWNLOAD_URL: &str = "https://ndi.video/tools/";
 
-/// The fact for an NDI source: codec, frame rate, bandwidth. The rate has at most two decimals.
-pub fn ndi_format(hx: bool, fps: f64, lowest: bool) -> String {
+/// The fact for an NDI source: codec, frame rate, INTERLACED for a source that sends fields,
+/// bandwidth. The rate has at most two decimals.
+pub fn ndi_format(hx: bool, fps: f64, interlaced: bool, lowest: bool) -> String {
     let rate = format!("{fps:.2}");
     let rate = rate.trim_end_matches('0').trim_end_matches('.');
-    [
-        if hx { NDI_HX } else { NDI },
-        &format!("{rate} {FPS}"),
-        if lowest { LOWEST } else { HIGHEST },
-    ]
-    .join(SEPARATOR)
+    let rate = format!("{rate} {FPS}");
+    let mut facts = vec![if hx { NDI_HX } else { NDI }, &rate];
+    if interlaced {
+        facts.push(INTERLACED);
+    }
+    facts.push(if lowest { LOWEST } else { HIGHEST });
+    facts.join(SEPARATOR)
 }
 
 /// The measured rate after the nominal one in the FRAME RATE cell: "  \u{2009}  25.0".
