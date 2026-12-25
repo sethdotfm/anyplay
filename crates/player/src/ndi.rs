@@ -19,14 +19,22 @@ pub const PROTOCOL: &str = "anyplay-ndi";
 
 /// How long the helper gets to say hello.
 const HELLO_WAIT: Duration = Duration::from_secs(5);
-/// A source with no picture by then shows as no signal, whatever the helper says.
+/// A source with no first picture by then shows as no signal, whatever the helper says.
 const OPEN_WAIT: Duration = Duration::from_secs(5);
+/// A source that stops shows as no signal by then. The helper says so itself after 2 s.
+const PICTURE_WAIT: Duration = Duration::from_secs(3);
+/// A named area that is gone means that a newer one is on its way. It gets this long.
+const AREA_WAIT: Duration = Duration::from_secs(2);
+/// This many stops, each less than `STEADY` after its start, end the input with the reason.
+const STOPS: u32 = 3;
+const STEADY: Duration = Duration::from_secs(10);
 /// The wait for a message. It bounds how late a close is seen.
 const TICK: Duration = Duration::from_millis(20);
-/// Pictures that wait for mpv. More is delay, so the oldest goes.
-const PICTURES_WAITING: usize = 2;
-/// Audio blocks that wait for mpv: about a second.
-const AUDIO_WAITING: usize = 60;
+/// The most that waits for mpv, in seconds of pictures. A delay never gets shorter by itself, as
+/// mpv plays the audio at its own rate, and pictures dropped from among that audio are a loss with
+/// no end. So past this all that waits goes, and the stream time goes on with no hole: mpv would
+/// wait out a hole and stay late.
+const JUMP_S: f64 = 0.25;
 /// Timecodes kept for the pictures that mpv has not shown yet.
 const TIMECODES: usize = 128;
 /// Audio that is this far behind its picture starts again at the picture.
@@ -55,6 +63,27 @@ pub enum Signal {
     NoSignal,
 }
 
+/// When a helper that says nothing counts as hung. Its status comes each second while pictures
+/// run. Without a signal it has nothing to say, so AnyPlay asks it for the source list.
+#[derive(Clone, Copy, Debug)]
+pub struct HelperLimits {
+    pub ask: Duration,
+    /// Longer than the first list, which takes about 1.5 s.
+    pub hung: Duration,
+    /// Between the end of a helper and the start of the next one.
+    pub pause: Duration,
+}
+
+impl Default for HelperLimits {
+    fn default() -> Self {
+        Self {
+            ask: Duration::from_secs(3),
+            hung: Duration::from_secs(8),
+            pause: Duration::from_secs(1),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
     pub signal: Signal,
@@ -64,17 +93,35 @@ pub struct Status {
     pub changed: bool,
     /// Why nothing more comes, in plain words.
     pub error: Option<String>,
+    /// Helpers started for this input. More than one after a crash or a hang.
+    pub helpers: u32,
     /// Pictures and audio samples (for each channel) from the helper.
     pub pictures: u64,
     pub samples: u64,
-    /// Pictures that did not reach mpv: it was behind.
+    /// Pictures from the source that did not reach mpv, because AnyPlay or mpv was behind.
     pub skipped: u64,
+    /// Audio samples (for each channel) that mpv did not get for the same reason. Those that
+    /// went with a picture that AnyPlay never read are not in it: their number is not known.
+    pub skipped_samples: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// The stream header. It is never dropped: without it mpv plays nothing.
+    Header,
+    Picture,
+    Audio {
+        samples: u32,
+    },
 }
 
 struct Chunk {
+    kind: Kind,
+    /// The start and the end in the stream, in seconds.
+    at: f64,
+    end: f64,
     head: Vec<u8>,
     body: Vec<u8>,
-    picture: bool,
 }
 
 #[derive(Default)]
@@ -82,6 +129,10 @@ struct Queue {
     chunks: VecDeque<Chunk>,
     /// Bytes of the front chunk that mpv has.
     taken: usize,
+    /// The time of the last picture that mpv took, or of the first one that waited for it.
+    picture_taken: Option<f64>,
+    /// The end of what mpv took, picture or audio.
+    end_taken: f64,
     status: Status,
     /// Presentation time and time of day of the newest pictures.
     timecodes: VecDeque<(f64, f64)>,
@@ -89,34 +140,47 @@ struct Queue {
 }
 
 impl Queue {
-    /// Adds a chunk and drops the oldest of its kind past the limit. The chunk that mpv is in
-    /// the middle of stays whole.
     fn push(&mut self, chunk: Chunk) {
-        let (picture, limit) = if chunk.picture {
-            (true, PICTURES_WAITING)
-        } else {
-            (false, AUDIO_WAITING)
-        };
+        if chunk.kind == Kind::Picture {
+            self.picture_taken.get_or_insert(chunk.at);
+        }
+        self.chunks.push_back(chunk);
+    }
+
+    /// Before a picture at `at`: when mpv is too far behind, all that waits goes, but the header
+    /// and the chunk that mpv is in the middle of. Gives the time at which the stream then goes on.
+    fn jump(&mut self, at: f64) -> Option<f64> {
+        let taken = self.picture_taken?;
         let first = usize::from(self.taken > 0);
-        let waiting = self
+        let waits = self
             .chunks
             .iter()
             .skip(first)
-            .filter(|c| c.picture == picture)
-            .count();
-        if waiting >= limit
-            && let Some(i) = self
-                .chunks
-                .iter()
-                .enumerate()
-                .skip(first)
-                .find(|(_, c)| c.picture == picture)
-                .map(|(i, _)| i)
-        {
-            self.chunks.remove(i);
-            self.status.skipped += u64::from(picture);
+            .any(|c| c.kind == Kind::Picture);
+        if !waits || at - taken <= JUMP_S {
+            return None;
         }
-        self.chunks.push_back(chunk);
+        self.drop_waiting();
+        let reading = self.chunks.front().filter(|_| first > 0);
+        let end = self.end_taken.max(reading.map_or(0.0, |c| c.end));
+        self.timecodes.retain(|(t, _)| *t < end);
+        self.picture_taken = Some(end);
+        Some(end)
+    }
+
+    fn drop_waiting(&mut self) {
+        let mut reading = self.taken > 0;
+        let status = &mut self.status;
+        self.chunks.retain(|c| {
+            if std::mem::take(&mut reading) || c.kind == Kind::Header {
+                return true;
+            }
+            match c.kind {
+                Kind::Audio { samples } => status.skipped_samples += u64::from(samples),
+                _ => status.skipped += 1,
+            }
+            false
+        });
     }
 }
 
@@ -155,6 +219,7 @@ impl ByteSource for Shared {
         let Some(chunk) = q.chunks.front() else {
             return Ok(0);
         };
+        let (kind, at, end) = (chunk.kind, chunk.at, chunk.end);
         let total = chunk.head.len() + chunk.body.len();
         let rest = if taken < chunk.head.len() {
             &chunk.head[taken..]
@@ -164,6 +229,10 @@ impl ByteSource for Shared {
         let n = buf.len().min(rest.len());
         buf[..n].copy_from_slice(&rest[..n]);
         q.taken += n;
+        if kind == Kind::Picture {
+            q.picture_taken = Some(at);
+        }
+        q.end_taken = q.end_taken.max(end);
         if q.taken == total {
             q.chunks.pop_front();
             q.taken = 0;
@@ -188,13 +257,17 @@ impl NdiInput {
     /// Starts the helper at `program` and asks it for `source`, with its audio when `audio`.
     /// Returns at once.
     pub fn start(program: &Path, source: &str, audio: bool) -> NdiInput {
+        Self::start_with(program, source, audio, HelperLimits::default())
+    }
+
+    pub fn start_with(program: &Path, source: &str, audio: bool, limits: HelperLimits) -> NdiInput {
         let shared = Arc::new(Shared::default());
         let registration = Registration::new(PROTOCOL, shared.clone());
         let (s, program, source) = (shared.clone(), program.to_path_buf(), source.to_owned());
         let thread = std::thread::Builder::new()
             .name("anyplay-ndi".into())
             .spawn(move || {
-                if let Err(reason) = receive(&s, &program, &source, audio) {
+                if let Err(reason) = receive(&s, &program, &source, audio, limits) {
                     s.lock().status.error = Some(reason);
                 }
             })
@@ -248,72 +321,204 @@ impl Drop for NdiInput {
     }
 }
 
-/// The thread of one input. The helper goes with it.
+/// Why one helper stopped before the input did.
+enum Stop {
+    /// No other helper would do better.
+    Final(String),
+    /// It ended or hangs. A new one can go on with the source.
+    Helper(String),
+}
+
+/// The thread of one input. A helper that crashes or hangs is replaced, and the stream goes on.
 fn receive(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     program: &Path,
     source: &str,
     audio_wanted: bool,
+    limits: HelperLimits,
 ) -> Result<(), String> {
-    let mut helper = Helper::start(program, &[], HELLO_WAIT)
-        .map_err(|e| format!("The NDI plugin did not start: {e}"))?;
-    if !helper.runtime() {
-        return Err("The NDI runtime is not installed.".into());
+    let mut mux = None;
+    let mut stops = 0;
+    loop {
+        let started = Instant::now();
+        let stop = run_helper(shared, program, source, audio_wanted, limits, &mut mux);
+        if shared.cancelled() {
+            return Ok(());
+        }
+        let reason = match stop {
+            Ok(()) => return Ok(()),
+            Err(Stop::Final(reason)) => return Err(reason),
+            Err(Stop::Helper(reason)) => reason,
+        };
+        shared.lock().status.signal = Signal::NoSignal;
+        if started.elapsed() >= STEADY {
+            stops = 0;
+        }
+        stops += 1;
+        if stops == STOPS {
+            return Err(reason);
+        }
+        let next = Instant::now() + limits.pause;
+        while Instant::now() < next {
+            if shared.cancelled() {
+                return Ok(());
+            }
+            std::thread::sleep(TICK);
+        }
     }
-    let gone = |e| format!("The NDI plugin stopped: {e}");
+}
+
+/// How long the source and the helper have been quiet. The steps are short ones added up, so a
+/// computer that slept or a thread that waited does not count as a helper that hangs.
+struct Quiet {
+    at: Instant,
+    helper: Duration,
+    picture: Duration,
+    asked: bool,
+}
+
+impl Quiet {
+    fn new() -> Quiet {
+        Quiet {
+            at: Instant::now(),
+            helper: Duration::ZERO,
+            picture: Duration::ZERO,
+            asked: false,
+        }
+    }
+
+    fn step(&mut self) {
+        let step = self.at.elapsed().min(5 * TICK);
+        self.at = Instant::now();
+        self.helper += step;
+        self.picture += step;
+    }
+
+    fn heard(&mut self) {
+        self.helper = Duration::ZERO;
+        self.asked = false;
+    }
+}
+
+/// One helper, from its start to its end. `Ok` when the input is over: closed or changed.
+fn run_helper(
+    shared: &Arc<Shared>,
+    program: &Path,
+    source: &str,
+    audio_wanted: bool,
+    limits: HelperLimits,
+    mux: &mut Option<Mux>,
+) -> Result<(), Stop> {
+    let gone = |e| Stop::Helper(format!("The NDI plugin stopped: {e}"));
+    let first = {
+        let mut q = shared.lock();
+        q.status.helpers += 1;
+        q.status.helpers == 1
+    };
+    let cancel = shared.clone();
+    let mut helper = Helper::start_until(program, &[], HELLO_WAIT, move || cancel.cancelled())
+        .map_err(|e| {
+            let reason = format!("The NDI plugin did not start: {e}");
+            // One that ran before can start again. One that never did says why at once.
+            if first {
+                Stop::Final(reason)
+            } else {
+                Stop::Helper(reason)
+            }
+        })?;
+    if !helper.runtime() {
+        return Err(Stop::Final("The NDI runtime is not installed.".into()));
+    }
     helper
         .request_open(source, Bandwidth::Highest)
         .map_err(gone)?;
-    let asked = Instant::now();
     let mut ring: Option<Ring> = None;
-    let mut mux = None;
+    let mut area_error: Option<(Instant, String)> = None;
+    let mut quiet = Quiet::new();
     let (mut picture, mut audio) = (Vec::new(), Vec::new());
     while !shared.cancelled() {
         let message = helper.next_message(TICK).map_err(gone)?;
+        quiet.step();
+        let mut area = None;
         match message {
-            Some(Message::Opened { shm, format }) => {
-                ring = Some(Ring::open(&shm).map_err(|e| format!("No NDI pictures: {e}"))?);
-                mux = Some(Mux::new(format, audio_wanted));
-                let mut q = shared.lock();
-                q.status.format = Some(format);
-                q.status.signal = Signal::Running;
+            Some(
+                Message::Opened { shm, format }
+                | Message::Format {
+                    format,
+                    shm: Some(shm),
+                },
+            ) => {
+                quiet.heard();
+                match mux {
+                    Some(m) if !m.fits(&format) => {
+                        shared.lock().status.changed = true;
+                        return Ok(());
+                    }
+                    Some(m) => m.number = None,
+                    None => *mux = Some(Mux::new(format, audio_wanted)),
+                }
+                shared.lock().status.format = Some(format);
+                area = Some(shm);
             }
-            Some(Message::Format { format, .. }) => {
-                let same = mux.as_ref().is_some_and(|m: &Mux| m.fits(&format));
-                if !same {
+            Some(Message::Format { format, shm: None }) => {
+                quiet.heard();
+                if !mux.as_ref().is_some_and(|m| m.fits(&format)) {
                     shared.lock().status.changed = true;
                     return Ok(());
                 }
             }
+            // `running` alone is not a picture on its way to mpv, so only a slot says so.
             Some(Message::Status { state, .. }) => {
-                let mut q = shared.lock();
-                q.status.signal = match state {
-                    State::NoSignal => Signal::NoSignal,
-                    State::Running if q.status.format.is_some() => Signal::Running,
-                    _ => q.status.signal,
-                };
+                quiet.heard();
+                if state == State::NoSignal {
+                    shared.lock().status.signal = Signal::NoSignal;
+                }
             }
-            Some(Message::Error { reason, .. }) => return Err(reason),
-            _ => {}
+            Some(Message::Error { reason, .. }) => return Err(Stop::Final(reason)),
+            // The command loop answers. While pictures should run, that is not enough.
+            Some(Message::Sources { .. }) if helper.state() == State::Running => {}
+            Some(_) => quiet.heard(),
+            None => {}
         }
-        if let Some(shm) = helper.take_shm() {
-            // A name that is gone means a newer one is on its way.
-            ring = Ring::open(&shm).ok();
-            if let Some(m) = mux.as_mut() {
-                m.number = None;
+        if let Some(shm) = area {
+            match Ring::open(&shm) {
+                Ok(r) => (ring, area_error) = (Some(r), None),
+                Err(e) => {
+                    ring = None;
+                    area_error = Some((Instant::now(), format!("No NDI pictures: {e}")));
+                }
             }
         }
-        if ring.is_none() && asked.elapsed() >= OPEN_WAIT {
+        if let Some((since, reason)) = &area_error
+            && since.elapsed() >= AREA_WAIT
+        {
+            return Err(Stop::Final(reason.clone()));
+        }
+        if let (Some(ring), Some(mux)) = (ring.as_mut(), mux.as_mut()) {
+            while let Some(slot) = ring.read(&mut picture, &mut audio) {
+                if mux.put(shared, slot, &mut picture, &audio) {
+                    quiet.heard();
+                    quiet.picture = Duration::ZERO;
+                }
+            }
+        }
+        {
             let mut q = shared.lock();
-            if q.status.format.is_none() {
+            let wait = match q.status.signal {
+                Signal::Connecting => OPEN_WAIT,
+                Signal::Running => PICTURE_WAIT,
+                Signal::NoSignal => Duration::MAX,
+            };
+            if quiet.picture >= wait {
                 q.status.signal = Signal::NoSignal;
             }
         }
-        let (Some(ring), Some(mux)) = (ring.as_mut(), mux.as_mut()) else {
-            continue;
-        };
-        while let Some(slot) = ring.read(&mut picture, &mut audio) {
-            mux.put(shared, slot, &mut picture, &audio);
+        if quiet.helper >= limits.hung {
+            return Err(Stop::Helper("The NDI plugin does not answer.".into()));
+        }
+        if quiet.helper >= limits.ask && !quiet.asked {
+            quiet.asked = true;
+            helper.send(&Message::ListSources).map_err(gone)?;
         }
     }
     Ok(())
@@ -359,29 +564,45 @@ impl Mux {
         self.audio_wanted && self.format.audio_channels > 0 && self.format.sample_rate > 0
     }
 
-    fn put(&mut self, shared: &Shared, slot: Slot, picture: &mut Vec<u8>, audio: &[u8]) {
+    /// False for a slot that does not hold a picture of this format.
+    fn put(&mut self, shared: &Shared, slot: Slot, picture: &mut Vec<u8>, audio: &[u8]) -> bool {
         let f = self.format;
         let bytes = f.width as usize * f.height as usize * 4;
         if picture.len() != bytes || f.fps_num == 0 || f.fps_den == 0 {
-            return;
+            return false;
         }
-        self.count += match self.number {
+        // The helper numbers the pictures of an area from 0, so a hole is what it wrote over.
+        let step = match self.number {
             Some(last) => slot.number.saturating_sub(last).max(1),
-            None => u64::from(self.header_sent),
+            None => slot.number + 1,
         };
+        let lost = step - 1;
+        // The first picture is the start of the stream, whatever came before it.
+        let passed = if self.header_sent { step } else { 0 };
+        self.count += passed;
         self.number = Some(slot.number);
-        let pts = self.count as f64 * f64::from(f.fps_den) / f64::from(f.fps_num);
+        let frame = f64::from(f.fps_den) / f64::from(f.fps_num);
+        let mut pts = self.count as f64 * frame;
+        // The sound of the lost slots is gone too. Without this the rest plays early for good.
+        self.audio_at += passed.saturating_sub(1) as f64 * frame;
         let mut q = shared.lock();
+        if let Some(end) = q.jump(pts) {
+            self.count = (end / frame - 0.01).ceil() as u64;
+            pts = self.count as f64 * frame;
+            self.audio_at = pts;
+        }
         q.status.signal = Signal::Running;
         q.status.pictures += 1;
+        q.status.skipped += lost;
         q.status.samples += u64::from(slot.samples);
         if !self.header_sent {
             self.header_sent = true;
             q.chunks.push_back(Chunk {
                 head: header(&f, slot.flags & FLAG_ALPHA != 0, self.has_audio()),
                 body: Vec::new(),
-                // Not dropped: no picture or audio limit counts it, as it goes first.
-                picture: false,
+                kind: Kind::Header,
+                at: pts,
+                end: pts,
             });
         }
         if slot.timecode >= 0 && slot.timecode != NO_TIMECODE {
@@ -397,20 +618,28 @@ impl Mux {
             if slot.flags & FLAG_GAP != 0 || pts - self.audio_at > AUDIO_SLIP_S {
                 self.audio_at = self.audio_at.max(pts);
             }
+            let end = self.audio_at + f64::from(slot.samples) / f64::from(f.sample_rate);
             q.push(Chunk {
                 head: cluster(2, self.audio_at, audio.len()),
                 body: audio.to_vec(),
-                picture: false,
+                kind: Kind::Audio {
+                    samples: slot.samples,
+                },
+                at: self.audio_at,
+                end,
             });
-            self.audio_at += f64::from(slot.samples) / f64::from(f.sample_rate);
+            self.audio_at = end;
         }
         q.push(Chunk {
             head: cluster(1, pts, bytes),
             body: std::mem::take(picture),
-            picture: true,
+            kind: Kind::Picture,
+            at: pts,
+            end: pts + frame,
         });
         drop(q);
         shared.ready.notify_all();
+        true
     }
 }
 
@@ -533,7 +762,13 @@ mod tests {
         Chunk {
             head: vec![tag],
             body: vec![tag; 3],
-            picture,
+            kind: if picture {
+                Kind::Picture
+            } else {
+                Kind::Audio { samples: 100 }
+            },
+            at: f64::from(tag),
+            end: f64::from(tag),
         }
     }
 
@@ -541,14 +776,112 @@ mod tests {
         q.chunks.iter().map(|c| c.head[0]).collect()
     }
 
-    #[test]
-    fn a_slow_mpv_loses_old_ndi_pictures_and_no_audio() {
-        let mut q = Queue::default();
-        for i in 0..5 {
-            q.push(chunk(i, false));
-            q.push(chunk(10 + i, true));
+    /// 25 fps with one sample of audio for each millisecond.
+    fn mux() -> Mux {
+        Mux::new(
+            Format {
+                codec: anyplay_ndi_client::protocol::Codec::Full,
+                width: 1,
+                height: 1,
+                fps_num: 25,
+                fps_den: 1,
+                progressive: true,
+                audio_channels: 1,
+                sample_rate: 1000,
+                bandwidth: Bandwidth::Highest,
+            },
+            true,
+        )
+    }
+
+    /// One picture and its 40 ms of audio.
+    fn put(m: &mut Mux, shared: &Shared, number: u64) {
+        let slot = Slot {
+            number,
+            samples: 40,
+            ..Slot::default()
+        };
+        assert!(m.put(shared, slot, &mut vec![0; 4], &[0; 160]));
+    }
+
+    /// Reads one whole chunk, as mpv does. Gives its kind and its start.
+    fn take(shared: &Shared) -> Option<(Kind, f64)> {
+        let mut buf = [0u8; 4096];
+        let chunk = shared.lock().chunks.front().map(|c| (c.kind, c.at))?;
+        loop {
+            shared.read(&mut buf).unwrap();
+            if shared.lock().taken == 0 {
+                return Some(chunk);
+            }
         }
-        assert_eq!(tags(&q), [0, 1, 2, 3, 13, 4, 14]);
+    }
+
+    #[test]
+    fn an_mpv_that_stopped_gets_the_newest_ndi_picture_and_the_loss_is_counted() {
+        let (shared, mut m) = (Shared::default(), mux());
+        // mpv takes nothing for 8 pictures: the last one is 0.28 s after the first.
+        for i in 0..8 {
+            put(&mut m, &shared, i);
+        }
+        let q = shared.lock();
+        let kinds: Vec<Kind> = q.chunks.iter().map(|c| c.kind).collect();
+        let sound = Kind::Audio { samples: 40 };
+        assert_eq!(kinds, [Kind::Header, sound, Kind::Picture], "header stays");
+        assert_eq!((q.status.skipped, q.status.skipped_samples), (7, 7 * 40));
+        assert_eq!(q.chunks[2].at, 0.0, "no hole in the stream time");
+    }
+
+    /// mpv takes audio at its own rate and stays some blocks behind after a stop. The pictures
+    /// among that audio must still reach it, for each delay that a stop can leave.
+    #[test]
+    fn a_steady_delay_of_the_audio_loses_no_ndi_picture() {
+        for stop in 1..12 {
+            let (shared, mut m) = (Shared::default(), mux());
+            let (mut last, mut before) = (-1.0, 0);
+            for i in 0..250 {
+                put(&mut m, &shared, i);
+                if i == 125 {
+                    before = shared.lock().status.skipped;
+                }
+                if i <= stop {
+                    continue;
+                }
+                loop {
+                    match take(&shared) {
+                        Some((Kind::Audio { .. }, _)) | None => break,
+                        Some((Kind::Header, _)) => {}
+                        Some((Kind::Picture, at)) => {
+                            assert!(at > last, "{at} after {last}");
+                            last = at;
+                        }
+                    }
+                }
+            }
+            let skipped = shared.lock().status.skipped;
+            assert_eq!(
+                skipped, before,
+                "a stop of {stop} pictures: a loss with no end"
+            );
+            assert!(skipped <= stop + 2, "a stop of {stop} pictures: {skipped}");
+        }
+    }
+
+    #[test]
+    fn the_sound_stays_with_the_picture_after_lost_ndi_slots() {
+        let (shared, mut m) = (Shared::default(), mux());
+        // Two slots of 40 ms are gone with their sound.
+        for number in [0, 1, 4, 5] {
+            put(&mut m, &shared, number);
+            let mut times = Vec::new();
+            while let Some((kind, at)) = take(&shared) {
+                if kind != Kind::Header {
+                    times.push(at);
+                }
+            }
+            let want = number as f64 * 0.04;
+            assert_eq!(times.len(), 2);
+            assert!(times.iter().all(|t| (t - want).abs() < 1e-6), "{times:?}");
+        }
     }
 
     #[test]
@@ -560,12 +893,34 @@ mod tests {
         for i in 2..6 {
             shared.lock().push(chunk(i, true));
         }
-        assert_eq!(tags(&shared.lock()), [1, 4, 5]);
+        assert_eq!(tags(&shared.lock()), [1, 2, 3, 4, 5]);
+        assert_eq!(shared.lock().jump(6.0), Some(1.0));
+        assert_eq!(tags(&shared.lock()), [1], "also when all the rest goes");
+        shared.lock().push(chunk(6, true));
         assert_eq!(shared.read(&mut buf).unwrap(), 2);
         assert_eq!(shared.read(&mut buf).unwrap(), 1);
         assert_eq!(buf[0], 1);
-        assert_eq!(tags(&shared.lock()), [4, 5]);
+        assert_eq!(tags(&shared.lock()), [6]);
         shared.cancel();
         assert_eq!(shared.read(&mut buf).unwrap(), 0, "a close ends the read");
+    }
+
+    #[test]
+    fn ndi_pictures_that_the_helper_wrote_over_are_counted() {
+        let (shared, mut m) = (Shared::default(), mux());
+        let skipped = || shared.lock().status.skipped;
+        // Two before the first one that AnyPlay read, then two, with an mpv that keeps up.
+        for (number, want) in [(2, 2), (3, 2), (6, 4)] {
+            put(&mut m, &shared, number);
+            while take(&shared).is_some() {}
+            assert_eq!(skipped(), want, "{number}");
+        }
+        // A new area counts from 0 again.
+        m.number = None;
+        put(&mut m, &shared, 0);
+        assert_eq!(skipped(), 4);
+        let slot = Slot::default();
+        assert!(!m.put(&shared, slot, &mut vec![0; 3], &[]), "not a picture");
+        assert_eq!(shared.lock().status.pictures, 4);
     }
 }
