@@ -147,6 +147,7 @@ fn handles() -> usize {
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code)]
 fn handles() -> usize {
     unsafe extern "system" {
         fn GetCurrentProcess() -> isize;
