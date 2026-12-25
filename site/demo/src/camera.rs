@@ -48,6 +48,7 @@ fn device(
         default_audio: default_audio.map(str::to_owned),
         busy: false,
         playable: true,
+        missing_audio: None,
     }
 }
 
