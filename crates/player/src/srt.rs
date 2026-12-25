@@ -13,7 +13,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const PROTOCOL: &str = "anyplay-srt";
 
@@ -243,19 +243,32 @@ impl Job {
     }
 }
 
+/// For all addresses of a caller together: the rest of `CALLER_OPEN_TIMEOUT` is for the picture.
+const CALL_TIME: Duration = Duration::from_secs(9);
+/// For one address.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The time for the next address, with `left` for it and the others, `addrs` in all.
+#[cfg_attr(not(anyplay_srt), allow(dead_code))]
+fn call_time(left: Duration, addrs: usize) -> Duration {
+    (left / addrs.max(1) as u32).clamp(Duration::from_millis(100), CONNECT_TIMEOUT)
+}
+
 /// Calls the addresses in order until one answers. The error is the one of the last call.
 #[cfg_attr(not(anyplay_srt), allow(dead_code))]
 fn first_answer<T>(
     addrs: &[SocketAddr],
     stopped: impl Fn() -> bool,
-    mut call: impl FnMut(&SocketAddr) -> Result<T, String>,
+    mut call: impl FnMut(&SocketAddr, Duration) -> Result<T, String>,
 ) -> Result<(T, SocketAddr), String> {
     let mut last = "no address".to_owned();
-    for a in addrs {
+    let start = Instant::now();
+    for (i, a) in addrs.iter().enumerate() {
         if stopped() {
             return Err("stopped".into());
         }
-        match call(a) {
+        let left = CALL_TIME.saturating_sub(start.elapsed());
+        match call(a, call_time(left, addrs.len() - i)) {
             Ok(t) => return Ok((t, *a)),
             Err(e) => last = e,
         }
@@ -310,7 +323,6 @@ mod ffi {
     const ETIMEOUT: c_int = 6003;
 
     const RECV_TIMEOUT_MS: c_int = 200;
-    const CONNECT_TIMEOUT_MS: c_int = 3000;
     /// The receiver of the last open can still hold the port: it stops on the release thread.
     const PORT_WAIT: Duration = Duration::from_secs(1);
 
@@ -478,8 +490,7 @@ mod ffi {
     }
 
     fn configure(s: Socket, job: &Job) -> bool {
-        let mut ok = set_int(s, SRTO_RCVLATENCY, job.latency_ms)
-            && set_int(s, SRTO_CONNTIMEO, CONNECT_TIMEOUT_MS);
+        let mut ok = set_int(s, SRTO_RCVLATENCY, job.latency_ms);
         if let Some(p) = &job.passphrase {
             ok &= set_str(s, SRTO_PASSPHRASE, p.expose());
         }
@@ -491,27 +502,32 @@ mod ffi {
         ok
     }
 
+    /// The last error, after a close of the socket that has it.
+    fn close_failed(s: Socket) -> String {
+        let e = last_error().1;
+        unsafe { srt_close(s) };
+        e
+    }
+
     fn socket(job: &Job) -> Result<Socket, String> {
         let s = unsafe { srt_create_socket() };
         if s == INVALID {
             return Err(last_error().1);
         }
         if !configure(s, job) {
-            let e = last_error().1;
-            unsafe { srt_close(s) };
-            return Err(e);
+            return Err(close_failed(s));
         }
         Ok(s)
     }
 
     /// A socket that failed to connect cannot call again, so each address has its own.
-    fn connect(job: &Job, to: &SocketAddr) -> Result<Socket, String> {
+    fn connect(job: &Job, to: &SocketAddr, time: Duration) -> Result<Socket, String> {
         let s = socket(job)?;
         let addr = sockaddr(to);
-        if unsafe { srt_connect(s, addr.as_ptr().cast(), addr.len() as c_int) } == ERROR {
-            let e = last_error().1;
-            unsafe { srt_close(s) };
-            return Err(e);
+        if !set_int(s, SRTO_CONNTIMEO, time.as_millis() as c_int)
+            || unsafe { srt_connect(s, addr.as_ptr().cast(), addr.len() as c_int) } == ERROR
+        {
+            return Err(close_failed(s));
         }
         Ok(s)
     }
@@ -528,7 +544,7 @@ mod ffi {
         let conn = match job.mode {
             SrtMode::Caller => {
                 let stopped = || sh.stop.load(Ordering::SeqCst);
-                match first_answer(&found, stopped, |a| connect(&job, a)) {
+                match first_answer(&found, stopped, |a, time| connect(&job, a, time)) {
                     Ok((s, target)) => {
                         *sh.stats.lock().unwrap_or_else(|e| e.into_inner()) = super::SrtStats {
                             peer: Some(target.to_string()),
@@ -560,9 +576,7 @@ mod ffi {
     /// sender is in, so a second sender cannot take over.
     fn accept(s: Socket, addr: &[u8], sh: &Shared) -> Option<Socket> {
         let fail = |sh: &Shared| {
-            let e = last_error().1;
-            unsafe { srt_close(s) };
-            sh.end(e);
+            sh.end(close_failed(s));
             None
         };
         // libsrt refuses to bind [::] until this is set. Off: IPv4 senders connect too.
@@ -711,6 +725,23 @@ mod tests {
     }
 
     #[test]
+    fn each_address_gets_its_part_of_the_time() {
+        for n in [1, 2, 3, 5, 12] {
+            let mut left = CALL_TIME;
+            for i in 0..n {
+                let part = call_time(left, n - i);
+                assert!(part <= CONNECT_TIMEOUT, "{part:?}");
+                assert!(part >= Duration::from_millis(500), "{part:?} of {n}");
+                left -= part;
+            }
+        }
+        assert_eq!(call_time(CALL_TIME, 2), CONNECT_TIMEOUT);
+        // libsrt reads 0 as its own default.
+        assert!(call_time(Duration::ZERO, 1) > Duration::ZERO);
+        const { assert!(CALL_TIME.as_secs() < crate::stream::CALLER_OPEN_TIMEOUT.as_secs()) };
+    }
+
+    #[test]
     fn a_caller_tries_each_address_until_one_answers() {
         let addrs = ["[::1]:9000", "10.0.0.1:9000", "10.0.0.2:9000"].map(|a| a.parse().unwrap());
         let mut called = Vec::new();
@@ -720,7 +751,7 @@ mod tests {
             let r = first_answer(
                 &addrs,
                 || n.get() >= stop_after,
-                |a| {
+                |a, _| {
                     n.set(n.get() + 1);
                     called.push(a.to_string());
                     (a.to_string() == up)
