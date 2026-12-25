@@ -17,8 +17,8 @@ use anyplay_ui::fonts;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
     AccessWait, AlphaView, Build, CaptionColor, CaptionSettings, FactCell, FactId, FactTag,
-    FactValue, Fault, FaultKind, Field, Level, Mark, Picture, Row, Session as UiSession, Tab,
-    TopBar, Transport as UiTransport, ViewModel,
+    FactValue, Fault, FaultKind, Field, Level, Mark, Picture, Row, Session as UiSession,
+    StreamStatus, Tab, TopBar, Transport as UiTransport, ViewModel,
 };
 use anyplay_ui::shell::Shell;
 use anyplay_ui::theme;
@@ -272,6 +272,22 @@ impl Drop for ScopeBinner {
         if let Some(w) = self.worker.take() {
             let _ = w.join();
         }
+    }
+}
+
+/// How soon the window looks again at a live input that is not open yet.
+fn opening_repaint(state: &State, stream: Option<&StreamStatus>) -> Option<Duration> {
+    match (state, stream) {
+        // No deadline, and mpv's events wake the window when the sender comes.
+        (State::Live(LiveState::Opening), Some(StreamStatus::WaitingForSender)) => {
+            Some(Duration::from_secs(1))
+        }
+        // The open deadline of a camera is a timer: nothing else wakes the window if it hangs.
+        // The answer to the system prompt arrives on another thread, with no way to wake egui.
+        (State::Live(LiveState::Opening | LiveState::WaitingForAccess), _) => {
+            Some(Duration::from_millis(100))
+        }
+        _ => None,
     }
 }
 
@@ -1213,13 +1229,9 @@ impl AnyPlay {
         if self.session.has_transient() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
-        // The open deadline of a camera is a timer: nothing else wakes the window if it hangs.
-        // The answer to the system prompt arrives on another thread, with no way to wake egui.
-        if matches!(
-            self.session.state(),
-            State::Live(LiveState::Opening | LiveState::WaitingForAccess)
-        ) {
-            ctx.request_repaint_after(Duration::from_millis(100));
+        let stream = vm.stream.as_ref().map(|s| &s.status);
+        if let Some(wait) = opening_repaint(self.session.state(), stream) {
+            ctx.request_repaint_after(wait);
         }
         // An NDI source changes its state on its own thread.
         if self.session.ndi().is_some() {
@@ -1806,6 +1818,27 @@ fn wake_after_actions(ctx: &egui::Context, count: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_listener_with_no_sender_paints_slowly() {
+        let opening = State::Live(LiveState::Opening);
+        let tenth = Some(Duration::from_millis(100));
+        assert_eq!(opening_repaint(&opening, None), tenth);
+        assert_eq!(
+            opening_repaint(&opening, Some(&StreamStatus::Connecting)),
+            tenth
+        );
+        assert_eq!(
+            opening_repaint(&opening, Some(&StreamStatus::WaitingForSender)),
+            Some(Duration::from_secs(1))
+        );
+        assert_eq!(
+            opening_repaint(&State::Live(LiveState::WaitingForAccess), None),
+            tenth
+        );
+        assert_eq!(opening_repaint(&State::Live(LiveState::Ready), None), None);
+        assert_eq!(opening_repaint(&State::Empty, None), None);
+    }
 
     fn gray_frame(w: usize, h: usize) -> crate::video::ScopeFrame {
         crate::video::ScopeFrame {
