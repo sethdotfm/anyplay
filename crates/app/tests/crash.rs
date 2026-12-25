@@ -160,7 +160,7 @@ fn mpv_log_removed_after_close() {
     let mut p = MpvPlayer::headless(&anyplay_player::Options::null()).unwrap();
     let start = format!("mpv-{}-", std::process::id());
     let find = || {
-        let files = fs::read_dir(&folder).unwrap().flatten().map(|e| e.path());
+        let files = fs::read_dir(folder).unwrap().flatten().map(|e| e.path());
         files.into_iter().find(|p| {
             let name = p.file_name().unwrap_or_default().to_string_lossy();
             name.starts_with(&start)
