@@ -139,7 +139,7 @@ macOS addresses a device by its place in the device list, and that place moves w
 
 ### 5.2 Pairing
 
-A camera usually has no audio of its own, and its sound arrives on a separate audio input. AUDIO IN in the CAMERA panel shows every audio input and the choice "NO AUDIO". On the first open of a camera, AnyPlay selects the audio input whose name contains the camera name, or "NO AUDIO" if none matches. The operator can change the choice. AnyPlay remembers the last pairing for each camera name in the settings file.
+A camera usually has no audio of its own, and its sound arrives on a separate audio input. AUDIO IN in the CAMERA panel shows every audio input and the choice "NO AUDIO". On the first open of a camera, AnyPlay selects the audio input whose name contains the camera name, or "NO AUDIO" if none matches. The operator can change the choice. AnyPlay remembers the last pairing for each camera name in the settings file. While the paired input is not in the list, AUDIO IN shows WAS with its name, and an open with what stands in for it keeps the pairing.
 
 ### 5.3 Differences from file mode
 

@@ -112,6 +112,7 @@ pub fn view(devices: &Devices, memory: &Memory) -> Sources {
                     .map(|a| audio_choice(&devices.audio_inputs[a]))
                     .collect(),
                 last_mode: memory.mode(&camera.unique_id).map(|m| source_mode(&m)),
+                missing_audio: memory.missing_audio(devices, camera).map(str::to_owned),
                 default_audio: paired.map(|a| devices.audio_inputs[a].unique_id.clone()),
                 busy: devices.busy.contains(&camera.unique_id),
                 playable: kind != SourceKind::Card,
