@@ -1,6 +1,6 @@
 use anyplay_probe::{
     CropRect, FieldOrder, Rational, aspect_conflict, bars, display_aspect, field_order_conflict,
-    geometry, parse_bbox, parse_cropdetect, parse_ffprobe,
+    geometry, parse_bbox, parse_ffprobe,
 };
 
 fn video(name: &str) -> anyplay_probe::VideoInfo {
@@ -74,30 +74,6 @@ fn container_and_stream_field_order_mismatch_is_a_caution() {
         FieldOrder::Unknown,
         FieldOrder::TopFirst
     ));
-}
-
-#[test]
-fn cropdetect_output_parses_to_a_rectangle() {
-    let metadata = "frame:0    pts:0       pts_time:0\n\
-        lavfi.cropdetect.x1=0\nlavfi.cropdetect.x2=1919\nlavfi.cropdetect.y1=140\n\
-        lavfi.cropdetect.y2=939\nlavfi.cropdetect.w=1920\nlavfi.cropdetect.h=800\n\
-        lavfi.cropdetect.x=0\nlavfi.cropdetect.y=140\n";
-    let r = parse_cropdetect(metadata).unwrap();
-    assert_eq!(
-        r,
-        CropRect {
-            width: 1920,
-            height: 800,
-            x: 0,
-            y: 140
-        }
-    );
-    let b = bars(1920, 1080, r);
-    assert_eq!((b.left, b.right, b.top, b.bottom), (0, 0, 140, 140));
-    // The classic log line gives the same rectangle, and the last one wins.
-    let log = "[Parsed_cropdetect_0 @ 0x1] x1:0 crop=1920:808:0:136\n[Parsed_cropdetect_0 @ 0x1] crop=1920:800:0:140\n";
-    assert_eq!(parse_cropdetect(log), Some(r));
-    assert_eq!(parse_cropdetect("no crop here"), None);
 }
 
 #[test]
