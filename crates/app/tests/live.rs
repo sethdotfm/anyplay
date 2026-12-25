@@ -480,6 +480,49 @@ fn selector_change_reopens() {
     assert_eq!(r.requests.borrow().len(), n);
 }
 
+#[test]
+fn a_paired_input_that_is_away_keeps_its_pairing() {
+    let mut r = rig(devices(&["Alpha"], &["Mic", "Line"]));
+    r.session.refresh_devices();
+    choose_and_settle(&mut r, 0, 0, Some(1));
+    r.session.close();
+    let line = r.capture.0.lock().unwrap().audio_inputs.pop().unwrap();
+    r.session.refresh_devices();
+    let source = r.session.sources().list.remove(0);
+    assert_eq!(source.default_audio, None);
+    assert_eq!(source.missing_audio.as_deref(), Some("Line"));
+
+    // OPEN with the panel as it stands.
+    r.session.open_source("id-Alpha", None, None);
+    settle(&mut r.session);
+    r.session.close();
+    r.capture.0.lock().unwrap().audio_inputs.push(line);
+    r.session.refresh_devices();
+    let source = r.session.sources().list.remove(0);
+    assert_eq!(source.default_audio.as_deref(), Some("id-Line"));
+    assert_eq!(source.missing_audio, None);
+
+    // NO AUDIO while the input is there is a choice, and stays.
+    r.session.open_source("id-Alpha", None, None);
+    settle(&mut r.session);
+    r.session.refresh_devices();
+    let source = r.session.sources().list.remove(0);
+    assert_eq!((source.default_audio, source.missing_audio), (None, None));
+}
+
+#[test]
+fn an_input_that_leaves_before_open_fails_the_open() {
+    let mut r = rig(devices(&["Alpha"], &["Mic"]));
+    r.session.refresh_devices();
+    r.session.open_source("id-Alpha", None, Some("id-Gone"));
+    settle(&mut r.session);
+    assert_eq!(
+        *r.session.state(),
+        State::Live(LiveState::Failed(LiveError::CameraDisconnected))
+    );
+    assert!(r.requests.borrow().is_empty(), "no player was made");
+}
+
 /// The system devices, then one card input with its embedded audio, as `merge` lists them.
 fn with_card(mut d: Devices) -> Devices {
     let id = format!("{}1234/0", anyplay_capture::aja::ID_PREFIX);
