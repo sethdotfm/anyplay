@@ -7,10 +7,11 @@ try {
   await init();
   await start(canvas);
   state.hidden = true;
-  // The demo sleeps while nothing moves. Wake it to read a new theme of the page.
-  new MutationObserver(() => wake()).observe(document.documentElement, {
-    attributeFilter: ["data-theme"],
-  });
+  // The demo sleeps while nothing moves. Wake it to read a new theme of the page, or the text
+  // that the browser test asks for.
+  const waker = new MutationObserver(() => wake());
+  waker.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+  waker.observe(canvas, { attributeFilter: ["data-find"] });
   canvas.focus({ preventScroll: true });
 } catch (error) {
   console.error(error);
