@@ -977,8 +977,10 @@ fn portable_row_shows_on_failed_or_nothing() {
     painted(&h, "/Volumes/USB/AnyPlay Data");
     assert!(!texts(&h).iter().any(|t| t == labels::MAKE_PORTABLE));
 
-    let h = open(with_portable(PortableState::Failed), TALL);
+    let reason = "No space left on device (os error 28)";
+    let h = open(with_portable(PortableState::Failed(reason.into())), TALL);
     painted(&h, labels::PORTABLE_FAILED);
+    assert_eq!(text_color(&h, reason), Some(theme::now().status_warn));
     painted(&h, labels::MAKE_PORTABLE);
 
     let h = open(model(), TALL);
