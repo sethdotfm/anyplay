@@ -31,7 +31,7 @@ fn play(r: &mut Rig, from: f64, mut done: impl FnMut(&Rig, i64) -> bool) -> Vec<
     let mut numbers: Vec<i64> = Vec::new();
     loop {
         assert!(Instant::now() < end, "{numbers:?}");
-        r.pump();
+        r.update();
         let n = burned_in(r);
         if numbers.last() != Some(&n) {
             numbers.push(n);
@@ -73,7 +73,7 @@ fn ring_shows_each_frame_once_and_stops_on_the_one_on_screen() {
     // Until the seek lands the same picture stays, and never one that mpv drew for the ring.
     let end = Instant::now() + Duration::from_secs(2);
     while Instant::now() < end {
-        r.pump();
+        r.update();
         assert_eq!(burned_in(&r), on_screen);
         assert_eq!(named(&r), on_screen);
         std::thread::sleep(Duration::from_millis(3));

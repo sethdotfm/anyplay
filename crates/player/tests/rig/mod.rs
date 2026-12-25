@@ -150,10 +150,19 @@ impl Draws {
 }
 
 impl Rig {
-    /// One UI update: events, a draw if one is due, the tick. Returns true on a new picture.
+    /// One UI update: a draw if one is due, events, the tick. Returns true on a new picture. The
+    /// draw is first: the end of a seek can come just after its picture, and `drag` waits for both
+    /// in one update.
     pub fn pump_drew(&mut self) -> bool {
+        let drew = self.paint();
         self.events_and_tick();
-        self.paint()
+        drew
+    }
+
+    /// One update in the order of the app, so the readout and the picture are of one moment.
+    pub fn update(&mut self) {
+        self.events_and_tick();
+        self.paint();
     }
 
     /// The paint of the app's surface, with pictures in memory.
