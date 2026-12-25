@@ -833,7 +833,7 @@ pub const TIMELINE_RANGE_WIDTH: f32 = 2.0;
 pub const TIMELINE_CAP_PAD_X: f32 = 3.0;
 pub const TIMELINE_PLAYHEAD_WIDTH: f32 = 2.0;
 pub const TIMELINE_TAG_HEIGHT: f32 = 12.0;
-/// The hover time floats over the picture, above the band, at twice the size of the old tag.
+/// The hover time floats over the picture, by the band, at twice the size of the old tag.
 pub const TIMELINE_HOVER_TAG_HEIGHT: f32 = 30.0;
 /// The analyze graph: plot height, the room for the value labels at the left and the time labels
 /// below, and the box that shows the stats at the pointer.

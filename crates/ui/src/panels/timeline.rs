@@ -2,12 +2,13 @@
 //! the to-end readout, and fault marks with their hover box.
 
 use crate::action::Action;
+use crate::dock::PLAYBACK_GRIP_END;
 use crate::model::{
     EventKind, FaultEvent, Level, Mark, Occurrence, Range, Session, Transport, ViewModel,
 };
 use crate::panels::alarm_sidebar::occurrence_entry;
 use crate::panels::live_bar;
-use crate::shell::{Cx, EventKey, Scrub};
+use crate::shell::{Cx, EventKey, Scrub, opens_below};
 use crate::theme;
 use crate::widgets::font;
 use crate::{clock, labels};
@@ -17,7 +18,7 @@ use egui::{
 };
 use std::sync::Arc;
 
-/// The mark box floats this far over the band.
+/// What the timeline opens floats this far from the band.
 const TIP_GAP: f32 = theme::SPACE_2;
 /// Most labels under the track. The step is the smallest round one that fits this many.
 pub const MAX_TICKS: usize = 8;
@@ -1084,7 +1085,7 @@ pub fn parse_point(
     }
 }
 
-/// The open field, over the picture above the cap like the hover tag. Return sets the point and
+/// The open field, over the picture by the cap like the hover tag. Return sets the point and
 /// closes it; a press outside closes it. Escape is in `shell::close_topmost`.
 fn cap_field(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64) {
     let Some(mut field) = cx.view.cap_field.take() else {
@@ -1103,9 +1104,17 @@ fn cap_field(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64) {
         .layout_no_wrap("00:00:00;00".to_owned(), text_font.clone(), ink)
         .size()
         .x;
-    let align = match field.point {
-        Point::In => egui::Align2::LEFT_BOTTOM,
-        Point::Out => egui::Align2::RIGHT_BOTTOM,
+    let below = opens_below(ui.ctx(), band);
+    let align = match (field.point, below) {
+        (Point::In, false) => egui::Align2::LEFT_BOTTOM,
+        (Point::Out, false) => egui::Align2::RIGHT_BOTTOM,
+        (Point::In, true) => egui::Align2::LEFT_TOP,
+        (Point::Out, true) => egui::Align2::RIGHT_TOP,
+    };
+    let edge = if below {
+        band.bottom() + TIP_GAP
+    } else {
+        band.top() - TIP_GAP
     };
     let border = if field.error.is_some() {
         theme::now().status_warn
@@ -1116,7 +1125,7 @@ fn cap_field(ui: &mut Ui, cx: &mut Cx, band: Rect, track: Rect, duration: f64) {
     let area = egui::Area::new(ui.scope_id().with("cap_field"))
         .order(Order::Foreground)
         .pivot(align)
-        .fixed_pos(Pos2::new(x, band.top() - TIP_GAP))
+        .fixed_pos(Pos2::new(x, edge))
         .constrain(true)
         .show(ui.ctx(), |ui| {
             egui::Frame::new()
@@ -1454,7 +1463,7 @@ fn tip_lines(vm: &ViewModel, e: &FaultEvent) -> Vec<(String, bool)> {
     out
 }
 
-/// The box over the band: one block for each mark under the pointer, warnings first.
+/// The box by the band: one block for each mark under the pointer, warnings first.
 fn paint_tip(ui: &Ui, vm: &ViewModel, band: Rect, pointer_x: f32, hits: &[usize]) {
     let painter = ui
         .ctx()
@@ -1491,7 +1500,11 @@ fn paint_tip(ui: &Ui, vm: &ViewModel, band: Rect, pointer_x: f32, hits: &[usize]
     let left = (pointer_x - width / 2.0)
         .min(screen.right() - theme::MENU_EDGE_MARGIN - width)
         .max(screen.left() + theme::MENU_EDGE_MARGIN);
-    let top = (band.top() - TIP_GAP - height).max(screen.top() + theme::MENU_EDGE_MARGIN);
+    let top = if opens_below(ui.ctx(), band) {
+        (band.bottom() + TIP_GAP).min(screen.bottom() - theme::MENU_EDGE_MARGIN - height)
+    } else {
+        (band.top() - TIP_GAP - height).max(screen.top() + theme::MENU_EDGE_MARGIN)
+    };
     let outer = Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, height));
     let radius = CornerRadius::same(theme::RADIUS_PANEL as u8);
     painter.add(theme::now().overlay_shadow().as_shape(outer, radius));
@@ -1520,7 +1533,7 @@ fn paint_tip(ui: &Ui, vm: &ViewModel, band: Rect, pointer_x: f32, hits: &[usize]
     crate::widgets::border(&painter, outer, radius, theme::now().shadow_rim);
 }
 
-/// The time under the pointer, large, over the picture above the band: a tag in the strip is too
+/// The time under the pointer, large, over the picture by the band: a tag in the strip is too
 /// small to read at a glance.
 fn paint_hover_tag(ui: &Ui, band: Rect, x: f32, text: String) {
     let painter = ui.ctx().layer_painter(LayerId::new(
@@ -1533,7 +1546,11 @@ fn paint_hover_tag(ui: &Ui, band: Rect, x: f32, text: String) {
     let left = (x - w / 2.0)
         .min(screen.right() - theme::MENU_EDGE_MARGIN - w)
         .max(screen.left() + theme::MENU_EDGE_MARGIN);
-    let top = band.top() - TIP_GAP - theme::TIMELINE_HOVER_TAG_HEIGHT;
+    let top = if opens_below(ui.ctx(), band) {
+        band.bottom() + TIP_GAP
+    } else {
+        band.top() - TIP_GAP - theme::TIMELINE_HOVER_TAG_HEIGHT
+    };
     let tag = Rect::from_min_size(
         Pos2::new(left, top),
         Vec2::new(w, theme::TIMELINE_HOVER_TAG_HEIGHT),
@@ -1593,6 +1610,8 @@ fn reset_geometry(
     } else {
         [out_cap.left() - off, right, left, left - next, right + next]
     };
+    // An X under the PLAYBACK grip could not be pressed.
+    let first = band.left() + PLAYBACK_GRIP_END;
     let mut out: Vec<(Point, Rect)> = Vec::new();
     for (point, set, places) in [
         (Point::In, range.in_point.is_some(), in_places),
@@ -1602,7 +1621,7 @@ fn reset_geometry(
             continue;
         }
         let free = |r: &Rect| {
-            r.left() >= band.left()
+            r.left() >= first
                 && r.right() <= band.right()
                 && !r.intersects(in_cap)
                 && !r.intersects(out_cap)
@@ -1615,7 +1634,7 @@ fn reset_geometry(
             .unwrap_or_else(|| {
                 let r = at(places[0]);
                 r.translate(Vec2::new(
-                    (band.left() - r.left()).max(0.0) - (r.right() - band.right()).max(0.0),
+                    (first - r.left()).max(0.0) - (r.right() - band.right()).max(0.0),
                     0.0,
                 ))
             });

@@ -1,9 +1,9 @@
 //! The CAMERA panel of SPEC 7.11: DEVICE, then what that device can do, then OPEN. It opens from
-//! OPEN CAMERA under OPEN, and from the live input bar above the band.
+//! OPEN CAMERA under OPEN, and from the live input bar next to it.
 
 use crate::action::Action;
 use crate::labels;
-use crate::shell::Cx;
+use crate::shell::{Cx, opens_below};
 use crate::source::{self, Change, Formats, Source, SourceKind, SourceMode, Sources};
 use crate::theme;
 use crate::widgets::button::{Button, Size, compact_width};
@@ -35,7 +35,7 @@ enum FocusOn {
 #[derive(Clone, Debug, Default)]
 pub struct SourceForm {
     pub open: bool,
-    /// Opened from the live input bar, so the panel sits over the band.
+    /// Opened from the live input bar, so the panel sits next to the band.
     from_bar: bool,
     id: Option<String>,
     /// Kept so a device that leaves still has its name.
@@ -207,7 +207,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
     }
     let ctx = ui.ctx().clone();
     let from_bar = cx.view.source.from_bar;
-    let (pos, pivot) = if from_bar {
+    let (pos, pivot) = if from_bar && !opens_below(&ctx, anchor) {
         (
             pos2(
                 anchor.left() + theme::SPACE_5,
@@ -216,8 +216,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, anchor: Rect) {
             Align2::LEFT_BOTTOM,
         )
     } else {
+        let inset = if from_bar { theme::SPACE_5 } else { 0.0 };
         (
-            pos2(anchor.left(), anchor.bottom() + theme::SPACE_2),
+            pos2(anchor.left() + inset, anchor.bottom() + theme::SPACE_2),
             Align2::LEFT_TOP,
         )
     };

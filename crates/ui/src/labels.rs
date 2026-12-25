@@ -107,7 +107,7 @@ labels! {
         // Workspace: the units, the drag and the section in SETTINGS.
         WORKSPACE = "WORKSPACE";
         UNIT_ALARMS = "ALARMS";
-        UNIT_TIMELINE = "TIMELINE";
+        UNIT_PLAYBACK = "PLAYBACK";
         DOCK = "DOCK";
         FLOAT = "FLOAT";
         NO_ROOM = "NO ROOM";
