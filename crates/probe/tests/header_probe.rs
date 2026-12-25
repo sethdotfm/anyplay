@@ -62,19 +62,13 @@ fn scratch(name: &str) -> PathBuf {
 
 #[cfg(unix)]
 mod fake {
+    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
     pub fn tool(dir: &Path, name: &str, body: &str) -> PathBuf {
         let p = dir.join(name);
-        // A child writes the file. A write handle in this process could go to a child of
-        // another test, and Linux does not run a file that is open for writing.
-        let ok = std::process::Command::new("/bin/sh")
-            .args(["-c", r#"printf '%s' "$2" >"$1" && chmod 755 "$1""#, "sh"])
-            .arg(&p)
-            .arg(format!("#!/bin/sh\n{body}\n"))
-            .status()
-            .is_ok_and(|s| s.success());
-        assert!(ok, "cannot write {}", p.display());
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         p
     }
 
@@ -604,7 +598,7 @@ fn a_long_tag_does_not_cost_the_header() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// H.264 whose bitstream says BT.709 full and whose container says BT.2020 PQ limited.
+/// H.264 whose bitstream says BT.709 limited and whose container says BT.2020 PQ.
 fn make_conflict(dir: &Path, name: &str, frames: &str) -> Option<PathBuf> {
     let out = dir.join(name);
     let r = Command::new(ffmpeg())
