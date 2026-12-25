@@ -61,15 +61,14 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 #[cfg(unix)]
+mod common;
+
+#[cfg(unix)]
 mod fake {
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
     pub fn tool(dir: &Path, name: &str, body: &str) -> PathBuf {
-        let p = dir.join(name);
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        p
+        super::common::script(dir.join(name), body)
     }
 
     /// Writes its pid to `pid_file`, then sleeps far past any timeout.
@@ -560,45 +559,7 @@ fn locate_tools_explicit_path_that_is_missing_is_an_error() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-#[test]
-fn locate_tools_in_this_checkout_finds_the_one_on_path_or_the_bundled_one() {
-    // Smoke test that from_process builds a search from the real environment.
-    let s = ToolSearch::from_process(None);
-    assert!(s.path_var.is_some());
-    if let Some(d) = &s.deps_dir {
-        assert!(
-            ["macos-arm64", "windows-x64", "linux-x64"]
-                .iter()
-                .any(|p| d.ends_with(p)),
-            "{d:?}"
-        );
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn a_long_tag_does_not_cost_the_header() {
-    let dir = scratch("long-tag");
-    // Song words or an edit history in a tag give one line of JSON over 64 KiB.
-    let tag = "x".repeat(70_000);
-    std::fs::write(
-        dir.join("out.json"),
-        format!(r#"{{"streams":[],"format":{{"format_name":"mov","tags":{{"title":"{tag}"}}}}}}"#),
-    )
-    .unwrap();
-    let tool = fake::tool(
-        &dir,
-        "long_ffprobe",
-        &format!("cat '{}'", dir.join("out.json").display()),
-    );
-    let file = dir.join("a.mov");
-    std::fs::write(&file, b"x").unwrap();
-    let got = probe_header(&tool, &file);
-    assert!(got.is_ok(), "{:?}", got.err());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// H.264 whose bitstream says BT.709 limited and whose container says BT.2020 PQ.
+/// H.264 whose bitstream says BT.709 full and whose container says BT.2020 PQ limited.
 fn make_conflict(dir: &Path, name: &str, frames: &str) -> Option<PathBuf> {
     let out = dir.join(name);
     let r = Command::new(ffmpeg())
@@ -687,4 +648,61 @@ fn tag_sources_cancel_ends_the_child() {
     let pid = std::fs::read_to_string(&pid_file).unwrap();
     assert!(!fake::alive(pid.trim().parse().unwrap()));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn locate_tools_in_this_checkout_finds_the_one_on_path_or_the_bundled_one() {
+    // Smoke test that from_process builds a search from the real environment.
+    let s = ToolSearch::from_process(None);
+    assert!(s.path_var.is_some());
+    if let Some(d) = &s.deps_dir {
+        assert!(
+            ["macos-arm64", "windows-x64", "linux-x64"]
+                .iter()
+                .any(|p| d.ends_with(p)),
+            "{d:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_long_tag_does_not_cost_the_header() {
+    let dir = scratch("long-tag");
+    // Song words or an edit history in a tag give one line of JSON over 64 KiB.
+    let tag = "x".repeat(70_000);
+    std::fs::write(
+        dir.join("out.json"),
+        format!(r#"{{"streams":[],"format":{{"format_name":"mov","tags":{{"title":"{tag}"}}}}}}"#),
+    )
+    .unwrap();
+    let tool = fake::tool(
+        &dir,
+        "long_ffprobe",
+        &format!("cat '{}'", dir.join("out.json").display()),
+    );
+    let file = dir.join("a.mov");
+    std::fs::write(&file, b"x").unwrap();
+    let got = probe_header(&tool, &file);
+    assert!(got.is_ok(), "{:?}", got.err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fake_tool_runs_while_other_tests_start_programs() {
+    let dir = scratch("busy");
+    std::thread::scope(|s| {
+        for t in 0..8 {
+            let dir = &dir;
+            s.spawn(move || {
+                for i in 0..25 {
+                    let tool = fake::tool(dir, &format!("tool-{t}-{i}"), "exit 0");
+                    let ran = std::process::Command::new(&tool).status();
+                    assert!(ran.is_ok(), "{ran:?}");
+                }
+            });
+        }
+    });
+    let _ = std::fs::remove_dir_all(&dir);
 }
