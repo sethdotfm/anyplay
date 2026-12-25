@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 pub const W: u32 = 160;
 pub const H: u32 = 90;
 
+#[cfg(target_os = "macos")]
 #[link(name = "OpenGL", kind = "framework")]
 unsafe extern "C" {
     fn CGLChoosePixelFormat(attribs: *const i32, pix: *mut *mut c_void, n: *mut i32) -> i32;
@@ -22,12 +23,64 @@ unsafe extern "C" {
     fn CGLSetCurrentContext(ctx: *mut c_void) -> i32;
 }
 
+#[cfg(target_os = "macos")]
 pub fn lookup(name: &CStr) -> *const c_void {
     unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) as *const c_void }
 }
 
-/// A current offscreen 3.2 core context with an FBO that stands in for the window.
-pub fn offscreen() -> Option<(Arc<glow::Context>, glow::NativeFramebuffer)> {
+#[cfg(target_os = "linux")]
+pub fn lookup(name: &CStr) -> *const c_void {
+    type Get = unsafe extern "C" fn(*const std::ffi::c_char) -> *const c_void;
+    unsafe {
+        let get: Get = std::mem::transmute(egl(c"eglGetProcAddress").expect("EGL"));
+        get(name.as_ptr())
+    }
+}
+
+/// A function of the system's EGL, loaded at run time so that no build needs it.
+#[cfg(target_os = "linux")]
+fn egl(name: &CStr) -> Option<*const c_void> {
+    unsafe {
+        let lib = libc::dlopen(c"libEGL.so.1".as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL);
+        if lib.is_null() {
+            return None;
+        }
+        let f = libc::dlsym(lib, name.as_ptr());
+        (!f.is_null()).then_some(f as *const c_void)
+    }
+}
+
+/// A current context with no surface and no display server, from Mesa's own platform.
+#[cfg(target_os = "linux")]
+fn make_current() -> Option<()> {
+    type P = *const c_void;
+    const SURFACELESS_MESA: u32 = 0x31DD;
+    const OPENGL_API: u32 = 0x30A2;
+    // Major and minor version, then the core profile.
+    let context: [i32; 7] = [0x3098, 3, 0x30FB, 2, 0x30FD, 1, 0x3038];
+    unsafe {
+        let display: unsafe extern "C" fn(u32, P, P) -> P =
+            std::mem::transmute(egl(c"eglGetPlatformDisplay")?);
+        let init: unsafe extern "C" fn(P, *mut i32, *mut i32) -> u32 =
+            std::mem::transmute(egl(c"eglInitialize")?);
+        let bind: unsafe extern "C" fn(u32) -> u32 = std::mem::transmute(egl(c"eglBindAPI")?);
+        let create: unsafe extern "C" fn(P, P, P, *const i32) -> P =
+            std::mem::transmute(egl(c"eglCreateContext")?);
+        let current: unsafe extern "C" fn(P, P, P, P) -> u32 =
+            std::mem::transmute(egl(c"eglMakeCurrent")?);
+        let none = std::ptr::null();
+        let dpy = display(SURFACELESS_MESA, none, none);
+        let (mut major, mut minor) = (0, 0);
+        if dpy.is_null() || init(dpy, &mut major, &mut minor) == 0 || bind(OPENGL_API) == 0 {
+            return None;
+        }
+        let ctx = create(dpy, none, none, context.as_ptr());
+        (!ctx.is_null() && current(dpy, none, none, ctx) != 0).then_some(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn make_current() -> Option<()> {
     let attribs: [i32; 4] = [99, 0x3200, 73, 0]; // OpenGLProfile 3.2 core, Accelerated
     unsafe {
         let (mut pix, mut n) = (std::ptr::null_mut(), 0);
@@ -40,6 +93,14 @@ pub fn offscreen() -> Option<(Arc<glow::Context>, glow::NativeFramebuffer)> {
         if r != 0 || cgl.is_null() || CGLSetCurrentContext(cgl) != 0 {
             return None;
         }
+    }
+    Some(())
+}
+
+/// A current offscreen 3.2 core context with an FBO that stands in for the window.
+pub fn offscreen() -> Option<(Arc<glow::Context>, glow::NativeFramebuffer)> {
+    make_current()?;
+    unsafe {
         let gl = glow::Context::from_loader_function_cstr(lookup);
         let tex = gl.create_texture().unwrap();
         gl.bind_texture(glow::TEXTURE_2D, Some(tex));
@@ -110,8 +171,12 @@ impl Screen {
     }
 
     pub fn paint(&mut self, open: &Open) {
+        self.paint_surface(&open.surface);
+    }
+
+    pub fn paint_surface(&mut self, surface: &Surface) {
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(W as f32, H as f32));
-        let callback = open.surface.paint_callback(rect);
+        let callback = surface.paint_callback(rect);
         unsafe { self.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo)) };
         self.painter.paint_primitives(
             [W, H],
