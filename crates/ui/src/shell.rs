@@ -89,10 +89,6 @@ pub struct ViewState {
     pub shortcuts_open: bool,
     /// The AUDIO TRACK list.
     pub audio_track_open: bool,
-    /// A press on the speed button is held.
-    pub speed_drag: Option<SpeedDrag>,
-    /// Time (egui seconds) of a click on the speed button that waits for the double-click time.
-    pub speed_click: Option<f64>,
     /// Pixels, as the operator dragged it. `None` is the default width. The window clamps it.
     pub right_width: Option<f32>,
     /// Zoom and pan of the picture. Back to fit when a file opens.
@@ -205,19 +201,6 @@ pub fn clamp_right_width(width: f32, window_width: f32) -> f32 {
     width
         .clamp(theme::RIGHT_COLUMN_MIN_WIDTH, max)
         .min(window_width.max(0.0))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SpeedDrag {
-    pub origin: Pos2,
-    /// Speed when the press started. The drag snaps it onto the 0.25x steps.
-    pub from: f32,
-    /// Travel passed the threshold, so the release is not a click.
-    pub dragging: bool,
-    /// Last speed sent, so that one step is sent once.
-    pub sent: f32,
-    /// The press closed the menu or reset the speed, so its release is not a click.
-    pub consumed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
