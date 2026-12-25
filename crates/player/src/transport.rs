@@ -28,6 +28,9 @@ pub const MAX_EXACT_BACK_SPEED: f32 = 2.0;
 /// a fast backward play changes to keyframe seeks.
 pub const SLOW_CHASE_S: f64 = 0.1;
 
+/// Seconds. mpv reports the end of each seek; this only frees the drop gate if a report is lost.
+const MPV_SEEK_LIMIT: f64 = 30.0;
+
 /// How a backward play makes its pictures.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BackwardMode {
@@ -328,7 +331,7 @@ pub struct Transport {
     /// When mpv began the seek it is in. Also the seeks that do not go through `seeks`: a loop
     /// wrap, a step back, START and END.
     mpv_seek: Option<f64>,
-    /// mpv began a seek since the last `take_seek_seen`.
+    /// mpv began or ended a seek since the last `take_seek_seen`.
     seek_seen: bool,
 }
 
@@ -438,6 +441,7 @@ impl Transport {
         self.shuttle = Shuttle::Stopped;
         self.set_speed = None;
         self.seeks.clear();
+        self.mpv_seek = None;
         self.last_tick = None;
         self.loop_range = None;
         self.frame_s = b
@@ -699,7 +703,7 @@ impl Transport {
         self.seeks.busy() || self.mpv_seek.is_some()
     }
 
-    /// True once after mpv began a seek, also when the seek ended before this call.
+    /// True once after mpv began or ended a seek, also when both came before this call.
     pub fn take_seek_seen(&mut self) -> bool {
         std::mem::take(&mut self.seek_seen)
     }
@@ -735,9 +739,7 @@ impl Transport {
     /// Call on each UI update while the file is open. It sends a waiting seek and moves the
     /// backward shuttle.
     pub fn tick(&mut self, b: &impl Backend, now: f64) -> Result<(), Error> {
-        self.mpv_seek = self
-            .mpv_seek
-            .filter(|since| now - since < SeekCoalescer::MAX_WAIT);
+        self.mpv_seek = self.mpv_seek.filter(|since| now - since < MPV_SEEK_LIMIT);
         if self.mpv_reverse {
             // mpv moves the playhead itself; the start of the file ends the play as an EOF.
             return self.pump(b, now);
@@ -792,7 +794,7 @@ impl Transport {
                 self.seek_seen = true;
             }
             Event::PlaybackRestart => {
-                self.mpv_seek = None;
+                self.seek_seen |= self.mpv_seek.take().is_some();
                 if let Some(since) = self.exact_chase_since.take()
                     && now - since > SLOW_CHASE_S
                 {
@@ -1151,8 +1153,25 @@ mod tests {
         t.on_event(&m, &Event::Seek, 1.0).unwrap();
         t.tick(&m, 1.1).unwrap();
         assert!(t.seeking());
-        t.tick(&m, 1.0 + SeekCoalescer::MAX_WAIT).unwrap();
+        t.tick(&m, 1.0 + MPV_SEEK_LIMIT).unwrap();
         assert!(!t.seeking());
+        // Nor does it outlive its file.
+        t.on_event(&m, &Event::Seek, 40.0).unwrap();
+        t.on_event(&m, &Event::FileLoaded, 40.1).unwrap();
+        assert!(!t.seeking());
+    }
+
+    #[test]
+    fn a_slow_seek_keeps_the_gate_closed_to_its_end() {
+        let m = mock();
+        let mut t = Transport::new();
+        t.on_event(&m, &Event::Seek, 1.0).unwrap();
+        assert!(t.take_seek_seen());
+        t.tick(&m, 6.0).unwrap();
+        assert!(t.seeking(), "a UHD seek of a long GOP takes seconds");
+        t.on_event(&m, &Event::PlaybackRestart, 6.1).unwrap();
+        assert!(!t.seeking());
+        assert!(t.take_seek_seen(), "the settle time counts from the end");
     }
 
     #[test]
