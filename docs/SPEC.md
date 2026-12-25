@@ -481,7 +481,7 @@ A strip of eight cells, 48 px high, under the top bar. A cell has a caption over
 | BIT RATE | "184 Mb/s" | | FILE |
 
 - A value that the header does not give shows "--" in the caution color. In live mode and in the Empty state no header exists, and "--" is grey. In the Empty state the cells are disabled.
-- After ANALYZE FILE a cell shows the analyzed value (the VFR tag from the packet scan, and the mean bit rate when the header gives none). ANALYZE RANGE does not change the strip, because the strip describes the file.
+- After ANALYZE FILE a cell shows the analyzed value (the VFR tag from the packet scan, and the mean bit rate of all tracks together when the header gives none). ANALYZE RANGE does not change the strip, because the strip describes the file.
 - Widths at 1280: FRAME SIZE 112, FRAME RATE 192, SCAN 144, COLOR 208, AUDIO 184, DURATION 120, BIT RATE 104, and CODEC the rest. At wider windows the spare width goes to CODEC. A cell never cuts its value.
 - A vertical rule divides two tags in one cell, for example ALPHA and CC 2.
 - A tag that does not fit beside its caption is left out, except a caution word or SLOW. A narrow cell (FRAME SIZE) lets the first tag use 11 px of the right padding, so the DAR does not meet the caption.

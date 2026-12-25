@@ -191,6 +191,26 @@ fn file_tab_gives_the_measured_bit_rate_and_keyframes() {
 }
 
 #[test]
+fn the_measured_bit_rate_of_the_strip_is_the_one_of_the_file() {
+    let (media, mut scan) = (video(""), scan(FrameRateType::Constant));
+    let mut sound = scan.tracks[0].clone();
+    sound.stream_index = 1;
+    sound.bitrate = Some(BitrateStats {
+        min_bps: 1.5e6,
+        mean_bps: 1.5e6,
+        max_bps: 1.5e6,
+    });
+    scan.tracks.push(sound);
+    let facts = Facts {
+        media: Some(&media),
+        scan: Some(&scan),
+        ..Facts::default()
+    };
+    let (rate, _) = cell(&info::fact_strip(&facts), FactId::BitRate);
+    assert_eq!(rate, "6.7 Mb/s");
+}
+
+#[test]
 fn scan_type_names_the_field_order() {
     let interlaced = |order| format!("{} {order}", labels::INTERLACED);
     for (json, want) in [
