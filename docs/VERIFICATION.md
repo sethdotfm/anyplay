@@ -73,7 +73,7 @@ Take `AnyPlay-windows-x64` from the CI run. Copy the zip to the PC through the f
 | 10 | Open a file, press ANALYZE in the FILE tab, then ANALYZE FILE, and press CLOSE while the jobs run. In Task Manager, Details, look for `ffprobe.exe` and `ffmpeg.exe`. | Neither is in the list. | |
 | 11 | Open the large file on the SMB share. Measure the time to the first frame with a stopwatch. | Less than 2 s (SPEC section 11). Write the time. | |
 | 12 | Close AnyPlay. Rename `runtime` to `runtime-old` and start `AnyPlay.exe`. Then rename it back. | A box names `runtime\libmpv-2.dll` and AnyPlay stops. No Windows loader error. | |
-| 13 | Start `AnyPlay.exe`, open a file, press CLOSE and close the window. Open `%LOCALAPPDATA%\AnyPlay\crash`. | No `mpv-<pid>.log` file is left from this run (SPEC section 9.1). The folder is empty or holds only the files of earlier crashes. | |
+| 13 | Start `AnyPlay.exe`, open a file, press CLOSE and close the window. Open `%LOCALAPPDATA%\AnyPlay\crash`. | No `mpv-<pid>-<n>.log` file is left from this run (SPEC section 9.1). The folder is empty or holds only the files of earlier crashes. | |
 | 14 | Turn the network off. Press F1, then type `loop` in the find field. | The browser opens the documentation from the `docs` folder, and the find field lists results. | |
 
 Tested by: ______________________  Date: __________  Windows version: __________  GPU: __________
