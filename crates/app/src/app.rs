@@ -158,8 +158,8 @@ pub fn change_setting(
     persist.sheet_closed(memory);
 }
 
-/// The scope view for this frame. Matrix and range come from the probe; a missing tag gives
-/// BT.709 and limited range, as the player assumes.
+/// The scope view for this frame, with the matrix and the range of `Session::signal`. With
+/// neither the scale is BT.709 and limited range.
 pub fn scopes_view(
     state: &anyplay_ui::model::ScopesView,
     matrix: Option<&str>,
@@ -574,6 +574,7 @@ fn live_view_model(session: &mut Session, mut vm: ViewModel, phase: &LiveState) 
             height: report
                 .map(|r| r.height)
                 .or_else(|| session.live_mode().map(|m| m.height)),
+            overrides: session.color_overrides(),
         })
     };
     vm.tabs.color = color.tab;
@@ -1005,6 +1006,15 @@ impl AnyPlay {
                     self.set_caption_style(&c);
                 }
                 self.refresh_options();
+            }
+            Action::OverrideColor(tag, n) => {
+                self.session
+                    .override_color(crate::color::field(tag), crate::color::choice(tag, n));
+                self.surface.read_scope_again();
+            }
+            Action::ColorAuto => {
+                self.session.color_auto();
+                self.surface.read_scope_again();
             }
             Action::LoadLut => {
                 let start = self.persist.luts_dir();
@@ -1627,17 +1637,8 @@ impl eframe::App for AnyPlay {
         let captions = Unit::Tab(Tab::Captions);
         let cue_tab = self.shell.view.shows(captions, vm.fullscreen);
         vm.tabs.captions = self.session.cue_list(cue_tab);
-        // mpv shows the first video track.
-        let video = self
-            .session
-            .media()
-            .and_then(|m| m.video_tracks().next())
-            .and_then(|t| t.video());
-        vm.scopes = scopes_view(
-            &self.scopes,
-            video.and_then(|v| v.color_space.as_deref()),
-            video.and_then(|v| v.color_range.as_deref()),
-        );
+        let (matrix, range) = self.session.signal();
+        vm.scopes = scopes_view(&self.scopes, matrix, range);
         let video_layer = ctx.layer_painter(anyplay_ui::panels::picture::video_layer());
         // The place of the video, under what the shell paints in this layer.
         let video_slot = video_layer.add(egui::Shape::Noop);

@@ -3,7 +3,7 @@
 //! when the camera set none. The names that mpv decided win, then the rule for the picture size.
 
 use anyplay_capture::color::{assumed_tags, is_rgb_format};
-use anyplay_probe::{ColorField, ColorRow, PlayerColor, merge_row};
+use anyplay_probe::{ColorField, ColorOverrides, ColorReport, PlayerColor, color_report_with};
 use anyplay_ui::labels;
 use anyplay_ui::model::{ColorTab, FactCell, FactId, FactTag, FactValue, Field, Row};
 
@@ -20,6 +20,8 @@ pub struct LiveColorInput<'a> {
     pub player: &'a PlayerColor,
     pub pixel_format: Option<&'a str>,
     pub height: Option<u32>,
+    /// The operator's values. `None` while there is no picture to put them on.
+    pub overrides: Option<ColorOverrides>,
 }
 
 pub struct LiveColor {
@@ -27,79 +29,80 @@ pub struct LiveColor {
     pub cell: FactCell,
 }
 
-/// The four tags as rows: the camera's own value is NOT SET (it sends none), and the value that
-/// the picture is read with is ASSUMED.
-fn rows(input: &LiveColorInput<'_>) -> Option<[ColorRow; 4]> {
+/// The source's own tags are NOT SET (it sends none), and the values that the picture is read
+/// with are ASSUMED, or the operator's.
+fn report(input: &LiveColorInput<'_>) -> Option<ColorReport> {
     let height = input.height?;
     let rgb = input.pixel_format.is_some_and(is_rgb_format);
     let rule = assumed_tags(height, rgb);
     let pick = |field, decided: &Option<String>, assumed: &'static str| {
         // An RGB frame is never read with a YUV matrix, whatever mpv guessed.
         let raw = match (field, rgb) {
-            (ColorField::Matrix, true) => Some(assumed),
+            (ColorField::Matrix, true) => assumed,
             _ => decided
                 .as_deref()
                 .filter(|v| is_decided(v))
-                .or(Some(assumed)),
+                .unwrap_or(assumed),
         };
-        merge_row(field, None, raw)
+        Some(raw.to_owned())
     };
     let p = input.player;
-    Some([
-        pick(ColorField::Primaries, &p.primaries, rule.primaries),
-        pick(ColorField::Transfer, &p.transfer, rule.transfer),
-        pick(ColorField::Matrix, &p.matrix, rule.matrix),
-        pick(ColorField::Range, &p.range, rule.range),
-    ])
+    let player = PlayerColor {
+        primaries: pick(ColorField::Primaries, &p.primaries, rule.primaries),
+        transfer: pick(ColorField::Transfer, &p.transfer, rule.transfer),
+        matrix: pick(ColorField::Matrix, &p.matrix, rule.matrix),
+        range: pick(ColorField::Range, &p.range, rule.range),
+    };
+    Some(color_report_with(
+        &Default::default(),
+        &player,
+        &input.overrides.unwrap_or_default(),
+    ))
 }
 
 pub fn live_color(input: &LiveColorInput<'_>) -> LiveColor {
     let mut tab = ColorTab::default();
-    let Some(rows) = rows(input) else {
+    let Some(c) = report(input) else {
         return LiveColor {
             tab,
             cell: FactCell {
                 id: FactId::Color,
                 value: FactValue::NoHeader,
-                tags: Vec::new(),
+                // A stream that lost its connection keeps the operator's values.
+                tags: input
+                    .overrides
+                    .is_some_and(|o| o.any())
+                    .then(|| FactTag::new(labels::OVERRIDE))
+                    .into_iter()
+                    .collect(),
             },
         };
     };
-    let names = [
-        labels::PRIMARIES,
-        labels::TRANSFER,
-        labels::MATRIX,
-        labels::RANGE,
-    ];
-    for (name, row) in names.into_iter().zip(&rows) {
-        tab.rows.push(Row {
-            name,
-            value: Field::NotSet,
-            assumed: row.assumed.then(|| row.player.clone()).flatten(),
-        });
-    }
+    let rgb = input.pixel_format.is_some_and(is_rgb_format);
+    tab.tags = crate::color::tag_rows(&c, None, input.overrides, rgb);
+    tab.tone_mapped = c.tone_mapped;
     if let Some(format) = input.pixel_format {
         tab.rows.push(Row::new(
             labels::PIXEL_FORMAT,
             Field::Header(format.to_owned()),
         ));
     }
-    let [primaries, _, _, range] = &rows;
-    let parts: Vec<&str> = [primaries, range]
+    let parts: Vec<&str> = [&c.primaries, &c.range]
         .into_iter()
-        .filter_map(|r| r.player.as_deref())
+        .filter_map(|r| r.in_use())
         .collect();
-    let value = format!("{} {}", parts.join(" "), labels::SDR);
-    let assumed = rows.iter().any(|r| r.assumed);
+    let curve = if c.tone_mapped {
+        labels::HDR
+    } else {
+        labels::SDR
+    };
+    let value = format!("{} {curve}", parts.join(" "));
     LiveColor {
         tab,
         cell: FactCell {
             id: FactId::Color,
             value: FactValue::Text(value),
-            tags: assumed
-                .then(|| FactTag::new(labels::ASSUMED))
-                .into_iter()
-                .collect(),
+            tags: crate::color::cell_tags(&c, false),
         },
     }
 }

@@ -5,8 +5,9 @@ use crate::audio::{self, CHANNELS, Scan};
 use crate::transport::{DURATION, FPS};
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AudioTab, AudioTrackInfo, ColorTab, Cue, CueList, Cues, FactCell, FactId, FactStrip, FactTag,
-    FactValue, Field, FileTab, Measured, MetaGroup, MetadataTab, Row, Tabs, VideoTab, VideoTrack,
+    AudioTab, AudioTrackInfo, ColorTab, ColorTag, ColorTagRow, Cue, CueList, Cues, FactCell,
+    FactId, FactStrip, FactTag, FactValue, Field, FileTab, Measured, MetaGroup, MetadataTab, Row,
+    Tabs, VideoTab, VideoTrack,
 };
 
 pub const NAME: &str = "synthetic-test-picture.mov";
@@ -175,14 +176,31 @@ fn audio_rows() -> Vec<Row> {
     ]
 }
 
+fn color_tags() -> Vec<ColorTagRow> {
+    ColorTag::ALL
+        .into_iter()
+        .map(|tag| {
+            let value = match tag {
+                ColorTag::Range => "LIMITED",
+                _ => "BT.709",
+            };
+            let assumed = tag == ColorTag::Matrix;
+            let file = if assumed {
+                Field::NotSet
+            } else {
+                Field::Header(value.into())
+            };
+            ColorTagRow {
+                in_use: Some(value.into()),
+                assumed,
+                ..ColorTagRow::new(tag, file)
+            }
+        })
+        .collect()
+}
+
 fn color_rows() -> Vec<Row> {
-    let mut matrix = Row::new(labels::MATRIX, Field::NotSet);
-    matrix.assumed = Some("BT.709".into());
     vec![
-        header(labels::PRIMARIES, "BT.709"),
-        header(labels::TRANSFER, "BT.709"),
-        matrix,
-        header(labels::RANGE, "LIMITED"),
         header(labels::PIXEL_FORMAT, "yuv422p10le"),
         header(labels::BIT_DEPTH, labels::with_unit(10, labels::BIT)),
         header(labels::CHROMA_SUBSAMPLING, "4:2:2"),
@@ -295,6 +313,7 @@ pub fn tabs(results: Option<&Results>, cues: &Cues) -> Tabs {
         },
         audio,
         color: ColorTab {
+            tags: color_tags(),
             rows: color_rows(),
             ..ColorTab::default()
         },

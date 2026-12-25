@@ -1,6 +1,7 @@
 use anyplay_jobs::CancelToken;
 use anyplay_probe::{
-    HEADER_TIMEOUT, ProbeError, ToolSearch, TrackKind, probe_header, probe_header_with,
+    ColorField, HEADER_TIMEOUT, ProbeError, ToolSearch, TrackKind, has_two_tag_places,
+    probe_header, probe_header_with, read_tag_sources,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -613,4 +614,95 @@ fn a_fake_tool_runs_while_other_tests_start_programs() {
         }
     });
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// H.264 whose bitstream says BT.709 limited and whose container says BT.2020 PQ.
+fn make_conflict(dir: &Path, name: &str, frames: &str) -> Option<PathBuf> {
+    let out = dir.join(name);
+    let r = Command::new(ffmpeg())
+        .args(["-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc2=s=320x180:r=25")
+        .args([
+            "-frames:v",
+            frames,
+            "-pix_fmt",
+            "yuv420p",
+            "-c:v",
+            "libx264",
+        ])
+        .args([
+            "-bsf:v",
+            "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1",
+            "-color_primaries",
+            "bt2020",
+            "-color_trc",
+            "smpte2084",
+            "-colorspace",
+            "bt2020nc",
+            "-color_range",
+            "tv",
+            "-movflags",
+            "+write_colr",
+        ])
+        .arg(&out)
+        .output()
+        .unwrap();
+    // A build of FFmpeg without x264 cannot make the file.
+    if !r.status.success() {
+        eprintln!("skipped: {}", String::from_utf8_lossy(&r.stderr));
+        return None;
+    }
+    Some(out)
+}
+
+#[test]
+#[ignore = "long"]
+fn tag_sources_keep_the_container_and_the_bitstream_apart() {
+    let dir = scratch("tag-sources");
+    for name in ["conflict.mp4", "conflict.mkv"] {
+        let Some(file) = make_conflict(&dir, name, "50") else {
+            return;
+        };
+        let before = std::fs::read(&file).unwrap();
+        let info = probe_header(&ffprobe(), &file).unwrap();
+        assert!(has_two_tag_places(&info), "{name}");
+        // The header probe alone gives the bitstream and hides the container.
+        let video = info.video_tracks().next().unwrap().video().unwrap();
+        assert_eq!(video.color_space.as_deref(), Some("bt709"), "{name}");
+        let s = read_tag_sources(&ffprobe(), &file, HEADER_TIMEOUT, &CancelToken::new())
+            .unwrap()
+            .unwrap();
+        let c = s.conflict(ColorField::Matrix).unwrap();
+        assert_eq!(c.container, "BT.2020 NC", "{name}");
+        assert_eq!(c.bitstream, "BT.709", "{name}");
+        assert!(s.conflict(ColorField::Primaries).is_some(), "{name}");
+        assert!(s.conflict(ColorField::Transfer).is_some(), "{name}");
+        assert_eq!(s.conflict(ColorField::Range), None, "{name}");
+        assert!(std::fs::read(&file).unwrap() == before, "{name} changed");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+#[cfg(unix)]
+fn tag_sources_cancel_ends_the_child() {
+    let dir = scratch("tags-cancel");
+    let pid_file = dir.join("pid");
+    let tool = fake::sleeper(&dir, &pid_file);
+    let media = dir.join("media.mp4");
+    std::fs::write(&media, b"x").unwrap();
+    let cancel = CancelToken::new();
+    let (stop, seen) = (cancel.clone(), pid_file.clone());
+    let t = std::thread::spawn(move || {
+        while std::fs::read_to_string(&seen).map_or(true, |s| s.trim().is_empty()) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        stop.cancel();
+    });
+    let r = read_tag_sources(&tool, &media, HEADER_TIMEOUT, &cancel);
+    t.join().unwrap();
+    assert_eq!(r, Err(ProbeError::Cancelled));
+    let pid = std::fs::read_to_string(&pid_file).unwrap();
+    assert!(!fake::alive(pid.trim().parse().unwrap()));
+    let _ = std::fs::remove_dir_all(dir);
 }

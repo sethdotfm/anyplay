@@ -62,6 +62,8 @@ On open, AnyPlay does two things in parallel and nothing else.
 1. It creates the mpv core and loads the file. Playback is stopped on the first frame. The setting "Play on open" changes this.
 2. It runs the header probe: one `ffprobe -show_format -show_streams -show_chapters` call that writes JSON. The call has a read limit (`-probesize 5M -analyzeduration 1M`) and a 5 second timeout.
 
+When the header probe is back, a second small read can follow it, on its own thread: ffprobe reads the first picture of the video track and gives the color tags of the container and of the bitstream apart. It runs only when the two can disagree: an MP4, MOV, Matroska or MXF file with a codec that states color tags in its bitstream (H.264, HEVC, AV1, MPEG-4, ProRes, MPEG-2, VC-1; for VP9 the matrix and the range, for DNxHD the matrix). It decodes one packet, never the whole file, and has the same 5 second timeout. If it fails, nothing shows: AnyPlay then has no conflict to report.
+
 The picture does not wait for the header probe. If the probe fails or times out, playback continues and the fault strip shows "STATS NOT AVAILABLE".
 
 AnyPlay sets the audio tap graph (section 6) at the first PlaybackRestart, after the first frame is drawn. The window reads mpv values from property events, never with a call that waits for the mpv core thread, because mpv rebuilds its audio chain for about 200 ms after the graph is set. No audio decode runs while playback is stopped on the first frame.
@@ -444,22 +446,29 @@ For a photo, the FILE tab also has the PHOTO group: MAKE, MODEL, LENS, ISO, SHUT
 
 **AUDIO.** At the top, when the file has two or more audio tracks, the AUDIO TRACK row (36 px) with a 320 px button that shows the active track and a caret, and opens the list under it: one row for each track ("TRACK 2 · FRANCAIS · 2 CH") and ALL TRACKS at the end (6.1). Then one block for each audio track. Its heading is "TRACK 2 · FRANCAIS" (the title tag, else the English language name, else the number only); the active track's heading is latched, and a press on another heading picks that track. Rows: TITLE (only the `title` tag; `--` in grey without one, as MOV's `handler_name` is not a title), LANGUAGE ("eng · English" from the ISO 639 table; no tag, an empty tag or `und` is UNDEFINED in amber; a code not in the table shows the code and UNKNOWN CODE in amber), codec, sample rate, bit depth, channel count, layout, bit rate of the track, DEFAULT and FORCED (YES or NO, from the disposition). A run of 4 or more adjacent mono tracks with the same codec, sample rate, bit depth and language is one group, never reordered: its heading is "TRACKS 1 TO 16 · 16 x MONO PCM 24 bit 48 kHz" and it has one row for each track ("TRACK 5", "MONO · UNDEFINED"). A group of 8 or more starts closed, a press on its heading opens or closes it, and the active track's row shows also when it is closed. After the loudness scan, which runs on the active track: for each channel the whole-file sample peak and whether it has signal, and for each loudness source the integrated loudness, loudness range and true peak. SMOOTH and two graphs follow (section 8): the sample peak of each channel over time (dBFS) and the momentary loudness of each source over time (LUFS), one line each (section 8).
 
-**COLOR.** One row for each value. Each row shows what the file says and, if the tag is not set, what the player used.
+**COLOR.** One row for each value. The four color tags have two columns, FILE VALUE and VALUE IN USE, so a value that the player or the operator selected never reads as a fact of the file.
 
-| Field | File value | Player value |
+| Field | File value | Value in use |
 | --- | --- | --- |
-| Primaries | tag or NOT SET | value used, with ASSUMED if the tag is not set |
-| Transfer | tag or NOT SET | same rule |
-| Matrix | tag or NOT SET | same rule |
-| Range | tag or NOT SET | same rule |
+| Primaries | tag, NOT SET or CONFLICT | the value that the picture has, in a menu button. ASSUMED under it when the player selected it, OVERRIDE when the operator did |
+| Transfer | tag, NOT SET or CONFLICT | same rule |
+| Matrix | tag, NOT SET or CONFLICT | same rule |
+| Range | tag, NOT SET or CONFLICT | same rule |
 | Pixel format | from track header | |
 | Bit depth | from pixel format | |
 | Chroma subsampling | from pixel format | |
 | HDR mastering display (primaries, white point, minimum and maximum luminance) | track side data, or the first decoded frame | "NONE" |
 | MaxCLL, MaxFALL | track side data, or the first decoded frame | "NONE" |
-| Display | "TONE-MAPPED TO SDR" when the transfer is PQ or HLG. | empty |
+| Display | "TONE-MAPPED TO SDR" when the transfer in use is PQ or HLG. | empty |
 
-The file values come from the header probe. The player values come from mpv after the first frame, which the player decodes anyway. No extra decode runs for this tab.
+The file values come from the header probe. The values in use come from mpv after the first frame, which the player decodes anyway.
+
+- **Conflict.** When the container and the bitstream (4.1) state different values for a tag, the file value is CONFLICT in the caution color, and two lines under it, CONTAINER and BITSTREAM, give both. A tag that only one of the two states is no conflict. The value in use says which one the picture has.
+- **Override.** The button of the value in use opens a menu: AUTO, then the values that the operator can put over the tag. AUTO is the tag of the file, or the value that the player assumes. PRIMARIES has BT.709, BT.2020, DISPLAY P3 and DCI-P3. TRANSFER has BT.709, PQ and HLG. MATRIX has BT.709, BT.601, BT.2020 NC and YCGCO. RANGE has LIMITED and FULL. BT.601 primaries and the other SDR curves are not in the list, because the picture would not change with them.
+- An override changes the picture at once, also on a stopped frame, and the playhead stays. The file value stays as it is, and AnyPlay never writes to the file. The LUT, the scopes, false color and peaking read the picture after the override and use the matrix in use; the scopes also use the range in use.
+- An override lasts until the source closes. The next file starts at AUTO, a stream that connects again keeps it, and nothing saves it.
+- What takes an override: a video file and a still take all four. An RGB picture (PNG, `gbrp`) has no matrix and no limited range, so only PRIMARIES and TRANSFER have a menu. A camera, an NDI source and a network stream take the same, from the next frame, and show no conflict because no header is read. A photo has no menus: its color comes from the develop, not from tags.
+- The table shows the short name of a transfer (PQ, HLG) and the menu the full one.
 
 **METADATA.** Everything that ffprobe reports, in sections: FORMAT, then each track, then the timecode tracks, then each chapter. A section name is a heading row, and a section has groups of rows: its plain fields (no heading), TAGS, and for a track also DISPOSITION (every flag, 1 or 0) and SIDE DATA (one row for each entry, named as ffprobe names it in snake case, for example `mastering_display_metadata` and `display_matrix`, with every field in the value). A long value wraps, and a press on a value copies it. A value of more than 16 384 characters shows cut there, with its full length on the next line ("8388608 CHARACTERS"); FIND searches the part that shows, and a press copies all of it. FIND is a fuzzy match on the key or the value: the typed letters must be in the text in order, with other letters between them (`mdsp` finds `mastering_display`), and case does not matter. A match ranks higher for letters that are next to each other and for letters at the start of a word. Rows go best first inside a group, groups best first inside a section, and sections best first. The matched letters show in the accent color. A group stays only with a matching row, and a section only with a matching group. COPY AS JSON puts the full ffprobe JSON on the clipboard. When FIND matches no row, the tab shows "NO TAG FOUND". The fixed summary of the file is the FILE, VIDEO and AUDIO tabs, so this tab does not repeat it. Vendor binary metadata (camera maker blobs) is out of scope.
 
@@ -475,7 +484,7 @@ A strip of eight cells, 48 px high, under the top bar. A cell has a caption over
 | FRAME SIZE | "1920×1080" | The display aspect ("16:9", grey), or CONFLICT (amber) when the header's DAR and the frame size with the SAR disagree | VIDEO |
 | FRAME RATE | "25 fps". While a file plays forward at up to 2x, the measured display rate follows ("25 fps · 25.0"), in grey. The measured rate is the nominal rate times the speed, less the frames dropped in about the last 1 s (mpv's output and decoder drop counters, without drops from a seek). mpv's `estimated-display-fps` is not used: it exists only in display-sync mode, and files play with `video-sync=audio`. It turns red, with the tag SLOW, when it stays more than 2% under the nominal rate times the speed for more than 1 s. Paused, stopped, shuttled and live: the nominal rate only | VFR LIKELY or VFR (amber), SLOW (red) | VIDEO |
 | SCAN | PROGRESSIVE, or INTERLACED TFF or BFF | | VIDEO |
-| COLOR | Primaries, range and SDR or HDR ("BT.709 LIMITED SDR") | ASSUMED when the player chose a value, HDR · TONE-MAPPED for PQ or HLG (amber) | COLOR |
+| COLOR | Primaries, range and SDR or HDR ("BT.709 LIMITED SDR") | One of OVERRIDE (with an X), CONFLICT, or ASSUMED when the player chose a value. Then HDR · TONE-MAPPED for PQ or HLG. All amber | COLOR |
 | AUDIO | One track: channels, sample rate and bit depth ("2 CH 48 kHz 24 bit"). Two or more: the active track and its channels and rate ("T2 · 2 CH 48 kHz", "ALL · 16 CH 48 kHz", at most 18 characters), with the AUDIO TRACK list row of the active track as hover text. NO AUDIO without audio | "2 TRACKS" with two or more audio tracks (grey) | AUDIO |
 | DURATION | Timecode from zero ("00:02:00:00"), or HH:MM:SS.t when the header gives no frame rate | | FILE |
 | BIT RATE | "184 Mb/s" | | FILE |
@@ -483,6 +492,7 @@ A strip of eight cells, 48 px high, under the top bar. A cell has a caption over
 - A value that the header does not give shows "--" in the caution color. In live mode and in the Empty state no header exists, and "--" is grey. In the Empty state the cells are disabled.
 - After ANALYZE FILE a cell shows the analyzed value (the VFR tag from the packet scan, and the mean bit rate of all tracks together when the header gives none). ANALYZE RANGE does not change the strip, because the strip describes the file.
 - Widths at 1280: FRAME SIZE 112, FRAME RATE 192, SCAN 144, COLOR 208, AUDIO 184, DURATION 120, BIT RATE 104, and CODEC the rest. At wider windows the spare width goes to CODEC. A cell never cuts its value.
+- The COLOR cell shows the values that the picture has. With OVERRIDE an X shows at the right end of the caption row, and one press on it sets all four color tags to AUTO. The rest of the cell opens the COLOR tab.
 - A vertical rule divides two tags in one cell, for example ALPHA and CC 2.
 - A tag that does not fit beside its caption is left out, except a caution word or SLOW. A narrow cell (FRAME SIZE) lets the first tag use 11 px of the right padding, so the DAR does not meet the caption.
 - The picture has no badges. The tags above are the only place that shows the color assumptions and the HDR state, besides the COLOR tab.
@@ -543,7 +553,7 @@ A row with one value shows it as text and has no list. An NDI source sets its ow
 - A mode that fails to open shows "CANNOT OPEN" and the mode, for example "CANNOT OPEN 1920X1080 30 FPS", over the camera name. It never shows "CANNOT PLAY THIS FILE" or the player's own text.
 - A video input that fails to open does not stop the audio input. The session opens the audio input alone, the meters and the loudness run, and the picture area shows the failure. If the audio input fails as well, the session is Failed. A camera that stops while it runs, and a denied permission, still end the whole session (section 5.4).
 - Every time in live mode comes from one clock: the sidebar FROM and TO, the CLIP time, the TRUE PEAK time, the PLAYER DROPPED FRAMES and DECODE ERROR times and the loudness FROM. The clock is the time of day on this computer, as `HH:MM:SS`, or the timecode of the source when the source carries one. It starts at the first frame. The events of a stream that plays past midnight stay in the order in which they came. The readout at the left of the transport band still counts the time since open. The meters stamp frames with the stream time of the device, which is not the time since open, so every meter time goes through the clock before a panel shows it.
-- The COLOR cell and the COLOR tab of a camera show the tags that the picture is read with. The camera's own value is NOT SET, and the value in use carries ASSUMED, because a camera rarely tags its frames. The value comes from mpv when it has decided one. Else the picture size decides it: BT.709 from 720 lines up, BT.601 below that, limited range. A frame in RGB (for example `bgr0`) has no matrix, so the MATRIX row shows RGB and the range is full. The channel order of an RGB frame is never changed. The tab also shows the pixel format.
+- The COLOR cell and the COLOR tab of a camera show the tags that the picture is read with. The camera's own value is NOT SET, and the value in use carries ASSUMED, because a camera rarely tags its frames. The value comes from mpv when it has decided one. Else the picture size decides it: BT.709 from 720 lines up, BT.601 below that, limited range. A frame in RGB (for example `bgr0`) has no matrix, so the MATRIX row shows RGB and the range is full. The channel order of an RGB frame is never changed. The tab also shows the pixel format. An override works as for a file (7.8), and a stream that lost its connection keeps it and its OVERRIDE tag.
 - The meters of a live microphone read the level that arrives. A mono tone at -20 dBFS reads -20 dBFS peak, -20 dBTP true peak, and about -20 LUFS (the mono input plays on both outputs). The true peak is never more than 0.5 dB above the clip level.
 
 ### 7.12 Settings
@@ -552,7 +562,7 @@ One SETTINGS button in the top bar (section 7.3) opens one panel under it, 560 p
 
 **Windows and keys.** Cmd on macOS, Ctrl on Windows. Cmd+W closes this window, and the open file with it. Cmd+N starts a new, empty window as a separate process (ADR 0007). Cmd+, opens the settings panel. Cmd+/ shows the shortcuts panel: one row for each bound key, with what it does, built from the key table of the app, so the list cannot drift from the handlers. F1 opens HELP. In fullscreen, Cmd+, and Cmd+/ do nothing, and a settings or shortcuts panel that is open closes when fullscreen starts. Cmd+Q closes every AnyPlay window of this user: each window registers in a small local registry (a socket in a private per-user folder on macOS, a named pipe on Windows), and Cmd+Q sends QUIT to the others and then closes its own window. A window that gets QUIT closes the same way as with its close button, so the release steps of section 10.2 run.
 
-**Escape.** One rule in the shell: each press of Esc closes the topmost open layer and no other. From top to bottom the layers are the timecode field of an IN or OUT cap, the lists of the CAMERA panel, the CAMERA panel, the shortcuts panel, the ANALYZE menu, the OPEN menu, the caption list, the lists inside the settings panel (AUDIO OUTPUT, OUTPUT, LOUDNESS TARGET, LOAD, REPLACE, the factory LUTs), the settings panel, the OPEN STREAM panel and the AUDIO TRACK list.
+**Escape.** One rule in the shell: each press of Esc closes the topmost open layer and no other. From top to bottom the layers are the timecode field of an IN or OUT cap, the menu of a color tag in the COLOR tab, the lists of the CAMERA panel, the CAMERA panel, the shortcuts panel, the ANALYZE menu, the OPEN menu, the caption list, the lists inside the settings panel (AUDIO OUTPUT, OUTPUT, LOUDNESS TARGET, LOAD, REPLACE, the factory LUTs), the settings panel, the OPEN STREAM panel and the AUDIO TRACK list.
 
 The panel has one row for each setting, and each row is in a section under a heading in larger type with a strong line. The sections, in order: PLAYBACK (PLAY ON OPEN, SCRUB, HARDWARE DECODE), PICTURE (ALPHA BACKGROUND, LUT, LOG TO 709), AUDIO (AUDIO OUTPUT, BALLISTICS, LOUDNESS TARGET), CAPTIONS, WORKSPACE, APPLICATION (THEME, HELP), PLUGINS and PORTABLE. The rows of CAPTIONS are POSITION, SIZE, TEXT, BOX and OUTLINE. The panel scrolls inside the window when it is taller than the space under the top bar. The name is at the left and its state is at the right, so the operator sees both without a press. The last line of the panel is the build: "AnyPlay 0.1.0 · a1b2c3d · 2026-12-01", with "UNKNOWN BUILD" in place of the commit and date for a build with no git (a source zip).  The Empty state does not show the version.
 
@@ -633,6 +643,10 @@ Every label comes from this table, from the field names in section 7.8, from the
 | PASSPHRASE | The SRT key text. Always masked | Password, key |
 | CLIP | A sample peak at the clip level | Over. Never a file |
 | NOT SET | The file has no value | Unknown, N/A |
+| VALUE IN USE | The value that the picture has now | Player value, effective |
+| AUTO | The tag of the file, or the value that the player assumes | Default, off, none |
+| OVERRIDE | A value that the operator put over a color tag | Force, manual, custom |
+| CONTAINER, BITSTREAM | The two places of a color tag in a file | Wrapper, stream |
 | NOT IN HEADER | The header probe cannot give the value | N/A, unknown |
 | ASSUMED | The player selected the value | Guessed, default |
 | ANALYZED | The value comes from ANALYZE FILE | Exact, scanned, measured |
@@ -699,7 +713,7 @@ The SCOPES tab (7.8) shows the scopes of the picture that the operator sees. The
 | VECTOR | Cb against Cr. Boxes mark the six color targets (R, YL, G, CY, B, MG) at 75% and 100%. A line marks the skin tone line at 123 degrees from +Cb |
 | HISTOGRAM | Four strips: LUMA, R, G and B, with a code value axis under them |
 
-- The scopes read the frame as displayed, so the color transform of ticket 104 (a LUT) is in the data. Luma and Cb, Cr use the matrix from the probe (BT.601, BT.709 or BT.2020; BT.709 when the tag is not set). The code value scale uses the range from the probe: for limited range, 0 IRE is code 16 and 100 IRE is code 235; for full range, 0 and 255.
+- The scopes read the frame as displayed, so the color transform of ticket 104 (a LUT) is in the data. Luma and Cb, Cr use the matrix in use (7.8): an override, else the value that the player reads the picture with, else the tag. They know BT.601, BT.709 and BT.2020, and any other matrix counts as BT.709. The code value scale uses the range in use: for limited range, 0 IRE is code 16 and 100 IRE is code 235; for full range, 0 and 255.
 - The player gives a frame that is reduced to at most 480 x 270 before it is binned, so the cost is the same at HD and at 4K. Every scope that is on bins that one reduced frame.
 - A scope can leave the tab (7.2). In its own place it shows whether its name is on or off, with the COLOR / MONO mode of the tab. The tab then lays out the scopes that stayed.
 - Only the scopes on screen are binned, each once, from one read of the frame: those of the tab while it shows, those in places of their own, and those of the overlay. With none, no frame is read. `Output::scope_kinds` tells `app` which.
@@ -750,7 +764,7 @@ A list of the cues of the selected caption track, in time order, with a vertical
 
 FALSE COLOR and PEAKING change only the picture that the window shows. The meters, the scopes, the facts and the file do not change. Both are off at each start and are not saved. Their buttons are in the SCOPES tab, and E and P work in the window and in fullscreen.
 
-Both read the picture as displayed, with its LUT and after tone mapping, as the scopes do (7.16). So a level on the picture is the level on the waveform, and the bands judge the picture that the operator sees. With a log picture, load its LUT first: without it the levels are those of the log signal. IRE is the luma of the displayed full-range RGB, with the matrix of the file (BT.601, BT.709 or BT.2020). The range of the file is already applied: 0 IRE is black for limited and full range.
+Both read the picture as displayed, with its LUT and after tone mapping, as the scopes do (7.16). So a level on the picture is the level on the waveform, and the bands judge the picture that the operator sees. With a log picture, load its LUT first: without it the levels are those of the log signal. IRE is the luma of the displayed full-range RGB, with the matrix in use, as in the scopes. The range in use is already applied: 0 IRE is black for limited and full range.
 
 FALSE COLOR shows the picture in grey and paints these bands. A legend at the top of the video names them.
 
@@ -803,7 +817,9 @@ Normal is grey. This table is the complete list of states that have amber or red
 | Level above true-peak limit | Caution | No | Amber bar segment, true peak cell | True peak above -1 dBTP (setting) | When level falls |
 | TRUE PEAK | Warning | Yes | True peak cell | True peak above 0.0 dBTP | RESET |
 | COLOR ASSUMED | Caution | Yes | NOT SET and ASSUMED in the COLOR tab, ASSUMED tag in the fact strip | A color tag is absent or "unspecified" | Never |
-| HDR · TONE-MAPPED | Caution | No | Fact strip tag, COLOR tab | PQ or HLG transfer | Never |
+| COLOR TAG CONFLICT | Caution | Yes | CONFLICT with both values in the COLOR tab, CONFLICT tag in the fact strip | The container and the bitstream state different primaries, transfer, matrix or range (4.1) | Next open |
+| COLOR OVERRIDE | Caution | Yes | OVERRIDE in the COLOR tab, OVERRIDE tag with an X in the fact strip | The operator put a value over a color tag | AUTO, the X, or next open |
+| HDR · TONE-MAPPED | Caution | No | Fact strip tag, COLOR tab | PQ or HLG transfer in use | Never |
 | FRAMES MISSING IN FILE | Caution | Yes | VIDEO tab count, fault marks, sidebar entry with the count of frames | The packet scan of ANALYZE finds a gap in the video times of a CFR track above 1.5 times the usual frame interval, whole frames long. Each gap is an event at the time of its first missing frame. The end of the media is a gap too when the header has a frame count for the video track (MP4, MOV and AVI; not Matroska or MXF), and both this count and the duration of the track say that frames must follow, as in a file that was cut in a copy. ANALYZE of a range does not check the end | Next open. RESET keeps it, because it is a fact of the file |
 | PLAYER DROPPED FRAMES | Info (grey) | Yes | VIDEO tab count, sidebar entry with a caution line in `status-warn`. When plain play at 1x stayed more than 2 % below the file's frame rate for 1 s, the line is DECODE IS SLOW with the lowest measured rate and the file's rate (for example DECODE IS SLOW: 46.0 OF 59.94 fps), kept until the next file. Otherwise the line is TURN ON HARDWARE DECODE, only while the HARDWARE DECODE setting is off (a codec with no hardware decoder or a track with alpha decodes in software with the setting on, and then there is no hint). The rate is mpv's estimated display rate | mpv drops frames or the decoder drops them while the file plays | RESET |
 | VFR LIKELY, VFR | Caution | No | VIDEO tab, tag in the fact strip | Header rates differ, or packet scan result | Never |
@@ -825,7 +841,7 @@ The "~" mark on an approximate frame number is grey. It is not a fault.
 
 ### Caution values
 
-A word that stands in place of a value, or that says the player supplied or doubts the value, shows in the caution color (`status-warn`) in the fact strip, the tabs and the readout caption. The words are NOT SET, NOT IN HEADER, STATS NOT AVAILABLE, TIMECODE NOT SET, ASSUMED, VFR LIKELY, VFR, TONE-MAPPED TO SDR, HDR · TONE-MAPPED, and for captions NO CUES, NOT SUPPORTED, UNDEFINED and UNKNOWN CODE. One function in `crates/ui/src/caution.rs` holds the list. NONE, NO AUDIO, real values, the "~" mark and "--" in live mode or the Empty state keep their normal color. A caution value adds no entry to the alarm sidebar; only the states in the table above do.
+A word that stands in place of a value, or that says the player supplied or doubts the value, shows in the caution color (`status-warn`) in the fact strip, the tabs and the readout caption. The words are NOT SET, NOT IN HEADER, STATS NOT AVAILABLE, TIMECODE NOT SET, ASSUMED, CONFLICT, OVERRIDE, VFR LIKELY, VFR, TONE-MAPPED TO SDR, HDR · TONE-MAPPED, and for captions NO CUES, NOT SUPPORTED, UNDEFINED and UNKNOWN CODE. One function in `crates/ui/src/caution.rs` holds the list. NONE, NO AUDIO, real values, the "~" mark and "--" in live mode or the Empty state keep their normal color. A caution value adds no entry to the alarm sidebar; only the states in the table above do.
 
 ### 9.1 Fault events
 
@@ -866,7 +882,7 @@ A crash shows nothing in the window: the process is gone. It leaves files that t
 - the textures of the picture ring, only during a backward play that uses it (7.12)
 - for an SRT stream, one receiver thread and its socket
 - zero to two job child processes
-- the header probe child process, for at most 5 seconds
+- the header probe child process, then the read of the color tags (4.1), each for at most 5 seconds
 - probe results and job results in memory
 
 ### 10.2 Release steps
@@ -932,6 +948,8 @@ UHD 60 fps 10-bit HEVC with software decode can drop frames on the reference mac
 
 - AnyPlay honours the colour tags of the file.
 - If a tag is not set, mpv selects a value by its own rules (from resolution), and the COLOR tab shows that value with ASSUMED.
+- If the container and the bitstream disagree, the decoder decides, and the COLOR tab shows both values and the one in use.
+- The operator can put a value over each tag for the open source (7.8). It is a caution while it is in use.
 - The display ICC profile is not applied. There is no setting for it.
 - HDR (PQ or HLG) is tone-mapped to SDR, with the "HDR · TONE-MAPPED" tag in the COLOR cell of the fact strip. HDR output to an HDR display is out of scope.
 - The picture is never stretched. Non-square pixels follow the aspect in the file.
@@ -995,7 +1013,6 @@ Test media is generated by `cargo xtask gen-media` and is not in git (ADR 0010).
 ## 15. Out of scope for v1
 
 - Pass or fail presets (v1.1). v1 shows values and the operator judges.
-- A warning when container and bitstream colour tags differ, and manual override of matrix and range (v1.1).
 - In, out, take and star metadata editing (v1.1, not designed).
 - A Linux package, and cameras and hardware decode on Linux. The Linux build is experimental (section 2).
 - Code signing, notarisation, a macOS installer, auto-update. The Windows MSI is in v1 and is not signed.

@@ -463,6 +463,8 @@ fn view_model_covers_spec() {
         FaultKind::ChClip(1),
         FaultKind::TruePeak,
         FaultKind::ColorAssumed,
+        FaultKind::ColorConflict,
+        FaultKind::ColorOverride,
         FaultKind::FramesMissingInFile,
         FaultKind::DecodeError,
         FaultKind::CannotPlayThisFile,
@@ -481,13 +483,15 @@ fn view_model_covers_spec() {
         FaultKind::AlphaNotDecoded,
         FaultKind::SettingsNotSaved,
     ];
-    assert_eq!(kinds.len(), 21, "SPEC 9 lists 21 rows with an annunciator");
+    assert_eq!(kinds.len(), 23, "SPEC 9 lists 23 rows with an annunciator");
     for kind in kinds {
         match kind {
             FaultKind::ChNoSignal(_)
             | FaultKind::ChClip(_)
             | FaultKind::TruePeak
             | FaultKind::ColorAssumed
+            | FaultKind::ColorConflict
+            | FaultKind::ColorOverride
             | FaultKind::FramesMissingInFile
             | FaultKind::DecodeError
             | FaultKind::CannotPlayThisFile
@@ -532,6 +536,8 @@ fn fault_levels_and_evidence_follow_spec_9_and_7_4() {
     let cautions = [
         ChNoSignal(1),
         ColorAssumed,
+        ColorConflict,
+        ColorOverride,
         FramesMissingInFile,
         StatsNotAvailable,
         NoAudioOutput,
@@ -547,10 +553,9 @@ fn fault_levels_and_evidence_follow_spec_9_and_7_4() {
         assert_eq!(Fault::new(k).level(), Level::Caution);
     }
     assert_eq!(Fault::at(ChClip(2), 3.0).evidence(), Evidence::Time(3.0));
-    assert_eq!(
-        Fault::new(ColorAssumed).evidence(),
-        Evidence::Tab(Tab::Color)
-    );
+    for k in [ColorAssumed, ColorConflict, ColorOverride] {
+        assert_eq!(Fault::new(k).evidence(), Evidence::Tab(Tab::Color));
+    }
     assert_eq!(Fault::new(ChNoSignal(7)).evidence(), Evidence::Nothing);
     assert_eq!(
         Fault::new(FramesMissingInFile).evidence(),
@@ -604,6 +609,8 @@ fn no_audio_is_not_a_fault_kind() {
             | FaultKind::NoAudioOutput
             | FaultKind::MoreThan32Channels(_) => true,
             FaultKind::ColorAssumed
+            | FaultKind::ColorConflict
+            | FaultKind::ColorOverride
             | FaultKind::FramesMissingInFile
             | FaultKind::DecodeError
             | FaultKind::CannotPlayThisFile

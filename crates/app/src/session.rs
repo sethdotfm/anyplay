@@ -7,7 +7,7 @@ use crate::cue_list::CueSource;
 use crate::faults::{self, DropLog, FaultInputs, PlayerFault};
 use crate::info::{self, Facts};
 use crate::live::{self, Capture, Memory, Selection};
-use crate::measure::{HeaderProbe, Measure, NoTools, Tools, Wake};
+use crate::measure::{HeaderProbe, Measure, NoTools, TagProbe, Tools, Wake};
 use crate::ndi::{NdiCtx, NdiNow, NdiSource};
 use crate::photo::{PhotoHeader, PhotoReader};
 use crate::sources;
@@ -17,7 +17,7 @@ use anyplay_capture::{Camera, Devices, ListError, Media, Mode, Pending, Permissi
 use anyplay_meters::range::{Gated, RangeLoudness, Span};
 use anyplay_player::live::{LiveError, LiveRequest, Permissions};
 use anyplay_player::video_info::{LiveRate, VideoReport};
-use anyplay_probe::{MediaInfo, start_timecode};
+use anyplay_probe::{ColorField, ColorOverrides, MediaInfo, TagSources, start_timecode};
 use anyplay_stream::StreamSpec;
 use anyplay_ui::action::Action;
 use anyplay_ui::model::{
@@ -281,6 +281,8 @@ pub trait Player {
     }
     /// The LUT file for the picture, or none. The LUT is a view aid: only the picture changes.
     fn set_lut(&mut self, _path: Option<&std::path::Path>) {}
+    /// The operator's values over the color tags. Only the picture changes, also when stopped.
+    fn set_color(&mut self, _overrides: &ColorOverrides) {}
     /// What the picture does with the LUT. `None` with no LUT or before the first picture.
     fn lut_status(&self) -> Option<anyplay_ui::model::LutStatus> {
         None
@@ -431,6 +433,12 @@ pub struct Session {
     /// The zoom and the center since the last open. A stream that reconnects gives them to its
     /// new player.
     framing: Option<(f64, (f64, f64))>,
+    /// The operator's values over the color tags. They belong to one source, as `framing`: a
+    /// reconnect keeps them, an open drops them, and nothing saves them.
+    color: ColorOverrides,
+    /// The second read of the color tags, and what it gave.
+    tag_probe: Option<TagProbe>,
+    tag_sources: Option<TagSources>,
     /// Moves at each open by the operator, so the window sets its zoom back to fit.
     open_count: u64,
     /// Moves when the probe, the photo facts or the open file change.
@@ -459,6 +467,7 @@ struct ViewInputs {
     file: u64,
     slow_decode: Option<(f64, f64)>,
     report: Option<VideoReport>,
+    overrides: Option<ColorOverrides>,
     dropped: u64,
     player_faults: Vec<PlayerFault>,
     live_rate: Option<LiveRate>,
@@ -598,6 +607,9 @@ impl Session {
             slow_decode: None,
             reading: Reading::default(),
             framing: None,
+            color: ColorOverrides::default(),
+            tag_probe: None,
+            tag_sources: None,
             open_count: 0,
             file_generation: 0,
             generation: 0,
@@ -703,6 +715,53 @@ impl Session {
         }
     }
 
+    /// Puts `value` over one color tag. `None` is AUTO. Nothing writes to the file.
+    pub fn override_color(&mut self, field: ColorField, value: Option<&'static str>) {
+        if self.color_overrides().is_some() {
+            self.color.set(field, value);
+            self.send_color();
+        }
+    }
+
+    /// Every color tag back to AUTO.
+    pub fn color_auto(&mut self) {
+        self.color = ColorOverrides::default();
+        self.send_color();
+    }
+
+    fn send_color(&mut self) {
+        if let Some(p) = self.player.as_mut() {
+            p.set_color(&self.color);
+        }
+    }
+
+    /// The overrides, or `None` when the picture takes none: there is no picture yet, or it is a
+    /// developed photo, which has its color from the develop and not from tags.
+    pub fn color_overrides(&self) -> Option<ColorOverrides> {
+        let picture = self.report.is_some() && self.photo.kind.is_none();
+        (picture || self.color.any()).then_some(self.color)
+    }
+
+    /// The matrix and the range that the picture is read with, for the scopes and the view aids:
+    /// the operator's, else what the player decided, else the tag of the header.
+    pub fn signal(&self) -> (Option<&str>, Option<&str>) {
+        // mpv shows the first video track.
+        let tags = self
+            .media
+            .as_ref()
+            .and_then(|m| m.video_tracks().next())
+            .and_then(|t| t.video());
+        let used = self.report.as_ref().map(|r| &r.color);
+        let matrix = used
+            .and_then(|c| c.matrix.as_deref())
+            .or(tags.and_then(|v| v.color_space.as_deref()));
+        let range = used
+            .and_then(|c| c.range.as_deref())
+            .or(tags.and_then(|v| v.color_range.as_deref()));
+        let over = self.color.for_picture(matrix);
+        (over.matrix.or(matrix), over.range.or(range))
+    }
+
     /// Zoom and pan of the picture. Takes effect on the next frame that mpv draws.
     pub fn set_framing(&mut self, zoom: f64, center: (f64, f64)) {
         self.framing = Some((zoom, center));
@@ -804,6 +863,9 @@ impl Session {
         if let Some((zoom, center)) = self.framing {
             player.set_framing(zoom, center);
         }
+        if self.color.any() {
+            player.set_color(&self.color);
+        }
         self.player = Some(player);
     }
 
@@ -811,10 +873,11 @@ impl Session {
         self.open_count
     }
 
-    /// The picture of a new open starts at fit (SPEC 7.1).
+    /// The picture of a new open starts at fit (SPEC 7.1) and with the color tags at AUTO.
     fn count_open(&mut self) {
         self.open_count += 1;
         self.framing = None;
+        self.color = ColorOverrides::default();
     }
 
     pub fn toggle_solo(&mut self, n: usize) {
@@ -1003,6 +1066,7 @@ impl Session {
     /// Runs the release steps. The state is Empty when this returns.
     pub fn close(&mut self) {
         self.release();
+        self.color = ColorOverrides::default();
         self.live.stream = None;
         self.live.ndi = None;
         self.live.current = None;
@@ -1013,6 +1077,7 @@ impl Session {
     /// The probe, the jobs and what they gave belong to one file.
     fn forget_file(&mut self) {
         self.header = None;
+        self.tag_probe = None;
         self.photo.header = None;
         self.photo.kind = None;
         self.measure = None;
@@ -1024,6 +1089,7 @@ impl Session {
         self.file_generation += 1;
         self.slow_decode = None;
         self.media = None;
+        self.tag_sources = None;
         self.photo.facts = None;
         self.probe_failed = false;
         self.scan_applied = false;
@@ -1039,6 +1105,7 @@ impl Session {
         self.opened_at = None;
         // Dropping the probe and the jobs kills their children and waits for them.
         let (header, measure) = (self.header.take(), self.measure.take());
+        let tag_probe = self.tag_probe.take();
         // A read of a slow or lost share can take minutes, so the window does not wait for it.
         let photo_header = self.photo.header.take();
         self.releasing
@@ -1051,6 +1118,7 @@ impl Session {
         let handle = crate::release::run(
             move || {
                 drop(header);
+                drop(tag_probe);
                 drop(measure);
                 drop(cues);
             },
@@ -1104,7 +1172,7 @@ impl Session {
                         self.wake.clone(),
                     ));
                 } else {
-                    // The only child that an open starts (SPEC 4.1). The picture does not wait for it.
+                    // The first child of an open (SPEC 4.1). The picture does not wait for it.
                     self.header = Some(HeaderProbe::start(
                         self.tools.clone(),
                         path.clone(),
@@ -1126,10 +1194,15 @@ impl Session {
     fn fail(&mut self, path: PathBuf, failure: Failure) {
         let (header, media) = (self.header.take(), self.media.take());
         let probe_failed = self.probe_failed;
+        let (tag_probe, tag_sources) = (self.tag_probe.take(), self.tag_sources.take());
         self.release();
+        // No picture is left to put a value on.
+        self.color = ColorOverrides::default();
         self.header = header;
         self.media = media;
         self.probe_failed = probe_failed;
+        self.tag_probe = tag_probe;
+        self.tag_sources = tag_sources;
         self.state = State::Failed { path, failure };
     }
 
@@ -1424,11 +1497,29 @@ impl Session {
                     if let (Some(pick), Some(p)) = (self.tracks.pick(), self.player.as_mut()) {
                         p.audio_command(AudioCmd::SetTrack(pick));
                     }
+                    if anyplay_probe::has_two_tag_places(&media)
+                        && let Some(path) = self.path().map(Path::to_path_buf)
+                    {
+                        // The first picture only, and only where the tags can disagree.
+                        self.tag_probe =
+                            Some(TagProbe::start(self.tools.clone(), path, self.wake.clone()));
+                    }
                     // SPEC 2: the tabs still show the header probe after this failure.
                     self.media = Some(media);
                     self.set_file_rate();
                 }
                 Err(_) => self.probe_failed = true,
+            }
+        }
+        if let Some(p) = self.tag_probe.as_mut()
+            && let Some(result) = p.poll()
+        {
+            self.tag_probe = None;
+            // A read that failed says nothing, so there is no caution from it.
+            if let Ok(Some(sources)) = result {
+                self.tag_sources = Some(sources);
+                self.file_generation += 1;
+                changed = true;
             }
         }
         if !self.scan_applied
@@ -1813,6 +1904,7 @@ impl Session {
             file: self.file_generation,
             slow_decode: self.slow_decode,
             report: self.report.clone(),
+            overrides: self.color_overrides(),
             dropped,
             player_faults,
             live_rate,
@@ -1849,16 +1941,23 @@ impl Session {
             extension: ext.as_deref(),
             active_track: self.tracks.pick(),
             analyzed_track: m.as_ref().and(self.measure_track),
+            tag_sources: self.tag_sources.as_ref(),
+            overrides: inputs.overrides,
         };
-        let color_assumed = self
-            .media
-            .as_ref()
-            .and_then(|media| info::color(media, self.report.as_ref()))
-            .is_some_and(|c| c.any_assumed());
+        // A camera has no header. Its COLOR cell says ASSUMED, and only an override is a fault.
+        let color_assumed = facts.media.is_some() && {
+            let color = info::color(&facts);
+            color.is_some_and(|c| c.any_assumed())
+        };
         let failed = m.as_ref().is_some_and(|m| !m.errors.is_empty());
         let faults = faults::build(&FaultInputs {
             probe_failed: self.probe_failed,
             color_assumed,
+            color_conflict: self
+                .tag_sources
+                .as_ref()
+                .is_some_and(TagSources::any_conflict),
+            color_override: self.color.for_picture(self.signal().0).any(),
             file_gaps: &file_gaps,
             player_faults,
             measurement_failed: failed,
@@ -2508,6 +2607,7 @@ impl Session {
     /// A camera session ends: the same release steps as any other end (SPEC 10.2).
     fn fail_live(&mut self, e: LiveError) {
         self.release();
+        self.color = ColorOverrides::default();
         self.state = State::Live(LiveState::Failed(e));
     }
 

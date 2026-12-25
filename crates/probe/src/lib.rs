@@ -16,6 +16,7 @@ mod parse;
 mod run;
 mod scan;
 mod still;
+mod tags;
 mod timecode;
 
 pub use audio::*;
@@ -32,4 +33,5 @@ pub use parse::{ParseError, parse_ffprobe};
 pub use run::*;
 pub use scan::*;
 pub use still::*;
+pub use tags::*;
 pub use timecode::*;

@@ -15,4 +15,6 @@ Point at the top of a scope to show its grip, then drag the grip to give that sc
 
 OVERLAY, or the S key, shows the same scopes over the picture. Drag the overlay by its top edge.
 
+The levels use the color matrix and the range in use, with an [override](color.md#put-a-value-over-a-tag) when you set one.
+
 The scopes read a copy of the picture reduced to 480 x 270 or less. A very small detail can be missing from the trace.

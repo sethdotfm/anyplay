@@ -18,8 +18,20 @@ pub type Show = fn(&mut Ui, &mut Cx, Rect);
 pub type Pick = fn(&Regions) -> Rect;
 
 pub fn harness<'a>(vm: ViewModel, size: [f32; 2], pick: Pick, show: Show) -> Harness<'a, Panel> {
+    harness_at(vm, size, 1.0, pick, show)
+}
+
+/// As `harness`, with `scale` pixels for each point.
+pub fn harness_at<'a>(
+    vm: ViewModel,
+    size: [f32; 2],
+    scale: f32,
+    pick: Pick,
+    show: Show,
+) -> Harness<'a, Panel> {
     Harness::builder()
         .with_size(size)
+        .with_pixels_per_point(scale)
         .with_accessibility_check(false)
         .with_context_setup(|ctx| {
             theme::apply(ctx);

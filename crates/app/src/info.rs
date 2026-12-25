@@ -5,9 +5,10 @@ use anyplay_meters::parse::LoudnessSource;
 use anyplay_meters::scan::LoudnessScan;
 use anyplay_player::video_info::{LiveRate, VideoReport};
 use anyplay_probe::{
-    AudioItem, ColorReport, Container, CropRect, FrameRateType, Language, MediaInfo, PacketScan,
-    Rational, TimecodeRate, Track, TrackKind, aspect_conflict, audio_items, bars, codec_short_name,
-    color_report, start_timecode,
+    AudioItem, ColorOverrides, ColorReport, Container, CropRect, FrameRateType, Language,
+    MediaInfo, PacketScan, Rational, TagSources, TimecodeRate, Track, TrackKind, VideoInfo,
+    aspect_conflict, audio_items, bars, codec_short_name, color_report_with, is_rgb_matrix,
+    start_timecode,
 };
 use anyplay_ui::labels;
 use anyplay_ui::model::{
@@ -39,6 +40,11 @@ pub struct Facts<'a> {
     pub active_track: Option<ActiveTrack>,
     /// The audio track that the loudness scan measured, for the names of its sources.
     pub analyzed_track: Option<ActiveTrack>,
+    /// The color tags of the container and of the bitstream, when both were read.
+    pub tag_sources: Option<&'a TagSources>,
+    /// The operator's values over the color tags. `None` when the picture takes none, and the
+    /// COLOR tab then has no menus.
+    pub overrides: Option<ColorOverrides>,
 }
 
 fn header(v: Option<String>) -> Field {
@@ -578,59 +584,63 @@ fn mastering_text(m: &anyplay_probe::MasteringDisplay) -> String {
     )
 }
 
-/// The color report: the file's tags against what mpv used. `None` without a video track.
-pub fn color(media: &MediaInfo, report: Option<&VideoReport>) -> Option<ColorReport> {
-    let video = media.video_tracks().find_map(Track::video)?;
-    let player = report.map(|r| r.color.clone()).unwrap_or_default();
-    let mut c = color_report(video, &player);
+/// The color report: the file's tags against what mpv used, with the operator's values over them.
+/// `None` without a video track.
+pub fn color(f: &Facts) -> Option<ColorReport> {
+    let none = VideoInfo::default();
+    let video = match f.media {
+        Some(m) => m.video_tracks().find_map(Track::video)?,
+        // A header that did not read still leaves what mpv decided.
+        None if f.probe_failed => &none,
+        None => return None,
+    };
+    let player = f.report.map(|r| r.color.clone()).unwrap_or_default();
+    let overrides = f.overrides.unwrap_or_default();
+    let mut c = color_report_with(video, &player, &overrides);
     // The first decoded frame carries side data that the header may lack.
     if c.mastering_display.is_none() {
-        c.mastering_display = report.and_then(|r| r.mastering_display);
+        c.mastering_display = f.report.and_then(|r| r.mastering_display);
     }
     if c.content_light_level.is_none() {
-        c.content_light_level = report.and_then(|r| r.content_light_level);
+        c.content_light_level = f.report.and_then(|r| r.content_light_level);
     }
-    if let Some(r) = report {
-        c.tone_mapped |= r.tone_mapped;
+    if let Some(r) = f.report
+        && c.transfer.overridden.is_none()
+    {
+        let conflict = f
+            .tag_sources
+            .is_some_and(|s| s.conflict(anyplay_probe::ColorField::Transfer).is_some());
+        // Of two tags that disagree, only the player says which one the picture has.
+        c.tone_mapped = r.tone_mapped || (c.tone_mapped && !conflict);
+    }
+    if f.media.is_none() {
+        // Nobody read the header, so nothing says that the file leaves a tag out.
+        for r in [
+            &mut c.primaries,
+            &mut c.transfer,
+            &mut c.matrix,
+            &mut c.range,
+        ] {
+            r.assumed = false;
+        }
     }
     Some(c)
 }
 
 fn color_tab(f: &Facts) -> ColorTab {
     let mut tab = ColorTab::default();
-    let Some(media) = f.media else {
-        if f.probe_failed {
-            tab.rows = [
-                labels::PRIMARIES,
-                labels::TRANSFER,
-                labels::MATRIX,
-                labels::RANGE,
-            ]
-            .iter()
-            .map(|n| Row::new(n, Field::NotInHeader))
-            .collect();
+    let Some(c) = color(f) else {
+        return tab;
+    };
+    let matrix = f.report.and_then(|r| r.color.matrix.as_deref());
+    let rgb = matrix.is_some_and(is_rgb_matrix);
+    tab.tags = crate::color::tag_rows(&c, f.tag_sources, f.overrides, rgb);
+    tab.tone_mapped = c.tone_mapped;
+    if f.media.is_none() {
+        for row in &mut tab.tags {
+            row.file = Field::NotInHeader;
         }
         return tab;
-    };
-    let Some(c) = color(media, f.report) else {
-        return tab;
-    };
-    let tags = [
-        (labels::PRIMARIES, &c.primaries),
-        (labels::TRANSFER, &c.transfer),
-        (labels::MATRIX, &c.matrix),
-        (labels::RANGE, &c.range),
-    ];
-    for (name, row) in tags {
-        let value = match &row.file {
-            anyplay_probe::TagValue::Set { name, .. } => Field::Header(name.clone()),
-            anyplay_probe::TagValue::NotSet => Field::NotSet,
-        };
-        tab.rows.push(Row {
-            name,
-            value,
-            assumed: row.assumed.then(|| row.player.clone()).flatten(),
-        });
     }
     let pix = c.pix_fmt.clone();
     tab.rows.push(Row::new(labels::PIXEL_FORMAT, header(pix)));
@@ -661,7 +671,6 @@ fn color_tab(f: &Facts) -> ColorTab {
             Field::Header(format!("{} nits", l.max_fall_nits))
         }),
     ));
-    tab.tone_mapped = c.tone_mapped;
     tab
 }
 
@@ -829,16 +838,15 @@ fn field_text(f: Field) -> Option<String> {
     }
 }
 
-/// "BT.709 LIMITED SDR": primaries, range, then SDR or HDR. A value that the player chose shows as
-/// the file's own, and the ASSUMED tag says so. `None` when the header and the player give neither.
-fn color_cell(media: &MediaInfo, report: Option<&VideoReport>) -> FactCell {
-    let Some(c) = color(media, report) else {
+/// "BT.709 LIMITED SDR": primaries, range, then SDR or HDR, as the picture has them. A tag says
+/// when a value is not the file's own: ASSUMED, CONFLICT or OVERRIDE. `None` when the header and
+/// the player give neither.
+fn color_cell(f: &Facts) -> FactCell {
+    let Some(c) = color(f) else {
         return fact(FactId::Color, None, Vec::new());
     };
-    let name = |row: &anyplay_probe::ColorRow| match (&row.file, &row.player) {
-        (anyplay_probe::TagValue::Set { name, .. }, _) => Some(name.clone()),
-        (_, p) => p.clone(),
-    };
+    let conflict = f.tag_sources.is_some_and(TagSources::any_conflict);
+    let name = |row: &anyplay_probe::ColorRow| row.in_use().map(str::to_owned);
     let mut parts: Vec<String> = [&c.primaries, &c.range]
         .into_iter()
         .filter_map(name)
@@ -854,14 +862,7 @@ fn color_cell(media: &MediaInfo, report: Option<&VideoReport>) -> FactCell {
         );
         parts.join(" ")
     });
-    let mut tags = Vec::new();
-    if c.any_assumed() {
-        tags.push(FactTag::new(labels::ASSUMED));
-    }
-    if c.tone_mapped {
-        tags.push(FactTag::new(labels::HDR_TONE_MAPPED));
-    }
-    fact(FactId::Color, value, tags)
+    fact(FactId::Color, value, crate::color::cell_tags(&c, conflict))
 }
 
 /// "16 CH 48 kHz 24 bit": channels of all tracks, the rate and depth of the first. NO AUDIO is a
@@ -946,13 +947,18 @@ pub fn fact_strip(f: &Facts) -> FactStrip {
         } else {
             FactValue::NoHeader
         };
+        // An override shows with no header too, so its press for AUTO is always there.
+        let overridden = f.overrides.is_some_and(|o| o.any()).then(|| color_cell(f));
         return FactStrip {
             cells: FactId::ALL
                 .into_iter()
-                .map(|id| FactCell {
-                    id,
-                    value: value.clone(),
-                    tags: Vec::new(),
+                .map(|id| match &overridden {
+                    Some(cell) if id == FactId::Color => cell.clone(),
+                    _ => FactCell {
+                        id,
+                        value: value.clone(),
+                        tags: Vec::new(),
+                    },
                 })
                 .collect(),
         };
@@ -979,7 +985,7 @@ pub fn fact_strip(f: &Facts) -> FactStrip {
         .or_else(|| f.scan.and_then(|s| s.mean_bps))
         .map(fact_bit_rate);
     if let Some(still) = media.still_image() {
-        return still_strip(media, &still, f.report);
+        return still_strip(media, &still, f);
     }
     let scan = video.map(scan_field).and_then(field_text);
     let measured_rate = f
@@ -1010,7 +1016,7 @@ pub fn fact_strip(f: &Facts) -> FactStrip {
                 tags: rate_tags,
             },
             fact(FactId::Scan, scan, Vec::new()),
-            color_cell(media, f.report),
+            color_cell(f),
             audio_cell(media, f.active_track),
             duration_cell(media),
             fact(FactId::BitRate, bit_rate, Vec::new()),
@@ -1043,11 +1049,7 @@ fn rate_cell(
 
 /// The strip of a still image: size, format and color tags. It has no rate, scan, length or bit
 /// rate, so those cells show grey dashes and the length cell says STILL.
-fn still_strip(
-    media: &MediaInfo,
-    still: &anyplay_probe::StillImage,
-    report: Option<&VideoReport>,
-) -> FactStrip {
+fn still_strip(media: &MediaInfo, still: &anyplay_probe::StillImage, f: &Facts) -> FactStrip {
     let none = |id| FactCell {
         id,
         value: FactValue::NoHeader,
@@ -1067,7 +1069,7 @@ fn still_strip(
             ),
             none(FactId::FrameRate),
             none(FactId::Scan),
-            color_cell(media, report),
+            color_cell(f),
             audio_cell(media, None),
             fact(FactId::Duration, Some(labels::STILL.to_owned()), Vec::new()),
             none(FactId::BitRate),

@@ -3,6 +3,7 @@
 mod aids;
 pub mod alpha;
 pub mod captions;
+pub mod color;
 pub mod core;
 pub mod events;
 pub mod framing;
