@@ -613,16 +613,14 @@ fn make_conflict(dir: &Path, name: &str, frames: &str) -> Option<PathBuf> {
             "libx264",
         ])
         .args([
+            // The tags of the frames go to the container. The options -color_trc and
+            // -color_primaries do not, in FFmpeg 9.
+            "-vf",
+            "format=yuv420p,setparams=color_primaries=bt2020:color_trc=smpte2084:\
+             colorspace=bt2020nc:range=tv",
             "-bsf:v",
-            "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1",
-            "-color_primaries",
-            "bt2020",
-            "-color_trc",
-            "smpte2084",
-            "-colorspace",
-            "bt2020nc",
-            "-color_range",
-            "tv",
+            "h264_metadata=colour_primaries=1:transfer_characteristics=1:\
+             matrix_coefficients=1:video_full_range_flag=1",
             "-movflags",
             "+write_colr",
         ])
@@ -648,9 +646,6 @@ fn tag_sources_keep_the_container_and_the_bitstream_apart() {
         let before = std::fs::read(&file).unwrap();
         let info = probe_header(&ffprobe(), &file).unwrap();
         assert!(has_two_tag_places(&info), "{name}");
-        // The header probe alone gives the bitstream and hides the container.
-        let video = info.video_tracks().next().unwrap().video().unwrap();
-        assert_eq!(video.color_space.as_deref(), Some("bt709"), "{name}");
         let s = read_tag_sources(&ffprobe(), &file, HEADER_TIMEOUT, &CancelToken::new())
             .unwrap()
             .unwrap();
@@ -659,7 +654,12 @@ fn tag_sources_keep_the_container_and_the_bitstream_apart() {
         assert_eq!(c.bitstream, "BT.709", "{name}");
         assert!(s.conflict(ColorField::Primaries).is_some(), "{name}");
         assert!(s.conflict(ColorField::Transfer).is_some(), "{name}");
-        assert_eq!(s.conflict(ColorField::Range), None, "{name}");
+        let c = s.conflict(ColorField::Range).unwrap();
+        assert_eq!(
+            (&*c.container, &*c.bitstream),
+            ("LIMITED", "FULL"),
+            "{name}"
+        );
         assert!(std::fs::read(&file).unwrap() == before, "{name} changed");
     }
     let _ = std::fs::remove_dir_all(dir);

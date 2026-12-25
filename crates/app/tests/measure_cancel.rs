@@ -35,11 +35,16 @@ fn measure_cancel_kills_both() {
         s.poll();
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(
-        live_children(),
-        0,
-        "the header probe ended and nothing else runs"
-    );
+    // The read of the color tags follows the header probe (SPEC 4.1). Nothing runs after it.
+    let t1 = Instant::now();
+    while live_children() != 0 {
+        assert!(
+            t1.elapsed() < Duration::from_secs(10),
+            "a child of the open still runs"
+        );
+        s.poll();
+        std::thread::sleep(Duration::from_millis(2));
+    }
     s.measure_file();
     let t1 = Instant::now();
     while live_children() == 0 {

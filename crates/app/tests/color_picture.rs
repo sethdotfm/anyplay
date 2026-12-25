@@ -43,7 +43,13 @@ impl Dir {
     fn clip(&self, name: &str, tags: &str) -> PathBuf {
         let [y, u, v] = YUV;
         let vf = format!("format=yuv444p,geq=lum={y}:cb={u}:cr={v},setparams={tags}");
-        self.make(name, &vf, &["-c:v", "ffv1"])
+        // FFmpeg 7 and later convert the samples to limited range when the output names no range.
+        let range = if tags.contains("range=pc") {
+            "pc"
+        } else {
+            "tv"
+        };
+        self.make(name, &vf, &["-c:v", "ffv1", "-color_range", range])
     }
 
     fn make(&self, name: &str, vf: &str, codec: &[&str]) -> PathBuf {

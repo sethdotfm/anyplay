@@ -134,7 +134,7 @@ pub fn read_tag_sources(
     let mut args: Vec<OsString> = [
         "-v",
         "error",
-        // Without it ffprobe decodes first and puts the tags of the bitstream over the others.
+        // Without it ffprobe can decode first and put a tag of the bitstream in the stream entry.
         "-nofind_stream_info",
         "-select_streams",
         "V:0",
