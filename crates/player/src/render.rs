@@ -183,6 +183,38 @@ impl RenderContext {
         due || flag
     }
 
+    /// The frame that the next render draws is the one already drawn (an OSD or state redraw).
+    /// Call it before the render, from the render thread.
+    pub fn next_is_redraw(&self) -> bool {
+        let mut info = sys::mpv_render_frame_info::default();
+        let param = sys::mpv_render_param {
+            ty: sys::RP_NEXT_FRAME_INFO,
+            data: (&raw mut info).cast(),
+        };
+        // SAFETY: the context is live and `info` outlives the call.
+        let ok = unsafe { sys::mpv_render_context_get_info(self.raw, param) } >= 0;
+        ok && info.flags & (sys::FRAME_INFO_REDRAW | sys::FRAME_INFO_REPEAT) != 0
+    }
+
+    /// Takes the new frame and draws nothing, so mpv goes on. The next render draws it.
+    pub fn skip(&self) -> Result<(), Error> {
+        let mut yes: c_int = 1;
+        let mut params = [
+            sys::mpv_render_param {
+                ty: sys::RP_SKIP_RENDERING,
+                data: (&raw mut yes).cast(),
+            },
+            sys::mpv_render_param {
+                ty: sys::RP_INVALID,
+                data: std::ptr::null_mut(),
+            },
+        ];
+        check(
+            unsafe { sys::mpv_render_context_render(self.raw, params.as_mut_ptr()) },
+            || "render".into(),
+        )
+    }
+
     /// Draws the current frame into `fbo` (0 for the window's framebuffer). The image is
     /// flipped so that it is upright in a GL texture.
     pub fn render_gl(&self, fbo: i32, width: i32, height: i32) -> Result<(), Error> {

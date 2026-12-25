@@ -7,6 +7,7 @@ pub mod audio_track;
 pub mod build_stamp;
 pub mod captions;
 pub mod cli;
+pub mod color;
 pub mod color_picker;
 pub mod crash;
 pub mod cue_list;

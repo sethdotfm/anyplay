@@ -128,8 +128,13 @@ fn shown(value: &str) -> (&str, bool) {
     }
 }
 
-fn tag_height(value: &str, per_line: usize) -> f32 {
+fn tag_height(painter: &egui::Painter, value: &str, per_line: usize, width: f32) -> f32 {
     let (text, cut) = shown(value);
+    if !text.is_ascii() {
+        // Characters of other scripts have other widths. egui keeps the layout between frames.
+        let galley = painter.layout_job(value_job(value, &[], width));
+        return galley.size().y + 2.0 * ROW_PAD;
+    }
     // A cut value has its length on a line of its own.
     let lines = lines_for(text, per_line) + usize::from(cut);
     lines as f32 * LINE_HEIGHT + 2.0 * ROW_PAD
@@ -193,6 +198,21 @@ fn marked_job(text: &str, marks: &[usize], token: &theme::TextToken, color: Colo
     job
 }
 
+/// The value as it shows, with its length on a line of its own when it is cut.
+fn value_job(value: &str, marks: &[usize], width: f32) -> LayoutJob {
+    let (text, cut) = shown(value);
+    let mut job = marked_job(text, marks, &theme::DATA, theme::now().text);
+    if cut {
+        let length = labels::characters_count(value.chars().count());
+        let format = TextFormat::simple(font(&theme::DATA), theme::now().text_muted);
+        let own_line = String::from('\n') + &length;
+        job.append(&own_line, 0.0, format);
+    }
+    job.wrap.max_width = width;
+    job.wrap.break_anywhere = true;
+    job
+}
+
 /// Paints one row. Returns the rect of the value, which a press copies.
 fn paint_tag(ui: &Ui, rect: Rect, row: (&str, &str), find: &str, key_w: f32) -> Rect {
     let (key, value) = row;
@@ -211,16 +231,7 @@ fn paint_tag(ui: &Ui, rect: Rect, row: (&str, &str), find: &str, key_w: f32) -> 
         kg,
         theme::now().text_muted,
     );
-    let (text, cut) = shown(value);
-    let mut vjob = marked_job(text, &marks(text), &theme::DATA, theme::now().text);
-    if cut {
-        let length = labels::characters_count(value.chars().count());
-        let format = TextFormat::simple(font(&theme::DATA), theme::now().text_muted);
-        let own_line = String::from('\n') + &length;
-        vjob.append(&own_line, 0.0, format);
-    }
-    vjob.wrap.max_width = rect.width() - key_w;
-    vjob.wrap.break_anywhere = true;
+    let vjob = value_job(value, &marks(shown(value).0), rect.width() - key_w);
     let vg = ui.painter().layout_job(vjob);
     ui.painter().galley(
         pos2(rect.left() + key_w, rect.top() + ROW_PAD),
@@ -301,10 +312,11 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         .x
         .max(1.0);
     let per_line = (value_w / char_w).floor() as usize;
+    let painter = ui.painter().clone();
     let height = |item: &Item| match *item {
         Item::Section(_) => HEADER_HEIGHT,
         Item::Group(_) => GROUP_HEIGHT,
-        Item::Tag(g, t) => tag_height(&tab.groups[g].tags[t].1, per_line),
+        Item::Tag(g, t) => tag_height(&painter, &tab.groups[g].tags[t].1, per_line, rows_w - key_w),
     };
     let total: f32 = items.iter().map(height).sum();
 

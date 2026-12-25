@@ -17,8 +17,8 @@ pub enum Matrix {
 }
 
 impl Matrix {
-    /// From a probe or mpv tag. Case, dots and dashes do not matter. An unknown or missing tag is
-    /// BT.709, which is what the player assumes.
+    /// From a probe tag, in the names of FFmpeg (mpv has other names). Case, dots and dashes do
+    /// not matter. An unknown or missing tag is BT.709, which is what the player assumes.
     pub fn from_tag(tag: &str) -> Self {
         let key: String = tag
             .chars()
@@ -27,7 +27,7 @@ impl Matrix {
             .collect();
         match key.as_str() {
             "smpte170m" | "bt470bg" | "bt601" => Matrix::Bt601,
-            "bt2020nc" | "bt2020c" | "bt2020" => Matrix::Bt2020,
+            "bt2020nc" | "bt2020c" | "bt2020ncl" | "bt2020cl" | "bt2020" => Matrix::Bt2020,
             _ => Matrix::Bt709,
         }
     }

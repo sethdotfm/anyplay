@@ -30,11 +30,13 @@ aspect
 assumed
 at
 audio
+auto
 available
 background
 band
 bars
 bff
+bitstream
 blackmagic
 black
 bottom
@@ -199,6 +201,7 @@ order
 out
 outline
 output
+override
 packet
 passphrase
 pc
@@ -438,6 +441,7 @@ escape
 low
 high
 smooth
+shown
 shows
 decoded
 # File error help lines (SPEC 9)

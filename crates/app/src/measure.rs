@@ -5,8 +5,8 @@ use anyplay_jobs::CancelToken;
 use anyplay_meters::graph::AudioTrack;
 use anyplay_meters::scan::{LoudnessScan, ScanError, ScanOutcome, ScanRequest, run_loudness_scan};
 use anyplay_probe::{
-    CaptionFormat, CropRect, Cue, MediaInfo, PacketScan, ProbeError, parse_bbox, read_cues,
-    scan_packets_range,
+    CaptionFormat, CropRect, Cue, MediaInfo, PacketScan, ProbeError, TagSources, parse_bbox,
+    read_cues, scan_packets_range,
 };
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -20,6 +20,8 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 pub struct LoudnessJob {
     pub file: PathBuf,
     pub tracks: Vec<AudioTrack>,
+    /// Samples per second of the first track, from the header.
+    pub sample_rate: Option<u32>,
     pub duration_s: f64,
     pub pair: Option<(u32, u32)>,
     /// IN and OUT in seconds from the start of the file. `None` reads the whole file.
@@ -51,6 +53,15 @@ pub trait Tools: Send + Sync {
         _duration_s: Option<f64>,
         _cancel: &CancelToken,
     ) -> Result<Option<CropRect>, ProbeError> {
+        Ok(None)
+    }
+    /// The color tags of the container and of the first picture, apart. `Ok(None)` when nothing
+    /// says. The default starts nothing.
+    fn tag_sources(
+        &self,
+        _file: &Path,
+        _cancel: &CancelToken,
+    ) -> Result<Option<TagSources>, ProbeError> {
         Ok(None)
     }
     /// The cues of one caption track: `stream` in `file`, or the first one of a sidecar.
@@ -114,6 +125,19 @@ impl Tools for RealTools {
         )
     }
 
+    fn tag_sources(
+        &self,
+        file: &Path,
+        cancel: &CancelToken,
+    ) -> Result<Option<TagSources>, ProbeError> {
+        anyplay_probe::read_tag_sources(
+            self.ffprobe()?,
+            file,
+            anyplay_probe::HEADER_TIMEOUT,
+            cancel,
+        )
+    }
+
     fn packets(
         &self,
         file: &Path,
@@ -136,6 +160,7 @@ impl Tools for RealTools {
                 ffmpeg: self.ffmpeg.clone(),
                 file: job.file.clone(),
                 tracks: job.tracks.clone(),
+                sample_rate: job.sample_rate,
                 duration_s: job.duration_s,
                 pair: job.pair,
                 input_args: self.input_args.clone(),
@@ -255,23 +280,46 @@ fn probe_reason(e: &ProbeError) -> String {
     }
 }
 
-/// The header probe, on its own thread so the picture does not wait for it.
-pub struct HeaderProbe {
-    rx: Receiver<Result<MediaInfo, ProbeError>>,
+/// A small read of the file on its own thread, so the picture does not wait for it.
+pub struct FileRead<T> {
+    rx: Receiver<Result<T, ProbeError>>,
     cancel: CancelToken,
     thread: Option<JoinHandle<()>>,
 }
 
+pub type HeaderProbe = FileRead<MediaInfo>;
+/// The second read of the color tags, for a file that can state them two times.
+pub type TagProbe = FileRead<Option<TagSources>>;
+
 impl HeaderProbe {
     pub fn start(tools: Arc<dyn Tools>, file: PathBuf, wake: Option<Wake>) -> Self {
+        Self::spawn("anyplay-header-probe", wake, move |c| {
+            tools.header(&file, c)
+        })
+    }
+}
+
+impl TagProbe {
+    pub fn start(tools: Arc<dyn Tools>, file: PathBuf, wake: Option<Wake>) -> Self {
+        Self::spawn("anyplay-tag-probe", wake, move |c| {
+            tools.tag_sources(&file, c)
+        })
+    }
+}
+
+impl<T: Send + 'static> FileRead<T> {
+    fn spawn(
+        name: &str,
+        wake: Option<Wake>,
+        read: impl FnOnce(&CancelToken) -> Result<T, ProbeError> + Send + 'static,
+    ) -> Self {
         let (tx, rx) = mpsc::channel();
         let cancel = CancelToken::new();
         let token = cancel.clone();
         let thread = std::thread::Builder::new()
-            .name("anyplay-header-probe".into())
+            .name(name.into())
             .spawn(move || {
-                let r = tools.header(&file, &token);
-                let _ = tx.send(r);
+                let _ = tx.send(read(&token));
                 if let Some(w) = wake {
                     w();
                 }
@@ -279,13 +327,15 @@ impl HeaderProbe {
             .ok();
         Self { rx, cancel, thread }
     }
+}
 
-    pub fn poll(&mut self) -> Option<Result<MediaInfo, ProbeError>> {
+impl<T> FileRead<T> {
+    pub fn poll(&mut self) -> Option<Result<T, ProbeError>> {
         self.rx.try_recv().ok()
     }
 }
 
-impl Drop for HeaderProbe {
+impl<T> Drop for FileRead<T> {
     fn drop(&mut self) {
         // The child dies on cancel, so the join is short.
         self.cancel.cancel();
@@ -349,6 +399,12 @@ pub fn audio_tracks(media: &MediaInfo) -> Vec<AudioTrack> {
                 .is_some_and(|l| !l.is_empty() && !l.starts_with("unknown")),
         })
         .collect()
+}
+
+/// The sample rate of the first of `tracks`, which `audio_tracks` numbered.
+fn first_rate(media: &MediaInfo, tracks: &[AudioTrack]) -> Option<u32> {
+    let n = tracks.first()?.aid as usize - 1;
+    media.audio_tracks().nth(n)?.audio()?.sample_rate
 }
 
 impl Measure {
@@ -443,6 +499,7 @@ impl Measure {
         if !tracks.is_empty() {
             let job = LoudnessJob {
                 file: file.to_path_buf(),
+                sample_rate: first_rate(media, &tracks),
                 tracks,
                 duration_s: work.unwrap_or(0.0),
                 pair,
@@ -619,6 +676,29 @@ mod tests {
 
     const VIDEO: &str = r#"{"index":0,"codec_type":"video","codec_name":"h264"}"#;
     const AUDIO: &str = r#"{"index":1,"codec_type":"audio","codec_name":"aac","channels":2,"channel_layout":"stereo"}"#;
+
+    #[test]
+    fn the_loudness_scan_gets_the_rate_of_its_first_track() {
+        let audio = |i: u32, rate: &str| {
+            format!(
+                r#"{{"index":{i},"codec_type":"audio","codec_name":"pcm_s16le","channels":1{rate}}}"#
+            )
+        };
+        let media = media(
+            &[
+                audio(0, r#","sample_rate":"8000""#),
+                audio(1, r#","sample_rate":"96000""#),
+                audio(2, ""),
+            ]
+            .join(","),
+        );
+        let tracks = audio_tracks(&media);
+        assert_eq!(first_rate(&media, &tracks), Some(8000));
+        // The active track alone, as ANALYZE sends it.
+        assert_eq!(first_rate(&media, &tracks[1..2]), Some(96_000));
+        assert_eq!(first_rate(&media, &tracks[2..]), None);
+        assert_eq!(first_rate(&media, &[]), None);
+    }
 
     /// Each job reports some progress, then waits for its gate or for the cancel.
     #[derive(Default)]

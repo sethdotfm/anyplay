@@ -52,7 +52,8 @@ pub enum Priority {
 /// Owns one child and its descendants. Dropping it kills the tree and reaps the child.
 pub struct ChildGuard {
     child: Child,
-    tree: sys::Tree,
+    /// Gone after the first kill: the number of a group that ended can belong to another one.
+    tree: Option<sys::Tree>,
     status: Option<ExitStatus>,
 }
 
@@ -76,7 +77,7 @@ impl ChildGuard {
         LIVE.fetch_add(1, Ordering::SeqCst);
         Ok(Self {
             child,
-            tree,
+            tree: Some(tree),
             status: None,
         })
     }
@@ -116,7 +117,9 @@ impl ChildGuard {
 
     /// Kills the tree, including leftovers of a child that already exited, and reaps the child.
     pub fn kill(&mut self) -> io::Result<ExitStatus> {
-        self.tree.kill(&mut self.child);
+        if let Some(tree) = self.tree.take() {
+            tree.kill(&mut self.child);
+        }
         self.wait()
     }
 }
@@ -327,14 +330,14 @@ pub fn run_job(
     })
 }
 
-/// Calls `f` for each line (`\n` or `\r\n` ended, lossy UTF-8) until EOF, a read error, or `f` returns false.
-/// A final line without a newline counts. Lines over `MAX_LINE` bytes are cut.
 /// Windows tools and cmd scripts leave trailing spaces and CR on a line.
 fn stderr_line(line: &str) -> Option<String> {
     let line = line.trim_end();
     (!line.trim_start().is_empty()).then(|| line.to_string())
 }
 
+/// Calls `f` for each line (`\n` or `\r\n` ended, lossy UTF-8) until EOF, a read error, or `f` returns false.
+/// A final line without a newline counts. Lines over `max` bytes are cut.
 fn read_lines(mut reader: impl Read, max: usize, mut f: impl FnMut(String) -> bool) {
     let mut chunk = [0u8; 8192];
     let mut line: Vec<u8> = Vec::new();
@@ -375,6 +378,22 @@ fn read_lines(mut reader: impl Read, max: usize, mut f: impl FnMut(String) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kill_uses_up_the_tree() {
+        // This test program again, with a filter that runs no test.
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.arg("no-test-has-this-name")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut guard = ChildGuard::spawn(cmd).unwrap();
+        assert!(guard.tree.is_some());
+        let status = guard.kill().unwrap();
+        // The drop finds no tree, so it cannot signal a group that reused the number.
+        assert!(guard.tree.is_none());
+        assert_eq!(guard.kill().unwrap(), status);
+    }
 
     #[test]
     fn stderr_line_drops_trailing_space_and_cr() {

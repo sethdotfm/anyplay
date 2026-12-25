@@ -261,14 +261,6 @@ pub fn build_decoders() -> Vec<BuildDecoder> {
     parse_decoder_list(include_str!("decoders.txt"))
 }
 
-/// Every demuxer format name in the pinned build.
-pub fn build_demuxers() -> Vec<&'static str> {
-    include_str!("demuxers.txt")
-        .lines()
-        .filter(|l| !l.starts_with('#') && !l.is_empty())
-        .collect()
-}
-
 fn codecs_of(kind: char) -> Vec<&'static str> {
     static ALL: std::sync::OnceLock<Vec<BuildDecoder>> = std::sync::OnceLock::new();
     ALL.get_or_init(build_decoders)
@@ -334,6 +326,14 @@ pub fn dialog_filters() -> Vec<DialogFilter> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every demuxer format name in the pinned build.
+    fn build_demuxers() -> Vec<&'static str> {
+        include_str!("demuxers.txt")
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .collect()
+    }
 
     fn table_decoders() -> Vec<&'static str> {
         FORMATS

@@ -109,6 +109,10 @@ pub struct FaultInputs<'a> {
     /// The header probe failed or timed out.
     pub probe_failed: bool,
     pub color_assumed: bool,
+    /// The container and the bitstream have different color tags.
+    pub color_conflict: bool,
+    /// The picture has a value that the operator put over a color tag.
+    pub color_override: bool,
     /// Holes in the video times, from the packet scan. A fact of the file, so RESET keeps them.
     pub file_gaps: &'a [FrameGap],
     pub player_faults: &'a [PlayerFault],
@@ -125,6 +129,12 @@ pub fn build(i: &FaultInputs) -> Vec<Fault> {
     }
     if i.color_assumed {
         out.push(Fault::new(FaultKind::ColorAssumed));
+    }
+    if i.color_conflict {
+        out.push(Fault::new(FaultKind::ColorConflict));
+    }
+    if i.color_override {
+        out.push(Fault::new(FaultKind::ColorOverride));
     }
     // Frames the player dropped are an event for the sidebar only, never a fault of the file.
     if let Some(g) = i.file_gaps.iter().min_by(|a, b| a.time.total_cmp(&b.time)) {
@@ -826,6 +836,7 @@ mod tests {
                 cues: None,
             }],
             bad_lines: 0,
+            mean_bps: None,
         }
     }
 

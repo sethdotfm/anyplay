@@ -3930,7 +3930,6 @@ name = "xtask"
 version = "0.2.0-rc.3"
 dependencies = [
  "anyplay-decklink-client",
- "anyplay-ndi-client",
  "png",
  "serde",
  "serde_json",

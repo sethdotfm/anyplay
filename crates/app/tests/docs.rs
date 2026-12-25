@@ -6,8 +6,10 @@
 
 use anyplay_app::keys;
 use anyplay_app::settings::Settings;
+use anyplay_scopes::Band;
 use anyplay_ui::labels as l;
 use anyplay_ui::model::{CaptionSettings, EventKind, Fault, FaultKind, Level};
+use anyplay_ui::panels::view_aids::band_text;
 use std::path::Path;
 
 fn page(name: &str) -> String {
@@ -147,6 +149,9 @@ fn docs_have_an_entry_for_each_setting() {
         ("sections", l::PICTURE),
         ("sections", l::AUDIO),
         ("sections", l::APPLICATION),
+        ("sections", l::CAPTIONS_NAME),
+        ("sections", l::WORKSPACE),
+        ("sections", l::PLUGINS),
     ]);
     let have = headings(&page("settings.md"));
     for (field, heading) in want {
@@ -155,6 +160,98 @@ fn docs_have_an_entry_for_each_setting() {
             "site/docs/settings.md has no heading {heading:?} for `{field}`: {have:?}"
         );
     }
+}
+
+/// Fails with each text of `want` that the page does not have.
+fn has_all(name: &str, want: &[&str]) {
+    let page = page(name);
+    let missing: Vec<_> = want.iter().filter(|w| !page.contains(**w)).collect();
+    assert!(
+        missing.is_empty(),
+        "site/docs/{name} does not have {missing:?}"
+    );
+}
+
+#[test]
+fn docs_name_each_choice_of_the_workspace_and_the_luts() {
+    let units = [l::DOCK, l::FLOAT, l::HIDE, l::RESTORE_DEFAULTS];
+    has_all("settings.md", &units);
+    has_all(
+        "settings.md",
+        &[l::LOAD, l::CLEAR, l::REPLACE, l::RESET_ALL],
+    );
+    has_all("index.md", &[l::UNIT_PLAYBACK, l::NO_ROOM]);
+    let states = [l::APPLIED, l::NOT_AVAILABLE_NO_PICTURE, l::FAULT];
+    has_all("color.md", &states);
+}
+
+#[test]
+fn docs_have_the_rows_and_messages_of_the_camera_panel() {
+    let table = rows(&page("cameras.md"));
+    let rows = [l::DEVICE, l::SIZE, l::FRAME_RATE, l::TAB_COLOR, l::AUDIO_IN];
+    let messages = [
+        l::NO_SOURCE_FOUND,
+        l::DEVICE_LIST_FAILED,
+        l::DEVICE_DISCONNECTED,
+        l::IN_USE,
+        l::NOT_LISTED,
+        l::CARD_CANNOT_PLAY,
+    ];
+    for name in rows.iter().chain(&messages) {
+        assert!(
+            table.iter().any(|r| r[0] == *name),
+            "site/docs/cameras.md has no row for {name}"
+        );
+    }
+    let was = l::was("");
+    has_all("cameras.md", &[was.trim(), l::APPLY, l::NO_AUDIO, l::MODE]);
+}
+
+#[test]
+fn docs_have_each_band_of_false_color_and_each_choice_of_peaking() {
+    let page = page("picture.md");
+    for band in Band::ALL {
+        // The legend has "SKIN 52-60" and "CLIPPED 99+", the text "SKIN 52 to 60" and "from 99".
+        let legend = band_text(band);
+        let (name, ire) = legend.rsplit_once(' ').unwrap();
+        let text = match ire.strip_suffix('+') {
+            Some(from) => format!("{name} from {from}"),
+            None => format!("{name} {}", ire.replace('-', " to ")),
+        };
+        assert!(page.contains(&text), "site/docs/picture.md has no {text:?}");
+    }
+    let colors = [l::PEAK_RED, l::PEAK_GREEN, l::PEAK_BLUE, l::PEAK_YELLOW];
+    has_all("picture.md", &colors);
+    has_all("picture.md", &[l::PEAK_LOW, l::PEAK_MID, l::PEAK_HIGH]);
+}
+
+/// The app carries the pictures, and a reader who cannot see one needs its text.
+#[test]
+fn docs_pictures_have_a_text_and_are_small() {
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/docs");
+    let mut used = std::collections::BTreeSet::new();
+    for entry in std::fs::read_dir(&docs).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "md") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        for part in text.split("![").skip(1) {
+            let (alt, rest) = part.split_once("](").unwrap();
+            let (file, _) = rest.split_once(')').unwrap();
+            assert!(alt.len() > 20, "{}: {file} has no text", path.display());
+            assert!(docs.join(file).is_file(), "{}: no {file}", path.display());
+            used.insert(file.trim_start_matches("images/").to_owned());
+        }
+    }
+    let mut total = 0;
+    for entry in std::fs::read_dir(docs.join("images")).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name().into_string().unwrap();
+        assert!(used.contains(&name), "no page shows images/{name}");
+        total += entry.metadata().unwrap().len();
+    }
+    assert!(total < 400_000, "the pictures have {total} bytes");
 }
 
 /// A heading in capitals is the text of a control, so it must be a label of the app.
@@ -182,17 +279,21 @@ macro_rules! each {
 #[test]
 fn docs_have_an_entry_for_each_alarm() {
     let states = each!(FaultKind {
-        ChNoSignal(1), ChClip(1), TruePeak, ColorAssumed, FramesMissingInFile, DecodeError,
+        ChNoSignal(1), ChClip(1), TruePeak, ColorAssumed, ColorConflict, ColorOverride,
+        FramesMissingInFile, DecodeError,
         CannotPlayThisFile, FileNotFound, CannotReadFile, CannotOpenMode("mode".into()), NoSignal,
         StatsNotAvailable, AnalysisFailed, CameraDisconnected, NoCameraPermission,
-        NoAudioInputPermission, NoAudioOutput, MoreThan32Channels, OneFileOnly, AlphaNotDecoded,
+        NoAudioInputPermission, NoAudioOutput, MoreThan32Channels(1), OneFileOnly, AlphaNotDecoded,
         SettingsNotSaved,
     });
     let mut want: Vec<(String, Level)> = states
         .into_iter()
         .map(|kind| {
             let fault = Fault::new(kind);
-            (fault.label().replace("CH 1", "CH n"), fault.level())
+            // The number in the text changes, so the entry has the name only.
+            let label = fault.label().replace("CH 1", "CH n");
+            let name = label.split(". ").next().unwrap_or_default().to_owned();
+            (name, fault.level())
         })
         .collect();
     let events = each!(EventKind {

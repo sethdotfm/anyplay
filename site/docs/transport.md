@@ -20,6 +20,8 @@ All keys are in [Shortcuts](shortcuts.md).
 
 Each press of L goes one step faster: 1x, 2x, 4x, 8x. J does the same backward. A press of the other key goes one step slower, then stops, then changes direction.
 
+In a file with few keyframes, backward play can start with fewer pictures a second. If the computer decodes the file fast enough, the picture stops for a moment and then plays smoothly, up to 2x.
+
 ## Speed
 
 SPEED sets the play speed from 0.25x to 4x.

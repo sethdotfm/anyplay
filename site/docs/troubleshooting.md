@@ -29,6 +29,8 @@ PLAYER DROPPED FRAMES means that this computer was too slow. The file is not at 
 - Copy the file from the network share to a local drive.
 - Wait for ANALYZE to finish, or cancel it.
 
+For an NDI source HARDWARE DECODE does not help. Close other apps, or select a smaller size at the sender.
+
 FRAMES MISSING IN FILE is different: the file itself has gaps.
 
 ## No sound
@@ -41,8 +43,21 @@ FRAMES MISSING IN FILE is different: the file itself has gaps.
 ## The camera does not show
 
 - **NO CAMERA PERMISSION.** On macOS, open System Settings, then Privacy and Security, then Camera, and turn on AnyPlay. On Windows, open Settings, then Privacy and security, then Camera. NO AUDIO INPUT PERMISSION is the same, for Microphone.
-- **CANNOT OPEN and a mode.** Select a different MODE.
+- **CANNOT OPEN and a mode.** Select a different SIZE, FRAME RATE or COLOR in the [CAMERA panel](cameras.md).
+- **NO SOURCE FOUND.** Connect the camera. The list reads the devices again every 2 seconds.
 - **CAMERA DISCONNECTED.** Connect the camera, close other apps that use it, and open it again.
+
+## The LUT does not show
+
+The line under the name of the LUT in SETTINGS, and in the COLOR tab, tells why.
+
+- **NOT AVAILABLE. NO PICTURE.** The file has only sound.
+- **FAULT.** The LUT did not run on this computer. The line has the reason, and the picture shows without the LUT.
+- **BAD LUT FILE.** The `.cube` file is not correct. AnyPlay keeps the LUT that you had.
+
+## A panel is not in sight
+
+In SETTINGS, under [WORKSPACE](settings.md#workspace), press DOCK for that panel, or RESTORE DEFAULTS for all of them.
 
 ## A stream does not connect
 

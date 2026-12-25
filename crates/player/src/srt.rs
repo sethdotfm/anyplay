@@ -9,10 +9,11 @@
 use crate::stream_cb::{ByteSource, Registration};
 use anyplay_stream::{SrtMode, StreamSpec};
 use std::collections::VecDeque;
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const PROTOCOL: &str = "anyplay-srt";
 
@@ -229,14 +230,50 @@ impl Job {
     }
 
     /// Can block on the network, so only the receiver's thread calls it.
-    fn lookup(&self) -> Result<std::net::SocketAddr, String> {
+    fn lookup(&self) -> Result<Vec<SocketAddr>, String> {
         use std::net::ToSocketAddrs;
-        (self.host.as_str(), self.port)
+        let found: Vec<SocketAddr> = (self.host.as_str(), self.port)
             .to_socket_addrs()
             .map_err(|e| format!("cannot find {}: {e}", self.host))?
-            .next()
-            .ok_or_else(|| format!("cannot find {}", self.host))
+            .collect();
+        if found.is_empty() {
+            return Err(format!("cannot find {}", self.host));
+        }
+        Ok(found)
     }
+}
+
+/// For all addresses of a caller together: the rest of `CALLER_OPEN_TIMEOUT` is for the picture.
+const CALL_TIME: Duration = Duration::from_secs(9);
+/// For one address.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The time for the next address, with `left` for it and the others, `addrs` in all.
+#[cfg_attr(not(anyplay_srt), allow(dead_code))]
+fn call_time(left: Duration, addrs: usize) -> Duration {
+    (left / addrs.max(1) as u32).clamp(Duration::from_millis(100), CONNECT_TIMEOUT)
+}
+
+/// Calls the addresses in order until one answers. The error is the one of the last call.
+#[cfg_attr(not(anyplay_srt), allow(dead_code))]
+fn first_answer<T>(
+    addrs: &[SocketAddr],
+    stopped: impl Fn() -> bool,
+    mut call: impl FnMut(&SocketAddr, Duration) -> Result<T, String>,
+) -> Result<(T, SocketAddr), String> {
+    let mut last = "no address".to_owned();
+    let start = Instant::now();
+    for (i, a) in addrs.iter().enumerate() {
+        if stopped() {
+            return Err("stopped".into());
+        }
+        let left = CALL_TIME.saturating_sub(start.elapsed());
+        match call(a, call_time(left, addrs.len() - i)) {
+            Ok(t) => return Ok((t, *a)),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
 }
 
 #[cfg_attr(not(anyplay_srt), allow(dead_code))]
@@ -262,9 +299,9 @@ mod ffi {
 
 #[cfg(anyplay_srt)]
 mod ffi {
-    use super::{Job, Ordering, SILENCE, Shared, SrtMode, SrtState, push};
+    use super::{Job, Ordering, SILENCE, Shared, SrtMode, SrtState, first_answer, push};
     use std::ffi::{CStr, c_char, c_int, c_void};
-    use std::net::SocketAddr;
+    use std::net::{IpAddr, SocketAddr};
     use std::time::{Duration, Instant};
 
     type Socket = c_int;
@@ -278,6 +315,7 @@ mod ffi {
     const SRTO_CONNTIMEO: c_int = 36;
     const SRTO_RCVLATENCY: c_int = 43;
     const SRTO_STREAMID: c_int = 46;
+    const SRTO_IPV6ONLY: c_int = 54;
 
     /// `SRT_EASYNCRCV`: a non-blocking accept has no caller yet.
     const EASYNCRCV: c_int = 6002;
@@ -285,7 +323,6 @@ mod ffi {
     const ETIMEOUT: c_int = 6003;
 
     const RECV_TIMEOUT_MS: c_int = 200;
-    const CONNECT_TIMEOUT_MS: c_int = 3000;
     /// The receiver of the last open can still hold the port: it stops on the release thread.
     const PORT_WAIT: Duration = Duration::from_secs(1);
 
@@ -404,15 +441,16 @@ mod ffi {
         unsafe { srt_setsockflag(s, opt, v.as_ptr().cast(), v.len() as c_int) != ERROR }
     }
 
+    #[cfg(target_os = "macos")]
+    const AF_INET6: u16 = 30;
+    #[cfg(windows)]
+    const AF_INET6: u16 = 23;
+    #[cfg(not(any(target_os = "macos", windows)))]
+    const AF_INET6: u16 = 10;
+
     /// A `sockaddr_in` or `sockaddr_in6` in the platform's layout. macOS has a length byte
     /// before an 8-bit family; Linux and Windows a 16-bit family. AF_INET6 differs by OS.
     fn sockaddr(addr: &SocketAddr) -> Vec<u8> {
-        #[cfg(target_os = "macos")]
-        const AF_INET6: u16 = 30;
-        #[cfg(windows)]
-        const AF_INET6: u16 = 23;
-        #[cfg(not(any(target_os = "macos", windows)))]
-        const AF_INET6: u16 = 10;
         let (family, mut out) = match addr {
             SocketAddr::V4(_) => (2u16, vec![0u8; 16]),
             SocketAddr::V6(_) => (AF_INET6, vec![0u8; 28]),
@@ -442,12 +480,17 @@ mod ffi {
             u16::from_ne_bytes([raw[0], raw[1]])
         };
         let port = u16::from_be_bytes([raw[2], raw[3]]);
-        (family == 2).then(|| format!("{}.{}.{}.{}:{port}", raw[4], raw[5], raw[6], raw[7]))
+        let ip = match family {
+            2 => IpAddr::from(*raw[4..].first_chunk::<4>()?),
+            AF_INET6 => IpAddr::from(*raw[8..].first_chunk::<16>()?),
+            _ => return None,
+        };
+        // A listener on [::] gives an IPv4 sender as ::ffff:a.b.c.d.
+        Some(SocketAddr::new(ip.to_canonical(), port).to_string())
     }
 
     fn configure(s: Socket, job: &Job) -> bool {
-        let mut ok = set_int(s, SRTO_RCVLATENCY, job.latency_ms)
-            && set_int(s, SRTO_CONNTIMEO, CONNECT_TIMEOUT_MS);
+        let mut ok = set_int(s, SRTO_RCVLATENCY, job.latency_ms);
         if let Some(p) = &job.passphrase {
             ok &= set_str(s, SRTO_PASSPHRASE, p.expose());
         }
@@ -459,8 +502,38 @@ mod ffi {
         ok
     }
 
+    /// The last error, after a close of the socket that has it.
+    fn close_failed(s: Socket) -> String {
+        let e = last_error().1;
+        unsafe { srt_close(s) };
+        e
+    }
+
+    fn socket(job: &Job) -> Result<Socket, String> {
+        let s = unsafe { srt_create_socket() };
+        if s == INVALID {
+            return Err(last_error().1);
+        }
+        if !configure(s, job) {
+            return Err(close_failed(s));
+        }
+        Ok(s)
+    }
+
+    /// A socket that failed to connect cannot call again, so each address has its own.
+    fn connect(job: &Job, to: &SocketAddr, time: Duration) -> Result<Socket, String> {
+        let s = socket(job)?;
+        let addr = sockaddr(to);
+        if !set_int(s, SRTO_CONNTIMEO, time.as_millis() as c_int)
+            || unsafe { srt_connect(s, addr.as_ptr().cast(), addr.len() as c_int) } == ERROR
+        {
+            return Err(close_failed(s));
+        }
+        Ok(s)
+    }
+
     pub(super) fn run(job: Job, sh: &Shared) {
-        let target = match job.lookup() {
+        let found = match job.lookup() {
             Ok(a) => a,
             Err(e) => return sh.end(e),
         };
@@ -468,33 +541,30 @@ mod ffi {
             return sh.end("stopped".into());
         }
         startup();
-        let s = unsafe { srt_create_socket() };
-        if s == INVALID {
-            return sh.end(last_error().1);
-        }
-        if !configure(s, &job) {
-            let e = last_error().1;
-            unsafe { srt_close(s) };
-            return sh.end(e);
-        }
-        let addr = sockaddr(&target);
         let conn = match job.mode {
             SrtMode::Caller => {
-                if unsafe { srt_connect(s, addr.as_ptr().cast(), addr.len() as c_int) } == ERROR {
-                    let e = last_error().1;
-                    unsafe { srt_close(s) };
-                    return sh.end(e);
+                let stopped = || sh.stop.load(Ordering::SeqCst);
+                match first_answer(&found, stopped, |a, time| connect(&job, a, time)) {
+                    Ok((s, target)) => {
+                        *sh.stats.lock().unwrap_or_else(|e| e.into_inner()) = super::SrtStats {
+                            peer: Some(target.to_string()),
+                            ..Default::default()
+                        };
+                        s
+                    }
+                    Err(e) => return sh.end(e),
                 }
-                *sh.stats.lock().unwrap_or_else(|e| e.into_inner()) = super::SrtStats {
-                    peer: Some(target.to_string()),
-                    ..Default::default()
-                };
-                s
             }
-            SrtMode::Listener => match accept(s, &addr, sh) {
-                Some(c) => c,
-                None => return,
-            },
+            SrtMode::Listener => {
+                let s = match socket(&job) {
+                    Ok(s) => s,
+                    Err(e) => return sh.end(e),
+                };
+                match accept(s, &sockaddr(&found[0]), sh) {
+                    Some(c) => c,
+                    None => return,
+                }
+            }
         };
         set_int(conn, SRTO_RCVTIMEO, RECV_TIMEOUT_MS);
         *sh.state.lock().unwrap_or_else(|e| e.into_inner()) = SrtState::Connected;
@@ -506,11 +576,11 @@ mod ffi {
     /// sender is in, so a second sender cannot take over.
     fn accept(s: Socket, addr: &[u8], sh: &Shared) -> Option<Socket> {
         let fail = |sh: &Shared| {
-            let e = last_error().1;
-            unsafe { srt_close(s) };
-            sh.end(e);
+            sh.end(close_failed(s));
             None
         };
+        // libsrt refuses to bind [::] until this is set. Off: IPv4 senders connect too.
+        set_int(s, SRTO_IPV6ONLY, 0);
         if unsafe { srt_bind(s, addr.as_ptr().cast(), addr.len() as c_int) } == ERROR {
             return fail(sh);
         }
@@ -603,6 +673,14 @@ mod ffi {
             assert_eq!(raw.len(), 16);
             assert_eq!(&raw[2..8], &[0x23, 0x28, 10, 1, 2, 3]);
             assert_eq!(peer(&raw).as_deref(), Some("10.1.2.3:9000"));
+            for (addr, shown) in [
+                ("[2001:db8::5]:9000", "[2001:db8::5]:9000"),
+                // An IPv4 sender at a listener on [::].
+                ("[::ffff:10.1.2.3]:9000", "10.1.2.3:9000"),
+            ] {
+                let raw = sockaddr(&addr.parse().unwrap());
+                assert_eq!(peer(&raw).as_deref(), Some(shown));
+            }
             assert_eq!(std::mem::offset_of!(PerfHead, byte_sent_total), 80);
         }
 
@@ -644,6 +722,51 @@ mod tests {
         // The bytes before the end still reach mpv; then the end.
         assert_eq!(r.read(&mut out).unwrap(), 0);
         assert_eq!(sh.received.load(Ordering::Relaxed), 5);
+    }
+
+    #[test]
+    fn each_address_gets_its_part_of_the_time() {
+        for n in [1, 2, 3, 5, 12] {
+            let mut left = CALL_TIME;
+            for i in 0..n {
+                let part = call_time(left, n - i);
+                assert!(part <= CONNECT_TIMEOUT, "{part:?}");
+                assert!(part >= Duration::from_millis(500), "{part:?} of {n}");
+                left -= part;
+            }
+        }
+        assert_eq!(call_time(CALL_TIME, 2), CONNECT_TIMEOUT);
+        // libsrt reads 0 as its own default.
+        assert!(call_time(Duration::ZERO, 1) > Duration::ZERO);
+        const { assert!(CALL_TIME.as_secs() < crate::stream::CALLER_OPEN_TIMEOUT.as_secs()) };
+    }
+
+    #[test]
+    fn a_caller_tries_each_address_until_one_answers() {
+        let addrs = ["[::1]:9000", "10.0.0.1:9000", "10.0.0.2:9000"].map(|a| a.parse().unwrap());
+        let mut called = Vec::new();
+        let mut call = |up: &str, stop_after: usize| {
+            called.clear();
+            let n = std::cell::Cell::new(0);
+            let r = first_answer(
+                &addrs,
+                || n.get() >= stop_after,
+                |a, _| {
+                    n.set(n.get() + 1);
+                    called.push(a.to_string());
+                    (a.to_string() == up)
+                        .then_some(7)
+                        .ok_or_else(|| format!("no answer from {a}"))
+                },
+            );
+            (r, called.len())
+        };
+        assert_eq!(call("10.0.0.1:9000", 9), (Ok((7, addrs[1])), 2));
+        assert_eq!(
+            call("none", 9),
+            (Err("no answer from 10.0.0.2:9000".into()), 3)
+        );
+        assert_eq!(call("none", 1), (Err("stopped".into()), 1));
     }
 
     #[test]

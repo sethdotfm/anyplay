@@ -17,8 +17,8 @@ use anyplay_ui::fonts;
 use anyplay_ui::labels;
 use anyplay_ui::model::{
     AccessWait, AlphaView, Build, CaptionColor, CaptionSettings, FactCell, FactId, FactTag,
-    FactValue, Fault, FaultKind, Field, Level, Mark, Picture, Row, Session as UiSession, Tab,
-    TopBar, Transport as UiTransport, ViewModel,
+    FactValue, Fault, FaultKind, Field, Level, Mark, Picture, Row, Session as UiSession,
+    StreamStatus, Tab, TopBar, Transport as UiTransport, ViewModel,
 };
 use anyplay_ui::shell::Shell;
 use anyplay_ui::theme;
@@ -41,6 +41,9 @@ const COLOR_REST: Duration = Duration::from_millis(400);
 /// SPEC 10.2: the process waits this long for the release threads at window close.
 const EXIT_RELEASE_WAIT: Duration = Duration::from_secs(2);
 
+/// `--play-backward` starts here, in seconds.
+const CYCLE_BACK_FROM_S: f64 = 4.0;
+
 /// `--release-cycles`: open, show, close, wait for the release, say so on stdout, wait for the
 /// test's answer on stdin, again.
 struct Cycles {
@@ -53,6 +56,11 @@ struct Cycles {
 
 enum CyclePhase {
     Showing,
+    /// `--play-backward`: a backward play, until its kept pictures are on screen.
+    Backward {
+        since: Instant,
+        frames: u32,
+    },
     Releasing,
     Waiting,
 }
@@ -68,6 +76,8 @@ pub struct AnyPlay {
     /// Lives while the live bar shows a device list.
     ndi_list: Option<crate::ndi::Discovery>,
     ndi_runtime_missing: bool,
+    /// Why the last OFF of the NDI plugin row removed nothing.
+    ndi_plugin_failed: Option<String>,
     session: Session,
     shell: Shell,
     surface: Surface,
@@ -150,8 +160,8 @@ pub fn change_setting(
     persist.sheet_closed(memory);
 }
 
-/// The scope view for this frame. Matrix and range come from the probe; a missing tag gives
-/// BT.709 and limited range, as the player assumes.
+/// The scope view for this frame, with the matrix and the range of `Session::signal`. With
+/// neither the scale is BT.709 and limited range.
 pub fn scopes_view(
     state: &anyplay_ui::model::ScopesView,
     matrix: Option<&str>,
@@ -272,6 +282,22 @@ impl Drop for ScopeBinner {
         if let Some(w) = self.worker.take() {
             let _ = w.join();
         }
+    }
+}
+
+/// How soon the window looks again at a live input that is not open yet.
+fn opening_repaint(state: &State, stream: Option<&StreamStatus>) -> Option<Duration> {
+    match (state, stream) {
+        // No deadline, and mpv's events wake the window when the sender comes.
+        (State::Live(LiveState::Opening), Some(StreamStatus::WaitingForSender)) => {
+            Some(Duration::from_secs(1))
+        }
+        // The open deadline of a camera is a timer: nothing else wakes the window if it hangs.
+        // The answer to the system prompt arrives on another thread, with no way to wake egui.
+        (State::Live(LiveState::Opening | LiveState::WaitingForAccess), _) => {
+            Some(Duration::from_millis(100))
+        }
+        _ => None,
     }
 }
 
@@ -550,6 +576,7 @@ fn live_view_model(session: &mut Session, mut vm: ViewModel, phase: &LiveState) 
             height: report
                 .map(|r| r.height)
                 .or_else(|| session.live_mode().map(|m| m.height)),
+            overrides: session.color_overrides(),
         })
     };
     vm.tabs.color = color.tab;
@@ -560,6 +587,7 @@ fn live_view_model(session: &mut Session, mut vm: ViewModel, phase: &LiveState) 
     vm.marks = file.marks;
     vm.events = file.events;
     if let Some(ndi) = session.ndi() {
+        vm.no_decode = true;
         let error = match ndi_failed {
             Some(reason) => Some((FaultKind::CannotOpenMode(labels::NDI_SOURCE.into()), reason)),
             None => ndi.is_lost().then(|| (FaultKind::NoSignal, String::new())),
@@ -572,6 +600,7 @@ fn live_view_model(session: &mut Session, mut vm: ViewModel, phase: &LiveState) 
             let text = labels::ndi_format(
                 f.codec == anyplay_ndi_client::protocol::Codec::Hx,
                 f.fps(),
+                !f.progressive,
                 f.bandwidth == anyplay_ndi_client::protocol::Bandwidth::Lowest,
             );
             vm.fact_strip.cells.push(FactCell {
@@ -719,6 +748,7 @@ impl AnyPlay {
         let mut app = Self {
             ndi_list: None,
             ndi_runtime_missing: false,
+            ndi_plugin_failed: None,
             session,
             shell,
             surface,
@@ -963,8 +993,8 @@ impl AnyPlay {
             }
             Action::SetScopeOverlay(on) => self.scopes.overlay = on,
             Action::SetSetting(s) => {
-                if let anyplay_ui::action::Setting::InstallNdi(false) = s {
-                    crate::ndi::remove_plugin();
+                if let anyplay_ui::action::Setting::InstallNdi(on) = s {
+                    self.ndi_plugin_failed = (!on).then(crate::ndi::remove_plugin).flatten();
                 }
                 if let anyplay_ui::action::Setting::Theme(t) = s {
                     theme::apply_setting(ctx, t);
@@ -981,6 +1011,15 @@ impl AnyPlay {
                     self.set_caption_style(&c);
                 }
                 self.refresh_options();
+            }
+            Action::OverrideColor(tag, n) => {
+                self.session
+                    .override_color(crate::color::field(tag), crate::color::choice(tag, n));
+                self.surface.read_scope_again();
+            }
+            Action::ColorAuto => {
+                self.session.color_auto();
+                self.surface.read_scope_again();
             }
             Action::LoadLut => {
                 let start = self.persist.luts_dir();
@@ -1122,9 +1161,41 @@ impl AnyPlay {
                     // A few frames, so that the picture was drawn through the render context.
                     if c.frames_shown >= 5 {
                         c.frames_shown = 0;
-                        self.session.close();
-                        c.phase = CyclePhase::Releasing;
+                        if self.cli.play_backward {
+                            if let Some(p) = self.session.player_mut() {
+                                p.run_ring_always();
+                            }
+                            let now = self.started.elapsed().as_secs_f64();
+                            self.session.command(Cmd::SeekTo(CYCLE_BACK_FROM_S), now);
+                            c.phase = CyclePhase::Backward {
+                                since: Instant::now(),
+                                frames: 0,
+                            };
+                        } else {
+                            self.session.close();
+                            c.phase = CyclePhase::Releasing;
+                        }
                     }
+                }
+            }
+            CyclePhase::Backward {
+                since,
+                ref mut frames,
+            } => {
+                // The press waits for the seek, as the operator's does.
+                let t = self.session.transport();
+                if !t.playing && (t.position - CYCLE_BACK_FROM_S).abs() < 0.1 {
+                    let now = self.started.elapsed().as_secs_f64();
+                    self.session.command(Cmd::PlayBackward, now);
+                }
+                *frames += u32::from(self.session.player_ref().is_some_and(|p| p.ring_play()));
+                if *frames >= 5 {
+                    self.session.close();
+                    c.phase = CyclePhase::Releasing;
+                } else if since.elapsed() > Duration::from_secs(20) {
+                    eprintln!("anyplay: no kept pictures in 20 s of backward play");
+                    self.cycles = None;
+                    self.finish(ctx, 1);
                 }
             }
             CyclePhase::Releasing => {
@@ -1213,13 +1284,9 @@ impl AnyPlay {
         if self.session.has_transient() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
-        // The open deadline of a camera is a timer: nothing else wakes the window if it hangs.
-        // The answer to the system prompt arrives on another thread, with no way to wake egui.
-        if matches!(
-            self.session.state(),
-            State::Live(LiveState::Opening | LiveState::WaitingForAccess)
-        ) {
-            ctx.request_repaint_after(Duration::from_millis(100));
+        let stream = vm.stream.as_ref().map(|s| &s.status);
+        if let Some(wait) = opening_repaint(self.session.state(), stream) {
+            ctx.request_repaint_after(wait);
         }
         // An NDI source changes its state on its own thread.
         if self.session.ndi().is_some() {
@@ -1564,7 +1631,10 @@ impl eframe::App for AnyPlay {
         vm.settings.lut.status = self.session.lut_status();
         vm.settings.portable = self.persist.portable_view();
         if panels_open.0 {
-            vm.settings.ndi = crate::ndi::plugin_view(self.ndi_runtime_missing);
+            vm.settings.ndi = crate::ndi::plugin_view(
+                self.ndi_runtime_missing,
+                self.ndi_plugin_failed.as_deref(),
+            );
         }
         vm.tabs.color.lut = self.lut.name();
         vm.tabs.color.lut_status = vm.settings.lut.status.clone();
@@ -1575,17 +1645,8 @@ impl eframe::App for AnyPlay {
         let captions = Unit::Tab(Tab::Captions);
         let cue_tab = self.shell.view.shows(captions, vm.fullscreen);
         vm.tabs.captions = self.session.cue_list(cue_tab);
-        // mpv shows the first video track.
-        let video = self
-            .session
-            .media()
-            .and_then(|m| m.video_tracks().next())
-            .and_then(|t| t.video());
-        vm.scopes = scopes_view(
-            &self.scopes,
-            video.and_then(|v| v.color_space.as_deref()),
-            video.and_then(|v| v.color_range.as_deref()),
-        );
+        let (matrix, range) = self.session.signal();
+        vm.scopes = scopes_view(&self.scopes, matrix, range);
         let video_layer = ctx.layer_painter(anyplay_ui::panels::picture::video_layer());
         // The place of the video, under what the shell paints in this layer.
         let video_slot = video_layer.add(egui::Shape::Noop);
@@ -1692,6 +1753,9 @@ impl eframe::App for AnyPlay {
         self.session.close();
         if let Some(gl) = gl {
             self.surface.flush(gl);
+        }
+        if let Some(list) = self.ndi_list.take() {
+            list.finish();
         }
         self.session.wait_released(EXIT_RELEASE_WAIT);
     }
@@ -1806,6 +1870,27 @@ fn wake_after_actions(ctx: &egui::Context, count: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_listener_with_no_sender_paints_slowly() {
+        let opening = State::Live(LiveState::Opening);
+        let tenth = Some(Duration::from_millis(100));
+        assert_eq!(opening_repaint(&opening, None), tenth);
+        assert_eq!(
+            opening_repaint(&opening, Some(&StreamStatus::Connecting)),
+            tenth
+        );
+        assert_eq!(
+            opening_repaint(&opening, Some(&StreamStatus::WaitingForSender)),
+            Some(Duration::from_secs(1))
+        );
+        assert_eq!(
+            opening_repaint(&State::Live(LiveState::WaitingForAccess), None),
+            tenth
+        );
+        assert_eq!(opening_repaint(&State::Live(LiveState::Ready), None), None);
+        assert_eq!(opening_repaint(&State::Empty, None), None);
+    }
 
     fn gray_frame(w: usize, h: usize) -> crate::video::ScopeFrame {
         crate::video::ScopeFrame {

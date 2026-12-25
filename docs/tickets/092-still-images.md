@@ -34,7 +34,7 @@ Source: operator feedback of 2026-12-16 (spec 22 follow-up). Follow `AGENTS.md` 
 
 - `png_probe_reports_a_single_frame`
 - `jpeg_probe_reports_a_single_frame`
-- `still_has_no_duration_and_no_audio`
+- `still_has_no_audio`
 - `transport_disables_play_and_scrub_for_a_still`
 - `fact_strip_shows_size_and_format_for_a_still`
 - `png_opens_and_draws_a_frame` (long)

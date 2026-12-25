@@ -222,6 +222,59 @@ fn color_cell_shows_assumed_tag() {
     assert!(color_cell.contains_rect(tag));
 }
 
+#[test]
+fn the_override_tag_has_a_press_that_sets_auto() {
+    for size in [W1280, W1440] {
+        let mut facts = header_facts();
+        facts.cells[4] = cell(
+            FactId::Color,
+            "SMPTE 170M LIMITED SDR",
+            &[FactTag::new(labels::OVERRIDE)],
+        );
+        let mut h = strip(file_with(facts), size);
+        assert_eq!(text_color(&h, labels::OVERRIDE), Some(theme::STATUS_WARN));
+        let color_cell = fact_strip::cell_rects(region(size).fact_strip)[4];
+        let x = fact_strip::auto_rect(color_cell);
+        assert!(color_cell.contains_rect(x));
+        assert!(x.width() >= 24.0 && x.height() >= 24.0);
+        let rects = text_rects(&h);
+        let at = |t: &str| rects.iter().find(|(s, _)| s == t).unwrap().1;
+        assert!(
+            at(labels::OVERRIDE).right() <= x.left() + 1.0,
+            "{:?} {x:?}",
+            at(labels::OVERRIDE)
+        );
+        assert!(at(labels::OVERRIDE).left() > at(FactId::Color.label()).right());
+        // One press, and it does not open the tab.
+        h.drag_at(x.center());
+        h.step();
+        h.drop_at(x.center());
+        h.run();
+        assert_eq!(h.state().actions, [Action::ColorAuto]);
+        // Beside the X the cell opens the COLOR tab as before.
+        h.state_mut().actions.clear();
+        let p = color_cell.left_center() + egui::vec2(20.0, 0.0);
+        h.drag_at(p);
+        h.step();
+        h.drop_at(p);
+        h.run();
+        assert_eq!(h.state().actions, [Action::ShowTab(Tab::Color)]);
+    }
+}
+
+#[test]
+fn the_color_cell_has_no_press_for_auto_without_an_override() {
+    let mut facts = header_facts();
+    facts.cells[4].tags = vec![FactTag::new(labels::CONFLICT)];
+    let mut h = strip(file_with(facts), W1280);
+    let x = fact_strip::auto_rect(fact_strip::cell_rects(region(W1280).fact_strip)[4]);
+    h.drag_at(x.center());
+    h.step();
+    h.drop_at(x.center());
+    h.run();
+    assert_eq!(h.state().actions, [Action::ShowTab(Tab::Color)]);
+}
+
 fn picture_with(vm: ViewModel) -> egui_kittest::Harness<'static, Panel> {
     harness(
         vm,

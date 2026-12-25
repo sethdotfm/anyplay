@@ -239,8 +239,9 @@ impl AudioState {
         }
         self.clip_times = snap.channels.iter().map(|m| m.clip_pts).collect();
         let mut faults = Vec::new();
-        if snap.channels_not_shown > 0 || total > shown {
-            faults.push(Fault::new(FaultKind::MoreThan32Channels));
+        let not_shown = snap.channels_not_shown.max(total.saturating_sub(shown));
+        if not_shown > 0 {
+            faults.push(Fault::new(FaultKind::MoreThan32Channels(not_shown)));
         }
         let monitor = self
             .monitor
@@ -488,8 +489,11 @@ pub struct LiveClock {
     day: Box<dyn TimeOfDay>,
     /// Clock seconds at the first frame.
     origin: Option<f64>,
-    /// The stream time that matches the first frame.
-    stream_zero: Option<f64>,
+    /// The stream times that match the first frame, each from a stream time on. The stream time
+    /// stands still while a source is away and the position does not, so a return adds one.
+    stream_zero: Vec<(f64, f64)>,
+    /// The stream time of the last `anchor`.
+    stream_seen: f64,
 }
 
 impl LiveClock {
@@ -497,7 +501,8 @@ impl LiveClock {
         Self {
             day,
             origin: None,
-            stream_zero: None,
+            stream_zero: Vec::new(),
+            stream_seen: 0.0,
         }
     }
 
@@ -509,7 +514,7 @@ impl LiveClock {
     /// when the source carries one. Without it the time of day is the clock.
     pub fn start(&mut self, embedded: Option<f64>) {
         self.origin = Some(embedded.unwrap_or_else(|| self.day.seconds()));
-        self.stream_zero = None;
+        self.stream_zero.clear();
     }
 
     /// A source timecode at `since_open`: the clock follows the sender.
@@ -522,7 +527,7 @@ impl LiveClock {
 
     pub fn stop(&mut self) {
         self.origin = None;
-        self.stream_zero = None;
+        self.stream_zero.clear();
     }
 
     pub fn is_running(&self) -> bool {
@@ -539,16 +544,28 @@ impl LiveClock {
         self.origin.unwrap_or(0.0) + since_open
     }
 
-    /// Ties the stream time to the position at one instant. Only the first call counts.
+    /// Ties the stream time to the position at one instant. The first call counts, and then one
+    /// where the stream runs again after it stood still: the times before that keep their place.
     pub fn anchor(&mut self, stream_now: f64, since_open: f64) {
-        self.stream_zero.get_or_insert(stream_now - since_open);
+        /// Longer than the steps of the values that this reads.
+        const STOOD_STILL_S: f64 = 0.5;
+        let zero = stream_now - since_open;
+        let from = std::mem::replace(&mut self.stream_seen, stream_now);
+        match self.stream_zero.last() {
+            None => self.stream_zero.push((f64::NEG_INFINITY, zero)),
+            Some((_, old)) if stream_now > from && old - zero > STOOD_STILL_S => {
+                self.stream_zero.push((from, zero));
+            }
+            Some(_) => {}
+        }
     }
 
     /// A stream time of the meters on the clock. Before the anchor it is returned unchanged,
     /// and a time before the first frame is held at the first frame.
     pub fn at_stream(&self, stream: f64) -> f64 {
-        match self.stream_zero {
-            Some(zero) => self.at_position((stream - zero).max(0.0)),
+        let zeros = self.stream_zero.iter().rev();
+        match zeros.into_iter().find(|(from, _)| stream > *from) {
+            Some((_, zero)) => self.at_position((stream - zero).max(0.0)),
             None => stream,
         }
     }

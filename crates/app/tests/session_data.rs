@@ -14,7 +14,9 @@ use anyplay_probe::{
 };
 use anyplay_ui::action::Action;
 use anyplay_ui::model::{EventKind, FaultKind};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -68,6 +70,7 @@ impl Tools for Data {
                 cues: None,
             }],
             bad_lines: 0,
+            mean_bps: None,
         })
     }
     fn loudness(
@@ -92,9 +95,12 @@ impl Tools for Data {
     }
 }
 
+/// The test can add a fault while the player runs.
+type SharedFaults = Rc<RefCell<Vec<PlayerFault>>>;
+
 struct FakePlayer {
     events: Vec<PlayerEvent>,
-    faults: Vec<PlayerFault>,
+    faults: SharedFaults,
     report: Option<VideoReport>,
 }
 
@@ -116,7 +122,7 @@ impl Player for FakePlayer {
         }
     }
     fn faults(&self) -> Vec<PlayerFault> {
-        self.faults.clone()
+        self.faults.borrow().clone()
     }
     fn video_report(&mut self) -> Option<VideoReport> {
         self.report.take()
@@ -128,6 +134,10 @@ impl Player for FakePlayer {
 
 /// Only the first player has faults and a report.
 fn session(plays: bool, faults: Vec<PlayerFault>) -> Session {
+    session_with(plays, Rc::new(RefCell::new(faults)))
+}
+
+fn session_with(plays: bool, faults: SharedFaults) -> Session {
     let mut first = Some((faults, Some(report())));
     Session::with_tools(
         Box::new(move || {
@@ -283,4 +293,23 @@ fn a_few_decode_errors_or_many_read_errors_do_not_stop_an_open() {
             s.state()
         );
     }
+}
+
+#[test]
+fn a_failed_player_keeps_the_probe_failure() {
+    // Three faults: too few to stop the open. The rest come after the probe has failed.
+    let list = Rc::new(RefCell::new(faults(PlayerFaultKind::Decode, &[0.0; 3])));
+    let mut s = session_with(false, list.clone());
+    s.open(&temp_file("bare"));
+    let probe_failed = |s: &mut Session| {
+        let v = s.file_view();
+        v.faults
+            .iter()
+            .any(|f| f.kind == FaultKind::StatsNotAvailable)
+    };
+    wait(&mut s, "the probe failure", probe_failed);
+    *list.borrow_mut() = faults(PlayerFaultKind::Decode, &[0.0; 60]);
+    s.poll();
+    assert!(matches!(s.state(), State::Failed { .. }), "{:?}", s.state());
+    assert!(probe_failed(&mut s));
 }

@@ -187,7 +187,7 @@ fn each_meter_reading_goes_to_its_own_place() {
     assert!(v.faults.is_empty());
     snap.channels_not_shown = 1;
     let v = AudioState::default().view(&snap, -1.0, 0.0);
-    assert_eq!(v.faults[0].kind, FaultKind::MoreThan32Channels);
+    assert_eq!(v.faults[0].kind, FaultKind::MoreThan32Channels(1));
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn view_names_the_loudness_source_and_flags_odd_files() {
     let v = AudioState::default().view(&many, -1.0, 0.0);
     assert!(
         v.faults
-            .contains(&Fault::new(FaultKind::MoreThan32Channels))
+            .contains(&Fault::new(FaultKind::MoreThan32Channels(2)))
     );
     assert_eq!(v.audio.channels.len(), 32);
 }
@@ -1276,6 +1276,21 @@ fn a_stream_time_before_the_anchor_is_unchanged_and_one_before_the_open_is_held(
     assert_eq!(clock.at_stream(DEVICE_START + 1.0), 101.0);
     // A frame stamped before the first frame sits at the first frame.
     assert_eq!(clock.at_stream(DEVICE_START - 3.0), 100.0);
+}
+
+#[test]
+fn a_stream_time_after_a_source_was_away_keeps_the_clock() {
+    let mut clock = LiveClock::new(Box::new(Fixed(100.0)));
+    clock.start(None);
+    clock.anchor(10.0, 0.0);
+    clock.anchor(15.0, 5.0);
+    // The source is away for 4 s: the position runs on and the stream time stands still.
+    clock.anchor(15.0, 7.0);
+    clock.anchor(15.0, 9.0);
+    clock.anchor(16.0, 10.0);
+    assert_eq!(clock.at_stream(16.0), 110.0);
+    // A clip from before the loss keeps its time.
+    assert_eq!(clock.at_stream(14.0), 104.0);
 }
 
 /// An open session over a fake player with `channels` channels, past its first poll.

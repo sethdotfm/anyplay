@@ -27,6 +27,7 @@ fn full_model() -> ViewModel {
     vm.settings.ndi = Ndi {
         state: PluginState::NotInstalled,
         runtime_missing: true,
+        by_hand: false,
     };
     vm.top_bar.version = "0.2.0".into();
     vm.top_bar.build = Some(Build {

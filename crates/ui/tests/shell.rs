@@ -278,6 +278,7 @@ fn view_model_covers_spec() {
         open_count: _,   // 7.1: an open sets the zoom back to fit
         session,         // 3, 5.3: Empty, File, Live
         slow_decode,     // 2, 9: the DECODE IS SLOW line of PLAYER DROPPED FRAMES
+        no_decode: _,    // 5.7: an NDI source gives no HARDWARE DECODE advice
         fullscreen,      // 7.1: the picture, the transport band and the meter overlay
         top_bar,         // 7.3: name, path on hover, summary
         faults,          // 7.4, 9: the alarm sidebar
@@ -463,6 +464,8 @@ fn view_model_covers_spec() {
         FaultKind::ChClip(1),
         FaultKind::TruePeak,
         FaultKind::ColorAssumed,
+        FaultKind::ColorConflict,
+        FaultKind::ColorOverride,
         FaultKind::FramesMissingInFile,
         FaultKind::DecodeError,
         FaultKind::CannotPlayThisFile,
@@ -476,18 +479,20 @@ fn view_model_covers_spec() {
         FaultKind::NoCameraPermission,
         FaultKind::NoAudioInputPermission,
         FaultKind::NoAudioOutput,
-        FaultKind::MoreThan32Channels,
+        FaultKind::MoreThan32Channels(1),
         FaultKind::OneFileOnly,
         FaultKind::AlphaNotDecoded,
         FaultKind::SettingsNotSaved,
     ];
-    assert_eq!(kinds.len(), 21, "SPEC 9 lists 21 rows with an annunciator");
+    assert_eq!(kinds.len(), 23, "SPEC 9 lists 23 rows with an annunciator");
     for kind in kinds {
         match kind {
             FaultKind::ChNoSignal(_)
             | FaultKind::ChClip(_)
             | FaultKind::TruePeak
             | FaultKind::ColorAssumed
+            | FaultKind::ColorConflict
+            | FaultKind::ColorOverride
             | FaultKind::FramesMissingInFile
             | FaultKind::DecodeError
             | FaultKind::CannotPlayThisFile
@@ -501,7 +506,7 @@ fn view_model_covers_spec() {
             | FaultKind::NoCameraPermission
             | FaultKind::NoAudioInputPermission
             | FaultKind::NoAudioOutput
-            | FaultKind::MoreThan32Channels
+            | FaultKind::MoreThan32Channels(_)
             | FaultKind::OneFileOnly
             | FaultKind::AlphaNotDecoded
             | FaultKind::SettingsNotSaved => {}
@@ -532,10 +537,12 @@ fn fault_levels_and_evidence_follow_spec_9_and_7_4() {
     let cautions = [
         ChNoSignal(1),
         ColorAssumed,
+        ColorConflict,
+        ColorOverride,
         FramesMissingInFile,
         StatsNotAvailable,
         NoAudioOutput,
-        MoreThan32Channels,
+        MoreThan32Channels(1),
         OneFileOnly,
         AlphaNotDecoded,
         SettingsNotSaved,
@@ -547,10 +554,9 @@ fn fault_levels_and_evidence_follow_spec_9_and_7_4() {
         assert_eq!(Fault::new(k).level(), Level::Caution);
     }
     assert_eq!(Fault::at(ChClip(2), 3.0).evidence(), Evidence::Time(3.0));
-    assert_eq!(
-        Fault::new(ColorAssumed).evidence(),
-        Evidence::Tab(Tab::Color)
-    );
+    for k in [ColorAssumed, ColorConflict, ColorOverride] {
+        assert_eq!(Fault::new(k).evidence(), Evidence::Tab(Tab::Color));
+    }
     assert_eq!(Fault::new(ChNoSignal(7)).evidence(), Evidence::Nothing);
     assert_eq!(
         Fault::new(FramesMissingInFile).evidence(),
@@ -602,8 +608,10 @@ fn no_audio_is_not_a_fault_kind() {
             | FaultKind::ChClip(_)
             | FaultKind::TruePeak
             | FaultKind::NoAudioOutput
-            | FaultKind::MoreThan32Channels => true,
+            | FaultKind::MoreThan32Channels(_) => true,
             FaultKind::ColorAssumed
+            | FaultKind::ColorConflict
+            | FaultKind::ColorOverride
             | FaultKind::FramesMissingInFile
             | FaultKind::DecodeError
             | FaultKind::CannotPlayThisFile
@@ -1022,4 +1030,54 @@ fn light_theme_reaches_the_panels() {
         theme::TEXT,
         "light text is not the dark token"
     );
+}
+
+#[test]
+fn a_scrub_does_not_go_on_in_the_next_file() {
+    use anyplay_ui::action::Action;
+    use anyplay_ui::shell::Scrub;
+    struct App {
+        shell: Shell,
+        vm: ViewModel,
+        actions: Vec<Action>,
+    }
+    let mut h = Harness::builder()
+        .with_size([1440.0, 900.0])
+        .with_accessibility_check(false)
+        .with_context_setup(|ctx| {
+            theme::apply(ctx);
+            fonts::install(ctx);
+        })
+        .build_ui_state(
+            |ui, app: &mut App| {
+                let out = app.shell.show(ui, &app.vm);
+                app.actions.extend(out.actions);
+            },
+            App {
+                shell: Shell::default(),
+                vm: testing::normal_file(),
+                actions: Vec::new(),
+            },
+        );
+    h.run();
+    // The pointer moved in a scrub, and the lift came while no file was open.
+    h.state_mut().shell.view.scrub = Some(Scrub {
+        last: 7.0,
+        moved: true,
+    });
+    h.state_mut().vm.open_count += 1;
+    h.state_mut().actions.clear();
+    h.run();
+    let sent = &h.state().actions;
+    assert!(
+        !sent.iter().any(|a| matches!(a, Action::SeekTo(_))),
+        "{sent:?}"
+    );
+    assert!(h.state().shell.view.scrub.is_none());
+}
+
+#[test]
+fn more_than_32_channels_gives_the_number_not_shown() {
+    let fault = Fault::new(FaultKind::MoreThan32Channels(4));
+    assert_eq!(fault.label(), "MORE THAN 32 CHANNELS. 4 NOT SHOWN");
 }

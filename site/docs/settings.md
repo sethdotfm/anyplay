@@ -26,9 +26,11 @@ What shows behind the transparent parts of a picture: CHECKERBOARD, BLACK, WHITE
 
 LOAD opens a `.cube` file. If the `LUTs` folder beside the settings file has `.cube` files, LOAD lists them, and OPEN FILE opens a different one. CLEAR removes the LUT. If a file is not correct, AnyPlay keeps the old LUT and shows BAD LUT FILE with the reason. The line under the name tells what the picture does with the LUT: see [color](color.md#lut).
 
+![SETTINGS with its sections PLAYBACK and PICTURE. The LUT row shows LOGC3 and APPLIED, the four buttons of LOG TO 709 are one above the other, and the list of the "..." button is open.](images/settings.webp)
+
 ### LOG TO 709
 
-Four buttons, each with one LUT. They start as S-LOG3, LOGC3, V-LOG and C-LOG3. To put your own file on a button, load it, press REPLACE and select the button.
+Four buttons, one above the other, each with one LUT. They start as S-LOG3, LOGC3, V-LOG and C-LOG3. To put your own file on a button, load it, press REPLACE and select the button.
 
 The "..." button lists the four factory LUTs. Select one to use it. REPLACE then puts it on a button, the same as a file. RESET ALL at the end of that list gives each button its first LUT again.
 
@@ -109,7 +111,20 @@ For DeckLink input and output. No plugin is available for this version, so the r
 
 ### INSTALL NDI PLUGIN
 
-For NDI input. No plugin is available for this version, so the row shows NOT AVAILABLE.
+For NDI input. No plugin is released yet, so the row shows NOT AVAILABLE and AnyPlay cannot install one. See [NDI](cameras.md#ndi) for how a source plays.
+
+The row also says when the NDI runtime is not installed. AnyPlay does not include it: install [NDI Tools](https://ndi.video/tools/).
+
+#### Put the NDI plugin there by hand
+
+If you have a built plugin, put it in this folder with this name:
+
+| System | Folder | File name |
+| --- | --- | --- |
+| macOS | `~/Library/Application Support/AnyPlay/plugins/ndi` | `anyplay-ndi-macos-aarch64` |
+| Windows | `%LOCALAPPDATA%\AnyPlay\plugins\ndi` | `anyplay-ndi-windows-x64.exe` |
+
+The row then shows INSTALLED. AnyPlay never removes or replaces a plugin that it did not install, so the switch does not work for it. To remove it, close AnyPlay and delete the file.
 
 ### OUTPUT
 
@@ -132,6 +147,10 @@ Above the graphs of [Analyze](analyze.md#graphs): OFF, LOW or HIGH. The start va
 ### ALPHA VIEW
 
 In the top bar for a file with alpha: FILL, KEY or SPLIT. See [Picture](picture.md#alpha).
+
+### FALSE COLOR and PEAKING
+
+In the SCOPES tab, or the keys E and P. AnyPlay does not save them: both are off in a new window. See [Picture](picture.md#false-color-and-peaking).
 
 ### Column sizes
 

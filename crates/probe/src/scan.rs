@@ -70,17 +70,23 @@ fn optional_secs(field: &str) -> Option<f64> {
     field.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
+/// ffprobe 6.1 ends the line of a packet that has side data with a comma.
+fn without_last_comma(line: &str) -> &str {
+    let line = line.trim();
+    line.strip_suffix(',').unwrap_or(line)
+}
+
 /// A line with the `STREAM_FIELDS` columns. A packet line never starts with a number. ffprobe
 /// leaves the codec out when it does not know it.
 fn parse_stream_line(line: &str) -> Option<(u32, Option<&str>)> {
-    let line = line.trim();
+    let line = without_last_comma(line);
     let (index, codec) = line.split_once(',').unwrap_or((line, ""));
     Some((index.parse().ok()?, Some(codec).filter(|c| !c.is_empty())))
 }
 
 /// One line of `ffprobe -of csv=p=0` with the `PACKET_FIELDS` columns. `None` for any other line.
 pub fn parse_packet_line(line: &str) -> Option<PacketLine> {
-    let f: Vec<&str> = line.trim().split(',').collect();
+    let f: Vec<&str> = without_last_comma(line).split(',').collect();
     if f.len() != FIELD_COUNT {
         return None;
     }
@@ -189,6 +195,8 @@ pub struct PacketScan {
     pub tracks: Vec<TrackScan>,
     /// Lines that did not parse. They are skipped.
     pub bad_lines: u64,
+    /// Of all tracks together, from the first packet of the file to the end of its last.
+    pub mean_bps: Option<f64>,
 }
 
 impl PacketScan {
@@ -395,6 +403,13 @@ impl PacketScanner {
     }
 
     pub fn finish(self) -> PacketScan {
+        let timed = || self.tracks.values().filter(|t| t.origin.is_some());
+        let first = timed().map(|t| t.first_secs).fold(f64::INFINITY, f64::min);
+        let end = timed()
+            .map(|t| t.last_end_secs)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let bits = 8 * self.tracks.values().map(|t| t.bytes).sum::<u64>();
+        let mean_bps = (end > first).then(|| bits as f64 / (end - first));
         let tracks = self
             .tracks
             .into_iter()
@@ -403,6 +418,7 @@ impl PacketScanner {
         PacketScan {
             tracks,
             bad_lines: self.bad_lines,
+            mean_bps,
         }
     }
 }
@@ -411,16 +427,16 @@ fn finish_track(stream_index: u32, mut st: TrackState) -> TrackScan {
     let kind = st.kind.unwrap_or(ScanKind::Other);
     let bits: u64 = st.bytes * 8;
     let span = st.last_end_secs - st.first_secs;
-    // The last second is usually partial, so it does not set the minimum or maximum.
-    let full: &[u64] = if st.buckets.len() > 1 {
-        &st.buckets[..st.buckets.len() - 1]
-    } else {
-        &st.buckets
-    };
-    let bitrate = (!full.is_empty() && span > 0.0).then(|| BitrateStats {
-        min_bps: *full.iter().min().unwrap() as f64,
-        mean_bps: bits as f64 / span,
-        max_bps: *full.iter().max().unwrap() as f64,
+    // The last second is usually partial, so it does not set the minimum or maximum. A track with
+    // no full second has only its mean.
+    let full = &st.buckets[..st.buckets.len().saturating_sub(1)];
+    let bitrate = (!st.buckets.is_empty() && span > 0.0).then(|| {
+        let mean_bps = bits as f64 / span;
+        BitrateStats {
+            min_bps: full.iter().min().map_or(mean_bps, |b| *b as f64),
+            mean_bps,
+            max_bps: full.iter().max().map_or(mean_bps, |b| *b as f64),
+        }
     });
     let video = (kind == ScanKind::Video).then(|| {
         st.frame_times.sort_by(f64::total_cmp);

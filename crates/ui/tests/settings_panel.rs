@@ -706,8 +706,29 @@ fn with_ndi(state: PluginState, runtime_missing: bool) -> ViewModel {
     vm.settings.ndi = Ndi {
         state,
         runtime_missing,
+        by_hand: false,
     };
     vm
+}
+
+#[test]
+fn ndi_plugin_put_there_by_hand_says_so_and_takes_no_press() {
+    let version = "1.1.0".to_owned();
+    let mut vm = with_ndi(PluginState::Installed { version }, false);
+    vm.settings.ndi.by_hand = true;
+    let mut h = open(vm, TALL);
+    let shown = texts(&h);
+    assert!(shown.contains(&labels::installed("1.1.0")), "{shown:?}");
+    assert!(shown.contains(&labels::PLUGIN_BY_HAND.to_owned()));
+    let name = painted(&h, labels::INSTALL_NDI_PLUGIN);
+    let off = (0..8)
+        .map(|n| nth(&h, labels::OFF, n))
+        .find(|r| (r.center().y - name.center().y).abs() < 20.0)
+        .expect("an OFF segment in the NDI row");
+    press_at(&mut h, off.center());
+    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
+    // A helper that was named by hand has no known version.
+    assert_eq!(labels::installed(""), labels::INSTALLED);
 }
 
 #[test]
@@ -823,16 +844,16 @@ fn ndi_row_shows_the_trademark_line() {
 #[test]
 fn ndi_format_shows_codec_bandwidth_and_rate() {
     assert_eq!(
-        labels::ndi_format(false, 25.0, false),
+        labels::ndi_format(false, 25.0, false, false),
         "NDI  \u{2009}  25 fps  \u{2009}  HIGHEST"
     );
     assert_eq!(
-        labels::ndi_format(true, 60000.0 / 1001.0, true),
+        labels::ndi_format(true, 60000.0 / 1001.0, false, true),
         "NDI HX  \u{2009}  59.94 fps  \u{2009}  LOWEST"
     );
     assert_eq!(
-        labels::ndi_format(true, 30000.0 / 1001.0, false),
-        "NDI HX  \u{2009}  29.97 fps  \u{2009}  HIGHEST"
+        labels::ndi_format(true, 30000.0 / 1001.0, true, false),
+        "NDI HX  \u{2009}  29.97 fps  \u{2009}  INTERLACED  \u{2009}  HIGHEST"
     );
 }
 
@@ -977,8 +998,10 @@ fn portable_row_shows_on_failed_or_nothing() {
     painted(&h, "/Volumes/USB/AnyPlay Data");
     assert!(!texts(&h).iter().any(|t| t == labels::MAKE_PORTABLE));
 
-    let h = open(with_portable(PortableState::Failed), TALL);
+    let reason = "No space left on device (os error 28)";
+    let h = open(with_portable(PortableState::Failed(reason.into())), TALL);
     painted(&h, labels::PORTABLE_FAILED);
+    assert_eq!(text_color(&h, reason), Some(theme::now().status_warn));
     painted(&h, labels::MAKE_PORTABLE);
 
     let h = open(model(), TALL);

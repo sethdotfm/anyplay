@@ -125,6 +125,8 @@ labels! {
         CH_CLIP = "CH {n} CLIP";
         TRUE_PEAK_WARNING = "TRUE PEAK";
         COLOR_ASSUMED = "COLOR ASSUMED";
+        COLOR_CONFLICT = "COLOR TAG CONFLICT";
+        COLOR_OVERRIDE = "COLOR OVERRIDE";
         HDR_TONE_MAPPED = "HDR  \u{2009}  TONE-MAPPED";
         FRAMES_MISSING_IN_FILE = "FRAMES MISSING IN FILE";
         PLAYER_DROPPED_FRAMES = "PLAYER DROPPED FRAMES";
@@ -149,7 +151,7 @@ labels! {
         ALLOW_CAMERA_ACCESS = "ALLOW CAMERA ACCESS IN THE SYSTEM PROMPT";
         ALLOW_MICROPHONE_ACCESS = "ALLOW MICROPHONE ACCESS IN THE SYSTEM PROMPT";
         NO_AUDIO_OUTPUT = "NO AUDIO OUTPUT";
-        MORE_THAN_32_CHANNELS = "MORE THAN 32 CHANNELS";
+        MORE_THAN_32_CHANNELS = "MORE THAN 32 CHANNELS. {n} NOT SHOWN";
         ONE_FILE_ONLY = "ONE FILE ONLY";
         SETTINGS_NOT_SAVED = "SETTINGS NOT SAVED";
     }
@@ -175,6 +177,9 @@ labels! {
         CAPTION_FORWARD = "FORWARD";
         SPEED_DIAL = "SPEED DIAL";
         ASSUMED = "ASSUMED";
+        OVERRIDE = "OVERRIDE";
+        AUTO = "AUTO";
+        ALL_COLOR_TAGS_TO_AUTO = "SET ALL COLOR TAGS TO AUTO";
         ANALYZED = "ANALYZED";
         NONE = "NONE";
         NO_TAG_FOUND = "NO TAG FOUND";
@@ -291,9 +296,10 @@ labels! {
         SAMPLE_PEAK = "SAMPLE PEAK";
         HIGHEST_PEAK = "HIGHEST PEAK";
         FILE_VALUE = "FILE VALUE";
-        PLAYER_VALUE = "PLAYER VALUE";
+        VALUE_IN_USE = "VALUE IN USE";
         NAME = "NAME";
         CONTAINER = "CONTAINER";
+        BITSTREAM = "BITSTREAM";
         FILE_SIZE = "FILE SIZE";
         DURATION = "DURATION";
         BIT_RATE = "BIT RATE";
@@ -422,7 +428,9 @@ labels! {
         NDI_LINK = "NDI Tools";
         PLUGIN_HELP_INSTALL = "Install";
         PLUGIN_HELP_TAIL = "first, then set ON.";
-        PLUGIN_NOT_PUBLISHED = "No plugin is available to install in this build.";
+        PLUGIN_NOT_PUBLISHED = "No plugin is available to install yet.";
+        // AnyPlay did not install it, so OFF must not delete it.
+        PLUGIN_BY_HAND = "This plugin is not from AnyPlay. AnyPlay cannot remove the file.";
         NDI_NO_RUNTIME = "The NDI runtime is not installed.";
         // The attribution line that the NDI SDK license asks for. Not an STE sentence.
         NDI_TRADEMARK = "NDI\u{ae} is a registered trademark of Vizrt NDI AB.";
@@ -786,6 +794,10 @@ pub fn cannot_open_mode(mode: &str) -> String {
     CANNOT_OPEN_MODE.replace("{mode}", mode)
 }
 
+pub fn more_than_32_channels(not_shown: u32) -> String {
+    MORE_THAN_32_CHANNELS.replace("{n}", &not_shown.to_string())
+}
+
 pub fn ch_no_signal(channel: usize) -> String {
     CH_NO_SIGNAL.replace("{n}", &channel.to_string())
 }
@@ -904,8 +916,11 @@ pub fn move_unit(unit: &str) -> String {
     MOVE_UNIT.replace("{s}", unit)
 }
 
-/// The state of the DeckLink plugin row once the plugin is there, with its version.
+/// The state of a plugin row once the plugin is there, with its version when that is known.
 pub fn installed(version: &str) -> String {
+    if version.is_empty() {
+        return INSTALLED.to_owned();
+    }
     [INSTALLED, version].join(" ")
 }
 
@@ -927,16 +942,18 @@ pub const BLACKMAGIC_DOWNLOAD_URL: &str =
 /// Where NDI Tools, with the NDI runtime, comes from. AnyPlay never ships the runtime.
 pub const NDI_DOWNLOAD_URL: &str = "https://ndi.video/tools/";
 
-/// The fact for an NDI source: codec, frame rate, bandwidth. The rate has at most two decimals.
-pub fn ndi_format(hx: bool, fps: f64, lowest: bool) -> String {
+/// The fact for an NDI source: codec, frame rate, INTERLACED for a source that sends fields,
+/// bandwidth. The rate has at most two decimals.
+pub fn ndi_format(hx: bool, fps: f64, interlaced: bool, lowest: bool) -> String {
     let rate = format!("{fps:.2}");
     let rate = rate.trim_end_matches('0').trim_end_matches('.');
-    [
-        if hx { NDI_HX } else { NDI },
-        &format!("{rate} {FPS}"),
-        if lowest { LOWEST } else { HIGHEST },
-    ]
-    .join(SEPARATOR)
+    let rate = format!("{rate} {FPS}");
+    let mut facts = vec![if hx { NDI_HX } else { NDI }, &rate];
+    if interlaced {
+        facts.push(INTERLACED);
+    }
+    facts.push(if lowest { LOWEST } else { HIGHEST });
+    facts.join(SEPARATOR)
 }
 
 /// The measured rate after the nominal one in the FRAME RATE cell: "  \u{2009}  25.0".

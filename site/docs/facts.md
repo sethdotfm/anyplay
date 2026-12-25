@@ -10,7 +10,7 @@ The strip under the top bar shows what the file header says. Press a fact to ope
 | FRAME SIZE | The shape, such as 16:9. CONFLICT: the header gives two shapes that differ |
 | FRAME RATE | VFR LIKELY: two header rates differ. VFR: ANALYZE found a variable rate. SLOW: this computer does not play the file at its full rate |
 | SCAN | PROGRESSIVE, or INTERLACED with TFF (top field first) or BFF (bottom field first) |
-| COLOR | ASSUMED: a color tag is not set. HDR and TONE-MAPPED: see [Color](color.md) |
+| COLOR | ASSUMED: a color tag is not set. CONFLICT: the container and the bitstream have different tags. OVERRIDE: you put a value over a tag, and the X sets AUTO. HDR and TONE-MAPPED: see [Color](color.md) |
 | AUDIO | The number of tracks, when there are two or more |
 | DURATION | |
 | BIT RATE | LOSS: a stream lost data in the last 10 seconds |
@@ -24,12 +24,12 @@ During play, FRAME RATE also shows the measured rate. An amber `--` means that t
 | FILE | The container, size, duration, start timecode, reel name and encoder. ANALYZE is at the top |
 | VIDEO | Each video track: codec, profile, frame size, pixel shape, frame rate, scan, bit rate and pixel format. Also decode, missing frames, dropped frames and caption tracks |
 | AUDIO | The active track, and each audio track: title, language, codec, sample rate, bit depth and layout |
-| COLOR | The color tags in the file, and the values that the player uses |
+| COLOR | The color tags in the file, the values in use, and a menu to put a value over each tag |
 | METADATA | Every tag in the header |
 | SCOPES | [Waveform, parade, vectorscope and histogram](scopes.md) |
 | CAPTIONS | [The list of captions](captions.md) |
 
-For a camera or a stream, the VIDEO tab opens first.
+A camera has no FILE tab, so the VIDEO tab shows. A stream has its connection in the FILE tab.
 
 ## Words in place of a value
 

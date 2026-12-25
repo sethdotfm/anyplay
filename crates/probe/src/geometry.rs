@@ -1,5 +1,5 @@
 //! Picture geometry from the header: pixel and display aspect, field order, and the active
-//! picture area that `cropdetect` finds. Pure functions, so a test needs no tool.
+//! picture area that `bbox` finds. Pure functions, so a test needs no tool.
 
 use crate::model::{Rational, VideoInfo};
 
@@ -145,55 +145,4 @@ pub fn parse_bbox(text: &str) -> Option<CropRect> {
         x: x1,
         y: y1,
     })
-}
-
-/// The last rectangle in `cropdetect` output: the `metadata=print` keys or the log line
-/// `crop=W:H:X:Y`. The filter keeps the widest box over the frames, so the last one is the result.
-pub fn parse_cropdetect(text: &str) -> Option<CropRect> {
-    let (mut w, mut h, mut x, mut y) = (None, None, None, None);
-    let mut last = None;
-    for line in text.lines() {
-        let line = line.trim();
-        if let Some(rest) = line.rsplit_once("crop=").map(|(_, r)| r) {
-            let n: Vec<u32> = rest
-                .split(|c: char| !c.is_ascii_digit())
-                .take(4)
-                .filter_map(|p| p.parse().ok())
-                .collect();
-            if let [width, height, x, y] = n[..] {
-                last = Some(CropRect {
-                    width,
-                    height,
-                    x,
-                    y,
-                });
-            }
-        } else if let Some(v) = line.strip_prefix("lavfi.cropdetect.") {
-            let Some((key, val)) = v.split_once('=') else {
-                continue;
-            };
-            let Ok(val) = val.trim().parse::<u32>() else {
-                continue;
-            };
-            match key {
-                "w" => w = Some(val),
-                "h" => h = Some(val),
-                "x" => x = Some(val),
-                "y" => y = Some(val),
-                _ => {}
-            }
-            // `y` is the last key of a frame, so the four are complete here.
-            if key == "y"
-                && let (Some(width), Some(height), Some(x), Some(y)) = (w, h, x, y)
-            {
-                last = Some(CropRect {
-                    width,
-                    height,
-                    x,
-                    y,
-                });
-            }
-        }
-    }
-    last
 }

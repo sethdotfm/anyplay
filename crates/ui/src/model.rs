@@ -82,6 +82,10 @@ pub enum FaultKind {
     ChClip(usize),
     TruePeak,
     ColorAssumed,
+    /// The container and the bitstream have different color tags.
+    ColorConflict,
+    /// The operator put a value over a color tag.
+    ColorOverride,
     FramesMissingInFile,
     DecodeError,
     CannotPlayThisFile,
@@ -97,7 +101,8 @@ pub enum FaultKind {
     NoCameraPermission,
     NoAudioInputPermission,
     NoAudioOutput,
-    MoreThan32Channels,
+    /// The channels after the first 32.
+    MoreThan32Channels(u32),
     OneFileOnly,
     /// The track has an alpha plane, but the decoder gave a picture without it. The picture
     /// shows opaque.
@@ -151,8 +156,16 @@ impl Fault {
             | NoSignal
             | NoCameraPermission
             | NoAudioInputPermission => Level::Warning,
-            ChNoSignal(_) | ColorAssumed | FramesMissingInFile | StatsNotAvailable
-            | NoAudioOutput | MoreThan32Channels | OneFileOnly | AlphaNotDecoded
+            ChNoSignal(_)
+            | ColorAssumed
+            | ColorConflict
+            | ColorOverride
+            | FramesMissingInFile
+            | StatsNotAvailable
+            | NoAudioOutput
+            | MoreThan32Channels(_)
+            | OneFileOnly
+            | AlphaNotDecoded
             | SettingsNotSaved => Level::Caution,
         }
     }
@@ -164,6 +177,8 @@ impl Fault {
             ChClip(n) => labels::ch_clip(*n),
             TruePeak => labels::TRUE_PEAK_WARNING.into(),
             ColorAssumed => labels::COLOR_ASSUMED.into(),
+            ColorConflict => labels::COLOR_CONFLICT.into(),
+            ColorOverride => labels::COLOR_OVERRIDE.into(),
             FramesMissingInFile => labels::FRAMES_MISSING_IN_FILE.into(),
             DecodeError => labels::DECODE_ERROR.into(),
             CannotPlayThisFile => labels::CANNOT_PLAY_THIS_FILE.into(),
@@ -177,7 +192,7 @@ impl Fault {
             NoCameraPermission => labels::NO_CAMERA_PERMISSION.into(),
             NoAudioInputPermission => labels::NO_AUDIO_INPUT_PERMISSION.into(),
             NoAudioOutput => labels::NO_AUDIO_OUTPUT.into(),
-            MoreThan32Channels => labels::MORE_THAN_32_CHANNELS.into(),
+            MoreThan32Channels(n) => labels::more_than_32_channels(*n),
             OneFileOnly => labels::ONE_FILE_ONLY.into(),
             SettingsNotSaved => labels::SETTINGS_NOT_SAVED.into(),
             AlphaNotDecoded => labels::ALPHA_NOT_DECODED.into(),
@@ -192,13 +207,8 @@ impl Fault {
                 Evidence::Time(t)
             }
             (FramesMissingInFile, None) | (AlphaNotDecoded, _) => Evidence::Tab(Tab::Video),
-            (ColorAssumed | StatsNotAvailable | AnalysisFailed, _) => {
-                Evidence::Tab(if self.kind == ColorAssumed {
-                    Tab::Color
-                } else {
-                    Tab::File
-                })
-            }
+            (ColorAssumed | ColorConflict | ColorOverride, _) => Evidence::Tab(Tab::Color),
+            (StatsNotAvailable | AnalysisFailed, _) => Evidence::Tab(Tab::File),
             _ => Evidence::Nothing,
         }
     }
@@ -1350,8 +1360,67 @@ pub struct AudioTab {
     pub sources: Vec<SourceLoudness>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ColorTag {
+    Primaries,
+    Transfer,
+    Matrix,
+    Range,
+}
+
+impl ColorTag {
+    pub const ALL: [ColorTag; 4] = [
+        ColorTag::Primaries,
+        ColorTag::Transfer,
+        ColorTag::Matrix,
+        ColorTag::Range,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ColorTag::Primaries => labels::PRIMARIES,
+            ColorTag::Transfer => labels::TRANSFER,
+            ColorTag::Matrix => labels::MATRIX,
+            ColorTag::Range => labels::RANGE,
+        }
+    }
+}
+
+/// One color tag: what the file says next to what the picture has.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColorTagRow {
+    pub tag: ColorTag,
+    pub file: Field,
+    /// The container's value and the bitstream's value, when they disagree.
+    pub conflict: Option<(String, String)>,
+    /// `None` when nothing says.
+    pub in_use: Option<String>,
+    /// The player selected the value in use, because the file does not set the tag.
+    pub assumed: bool,
+    /// The values that the operator can put over the tag. Empty shows no menu.
+    pub choices: Vec<String>,
+    /// The place in `choices` of the override in use. `None` is AUTO.
+    pub chosen: Option<usize>,
+}
+
+impl ColorTagRow {
+    pub fn new(tag: ColorTag, file: Field) -> Self {
+        Self {
+            tag,
+            file,
+            conflict: None,
+            in_use: None,
+            assumed: false,
+            choices: Vec::new(),
+            chosen: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ColorTab {
+    /// The four color tags. Empty for a source without a video track.
+    pub tags: Vec<ColorTagRow>,
     pub rows: Vec<Row>,
     pub tone_mapped: bool,
     /// The name of the active LUT. `None` shows NONE.
@@ -1430,6 +1499,8 @@ pub struct Ndi {
     pub state: PluginState,
     /// The NDI runtime is not on this computer.
     pub runtime_missing: bool,
+    /// AnyPlay did not install the plugin that is there, so OFF must not remove it.
+    pub by_hand: bool,
 }
 
 /// The delivery target that the loudness readout and the meters show (SPEC 6.2). NONE is the
@@ -1582,15 +1653,16 @@ pub struct PortableView {
     pub folder: String,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum PortableState {
     /// No row: a test folder rules, or nothing is saved.
     #[default]
     Hidden,
     Off,
     On,
-    /// The folder could not be made. The old folder stays in use.
-    Failed,
+    /// The folder could not be made, with the reason in the words of the system. The old folder
+    /// stays in use.
+    Failed(String),
 }
 
 /// What the picture on screen does with the LUT, from what mpv did.
@@ -1639,6 +1711,8 @@ pub struct ViewModel {
     /// Plain forward play at 1x stayed below the file's frame rate: the measured rate and the
     /// file's rate, in frames per second.
     pub slow_decode: Option<(f64, f64)>,
+    /// The pictures arrive decoded (NDI), so HARDWARE DECODE cannot help.
+    pub no_decode: bool,
     /// The window is fullscreen: the picture, the transport band and the meter overlay only.
     pub fullscreen: bool,
     pub top_bar: TopBar,

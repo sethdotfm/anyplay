@@ -495,6 +495,20 @@ fn release_after_failure() {
 #[ignore = "long"]
 #[cfg(target_os = "macos")]
 fn release_loop_window() {
+    window_cycles("release_loop_window", &[]);
+}
+
+/// Each close is in a backward play from kept pictures: their textures, the pause of mpv in a
+/// chunk and the seek that still runs all end with the file.
+#[test]
+#[ignore = "long"]
+#[cfg(target_os = "macos")]
+fn release_loop_window_in_backward_play() {
+    window_cycles("release_loop_window_in_backward_play", &["--play-backward"]);
+}
+
+#[cfg(target_os = "macos")]
+fn window_cycles(test: &str, more: &[&str]) {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
     let _g = lock();
@@ -502,6 +516,7 @@ fn release_loop_window() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_anyplay"))
         .arg("--release-cycles")
         .arg("20")
+        .args(more)
         .arg(&file)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -554,7 +569,7 @@ fn release_loop_window() {
     drop(guard);
     if seen == 0 && !status.success() {
         // No display or no GL context: the window never showed a picture.
-        return skip("release_loop_window", "the window did not start");
+        return skip(test, "the window did not start");
     }
     assert_eq!(seen, 20, "the window ran {seen} cycles");
     assert!(status.success(), "the window ended with {status}");
