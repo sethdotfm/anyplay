@@ -5,8 +5,9 @@ use crate::audio::{self, CHANNELS, Scan};
 use crate::transport::{DURATION, FPS};
 use anyplay_ui::labels;
 use anyplay_ui::model::{
-    AudioTab, AudioTrackInfo, ColorTab, ColorTag, ColorTagRow, Cue, CueList, Cues, FactCell, FactId, FactStrip, FactTag,
-    FactValue, Field, FileTab, Measured, MetaGroup, MetadataTab, Row, Tabs, VideoTab, VideoTrack,
+    AudioTab, AudioTrackInfo, ColorTab, ColorTag, ColorTagRow, Cue, CueList, Cues, FactCell,
+    FactId, FactStrip, FactTag, FactValue, Field, FileTab, Measured, MetaGroup, MetadataTab, Row,
+    Tabs, VideoTab, VideoTrack,
 };
 
 pub const NAME: &str = "synthetic-test-picture.mov";
