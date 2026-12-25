@@ -164,15 +164,24 @@ audio,1,12.2,12.2,0.5,30,0,K__
 }
 
 #[test]
+fn scan_bitrate_of_a_short_track_is_one_value() {
+    // 12000 bits in half a second.
+    let scan = scan_text("video,0,0.0,0.0,0.25,500,0,K__\nvideo,0,0.25,0.25,0.25,1000,0,___\n");
+    let b = scan.track(0).unwrap().bitrate.unwrap();
+    assert_eq!(
+        (b.min_bps, b.mean_bps, b.max_bps),
+        (24000.0, 24000.0, 24000.0)
+    );
+}
+
+#[test]
 fn scan_bitrate_with_one_second_and_without_times() {
     let one = scan_text("video,0,0.0,0.0,0.04,100,0,K__\nvideo,0,0.04,0.04,0.04,100,0,___\n");
     let t = one.track(0).unwrap();
     assert_eq!(t.bits_per_second, [1600]);
-    assert_eq!(
-        t.bitrate.unwrap().min_bps,
-        1600.0,
-        "one bucket is all there is"
-    );
+    let b = t.bitrate.unwrap();
+    assert!((b.mean_bps - 20000.0).abs() < 1e-6, "1600 bits in 0.08 s");
+    assert_eq!((b.min_bps, b.max_bps), (b.mean_bps, b.mean_bps));
     let none = scan_text("video,0,N/A,N/A,N/A,100,0,K__\n");
     let t = none.track(0).unwrap();
     assert_eq!(t.bits_per_second, [0]);

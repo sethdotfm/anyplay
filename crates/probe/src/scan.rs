@@ -411,16 +411,16 @@ fn finish_track(stream_index: u32, mut st: TrackState) -> TrackScan {
     let kind = st.kind.unwrap_or(ScanKind::Other);
     let bits: u64 = st.bytes * 8;
     let span = st.last_end_secs - st.first_secs;
-    // The last second is usually partial, so it does not set the minimum or maximum.
-    let full: &[u64] = if st.buckets.len() > 1 {
-        &st.buckets[..st.buckets.len() - 1]
-    } else {
-        &st.buckets
-    };
-    let bitrate = (!full.is_empty() && span > 0.0).then(|| BitrateStats {
-        min_bps: *full.iter().min().unwrap() as f64,
-        mean_bps: bits as f64 / span,
-        max_bps: *full.iter().max().unwrap() as f64,
+    // The last second is usually partial, so it does not set the minimum or maximum. A track with
+    // no full second has only its mean.
+    let full = &st.buckets[..st.buckets.len().saturating_sub(1)];
+    let bitrate = (!st.buckets.is_empty() && span > 0.0).then(|| {
+        let mean_bps = bits as f64 / span;
+        BitrateStats {
+            min_bps: full.iter().min().map_or(mean_bps, |b| *b as f64),
+            mean_bps,
+            max_bps: full.iter().max().map_or(mean_bps, |b| *b as f64),
+        }
     });
     let video = (kind == ScanKind::Video).then(|| {
         st.frame_times.sort_by(f64::total_cmp);
