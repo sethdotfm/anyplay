@@ -276,15 +276,13 @@ fn entry_long_kind_wraps_inside_the_entry() {
     let mut h = sidebar(
         with_faults(vec![
             Fault::new(FaultKind::NoAudioInputPermission),
-            Fault::new(FaultKind::MoreThan32Channels),
+            Fault::new(FaultKind::MoreThan32Channels(12)),
         ]),
         W1440,
     );
     h.run();
-    for label in [
-        labels::NO_AUDIO_INPUT_PERMISSION,
-        labels::MORE_THAN_32_CHANNELS,
-    ] {
+    let more = labels::more_than_32_channels(12);
+    for label in [labels::NO_AUDIO_INPUT_PERMISSION, &more] {
         let row = h.get_by_label_contains(label).rect();
         let painted: Vec<Rect> = text_rects(&h)
             .into_iter()

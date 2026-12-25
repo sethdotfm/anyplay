@@ -97,7 +97,8 @@ pub enum FaultKind {
     NoCameraPermission,
     NoAudioInputPermission,
     NoAudioOutput,
-    MoreThan32Channels,
+    /// The channels after the first 32.
+    MoreThan32Channels(u32),
     OneFileOnly,
     /// The track has an alpha plane, but the decoder gave a picture without it. The picture
     /// shows opaque.
@@ -151,8 +152,14 @@ impl Fault {
             | NoSignal
             | NoCameraPermission
             | NoAudioInputPermission => Level::Warning,
-            ChNoSignal(_) | ColorAssumed | FramesMissingInFile | StatsNotAvailable
-            | NoAudioOutput | MoreThan32Channels | OneFileOnly | AlphaNotDecoded
+            ChNoSignal(_)
+            | ColorAssumed
+            | FramesMissingInFile
+            | StatsNotAvailable
+            | NoAudioOutput
+            | MoreThan32Channels(_)
+            | OneFileOnly
+            | AlphaNotDecoded
             | SettingsNotSaved => Level::Caution,
         }
     }
@@ -177,7 +184,7 @@ impl Fault {
             NoCameraPermission => labels::NO_CAMERA_PERMISSION.into(),
             NoAudioInputPermission => labels::NO_AUDIO_INPUT_PERMISSION.into(),
             NoAudioOutput => labels::NO_AUDIO_OUTPUT.into(),
-            MoreThan32Channels => labels::MORE_THAN_32_CHANNELS.into(),
+            MoreThan32Channels(n) => labels::more_than_32_channels(*n),
             OneFileOnly => labels::ONE_FILE_ONLY.into(),
             SettingsNotSaved => labels::SETTINGS_NOT_SAVED.into(),
             AlphaNotDecoded => labels::ALPHA_NOT_DECODED.into(),

@@ -476,7 +476,7 @@ fn view_model_covers_spec() {
         FaultKind::NoCameraPermission,
         FaultKind::NoAudioInputPermission,
         FaultKind::NoAudioOutput,
-        FaultKind::MoreThan32Channels,
+        FaultKind::MoreThan32Channels(1),
         FaultKind::OneFileOnly,
         FaultKind::AlphaNotDecoded,
         FaultKind::SettingsNotSaved,
@@ -501,7 +501,7 @@ fn view_model_covers_spec() {
             | FaultKind::NoCameraPermission
             | FaultKind::NoAudioInputPermission
             | FaultKind::NoAudioOutput
-            | FaultKind::MoreThan32Channels
+            | FaultKind::MoreThan32Channels(_)
             | FaultKind::OneFileOnly
             | FaultKind::AlphaNotDecoded
             | FaultKind::SettingsNotSaved => {}
@@ -535,7 +535,7 @@ fn fault_levels_and_evidence_follow_spec_9_and_7_4() {
         FramesMissingInFile,
         StatsNotAvailable,
         NoAudioOutput,
-        MoreThan32Channels,
+        MoreThan32Channels(1),
         OneFileOnly,
         AlphaNotDecoded,
         SettingsNotSaved,
@@ -602,7 +602,7 @@ fn no_audio_is_not_a_fault_kind() {
             | FaultKind::ChClip(_)
             | FaultKind::TruePeak
             | FaultKind::NoAudioOutput
-            | FaultKind::MoreThan32Channels => true,
+            | FaultKind::MoreThan32Channels(_) => true,
             FaultKind::ColorAssumed
             | FaultKind::FramesMissingInFile
             | FaultKind::DecodeError
@@ -1066,4 +1066,10 @@ fn a_scrub_does_not_go_on_in_the_next_file() {
         "{sent:?}"
     );
     assert!(h.state().shell.view.scrub.is_none());
+}
+
+#[test]
+fn more_than_32_channels_gives_the_number_not_shown() {
+    let fault = Fault::new(FaultKind::MoreThan32Channels(4));
+    assert_eq!(fault.label(), "MORE THAN 32 CHANNELS. 4 NOT SHOWN");
 }
