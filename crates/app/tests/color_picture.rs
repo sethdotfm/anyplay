@@ -4,7 +4,6 @@
 
 mod common;
 #[path = "common/screen.rs"]
-#[allow(dead_code)]
 mod screen;
 
 use anyplay_app::app::{bin_scopes, scopes_view};

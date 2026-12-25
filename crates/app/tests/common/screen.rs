@@ -192,7 +192,11 @@ impl Screen {
     }
 
     pub fn paint(&mut self, open: &Open) {
-        self.paint_with(|area| open.surface.paint_callback(area));
+        self.paint_surface(&open.surface);
+    }
+
+    pub fn paint_surface(&mut self, surface: &Surface) {
+        self.paint_with(|area| surface.paint_callback(area));
     }
 
     pub fn paint_with(&mut self, callback: impl Fn(egui::Rect) -> egui::PaintCallback) {
