@@ -1023,3 +1023,47 @@ fn light_theme_reaches_the_panels() {
         "light text is not the dark token"
     );
 }
+
+#[test]
+fn a_scrub_does_not_go_on_in_the_next_file() {
+    use anyplay_ui::action::Action;
+    use anyplay_ui::shell::Scrub;
+    struct App {
+        shell: Shell,
+        vm: ViewModel,
+        actions: Vec<Action>,
+    }
+    let mut h = Harness::builder()
+        .with_size([1440.0, 900.0])
+        .with_accessibility_check(false)
+        .with_context_setup(|ctx| {
+            theme::apply(ctx);
+            fonts::install(ctx);
+        })
+        .build_ui_state(
+            |ui, app: &mut App| {
+                let out = app.shell.show(ui, &app.vm);
+                app.actions.extend(out.actions);
+            },
+            App {
+                shell: Shell::default(),
+                vm: testing::normal_file(),
+                actions: Vec::new(),
+            },
+        );
+    h.run();
+    // The pointer moved in a scrub, and the lift came while no file was open.
+    h.state_mut().shell.view.scrub = Some(Scrub {
+        last: 7.0,
+        moved: true,
+    });
+    h.state_mut().vm.open_count += 1;
+    h.state_mut().actions.clear();
+    h.run();
+    let sent = &h.state().actions;
+    assert!(
+        !sent.iter().any(|a| matches!(a, Action::SeekTo(_))),
+        "{sent:?}"
+    );
+    assert!(h.state().shell.view.scrub.is_none());
+}
