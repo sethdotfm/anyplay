@@ -13,7 +13,7 @@
 | COLOR | The pixel format |
 | AUDIO IN | The audio input, or NO AUDIO |
 
-A row with one value shows it as text. When a new size does not have the rate or color that you had, the row shows the nearest one and WAS with the old value.
+A row with one value shows it as text. When a new size does not have the rate or color that you had, the row shows the nearest one and WAS with the old value. If the audio input you used last is not connected, AUDIO IN shows WAS with its name. AnyPlay uses it again when it is back.
 
 AnyPlay remembers the mode and the audio input for each device. With no earlier choice it takes the largest 16:9 size at a video rate.
 

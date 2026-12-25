@@ -101,6 +101,8 @@ struct Draft<'a> {
     mode: Option<SourceMode>,
     audio: Option<String>,
     was: [Option<String>; 3],
+    /// The input that the pairing wants and the list does not have.
+    missing_audio: Option<&'a str>,
 }
 
 fn draft<'a>(form: &SourceForm, sources: &'a Sources, source: &'a Source) -> Draft<'a> {
@@ -116,16 +118,27 @@ fn draft<'a>(form: &SourceForm, sources: &'a Sources, source: &'a Source) -> Dra
     if let (Some(want), Some(got), None) = (wanted, mode, form.mode) {
         was = moved(want, got);
     }
+    let listed = |id: &str| source.audio.iter().any(|a| a.id == id);
+    let missing_audio = match in_use {
+        Some(u) => u
+            .audio
+            .as_ref()
+            .filter(|a| !listed(&a.id))
+            .map(|a| a.name.as_str()),
+        None => source.missing_audio.as_deref(),
+    }
+    .filter(|_| form.audio.is_none());
     let audio = form
         .audio
         .clone()
         .unwrap_or(base_audio)
-        .filter(|id| source.audio.iter().any(|a| &a.id == id));
+        .filter(|id| listed(id));
     Draft {
         source,
         mode,
         audio,
         was,
+        missing_audio,
     }
 }
 
@@ -509,7 +522,8 @@ fn body(ui: &mut Ui, cx: &mut Cx, width: f32, list_rect: &mut Option<Rect>) {
                 Picker::Size => 0,
                 Picker::Rate => 1,
                 Picker::Color => 2,
-                Picker::Device | Picker::Audio => return None,
+                Picker::Audio => return d.missing_audio,
+                Picker::Device => return None,
             };
             d.was[i].as_deref()
         });

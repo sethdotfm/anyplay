@@ -109,6 +109,22 @@ impl Memory {
         }
     }
 
+    /// The name of the paired input while the list does not have it.
+    pub fn missing_audio(&self, devices: &Devices, camera: &Camera) -> Option<&str> {
+        match self.prefs.get(&camera.unique_id)?.audio.as_ref()? {
+            Remembered::Input(name) if !devices.audio_inputs.iter().any(|a| a.name == *name) => {
+                Some(name)
+            }
+            _ => None,
+        }
+    }
+
+    /// The mode alone. The pairing stays for when its input is back.
+    pub fn remember_mode(&mut self, camera: &Camera, mode: Option<Mode>) {
+        self.remember_camera(camera);
+        self.prefs.entry(camera.unique_id.clone()).or_default().mode = mode;
+    }
+
     /// An explicit choice of the CAMERA panel. NO AUDIO is a choice too, so a pairing by name
     /// does not come back against it.
     pub fn remember_choice(
