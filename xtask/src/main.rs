@@ -4,7 +4,6 @@ mod deps;
 mod docs;
 mod gen_media;
 mod gen_samples;
-mod ndi;
 mod package;
 mod package_macos;
 mod package_windows;
@@ -43,11 +42,6 @@ const SUBCOMMANDS: &[(&str, &str, Run)] = &[
         "decklink-helper",
         "Build the DeckLink helper when DECKLINK_SDK_DIR is set",
         decklink::run,
-    ),
-    (
-        "ndi-helper",
-        "Build the NDI helper when NDI_SDK_DIR is set",
-        ndi::run,
     ),
     (
         "package",

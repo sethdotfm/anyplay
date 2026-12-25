@@ -110,7 +110,7 @@ fn ndi_install_checks_the_sha256_before_it_installs() {
     );
     assert_eq!(
         release.asset_url(),
-        "https://github.com/sethdotfm/anyplay/releases/download/ndi-v1.2.3/anyplay-ndi-macos-aarch64"
+        "https://github.com/sethdotfm/anyplay-ndi/releases/download/v1.2.3/anyplay-ndi-macos-aarch64"
     );
     assert_eq!(
         release.checksum_url(),
@@ -205,6 +205,81 @@ fn ndi_uncheck_removes_the_helper() {
     // Removing again is not an error.
     p.set_checked(false);
     assert_eq!(p.state(), PluginState::NotInstalled);
+}
+
+#[test]
+fn the_ndi_helper_version_follows_the_protocol() {
+    let v = anyplay_ndi_client::protocol::PROTOCOL_VERSION;
+    assert!(HELPER_VERSION.starts_with(&format!("{}.{}.", v.major, v.minor)));
+}
+
+/// A helper in the plugin folder that AnyPlay did not put there.
+fn put_by_hand(dir: &Scratch, release: &Release, manifest: Option<&str>) -> PathBuf {
+    let folder = dir.0.join("ndi");
+    std::fs::create_dir_all(&folder).unwrap();
+    let exe = folder.join(release.asset_name());
+    std::fs::write(&exe, b"built by hand").unwrap();
+    if let Some(text) = manifest {
+        std::fs::write(folder.join("installed.txt"), text).unwrap();
+    }
+    exe
+}
+
+#[test]
+fn an_ndi_helper_put_there_by_hand_runs_and_is_never_removed_or_replaced() {
+    for (n, manifest, version) in [(0, None, ""), (1, Some("0.9 test\n"), "0.9 test")] {
+        let dir = Scratch::new(&format!("hand{n}"));
+        let (fake, release) = release(BODY, &hex(BODY));
+        let exe = put_by_hand(&dir, &release, manifest);
+        let p = plugin(&dir, &fake, release);
+        let installed = PluginState::Installed {
+            version: version.into(),
+        };
+        assert_eq!(p.state(), installed);
+        assert_eq!(p.helper_path().as_ref(), Some(&exe));
+        assert!(p.by_hand());
+        p.set_checked(true);
+        p.set_checked(false);
+        match p.state() {
+            PluginState::Failed { reason } => assert!(reason.contains("did not install")),
+            other => panic!("{other:?}"),
+        }
+        // The state is now a failure, and an install must not write over it either.
+        p.set_checked(true);
+        assert!(matches!(p.state(), PluginState::Failed { .. }));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"built by hand");
+        assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[test]
+fn an_ndi_helper_that_replaced_the_installed_one_is_not_removed() {
+    let dir = Scratch::new("swapped");
+    let (fake, release) = release(BODY, &hex(BODY));
+    let p = plugin(&dir, &fake, release);
+    p.set_checked(true);
+    assert!(!p.by_hand());
+    let exe = p.helper_path().unwrap();
+    std::fs::write(&exe, b"built by hand").unwrap();
+    p.set_checked(false);
+    assert!(matches!(p.state(), PluginState::Failed { .. }));
+    assert_eq!(std::fs::read(&exe).unwrap(), b"built by hand");
+}
+
+#[test]
+fn ndi_uncheck_keeps_the_other_files_of_the_folder() {
+    let dir = Scratch::new("others");
+    let (fake, release) = release(BODY, &hex(BODY));
+    let p = plugin(&dir, &fake, release);
+    let other = dir.0.join("ndi").join("notes.txt");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::write(&other, "keep").unwrap();
+    p.set_checked(true);
+    assert!(matches!(p.state(), PluginState::Installed { .. }));
+    p.set_checked(false);
+    assert_eq!(p.state(), PluginState::NotInstalled);
+    assert!(p.helper_path().is_none());
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "keep");
 }
 
 #[test]

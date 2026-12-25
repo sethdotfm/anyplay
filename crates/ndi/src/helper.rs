@@ -6,19 +6,22 @@ use crate::protocol::{
 };
 use crate::timecode::to_smpte;
 use anyplay_decklink_client::helper::read_lines;
-use anyplay_jobs::ChildGuard;
+use anyplay_jobs::{ChildGuard, Priority};
 use std::collections::VecDeque;
 use std::io::Write;
 use std::path::Path;
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub use anyplay_decklink_client::helper::{HelperError, LiveClock};
 
-/// How long a helper gets to exit after `bye`. A killed helper leaves its shared memory behind
-/// on macOS until the next one starts.
+/// How long a helper gets to exit after `bye`, so that it can leave the NDI source properly.
 const EXIT_WAIT: Duration = Duration::from_millis(500);
+
+/// Between two looks at the caller's stop while a call waits.
+const STOP_CHECK: Duration = Duration::from_millis(50);
 
 /// Where the helper looks for the NDI runtime, before `/usr/local/lib`.
 const RUNTIME_ENV: &str = "NDI_RUNTIME_DIR_V6";
@@ -42,7 +45,8 @@ fn runtime_dir() -> Option<&'static Path> {
     .find(|dir| dir.join("libndi.dylib").exists())
 }
 
-/// A running helper. Dropping it asks the helper to exit, then kills the tree.
+/// A running helper. Dropping it asks the helper to exit, then kills the tree and takes away
+/// the shared memory that a helper with no clean exit leaves.
 pub struct Helper {
     guard: ChildGuard,
     stdin: ChildStdin,
@@ -56,11 +60,25 @@ pub struct Helper {
     state: State,
     /// The area of the last `format` message, until the reader takes it.
     shm: Option<Shm>,
+    stop: Box<dyn Fn() -> bool + Send>,
+    /// The name of each area that the helper told of.
+    areas: Arc<Mutex<Vec<String>>>,
 }
 
 impl Helper {
     /// Starts the program, waits up to `timeout` for its hello and checks the major version.
     pub fn start(program: &Path, args: &[&str], timeout: Duration) -> Result<Self, HelperError> {
+        Self::start_until(program, args, timeout, || false)
+    }
+
+    /// Like `start`. Each wait for an answer, now and later, ends as `Closed` once `stop` is
+    /// true, so a close never waits for a helper that does not answer.
+    pub fn start_until(
+        program: &Path,
+        args: &[&str],
+        timeout: Duration,
+        stop: impl Fn() -> bool + Send + 'static,
+    ) -> Result<Self, HelperError> {
         let mut cmd = Command::new(program);
         if let Some(dir) = runtime_dir() {
             cmd.env(RUNTIME_ENV, dir);
@@ -69,10 +87,14 @@ impl Helper {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let mut guard = ChildGuard::spawn(cmd).map_err(HelperError::Spawn)?;
+        // Not the low priority of the jobs: a live picture that comes late is lost.
+        let mut guard =
+            ChildGuard::spawn_with(cmd, Priority::Normal).map_err(HelperError::Spawn)?;
         let stdin = guard.take_stdin().ok_or(HelperError::Closed)?;
         let stdout = guard.take_stdout().ok_or(HelperError::Closed)?;
         let (tx, rx) = mpsc::channel();
+        let areas = Arc::new(Mutex::new(Vec::new()));
+        let named = areas.clone();
         std::thread::Builder::new()
             .name("ndi-pipe".into())
             .spawn(move || {
@@ -80,6 +102,12 @@ impl Helper {
                     let message = std::str::from_utf8(line)
                         .map_err(|e| e.to_string())
                         .and_then(decode);
+                    if let Ok(
+                        Message::Opened { shm, .. } | Message::Format { shm: Some(shm), .. },
+                    ) = &message
+                    {
+                        lock(&named).push(shm.name.clone());
+                    }
                     tx.send(message).is_ok()
                 });
             })
@@ -94,6 +122,8 @@ impl Helper {
             format: None,
             state: State::Idle,
             shm: None,
+            stop: Box::new(stop),
+            areas,
         };
         let hello = helper
             .wait_for(timeout, |m| matches!(m, Message::Hello { .. }))
@@ -246,14 +276,18 @@ impl Helper {
         }
         let deadline = Instant::now() + timeout;
         loop {
+            if (self.stop)() {
+                return Err(HelperError::Closed);
+            }
             let left = deadline.saturating_duration_since(Instant::now());
-            match self.rx.recv_timeout(left) {
+            match self.rx.recv_timeout(left.min(STOP_CHECK)) {
                 Ok(Ok(m)) if want(&m) => return Ok(m),
                 Ok(Ok(Message::Error { reason, .. })) => return Err(HelperError::Helper(reason)),
                 Ok(Ok(Message::Unknown)) | Ok(Err(_)) => {}
                 // One comes each second: kept as the state, never queued.
                 Ok(Ok(m @ Message::Status { .. })) => self.note(&m),
                 Ok(Ok(m)) => self.pending.push_back(m),
+                Err(RecvTimeoutError::Timeout) if left > STOP_CHECK => {}
                 Err(RecvTimeoutError::Timeout) => return Err(HelperError::Timeout),
                 Err(RecvTimeoutError::Disconnected) => return Err(HelperError::Closed),
             }
@@ -304,13 +338,27 @@ impl std::fmt::Debug for Helper {
 
 impl Drop for Helper {
     fn drop(&mut self) {
-        // A polite exit first. The guard kills the tree when it drops after this.
-        if self.send(&Message::Bye).is_err() {
-            return;
+        // A polite exit first. A closed pipe means that it has ended or is about to.
+        if self.send(&Message::Bye).is_ok() {
+            let deadline = Instant::now() + EXIT_WAIT;
+            while matches!(self.guard.try_wait(), Ok(None)) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
+        let _ = self.guard.kill();
+        // The pipe thread ends with the pipe, and it has then seen every name.
         let deadline = Instant::now() + EXIT_WAIT;
-        while matches!(self.guard.try_wait(), Ok(None)) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
+        while !matches!(
+            self.rx.recv_timeout(STOP_CHECK),
+            Err(RecvTimeoutError::Disconnected)
+        ) && Instant::now() < deadline
+        {}
+        for name in lock(&self.areas).drain(..) {
+            crate::shm::remove(&name);
         }
     }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }

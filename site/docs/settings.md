@@ -109,7 +109,20 @@ For DeckLink input and output. No plugin is available for this version, so the r
 
 ### INSTALL NDI PLUGIN
 
-For NDI input. No plugin is available for this version, so the row shows NOT AVAILABLE.
+For NDI input. No plugin is released yet, so the row shows NOT AVAILABLE and AnyPlay cannot install one. See [NDI](cameras.md#ndi) for how a source plays.
+
+The row also says when the NDI runtime is not installed. AnyPlay does not include it: install [NDI Tools](https://ndi.video/tools/).
+
+#### Put the NDI plugin there by hand
+
+If you have a built plugin, put it in this folder with this name:
+
+| System | Folder | File name |
+| --- | --- | --- |
+| macOS | `~/Library/Application Support/AnyPlay/plugins/ndi` | `anyplay-ndi-macos-aarch64` |
+| Windows | `%LOCALAPPDATA%\AnyPlay\plugins\ndi` | `anyplay-ndi-windows-x64.exe` |
+
+The row then shows INSTALLED. AnyPlay never removes or replaces a plugin that it did not install, so the switch does not work for it. To remove it, close AnyPlay and delete the file.
 
 ### OUTPUT
 
