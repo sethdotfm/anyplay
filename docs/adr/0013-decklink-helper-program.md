@@ -88,16 +88,20 @@ All numbers are little-endian. The writer fills slot `write count % slots`, then
 
 The NDI SDK is proprietary and its license is not GPL-compatible, so NDI input follows the same decision: a separate helper program, `anyplay-ndi`, built against the NDI SDK, that AnyPlay never links.
 
-- Same framing, version rule, shared memory header and error codes as the DeckLink helper. NDI has its own messages and its own protocol version (`crates/ndi/src/protocol.rs`): `list_sources`, `sources`, `open_source` with a bandwidth, `opened`, `format`, `timecode` (NDI's 100 ns ticks, which AnyPlay turns into SMPTE timecode at the source's rate), `status`, `error`, `close`, `bye`.
-- Same install rules: the INSTALL NDI PLUGIN box, the release `ndi-v<version>` on `sethdotfm/anyplay`, the published SHA-256, the folder `AnyPlay/plugins/ndi`, the four states of the row. `crates/ndi` uses the DeckLink crate's download, checksum and state types. Its `Release` and `Plugin` are a copy with NDI names; a later change can make one generic `Plugin` for both.
-- The helper loads the NDI runtime at run time, so it starts on a computer without the runtime and says so in its `hello`. AnyPlay never ships the runtime or NDI Tools; the row links to https://ndi.video/tools/.
-- Attribution, as the NDI SDK license asks: the row shows "NDI® is a registered trademark of Vizrt NDI AB.", and the helper's README carries the same line and the link https://ndi.video.
-- CI builds the helper only when `NDI_SDK_DIR` is set. The release upload stays disabled.
+- **Own repository.** The helper source, its build and its tests are in `sethdotfm/anyplay-ndi`. This repository has no helper source, no build target and no CI job for it, and `main_build_needs_no_ndi_sdk` keeps the SDK out.
+- **Protocol 1.1.** Same framing, version rule and error codes as the DeckLink helper, with its own messages and its own version: `docs/PROTOCOL.md` in the helper repository, and `crates/ndi/src/protocol.rs` here. The shared memory has its own layout (`crates/ndi/src/shm.rs`): each slot carries the audio and the timecode of its picture. The helper writes, AnyPlay reads, and a reader that is late goes on at the newest slot.
+- **Runtime.** The helper loads the NDI runtime at run time, so it starts on a computer without it and says so in its `hello`. AnyPlay never ships the runtime or NDI Tools; the row links to https://ndi.video/tools/.
+- **Attribution**, as the NDI SDK license asks: the row shows "NDI® is a registered trademark of Vizrt NDI AB.", and the helper's README carries the same line and the link https://ndi.video.
+- **Faults.** The helper is replaced when it crashes or when it says nothing for 8 s, and the source goes on in the same stream (SPEC 5.7). The helper removes its shared memory itself, and AnyPlay removes it when the helper could not.
+- **Install.** The same rules as above, from the release `v<helper version>` of `sethdotfm/anyplay-ndi`, in the folder `AnyPlay/plugins/ndi`. The helper version has the major and minor of the protocol. The text file in the folder also holds the SHA-256 of what AnyPlay installed. AnyPlay removes or replaces only a file that still has this value, so a helper that was put there by hand stays.
+- **No release exists.** Until one does, the row shows NOT AVAILABLE and nothing downloads.
 - The legal check above covers NDI too, and adds two questions: whether the NDI SDK license allows the helper as a release asset of a GPL project, and whether the helper may carry the NDI runtime library or must leave it to NDI Tools (the current design).
 
 | Part | Where | State |
 | --- | --- | --- |
-| Messages, client, install, timecode, source list entries, settings row | `crates/ndi`, `crates/capture`, `crates/ui`, `crates/app` | Written and tested with a fake helper |
-| Helper: hello with the runtime check, list sources, open, format, timecode | `helpers/ndi` | Written, not built against a real SDK |
-| Helper: pictures and audio into shared memory; NDI HX detection | `helpers/ndi` | Not written. The standard SDK gives decoded frames and does not name the sender's codec |
-| Start of the helper from the app, frames into mpv, the format fact in the live fact strip | `crates/app` | Not wired, as for DeckLink |
+| Messages, client, install, timecode, source list, settings row | `crates/ndi`, `crates/capture`, `crates/ui`, `crates/app` | Written and tested with a fake helper |
+| Shared memory to mpv, loss and return, live clock, format fact | `crates/player`, `crates/app` | Written and tested with a fake helper. The first version played real sources on a Mac |
+| The helper | `sethdotfm/anyplay-ndi` | Written, not released |
+| NDI HX detection | `sethdotfm/anyplay-ndi` | Not possible: the standard SDK gives decoded frames and does not name the sender's codec |
+| Windows with the real helper and real sources | | Not tried |
+| Release, signing, the legal check | | Open |
