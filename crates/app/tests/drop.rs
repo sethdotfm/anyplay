@@ -548,6 +548,19 @@ fn spawn_does_not_inherit_handles() {
     renamed.expect("the new process holds the file open");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_window_that_closed_leaves_the_process_list() {
+    let cmd = anyplay_app::spawn::command_with_args(Path::new("/bin/sleep"), &["0".as_ref()]);
+    let pid = anyplay_app::spawn::start(cmd).unwrap() as i32;
+    let t0 = Instant::now();
+    // SAFETY: signal 0 only asks if the process is in the list, and a zombie is.
+    while unsafe { libc::kill(pid, 0) } == 0 {
+        assert!(t0.elapsed() < Duration::from_secs(5), "still in the list");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn one_file_only_is_a_top_bar_notice_and_not_a_fault() {
     let mut s = Session::new(Box::new(|| Ok(Box::new(Quiet) as Box<dyn Player>)));

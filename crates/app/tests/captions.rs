@@ -833,6 +833,7 @@ fn analyze_fills_the_cue_rows_of_each_track() {
             }),
         }],
         bad_lines: 0,
+        mean_bps: None,
     };
     let mut embedded = track(3);
     embedded.format = Some(CaptionFormat::Cea608);

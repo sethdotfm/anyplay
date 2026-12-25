@@ -1,6 +1,7 @@
 //! Command line: `anyplay [PATH]`, plus two flags that the long tests use.
 
 use anyplay_ui::model::Tab;
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 pub const USAGE: &str = "usage: anyplay [PATH | --camera] [--exit-after-first-frame] [--exit-after-ms N] [--screenshot FILE.ppm] [--play] [--check-play] [--release-cycles N] | --version";
@@ -59,20 +60,29 @@ impl Cli {
             || self.release_cycles.is_some()
     }
 
+    /// The path from the root, as RECENT keeps it and a new window gets it. The file does not
+    /// have to exist.
+    pub fn with_full_path(mut self) -> Cli {
+        self.open = self.open.map(|p| std::path::absolute(&p).unwrap_or(p));
+        self
+    }
+
     pub fn parse<I, S>(args: I) -> Result<Cli, CliError>
     where
         I: IntoIterator<Item = S>,
-        S: Into<String>,
+        S: Into<OsString>,
     {
         let mut cli = Cli::default();
-        let mut args = args.into_iter().map(Into::into);
+        let mut args = args.into_iter().map(Into::<OsString>::into);
         let mut only_paths = false;
-        while let Some(a) = args.next() {
+        while let Some(raw) = args.next() {
+            // Lossy only for a path that is not Unicode, and no flag looks like one.
+            let a = raw.to_string_lossy().into_owned();
             if only_paths {
                 if cli.open.is_some() {
                     return Err(CliError::ExtraPath(a));
                 }
-                cli.open = Some(PathBuf::from(a));
+                cli.open = Some(PathBuf::from(raw));
                 continue;
             }
             match a.as_str() {
@@ -87,7 +97,7 @@ impl Cli {
                     let v = args
                         .next()
                         .ok_or_else(|| CliError::MissingValue(a.clone()))?;
-                    cli.release_cycles = Some(v.parse().map_err(|_| CliError::BadValue(a))?);
+                    cli.release_cycles = Some(number(&v).ok_or(CliError::BadValue(a))?);
                 }
                 "--tab" => {
                     let v = args
@@ -95,7 +105,7 @@ impl Cli {
                         .ok_or_else(|| CliError::MissingValue(a.clone()))?;
                     let tab = Tab::ALL
                         .into_iter()
-                        .find(|t| t.label().eq_ignore_ascii_case(&v));
+                        .find(|t| v.eq_ignore_ascii_case(t.label()));
                     cli.tab = Some(tab.ok_or(CliError::BadValue(a))?);
                 }
                 "--screenshot" => {
@@ -108,7 +118,7 @@ impl Cli {
                     let v = args
                         .next()
                         .ok_or_else(|| CliError::MissingValue(a.clone()))?;
-                    cli.exit_after_ms = Some(v.parse().map_err(|_| CliError::BadValue(a))?);
+                    cli.exit_after_ms = Some(number(&v).ok_or(CliError::BadValue(a))?);
                 }
                 // macOS passes a process serial number to apps launched from Finder.
                 s if s.starts_with("-psn_") => {}
@@ -119,10 +129,14 @@ impl Cli {
                     if cli.open.is_some() {
                         return Err(CliError::ExtraPath(a));
                     }
-                    cli.open = Some(PathBuf::from(a));
+                    cli.open = Some(PathBuf::from(raw));
                 }
             }
         }
         Ok(cli)
     }
+}
+
+fn number<N: std::str::FromStr>(v: &OsString) -> Option<N> {
+    v.to_str()?.parse().ok()
 }
