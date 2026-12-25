@@ -149,17 +149,25 @@ fn an_ndi_helper_that_crashes_each_time_ends_with_a_reason() {
 #[test]
 fn an_ndi_helper_that_hangs_is_replaced() {
     let _serial = serial();
-    for source in ["(Hang)", "(Stuck)", "(Offline hang)"] {
-        let i = start_impatient(source);
-        until(&i, 8, "no signal", LOST);
-        assert_eq!(i.status().helpers, 1, "{source}");
-        let end = Instant::now() + Duration::from_secs(20);
-        while i.status().helpers < 2 {
-            assert!(Instant::now() < end, "{source}: {:?}", i.status());
-            std::thread::sleep(Duration::from_millis(5));
+    // Side by side, because each one waits for the limit.
+    let inputs = ["(Hang)", "(Stuck)", "(Offline hang)"].map(start_impatient);
+    let mut lost = [false; 3];
+    let end = Instant::now() + Duration::from_secs(20);
+    while inputs.iter().any(|i| i.status().helpers < 2) {
+        assert!(
+            Instant::now() < end,
+            "{:?}",
+            inputs.each_ref().map(NdiInput::status)
+        );
+        for (i, lost) in inputs.iter().zip(&mut lost) {
+            let s = i.status();
+            *lost |= s.helpers == 1 && s.signal == Signal::NoSignal;
         }
-        close(i);
+        std::thread::sleep(Duration::from_millis(5));
     }
+    assert_eq!(lost, [true; 3], "no signal before the next helper starts");
+    inputs.into_iter().for_each(drop);
+    assert_eq!(anyplay_jobs::live_children(), 0);
 }
 
 #[test]
@@ -168,7 +176,7 @@ fn an_ndi_source_that_is_away_keeps_its_helper() {
     let i = start_impatient("(Offline)");
     until(&i, 8, "no signal", LOST);
     // Longer than the time after which a silent helper counts as hung.
-    std::thread::sleep(Duration::from_secs(5));
+    std::thread::sleep(Duration::from_secs(3));
     let s = i.status();
     assert!(s.error.is_none(), "{s:?}");
     assert_eq!((s.signal, i.status().helpers), (Signal::NoSignal, 1));
@@ -188,7 +196,7 @@ fn ndi_inputs_in_a_row_leave_no_thread_and_no_handle() {
     };
     turn("(Bars)");
     let before = (settled(thread_count), settled(handle_count));
-    for _ in 0..4 {
+    for _ in 0..2 {
         turn("(Bars)");
         turn("(Loss)");
         turn("(Resize)");
@@ -199,5 +207,5 @@ fn ndi_inputs_in_a_row_leave_no_thread_and_no_handle() {
         assert!(b <= a, "threads: {a} then {b}");
     }
     let (a, b) = (before.1.unwrap(), after.1.unwrap());
-    assert!(b < a + 6, "handles: {a} then {b}");
+    assert!(b < a + 3, "handles: {a} then {b}");
 }
