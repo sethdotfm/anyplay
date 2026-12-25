@@ -201,6 +201,13 @@ To move the playhead by one video frame.
 **Shuttle**:
 To play forward or backward at a speed that the operator selects with J and L.
 
+**Seek chain**:
+A backward play in which each picture is an exact seek that follows the playhead.
+
+**Picture ring**:
+The kept pictures of a run of frames that a backward play shows in reverse.
+_Avoid_: Frame cache, reverse buffer
+
 **Playhead**:
 The position in the file that the window shows.
 

@@ -8,19 +8,21 @@ use anyplay_player::transport::BackwardMode;
 use common::*;
 use rig::*;
 
-/// A 1x backward play of `secs` in each mode, reported for the bench. Returns the rate of the
-/// seek chain, in pictures a second, and where its playhead stopped, in seconds.
+/// A 1x backward play of `secs` as the app does it and in each mode alone, reported for the
+/// bench. Returns the rate of the app's, in pictures a second, and where its playhead stopped,
+/// in seconds.
 fn backward_rate(label: &str, file: &str, gop_s: f64, from: f64, secs: f64) -> (f64, f64) {
-    let mut seeks = (0.0, from);
-    for mode in [BackwardMode::Seeks, BackwardMode::Mpv] {
+    let mut auto = (0.0, from);
+    for mode in [BackwardMode::Auto, BackwardMode::Seeks, BackwardMode::Mpv] {
         let mut r = Rig::open(file);
         r.t.set_gop(Some(gop_s));
         r.t.set_backward_mode(mode);
         let (draws, reversed) = r.rewind(from, 1, secs);
-        let used = if reversed || mode == BackwardMode::Seeks {
-            format!("{mode:?}")
-        } else {
-            "Seeks (GOP over the reversal cap)".to_owned()
+        let used = match mode {
+            BackwardMode::Auto if r.ring.used => "Seeks, then the picture ring",
+            BackwardMode::Auto | BackwardMode::Seeks => "Seeks",
+            BackwardMode::Mpv if reversed => "Mpv",
+            BackwardMode::Mpv => "Seeks (GOP over the reversal cap)",
         };
         let rate = draws.0.len() as f64 / secs;
         report(&format!(
@@ -28,12 +30,13 @@ fn backward_rate(label: &str, file: &str, gop_s: f64, from: f64, secs: f64) -> (
             draws.0.len(),
             draws.worst_gap_ms()
         ));
-        if mode == BackwardMode::Seeks {
-            let at = r.h.core.property_f64("time-pos").expect("time-pos");
-            seeks = (rate, at);
+        if mode == BackwardMode::Auto {
+            let at = r.t.position(r.h.core.property_f64("time-pos"));
+            let at = at.expect("a position");
+            auto = (rate, at);
         }
     }
-    seeks
+    auto
 }
 
 /// Bench: the budget (the file rate) is gated by `cargo xtask bench`. Here only a stuck chase fails.
