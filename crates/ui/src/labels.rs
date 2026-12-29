@@ -149,7 +149,7 @@ labels! {
         ALLOW_CAMERA_ACCESS = "ALLOW CAMERA ACCESS IN THE SYSTEM PROMPT";
         ALLOW_MICROPHONE_ACCESS = "ALLOW MICROPHONE ACCESS IN THE SYSTEM PROMPT";
         NO_AUDIO_OUTPUT = "NO AUDIO OUTPUT";
-        MORE_THAN_32_CHANNELS = "MORE THAN 32 CHANNELS";
+        MORE_THAN_32_CHANNELS = "MORE THAN 32 CHANNELS. {n} NOT SHOWN";
         ONE_FILE_ONLY = "ONE FILE ONLY";
         SETTINGS_NOT_SAVED = "SETTINGS NOT SAVED";
     }
@@ -784,6 +784,10 @@ pub fn ch_mono(channel: usize) -> String {
 /// "CANNOT OPEN 1920x1080 30 FPS": a live mode that failed. It names the mode, never a file.
 pub fn cannot_open_mode(mode: &str) -> String {
     CANNOT_OPEN_MODE.replace("{mode}", mode)
+}
+
+pub fn more_than_32_channels(not_shown: u32) -> String {
+    MORE_THAN_32_CHANNELS.replace("{n}", &not_shown.to_string())
 }
 
 pub fn ch_no_signal(channel: usize) -> String {

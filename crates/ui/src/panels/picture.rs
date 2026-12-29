@@ -174,6 +174,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, picture: Rect) {
     if cx.view.framing_for.as_ref() != Some(&key) {
         cx.view.framing = Framing::default();
         cx.view.picture_press = None;
+        cx.view.scrub = None;
         cx.view.framing_for = Some(key);
     }
     let p = &cx.vm.picture;

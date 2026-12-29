@@ -87,10 +87,8 @@ pub struct ViewState {
     pub lut_more_open: bool,
     /// The shortcuts panel.
     pub shortcuts_open: bool,
-    /// A press on the speed button is held.
-    pub speed_drag: Option<SpeedDrag>,
-    /// Time (egui seconds) of a click on the speed button that waits for the double-click time.
-    pub speed_click: Option<f64>,
+    /// The AUDIO TRACK list.
+    pub audio_track_open: bool,
     /// Pixels, as the operator dragged it. `None` is the default width. The window clamps it.
     pub right_width: Option<f32>,
     /// Zoom and pan of the picture. Back to fit when a file opens.
@@ -203,19 +201,6 @@ pub fn clamp_right_width(width: f32, window_width: f32) -> f32 {
     width
         .clamp(theme::RIGHT_COLUMN_MIN_WIDTH, max)
         .min(window_width.max(0.0))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SpeedDrag {
-    pub origin: Pos2,
-    /// Speed when the press started. The drag snaps it onto the 0.25x steps.
-    pub from: f32,
-    /// Travel passed the threshold, so the release is not a click.
-    pub dragging: bool,
-    /// Last speed sent, so that one step is sent once.
-    pub sent: f32,
-    /// The press closed the menu or reset the speed, so its release is not a click.
-    pub consumed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -496,7 +481,7 @@ fn float_units(ui: &mut Ui, cx: &mut Cx) {
 
 /// The one Escape rule: closes the topmost open layer and nothing else. Top to bottom: the
 /// timecode field of a cap, the shortcuts panel, the ANALYZE menu, the OPEN menu, the caption selector, the lists inside the settings panel, the
-/// settings panel. Returns whether it closed one.
+/// settings panel, the AUDIO TRACK list. Returns whether it closed one.
 pub fn close_topmost(view: &mut ViewState) -> bool {
     if view.cap_field.take().is_some() {
         return true;
@@ -516,6 +501,7 @@ pub fn close_topmost(view: &mut ViewState) -> bool {
         &mut view.lut_replace_open,
         &mut view.lut_more_open,
         &mut view.settings_open,
+        &mut view.audio_track_open,
     ];
     layers
         .into_iter()
@@ -534,6 +520,8 @@ impl Shell {
             actions.push(Action::WorkspaceChanged);
         }
         let fullscreen = vm.fullscreen && vm.session != Session::Empty;
+        // Its tab can go away with the list open.
+        self.view.audio_track_open &= self.view.shows(Unit::Tab(Tab::Audio), fullscreen);
         let enter = menu::presence(ui.ctx(), motion_id(Motion::Enter), fullscreen);
         if fullscreen {
             return self.show_fullscreen(ui, vm, enter, actions);
@@ -1139,11 +1127,12 @@ impl Shell {
             theme::MENU_OPEN_S,
         );
         let mut regions = Regions::fullscreen(window, pinned);
-        // Before the fullscreen keys, so Esc closes the panel and keeps fullscreen.
-        if self.view.source.open
+        // Before the fullscreen keys, so Esc closes the panel or the list and keeps fullscreen.
+        if (self.view.source.open || self.view.audio_track_open)
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            && !self.view.source.escape()
         {
-            self.view.source.escape();
+            self.view.audio_track_open = false;
         }
         let mut cx = Cx::new(vm, &mut self.view, &mut actions);
         fullscreen_keys(ui, &mut cx);

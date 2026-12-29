@@ -272,7 +272,8 @@ fn volume_fader(ui: &mut Ui, cx: &mut Cx, rect: Rect, enabled: bool) {
     };
     let response = ui.interact(rect, id, sense);
     response.widget_info(|| WidgetInfo::labeled(Role::Slider, enabled, labels::VOLUME));
-    if enabled {
+    // A drag that runs past the end keeps the hand.
+    if enabled && (response.hovered() || response.dragged()) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if enabled && response.double_clicked() {

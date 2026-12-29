@@ -97,7 +97,8 @@ pub enum FaultKind {
     NoCameraPermission,
     NoAudioInputPermission,
     NoAudioOutput,
-    MoreThan32Channels,
+    /// The channels after the first 32.
+    MoreThan32Channels(u32),
     OneFileOnly,
     /// The track has an alpha plane, but the decoder gave a picture without it. The picture
     /// shows opaque.
@@ -151,8 +152,14 @@ impl Fault {
             | NoSignal
             | NoCameraPermission
             | NoAudioInputPermission => Level::Warning,
-            ChNoSignal(_) | ColorAssumed | FramesMissingInFile | StatsNotAvailable
-            | NoAudioOutput | MoreThan32Channels | OneFileOnly | AlphaNotDecoded
+            ChNoSignal(_)
+            | ColorAssumed
+            | FramesMissingInFile
+            | StatsNotAvailable
+            | NoAudioOutput
+            | MoreThan32Channels(_)
+            | OneFileOnly
+            | AlphaNotDecoded
             | SettingsNotSaved => Level::Caution,
         }
     }
@@ -177,7 +184,7 @@ impl Fault {
             NoCameraPermission => labels::NO_CAMERA_PERMISSION.into(),
             NoAudioInputPermission => labels::NO_AUDIO_INPUT_PERMISSION.into(),
             NoAudioOutput => labels::NO_AUDIO_OUTPUT.into(),
-            MoreThan32Channels => labels::MORE_THAN_32_CHANNELS.into(),
+            MoreThan32Channels(n) => labels::more_than_32_channels(*n),
             OneFileOnly => labels::ONE_FILE_ONLY.into(),
             SettingsNotSaved => labels::SETTINGS_NOT_SAVED.into(),
             AlphaNotDecoded => labels::ALPHA_NOT_DECODED.into(),
@@ -1582,15 +1589,16 @@ pub struct PortableView {
     pub folder: String,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum PortableState {
     /// No row: a test folder rules, or nothing is saved.
     #[default]
     Hidden,
     Off,
     On,
-    /// The folder could not be made. The old folder stays in use.
-    Failed,
+    /// The folder could not be made, with the reason in the words of the system. The old folder
+    /// stays in use.
+    Failed(String),
 }
 
 /// What the picture on screen does with the LUT, from what mpv did.
