@@ -195,6 +195,8 @@ pub struct PacketScan {
     pub tracks: Vec<TrackScan>,
     /// Lines that did not parse. They are skipped.
     pub bad_lines: u64,
+    /// Of all tracks together, from the first packet of the file to the end of its last.
+    pub mean_bps: Option<f64>,
 }
 
 impl PacketScan {
@@ -401,6 +403,13 @@ impl PacketScanner {
     }
 
     pub fn finish(self) -> PacketScan {
+        let timed = || self.tracks.values().filter(|t| t.origin.is_some());
+        let first = timed().map(|t| t.first_secs).fold(f64::INFINITY, f64::min);
+        let end = timed()
+            .map(|t| t.last_end_secs)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let bits = 8 * self.tracks.values().map(|t| t.bytes).sum::<u64>();
+        let mean_bps = (end > first).then(|| bits as f64 / (end - first));
         let tracks = self
             .tracks
             .into_iter()
@@ -409,6 +418,7 @@ impl PacketScanner {
         PacketScan {
             tracks,
             bad_lines: self.bad_lines,
+            mean_bps,
         }
     }
 }

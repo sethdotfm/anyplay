@@ -203,7 +203,7 @@ OPEN STREAM, the third choice under OPEN and the third button of the Empty state
 
 | Protocol | URL | Choices in the panel |
 | --- | --- | --- |
-| SRT | `srt://host:port` calls a sender. `srt://:port` or `srt://0.0.0.0:port` listens for one. Query keys `mode`, `latency` (ms, default 120, at most 60000), `streamid`, `passphrase` | CALLER or LISTENER, LATENCY, STREAM ID, PASSPHRASE |
+| SRT | `srt://host:port` calls a sender. `srt://:port` or `srt://0.0.0.0:port` listens for one, and `srt://[::]:port` listens on IPv6 and IPv4. Query keys `mode`, `latency` (ms, default 120, at most 60000), `streamid`, `passphrase` | CALLER or LISTENER, LATENCY, STREAM ID, PASSPHRASE |
 | RTSP | `rtsp://[user[:password]@]host[:port]/path`, port 554 | TCP (default) or UDP |
 | RTMP, RTMPS | `rtmp://host[:port]/app/key` pulls from a server, port 1935 (RTMPS 443). `rtmp://0.0.0.0:port/app` or `?listen=1` waits for one publisher. RTMPS does not listen | PULL or LISTEN |
 
@@ -481,7 +481,7 @@ A strip of eight cells, 48 px high, under the top bar. A cell has a caption over
 | BIT RATE | "184 Mb/s" | | FILE |
 
 - A value that the header does not give shows "--" in the caution color. In live mode and in the Empty state no header exists, and "--" is grey. In the Empty state the cells are disabled.
-- After ANALYZE FILE a cell shows the analyzed value (the VFR tag from the packet scan, and the mean bit rate when the header gives none). ANALYZE RANGE does not change the strip, because the strip describes the file.
+- After ANALYZE FILE a cell shows the analyzed value (the VFR tag from the packet scan, and the mean bit rate of all tracks together when the header gives none). ANALYZE RANGE does not change the strip, because the strip describes the file.
 - Widths at 1280: FRAME SIZE 112, FRAME RATE 192, SCAN 144, COLOR 208, AUDIO 184, DURATION 120, BIT RATE 104, and CODEC the rest. At wider windows the spare width goes to CODEC. A cell never cuts its value.
 - A vertical rule divides two tags in one cell, for example ALPHA and CC 2.
 - A tag that does not fit beside its caption is left out, except a caution word or SLOW. A narrow cell (FRAME SIZE) lets the first tag use 11 px of the right padding, so the DAR does not meet the caption.
@@ -837,7 +837,7 @@ A crash shows nothing in the window: the process is gone. It leaves files that t
 
 - A Rust panic writes `crash-<time>-<pid>-<n>.log`: the message, the source location, a backtrace, the AnyPlay version, the OS and architecture, the thread and the name of the open file.
 - On Windows, a native crash (for example in FFmpeg or libmpv code) writes a minidump `crash-<...>.dmp` and a `.log` with the exception code, the same header and the dump's name. The handler runs in the process (`SetUnhandledExceptionFilter` and `MiniDumpWriteDump`); it starts no child process. macOS writes its own `.ips` report for a native crash.
-- Each mpv core writes `mpv-<pid>.log` to the same folder, at level `v` or more. A clean close deletes it, so the file is only there after a crash. An RTSP or RTMP stream writes no such file, because the log would hold the address of the stream.
+- Each mpv core writes `mpv-<pid>-<n>.log` to the same folder, with its own number `n`, at level `v` or more. A clean close deletes it, so the file is only there after a crash. An RTSP or RTMP stream writes no such file, because the log would hold the address of the stream.
 - The folder keeps the newest 10 `.log` files and the newest 10 `.dmp` files and deletes older ones.
 
 ## 10. Resource lifecycle

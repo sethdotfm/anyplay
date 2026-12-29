@@ -75,6 +75,7 @@ fn scan(frames: u64, kind: FrameRateType) -> PacketScan {
             cues: None,
         }],
         bad_lines: 0,
+        mean_bps: Some(2.0),
     }
 }
 

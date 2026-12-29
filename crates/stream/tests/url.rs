@@ -57,7 +57,7 @@ fn srt_url_reads_latency_stream_id_and_passphrase() {
     let s = parse("srt://h:9000?stream_id=b");
     assert_eq!(s.srt_stream_id.as_deref(), Some("b"));
 
-    // SRT takes a passphrase of 10 to 79 characters.
+    // SRT takes a passphrase of 10 to 79 bytes.
     assert!(matches!(
         StreamSpec::parse("srt://h:9000?passphrase=short"),
         Err(StreamError::BadPassphrase)
@@ -292,4 +292,24 @@ fn choices_given_in_full_read_as_the_defaults() {
             "{url}"
         );
     }
+}
+
+/// libsrt reads the length of the UTF-8 text, not the number of its characters.
+#[test]
+fn passphrase_limit_counts_bytes() {
+    assert!(Passphrase::new("e".repeat(79)).is_some());
+    assert!(Passphrase::new("\u{e9}".repeat(39)).is_some());
+    assert!(Passphrase::new("\u{e9}".repeat(40)).is_none());
+    assert!(Passphrase::new("\u{e9}".repeat(5)).is_some());
+}
+
+#[test]
+fn srt_url_with_the_ipv6_wildcard_listens() {
+    let s = parse("srt://[::]:9000");
+    assert_eq!(s.srt_mode, SrtMode::Listener);
+    assert_eq!((s.host.as_str(), s.port), ("::", 9000));
+    assert_eq!(s.display_url(), "srt://[::]:9000");
+    assert_eq!(parse(&s.display_url()), s);
+    assert!(StreamSpec::parse("srt://[::]:9000?mode=caller").is_err());
+    assert_eq!(parse("srt://[::1]:9000").srt_mode, SrtMode::Caller);
 }

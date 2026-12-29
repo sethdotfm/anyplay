@@ -290,6 +290,12 @@ fn read_now(gl: &glow::Context, w: i32, h: i32) -> Option<ScopeFrame> {
     })
 }
 
+/// glow panics when it calls a function that the driver does not have, so ask before the first.
+fn has_fences(major: u32, minor: u32, embedded: bool, arb_sync: bool) -> bool {
+    let core = if embedded { (3, 0) } else { (3, 2) };
+    (major, minor) >= core || arb_sync
+}
+
 struct GlPack<'a>(&'a glow::Context);
 
 /// A GL fence. It is only made, waited on and freed on the GL thread; `Gpu` moves between
@@ -322,6 +328,11 @@ impl PackTarget for GlPack<'_> {
     }
 
     fn start(&mut self, buf: Self::Buf, w: i32, h: i32) -> Option<Self::Fence> {
+        let v = self.0.version();
+        let arb = self.0.supported_extensions().contains("GL_ARB_sync");
+        if !has_fences(v.major, v.minor, v.is_embedded, arb) {
+            return None;
+        }
         unsafe {
             self.0.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(buf));
             self.0.pixel_store_i32(glow::PACK_ALIGNMENT, 4);
@@ -1514,6 +1525,25 @@ mod tests {
             }
         }
         assert_eq!((reads, bins), (1, 1));
+    }
+
+    #[test]
+    fn fences_need_gl_3_2_or_arb_sync() {
+        for (major, minor, embedded, arb, want) in [
+            (2, 1, false, false, false),
+            (2, 1, false, true, true),
+            (3, 1, false, false, false),
+            (3, 2, false, false, true),
+            (4, 1, false, false, true),
+            (2, 0, true, false, false),
+            (3, 0, true, false, true),
+        ] {
+            assert_eq!(
+                has_fences(major, minor, embedded, arb),
+                want,
+                "{major}.{minor}"
+            );
+        }
     }
 
     /// A GPU stand-in: buffers are numbers, a fence is ready when the test says so.

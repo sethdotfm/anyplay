@@ -1015,7 +1015,8 @@ impl Player for MpvPlayer {
         } else {
             let _ = self.transport.tick(&*self.core, now);
             // While hidden, and just after, mpv drops the frames that nothing takes.
-            let set_aside = self.transport.seeking() || self.hidden;
+            let seeking = self.transport.take_seek_seen() || self.transport.seeking();
+            let set_aside = seeking || self.hidden;
             self.drops.track(&Watched(&self.core), set_aside, now);
             self.sync_audio();
             // Backward shuttle and speeds above 2x skip frames on purpose, so only plain forward play is judged.

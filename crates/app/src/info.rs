@@ -971,16 +971,12 @@ pub fn fact_strip(f: &Facts) -> FactStrip {
         None if video.is_some_and(|v| v.vfr_likely) => vec![FactTag::new(labels::VFR_LIKELY)],
         None => Vec::new(),
     };
-    // The header's rate, or the mean of the packet scan when the header gives none.
+    // The header's rate, or the mean of all tracks in the packet scan when the header gives none.
     let bit_rate = media
         .container
         .bit_rate
         .map(|b| b as f64)
-        .or_else(|| {
-            f.scan
-                .and_then(|s| s.tracks.iter().find_map(|t| t.bitrate))
-                .map(|b| b.mean_bps)
-        })
+        .or_else(|| f.scan.and_then(|s| s.mean_bps))
         .map(fact_bit_rate);
     if let Some(still) = media.still_image() {
         return still_strip(media, &still, f.report);
