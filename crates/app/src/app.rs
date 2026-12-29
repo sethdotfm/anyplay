@@ -41,6 +41,9 @@ const COLOR_REST: Duration = Duration::from_millis(400);
 /// SPEC 10.2: the process waits this long for the release threads at window close.
 const EXIT_RELEASE_WAIT: Duration = Duration::from_secs(2);
 
+/// `--play-backward` starts here, in seconds.
+const CYCLE_BACK_FROM_S: f64 = 4.0;
+
 /// `--release-cycles`: open, show, close, wait for the release, say so on stdout, wait for the
 /// test's answer on stdin, again.
 struct Cycles {
@@ -53,6 +56,11 @@ struct Cycles {
 
 enum CyclePhase {
     Showing,
+    /// `--play-backward`: a backward play, until its kept pictures are on screen.
+    Backward {
+        since: Instant,
+        frames: u32,
+    },
     Releasing,
     Waiting,
 }
@@ -1138,9 +1146,41 @@ impl AnyPlay {
                     // A few frames, so that the picture was drawn through the render context.
                     if c.frames_shown >= 5 {
                         c.frames_shown = 0;
-                        self.session.close();
-                        c.phase = CyclePhase::Releasing;
+                        if self.cli.play_backward {
+                            if let Some(p) = self.session.player_mut() {
+                                p.run_ring_always();
+                            }
+                            let now = self.started.elapsed().as_secs_f64();
+                            self.session.command(Cmd::SeekTo(CYCLE_BACK_FROM_S), now);
+                            c.phase = CyclePhase::Backward {
+                                since: Instant::now(),
+                                frames: 0,
+                            };
+                        } else {
+                            self.session.close();
+                            c.phase = CyclePhase::Releasing;
+                        }
                     }
+                }
+            }
+            CyclePhase::Backward {
+                since,
+                ref mut frames,
+            } => {
+                // The press waits for the seek, as the operator's does.
+                let t = self.session.transport();
+                if !t.playing && (t.position - CYCLE_BACK_FROM_S).abs() < 0.1 {
+                    let now = self.started.elapsed().as_secs_f64();
+                    self.session.command(Cmd::PlayBackward, now);
+                }
+                *frames += u32::from(self.session.player_ref().is_some_and(|p| p.ring_play()));
+                if *frames >= 5 {
+                    self.session.close();
+                    c.phase = CyclePhase::Releasing;
+                } else if since.elapsed() > Duration::from_secs(20) {
+                    eprintln!("anyplay: no kept pictures in 20 s of backward play");
+                    self.cycles = None;
+                    self.finish(ctx, 1);
                 }
             }
             CyclePhase::Releasing => {
