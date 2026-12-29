@@ -192,7 +192,8 @@ pub fn pix_fmt_info(name: &str) -> Option<PixelFormat> {
         "uyyvyy411" => return fixed(8, Subsampling::Yuv411),
         "y210" => return fixed(10, Subsampling::Yuv422),
         "y212" => return fixed(12, Subsampling::Yuv422),
-        "v210" | "xv30" => return fixed(10, Subsampling::Yuv422),
+        "v210" => return fixed(10, Subsampling::Yuv422),
+        "xv30" => return fixed(10, Subsampling::Yuv444),
         "rgb24" | "bgr24" | "argb" | "abgr" | "rgba" | "bgra" | "0rgb" | "rgb0" | "0bgr"
         | "bgr0" => return fixed(8, Subsampling::Rgb),
         "rgb48" | "bgr48" | "rgba64" | "bgra64" => return fixed(16, Subsampling::Rgb),
@@ -481,6 +482,7 @@ mod tests {
             ("p416le", 16, Yuv444),
             ("y210le", 10, Yuv422),
             ("y212le", 12, Yuv422),
+            ("xv30le", 10, Yuv444),
             ("yuyv422", 8, Yuv422),
             ("uyyvyy411", 8, Yuv411),
             ("yuv410p", 8, Yuv410),

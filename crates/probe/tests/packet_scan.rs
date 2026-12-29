@@ -107,6 +107,22 @@ fn scan_parse_lines() {
     }
 }
 
+/// ffprobe 6.1.1 writes the comma after the flags of a packet that has side data.
+#[test]
+fn scan_reads_lines_that_end_with_a_comma() {
+    let scan =
+        scan_text("video,0,0.0,0.0,0.04,100,0,K__,\nvideo,0,0.04,0.04,0.04,50,0,___\n0,h264,\n");
+    assert_eq!(scan.bad_lines, 0);
+    let v = scan.track(0).unwrap();
+    assert_eq!((v.packets, v.bytes), (2, 150));
+    assert_eq!(v.video.as_ref().unwrap().keyframes, 1);
+    // One more field is still a damaged line.
+    assert_eq!(scan_text("video,0,0.0,0.0,0.04,100,0,K__,x\n").bad_lines, 1);
+    // The codec of a caption track decides what a 2 byte packet is.
+    let cues = scan_text("subtitle,2,1.0,1.0,1.0,2,0,K__,\n2,mov_text,\n");
+    assert_eq!(cues.track(2).unwrap().cues.unwrap().count, 0);
+}
+
 #[test]
 fn scan_bad_lines_are_counted_and_skipped() {
     let scan = scan_text(&fixture("packets_bad"));
@@ -164,15 +180,24 @@ audio,1,12.2,12.2,0.5,30,0,K__
 }
 
 #[test]
+fn scan_bitrate_of_a_short_track_is_one_value() {
+    // 12000 bits in half a second.
+    let scan = scan_text("video,0,0.0,0.0,0.25,500,0,K__\nvideo,0,0.25,0.25,0.25,1000,0,___\n");
+    let b = scan.track(0).unwrap().bitrate.unwrap();
+    assert_eq!(
+        (b.min_bps, b.mean_bps, b.max_bps),
+        (24000.0, 24000.0, 24000.0)
+    );
+}
+
+#[test]
 fn scan_bitrate_with_one_second_and_without_times() {
     let one = scan_text("video,0,0.0,0.0,0.04,100,0,K__\nvideo,0,0.04,0.04,0.04,100,0,___\n");
     let t = one.track(0).unwrap();
     assert_eq!(t.bits_per_second, [1600]);
-    assert_eq!(
-        t.bitrate.unwrap().min_bps,
-        1600.0,
-        "one bucket is all there is"
-    );
+    let b = t.bitrate.unwrap();
+    assert!((b.mean_bps - 20000.0).abs() < 1e-6, "1600 bits in 0.08 s");
+    assert_eq!((b.min_bps, b.max_bps), (b.mean_bps, b.mean_bps));
     let none = scan_text("video,0,N/A,N/A,N/A,100,0,K__\n");
     let t = none.track(0).unwrap();
     assert_eq!(t.bits_per_second, [0]);
@@ -384,15 +409,10 @@ fn scan_progress_from_file_offsets_and_times() {
 
 #[cfg(unix)]
 fn slow_tool(dir: &Path, lines: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let p = dir.join("slow_ffprobe");
-    std::fs::write(
-        &p,
-        format!("#!/bin/sh\ncat <<'EOF'\n{lines}EOF\nexec sleep 60\n"),
+    common::script(
+        dir.join("slow_ffprobe"),
+        &format!("cat <<'EOF'\n{lines}EOF\nexec sleep 60"),
     )
-    .unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    p
 }
 
 #[cfg(windows)]
@@ -829,12 +849,11 @@ fn packets_that_an_edit_list_discards_are_not_frames() {
 }
 
 #[cfg(unix)]
+mod common;
+
+#[cfg(unix)]
 fn failing_tool(dir: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let p = dir.join("failing_ffprobe");
-    std::fs::write(&p, "#!/bin/sh\necho boom >&2\nexit 3\n").unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    p
+    common::failing(dir)
 }
 
 #[cfg(windows)]

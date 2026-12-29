@@ -259,12 +259,11 @@ fn cue_reader_takes_bad_parity_as_the_player_does() {
 }
 
 #[cfg(unix)]
+mod common;
+
+#[cfg(unix)]
 fn failing_tool(dir: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let p = dir.join("failing_ffprobe");
-    std::fs::write(&p, "#!/bin/sh\necho boom >&2\nexit 3\n").unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    p
+    common::failing(dir)
 }
 
 #[cfg(windows)]

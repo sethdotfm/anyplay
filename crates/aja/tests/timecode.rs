@@ -102,7 +102,6 @@ fn aja_without_rp188_keeps_the_live_clock() {
 #[test]
 fn system_layer_without_a_card_lists_nothing() {
     let layer = anyplay_aja::system_layer();
-    eprintln!("AJA SDK loaded: {}", anyplay_aja::has_sdk());
     assert!(layer.list().cards().is_empty());
     assert_eq!(layer.rp188("no-such-card", 0), None);
 }

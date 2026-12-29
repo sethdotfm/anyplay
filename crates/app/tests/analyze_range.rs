@@ -316,6 +316,7 @@ fn analyze_range_reads_only_the_range() {
     let job = LoudnessJob {
         file: file.clone(),
         tracks,
+        sample_rate: Some(48_000),
         duration_s: end - start,
         pair: None,
         range: Some((start, end)),
@@ -344,6 +345,7 @@ fn range_clips_keep_file_times() {
     let job = |range| LoudnessJob {
         file: file.clone(),
         tracks: anyplay_app::measure::audio_tracks(&info),
+        sample_rate: Some(48_000),
         duration_s: 10.0,
         pair: None,
         range,

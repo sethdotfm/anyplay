@@ -80,6 +80,7 @@ fn request(file: PathBuf, tracks: Vec<AudioTrack>, duration_s: f64) -> ScanReque
         ffmpeg: ffmpeg(),
         file,
         tracks,
+        sample_rate: Some(48_000),
         duration_s,
         pair: None,
         input_args: vec![],
@@ -705,4 +706,27 @@ fn scan_of_a_range_gives_file_times() {
     // Momentary covers the last 400 ms, so it is loud at the end of the clip and not before it.
     let (_, momentary) = &s.series.momentary[0];
     assert!(momentary.at(2.9).unwrap() > momentary.at(1.95).unwrap() + 10.0);
+}
+
+#[test]
+#[ignore = "long"]
+fn peak_series_has_a_step_of_100_ms_at_8_khz() {
+    let _lock = serial();
+    let dir = std::env::temp_dir().join(format!("anyplay-peak-step-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("8k.wav");
+    let made = Command::new(reference_ffmpeg())
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("sine=frequency=440:sample_rate=8000:duration=3")
+        .arg(&file)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut req = request(file, vec![track(1, 1, false)], 3.0);
+    req.sample_rate = Some(8000);
+    let s = scan(&req);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let peaks = &s.series.peaks[0];
+    assert!((peaks.step_s - 0.1).abs() < 1e-6, "{}", peaks.step_s);
+    assert_eq!(peaks.values.len(), 30);
 }
