@@ -441,6 +441,7 @@ escape
 low
 high
 smooth
+shown
 shows
 decoded
 # File error help lines (SPEC 9)

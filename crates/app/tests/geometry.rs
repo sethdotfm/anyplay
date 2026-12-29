@@ -30,7 +30,7 @@ fn letterboxed_sample_reports_its_bars() {
         .expect("crop step")
         .expect("a rectangle");
     let b = anyplay_probe::bars(320, 180, crop);
-    // cropdetect rounds to even rows, so a pixel of slack on each side.
+    // Compression can blur the edge of a bar, so a pixel of slack on each side.
     assert_eq!((b.left, b.right), (0, 0), "{crop:?}");
     assert!((21..=23).contains(&b.top), "{crop:?}");
     assert!((21..=23).contains(&b.bottom), "{crop:?}");

@@ -90,6 +90,8 @@ pub struct MpvPlayer {
     /// Capped: a file that fails on every frame must not grow this without bound.
     faults: Vec<PlayerFault>,
     t0: Instant,
+    /// Seconds that the clock of the last tick is ahead of `t0`.
+    tick_ahead: f64,
     live: Option<Live>,
     /// A network stream: its protocol, and for SRT the receiver that feeds the core.
     stream: Option<Protocol>,
@@ -201,6 +203,7 @@ impl MpvPlayer {
         let c = ctx.clone();
         // Runs on an mpv thread: it only asks egui to repaint.
         let mut p = Self::create(options, Some(Arc::new(move || c.request_repaint())))?;
+        p.transport.set_ring_link(surface.new_ring());
         let attach_id = surface.attach(&p.core);
         p.window = Some(Window {
             surface: surface.clone(),
@@ -415,6 +418,7 @@ impl MpvPlayer {
             tracker: FaultTracker::default(),
             faults: Vec::new(),
             t0: Instant::now(),
+            tick_ahead: 0.0,
             live: None,
             stream: None,
             srt: None,
@@ -434,6 +438,16 @@ impl MpvPlayer {
             seek_faults: None,
             null_audio_wanted: options.null_audio(),
         })
+    }
+
+    /// The limits of the picture ring of a backward play. The app keeps the default ones.
+    pub fn set_ring_rule(&mut self, rule: anyplay_player::RingRule) {
+        self.transport.set_ring_rule(rule);
+    }
+
+    /// What the gate measured last: seconds of the slowest of three seeks, and of a picture.
+    pub fn ring_pace(&self) -> (f64, f64) {
+        self.transport.ring_pace()
     }
 
     fn start_pending_load(&mut self) -> Result<(), String> {
@@ -608,6 +622,10 @@ impl MpvPlayer {
 
     fn audio_pts(&self) -> Option<f64> {
         self.tap.as_ref()?;
+        // mpv decodes elsewhere for the ring, and the meters belong to the picture on screen.
+        if let Some(at) = self.transport.away_from_mpv() {
+            return Some(at);
+        }
         watched_audio_position(&self.core)
     }
 
@@ -690,6 +708,8 @@ impl Player for MpvPlayer {
             out.push(PlayerEvent::LoadFailed(reason));
         }
         let now = self.t0.elapsed().as_secs_f64();
+        // The transport times a seek from a tick to an event, so both need one clock.
+        let on_ticks = now + self.tick_ahead;
         let mut settled = false;
         while let Some(ev) = self.core.next_event(Duration::ZERO) {
             if self.live.is_none() {
@@ -700,8 +720,8 @@ impl Player for MpvPlayer {
                         self.loaded_due = false;
                         let _ = self
                             .transport
-                            .on_event(&*self.core, &Event::FileLoaded, now);
-                        let _ = self.transport.on_event(&*self.core, &ev, now);
+                            .on_event(&*self.core, &Event::FileLoaded, on_ticks);
+                        let _ = self.transport.on_event(&*self.core, &ev, on_ticks);
                         // After the first frame, as `sub-add` waits for the core thread too. A
                         // sidecar that fails to load is left out.
                         for p in std::mem::take(&mut self.sidecars) {
@@ -709,7 +729,7 @@ impl Player for MpvPlayer {
                         }
                     }
                     _ => {
-                        let _ = self.transport.on_event(&*self.core, &ev, now);
+                        let _ = self.transport.on_event(&*self.core, &ev, on_ticks);
                     }
                 }
             }
@@ -734,7 +754,11 @@ impl Player for MpvPlayer {
             if let Event::Log(line) = &ev
                 && let Some(l) = self.lut.as_mut()
             {
+                let before = l.status();
                 l.on_log(&self.core, &line.prefix, &line.text);
+                if l.status() != before {
+                    self.transport.picture_changed();
+                }
             }
             if let Event::Log(line) = &ev
                 && self.live.is_none()
@@ -918,6 +942,7 @@ impl Player for MpvPlayer {
         let option = self.core.property_string("hwdec");
         let current = self.core.property_string("hwdec-current");
         if crate::video::needs_software(option.as_deref(), current.as_deref()) {
+            self.transport.picture_changed();
             // mpv applies it at once and keeps the position.
             let _ = self.core.set_property("hwdec", "no");
         }
@@ -938,6 +963,7 @@ impl Player for MpvPlayer {
     fn set_lut(&mut self, path: Option<&std::path::Path>) {
         let matrix = matrix_in_use(&self.core, &self.color);
         let seekable = self.photo.is_none();
+        self.transport.picture_changed();
         self.lut = None;
         match path {
             Some(p) => {
@@ -952,6 +978,8 @@ impl Player for MpvPlayer {
         if self.photo.is_some() || *overrides == self.color {
             return;
         }
+        // The pictures that a backward play keeps have the old color.
+        self.transport.picture_changed();
         self.color = *overrides;
         let matrix = matrix_in_use(&self.core, overrides);
         // First the shader when the LUT filter cannot take the new matrix, so mpv never meets
@@ -978,6 +1006,7 @@ impl Player for MpvPlayer {
 
     fn set_framing(&mut self, zoom: f64, center: (f64, f64)) {
         let _ = anyplay_player::framing::apply(&self.core, zoom, center);
+        self.transport.picture_changed();
     }
 
     fn caption_tracks(&self) -> Vec<anyplay_probe::CaptionTrack> {
@@ -986,6 +1015,7 @@ impl Player for MpvPlayer {
 
     fn set_captions(&mut self, sid: Option<u32>, visible: bool) {
         let _ = anyplay_player::captions::select(&self.core, sid, visible);
+        self.transport.picture_changed();
         self.captions_unread |= sid != self.caption_sid;
         self.caption_sid = sid;
         self.captions_shown = visible;
@@ -1001,6 +1031,7 @@ impl Player for MpvPlayer {
 
     fn set_caption_style(&mut self, options: &[(String, String)]) {
         let _ = anyplay_player::captions::apply_style(&self.core, options);
+        self.transport.picture_changed();
     }
 
     fn picture(&self) -> Option<PictureInfo> {
@@ -1029,11 +1060,21 @@ impl Player for MpvPlayer {
         self.sync_audio();
     }
 
+    fn run_ring_always(&mut self) {
+        self.set_ring_rule(anyplay_player::RingRule::always());
+    }
+
+    fn ring_play(&self) -> bool {
+        self.transport.ring_play()
+    }
+
     fn set_hidden(&mut self, hidden: bool) {
         self.hidden = hidden;
+        self.transport.set_hidden(hidden);
     }
 
     fn tick(&mut self, now: f64) -> bool {
+        self.tick_ahead = now - self.t0.elapsed().as_secs_f64();
         let playing = if self.live.is_some() {
             self.drops.track(&Watched(&self.core), self.hidden, now);
             if self.stream.is_some() && self.first_frame_sent {
@@ -1043,7 +1084,8 @@ impl Player for MpvPlayer {
         } else {
             let _ = self.transport.tick(&*self.core, now);
             // While hidden, and just after, mpv drops the frames that nothing takes.
-            let set_aside = self.transport.seeking() || self.hidden;
+            let seeking = self.transport.take_seek_seen() || self.transport.seeking();
+            let set_aside = seeking || self.hidden;
             self.drops.track(&Watched(&self.core), set_aside, now);
             self.sync_audio();
             // Backward shuttle and speeds above 2x skip frames on purpose, so only plain forward play is judged.
@@ -1081,7 +1123,10 @@ impl Player for MpvPlayer {
         }
         transport::state_of(
             &self.transport,
-            self.core.watched_f64("time-pos").unwrap_or(0.0).max(0.0),
+            self.transport
+                .position(self.core.watched_f64("time-pos"))
+                .unwrap_or(0.0)
+                .max(0.0),
             self.core.watched_f64("duration").unwrap_or(0.0).max(0.0),
         )
     }

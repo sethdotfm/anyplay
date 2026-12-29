@@ -4,7 +4,6 @@
 
 mod common;
 #[path = "common/screen.rs"]
-#[allow(dead_code)]
 mod screen;
 
 use anyplay_app::app::{bin_scopes, scopes_view};
@@ -145,7 +144,7 @@ impl<'a> App<'a> {
         self.session.poll();
         self.session.file_view();
         if let Some(s) = self.surface.borrow().as_ref() {
-            self.screen.paint_surface(s);
+            self.screen.paint_with(|area| s.paint_callback(area));
         }
         std::thread::sleep(Duration::from_millis(5));
     }

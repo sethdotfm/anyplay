@@ -1,14 +1,14 @@
 //! mpv read-only stream callbacks (client API `stream_cb.h`): mpv reads a byte source that
 //! AnyPlay holds, by a URL `anyplay-<kind>://<id>`. The sources sit in a registry, so mpv never
-//! holds a pointer to them: `open_fn` looks the id up and gives mpv its own `Arc`, which
-//! `close_fn` drops. A source removed from the registry stays alive until mpv closes it.
+//! holds a pointer to them: `open_fn` looks the id up and keeps an `Arc` for the open stream,
+//! which `close_fn` drops. A source removed from the registry stays alive until mpv closes it.
 #![allow(non_camel_case_types)]
 
 use crate::core::{Core, Error};
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// Bytes for mpv. `read` blocks until it has data, the end, or a cancel.
 pub trait ByteSource: Send + Sync {
@@ -104,8 +104,20 @@ unsafe fn mpv_stream_cb_add_ro(
 /// `MPV_ERROR_LOADING_FAILED`.
 const LOADING_FAILED: c_int = -13;
 
-/// The cookie is a leaked `Box<Arc<dyn ByteSource>>`, freed by `close_fn`.
-type Cookie = Arc<dyn ByteSource>;
+/// The streams that mpv has open, by cookie. The cookie is a number and not a pointer: mpv lets go
+/// of `cancel_fn` only after `close_fn`, so a stop on another thread can still cancel a stream
+/// that is closed.
+fn open_streams() -> MutexGuard<'static, HashMap<usize, Arc<dyn ByteSource>>> {
+    static S: OnceLock<Mutex<HashMap<usize, Arc<dyn ByteSource>>>> = OnceLock::new();
+    S.get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Gives back its own `Arc`, so that a read that waits does not hold the table.
+fn open_stream(cookie: *mut c_void) -> Option<Arc<dyn ByteSource>> {
+    open_streams().get(&cookie.addr()).cloned()
+}
 
 extern "C" fn open_fn(_: *mut c_void, uri: *mut c_char, info: *mut mpv_stream_cb_info) -> c_int {
     // SAFETY: mpv passes a NUL-terminated URI and a writable info struct for this call.
@@ -113,9 +125,11 @@ extern "C" fn open_fn(_: *mut c_void, uri: *mut c_char, info: *mut mpv_stream_cb
     let Some(source) = lookup(&uri) else {
         return LOADING_FAILED;
     };
-    let cookie: *mut Cookie = Box::into_raw(Box::new(source));
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    let cookie = NEXT.fetch_add(1, Ordering::Relaxed);
+    open_streams().insert(cookie, source);
     unsafe {
-        (*info).cookie = cookie.cast();
+        (*info).cookie = std::ptr::without_provenance_mut(cookie);
         (*info).read_fn = Some(read_fn);
         (*info).seek_fn = None;
         (*info).size_fn = None;
@@ -126,8 +140,10 @@ extern "C" fn open_fn(_: *mut c_void, uri: *mut c_char, info: *mut mpv_stream_cb
 }
 
 extern "C" fn read_fn(cookie: *mut c_void, buf: *mut c_char, n: u64) -> i64 {
-    // SAFETY: the cookie lives until close_fn; mpv gives a buffer of n bytes.
-    let source = unsafe { &*(cookie as *const Cookie) };
+    let Some(source) = open_stream(cookie) else {
+        return -1;
+    };
+    // SAFETY: mpv gives a buffer of n bytes.
     let buf = unsafe { std::slice::from_raw_parts_mut(buf.cast::<u8>(), n as usize) };
     match source.read(buf) {
         Ok(k) => k as i64,
@@ -136,13 +152,15 @@ extern "C" fn read_fn(cookie: *mut c_void, buf: *mut c_char, n: u64) -> i64 {
 }
 
 extern "C" fn cancel_fn(cookie: *mut c_void) {
-    // SAFETY: mpv calls cancel before close, while the cookie lives.
-    unsafe { &*(cookie as *const Cookie) }.cancel();
+    if let Some(source) = open_stream(cookie) {
+        source.cancel();
+    }
 }
 
 extern "C" fn close_fn(cookie: *mut c_void) {
-    // SAFETY: the pointer came from Box::into_raw in open_fn, and mpv closes once.
-    drop(unsafe { Box::from_raw(cookie as *mut Cookie) });
+    let source = open_streams().remove(&cookie.addr());
+    // After the table is free again: the last drop of a source can take time.
+    drop(source);
 }
 
 /// Lets `core` open `<protocol>://<id>` URLs from the registry. Call before `load_url`.
@@ -192,6 +210,7 @@ mod tests {
         // The C callbacks round-trip through a cookie.
         let reg = Registration::new("anyplay-test", src.clone());
         let uri = std::ffi::CString::new(reg.url()).unwrap();
+        let before = Arc::strong_count(&src);
         let mut info = mpv_stream_cb_info {
             cookie: std::ptr::null_mut(),
             read_fn: None,
@@ -208,6 +227,12 @@ mod tests {
         let mut b = [0 as c_char; 4];
         assert_eq!(read_fn(info.cookie, b.as_mut_ptr(), 4), 2);
         close_fn(info.cookie);
+        // mpv can still cancel in the moment after the close: the source is gone by then.
+        src.1.store(false, Ordering::SeqCst);
+        assert_eq!(Arc::strong_count(&src), before, "a close frees the source");
+        cancel_fn(info.cookie);
+        assert!(!src.1.load(Ordering::SeqCst));
+        assert_eq!(read_fn(info.cookie, b.as_mut_ptr(), 4), -1);
         let bad = c"anyplay-test://999999".as_ptr() as *mut c_char;
         assert_eq!(
             open_fn(std::ptr::null_mut(), bad, &mut info),

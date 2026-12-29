@@ -960,7 +960,7 @@ fn scrub_rows(metrics: &str) -> Vec<Row> {
 /// Budget of a 1x backward play as the mean time between pictures: the file rate of 24 fps.
 const BACKWARD_1X_INTERVAL_MS: f64 = 1000.0 / 24.0;
 
-/// "backward rate long GOP HD Seeks 1x: 9 pictures in 2 s (4.5/s), worst gap 410 ms, ran as Seeks"
+/// "backward rate long GOP HD Auto 1x: 9 pictures in 2 s (4.5/s), worst gap 410 ms, ran as Seeks"
 fn backward_rows(metrics: &str) -> Vec<Row> {
     let mut rows = Vec::new();
     for l in metrics.lines() {
@@ -980,8 +980,9 @@ fn backward_rows(metrics: &str) -> Vec<Row> {
         let Some((label, mode)) = case.rsplit_once(' ') else {
             continue;
         };
-        // Only the seek chain on HD and all-intra has a budget; mpv's reverse play and UHD long GOP are recorded.
-        let gated = mode == "Seeks" && label != "long GOP UHD";
+        // Only what the app does has a budget, on HD and all-intra. The seek chain alone, mpv's
+        // reverse play and UHD long GOP are recorded.
+        let gated = mode == "Auto" && label != "long GOP UHD";
         let ms = if rate > 0.0 {
             1000.0 / rate
         } else {
@@ -1046,16 +1047,19 @@ fn complete(file: &str, mut rows: Vec<Row>, want: &[&str], passed: bool) -> Vec<
     rows
 }
 
-const BACKWARD_ITEMS: [&str; 6] = [
+const BACKWARD_ITEMS: [&str; 9] = [
+    "Backward play 1x, all-intra UHD, Auto, mean picture interval",
     "Backward play 1x, all-intra UHD, Seeks, mean picture interval",
     "Backward play 1x, all-intra UHD, Mpv, mean picture interval",
+    "Backward play 1x, long GOP HD, Auto, mean picture interval",
     "Backward play 1x, long GOP HD, Seeks, mean picture interval",
     "Backward play 1x, long GOP HD, Mpv, mean picture interval",
+    "Backward play 1x, long GOP UHD, Auto, mean picture interval",
     "Backward play 1x, long GOP UHD, Seeks, mean picture interval",
     "Backward play 1x, long GOP UHD, Mpv, mean picture interval",
 ];
 
-/// The player long tests play backward at 1x in each mode and report the picture rate.
+/// The player long tests play backward at 1x as the app does (`Auto`) and in each mode and report the picture rate.
 fn backward_play() -> Result<Vec<Row>, String> {
     long_test(
         ("anyplay-player", "transport_backward"),
@@ -1611,15 +1615,16 @@ mod tests {
     }
 
     #[test]
-    fn backward_rows_gate_the_seek_chain_on_hd_and_all_intra() {
+    fn backward_rows_gate_what_the_app_does_on_hd_and_all_intra() {
         let text = "\
-backward rate all-intra UHD Seeks 1x: 30 pictures in 1.5 s (20.0/s), worst gap 80 ms, ran as Seeks
+backward rate all-intra UHD Auto 1x: 30 pictures in 1.5 s (20.0/s), worst gap 80 ms, ran as Seeks
 backward rate long GOP HD Mpv 1x: 50 pictures in 2 s (25.0/s), worst gap 41 ms, ran as Mpv
-backward rate long GOP UHD Seeks 1x: 2 pictures in 2 s (1.0/s), worst gap 1500 ms, ran as Seeks
-backward rate long GOP HD Seeks 1x: 0 pictures in 2 s (0.0/s), worst gap 0 ms, ran as Seeks
+backward rate long GOP UHD Auto 1x: 2 pictures in 2 s (1.0/s), worst gap 1500 ms, ran as Seeks
+backward rate long GOP HD Auto 1x: 0 pictures in 2 s (0.0/s), worst gap 0 ms, ran as Seeks
+backward rate long GOP HD Seeks 1x: 9 pictures in 2 s (4.5/s), worst gap 410 ms, ran as Seeks
 scrub 4k step: worst 120 ms";
         let rows = backward_rows(text);
-        assert_eq!(rows.len(), 4);
+        assert_eq!(rows.len(), 5);
         assert_eq!(rows[0].value, 50.0);
         assert_eq!(
             rows[0].verdict(),
@@ -1631,6 +1636,7 @@ scrub 4k step: worst 120 ms";
         assert!(rows[2].item.contains("long GOP UHD"));
         assert_eq!(rows[3].verdict(), Verdict::Fail, "no picture fails");
         assert!(rows[3].note.contains("ran as Seeks"));
+        assert_eq!(rows[4].verdict(), Verdict::Info, "the chain alone");
     }
 
     #[test]

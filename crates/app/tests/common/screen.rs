@@ -1,4 +1,5 @@
 //! The app's player on an offscreen GL context, with the picture read back. No window opens.
+#![allow(dead_code)]
 
 use anyplay_app::mpv_player::MpvPlayer;
 use anyplay_app::session::{Player, PlayerEvent};
@@ -28,78 +29,82 @@ pub fn lookup(name: &CStr) -> *const c_void {
     unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) as *const c_void }
 }
 
-#[cfg(target_os = "linux")]
-pub fn lookup(name: &CStr) -> *const c_void {
-    type Get = unsafe extern "C" fn(*const std::ffi::c_char) -> *const c_void;
-    unsafe {
-        let get: Get = std::mem::transmute(egl(c"eglGetProcAddress").expect("EGL"));
-        get(name.as_ptr())
-    }
-}
-
-/// A function of the system's EGL, loaded at run time so that no build needs it.
-#[cfg(target_os = "linux")]
-fn egl(name: &CStr) -> Option<*const c_void> {
-    unsafe {
-        let lib = libc::dlopen(c"libEGL.so.1".as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL);
-        if lib.is_null() {
-            return None;
-        }
-        let f = libc::dlsym(lib, name.as_ptr());
-        (!f.is_null()).then_some(f as *const c_void)
-    }
-}
-
-/// A current context with no surface and no display server, from Mesa's own platform.
-#[cfg(target_os = "linux")]
-fn make_current() -> Option<()> {
-    type P = *const c_void;
-    const SURFACELESS_MESA: u32 = 0x31DD;
-    const OPENGL_API: u32 = 0x30A2;
-    // Major and minor version, then the core profile.
-    let context: [i32; 7] = [0x3098, 3, 0x30FB, 2, 0x30FD, 1, 0x3038];
-    unsafe {
-        let display: unsafe extern "C" fn(u32, P, P) -> P =
-            std::mem::transmute(egl(c"eglGetPlatformDisplay")?);
-        let init: unsafe extern "C" fn(P, *mut i32, *mut i32) -> u32 =
-            std::mem::transmute(egl(c"eglInitialize")?);
-        let bind: unsafe extern "C" fn(u32) -> u32 = std::mem::transmute(egl(c"eglBindAPI")?);
-        let create: unsafe extern "C" fn(P, P, P, *const i32) -> P =
-            std::mem::transmute(egl(c"eglCreateContext")?);
-        let current: unsafe extern "C" fn(P, P, P, P) -> u32 =
-            std::mem::transmute(egl(c"eglMakeCurrent")?);
-        let none = std::ptr::null();
-        let dpy = display(SURFACELESS_MESA, none, none);
-        let (mut major, mut minor) = (0, 0);
-        if dpy.is_null() || init(dpy, &mut major, &mut minor) == 0 || bind(OPENGL_API) == 0 {
-            return None;
-        }
-        let ctx = create(dpy, none, none, context.as_ptr());
-        (!ctx.is_null() && current(dpy, none, none, ctx) != 0).then_some(())
-    }
-}
-
 #[cfg(target_os = "macos")]
-fn make_current() -> Option<()> {
+fn make_current() -> bool {
     let attribs: [i32; 4] = [99, 0x3200, 73, 0]; // OpenGLProfile 3.2 core, Accelerated
     unsafe {
         let (mut pix, mut n) = (std::ptr::null_mut(), 0);
         if CGLChoosePixelFormat(attribs.as_ptr(), &mut pix, &mut n) != 0 || pix.is_null() {
-            return None;
+            return false;
         }
         let mut cgl = std::ptr::null_mut();
         let r = CGLCreateContext(pix, std::ptr::null_mut(), &mut cgl);
         CGLDestroyPixelFormat(pix);
-        if r != 0 || cgl.is_null() || CGLSetCurrentContext(cgl) != 0 {
-            return None;
-        }
+        r == 0 && !cgl.is_null() && CGLSetCurrentContext(cgl) == 0
     }
-    Some(())
 }
 
-/// A current offscreen 3.2 core context with an FBO that stands in for the window.
+/// EGL is opened at run time, so a machine without it still links the tests.
+#[cfg(target_os = "linux")]
+fn egl(name: &CStr) -> *mut c_void {
+    use std::sync::OnceLock;
+    static LIB: OnceLock<usize> = OnceLock::new();
+    let lib = *LIB.get_or_init(|| unsafe {
+        libc::dlopen(c"libEGL.so.1".as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) as usize
+    });
+    if lib == 0 {
+        return std::ptr::null_mut();
+    }
+    unsafe { libc::dlsym(lib as *mut c_void, name.as_ptr()) }
+}
+
+#[cfg(target_os = "linux")]
+pub fn lookup(name: &CStr) -> *const c_void {
+    let get = egl(c"eglGetProcAddress");
+    assert!(!get.is_null());
+    unsafe {
+        let get: extern "C" fn(*const std::ffi::c_char) -> *const c_void = std::mem::transmute(get);
+        get(name.as_ptr())
+    }
+}
+
+/// Mesa's surfaceless platform needs no display server.
+#[cfg(target_os = "linux")]
+fn make_current() -> bool {
+    type P = *mut c_void;
+    if egl(c"eglGetProcAddress").is_null() {
+        return false;
+    }
+    unsafe {
+        let display: extern "C" fn(u32, P, *const isize) -> P =
+            std::mem::transmute(egl(c"eglGetPlatformDisplay"));
+        let init: extern "C" fn(P, *mut i32, *mut i32) -> u32 =
+            std::mem::transmute(egl(c"eglInitialize"));
+        let bind: extern "C" fn(u32) -> u32 = std::mem::transmute(egl(c"eglBindAPI"));
+        let create: extern "C" fn(P, P, P, *const i32) -> P =
+            std::mem::transmute(egl(c"eglCreateContext"));
+        let current: extern "C" fn(P, P, P, P) -> u32 = std::mem::transmute(egl(c"eglMakeCurrent"));
+        let none = std::ptr::null_mut();
+        // EGL_PLATFORM_SURFACELESS_MESA, EGL_OPENGL_API, then a 3.3 context.
+        let d = display(0x31DD, none, std::ptr::null());
+        if d.is_null() || init(d, std::ptr::null_mut(), std::ptr::null_mut()) == 0 {
+            return false;
+        }
+        bind(0x30A2);
+        let context = create(d, none, none, [0x3098, 3, 0x30FB, 3, 0x3038].as_ptr());
+        !context.is_null() && current(d, none, none, context) != 0
+    }
+}
+
+/// A current offscreen core context with an FBO that stands in for the window.
 pub fn offscreen() -> Option<(Arc<glow::Context>, glow::NativeFramebuffer)> {
-    make_current()?;
+    offscreen_of((W, H))
+}
+
+pub fn offscreen_of(size: (u32, u32)) -> Option<(Arc<glow::Context>, glow::NativeFramebuffer)> {
+    if !make_current() {
+        return None;
+    }
     unsafe {
         let gl = glow::Context::from_loader_function_cstr(lookup);
         let tex = gl.create_texture().unwrap();
@@ -108,8 +113,8 @@ pub fn offscreen() -> Option<(Arc<glow::Context>, glow::NativeFramebuffer)> {
             glow::TEXTURE_2D,
             0,
             glow::RGBA8 as i32,
-            W as i32,
-            H as i32,
+            size.0 as i32,
+            size.1 as i32,
             0,
             glow::RGBA,
             glow::UNSIGNED_BYTE,
@@ -132,6 +137,7 @@ pub struct Screen {
     pub gl: Arc<glow::Context>,
     pub fbo: glow::NativeFramebuffer,
     pub painter: egui_glow::Painter,
+    pub size: (u32, u32),
 }
 
 pub struct Open {
@@ -143,7 +149,12 @@ pub struct Open {
 impl Screen {
     pub fn new(gl: Arc<glow::Context>, fbo: glow::NativeFramebuffer) -> Self {
         let painter = egui_glow::Painter::new(gl.clone(), "", None, false).unwrap();
-        Screen { gl, fbo, painter }
+        Screen {
+            gl,
+            fbo,
+            painter,
+            size: (W, H),
+        }
     }
 
     pub fn open(&mut self, file: &Path, lut: Option<&Path>) -> Open {
@@ -153,7 +164,12 @@ impl Screen {
             lut: lut.map(Path::to_path_buf),
             ..Options::default()
         };
-        let player = MpvPlayer::windowed(&options, &surface, &egui::Context::default()).unwrap();
+        self.open_with(&surface, file, &options)
+    }
+
+    pub fn open_with(&mut self, surface: &Surface, file: &Path, options: &Options) -> Open {
+        let surface = surface.clone();
+        let player = MpvPlayer::windowed(options, &surface, &egui::Context::default()).unwrap();
         let mut open = Open {
             player: Box::new(player),
             surface,
@@ -170,16 +186,22 @@ impl Screen {
         open
     }
 
-    pub fn paint(&mut self, open: &Open) {
-        self.paint_surface(&open.surface);
+    /// Waits for the GPU, as a window waits for its display.
+    pub fn finish(&self) {
+        unsafe { self.gl.finish() }
     }
 
-    pub fn paint_surface(&mut self, surface: &Surface) {
-        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(W as f32, H as f32));
-        let callback = surface.paint_callback(rect);
+    pub fn paint(&mut self, open: &Open) {
+        self.paint_with(|area| open.surface.paint_callback(area));
+    }
+
+    pub fn paint_with(&mut self, callback: impl Fn(egui::Rect) -> egui::PaintCallback) {
+        let (w, h) = self.size;
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w as f32, h as f32));
+        let callback = callback(rect);
         unsafe { self.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo)) };
         self.painter.paint_primitives(
-            [W, H],
+            [w, h],
             1.0,
             &[egui::ClippedPrimitive {
                 clip_rect: rect,
@@ -209,14 +231,15 @@ impl Screen {
     }
 
     pub fn read(&self) -> Vec<u8> {
-        let mut buf = vec![0u8; (W * H * 4) as usize];
+        let (w, h) = self.size;
+        let mut buf = vec![0u8; (w * h * 4) as usize];
         unsafe {
             self.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo));
             self.gl.read_pixels(
                 0,
                 0,
-                W as i32,
-                H as i32,
+                w as i32,
+                h as i32,
                 glow::RGBA,
                 glow::UNSIGNED_BYTE,
                 glow::PixelPackData::Slice(Some(&mut buf)),

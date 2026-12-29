@@ -13,6 +13,8 @@ Press a name to turn that scope on or off. One is always on. COLOR draws the tra
 
 Point at the top of a scope to show its grip, then drag the grip to give that scope its own place, beside the picture or in its own window. To put it back, drag it onto the SCOPES tab, press its name there, or close its window.
 
+![The waveform in a place of its own under the picture, with the IRE scale at the left. The SCOPES tab at the right has the buttons of the four scopes.](images/panel-scope.webp)
+
 OVERLAY, or the S key, shows the same scopes over the picture. Drag the overlay by its top edge.
 
 The levels use the color matrix and the range in use, with an [override](color.md#put-a-value-over-a-tag) when you set one.
