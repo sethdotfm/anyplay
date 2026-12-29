@@ -44,7 +44,7 @@ impl StreamForm {
         match spec.protocol {
             Protocol::Srt => {
                 if let Some(mode) = self.srt_mode {
-                    if mode == SrtMode::Caller && spec.host == "0.0.0.0" {
+                    if mode == SrtMode::Caller && spec.is_wildcard() {
                         return Err(StreamError::NoHost);
                     }
                     spec.srt_mode = mode;

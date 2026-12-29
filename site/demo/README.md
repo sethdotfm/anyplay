@@ -26,7 +26,11 @@ copies `dist` to `demo/`. `build.sh` makes `dist/index.html` from the same file.
 cd site/demo
 cargo test                                      # the demo on the desktop, with no browser
 cd check && npm ci && node check.mjs            # dist/ in a headless browser, pictures in shots/
+node pictures.mjs                               # draws site/docs/images again, or only the names you give
 ```
+
+`check/page.mjs` opens the page for both. It finds a control by its text, so a new place of a
+control does not break a step. Look at each picture before you commit it.
 
 `CHROME` gives the path of a browser. Without it the check uses the installed Google Chrome.
 `.github/workflows/demo.yml` runs both and keeps `dist` and the pictures as artifacts. It deploys
@@ -38,6 +42,9 @@ nothing.
 - `meters/` builds the plain math of `crates/meters` from the same source files, because the full
   crate starts child processes and does not build for the web.
 - The key table is the file of the app, `crates/app/src/keys.rs`.
+- `src/view.rs` reads a LUT with the file of the app, `crates/probe/src/lut.rs`. It draws false color
+  and peaking on the CPU with the rules of `crates/scopes/src/aids.rs`.
+- `src/camera.rs` has the made-up devices.
 - `src/transport.rs`, `src/audio.rs` and `src/demo.rs` follow the rules of `crates/player` and
   `crates/app`. A change of a rule there needs the same change here.
 
@@ -47,4 +54,5 @@ nothing.
   levels and no samples.
 - The shortcuts panel shows Ctrl on a Mac also. The Cmd keys work there, except those that the
   browser keeps, such as Cmd+W and Cmd+N.
+- A floating panel stays in the canvas, because a page has no second window.
 - OUTLINE for captions and SCRUB change nothing in the demo.

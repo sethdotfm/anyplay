@@ -206,6 +206,12 @@ pub trait Player {
     fn tick(&mut self, _now: f64) -> bool {
         false
     }
+    /// For the release tests: backward play uses kept pictures, however slow the machine is.
+    fn run_ring_always(&mut self) {}
+    /// A backward play shows kept pictures (SPEC 7.12).
+    fn ring_play(&self) -> bool {
+        false
+    }
     /// The window shows no picture, so mpv drops frames that are no fault of this play.
     fn set_hidden(&mut self, _hidden: bool) {}
     fn transport(&self) -> TransportState {
@@ -1120,9 +1126,11 @@ impl Session {
     /// keeps running. Close and the next open release it.
     fn fail(&mut self, path: PathBuf, failure: Failure) {
         let (header, media) = (self.header.take(), self.media.take());
+        let probe_failed = self.probe_failed;
         self.release();
         self.header = header;
         self.media = media;
+        self.probe_failed = probe_failed;
         self.state = State::Failed { path, failure };
     }
 
@@ -3047,6 +3055,7 @@ mod tests {
                     cues: None,
                 }],
                 bad_lines: 0,
+                mean_bps: None,
             })
         }
         fn loudness(

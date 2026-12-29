@@ -2,27 +2,23 @@ DISCLOSURE: This was written by an LLM.
 
 # AnyPlay
 
-AnyPlay is a small desktop player for checking recorded media. Open a file, a camera or a network stream. AnyPlay shows the picture, the audio meters, the bit rate, the color tags and the metadata. You decide if the values are correct.
+AnyPlay is a small desktop player for checking recorded media. It shows the picture, the audio meters, the facts from the file header, the color tags and the metadata, and it lists what looks wrong. You decide if the values are correct.
 
-It runs on macOS (Apple Silicon) and Windows x64. It is built with Rust, egui and libmpv.
+It runs on macOS (Apple Silicon) and Windows x64. Linux x64 is [experimental](docs/LINUX.md): it builds from the source, and it has no package, no cameras and no hardware decode. AnyPlay is built with Rust, egui and libmpv.
 
-AnyPlay belongs to Seth and is a collaboration with MeyerPro. It is not for sale.
+![The AnyPlay window with a synthetic file: alarms at the left, color bars in the picture, the timeline under it, and the meters, the loudness and the tabs at the right.](site/docs/images/window.webp)
 
-## What it does
+## What it opens
 
-- **Picture.** Frame-accurate scrub, frame step, J/K/L shuttle, IN and OUT points with a loop, zoom, safe frames and alpha views.
-- **Meters.** Up to 32 channels with sample peak, RMS and peak hold. Loudness to EBU R 128 with a target that you select. SOLO, MUTE and MONITOR for each channel.
-- **Facts.** The codec, frame size, frame rate, scan, color, audio, duration and bit rate from the file header, and all of the metadata.
-- **Alarms.** A list of the cautions and warnings with their times, such as CLIP, COLOR ASSUMED and FRAMES MISSING IN FILE.
-- **ANALYZE.** Reads the whole file, or a range, when you ask: the bit rate graph, missing frames, the exact frame count, and the loudness.
-- **Scopes, LUTs and captions.** Waveform, parade, vectorscope and histogram. `.cube` files. CEA-608/708, text, bitmap and sidecar captions.
-- **Live.** USB cameras, AJA cards, and SRT, RTSP, RTMP and RTMPS streams.
+- **Files.** Video, audio, still images and camera RAW photos. See the [formats](site/docs/formats.md).
+- **Live.** USB cameras, and SRT, RTSP, RTMP and RTMPS streams.
+- **With them.** `.cube` LUTs, and `.srt`, `.vtt`, `.ass` and `.scc` captions.
 
-On open, AnyPlay reads only the file header. CLOSE frees everything, so you can eject the drive or delete the file at once.
+On open, AnyPlay reads only the file header. It reads the whole file only when you press ANALYZE or open the list of captions. It does not write to your media. CLOSE frees the file, so you can eject its drive at once.
 
 ## Documentation
 
-The operator documentation is in [`site/docs`](site/docs/index.md): how to [install](site/docs/install.md), the [shortcuts](site/docs/shortcuts.md), the [alarms](site/docs/alarms.md), the [settings](site/docs/settings.md), the [formats](site/docs/formats.md) and [troubleshooting](site/docs/troubleshooting.md). The app has the same pages offline: press F1.
+The operator documentation is in [`site/docs`](site/docs/index.md): how to [verify a file](site/docs/verify.md), how to [install](site/docs/install.md), the [shortcuts](site/docs/shortcuts.md), the [alarms](site/docs/alarms.md), the [settings](site/docs/settings.md), the [formats](site/docs/formats.md) and [troubleshooting](site/docs/troubleshooting.md). The app has the same pages offline: press F1.
 
 ## Install
 
@@ -46,17 +42,11 @@ The package and the offline documentation also need Node 24:
 cargo xtask package
 ```
 
-`cargo test --workspace` runs the fast tests. `cargo xtask gen-media` makes the test media, `cargo xtask test-long` runs the media, player and release tests, and `cargo xtask bench` measures the budgets in `docs/SPEC.md` section 11.
+`cargo test --workspace` runs the fast tests. `AGENTS.md` lists the other commands.
 
 ## Status
 
-This is a release candidate.
-
-| Area | Evidence |
-| --- | --- |
-| macOS | CI runs the unit, UI, media, player, release and package tests. Tests that need a hardware GPU report a skip there |
-| Windows | CI runs the same groups with no window. The window, the picture, drag and drop, sound and cameras are not verified until a person runs `docs/VERIFICATION.md` on a Windows PC |
-| Camera | Tested with stand-ins. A real camera in the packaged app is not verified |
+This is a release candidate. CI builds and tests macOS and Windows. The window, the picture, the sound and the cameras on a real Windows PC, and a real camera in the packaged app, are not verified until a person runs `docs/VERIFICATION.md`.
 
 ## For people who change the code
 

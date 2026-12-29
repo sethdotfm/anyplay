@@ -8,15 +8,15 @@ pub struct Passphrase(String);
 /// The same length for every passphrase, so the mask says nothing about it.
 const MASK: &str = "••••••••";
 
-/// SRT takes 10 to 79 characters (`SRTO_PASSPHRASE`).
-pub const PASSPHRASE_CHARS: std::ops::RangeInclusive<usize> = 10..=79;
+/// SRT takes 10 to 79 bytes (`SRTO_PASSPHRASE`).
+pub const PASSPHRASE_BYTES: std::ops::RangeInclusive<usize> = 10..=79;
 
 impl Passphrase {
     /// `None` when SRT would refuse it.
     pub fn new(text: impl Into<String>) -> Option<Passphrase> {
         let text = text.into();
-        PASSPHRASE_CHARS
-            .contains(&text.chars().count())
+        PASSPHRASE_BYTES
+            .contains(&text.len())
             .then_some(Passphrase(text))
     }
 

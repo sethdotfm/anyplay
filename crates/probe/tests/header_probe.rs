@@ -60,15 +60,14 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 #[cfg(unix)]
+mod common;
+
+#[cfg(unix)]
 mod fake {
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
     pub fn tool(dir: &Path, name: &str, body: &str) -> PathBuf {
-        let p = dir.join(name);
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        p
+        super::common::script(dir.join(name), body)
     }
 
     /// Writes its pid to `pid_file`, then sleeps far past any timeout.
@@ -594,5 +593,24 @@ fn a_long_tag_does_not_cost_the_header() {
     std::fs::write(&file, b"x").unwrap();
     let got = probe_header(&tool, &file);
     assert!(got.is_ok(), "{:?}", got.err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fake_tool_runs_while_other_tests_start_programs() {
+    let dir = scratch("busy");
+    std::thread::scope(|s| {
+        for t in 0..8 {
+            let dir = &dir;
+            s.spawn(move || {
+                for i in 0..25 {
+                    let tool = fake::tool(dir, &format!("tool-{t}-{i}"), "exit 0");
+                    let ran = std::process::Command::new(&tool).status();
+                    assert!(ran.is_ok(), "{ran:?}");
+                }
+            });
+        }
+    });
     let _ = std::fs::remove_dir_all(&dir);
 }

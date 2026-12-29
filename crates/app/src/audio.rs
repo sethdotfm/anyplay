@@ -239,8 +239,9 @@ impl AudioState {
         }
         self.clip_times = snap.channels.iter().map(|m| m.clip_pts).collect();
         let mut faults = Vec::new();
-        if snap.channels_not_shown > 0 || total > shown {
-            faults.push(Fault::new(FaultKind::MoreThan32Channels));
+        let not_shown = snap.channels_not_shown.max(total.saturating_sub(shown));
+        if not_shown > 0 {
+            faults.push(Fault::new(FaultKind::MoreThan32Channels(not_shown)));
         }
         let monitor = self
             .monitor

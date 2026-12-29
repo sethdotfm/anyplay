@@ -187,7 +187,7 @@ fn each_meter_reading_goes_to_its_own_place() {
     assert!(v.faults.is_empty());
     snap.channels_not_shown = 1;
     let v = AudioState::default().view(&snap, -1.0, 0.0);
-    assert_eq!(v.faults[0].kind, FaultKind::MoreThan32Channels);
+    assert_eq!(v.faults[0].kind, FaultKind::MoreThan32Channels(1));
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn view_names_the_loudness_source_and_flags_odd_files() {
     let v = AudioState::default().view(&many, -1.0, 0.0);
     assert!(
         v.faults
-            .contains(&Fault::new(FaultKind::MoreThan32Channels))
+            .contains(&Fault::new(FaultKind::MoreThan32Channels(2)))
     );
     assert_eq!(v.audio.channels.len(), 32);
 }

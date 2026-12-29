@@ -8,7 +8,7 @@ One Markdown source, `docs/`, makes two copies: the website, and the offline cop
 | --- | --- |
 | `docs/*.md` | The text, as plain Markdown. The first heading is the title. A link to another page is a link to its `.md` file |
 | `docs/nav.json` | The groups and the order of the pages |
-| `docs/images/` | The pictures of the docs |
+| `docs/images/` | The pictures of the docs. `demo/check/pictures.mjs` draws them from the demo, so they have only made-up data. The app carries them: keep them small |
 | `demo/` | The demo page (below) |
 | `src/` | The Astro part: one layout, one page file, the search index |
 | `shared/assets/site.css`, `site.js` | The layout, and the find field |

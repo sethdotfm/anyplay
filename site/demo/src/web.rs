@@ -5,7 +5,7 @@ use crate::transport::DURATION;
 use anyplay_ui::action::{Action, Setting};
 use anyplay_ui::panels::tabs;
 use anyplay_ui::theme::ThemeSetting;
-use eframe::egui::{self, Rect};
+use eframe::egui::{self, Rect, Shape};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, js_sys::Promise, spawn_local};
 use web_sys::{Document, HtmlCanvasElement, HtmlElement};
@@ -40,6 +40,32 @@ fn name(theme: egui::Theme) -> &'static str {
         egui::Theme::Dark => "dark",
         egui::Theme::Light => "light",
     }
+}
+
+/// Where this frame shows `text`, from the bottom layer to the top one.
+fn places_of(ctx: &egui::Context, text: &str) -> Vec<Rect> {
+    fn walk(shape: &Shape, clip: Rect, text: &str, out: &mut Vec<Rect>) {
+        match shape {
+            Shape::Vec(all) => all.iter().for_each(|s| walk(s, clip, text, out)),
+            Shape::Text(t) if t.galley.text() == text => {
+                let rect = t.visual_bounding_rect();
+                if clip.contains(rect.center()) {
+                    out.push(rect);
+                }
+            }
+            _ => {}
+        }
+    }
+    let layers: Vec<_> = ctx.memory(|m| m.layer_ids().collect());
+    let mut out = Vec::new();
+    ctx.graphics(|g| {
+        for list in layers.into_iter().filter_map(|l| g.get(l)) {
+            for s in list.all_entries() {
+                walk(&s.shape, s.clip_rect, text, &mut out);
+            }
+        }
+    });
+    out
 }
 
 impl Page {
@@ -134,6 +160,7 @@ impl Page {
             ("transport", css(layout.transport)),
             ("alarms", css(layout.alarms)),
             ("picture", css(layout.picture)),
+            ("meters", css(layout.meters)),
         ];
         for (key, value) in areas {
             self.data(key, value);
@@ -145,6 +172,14 @@ impl Page {
         self.data("position", format!("{position:.2}"));
         self.data("duration", DURATION.to_string());
         self.data("tab", format!("{:?}", self.demo.shell.view.tab));
+        // The browser test names a text in `data-find` and presses where it is, so that a new
+        // place of a control does not break it.
+        let dataset = self.canvas.dataset();
+        if let Some(text) = dataset.get("find") {
+            let places: Vec<String> = places_of(ctx, &text).into_iter().map(css).collect();
+            let _ = dataset.set("found", &places.join(";"));
+            dataset.delete("find");
+        }
         self.data("ready", "true".into());
     }
 }

@@ -1,13 +1,16 @@
 //! One Escape rule in the shell: each press closes the topmost open layer and no other.
 
+use anyplay_ui::action::Action;
 use anyplay_ui::model::*;
 use anyplay_ui::shell::{Output, Shell, ViewState, close_topmost};
-use anyplay_ui::{fonts, testing, theme};
-use egui_kittest::Harness;
+use anyplay_ui::workspace::{Place, Unit};
+use anyplay_ui::{fonts, labels, testing, theme};
+use egui_kittest::{Harness, kittest::Queryable};
 
 struct App {
     shell: Shell,
     vm: ViewModel,
+    actions: Vec<Action>,
 }
 
 fn app<'a>() -> Harness<'a, App> {
@@ -20,11 +23,13 @@ fn app<'a>() -> Harness<'a, App> {
         })
         .build_ui_state(
             |ui, app| {
-                let _: Output = app.shell.show(ui, &app.vm);
+                let out: Output = app.shell.show(ui, &app.vm);
+                app.actions.extend(out.actions);
             },
             App {
                 shell: Shell::default(),
                 vm: testing::normal_file(),
+                actions: Vec::new(),
             },
         );
     h.run();
@@ -148,6 +153,7 @@ fn each_layer_closes_in_the_order_of_the_spec() {
         lut_menu_open: true,
         lut_replace_open: true,
         settings_open: true,
+        audio_track_open: true,
         ..ViewState::default()
     };
     let open = |v: &ViewState| {
@@ -162,6 +168,7 @@ fn each_layer_closes_in_the_order_of_the_spec() {
             v.lut_menu_open,
             v.lut_replace_open,
             v.settings_open,
+            v.audio_track_open,
         ]
     };
     let layers = open(&view).len();
@@ -170,6 +177,67 @@ fn each_layer_closes_in_the_order_of_the_spec() {
         assert_eq!(open(&view).to_vec(), want, "after {closed} presses");
         assert!(close_topmost(&mut view));
     }
-    assert_eq!(open(&view), [false; 10]);
+    assert_eq!(open(&view), [false; 11]);
     assert!(!close_topmost(&mut view), "nothing is left to close");
+}
+
+/// The AUDIO tab in front with its list open.
+fn audio_list<'a>() -> Harness<'a, App> {
+    let mut h = app();
+    let audio = &mut h.state_mut().vm.audio;
+    audio.active_track = Some(ActiveTrack::Track(1));
+    audio.track_choices = [
+        ActiveTrack::Track(1),
+        ActiveTrack::Track(2),
+        ActiveTrack::All,
+    ]
+    .map(|pick| TrackChoice {
+        pick,
+        text: pick.name(),
+    })
+    .to_vec();
+    h.state_mut().shell.view.tab = Tab::Audio;
+    h.run();
+    h
+}
+
+#[test]
+fn escape_closes_the_audio_track_list() {
+    let mut h = audio_list();
+    h.get_by_label("TRACK 1").click();
+    h.run();
+    assert!(h.query_by_label(labels::ALL_TRACKS).is_some());
+    h.state_mut().actions.clear();
+    escape(&mut h);
+    assert!(h.query_by_label(labels::ALL_TRACKS).is_none());
+    assert!(h.state().actions.is_empty());
+    // A list that does not show takes no key from the layers that do.
+    h.state_mut().shell.view.audio_track_open = true;
+    h.state_mut().shell.view.tab = Tab::File;
+    h.run();
+    assert!(!h.state().shell.view.audio_track_open);
+}
+
+#[test]
+fn escape_closes_the_list_of_a_floating_tab_and_keeps_fullscreen() {
+    let mut h = audio_list();
+    let view = &mut h.state_mut().shell.view;
+    view.workspace
+        .send_away(Unit::Tab(Tab::Audio), Place::Floating(None));
+    h.state_mut().vm.fullscreen = true;
+    h.run_steps(8);
+    h.state_mut().shell.view.audio_track_open = true;
+    h.run_steps(2);
+    h.state_mut().actions.clear();
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    let left = |h: &Harness<App>| {
+        let out = Action::SetFullscreen(false);
+        h.state().actions.contains(&out)
+    };
+    assert!(!h.state().shell.view.audio_track_open);
+    assert!(!left(&h), "{:?}", h.state().actions);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(left(&h));
 }

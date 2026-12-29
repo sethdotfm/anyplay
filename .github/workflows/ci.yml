@@ -150,7 +150,7 @@ jobs:
           echo "long=$long" >> "$GITHUB_OUTPUT"
 
   # Native deps. Each platform builds once per change to deps/ and caches the result; the long
-  # and package jobs get it as an artifact. deps/versions.toml has no pinned sha256 for the prebuilt
+  # and package jobs restore it. deps/versions.toml has no pinned sha256 for the prebuilt
   # archives yet, so macOS builds from source here (`cargo xtask deps` decides) and Windows is
   # cross-built on Linux as in deps.yml.
   deps-macos:
@@ -175,15 +175,17 @@ jobs:
       - name: Fetch or build the deps
         if: steps.cache.outputs.cache-hit != 'true'
         run: cargo xtask deps
-      # The cache can drop an entry before a job that waits for a runner reads it. An artifact
-      # stays for the run. The archive keeps the links and the file modes.
-      - name: Pack the native deps
-        run: tar -czf deps-macos-arm64.tar.gz -C target/deps macos-arm64
+      # The two jobs that need the deps can wait hours for a runner, and the cache can drop them
+      # in that time. A tar keeps the links and the execute bits, which an artifact loses.
+      - name: Pack the deps
+        run: tar -czf target/deps/ci-deps-macos-arm64.tar.gz -C target/deps macos-arm64
       - uses: actions/upload-artifact@v4
         with:
-          name: deps-macos-arm64
-          path: deps-macos-arm64.tar.gz
+          name: ci-deps-macos-arm64
+          path: target/deps/ci-deps-macos-arm64.tar.gz
           if-no-files-found: error
+          retention-days: 3
+          overwrite: true
 
   deps-windows:
     name: native deps (Windows x64, cross-built)
@@ -240,12 +242,12 @@ jobs:
             long-${{ runner.os }}-
       - uses: actions/download-artifact@v4
         with:
-          name: deps-macos-arm64
+          name: ci-deps-macos-arm64
           path: dl
       - name: Unpack the native deps
         run: |
           mkdir -p target/deps
-          tar -xzf dl/deps-macos-arm64.tar.gz -C target/deps
+          tar -xzf dl/ci-deps-macos-arm64.tar.gz -C target/deps
       # The plain ffmpeg formula has no HAP (snappy) encoder, which the codec set needs.
       # ffmpeg-full is keg-only, so its bin goes first on PATH and names the reference tools.
       - name: Full FFmpeg for the test media and the reference values
@@ -357,12 +359,12 @@ jobs:
             package-${{ runner.os }}-
       - uses: actions/download-artifact@v4
         with:
-          name: deps-macos-arm64
+          name: ci-deps-macos-arm64
           path: dl
       - name: Unpack the native deps
         run: |
           mkdir -p target/deps
-          tar -xzf dl/deps-macos-arm64.tar.gz -C target/deps
+          tar -xzf dl/ci-deps-macos-arm64.tar.gz -C target/deps
       # Fails above 80 MB and prints the size. The zip stays on disk for the upload.
       - name: Package
         run: cargo xtask package

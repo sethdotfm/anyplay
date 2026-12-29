@@ -45,7 +45,7 @@ pub const PRORES_PROFILES: &[(&str, &str)] = &[
     ("Standard", "ProRes 422"),
     ("HQ", "ProRes 422 HQ"),
     ("4444", "ProRes 4444"),
-    ("4444 XQ", "ProRes 4444 XQ"),
+    ("XQ", "ProRes 4444 XQ"),
 ];
 
 fn cut(text: &str) -> String {
@@ -92,6 +92,15 @@ mod tests {
             fields: Vec::new(),
             detail: TrackDetail::Other,
         }
+    }
+
+    /// The text of `ff_prores_profiles` in FFmpeg.
+    #[test]
+    fn prores_4444_xq_shows_its_profile() {
+        assert_eq!(
+            codec_short_name(&track("prores", Some("XQ"))).as_deref(),
+            Some("ProRes 4444 XQ")
+        );
     }
 
     #[test]

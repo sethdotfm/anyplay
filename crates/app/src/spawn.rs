@@ -5,7 +5,7 @@
 
 use std::io;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 
 /// The command for a new window: `program path`, with no stdio shared and no console.
 pub fn command(program: &Path, path: &Path) -> Command {
@@ -51,15 +51,31 @@ fn detach(cmd: &mut Command) {
     }
 }
 
-/// Starts a new window for `path`. The caller drops the child without waiting: it is a peer.
-/// In a macOS bundle `current_exe` is `Contents/MacOS/anyplay`, which keeps the bundle's camera permission.
-pub fn new_window(path: &Path) -> io::Result<Child> {
-    let exe = std::env::current_exe()?;
-    command(&exe, path).spawn()
+/// Starts a detached command and gives its process id. It is a peer: nothing here ends it.
+pub fn start(mut cmd: Command) -> io::Result<u32> {
+    let child = cmd.spawn()?;
+    let id = child.id();
+    // Unix keeps an ended child in the process list until its parent waits for it.
+    #[cfg(unix)]
+    {
+        let mut child = child;
+        let _ = std::thread::Builder::new()
+            .name("window-reaper".into())
+            .stack_size(64 * 1024)
+            .spawn(move || child.wait());
+    }
+    Ok(id)
 }
 
-/// Starts an empty new window. The caller drops the child without waiting: it is a peer.
-pub fn new_empty_window() -> io::Result<Child> {
+/// Starts a new window for `path`.
+/// In a macOS bundle `current_exe` is `Contents/MacOS/anyplay`, which keeps the bundle's camera permission.
+pub fn new_window(path: &Path) -> io::Result<u32> {
     let exe = std::env::current_exe()?;
-    empty_command(&exe).spawn()
+    start(command(&exe, path))
+}
+
+/// Starts an empty new window.
+pub fn new_empty_window() -> io::Result<u32> {
+    let exe = std::env::current_exe()?;
+    start(empty_command(&exe))
 }
