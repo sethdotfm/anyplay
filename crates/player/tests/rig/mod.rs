@@ -221,16 +221,40 @@ impl Rig {
         let lift = Instant::now();
         let now = self.now();
         self.t.seek(&self.h.core, last, now).unwrap();
-        let mut landed = None;
-        while lift.elapsed() < Duration::from_secs(3) {
-            let drew = self.pump_drew();
-            if drew && !self.t.seeking() {
-                landed = Some(lift.elapsed().as_secs_f64() * 1000.0);
-                break;
+        // The picture can come an update before the end of its seek, so the last picture before
+        // the player goes quiet is the one that counts.
+        let quiet = Duration::from_millis(100);
+        let (mut drawn, mut busy) = (None, lift);
+        while lift.elapsed() < Duration::from_secs(3) && busy.elapsed() < quiet {
+            if self.pump_drew() {
+                drawn = Some(lift.elapsed().as_secs_f64() * 1000.0);
+                busy = Instant::now();
+            }
+            if self.t.seeking() {
+                busy = Instant::now();
             }
             std::thread::sleep(Duration::from_millis(1));
         }
+        let landed = drawn.filter(|_| busy.elapsed() >= quiet);
+        if landed.is_some() {
+            self.assert_exact_picture(last);
+        }
         (Draws(draws), landed.unwrap_or(3000.0))
+    }
+
+    /// The picture on screen is the one that a new exact seek to `t` draws.
+    fn assert_exact_picture(&mut self, t: f64) {
+        let shown = self.ring.screen.clone();
+        let now = self.now();
+        self.t.seek(&self.h.core, t, now).unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        let mut drew = false;
+        while (!drew || self.t.seeking()) && Instant::now() < end {
+            drew |= self.pump_drew();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(drew && !self.t.seeking(), "no picture for the seek to {t}");
+        assert!(shown == self.ring.screen, "not the picture of {t} s");
     }
 
     /// A backward play at `speed`x from `from` for `secs`. Returns the new pictures (mpv can
