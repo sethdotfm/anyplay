@@ -1,4 +1,4 @@
-import { defineConfig } from "astro/config";
+import { defineConfig, passthroughImageService } from "astro/config";
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -15,7 +15,6 @@ cpSync(at("shared"), publicDir, { recursive: true });
 cpSync(at("../docs/design/fonts"), `${publicDir}/assets/fonts`, { recursive: true });
 for (const f of ["OFL.txt", "OFL-Mono.txt"]) cpSync(at(`../assets/fonts/${f}`), `${publicDir}/assets/fonts/${f}`);
 cpSync(at("../packaging/brand/anyplay.svg"), `${publicDir}/assets/anyplay.svg`);
-if (existsSync(at("docs/images"))) cpSync(at("docs/images"), `${publicDir}/images`, { recursive: true });
 if (!offline && existsSync(at("demo/dist"))) cpSync(at("demo/dist"), `${publicDir}/demo`, { recursive: true });
 
 export default defineConfig({
@@ -24,6 +23,8 @@ export default defineConfig({
   cacheDir: at(`../target/site/cache-${name}`),
   // One flat file for each page: relative links then work from file:// and from any site path.
   build: { format: "file" },
+  // The pictures of docs/images go out as they are: a second encoding makes them larger.
+  image: { service: passthroughImageService() },
   markdown: { syntaxHighlight: false },
   devToolbar: { enabled: false },
 });

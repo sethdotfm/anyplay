@@ -41,6 +41,8 @@ export async function pages(): Promise<Page[]> {
       const raw = await modules[`../../docs/${slug}.md`].compiledContent();
       const html = raw
         .replace(/href="(?:\.\/)?([\w-]+)\.md(#[^"]*)?"/g, (_, page, hash) => `href="./${page}.html${hash ?? ""}"`)
+        // Astro names a picture from the root of the site, which file:// does not have.
+        .replace(/src="\/_astro\//g, 'src="./_astro/')
         .replace(/<table>/g, '<div class="doc-table"><table class="bl-table">')
         .replace(/<\/table>/g, "</table></div>");
       const h1 = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/);
