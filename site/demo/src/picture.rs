@@ -40,6 +40,11 @@ pub fn frame(number: u64) -> Vec<u8> {
     out
 }
 
+/// The picture of a live input, `seconds` after its open: the ball, again and again.
+pub fn live_frame(seconds: f64) -> u64 {
+    ((SCENE_S + seconds % SCENE_S) * FPS) as u64
+}
+
 /// Color bars over a row of grey steps, with a white block that crosses the picture in 4 s.
 fn bars(x: usize, y: usize, t: f64) -> Rgb {
     let column = x * BARS.len() / WIDTH;

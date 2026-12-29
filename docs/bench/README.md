@@ -28,7 +28,7 @@ reports over a wall clock window, in percent of one core. RSS is `ps` resident s
 | Playing | Play on open through a temp settings file. CPU from 2 s to 10 s after the first frame, RSS at 10 s |
 | Meter cost | 1080p H.264 with 16 channels against the same video with no audio. No app switch turns the tap off, so audio decode is in the difference |
 | Close | `--release-cycles 1`: the 5th shown frame to the `cycle-closed` line. It has the slack of one 20 ms frame |
-| Scrub and backward play | Long tests of the player in a release build. The UHD all-intra clip is ProRes 422 Proxy, which is lighter than 422 HQ |
+| Scrub and backward play | Long tests of the player in a release build. The UHD all-intra clip is ProRes 422 Proxy, which is lighter than 422 HQ. `Auto` is what the app does, and it has the budget. `Seeks` and `Mpv` are one mode alone |
 | Scope update | Long tests of the scopes in a release build: the slowest scope, both trace modes, and all four scopes |
 | Sizes | `target/release/anyplay`, and the unzipped `target/package/macos/AnyPlay.app` (on Windows, the folder beside the zip and the MSI) against the 80 MB limit (60 MB is the target) |
 

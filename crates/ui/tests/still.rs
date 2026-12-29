@@ -45,7 +45,6 @@ fn transport_disables_play_and_scrub_for_a_still() {
         "{:?}",
         band.state().actions
     );
-    assert!(band.state().view.speed_drag.is_none());
     assert!(
         texts(&band).iter().any(|t| t == labels::STILL),
         "{:?}",

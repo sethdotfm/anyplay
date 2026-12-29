@@ -164,11 +164,11 @@ pub fn build_lavfi_complex(
 }
 
 /// What differs between the mpv tap and the loudness scan in ffmpeg.
-pub(crate) struct GraphShape {
+pub(crate) struct GraphShape<'a> {
     /// Input pad of a track.
     pub pad: fn(&AudioTrack) -> String,
     /// The levels branch, up to the measuring filter and its target.
-    pub levels: fn(&TapTarget) -> String,
+    pub levels: &'a dyn Fn(&TapTarget) -> String,
     /// A third branch of the merged stream, for the loudness of the routes.
     pub pair_branch: Option<String>,
     /// Filters that make each track start at 0 s and end with the file. `amerge` pairs samples,
@@ -176,11 +176,11 @@ pub(crate) struct GraphShape {
     pub align: Option<String>,
 }
 
-impl GraphShape {
+impl GraphShape<'_> {
     fn mpv() -> Self {
         GraphShape {
             pad: |t| format!("[aid{}]", t.aid),
-            levels: |target| measure(ASTATS, target),
+            levels: &|target| measure(ASTATS, target),
             pair_branch: None,
             align: None,
         }

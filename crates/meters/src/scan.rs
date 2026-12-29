@@ -15,9 +15,11 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Frame size of the peak measurement: 100 ms at 48 kHz. It sets the time resolution of clips and
-/// keeps the text for a long 32 channel file small.
-const LEVEL_FRAME_SAMPLES: u32 = 4800;
+/// Frames of the peak measurement in one second, 100 ms each (SPEC 8). They set the time resolution
+/// of clips and keep the text for a long 32 channel file small.
+const LEVEL_FRAMES_PER_S: u32 = 10;
+/// For a header that gives no sample rate.
+const USUAL_SAMPLE_RATE: u32 = 48_000;
 /// Clip runs kept. A file that clips all the time would otherwise fill memory.
 pub const MAX_CLIP_RUNS: usize = 1000;
 /// A longer header length is more likely a broken clock than a recording, and padding to it would
@@ -36,6 +38,8 @@ pub struct ScanRequest {
     pub file: PathBuf,
     /// Audio tracks in file order, as the header probe reports them.
     pub tracks: Vec<AudioTrack>,
+    /// Samples per second of the first track: `amerge` brings the other tracks to it.
+    pub sample_rate: Option<u32>,
     /// Length of the part to read: the header duration, or the range length. It drives the progress
     /// value and the padding of the shorter tracks. Zero or less gives no progress and no padding.
     pub duration_s: f64,
@@ -194,13 +198,18 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new() -> io::Result<Self> {
         static N: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "anyplay-scan-{}-{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&dir)?;
-        Ok(TempDir(dir))
+        loop {
+            let dir = std::env::temp_dir().join(format!(
+                "anyplay-scan-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::Relaxed)
+            ));
+            match std::fs::create_dir(&dir) {
+                // A crashed process with this number left it.
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                made => return made.map(|()| TempDir(dir)),
+            }
+        }
     }
 }
 
@@ -262,17 +271,20 @@ fn plan(req: &ScanRequest, dir: &Path) -> Result<Plan, ScanError> {
         _ => None,
     };
 
+    let rate = req.sample_rate.filter(|r| *r >= LEVEL_FRAMES_PER_S);
+    let level_samples = rate.unwrap_or(USUAL_SAMPLE_RATE) / LEVEL_FRAMES_PER_S;
+    let levels = |target: &TapTarget| {
+        format!(
+            "asetnsamples=n={level_samples}:p=0,{}",
+            measure(
+                "astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none",
+                target
+            )
+        )
+    };
     let shape = GraphShape {
         pad: |t| format!("[0:a:{}]", t.aid - 1),
-        levels: |target| {
-            format!(
-                "asetnsamples=n={LEVEL_FRAME_SAMPLES}:p=0,{}",
-                measure(
-                    "astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none",
-                    target
-                )
-            )
-        },
+        levels: &levels,
         pair_branch,
         align: Some(align_filters(req.duration_s)),
     };
@@ -667,6 +679,7 @@ mod tests {
             ffmpeg: ffmpeg.into(),
             file: "in.mov".into(),
             tracks,
+            sample_rate: Some(48_000),
             duration_s: 10.0,
             pair: None,
             input_args: vec![],
@@ -782,6 +795,27 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_from_a_crash_does_not_stop_the_scan() {
+        let _lock = serial();
+        // The names that the next folders would get.
+        let next = TempDir::new().unwrap();
+        let name = next.0.to_string_lossy().into_owned();
+        let (stem, n) = name.rsplit_once('-').unwrap();
+        let n: u64 = n.parse().unwrap();
+        let left: Vec<PathBuf> = (1..=3)
+            .map(|i| format!("{stem}-{}", n + i).into())
+            .collect();
+        for d in &left {
+            std::fs::create_dir(d).unwrap();
+        }
+        let made = TempDir::new();
+        for d in &left {
+            std::fs::remove_dir(d).unwrap();
+        }
+        assert_eq!(made.unwrap().0, PathBuf::from(format!("{stem}-{}", n + 4)));
+    }
+
+    #[test]
     fn scan_no_audio() {
         let _lock = serial();
         let before = scan_dirs();
@@ -834,6 +868,26 @@ mod tests {
         let p = plan(&req, &dir.0).unwrap();
         assert!(p.pair_file.is_none());
         assert!(!p.graph.lavfi_complex.contains("asplit=3"));
+    }
+
+    #[test]
+    fn scan_level_frames_are_100_ms_at_each_rate() {
+        let _lock = serial();
+        let dir = TempDir::new().unwrap();
+        for (rate, samples) in [
+            (Some(8_000), 800),
+            (Some(44_100), 4410),
+            (Some(48_000), 4800),
+            (Some(192_000), 19_200),
+            (None, 4800),
+            (Some(0), 4800),
+        ] {
+            let mut req = request("ffmpeg", vec![mono(1)]);
+            req.sample_rate = rate;
+            let g = plan(&req, &dir.0).unwrap().graph.lavfi_complex;
+            let want = format!("[t]asetnsamples=n={samples}:p=0,");
+            assert!(g.contains(&want), "{rate:?}: {g}");
+        }
     }
 
     #[test]

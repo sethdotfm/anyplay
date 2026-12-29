@@ -36,6 +36,10 @@ Add `ALLUSERS=1` for all users, and `ADDLOCAL=ALL` for the desktop shortcut.
 
 To remove AnyPlay, use Settings, then Apps. Your settings and the crash logs stay.
 
+## Linux
+
+Linux x64 is experimental. There is no package, no camera input and no hardware decode. [Build it from the source](https://github.com/sethdotfm/anyplay/blob/main/docs/LINUX.md).
+
 ## Open With
 
 AnyPlay is in the Open With menu of Finder. On Windows, the MSI adds it to the Open With menu of Explorer, and the zip does not. AnyPlay never becomes the default app.

@@ -20,4 +20,4 @@ Decode is software by default. A setting turns on `hwdec=auto-copy`.
 - libmpv needs libass and libplacebo. libass draws the captions. Both count against the size target.
 - The OpenGL render API ties AnyPlay to OpenGL, which macOS has deprecated. It still works on macOS 13 to 15. If Apple removes it, the render path must change (ADR 0003 fallback does not help with that).
 - libmpv is built with `-Dgpl=true`, so the AnyPlay packages are GPL 3. That is accepted for an internal tool. AnyPlay's own source is MIT (`LICENSE`).
-- Backward play is repeated seeks, not real reverse decode.
+- Backward play is repeated seeks, not real reverse decode. Where the machine is fast enough, the app keeps the pictures of a run of frames and shows them in reverse (SPEC 7.12).

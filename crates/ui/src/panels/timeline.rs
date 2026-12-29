@@ -68,12 +68,8 @@ fn step_for(duration: f64, max_ticks: usize) -> f64 {
     if let Some(s) = STEPS.iter().copied().find(|s| fits(*s)) {
         return s;
     }
-    // Longer than 7 x 6 h: whole multiples of 6 h.
-    let mut step = 21600.0;
-    while !fits(step) {
-        step += 21600.0;
-    }
-    step
+    // Longer than 7 x 6 h: the smallest whole multiple of 6 h that fits.
+    21600.0 * ((duration / (21600.0 * max_ticks.max(1) as f64)).floor() + 1.0)
 }
 
 /// Ticks at multiples of the step, at their true time, as `MM:SS` or `H:MM:SS` for a file of an
@@ -134,7 +130,7 @@ pub fn ruler(t: &Transport, max_ticks: usize) -> Ruler {
     let last = f.index_at(duration);
     let nominal = f.per_second();
     let fits = |step: u64| ((last.max(0) as u64 / step) as usize) < max_ticks;
-    let long = step_for(last as f64 / nominal as f64, max_ticks) as u64 * nominal;
+    let long = (step_for(last as f64 / nominal as f64, max_ticks) as u64).saturating_mul(nominal);
     let candidates: Vec<u64> = FRAME_STEPS
         .iter()
         .copied()
