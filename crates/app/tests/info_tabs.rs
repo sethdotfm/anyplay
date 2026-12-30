@@ -441,13 +441,13 @@ fn color_tab_gives_the_hdr_side_data_of_the_header() {
         probe_failed: true,
         ..Facts::default()
     });
-    assert_eq!(failed.color.rows.len(), 4);
+    assert_eq!(failed.color.tags.len(), 4);
     assert!(
         failed
             .color
-            .rows
+            .tags
             .iter()
-            .all(|r| r.value == Field::NotInHeader)
+            .all(|r| r.file == Field::NotInHeader)
     );
 }
 

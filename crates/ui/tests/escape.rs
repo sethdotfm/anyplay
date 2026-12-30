@@ -78,6 +78,17 @@ fn escape_closes_the_shortcuts_panel() {
 }
 
 #[test]
+fn escape_closes_a_menu_of_the_color_tab_first() {
+    let mut h = app();
+    h.state_mut().shell.view.color_menu = Some(ColorTag::Matrix);
+    h.state_mut().shell.view.settings_open = true;
+    h.run();
+    escape(&mut h);
+    assert_eq!(h.state().shell.view.color_menu, None);
+    assert!(h.state().shell.view.settings_open);
+}
+
+#[test]
 fn escape_closes_only_the_topmost() {
     let mut h = app();
     {

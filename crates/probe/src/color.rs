@@ -10,6 +10,76 @@ pub enum ColorField {
     Range,
 }
 
+impl ColorField {
+    pub const ALL: [ColorField; 4] = [
+        ColorField::Primaries,
+        ColorField::Transfer,
+        ColorField::Matrix,
+        ColorField::Range,
+    ];
+
+    /// The values that an operator can put over the tag, in mpv's spelling and in menu order.
+    /// BT.601 primaries and the SDR curves other than BT.709 are left out: mpv does not convert
+    /// them when the display has no profile, so the picture would stay the same.
+    pub fn choices(self) -> &'static [&'static str] {
+        match self {
+            ColorField::Primaries => &["bt.709", "bt.2020", "display-p3", "dci-p3"],
+            ColorField::Transfer => &["bt.1886", "pq", "hlg"],
+            ColorField::Matrix => &["bt.709", "bt.601", "bt.2020-ncl", "ycgco"],
+            ColorField::Range => &["limited", "full"],
+        }
+    }
+}
+
+/// The values that the operator put over the tags for this source, in mpv's spelling. `None` is
+/// AUTO: the tag of the file, or the value that the player assumes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct ColorOverrides {
+    pub primaries: Option<&'static str>,
+    pub transfer: Option<&'static str>,
+    pub matrix: Option<&'static str>,
+    pub range: Option<&'static str>,
+}
+
+impl ColorOverrides {
+    pub fn get(&self, field: ColorField) -> Option<&'static str> {
+        match field {
+            ColorField::Primaries => self.primaries,
+            ColorField::Transfer => self.transfer,
+            ColorField::Matrix => self.matrix,
+            ColorField::Range => self.range,
+        }
+    }
+
+    pub fn set(&mut self, field: ColorField, value: Option<&'static str>) {
+        *match field {
+            ColorField::Primaries => &mut self.primaries,
+            ColorField::Transfer => &mut self.transfer,
+            ColorField::Matrix => &mut self.matrix,
+            ColorField::Range => &mut self.range,
+        } = value;
+    }
+
+    pub fn any(&self) -> bool {
+        *self != Self::default()
+    }
+
+    /// What can apply to a picture with `matrix`. An RGB picture has no matrix and no limited
+    /// range: mpv holds both at RGB and FULL.
+    pub fn for_picture(mut self, matrix: Option<&str>) -> Self {
+        if matrix.is_some_and(is_rgb_matrix) {
+            self.matrix = None;
+            self.range = None;
+        }
+        self
+    }
+}
+
+/// The picture has RGB samples and no matrix. Takes ffprobe's name or mpv's.
+pub fn is_rgb_matrix(raw: &str) -> bool {
+    matches!(key(raw).as_str(), "gbr" | "rgb")
+}
+
 /// A tag as the file states it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TagValue {
@@ -50,7 +120,7 @@ pub fn color_name(field: ColorField, raw: &str) -> String {
         (ColorField::Primaries, "smpte240m") => "SMPTE 240M",
         (ColorField::Primaries, "bt2020") => "BT.2020",
         (ColorField::Primaries, "smpte428" | "xyz") => "SMPTE 428",
-        (ColorField::Primaries, "smpte431") => "DCI-P3",
+        (ColorField::Primaries, "smpte431" | "dcip3") => "DCI-P3",
         (ColorField::Primaries, "smpte432" | "displayp3") => "DISPLAY P3",
         (ColorField::Primaries, "film") => "FILM",
 
@@ -100,8 +170,23 @@ pub struct ColorRow {
     pub file: TagValue,
     /// What the player used, as a display name. `None` before the player reports.
     pub player: Option<String>,
-    /// The file does not set the value and the player chose one.
+    /// The file does not set the value and the player chose one. Not with an override.
     pub assumed: bool,
+    /// The operator's value, as a display name.
+    pub overridden: Option<String>,
+}
+
+impl ColorRow {
+    /// What the picture has now: the operator's value, else the player's, else the tag.
+    pub fn in_use(&self) -> Option<&str> {
+        self.overridden
+            .as_deref()
+            .or(self.player.as_deref())
+            .or(match &self.file {
+                TagValue::Set { name, .. } => Some(name),
+                TagValue::NotSet => None,
+            })
+    }
 }
 
 /// `player_raw` is the value mpv reports. It may use mpv's names or ffprobe's.
@@ -117,6 +202,7 @@ pub fn merge_row(field: ColorField, file_raw: Option<&str>, player_raw: Option<&
         file,
         player,
         assumed,
+        overridden: None,
     }
 }
 
@@ -260,7 +346,8 @@ pub struct ColorReport {
     pub subsampling: Option<Subsampling>,
     pub mastering_display: Option<MasteringDisplay>,
     pub content_light_level: Option<ContentLightLevel>,
-    /// The transfer in use is PQ or HLG. The file's tag wins, then the player's value.
+    /// The transfer in use is PQ or HLG. The override wins, then the file's tag, then the
+    /// player's value.
     pub tone_mapped: bool,
 }
 
@@ -273,21 +360,41 @@ impl ColorReport {
     pub fn any_assumed(&self) -> bool {
         self.rows().iter().any(|r| r.assumed)
     }
+
+    pub fn any_overridden(&self) -> bool {
+        self.rows().iter().any(|r| r.overridden.is_some())
+    }
 }
 
 pub fn color_report(video: &VideoInfo, player: &PlayerColor) -> ColorReport {
+    color_report_with(video, player, &ColorOverrides::default())
+}
+
+/// `player` has the values before the overrides, so the report can always say what AUTO gives.
+pub fn color_report_with(
+    video: &VideoInfo,
+    player: &PlayerColor,
+    overrides: &ColorOverrides,
+) -> ColorReport {
+    let overrides =
+        overrides.for_picture(player.matrix.as_deref().or(video.color_space.as_deref()));
     let row = |field, file: &Option<String>, player: &Option<String>| {
-        merge_row(field, file.as_deref(), player.as_deref())
+        let mut r = merge_row(field, file.as_deref(), player.as_deref());
+        r.overridden = overrides.get(field).map(|v| color_name(field, v));
+        r.assumed &= r.overridden.is_none();
+        r
     };
     let transfer = row(
         ColorField::Transfer,
         &video.color_transfer,
         &player.transfer,
     );
-    let transfer_in_use = match (&transfer.file, &player.transfer) {
-        (TagValue::Set { raw, .. }, _) => Some(raw.as_str()),
-        (TagValue::NotSet, p) => p.as_deref(),
-    };
+    let transfer_in_use = overrides
+        .transfer
+        .or(match (&transfer.file, &player.transfer) {
+            (TagValue::Set { raw, .. }, _) => Some(raw.as_str()),
+            (TagValue::NotSet, p) => p.as_deref(),
+        });
     let tone_mapped = transfer_in_use.is_some_and(is_hdr_transfer);
     let info = video.pix_fmt.as_deref().and_then(pix_fmt_info);
 
@@ -635,5 +742,74 @@ mod tests {
             },
         );
         assert!(tagged.tone_mapped);
+    }
+
+    #[test]
+    fn an_override_is_the_value_in_use_and_never_the_file_tag() {
+        let video = VideoInfo {
+            color_transfer: Some("bt709".into()),
+            color_primaries: Some("bt709".into()),
+            ..Default::default()
+        };
+        let player = PlayerColor {
+            primaries: Some("bt.709".into()),
+            transfer: Some("bt.1886".into()),
+            matrix: Some("bt.709".into()),
+            range: Some("limited".into()),
+        };
+        let mut o = ColorOverrides::default();
+        assert!(!o.any());
+        o.set(ColorField::Transfer, Some("pq"));
+        o.set(ColorField::Matrix, Some("bt.601"));
+        assert!(o.any());
+        let r = color_report_with(&video, &player, &o);
+        assert!(r.any_overridden() && r.tone_mapped);
+        assert!(matches!(&r.transfer.file, TagValue::Set { name, .. } if name == "BT.709"));
+        assert_eq!(r.transfer.in_use(), Some("PQ (SMPTE ST 2084)"));
+        assert_eq!(r.matrix.file, TagValue::NotSet);
+        assert_eq!(r.matrix.in_use(), Some("BT.601"));
+        // The operator chose it, so nothing is assumed there. The range still is.
+        assert!(!r.matrix.assumed && r.range.assumed);
+        assert_eq!(r.primaries.in_use(), Some("BT.709"));
+        // The other way: SDR over an HDR tag is not tone-mapped.
+        let hdr = VideoInfo {
+            color_transfer: Some("smpte2084".into()),
+            ..video
+        };
+        o.set(ColorField::Transfer, Some("bt.1886"));
+        assert!(!color_report_with(&hdr, &player, &o).tone_mapped);
+        assert!(color_report(&hdr, &player).tone_mapped);
+    }
+
+    #[test]
+    fn an_rgb_picture_takes_no_matrix_and_no_range() {
+        let o = ColorOverrides {
+            primaries: Some("bt.2020"),
+            transfer: Some("pq"),
+            matrix: Some("bt.601"),
+            range: Some("limited"),
+        };
+        for rgb in ["gbr", "rgb"] {
+            let got = o.for_picture(Some(rgb));
+            assert_eq!((got.matrix, got.range), (None, None));
+            assert_eq!((got.primaries, got.transfer), (o.primaries, o.transfer));
+        }
+        assert_eq!(o.for_picture(Some("bt.709")), o);
+        assert_eq!(o.for_picture(None), o);
+    }
+
+    #[test]
+    fn each_choice_has_its_own_name() {
+        for field in ColorField::ALL {
+            let names: Vec<_> = field
+                .choices()
+                .iter()
+                .map(|c| color_name(field, c))
+                .collect();
+            let unique: std::collections::BTreeSet<_> = names.iter().collect();
+            assert_eq!(unique.len(), names.len(), "{names:?}");
+            // A name from the table, not mpv's own word in capitals.
+            assert!(names.iter().all(|n| !n.contains("NCL")), "{names:?}");
+        }
     }
 }

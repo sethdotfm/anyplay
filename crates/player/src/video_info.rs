@@ -74,28 +74,27 @@ pub fn watch_for_display(core: &Core) {
         ("decoder-frame-drop-count", Int),
         ("track-list", Str),
         ("hwdec-current", Str),
-        ("video-params/colormatrix", Str),
         ("current-ao", Str),
         ("video-codec", Str),
         ("video-out-params/w", Int),
         ("video-out-params/h", Int),
-        ("video-out-params/primaries", Str),
-        ("video-out-params/gamma", Str),
-        ("video-out-params/colormatrix", Str),
-        ("video-out-params/colorlevels", Str),
         ("video-params/pixelformat", Str),
-        ("video-out-params/prim-red-x", Double),
-        ("video-out-params/prim-red-y", Double),
-        ("video-out-params/prim-green-x", Double),
-        ("video-out-params/prim-green-y", Double),
-        ("video-out-params/prim-blue-x", Double),
-        ("video-out-params/prim-blue-y", Double),
-        ("video-out-params/prim-white-x", Double),
-        ("video-out-params/prim-white-y", Double),
-        ("video-out-params/min-luma", Double),
-        ("video-out-params/max-luma", Double),
-        ("video-out-params/max-cll", Double),
-        ("video-out-params/max-fall", Double),
+        ("video-params/primaries", Str),
+        ("video-params/gamma", Str),
+        ("video-params/colormatrix", Str),
+        ("video-params/colorlevels", Str),
+        ("video-params/prim-red-x", Double),
+        ("video-params/prim-red-y", Double),
+        ("video-params/prim-green-x", Double),
+        ("video-params/prim-green-y", Double),
+        ("video-params/prim-blue-x", Double),
+        ("video-params/prim-blue-y", Double),
+        ("video-params/prim-white-x", Double),
+        ("video-params/prim-white-y", Double),
+        ("video-params/min-luma", Double),
+        ("video-params/max-luma", Double),
+        ("video-params/max-cll", Double),
+        ("video-params/max-fall", Double),
     ];
     for (n, f) in NAMES {
         // A property that this mpv lacks only leaves its readout empty.
@@ -113,7 +112,8 @@ pub struct Decoder {
 /// Values from mpv for the first frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VideoReport {
-    /// What mpv used for the picture. `None` where mpv has not decided.
+    /// What mpv takes from the decoder, before an override and a LUT. `None` where mpv has not
+    /// decided.
     pub color: PlayerColor,
     pub mastering_display: Option<MasteringDisplay>,
     pub content_light_level: Option<ContentLightLevel>,
@@ -133,13 +133,15 @@ fn decided(v: Option<String>) -> Option<String> {
 pub fn read_video_info(src: &impl PropertySource) -> Option<VideoReport> {
     let width = u32::try_from(src.prop_i64("video-out-params/w")?).ok()?;
     let height = u32::try_from(src.prop_i64("video-out-params/h")?).ok()?;
+    // Before the filters: a LUT makes the output RGB and full range, and an override changes it.
+    let s = |k: &str| decided(src.prop_string(&format!("video-params/{k}")));
     let color = PlayerColor {
-        primaries: decided(src.prop_string("video-out-params/primaries")),
-        transfer: decided(src.prop_string("video-out-params/gamma")),
-        matrix: decided(src.prop_string("video-out-params/colormatrix")),
-        range: decided(src.prop_string("video-out-params/colorlevels")),
+        primaries: s("primaries"),
+        transfer: s("gamma"),
+        matrix: s("colormatrix"),
+        range: s("colorlevels"),
     };
-    let f = |k: &str| src.prop_f64(&format!("video-out-params/{k}"));
+    let f = |k: &str| src.prop_f64(&format!("video-params/{k}"));
     // The primaries exist only when the file carries mastering display metadata.
     let mastering_display = match (
         f("prim-red-x"),
@@ -649,10 +651,10 @@ mod tests {
         let f = Fake::default();
         f.set("video-out-params/w", "320");
         f.set("video-out-params/h", "180");
-        f.set("video-out-params/primaries", "auto");
-        f.set("video-out-params/gamma", "bt.1886");
-        f.set("video-out-params/colormatrix", "bt.601");
-        f.set("video-out-params/colorlevels", "limited");
+        f.set("video-params/primaries", "auto");
+        f.set("video-params/gamma", "bt.1886");
+        f.set("video-params/colormatrix", "bt.601");
+        f.set("video-params/colorlevels", "limited");
         let r = read_video_info(&f).unwrap();
         assert_eq!(r.color.primaries, None);
         assert_eq!(r.color.transfer.as_deref(), Some("bt.1886"));
@@ -681,6 +683,7 @@ mod tests {
             ("prim-white-x", "0.3127"),
             ("prim-white-y", "0.329"),
         ] {
+            f.set(&format!("video-params/{k}"), v);
             f.set(&format!("video-out-params/{k}"), v);
         }
         let r = read_video_info(&f).unwrap();
@@ -700,8 +703,8 @@ mod tests {
         assert_eq!(m.min_luminance_nits, 0.0001);
         // Many files state only one of the two light levels. Two zeros state neither.
         for (cll, fall, want) in [("1000", "0", true), ("0", "400", true), ("0", "0", false)] {
-            f.set("video-out-params/max-cll", cll);
-            f.set("video-out-params/max-fall", fall);
+            f.set("video-params/max-cll", cll);
+            f.set("video-params/max-fall", fall);
             let r = read_video_info(&f).unwrap();
             assert_eq!(r.content_light_level.is_some(), want, "{cll} {fall}");
         }
@@ -718,6 +721,7 @@ mod tests {
             ("max-fall", "0.000000"),
             ("max-luma", "1000.000000"),
         ] {
+            f.set(&format!("video-params/{k}"), v);
             f.set(&format!("video-out-params/{k}"), v);
         }
         let r = read_video_info(&f).unwrap();

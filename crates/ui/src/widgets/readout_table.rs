@@ -114,7 +114,7 @@ impl Line {
 }
 
 /// One line of text cut with an ellipsis at `width`.
-fn one_line(
+pub(crate) fn one_line(
     ui: &Ui,
     text: &str,
     token: &theme::TextToken,

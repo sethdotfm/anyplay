@@ -12,6 +12,7 @@ use anyplay_app::transport::Cmd;
 use anyplay_app::video::{ScopeFrame, Surface, alpha_parts};
 use anyplay_player::options::RING_PICTURE_BYTES;
 use anyplay_player::{AudioOut, LIBMPV_LINKED, Options, RingRule};
+use anyplay_probe::ColorOverrides;
 use anyplay_scopes::{Aids, Matrix};
 use anyplay_ui::model::{AlphaBackground, AlphaView};
 use eframe::egui;
@@ -347,6 +348,33 @@ fn ring_pictures_have_the_lut_as_a_filter_and_as_a_shader() {
         play.check(name, 3.6, 2.6);
         play.close();
     }
+}
+
+#[test]
+#[ignore = "long"]
+fn ring_pictures_have_the_color_override() {
+    let _g = lock();
+    let dir = Folder::new("color");
+    let clip = dir.clip("color.mov", H264);
+    let Some(mut play) = Play::new(&clip, None, plain) else {
+        return;
+    };
+    let before = play.seek(3.2);
+    let full = ColorOverrides {
+        range: Some("full"),
+        ..ColorOverrides::default()
+    };
+    play.start_ring(3.6);
+    // An override that comes during the ring shows at once, and no old copy shows after it.
+    play.open.player.set_color(&full);
+    play.open.surface.request_redraw();
+    play.update();
+    assert!(!play.open.player.ring_play(), "the copies are stale");
+    play.update_until("the ring again", |p| p.open.player.ring_play());
+    play.command(Cmd::Pause);
+    assert!(play.seek(3.2) != before, "the override changes the picture");
+    play.check("override", 3.6, 2.6);
+    play.close();
 }
 
 #[test]

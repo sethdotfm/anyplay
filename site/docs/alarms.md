@@ -24,6 +24,8 @@ Red is a warning. Amber is a caution. Gray is information.
 | Alarm | Level | Meaning | Clears |
 | --- | --- | --- | --- |
 | COLOR ASSUMED | Caution | One or more color tags are not set. The COLOR tab shows the value that the player selected | Next open |
+| COLOR TAG CONFLICT | Caution | The container and the bitstream have different color tags. The COLOR tab shows both values. See [Color](color.md#tags-that-disagree) | Next open |
+| COLOR OVERRIDE | Caution | You put a value over a color tag, so the picture is not as the file says. See [Color](color.md#put-a-value-over-a-tag) | AUTO, the X in the fact strip, or next open |
 | FRAMES MISSING IN FILE | Caution | ANALYZE found gaps in the video times: the recording has missing frames | Next open |
 | DECODE ERROR | Warning | A part of the video or audio did not decode. The file can be damaged | Next open |
 | ALPHA NOT DECODED | Caution | The header says that the video has alpha, but the decoder gave none. The picture shows opaque | Next open |

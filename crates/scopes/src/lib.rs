@@ -27,7 +27,7 @@ impl Matrix {
             .collect();
         match key.as_str() {
             "smpte170m" | "bt470bg" | "bt601" => Matrix::Bt601,
-            "bt2020nc" | "bt2020c" | "bt2020" => Matrix::Bt2020,
+            "bt2020nc" | "bt2020c" | "bt2020ncl" | "bt2020cl" | "bt2020" => Matrix::Bt2020,
             _ => Matrix::Bt709,
         }
     }

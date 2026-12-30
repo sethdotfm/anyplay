@@ -5,8 +5,8 @@ use anyplay_jobs::CancelToken;
 use anyplay_meters::graph::AudioTrack;
 use anyplay_meters::scan::{LoudnessScan, ScanError, ScanOutcome, ScanRequest, run_loudness_scan};
 use anyplay_probe::{
-    CaptionFormat, CropRect, Cue, MediaInfo, PacketScan, ProbeError, parse_bbox, read_cues,
-    scan_packets_range,
+    CaptionFormat, CropRect, Cue, MediaInfo, PacketScan, ProbeError, TagSources, parse_bbox,
+    read_cues, scan_packets_range,
 };
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -53,6 +53,15 @@ pub trait Tools: Send + Sync {
         _duration_s: Option<f64>,
         _cancel: &CancelToken,
     ) -> Result<Option<CropRect>, ProbeError> {
+        Ok(None)
+    }
+    /// The color tags of the container and of the first picture, apart. `Ok(None)` when nothing
+    /// says. The default starts nothing.
+    fn tag_sources(
+        &self,
+        _file: &Path,
+        _cancel: &CancelToken,
+    ) -> Result<Option<TagSources>, ProbeError> {
         Ok(None)
     }
     /// The cues of one caption track: `stream` in `file`, or the first one of a sidecar.
@@ -109,6 +118,19 @@ impl RealTools {
 impl Tools for RealTools {
     fn header(&self, file: &Path, cancel: &CancelToken) -> Result<MediaInfo, ProbeError> {
         anyplay_probe::probe_header_with(
+            self.ffprobe()?,
+            file,
+            anyplay_probe::HEADER_TIMEOUT,
+            cancel,
+        )
+    }
+
+    fn tag_sources(
+        &self,
+        file: &Path,
+        cancel: &CancelToken,
+    ) -> Result<Option<TagSources>, ProbeError> {
+        anyplay_probe::read_tag_sources(
             self.ffprobe()?,
             file,
             anyplay_probe::HEADER_TIMEOUT,
@@ -258,23 +280,46 @@ fn probe_reason(e: &ProbeError) -> String {
     }
 }
 
-/// The header probe, on its own thread so the picture does not wait for it.
-pub struct HeaderProbe {
-    rx: Receiver<Result<MediaInfo, ProbeError>>,
+/// A small read of the file on its own thread, so the picture does not wait for it.
+pub struct FileRead<T> {
+    rx: Receiver<Result<T, ProbeError>>,
     cancel: CancelToken,
     thread: Option<JoinHandle<()>>,
 }
 
+pub type HeaderProbe = FileRead<MediaInfo>;
+/// The second read of the color tags, for a file that can state them two times.
+pub type TagProbe = FileRead<Option<TagSources>>;
+
 impl HeaderProbe {
     pub fn start(tools: Arc<dyn Tools>, file: PathBuf, wake: Option<Wake>) -> Self {
+        Self::spawn("anyplay-header-probe", wake, move |c| {
+            tools.header(&file, c)
+        })
+    }
+}
+
+impl TagProbe {
+    pub fn start(tools: Arc<dyn Tools>, file: PathBuf, wake: Option<Wake>) -> Self {
+        Self::spawn("anyplay-tag-probe", wake, move |c| {
+            tools.tag_sources(&file, c)
+        })
+    }
+}
+
+impl<T: Send + 'static> FileRead<T> {
+    fn spawn(
+        name: &str,
+        wake: Option<Wake>,
+        read: impl FnOnce(&CancelToken) -> Result<T, ProbeError> + Send + 'static,
+    ) -> Self {
         let (tx, rx) = mpsc::channel();
         let cancel = CancelToken::new();
         let token = cancel.clone();
         let thread = std::thread::Builder::new()
-            .name("anyplay-header-probe".into())
+            .name(name.into())
             .spawn(move || {
-                let r = tools.header(&file, &token);
-                let _ = tx.send(r);
+                let _ = tx.send(read(&token));
                 if let Some(w) = wake {
                     w();
                 }
@@ -282,13 +327,15 @@ impl HeaderProbe {
             .ok();
         Self { rx, cancel, thread }
     }
+}
 
-    pub fn poll(&mut self) -> Option<Result<MediaInfo, ProbeError>> {
+impl<T> FileRead<T> {
+    pub fn poll(&mut self) -> Option<Result<T, ProbeError>> {
         self.rx.try_recv().ok()
     }
 }
 
-impl Drop for HeaderProbe {
+impl<T> Drop for FileRead<T> {
     fn drop(&mut self) {
         // The child dies on cancel, so the join is short.
         self.cancel.cancel();
