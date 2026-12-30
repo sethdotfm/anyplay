@@ -16,6 +16,7 @@ use crate::transport::{Cmd, TimeBase, TransportState, file_rate, snap_rate};
 use anyplay_capture::{Camera, Devices, ListError, Media, Mode, Pending, Permission, Requester};
 use anyplay_meters::range::{Gated, RangeLoudness, Span};
 use anyplay_player::live::{LiveError, LiveRequest, Permissions};
+use anyplay_player::ndi::Signal;
 use anyplay_player::video_info::{LiveRate, VideoReport};
 use anyplay_probe::{ColorField, ColorOverrides, MediaInfo, TagSources, start_timecode};
 use anyplay_stream::StreamSpec;
@@ -2240,7 +2241,12 @@ impl Session {
         let Some(ctx) = self.live.ndi.as_mut() else {
             return false;
         };
-        let mut changed = ctx.signal(now.status.signal, clock);
+        // With no picture on screen the clock does not run yet, so a return has no time.
+        let signal = match now.status.signal {
+            Signal::Running if !self.live.clock.is_running() => Signal::Connecting,
+            signal => signal,
+        };
+        let mut changed = ctx.signal(signal, clock);
         let format = now.status.format.filter(|f| ctx.format != Some(*f));
         if let Some(f) = format {
             ctx.format = Some(f);

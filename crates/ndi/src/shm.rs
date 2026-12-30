@@ -174,6 +174,18 @@ impl Drop for Mapping {
     }
 }
 
+/// Takes the name of an area away, for a helper that did not do it. The memory goes with the
+/// last mapping. Windows has nothing to take away: there an area goes with its last handle.
+pub fn remove(name: &str) {
+    #[cfg(unix)]
+    if let Ok(name) = std::ffi::CString::new(name) {
+        // SAFETY: `name` is NUL terminated. A name that is gone already is no matter.
+        unsafe { libc::shm_unlink(name.as_ptr()) };
+    }
+    #[cfg(windows)]
+    let _ = name;
+}
+
 /// Where the parts of an area are.
 #[derive(Clone, Copy, Debug)]
 struct Layout {

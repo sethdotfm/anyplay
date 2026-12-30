@@ -34,7 +34,6 @@ fn xtask_lists_subcommands() {
         "bench",
         "docs",
         "decklink-helper",
-        "ndi-helper",
         "package",
     ] {
         assert!(listed.contains(&name), "missing {name} in:\n{text}");

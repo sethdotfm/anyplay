@@ -195,6 +195,38 @@ fn a_lost_ndi_source_shows_no_signal_and_one_dropout() {
 }
 
 #[test]
+fn an_ndi_source_that_returns_in_another_format_is_one_dropout_on_the_source_clock() {
+    let (mut s, shared) = session();
+    open(&mut s, &shared);
+    shared.borrow_mut().now.timecode = Some(36_000.0);
+    s.poll();
+    shared.borrow_mut().now.status.signal = Signal::NoSignal;
+    s.poll();
+    shared.borrow_mut().now.status.changed = true;
+    s.poll();
+    assert_eq!(shared.borrow().requests.len(), 2);
+    // The new player has pictures from the source, and none of them is on screen yet.
+    shared.borrow_mut().now.status.changed = false;
+    shared.borrow_mut().now.status.signal = Signal::Running;
+    shared.borrow_mut().now.status.format = Some(format(1280));
+    shared.borrow_mut().now.timecode = None;
+    s.poll();
+    assert!(view_model(&mut s, false).no_decode);
+    let ndi = s.ndi().unwrap();
+    assert!(ndi.is_lost(), "no picture on screen yet");
+    shared.borrow_mut().events.push(PlayerEvent::FirstFrame);
+    shared.borrow_mut().now.timecode = Some(36_009.0);
+    s.poll();
+    assert!(!s.ndi().unwrap().is_lost());
+    assert_eq!(s.live_mode().unwrap().width, 1280);
+    let events = s.ndi().unwrap().events();
+    assert_eq!(events.len(), 1);
+    let (start, end) = (events[0].start, events[0].end.expect("it ended"));
+    assert!((36_000.0..36_001.0).contains(&start), "{start}");
+    assert!((36_009.0..36_010.0).contains(&end), "{end}");
+}
+
+#[test]
 fn a_new_ndi_format_makes_a_new_player() {
     let (mut s, shared) = session();
     open(&mut s, &shared);

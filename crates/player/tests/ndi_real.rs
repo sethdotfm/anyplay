@@ -3,6 +3,8 @@
 //! `ANYPLAY_NDI_SECONDS` sets how long (60). It prints counts, formats and delays, never a name,
 //! and keeps no picture.
 
+mod common;
+
 use anyplay_ndi_client::helper::Helper;
 use anyplay_player::live::{LiveRequest, Wanted};
 use anyplay_player::ndi::{NdiInput, options};
@@ -11,11 +13,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+const NAME: &str = "a_real_ndi_source_renders_and_keeps_up";
+
 #[test]
 #[ignore = "long"]
 fn a_real_ndi_source_renders_and_keeps_up() {
     let Some(program) = std::env::var_os("ANYPLAY_NDI_HELPER").map(PathBuf::from) else {
-        eprintln!("ANYPLAY_NDI_HELPER is not set: nothing checked");
+        common::skip(NAME, "ANYPLAY_NDI_HELPER is not set");
         return;
     };
     let seconds = std::env::var("ANYPLAY_NDI_SECONDS")
@@ -33,7 +37,7 @@ fn a_real_ndi_source_renders_and_keeps_up() {
         input.status().pictures > 0
     });
     let Some(source) = source else {
-        println!("no source sends pictures");
+        common::skip(NAME, "no source sends pictures");
         return;
     };
 
@@ -133,5 +137,6 @@ fn a_real_ndi_source_renders_and_keeps_up() {
     core.destroy().ok();
     drop(input);
     println!("close took {:?}", closing.elapsed());
+    assert!(changed > 1, "{changed} different pictures rendered");
     assert_eq!(anyplay_jobs::live_children(), 0);
 }

@@ -5,13 +5,27 @@
 use anyplay_ndi_client::helper::Helper;
 use anyplay_ndi_client::protocol::{Bandwidth, Message};
 use anyplay_ndi_client::shm::{FLAG_ALPHA, Ring};
+use std::io::Write;
 use std::time::{Duration, Instant};
+
+/// Records a skip for the job summary of `cargo xtask test-long`.
+fn skip(reason: &str) {
+    let line = format!("real_ndi_helper_receives_from_the_network: {reason}");
+    eprintln!("skipped {line}");
+    if let Some(path) = std::env::var_os("ANYPLAY_SKIP_FILE") {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path);
+        let _ = file.and_then(|mut f| f.write_all(format!("{line}\n").as_bytes()));
+    }
+}
 
 #[test]
 #[ignore = "long"]
 fn real_ndi_helper_receives_from_the_network() {
     let Some(program) = std::env::var_os("ANYPLAY_NDI_HELPER") else {
-        eprintln!("ANYPLAY_NDI_HELPER is not set: nothing checked");
+        skip("ANYPLAY_NDI_HELPER is not set");
         return;
     };
     let wait = Duration::from_secs(10);
@@ -19,6 +33,7 @@ fn real_ndi_helper_receives_from_the_network() {
     println!("runtime loaded: {}", h.runtime());
     let sources = h.list_sources(wait).expect("list");
     println!("sources found: {}", sources.len());
+    let mut received = 0;
     for (i, source) in sources.iter().enumerate() {
         let begun = Instant::now();
         let (shm, format) = match h.open(&source.name, Bandwidth::Highest, Duration::from_secs(5)) {
@@ -54,6 +69,7 @@ fn real_ndi_helper_receives_from_the_network() {
                 last_tc = slot.timecode;
             }
         }
+        received += u32::from(slots > 0);
         let seconds = started.elapsed().as_secs_f64();
         println!(
             "source {i}: {slots} pictures in {seconds:.1} s, {not_black} not black, {alpha} with alpha, \
@@ -73,5 +89,8 @@ fn real_ndi_helper_receives_from_the_network() {
                 (tc / 10_000_000 - now).abs() < 86_400
             }
         );
+    }
+    if received == 0 {
+        skip("no source sent a picture");
     }
 }

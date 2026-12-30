@@ -29,6 +29,8 @@ PLAYER DROPPED FRAMES means that this computer was too slow. The file is not at 
 - Copy the file from the network share to a local drive.
 - Wait for ANALYZE to finish, or cancel it.
 
+For an NDI source HARDWARE DECODE does not help. Close other apps, or select a smaller size at the sender.
+
 FRAMES MISSING IN FILE is different: the file itself has gaps.
 
 ## No sound

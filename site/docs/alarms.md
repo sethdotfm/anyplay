@@ -47,7 +47,7 @@ PLAYER DROPPED FRAMES can also show TURN ON HARDWARE DECODE, or DECODE IS SLOW w
 
 | Alarm | Level | Meaning |
 | --- | --- | --- |
-| NO SIGNAL | Warning | A network stream stopped. AnyPlay connects again. The entry shows the start and the end of the gap |
+| NO SIGNAL | Warning | A network stream or an [NDI source](cameras.md#ndi) stopped. AnyPlay connects again. The entry shows the start and the end of the gap |
 | CANNOT OPEN mode | Warning | The camera did not open in this mode. The audio input continues |
 | CAMERA DISCONNECTED | Warning | The camera stopped. Open it again |
 | NO CAMERA PERMISSION | Warning | The system does not let AnyPlay use the camera |

@@ -1,6 +1,7 @@
 //! An NDI source in the real player, with the fake helper of `crates/ndi` in place of the
 //! network. Long: it needs libmpv, and the fake helper that `cargo test --workspace` builds.
 
+use anyplay_app::audio::AudioCmd;
 use anyplay_app::mpv_player::MpvPlayer;
 use anyplay_app::session::{Player, PlayerEvent};
 use anyplay_player::live::{LiveRequest, Wanted};
@@ -99,7 +100,9 @@ fn an_ndi_source_gives_picture_audio_and_timecode_and_close_frees_all() {
     });
     let level = o.player.audio().unwrap().channels[1].bar_db;
     assert!((-22.0..=-18.0).contains(&level), "{level} dBFS");
-    let report = o.player.video_report().expect("a report");
+    // mpv tells the size and the format of the picture one after the other.
+    o.until("a report", |p| p.video_report().is_some());
+    let report = o.player.video_report().unwrap();
     assert_eq!((report.width, report.height), (64, 36));
     assert_eq!(o.player.frame_rate(), Some(25.0));
     // The fake starts at 10:00:00:00, and the clock runs with its pictures.
@@ -133,6 +136,61 @@ fn an_ndi_source_that_leaves_and_returns_stays_in_one_stream() {
         now.status.signal == Signal::Running && now.timecode.is_some_and(|t| t > lost + 0.5)
     });
     assert!(!o.player.ndi().unwrap().status.changed);
+    o.close();
+}
+
+#[test]
+#[ignore = "long"]
+fn an_ndi_source_that_restarts_plays_on_with_its_new_timecode() {
+    let _serial = serial();
+    let mut o = Open::new("(Restart)", true);
+    let near = |p: &mut MpvPlayer, from: f64| {
+        let tc = p.ndi().and_then(|n| n.timecode);
+        tc.is_some_and(|t| (from..from + 60.0).contains(&t))
+    };
+    o.until("the first timecode", |p| near(p, 36_000.0));
+    o.until("the timecode of the restart", |p| near(p, 0.0));
+    o.close();
+}
+
+#[test]
+#[ignore = "long"]
+fn an_ndi_helper_that_crashes_is_replaced_and_the_picture_goes_on() {
+    let _serial = serial();
+    let children = anyplay_jobs::live_children();
+    let tag = format!("player-{}", std::process::id());
+    let marker = std::env::temp_dir().join(format!("anyplay-fake-ndi-{tag}"));
+    let _ = std::fs::remove_file(&marker);
+    let mut o = Open::new(&format!("(Once {tag})"), true);
+    o.until("a picture", |p| p.picture().is_some());
+    o.until("the second helper", |p| {
+        p.ndi().unwrap().status.helpers == 2
+    });
+    // The fake counts from the start again, so a picture of the second helper is an early one.
+    o.until("an early timecode", |p| {
+        let now = p.ndi().unwrap();
+        now.status.signal == Signal::Running && now.timecode.is_some_and(|t| t < 36_000.8)
+    });
+    o.until("the timecode moves", |p| {
+        p.ndi().unwrap().timecode.is_some_and(|t| t > 36_002.0)
+    });
+    let _ = std::fs::remove_file(&marker);
+    o.close();
+    assert_eq!(anyplay_jobs::live_children(), children);
+}
+
+#[test]
+#[ignore = "long"]
+fn ndi_pictures_that_anyplay_lost_count_as_dropped_frames() {
+    let _serial = serial();
+    let mut o = Open::new("(Overrun)", true);
+    o.until("a picture", |p| p.picture().is_some());
+    let before = o.player.dropped_frames();
+    o.until("the drops", |p| p.dropped_frames() >= before + 4);
+    let skipped = o.player.ndi().unwrap().status.skipped;
+    assert!(o.player.dropped_frames() >= skipped);
+    o.player.audio_command(AudioCmd::Reset);
+    assert_eq!(o.player.dropped_frames(), 0);
     o.close();
 }
 
@@ -190,7 +248,9 @@ fn an_ndi_source_with_alpha_gives_a_picture() {
     let _serial = serial();
     let mut o = Open::new("(Alpha)", true);
     o.until("a picture", |p| p.picture().is_some());
-    let report = o.player.video_report().expect("a report");
+    // mpv tells the size and the format of the picture one after the other.
+    o.until("a report", |p| p.video_report().is_some());
+    let report = o.player.video_report().unwrap();
     assert_eq!((report.width, report.height), (64, 36));
     assert!(
         report.pixel_format.as_deref() == Some("bgra"),

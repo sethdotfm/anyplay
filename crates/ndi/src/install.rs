@@ -1,6 +1,9 @@
 //! Install and removal of the NDI helper, by the rules of the DeckLink plugin (ADR 0013):
 //! nothing runs until the operator checks INSTALL NDI PLUGIN, and a new `Plugin` only reads the
 //! disk. The download, the checksum file and the state are the DeckLink plugin's.
+//!
+//! An operator can also put a helper in the folder by hand. AnyPlay runs it, and never removes or
+//! replaces it: only a file that is still the one that AnyPlay installed goes.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -10,14 +13,17 @@ use std::sync::{Arc, Mutex};
 pub use anyplay_decklink_client::install::HttpsFetch;
 pub use anyplay_decklink_client::install::{Fetch, FetchError, PluginState, sha256_hex};
 
-/// The release that this AnyPlay build downloads from.
-const RELEASE_BASE: &str = "https://github.com/sethdotfm/anyplay/releases/download";
-/// The helper version that this AnyPlay build asks for. It follows the protocol major.
-pub const HELPER_VERSION: &str = "1.0.0";
+/// The release that this AnyPlay build downloads from. None exists yet.
+const RELEASE_BASE: &str = "https://github.com/sethdotfm/anyplay-ndi/releases/download";
+/// The helper version that this AnyPlay build asks for. It follows the protocol version.
+pub const HELPER_VERSION: &str = "1.1.0";
 /// Larger than any helper with its NDI runtime. A bigger download is a wrong file.
 const MAX_HELPER_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_SUM_BYTES: u64 = 1024;
+/// The version, and on the next line the SHA-256 of the helper when AnyPlay installed it.
 const MANIFEST: &str = "installed.txt";
+const BY_HAND: &str =
+    "AnyPlay did not install the plugin that is there, so AnyPlay does not change it.";
 
 /// Which helper to download: a version and a platform.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,7 +60,7 @@ impl Release {
     }
 
     pub fn asset_url(&self) -> String {
-        format!("{RELEASE_BASE}/ndi-v{}/{}", self.version, self.asset_name())
+        format!("{RELEASE_BASE}/v{}/{}", self.version, self.asset_name())
     }
 
     /// The SHA-256 published next to the asset.
@@ -140,17 +146,42 @@ impl Plugin {
         });
     }
 
+    fn exe(&self) -> PathBuf {
+        self.dir.join(self.release.asset_name())
+    }
+
+    /// Line `n` of the manifest, when it says something.
+    fn manifest(&self, n: usize) -> Option<String> {
+        let text = std::fs::read_to_string(self.dir.join(MANIFEST)).ok()?;
+        let line = text.lines().nth(n)?.trim().to_owned();
+        (!line.is_empty()).then_some(line)
+    }
+
+    /// Empty for a helper that was put there by hand with no version.
     fn installed_version(&self) -> Option<String> {
-        let version = std::fs::read_to_string(self.dir.join(MANIFEST)).ok()?;
-        let version = version.lines().next()?.trim().to_owned();
-        let exe = self.dir.join(self.release.asset_name());
-        (exe.is_file() && !version.is_empty()).then_some(version)
+        self.exe()
+            .is_file()
+            .then(|| self.manifest(0).unwrap_or_default())
     }
 
     /// Where the helper program is, when it is installed.
     pub fn helper_path(&self) -> Option<PathBuf> {
-        self.installed_version()?;
-        Some(self.dir.join(self.release.asset_name()))
+        Some(self.exe()).filter(|p| p.is_file())
+    }
+
+    /// True for a helper that AnyPlay did not install. It reads no more than the manifest, so the
+    /// settings can ask for each frame. A removal also compares the file.
+    pub fn by_hand(&self) -> bool {
+        self.helper_path().is_some() && self.manifest(1).is_none()
+    }
+
+    /// True when there is no helper, or the one that AnyPlay installed.
+    fn may_change(&self) -> std::io::Result<bool> {
+        match std::fs::read(self.exe()) {
+            Ok(body) => Ok(self.manifest(1) == Some(sha256_hex(&body))),
+            Err(_) if !self.exe().exists() => Ok(true),
+            Err(e) => Err(e),
+        }
     }
 
     /// The box in the settings. Checked installs, unchecked removes. Blocks until it is done, so
@@ -169,15 +200,32 @@ impl Plugin {
     }
 
     fn remove(&self) {
-        match std::fs::remove_dir_all(&self.dir) {
-            Ok(()) => self.set(PluginState::NotInstalled),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                self.set(PluginState::NotInstalled)
-            }
-            Err(e) => self.set(PluginState::Failed {
+        self.set(match self.remove_files() {
+            Ok(true) => PluginState::NotInstalled,
+            Ok(false) => PluginState::Failed {
+                reason: BY_HAND.into(),
+            },
+            Err(e) => PluginState::Failed {
                 reason: format!("The plugin could not be removed: {e}"),
-            }),
+            },
+        });
+    }
+
+    /// Removes what AnyPlay installed and nothing else in the folder. False when the helper is
+    /// not from AnyPlay.
+    fn remove_files(&self) -> std::io::Result<bool> {
+        if !self.may_change()? {
+            return Ok(false);
         }
+        for path in [self.exe(), self.dir.join(MANIFEST)] {
+            match std::fs::remove_file(path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        // It stays when it has other files.
+        let _ = std::fs::remove_dir(&self.dir);
+        Ok(true)
     }
 
     fn install(&self) {
@@ -191,6 +239,12 @@ impl Plugin {
     }
 
     fn download_and_place(&self) -> Result<(), String> {
+        if !self
+            .may_change()
+            .map_err(|e| format!("The plugin could not be read: {e}"))?
+        {
+            return Err(BY_HAND.into());
+        }
         let sum_text = self
             .fetch
             .get(&self.release.checksum_url(), MAX_SUM_BYTES)
@@ -207,8 +261,8 @@ impl Plugin {
         // Build in a sibling folder, then rename, so a half install never sits under the real name.
         let staging = staging_dir(&self.dir);
         let result = self.place(&staging, &body);
+        let _ = std::fs::remove_dir_all(&staging);
         if result.is_err() {
-            let _ = std::fs::remove_dir_all(&staging);
             // Remove an empty plugins folder that this install created.
             if let Some(parent) = self.dir.parent() {
                 let _ = std::fs::remove_dir(parent);
@@ -225,10 +279,12 @@ impl Plugin {
         make_executable(&exe)?;
         std::fs::write(
             staging.join(MANIFEST),
-            format!("{}\n", self.release.version()),
+            format!("{}\n{}\n", self.release.version(), sha256_hex(body)),
         )?;
-        let _ = std::fs::remove_dir_all(&self.dir);
-        std::fs::rename(staging, &self.dir)
+        std::fs::create_dir_all(&self.dir)?;
+        // The helper is the last one, so what runs is always whole and known.
+        std::fs::rename(staging.join(MANIFEST), self.dir.join(MANIFEST))?;
+        std::fs::rename(exe, self.exe())
     }
 }
 

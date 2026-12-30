@@ -1,5 +1,7 @@
 # 123 Receive NDI sources
 
+The helper has since moved to `sethdotfm/anyplay-ndi`, so `helpers/ndi/`, `cargo xtask ndi-helper` and the CI job below are gone, and the release is on that repository. ADR 0013 has what is true now.
+
 ## Goal
 
 The operator checks INSTALL NDI PLUGIN in the settings, and the NDI sources on the network then show up in OPEN CAMERA, grouped by computer. A source opens like a camera, with its audio and its NDI timecode as the live clock.
