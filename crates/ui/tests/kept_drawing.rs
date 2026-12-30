@@ -88,7 +88,7 @@ fn a_moved_or_resized_panel_draws_as_new() {
         ("alarms right", &side(Unit::Alarms, DockSide::Right)),
         ("alarms left", &side(Unit::Alarms, DockSide::Left)),
         ("left wide", &wide(DockSide::Left, 330.0)),
-        ("timeline top", &side(Unit::Timeline, DockSide::Top)),
+        ("timeline top", &side(Unit::Playback, DockSide::Top)),
         ("audio left", &side(AUDIO, DockSide::Left)),
         ("audio floats", &|w| {
             assert!(w.send_away(AUDIO, Place::Floating(None)));

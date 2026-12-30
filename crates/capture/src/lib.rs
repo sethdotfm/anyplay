@@ -30,6 +30,8 @@ pub struct Mode {
     pub width: u32,
     pub height: u32,
     pub fps: f64,
+    /// `None` when the device reports no format that FFmpeg takes by name.
+    pub format: Option<url::PixelFormat>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -54,6 +56,8 @@ pub struct Devices {
     pub audio_inputs: Vec<AudioInput>,
     pub camera_permission: Permission,
     pub audio_permission: Permission,
+    /// `unique_id` of each camera that another application holds. macOS only.
+    pub busy: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -135,7 +139,12 @@ mod tests {
     use super::*;
 
     fn mode(width: u32, height: u32, fps: f64) -> Mode {
-        Mode { width, height, fps }
+        Mode {
+            width,
+            height,
+            fps,
+            format: None,
+        }
     }
 
     #[test]
@@ -152,6 +161,7 @@ mod tests {
             }],
             camera_permission: Permission::NotDetermined,
             audio_permission: Permission::Granted,
+            busy: Vec::new(),
         };
         assert_eq!(devices.clone(), devices);
         assert_eq!(ListError::TimedOut.to_string(), "device list timed out");

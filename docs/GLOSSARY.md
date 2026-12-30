@@ -33,6 +33,9 @@ _Avoid_: Instance, tab
 A UVC video device that the computer sees.
 _Avoid_: Webcam, capture device, video input
 
+**Source**:
+Anything that live mode opens: a camera, a card input or an NDI source. The CAMERA panel calls its picker DEVICE.
+
 **Audio input**:
 A UAC audio device that the computer sees.
 _Avoid_: Microphone, sound card
@@ -198,6 +201,13 @@ To move the playhead by one video frame.
 **Shuttle**:
 To play forward or backward at a speed that the operator selects with J and L.
 
+**Seek chain**:
+A backward play in which each picture is an exact seek that follows the playhead.
+
+**Picture ring**:
+The kept pictures of a run of frames that a backward play shows in reverse.
+_Avoid_: Frame cache, reverse buffer
+
 **Playhead**:
 The position in the file that the window shows.
 
@@ -232,6 +242,14 @@ A short tag on the picture or next to a value that names a state.
 The row under the top bar that shows the facts from the header probe that decide accept or reject: codec, frame size, frame rate, scan, color, audio, duration and bit rate.
 _Avoid_: Info bar, badges
 
+**Override**:
+A value that the operator puts over a color tag for the open source. It changes the picture, not the file. AUTO takes it off.
+_Avoid_: Force, correction
+
+**Tag conflict**:
+A color tag that the container and the bitstream state differently.
+_Avoid_: Mismatch
+
 **Range**:
 The part of the file between the IN point and the OUT point. The operator sets it on the timeline. It is not written to the file and not read from it.
 _Avoid_: Selection, region, clip
@@ -251,8 +269,12 @@ _Avoid_: Warning text, missing value
 ## Workspace
 
 **Unit**:
-A part of the main window that the operator can move: the alarms, the timeline, the meters, the loudness cells, and each tab.
+A part of the main window that the operator can move: the alarms, PLAYBACK, the meters, the loudness cells, and each tab.
 _Avoid_: Panel (in the UI), pane, widget
+
+**PLAYBACK**:
+The unit with the timeline (the input bar in live mode) and the transport band. It docks at the top or the bottom of the picture and always shows.
+_Avoid_: Transport unit, control bar
 
 **Workspace**:
 Where each unit is: docked, floating or hidden, with the sizes.

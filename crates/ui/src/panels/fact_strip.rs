@@ -86,6 +86,13 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
         // Tags stack from the right end of the caption row. A tag that would reach the caption
         // is left out, unless it is a caution or SLOW word, which the operator must see.
         let mut tag_right = right;
+        // The OVERRIDE tag has an X at its right: one press gives the tags of the file back.
+        let auto = (enabled && cell.tags.iter().any(|t| t.text == labels::OVERRIDE))
+            .then(|| auto_rect(cell_rect));
+        if let Some(x) = auto {
+            color_auto(ui, cx, x);
+            tag_right = x.left();
+        }
         let mut first = true;
         let mut cc_tag = None;
         for tag in cell.tags.iter().rev() {
@@ -198,6 +205,45 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
             cx.actions.push(Action::ShowTab(tab));
         }
     }
+}
+
+/// The X of the COLOR cell: the glyph box of a button in the top right corner.
+pub fn auto_rect(cell: Rect) -> Rect {
+    let side = theme::BUTTON_GLYPH_BOX;
+    Rect::from_min_size(
+        pos2(cell.right() - theme::SPACE_2 - side, cell.top()),
+        vec2(side, side),
+    )
+}
+
+fn color_auto(ui: &mut Ui, cx: &mut Cx, rect: Rect) {
+    let response = ui.interact(rect, ui.scope_id().with("color_auto"), Sense::click());
+    response
+        .widget_info(|| WidgetInfo::labeled(Role::Button, true, labels::ALL_COLOR_TAGS_TO_AUTO));
+    let color = if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        theme::now().text
+    } else {
+        theme::now().status_warn
+    };
+    let icon = Rect::from_center_size(rect.center(), vec2(1.0, 1.0) * theme::TIMELINE_RESET_ICON);
+    let stroke = Stroke::new(theme::STROKE_THICK, color);
+    ui.painter()
+        .line_segment([icon.left_top(), icon.right_bottom()], stroke);
+    ui.painter()
+        .line_segment([icon.left_bottom(), icon.right_top()], stroke);
+    if response.has_focus() {
+        focus_ring(ui, rect);
+    }
+    // On the press, as for the cell under it.
+    let pressed = response.hovered()
+        && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary))
+        || response.has_focus()
+            && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
+    if pressed {
+        cx.actions.push(Action::ColorAuto);
+    }
+    response.on_hover_text(labels::ALL_COLOR_TAGS_TO_AUTO);
 }
 
 /// The AUDIO TRACK list row of the active track, for the AUDIO cell of a file with two or more tracks.

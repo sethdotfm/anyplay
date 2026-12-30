@@ -73,6 +73,7 @@ dependencies = [
  "anyplay-capture",
  "anyplay-jobs",
  "anyplay-meters",
+ "anyplay-ndi-client",
  "anyplay-photo",
  "anyplay-player",
  "anyplay-probe",
@@ -83,6 +84,7 @@ dependencies = [
  "eframe",
  "libc",
  "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "rfd",
  "serde_json",
@@ -151,9 +153,11 @@ dependencies = [
  "anyplay-decklink-client",
  "anyplay-jobs",
  "anyplay-probe",
+ "libc",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -168,7 +172,9 @@ name = "anyplay-player"
 version = "0.2.0-rc.3"
 dependencies = [
  "anyplay-capture",
+ "anyplay-jobs",
  "anyplay-meters",
+ "anyplay-ndi-client",
  "anyplay-photo",
  "anyplay-probe",
  "anyplay-stream",
@@ -3924,7 +3930,6 @@ name = "xtask"
 version = "0.2.0-rc.3"
 dependencies = [
  "anyplay-decklink-client",
- "anyplay-ndi-client",
  "png",
  "serde",
  "serde_json",

@@ -11,8 +11,8 @@
 
 use crate::docs;
 use crate::package::{
-    dir_size, open_with_extensions, run_checked, run_output, size_verdict, summary, target_dir,
-    version, workspace_root, write_notices,
+    BUILD_ARGS, dir_size, open_with_extensions, run_checked, run_output, size_verdict, summary,
+    target_dir, version, workspace_root, write_notices,
 };
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -143,7 +143,7 @@ fn build_release(deps: &Path) -> Result<PathBuf, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     run_checked(
         Command::new(cargo)
-            .args(["build", "--release", "-p", "anyplay"])
+            .args(BUILD_ARGS)
             .envs(build_env(deps))
             .current_dir(workspace_root()),
     )?;

@@ -18,6 +18,11 @@ AnyPlay is a lightweight desktop player that an operator uses to verify recorded
 | `crates/meters` | `anyplay-meters` | Audio tap parser, meter model, filter graph strings, tap reader, loudness scan |
 | `crates/jobs` | `anyplay-jobs` | Child process guard and the cancellable job runner |
 | `crates/player` | `anyplay-player` | libmpv wrapper: core lifecycle, render context, transport, live open |
+| `crates/scopes` | `anyplay-scopes` | Scope math: waveform, parade, vectorscope and histogram bins, false color and peaking |
+| `crates/stream` | `anyplay-stream` | Network stream URLs, passphrase masking, stream measures. No native library |
+| `crates/decklink` | `anyplay-decklink-client` | Client side of the DeckLink helper program (ADR 0013) |
+| `crates/ndi` | `anyplay-ndi-client` | Client side of the NDI helper program |
+| `crates/aja` | `anyplay-aja` | AJA cards through the NTV2 SDK, and the C shim in `shim/` |
 | `crates/capture` | `anyplay-capture` | Camera and audio input enumeration, device URL builder |
 | `crates/photo` | `anyplay-photo` | Photo kind, LibRaw and libheif develop, photo facts, EXIF reader |
 | `crates/ui` | `anyplay-ui` | egui widgets and panels. Takes a view model, returns actions. No libmpv dependency |
@@ -32,7 +37,8 @@ A ticket names the files it owns. Edit only those files. If you need a change in
 ## Commands
 
 ```
-cargo xtask deps              # fetch or build the pinned FFmpeg and libmpv into target/deps
+cargo check                   # first after a change of a dependency: cargo xtask stops on a wrong Cargo.lock
+cargo xtask deps              # fetch or build the pinned FFmpeg and libmpv into target/deps. Not on Windows (deps/build-windows.sh on macOS or Linux)
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace        # fast group: unit tests and egui_kittest tests, no media, under 60 s
@@ -57,7 +63,7 @@ cargo xtask package           # .app on macOS, zip on Windows
 
 - On open, run the header probe only. Work that reads the whole file is a job that the operator starts.
 - Every child process goes through `anyplay-jobs`, so close kills it. The one exception is the new window (`crates/app/src/spawn.rs`): it is a peer process that must outlive this one (ADR 0007).
-- Close frees everything: the mpv core, child processes, file handles, the tap pipe. `release_loop` in ticket 049 enforces this.
+- Close frees everything: the mpv core, child processes, file handles, the tap sockets. `release_loop` in ticket 049 enforces this.
 - A new dependency needs a reason in the commit message and a check of its effect on the package size.
 
 ## UI text and colour

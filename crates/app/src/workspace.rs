@@ -1,5 +1,6 @@
 //! The workspace in the settings file, and the check for a floating window whose monitor is gone.
 
+use anyplay_scopes::ScopeKind;
 use anyplay_ui::model::Tab;
 use anyplay_ui::shell::ViewState;
 use anyplay_ui::workspace::{Away, DockSide, Group, Home, Place, Unit, Workspace};
@@ -11,7 +12,8 @@ use std::time::{Duration, Instant};
 fn unit_word(unit: Unit) -> &'static str {
     match unit {
         Unit::Alarms => "alarms",
-        Unit::Timeline => "timeline",
+        // The word from before the transport was part of the unit.
+        Unit::Playback => "timeline",
         Unit::Meters => "meters",
         Unit::Loudness => "loudness",
         Unit::Tab(Tab::File) => "file",
@@ -21,6 +23,10 @@ fn unit_word(unit: Unit) -> &'static str {
         Unit::Tab(Tab::Metadata) => "metadata",
         Unit::Tab(Tab::Scopes) => "scopes",
         Unit::Tab(Tab::Captions) => "captions",
+        Unit::Scope(ScopeKind::Waveform) => "waveform",
+        Unit::Scope(ScopeKind::Parade) => "parade",
+        Unit::Scope(ScopeKind::Vectorscope) => "vector",
+        Unit::Scope(ScopeKind::Histogram) => "histogram",
     }
 }
 

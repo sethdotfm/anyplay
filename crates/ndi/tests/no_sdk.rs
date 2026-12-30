@@ -50,23 +50,10 @@ fn main_build_needs_no_ndi_sdk() {
                 "{rel} needs the NDI SDK"
             );
         }
-        // Only the helper source, its xtask target, the CI job and the docs name the variable or
-        // the header.
+        // The helper has its own repository, so only the docs name the variable or the header.
         if body.contains("NDI_SDK_DIR") || body.contains("Processing.NDI") {
-            let allowed = rel.starts_with("helpers/ndi/")
-                || rel == "xtask/src/ndi.rs"
-                || rel == "xtask/src/main.rs"
-                || rel == ".github/workflows/ndi-helper.yml"
-                || rel.starts_with("docs/")
-                || rel == "crates/ndi/tests/no_sdk.rs";
+            let allowed = rel.starts_with("docs/") || rel == "crates/ndi/tests/no_sdk.rs";
             assert!(allowed, "{rel} names the NDI SDK");
         }
     }
-    // The helper job only builds with the SDK, and the release upload stays off.
-    let job = std::fs::read_to_string(root.join(".github/workflows/ndi-helper.yml")).unwrap();
-    assert!(job.contains("NDI_SDK_DIR"));
-    assert!(
-        job.contains("if: ${{ false &&"),
-        "the release upload must stay disabled"
-    );
 }

@@ -7,7 +7,7 @@ use crate::labels;
 use crate::model::{EventKind, Session, Tab, ViewModel};
 use crate::panels::{
     alpha_view, drop_overlay, error_text, fact_strip, guides, meters, picture, scope_overlay,
-    shortcuts, timeline, top_bar, transport,
+    shortcuts, source_panel, timeline, top_bar, transport, view_aids,
 };
 use crate::theme;
 use crate::widgets::button::{Button, Icon, Size};
@@ -55,6 +55,8 @@ pub struct ViewState {
     pub open_menu: bool,
     /// The caption selector in the top bar.
     pub caption_menu: bool,
+    /// The open menu of the COLOR tab.
+    pub color_menu: Option<crate::model::ColorTag>,
     /// The ANALYZE menu in the top bar.
     pub analyze_menu: bool,
     /// The event that the panels outline and fill this frame. It is last frame's `hovering_event`,
@@ -67,8 +69,8 @@ pub struct ViewState {
     pub scrub: Option<Scrub>,
     /// Last pointer position the model gave during a drag, kept because the hover has ended when the drop arrives.
     pub drop_pointer: Option<Pos2>,
-    /// The open selector of the live input bar.
-    pub live_open: Option<LiveSelector>,
+    /// The CAMERA panel.
+    pub source: crate::panels::source_panel::SourceForm,
     /// The SETTINGS panel under the top bar.
     pub settings_open: bool,
     /// The AUDIO OUTPUT list in the SETTINGS panel.
@@ -83,12 +85,12 @@ pub struct ViewState {
     pub portable_help_open: bool,
     /// The REPLACE list of the LUT row.
     pub lut_replace_open: bool,
+    /// The factory LUT list of the LUT row.
+    pub lut_more_open: bool,
     /// The shortcuts panel.
     pub shortcuts_open: bool,
-    /// A press on the speed button is held.
-    pub speed_drag: Option<SpeedDrag>,
-    /// Time (egui seconds) of a click on the speed button that waits for the double-click time.
-    pub speed_click: Option<f64>,
+    /// The AUDIO TRACK list.
+    pub audio_track_open: bool,
     /// Pixels, as the operator dragged it. `None` is the default width. The window clamps it.
     pub right_width: Option<f32>,
     /// Zoom and pan of the picture. Back to fit when a file opens.
@@ -204,26 +206,6 @@ pub fn clamp_right_width(width: f32, window_width: f32) -> f32 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SpeedDrag {
-    pub origin: Pos2,
-    /// Speed when the press started. The drag snaps it onto the 0.25x steps.
-    pub from: f32,
-    /// Travel passed the threshold, so the release is not a click.
-    pub dragging: bool,
-    /// Last speed sent, so that one step is sent once.
-    pub sent: f32,
-    /// The press closed the menu or reset the speed, so its release is not a click.
-    pub consumed: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LiveSelector {
-    Video,
-    Mode,
-    Audio,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scrub {
     pub last: f64,
     pub moved: bool,
@@ -308,14 +290,31 @@ pub struct Output {
     pub scope_overlay: Option<Rect>,
     /// A scope is on screen, so `app` must bin the displayed frame. False means no frame is read.
     pub scopes_wanted: bool,
+    /// The scopes on screen, the only ones to bin, in the order of the name row.
+    pub scope_kinds: Vec<anyplay_scopes::ScopeKind>,
 }
 
-/// Whether the SCOPES tab or the overlay shows a scope. A hidden overlay reads no frame, and
-/// fullscreen has no tabs, only units in their own window.
-pub fn scopes_wanted(vm: &ViewModel, view: &ViewState) -> bool {
+/// The scopes that the SCOPES tab, a place of their own or the overlay shows. A hidden overlay
+/// reads no frame, and fullscreen has no docked units, only those in their own window.
+pub fn scope_kinds(vm: &ViewModel, view: &ViewState) -> Vec<anyplay_scopes::ScopeKind> {
+    if !scope_overlay::has_picture(vm) {
+        return Vec::new();
+    }
     let fullscreen = vm.fullscreen && vm.session != Session::Empty;
-    scope_overlay::has_picture(vm)
-        && (view.shows(Unit::Tab(Tab::Scopes), fullscreen) || scope_overlay::overlay_shows(vm))
+    let tab = view.shows(Unit::Tab(Tab::Scopes), fullscreen);
+    let overlay = scope_overlay::overlay_shows(vm);
+    anyplay_scopes::ScopeKind::ALL
+        .into_iter()
+        .filter(|k| {
+            let on = vm.scopes.is_on(*k);
+            let own = !view.workspace.in_scopes_tab(*k) && view.shows(Unit::Scope(*k), fullscreen);
+            own || on && (overlay || tab && view.workspace.in_scopes_tab(*k))
+        })
+        .collect()
+}
+
+pub fn scopes_wanted(vm: &ViewModel, view: &ViewState) -> bool {
+    !scope_kinds(vm, view).is_empty()
 }
 
 #[derive(Default)]
@@ -483,10 +482,17 @@ fn float_units(ui: &mut Ui, cx: &mut Cx) {
 }
 
 /// The one Escape rule: closes the topmost open layer and nothing else. Top to bottom: the
-/// timecode field of a cap, the shortcuts panel, the ANALYZE menu, the OPEN menu, the caption selector, the lists inside the settings panel, the
-/// settings panel. Returns whether it closed one.
+/// timecode field of a cap, a menu of the COLOR tab, the shortcuts panel, the ANALYZE menu, the
+/// OPEN menu, the caption selector, the lists inside the settings panel, the settings panel, the
+/// AUDIO TRACK list. Returns whether it closed one.
 pub fn close_topmost(view: &mut ViewState) -> bool {
     if view.cap_field.take().is_some() {
+        return true;
+    }
+    if view.color_menu.take().is_some() {
+        return true;
+    }
+    if view.source.escape() {
         return true;
     }
     let layers = [
@@ -499,7 +505,9 @@ pub fn close_topmost(view: &mut ViewState) -> bool {
         &mut view.loudness_target_open,
         &mut view.lut_menu_open,
         &mut view.lut_replace_open,
+        &mut view.lut_more_open,
         &mut view.settings_open,
+        &mut view.audio_track_open,
     ];
     layers
         .into_iter()
@@ -518,6 +526,8 @@ impl Shell {
             actions.push(Action::WorkspaceChanged);
         }
         let fullscreen = vm.fullscreen && vm.session != Session::Empty;
+        // Its tab can go away with the list open.
+        self.view.audio_track_open &= self.view.shows(Unit::Tab(Tab::Audio), fullscreen);
         let enter = menu::presence(ui.ctx(), motion_id(Motion::Enter), fullscreen);
         if fullscreen {
             return self.show_fullscreen(ui, vm, enter, actions);
@@ -588,27 +598,18 @@ impl Shell {
             picture::show(&mut picture, &mut cx, regions.picture);
             alpha_view::show(&mut picture, &mut cx, regions.picture);
             guides::show(&mut picture, &mut cx, regions.picture);
+            view_aids::show(&mut picture, &mut cx, regions.picture);
             scope_overlay::show(&mut picture, &mut cx, regions.picture);
         }
 
         // The other regions are disabled in the Empty state and keep their place.
 
-        // PANEL: alarm_sidebar, meters, loudness, tabs, timeline
+        // PANEL: alarm_sidebar, meters, loudness, tabs, timeline, transport
         // The order counts: at a fractional scale the fill of a region covers half of the line of
         // the one before it.
         let left = [DockSide::Left, DockSide::Top, DockSide::Bottom];
         dock::show(ui, &mut cx, &arranged, &left);
-        dock::timeline_band(ui, &mut cx, &arranged);
-
-        fill(ui, regions.transport, theme::now().surface_raised);
-        // PANEL: transport
-        let mut band = child_ui(ui, regions.transport, !empty_state);
-        transport::show(&mut band, &mut cx, regions.transport);
-        divider(
-            ui,
-            regions.transport.left_top(),
-            regions.transport.right_top(),
-        );
+        dock::playback(ui, &mut cx, &arranged, !empty_state);
 
         dock::show(ui, &mut cx, &arranged, &[DockSide::Right]);
         // Over the regions they border, under the overlays.
@@ -642,6 +643,7 @@ impl Shell {
         drop_overlay::show(ui, &mut cx, window);
         // PANEL: shortcuts
         shortcuts::show(ui, &mut cx, window);
+        source_panel_show(ui, &mut cx, &regions);
         float_units(ui, &mut cx);
 
         Output {
@@ -652,6 +654,7 @@ impl Shell {
             overlay: None,
             scope_overlay: None,
             scopes_wanted: scopes_wanted(vm, &self.view),
+            scope_kinds: scope_kinds(vm, &self.view),
             regions,
         }
     }
@@ -1027,7 +1030,18 @@ pub fn overlay_handle(overlay: Rect) -> Rect {
     Rect::from_min_max(h.min, Pos2::new(overlay_hide(overlay).left(), h.bottom()))
 }
 
+/// A popup of the timeline or the input bar opens toward the middle of the window: below `band`
+/// when PLAYBACK is at the top. By geometry, so fullscreen needs no rule of its own.
+pub fn opens_below(ctx: &egui::Context, band: Rect) -> bool {
+    band.height() > 0.0 && band.center().y < ctx.content_rect().center().y
+}
+
 impl Regions {
+    /// The whole PLAYBACK unit. Windowed only: fullscreen has its own band.
+    pub fn playback(&self) -> Rect {
+        self.timeline.union(self.transport)
+    }
+
     /// Fullscreen: the picture takes the window, and the transport band lies over its bottom edge.
     /// `pinned` (0 to 1) lifts the picture's bottom edge to the band's top, so a pinned band
     /// covers no video.
@@ -1119,6 +1133,13 @@ impl Shell {
             theme::MENU_OPEN_S,
         );
         let mut regions = Regions::fullscreen(window, pinned);
+        // Before the fullscreen keys, so Esc closes the panel or the list and keeps fullscreen.
+        if (self.view.source.open || self.view.audio_track_open)
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            && !self.view.source.escape()
+        {
+            self.view.audio_track_open = false;
+        }
         let mut cx = Cx::new(vm, &mut self.view, &mut actions);
         fullscreen_keys(ui, &mut cx);
         if !crate::focus::typing(ui.ctx())
@@ -1136,10 +1157,13 @@ impl Shell {
         error_text::show(&mut picture, &mut cx, regions.picture);
         picture::show(&mut picture, &mut cx, regions.picture);
         alpha_view::show(&mut picture, &mut cx, regions.picture);
+        view_aids::show(&mut picture, &mut cx, regions.picture);
 
         let over_band = pointer.is_some_and(|p| regions.transport.contains(p));
-        let band_on =
-            cx.view.band_pinned || over_band || now - cx.view.last_move < BAND_HIDE_SECONDS;
+        let band_on = cx.view.source.open
+            || cx.view.band_pinned
+            || over_band
+            || now - cx.view.last_move < BAND_HIDE_SECONDS;
         let layout = transport::band_layout(ui, regions.transport, vm.session == Session::Live);
         if let Some(t) = layout.timeline {
             regions.timeline = t;
@@ -1176,6 +1200,7 @@ impl Shell {
             [overlay, scope],
         );
         drop_overlay::show(ui, &mut cx, window);
+        source_panel_show(ui, &mut cx, &regions);
         float_units(ui, &mut cx);
         Output {
             actions,
@@ -1186,8 +1211,26 @@ impl Shell {
             overlay,
             scope_overlay: scope,
             scopes_wanted: scopes_wanted(vm, &self.view),
+            scope_kinds: scope_kinds(vm, &self.view),
         }
     }
+}
+
+fn source_panel_show(ui: &mut Ui, cx: &mut Cx, regions: &Regions) {
+    let anchor = if cx.view.source.from_bar() {
+        regions.timeline
+    } else {
+        let top = regions.top_bar;
+        // Under OPEN, which starts at the left end of the top bar.
+        Rect::from_min_size(
+            top.min + vec2(theme::SPACE_5, 0.0),
+            vec2(
+                crate::widgets::button::caret_width(ui, labels::OPEN),
+                top.height(),
+            ),
+        )
+    };
+    source_panel::show(ui, cx, anchor);
 }
 
 /// The meter overlay shows. Meters in a window of their own are already there to see.

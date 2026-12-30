@@ -8,7 +8,7 @@ pub use anyplay_decklink_client::protocol::{
 };
 
 /// The NDI helper's own protocol. It moves apart from DeckLink's when either one changes.
-pub const PROTOCOL_VERSION: Version = Version { major: 1, minor: 0 };
+pub const PROTOCOL_VERSION: Version = Version { major: 1, minor: 1 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceInfo {
@@ -99,9 +99,11 @@ pub enum Message {
         shm: Shm,
         format: Format,
     },
-    /// The source changed its size, rate or codec.
+    /// The source changed its size, rate or codec. Pictures now go to `shm` (absent from 1.0).
     Format {
         format: Format,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shm: Option<Shm>,
     },
     /// The NDI timecode of the latest frame, in 100 ns ticks. See `timecode`.
     Timecode {

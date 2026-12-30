@@ -30,6 +30,8 @@ labels! {
         CLEAR = "CLEAR";
         REPLACE = "REPLACE";
         RESET_ALL = "RESET ALL";
+        // The button of the factory LUT list.
+        MORE_MARK = "...";
         LOG_TO_709 = "LOG TO 709";
         S_LOG3 = "S-LOG3";
         LOGC3 = "LOGC3";
@@ -105,7 +107,7 @@ labels! {
         // Workspace: the units, the drag and the section in SETTINGS.
         WORKSPACE = "WORKSPACE";
         UNIT_ALARMS = "ALARMS";
-        UNIT_TIMELINE = "TIMELINE";
+        UNIT_PLAYBACK = "PLAYBACK";
         DOCK = "DOCK";
         FLOAT = "FLOAT";
         NO_ROOM = "NO ROOM";
@@ -123,6 +125,8 @@ labels! {
         CH_CLIP = "CH {n} CLIP";
         TRUE_PEAK_WARNING = "TRUE PEAK";
         COLOR_ASSUMED = "COLOR ASSUMED";
+        COLOR_CONFLICT = "COLOR TAG CONFLICT";
+        COLOR_OVERRIDE = "COLOR OVERRIDE";
         HDR_TONE_MAPPED = "HDR  \u{2009}  TONE-MAPPED";
         FRAMES_MISSING_IN_FILE = "FRAMES MISSING IN FILE";
         PLAYER_DROPPED_FRAMES = "PLAYER DROPPED FRAMES";
@@ -147,7 +151,7 @@ labels! {
         ALLOW_CAMERA_ACCESS = "ALLOW CAMERA ACCESS IN THE SYSTEM PROMPT";
         ALLOW_MICROPHONE_ACCESS = "ALLOW MICROPHONE ACCESS IN THE SYSTEM PROMPT";
         NO_AUDIO_OUTPUT = "NO AUDIO OUTPUT";
-        MORE_THAN_32_CHANNELS = "MORE THAN 32 CHANNELS";
+        MORE_THAN_32_CHANNELS = "MORE THAN 32 CHANNELS. {n} NOT SHOWN";
         ONE_FILE_ONLY = "ONE FILE ONLY";
         SETTINGS_NOT_SAVED = "SETTINGS NOT SAVED";
     }
@@ -173,6 +177,9 @@ labels! {
         CAPTION_FORWARD = "FORWARD";
         SPEED_DIAL = "SPEED DIAL";
         ASSUMED = "ASSUMED";
+        OVERRIDE = "OVERRIDE";
+        AUTO = "AUTO";
+        ALL_COLOR_TAGS_TO_AUTO = "SET ALL COLOR TAGS TO AUTO";
         ANALYZED = "ANALYZED";
         NONE = "NONE";
         NO_TAG_FOUND = "NO TAG FOUND";
@@ -226,6 +233,36 @@ labels! {
         MODE = "MODE";
         AUDIO_IN = "AUDIO IN";
         NO_AUDIO = "NO AUDIO";
+        NO_SOURCE_FOUND = "NO SOURCE FOUND";
+        DEVICE_LIST_FAILED = "DEVICE LIST FAILED";
+        DEVICE_DISCONNECTED = "DEVICE DISCONNECTED";
+        IN_USE = "IN USE BY ANOTHER APP";
+        CARD_CANNOT_PLAY = "CARD INPUT CANNOT PLAY YET";
+        SET_BY_SOURCE = "SET BY SOURCE";
+        NOT_LISTED = "NOT LISTED";
+        WAS = "WAS {t}";
+        COLOR_UYVY = "YUV 4:2:2 (UYVY)";
+        COLOR_YUYV = "YUV 4:2:2 (YUYV)";
+        COLOR_YVYU = "YUV 4:2:2 (YVYU)";
+        COLOR_NV12 = "YUV 4:2:0 (NV12)";
+        COLOR_PLANAR_420 = "YUV 4:2:0 (I420)";
+        COLOR_BGRA = "RGB (BGRA)";
+        COLOR_ARGB = "RGB (ARGB)";
+        COLOR_BGR24 = "RGB 24 BIT (BGR)";
+        COLOR_RGB24 = "RGB 24 BIT";
+        COLOR_RGB565 = "RGB 16 BIT";
+        COLOR_RGB555 = "RGB 15 BIT";
+        SHORT_UYVY = "UYVY";
+        SHORT_YUYV = "YUYV";
+        SHORT_YVYU = "YVYU";
+        SHORT_NV12 = "NV12";
+        SHORT_I420 = "I420";
+        SHORT_BGRA = "BGRA";
+        SHORT_ARGB = "ARGB";
+        SHORT_BGR24 = "BGR 24";
+        SHORT_RGB24 = "RGB 24";
+        SHORT_RGB565 = "RGB 16";
+        SHORT_RGB555 = "RGB 15";
         NO_CAMERA_FOUND = "NO CAMERA FOUND";
         UNKNOWN_BUILD = "UNKNOWN BUILD";
         FIND = "FIND";
@@ -259,9 +296,10 @@ labels! {
         SAMPLE_PEAK = "SAMPLE PEAK";
         HIGHEST_PEAK = "HIGHEST PEAK";
         FILE_VALUE = "FILE VALUE";
-        PLAYER_VALUE = "PLAYER VALUE";
+        VALUE_IN_USE = "VALUE IN USE";
         NAME = "NAME";
         CONTAINER = "CONTAINER";
+        BITSTREAM = "BITSTREAM";
         FILE_SIZE = "FILE SIZE";
         DURATION = "DURATION";
         BIT_RATE = "BIT RATE";
@@ -329,15 +367,39 @@ labels! {
         LIGHT = "LIGHT";
         INSTALL_DECKLINK_PLUGIN = "INSTALL DECKLINK PLUGIN";
         OUTPUT = "OUTPUT";
+        DEVICE = "DEVICE";
+        APPLY = "APPLY";
+        CARD = "CARD";
         NO_OUTPUT = "NO OUTPUT";
         NOT_INSTALLED = "NOT INSTALLED";
         NOT_AVAILABLE = "NOT AVAILABLE";
+        APPLIED = "APPLIED";
+        FALSE_COLOR = "FALSE COLOR";
+        PEAKING = "PEAKING";
+        KEY_E = "E";
+        KEY_P = "P";
+        IRE_CRUSHED = "CRUSHED";
+        IRE_NEAR_BLACK = "NEAR BLACK";
+        IRE_MID_GRAY = "MID GRAY";
+        IRE_SKIN = "SKIN";
+        IRE_NEAR_CLIP = "NEAR CLIPPED";
+        IRE_CLIPPED = "CLIPPED";
+        PEAK_RED = "RED";
+        PEAK_GREEN = "GREEN";
+        PEAK_BLUE = "BLUE";
+        PEAK_YELLOW = "YELLOW";
+        PEAK_LOW = "LOW";
+        PEAK_MID = "MID";
+        PEAK_HIGH = "HIGH";
+        FAULT = "FAULT";
+        NOT_AVAILABLE_NO_PICTURE = "NOT AVAILABLE. NO PICTURE";
         INSTALLING = "INSTALLING";
         INSTALLED = "INSTALLED";
         FAILED = "FAILED";
         INSTALL_NDI_PLUGIN = "INSTALL NDI PLUGIN";
         NDI = "NDI";
         NDI_HX = "NDI HX";
+        NDI_SOURCE = "NDI SOURCE";
         HIGHEST = "HIGHEST";
         LOWEST = "LOWEST";
         PORTABLE = "PORTABLE";
@@ -352,6 +414,7 @@ labels! {
         HELP_EMPTY = "Drop a file on this window, or press OPEN FILE.";
         HELP_ANALYZE = "Reads the whole file. This can take a long time.";
         HELP_REPLACE = "Set this LUT in LOG TO 709.";
+        HELP_FACTORY = "Factory LUTs.";
         HELP_ANALYZE_RANGE = "Reads the file from IN to OUT.";
         ANALYZED_RANGE = "ANALYZED  \u{2009}  IN {a} TO OUT {b}";
         ZONE_CLOSES_FILE = "Closes the current file.";
@@ -365,7 +428,9 @@ labels! {
         NDI_LINK = "NDI Tools";
         PLUGIN_HELP_INSTALL = "Install";
         PLUGIN_HELP_TAIL = "first, then set ON.";
-        PLUGIN_NOT_PUBLISHED = "No plugin is available to install in this build.";
+        PLUGIN_NOT_PUBLISHED = "No plugin is available to install yet.";
+        // AnyPlay did not install it, so OFF must not delete it.
+        PLUGIN_BY_HAND = "This plugin is not from AnyPlay. AnyPlay cannot remove the file.";
         NDI_NO_RUNTIME = "The NDI runtime is not installed.";
         // The attribution line that the NDI SDK license asks for. Not an STE sentence.
         NDI_TRADEMARK = "NDI\u{ae} is a registered trademark of Vizrt NDI AB.";
@@ -419,6 +484,7 @@ labels! {
 
     // Picture geometry (SPEC 7.8, 7.17).
     GEOMETRY {
+        SIZE_VALUE = "{a}x{b}";
         PIXEL_ASPECT = "PIXEL ASPECT";
         ACTIVE_PICTURE = "ACTIVE PICTURE";
         BARS = "BARS";
@@ -519,6 +585,11 @@ labels! {
     CAPTION_LABELS {
         CAPTIONS_NAME = "CAPTIONS";
         PLUGINS = "PLUGINS";
+        // Headings of the SETTINGS panel.
+        PLAYBACK = "PLAYBACK";
+        PICTURE = "PICTURE";
+        AUDIO = "AUDIO";
+        APPLICATION = "APPLICATION";
         CAPTIONS_OFF = "CAPTIONS OFF";
         CAPTIONS_NUMBER = "CAPTIONS {n}";
         OPEN_CAPTION_FILE = "OPEN CAPTION FILE";
@@ -533,6 +604,7 @@ labels! {
         POSITION = "POSITION";
         YELLOW = "YELLOW";
         HEX = "HEX";
+        SELECT_COLOR = "SELECT COLOR";
         BOX_OPACITY = "BOX OPACITY";
         FORMAT = "FORMAT";
         LANGUAGE = "LANGUAGE";
@@ -639,6 +711,18 @@ pub fn with_unit(value: impl std::fmt::Display, unit: &str) -> String {
     format!("{value} {unit}")
 }
 
+/// "1920x1080".
+pub fn frame_size(width: u32, height: u32) -> String {
+    SIZE_VALUE
+        .replace("{a}", &width.to_string())
+        .replace("{b}", &height.to_string())
+}
+
+/// "WAS 60 fps": the value a picker had before another choice moved it.
+pub fn was(old: &str) -> String {
+    WAS.replace("{t}", old)
+}
+
 /// "16 CH".
 pub fn channel_count(channels: u32) -> String {
     CHANNEL_COUNT.replace("{n}", &channels.to_string())
@@ -708,6 +792,10 @@ pub fn ch_mono(channel: usize) -> String {
 /// "CANNOT OPEN 1920x1080 30 FPS": a live mode that failed. It names the mode, never a file.
 pub fn cannot_open_mode(mode: &str) -> String {
     CANNOT_OPEN_MODE.replace("{mode}", mode)
+}
+
+pub fn more_than_32_channels(not_shown: u32) -> String {
+    MORE_THAN_32_CHANNELS.replace("{n}", &not_shown.to_string())
 }
 
 pub fn ch_no_signal(channel: usize) -> String {
@@ -828,8 +916,11 @@ pub fn move_unit(unit: &str) -> String {
     MOVE_UNIT.replace("{s}", unit)
 }
 
-/// The state of the DeckLink plugin row once the plugin is there, with its version.
+/// The state of a plugin row once the plugin is there, with its version when that is known.
 pub fn installed(version: &str) -> String {
+    if version.is_empty() {
+        return INSTALLED.to_owned();
+    }
     [INSTALLED, version].join(" ")
 }
 
@@ -851,16 +942,18 @@ pub const BLACKMAGIC_DOWNLOAD_URL: &str =
 /// Where NDI Tools, with the NDI runtime, comes from. AnyPlay never ships the runtime.
 pub const NDI_DOWNLOAD_URL: &str = "https://ndi.video/tools/";
 
-/// The fact for an NDI source: codec, frame rate, bandwidth. The rate has at most two decimals.
-pub fn ndi_format(hx: bool, fps: f64, lowest: bool) -> String {
+/// The fact for an NDI source: codec, frame rate, INTERLACED for a source that sends fields,
+/// bandwidth. The rate has at most two decimals.
+pub fn ndi_format(hx: bool, fps: f64, interlaced: bool, lowest: bool) -> String {
     let rate = format!("{fps:.2}");
     let rate = rate.trim_end_matches('0').trim_end_matches('.');
-    [
-        if hx { NDI_HX } else { NDI },
-        &format!("{rate} {FPS}"),
-        if lowest { LOWEST } else { HIGHEST },
-    ]
-    .join(SEPARATOR)
+    let rate = format!("{rate} {FPS}");
+    let mut facts = vec![if hx { NDI_HX } else { NDI }, &rate];
+    if interlaced {
+        facts.push(INTERLACED);
+    }
+    facts.push(if lowest { LOWEST } else { HIGHEST });
+    facts.join(SEPARATOR)
 }
 
 /// The measured rate after the nominal one in the FRAME RATE cell: "  \u{2009}  25.0".

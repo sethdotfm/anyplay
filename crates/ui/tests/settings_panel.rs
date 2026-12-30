@@ -16,8 +16,8 @@ const TALL: [f32; 2] = [1440.0, 2400.0];
 const NAMES: [&str; 4] = [
     labels::PLAY_ON_OPEN,
     labels::HARDWARE_DECODE,
-    labels::AUDIO_OUTPUT,
     labels::ALPHA_BACKGROUND,
+    labels::AUDIO_OUTPUT,
 ];
 
 fn model() -> ViewModel {
@@ -685,7 +685,7 @@ fn output_row_shows_only_with_the_plugin_installed() {
 #[test]
 fn output_list_picks_a_card_and_mode() {
     // The plugin rows are the last rows, so the list needs room under them.
-    let mut h = open(with_outputs(), [1440.0, 1900.0]);
+    let mut h = open(with_outputs(), TALL);
     let button = painted(&h, labels::NO_OUTPUT).center();
     press_at(&mut h, button);
     assert!(h.state().view.output_open);
@@ -706,8 +706,29 @@ fn with_ndi(state: PluginState, runtime_missing: bool) -> ViewModel {
     vm.settings.ndi = Ndi {
         state,
         runtime_missing,
+        by_hand: false,
     };
     vm
+}
+
+#[test]
+fn ndi_plugin_put_there_by_hand_says_so_and_takes_no_press() {
+    let version = "1.1.0".to_owned();
+    let mut vm = with_ndi(PluginState::Installed { version }, false);
+    vm.settings.ndi.by_hand = true;
+    let mut h = open(vm, TALL);
+    let shown = texts(&h);
+    assert!(shown.contains(&labels::installed("1.1.0")), "{shown:?}");
+    assert!(shown.contains(&labels::PLUGIN_BY_HAND.to_owned()));
+    let name = painted(&h, labels::INSTALL_NDI_PLUGIN);
+    let off = (0..8)
+        .map(|n| nth(&h, labels::OFF, n))
+        .find(|r| (r.center().y - name.center().y).abs() < 20.0)
+        .expect("an OFF segment in the NDI row");
+    press_at(&mut h, off.center());
+    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
+    // A helper that was named by hand has no known version.
+    assert_eq!(labels::installed(""), labels::INSTALLED);
 }
 
 #[test]
@@ -823,16 +844,16 @@ fn ndi_row_shows_the_trademark_line() {
 #[test]
 fn ndi_format_shows_codec_bandwidth_and_rate() {
     assert_eq!(
-        labels::ndi_format(false, 25.0, false),
+        labels::ndi_format(false, 25.0, false, false),
         "NDI  \u{2009}  25 fps  \u{2009}  HIGHEST"
     );
     assert_eq!(
-        labels::ndi_format(true, 60000.0 / 1001.0, true),
+        labels::ndi_format(true, 60000.0 / 1001.0, false, true),
         "NDI HX  \u{2009}  59.94 fps  \u{2009}  LOWEST"
     );
     assert_eq!(
-        labels::ndi_format(true, 30000.0 / 1001.0, false),
-        "NDI HX  \u{2009}  29.97 fps  \u{2009}  HIGHEST"
+        labels::ndi_format(true, 30000.0 / 1001.0, true, false),
+        "NDI HX  \u{2009}  29.97 fps  \u{2009}  INTERLACED  \u{2009}  HIGHEST"
     );
 }
 
@@ -977,8 +998,10 @@ fn portable_row_shows_on_failed_or_nothing() {
     painted(&h, "/Volumes/USB/AnyPlay Data");
     assert!(!texts(&h).iter().any(|t| t == labels::MAKE_PORTABLE));
 
-    let h = open(with_portable(PortableState::Failed), TALL);
+    let reason = "No space left on device (os error 28)";
+    let h = open(with_portable(PortableState::Failed(reason.into())), TALL);
     painted(&h, labels::PORTABLE_FAILED);
+    assert_eq!(text_color(&h, reason), Some(theme::now().status_warn));
     painted(&h, labels::MAKE_PORTABLE);
 
     let h = open(model(), TALL);
@@ -1013,30 +1036,28 @@ fn portable_help_scrolls_into_view_in_a_short_window() {
 const LONG: &str = "SLog3SGamut3.CineToLC-709_TypeA_v2.cube";
 
 #[test]
-fn replace_shows_for_a_loaded_file() {
-    for vm in [
-        lut_model(None, None, None),
-        lut_model(Some("slog3"), Some(0), None),
-    ] {
-        let h = open(vm, W1440);
-        assert!(!texts(&h).contains(&labels::REPLACE.to_string()));
-    }
+fn replace_shows_while_a_lut_is_in_use() {
+    let h = open(lut_model(None, None, None), W1440);
+    assert!(!texts(&h).contains(&labels::REPLACE.to_string()));
+    let h = open(lut_model(Some("S-LOG3"), Some(0), None), W1440);
+    assert!(texts(&h).contains(&labels::REPLACE.to_string()));
     // LOAD and CLEAR do not move when it shows, and it stays in the control column.
-    // Both states have a name under LUT, which sets the height of the row.
-    let h = open(lut_model(Some("slog3"), Some(0), None), TALL);
-    let before = [labels::LOAD, labels::CLEAR].map(|l| h.get_by_label(l).rect());
-    let slots = h.get_by_label(labels::S_LOG3).rect().left()
-        ..=h.get_by_label(labels::C_LOG3).rect().right();
+    let h = open(lut_model(None, None, None), TALL);
+    let ends = [labels::LOAD, labels::CLEAR, labels::MORE_MARK];
+    // The name under LUT makes the row taller, so only the places across count.
+    let across = |h: &Harness<Panel>| ends.map(|l| h.get_by_label(l).rect().x_range());
+    let before = across(&h);
+    let slot = h.get_by_label(labels::S_LOG3).rect();
+    let slots = slot.left()..=slot.right();
     let h = open(lut_model(Some("Invert.cube"), None, None), TALL);
-    assert_eq!(
-        before,
-        [labels::LOAD, labels::CLEAR].map(|l| h.get_by_label(l).rect())
-    );
-    let r = h.get_by_label(labels::REPLACE).rect();
-    assert!(
-        slots.contains(&r.left()) && slots.contains(&r.right()),
-        "{r:?} {slots:?}"
-    );
+    assert_eq!(before, across(&h));
+    for l in [labels::LOAD, labels::REPLACE, labels::MORE_MARK] {
+        let r = h.get_by_label(l).rect();
+        assert!(
+            slots.contains(&r.left()) && slots.contains(&r.right()),
+            "{l} {r:?} {slots:?}"
+        );
+    }
 }
 
 #[test]
@@ -1070,17 +1091,50 @@ fn replace_puts_the_loaded_file_in_the_chosen_slot() {
 }
 
 #[test]
-fn replace_offers_reset_all_once_a_slot_holds_a_file() {
+fn the_three_dots_menu_recalls_each_factory_lut() {
+    let mut vm = lut_model(None, None, None);
+    let files = ["A.cube", "B.cube", "C.cube", "D.cube"];
+    vm.settings.lut.slots = files.map(|n| Some(n.into()));
+    let mut h = open(vm, TALL);
+    let more = h.get_by_label(labels::MORE_MARK).rect().center();
+    for (i, name) in labels::TRANSFORMS.into_iter().enumerate() {
+        press_at(&mut h, more);
+        assert!(h.state().view.lut_more_open);
+        let p = h.get_by_label(name).rect().center();
+        press_at(&mut h, p);
+        assert_eq!(h.state().actions, [Action::LoadFactoryLut(i)]);
+        assert!(!h.state().view.lut_more_open && h.state().view.settings_open);
+        h.state_mut().actions.clear();
+    }
+    // Esc closes the list, not the panel.
+    press_at(&mut h, more);
+    assert!(anyplay_ui::shell::close_topmost(&mut h.state_mut().view));
+    assert!(!h.state().view.lut_more_open && h.state().view.settings_open);
+}
+
+#[test]
+fn reset_all_is_in_the_three_dots_menu() {
     let mut vm = lut_model(Some("Invert.cube"), None, None);
     vm.settings.lut.slots[1] = Some(LONG.into());
     let mut h = open(vm, TALL);
     let p = painted(&h, labels::REPLACE).center();
     press_at(&mut h, p);
-    // The list has the full name of what the press replaces.
-    painted(&h, LONG);
-    let p = painted(&h, labels::RESET_ALL).center();
+    assert!(h.query_by_label(labels::RESET_ALL).is_none());
+    assert!(anyplay_ui::shell::close_topmost(&mut h.state_mut().view));
+    h.run();
+    let p = h.get_by_label(labels::MORE_MARK).rect().center();
+    press_at(&mut h, p);
+    let p = h.get_by_label(labels::RESET_ALL).rect().center();
     press_at(&mut h, p);
     assert_eq!(h.state().actions, [Action::ResetLutSlots]);
+
+    // With every slot on its factory LUT there is nothing to reset.
+    let mut h = open(lut_model(None, None, None), TALL);
+    let p = h.get_by_label(labels::MORE_MARK).rect().center();
+    press_at(&mut h, p);
+    let p = h.get_by_label(labels::RESET_ALL).rect().center();
+    press_at(&mut h, p);
+    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
 }
 
 #[test]
@@ -1099,7 +1153,7 @@ fn a_replaced_slot_shows_its_file_and_keeps_its_width() {
     let load = h.get_by_label(labels::LOAD).rect();
     for (t, r) in &shown {
         assert!(
-            !t.ends_with(".cube") || r.right() <= load.left(),
+            !t.ends_with(".cube") || r.right() <= load.left() || r.top() >= slot.top() - 40.0,
             "{t} {r:?}"
         );
     }
@@ -1114,13 +1168,9 @@ fn reset_all_works_when_the_file_of_a_slot_is_gone() {
     let mut vm = lut_model(None, None, Some("No such file"));
     vm.settings.lut.slots[1] = Some("Gone.cube".into());
     let mut h = open(vm, TALL);
-    let p = painted(&h, labels::REPLACE).center();
+    let p = h.get_by_label(labels::MORE_MARK).rect().center();
     press_at(&mut h, p);
-    // There is no file to put in a slot.
-    let p = painted(&h, "Gone.cube").center();
-    press_at(&mut h, p);
-    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
-    let p = painted(&h, labels::RESET_ALL).center();
+    let p = h.get_by_label(labels::RESET_ALL).rect().center();
     press_at(&mut h, p);
     assert_eq!(h.state().actions, [Action::ResetLutSlots]);
 }
@@ -1154,11 +1204,96 @@ fn a_small_menu_ends_under_its_last_row() {
     let mut vm = lut_model(Some("Invert.cube"), None, None);
     vm.settings.lut.slots[1] = Some(LONG.into());
     let mut h = open(vm, TALL);
-    let p = painted(&h, labels::REPLACE).center();
+    let p = h.get_by_label(labels::MORE_MARK).rect().center();
     press_at(&mut h, p);
     let menu = *anyplay_ui::widgets::menu::shown(&h.ctx).last().unwrap();
     let last = h.get_by_label(labels::RESET_ALL).rect();
     let gap = menu.bottom() - last.bottom();
     let edge = theme::MENU_PAD + theme::STROKE;
     assert!((gap - edge).abs() < 1.0, "{gap} {menu:?} {last:?}");
+}
+
+#[test]
+fn settings_panel_puts_every_row_under_a_heading() {
+    let h = open(model(), TALL);
+    let top = |l: &str| painted(&h, l).top();
+    let order = [
+        labels::PLAYBACK,
+        labels::PLAY_ON_OPEN,
+        labels::SCRUB,
+        labels::HARDWARE_DECODE,
+        labels::PICTURE,
+        labels::ALPHA_BACKGROUND,
+        labels::LUT,
+        labels::LOG_TO_709,
+        labels::AUDIO,
+        labels::AUDIO_OUTPUT,
+        labels::BALLISTICS,
+        labels::LOUDNESS_TARGET,
+        labels::CAPTIONS_NAME,
+        labels::WORKSPACE,
+        labels::APPLICATION,
+        labels::THEME,
+        labels::HELP,
+        labels::PLUGINS,
+    ];
+    let tops = order.map(top);
+    assert!(tops.windows(2).all(|w| w[0] < w[1]), "{order:?} {tops:?}");
+}
+
+#[test]
+fn lut_slots_are_stacked_at_the_control_width() {
+    let names = [labels::S_LOG3, labels::LOGC3, labels::V_LOG, labels::C_LOG3];
+    let mut vm = lut_model(None, None, None);
+    let short = "evening-look.cube";
+    let long = "evening-look-for-the-second-unit-evening-shots-v12.cube";
+    vm.settings.lut.slots[0] = Some(short.into());
+    vm.settings.lut.slots[1] = Some(long.into());
+    let h = open(vm, TALL);
+    let rects = [short, long, names[2], names[3]].map(|n| h.get_by_label(n).rect());
+    for r in rects {
+        assert_eq!(r.width(), theme::SETTINGS_CONTROL_WIDTH);
+        assert_eq!(r.left(), rects[0].left());
+    }
+    assert!(
+        rects.windows(2).all(|w| w[0].bottom() < w[1].top()),
+        "{rects:?}"
+    );
+    // A name that fits shows whole; a longer one is cut in the middle.
+    painted(&h, short);
+    let cut = text_rects(&h)
+        .into_iter()
+        .find(|(_, r)| rects[1].contains_rect(*r))
+        .unwrap()
+        .0;
+    assert!(
+        cut.starts_with("evening-look") && cut.ends_with(".cube"),
+        "{cut}"
+    );
+    assert!(cut.contains('\u{2026}'), "{cut}");
+}
+
+#[test]
+fn the_swatch_opens_the_color_picker() {
+    let mut vm = model();
+    vm.settings.color_picker = true;
+    let mut h = open(vm, TALL);
+    let swatch = h.get_by_label(labels::SELECT_COLOR).rect();
+    assert_eq!(swatch.size(), egui::Vec2::splat(theme::CONTROL_H_SM));
+    press_at(&mut h, swatch.center());
+    assert_eq!(h.state().actions, [Action::PickColor]);
+    assert!(h.state().view.settings_open);
+    // The keyboard opens it too.
+    h.state_mut().actions.clear();
+    h.get_by_label(labels::SELECT_COLOR).focus();
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(h.state().actions, [Action::PickColor]);
+
+    // With no system picker the swatch shows the color and takes no press.
+    let mut h = open(model(), TALL);
+    let p = h.get_by_label(labels::SELECT_COLOR).rect().center();
+    press_at(&mut h, p);
+    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
 }

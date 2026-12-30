@@ -120,6 +120,7 @@ mod tests {
             width: 1280,
             height: 720,
             fps: 30.0,
+            format: None,
         };
         let options = mode_options(&mode, Some(PixelFormat::Bgr0));
         let asked = options

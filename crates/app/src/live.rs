@@ -2,8 +2,10 @@
 //! mapping of a live error to the fault strip. The mpv side is in `mpv_player`, the session in
 //! `session`.
 
+use crate::sources::{audio_for, kind, mode_index, source_mode};
+use anyplay_capture::ndi;
 use anyplay_capture::pairing::{Remembered, default_audio_input};
-use anyplay_capture::url::Platform;
+use anyplay_capture::url::{PixelFormat, Platform};
 use anyplay_capture::{
     AudioInput, Camera, Devices, ListError, Media, Mode, Pending, Permission, Requester,
 };
@@ -12,6 +14,7 @@ use anyplay_player::live::{
 };
 use anyplay_player::{EndReason, Event, LogLine};
 use anyplay_ui::model::FaultKind;
+use anyplay_ui::source::SourceKind;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -70,6 +73,7 @@ pub fn empty_devices() -> Devices {
         audio_inputs: Vec::new(),
         camera_permission: Permission::NotDetermined,
         audio_permission: Permission::NotDetermined,
+        busy: Vec::new(),
     }
 }
 
@@ -92,12 +96,36 @@ impl Memory {
         self.last.as_deref()
     }
 
-    /// The camera that OPEN CAMERA opens next time.
-    pub fn remember_camera(&mut self, camera: &Camera) {
-        self.last = Some(camera.unique_id.clone());
+    /// The mode that the operator opened last on this camera.
+    pub fn mode(&self, unique_id: &str) -> Option<Mode> {
+        self.prefs.get(unique_id)?.mode
     }
 
-    /// An explicit choice of the live input bar. NO AUDIO is a choice too, so a pairing by name
+    /// The camera that OPEN CAMERA opens next time.
+    pub fn remember_camera(&mut self, camera: &Camera) {
+        // OPEN CAMERA comes back to a camera: an NDI source is opened from the list.
+        if !ndi::is_ndi(camera) {
+            self.last = Some(camera.unique_id.clone());
+        }
+    }
+
+    /// The name of the paired input while the list does not have it.
+    pub fn missing_audio(&self, devices: &Devices, camera: &Camera) -> Option<&str> {
+        match self.prefs.get(&camera.unique_id)?.audio.as_ref()? {
+            Remembered::Input(name) if !devices.audio_inputs.iter().any(|a| a.name == *name) => {
+                Some(name)
+            }
+            _ => None,
+        }
+    }
+
+    /// The mode alone. The pairing stays for when its input is back.
+    pub fn remember_mode(&mut self, camera: &Camera, mode: Option<Mode>) {
+        self.remember_camera(camera);
+        self.prefs.entry(camera.unique_id.clone()).or_default().mode = mode;
+    }
+
+    /// An explicit choice of the CAMERA panel. NO AUDIO is a choice too, so a pairing by name
     /// does not come back against it.
     pub fn remember_choice(
         &mut self,
@@ -130,6 +158,10 @@ impl Memory {
                 let mut o = serde_json::Map::new();
                 if let Some(m) = p.mode {
                     o.insert("mode".into(), json!([m.width, m.height, m.fps]));
+                    // Apart from "mode", so an older build still reads the file.
+                    if let Some(f) = m.format {
+                        o.insert("color".into(), json!(f.ffmpeg_name()));
+                    }
                 }
                 match &p.audio {
                     Some(Remembered::NoAudio) => {
@@ -165,6 +197,10 @@ impl Memory {
                     width: u32::try_from(a.first()?.as_u64()?).ok()?,
                     height: u32::try_from(a.get(1)?.as_u64()?).ok()?,
                     fps: a.get(2)?.as_f64()?,
+                    format: o
+                        .get("color")
+                        .and_then(|x| x.as_str())
+                        .and_then(PixelFormat::from_name),
                 })
             });
             let audio = if o.get("no_audio").and_then(|x| x.as_bool()) == Some(true) {
@@ -189,10 +225,6 @@ pub struct Selection {
     pub audio: Option<usize>,
 }
 
-fn same_mode(a: &Mode, b: &Mode) -> bool {
-    a.width == b.width && a.height == b.height && (a.fps - b.fps).abs() < 0.005
-}
-
 /// A card input is in the lists but not in the system's, so its index names another device.
 fn is_card(unique_id: &str) -> bool {
     unique_id.starts_with(anyplay_capture::aja::ID_PREFIX)
@@ -205,7 +237,7 @@ pub fn choose(devices: &Devices, memory: &Memory) -> Option<Selection> {
         devices
             .cameras
             .iter()
-            .position(|c| !is_card(&c.unique_id) && want(c))
+            .position(|c| !is_card(&c.unique_id) && !ndi::is_ndi(c) && want(c))
     };
     let camera = memory
         .last
@@ -215,20 +247,23 @@ pub fn choose(devices: &Devices, memory: &Memory) -> Option<Selection> {
     Some(for_camera(devices, memory, camera))
 }
 
-/// The remembered mode and pairing of a camera, else its first mode and the pairing by name.
+/// The remembered mode and pairing of a camera, else its best mode and the pairing by name.
 pub fn for_camera(devices: &Devices, memory: &Memory, camera: usize) -> Selection {
     let cam = &devices.cameras[camera];
     let prefs = memory.prefs.get(&cam.unique_id);
-    let mode = prefs
-        .and_then(|p| p.mode)
-        .and_then(|m| cam.modes.iter().position(|x| same_mode(x, &m)))
-        .unwrap_or(0);
-    let audio = default_audio_input(
-        &cam.name,
-        &devices.audio_inputs,
-        prefs.and_then(|p| p.audio.as_ref()),
-    )
-    .filter(|i| !is_card(&devices.audio_inputs[*i].unique_id));
+    let mode = mode_index(cam, prefs.and_then(|p| p.mode).map(|m| source_mode(&m)));
+    let allowed = audio_for(devices, cam);
+    let inputs: Vec<AudioInput> = allowed
+        .iter()
+        .map(|i| devices.audio_inputs[*i].clone())
+        .collect();
+    let remembered = prefs.and_then(|p| p.audio.as_ref());
+    // A card or an NDI source has its own sound, whatever its name.
+    let audio = if kind(&cam.unique_id) != SourceKind::Camera && remembered.is_none() {
+        allowed.first().copied()
+    } else {
+        default_audio_input(&cam.name, &inputs, remembered).map(|i| allowed[i])
+    };
     Selection {
         camera,
         mode,
@@ -236,31 +271,9 @@ pub fn for_camera(devices: &Devices, memory: &Memory, camera: usize) -> Selectio
     }
 }
 
-/// The indexes of `OpenCameraWith`, checked against the lists. A new camera takes its own mode
-/// and pairing: the indexes that the bar sends then belong to the old camera. `None` for a camera
-/// that is not in the list.
-pub fn resolve(
-    devices: &Devices,
-    memory: &Memory,
-    current: Option<usize>,
-    camera: usize,
-    mode: usize,
-    audio: Option<usize>,
-) -> Option<Selection> {
-    let cam = devices.cameras.get(camera)?;
-    if current != Some(camera) {
-        return Some(for_camera(devices, memory, camera));
-    }
-    Some(Selection {
-        camera,
-        mode: mode.min(cam.modes.len().saturating_sub(1)),
-        audio: audio.filter(|i| *i < devices.audio_inputs.len()),
-    })
-}
-
 /// The devices of an open in a newer list, by `unique_id`: on macOS the open names a device by
 /// its place, and that moves when another device comes or goes. `None` when one is gone. A mode
-/// that the camera no longer lists gives its first mode, as in `for_camera`.
+/// that the camera no longer lists gives the nearest one that it has.
 pub fn find_again(
     devices: &Devices,
     camera: &Camera,
@@ -275,14 +288,7 @@ pub fn find_again(
         Some(a) => Some(audio_index(devices, a)?),
         None => None,
     };
-    let mode = mode
-        .and_then(|m| {
-            devices.cameras[index]
-                .modes
-                .iter()
-                .position(|x| same_mode(x, &m))
-        })
-        .unwrap_or(0);
+    let mode = mode_index(&devices.cameras[index], mode.map(|m| source_mode(&m)));
     Some(Selection {
         camera: index,
         mode,
@@ -297,6 +303,14 @@ fn audio_index(devices: &Devices, audio: &AudioInput) -> Option<usize> {
         .position(|a| a.unique_id == audio.unique_id)
 }
 
+/// An NDI source plays with its own audio or with none, and its audio plays with nothing else.
+pub fn pair_ok(camera: &Camera, audio: Option<&AudioInput>) -> bool {
+    audio.is_none_or(|a| {
+        a.unique_id == camera.unique_id
+            || !(ndi::is_ndi(camera) || a.unique_id.starts_with(ndi::ID_PREFIX))
+    })
+}
+
 pub fn request(devices: &Devices, s: Selection) -> Result<LiveRequest, LiveError> {
     let camera = &devices.cameras[s.camera];
     let audio = s
@@ -305,12 +319,26 @@ pub fn request(devices: &Devices, s: Selection) -> Result<LiveRequest, LiveError
     if is_card(&camera.unique_id) || audio.is_some_and(|(a, _)| is_card(&a.unique_id)) {
         return Err(LiveError::Other("a card input cannot play yet".into()));
     }
+    if !pair_ok(camera, audio.map(|(a, _)| a)) {
+        return Err(LiveError::Other("an NDI source takes its own audio".into()));
+    }
+    if ndi::is_ndi(camera) {
+        // The player opens its own stream for it: the URL names the source only.
+        return Ok(LiveRequest {
+            url: camera.unique_id.clone(),
+            lavf_options: Vec::new(),
+            wanted: Wanted {
+                video: true,
+                audio: audio.is_some(),
+            },
+        });
+    }
     LiveRequest::new(
         Platform::current(),
         Some((camera, s.camera)),
         audio,
         camera.modes.get(s.mode),
-        None,
+        camera.modes.get(s.mode).and_then(|m| m.format),
     )
     .map_err(|e| LiveError::Other(e.to_string()))
 }
@@ -335,17 +363,11 @@ pub fn denied(wanted: Wanted, perms: Permissions) -> Option<LiveError> {
 
 /// "1920x1080 30 fps", with the exact rate of a fractional mode.
 pub fn mode_text(m: &Mode) -> String {
-    let fps = if (m.fps - m.fps.round()).abs() < 0.005 {
-        format!("{}", m.fps.round() as i64)
-    } else {
-        let t = format!("{:.2}", m.fps);
-        t.trim_end_matches('0').trim_end_matches('.').to_owned()
-    };
     format!(
         "{}x{} {}",
         m.width,
         m.height,
-        anyplay_ui::labels::with_unit(fps, anyplay_ui::labels::FPS)
+        anyplay_ui::source::rate_label(m.fps)
     )
 }
 

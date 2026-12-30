@@ -1,85 +1,11 @@
 // Opens dist/ in a headless browser as an operator does, and saves screenshots in shots/.
-// CHROME is the path of a browser. Without it, the installed Google Chrome runs.
-import { createServer } from "node:http";
-import { mkdir, readFile } from "node:fs/promises";
-import { extname, join, normalize } from "node:path";
-import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
-import { chromium } from "playwright-core";
-
-const here = fileURLToPath(new URL("..", import.meta.url));
-const dist = join(here, "dist");
-const shots = join(here, "shots");
-const TYPES = {
-  ".html": "text/html",
-  ".js": "text/javascript",
-  ".css": "text/css",
-  ".wasm": "application/wasm",
-  ".svg": "image/svg+xml",
-  ".ttf": "font/ttf",
-};
-// Under a path, as on GitHub Pages, so that a link from the root of the site fails here.
-const BASE = "/anyplay/demo/";
-
-const server = createServer(async (request, response) => {
-  const path = new URL(request.url, "http://localhost").pathname;
-  const file = normalize(path.slice(BASE.length) || "index.html");
-  try {
-    if (!path.startsWith(BASE) || file.startsWith("..")) throw new Error("outside the demo");
-    const body = await readFile(join(dist, file));
-    response.writeHead(200, { "content-type": TYPES[extname(file)] ?? "text/plain" });
-    response.end(body);
-  } catch {
-    response.writeHead(404).end();
-  }
-});
-await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
-const url = `http://127.0.0.1:${server.address().port}${BASE}`;
-await mkdir(shots, { recursive: true });
-
-const browser = await chromium.launch({
-  ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: "chrome" }),
-  args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
-});
-
-async function open(size, colorScheme) {
-  const page = await browser.newPage({ viewport: size, colorScheme });
-  const errors = [];
-  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-  page.on("pageerror", (e) => errors.push(String(e)));
-  page.on("requestfailed", (r) => errors.push(`${r.url()}: ${r.failure()?.errorText}`));
-  page.on("request", (r) => r.url().startsWith(url) || r.url().startsWith("data:") || errors.push(`other site: ${r.url()}`));
-  await page.goto(url);
-  const canvas = page.locator("#app");
-  const data = () => canvas.evaluate((c) => ({ ...c.dataset }));
-  const until = async (what, test) => {
-    const end = Date.now() + 20_000;
-    for (;;) {
-      const d = await data();
-      if (test(d)) return d;
-      if (Date.now() > end) throw new Error(`no ${what}: ${JSON.stringify(d)}`);
-      await page.waitForTimeout(50);
-    }
-  };
-  // A point in an area that the demo reports, from 0 to 1 on each axis, in page pixels.
-  const point = async (area, x, y) => {
-    const [left, top, width, height] = (await data())[area].split(",").map(Number);
-    const box = await canvas.boundingBox();
-    return [box.x + left + width * x, box.y + top + height * y];
-  };
-  const shot = async (name) => {
-    // Egui animates a change for a few frames.
-    await page.waitForTimeout(400);
-    await page.screenshot({ path: join(shots, `${name}.png`) });
-  };
-  await until("start", (d) => d.ready === "true");
-  return { page, canvas, errors, until, point, shot, data };
-}
+import { end, open } from "./page.mjs";
 
 const step = (name) => console.log(`ok: ${name}`);
 
 async function wide() {
-  const { page, canvas, errors, until, point, shot, data } = await open({ width: 1600, height: 1000 }, "dark");
+  const { page, canvas, errors, until, point, shot, data, text, press } = await open({ width: 1600, height: 1000 }, "dark");
   await shot("01-open");
   step("the demo starts");
 
@@ -148,11 +74,17 @@ async function wide() {
   step("the theme follows the system");
   await page.emulateMedia({ colorScheme: "dark" });
   await themeIs("dark");
+  // SETTINGS is longer than the window: the wheel goes to its end or back to its start.
+  const wheel = async (down) => {
+    const [x, y] = await text("SETTINGS");
+    await page.mouse.move(x, y + 300);
+    await page.mouse.wheel(0, down);
+    await page.waitForTimeout(500);
+  };
   await page.keyboard.press("Control+Comma");
   await shot("07-settings");
-  // LIGHT in the THEME row, from the top right of the canvas. 07-settings.png shows the place.
-  const box = await canvas.boundingBox();
-  await page.mouse.click(box.x + box.width - 155, box.y + 470);
+  await wheel(5000);
+  await press("LIGHT");
   await themeIs("light");
   await shot("08-theme-light");
   step("THEME in SETTINGS changes the theme");
@@ -169,6 +101,52 @@ async function wide() {
   await isFull(false);
   await page.waitForTimeout(500);
   step("F opens and closes fullscreen");
+
+  // A LUT on the picture, then false color and peaking.
+  await page.keyboard.press("Control+Comma");
+  await wheel(-5000);
+  await press("LOGC3");
+  await text("APPLIED");
+  await press("CLEAR");
+  await page.keyboard.press("Escape");
+  step("a factory LUT is APPLIED");
+  await page.keyboard.press("2");
+  await page.keyboard.press("e");
+  await text("SKIN 52-60");
+  await shot("10-false-color");
+  await page.keyboard.press("e");
+  await page.keyboard.press("p");
+  await shot("11-peaking");
+  await page.keyboard.press("p");
+  step("E shows false color and P peaking");
+
+  // The dots of METERS, onto the left edge of the picture and into a window.
+  const drag = async (from, to) => {
+    await page.mouse.move(...from);
+    // The dots show a few frames after the pointer comes.
+    await page.waitForTimeout(300);
+    await page.mouse.down();
+    await page.mouse.move((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, { steps: 5 });
+    await page.mouse.move(...to, { steps: 5 });
+  };
+  const right = Number((await data()).picture.split(",")[2]);
+  const [gx, gy] = await point("meters", 0.5, 0);
+  await drag([gx, gy + 8], await point("picture", 0.02, 0.5));
+  await shot("12-dock");
+  await page.mouse.up();
+  await until("dock", (d) => Number(d.picture.split(",")[2]) !== right);
+  await shot("13-docked");
+  step("a drag of its dots docks a panel");
+
+  await page.keyboard.press("Control+Shift+KeyO");
+  await press("1920x1080");
+  await press("3840x2160");
+  await text("WAS 59.94 fps");
+  await shot("14-camera");
+  await press("OPEN");
+  await text("LIVE");
+  await shot("15-live");
+  step("the CAMERA panel opens a made-up device");
 
   assert.deepEqual(errors, []);
   step("no console error in the wide window");
@@ -188,6 +166,5 @@ async function small() {
 try {
   await Promise.all([wide(), small()]);
 } finally {
-  await browser.close();
-  server.close();
+  await end();
 }

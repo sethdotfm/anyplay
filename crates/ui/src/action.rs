@@ -79,14 +79,15 @@ pub enum Action {
     CancelJob,
     /// Text for the clipboard. COPY AS JSON sends the full ffprobe JSON.
     CopyText(String),
-    /// A new choice in the live input bar. Closes the session and opens it again with these indexes.
-    OpenCameraWith {
-        camera: usize,
-        mode: usize,
-        /// `None` is NO AUDIO.
-        audio: Option<usize>,
+    /// OPEN or APPLY of the CAMERA panel. Ids, because the device lists can change under it.
+    OpenSource {
+        id: String,
+        /// `None` for a source with no mode list.
+        mode: Option<crate::source::SourceMode>,
+        /// The id of the audio input. `None` is NO AUDIO.
+        audio: Option<String>,
     },
-    /// A live selector opened, so `app` reads the device lists again (SPEC 7.11).
+    /// The CAMERA panel opened from the live bar, so `app` reads the device lists (SPEC 7.11).
     RefreshDevices,
     /// A file dropped on the zone that plays it in this window.
     OpenFile(PathBuf),
@@ -112,14 +113,23 @@ pub enum Action {
     ClearLut,
     /// The LUT of a slot of LOG TO 709, 0 to 3.
     SetLutSlot(usize),
-    /// The LUT file in use goes into this slot, in place of what it holds.
+    /// The LUT in use goes into this slot, in place of what it holds.
     ReplaceLutSlot(usize),
     /// Each slot goes back to its built-in transform.
     ResetLutSlots,
+    /// The factory LUT of this place, whatever the slots hold.
+    LoadFactoryLut(usize),
+    /// The swatch of the caption HEX color: `app` opens the system color picker.
+    PickColor,
     /// A press on ALPHA VIEW or its key: the view to show next (SPEC 7.15).
     SetAlphaView(AlphaView),
     /// A press on G: the safe-area guides on or off (SPEC 7.17).
     SetGuides(bool),
+    SetAids(anyplay_scopes::Aids),
+    /// The value over one color tag, by its place in the row's `choices`. `None` is AUTO.
+    OverrideColor(crate::model::ColorTag, Option<usize>),
+    /// Every color tag back to AUTO.
+    ColorAuto,
     /// The AUDIO OUTPUT list opened, so `app` reads the output devices again.
     RefreshAudioOutputs,
     /// A press on a scope name in the SCOPES tab: turn that scope on or off.

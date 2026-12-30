@@ -82,6 +82,10 @@ pub enum FaultKind {
     ChClip(usize),
     TruePeak,
     ColorAssumed,
+    /// The container and the bitstream have different color tags.
+    ColorConflict,
+    /// The operator put a value over a color tag.
+    ColorOverride,
     FramesMissingInFile,
     DecodeError,
     CannotPlayThisFile,
@@ -92,10 +96,13 @@ pub enum FaultKind {
     StatsNotAvailable,
     AnalysisFailed,
     CameraDisconnected,
+    /// A source on the network gives no picture.
+    NoSignal,
     NoCameraPermission,
     NoAudioInputPermission,
     NoAudioOutput,
-    MoreThan32Channels,
+    /// The channels after the first 32.
+    MoreThan32Channels(u32),
     OneFileOnly,
     /// The track has an alpha plane, but the decoder gave a picture without it. The picture
     /// shows opaque.
@@ -146,10 +153,19 @@ impl Fault {
             | CannotOpenMode(_)
             | AnalysisFailed
             | CameraDisconnected
+            | NoSignal
             | NoCameraPermission
             | NoAudioInputPermission => Level::Warning,
-            ChNoSignal(_) | ColorAssumed | FramesMissingInFile | StatsNotAvailable
-            | NoAudioOutput | MoreThan32Channels | OneFileOnly | AlphaNotDecoded
+            ChNoSignal(_)
+            | ColorAssumed
+            | ColorConflict
+            | ColorOverride
+            | FramesMissingInFile
+            | StatsNotAvailable
+            | NoAudioOutput
+            | MoreThan32Channels(_)
+            | OneFileOnly
+            | AlphaNotDecoded
             | SettingsNotSaved => Level::Caution,
         }
     }
@@ -161,6 +177,8 @@ impl Fault {
             ChClip(n) => labels::ch_clip(*n),
             TruePeak => labels::TRUE_PEAK_WARNING.into(),
             ColorAssumed => labels::COLOR_ASSUMED.into(),
+            ColorConflict => labels::COLOR_CONFLICT.into(),
+            ColorOverride => labels::COLOR_OVERRIDE.into(),
             FramesMissingInFile => labels::FRAMES_MISSING_IN_FILE.into(),
             DecodeError => labels::DECODE_ERROR.into(),
             CannotPlayThisFile => labels::CANNOT_PLAY_THIS_FILE.into(),
@@ -170,10 +188,11 @@ impl Fault {
             StatsNotAvailable => labels::STATS_NOT_AVAILABLE.into(),
             AnalysisFailed => labels::ANALYSIS_FAILED.into(),
             CameraDisconnected => labels::CAMERA_DISCONNECTED.into(),
+            NoSignal => labels::NO_SIGNAL.into(),
             NoCameraPermission => labels::NO_CAMERA_PERMISSION.into(),
             NoAudioInputPermission => labels::NO_AUDIO_INPUT_PERMISSION.into(),
             NoAudioOutput => labels::NO_AUDIO_OUTPUT.into(),
-            MoreThan32Channels => labels::MORE_THAN_32_CHANNELS.into(),
+            MoreThan32Channels(n) => labels::more_than_32_channels(*n),
             OneFileOnly => labels::ONE_FILE_ONLY.into(),
             SettingsNotSaved => labels::SETTINGS_NOT_SAVED.into(),
             AlphaNotDecoded => labels::ALPHA_NOT_DECODED.into(),
@@ -188,13 +207,8 @@ impl Fault {
                 Evidence::Time(t)
             }
             (FramesMissingInFile, None) | (AlphaNotDecoded, _) => Evidence::Tab(Tab::Video),
-            (ColorAssumed | StatsNotAvailable | AnalysisFailed, _) => {
-                Evidence::Tab(if self.kind == ColorAssumed {
-                    Tab::Color
-                } else {
-                    Tab::File
-                })
-            }
+            (ColorAssumed | ColorConflict | ColorOverride, _) => Evidence::Tab(Tab::Color),
+            (StatsNotAvailable | AnalysisFailed, _) => Evidence::Tab(Tab::File),
             _ => Evidence::Nothing,
         }
     }
@@ -534,6 +548,8 @@ pub struct Picture {
     pub alpha_view: AlphaView,
     /// The safe-area guides show on the picture (SPEC 7.17). The G key toggles them.
     pub guides: bool,
+    /// False color and focus peaking (SPEC 7.20).
+    pub aids: anyplay_scopes::Aids,
 }
 
 impl Default for Picture {
@@ -545,6 +561,7 @@ impl Default for Picture {
             alpha: false,
             alpha_view: AlphaView::Fill,
             guides: false,
+            aids: Default::default(),
         }
     }
 }
@@ -1051,7 +1068,7 @@ impl Range {
     }
 }
 
-/// One selector of the live input bar (SPEC 7.11). `selected` is `None` for NO AUDIO.
+/// A list of names and the one in use. `selected` is `None` for none of them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Selector {
     pub options: Vec<String>,
@@ -1343,12 +1360,74 @@ pub struct AudioTab {
     pub sources: Vec<SourceLoudness>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ColorTag {
+    Primaries,
+    Transfer,
+    Matrix,
+    Range,
+}
+
+impl ColorTag {
+    pub const ALL: [ColorTag; 4] = [
+        ColorTag::Primaries,
+        ColorTag::Transfer,
+        ColorTag::Matrix,
+        ColorTag::Range,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ColorTag::Primaries => labels::PRIMARIES,
+            ColorTag::Transfer => labels::TRANSFER,
+            ColorTag::Matrix => labels::MATRIX,
+            ColorTag::Range => labels::RANGE,
+        }
+    }
+}
+
+/// One color tag: what the file says next to what the picture has.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColorTagRow {
+    pub tag: ColorTag,
+    pub file: Field,
+    /// The container's value and the bitstream's value, when they disagree.
+    pub conflict: Option<(String, String)>,
+    /// `None` when nothing says.
+    pub in_use: Option<String>,
+    /// The player selected the value in use, because the file does not set the tag.
+    pub assumed: bool,
+    /// The values that the operator can put over the tag. Empty shows no menu.
+    pub choices: Vec<String>,
+    /// The place in `choices` of the override in use. `None` is AUTO.
+    pub chosen: Option<usize>,
+}
+
+impl ColorTagRow {
+    pub fn new(tag: ColorTag, file: Field) -> Self {
+        Self {
+            tag,
+            file,
+            conflict: None,
+            in_use: None,
+            assumed: false,
+            choices: Vec::new(),
+            chosen: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ColorTab {
+    /// The four color tags. Empty for a source without a video track.
+    pub tags: Vec<ColorTagRow>,
     pub rows: Vec<Row>,
     pub tone_mapped: bool,
     /// The name of the active LUT. `None` shows NONE.
     pub lut: Option<String>,
+    pub lut_status: Option<LutStatus>,
+    /// Why the last load of a LUT file failed.
+    pub lut_fault: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1420,6 +1499,8 @@ pub struct Ndi {
     pub state: PluginState,
     /// The NDI runtime is not on this computer.
     pub runtime_missing: bool,
+    /// AnyPlay did not install the plugin that is there, so OFF must not remove it.
+    pub by_hand: bool,
 }
 
 /// The delivery target that the loudness readout and the meters show (SPEC 6.2). NONE is the
@@ -1560,6 +1641,8 @@ pub struct Settings {
     pub lut: LutView,
     pub portable: PortableView,
     pub captions: CaptionSettings,
+    /// This system has a color picker, so the caption swatch takes a press.
+    pub color_picker: bool,
 }
 
 /// The PORTABLE SETTINGS row (SPEC 13.1).
@@ -1570,15 +1653,26 @@ pub struct PortableView {
     pub folder: String,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum PortableState {
     /// No row: a test folder rules, or nothing is saved.
     #[default]
     Hidden,
     Off,
     On,
-    /// The folder could not be made. The old folder stays in use.
-    Failed,
+    /// The folder could not be made, with the reason in the words of the system. The old folder
+    /// stays in use.
+    Failed(String),
+}
+
+/// What the picture on screen does with the LUT, from what mpv did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LutStatus {
+    Applied,
+    /// The media has no picture that a LUT could change.
+    NotAvailable,
+    /// The reason. The picture is plain.
+    Fault(String),
 }
 
 /// The LUT in use, for the settings sheet. A LUT is a view aid: the facts, the scans and the
@@ -1587,16 +1681,18 @@ pub enum PortableState {
 pub struct LutView {
     /// The file name, or the label of the built-in transform. `None` is NONE.
     pub name: Option<String>,
-    /// The LUT in use is a `.cube` file, so it can go into a slot.
+    /// The LUT in use is a `.cube` file, not a factory LUT.
     pub is_file: bool,
     /// The slot of LOG TO 709 that is in use.
     pub slot: Option<usize>,
-    /// The file name in each slot. `None` is the built-in at that place in `labels::TRANSFORMS`.
+    /// What each slot holds: a file name, or the label of another place's factory LUT. `None`
+    /// is the factory LUT at that place in `labels::TRANSFORMS`.
     pub slots: [Option<String>; 4],
     /// Why the last load failed. The old LUT stays active.
     pub fault: Option<String>,
     /// The `.cube` files of the LUT folder, by name. LOAD lists them when there are any.
     pub library: Vec<std::path::PathBuf>,
+    pub status: Option<LutStatus>,
 }
 
 /// A file hovers over the window. winit does not report the pointer during a drag, so `app`
@@ -1615,6 +1711,8 @@ pub struct ViewModel {
     /// Plain forward play at 1x stayed below the file's frame rate: the measured rate and the
     /// file's rate, in frames per second.
     pub slow_decode: Option<(f64, f64)>,
+    /// The pictures arrive decoded (NDI), so HARDWARE DECODE cannot help.
+    pub no_decode: bool,
     /// The window is fullscreen: the picture, the transport band and the meter overlay only.
     pub fullscreen: bool,
     pub top_bar: TopBar,
@@ -1629,9 +1727,8 @@ pub struct ViewModel {
     /// The IN and OUT points. Empty in live mode.
     pub range: Range,
     pub marks: Vec<Mark>,
-    pub video_in: Selector,
-    pub mode: Selector,
-    pub audio_in: Selector,
+    /// The live sources, filled while the CAMERA panel or the live input bar shows them.
+    pub sources: crate::source::Sources,
     /// The system prompt for camera or microphone access is open (SPEC 5.4). The live bar says so
     /// in place of the selectors, and the open waits with no deadline.
     pub live_wait: Option<AccessWait>,

@@ -165,7 +165,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: target/deps/macos-arm64
-          key: native-macos-arm64-${{ hashFiles('deps/**') }}
+          key: native-macos-arm64-${{ hashFiles('deps/**', 'crates/aja/shim/**') }}
       - name: Build tools
         if: steps.cache.outputs.cache-hit != 'true'
         run: brew install meson ninja

@@ -43,3 +43,15 @@ fn synthesized_ndi_timecode_keeps_the_live_clock() {
     assert_eq!(to_smpte(-1, 25, 1), None, "no time before the epoch");
     assert_eq!(to_smpte(SECOND, 0, 1), None, "no rate, no frames");
 }
+
+#[test]
+fn ndi_timecode_since_1970_is_the_time_of_day() {
+    // 2026-12-24 10:00:00 UTC in ticks: a day boundary plus ten hours.
+    let t = (20_811 * 86_400 + 10 * 3600) * SECOND;
+    for (num, den) in [(30000, 1001), (60000, 1001), (24000, 1001), (25, 1)] {
+        let tc = to_smpte(t, num, den).unwrap();
+        // Drop frame and 23.976 labels stay within a minute of the clock.
+        let seconds = tc.hours * 3600 + tc.minutes * 60 + tc.seconds;
+        assert!(seconds.abs_diff(36_000) < 60, "{num}/{den}: {tc:?}");
+    }
+}

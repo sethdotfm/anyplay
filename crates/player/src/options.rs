@@ -1,5 +1,7 @@
 //! The fixed mpv options. Kept as data so a fast test can check them without libmpv.
 
+use std::path::PathBuf;
+
 /// 64 MiB forward and 16 MiB back (SPEC section 11), so a 200 GB file costs the RAM of a small one.
 pub const DEMUXER_MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const DEMUXER_MAX_BACK_BYTES: u64 = 16 * 1024 * 1024;
@@ -14,6 +16,24 @@ const BACKWARD_UNKNOWN_GOP_S: f64 = 10.0;
 
 /// Cap of the decoded frames that mpv's reverse play may hold.
 pub const REVERSAL_BUFFER_CAP: u64 = 1024 * 1024 * 1024;
+
+/// The most video memory of the pictures that a backward play keeps (`gop_ring`), with the one
+/// that mpv draws into. On Apple silicon it adds to the process footprint but not to the RSS that
+/// SPEC 11 budgets.
+pub const RING_PICTURE_BYTES: u64 = 384 * 1024 * 1024;
+
+/// How many RGBA pictures of this size a ring keeps next to the one that mpv draws into. 0 when
+/// too few for it to work, as at 8K.
+pub fn ring_slots(width: i32, height: i32) -> usize {
+    let bytes = 4 * width.max(0) as u64 * height.max(0) as u64;
+    let pictures = RING_PICTURE_BYTES.checked_div(bytes).unwrap_or(0).min(64) as usize;
+    let slots = pictures.saturating_sub(1);
+    if slots < crate::gop_ring::MIN_SLOTS {
+        0
+    } else {
+        slots
+    }
+}
 
 /// The back cache for a backward play: two GOPs of packets at the video bitrate (bits/s), so a
 /// seek back to the keyframe reads from memory. Never below the normal size or above the cap.
@@ -67,6 +87,8 @@ pub struct Options {
     /// The app may keep a log of this core for a crash report. Off where the log would hold the
     /// address of a stream.
     pub keep_log: bool,
+    /// The `.cube` file of the LUT, so that a new core starts with it.
+    pub lut: Option<PathBuf>,
     /// Extra `name=value` pairs applied last, for live mode and tests. Never from a config file.
     pub extra: Vec<(String, String)>,
 }
@@ -78,6 +100,7 @@ impl Default for Options {
             audio_out: AudioOut::Default,
             hwdec: false,
             keep_log: true,
+            lut: None,
             extra: Vec::new(),
         }
     }
@@ -138,6 +161,11 @@ impl Options {
         // AnyPlay gives mpv no display profile (ADR 0008).
         set("icc-profile-auto", "no");
         v.retain(|(k, val)| !(k == "ao" && val.is_empty()));
+        v.extend(
+            crate::lut::options(self.lut.as_deref())
+                .into_iter()
+                .map(|(k, val)| (k.to_owned(), val)),
+        );
         v.extend(self.extra.iter().cloned());
         v
     }
@@ -266,6 +294,27 @@ mod tests {
     #[test]
     fn icc_is_off() {
         assert_eq!(get(&Options::default(), "icc-profile-auto").unwrap(), "no");
+    }
+
+    #[test]
+    fn the_ring_has_a_firm_memory_limit_at_each_size() {
+        for (w, h, slots) in [
+            (1920, 1080, 47),
+            (2880, 1620, 20),
+            (3840, 2160, 11),
+            (5120, 2880, 0),
+            (7680, 4320, 0),
+            (0, 0, 0),
+            (i32::MAX, i32::MAX, 0),
+        ] {
+            let got = ring_slots(w, h);
+            assert_eq!(got, slots, "{w}x{h}");
+            if got > 0 {
+                // The one that mpv draws into counts too.
+                let bytes = 4 * w as u64 * h as u64 * (got as u64 + 1);
+                assert!(bytes <= RING_PICTURE_BYTES, "{w}x{h}: {bytes}");
+            }
+        }
     }
 
     #[test]

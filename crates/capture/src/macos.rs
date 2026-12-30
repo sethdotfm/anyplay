@@ -7,7 +7,7 @@ use objc2_av_foundation::{
 use objc2_core_media::CMVideoFormatDescriptionGetDimensions;
 use objc2_foundation::NSString;
 
-use crate::modes::{Offer, avf_format_is_raw, listed};
+use crate::modes::{avf_format, listed};
 use crate::{AudioInput, Camera, Devices, Mode, Permission};
 
 pub(crate) fn list() -> Devices {
@@ -21,7 +21,14 @@ pub(crate) fn list() -> Devices {
             AVCaptureDevice::devicesWithMediaType(audio),
         )
     };
+    let busy = video_devices
+        .iter()
+        // A read of a property: it does not open the device or ask for access.
+        .filter(|d| unsafe { d.isInUseByAnotherApplication() })
+        .map(|d| text(unsafe { d.uniqueID() }))
+        .collect();
     Devices {
+        busy,
         cameras: video_devices.iter().map(|d| camera(&d)).collect(),
         audio_inputs: audio_devices
             .iter()
@@ -44,21 +51,22 @@ fn camera(device: &AVCaptureDevice) -> Camera {
     for format in unsafe { device.formats() }.iter() {
         let description = unsafe { format.formatDescription() };
         let dims = unsafe { CMVideoFormatDescriptionGetDimensions(&description) };
-        let raw = avf_format_is_raw(unsafe { description.media_sub_type() });
+        let format_code = avf_format(unsafe { description.media_sub_type() });
         let (Ok(width), Ok(height)) = (u32::try_from(dims.width), u32::try_from(dims.height))
         else {
             continue;
         };
         for range in unsafe { format.videoSupportedFrameRateRanges() }.iter() {
-            let (min, max) = unsafe { (range.minFrameRate(), range.maxFrameRate()) };
-            // FFmpeg needs a rate inside the range, so offer both ends of a continuous one.
-            for fps in [max, min] {
-                if fps > 0.0 {
-                    modes.push(Offer {
-                        mode: Mode { width, height, fps },
-                        raw,
-                    });
-                }
+            // FFmpeg opens a rate only when it is the top of a range (avfoundation.m,
+            // configure_video_device), so the lower end is not offered.
+            let fps = unsafe { range.maxFrameRate() };
+            if fps > 0.0 {
+                modes.push(Mode {
+                    width,
+                    height,
+                    fps,
+                    format: format_code,
+                });
             }
         }
     }

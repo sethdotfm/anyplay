@@ -12,12 +12,15 @@ unsafe_code = "allow"
 [dependencies]
 anyplay-capture = { path = "../capture" }
 anyplay-meters = { path = "../meters" }
+# The NDI helper client and its shared memory. No https: the player installs nothing.
+anyplay-ndi-client = { path = "../ndi", default-features = false }
 anyplay-photo = { path = "../photo" }
 anyplay-probe = { path = "../probe" }
 anyplay-stream = { path = "../stream" }
 glow = "0.17"
 
 [dev-dependencies]
+anyplay-jobs = { path = "../jobs" }
 serde_json = "1"
 # The window example. Same feature set as the spike: glow only.
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }

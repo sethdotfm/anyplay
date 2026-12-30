@@ -67,7 +67,7 @@ pub fn key(ui: &Ui, cx: &mut Cx) {
 pub fn paint_body(ui: &mut Ui, vm: &ViewModel, body: Rect, id: egui::Id) {
     ui.set_clip_rect(body);
     let cells = strip_cells(body, vm.scopes.kinds.len());
-    scopes_tab::paint_all(ui, &cells, &vm.scopes, id);
+    scopes_tab::paint_all(ui, &cells, &vm.scopes, &vm.scopes.kinds, id);
 }
 
 /// The windowed overlay: it moves, snaps, sizes and hides like the fullscreen one (SPEC 7.16).

@@ -137,6 +137,30 @@ fn srt_listener_opens_and_shows_frames_and_audio() {
 
 #[test]
 #[ignore = "long"]
+fn srt_listener_on_the_ipv6_wildcard_takes_an_ipv4_sender() {
+    let _g = serial();
+    if std::net::UdpSocket::bind("[::]:0").is_err() {
+        eprintln!("skipped: this computer has no IPv6");
+        return;
+    }
+    let port = free_port();
+    let mut s = open(&format!("srt://[::]:{port}"));
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(s.poll().is_empty());
+    let _tx = send(
+        &[
+            "-f",
+            "mpegts",
+            &format!("srt://127.0.0.1:{port}?mode=caller"),
+        ],
+        20,
+    );
+    sees_frames_and_audio(&mut s, Duration::from_secs(15));
+    s.close();
+}
+
+#[test]
+#[ignore = "long"]
 fn srt_with_passphrase_opens() {
     let _g = serial();
     let port = free_port();

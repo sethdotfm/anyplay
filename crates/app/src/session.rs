@@ -7,21 +7,24 @@ use crate::cue_list::CueSource;
 use crate::faults::{self, DropLog, FaultInputs, PlayerFault};
 use crate::info::{self, Facts};
 use crate::live::{self, Capture, Memory, Selection};
-use crate::measure::{HeaderProbe, Measure, NoTools, Tools, Wake};
+use crate::measure::{HeaderProbe, Measure, NoTools, TagProbe, Tools, Wake};
+use crate::ndi::{NdiCtx, NdiNow, NdiSource};
 use crate::photo::{PhotoHeader, PhotoReader};
+use crate::sources;
 use crate::stream::{StreamCtx, StreamStats};
 use crate::transport::{Cmd, TimeBase, TransportState, file_rate, snap_rate};
 use anyplay_capture::{Camera, Devices, ListError, Media, Mode, Pending, Permission, Requester};
 use anyplay_meters::range::{Gated, RangeLoudness, Span};
 use anyplay_player::live::{LiveError, LiveRequest, Permissions};
+use anyplay_player::ndi::Signal;
 use anyplay_player::video_info::{LiveRate, VideoReport};
-use anyplay_probe::{MediaInfo, start_timecode};
+use anyplay_probe::{ColorField, ColorOverrides, MediaInfo, TagSources, start_timecode};
 use anyplay_stream::StreamSpec;
 use anyplay_ui::action::Action;
 use anyplay_ui::model::{
-    CaptionsView, CueList, FactStrip, FactTag, Fault, FaultEvent, FaultKind, Job, Mark, Range,
-    Selector, Tabs,
+    CaptionsView, CueList, FactStrip, FactTag, Fault, FaultEvent, FaultKind, Job, Mark, Range, Tabs,
 };
+use anyplay_ui::source::{InUse, SourceMode, Sources};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -203,6 +206,12 @@ pub trait Player {
     fn tick(&mut self, _now: f64) -> bool {
         false
     }
+    /// For the release tests: backward play uses kept pictures, however slow the machine is.
+    fn run_ring_always(&mut self) {}
+    /// A backward play shows kept pictures (SPEC 7.12).
+    fn ring_play(&self) -> bool {
+        false
+    }
     /// The window shows no picture, so mpv drops frames that are no fault of this play.
     fn set_hidden(&mut self, _hidden: bool) {}
     fn transport(&self) -> TransportState {
@@ -273,8 +282,18 @@ pub trait Player {
     }
     /// The LUT file for the picture, or none. The LUT is a view aid: only the picture changes.
     fn set_lut(&mut self, _path: Option<&std::path::Path>) {}
+    /// The operator's values over the color tags. Only the picture changes, also when stopped.
+    fn set_color(&mut self, _overrides: &ColorOverrides) {}
+    /// What the picture does with the LUT. `None` with no LUT or before the first picture.
+    fn lut_status(&self) -> Option<anyplay_ui::model::LutStatus> {
+        None
+    }
     /// Zoom (1 is fit) and the video point at the middle of the view, 0 to 1 on each axis.
     fn set_framing(&mut self, _zoom: f64, _center: (f64, f64)) {}
+    /// An NDI source's signal, format and timecode. `None` for anything else.
+    fn ndi(&self) -> Option<NdiNow> {
+        None
+    }
     /// A network stream's numbers. `None` for a file and a camera.
     fn stream_stats(&self) -> Option<StreamStats> {
         None
@@ -329,14 +348,21 @@ struct Listing {
     then: Then,
 }
 
+/// How often the open panel reads the device lists.
+const DEVICE_SCAN_EVERY: Duration = Duration::from_secs(2);
+
 struct LiveCtx {
     capture: Arc<dyn Capture>,
     access: Arc<dyn Requester>,
     waiting: Option<Waiting>,
     listing: Option<Listing>,
     factory: Option<LiveFactory>,
-    /// As read when OPEN CAMERA ran or a selector opened: the bar's indexes point into it.
+    /// As read when OPEN CAMERA ran or the panel opened: a waiting open holds indexes into it.
     devices: Devices,
+    list_failed: bool,
+    /// A list that the open panel asked for, and when the last one started.
+    scan: Option<Receiver<Result<Devices, ListError>>>,
+    scanned: Option<Instant>,
     current: Option<Current>,
     memory: Memory,
     /// The video input failed to open and the audio input runs alone.
@@ -348,6 +374,10 @@ struct LiveCtx {
     /// The time of day of OPEN STREAM, and when that was.
     stream_opened: Option<(f64, Instant)>,
     stream_factory: Option<StreamFactory>,
+    /// The open NDI source, across a change of its format.
+    ndi: Option<NdiCtx>,
+    /// The sources that discovery named last.
+    ndi_sources: Vec<anyplay_ndi_client::protocol::SourceInfo>,
 }
 
 /// The longest keyframe interval of a scan in seconds: it bounds what an exact seek decodes. One
@@ -404,6 +434,12 @@ pub struct Session {
     /// The zoom and the center since the last open. A stream that reconnects gives them to its
     /// new player.
     framing: Option<(f64, (f64, f64))>,
+    /// The operator's values over the color tags. They belong to one source, as `framing`: a
+    /// reconnect keeps them, an open drops them, and nothing saves them.
+    color: ColorOverrides,
+    /// The second read of the color tags, and what it gave.
+    tag_probe: Option<TagProbe>,
+    tag_sources: Option<TagSources>,
     /// Moves at each open by the operator, so the window sets its zoom back to fit.
     open_count: u64,
     /// Moves when the probe, the photo facts or the open file change.
@@ -432,6 +468,7 @@ struct ViewInputs {
     file: u64,
     slow_decode: Option<(f64, f64)>,
     report: Option<VideoReport>,
+    overrides: Option<ColorOverrides>,
     dropped: u64,
     player_faults: Vec<PlayerFault>,
     live_rate: Option<LiveRate>,
@@ -555,6 +592,9 @@ impl Session {
                 listing: None,
                 factory: None,
                 devices: live::empty_devices(),
+                list_failed: false,
+                scan: None,
+                scanned: None,
                 current: None,
                 memory: Memory::default(),
                 video_fault: None,
@@ -562,10 +602,15 @@ impl Session {
                 stream: None,
                 stream_opened: None,
                 stream_factory: None,
+                ndi: None,
+                ndi_sources: Vec::new(),
             },
             slow_decode: None,
             reading: Reading::default(),
             framing: None,
+            color: ColorOverrides::default(),
+            tag_probe: None,
+            tag_sources: None,
             open_count: 0,
             file_generation: 0,
             generation: 0,
@@ -660,11 +705,62 @@ impl Session {
         }
     }
 
+    pub fn lut_status(&self) -> Option<anyplay_ui::model::LutStatus> {
+        self.player.as_ref()?.lut_status()
+    }
+
     /// Sets or removes the LUT of the picture on the running player.
     pub fn set_lut(&mut self, path: Option<&std::path::Path>) {
         if let Some(p) = self.player.as_mut() {
             p.set_lut(path);
         }
+    }
+
+    /// Puts `value` over one color tag. `None` is AUTO. Nothing writes to the file.
+    pub fn override_color(&mut self, field: ColorField, value: Option<&'static str>) {
+        if self.color_overrides().is_some() {
+            self.color.set(field, value);
+            self.send_color();
+        }
+    }
+
+    /// Every color tag back to AUTO.
+    pub fn color_auto(&mut self) {
+        self.color = ColorOverrides::default();
+        self.send_color();
+    }
+
+    fn send_color(&mut self) {
+        if let Some(p) = self.player.as_mut() {
+            p.set_color(&self.color);
+        }
+    }
+
+    /// The overrides, or `None` when the picture takes none: there is no picture yet, or it is a
+    /// developed photo, which has its color from the develop and not from tags.
+    pub fn color_overrides(&self) -> Option<ColorOverrides> {
+        let picture = self.report.is_some() && self.photo.kind.is_none();
+        (picture || self.color.any()).then_some(self.color)
+    }
+
+    /// The matrix and the range that the picture is read with, for the scopes and the view aids:
+    /// the operator's, else what the player decided, else the tag of the header.
+    pub fn signal(&self) -> (Option<&str>, Option<&str>) {
+        // mpv shows the first video track.
+        let tags = self
+            .media
+            .as_ref()
+            .and_then(|m| m.video_tracks().next())
+            .and_then(|t| t.video());
+        let used = self.report.as_ref().map(|r| &r.color);
+        let matrix = used
+            .and_then(|c| c.matrix.as_deref())
+            .or(tags.and_then(|v| v.color_space.as_deref()));
+        let range = used
+            .and_then(|c| c.range.as_deref())
+            .or(tags.and_then(|v| v.color_range.as_deref()));
+        let over = self.color.for_picture(matrix);
+        (over.matrix.or(matrix), over.range.or(range))
     }
 
     /// Zoom and pan of the picture. Takes effect on the next frame that mpv draws.
@@ -768,6 +864,9 @@ impl Session {
         if let Some((zoom, center)) = self.framing {
             player.set_framing(zoom, center);
         }
+        if self.color.any() {
+            player.set_color(&self.color);
+        }
         self.player = Some(player);
     }
 
@@ -775,10 +874,11 @@ impl Session {
         self.open_count
     }
 
-    /// The picture of a new open starts at fit (SPEC 7.1).
+    /// The picture of a new open starts at fit (SPEC 7.1) and with the color tags at AUTO.
     fn count_open(&mut self) {
         self.open_count += 1;
         self.framing = None;
+        self.color = ColorOverrides::default();
     }
 
     pub fn toggle_solo(&mut self, n: usize) {
@@ -967,7 +1067,9 @@ impl Session {
     /// Runs the release steps. The state is Empty when this returns.
     pub fn close(&mut self) {
         self.release();
+        self.color = ColorOverrides::default();
         self.live.stream = None;
+        self.live.ndi = None;
         self.live.current = None;
         self.live.video_fault = None;
         self.state = State::Empty;
@@ -976,6 +1078,7 @@ impl Session {
     /// The probe, the jobs and what they gave belong to one file.
     fn forget_file(&mut self) {
         self.header = None;
+        self.tag_probe = None;
         self.photo.header = None;
         self.photo.kind = None;
         self.measure = None;
@@ -987,6 +1090,7 @@ impl Session {
         self.file_generation += 1;
         self.slow_decode = None;
         self.media = None;
+        self.tag_sources = None;
         self.photo.facts = None;
         self.probe_failed = false;
         self.scan_applied = false;
@@ -1002,6 +1106,7 @@ impl Session {
         self.opened_at = None;
         // Dropping the probe and the jobs kills their children and waits for them.
         let (header, measure) = (self.header.take(), self.measure.take());
+        let tag_probe = self.tag_probe.take();
         // A read of a slow or lost share can take minutes, so the window does not wait for it.
         let photo_header = self.photo.header.take();
         self.releasing
@@ -1014,6 +1119,7 @@ impl Session {
         let handle = crate::release::run(
             move || {
                 drop(header);
+                drop(tag_probe);
                 drop(measure);
                 drop(cues);
             },
@@ -1067,7 +1173,7 @@ impl Session {
                         self.wake.clone(),
                     ));
                 } else {
-                    // The only child that an open starts (SPEC 4.1). The picture does not wait for it.
+                    // The first child of an open (SPEC 4.1). The picture does not wait for it.
                     self.header = Some(HeaderProbe::start(
                         self.tools.clone(),
                         path.clone(),
@@ -1088,9 +1194,16 @@ impl Session {
     /// keeps running. Close and the next open release it.
     fn fail(&mut self, path: PathBuf, failure: Failure) {
         let (header, media) = (self.header.take(), self.media.take());
+        let (tag_probe, tag_sources) = (self.tag_probe.take(), self.tag_sources.take());
+        let probe_failed = self.probe_failed;
         self.release();
+        // No picture is left to put a value on.
+        self.color = ColorOverrides::default();
         self.header = header;
         self.media = media;
+        self.tag_probe = tag_probe;
+        self.tag_sources = tag_sources;
+        self.probe_failed = probe_failed;
         self.state = State::Failed { path, failure };
     }
 
@@ -1208,8 +1321,10 @@ impl Session {
         let mut changed = self.poll_info();
         changed |= self.poll_access();
         changed |= self.poll_listing();
+        changed |= self.poll_scan();
         changed |= self.cues.poll();
         changed |= self.poll_player();
+        changed |= self.poll_ndi();
         self.sync_first_frame();
         changed |= self.check_reading();
         changed | self.check_opening(Instant::now())
@@ -1383,11 +1498,29 @@ impl Session {
                     if let (Some(pick), Some(p)) = (self.tracks.pick(), self.player.as_mut()) {
                         p.audio_command(AudioCmd::SetTrack(pick));
                     }
+                    if anyplay_probe::has_two_tag_places(&media)
+                        && let Some(path) = self.path().map(Path::to_path_buf)
+                    {
+                        // The first picture only, and only where the tags can disagree.
+                        self.tag_probe =
+                            Some(TagProbe::start(self.tools.clone(), path, self.wake.clone()));
+                    }
                     // SPEC 2: the tabs still show the header probe after this failure.
                     self.media = Some(media);
                     self.set_file_rate();
                 }
                 Err(_) => self.probe_failed = true,
+            }
+        }
+        if let Some(p) = self.tag_probe.as_mut()
+            && let Some(result) = p.poll()
+        {
+            self.tag_probe = None;
+            // A read that failed says nothing, so there is no caution from it.
+            if let Ok(Some(sources)) = result {
+                self.tag_sources = Some(sources);
+                self.file_generation += 1;
+                changed = true;
             }
         }
         if !self.scan_applied
@@ -1772,6 +1905,7 @@ impl Session {
             file: self.file_generation,
             slow_decode: self.slow_decode,
             report: self.report.clone(),
+            overrides: self.color_overrides(),
             dropped,
             player_faults,
             live_rate,
@@ -1808,16 +1942,23 @@ impl Session {
             extension: ext.as_deref(),
             active_track: self.tracks.pick(),
             analyzed_track: m.as_ref().and(self.measure_track),
+            tag_sources: self.tag_sources.as_ref(),
+            overrides: inputs.overrides,
         };
-        let color_assumed = self
-            .media
-            .as_ref()
-            .and_then(|media| info::color(media, self.report.as_ref()))
-            .is_some_and(|c| c.any_assumed());
+        // A camera has no header. Its COLOR cell says ASSUMED, and only an override is a fault.
+        let color_assumed = facts.media.is_some() && {
+            let color = info::color(&facts);
+            color.is_some_and(|c| c.any_assumed())
+        };
         let failed = m.as_ref().is_some_and(|m| !m.errors.is_empty());
         let faults = faults::build(&FaultInputs {
             probe_failed: self.probe_failed,
             color_assumed,
+            color_conflict: self
+                .tag_sources
+                .as_ref()
+                .is_some_and(TagSources::any_conflict),
+            color_override: self.color.for_picture(self.signal().0).any(),
             file_gaps: &file_gaps,
             player_faults,
             measurement_failed: failed,
@@ -1926,18 +2067,221 @@ impl Session {
         matches!(self.state, State::Live(_))
     }
 
-    /// The lists are read when OPEN CAMERA runs and when a selector opens (SPEC 7.11). A list
+    /// The lists are read when OPEN CAMERA runs and when the panel opens (SPEC 7.11). A list
     /// that cannot be read is an empty one. An open session is not touched.
     pub fn refresh_devices(&mut self) {
         // The wait holds indexes into the lists that it was started with.
         if self.live.waiting.is_some() {
             return;
         }
-        self.live.devices = self
+        let list = self.live.capture.devices();
+        self.live.list_failed = list.is_err();
+        self.live.devices = self.with_ndi(list.unwrap_or_else(|_| live::empty_devices()));
+        self.live.scanned = Some(Instant::now());
+    }
+
+    /// Call while the panel is open: reads the lists on another thread, so devices that come and
+    /// go show. A slow bus or a network search never holds the window.
+    pub fn watch_devices(&mut self) {
+        let recent = |at: Instant| at.elapsed() < DEVICE_SCAN_EVERY;
+        if self.live.waiting.is_some()
+            || self.live.scan.is_some()
+            || self.live.scanned.is_some_and(recent)
+        {
+            return;
+        }
+        let (tx, list) = channel();
+        let (capture, wake) = (self.live.capture.clone(), self.wake.clone());
+        // A thread that cannot start drops `tx`, and the next scan tries again.
+        let _ = std::thread::Builder::new()
+            .name("anyplay-scan".into())
+            .spawn(move || {
+                let _ = tx.send(capture.devices());
+                if let Some(wake) = wake {
+                    wake();
+                }
+            });
+        self.live.scan = Some(list);
+        self.live.scanned = Some(Instant::now());
+    }
+
+    fn poll_scan(&mut self) -> bool {
+        let Some(scan) = self.live.scan.as_ref() else {
+            return false;
+        };
+        let list = match scan.try_recv() {
+            Err(TryRecvError::Empty) => return false,
+            list => list.unwrap_or(Err(ListError::Failed)),
+        };
+        self.live.scan = None;
+        if self.live.waiting.is_some() {
+            return false;
+        }
+        self.live.list_failed = list.is_err();
+        // A list that failed says nothing about the devices, so the old one stays.
+        if let Ok(list) = list {
+            self.live.devices = self.with_ndi(list);
+        }
+        true
+    }
+
+    /// The sources of the panel and of the live input bar.
+    pub fn sources(&self) -> Sources {
+        let mut out = sources::view(&self.live.devices, &self.live.memory);
+        out.list_failed = self.live.list_failed;
+        let live = self.is_live() && self.live.stream.is_none();
+        let Some(current) = self.live.current.as_ref().filter(|_| live) else {
+            return out;
+        };
+        let report = self.report.as_ref().filter(|r| r.width > 0);
+        out.in_use = Some(InUse {
+            id: current.camera.unique_id.clone(),
+            name: sources::name(&current.camera),
+            // An NDI source has no modes to pick, so its format is a fact and not a choice.
+            mode: current
+                .mode
+                .as_ref()
+                .filter(|_| !self.is_ndi())
+                .map(sources::source_mode),
+            audio: current.audio.as_ref().map(sources::audio_choice),
+            size: report.map(|r| anyplay_ui::source::size_label((r.width, r.height))),
+            rate: self
+                .ndi()
+                .and_then(|n| n.format)
+                .map(|f| anyplay_ui::source::rate_label(f.fps())),
+            running: !matches!(self.state, State::Live(LiveState::Failed(_)))
+                && self.live.video_fault.is_none(),
+        });
+        out
+    }
+
+    fn with_ndi(&self, devices: Devices) -> Devices {
+        let keep = self
             .live
-            .capture
-            .devices()
-            .unwrap_or_else(|_| live::empty_devices());
+            .current
+            .as_ref()
+            .map(|c| c.camera.unique_id.as_str());
+        crate::ndi::with_sources(devices, &self.live.ndi_sources, keep)
+    }
+
+    /// A new list from discovery. The other devices stay as they were read.
+    pub fn set_ndi_sources(&mut self, sources: Vec<anyplay_ndi_client::protocol::SourceInfo>) {
+        self.live.ndi_sources = sources;
+        // The wait holds indexes into the lists that it was started with.
+        if self.live.waiting.is_none() {
+            let devices = std::mem::replace(&mut self.live.devices, live::empty_devices());
+            self.live.devices = self.with_ndi(devices);
+        }
+    }
+
+    /// The sources of the last discovery, for a picker.
+    pub fn ndi_sources(&self) -> Vec<NdiSource> {
+        let open = self
+            .live
+            .current
+            .as_ref()
+            .and_then(|c| anyplay_capture::ndi::source_name(&c.camera));
+        let now = self.ndi();
+        self.live
+            .ndi_sources
+            .iter()
+            .map(|s| {
+                let now = now.filter(|_| open == Some(s.name.as_str()));
+                NdiSource {
+                    name: s.name.clone(),
+                    host: s.host().into(),
+                    source: s.source().into(),
+                    signal: now.map(NdiCtx::signal_now),
+                    format: now.and_then(|n| n.format),
+                }
+            })
+            .collect()
+    }
+
+    /// The open NDI source, for the view.
+    pub fn ndi(&self) -> Option<&NdiCtx> {
+        self.live.ndi.as_ref()
+    }
+
+    fn is_ndi(&self) -> bool {
+        self.live
+            .current
+            .as_ref()
+            .is_some_and(|c| anyplay_capture::ndi::is_ndi(&c.camera))
+    }
+
+    /// What the NDI source does now: signal, format, timecode, and a failure.
+    fn poll_ndi(&mut self) -> bool {
+        if self.live.ndi.is_none() {
+            return false;
+        }
+        let Some(now) = self.player.as_ref().and_then(|p| p.ndi()) else {
+            return false;
+        };
+        if let Some(reason) = now.status.error {
+            if let Some(n) = self.live.ndi.as_mut() {
+                n.error = Some(reason.clone());
+            }
+            self.fail_live(LiveError::Other(reason));
+            return true;
+        }
+        if now.status.changed {
+            self.reopen_ndi();
+            return true;
+        }
+        let position = self.transport().position;
+        if let Some(tc) = now.timecode {
+            self.live.clock.follow(tc, position);
+        }
+        let clock = if self.live.clock.is_running() {
+            self.live.clock.at_position(position)
+        } else {
+            self.live.clock.time_of_day()
+        };
+        let Some(ctx) = self.live.ndi.as_mut() else {
+            return false;
+        };
+        // With no picture on screen the clock does not run yet, so a return has no time.
+        let signal = match now.status.signal {
+            Signal::Running if !self.live.clock.is_running() => Signal::Connecting,
+            signal => signal,
+        };
+        let mut changed = ctx.signal(signal, clock);
+        let format = now.status.format.filter(|f| ctx.format != Some(*f));
+        if let Some(f) = format {
+            ctx.format = Some(f);
+            let mode = Mode {
+                width: f.width,
+                height: f.height,
+                fps: f.fps(),
+                format: None,
+            };
+            if let Some(c) = self.live.current.as_mut() {
+                c.mode = Some(mode);
+            }
+            self.time.rate = snap_rate(mode.fps);
+            changed = true;
+        }
+        changed
+    }
+
+    /// The source changed its size, rate or audio: a new player, so the meters and the picture
+    /// start on the new format. The dropouts stay.
+    fn reopen_ndi(&mut self) {
+        let sel =
+            self.live.current.as_ref().and_then(|c| {
+                live::find_again(&self.live.devices, &c.camera, None, c.audio.as_ref())
+            });
+        self.release();
+        match sel {
+            Some(sel) => {
+                if let Some(n) = self.live.ndi.as_mut() {
+                    n.format = None;
+                }
+                self.open_live(sel);
+            }
+            None => self.fail_live(LiveError::CameraDisconnected),
+        }
     }
 
     /// OPEN CAMERA: the camera used last, or the first one, with its remembered mode and pairing.
@@ -1964,25 +2308,43 @@ impl Session {
         }
     }
 
-    /// A choice in the live input bar: closes the session and opens it again.
-    pub fn open_camera_with(&mut self, camera: usize, mode: usize, audio: Option<usize>) {
+    /// OPEN or APPLY of the panel: closes the session and opens this choice. A device that left
+    /// the list since the panel was drawn opens nothing.
+    pub fn open_source(&mut self, id: &str, mode: Option<SourceMode>, audio: Option<&str>) {
         let devices = &self.live.devices;
-        let current = self.live.current.as_ref().and_then(|c| {
-            devices
-                .cameras
-                .iter()
-                .position(|x| x.unique_id == c.camera.unique_id)
-        });
-        let Some(sel) = live::resolve(devices, &self.live.memory, current, camera, mode, audio)
-        else {
+        let Some(index) = devices.cameras.iter().position(|c| c.unique_id == id) else {
             return;
+        };
+        let sel = Selection {
+            camera: index,
+            mode: sources::mode_index(&devices.cameras[index], mode),
+            audio: audio.and_then(|a| devices.audio_inputs.iter().position(|x| x.unique_id == a)),
         };
         let cam = devices.cameras[sel.camera].clone();
         let mode = cam.modes.get(sel.mode).copied();
         let audio_input = sel.audio.and_then(|i| devices.audio_inputs.get(i)).cloned();
-        self.live
-            .memory
-            .remember_choice(&cam, mode, audio_input.as_ref());
+        // A pair with an NDI source and another device does not exist: nothing changes.
+        if !live::pair_ok(&cam, audio_input.as_ref()) {
+            return;
+        }
+        // With the paired input away, the panel sends what stands in for it. That is not a new
+        // choice, or a cable that was out for a moment would cost the sound from then on.
+        let stands_in = self.live.memory.missing_audio(devices, &cam).is_some()
+            && sel.audio == live::for_camera(devices, &self.live.memory, index).audio;
+        let audio_left = audio.is_some() && sel.audio.is_none();
+        if stands_in || audio_left {
+            self.live.memory.remember_mode(&cam, mode);
+        } else {
+            self.live
+                .memory
+                .remember_choice(&cam, mode, audio_input.as_ref());
+        }
+        if audio_left {
+            self.reset_for_open();
+            self.live.current = None;
+            self.fail_live(LiveError::CameraDisconnected);
+            return;
+        }
         self.start_live(sel);
     }
 
@@ -1990,6 +2352,7 @@ impl Session {
         self.release();
         self.count_open();
         self.live.stream = None;
+        self.live.ndi = None;
         self.first_frame = None;
         self.time = TimeBase::default();
         self.audio.clear();
@@ -2001,6 +2364,7 @@ impl Session {
     /// run. Permission and device loss are other states with their own text (SPEC 5.4).
     fn audio_can_run_alone(&self, e: &LiveError) -> bool {
         matches!(e, LiveError::Other(_))
+            && !self.is_ndi()
             && self.live.video_fault.is_none()
             && self
                 .live
@@ -2078,11 +2442,11 @@ impl Session {
         };
         // The access was checked before this list, and a prompt can have just changed it.
         let perms = live::permissions(&self.live.devices);
-        self.live.devices = Devices {
+        self.live.devices = self.with_ndi(Devices {
             camera_permission: perms.camera,
             audio_permission: perms.audio,
             ..list.unwrap_or_else(|_| live::empty_devices())
-        };
+        });
         match then {
             Then::AudioAlone(video_error) => self.open_audio_alone(video_error),
             Then::Camera => {
@@ -2111,7 +2475,12 @@ impl Session {
     /// Opens a selection of a list that can be old.
     fn start_live(&mut self, sel: Selection) {
         if self.prepare_live(sel) {
-            self.list_again(Then::Camera);
+            // A source opens by its name, so an old list is no matter.
+            if self.is_ndi() {
+                self.open_live(sel);
+            } else {
+                self.list_again(Then::Camera);
+            }
         }
     }
 
@@ -2139,6 +2508,10 @@ impl Session {
                 return false;
             }
         };
+        // An NDI source comes from the network: the system has no prompt for it here.
+        if self.is_ndi() {
+            return true;
+        }
         if let Some(e) = live::denied(request.wanted, perms) {
             self.state = State::Live(LiveState::Failed(e));
             return false;
@@ -2161,6 +2534,9 @@ impl Session {
     /// Makes the player. `sel` points into the lists as they are now.
     fn open_live(&mut self, sel: Selection) {
         self.set_current(sel);
+        if self.is_ndi() {
+            self.live.ndi.get_or_insert_default();
+        }
         let mode = self.live_mode();
         let perms = live::permissions(&self.live.devices);
         let request = match live::request(&self.live.devices, sel) {
@@ -2237,6 +2613,7 @@ impl Session {
     /// A camera session ends: the same release steps as any other end (SPEC 10.2).
     fn fail_live(&mut self, e: LiveError) {
         self.release();
+        self.color = ColorOverrides::default();
         self.state = State::Live(LiveState::Failed(e));
     }
 
@@ -2327,50 +2704,6 @@ impl Session {
         self.stream_clock()
     }
 
-    /// The three selectors of the live input bar, from the lists and the device in use.
-    pub fn live_selectors(&self) -> (Selector, Selector, Selector) {
-        let devices = &self.live.devices;
-        let current = self.live.current.as_ref();
-        let cameras = devices.cameras.iter().map(|c| c.name.clone()).collect();
-        let video = Selector {
-            options: cameras,
-            selected: current.and_then(|c| {
-                devices
-                    .cameras
-                    .iter()
-                    .position(|x| x.unique_id == c.camera.unique_id)
-            }),
-        };
-        let modes: &[Mode] = current.map_or(&[], |c| {
-            devices
-                .cameras
-                .iter()
-                .find(|x| x.unique_id == c.camera.unique_id)
-                .map_or(&c.camera.modes, |x| &x.modes)
-        });
-        let mode = Selector {
-            options: modes.iter().map(live::mode_text).collect(),
-            selected: current
-                .and_then(|c| c.mode)
-                .and_then(|m| modes.iter().position(|x| x == &m)),
-        };
-        let audio = Selector {
-            options: devices
-                .audio_inputs
-                .iter()
-                .map(|a| a.name.clone())
-                .collect(),
-            selected: current.and_then(|c| c.audio.as_ref()).and_then(|a| {
-                devices
-                    .audio_inputs
-                    .iter()
-                    .position(|x| x.unique_id == a.unique_id)
-            }),
-        };
-        (video, mode, audio)
-    }
-
-    /// The name of the camera in use, and its mode, for the top bar and the FILE tab.
     /// The size and rate of the camera mode in use.
     pub fn live_mode(&self) -> Option<Mode> {
         self.live.current.as_ref()?.mode
@@ -2822,6 +3155,7 @@ mod tests {
                     cues: None,
                 }],
                 bad_lines: 0,
+                mean_bps: None,
             })
         }
         fn loudness(

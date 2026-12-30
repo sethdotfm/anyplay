@@ -8,7 +8,7 @@ Operators compare files side by side, so AnyPlay needs more than one window. Sev
 
 ## Decision
 
-A window is a process. "OPEN IN NEW WINDOW" starts the same executable again with the path as its argument. The processes share almost nothing: no shared state, no shared settings writes during a session, no single-instance check. The one thing that they share is a small registry of running windows, so that Cmd+Q can close all of them (see "Registry of windows").
+A window is a process. "OPEN NEW WINDOW" starts the same executable again with the path as its argument. The processes share almost nothing: no shared state, no shared settings writes during a session, no single-instance check. The one thing that they share is a small registry of running windows, so that Cmd+Q can close all of them (see "Registry of windows").
 
 ## Registry of windows
 

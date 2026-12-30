@@ -3,7 +3,8 @@
 mod common;
 
 use anyplay_ndi_client::helper::{HelperError, LiveClock};
-use anyplay_ndi_client::protocol::{Bandwidth, Codec};
+use anyplay_ndi_client::protocol::{Bandwidth, Codec, Message, State};
+use anyplay_ndi_client::shm::Ring;
 use anyplay_probe::Timecode;
 use common::{alive, serial, start_fake};
 use std::time::Duration;
@@ -174,4 +175,72 @@ fn damaged_and_unknown_ndi_lines_do_not_end_the_wait() {
     let _serial = serial();
     let mut h = start_fake(&["--noise"], WAIT).unwrap();
     assert_eq!(h.list_sources(WAIT).unwrap().len(), 3);
+}
+
+#[test]
+fn ndi_status_does_not_grow_the_queue_and_is_kept() {
+    let _serial = serial();
+    let mut h = start_fake(&[], WAIT).unwrap();
+    h.request_open("LIVE-PC (Offline)", Bandwidth::Highest)
+        .unwrap();
+    let message = h.next_message(WAIT).unwrap().unwrap();
+    assert!(matches!(message, Message::Status { .. }), "{message:?}");
+    assert_eq!(h.state(), State::NoSignal);
+    assert_eq!(h.next_message(Duration::from_millis(50)).unwrap(), None);
+}
+
+#[test]
+fn an_ndi_source_that_is_not_there_says_so() {
+    let _serial = serial();
+    let mut h = start_fake(&[], WAIT).unwrap();
+    match h.open(
+        "LIVE-PC (Offline)",
+        Bandwidth::Highest,
+        Duration::from_secs(1),
+    ) {
+        Err(HelperError::Helper(reason)) => {
+            assert_eq!(reason, "The NDI source is not on the network.")
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn ndi_pictures_arrive_and_a_format_change_names_new_memory() {
+    let _serial = serial();
+    let mut h = start_fake(&[], WAIT).unwrap();
+    let (shm, format) = h
+        .open("LIVE-PC (Resize)", Bandwidth::Highest, WAIT)
+        .unwrap();
+    let mut ring = Ring::open(&shm).unwrap();
+    assert_eq!(
+        ring.picture_bytes(),
+        (format.width * format.height * 4) as usize
+    );
+    let (mut picture, mut audio) = (Vec::new(), Vec::new());
+    let mut next = None;
+    let mut slots = 0;
+    let deadline = std::time::Instant::now() + WAIT;
+    while next.is_none() && std::time::Instant::now() < deadline {
+        h.next_message(Duration::from_millis(100)).unwrap();
+        while let Some(slot) = ring.read(&mut picture, &mut audio) {
+            assert_eq!((picture[0], picture[2], slot.samples), (10, 200, 1920));
+            slots += 1;
+        }
+        next = h.take_shm();
+    }
+    assert!(slots > 10, "{slots}");
+    let ring = Ring::open(&next.expect("a format with new memory")).unwrap();
+    assert_eq!(ring.picture_bytes(), 96 * 54 * 4);
+}
+
+#[test]
+fn close_leaves_no_ndi_helper_and_no_shared_memory() {
+    let _serial = serial();
+    let before = anyplay_jobs::live_children();
+    let mut h = start_fake(&[], WAIT).unwrap();
+    let (shm, _) = h.open("LIVE-PC (Bars)", Bandwidth::Highest, WAIT).unwrap();
+    drop(h);
+    assert_eq!(anyplay_jobs::live_children(), before);
+    assert!(Ring::open(&shm).is_err(), "the helper exited by itself");
 }

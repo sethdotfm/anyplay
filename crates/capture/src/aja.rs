@@ -23,6 +23,7 @@ fn to_mode(m: &ModeInfo) -> Mode {
         width: m.width,
         height: m.height,
         fps: m.fps(),
+        format: None,
     }
 }
 

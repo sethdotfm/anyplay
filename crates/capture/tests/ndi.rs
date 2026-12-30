@@ -12,6 +12,7 @@ fn webcam() -> Devices {
                 width: 1280,
                 height: 720,
                 fps: 30.0,
+                format: None,
             }],
         }],
         audio_inputs: vec![AudioInput {
@@ -20,6 +21,7 @@ fn webcam() -> Devices {
         }],
         camera_permission: Permission::Granted,
         audio_permission: Permission::Granted,
+        busy: Vec::new(),
     }
 }
 

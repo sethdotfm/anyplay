@@ -127,6 +127,7 @@ fn scan(gaps: &[FrameGap]) -> PacketScan {
             cues: None,
         }],
         bad_lines: 0,
+        mean_bps: Some(5.0e6),
     }
 }
 
@@ -488,12 +489,13 @@ fn color_assumed_comes_from_untagged_file_only_with_a_player_value() {
     let primaries = v
         .tabs
         .color
-        .rows
+        .tags
         .iter()
-        .find(|r| r.name == anyplay_ui::labels::PRIMARIES)
+        .find(|r| r.tag == anyplay_ui::model::ColorTag::Primaries)
         .unwrap();
-    assert_eq!(primaries.value, Field::NotSet);
-    assert_eq!(primaries.assumed.as_deref(), Some("BT.709"));
+    assert_eq!(primaries.file, Field::NotSet);
+    assert!(primaries.assumed);
+    assert_eq!(primaries.in_use.as_deref(), Some("BT.709"));
     assert!(v.assumed_tag());
 
     // Tagged: no fault, and no tag.
@@ -686,6 +688,7 @@ fn live_strip_gives_the_mode_and_no_header_for_the_rest() {
         width: 1920,
         height: 1080,
         fps: 29.97,
+        format: None,
     }));
     assert_eq!(strip_text(&strip, FactId::FrameSize), "1920\u{d7}1080");
     assert_eq!(strip_text(&strip, FactId::FrameRate), "29.97 fps");
@@ -721,6 +724,8 @@ fn fault_list_complete() {
     let list = faults::build(&FaultInputs {
         probe_failed: true,
         color_assumed: true,
+        color_conflict: true,
+        color_override: true,
         file_gaps: &[anyplay_probe::FrameGap {
             time: 2.0,
             missing: 3,
@@ -732,6 +737,8 @@ fn fault_list_complete() {
     let expected = [
         (Fault::new(FaultKind::StatsNotAvailable), Level::Caution),
         (Fault::new(FaultKind::ColorAssumed), Level::Caution),
+        (Fault::new(FaultKind::ColorConflict), Level::Caution),
+        (Fault::new(FaultKind::ColorOverride), Level::Caution),
         (
             Fault::at(FaultKind::FramesMissingInFile, 2.0),
             Level::Caution,

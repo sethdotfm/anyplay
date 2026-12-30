@@ -127,9 +127,10 @@ fn none_and_no_audio_are_not_colored() {
 fn caution_value_adds_no_sidebar_entry() {
     let mut vm = testing::normal_file();
     vm.tabs.file.rows = vec![Row::new(labels::REEL_NAME, Field::NotInHeader)];
-    vm.tabs.color.rows = vec![Row {
-        assumed: Some("BT.709".into()),
-        ..Row::new(labels::PRIMARIES, Field::NotSet)
+    vm.tabs.color.tags = vec![ColorTagRow {
+        in_use: Some("BT.709".into()),
+        assumed: true,
+        ..ColorTagRow::new(ColorTag::Primaries, Field::NotSet)
     }];
     vm.fact_strip = FactStrip {
         cells: vec![FactCell {

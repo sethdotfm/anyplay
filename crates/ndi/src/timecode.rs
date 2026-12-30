@@ -18,8 +18,10 @@ pub fn to_smpte(ticks: i64, fps_num: u32, fps_den: u32) -> Option<Timecode> {
         num: fps_num,
         den: fps_den,
     })?;
-    // i128: a time of day since 1970 in ticks times 60000 does not fit in 64 bits.
-    let frame = i128::from(ticks) * i128::from(fps_num) / (TICKS_PER_SECOND * i128::from(fps_den));
+    // Senders often count from 1970. Frames counted over years drift from the day at NTSC rates,
+    // by about half an hour at 29.97, so only the time of day is converted.
+    let day = i128::from(ticks) % (86_400 * TICKS_PER_SECOND);
+    let frame = day * i128::from(fps_num) / (TICKS_PER_SECOND * i128::from(fps_den));
     let frame = u64::try_from(frame).ok()?;
     Some(rate.frame_to_timecode(frame, rate.supports_drop_frame()))
 }

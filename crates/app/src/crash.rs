@@ -1,4 +1,4 @@
-//! The crash log (SPEC 9.1): a text log for a panic, a minidump for a native crash on Windows,
+//! The crash log (SPEC 9.2): a text log for a panic, a minidump for a native crash on Windows,
 //! and the place of the mpv log.
 
 use anyplay_player::Options;
@@ -190,7 +190,9 @@ pub fn mpv_log(options: &Options) -> (Options, Option<MpvLog>) {
 }
 
 pub fn mpv_log_in(options: &Options, dir: &Path) -> (Options, MpvLog) {
-    let path = dir.join(format!("mpv-{}.log", std::process::id()));
+    // A count: at an open-over the old core still has its log, and deletes it by name.
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let path = dir.join(format!("mpv-{}-{n}.log", std::process::id()));
     let mut o = options.clone();
     o.extra
         .push(("log-file".into(), path.to_string_lossy().into_owned()));
@@ -386,14 +388,31 @@ mod tests {
         fs::remove_dir_all(&d).unwrap();
     }
 
+    /// Open-over: the new player starts before the old one closes and deletes its log.
+    #[test]
+    fn two_players_do_not_share_a_log() {
+        let d = temp("mpv-two");
+        let (_, old) = mpv_log_in(&Options::null(), &d);
+        let (_, new) = mpv_log_in(&Options::null(), &d);
+        fs::write(old.path(), "old").unwrap();
+        fs::write(new.path(), "new").unwrap();
+        let kept = new.path().to_path_buf();
+        old.remove();
+        assert_eq!(fs::read_to_string(kept).unwrap(), "new");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
     #[test]
     fn mpv_log_goes_to_crash_dir() {
         let d = temp("mpv");
         let mut base = Options::null();
         base.extra.push(("cache".into(), "no".into()));
         let (o, log) = mpv_log_in(&base, &d);
-        let want = d.join(format!("mpv-{}.log", std::process::id()));
-        assert_eq!(log.path(), want);
+        let want = log.path().to_path_buf();
+        assert_eq!(want.parent(), Some(d.as_path()));
+        let name = want.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with(&format!("mpv-{}-", std::process::id())));
+        assert!(name.ends_with(".log"), "{name}");
         // The caller's own pairs stay, and the log pairs come after them.
         assert_eq!(o.extra[0], ("cache".into(), "no".into()));
         assert_eq!(

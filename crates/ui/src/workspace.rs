@@ -3,26 +3,30 @@
 
 use crate::labels;
 use crate::model::Tab;
-use crate::panels::meters;
+use crate::panels::{meters, scopes_tab};
 use crate::shell::{self, Regions, clamp_right_width};
 use crate::theme;
+use anyplay_scopes::ScopeKind;
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
 
-/// A part of the window that the operator can move. The picture, the transport band, the top bar
-/// and the fact strip are not units: they keep their place.
+/// A part of the window that the operator can move. The picture, the top bar and the fact strip are
+/// not units: they keep their place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Unit {
     Alarms,
-    Timeline,
+    /// The timeline (the input bar in live mode) and the transport band, as one.
+    Playback,
     Meters,
     Loudness,
     Tab(Tab),
+    /// A scope that left the SCOPES tab. A scope with no place here is in the tab.
+    Scope(ScopeKind),
 }
 
 impl Unit {
-    pub const ALL: [Unit; 11] = [
+    pub const ALL: [Unit; 15] = [
         Unit::Alarms,
-        Unit::Timeline,
+        Unit::Playback,
         Unit::Meters,
         Unit::Loudness,
         Unit::Tab(Tab::File),
@@ -31,22 +35,27 @@ impl Unit {
         Unit::Tab(Tab::Color),
         Unit::Tab(Tab::Metadata),
         Unit::Tab(Tab::Scopes),
+        Unit::Scope(ScopeKind::Waveform),
+        Unit::Scope(ScopeKind::Parade),
+        Unit::Scope(ScopeKind::Vectorscope),
+        Unit::Scope(ScopeKind::Histogram),
         Unit::Tab(Tab::Captions),
     ];
 
     /// The operator must always see the alarms and a playhead, so these stay docked in the main
     /// window, alone in their group.
     pub fn always_shown(self) -> bool {
-        matches!(self, Unit::Alarms | Unit::Timeline)
+        matches!(self, Unit::Alarms | Unit::Playback)
     }
 
     pub fn label(self) -> &'static str {
         match self {
             Unit::Alarms => labels::UNIT_ALARMS,
-            Unit::Timeline => labels::UNIT_TIMELINE,
+            Unit::Playback => labels::UNIT_PLAYBACK,
             Unit::Meters => labels::METER_OVERLAY,
             Unit::Loudness => labels::LOUDNESS,
             Unit::Tab(t) => t.label(),
+            Unit::Scope(k) => scopes_tab::kind_label(k),
         }
     }
 
@@ -54,7 +63,8 @@ impl Unit {
     pub fn min_size(self) -> Vec2 {
         match self {
             Unit::Alarms => vec2(theme::ALARM_SIDEBAR_WIDTH, 120.0),
-            Unit::Timeline => vec2(NARROW_MIN, theme::TIMELINE_BAND_HEIGHT),
+            // As wide as the transport needs for one row.
+            Unit::Playback => vec2(theme::LEFT_COLUMN_MIN_WIDTH, PLAYBACK_HEIGHT),
             Unit::Meters => vec2(
                 NARROW_MIN,
                 meters::section_height(theme::METER_BAR_MIN_HEIGHT),
@@ -64,12 +74,17 @@ impl Unit {
                 theme::RIGHT_COLUMN_MIN_WIDTH,
                 theme::TABS_CONTENT_DRAG_MIN_HEIGHT + 2.0 * theme::SPACE_2,
             ),
+            Unit::Scope(_) => vec2(
+                NARROW_MIN,
+                scopes_tab::CELL_MIN_HEIGHT + 2.0 * theme::SPACE_4,
+            ),
         }
     }
 }
 
-/// The least width of METERS, LOUDNESS and the timeline. The loudness cells need it.
+/// The least width of METERS and LOUDNESS. The loudness cells need it.
 pub const NARROW_MIN: f32 = 360.0;
+pub const PLAYBACK_HEIGHT: f32 = theme::TIMELINE_BAND_HEIGHT + theme::TRANSPORT_BAND_HEIGHT;
 /// The picture never gets smaller than this for a unit.
 pub const PICTURE_MIN: Vec2 = vec2(320.0, 180.0);
 
@@ -183,6 +198,8 @@ pub enum Target {
     },
     /// A group of its own at the end of a side.
     Side(DockSide),
+    /// A scope goes back into the SCOPES tab.
+    Scopes,
     Float,
 }
 
@@ -207,7 +224,7 @@ impl Default for Workspace {
                 side(&[&[Unit::Alarms]]),
                 side(&[]),
                 side(&[&[Unit::Meters], &[Unit::Loudness], &Tab::ALL.map(Unit::Tab)]),
-                side(&[&[Unit::Timeline]]),
+                side(&[&[Unit::Playback]]),
             ],
             away: Vec::new(),
         }
@@ -276,6 +293,11 @@ impl Workspace {
             })
     }
 
+    pub fn in_scopes_tab(&self, kind: ScopeKind) -> bool {
+        let unit = Unit::Scope(kind);
+        self.find(unit).is_none() && self.place(unit).is_none()
+    }
+
     /// Brings a docked unit to the front of its group.
     pub fn activate(&mut self, unit: Unit) {
         if let Some((s, g, at)) = self.find(unit) {
@@ -299,6 +321,7 @@ impl Workspace {
         let mut left: Vec<&Away> = self
             .away
             .iter()
+            .filter(|a| !matches!(a.unit, Unit::Scope(_)))
             .filter(|a| a.home.mates.iter().any(|m| group.units.contains(m)))
             .collect();
         // `at` counts in the full strip, so from the front each lands on its own place.
@@ -333,9 +356,11 @@ impl Workspace {
         })
     }
 
-    /// Hides a unit or gives it its own window. The timeline and the alarms refuse.
+    /// Hides a unit or gives it its own window. PLAYBACK and the alarms refuse.
     pub fn send_away(&mut self, unit: Unit, place: Place) -> bool {
-        if unit.always_shown() {
+        // The names in the SCOPES tab turn a scope off.
+        let hidden_scope = matches!(unit, Unit::Scope(_)) && place == Place::Hidden;
+        if unit.always_shown() || hidden_scope {
             return false;
         }
         if let Some(a) = self.away.iter_mut().find(|a| a.unit == unit) {
@@ -343,15 +368,30 @@ impl Workspace {
             a.place = place;
             return changed;
         }
-        let Some(home) = self.take(unit) else {
-            return false;
+        let home = match (self.take(unit), unit) {
+            (Some(home), _) => home,
+            // Out of the SCOPES tab, which it goes back to.
+            (None, Unit::Scope(_)) => Home {
+                side: DockSide::Right,
+                index: 0,
+                mates: Vec::new(),
+                at: 0,
+            },
+            (None, _) => return false,
         };
         self.away.push(Away { unit, place, home });
         true
     }
 
-    /// Puts a hidden or floating unit back where it was.
+    /// Puts a hidden or floating unit back where it was. A scope goes back into the SCOPES tab,
+    /// also from a place beside the picture.
     pub fn dock(&mut self, unit: Unit) -> bool {
+        if let Unit::Scope(_) = unit {
+            let out = self.find(unit).is_some() || self.place(unit).is_some();
+            self.leave(unit);
+            self.drop_empty_sizes();
+            return out;
+        }
         let Some(i) = self.away.iter().position(|a| a.unit == unit) else {
             return false;
         };
@@ -397,9 +437,10 @@ impl Workspace {
 
     /// Whether the unit may go there at all. `Arranged::fits` says if there is room.
     pub fn allows(&self, unit: Unit, target: Target) -> bool {
-        let side_ok = |side: DockSide| unit != Unit::Timeline || !side.is_column();
+        let side_ok = |side: DockSide| unit != Unit::Playback || !side.is_column();
         match target {
             Target::Float => !unit.always_shown(),
+            Target::Scopes => matches!(unit, Unit::Scope(_)),
             Target::Side(side) => side_ok(side),
             Target::Beside { side, index } => {
                 side_ok(side) && index <= self.side(side).groups.len()
@@ -427,6 +468,7 @@ impl Workspace {
             Target::Float => {
                 return !self.is_floating(unit) && self.send_away(unit, Place::Floating(None));
             }
+            Target::Scopes => return self.dock(unit),
             Target::Into { side, group, at } => {
                 let mut at = at;
                 // A group of one that goes into itself stays as it is.
@@ -480,7 +522,7 @@ impl Workspace {
         }
     }
 
-    /// Repairs a layout from a file: each unit is in one place, the timeline and the alarms are
+    /// Repairs a layout from a file: each unit is in one place, PLAYBACK and the alarms are
     /// docked and alone, and a unit that the file does not name goes to its default place.
     pub fn normalize(mut self) -> Self {
         let mut seen: Vec<Unit> = Vec::new();
@@ -504,7 +546,7 @@ impl Workspace {
                     .collect();
                 g.units.retain(|u| !u.always_shown());
                 for u in shown {
-                    let to = if u == Unit::Timeline && side.is_column() {
+                    let to = if u == Unit::Playback && side.is_column() {
                         DockSide::Bottom
                     } else {
                         side
@@ -520,10 +562,13 @@ impl Workspace {
                 }
             }
         }
-        self.away
-            .retain(|a| !a.unit.always_shown() && first(&a.unit));
+        self.away.retain(|a| {
+            // A hidden scope is one that is in the SCOPES tab and off.
+            let hidden_scope = matches!(a.unit, Unit::Scope(_)) && a.place == Place::Hidden;
+            !a.unit.always_shown() && !hidden_scope && first(&a.unit)
+        });
         for unit in Unit::ALL {
-            if !seen.contains(&unit) {
+            if !seen.contains(&unit) && !matches!(unit, Unit::Scope(_)) {
                 self.add_missing(unit);
             }
         }
@@ -550,10 +595,10 @@ impl Workspace {
         }
         let (side, index) = match unit {
             Unit::Alarms => (DockSide::Left, 0),
-            Unit::Timeline => (DockSide::Bottom, 0),
+            Unit::Playback => (DockSide::Bottom, 0),
             Unit::Meters => (DockSide::Right, 0),
             Unit::Loudness => (DockSide::Right, 1),
-            Unit::Tab(_) => (DockSide::Right, usize::MAX),
+            Unit::Tab(_) | Unit::Scope(_) => (DockSide::Right, usize::MAX),
         };
         let groups = &mut self.side_mut(side).groups;
         groups.insert(index.min(groups.len()), Group::of(&[unit]));
@@ -578,7 +623,7 @@ pub struct Placed {
 pub struct Arranged {
     pub regions: Regions,
     pub groups: Vec<Placed>,
-    /// The area of each side, in the order of `DockSide::ALL`, without the timeline. Empty sides
+    /// The area of each side, in the order of `DockSide::ALL`, without PLAYBACK. Empty sides
     /// have no area.
     pub sides: [Rect; 4],
     /// Every unit and the picture have their minimum size.
@@ -707,8 +752,8 @@ fn split(room: f32, needs: &[Need]) -> (Vec<f32>, bool) {
     (sizes, true)
 }
 
-/// Lays the workspace out in `window`. From the outside in: the right column, the transport band,
-/// the timeline, the bottom row, the top row, the left column. The rest is the picture.
+/// Lays the workspace out in `window`. From the outside in: the right column, PLAYBACK, the bottom
+/// row, the top row, the left column. The rest is the picture.
 pub fn arrange(
     window: Rect,
     workspace: &Workspace,
@@ -727,10 +772,10 @@ pub fn arrange(
     );
     let mut rest = Rect::from_min_max(fact_strip.left_bottom(), window.max);
 
-    // The timeline is a band of its own across the full width, not one of the row's groups.
+    // PLAYBACK is a band of its own across the full width, not one of the row's groups.
     let docked = |side: DockSide| -> Vec<(usize, &Group)> {
         let all = workspace.side(side).groups.iter().enumerate();
-        all.filter(|(_, g)| g.units != [Unit::Timeline]).collect()
+        all.filter(|(_, g)| g.units != [Unit::Playback]).collect()
     };
     let across = |side: DockSide| {
         docked(side)
@@ -766,29 +811,27 @@ pub fn arrange(
     };
     rest.max.x = right.left();
 
-    let transport = Rect::from_min_max(
-        pos2(
-            rest.left(),
-            (rest.bottom() - theme::TRANSPORT_BAND_HEIGHT).max(rest.top()),
-        ),
-        rest.max,
-    );
-    rest.max.y = transport.top();
-
-    let timeline_side = workspace
-        .find(Unit::Timeline)
-        .map_or(DockSide::Bottom, |(s, ..)| s);
-    let timeline = if timeline_side == DockSide::Top {
-        let y = (rest.top() + theme::TIMELINE_BAND_HEIGHT).min(rest.bottom());
-        let band = Rect::from_min_max(rest.min, pos2(rest.right(), y));
-        rest.min.y = band.bottom();
-        band
-    } else {
-        let y = (rest.bottom() - theme::TIMELINE_BAND_HEIGHT).max(rest.top());
-        let band = Rect::from_min_max(pos2(rest.left(), y), rest.max);
-        rest.max.y = band.top();
-        band
+    // The timeline is the row next to the picture at both docks, so what opens from it goes over
+    // the picture, and the transport keeps to the window edge.
+    let on_top = workspace
+        .find(Unit::Playback)
+        .is_some_and(|(s, ..)| s == DockSide::Top);
+    let mut cut = |height: f32| {
+        if on_top {
+            let y = (rest.top() + height).min(rest.bottom());
+            let band = Rect::from_min_max(rest.min, pos2(rest.right(), y));
+            rest.min.y = band.bottom();
+            band
+        } else {
+            let y = (rest.bottom() - height).max(rest.top());
+            let band = Rect::from_min_max(pos2(rest.left(), y), rest.max);
+            rest.max.y = band.top();
+            band
+        }
     };
+    // From the window edge inward.
+    let transport = cut(theme::TRANSPORT_BAND_HEIGHT);
+    let timeline = cut(theme::TIMELINE_BAND_HEIGHT);
 
     // The thickness of a side: the size the operator dragged, else the minimum, and never so much
     // that the picture and the side across go under theirs.
@@ -929,9 +972,9 @@ fn pick(
     if !window.contains(p) {
         return Some(Target::Float);
     }
-    if unit == Unit::Timeline {
+    if unit == Unit::Playback {
         // Only two places, so the whole window height picks one.
-        let middle = (r.fact_strip.bottom() + r.transport.top()) / 2.0;
+        let middle = (r.fact_strip.bottom() + window.bottom()) / 2.0;
         let side = if p.y < middle {
             DockSide::Top
         } else {
@@ -961,13 +1004,8 @@ fn pick(
             Target::Float
         });
     }
-    if r.timeline.contains(p) || r.transport.contains(p) {
-        let side = if r.timeline.contains(p) {
-            workspace.find(Unit::Timeline)?.0
-        } else {
-            DockSide::Bottom
-        };
-        return Some(Target::Side(side));
+    if r.playback().contains(p) {
+        return Some(Target::Side(workspace.find(Unit::Playback)?.0));
     }
     None
 }
@@ -991,6 +1029,25 @@ fn over_group(workspace: &Workspace, g: &Placed, unit: Unit, p: Pos2) -> Option<
         (p.x - g.rect.left()) / g.rect.width().max(1.0)
     };
     let edge = if can_join { BESIDE_PART } else { 0.5 };
+    let scopes = g.units.get(g.active) == Some(&Unit::Tab(Tab::Scopes));
+    if scopes && matches!(unit, Unit::Scope(_)) {
+        // The ends still put it before or after the group. A scope that is in the tab has its grip
+        // near the start, so a small slip there must not take it out.
+        let out = workspace.find(unit).is_some() || workspace.place(unit).is_some();
+        return Some(if along >= 1.0 - BESIDE_PART {
+            Target::Beside {
+                side: g.side,
+                index: g.index + 1,
+            }
+        } else if along < BESIDE_PART && out {
+            Target::Beside {
+                side: g.side,
+                index: g.index,
+            }
+        } else {
+            Target::Scopes
+        });
+    }
     let beside = if along < edge {
         Some(g.index)
     } else if along >= 1.0 - edge {

@@ -5,22 +5,27 @@
 use crate::audio::{AudioCmd, AudioSnapshot, MeterSink, TrackInfo, step_meters};
 use crate::faults::{PlayerFault, PlayerFaultKind};
 use crate::live::Watch;
+use crate::lut_picture::LutPicture;
+use crate::ndi::NdiNow;
 use crate::session::{PictureInfo, Player, PlayerEvent};
 use crate::transport::{self, Cmd, TransportState};
 use crate::video::Surface;
 use anyplay_meters::parse::LoudnessSource;
 use anyplay_player::live::{LiveRequest, OPEN_TIMEOUT, Permissions};
+use anyplay_player::ndi::NdiInput;
 use anyplay_player::srt::SrtReceiver;
 use anyplay_player::stream::StreamRequest;
 use anyplay_player::video_info::{
-    DropCounter, Fault as LogFault, FaultTracker, LiveRate, RateMeter, ShownRate, VideoReport,
-    read_video_info,
+    DropCounter, Fault as LogFault, FaultTracker, LiveRate, PropertySource, RateMeter, ShownRate,
+    VideoReport, read_video_info,
 };
 use anyplay_player::{
     Core, Event, Options, TapSession, TrackKind, Transport, VideoOut, Watched, watch_for_display,
     watched_audio_position,
 };
+use anyplay_probe::ColorOverrides;
 use anyplay_stream::{Protocol, StreamSpec};
+use anyplay_ui::model::LutStatus;
 use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -47,6 +52,29 @@ impl Live {
     fn since_first_frame(&self) -> f64 {
         self.first_frame_at
             .map_or(0.0, |t| t.elapsed().as_secs_f64())
+    }
+}
+
+/// The drop counters of mpv, with the pictures that an NDI source sent and mpv never got.
+struct Drops<'a>(&'a Core, Option<&'a NdiInput>);
+
+impl PropertySource for Drops<'_> {
+    fn prop_string(&self, name: &str) -> Option<String> {
+        Watched(self.0).prop_string(name)
+    }
+
+    fn prop_f64(&self, name: &str) -> Option<f64> {
+        Watched(self.0).prop_f64(name)
+    }
+
+    fn prop_i64(&self, name: &str) -> Option<i64> {
+        let mpv = Watched(self.0).prop_i64(name);
+        match self.1 {
+            Some(ndi) if name == "decoder-frame-drop-count" => {
+                Some(mpv.unwrap_or(0).saturating_add(ndi.status().skipped as i64))
+            }
+            _ => mpv,
+        }
     }
 }
 
@@ -85,15 +113,21 @@ pub struct MpvPlayer {
     /// Capped: a file that fails on every frame must not grow this without bound.
     faults: Vec<PlayerFault>,
     t0: Instant,
+    /// Seconds that the clock of the last tick is ahead of `t0`.
+    tick_ahead: f64,
     live: Option<Live>,
     /// A network stream: its protocol, and for SRT the receiver that feeds the core.
     stream: Option<Protocol>,
     srt: Option<SrtReceiver>,
+    /// An NDI source: the helper program and the stream that it feeds to the core.
+    ndi: Option<NdiInput>,
     catch_up: anyplay_player::stream::CatchUp,
     /// Deleted once the core is gone, so only a crashed run leaves it.
     mpv_log: Option<crate::crash::MpvLog>,
     /// The develop of an open photo (SPEC 4.1). Its failure is reported once.
     photo: Option<anyplay_player::photo::PhotoLoad>,
+    lut: Option<LutPicture>,
+    color: ColorOverrides,
     photo_failed: bool,
     /// Caption files next to the open file, added as tracks once mpv has loaded it.
     sidecars: Vec<PathBuf>,
@@ -157,12 +191,24 @@ impl ReportReads {
     }
 }
 
+/// The NDI name of a request that `live::request` made for a source.
+fn ndi_source(request: &LiveRequest) -> Option<&str> {
+    request.url.strip_prefix(anyplay_capture::ndi::ID_PREFIX)
+}
+
+/// The matrix that the LUT meets: the operator's, else the decoder's.
+fn matrix_in_use(core: &Core, overrides: &ColorOverrides) -> Option<String> {
+    let decoded = core.watched_string("video-params/colormatrix");
+    let over = overrides.for_picture(decoded.as_deref()).matrix;
+    over.map(str::to_owned).or(decoded)
+}
+
 /// The mpv properties that `read_video_info` reads.
 fn in_video_report(property: &str) -> bool {
-    property.starts_with("video-out-params/")
+    property.starts_with("video-params/")
         || matches!(
             property,
-            "video-params/pixelformat" | "hwdec-current" | "video-codec"
+            "video-out-params/w" | "video-out-params/h" | "hwdec-current" | "video-codec"
         )
 }
 
@@ -180,6 +226,7 @@ impl MpvPlayer {
         let c = ctx.clone();
         // Runs on an mpv thread: it only asks egui to repaint.
         let mut p = Self::create(options, Some(Arc::new(move || c.request_repaint())))?;
+        p.transport.set_ring_link(surface.new_ring());
         let attach_id = surface.attach(&p.core);
         p.window = Some(Window {
             surface: surface.clone(),
@@ -197,9 +244,60 @@ impl MpvPlayer {
         surface: &Surface,
         ctx: &egui::Context,
     ) -> Result<Self, String> {
+        if let Some(source) = ndi_source(request) {
+            let program = crate::ndi::helper_program().ok_or("No NDI plugin is installed.")?;
+            let mut p = Self::windowed(&Self::ndi_options(request, base), surface, ctx)?;
+            p.set_ndi(request, &program, source)?;
+            return Ok(p);
+        }
         let mut p = Self::windowed(&Self::live_options(request.options(), base), surface, ctx)?;
         p.set_live(request, perms);
         Ok(p)
+    }
+
+    /// A camera's options with those of the NDI stream.
+    fn ndi_options(request: &LiveRequest, base: &Options) -> Options {
+        let mut o = Self::live_options(request.options(), base);
+        o.extra.extend(anyplay_player::ndi::options());
+        o
+    }
+
+    /// An NDI source with no window, with the caller's outputs and the helper at `program`.
+    pub fn headless_ndi(
+        base: &Options,
+        request: &LiveRequest,
+        program: &Path,
+    ) -> Result<Self, String> {
+        let source = ndi_source(request).ok_or("not an NDI source")?;
+        let mut p = Self::create(&Self::ndi_options(request, base), None)?;
+        p.set_ndi(request, program, source)?;
+        Ok(p)
+    }
+
+    fn set_ndi(
+        &mut self,
+        request: &LiveRequest,
+        program: &Path,
+        source: &str,
+    ) -> Result<(), String> {
+        NdiInput::prepare(&self.core).map_err(|e| e.to_string())?;
+        self.ndi = Some(NdiInput::start(program, source, request.wanted.audio));
+        let granted = Permissions {
+            camera: anyplay_capture::Permission::Granted,
+            audio: anyplay_capture::Permission::Granted,
+        };
+        // No deadline: a source that is away shows NO SIGNAL and may come.
+        self.live = Some(Live {
+            watch: Watch::new(
+                request.wanted,
+                granted,
+                Instant::now(),
+                anyplay_player::stream::LISTENER_OPEN_TIMEOUT,
+            ),
+            first_frame_at: None,
+            silence: Default::default(),
+        });
+        Ok(())
     }
 
     /// The settings of `base` (audio device, LUT, decode, color, captions), then the options of
@@ -343,12 +441,16 @@ impl MpvPlayer {
             tracker: FaultTracker::default(),
             faults: Vec::new(),
             t0: Instant::now(),
+            tick_ahead: 0.0,
             live: None,
             stream: None,
             srt: None,
+            ndi: None,
             catch_up: Default::default(),
             mpv_log,
             photo: None,
+            lut: options.lut.as_deref().map(LutPicture::started),
+            color: ColorOverrides::default(),
             photo_failed: false,
             sidecars: Vec::new(),
             captions: Vec::new(),
@@ -359,6 +461,16 @@ impl MpvPlayer {
             seek_faults: None,
             null_audio_wanted: options.null_audio(),
         })
+    }
+
+    /// The limits of the picture ring of a backward play. The app keeps the default ones.
+    pub fn set_ring_rule(&mut self, rule: anyplay_player::RingRule) {
+        self.transport.set_ring_rule(rule);
+    }
+
+    /// What the gate measured last: seconds of the slowest of three seeks, and of a picture.
+    pub fn ring_pace(&self) -> (f64, f64) {
+        self.transport.ring_pace()
     }
 
     fn start_pending_load(&mut self) -> Result<(), String> {
@@ -372,6 +484,10 @@ impl MpvPlayer {
         match self.pending_load.take() {
             // A photo is developed here and read by mpv as one picture; ffprobe has no part.
             Some(p) if anyplay_photo::kind(&p).ok().flatten().is_some() => {
+                // mpv cannot read a developed photo again, so no filter change would show.
+                if let Some(l) = self.lut.take() {
+                    self.lut = Some(l.again(&self.core, false));
+                }
                 self.photo = Some(
                     anyplay_player::photo::PhotoLoad::start(&self.core, &p)
                         .map_err(|e| e.to_string())?,
@@ -529,6 +645,10 @@ impl MpvPlayer {
 
     fn audio_pts(&self) -> Option<f64> {
         self.tap.as_ref()?;
+        // mpv decodes elsewhere for the ring, and the meters belong to the picture on screen.
+        if let Some(at) = self.transport.away_from_mpv() {
+            return Some(at);
+        }
         watched_audio_position(&self.core)
     }
 
@@ -586,6 +706,12 @@ impl MeterSink for TapSession {
 
 impl Player for MpvPlayer {
     fn load(&mut self, path: &Path) -> Result<(), String> {
+        // The crash log names no NDI source.
+        if let Some(n) = &self.ndi {
+            crate::crash::set_open_file(Some(Path::new("NDI")));
+            self.pending_load = Some(PathBuf::from(n.url()));
+            return self.start_pending_load();
+        }
         crate::crash::set_open_file(Some(path));
         self.sidecars = crate::captions::sidecars(path);
         self.pending_load = Some(path.to_path_buf());
@@ -605,6 +731,8 @@ impl Player for MpvPlayer {
             out.push(PlayerEvent::LoadFailed(reason));
         }
         let now = self.t0.elapsed().as_secs_f64();
+        // The transport times a seek from a tick to an event, so both need one clock.
+        let on_ticks = now + self.tick_ahead;
         let mut settled = false;
         while let Some(ev) = self.core.next_event(Duration::ZERO) {
             if self.live.is_none() {
@@ -615,8 +743,8 @@ impl Player for MpvPlayer {
                         self.loaded_due = false;
                         let _ = self
                             .transport
-                            .on_event(&*self.core, &Event::FileLoaded, now);
-                        let _ = self.transport.on_event(&*self.core, &ev, now);
+                            .on_event(&*self.core, &Event::FileLoaded, on_ticks);
+                        let _ = self.transport.on_event(&*self.core, &ev, on_ticks);
                         // After the first frame, as `sub-add` waits for the core thread too. A
                         // sidecar that fails to load is left out.
                         for p in std::mem::take(&mut self.sidecars) {
@@ -624,7 +752,7 @@ impl Player for MpvPlayer {
                         }
                     }
                     _ => {
-                        let _ = self.transport.on_event(&*self.core, &ev, now);
+                        let _ = self.transport.on_event(&*self.core, &ev, on_ticks);
                     }
                 }
             }
@@ -645,6 +773,15 @@ impl Player for MpvPlayer {
             {
                 s.last = now;
                 s.seek_seen |= matches!(ev, Event::Seek);
+            }
+            if let Event::Log(line) = &ev
+                && let Some(l) = self.lut.as_mut()
+            {
+                let before = l.status();
+                l.on_log(&self.core, &line.prefix, &line.text);
+                if l.status() != before {
+                    self.transport.picture_changed();
+                }
             }
             if let Event::Log(line) = &ev
                 && self.live.is_none()
@@ -725,15 +862,16 @@ impl Player for MpvPlayer {
                             .as_deref()
                             .is_some_and(anyplay_player::video_info::is_packed_422)
                         {
-                            // Added, not set, so the labelled LUT filter stays in the chain.
+                            // `pre` keeps the LUT filter and goes before it: after the LUT this
+                            // filter would turn its RGB back into 4:2:2.
                             let _ = self.core.command(&[
                                 "vf",
-                                "add",
+                                "pre",
                                 &format!("@p422:{}", anyplay_player::video_info::PLANAR_422_FILTER),
                             ]);
                         }
                         // The load itself drops frames while mpv starts up; only later drops count.
-                        self.drops.reset(&Watched(&self.core));
+                        self.drops.reset(&Drops(&self.core, self.ndi.as_ref()));
                         if let Some(l) = self.live.as_mut() {
                             l.first_frame_at = Some(Instant::now());
                         }
@@ -749,6 +887,18 @@ impl Player for MpvPlayer {
                 }
                 _ => {}
             }
+        }
+        if let Some(l) = self.lut.as_mut()
+            && let Some(matrix) = matrix_in_use(&self.core, &self.color)
+        {
+            l.on_matrix(&self.core, &matrix);
+        }
+        if self.first_frame_sent
+            && self.live.is_none()
+            && self.lut.as_mut().is_some_and(LutPicture::take_lost_frame)
+            && !Player::transport(self).playing
+        {
+            let _ = self.core.command(&["seek", "0", "absolute+exact"]);
         }
         // After the loop: the new position comes behind the event.
         if settled && let Some(t) = self.tap.as_mut() {
@@ -786,6 +936,18 @@ impl Player for MpvPlayer {
         out
     }
 
+    fn ndi(&self) -> Option<NdiNow> {
+        let n = self.ndi.as_ref()?;
+        Some(NdiNow {
+            status: n.status(),
+            timecode: self
+                .core
+                .watched_f64("time-pos")
+                .filter(|_| self.first_frame_sent)
+                .and_then(|pts| n.timecode_at(pts)),
+        })
+    }
+
     fn stream_stats(&self) -> Option<crate::stream::StreamStats> {
         self.stream?;
         let rate = |name| self.core.watched_f64(name);
@@ -803,6 +965,7 @@ impl Player for MpvPlayer {
         let option = self.core.property_string("hwdec");
         let current = self.core.property_string("hwdec-current");
         if crate::video::needs_software(option.as_deref(), current.as_deref()) {
+            self.transport.picture_changed();
             // mpv applies it at once and keeps the position.
             let _ = self.core.set_property("hwdec", "no");
         }
@@ -821,13 +984,52 @@ impl Player for MpvPlayer {
     }
 
     fn set_lut(&mut self, path: Option<&std::path::Path>) {
-        if let Err(e) = anyplay_player::lut::apply(&self.core, path) {
-            eprintln!("lut: {e}");
+        let matrix = matrix_in_use(&self.core, &self.color);
+        let seekable = self.photo.is_none();
+        self.transport.picture_changed();
+        self.lut = None;
+        match path {
+            Some(p) => {
+                self.lut = Some(LutPicture::set(&self.core, p, matrix.as_deref(), seekable));
+            }
+            None => anyplay_player::lut::clear(&self.core),
         }
+    }
+
+    fn set_color(&mut self, overrides: &ColorOverrides) {
+        // mpv cannot read a developed photo again, so no filter change would show.
+        if self.photo.is_some() || *overrides == self.color {
+            return;
+        }
+        // The pictures that a backward play keeps have the old color.
+        self.transport.picture_changed();
+        self.color = *overrides;
+        let matrix = matrix_in_use(&self.core, overrides);
+        // First the shader when the LUT filter cannot take the new matrix, so mpv never meets
+        // that pair and never drops the filter.
+        if let (Some(l), Some(m)) = (self.lut.as_mut(), &matrix) {
+            l.on_matrix(&self.core, m);
+        }
+        let _ = anyplay_player::color::apply(&self.core, overrides);
+        if let (Some(l), Some(m)) = (self.lut.as_mut(), &matrix) {
+            l.back_to_filter(&self.core, m);
+        }
+    }
+
+    fn lut_status(&self) -> Option<LutStatus> {
+        let lut = self.lut.as_ref()?;
+        if !self.first_frame_sent {
+            return None;
+        }
+        if self.core.watched_i64("width").is_none() {
+            return Some(LutStatus::NotAvailable);
+        }
+        Some(lut.status())
     }
 
     fn set_framing(&mut self, zoom: f64, center: (f64, f64)) {
         let _ = anyplay_player::framing::apply(&self.core, zoom, center);
+        self.transport.picture_changed();
     }
 
     fn caption_tracks(&self) -> Vec<anyplay_probe::CaptionTrack> {
@@ -836,6 +1038,7 @@ impl Player for MpvPlayer {
 
     fn set_captions(&mut self, sid: Option<u32>, visible: bool) {
         let _ = anyplay_player::captions::select(&self.core, sid, visible);
+        self.transport.picture_changed();
         self.captions_unread |= sid != self.caption_sid;
         self.caption_sid = sid;
         self.captions_shown = visible;
@@ -851,6 +1054,7 @@ impl Player for MpvPlayer {
 
     fn set_caption_style(&mut self, options: &[(String, String)]) {
         let _ = anyplay_player::captions::apply_style(&self.core, options);
+        self.transport.picture_changed();
     }
 
     fn picture(&self) -> Option<PictureInfo> {
@@ -879,13 +1083,24 @@ impl Player for MpvPlayer {
         self.sync_audio();
     }
 
+    fn run_ring_always(&mut self) {
+        self.set_ring_rule(anyplay_player::RingRule::always());
+    }
+
+    fn ring_play(&self) -> bool {
+        self.transport.ring_play()
+    }
+
     fn set_hidden(&mut self, hidden: bool) {
         self.hidden = hidden;
+        self.transport.set_hidden(hidden);
     }
 
     fn tick(&mut self, now: f64) -> bool {
+        self.tick_ahead = now - self.t0.elapsed().as_secs_f64();
         let playing = if self.live.is_some() {
-            self.drops.track(&Watched(&self.core), self.hidden, now);
+            self.drops
+                .track(&Drops(&self.core, self.ndi.as_ref()), self.hidden, now);
             if self.stream.is_some() && self.first_frame_sent {
                 self.catch_up.update(&self.core);
             }
@@ -893,15 +1108,21 @@ impl Player for MpvPlayer {
         } else {
             let _ = self.transport.tick(&*self.core, now);
             // While hidden, and just after, mpv drops the frames that nothing takes.
-            let set_aside = self.transport.seeking() || self.hidden;
-            self.drops.track(&Watched(&self.core), set_aside, now);
+            let seeking = self.transport.take_seek_seen() || self.transport.seeking();
+            let set_aside = seeking || self.hidden;
+            self.drops
+                .track(&Drops(&self.core, self.ndi.as_ref()), set_aside, now);
             self.sync_audio();
             // Backward shuttle and speeds above 2x skip frames on purpose, so only plain forward play is judged.
             let judged = self.first_frame_sent && self.transport.audio_on() && !set_aside;
             let target = self
                 .frame_rate()
                 .map(|r| r * f64::from(self.transport.speed().abs()));
-            let dropped = u64::from(self.drops.read(&Watched(&self.core)).total());
+            let dropped = u64::from(
+                self.drops
+                    .read(&Drops(&self.core, self.ndi.as_ref()))
+                    .total(),
+            );
             let shown = self.shown.update(now, dropped, target, judged);
             self.rate.update(now, shown, target, judged);
             self.transport.shuttle().is_playing()
@@ -931,7 +1152,10 @@ impl Player for MpvPlayer {
         }
         transport::state_of(
             &self.transport,
-            self.core.watched_f64("time-pos").unwrap_or(0.0).max(0.0),
+            self.transport
+                .position(self.core.watched_f64("time-pos"))
+                .unwrap_or(0.0)
+                .max(0.0),
             self.core.watched_f64("duration").unwrap_or(0.0).max(0.0),
         )
     }
@@ -1014,7 +1238,11 @@ impl Player for MpvPlayer {
         if !self.first_frame_sent {
             return 0;
         }
-        u64::from(self.drops.read(&Watched(&self.core)).total())
+        u64::from(
+            self.drops
+                .read(&Drops(&self.core, self.ndi.as_ref()))
+                .total(),
+        )
     }
 
     fn live_rate(&self) -> Option<LiveRate> {
@@ -1027,7 +1255,7 @@ impl Player for MpvPlayer {
 
     fn audio_command(&mut self, cmd: AudioCmd) {
         if cmd == AudioCmd::Reset {
-            self.drops.reset(&Watched(&self.core));
+            self.drops.reset(&Drops(&self.core, self.ndi.as_ref()));
         }
         // The player keeps the choice, because the tap starts after the file loads.
         if let AudioCmd::SetBallistics(b) = cmd {
@@ -1071,6 +1299,11 @@ impl Player for MpvPlayer {
         if let Some(srt) = srt.as_mut() {
             srt.signal_stop();
         }
+        // Ends mpv's read, which waits for the next picture.
+        let ndi = self.ndi.take();
+        if let Some(n) = &ndi {
+            n.stop();
+        }
         let _ = self.core.unload();
         crate::crash::set_open_file(None);
         let this = *self;
@@ -1089,6 +1322,8 @@ impl Player for MpvPlayer {
             }
             // Joins the receiver thread. Last, as nothing else needs it to end first.
             drop(srt);
+            // Waits for the helper to exit.
+            drop(ndi);
         })
     }
 }
@@ -1159,10 +1394,10 @@ mod tests {
     fn with_lut(path: &Path) -> Options {
         let mut lut = crate::lut::Lut::default();
         lut.load(path);
-        let mut o = Options::null();
-        o.extra = lut.options();
-        assert_eq!(o.extra.len(), 1);
-        o
+        Options {
+            lut: lut.path().map(Path::to_path_buf),
+            ..Options::null()
+        }
     }
 
     fn cube(tag: &str) -> PathBuf {

@@ -1,6 +1,7 @@
 //! The SETTINGS panel of SPEC 7.12: one row for each setting, name at the left, state at the right.
 
 use crate::action::{Action, Setting};
+use crate::dock;
 use crate::labels;
 use crate::model::{
     AlphaBackground, Ballistics, CaptionColor, CaptionPosition, CaptionSettings, CaptionSize,
@@ -37,30 +38,25 @@ const BALLISTICS_WIDTHS: [f32; 4] = [128.0, 48.0, 72.0, 72.0];
 const SCRUB_WIDTHS: [f32; 2] = [80.0; 2];
 const THEME_WIDTHS: [f32; 3] = [96.0, 80.0, 80.0];
 
-struct Switch {
-    name: &'static str,
-    line: Option<&'static str>,
+/// An OFF and ON row.
+fn switch_row(
+    ui: &mut Ui,
+    cx: &mut Cx,
+    width: f32,
+    name: &str,
+    line: Option<&str>,
     on: bool,
-    /// The setting that a press on OFF or ON sends.
     set: fn(bool) -> Setting,
-}
-
-fn switches(cx: &Cx) -> [Switch; 2] {
-    let s = &cx.vm.settings;
-    [
-        Switch {
-            name: labels::PLAY_ON_OPEN,
-            line: None,
-            on: s.play_on_open,
-            set: Setting::PlayOnOpen,
-        },
-        Switch {
-            name: labels::HARDWARE_DECODE,
-            line: Some(labels::HWDEC_NOTE),
-            on: s.hardware_decode,
-            set: Setting::HardwareDecode,
-        },
-    ]
+) {
+    row(ui, width, name, line, theme::CONTROL_H_SM, |ui| {
+        let pressed = segments(ui.scope_id().with(name), &[labels::OFF, labels::ON])
+            .chosen(Some(on as usize))
+            .widths(&SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR)
+            .show(ui);
+        if let Some(i) = pressed {
+            cx.actions.push(Action::SetSetting(set(i == 1)));
+        }
+    });
 }
 
 /// Draws the panel under `button` when it is open, and closes it on a press outside (Esc is in `shell::close_topmost`).
@@ -74,6 +70,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect, right: f32) {
         cx.view.lut_menu_open = false;
         cx.view.portable_help_open = false;
         cx.view.lut_replace_open = false;
+        cx.view.lut_more_open = false;
     }
     let ctx = ui.ctx().clone();
     let v = menu::presence(&ctx, ui.scope_id().with("settings_presence"), open);
@@ -145,86 +142,12 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, button: Rect, right: f32) {
 }
 
 fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
-    for sw in switches(cx) {
-        row(ui, width, sw.name, sw.line, theme::CONTROL_H_SM, |ui| {
-            let pressed = segments(ui.scope_id().with(sw.name), &[labels::OFF, labels::ON])
-                .chosen(Some(sw.on as usize))
-                .widths(&[theme::SETTINGS_SWITCH_SEGMENT_WIDTH; 2])
-                .show(ui);
-            if let Some(i) = pressed {
-                cx.actions.push(Action::SetSetting((sw.set)(i == 1)));
-            }
-        });
-    }
-    audio_output_row(ui, cx, width, keep);
-    let current = cx.vm.settings.alpha_background;
-    row(
-        ui,
-        width,
-        labels::ALPHA_BACKGROUND,
-        None,
-        theme::CONTROL_H_SM,
-        |ui| {
-            let names = AlphaBackground::ALL.map(AlphaBackground::label);
-            let pressed = segments(ui.scope_id().with(labels::ALPHA_BACKGROUND), &names)
-                .chosen(AlphaBackground::ALL.iter().position(|a| *a == current))
-                .widths(&ALPHA_WIDTHS)
-                .show(ui);
-            if let Some(i) = pressed {
-                let choice = AlphaBackground::ALL[i];
-                cx.actions
-                    .push(Action::SetSetting(Setting::AlphaBackground(choice)));
-            }
-        },
-    );
-    let current = cx.vm.settings.ballistics;
-    row(
-        ui,
-        width,
-        labels::BALLISTICS,
-        None,
-        theme::CONTROL_H_SM,
-        |ui| {
-            let names = Ballistics::ALL.map(Ballistics::label);
-            let pressed = segments(ui.scope_id().with(labels::BALLISTICS), &names)
-                .chosen(Ballistics::ALL.iter().position(|b| *b == current))
-                .widths(&BALLISTICS_WIDTHS)
-                .show(ui);
-            if let Some(i) = pressed {
-                cx.actions
-                    .push(Action::SetSetting(Setting::Ballistics(Ballistics::ALL[i])));
-            }
-        },
-    );
-    let scrub = cx.vm.settings.scrub;
-    row(ui, width, labels::SCRUB, None, theme::CONTROL_H_SM, |ui| {
-        let names = ScrubMode::ALL.map(ScrubMode::label);
-        let pressed = segments(ui.scope_id().with(labels::SCRUB), &names)
-            .chosen(ScrubMode::ALL.iter().position(|m| *m == scrub))
-            .widths(&SCRUB_WIDTHS)
-            .show(ui);
-        if let Some(i) = pressed {
-            cx.actions
-                .push(Action::SetSetting(Setting::Scrub(ScrubMode::ALL[i])));
-        }
-    });
-    lut_rows(ui, cx, width, keep);
-    let current = cx.vm.settings.theme;
-    row(ui, width, labels::THEME, None, theme::CONTROL_H_SM, |ui| {
-        let names = ThemeSetting::ALL.map(ThemeSetting::label);
-        let pressed = segments(ui.scope_id().with(labels::THEME), &names)
-            .chosen(ThemeSetting::ALL.iter().position(|t| *t == current))
-            .widths(&THEME_WIDTHS)
-            .show(ui);
-        if let Some(i) = pressed {
-            cx.actions
-                .push(Action::SetSetting(Setting::Theme(ThemeSetting::ALL[i])));
-        }
-    });
-    loudness_target_rows(ui, cx, width, keep);
-    help_row(ui, cx, width);
+    playback_rows(ui, cx, width);
+    picture_rows(ui, cx, width, keep);
+    audio_rows(ui, cx, width, keep);
     caption_rows(ui, cx, width);
     workspace_rows(ui, cx, width);
+    app_rows(ui, cx, width);
     // The plugins come last: few operators use them, and today none is published.
     section(ui, width, labels::PLUGINS);
     decklink_row(ui, cx, width);
@@ -256,6 +179,104 @@ fn rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     }
 }
 
+fn playback_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
+    // The panel's own padding is the space above the first heading.
+    heading(ui, width, labels::PLAYBACK);
+    let s = &cx.vm.settings;
+    let (play, hardware) = (s.play_on_open, s.hardware_decode);
+    let name = labels::PLAY_ON_OPEN;
+    switch_row(ui, cx, width, name, None, play, Setting::PlayOnOpen);
+    let scrub = cx.vm.settings.scrub;
+    row(ui, width, labels::SCRUB, None, theme::CONTROL_H_SM, |ui| {
+        let names = ScrubMode::ALL.map(ScrubMode::label);
+        let pressed = segments(ui.scope_id().with(labels::SCRUB), &names)
+            .chosen(ScrubMode::ALL.iter().position(|m| *m == scrub))
+            .widths(&SCRUB_WIDTHS)
+            .show(ui);
+        if let Some(i) = pressed {
+            cx.actions
+                .push(Action::SetSetting(Setting::Scrub(ScrubMode::ALL[i])));
+        }
+    });
+    switch_row(
+        ui,
+        cx,
+        width,
+        labels::HARDWARE_DECODE,
+        Some(labels::HWDEC_NOTE),
+        hardware,
+        Setting::HardwareDecode,
+    );
+}
+
+fn picture_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
+    section(ui, width, labels::PICTURE);
+    let current = cx.vm.settings.alpha_background;
+    row(
+        ui,
+        width,
+        labels::ALPHA_BACKGROUND,
+        None,
+        theme::CONTROL_H_SM,
+        |ui| {
+            let names = AlphaBackground::ALL.map(AlphaBackground::label);
+            let pressed = segments(ui.scope_id().with(labels::ALPHA_BACKGROUND), &names)
+                .chosen(AlphaBackground::ALL.iter().position(|a| *a == current))
+                .widths(&ALPHA_WIDTHS)
+                .show(ui);
+            if let Some(i) = pressed {
+                let choice = AlphaBackground::ALL[i];
+                cx.actions
+                    .push(Action::SetSetting(Setting::AlphaBackground(choice)));
+            }
+        },
+    );
+    lut_rows(ui, cx, width, keep);
+}
+
+fn audio_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
+    section(ui, width, labels::AUDIO);
+    audio_output_row(ui, cx, width, keep);
+    let current = cx.vm.settings.ballistics;
+    row(
+        ui,
+        width,
+        labels::BALLISTICS,
+        None,
+        theme::CONTROL_H_SM,
+        |ui| {
+            let names = Ballistics::ALL.map(Ballistics::label);
+            let pressed = segments(ui.scope_id().with(labels::BALLISTICS), &names)
+                .chosen(Ballistics::ALL.iter().position(|b| *b == current))
+                .widths(&BALLISTICS_WIDTHS)
+                .show(ui);
+            if let Some(i) = pressed {
+                cx.actions
+                    .push(Action::SetSetting(Setting::Ballistics(Ballistics::ALL[i])));
+            }
+        },
+    );
+    loudness_target_rows(ui, cx, width, keep);
+}
+
+/// The settings of the app itself, not of what it shows or plays.
+fn app_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
+    section(ui, width, labels::APPLICATION);
+    let current = cx.vm.settings.theme;
+    row(ui, width, labels::THEME, None, theme::CONTROL_H_SM, |ui| {
+        let names = ThemeSetting::ALL.map(ThemeSetting::label);
+        let pressed = segments(ui.scope_id().with(labels::THEME), &names)
+            .chosen(ThemeSetting::ALL.iter().position(|t| *t == current))
+            .widths(&THEME_WIDTHS)
+            .show(ui);
+        if let Some(i) = pressed {
+            cx.actions
+                .push(Action::SetSetting(Setting::Theme(ThemeSetting::ALL[i])));
+        }
+    });
+    help_row(ui, cx, width);
+}
+
 /// HELP opens the documentation that ships with the app.
 fn help_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
     row(ui, width, labels::HELP, None, theme::CONTROL_H_SM, |ui| {
@@ -275,7 +296,8 @@ const CAPTION_POSITION_WIDTHS: [f32; 3] = [96.0, 112.0, 112.0];
 const BOX_SWITCH_WIDTHS: [f32; 2] = [48.0; 2];
 /// "100%" in the data type, at the right of the slider.
 const PERCENT_WIDTH: f32 = 36.0;
-const SWATCH: f32 = 14.0;
+/// The color inside the swatch button, from its edge.
+const SWATCH_INSET: f32 = theme::SPACE_2;
 
 /// One joined control of the CAPTIONS section: draws `names` with `chosen` latched and gives the
 /// segment pressed.
@@ -327,9 +349,13 @@ fn caption_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
             next = Some(CaptionSettings { text, ..c });
         }
         ui.add_space(theme::SPACE_4);
+        ui.spacing_mut().item_spacing.x = theme::SPACE_2;
         if let Some(hex) = hex_field(ui, c.hex) {
             let text = CaptionColor::Hex;
             next = Some(CaptionSettings { text, hex, ..c });
+        }
+        if swatch(ui, c.hex, cx.vm.settings.color_picker) {
+            cx.actions.push(Action::PickColor);
         }
     });
     row(ui, width, labels::BOX, None, h, |ui| {
@@ -362,23 +388,33 @@ const PLACE_WIDTHS: [f32; 3] = [80.0; 3];
 fn workspace_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
     section(ui, width, labels::WORKSPACE);
     let h = theme::CONTROL_H_SM;
-    for unit in Unit::ALL.into_iter().filter(|u| !u.always_shown()) {
+    // A scope has a row only while it is out of the SCOPES tab, and no HIDE: the tab turns it off.
+    let out = |unit: Unit, w: &Workspace| match unit {
+        Unit::Scope(kind) => !w.in_scopes_tab(kind),
+        _ => !unit.always_shown(),
+    };
+    for unit in Unit::ALL {
+        if !out(unit, &cx.view.workspace) {
+            continue;
+        }
+        let scope = matches!(unit, Unit::Scope(_));
         row(ui, width, unit.label(), None, h, |ui| {
+            // A scope that is beside the picture is not DOCK: DOCK puts it back in the tab.
             let at = match cx.view.workspace.place(unit) {
-                None => 0,
-                Some(Place::Floating(_)) => 1,
-                Some(Place::Hidden) => 2,
+                None => (!scope).then_some(0),
+                Some(Place::Floating(_)) => Some(1),
+                Some(Place::Hidden) => Some(2),
             };
             let names = [labels::DOCK, labels::FLOAT, labels::HIDE];
-            let pressed = segments(ui.scope_id().with(("place", unit)), &names)
-                .chosen(Some(at))
-                .widths(&PLACE_WIDTHS)
+            let count = if scope { 2 } else { 3 };
+            let pressed = segments(ui.scope_id().with(("place", unit)), &names[..count])
+                .chosen(at)
+                .widths(&PLACE_WIDTHS[..count])
                 .show(ui);
-            let workspace = &mut cx.view.workspace;
-            let moved = match pressed.filter(|i| *i != at) {
-                Some(0) => workspace.dock(unit),
-                Some(1) => workspace.send_away(unit, Place::Floating(None)),
-                Some(_) => workspace.send_away(unit, Place::Hidden),
+            let moved = match pressed.filter(|i| Some(*i) != at) {
+                Some(0) => dock::put_back(cx, unit),
+                Some(1) => cx.view.workspace.send_away(unit, Place::Floating(None)),
+                Some(_) => cx.view.workspace.send_away(unit, Place::Hidden),
                 None => false,
             };
             if moved {
@@ -400,6 +436,12 @@ fn workspace_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
             .show(ui)
             .pressed
         {
+            // Each scope goes back to the tab and shows there.
+            for unit in Unit::ALL {
+                if let Unit::Scope(_) = unit {
+                    dock::put_back(cx, unit);
+                }
+            }
             cx.view.workspace = Workspace::default();
             // The chosen tab stays in front.
             cx.view.workspace.activate(Unit::Tab(cx.view.tab));
@@ -414,14 +456,15 @@ fn workspace_rows(ui: &mut Ui, cx: &mut Cx, width: f32) {
     });
 }
 
-/// The operator's color as `#RRGGBB`, with its swatch. Gives a color as soon as the text is one;
+/// The operator's color as `#RRGGBB`, with room for the swatch after it. Gives a color as soon as the text is one;
 /// text that is not a color goes back to the saved one when the field loses the focus.
 fn hex_field(ui: &mut Ui, saved: [u8; 3]) -> Option<[u8; 3]> {
     let id = ui.scope_id().with("caption_hex");
     let mut text = ui
         .data(|d| d.get_temp::<String>(id))
         .unwrap_or_else(|| hex_color_text(saved));
-    let size = vec2(ui.available_width(), theme::CONTROL_H_SM);
+    let room = ui.available_width() - theme::CONTROL_H_SM - ui.spacing().item_spacing.x;
+    let size = vec2(room, theme::CONTROL_H_SM);
     // The theme's smallest widget is 36 px, taller than the controls of this panel.
     ui.spacing_mut().interact_size.y = theme::CONTROL_H_SM;
     let response = ui.add_sized(
@@ -432,17 +475,6 @@ fn hex_field(ui: &mut Ui, saved: [u8; 3]) -> Option<[u8; 3]> {
             .font(font(&theme::DATA))
             .align(Align2::LEFT_CENTER),
     );
-    let swatch = Rect::from_center_size(
-        pos2(
-            response.rect.right() - theme::SPACE_4 - SWATCH / 2.0,
-            response.rect.center().y,
-        ),
-        vec2(SWATCH, SWATCH),
-    );
-    let radius = CornerRadius::same(2);
-    ui.painter()
-        .rect_filled(swatch, radius, theme::caption_hex(saved));
-    crate::widgets::border(ui.painter(), swatch, radius, theme::now().edge);
     let mut out = None;
     if response.changed() {
         text = text
@@ -470,6 +502,46 @@ fn hex_field(ui: &mut Ui, saved: [u8; 3]) -> Option<[u8; 3]> {
         ui.ctx().request_repaint();
     }
     out
+}
+
+/// The color as a button that opens the system color picker. Where there is none, the color alone.
+fn swatch(ui: &mut Ui, color: [u8; 3], picker: bool) -> bool {
+    let enabled = picker && ui.is_enabled();
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let size = vec2(theme::CONTROL_H_SM, theme::CONTROL_H_SM);
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, labels::SELECT_COLOR));
+    let hovered = enabled && response.hovered();
+    let pressed = hovered && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary))
+        || enabled
+            && response.has_focus()
+            && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
+    let radius = CornerRadius::same(theme::RADIUS_CONTROL as u8);
+    let edge = if hovered {
+        theme::now().text
+    } else {
+        theme::now().edge
+    };
+    ui.painter().rect_filled(
+        rect.shrink(SWATCH_INSET),
+        CornerRadius::same(2),
+        theme::caption_hex(color),
+    );
+    crate::widgets::border(ui.painter(), rect, radius, edge);
+    if enabled && response.has_focus() {
+        crate::widgets::focus_ring(ui, rect);
+    }
+    if hovered {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    if enabled {
+        response.on_hover_text(labels::SELECT_COLOR);
+    }
+    pressed
 }
 
 /// BOX opacity in percent, drawn as the volume fader is. Gives the new value in whole steps.
@@ -593,6 +665,10 @@ fn group_head(
 /// under it that the rows hang from.
 fn section(ui: &mut Ui, width: f32, name: &str) {
     ui.add_space(theme::SPACE_8);
+    heading(ui, width, name);
+}
+
+fn heading(ui: &mut Ui, width: f32, name: &str) {
     let (rect, _) =
         ui.allocate_exact_size(vec2(width, theme::SETTINGS_ROW_MIN_HEIGHT), Sense::hover());
     let color = theme::now().text;
@@ -783,10 +859,11 @@ fn audio_output_row(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) 
     }
 }
 
-/// The buttons of the LUT row.
-const LUT_BUTTON_WIDTH: f32 = 96.0;
-/// The four slots share the control column.
-const SLOT_WIDTH: f32 = theme::SETTINGS_CONTROL_WIDTH / 4.0;
+/// LOAD, CLEAR and REPLACE. Whole points, so that the row does not widen the panel by rounding.
+const LUT_BUTTON_WIDTH: f32 = 84.0;
+/// The "..." button takes what is left of the control column.
+const LUT_MORE_WIDTH: f32 =
+    theme::SETTINGS_CONTROL_WIDTH - 3.0 * (LUT_BUTTON_WIDTH + theme::SPACE_4);
 
 /// The files of the LUT folder by name, then OPEN FILE for the system dialog.
 fn lut_menu(
@@ -820,41 +897,65 @@ fn lut_menu(
     }
 }
 
-/// The four slots by full name, then RESET ALL when one of them holds a file. With no file in use
-/// only RESET ALL works: it is the way back from a slot whose file is gone.
+/// The four slots by full name. A press puts the LUT in use in that slot.
 fn replace_menu(
     ui: &mut Ui,
     cx: &mut Cx,
     names: &[&str],
-    lut: &crate::model::LutView,
+    chosen: Option<usize>,
     anchor: Rect,
     keep: &mut Vec<Rect>,
 ) {
-    let mut items: Vec<Item> = names
-        .iter()
-        .map(|n| Item::new(n).enabled(lut.is_file))
-        .collect();
-    if lut.slots.iter().any(Option::is_some) {
-        items.push(Item::new(labels::RESET_ALL));
-    }
     let menu = Menu::new(ui.scope_id().with("lut_replace_menu"), anchor)
         .size(Size::Small)
-        .items(items)
-        .selected(lut.slot)
+        .items(names.iter().map(|n| Item::new(n)).collect())
+        .selected(chosen)
         .show(ui);
     keep.push(menu.rect);
-    match menu.chosen {
-        Some(i) if i < names.len() => cx.actions.push(Action::ReplaceLutSlot(i)),
-        Some(_) => cx.actions.push(Action::ResetLutSlots),
-        None => {}
+    if let Some(i) = menu.chosen {
+        cx.actions.push(Action::ReplaceLutSlot(i));
     }
     if menu.chosen.is_some() || menu.dismissed {
         cx.view.lut_replace_open = false;
     }
 }
 
-/// LUT with LOAD and CLEAR, and REPLACE when it has something to do, then the four slots. A failed load names its reason in the
-/// warning color under the name, and the old LUT stays in use.
+/// The factory LUTs, then RESET ALL, which works when a slot holds something else.
+fn more_menu(
+    ui: &mut Ui,
+    cx: &mut Cx,
+    lut: &crate::model::LutView,
+    anchor: Rect,
+    keep: &mut Vec<Rect>,
+) {
+    let mut items: Vec<Item> = labels::TRANSFORMS.iter().map(|n| Item::new(n)).collect();
+    let changed = lut.slots.iter().any(Option::is_some);
+    items.push(
+        Item::new(labels::RESET_ALL)
+            .enabled(changed)
+            .rule_above(true),
+    );
+    let in_use = labels::TRANSFORMS
+        .iter()
+        .position(|n| !lut.is_file && lut.name.as_deref() == Some(*n));
+    let menu = Menu::new(ui.scope_id().with("lut_more_menu"), anchor)
+        .size(Size::Small)
+        .items(items)
+        .selected(in_use)
+        .show(ui);
+    keep.push(menu.rect);
+    match menu.chosen {
+        Some(i) if i < labels::TRANSFORMS.len() => cx.actions.push(Action::LoadFactoryLut(i)),
+        Some(_) => cx.actions.push(Action::ResetLutSlots),
+        None => {}
+    }
+    if menu.chosen.is_some() || menu.dismissed {
+        cx.view.lut_more_open = false;
+    }
+}
+
+/// LUT with LOAD, CLEAR, REPLACE while a LUT is in use and "...", then the four slots. A failed
+/// load names its reason in the warning color under the name, and the old LUT stays in use.
 fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     let lut = cx.vm.settings.lut.clone();
     let fault = lut
@@ -872,6 +973,10 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     if let Some(name) = &name {
         lines.push((name.text(), muted));
     }
+    let status = lut.status.as_ref().map(super::color_tab::lut_status_text);
+    if let Some((text, tone)) = &status {
+        lines.push((text.as_str(), tone.color()));
+    }
     if let Some(f) = &fault {
         lines.push((f.as_str(), theme::now().status_warn));
     }
@@ -879,7 +984,9 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     let mut toggled = false;
     let mut replace_rect = Rect::NOTHING;
     let mut replace_toggled = false;
-    let can_replace = lut.is_file || lut.slots.iter().any(Option::is_some);
+    let mut more_rect = Rect::NOTHING;
+    let mut more_toggled = false;
+    let can_replace = lut.name.is_some();
     if !can_replace {
         cx.view.lut_replace_open = false;
     }
@@ -908,7 +1015,6 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
         if clear.show(ui).pressed {
             cx.actions.push(Action::ClearLut);
         }
-        // Last in the row, so LOAD and CLEAR stay put when it shows.
         if can_replace {
             let open = cx.view.lut_replace_open;
             let out = Button::new(labels::REPLACE)
@@ -922,6 +1028,21 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
                 cx.view.lut_replace_open = !open;
                 replace_toggled = true;
             }
+        } else {
+            // "..." stays at its place.
+            ui.add_space(LUT_BUTTON_WIDTH + theme::SPACE_4);
+        }
+        let open = cx.view.lut_more_open;
+        let out = Button::new(labels::MORE_MARK)
+            .size(Size::Small)
+            .width(LUT_MORE_WIDTH)
+            .help(labels::HELP_FACTORY)
+            .selected(open)
+            .show(ui);
+        more_rect = out.response.rect;
+        if out.pressed {
+            cx.view.lut_more_open = !open;
+            more_toggled = true;
         }
     });
     if cx.view.lut_menu_open && !toggled {
@@ -930,32 +1051,41 @@ fn lut_rows(ui: &mut Ui, cx: &mut Cx, width: f32, keep: &mut Vec<Rect>) {
     let names: [&str; 4] =
         std::array::from_fn(|i| lut.slots[i].as_deref().unwrap_or(labels::TRANSFORMS[i]));
     if cx.view.lut_replace_open && !replace_toggled {
-        replace_menu(ui, cx, &names, &lut, replace_rect, keep);
+        replace_menu(ui, cx, &names, lut.slot, replace_rect, keep);
     }
-    row(
-        ui,
-        width,
-        labels::LOG_TO_709,
-        None,
-        theme::CONTROL_H_SM,
-        |ui| {
-            // A slot has room for a few characters, so the extension goes.
-            let short = names.map(|n| {
-                std::path::Path::new(n)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or(n)
+    if cx.view.lut_more_open && !more_toggled {
+        more_menu(ui, cx, &lut, more_rect, keep);
+    }
+    slot_row(ui, cx, width, &names, lut.slot);
+}
+
+/// LOG TO 709: one button for each slot, stacked, so a file name has the whole control width.
+fn slot_row(ui: &mut Ui, cx: &mut Cx, width: f32, names: &[&str; 4], chosen: Option<usize>) {
+    let step = theme::CONTROL_H_SM + theme::SPACE_3;
+    let height = 4.0 * step - theme::SPACE_3;
+    row(ui, width, labels::LOG_TO_709, None, height, |ui| {
+        let column = ui.max_rect();
+        let top = column.center().y - height / 2.0;
+        for (i, name) in names.iter().enumerate() {
+            let slot = Rect::from_min_size(
+                pos2(column.left(), top + i as f32 * step),
+                vec2(theme::SETTINGS_CONTROL_WIDTH, theme::CONTROL_H_SM),
+            );
+            let latched = chosen == Some(i);
+            let pressed = at(ui, slot, |ui| {
+                Button::new(name)
+                    .size(Size::Small)
+                    .width(slot.width())
+                    .elide(Elide::Middle)
+                    .selected(latched)
+                    .show(ui)
+                    .pressed
             });
-            let pressed = segments(ui.scope_id().with(labels::LOG_TO_709), &short)
-                .names(&names)
-                .chosen(lut.slot)
-                .widths(&[SLOT_WIDTH; 4])
-                .show(ui);
-            if let Some(i) = pressed {
+            if pressed && !latched {
                 cx.actions.push(Action::SetLutSlot(i));
             }
-        },
-    );
+        }
+    });
 }
 
 const HELP_BUTTON_WIDTH: f32 = 40.0;
@@ -1006,8 +1136,9 @@ fn portable_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
             }
         },
     );
-    if p.state == PortableState::Failed {
+    if let PortableState::Failed(reason) = &p.state {
         note(ui, width, labels::PORTABLE_FAILED, theme::now().status_warn);
+        note(ui, width, reason, theme::now().status_warn);
     }
     if cx.view.portable_help_open {
         note(ui, width, labels::PORTABLE_HELP, theme::now().text_muted);
@@ -1064,6 +1195,8 @@ struct PluginRow<'a> {
     missing_line: &'static str,
     /// That driver or runtime is not on this computer.
     missing: bool,
+    /// AnyPlay did not install it: the row says so, and OFF takes no press.
+    by_hand: bool,
     /// A line that always shows under the row (a trademark line).
     note: Option<&'static str>,
 }
@@ -1078,6 +1211,7 @@ fn decklink_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
         url: labels::BLACKMAGIC_DOWNLOAD_URL,
         missing_line: labels::DECKLINK_NO_DRIVER,
         missing: d.driver_missing,
+        by_hand: false,
         note: None,
     };
     if let Some(on) = plugin_row(ui, width, &row) {
@@ -1096,6 +1230,7 @@ fn ndi_row(ui: &mut Ui, cx: &mut Cx, width: f32) {
         url: labels::NDI_DOWNLOAD_URL,
         missing_line: labels::NDI_NO_RUNTIME,
         missing: n.runtime_missing,
+        by_hand: n.by_hand,
         note: Some(labels::NDI_TRADEMARK),
     };
     if let Some(on) = plugin_row(ui, width, &row) {
@@ -1113,8 +1248,8 @@ fn plugin_row(ui: &mut Ui, width: f32, p: &PluginRow) -> Option<bool> {
     let mut pressed = None;
     let available = *p.state != PluginState::NotAvailable;
     group_head(ui, width, p.name, theme::CONTROL_H_SM, |ui| {
-        // Nothing to install: the switch stays OFF and takes no press.
-        ui.add_enabled_ui(available, |ui| {
+        // Nothing to install, or not AnyPlay's to remove: the switch takes no press.
+        ui.add_enabled_ui(available && !p.by_hand, |ui| {
             pressed = segments(ui.scope_id().with(p.name), &[labels::OFF, labels::ON])
                 .chosen(Some(on as usize))
                 .widths(&SETTINGS_SWITCH_SEGMENT_WIDTH_PAIR)
@@ -1155,6 +1290,9 @@ fn plugin_row(ui: &mut Ui, width: f32, p: &PluginRow) -> Option<bool> {
     }
     if !available {
         note(ui, width, labels::PLUGIN_NOT_PUBLISHED, theme::now().text);
+    }
+    if p.by_hand {
+        note(ui, width, labels::PLUGIN_BY_HAND, theme::now().text);
     }
     if p.missing {
         note(ui, width, p.missing_line, theme::now().text);

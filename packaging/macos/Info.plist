@@ -52,5 +52,11 @@
 	<string>AnyPlay uses the camera to show the live picture.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>AnyPlay uses the microphone to show the audio level.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>AnyPlay looks for NDI sources on your network and receives their picture and sound.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ndi._tcp</string>
+	</array>
 </dict>
 </plist>

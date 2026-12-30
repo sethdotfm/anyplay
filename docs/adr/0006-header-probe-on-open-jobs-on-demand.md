@@ -8,9 +8,9 @@ Operators open many files and often close one within seconds. Files can be 200 G
 
 ## Decision
 
-Open runs only two things: the mpv load and one ffprobe header read with a size limit and a 5 second timeout.
+Open runs only two things: the mpv load and one ffprobe header read with a size limit and a 5 second timeout. After the header, a file that can state its color tags two times gets one more read: the first picture of the video track, one packet, with the same timeout. It gives the tags of the container and of the bitstream apart, and it never reads the whole file.
 
-Anything that reads the whole file is a job that the operator starts: the packet scan (bitrate graph, keyframe interval, exact frame count and numbers) and the loudness scan. One button, MEASURE FILE, starts both. A job is a low-priority child process, shows progress, can be cancelled, and dies on close.
+Anything that reads the whole file is a job that the operator starts: the packet scan (bitrate graph, keyframe interval, exact frame count and numbers) and the loudness scan. One menu item, ANALYZE FILE, starts both. A job is a low-priority child process, shows progress, can be cancelled, and dies on close.
 
 Values that are cheap but not exact are shown and marked: the frame number has a "~" mark, and the frame rate type says VFR LIKELY.
 

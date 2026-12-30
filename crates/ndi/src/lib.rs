@@ -4,4 +4,5 @@
 pub mod helper;
 pub mod install;
 pub mod protocol;
+pub mod shm;
 pub mod timecode;

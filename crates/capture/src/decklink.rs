@@ -21,6 +21,7 @@ fn to_mode(m: &ModeInfo) -> Mode {
         width: m.width,
         height: m.height,
         fps: m.fps(),
+        format: None,
     }
 }
 
@@ -128,6 +129,7 @@ mod tests {
                     width: 1280,
                     height: 720,
                     fps: 30.0,
+                    format: None,
                 }],
             }],
             audio_inputs: vec![AudioInput {
@@ -136,6 +138,7 @@ mod tests {
             }],
             camera_permission: Permission::Granted,
             audio_permission: Permission::Denied,
+            busy: Vec::new(),
         }
     }
 
@@ -209,17 +212,20 @@ mod tests {
                 Mode {
                     width: 1920,
                     height: 1080,
-                    fps
+                    fps,
+                    format: None
                 },
                 Mode {
                     width: 1920,
                     height: 1080,
-                    fps: 25.0
+                    fps: 25.0,
+                    format: None
                 },
                 Mode {
                     width: 1280,
                     height: 720,
-                    fps: 50.0
+                    fps: 50.0,
+                    format: None
                 },
             ]
         );
@@ -234,7 +240,8 @@ mod tests {
                 Mode {
                     width: 640,
                     height: 480,
-                    fps: 30.0
+                    fps: 30.0,
+                    format: None
                 }
             ),
             None

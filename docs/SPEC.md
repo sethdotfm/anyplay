@@ -55,12 +55,14 @@ Open on a window that already has a session closes that session first.
 
 The operator opens a file with OPEN, with a drop on the window, or with a path on the command line (`anyplay <path>`).
 
-The operator can also right-click a file in Finder or Explorer and select Open With, then AnyPlay (section 13 and ADR 0014). An Empty window, which is also the window of a cold start, opens the file in place. A window in any other state sends the file to a new window, as OPEN IN NEW WINDOW does, so a file from Finder or Explorer never replaces what the operator has open.
+The operator can also right-click a file in Finder or Explorer and select Open With, then AnyPlay (section 13 and ADR 0014). An Empty window, which is also the window of a cold start, opens the file in place. A window in any other state sends the file to a new window, as OPEN NEW WINDOW does, so a file from Finder or Explorer never replaces what the operator has open.
 
 On open, AnyPlay does two things in parallel and nothing else.
 
 1. It creates the mpv core and loads the file. Playback is stopped on the first frame. The setting "Play on open" changes this.
 2. It runs the header probe: one `ffprobe -show_format -show_streams -show_chapters` call that writes JSON. The call has a read limit (`-probesize 5M -analyzeduration 1M`) and a 5 second timeout.
+
+When the header probe is back, a second small read can follow it, on its own thread: ffprobe reads the first picture of the video track and gives the color tags of the container and of the bitstream apart. It runs only when the two can disagree: an MP4, MOV, Matroska or MXF file with a codec that states color tags in its bitstream (H.264, HEVC, AV1, MPEG-4, ProRes, MPEG-2, VC-1; for VP9 the matrix and the range, for DNxHD the matrix). It decodes one packet, never the whole file, and has the same 5 second timeout. If it fails, nothing shows: AnyPlay then has no conflict to report.
 
 The picture does not wait for the header probe. If the probe fails or times out, playback continues and the fault strip shows "STATS NOT AVAILABLE".
 
@@ -82,7 +84,7 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | PAUSE | Space, K | Hold on the current frame. Space while paused plays forward at 1x. K only pauses. The PAUSE button while paused reads STOP: it goes to the first frame (IN when the loop is on) and stays paused |
 | GO TO FIRST FRAME | Return | Go to the first frame of the file, not IN. The play state and the speed stay: a forward play goes on from frame 1, a backward play reaches the start at once and holds there, and a pause stays paused. Return does nothing while a text field has the keyboard |
 | GO TO 10% to 90% | 1 to 9 | Go to that tenth of the duration, to the nearest frame. 0 goes to the first frame, as Return does. The play state and the speed stay as they are. Live input does nothing. The keys do nothing while a text field has the keyboard |
-| PLAY REVERSE | J | Shuttle backward by repeated seeks, with no audio. Each more press goes to 2x, 4x, 8x. During a forward play a press slows it |
+| PLAY REVERSE | J | Shuttle backward with no audio, by the seek chain at once and from kept pictures where this file on this machine decodes fast enough (section 7.12, "Backward play from kept pictures"). Each more press goes to 2x, 4x, 8x. During a forward play a press slows it |
 | +1 FRAME | Right arrow | Frame step forward, with no audio |
 | -1 FRAME | Left arrow | Frame step backward, with no audio |
 | GO TO START | Home | Move the playhead to the first frame |
@@ -99,6 +101,8 @@ Open never reads the whole file, never builds an index, never measures loudness,
 | PIN | band button | Keep the fullscreen transport band on. A pin icon, latched while pinned (7.1) |
 | ALPHA VIEW | A | Go to the next alpha view: FILL, KEY, SPLIT. Only for a track with alpha. Works from anywhere, and in fullscreen a short notice names the new view (7.15) |
 | SAFE FRAMES | G | Show or hide the safe-area guides (7.17) |
+| FALSE COLOR | E, button | Show or hide false color on the picture (7.20) |
+| PEAKING | P, button | Show or hide focus peaking on the picture (7.20) |
 | SCOPES OVERLAY | S, band button | Show or hide the scope overlay on the picture (7.16). In fullscreen the transport band has a SCOPES button, and the overlay floats like the meter overlay (7.1) |
 
 In a text field only the Cmd/Ctrl keys go to the player. Another control that has the focus (after the Tab key) takes only Space, Return, Left arrow and Right arrow, and all other keys go to the player.
@@ -129,15 +133,15 @@ The timeline shows both, in a large monospace readout.
 
 ### 5.1 Open
 
-OPEN CAMERA opens the camera that the operator used last, or the first camera in the list, with its remembered mode and pairing. The picture area shows the camera at once, and the operator changes the camera, the mode or the audio input in the live input bar (section 7.11).
+OPEN CAMERA opens the CAMERA panel (section 7.11). The panel starts on the source that the operator used last, or the first one that can open, with its default mode and pairing, and with the focus on OPEN: Enter opens it. The picture area shows the camera at once. `--camera` on the command line opens without the panel, with the same defaults.
 
 AnyPlay opens the camera through libmpv with the device URL (`av://avfoundation:<video>:<audio>` on macOS, `av://dshow:video=<name>:audio=<name>` on Windows). The spike confirms the exact form and whether to address a device by name or by index. The player uses mpv's low-latency profile with no cache.
 
-macOS addresses a device by its place in the device list, and that place moves when another device comes or goes. So after a choice in the live input bar, after an answer to the system prompt, and before the audio input runs alone, AnyPlay reads the device lists again, finds the camera and the audio input by their unique ids, and then opens them. The window does not wait for this list, and close cancels the open. If the camera or its audio input is gone, or the list cannot be read, the session goes to Failed with "CAMERA DISCONNECTED".
+macOS addresses a device by its place in the device list, and that place moves when another device comes or goes. So after a press of OPEN or APPLY in the CAMERA panel, after an answer to the system prompt, and before the audio input runs alone, AnyPlay reads the device lists again, finds the camera and the audio input by their unique ids, and then opens them. The window does not wait for this list, and close cancels the open. If the camera or its audio input is gone, or the list cannot be read, the session goes to Failed with "CAMERA DISCONNECTED".
 
 ### 5.2 Pairing
 
-A camera usually has no audio of its own, and its sound arrives on a separate audio input. The AUDIO IN selector shows every audio input and the choice "NO AUDIO". On the first open of a camera, AnyPlay selects the audio input whose name contains the camera name, or "NO AUDIO" if none matches. The operator can change the choice. AnyPlay remembers the last pairing for each camera name in the settings file.
+A camera usually has no audio of its own, and its sound arrives on a separate audio input. AUDIO IN in the CAMERA panel shows every audio input and the choice "NO AUDIO". On the first open of a camera, AnyPlay selects the audio input whose name contains the camera name, or "NO AUDIO" if none matches. The operator can change the choice. AnyPlay remembers the last pairing for each camera name in the settings file. While the paired input is not in the list, AUDIO IN shows WAS with its name, and an open with what stands in for it keeps the pairing.
 
 ### 5.3 Differences from file mode
 
@@ -157,7 +161,7 @@ A camera usually has no audio of its own, and its sound arrives on a separate au
 
 If the camera stops (unplugged, or taken by another app), the session goes to Failed with "CAMERA DISCONNECTED". AnyPlay does not reconnect. The operator opens the camera again.
 
-On macOS, when the system has not yet decided on camera or microphone access, OPEN CAMERA asks for it first. The live input bar then shows "ALLOW CAMERA ACCESS IN THE SYSTEM PROMPT" (or the microphone line) in place of the selectors. This wait has no deadline, because the operator reads the prompt. Close cancels it. After the operator allows access, the open runs with its normal deadline.
+On macOS, when the system has not yet decided on camera or microphone access, the open asks for it first. The CAMERA panel closes, and the live input bar then shows "ALLOW CAMERA ACCESS IN THE SYSTEM PROMPT" (or the microphone line) in place of the selectors. This wait has no deadline, because the operator reads the prompt. Close cancels it. After the operator allows access, the open runs with its normal deadline.
 
 On macOS, if the system denies camera or microphone access, the session goes to Failed with "NO CAMERA PERMISSION" or "NO AUDIO INPUT PERMISSION" and one line that says where the system setting is.
 
@@ -167,18 +171,18 @@ DeckLink input and output come from a separate helper program, `anyplay-decklink
 
 - **Install.** INSTALL DECKLINK PLUGIN is OFF by default. Nothing downloads until the operator sets it ON. ON downloads the helper for this platform from a release of `sethdotfm/anyplay` over HTTPS, checks its SHA-256 against the value in the release, and installs it in the per-user app data folder. A wrong checksum, or a failed download, installs nothing and shows FAILED with the reason. OFF removes the helper.
 - **Row states.** NOT INSTALLED, INSTALLING (with a spinner), INSTALLED with the version, FAILED with the reason in plain words, and NOT AVAILABLE while no helper is published for this build: the switch then stays OFF and takes no press, and a line says "No plugin is available to install in this build." Under the row, a help line says what the plugin shows, and on its last line what to install first. In that line "Blackmagic Desktop Video" is an inline link at body text size that always shows and opens Blackmagic's download page; without Blackmagic Desktop Video the row also says "Blackmagic Desktop Video is not installed." The plugin rows are the last rows of SETTINGS.
-- **Input.** Each card that can capture shows in the VIDEO IN list after the cameras. The MODE list holds only the modes that the card reports, sorted like the modes of a camera. The embedded SDI audio of the card is one AUDIO IN choice, with its channel count. The live clock follows the RP 188 timecode of the SDI source when the source has one.
+- **Input.** Each card that can capture shows in the DEVICE list after the cameras. The pickers hold only the modes that the card reports. The embedded SDI audio of the card is one AUDIO IN choice, with its channel count. The live clock follows the RP 188 timecode of the SDI source when the source has one.
 - **Output.** OUTPUT lists NO OUTPUT and each card output with its modes. Playback sends the picture and audio to the chosen output in sync. A card that can send key and fill does so for a file with alpha.
-- **Helper process.** AnyPlay starts the helper through `anyplay-jobs`, so close ends it. The helper starts only after the operator opens a DeckLink input or output, or opens the VIDEO IN list.
+- **Helper process.** AnyPlay starts the helper through `anyplay-jobs`, so close ends it. The helper starts only after the operator opens a DeckLink input or output, or opens the CAMERA panel.
 - **Latency.** The budget of section 11 applies to DeckLink input as it does to cameras.
 
 ### 5.6 AJA cards
 
 AJA cards come from the AJA NTV2 SDK (`libajantv2`, MIT), which AnyPlay links in process (ticket 122). AnyPlay never ships the AJA driver. Without the driver the SDK sees no card, and OPEN CAMERA shows no AJA input and no message.
 
-- Each SDI or HDMI input of a card is one entry in the camera list, after the cameras: the card name, and `· IN n` when the card has more than one input. Its modes are the formats that the card reports, progressive before interlaced, sorted like camera modes.
+- Each SDI or HDMI input of a card is one entry in the DEVICE list, in the CARD group after the cameras: the card name, and `· IN n` when the card has more than one input. Its modes are the formats that the card reports, progressive before interlaced, sorted like camera modes.
 - The embedded audio is an audio input with the same id, named `<input> · SDI AUDIO · <n> CH`.
-- A card input is in the lists but cannot play yet. A card input or its embedded audio opens nothing and shows "CANNOT OPEN" and the mode, over the name in VIDEO IN. OPEN CAMERA and the pairing by name never pick one.
+- A card input is in the lists but cannot play yet. The CAMERA panel says CARD INPUT CANNOT PLAY YET and OPEN stays disabled. Its embedded audio pairs with it only, and the panel never starts on it.
 - The RP 188 timecode of an SDI input is the live clock. An input without RP 188 keeps the clock of section 5.3.
 - ST 2110 on KONA IP and Io IP cards needs a stream setup and is not part of v1.
 
@@ -186,9 +190,16 @@ AJA cards come from the AJA NTV2 SDK (`libajantv2`, MIT), which AnyPlay links in
 
 NDI input comes from a separate helper program, `anyplay-ndi`, that the operator installs from the settings with INSTALL NDI PLUGIN (ADR 0013, NDI section). AnyPlay never links the NDI SDK and never ships the NDI runtime. The row shows "NDI® is a registered trademark of Vizrt NDI AB."
 
-- **Sources.** Each NDI source on the network is one entry in the camera list, after the cameras and cards, grouped by computer and sorted by name: `NDI · HOST · SOURCE`. Its audio is an audio input with the same id, so pairing picks it by default.
-- **Format.** An NDI source has no mode list: the sender sets size and rate. The fact strip shows `NDI` or `NDI HX`, the frame rate and the bandwidth (`HIGHEST`, `LOWEST`). AnyPlay asks for the highest bandwidth.
-- **Timecode.** The NDI timecode (100 ns ticks) becomes HH:MM:SS:FF at the source's rate, drop frame at 29.97 and 59.94, and is the live clock. The "no timecode" value keeps the clock of section 5.3.
+- **Sources.** Each NDI source on the network is one entry in the DEVICE list, in the NDI group after the cameras and cards, named by computer and source and sorted by name. Its audio is an audio input with the same id, so pairing picks it by default.
+- **Open.** A press on a source selects it, and OPEN opens it (7.11), with no permission prompt. AUDIO IN takes the source's own audio or NO AUDIO, and no other input. A source is not remembered as the source used last, so the panel does not start on it. The list refreshes each second while the CAMERA panel is open.
+- **Path.** AnyPlay reads the pictures and the audio from the helper's shared memory and gives them to mpv as a live stream, so the picture, the scopes, the LUT, the meters and the volume work as for a camera. A change of size, rate or channels opens the source again.
+- **Behind.** When mpv is more than 0.25 s behind the source, AnyPlay drops all the pictures and the audio that wait and goes on with the newest, so a stall never leaves the source late for good. Pictures that the helper wrote over before AnyPlay read them are lost too, with their audio, and the audio after them stays with its picture. Every picture that a source sent and mpv did not get counts in PLAYER DROPPED FRAMES (section 9), with those that mpv dropped itself. That entry then has no HARDWARE DECODE advice, because the pictures arrive decoded. Pictures that are lost on the network or in the NDI runtime are not in the count: the helper does not report them.
+- **Loss.** A source that sends nothing shows NO SIGNAL over the picture and as a warning, with no time limit, and the live input bar stays. Each loss after a first picture is one NO SIGNAL event. When the source returns, it plays again, also when it restarted under the same name or sends another size or rate. The times of the events before the loss keep their place. Without a picture for 3 s, AnyPlay shows NO SIGNAL itself, whatever the helper says.
+- **Helper that stops.** A helper that crashes, or that says nothing for 8 s, is ended, and AnyPlay starts a new one after 1 s and asks for the same source. Until its first picture the state is NO SIGNAL. After three such stops, each less than 10 s after the start, the source ends with the reason. The source list starts its helper again in the same way, 3 s after a stop. No process, thread or shared memory stays behind.
+- **Helper in place.** AnyPlay runs the helper in the plugin folder, or the file that the environment variable `ANYPLAY_NDI_HELPER` names.
+- **Installer.** No helper is released yet, so the row shows NOT AVAILABLE with the line "No plugin is available to install yet.", and AnyPlay downloads nothing. With a release, ON gets version 1.1.0, which speaks protocol 1.1, from the releases of `sethdotfm/anyplay-ndi`. OFF removes only a helper that AnyPlay installed and that did not change since. A helper that the operator put there runs and shows INSTALLED with "This plugin is not from AnyPlay. AnyPlay cannot remove the file.", the switch takes no press, and an install never writes over it. A removal that fails shows FAILED with the reason.
+- **Format.** An NDI source has no mode pickers: the sender sets size and rate, and the CAMERA panel shows them as facts. The fact strip shows `NDI` or `NDI HX`, the frame rate, INTERLACED when the source sends fields, and the bandwidth (`HIGHEST`, `LOWEST`). AnyPlay asks for the highest bandwidth.
+- **Timecode.** The NDI timecode (100 ns ticks, often counted from 1970, so AnyPlay takes the time of day of it) becomes HH:MM:SS:FF at the source's rate, drop frame at 29.97 and 59.94, and is the live clock. The "no timecode" value keeps the clock of section 5.3.
 - **No runtime.** In the help line, "NDI Tools" is an inline link at body text size that always shows and opens https://ndi.video/tools/. Without the NDI runtime, the row also says "The NDI runtime is not installed." The row has the same states, help line and NOT AVAILABLE rule as the DeckLink row.
 
 ### 5.8 Network streams
@@ -197,7 +208,7 @@ OPEN STREAM, the third choice under OPEN and the third button of the Empty state
 
 | Protocol | URL | Choices in the panel |
 | --- | --- | --- |
-| SRT | `srt://host:port` calls a sender. `srt://:port` or `srt://0.0.0.0:port` listens for one. Query keys `mode`, `latency` (ms, default 120, at most 60000), `streamid`, `passphrase` | CALLER or LISTENER, LATENCY, STREAM ID, PASSPHRASE |
+| SRT | `srt://host:port` calls a sender. `srt://:port` or `srt://0.0.0.0:port` listens for one, and `srt://[::]:port` listens on IPv6 and IPv4. Query keys `mode`, `latency` (ms, default 120, at most 60000), `streamid`, `passphrase` | CALLER or LISTENER, LATENCY, STREAM ID, PASSPHRASE |
 | RTSP | `rtsp://[user[:password]@]host[:port]/path`, port 554 | TCP (default) or UDP |
 | RTMP, RTMPS | `rtmp://host[:port]/app/key` pulls from a server, port 1935 (RTMPS 443). `rtmp://0.0.0.0:port/app` or `?listen=1` waits for one publisher. RTMPS does not listen | PULL or LISTEN |
 
@@ -276,7 +287,7 @@ The scale goes from 0 to -60 dBFS with marks at 0, -6, -12, -20, -30, -40 and -6
 
 ### 6.4 Meter source
 
-The meters read from the audio tap inside mpv's audio path (ADR 0004). All audio tracks merge into one stream, a measuring stage writes sample peak and RMS for each channel and loudness for each qualifying track to a pipe, and a later stage builds the outputs from the monitor pair, solo and mute. Each value carries its time. AnyPlay shows a value when mpv's audio position reaches that time, so the meters match what the operator hears. No value between two screen frames is lost: a peak that falls between frames still moves the peak hold and the CLIP badge. A pause and the end of the file keep the meters and the four loudness cells as they are. A seek while paused shows the levels of the new place. When the sound of a file ends before its picture, momentary loudness shows no value after 0.6 s and short-term loudness after 3.2 s, and the other two cells stay.
+The meters read from the audio tap inside mpv's audio path (ADR 0004). All audio tracks merge into one stream, a measuring stage writes sample peak and RMS for each channel and loudness for each qualifying track to a UDP socket on the loopback address, and a later stage builds the outputs from the monitor pair, solo and mute. Each value carries its time. AnyPlay shows a value when mpv's audio position reaches that time, so the meters match what the operator hears. No value between two screen frames is lost: a peak that falls between frames still moves the peak hold and the CLIP badge. A pause and the end of the file keep the meters and the four loudness cells as they are. A seek while paused shows the levels of the new place. When the sound of a file ends before its picture, momentary loudness shows no value after 0.6 s and short-term loudness after 3.2 s, and the other two cells stay.
 
 If mpv has no audio output device, playback continues with a null output, the meters work, and the fault strip shows the caution "NO AUDIO OUTPUT".
 
@@ -315,10 +326,10 @@ A window opens maximized, not in fullscreen: the title bar and the macOS menu ba
 | --- | --- |
 | Top bar | 48 px. OPEN, CLOSE (EXIT with nothing open), file or camera name, one-line summary, then at the right the caption selector (only for a file with caption tracks), ALPHA VIEW (only for a track with alpha), SETTINGS, and FULLSCREEN in the corner |
 | Fact strip | 48 px, full width, under the top bar. Eight cells of header facts. Section 7.9 |
-| Alarm sidebar | A column between the left window edge and the picture, from the top bar down to the timeline band. Section 7.4 |
+| Alarm sidebar | A column between the left window edge and the picture, from the fact strip down to PLAYBACK. Section 7.4 |
 | Picture | The video, letterboxed and never stretched. The only overlays are the safe-area guides (7.17), the error text and the zoom minimap |
-| Timeline band | File mode: the timeline. Live mode: the input bar |
-| Transport band | Transport buttons, timecode readout, speed readout |
+| Timeline band | The upper row of PLAYBACK. File mode: the timeline. Live mode: the input bar |
+| Transport band | The lower row of PLAYBACK. Transport buttons, timecode readout, speed readout |
 | Right column | Meters with the volume fader, the channel strip and RESET, loudness cells, tabbed readouts |
 
 In the Empty state the picture area shows OPEN FILE, OPEN CAMERA, OPEN STREAM and one line of help. OPEN STREAM opens the panel of section 5.8 under the OPEN button. The other regions keep their place and show as disabled, so that the layout does not move on open.
@@ -327,12 +338,14 @@ The right column has a drag handle on its left edge. The operator drags it to se
 
 A second drag handle sits on the divider under the meters. The operator drags it to give the meters more or less height. The bars keep at least 120 px and the tab content keeps at least 160 px when the operator drags. A double click on the handle returns to the equal share. The height saves to the settings file at the end of the drag and comes back at the next start. When the window changes size the saved height is clamped to the two minimums, and with no saved height the spare height is shared equally as before.
 
-**Workspace.** The table is the default layout. The operator can change it (`docs/design/workspace-panels.md`). The parts that move are units: ALARMS, TIMELINE, METERS, LOUDNESS and the seven tabs of 7.8. The picture stays in the center, and the top bar, the fact strip and the transport band stay in place.
+**Workspace.** The table is the default layout. The operator can change it (`docs/design/workspace-panels.md`). The parts that move are units: ALARMS, PLAYBACK (the timeline band and the transport band), METERS, LOUDNESS, the seven tabs of 7.8, and each of the four scopes of 7.16 once it leaves the SCOPES tab. The picture stays in the center, and the top bar and the fact strip stay in place.
 
-- A unit docks on the left, top, right or bottom of the picture. Left and right stack their groups, and top and bottom put them side by side. TIMELINE docks at the top or the bottom only, across the full width.
-- The operator drags a tab, or the grip of a unit with no tab strip. The grip is a set of dots that shows while the pointer is over the unit. An outline shows the area that the unit gets. The outer quarter of the picture docks the unit on that side. The middle of the picture, or a place outside the window, floats it. A tab strip takes it at that place, the middle of a group takes it as the last tab, and the ends of a group put it before or after. With no room for the smallest size of each unit the outline shows NO ROOM and the drop does nothing. Esc stops the drag. The drag works in every state, also with no file open.
-- ALARMS and TIMELINE always show in the main window. They cannot hide, float, or go behind a tab.
-- A floating unit is an OS window of the same process, with the name of the unit and the file in its title. Every key of the player works while it has the focus, except that Cmd+W closes only that window. In a text field of that window only the Cmd/Ctrl keys go to the player; a text field in the main window does not stop the keys. A saved size above 8192 points is damage, and the window opens at its default size and place. Closing it docks the unit where it was. Closing the main window closes all of them. A unit whose window is on no monitor for 2 s docks again.
+- A unit docks on the left, top, right or bottom of the picture. Left and right stack their groups, and top and bottom put them side by side. PLAYBACK docks at the top or the bottom only, across the full width of the left column.
+- PLAYBACK moves as one, with one grip in the left margin of the timeline band. The grip shows while the pointer is over either row. At the bottom the timeline is over the transport. At the top the transport is over the timeline, so the timeline is the row next to the picture at both places. What opens from the timeline band (the hover tag, the fault box, the IN and OUT field and the CAMERA panel of the live input bar) opens toward the picture: up at the bottom, down at the top. The speed dial stays inside the transport band.
+- The operator drags a tab, or the grip of a unit with no tab strip. The grip is a set of dots that shows while the pointer is over the unit, and always in a floating window. An outline shows the area that the unit gets. The outer quarter of the picture docks the unit on that side. The middle of the picture, or a place outside the window, floats it. A tab strip takes it at that place, the middle of a group takes it as the last tab, and the ends of a group put it before or after. With no room for the smallest size of each unit the outline shows NO ROOM and the drop does nothing. Esc stops the drag. The drag works in every state, also with no file open. The pointer is a closed hand only while the drag is inside the window where it started.
+- A scope starts in the SCOPES tab. The operator drags it out by its grip, to any dock target or to a window of its own, one scope to each. It goes back with a drop on the body of a SCOPES tab in front (the last quarter of that group still puts it after the group, and for a scope that is already out the first quarter puts it before), a press on its name in that tab, DOCK in SETTINGS, or the close of its window, and it is then on in the tab. A drop on a tab strip makes it a tab of that group. RESTORE DEFAULTS and a lost monitor also put it back and on. With no file open the scopes in the tab have no grip, because the tab is off.
+- ALARMS and PLAYBACK always show in the main window. They cannot hide, float, or go behind a tab.
+- A floating unit is an OS window of the same process, with the name of the unit and the file in its title. Every key of the player works while it has the focus, except that Cmd+W closes only that window. In a text field of that window only the Cmd/Ctrl keys go to the player; a text field in the main window does not stop the keys. A saved size above 8192 points is damage, and the window opens at its default size and place. Closing it docks the unit where it was. To dock it at another place, the operator drags its grip onto the main window, with the same outline, NO ROOM and Esc as a dock drag there. A release inside the floating window, over the middle of the picture, or outside the main window leaves it as it is. The title bar only moves the window and never docks it, so a window can sit over or beside the main window. There is no grip while the main window is in fullscreen. Closing the main window closes all of them. A unit whose window is on no monitor for 2 s docks again.
 - A press on a fact, an alarm or a fault that shows a tab finds its unit wherever it is: a docked unit comes to the front, a floating window gets the focus, and a hidden unit docks again.
 - In fullscreen the docked units do not show, and the floating windows stay. While METERS floats, the meter overlay is off and the METERS button is disabled.
 - The edge between a side and the picture, and between two groups, is a drag handle. A double click on it goes back to the default size. A left column that holds only ALARMS has one width.
@@ -342,7 +355,7 @@ A second drag handle sits on the divider under the meters. The operator drags it
 
 | Control | Action |
 | --- | --- |
-| OPEN | The button has a caret. It shows three choices, OPEN FILE (Cmd/Ctrl+O, the system file dialog), OPEN CAMERA (Cmd/Ctrl+Shift+O) and OPEN STREAM (section 5.8), then, under a horizontal rule, the eight newest recent files by name with FILE at the right and the five newest recent streams with STREAM at the right. The recent rows are link text. With no recent files or streams there is no rule. A recent file opens as a drop on this window does. A recent stream opens the OPEN STREAM panel with its URL filled, because the saved URL has no passphrase or password. The settings file keeps the 10 newest files that opened, as full paths; a file that opens again moves to the top |
+| OPEN | The button has a caret. It shows three choices, OPEN FILE (Cmd/Ctrl+O, the system file dialog), OPEN CAMERA (Cmd/Ctrl+Shift+O, the panel of section 7.11) and OPEN STREAM (section 5.8), then, under a horizontal rule, the eight newest recent files by name with FILE at the right and the five newest recent streams with STREAM at the right. The recent rows are link text. With no recent files or streams there is no rule. A recent file opens as a drop on this window does. A recent stream opens the OPEN STREAM panel with its URL filled, because the saved URL has no passphrase or password. The settings file keeps the 10 newest files that opened, as full paths; a file that opens again moves to the top |
 | Name | File name, camera name, or the stream URL without its secrets. Hover shows the full path. No action |
 | Summary | Container, duration and file size from the header probe. Empty until the probe returns |
 | ANALYZE | The first control of the FILE tab (the drawer in the right column), in file mode only. The button has a caret and its label is centered in the part left of the caret. It opens a menu with two rows: ANALYZE FILE with the file length at the right (timecode from zero, "00:02:00:00"), which starts the jobs of section 8, and ANALYZE RANGE with the length of IN to OUT at the right (the same format), which starts the same jobs over the range (section 8). The row is off with no range. Hover on ANALYZE FILE gives the help line "Reads the whole file. This can take a long time." Hover on ANALYZE RANGE gives "Reads the file from IN to OUT." The ANALYZE button uses the warning color on hover. During the jobs the row shows a spinner, ANALYZE FILE or ANALYZE RANGE, the percentage and CANCEL, and keeps its height. The row is absent in live mode and in the Empty state. |
@@ -404,16 +417,16 @@ The loudness section is 128 px high. At the 440 px minimum column the longest li
 - The playhead tag shows only during a scrub. It has the scrub timecode, and the frame number when it is known (with "~" when approximate), and it stays inside the band at both ends of the file. The playhead line stays at the true time. At rest the readout in the transport band gives the same number.
 - Every time that the timeline and the graphs show for a file with a frame rate is a whole frame. Frame 0 is the first frame of the file. The timecode of frame `n` is the start timecode plus `n` frames (drop-frame aware, 00:00:00:00 after the last frame of a day), and it does not depend on the play position. The play position is the index of the shown frame: the player's frame number, or `round(time x rate)`, never a floor of a raw time.
 - While the pointer is over the timeline, a thin line and a tag show the timecode under the pointer. It follows drop-frame. Without a timecode or a frame rate it shows the time in the file as `HH:MM:SS.mmm`.
-- The hover tag is large (Mono 22 px) and floats above the band. The frame it names is the frame a click shows: the frame that holds the time, `floor(time x rate)` with a 1 ms lead, never a rounded value. After a click, the readouts show the target until the player reports the new position (at most 1 s).
+- The hover tag is large (Mono 22 px) and floats over the picture by the band (7.2). The frame it names is the frame a click shows: the frame that holds the time, `floor(time x rate)` with a 1 ms lead, never a rounded value. After a click, the readouts show the target until the player reports the new position (at most 1 s).
 - The ruler has labelled major ticks and unlabelled minor ticks between them. Each label has a small arrow that points at its tick; a label at the right edge sits left of its tick. Labels come from the file timecode, or from the time in the file when it has no timecode, and show only the digits they need. All labels on the ruler have one shape: the leading fields that are zero in every label are left out, and the first field that shows has no leading zero (a 13 s file reads `0:00`, `0:02` ... `0:12`; a 4 min file `0:00` ... `4:00`). Hours show only when a label passes an hour (`1:00:00`, `1:05:00`). Frames show only when the step is shorter than one second: as `S:FF` (seconds, colon, two-digit frames, for example `2:15`) when hours and minutes are zero in every label, else as the full `HH:MM:SS:FF`. The playhead tag, the hover tag, the IN and OUT field and the transport readout keep the full `HH:MM:SS:FF`, because they name one exact frame. For a file with a frame rate and a timecode, the steps are whole frame counts: whole timecode seconds and minutes (60 frames at 59.94 NDF), or a part of a second that is a whole frame count for a very short file. Each tick sits on the start of the frame whose timecode is a whole multiple of the step, so the label reads `:00` frames; where drop-frame skips that number, the tick is on the next frame (`00:01:00;02`). A file with no frame rate keeps whole seconds. The step leaves room for the widest label of the ruler as it is drawn. The last label always shows: where it would touch the label before it, that one is left out.
 - The band has a strip above the 44 px track (60 px band) for the tags and the IN and OUT caps. The right end of the band shows the runtime of the file over the time left with a minus sign (`HH:MM:SS:FF`, or `HH:MM:SS` without a frame rate), both right-aligned so their digits line up. The elapsed time does not show in the band.
 - IN and OUT: two caps in the strip above the track, with the text IN and OUT. The IN cap grows right of its point and the OUT cap left of it. With no range they rest at the two ends of the track in the disabled grey. With a range (either point set) the caps, a 2 px line at each point down through the track and a 2 px line along the top edge between them are the accent, because the range is selected to act on, and the track outside the range is darker (#1c1c1c). Marks and ruler labels stay visible outside the range.
   - Drag a cap: the point moves in steps of one frame, the picture follows as in a scrub, and the playhead returns to its place on release. A drag that ends at the far end of the file leaves no point there. Hover text: "Drag to set IN. Press to type a timecode." and the same for OUT.
-  - Press a cap without a drag: a timecode field opens over the picture above the cap, filled with the point's timecode and fully selected, and it holds the keyboard, so the transport keys do nothing. It takes `HH:MM:SS:FF` (`;` before the frames for drop-frame; the file's rate and drop-frame setting decide the count), `SS:FF` and `MM:SS:FF` (the missing leading fields stay as in the point's current timecode), and frames from the start of the file as `+N` or `Nf`. In a file that crosses midnight, a timecode after midnight is in the second part of the file. A file with no frame rate or timecode takes `SS`, `MM:SS` or `HH:MM:SS`, with an optional `.mmm`. Return sets the point and closes the field. Escape (the top layer of the Escape order) or a press outside closes it with no change. A value that is not a timecode, or that names a number that drop-frame skips, shows NOT A TIMECODE. The other reasons are BEFORE FILE, PAST END, AFTER OUT (IN at or after OUT) and BEFORE IN (OUT at or before IN). The reason shows in amber next to the field and the field stays open. A value at the resting end of a point (the start for IN, the last frame for OUT) resets it, as a drag to that end does. The field opens at the press, with no wait for a second press, and a second press leaves it open: a press on a cap never resets.
+  - Press a cap without a drag: a timecode field opens over the picture by the cap (7.2), filled with the point's timecode and fully selected, and it holds the keyboard, so the transport keys do nothing. It takes `HH:MM:SS:FF` (`;` before the frames for drop-frame; the file's rate and drop-frame setting decide the count), `SS:FF` and `MM:SS:FF` (the missing leading fields stay as in the point's current timecode), and frames from the start of the file as `+N` or `Nf`. In a file that crosses midnight, a timecode after midnight is in the second part of the file. A file with no frame rate or timecode takes `SS`, `MM:SS` or `HH:MM:SS`, with an optional `.mmm`. Return sets the point and closes the field. Escape (the top layer of the Escape order) or a press outside closes it with no change. A value that is not a timecode, or that names a number that drop-frame skips, shows NOT A TIMECODE. The other reasons are BEFORE FILE, PAST END, AFTER OUT (IN at or after OUT) and BEFORE IN (OUT at or before IN). The reason shows in amber next to the field and the field stays open. A value at the resting end of a point (the start for IN, the last frame for OUT) resets it, as a drag to that end does. The field opens at the press, with no wait for a second press, and a second press leaves it open: a press on a cap never resets.
   - A tag (hover or scrub) that would cover a cap hides that cap, so the strip never holds two things in one place.
   - A set point shows a small button with an X beside its cap, filled in the cap color; its fill changes under the pointer. IN's X is just right of the IN cap, OUT's X is just left of the OUT cap, so each X moves with its flag. When the two would meet between the caps, both go outside the caps, each on the side of its own cap; an X with no room there takes the next free place in the band. Its hit area is at least 24 x 24 px; the strip is 12 px, so the button is drawn 24 x 12 px and the hit area reaches into the top of the track, where the fault marks stay visible. A press on X resets that point. Hover text: RESET IN (Option+I) or RESET OUT (Option+O), with Alt for Option on Windows. The same holds in the window and in the fullscreen band. Option+I and Option+O do the same; X resets both. There are no separate RESET IN and RESET OUT buttons.
   - LOOP is in the transport row, right of SPEED. It is selected while the loop is on and works with no range (the whole file loops). A press or Shift+L turns the loop off and on. Live mode has none of these.
-- Fault marks show every fault event, 12 px high on the top edge of the track. A mark runs from the start to the end of its event and is never under 4 px wide; red draws over amber. The hover box over the band gives kind, data, and time or range for each mark under the pointer, warnings first. A press on a mark goes to its start.
+- Fault marks show every fault event, 12 px high on the top edge of the track. A mark runs from the start to the end of its event and is never under 4 px wide; red draws over amber. The hover box by the band (7.2) gives kind, data, and time or range for each mark under the pointer, warnings first. A press on a mark goes to its start.
 - A mark and its sidebar entry (section 7.4) link through one hovered event: hover on a mark gives its entry the hover fill and a 1 px outline and scrolls it into view, and hover on an entry outlines its marks.
 - The readout has three lines. The caption reads TIMECODE, TIMECODE · DF for drop-frame, or TIMECODE NOT SET in the caution color when the file has no timecode. Then the timecode, then FRAME with the frame number. An approximate frame number has "~" before it (section 4.4). The frame rate is in the fact strip. In live mode the caption reads TIME SINCE OPEN and the readout has no frame line.
 - The transport buttons and keys are in section 4.3. The speed readout shows the shuttle speed.
@@ -436,22 +449,29 @@ For a photo, the FILE tab also has the PHOTO group: MAKE, MODEL, LENS, ISO, SHUT
 
 **AUDIO.** At the top, when the file has two or more audio tracks, the AUDIO TRACK row (36 px) with a 320 px button that shows the active track and a caret, and opens the list under it: one row for each track ("TRACK 2 · FRANCAIS · 2 CH") and ALL TRACKS at the end (6.1). Then one block for each audio track. Its heading is "TRACK 2 · FRANCAIS" (the title tag, else the English language name, else the number only); the active track's heading is latched, and a press on another heading picks that track. Rows: TITLE (only the `title` tag; `--` in grey without one, as MOV's `handler_name` is not a title), LANGUAGE ("eng · English" from the ISO 639 table; no tag, an empty tag or `und` is UNDEFINED in amber; a code not in the table shows the code and UNKNOWN CODE in amber), codec, sample rate, bit depth, channel count, layout, bit rate of the track, DEFAULT and FORCED (YES or NO, from the disposition). A run of 4 or more adjacent mono tracks with the same codec, sample rate, bit depth and language is one group, never reordered: its heading is "TRACKS 1 TO 16 · 16 x MONO PCM 24 bit 48 kHz" and it has one row for each track ("TRACK 5", "MONO · UNDEFINED"). A group of 8 or more starts closed, a press on its heading opens or closes it, and the active track's row shows also when it is closed. After the loudness scan, which runs on the active track: for each channel the whole-file sample peak and whether it has signal, and for each loudness source the integrated loudness, loudness range and true peak. SMOOTH and two graphs follow (section 8): the sample peak of each channel over time (dBFS) and the momentary loudness of each source over time (LUFS), one line each (section 8).
 
-**COLOR.** One row for each value. Each row shows what the file says and, if the tag is not set, what the player used.
+**COLOR.** One row for each value. The four color tags have two columns, FILE VALUE and VALUE IN USE, so a value that the player or the operator selected never reads as a fact of the file.
 
-| Field | File value | Player value |
+| Field | File value | Value in use |
 | --- | --- | --- |
-| Primaries | tag or NOT SET | value used, with ASSUMED if the tag is not set |
-| Transfer | tag or NOT SET | same rule |
-| Matrix | tag or NOT SET | same rule |
-| Range | tag or NOT SET | same rule |
+| Primaries | tag, NOT SET or CONFLICT | the value that the picture has, in a menu button. ASSUMED under it when the player selected it, OVERRIDE when the operator did |
+| Transfer | tag, NOT SET or CONFLICT | same rule |
+| Matrix | tag, NOT SET or CONFLICT | same rule |
+| Range | tag, NOT SET or CONFLICT | same rule |
 | Pixel format | from track header | |
 | Bit depth | from pixel format | |
 | Chroma subsampling | from pixel format | |
 | HDR mastering display (primaries, white point, minimum and maximum luminance) | track side data, or the first decoded frame | "NONE" |
 | MaxCLL, MaxFALL | track side data, or the first decoded frame | "NONE" |
-| Display | "TONE-MAPPED TO SDR" when the transfer is PQ or HLG. | empty |
+| Display | "TONE-MAPPED TO SDR" when the transfer in use is PQ or HLG. | empty |
 
-The file values come from the header probe. The player values come from mpv after the first frame, which the player decodes anyway. No extra decode runs for this tab.
+The file values come from the header probe. The values in use come from mpv after the first frame, which the player decodes anyway.
+
+- **Conflict.** When the container and the bitstream (4.1) state different values for a tag, the file value is CONFLICT in the caution color, and two lines under it, CONTAINER and BITSTREAM, give both. A tag that only one of the two states is no conflict. The value in use says which one the picture has.
+- **Override.** The button of the value in use opens a menu: AUTO, then the values that the operator can put over the tag. AUTO is the tag of the file, or the value that the player assumes. PRIMARIES has BT.709, BT.2020, DISPLAY P3 and DCI-P3. TRANSFER has BT.709, PQ and HLG. MATRIX has BT.709, BT.601, BT.2020 NC and YCGCO. RANGE has LIMITED and FULL. BT.601 primaries and the other SDR curves are not in the list, because the picture would not change with them.
+- An override changes the picture at once, also on a stopped frame, and the playhead stays. The file value stays as it is, and AnyPlay never writes to the file. The LUT, the scopes, false color and peaking read the picture after the override and use the matrix in use; the scopes also use the range in use.
+- An override lasts until the source closes. The next file starts at AUTO, a stream that connects again keeps it, and nothing saves it.
+- What takes an override: a video file and a still take all four. An RGB picture (PNG, `gbrp`) has no matrix and no limited range, so only PRIMARIES and TRANSFER have a menu. A camera, an NDI source and a network stream take the same, from the next frame, and show no conflict because no header is read. A photo has no menus: its color comes from the develop, not from tags.
+- The table shows the short name of a transfer (PQ, HLG) and the menu the full one.
 
 **METADATA.** Everything that ffprobe reports, in sections: FORMAT, then each track, then the timecode tracks, then each chapter. A section name is a heading row, and a section has groups of rows: its plain fields (no heading), TAGS, and for a track also DISPOSITION (every flag, 1 or 0) and SIDE DATA (one row for each entry, named as ffprobe names it in snake case, for example `mastering_display_metadata` and `display_matrix`, with every field in the value). A long value wraps, and a press on a value copies it. A value of more than 16 384 characters shows cut there, with its full length on the next line ("8388608 CHARACTERS"); FIND searches the part that shows, and a press copies all of it. FIND is a fuzzy match on the key or the value: the typed letters must be in the text in order, with other letters between them (`mdsp` finds `mastering_display`), and case does not matter. A match ranks higher for letters that are next to each other and for letters at the start of a word. Rows go best first inside a group, groups best first inside a section, and sections best first. The matched letters show in the accent color. A group stays only with a matching row, and a section only with a matching group. COPY AS JSON puts the full ffprobe JSON on the clipboard. When FIND matches no row, the tab shows "NO TAG FOUND". The fixed summary of the file is the FILE, VIDEO and AUDIO tabs, so this tab does not repeat it. Vendor binary metadata (camera maker blobs) is out of scope.
 
@@ -467,14 +487,15 @@ A strip of eight cells, 48 px high, under the top bar. A cell has a caption over
 | FRAME SIZE | "1920×1080" | The display aspect ("16:9", grey), or CONFLICT (amber) when the header's DAR and the frame size with the SAR disagree | VIDEO |
 | FRAME RATE | "25 fps". While a file plays forward at up to 2x, the measured display rate follows ("25 fps · 25.0"), in grey. The measured rate is the nominal rate times the speed, less the frames dropped in about the last 1 s (mpv's output and decoder drop counters, without drops from a seek). mpv's `estimated-display-fps` is not used: it exists only in display-sync mode, and files play with `video-sync=audio`. It turns red, with the tag SLOW, when it stays more than 2% under the nominal rate times the speed for more than 1 s. Paused, stopped, shuttled and live: the nominal rate only | VFR LIKELY or VFR (amber), SLOW (red) | VIDEO |
 | SCAN | PROGRESSIVE, or INTERLACED TFF or BFF | | VIDEO |
-| COLOR | Primaries, range and SDR or HDR ("BT.709 LIMITED SDR") | ASSUMED when the player chose a value, HDR · TONE-MAPPED for PQ or HLG (amber) | COLOR |
+| COLOR | Primaries, range and SDR or HDR ("BT.709 LIMITED SDR") | One of OVERRIDE (with an X), CONFLICT, or ASSUMED when the player chose a value. Then HDR · TONE-MAPPED for PQ or HLG. All amber | COLOR |
 | AUDIO | One track: channels, sample rate and bit depth ("2 CH 48 kHz 24 bit"). Two or more: the active track and its channels and rate ("T2 · 2 CH 48 kHz", "ALL · 16 CH 48 kHz", at most 18 characters), with the AUDIO TRACK list row of the active track as hover text. NO AUDIO without audio | "2 TRACKS" with two or more audio tracks (grey) | AUDIO |
 | DURATION | Timecode from zero ("00:02:00:00"), or HH:MM:SS.t when the header gives no frame rate | | FILE |
 | BIT RATE | "184 Mb/s" | | FILE |
 
 - A value that the header does not give shows "--" in the caution color. In live mode and in the Empty state no header exists, and "--" is grey. In the Empty state the cells are disabled.
-- After ANALYZE FILE a cell shows the analyzed value (the VFR tag from the packet scan, and the mean bit rate when the header gives none). ANALYZE RANGE does not change the strip, because the strip describes the file.
+- After ANALYZE FILE a cell shows the analyzed value (the VFR tag from the packet scan, and the mean bit rate of all tracks together when the header gives none). ANALYZE RANGE does not change the strip, because the strip describes the file.
 - Widths at 1280: FRAME SIZE 112, FRAME RATE 192, SCAN 144, COLOR 208, AUDIO 184, DURATION 120, BIT RATE 104, and CODEC the rest. At wider windows the spare width goes to CODEC. A cell never cuts its value.
+- The COLOR cell shows the values that the picture has. With OVERRIDE an X shows at the right end of the caption row, and one press on it sets all four color tags to AUTO. The rest of the cell opens the COLOR tab.
 - A vertical rule divides two tags in one cell, for example ALPHA and CC 2.
 - A tag that does not fit beside its caption is left out, except a caution word or SLOW. A narrow cell (FRAME SIZE) lets the first tag use 11 px of the right padding, so the DAR does not meet the caption.
 - The picture has no badges. The tags above are the only place that shows the color assumptions and the HDR state, besides the COLOR tab.
@@ -488,17 +509,54 @@ While a file hovers over the window, an opaque overlay covers the window.
 
 "OPEN NEW WINDOW" starts a second AnyPlay process with the path. The two windows share nothing (ADR 0007).
 
-If the drop has more than one file, AnyPlay uses the first and the top bar shows the caution notice "ONE FILE ONLY" for 10 s. There is no playlist and AnyPlay registers no file associations.
+If the drop has more than one file, AnyPlay uses the first and the top bar shows the caution notice "ONE FILE ONLY" for 10 s. There is no playlist. AnyPlay is never the default app for a file type, and the Open With entries are in section 13.
 
-### 7.11 Live input bar
+### 7.11 CAMERA panel and live input bar
 
-In live mode the timeline band holds the LIVE tag and three selectors: VIDEO IN (camera), MODE (frame size and frame rate) and AUDIO IN (audio input, with the choice "NO AUDIO"). A change of any selector closes the session and opens it again with the new choice. The device lists are read when a selector opens, and again just before the open (section 5.1). If there is no camera, VIDEO IN shows "NO CAMERA FOUND". A long device name wraps to a second line in its selector and is not cut.
+In live mode the timeline band holds the LIVE tag and three fields: DEVICE, MODE (size, frame rate and color in use) and AUDIO IN. A press on a field opens the CAMERA panel next to the band, on the side of the picture (7.2), with that row's list ready. OPEN CAMERA opens the same panel under the OPEN button. A long device name wraps to a second line and is not cut.
 
-- The MODE list holds only modes that open. A mode that only a compressed format offers is not in the list, because the raw capture of FFmpeg cannot open it. If no mode is known to open, the list keeps all of them. The list has no repeats, and 29.97 and 30 stay apart. The modes are grouped by aspect ratio, the group with the largest picture first. Inside a group the largest picture comes first, then the highest rate.
+The panel is one form, a row for each choice:
+
+| Row | Holds |
+| --- | --- |
+| DEVICE | The sources by name, grouped by kind: CAMERA, CARD, NDI. The kind is at the right of each row |
+| SIZE | The frame sizes, the largest first, each with its shape (16:9, 4:3) |
+| FRAME RATE | The rates of the chosen size, the highest first. 29.97 and 59.94 stay apart from 30 and 60 |
+| COLOR | The pixel formats of the chosen size and rate, in plain words with the technical name, for example YUV 4:2:2 (UYVY) |
+| AUDIO IN | The audio inputs and NO AUDIO |
+
+A row with one value shows it as text and has no list. An NDI source sets its own size and rate, so SIZE and FRAME RATE say SET BY SOURCE, or show the value in use when it is known, and there is no COLOR row.
+
+**Which values are offered.** The rows depend on each other from the top down. SIZE offers every size of the device. FRAME RATE offers only the rates of that size, and COLOR only the formats of that size and rate, so the panel cannot hold a mode that the device does not have. When a choice makes a lower value impossible, that row moves to the nearest one and says what it was, for example WAS 60 fps. Nearest means the same size if the device has it, else the nearest number of pixels; then the nearest rate, the higher of two; then the same color, else the best one.
+
+**Default.** The mode that the operator used last on this device, or the nearest one if the device no longer has it. Else the best mode, in this order:
+
+1. A video rate, 23.98 to 60, before a still-picture rate or a high-speed rate.
+2. 16:9 at 720 lines or more, which is what the media that the operator checks looks like.
+3. The most pixels.
+4. The highest rate.
+5. The color nearest to the signal: 4:2:2, then 4:2:0, then RGB. RGB is a conversion that the device made.
+
+**Apply.** Nothing opens until the operator presses OPEN. On an open source the button is APPLY and is disabled until a value differs. A change does not apply by itself, because each one closes the device and opens it again: the picture goes black and the integrated loudness starts again, and three rows that depend on each other would cause that three times. After a failed open or a lost device the button is OPEN and takes the same choice.
+
+**Keyboard.** The focus stays in the panel: Tab and Shift+Tab move through the rows and the button. Enter or Space opens the list of a row, the arrows, Home and End move in it, Enter takes a row, Esc closes the list and then the panel. A press outside closes the panel. The transport keys do nothing while it is open.
+
+**The device lists** are read when the panel opens, then every 2 seconds while it is open, off the window thread, and again just before the open (section 5.1). The messages:
+
+| State | Panel |
+| --- | --- |
+| No device | NO SOURCE FOUND |
+| The list cannot be read | DEVICE LIST FAILED |
+| The chosen device goes away | Its name stays, with DEVICE DISCONNECTED, and OPEN is disabled. It comes back by itself when the device does |
+| Another app holds the device (macOS) | IN USE BY ANOTHER APP. OPEN stays enabled, because macOS can share a camera |
+| Camera access denied | NO CAMERA PERMISSION, the line that says where the setting is, and OPEN disabled |
+| Audio access denied and an audio input chosen | NO AUDIO INPUT PERMISSION and its line. NO AUDIO opens |
+
+- The pickers hold only modes that open. A mode that only a compressed format offers is left out, because the raw capture of FFmpeg cannot open it. If no mode is known to open, all of them stay. A mode is a size, a frame rate and a pixel format. A rate range gives both its ends on Windows and only its top on macOS, because FFmpeg opens no other rate of the range there.
 - A mode that fails to open shows "CANNOT OPEN" and the mode, for example "CANNOT OPEN 1920X1080 30 FPS", over the camera name. It never shows "CANNOT PLAY THIS FILE" or the player's own text.
 - A video input that fails to open does not stop the audio input. The session opens the audio input alone, the meters and the loudness run, and the picture area shows the failure. If the audio input fails as well, the session is Failed. A camera that stops while it runs, and a denied permission, still end the whole session (section 5.4).
 - Every time in live mode comes from one clock: the sidebar FROM and TO, the CLIP time, the TRUE PEAK time, the PLAYER DROPPED FRAMES and DECODE ERROR times and the loudness FROM. The clock is the time of day on this computer, as `HH:MM:SS`, or the timecode of the source when the source carries one. It starts at the first frame. The events of a stream that plays past midnight stay in the order in which they came. The readout at the left of the transport band still counts the time since open. The meters stamp frames with the stream time of the device, which is not the time since open, so every meter time goes through the clock before a panel shows it.
-- The COLOR cell and the COLOR tab of a camera show the tags that the picture is read with. The camera's own value is NOT SET, and the value in use carries ASSUMED, because a camera rarely tags its frames. The value comes from mpv when it has decided one. Else the picture size decides it: BT.709 from 720 lines up, BT.601 below that, limited range. A frame in RGB (for example `bgr0`) has no matrix, so the MATRIX row shows RGB and the range is full. The channel order of an RGB frame is never changed. The tab also shows the pixel format.
+- The COLOR cell and the COLOR tab of a camera show the tags that the picture is read with. The camera's own value is NOT SET, and the value in use carries ASSUMED, because a camera rarely tags its frames. The value comes from mpv when it has decided one. Else the picture size decides it: BT.709 from 720 lines up, BT.601 below that, limited range. A frame in RGB (for example `bgr0`) has no matrix, so the MATRIX row shows RGB and the range is full. The channel order of an RGB frame is never changed. The tab also shows the pixel format. An override works as for a file (7.8), and a stream that lost its connection keeps it and its OVERRIDE tag.
 - The meters of a live microphone read the level that arrives. A mono tone at -20 dBFS reads -20 dBFS peak, -20 dBTP true peak, and about -20 LUFS (the mono input plays on both outputs). The true peak is never more than 0.5 dB above the clip level.
 
 ### 7.12 Settings
@@ -507,31 +565,49 @@ One SETTINGS button in the top bar (section 7.3) opens one panel under it, 560 p
 
 **Windows and keys.** Cmd on macOS, Ctrl on Windows. Cmd+W closes this window, and the open file with it. Cmd+N starts a new, empty window as a separate process (ADR 0007). Cmd+, opens the settings panel. Cmd+/ shows the shortcuts panel: one row for each bound key, with what it does, built from the key table of the app, so the list cannot drift from the handlers. F1 opens HELP. In fullscreen, Cmd+, and Cmd+/ do nothing, and a settings or shortcuts panel that is open closes when fullscreen starts. Cmd+Q closes every AnyPlay window of this user: each window registers in a small local registry (a socket in a private per-user folder on macOS, a named pipe on Windows), and Cmd+Q sends QUIT to the others and then closes its own window. A window that gets QUIT closes the same way as with its close button, so the release steps of section 10.2 run.
 
-**Escape.** One rule in the shell: each press of Esc closes the topmost open layer and no other. From top to bottom the layers are the shortcuts panel, the ANALYZE menu, the OPEN menu, the lists inside the settings panel (AUDIO OUTPUT, OUTPUT, LOUDNESS TARGET, LOAD, REPLACE) and the settings panel.
+**Escape.** One rule in the shell: each press of Esc closes the topmost open layer and no other. From top to bottom the layers are the timecode field of an IN or OUT cap, the menu of a color tag in the COLOR tab, the lists of the CAMERA panel, the CAMERA panel, the shortcuts panel, the ANALYZE menu, the OPEN menu, the caption list, the lists inside the settings panel (AUDIO OUTPUT, OUTPUT, LOUDNESS TARGET, LOAD, REPLACE, the factory LUTs), the settings panel, the OPEN STREAM panel and the AUDIO TRACK list.
 
-The panel has one row for each setting. CAPTIONS, WORKSPACE, PLUGINS and PORTABLE are sections at the end, each under a heading in larger type with a strong line. The rows of CAPTIONS are POSITION, SIZE, TEXT, BOX and OUTLINE. The panel scrolls inside the window when it is taller than the space under the top bar. The name is at the left and its state is at the right, so the operator sees both without a press. The last line of the panel is the build: "AnyPlay 0.1.0 · a1b2c3d · 2026-12-01", with "UNKNOWN BUILD" in place of the commit and date for a build with no git (a source zip).  The Empty state does not show the version.
+The panel has one row for each setting, and each row is in a section under a heading in larger type with a strong line. The sections, in order: PLAYBACK (PLAY ON OPEN, SCRUB, HARDWARE DECODE), PICTURE (ALPHA BACKGROUND, LUT, LOG TO 709), AUDIO (AUDIO OUTPUT, BALLISTICS, LOUDNESS TARGET), CAPTIONS, WORKSPACE, APPLICATION (THEME, HELP), PLUGINS and PORTABLE. The rows of CAPTIONS are POSITION, SIZE, TEXT, BOX and OUTLINE. The panel scrolls inside the window when it is taller than the space under the top bar. The name is at the left and its state is at the right, so the operator sees both without a press. The last line of the panel is the build: "AnyPlay 0.1.0 · a1b2c3d · 2026-12-01", with "UNKNOWN BUILD" in place of the commit and date for a build with no git (a source zip).  The Empty state does not show the version.
 
 | Setting | Control | Default | Effect |
 | --- | --- | --- | --- |
 | Play on open | OFF and ON, two joined segments | Off | A file starts to play when it opens |
-| Hardware decode | OFF and ON | Off | Uses `hwdec=auto-copy`. Applies at the next open. The row says so |
-| Audio output | A button with the device name and a caret | System device | Selects the output device |
 | Scrub | SPEED and QUALITY, two joined segments | Speed | SPEED: keyframe seeks while the pointer drags, one exact seek on release. QUALITY: exact seeks all the way. Applies at once. SPEED also names the playback speed control; the operator chose the word |
+| Hardware decode | OFF and ON | Off | Uses `hwdec=auto-copy`. Applies at the next open. The row says so |
 | Alpha background | CHECKERBOARD, BLACK, WHITE and GRAY, four joined segments | Checkerboard | What shows behind transparent pixels. Applies to the picture at once |
+| LUT | LOAD and CLEAR buttons, and LOG TO 709 with four slots as buttons, stacked at the full width of the control column: S-LOG3, LOGC3, V-LOG and C-LOG3 until the operator replaces them. REPLACE shows after CLEAR while a LUT is in use. A "..." button at the end of the row lists the factory LUTs | None | LOAD opens the system file dialog in the `LUTs` folder of section 13.1. When that folder has `.cube` files, LOAD shows them by name with OPEN FILE (the dialog) last. AnyPlay reads the folder when SETTINGS opens and parses a file only when the operator chooses it. A `.cube` file or a built-in log to Rec.709 curve changes the picture at once, as a `lut3d` filter in the video chain, or as a GPU shader where the filter cannot take the picture (ADR 0012). The row shows the name. Under the name, and on the LUT row of the COLOR tab, is what the picture does with it: APPLIED (grey), NOT AVAILABLE. NO PICTURE (caution) or FAULT with the reason (warning color; the picture is then plain). The line shows from the first picture, and comes from what mpv did, not from what was asked. A bad file keeps the old LUT and shows BAD LUT FILE with the reason. Only the picture changes: the meters, the scans and the facts do not. The LUT in use is not saved in the settings file. The COLOR tab shows the name, the state and a BAD LUT FILE line. The built-ins are curves only, with no gamut change. REPLACE lists the four slots by full name; a press puts the LUT in use, a file or a factory LUT, into that slot, latches it and saves the slots at once. "..." lists S-LOG3, LOGC3, V-LOG and C-LOG3, then RESET ALL. A press on a factory LUT puts it on the picture, whatever the slots hold, so REPLACE can put it in any slot. A slot shows the full file name, or the name cut in the middle when it is longer than the button, with the full name as its hover text. RESET ALL brings each slot back to its own factory LUT and leaves the picture as it is. It is off while each slot has its own. A press on a slot whose file is gone keeps the old LUT and shows BAD LUT FILE. An open window reads the slots of the other windows when SETTINGS opens |
+| Audio output | A button with the device name and a caret | System device | Selects the output device |
 | Ballistics | DIGITAL PEAK, VU, PPM I and PPM II, four joined segments | Digital peak | How the meter bars move (section 6.2). Applies at once |
-| LUT | LOAD and CLEAR buttons, and LOG TO 709 with four slots as joined segments: S-LOG3, LOGC3, V-LOG and C-LOG3 until the operator replaces them. REPLACE shows after CLEAR while a `.cube` file is in use or a slot holds one | None | LOAD opens the system file dialog in the `LUTs` folder of section 13.1. When that folder has `.cube` files, LOAD shows them by name with OPEN FILE (the dialog) last. AnyPlay reads the folder when SETTINGS opens and parses a file only when the operator chooses it. A `.cube` file or a built-in log to Rec.709 curve changes the picture at once, as a `lut3d` filter in the video chain (ADR 0012). The row shows the name. A bad file keeps the old LUT and shows BAD LUT FILE with the reason. Only the picture changes: the meters, the scans and the facts do not. The LUT in use is not saved in the settings file. The COLOR tab shows the name. The built-ins are curves only, with no gamut change. REPLACE lists the four slots by full name; a press puts the LUT file in use into that slot, latches it and saves the slots at once. The segment shows the start of the file name, or the part that differs when two names start the same, and its hover text the full name. RESET ALL, last in the list when a slot holds a file, brings the four built-ins back and leaves the picture as it is. With no LUT file in use only RESET ALL works. A press on a slot whose file is gone keeps the old LUT and shows BAD LUT FILE. An open window reads the slots of the other windows when SETTINGS opens |
-| Theme | SYSTEM, DARK and LIGHT, three joined segments | System | SYSTEM follows the OS and changes with it, with no restart. The picture surround and the alpha backgrounds stay dark in LIGHT. Applies at once |
-| Install DeckLink plugin | OFF and ON, with the state at the right | Off | ON downloads the DeckLink helper and installs it. OFF removes it. See section 5.5 |
-| Output | A button with the output and mode, and a caret | NO OUTPUT | Sends playback to a DeckLink card. Shows only while the plugin is installed |
 | Loudness target | A button with the choice and a caret: NONE, EBU R128, ATSC A/85, STREAMING -14 LUFS, STREAMING -16 LUFS, CUSTOM | NONE | The target of section 6.2. CUSTOM adds three rows, INTEGRATED, TOLERANCE and TRUE PEAK LIMIT, each with - and + around its value. A press changes it by 0.5. INTEGRATED goes from -70 to 0 LUFS, TOLERANCE from 0 to 10 LU, TRUE PEAK LIMIT from -20 to 0 dBTP |
-| Help | OPEN HELP | | Opens the documentation in the browser, from the copy in the package (section 13), with no network. F1 does the same from anywhere, except while a text field has the keyboard. The browser is the operator's own program, so it stays open when the window closes |
 | Position | FILE, BOTTOM and TOP | File | FILE keeps the positions that the file gives, 608/708 included. BOTTOM and TOP put every text caption there, inside title safe (`sub-margin-x` and `sub-margin-y` of 5% of the picture). Applies at once |
 | Size | S, M, L and XL, four joined segments | M | mpv `sub-scale` 0.75, 1, 1.5 and 2. Applies at once |
-| Text, Box, Outline | TEXT: WHITE, YELLOW and HEX, then a field for the hex color (`#RRGGBB`) with a swatch. BOX: OFF and ON, then a slider for its opacity, 0 to 100% in steps of 5. OUTLINE: OFF and ON | White, box on at 75%, outline on | The look of a plain text caption. The box keeps 8 px of a 720 px high picture clear around the text. A color typed in the field applies when it has six digits, and selects HEX. Text that is not a color goes back to the saved one. The settings file keeps the hex color, also while WHITE or YELLOW is in use. ASS keeps its own styles, and a bitmap track (DVD, PGS, DVB) is an image, so these rows and SIZE do not change it. Applies at once |
-| Workspace | One row for each unit that may leave the window (METERS, LOUDNESS and the seven tabs), with DOCK, FLOAT and HIDE, three joined segments. Then ALL with RESTORE DEFAULTS | Dock | DOCK puts the unit back where it was. FLOAT gives it its own window. HIDE takes it off the screen (7.2). RESTORE DEFAULTS brings back the default layout, column width and meter height. It is off while nothing is changed. Applies and saves at once |
+| Text, Box, Outline | TEXT: WHITE, YELLOW and HEX, then a field for the hex color (`#RRGGBB`) and a swatch button. BOX: OFF and ON, then a slider for its opacity, 0 to 100% in steps of 5. OUTLINE: OFF and ON | White, box on at 75%, outline on | The look of a plain text caption. The box keeps 8 px of a 720 px high picture clear around the text. A color typed in the field applies when it has six digits, and selects HEX. Text that is not a color goes back to the saved one. A press on the swatch opens the color picker of the operating system at the saved color. A color picked there applies and selects HEX. On macOS the color follows the picker while it moves; on Windows it applies at OK. The picker closes with the app. Linux has no picker, and the swatch takes no press. The settings file keeps the hex color, also while WHITE or YELLOW is in use. ASS keeps its own styles, and a bitmap track (DVD, PGS, DVB) is an image, so these rows and SIZE do not change it. Applies at once |
+| Workspace | One row for each unit that may leave the window (METERS, LOUDNESS and the seven tabs), with DOCK, FLOAT and HIDE, three joined segments. A scope that is out of the SCOPES tab has a row under SCOPES with DOCK and FLOAT, and DOCK puts it back in the tab. Then ALL with RESTORE DEFAULTS | Dock | DOCK puts the unit back where it was. FLOAT gives it its own window. HIDE takes it off the screen (7.2). RESTORE DEFAULTS brings back the default layout, column width and meter height. It is off while nothing is changed. Applies and saves at once |
+| Theme | SYSTEM, DARK and LIGHT, three joined segments | System | SYSTEM follows the OS and changes with it, with no restart. The picture surround and the alpha backgrounds stay dark in LIGHT. Applies at once |
+| Help | OPEN HELP | | Opens the documentation in the browser, from the copy in the package (section 13), with no network. F1 does the same from anywhere, except while a text field has the keyboard. The browser is the operator's own program, so it stays open when the window closes |
+| Install DeckLink plugin | OFF and ON, with the state at the right | Off | ON downloads the DeckLink helper and installs it. OFF removes it. See section 5.5 |
+| Output | A button with the output and mode, and a caret | NO OUTPUT | Sends playback to a DeckLink card. Shows only while the plugin is installed |
 | Portable settings | MAKE PORTABLE and ? | Off | The only row of PORTABLE, the last section. MAKE PORTABLE makes the folder of section 13.1, copies the settings and the LUT files into it, and uses it at once. The row then shows ON and the path. ? opens and closes a help text under the row, with the path that the button uses. A failure shows its reason in the caution color and changes nothing |
 
-**Scrub and backward play.** The seeks of a drag and of a backward play go out one at a time: the newest target waits until mpv shows the picture of the seek in flight, and older targets are dropped. A seek in flight is never cancelled by a later drag step, because a seek of a long GOP at 4K takes longer than a step and would never show a picture. The release (and a click) does replace a drag step still in flight. Budgets are in section 11. Backward play stays a chain of exact seeks: `play-direction=backward` of mpv does not play a long GOP (no picture in 2 s on a 250-frame GOP, 600 MB of RSS). To keep the chain fast: the demuxer back cache grows to two GOPs of packets during a backward play (from the video bitrate, never above 256 MB) and goes back to 16 MB when it ends; when the operator has run ANALYZE FILE, its packet scan gives the GOP length, and a chase target more than one GOP from the seek in flight replaces that seek (the seek that replaced it then runs until its picture shows, so slow seeks cannot replace each other without end); and above 2x, once an exact chase seek of the file takes over 100 ms, the chase seeks to keyframes and shows what lands, as a shuttle does, and a stop then seeks once to the exact frame of the playhead. mpv's reverse play stays in the code for measurement only, used when one decoded GOP fits 1 GB. The GOP length is the maximum keyframe interval of the scan in seconds, because the longest interval bounds what an exact seek decodes. An all-intra file gives one frame. It is not known before the scan, after a scan of a range only, and for a file with fewer than two keyframes; the back cache then allows for 10 s and no backward seek replaces another. Each new file starts with it not known, and AnyPlay never starts a scan to get it.
+**Scrub and backward play.** The seeks of a drag and of a backward play go out one at a time: the newest target waits until mpv shows the picture of the seek in flight, and older targets are dropped. A seek in flight is never cancelled by a later drag step, because a seek of a long GOP at 4K takes longer than a step and would never show a picture. The release (and a click) does replace a drag step still in flight. Budgets are in section 11. Backward play starts as a chain of exact seeks (the seek chain), and `play-direction=backward` of mpv does not replace it: that does not play a long GOP (no picture in 2 s on a 250-frame GOP, 600 MB of RSS). To keep the chain fast: the demuxer back cache grows to two GOPs of packets during a backward play (from the video bitrate, never above 256 MB) and goes back to 16 MB when it ends; when the operator has run ANALYZE FILE, its packet scan gives the GOP length, and a chase target more than one GOP from the seek in flight replaces that seek (the seek that replaced it then runs until its picture shows, so slow seeks cannot replace each other without end); and above 2x, once an exact chase seek of the file takes over 100 ms, the chase seeks to keyframes and shows what lands, as a shuttle does, and a stop then seeks once to the exact frame of the playhead. mpv's reverse play stays in the code for measurement only, used when one decoded GOP fits 1 GB. The GOP length is the maximum keyframe interval of the scan in seconds, because the longest interval bounds what an exact seek decodes. An all-intra file gives one frame. It is not known before the scan, after a scan of a range only, and for a file with fewer than two keyframes; the back cache then allows for 10 s and no backward seek replaces another. Each new file starts with it not known, and AnyPlay never starts a scan to get it.
+
+**Backward play from kept pictures.** An exact seek into a long GOP decodes from the keyframe for each picture that it shows. The picture ring decodes a run of frames once, keeps their pictures as textures and shows them in reverse, while the next run below is decoded. One mpv core does both, so the LUT, the captions and the color are the same in the two. The ring is on only where it keeps up, and measured times of this file on this machine decide that, never the name of a CPU, a GPU or a platform:
+
+| Step | Rule | Reason |
+| --- | --- | --- |
+| Start | J always starts the seek chain at once | There is no wait and no black picture |
+| Try | Three seeks of the chain in a row take longer than 1.75 frames of the file each, and the slowest of the last three seeks alone fits the limit of the next row but one | A chain that shows each frame, or most of them, needs no help, so a file with a short GOP plays as before. Under this limit a trial could cost more than the ring wins. One slow seek is a hiccup. If the seeks alone are too slow, no run can fit |
+| Check | With the last picture of the chain still on screen, mpv decodes the next three frames above it. They must take no longer than three times what the take-over limit leaves for one picture | mpv already stands there, so this needs no seek. It refuses most slow machines in 0.1 s at most |
+| Trial | The ring decodes a run of 5 pictures, still with that picture on screen. It ends early when it can no longer pass, or when it is 0.06 s behind its share of the limit | The decoder can have the first frames ready, so three frames are not enough proof. The core that decodes the trial cannot make pictures for the chain at that time, so the trial must be short |
+| Take over | The slowest of the last three seeks, plus N times the mean time of a picture, is at most 80% of the time that N pictures are on screen. N is the length of a full run | A run must be ready before the one on screen ends. The other 20% is for a run that is slower than the one before |
+| Go back | After the take-over, the ring is more than 0.5 s late in total. Each second of play forgives 0.1 s | Single late pictures do not end the ring. A ring that is slow all the time does |
+| No change back and forth | After a check or a trial that fails, or a ring that goes back, the seek chain makes the rest of that backward play. After two of them in one file, all of its backward plays until it is opened again | Each change can cost a short stop of the picture |
+
+The ring goes on from the frame below the one on screen, and the chain goes on from the last picture of the ring, so neither change moves the playhead forward or skips. After a check or a trial that fails, the chain goes on where its playhead is by then, as after any slow seek, so the play loses no time. The last picture stays on screen until the first seek after a ring has made its own. A failure costs the operator one longer stop of the picture: the three frames and the next seek of the chain, and at most one seek and six frames more when only the trial finds it.
+
+The ring works up to 2x. Above that the seek chain makes the pictures. A change of the speed applies the take-over rule again with the times of the last run. The ring also ends, with no failure counted, when the kept pictures no longer match: a change of the LUT, a color override (7.8), the captions, the zoom or the size of the picture, and a hidden window. The chain goes on, and can try again.
+
+The kept pictures and the one that mpv draws into take at most 384 MiB of video memory, at 4 bytes for each pixel of the picture in the window, with or without alpha. That is 47 pictures at 1920 x 1080 and 11 at 3840 x 2160. A picture that leaves room for fewer than 8, as in a window with 5K or 8K pixels, has no ring. The frame size of the file does not count here, only its decode time. The textures are free at the next paint after the backward play ends for any reason: PAUSE, a play forward, a frame step, a seek, another file, close, or a hidden window (which then gets one paint for it). Frame number, timecode and captions are those of the picture on screen, the scopes, FALSE COLOR and PEAKING read that picture, and the meters show no level, as in each backward play.
 
 - The chosen segment is latched (neutral fill, never the accent). A press on the other segment changes the setting and saves it at once. A press on the chosen segment does nothing. No setting waits for a device.
 - A press on the AUDIO OUTPUT button reads the devices again and shows them in a list under the button. SYSTEM DEVICE is always the first row, so the list never opens empty. A long device name wraps to a second line, on the button and in the list, and the row grows. The name is not cut. A press on a row selects it and closes the list. Esc closes the list first, then the panel.
@@ -546,6 +622,8 @@ Every label comes from this table, from the field names in section 7.8, from the
 | --- | --- | --- |
 | OPEN | Start a session from a source | Load, import |
 | CLOSE | End the session | Eject, unload |
+| DEVICE | The source that live mode opens | Input, camera (as the picker's name) |
+| APPLY | Open the source in use again with the new choices | Save, update |
 | EXIT | Close the window, when no session is open | Quit, leave |
 | PLAY | Move forward in time at a speed | Run, start |
 | PAUSE | Hold on the current frame | Stop, halt |
@@ -569,6 +647,10 @@ Every label comes from this table, from the field names in section 7.8, from the
 | PASSPHRASE | The SRT key text. Always masked | Password, key |
 | CLIP | A sample peak at the clip level | Over. Never a file |
 | NOT SET | The file has no value | Unknown, N/A |
+| VALUE IN USE | The value that the picture has now | Player value, effective |
+| AUTO | The tag of the file, or the value that the player assumes | Default, off, none |
+| OVERRIDE | A value that the operator put over a color tag | Force, manual, custom |
+| CONTAINER, BITSTREAM | The two places of a color tag in a file | Wrapper, stream |
 | NOT IN HEADER | The header probe cannot give the value | N/A, unknown |
 | ASSUMED | The player selected the value | Guessed, default |
 | ANALYZED | The value comes from ANALYZE FILE | Exact, scanned, measured |
@@ -577,7 +659,7 @@ Every label comes from this table, from the field names in section 7.8, from the
 | KEY | The alpha shown as grey: white is opaque, black is transparent | Matte, mask |
 | PORTABLE | The settings are in a folder beside the app | Export, sync |
 | LUT, LOAD, CLEAR | LOAD reads a .cube file as the LUT. CLEAR takes the LUT off | Import, reset |
-| REPLACE | Put the LUT file in use into a slot of LOG TO 709, in place of what it holds | Save, overwrite, swap |
+| REPLACE | Put the LUT in use into a slot of LOG TO 709, in place of what it holds | Save, overwrite, swap |
 | CAPTIONS | The caption tracks of a file, and the setting that shows them | Subtitles, CC (alone) |
 | CUE | One timed caption | Subtitle, event, line |
 | SHOW | Make visible on the picture | Display, enable |
@@ -601,7 +683,7 @@ The design owner must settle these. Until then the build follows the "build as" 
 | Item | Gap | Build as |
 | --- | --- | --- |
 | OPEN with a session open | The mock shows one OPEN button | A two-choice menu, OPEN FILE and OPEN CAMERA |
-| MODE selector | Not in the live input bar of the mock | A third selector between VIDEO IN and AUDIO IN |
+| Live input bar | The mock shows VIDEO IN and AUDIO IN selectors | DEVICE, MODE and AUDIO IN fields that open the CAMERA panel |
 | ANALYZE FILE in progress | No progress, CANCEL or result layout | Progress and CANCEL replace the ANALYZE button in the FILE tab. Results are readout rows and one graph in the FILE tab |
 | Error text in the picture area | Not in the mock | Label style, centered, with the warning color and one line of reason |
 
@@ -612,7 +694,7 @@ A video track has alpha when the header probe gives a pixel format with an alpha
 - The CODEC cell of the fact strip shows the tag "ALPHA" (7.9).
 - The picture has no badge: the tag in the fact strip is the only sign of alpha, so nothing on the picture looks like a button.
 - The ALPHA VIEW switch shows in the top bar, at the right, before SETTINGS and FULLSCREEN. The name and the summary give up the width that it takes. It has three positions, FILL, KEY and SPLIT, and the chosen one is latched. A press on a position goes there. It is hidden for a track without alpha and for a picture with error text.
-- The A key goes to the next position from anywhere. It waits while the settings sheet or the drop overlay is open. Fullscreen hides the top bar, so there the A key shows a short notice that names the new view (`ALPHA VIEW: KEY`) for 2 s, centered just above the transport band.
+- The A key goes to the next position from anywhere. It waits while the settings panel or the drop overlay is open. Fullscreen hides the top bar, so there the A key shows a short notice that names the new view (`ALPHA VIEW: KEY`) for 2 s, centered just above the transport band.
 
 | View | Picture |
 | --- | --- |
@@ -626,7 +708,7 @@ mpv draws a track with alpha with the alpha kept (`background=none`, premultipli
 
 ### 7.16 Scopes
 
-The SCOPES tab (7.8) shows the scopes of the picture that the operator sees. The GUI is full, so scopes have no panel of their own. They are a drawer tab, and the same scopes can also show small over the picture (OVERLAY). The windowed overlay starts at the bottom left of the picture and floats in the same frame as the fullscreen one (section 6): the strip with grip dots, the drag, the corner snap with the glide, the resize grip, and HIDE. It stays inside the picture area: when the window or the drawer resizes, it keeps its corner and its size clamps. The windowed and the fullscreen overlay keep separate places and sizes, and neither is saved. The four names are toggles: any set can be on, and the last one on cannot be turned off. The tab splits its area among the scopes that are on: one fills it, two stack, three or four make a 2 x 2 grid in the order of the names (three leave the last cell empty). VECTOR keeps its square plot, centered in its cell. The overlay shows the same set side by side in one strip; its default width grows with the count. OVERLAY, or the S key with no other modifier and no text field in use, turns the overlay on and off. The overlay is hidden in the Empty state, over an error in the picture area, and while the drop overlay or the settings panel is open. The choice of scopes and the overlay are not saved.
+The SCOPES tab (7.8) shows the scopes of the picture that the operator sees. The GUI is full, so scopes have no panel of their own. They are a drawer tab, and the same scopes can also show small over the picture (OVERLAY). The windowed overlay starts at the bottom left of the picture and floats in the same frame as the fullscreen one (section 6): the strip with grip dots, the drag, the corner snap with the glide, the resize grip, and HIDE. It stays inside the picture area: when the window or the drawer resizes, it keeps its corner and its size clamps. The windowed and the fullscreen overlay keep separate places and sizes, and neither is saved. The four names are toggles: any set can be on, and the last one on cannot be turned off. The tab splits its area among the scopes that are on: one fills it, two stack, three or four make a 2 x 2 grid in the order of the names (three leave the last cell empty). VECTOR keeps its square plot, centered in its cell. The overlay shows the same set side by side in one strip, also a scope that left the tab; its default width grows with the count. OVERLAY, or the S key with no other modifier and no text field in use, turns the overlay on and off. The overlay is hidden in the Empty state, over an error in the picture area, and while the drop overlay or the settings panel is open. The choice of scopes and the overlay are not saved.
 
 | Scope | What it shows |
 | --- | --- |
@@ -635,9 +717,10 @@ The SCOPES tab (7.8) shows the scopes of the picture that the operator sees. The
 | VECTOR | Cb against Cr. Boxes mark the six color targets (R, YL, G, CY, B, MG) at 75% and 100%. A line marks the skin tone line at 123 degrees from +Cb |
 | HISTOGRAM | Four strips: LUMA, R, G and B, with a code value axis under them |
 
-- The scopes read the frame as displayed, so the color transform of ticket 104 (a LUT) is in the data. Luma and Cb, Cr use the matrix from the probe (BT.601, BT.709 or BT.2020; BT.709 when the tag is not set). The code value scale uses the range from the probe: for limited range, 0 IRE is code 16 and 100 IRE is code 235; for full range, 0 and 255.
+- The scopes read the frame as displayed, so the color transform of ticket 104 (a LUT) is in the data. Luma and Cb, Cr use the matrix in use (7.8): an override, else the value that the player reads the picture with, else the tag. They know BT.601, BT.709 and BT.2020, and any other matrix counts as BT.709. The code value scale uses the range in use: for limited range, 0 IRE is code 16 and 100 IRE is code 235; for full range, 0 and 255.
 - The player gives a frame that is reduced to at most 480 x 270 before it is binned, so the cost is the same at HD and at 4K. Every scope that is on bins that one reduced frame.
-- No scope work runs while no scope is on screen, docked or floating. `Output::scopes_wanted` tells `app` when it must read a frame, and a hidden scope does not read one.
+- A scope can leave the tab (7.2). In its own place it shows whether its name is on or off, with the COLOR / MONO mode of the tab. The tab then lays out the scopes that stayed.
+- Only the scopes on screen are binned, each once, from one read of the frame: those of the tab while it shows, those in places of their own, and those of the overlay. With none, no frame is read. `Output::scope_kinds` tells `app` which.
 - The plot area of every scope is a dark well in both themes, as on a hardware scope. The frame around it follows the theme.
 - A COLOR / MONO segment in the SCOPES tab picks the trace of every scope. MONO is grey. COLOR: a WAVEFORM point takes the mean color of the picture pixels in its bin, at the bin's brightness; PARADE traces R, G and B in red, green and blue; a VECTOR point takes the hue of its Cb, Cr angle; HISTOGRAM fills R, G and B in their color and LUMA in grey. The trace colors are picture colors, not the status colors, so a red or yellow trace is not a warning. The mode starts at MONO and is not saved.
 
@@ -681,6 +764,25 @@ A list of the cues of the selected caption track, in time order, with a vertical
 - **Reading.** A sidecar is a small text file and is read when the tab shows. A track inside the file needs a read of the whole file, so it is a job (section 8) that starts only on an operator action: a press on the CAPTIONS tab or the CC tag, or a track pick while the tab shows. A file that opens while the tab already shows gets the button READ CAPTIONS, because open runs the header probe only. The job shows READING CAPTIONS with CANCEL, which goes back to READ CAPTIONS. A pick of another track cancels it too, and it dies with close. Its result is kept until close. A failed read shows CANNOT READ CAPTIONS with the tool's last error line, and a new press on the tab reads again.
 - **States with no list.** NO CAPTIONS, with OPEN CAPTION FILE; BITMAP CAPTIONS HAVE NO TEXT (DVD, PGS, DVB); NO LIST FOR EMBEDDED CAPTIONS (608 and 708 in the video frames are known only as they play); NOT SUPPORTED; NO CUES; NO CAPTIONS IN LIVE MODE.
 
+### 7.20 View aids
+
+FALSE COLOR and PEAKING change only the picture that the window shows. The meters, the scopes, the facts and the file do not change. Both are off at each start and are not saved. Their buttons are in the SCOPES tab, and E and P work in the window and in fullscreen.
+
+Both read the picture as displayed, with its LUT and after tone mapping, as the scopes do (7.16). So a level on the picture is the level on the waveform, and the bands judge the picture that the operator sees. With a log picture, load its LUT first: without it the levels are those of the log signal. IRE is the luma of the displayed full-range RGB, with the matrix in use, as in the scopes. The range in use is already applied: 0 IRE is black for limited and full range.
+
+FALSE COLOR shows the picture in grey and paints these bands. A legend at the top of the video names them.
+
+| Band | IRE |
+| --- | --- |
+| CRUSHED | 0 to 2.5 |
+| NEAR BLACK | 2.5 to 10 |
+| MID GRAY | 38 to 44 |
+| SKIN | 52 to 60 |
+| NEAR CLIPPED | 90 to 99 |
+| CLIPPED | 99 and more |
+
+PEAKING marks a pixel whose luma differs from a neighbor by more than the limit of the sensitivity: LOW 20%, MID 12%, HIGH 6% of full range. When the picture shows larger than its own size, the neighbor is one source pixel away, so zoom does not remove the marks. When it shows smaller, the neighbor is the next screen pixel, so zoom in to judge fine focus. Its color is RED, GREEN, BLUE or YELLOW. MID and RED are the start values.
+
 ## 8. Jobs
 
 A job reads the whole file, or with ANALYZE RANGE only IN to OUT. ANALYZE FILE or ANALYZE RANGE in the FILE tab starts both jobs. They show one progress value as a percentage of file duration, CANCEL ends both, and close kills both. A job runs as a child process at low priority. Its results stay until close.
@@ -719,9 +821,11 @@ Normal is grey. This table is the complete list of states that have amber or red
 | Level above true-peak limit | Caution | No | Amber bar segment, true peak cell | True peak above -1 dBTP (setting) | When level falls |
 | TRUE PEAK | Warning | Yes | True peak cell | True peak above 0.0 dBTP | RESET |
 | COLOR ASSUMED | Caution | Yes | NOT SET and ASSUMED in the COLOR tab, ASSUMED tag in the fact strip | A color tag is absent or "unspecified" | Never |
-| HDR · TONE-MAPPED | Caution | No | Fact strip tag, COLOR tab | PQ or HLG transfer | Never |
+| COLOR TAG CONFLICT | Caution | Yes | CONFLICT with both values in the COLOR tab, CONFLICT tag in the fact strip | The container and the bitstream state different primaries, transfer, matrix or range (4.1) | Next open |
+| COLOR OVERRIDE | Caution | Yes | OVERRIDE in the COLOR tab, OVERRIDE tag with an X in the fact strip | The operator put a value over a color tag | AUTO, the X, or next open |
+| HDR · TONE-MAPPED | Caution | No | Fact strip tag, COLOR tab | PQ or HLG transfer in use | Never |
 | FRAMES MISSING IN FILE | Caution | Yes | VIDEO tab count, fault marks, sidebar entry with the count of frames | The packet scan of ANALYZE finds a gap in the video times of a CFR track above 1.5 times the usual frame interval, whole frames long. Each gap is an event at the time of its first missing frame. The end of the media is a gap too when the header has a frame count for the video track (MP4, MOV and AVI; not Matroska or MXF), and both this count and the duration of the track say that frames must follow, as in a file that was cut in a copy. ANALYZE of a range does not check the end | Next open. RESET keeps it, because it is a fact of the file |
-| PLAYER DROPPED FRAMES | Info (grey) | Yes | VIDEO tab count, sidebar entry with a caution line in `status-warn`. When plain play at 1x stayed more than 2 % below the file's frame rate for 1 s, the line is DECODE IS SLOW with the lowest measured rate and the file's rate (for example DECODE IS SLOW: 46.0 OF 59.94 fps), kept until the next file. Otherwise the line is TURN ON HARDWARE DECODE, only while the HARDWARE DECODE setting is off (a codec with no hardware decoder or a track with alpha decodes in software with the setting on, and then there is no hint). The rate is mpv's estimated display rate | mpv drops frames or the decoder drops them while the file plays | RESET |
+| PLAYER DROPPED FRAMES | Info (grey) | Yes | VIDEO tab count, sidebar entry with a caution line in `status-warn`. When plain play at 1x stayed more than 2 % below the file's frame rate for 1 s, the line is DECODE IS SLOW with the lowest measured rate and the file's rate (for example DECODE IS SLOW: 46.0 OF 59.94 fps), kept until the next file. Otherwise the line is TURN ON HARDWARE DECODE, only while the HARDWARE DECODE setting is off (a codec with no hardware decoder or a track with alpha decodes in software with the setting on, and then there is no hint). The rate is mpv's estimated display rate | mpv drops frames or the decoder drops them while the file plays, or an NDI picture does not reach mpv (5.7) | RESET |
 | VFR LIKELY, VFR | Caution | No | VIDEO tab, tag in the fact strip | Header rates differ, or packet scan result | Never |
 | DECODE ERROR | Warning | Yes | Fault marks | A decoder reports a damaged picture or damaged sound. Pictures that cannot be decoded because the play or a seek starts between keyframes do not count, and hardware decode that does not start does not count. The time is the playhead. An error during a seek that ends before its target, as past the end of a cut file, has the time of the frame that shows | Next open |
 | ALPHA NOT DECODED | Caution | Yes | Sidebar entry; the picture shows opaque, with no ALPHA VIEW switch | The header probe finds an alpha plane, and the decoder gives a picture format with none | Next open |
@@ -741,7 +845,7 @@ The "~" mark on an approximate frame number is grey. It is not a fault.
 
 ### Caution values
 
-A word that stands in place of a value, or that says the player supplied or doubts the value, shows in the caution color (`status-warn`) in the fact strip, the tabs and the readout caption. The words are NOT SET, NOT IN HEADER, STATS NOT AVAILABLE, TIMECODE NOT SET, ASSUMED, VFR LIKELY, VFR, TONE-MAPPED TO SDR, HDR · TONE-MAPPED, and for captions NO CUES, NOT SUPPORTED, UNDEFINED and UNKNOWN CODE. One function in `crates/ui/src/caution.rs` holds the list. NONE, NO AUDIO, real values, the "~" mark and "--" in live mode or the Empty state keep their normal color. A caution value adds no entry to the alarm sidebar; only the states in the table above do.
+A word that stands in place of a value, or that says the player supplied or doubts the value, shows in the caution color (`status-warn`) in the fact strip, the tabs and the readout caption. The words are NOT SET, NOT IN HEADER, STATS NOT AVAILABLE, TIMECODE NOT SET, ASSUMED, CONFLICT, OVERRIDE, VFR LIKELY, VFR, TONE-MAPPED TO SDR, HDR · TONE-MAPPED, and for captions NO CUES, NOT SUPPORTED, UNDEFINED and UNKNOWN CODE. One function in `crates/ui/src/caution.rs` holds the list. NONE, NO AUDIO, real values, the "~" mark and "--" in live mode or the Empty state keep their normal color. A caution value adds no entry to the alarm sidebar; only the states in the table above do.
 
 ### 9.1 Fault events
 
@@ -759,9 +863,9 @@ A file or live input with no audio is not a fault. The meter area shows the grey
 
 A read error during playback puts the session in Failed and runs the release steps, so the file handle is free even after an error. mpv takes a read error as the end of the file. So when a forward play stops or wraps before its end, or mpv reports a read fault, AnyPlay reads up to 16 MiB of the file from the place where play stopped, on its own thread. An error gives CANNOT READ FILE. A file that reads stays open: it is cut or damaged.
 
-### 9.1 Crash log
+### 9.2 Crash log
 
-A crash shows nothing in the window: the process is gone. It leaves files that the operator can send with the report. The settings sheet has no control for this.
+A crash shows nothing in the window: the process is gone. It leaves files that the operator can send with the report. The settings panel has no control for this.
 
 | OS | Folder |
 | --- | --- |
@@ -770,7 +874,7 @@ A crash shows nothing in the window: the process is gone. It leaves files that t
 
 - A Rust panic writes `crash-<time>-<pid>-<n>.log`: the message, the source location, a backtrace, the AnyPlay version, the OS and architecture, the thread and the name of the open file.
 - On Windows, a native crash (for example in FFmpeg or libmpv code) writes a minidump `crash-<...>.dmp` and a `.log` with the exception code, the same header and the dump's name. The handler runs in the process (`SetUnhandledExceptionFilter` and `MiniDumpWriteDump`); it starts no child process. macOS writes its own `.ips` report for a native crash.
-- Each mpv core writes `mpv-<pid>.log` to the same folder, at level `v` or more. A clean close deletes it, so the file is only there after a crash. An RTSP or RTMP stream writes no such file, because the log would hold the address of the stream.
+- Each mpv core writes `mpv-<pid>-<n>.log` to the same folder, with its own number `n`, at level `v` or more. A clean close deletes it, so the file is only there after a crash. An RTSP or RTMP stream writes no such file, because the log would hold the address of the stream.
 - The folder keeps the newest 10 `.log` files and the newest 10 `.dmp` files and deletes older ones.
 
 ## 10. Resource lifecycle
@@ -778,10 +882,11 @@ A crash shows nothing in the window: the process is gone. It leaves files that t
 ### 10.1 What a session owns
 
 - one mpv core and its render context
-- one tap pipe and one reader thread
+- the textures of the picture ring, only during a backward play that uses it (7.12)
+- the loopback UDP sockets of the audio tap, each with a reader thread
 - for an SRT stream, one receiver thread and its socket
 - zero to two job child processes
-- the header probe child process, for at most 5 seconds
+- the header probe child process, then the read of the color tags (4.1), each for at most 5 seconds
 - probe results and job results in memory
 
 ### 10.2 Release steps
@@ -790,8 +895,8 @@ Close, open-over, window close, device loss and read error all run the same step
 
 1. Kill every child process of the session and wait for each to exit.
 2. Tell mpv to stop. Free the render context on the GL thread.
-3. Destroy the mpv core. This closes the file handles and the write end of the tap pipe.
-4. The reader thread sees end of stream and ends. Remove the pipe.
+3. Destroy the mpv core. This closes the file handles and ends the tap.
+4. Stop the reader threads of the tap and close their sockets.
 5. Drop probe and job results.
 
 The UI shows the Empty state as soon as step 1 starts. Steps 3 and 4 run on a release thread so that a slow share cannot freeze the window. The SRT receiver of a stream is told to stop before step 2, and its thread is joined on the release thread, because a connect can take 3 s. The header read of a photo and the read check of section 9.1 cannot be stopped, so they end on their own threads, and the window does not wait for them. At window close, the process waits up to 2 seconds for these threads, then exits.
@@ -810,7 +915,7 @@ The test `release_loop` (ticket 049) checks every row except the crash row, whic
 
 ## 11. Performance budgets
 
-Reference machine: an M-series MacBook, local SSD. `cargo xtask bench` measures these (ticket 050). Windows numbers come from CI runners and are recorded, not gated.
+Reference machine: an M-series MacBook, local SSD. `cargo xtask bench` measures these on that machine (ticket 050), except the rows that name a test or a check by hand, and three more. The header probe has the long test `header_probe_large_file`. The meter delay has `tap_alignment_under_50ms`, which needs an audio device. The 150 ms of the 1080p H.264 scrub has no measurement yet. No CI job runs `bench`. CI runs the long tests and the package size check, on macOS and Windows.
 
 | Item | Budget |
 | --- | --- |
@@ -829,7 +934,8 @@ Reference machine: an M-series MacBook, local SSD. `cargo xtask bench` measures 
 | Scrub drag, UHD H.264, one keyframe in 250 frames, SPEED | No gap above 2.5 s in a 2 s drag. `cargo xtask bench` row "Scrub drag, UHD long GOP, worst gap" |
 | Backward play, 1x, 2x and 4x, 30-frame GOP | Over 10 new pictures a second, no gap above 500 ms. `backward_play_frame_interval_is_even` |
 | Backward play, 1x, UHD all-intra (ProRes 422 Proxy) | At least the file rate. `backward_play_rate_all_intra` |
-| Backward play, 1x, HD H.264, one keyframe in 250 frames | At least 24 pictures a second. UHD is recorded. `backward_play_rate_long_gop` |
+| Backward play, 1x, HD H.264, one keyframe in 250 frames | At least 24 pictures a second on the reference Mac, in `cargo xtask bench`. UHD is recorded. `backward_play_rate_long_gop` |
+| Kept pictures of a backward play | 384 MiB of video memory, 0 after it ends. `the_ring_frees_its_textures_when_it_ends` |
 | Scrub, UHD ProRes 422 Proxy, SPEED | Worst of 200 steps under 200 ms. The figure is a first estimate: set it from the first run on the reference machine |
 | Meter delay against sound | Under 50 ms |
 | Live latency, camera to screen | 150 ms, target 100 ms, with or without a paired audio input. `cargo xtask bench` measures it with a stand-in camera that starts 500 ms before the first draw. The camera pointed at a stopwatch is a check by hand |
@@ -846,13 +952,15 @@ UHD 60 fps 10-bit HEVC with software decode can drop frames on the reference mac
 
 - AnyPlay honours the colour tags of the file.
 - If a tag is not set, mpv selects a value by its own rules (from resolution), and the COLOR tab shows that value with ASSUMED.
+- If the container and the bitstream disagree, the decoder decides, and the COLOR tab shows both values and the one in use.
+- The operator can put a value over each tag for the open source (7.8). It is a caution while it is in use.
 - The display ICC profile is not applied. There is no setting for it.
 - HDR (PQ or HLG) is tone-mapped to SDR, with the "HDR · TONE-MAPPED" tag in the COLOR cell of the fact strip. HDR output to an HDR display is out of scope.
 - The picture is never stretched. Non-square pixels follow the aspect in the file.
 
 ## 13. Packaging
 
-- macOS: `AnyPlay.app` with the binary, libmpv, the shared FFmpeg libraries, `ffprobe` and `ffmpeg` in the bundle. `Info.plist` has `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`. The build signs the bundle ad hoc.
+- macOS: `AnyPlay.app` with the binary, libmpv, the shared FFmpeg libraries, `ffprobe` and `ffmpeg` in the bundle. `Info.plist` has `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, `NSLocalNetworkUsageDescription` and `NSBonjourServices` (`_ndi._tcp`). The build signs the bundle ad hoc.
 - Windows: a zip with one folder that holds only `AnyPlay.exe`, `runtime\`, `licenses\` and `docs\`. `runtime\` has `libmpv-2.dll`, the shared FFmpeg DLLs, `ffprobe.exe` and `ffmpeg.exe`; `licenses\` has the license texts, the third-party notices and `SOURCES.txt`.
 - The Windows exe delay-loads `libmpv-2.dll`. Before the first libmpv call it adds `runtime\` to the DLL search and loads libmpv from there, so the FFmpeg DLLs resolve from the same folder. If a file is missing or does not load, AnyPlay shows a box that names the file and stops.
 - AnyPlay finds `ffprobe` (and `ffmpeg` beside it) in this order: the setting, `ANYPLAY_FFPROBE`, `runtime\` beside the exe, beside the exe, `target/deps` of a dev checkout, `PATH`.
@@ -864,7 +972,7 @@ UHD 60 fps 10-bit HEVC with software decode can drop frames on the reference mac
 
 ### 13.1 Where the settings live
 
-AnyPlay keeps one settings file, `settings.json`, and a `LUTs` folder beside it. It looks for their folder in this order (ADR 0014):
+AnyPlay keeps one settings file, `settings.json`, and a `LUTs` folder beside it. It looks for their folder in this order (ADR 0015):
 
 1. `ANYPLAY_CONFIG_DIR`, for tests.
 2. A folder named `AnyPlay Data` beside the app (beside `AnyPlay.app` on macOS, beside `AnyPlay.exe` on Windows), or one folder up from there. The operator makes this folder, by hand or with MAKE PORTABLE (section 7.12); AnyPlay never makes it without a press. With it, a copy of AnyPlay on a USB drive or a share keeps its own settings and LUTs. On macOS the app must not be translocated, so step 2 of the packaged-app check (remove the quarantine flag) comes first.
@@ -884,6 +992,8 @@ A damaged file gives the defaults. Before the next save, AnyPlay renames it to `
 
 A LUT slot (7.12) that holds a file directly in the `LUTs` folder is saved by file name, so it works when the drive letter or the mount changes. Any other file is saved by its full path. The slots go with the file, so a slot with a full path works only on a computer that has a file there.
 
+`lut_slots` holds the files. A slot that holds the factory LUT of another slot is null there and has its name in `lut_slot_builtins`, so an older version keeps that key and shows the slot's own factory LUT. A file in `lut_slots` wins over `lut_slot_builtins`.
+
 The crash logs stay in the OS folder of section 9 in every case. The settings file is the only saved state; there is no settings editor besides the SETTINGS panel.
 
 ## 14. Test evidence
@@ -894,24 +1004,25 @@ The crash logs stay in the OS folder of section 9 in every case. The settings fi
 | UI | egui_kittest tests for each region, the drop overlay, the fault strip, the label word check, the theme against DESIGN.md | Fast group, macOS and Windows CI |
 | Media | Header probe, jobs, player and tap against generated media. Loudness and true peak within 0.1 of ffmpeg's ebur128 values. Sine levels within 0.1 dB | Long group, macOS and Windows CI, with no window |
 | Release | `release_loop`, 50 cycles | Long group, macOS and Windows CI |
+| Backward play | The gate on a stand-in with a clock and a decode speed that the test sets. Frame order and frame numbers of the picture ring on a real core | Fast group, and long group on macOS and Windows CI |
+| Backward play, the app's own paint | Each kept picture against an exact seek with the LUT, captions, view aids, scopes and alpha. The speed on real hardware is a check by hand, `backward_play_by_hand` | Long group on macOS CI. By hand on the Mac |
 | Window | Real window with the mpv picture, drop, keys | macOS, by `cargo xtask bench` and by hand. CI runs it on macOS if the runner gives a GL context |
 | Packaged app | Camera and microphone permission, launch from Finder, size | By hand on macOS (ticket 054) |
 | Windows package | Folder layout, every import resolves, `--version` and the bundled ffprobe from another path with a clean `PATH`, the start box when `runtime\` is gone, MSI install, upgrade and uninstall for the current user | Long group, Windows CI. The step that opens a picture reports a skip on a runner with no GL context |
 
-Windows statement: the dev machine is a Mac. CI is the only Windows evidence, and CI runners have no GPU and no camera. On Windows, the logic, the player without a window, the release loop and the package (zip and MSI) are tested. The window, the mpv picture in the GL context, drag and drop, the named pipe under a real audio device, and cameras are unverified until a person runs the checklist in `docs/VERIFICATION.md` on a Windows PC.
+Windows statement: the dev machine is a Mac. CI is the only Windows evidence, and CI runners have no GPU and no camera. On Windows, the logic, the player without a window, the release loop and the package (zip and MSI) are tested. The window, the mpv picture in the GL context, drag and drop, the meters with a real audio device, and cameras are unverified until a person runs the checklist in `docs/VERIFICATION.md` on a Windows PC.
 
 Test media is generated by `cargo xtask gen-media` and is not in git (ADR 0010). The set: a sine at a known dBFS, 16 mono tracks with one silent, clipped audio, a 5.1 track, files with missing colour tags and with wrong colour tags, a VFR file, AVI, ProRes, 10-bit HEVC with HDR side data, MXF, drop-frame timecode, and a truncated file.
 
 ## 15. Out of scope for v1
 
 - Pass or fail presets (v1.1). v1 shows values and the operator judges.
-- A warning when container and bitstream colour tags differ, and manual override of matrix and range (v1.1).
 - In, out, take and star metadata editing (v1.1, not designed).
 - A Linux package, and cameras and hardware decode on Linux. The Linux build is experimental (section 2).
 - Code signing, notarisation, a macOS installer, auto-update. The Windows MSI is in v1 and is not signed.
 - Playlists.
 - Vendor binary metadata.
-- HDR output, waveform monitor, vectorscope, histogram.
+- HDR output.
 - Codecs outside section 2 (AV1, MPEG-2 and others).
 - Image sequences.
 - Network streams other than SRT, RTSP, RTMP and RTMPS (for example HLS and DASH; NDI is section 5.7), and RTSP or RTMP sign-in other than a user and password in the URL.
@@ -929,7 +1040,7 @@ Each line gives the assumption that the spec uses until someone answers.
 4. Windows tester. Unknown. Until someone is named, the Windows GUI is unverified and the release notes must say so.
 5. Distribution. Assumed: a zip on the internal file share (and an MSI beside the Windows zip), no signing. macOS Gatekeeper will block a downloaded ad-hoc app until the operator clears the quarantine flag, and Windows SmartScreen can warn about the unsigned MSI and exe. The verification checklist gives the steps. Is that acceptable for operators?
 6. Play on open. Assumed: off, so that a file never makes sound before the operator presses PLAY.
-7. Settings location. Answered: the OS config folder, or `AnyPlay Data` beside the app or one folder up when the operator makes it (section 13.1, ADR 0014). Crash logs stay in the OS folder.
+7. Settings location. Answered: the OS config folder, or `AnyPlay Data` beside the app or one folder up when the operator makes it (section 13.1, ADR 0015). Crash logs stay in the OS folder.
 8. STE review. Assumed: the label table in section 7.13 is enough for the build, and one person checks it against the ASD-STE100 dictionary before release. Who?
 9. Design gaps. Section 7.14 lists seven places where this spec needs something that DESIGN.md and the mock do not show or define differently. Assumed: the "build as" column.
 10. More than one file in a drop. Assumed: the first file opens and the others are ignored with a message.

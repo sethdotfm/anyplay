@@ -41,6 +41,7 @@ fn webcam() -> Devices {
                 width: 1280,
                 height: 720,
                 fps: 30.0,
+                format: None,
             }],
         }],
         audio_inputs: vec![AudioInput {
@@ -49,6 +50,7 @@ fn webcam() -> Devices {
         }],
         camera_permission: Permission::Granted,
         audio_permission: Permission::Granted,
+        busy: Vec::new(),
     }
 }
 
@@ -94,6 +96,7 @@ fn aja_modes_are_the_cards_modes_sorted_like_cameras() {
         width: 640,
         height: 480,
         fps: 30.0,
+        format: None,
     };
     assert_eq!(aja::mode_id(&card, absent), None);
 }

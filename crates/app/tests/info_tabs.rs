@@ -101,6 +101,7 @@ fn scan(kind: FrameRateType) -> PacketScan {
             cues: None,
         }],
         bad_lines: 0,
+        mean_bps: Some(5.2e6),
     }
 }
 
@@ -188,6 +189,28 @@ fn file_tab_gives_the_measured_bit_rate_and_keyframes() {
     // The header gives no rate, so the strip shows the measured mean.
     let (rate, _) = cell(&info::fact_strip(&facts), FactId::BitRate);
     assert_eq!(rate, "5.2 Mb/s");
+}
+
+#[test]
+fn the_measured_bit_rate_of_the_strip_is_the_one_of_the_file() {
+    let (media, mut scan) = (video(""), scan(FrameRateType::Constant));
+    let mut sound = scan.tracks[0].clone();
+    sound.stream_index = 1;
+    sound.bitrate = Some(BitrateStats {
+        min_bps: 1.5e6,
+        mean_bps: 1.5e6,
+        max_bps: 1.5e6,
+    });
+    scan.tracks.push(sound);
+    // The sound is shorter than the picture, so the file has less than the sum.
+    scan.mean_bps = Some(5.4e6);
+    let facts = Facts {
+        media: Some(&media),
+        scan: Some(&scan),
+        ..Facts::default()
+    };
+    let (rate, _) = cell(&info::fact_strip(&facts), FactId::BitRate);
+    assert_eq!(rate, "5.4 Mb/s");
 }
 
 #[test]
@@ -418,13 +441,13 @@ fn color_tab_gives_the_hdr_side_data_of_the_header() {
         probe_failed: true,
         ..Facts::default()
     });
-    assert_eq!(failed.color.rows.len(), 4);
+    assert_eq!(failed.color.tags.len(), 4);
     assert!(
         failed
             .color
-            .rows
+            .tags
             .iter()
-            .all(|r| r.value == Field::NotInHeader)
+            .all(|r| r.file == Field::NotInHeader)
     );
 }
 

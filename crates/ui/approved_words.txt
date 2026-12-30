@@ -19,6 +19,7 @@ analyze
 analyzed
 and
 anyplay
+applied
 applies
 aperture
 app
@@ -29,11 +30,13 @@ aspect
 assumed
 at
 audio
+auto
 available
 background
 band
 bars
 bff
+bitstream
 blackmagic
 black
 bottom
@@ -97,6 +100,7 @@ end
 error
 exit
 failed
+fault
 field
 file
 fill
@@ -197,6 +201,7 @@ order
 out
 outline
 output
+override
 packet
 passphrase
 pc
@@ -436,6 +441,7 @@ escape
 low
 high
 smooth
+shown
 shows
 decoded
 # File error help lines (SPEC 9)
@@ -481,7 +487,6 @@ reading
 # Workspace: move, dock, float and hide the units
 workspace
 alarms
-timeline
 dock
 float
 room
@@ -490,3 +495,35 @@ restore
 defaults
 # HELP
 help
+playback
+application
+factory
+luts
+select
+false
+peaking
+e
+p
+crushed
+near
+mid
+clipped
+red
+green
+blue
+by
+another
+card
+yet
+listed
+was
+yuv
+uyvy
+yuyv
+yvyu
+rgb
+bgra
+argb
+bgr
+apply
+x

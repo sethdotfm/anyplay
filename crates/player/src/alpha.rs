@@ -82,18 +82,13 @@ fn header(modern: bool, vertex: bool) -> &'static str {
     }
 }
 
-pub struct AlphaPass {
-    program: glow::NativeProgram,
+/// A fragment shader over one quad that fills the viewport. The alpha pass and the view aids
+/// draw with it.
+pub(crate) struct Quad {
+    pub(crate) program: glow::NativeProgram,
     vbo: glow::NativeBuffer,
     /// A core profile draws nothing without a bound vertex array.
     vao: Option<glow::NativeVertexArray>,
-    pos: u32,
-    u_tex: Option<glow::NativeUniformLocation>,
-    u_mode: Option<glow::NativeUniformLocation>,
-    u_light: Option<glow::NativeUniformLocation>,
-    u_dark: Option<glow::NativeUniformLocation>,
-    u_size: Option<glow::NativeUniformLocation>,
-    u_origin: Option<glow::NativeUniformLocation>,
 }
 
 unsafe fn compile(gl: &glow::Context, kind: u32, src: &str) -> Result<glow::NativeShader, String> {
@@ -107,14 +102,14 @@ unsafe fn compile(gl: &glow::Context, kind: u32, src: &str) -> Result<glow::Nati
         } else {
             let log = gl.get_shader_info_log(shader);
             gl.delete_shader(shader);
-            Err(format!("alpha pass shader: {log}"))
+            Err(format!("shader: {log}"))
         }
     }
 }
 
-impl AlphaPass {
+impl Quad {
     /// Compiles the program. The GL context must be current.
-    pub fn new(gl: &glow::Context) -> Result<Self, String> {
+    pub(crate) fn new(gl: &glow::Context, fragment: &str) -> Result<Self, String> {
         let v = gl.version();
         let modern = !v.is_embedded && (v.major, v.minor) >= (3, 2);
         // SAFETY: GL calls with the context current, as the caller promises.
@@ -127,7 +122,7 @@ impl AlphaPass {
             let fs = match compile(
                 gl,
                 glow::FRAGMENT_SHADER,
-                &format!("{}{FRAGMENT}", header(modern, false)),
+                &format!("{}{fragment}", header(modern, false)),
             ) {
                 Ok(fs) => fs,
                 Err(e) => {
@@ -147,7 +142,7 @@ impl AlphaPass {
             if !gl.get_program_link_status(program) {
                 let log = gl.get_program_info_log(program);
                 gl.delete_program(program);
-                return Err(format!("alpha pass link: {log}"));
+                return Err(format!("shader link: {log}"));
             }
             let quad: [f32; 8] = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
             let bytes: Vec<u8> = quad.iter().flat_map(|f| f.to_ne_bytes()).collect();
@@ -160,20 +155,90 @@ impl AlphaPass {
             } else {
                 None
             };
-            let u = |name: &str| gl.get_uniform_location(program, name);
-            Ok(AlphaPass {
-                program,
-                vbo,
-                vao,
-                pos: 0,
-                u_tex: u("u_tex"),
-                u_mode: u("u_mode"),
-                u_light: u("u_light"),
-                u_dark: u("u_dark"),
-                u_size: u("u_size"),
-                u_origin: u("u_origin"),
-            })
+            Ok(Quad { program, vbo, vao })
         }
+    }
+
+    /// Binds `tex` to unit 0 and the program, ready for the uniforms. Blending is off.
+    ///
+    /// # Safety
+    /// The context of `new` is current.
+    pub(crate) unsafe fn use_on(&self, gl: &glow::Context, tex: glow::NativeTexture, filter: u32) {
+        // SAFETY: as the caller promises.
+        unsafe {
+            gl.disable(glow::BLEND);
+            gl.use_program(Some(self.program));
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            // Clamp, so the edge does not wrap.
+            for (k, v) in [
+                (glow::TEXTURE_MIN_FILTER, filter),
+                (glow::TEXTURE_MAG_FILTER, filter),
+                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+            ] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
+            }
+        }
+    }
+
+    /// Draws the quad and leaves no program bound.
+    ///
+    /// # Safety
+    /// As `use_on`, which comes first.
+    pub(crate) unsafe fn draw(&self, gl: &glow::Context) {
+        // SAFETY: as the caller promises, on objects this pass made.
+        unsafe {
+            gl.bind_vertex_array(self.vao);
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
+            gl.enable_vertex_attrib_array(0);
+            gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, 8, 0);
+            gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            gl.disable_vertex_attrib_array(0);
+            gl.bind_buffer(glow::ARRAY_BUFFER, None);
+            gl.bind_vertex_array(None);
+            gl.use_program(None);
+        }
+    }
+
+    /// Frees the GL objects, with the context current.
+    pub(crate) fn free(self, gl: &glow::Context) {
+        // SAFETY: as in `draw`.
+        unsafe {
+            gl.delete_program(self.program);
+            gl.delete_buffer(self.vbo);
+            if let Some(vao) = self.vao {
+                gl.delete_vertex_array(vao);
+            }
+        }
+    }
+}
+
+pub struct AlphaPass {
+    quad: Quad,
+    u_tex: Option<glow::NativeUniformLocation>,
+    u_mode: Option<glow::NativeUniformLocation>,
+    u_light: Option<glow::NativeUniformLocation>,
+    u_dark: Option<glow::NativeUniformLocation>,
+    u_size: Option<glow::NativeUniformLocation>,
+    u_origin: Option<glow::NativeUniformLocation>,
+}
+
+impl AlphaPass {
+    /// Compiles the program. The GL context must be current.
+    pub fn new(gl: &glow::Context) -> Result<Self, String> {
+        let quad = Quad::new(gl, FRAGMENT).map_err(|e| format!("alpha pass {e}"))?;
+        // SAFETY: GL calls with the context current, as the caller promises.
+        let u = |name: &str| unsafe { gl.get_uniform_location(quad.program, name) };
+        Ok(AlphaPass {
+            u_tex: u("u_tex"),
+            u_mode: u("u_mode"),
+            u_light: u("u_light"),
+            u_dark: u("u_dark"),
+            u_size: u("u_size"),
+            u_origin: u("u_origin"),
+            quad,
+        })
     }
 
     /// Draws `tex` into `dst` (x, y from the bottom, width, height in pixels) of the bound draw
@@ -189,47 +254,21 @@ impl AlphaPass {
         // SAFETY: GL calls with the context current, on objects this pass made.
         unsafe {
             gl.viewport(x, y, w, h);
-            gl.disable(glow::BLEND);
-            gl.use_program(Some(self.program));
-            gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
-            // Linear for the half-size split view; clamp so the edge does not wrap.
-            for (k, v) in [
-                (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
-                (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
-                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
-                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
-            ] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
-            }
+            // Linear for the half-size split view.
+            self.quad.use_on(gl, tex, glow::LINEAR);
             gl.uniform_1_i32(self.u_tex.as_ref(), 0);
             gl.uniform_1_f32(self.u_mode.as_ref(), mode);
             gl.uniform_3_f32_slice(self.u_light.as_ref(), &light);
             gl.uniform_3_f32_slice(self.u_dark.as_ref(), &dark);
             gl.uniform_1_f32(self.u_size.as_ref(), size);
             gl.uniform_2_f32(self.u_origin.as_ref(), x as f32, y as f32);
-            gl.bind_vertex_array(self.vao);
-            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
-            gl.enable_vertex_attrib_array(self.pos);
-            gl.vertex_attrib_pointer_f32(self.pos, 2, glow::FLOAT, false, 8, 0);
-            gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
-            gl.disable_vertex_attrib_array(self.pos);
-            gl.bind_buffer(glow::ARRAY_BUFFER, None);
-            gl.bind_vertex_array(None);
-            gl.use_program(None);
+            self.quad.draw(gl);
         }
     }
 
     /// Frees the GL objects, with the context current.
     pub fn free(self, gl: &glow::Context) {
-        // SAFETY: as in `draw`.
-        unsafe {
-            gl.delete_program(self.program);
-            gl.delete_buffer(self.vbo);
-            if let Some(vao) = self.vao {
-                gl.delete_vertex_array(vao);
-            }
-        }
+        self.quad.free(gl);
     }
 }
 

@@ -31,3 +31,15 @@ A file with alpha has the tag ALPHA in the fact strip and the ALPHA VIEW switch 
 | SPLIT | Fill at the left, key at the right |
 
 A file with alpha always decodes in software.
+
+## False color and peaking
+
+E shows or hides FALSE COLOR, and P shows or hides PEAKING. Their buttons are also in the SCOPES tab. Both change only the picture that you see: the meters, the scopes and the file do not change. Both are off when AnyPlay opens a window.
+
+FALSE COLOR shows the picture in gray and paints six bands of level. The names and the IRE values show at the top of the picture: CRUSHED 0 to 2.5, NEAR BLACK 2.5 to 10, MID GRAY 38 to 44, SKIN 52 to 60, NEAR CLIPPED 90 to 99 and CLIPPED from 99. The levels are those of the picture with the LUT, and agree with the waveform. For a log picture, load its LUT first.
+
+![False color: the picture is gray, a green band shows MID GRAY and a pink area on a ball shows SKIN. The names and the IRE values are at the top.](images/false-color.webp)
+
+PEAKING marks the edges that are sharp. In the SCOPES tab, select the color: RED, GREEN, BLUE or YELLOW, and how much it marks: LOW, MID or HIGH. HIGH marks more. It starts with RED and MID. When a large picture shows small, zoom in to check fine focus.
+
+![Peaking: a red line marks the edge of a ball. The SCOPES tab shows RED and MID selected.](images/peaking.webp)

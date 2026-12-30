@@ -159,7 +159,7 @@ pub fn occurrence_entry(vm: &ViewModel, o: &Occurrence) -> Entry {
         (EventKind::PlayerDroppedFrames, Some((measured, rate))) => {
             Some(labels::decode_slow(measured, rate))
         }
-        (EventKind::PlayerDroppedFrames, None) if !vm.settings.hardware_decode => {
+        (EventKind::PlayerDroppedFrames, None) if !vm.settings.hardware_decode && !vm.no_decode => {
             Some(labels::TURN_ON_HARDWARE_DECODE.to_owned())
         }
         _ => None,
@@ -289,6 +289,7 @@ struct ListKey {
     clock_time: bool,
     slow_decode: Option<(f64, f64)>,
     hardware_decode: bool,
+    no_decode: bool,
     /// The panel can move and change size, and the text wraps at its width.
     width: f32,
     pixels_per_point: f32,
@@ -303,6 +304,7 @@ impl ListKey {
             && self.clock_time == vm.transport.clock_time
             && self.slow_decode == vm.slow_decode
             && self.hardware_decode == vm.settings.hardware_decode
+            && self.no_decode == vm.no_decode
             && self.width == width
             && self.pixels_per_point == pixels_per_point
     }
@@ -358,6 +360,7 @@ fn list(ui: &Ui, vm: &ViewModel, width: f32) -> Arc<List> {
             clock_time: vm.transport.clock_time,
             slow_decode: vm.slow_decode,
             hardware_decode: vm.settings.hardware_decode,
+            no_decode: vm.no_decode,
             width,
             pixels_per_point,
         },
