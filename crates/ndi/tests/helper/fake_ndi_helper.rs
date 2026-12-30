@@ -17,6 +17,7 @@
 //!
 //! The app gives no flags for the source list, so a copy of this program with `list-hang` in its
 //! file name hangs at the first list, and one with `list-crash-TAG` ends there the first time.
+//! One with `list-down-TAG` ends there each time, and adds a byte to the marker file.
 
 use anyplay_ndi_client::protocol::*;
 use anyplay_ndi_client::shm::{FLAG_ALPHA, FLAG_GAP, Writer};
@@ -274,6 +275,14 @@ fn main() {
                     .split_once("list-crash-")
                     .is_some_and(|(_, tag)| first_run(tag)) =>
             {
+                std::process::exit(3)
+            }
+            Message::ListSources if exe.contains("list-down-") => {
+                let (_, tag) = exe.split_once("list-down-").unwrap();
+                let marker = std::env::temp_dir().join(format!("anyplay-fake-ndi-{tag}"));
+                let mut options = std::fs::OpenOptions::new();
+                let mut file = options.create(true).append(true).open(marker).unwrap();
+                file.write_all(b"x").unwrap();
                 std::process::exit(3)
             }
             Message::ListSources if has("--sources-on-open") => {}

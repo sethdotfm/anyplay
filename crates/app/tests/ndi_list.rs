@@ -92,3 +92,19 @@ fn the_ndi_list_ends_at_once_with_a_helper_that_hangs() {
         anyplay_jobs::live_children() == 0
     });
 }
+
+#[test]
+fn the_ndi_list_gives_up_after_three_crashes() {
+    let _serial = serial();
+    let tag = format!("down-{}", std::process::id());
+    let marker = std::env::temp_dir().join(format!("anyplay-fake-ndi-{tag}"));
+    let _ = std::fs::remove_file(&marker);
+    let copy = Copy::new(&format!("list-down-{tag}"));
+    let list = start(&copy.0);
+    until(25, "the end of the list", || list.ended());
+    let starts = std::fs::read(&marker).unwrap().len();
+    let _ = std::fs::remove_file(&marker);
+    assert_eq!(starts, 3);
+    assert!(list.take().is_none());
+    finish(list);
+}

@@ -25,9 +25,10 @@ const OPEN_WAIT: Duration = Duration::from_secs(5);
 const PICTURE_WAIT: Duration = Duration::from_secs(3);
 /// A named area that is gone means that a newer one is on its way. It gets this long.
 const AREA_WAIT: Duration = Duration::from_secs(2);
-/// This many stops, each less than `STEADY` after its start, end the input with the reason.
-const STOPS: u32 = 3;
-const STEADY: Duration = Duration::from_secs(10);
+/// This many stops in a row, each of a helper that worked for less than `STEADY`, are the last.
+pub const STOPS: u32 = 3;
+/// From the hello to the last sign of life, so the wait for a helper that hangs is not in it.
+pub const STEADY: Duration = Duration::from_secs(10);
 /// The wait for a message. It bounds how late a close is seen.
 const TICK: Duration = Duration::from_millis(20);
 /// The most that waits for mpv, in seconds of pictures. A delay never gets shorter by itself, as
@@ -72,6 +73,7 @@ pub struct HelperLimits {
     pub hung: Duration,
     /// Between the end of a helper and the start of the next one.
     pub pause: Duration,
+    pub steady: Duration,
 }
 
 impl Default for HelperLimits {
@@ -80,6 +82,7 @@ impl Default for HelperLimits {
             ask: Duration::from_secs(3),
             hung: Duration::from_secs(8),
             pause: Duration::from_secs(1),
+            steady: STEADY,
         }
     }
 }
@@ -340,8 +343,16 @@ fn receive(
     let mut mux = None;
     let mut stops = 0;
     loop {
-        let started = Instant::now();
-        let stop = run_helper(shared, program, source, audio_wanted, limits, &mut mux);
+        let mut quiet = Quiet::new();
+        let stop = run_helper(
+            shared,
+            program,
+            source,
+            audio_wanted,
+            limits,
+            &mut mux,
+            &mut quiet,
+        );
         if shared.cancelled() {
             return Ok(());
         }
@@ -351,7 +362,7 @@ fn receive(
             Err(Stop::Helper(reason)) => reason,
         };
         shared.lock().status.signal = Signal::NoSignal;
-        if started.elapsed() >= STEADY {
+        if quiet.worked() >= limits.steady {
             stops = 0;
         }
         stops += 1;
@@ -371,6 +382,8 @@ fn receive(
 /// How long the source and the helper have been quiet. The steps are short ones added up, so a
 /// computer that slept or a thread that waited does not count as a helper that hangs.
 struct Quiet {
+    start: Instant,
+    heard_at: Instant,
     at: Instant,
     helper: Duration,
     picture: Duration,
@@ -379,8 +392,11 @@ struct Quiet {
 
 impl Quiet {
     fn new() -> Quiet {
+        let now = Instant::now();
         Quiet {
-            at: Instant::now(),
+            start: now,
+            heard_at: now,
+            at: now,
             helper: Duration::ZERO,
             picture: Duration::ZERO,
             asked: false,
@@ -394,7 +410,12 @@ impl Quiet {
         self.picture += step;
     }
 
+    fn worked(&self) -> Duration {
+        self.heard_at - self.start
+    }
+
     fn heard(&mut self) {
+        self.heard_at = Instant::now();
         self.helper = Duration::ZERO;
         self.asked = false;
     }
@@ -408,6 +429,7 @@ fn run_helper(
     audio_wanted: bool,
     limits: HelperLimits,
     mux: &mut Option<Mux>,
+    quiet: &mut Quiet,
 ) -> Result<(), Stop> {
     let gone = |e| Stop::Helper(format!("The NDI plugin stopped: {e}"));
     let first = {
@@ -434,7 +456,7 @@ fn run_helper(
         .map_err(gone)?;
     let mut ring: Option<Ring> = None;
     let mut area_error: Option<(Instant, String)> = None;
-    let mut quiet = Quiet::new();
+    *quiet = Quiet::new();
     let (mut picture, mut audio) = (Vec::new(), Vec::new());
     while !shared.cancelled() {
         let message = helper.next_message(TICK).map_err(gone)?;

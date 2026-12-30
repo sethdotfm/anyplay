@@ -28,6 +28,8 @@ fn start_impatient(source: &str) -> NdiInput {
         ask: Duration::from_millis(500),
         hung: Duration::from_secs(2),
         pause: Duration::from_millis(200),
+        // More than the second that the fake works, less than that second and the wait of a hang.
+        steady: Duration::from_millis(2500),
     };
     NdiInput::start_with(&fake(), &format!("LIVE-PC {source}"), true, limits)
 }
@@ -168,6 +170,35 @@ fn an_ndi_helper_that_hangs_is_replaced() {
     assert_eq!(lost, [true; 3], "no signal before the next helper starts");
     inputs.into_iter().for_each(drop);
     assert_eq!(anyplay_jobs::live_children(), 0);
+}
+
+#[test]
+fn an_ndi_helper_that_hangs_each_time_ends_with_a_reason() {
+    let _serial = serial();
+    let inputs = ["(Hang)", "(Stuck)", "(Offline hang)"].map(start_impatient);
+    for i in &inputs {
+        let s = until(i, 30, "the reason", |s| s.error.is_some());
+        assert_eq!(s.error.as_deref(), Some("The NDI plugin does not answer."));
+        assert_eq!((s.signal, s.helpers), (Signal::NoSignal, 3));
+    }
+    inputs.into_iter().for_each(drop);
+    assert_eq!(anyplay_jobs::live_children(), 0);
+}
+
+#[test]
+fn an_ndi_helper_that_worked_long_enough_is_always_started_again() {
+    let _serial = serial();
+    let limits = HelperLimits {
+        pause: Duration::from_millis(50),
+        steady: Duration::from_millis(300),
+        ..HelperLimits::default()
+    };
+    let i = NdiInput::start_with(&fake(), "LIVE-PC (Crash)", true, limits);
+    let s = until(&i, 25, "a helper after three stops", |s| {
+        s.helpers > 3 || s.error.is_some()
+    });
+    assert!(s.error.is_none(), "{s:?}");
+    close(i);
 }
 
 #[test]
