@@ -1,0 +1,12 @@
+--- a/demux/demux.c
++++ b/demux/demux.c
+@@ -4058,6 +4058,9 @@
+ {
+     if (!in->seekable_cache && in->current_range) {
+         clear_cached_range(in, in->current_range);
++        // A refresh seek that did not run yet must not drop packets of this seek.
++        for (int n = 0; n < in->num_streams; n++)
++            in->streams[n]->ds->refreshing = false;
+         return;
+     }
+ 
