@@ -66,7 +66,7 @@ pub struct Settings {
     /// The files that opened, newest first, as full paths. At most `RECENT_FILES`.
     pub recent_files: Vec<String>,
     /// The operator's file in each slot of LOG TO 709. `None` is no file. A file of the LUT
-    /// folder is its name alone, so a portable folder works from any drive (ADR 0014).
+    /// folder is its name alone, so a portable folder works from any drive (ADR 0015).
     pub lut_slots: [Option<String>; 4],
     /// The factory LUT of another place in each slot with no file. A key of its own, so that an
     /// older version keeps it and still reads `lut_slots`.
@@ -671,7 +671,7 @@ pub fn factory(
 }
 
 pub const FILE_NAME: &str = "settings.json";
-/// The portable data folder: when it is beside the app, the settings live in it (ADR 0014).
+/// The portable data folder: when it is beside the app, the settings live in it (ADR 0015).
 pub const DATA_DIR: &str = "AnyPlay Data";
 /// The folder of `.cube` files that LOAD lists, beside the settings file.
 pub const LUTS_DIR: &str = "LUTs";

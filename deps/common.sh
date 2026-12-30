@@ -82,9 +82,17 @@ open(p, "w").write("\n".join(l for l in lines if not l.startswith(("Libs.private
 PY
 }
 
+# The hash in the stamp: the table, and for AJA also the shim that goes into its library.
+stamp_hash() { # name
+  sect_hash "$1"
+  if [ "$1" = ajantv2 ]; then
+    cat "$ROOT"/crates/aja/shim/* | cksum | cut -d ' ' -f 1
+  fi
+}
+
 stamped() { # name command... : skip when the stamp for the pinned version exists
   local name="$1"; shift
-  local stamp="$PREFIX/.stamp-$name-$(toml "$name.version")-$(sect_hash "$name")"
+  local stamp="$PREFIX/.stamp-$name-$(toml "$name.version")-$(stamp_hash "$name" | paste -s -d - -)"
   [ -f "$stamp" ] && { echo "skip $name (built)"; return; }
   log "build $name"
   "$@"

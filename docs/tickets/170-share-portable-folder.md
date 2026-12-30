@@ -19,7 +19,7 @@ Source: operator request of 2026-12-22. Follow `AGENTS.md` and `docs/tickets/BUI
 
 - `crates/app/src/settings.rs`, `crates/app/src/lut.rs`, `crates/app/src/app.rs` (the action, the row's view and the failed save)
 - `crates/ui/src/action.rs`, `crates/ui/src/model.rs`, `crates/ui/src/labels.rs`, `crates/ui/approved_words.txt`, `crates/ui/src/shell.rs` (the help flag), `crates/ui/src/panels/settings_panel.rs`
-- `README.md`, `docs/SPEC.md`, `docs/adr/0014-portable-data-folder.md`, `docs/VERIFICATION.md`
+- `README.md`, `docs/SPEC.md`, `docs/adr/0015-portable-data-folder.md`, `docs/VERIFICATION.md`
 - Tests: `crates/app/tests/settings.rs`, `crates/ui/tests/settings_panel.rs`, `crates/ui/tests/shell.rs`
 
 ## Acceptance tests

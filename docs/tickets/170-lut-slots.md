@@ -9,7 +9,7 @@ An operator puts their four most used LUTs in the LOG TO 709 row and gets each o
 - REPLACE shows after CLEAR in the LUT row while a `.cube` file is in use or a slot holds one. Otherwise it is hidden, and LOAD and CLEAR never move.
 - REPLACE lists the four slots by full name, so the operator sees what the press replaces. A press puts the file in the slot, latches the segment and saves at once. There is no confirm step: the `.cube` files are not touched, and RESET ALL brings the built-ins back. RESET ALL works with no file in use, for a slot whose file is gone.
 - A segment is 80 px, so it shows the start of the file name without `.cube`, or the part that differs when two names start the same. The hover text and the accessible name are the full name.
-- `lut_slots` in `settings.json` has four entries, each `null` or a file. A file directly in the `LUTs` folder is saved by name (ADR 0014), any other by full path.
+- `lut_slots` in `settings.json` has four entries, each `null` or a file. A file directly in the `LUTs` folder is saved by name (ADR 0015), any other by full path.
 - Each window saves the whole settings file from its own copy, so a save takes the slots from the file unless it is REPLACE or RESET ALL.
 - The SETTINGS button now reads the `LUTs` folder and the slots, as Cmd+, does. Before, LOAD listed no files after a press on the button.
 - The LUT in use stays unsaved (ADR 0012).

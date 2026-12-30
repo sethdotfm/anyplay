@@ -1181,6 +1181,49 @@ mod tests {
 mod fetch_tests {
     use super::*;
 
+    #[test]
+    #[cfg(unix)]
+    fn a_change_of_the_aja_shim_makes_a_new_stamp() {
+        let root = std::env::temp_dir().join(format!("anyplay-shim-{}", std::process::id()));
+        let shim = root.join("crates/aja/shim");
+        std::fs::create_dir_all(&shim).unwrap();
+        // The scripts run on macOS and Linux, and a computer can lack a Python with tomllib.
+        let hash = |name: &str| {
+            let out = Command::new("bash")
+                .arg("-c")
+                .arg("sect_hash() { echo same; }; eval \"$(sed -n '/^stamp_hash()/,/^}/p' \"$1\")\"; ROOT=$2 stamp_hash $3")
+                .arg("bash")
+                .arg(workspace_root().join("deps/common.sh"))
+                .arg(&root)
+                .arg(name)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        std::fs::write(shim.join("a.cpp"), "one").unwrap();
+        let (aja, srt) = (hash("ajantv2"), hash("srt"));
+        assert_eq!(hash("ajantv2"), aja);
+        std::fs::write(shim.join("a.cpp"), "two").unwrap();
+        assert_ne!(hash("ajantv2"), aja);
+        assert_eq!(hash("srt"), srt);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_macos_cache_keys_include_the_aja_shim() {
+        let ci =
+            std::fs::read_to_string(workspace_root().join(".github/workflows/ci.yml")).unwrap();
+        let keys: Vec<&str> = ci
+            .lines()
+            .filter(|l| l.contains("key: native-macos"))
+            .collect();
+        assert!(!keys.is_empty());
+        for key in keys {
+            assert!(key.contains("'crates/aja/shim/**'"), "{key}");
+        }
+    }
+
     const SAMPLE: &str = "[prebuilt]\nbase_url = \"https://example.test/dl\"\ntag = \"deps-7\"\n\n[prebuilt.windows-x64]\nfile = \"w.zip\"\nsha256 = \"\"\n\n[prebuilt.macos-arm64]\nfile = \"m.tar.gz\"\nsha256 = \"abc123\"\n";
 
     #[test]

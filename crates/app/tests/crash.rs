@@ -1,4 +1,4 @@
-//! SPEC 9.1: the crash log. The hook is global to the process, so every test here shares one
+//! SPEC 9.2: the crash log. The hook is global to the process, so every test here shares one
 //! crash folder and finds its own file by content.
 
 use anyplay_app::crash;
