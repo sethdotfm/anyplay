@@ -373,6 +373,20 @@ struct Place {
     since: Option<f64>,
     /// Where the sound was when the last seek began.
     left: Option<f64>,
+    /// The file is stopped, so no bar of the old place falls by itself.
+    stopped: bool,
+    /// The sound is where it was before the seek, or its new position is not here yet.
+    same: bool,
+}
+
+impl Place {
+    /// The position can come from mpv after its event for the end of a seek.
+    const LATE_POSITION_S: f64 = 0.5;
+
+    /// A stopped file that seems to be where it was can still get its new position.
+    fn unsure(&self, now: f64) -> bool {
+        self.stopped && self.same && (self.since).is_none_or(|s| now - s < Self::LATE_POSITION_S)
+    }
 }
 
 pub struct TapSession {
@@ -597,6 +611,7 @@ impl TapSession {
         }
         self.audio_on = on;
         self.place.left = None;
+        self.place.stopped = false;
         self.go_to(audio_pts);
     }
 
@@ -619,22 +634,28 @@ impl TapSession {
 
     /// Playback goes on at `target_pts`, in the same time base as `audio-pts`. Frames that wait for
     /// the old position go, and frames of the old position that still arrive are dropped. Held
-    /// peaks and clips stay. False when mpv only went back to where it was: the loudness goes on.
-    pub fn seek(&mut self, target_pts: f64) -> bool {
+    /// peaks and clips stay. When mpv only went back to where it was, the loudness goes on. In a
+    /// `stopped` file the bars of the old place go too.
+    pub fn seek(&mut self, target_pts: f64, stopped: bool) {
         if !self.seeking {
             self.place.left = None;
         }
-        self.go_to(target_pts)
+        self.place.stopped = stopped;
+        self.go_to(target_pts);
     }
 
-    fn go_to(&mut self, target_pts: f64) -> bool {
+    fn go_to(&mut self, target_pts: f64) {
         /// mpv seeks to where it is when it builds a chain again. That is no seek of the operator.
         const SAME_PLACE_S: f64 = 0.1;
         let same = (self.place.left).is_some_and(|l| (l - target_pts).abs() < SAME_PLACE_S);
         self.seeking = false;
         self.place.target = target_pts;
         self.place.since = None;
+        self.place.same = same;
         self.model.seek();
+        if !same && self.place.stopped {
+            self.model.clear_bars();
+        }
         self.queued_pts.clear();
         self.displayed_pts = None;
         self.min_pts_since_seek = None;
@@ -659,7 +680,6 @@ impl TapSession {
                 lane.recent.frames = recent;
             }
         }
-        !same
     }
 
     fn push_level(&mut self, f: &TapFrame) {
@@ -724,13 +744,8 @@ impl TapSession {
         const WAIT_S: f64 = 0.5;
         !self.seeking
             && self.audio_on
-            && self.displayed_pts.is_none()
+            && (self.displayed_pts.is_none() || self.place.unsure(now))
             && self.place.since.is_none_or(|s| now - s < WAIT_S)
-    }
-
-    /// Takes the bars of the old place away. While a file plays they fall by themselves.
-    pub fn clear_bars(&mut self) {
-        self.model.clear_bars();
     }
 
     /// How the bars move. Hold, clip and the loudness do not change.
@@ -751,14 +766,12 @@ impl TapSession {
     /// Moves the meters to `now` (monotonic seconds) and the audio position. Call it on each
     /// UI update.
     pub fn update(&mut self, now: f64, audio_pts: Option<f64>) {
-        /// The position can come from mpv after its event for the end of a seek.
-        const LATE_POSITION_S: f64 = 0.5;
         let since = *self.place.since.get_or_insert(now);
         if let Some(pts) = audio_pts.filter(|p| p.is_finite())
             && !self.seeking
             && self.place.left.is_some()
-            && self.displayed_pts.is_none()
-            && now - since < LATE_POSITION_S
+            && (self.displayed_pts.is_none() || self.place.unsure(now))
+            && now - since < Place::LATE_POSITION_S
             && (pts - self.place.target).abs() > StreamFilter::BEFORE_TARGET
         {
             self.go_to(pts);
@@ -767,8 +780,15 @@ impl TapSession {
         self.receive(self.audio_on && !self.seeking);
         self.at = audio_pts.filter(|p| p.is_finite()).or(self.at);
 
+        // Another update of the model would let the bars of a stopped file fall.
+        if self.displayed_pts.is_some() && self.place.unsure(now) {
+            return;
+        }
         let pts = audio_pts.unwrap_or(f64::NEG_INFINITY);
-        self.model.update(now, pts);
+        // After a seek the sound output's delay puts a stopped file before its first level.
+        let first = (self.queued_pts.front())
+            .filter(|_| self.place.stopped && self.displayed_pts.is_none());
+        self.model.update(now, first.map_or(pts, |f| pts.max(*f)));
         // The model applies frames in order, so the ones that left its queue are the oldest.
         while self.queued_pts.len() > self.model.queued() {
             self.displayed_pts = self.queued_pts.pop_front();
