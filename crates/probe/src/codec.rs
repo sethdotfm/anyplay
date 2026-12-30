@@ -84,6 +84,7 @@ mod tests {
             bit_rate: None,
             bit_depth: None,
             duration_secs: None,
+            start_time_secs: None,
             nb_frames: None,
             tags: Tags::default(),
             disposition: Vec::new(),

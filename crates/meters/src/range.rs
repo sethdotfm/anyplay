@@ -1,7 +1,7 @@
 //! Integrated loudness and true peak over the IN to OUT range (SPEC 6.2).
 //!
-//! `ebur128` counts from the last restart of its graph and has no way to drop old blocks. This
-//! type decides when the cells must clear and when the graph must restart, and what the cells show.
+//! The tap counts from a start that the caller gives. This type decides when the cells must clear
+//! and when the count must start again, and what the cells show.
 
 /// The range in seconds of the file.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,7 +29,7 @@ impl Gated {
 pub struct Step {
     /// The cells drop their values.
     pub clear: bool,
-    /// The caller restarts the loudness stages. A seek restarts them already, so a pass through
+    /// The caller starts the count again. A seek starts it already, so a pass through
     /// IN by a loop wrap or a seek does not ask for it.
     pub restart_graph: bool,
 }

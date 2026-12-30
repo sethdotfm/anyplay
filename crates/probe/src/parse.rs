@@ -147,6 +147,7 @@ fn parse_track(s: &Map<String, Value>, next_channel: &mut u32) -> Track {
         bit_rate: uint(s, "bit_rate"),
         bit_depth,
         duration_secs: float(s, "duration"),
+        start_time_secs: float(s, "start_time"),
         nb_frames: uint(s, "nb_frames"),
         tags: tags(s),
         disposition: disposition(s),

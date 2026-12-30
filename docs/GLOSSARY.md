@@ -247,3 +247,25 @@ _Avoid_: Instance, hit
 **Caution value**:
 A word that stands in place of a value, or that says the player supplied the value, such as NOT IN HEADER or ASSUMED. It shows in caution amber.
 _Avoid_: Warning text, missing value
+
+## Workspace
+
+**Unit**:
+A part of the main window that the operator can move: the alarms, the timeline, the meters, the loudness cells, and each tab.
+_Avoid_: Panel (in the UI), pane, widget
+
+**Workspace**:
+Where each unit is: docked, floating or hidden, with the sizes.
+_Avoid_: Layout (that is the channel layout of a track), arrangement
+
+**Group**:
+One or more units in one place of the workspace. A group of tabs shows one unit at a time.
+_Avoid_: Tile, stack
+
+**Dock side**:
+Left, top, right or bottom of the picture, where groups are docked.
+_Avoid_: Drawer, zone
+
+**Floating unit**:
+A unit in an OS window of its own, which belongs to the main window.
+_Avoid_: Pop-out, undocked panel

@@ -20,6 +20,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const LEVEL_FRAME_SAMPLES: u32 = 4800;
 /// Clip runs kept. A file that clips all the time would otherwise fill memory.
 pub const MAX_CLIP_RUNS: usize = 1000;
+/// A longer header length is more likely a broken clock than a recording, and padding to it would
+/// keep the scan running long after the sound ends.
+const MAX_PAD_S: f64 = 24.0 * 3600.0;
+/// FFmpeg 9.1 can stop on this assertion while it pads a track that starts after the end of the
+/// range. It is a race between its threads, about 1 run in 7, so the scan runs again.
+const PAD_RACE: &str = "Assertion best_input >= 0 failed";
+const PAD_RACE_RUNS: u32 = 8;
 /// The default length of one frame, until two frames give the real one.
 const DEFAULT_FRAME_S: f64 = 0.1;
 
@@ -29,7 +36,8 @@ pub struct ScanRequest {
     pub file: PathBuf,
     /// Audio tracks in file order, as the header probe reports them.
     pub tracks: Vec<AudioTrack>,
-    /// Duration from the header probe, for the progress value. Zero or less gives no progress.
+    /// Length of the part to read: the header duration, or the range length. It drives the progress
+    /// value and the padding of the shorter tracks. Zero or less gives no progress and no padding.
     pub duration_s: f64,
     /// The monitor pair. Its loudness is measured when it is not inside one qualifying track.
     pub pair: Option<(u32, u32)>,
@@ -211,6 +219,16 @@ struct Plan {
     pair_file: Option<PathBuf>,
 }
 
+/// The filters that put each track at its time and pad it to `duration_s`. The padding is always
+/// finite: with no usable length there is none, and the merge ends with the shortest track.
+fn align_filters(duration_s: f64) -> String {
+    let mut f = String::from("aresample=async=1:first_pts=0");
+    if duration_s > 0.0 && duration_s <= MAX_PAD_S {
+        f.push_str(&format!(",apad=whole_dur={duration_s:.6}"));
+    }
+    f
+}
+
 fn plan(req: &ScanRequest, dir: &Path) -> Result<Plan, ScanError> {
     let levels_file = dir.join("levels.txt");
     let targets = TapTargets {
@@ -256,6 +274,7 @@ fn plan(req: &ScanRequest, dir: &Path) -> Result<Plan, ScanError> {
             )
         },
         pair_branch,
+        align: Some(align_filters(req.duration_s)),
     };
     let graph = build_graph(&req.tracks, &targets, &shape).map_err(ScanError::Graph)?;
     let track_files = graph
@@ -313,15 +332,31 @@ pub fn run_loudness_scan(
     args.extend(["-map", "[ao]", "-f", "null", "-"].map(OsString::from));
 
     let spec = JobSpec::new(&req.ffmpeg, args);
-    let result = run_job(&spec, cancel, |line| {
-        if let Some(us) = line
-            .strip_prefix("out_time_us=")
-            .and_then(|v| v.trim().parse::<i64>().ok())
-            && req.duration_s > 0.0
-        {
-            progress(((us as f64 / 1e6) / req.duration_s).clamp(0.0, 1.0) as f32);
+    let mut reached = 0.0f32;
+    let mut run = || {
+        run_job(&spec, cancel, |line| {
+            if let Some(us) = line
+                .strip_prefix("out_time_us=")
+                .and_then(|v| v.trim().parse::<i64>().ok())
+                && req.duration_s > 0.0
+            {
+                // A second run does not move the progress back.
+                reached = reached.max(((us as f64 / 1e6) / req.duration_s).clamp(0.0, 1.0) as f32);
+                progress(reached);
+            }
+        })
+    };
+    let mut result = run()?;
+    for _ in 1..PAD_RACE_RUNS {
+        let raced = result
+            .last_stderr
+            .as_deref()
+            .is_some_and(|l| l.contains(PAD_RACE));
+        if result.cancelled || result.success() || !raced {
+            break;
         }
-    })?;
+        result = run()?;
+    }
     if result.cancelled {
         return Ok(ScanOutcome::Cancelled);
     }
@@ -507,9 +542,19 @@ fn read_levels(path: &Path) -> io::Result<(Vec<ChannelScan>, Vec<ClipRun>, bool)
     Ok((channels, clips, truncated))
 }
 
+/// Steps with no value between the last frame and this one: lost records, or a hole in the times.
+fn missing_steps(f: &crate::parse::TapFrame, last: u64, last_pts: f64, step: f64) -> u64 {
+    const MOST: f64 = 864_000.0;
+    let by_time = ((f.pts_time - last_pts) / step).round() - 1.0;
+    f.frame
+        .saturating_sub(last + 1)
+        .max(by_time.clamp(0.0, MOST) as u64)
+}
+
 /// The sample peak of each channel in each frame of the levels file.
 fn read_peak_series(path: &Path) -> io::Result<Vec<Series>> {
     let mut cols: Vec<Vec<f32>> = Vec::new();
+    let mut known = false;
     let mut prev: Option<(u64, f64)> = None;
     let mut first = None;
     let mut step = DEFAULT_FRAME_S;
@@ -517,10 +562,12 @@ fn read_peak_series(path: &Path) -> io::Result<Vec<Series>> {
         if let Some((n, p)) = prev
             && f.frame == n + 1
             && f.pts_time > p
+            && (!known || f.pts_time - p < 1.5 * step)
         {
+            known = true;
             step = f.pts_time - p;
         }
-        let gap = prev.map_or(0, |(n, _)| f.frame.saturating_sub(n + 1));
+        let gap = prev.map_or(0, |(n, p)| missing_steps(f, n, p, step));
         prev = Some((f.frame, f.pts_time));
         first.get_or_insert(f.pts_time);
         let levels = f.channels();
@@ -553,6 +600,7 @@ fn read_momentary(path: &Path, source: LoudnessSource) -> io::Result<Series> {
         step_s: DEFAULT_FRAME_S,
         ..Series::default()
     };
+    let mut known = false;
     let mut prev: Option<(u64, f64)> = None;
     let mut first = true;
     parse_file(path, Some(source), |f| {
@@ -560,10 +608,12 @@ fn read_momentary(path: &Path, source: LoudnessSource) -> io::Result<Series> {
         if let Some((n, p)) = prev
             && f.frame == n + 1
             && f.pts_time > p
+            && (!known || f.pts_time - p < 1.5 * out.step_s)
         {
+            known = true;
             out.step_s = f.pts_time - p;
         }
-        let gap = prev.map_or(0, |(n, _)| f.frame.saturating_sub(n + 1));
+        let gap = prev.map_or(0, |(n, p)| missing_steps(f, n, p, out.step_s));
         prev = Some((f.frame, f.pts_time));
         if first {
             out.start_s = f.pts_time;
@@ -660,6 +710,39 @@ mod tests {
     }
 
     #[test]
+    fn series_keep_file_time_across_a_gap() {
+        // write_levels adds a scan directory that scan_no_audio counts.
+        let _lock = serial();
+        // Frames 5, 6 and 9, so the records of 0.7 s and 0.8 s are lost.
+        let level = |n: u64| {
+            format!(
+                "frame:{n} pts:0 pts_time:{}\nlavfi.astats.1.Peak_level=-{n}\n",
+                n as f64 / 10.0
+            )
+        };
+        let levels = write_levels("gap.txt", &(level(5) + &level(6) + &level(9)));
+        let peaks = read_peak_series(&levels).unwrap();
+        let loud = |n: u64| {
+            format!(
+                "frame:{n} pts:0 pts_time:{}\nlavfi.r128.M=-{n}\n",
+                n as f64 / 10.0
+            )
+        };
+        let text = write_levels("gap-m.txt", &(loud(5) + &loud(6) + &loud(9)));
+        let momentary = read_momentary(&text, LoudnessSource::Pair).unwrap();
+        for f in [&levels, &text] {
+            std::fs::remove_dir_all(f.parent().unwrap()).unwrap();
+        }
+        for s in [&peaks[0], &momentary] {
+            assert_eq!(s.at(0.45), None, "before the first record");
+            assert_eq!(s.at(0.55), Some(-5.0));
+            assert_eq!(s.at(0.65), Some(-6.0));
+            assert_eq!(s.at(0.85), None, "lost records");
+            assert_eq!(s.at(0.95), Some(-9.0));
+        }
+    }
+
+    #[test]
     fn scan_returns_a_peak_and_loudness_time_series() {
         // write_levels adds a scan directory that scan_no_audio counts.
         let _lock = serial();
@@ -736,7 +819,11 @@ mod tests {
             g.starts_with("[0:a:0]asplit[a1][b1];[b1]ebur128=metadata=1:peak=true,"),
             "{g}"
         );
-        assert!(g.contains("[a1][0:a:1][0:a:2]amerge=inputs=3,asplit=3[ao][t][p];[p]pan=stereo|c0=c2|c1=c3,ebur128"), "{g}");
+        assert!(g.contains("[0:a:1]pan=FL|c0=c0[m2];"), "{g}");
+        // The loudness stage of a track is before the padding.
+        assert!(g.contains("[a1]aresample=async=1:first_pts=0,apad=whole_dur=10.000000,channelmap=map=0|1:channel_layout=0x3[e1];"), "{g}");
+        assert!(g.contains("[m2]aresample=async=1:first_pts=0,apad=whole_dur=10.000000,channelmap=map=0:channel_layout=0x1[e2];"), "{g}");
+        assert!(g.contains("[e1][e2][e3]amerge=inputs=3,asetpts=N/SR/TB,asplit=3[ao][t][p];[p]pan=stereo|c0=c2|c1=c3,ebur128"), "{g}");
         assert!(g.contains("[t]asetnsamples=n=4800:p=0,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,"), "{g}");
         assert!(g.ends_with(",anullsink"));
         assert_eq!(p.track_files.len(), 1);
@@ -747,6 +834,33 @@ mod tests {
         let p = plan(&req, &dir.0).unwrap();
         assert!(p.pair_file.is_none());
         assert!(!p.graph.lavfi_complex.contains("asplit=3"));
+    }
+
+    #[test]
+    fn scan_pads_only_a_merge_and_never_without_end() {
+        let _lock = serial();
+        let dir = TempDir::new().unwrap();
+        let graph = |tracks: Vec<AudioTrack>, duration_s: f64| {
+            let mut req = request("ffmpeg", tracks);
+            req.duration_s = duration_s;
+            plan(&req, &dir.0).unwrap().graph.lavfi_complex
+        };
+        let one = graph(vec![mono(1)], 10.0);
+        assert!(one.starts_with("[0:a:0]asplit[ao][t];"), "{one}");
+        for unknown in [0.0, -1.0, f64::NAN, f64::INFINITY, MAX_PAD_S + 1.0] {
+            let g = graph(vec![mono(1), mono(2)], unknown);
+            assert!(!g.contains("apad"), "{unknown}: {g}");
+            assert!(g.contains("first_pts=0"), "{g}");
+        }
+        // Channels past 32 are cut before the padding.
+        let wide = AudioTrack {
+            aid: 2,
+            channels: 40,
+            standard_layout: false,
+        };
+        let g = graph(vec![mono(1), wide], 10.0);
+        assert!(g.contains("[t2]aresample="), "{g}");
+        assert!(g.contains(":channel_layout=0x7fffffff[e2];"), "{g}");
     }
 
     #[test]
@@ -912,6 +1026,29 @@ mod tests {
         assert_eq!(seen, vec![0.25]);
         assert_eq!(scan_dirs(), before);
         assert_eq!(live_children(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_runs_again_only_after_the_padding_race() {
+        let _lock = serial();
+        for (error, runs) in [
+            (PAD_RACE, PAD_RACE_RUNS as usize),
+            ("Invalid data found", 1),
+        ] {
+            let f = script(&format!(
+                "echo run >> \"$0.runs\"; echo '{error}' >&2; exit 134"
+            ));
+            let out = run_loudness_scan(
+                &request(f.to_str().unwrap(), vec![mono(1)]),
+                &CancelToken::new(),
+                |_| {},
+            );
+            assert!(matches!(out, Err(ScanError::Failed { .. })));
+            let count = std::fs::read_to_string(format!("{}.runs", f.display())).unwrap();
+            std::fs::remove_dir_all(f.parent().unwrap()).unwrap();
+            assert_eq!(count.lines().count(), runs, "{error}");
+        }
     }
 
     #[cfg(unix)]

@@ -73,7 +73,7 @@ fn scroll_handles<S>(h: &Harness<S>) -> Vec<Rect> {
         .filter_map(|s| match s {
             Shape::Rect(r)
                 if (r.fill == theme::EDGE || r.fill == theme::TEXT_MUTED)
-                    && (r.rect.width() - theme::SCROLL_BAR_WIDTH).abs() < 0.5 =>
+                    && (r.rect.width() - theme::scroll_style().bar_width).abs() < 0.5 =>
             {
                 Some(r.rect)
             }

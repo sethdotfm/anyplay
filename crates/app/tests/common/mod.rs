@@ -1,6 +1,8 @@
 //! Shared by the window tests that start the real binary.
 #![allow(dead_code)]
 
+pub mod rig;
+
 use std::io::Write;
 
 /// Records a skip for the job summary of `cargo xtask test-long`.

@@ -11,6 +11,7 @@ use crate::widgets::font;
 use egui::{
     Align2, Context, CornerRadius, CursorIcon, Id, Pos2, Rect, Sense, Shape, Stroke, Ui, vec2,
 };
+use std::sync::Arc;
 
 /// Track lines in turn. All grey.
 fn track_colors() -> [egui::Color32; 4] {
@@ -285,7 +286,7 @@ pub fn time_text(frames: Option<&Frames>, seconds: f64) -> String {
 
 /// A zoomed window with both ends on frame starts, at least one frame wide, inside the file.
 pub fn snap_window(window: (f64, f64), frames: &Frames, duration: f64) -> (f64, f64) {
-    let one = frames.seconds_of(1);
+    let one = 1.0 / frames.rate;
     let start = frames.snap(window.0).max(0.0);
     let end = frames.snap(window.1).max(start + one).min(duration);
     ((start.min(end - one)).max(0.0), end)
@@ -341,10 +342,10 @@ fn runs(points: impl Iterator<Item = Option<Pos2>>) -> Vec<Vec<Pos2>> {
     out
 }
 
-fn draw_runs(painter: &egui::Painter, lines: Vec<Vec<Pos2>>, stroke: Stroke) {
+fn draw_runs(painter: &egui::Painter, lines: &[Vec<Pos2>], stroke: Stroke) {
     for points in lines {
         if points.len() > 1 {
-            painter.add(Shape::line(points, stroke));
+            painter.add(Shape::line(points.clone(), stroke));
         } else if let Some(p) = points.first() {
             painter.circle_filled(*p, stroke.width, stroke.color);
         }
@@ -382,6 +383,92 @@ fn raw_maxima(
     }
     points.extend(column.map(|(_, x, v)| Some(Pos2::new(x, y_of(v)))));
     runs(points.into_iter())
+}
+
+/// One smoothed series, kept while its values and the smoothing are the same.
+struct Series {
+    values: Vec<f32>,
+    points: usize,
+    smooth: Vec<f32>,
+}
+
+/// Where a line is drawn: the time window, the plot and the value axis. The graph can move and
+/// change size, so its place is a part of the cache.
+#[derive(Clone, Copy, PartialEq)]
+struct View {
+    window: (f64, f64),
+    plot: Rect,
+    axis: (f32, f32),
+    start_s: f64,
+    step_s: f64,
+}
+
+/// One line ready to draw.
+struct Drawn {
+    series: Arc<Series>,
+    view: View,
+    line: Vec<Vec<Pos2>>,
+    /// The raw maxima behind a smoothed line. Empty without smoothing.
+    maxima: Vec<Vec<Pos2>>,
+}
+
+/// By bits, because a gap is NaN and NaN is not equal to itself.
+fn same_values(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits())
+}
+
+/// The points of a line, from the last frame while the series, the smoothing and the view are the
+/// same. A new view of the same series keeps the smoothing.
+fn drawn(
+    ui: &Ui,
+    id: Id,
+    line: &Line,
+    points: usize,
+    view: View,
+    x_of: impl Fn(f64) -> f32 + Copy,
+    y_of: impl Fn(f32) -> f32 + Copy,
+) -> Arc<Drawn> {
+    let old = ui
+        .data(|d| d.get_temp::<Arc<Drawn>>(id))
+        .filter(|o| o.series.points == points && same_values(&o.series.values, line.values));
+    if let Some(old) = old.as_ref().filter(|o| o.view == view) {
+        return old.clone();
+    }
+    let series = old.map_or_else(
+        || {
+            Arc::new(Series {
+                values: line.values.to_vec(),
+                points,
+                smooth: smoothed(line.values, points),
+            })
+        },
+        |o| o.series.clone(),
+    );
+    let (w0, w1) = view.window;
+    let shown = series
+        .smooth
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| {
+            let t = line.time_of(*i);
+            t >= w0 - line.step_s && t <= w1 + line.step_s
+        })
+        .map(|(i, v)| {
+            v.is_finite()
+                .then(|| Pos2::new(x_of(line.time_of(i)), y_of(*v)))
+        });
+    let new = Arc::new(Drawn {
+        line: runs(shown),
+        maxima: if points > 1 {
+            raw_maxima(line, view.window, x_of, y_of)
+        } else {
+            Vec::new()
+        },
+        series,
+        view,
+    });
+    ui.data_mut(|d| d.insert_temp(id, new.clone()));
+    new
 }
 
 /// Draws the graph. `zoom` is the time window that the graphs of one tab share: the wheel and a
@@ -542,32 +629,30 @@ pub fn show(ui: &mut Ui, g: &Graph, zoom: &mut GraphZoom) -> Output {
 
     let clipped = painter.with_clip_rect(plot.expand(1.0));
     let raw = Stroke::new(theme::STROKE, theme::now().edge);
-    let smoothing: Vec<usize> = g
+    let lines: Vec<Arc<Drawn>> = g
         .lines
         .iter()
-        .map(|l| smoothing_points(l.step_s, g.smoothing.window_s()))
+        .enumerate()
+        .map(|(n, line)| {
+            let points = smoothing_points(line.step_s, g.smoothing.window_s());
+            let view = View {
+                window: (w0, w1),
+                plot,
+                axis: (axis.min, axis.max),
+                start_s: line.start_s,
+                step_s: line.step_s,
+            };
+            let id = ui.scope_id().with(("graph_line", axis.unit, n));
+            drawn(ui, id, line, points, view, x_of, y_of)
+        })
         .collect();
     // The raw maxima first, so every smoothed line draws over them.
-    for (line, points) in g.lines.iter().zip(&smoothing) {
-        if *points > 1 {
-            draw_runs(&clipped, raw_maxima(line, (w0, w1), x_of, y_of), raw);
-        }
+    for line in &lines {
+        draw_runs(&clipped, &line.maxima, raw);
     }
-    for (n, (line, points)) in g.lines.iter().zip(&smoothing).enumerate() {
-        let values = smoothed(line.values, *points);
-        let drawn = values
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| {
-                let t = line.time_of(*i);
-                t >= w0 - line.step_s && t <= w1 + line.step_s
-            })
-            .map(|(i, v)| {
-                v.is_finite()
-                    .then(|| Pos2::new(x_of(line.time_of(i)), y_of(*v)))
-            });
+    for (n, line) in lines.iter().enumerate() {
         let stroke = Stroke::new(LINE_WIDTH, track_colors()[n % 4]);
-        draw_runs(&clipped, runs(drawn), stroke);
+        draw_runs(&clipped, &line.line, stroke);
     }
 
     // The play position first, so the hover crosshair draws over it.

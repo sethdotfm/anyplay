@@ -65,3 +65,20 @@ fn a_still_with_sound_is_not_a_still() {
     media.tracks.push(audio);
     assert!(!media.is_still());
 }
+
+#[test]
+fn a_jpeg_with_a_multi_picture_index_is_a_still() {
+    // The pinned ffprobe reads such a JPEG with its own demuxer and gives each picture a track.
+    let track = |i: u32| {
+        format!(
+            r#"{{"index":{i},"codec_type":"video","codec_name":"mjpeg","width":320,"height":240}}"#
+        )
+    };
+    let media = parse_ffprobe(&format!(
+        r#"{{"streams":[{},{}],"format":{{"format_name":"jpeg_mpf"}}}}"#,
+        track(0),
+        track(1)
+    ))
+    .unwrap();
+    assert!(media.is_still());
+}

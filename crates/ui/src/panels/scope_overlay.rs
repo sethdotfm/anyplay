@@ -55,7 +55,7 @@ pub fn key(ui: &Ui, cx: &mut Cx) {
     if !has_picture(cx.vm) {
         return;
     }
-    let key = !ui.ctx().egui_wants_keyboard_input()
+    let key = !crate::focus::typing(ui.ctx())
         && ui.input(|i| i.modifiers.is_none() && i.key_pressed(Key::S));
     if key {
         cx.actions

@@ -524,9 +524,37 @@ fn seek_shows_the_target_frame_while_the_seek_is_pending() {
     let mut vm = testing::normal_file();
     vm.transport.position = f64::from(want) * FRAME;
     vm.transport.frame_number = Some(u64::from(want));
-    h.state_mut().vm = vm;
+    h.state_mut().vm = vm.clone();
     h.run();
     assert!(texts(&h).contains(&target));
+    // Playback goes on at once: the readout follows the model and does not stay on the target.
+    vm.transport.position += 2.0 * FRAME;
+    vm.transport.frame_number = Some(u64::from(want) + 2);
+    h.state_mut().vm = vm;
+    h.run();
+    let next = format!("{} {}", labels::FRAME, want + 2);
+    assert!(texts(&h).contains(&next), "{:?}", texts(&h));
+}
+
+#[test]
+fn a_seek_with_no_answer_gives_the_model_back() {
+    let size = W1440;
+    let (p, want) = point_at(size, 600, 0.6);
+    let mut h = shell::harness(testing::normal_file(), size);
+    h.hover_at(p);
+    h.run();
+    h.drag_at(p);
+    h.run();
+    h.drop_at(p);
+    h.run();
+    assert!(texts(&h).contains(&format!("{} {want}", labels::FRAME)));
+    // The clock of the harness, not the wall clock.
+    let end = h.ctx.input(|i| i.time) + 1.5;
+    while h.ctx.input(|i| i.time) < end {
+        h.step();
+    }
+    let all = texts(&h);
+    assert!(all.contains(&format!("{} 300", labels::FRAME)), "{all:?}");
 }
 
 #[test]

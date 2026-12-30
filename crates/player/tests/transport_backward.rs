@@ -9,9 +9,9 @@ use common::*;
 use rig::*;
 
 /// A 1x backward play of `secs` in each mode, reported for the bench. Returns the rate of the
-/// seek chain, in pictures a second.
-fn backward_rate(label: &str, file: &str, gop_s: f64, from: f64, secs: f64) -> f64 {
-    let mut seeks_rate = 0.0;
+/// seek chain, in pictures a second, and where its playhead stopped, in seconds.
+fn backward_rate(label: &str, file: &str, gop_s: f64, from: f64, secs: f64) -> (f64, f64) {
+    let mut seeks = (0.0, from);
     for mode in [BackwardMode::Seeks, BackwardMode::Mpv] {
         let mut r = Rig::open(file);
         r.t.set_gop(Some(gop_s));
@@ -29,10 +29,11 @@ fn backward_rate(label: &str, file: &str, gop_s: f64, from: f64, secs: f64) -> f
             draws.worst_gap_ms()
         ));
         if mode == BackwardMode::Seeks {
-            seeks_rate = rate;
+            let at = r.h.core.property_f64("time-pos").expect("time-pos");
+            seeks = (rate, at);
         }
     }
-    seeks_rate
+    seeks
 }
 
 /// Bench: the budget (the file rate) is gated by `cargo xtask bench`. Here only a stuck chase fails.
@@ -40,8 +41,10 @@ fn backward_rate(label: &str, file: &str, gop_s: f64, from: f64, secs: f64) -> f
 #[ignore = "long"]
 fn backward_play_rate_all_intra() {
     let _g = serial();
-    let rate = backward_rate("all-intra UHD", "prores_uhd.mov", 1.0 / 24.0, 1.9, 1.5);
+    let (rate, at) = backward_rate("all-intra UHD", "prores_uhd.mov", 1.0 / 24.0, 1.9, 1.5);
     assert!(rate >= 1.0, "all-intra UHD backward: {rate:.1} pictures/s");
+    // A chase that hangs still shows its first frame or two.
+    assert!(at < 1.8, "all-intra UHD backward: from 1.9 s to {at:.3} s");
 }
 
 /// Bench: 24 pictures a second on HD is gated by `cargo xtask bench`; UHD is recorded.
@@ -55,7 +58,7 @@ fn backward_play_rate_long_gop() {
     ] {
         long_gop(file, size, 20);
         // From 15 s back to 13 s: a keyframe at 10 s, so each exact seek decodes up to 5 s.
-        let rate = backward_rate(label, file, 10.0, 15.0, 2.0);
+        let (rate, _) = backward_rate(label, file, 10.0, 15.0, 2.0);
         assert!(rate > 0.0, "{label} backward: no picture in 2 s");
     }
 }

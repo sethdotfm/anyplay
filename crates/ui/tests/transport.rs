@@ -294,8 +294,9 @@ fn timeline_drag_past_the_ends_clamps() {
     h.run();
     h.drag_at(p);
     h.run();
-    h.hover_at(Pos2::new(5000.0 / 5.0, p.y));
+    h.hover_at(Pos2::new(size[0] - 1.0, p.y));
     h.run();
+    assert_seek(&seek_actions(&h).pop().unwrap(), 120.0);
     h.hover_at(Pos2::new(1.0, p.y));
     h.run();
     h.drop_at(Pos2::new(1.0, p.y));
@@ -1113,7 +1114,7 @@ fn transport_buttons_have_captions() {
                 }
             }
             // The caption sits under the glyph and the pair is centered in the 64 px height.
-            assert!(cap.center().x.round() - button.center().x.round() <= 1.0);
+            assert!((cap.center().x.round() - button.center().x.round()).abs() <= 1.0);
             assert!(cap.top() > button.center().y - 4.0, "{label}: caption low");
         }
         // The full STE label is the accessible name, and the hover text keeps the key.

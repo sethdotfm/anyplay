@@ -21,6 +21,7 @@ use anyplay_ui::model::{
 };
 use anyplay_ui::shell::Shell;
 use anyplay_ui::theme;
+use anyplay_ui::workspace::Unit;
 use eframe::{egui, glow};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -32,6 +33,8 @@ const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(8);
 /// focus events can add a few up to about 1.2 s when another window of the app has just closed.
 /// The reactive test counts the frames after this.
 const SETTLE: Duration = Duration::from_secs(2);
+/// The pace of the work in a hidden window. The tap holds about 20 s of sound, so this is ample.
+const HIDDEN_PACE: Duration = Duration::from_millis(100);
 /// SPEC 10.2: the process waits this long for the release threads at window close.
 const EXIT_RELEASE_WAIT: Duration = Duration::from_secs(2);
 
@@ -71,6 +74,8 @@ pub struct AnyPlay {
     /// File drag lines for the trace log.
     drop_trace: crate::drop::DropTrace,
     trace_printed: bool,
+    /// The allocation count at the end of the last trace output, so the output does not count.
+    allocations: u64,
     /// The fullscreen state the last pass saw, for [`release_keys_on_fullscreen_change`].
     was_fullscreen: Option<bool>,
     alpha_view: AlphaView,
@@ -81,6 +86,9 @@ pub struct AnyPlay {
     scopes: anyplay_ui::model::ScopesView,
     binner: ScopeBinner,
     persist: Persist,
+    lost_windows: crate::workspace::LostWindows,
+    /// The CAPTIONS unit was on the screen in the last frame.
+    cues_shown: bool,
     /// What the next player is made with. Read when a player is made, never by a running one.
     options: Arc<Mutex<Options>>,
     audio_devices: Vec<AudioDevice>,
@@ -90,6 +98,8 @@ pub struct AnyPlay {
     cycles: Option<Cycles>,
     /// The meters moved in the last frame, so the next one is due.
     meters_moving: bool,
+    /// Minimized, or on macOS fully covered: eframe calls `logic` and not `ui`.
+    hidden: bool,
     ready_since: Option<Instant>,
     shot_asked: bool,
     shot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
@@ -278,6 +288,7 @@ fn view_model_base(
     devices: &[AudioDevice],
 ) -> ViewModel {
     let mut vm = ViewModel {
+        open_count: session.open_count(),
         settings_open,
         // Closed, the panels read only the plain values, so the device lists are left out.
         settings: if settings_open {
@@ -312,12 +323,11 @@ fn view_model_base(
         recent_files: settings.recent_files.iter().map(PathBuf::from).collect(),
         ..ViewModel::default()
     };
-    let correction = settings.display_color_correction;
     let (path, failure) = match session.state() {
         State::Empty => return vm,
         State::Live(phase) => {
             let phase = phase.clone();
-            return live_view_model(session, vm, &phase, correction);
+            return live_view_model(session, vm, &phase);
         }
         State::Opening { path } | State::Ready { path } => (path.clone(), None),
         State::Failed { path, failure } => (path.clone(), Some(failure.clone())),
@@ -328,7 +338,7 @@ fn view_model_base(
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     vm.top_bar.path = path.display().to_string();
-    let file = session.file_view(correction);
+    let file = session.file_view();
     vm.top_bar.summary = file.summary;
     vm.top_bar.file_length = file_length(session);
     vm.top_bar.range_length = range_length(session);
@@ -446,7 +456,11 @@ fn fill_playback(session: &mut Session, vm: &mut ViewModel) {
     vm.occurrences = anyplay_ui::model::group_occurrences(&vm.events);
     faults::count_uncounted(&mut vm.occurrences, &av.uncounted);
     let st = session.transport();
-    let r = readout(&session.time, st.position);
+    let mut r = readout(&session.time, st.position);
+    if session.is_live() {
+        // Seconds since open, which need no frame rate: a stream does not give one.
+        r.timecode = anyplay_ui::clock::hms(st.position.max(0.0) as u64);
+    }
     vm.range = session.range();
     // The image demuxer gives a still a duration of one frame. A still has no length.
     let still = session.is_still();
@@ -460,6 +474,7 @@ fn fill_playback(session: &mut Session, vm: &mut ViewModel) {
         frame_number: r.frame_number,
         frame_approximate: r.frame_approximate,
         frame_rate: r.frame_rate,
+        first_frame: session.time.first_frame_secs,
         timecode_not_set: session.time.start.is_none(),
         clock_time: session.is_live(),
         still,
@@ -467,12 +482,7 @@ fn fill_playback(session: &mut Session, vm: &mut ViewModel) {
 }
 
 /// The view of a camera session: the live bar, the device rows, no file jobs.
-fn live_view_model(
-    session: &mut Session,
-    mut vm: ViewModel,
-    phase: &LiveState,
-    correction: bool,
-) -> ViewModel {
+fn live_view_model(session: &mut Session, mut vm: ViewModel, phase: &LiveState) -> ViewModel {
     vm.session = UiSession::Live;
     let (video, mode, audio) = session.live_selectors();
     vm.video_in = video;
@@ -484,7 +494,7 @@ fn live_view_model(
         vm.top_bar.name = camera.clone();
         vm.top_bar.summary = mode.clone();
     }
-    let file = session.file_view(correction);
+    let file = session.file_view();
     vm.tabs = file.tabs;
     if let Some((camera, mode, audio)) = names {
         let text = |v: Option<String>| v.map_or(Field::NotSet, Field::Header);
@@ -529,7 +539,6 @@ fn live_view_model(
             height: report
                 .map(|r| r.height)
                 .or_else(|| session.live_mode().map(|m| m.height)),
-            display_correction: correction,
         })
     };
     vm.tabs.color = color.tab;
@@ -643,13 +652,14 @@ impl AnyPlay {
             Some(Arc::new(move || wake_ctx.request_repaint())),
         )
         .with_access(Arc::new(anyplay_capture::SystemRequester))
-        .with_live(
-            Arc::new(crate::live::SystemCapture),
+        .with_live(Arc::new(crate::live::SystemCapture), {
+            let options = options.clone();
             Box::new(move |request, perms| {
-                MpvPlayer::windowed_live(request, perms, &ls, &lctx)
+                let base = options.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                MpvPlayer::windowed_live(request, perms, &base, &ls, &lctx)
                     .map(|p| Box::new(p) as Box<dyn Player>)
-            }),
-        )
+            })
+        })
         .with_streams({
             let options = options.clone();
             Box::new(move |spec| {
@@ -663,6 +673,8 @@ impl AnyPlay {
         let mut shell = Shell::default();
         shell.view.right_width = persist.settings.right_width();
         shell.view.meter_height = persist.settings.meter_height();
+        shell.view.workspace = crate::workspace::from_json(persist.settings.workspace.as_ref());
+        shell.view.floats.icon = Some(Arc::new(window_icon()));
         // A test run stays out of the registry, so an operator's Cmd+Q never ends it.
         let ipc = (!cli.is_test_run())
             .then(|| register_window(&cc.egui_ctx))
@@ -680,6 +692,7 @@ impl AnyPlay {
             trace: std::env::var_os("ANYPLAY_TRACE").is_some_and(|v| !v.is_empty() && v != "0"),
             drop_trace: crate::drop::DropTrace::default(),
             trace_printed: false,
+            allocations: 0,
             was_fullscreen: None,
             alpha_view: persist.settings.alpha_view,
             framing: anyplay_ui::panels::picture::Framing::default(),
@@ -690,12 +703,15 @@ impl AnyPlay {
                 ScopeBinner::new(move || ctx.request_repaint())
             },
             persist,
+            lost_windows: Default::default(),
+            cues_shown: false,
             options,
             audio_devices,
             seek_at: None,
             play_check: PlayCheck::default(),
             cycles: None,
             meters_moving: false,
+            hidden: false,
             ready_since: None,
             shot_asked: false,
             shot: Arc::default(),
@@ -767,9 +783,9 @@ impl AnyPlay {
         self.surface.request_redraw();
     }
 
-    /// A track picked while the CAPTIONS tab shows asks for its cues.
+    /// A track picked while the CAPTIONS unit shows asks for its cues.
     fn caption_picked(&mut self) {
-        if self.shell.view.tab == Tab::Captions {
+        if self.shell.view.shows(Unit::Tab(Tab::Captions), false) {
             self.session.ask_cues();
         }
     }
@@ -818,6 +834,8 @@ impl AnyPlay {
                 registry.quit_others(&crate::ipc::Registry::own_id());
                 self.finish(ctx, 0);
             }
+            // Fullscreen has no place for these two panels.
+            Action::OpenSettings | Action::ToggleShortcuts if self.shell.view.was_fullscreen => {}
             Action::OpenSettings => {
                 self.shell.view.settings_open = true;
                 self.read_luts();
@@ -831,6 +849,7 @@ impl AnyPlay {
             Action::ToggleShortcuts => {
                 self.shell.view.shortcuts_open = !self.shell.view.shortcuts_open;
             }
+            Action::OpenHelp => crate::help::open(ctx),
             Action::SetSpeed(s) => self.send(Cmd::SetSpeed(s)),
             Action::StepForward => self.send(Cmd::StepForward),
             Action::StepBack => self.send(Cmd::StepBack),
@@ -976,9 +995,32 @@ impl AnyPlay {
                     .set_lut_slots(self.lut.slots(), self.session.memory());
             }
             Action::SetRightWidth(w) => self.persist.set_right_width(w, self.session.memory()),
+            Action::WorkspaceChanged => self.save_workspace(),
             Action::SetMeterHeight(h) => self.persist.set_meter_height(h, self.session.memory()),
             // Other actions belong to the tickets that wire them.
             _ => {}
+        }
+    }
+
+    fn save_workspace(&mut self) {
+        self.persist
+            .set_workspace(&self.shell.view.workspace, self.session.memory());
+    }
+
+    /// A unit whose window is on no monitor comes back to the main window.
+    fn dock_lost_windows(&mut self, ctx: &egui::Context) {
+        let windows = ctx.input(|i| i.raw.viewports.clone());
+        let (docked, wait) =
+            self.lost_windows
+                .check(&mut self.shell.view, Instant::now(), |unit| {
+                    let info = windows.get(&anyplay_ui::dock::viewport_id(unit))?;
+                    crate::workspace::on_monitor(info)
+                });
+        if docked {
+            self.save_workspace();
+            ctx.request_repaint();
+        } else if wait {
+            ctx.request_repaint_after(Duration::from_millis(500));
         }
     }
 
@@ -1153,10 +1195,11 @@ impl AnyPlay {
                 None => {
                     if self.trace && self.exit.lock().is_ok_and(|e| e.is_none()) {
                         // The frame that ends the run is the deadline timer, not a repaint cause.
+                        // A hidden window draws no such frame.
                         eprintln!(
                             "anyplay-trace frames={} settled-frames={} dropped={}",
                             self.frames,
-                            self.settled_frames.saturating_sub(1),
+                            self.settled_frames.saturating_sub(u64::from(!self.hidden)),
                             self.session.dropped_frames()
                         );
                     }
@@ -1196,56 +1239,9 @@ impl AnyPlay {
             ctx.request_repaint_after(Duration::from_millis(15));
         }
     }
-}
 
-impl eframe::App for AnyPlay {
-    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        let down = ctx.input(|i| i.keys_down.clone());
-        release_keys_on_fullscreen_change(&mut self.was_fullscreen, raw_input, down);
-    }
-
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        self.frames += 1;
-        if self.trace {
-            // `causes` and `events` tell an OS-driven redraw (a VM runner) from an app repaint.
-            let events = ctx.input(|i| {
-                i.raw
-                    .events
-                    .iter()
-                    .map(|e| {
-                        let d = format!("{e:?}");
-                        d.split(|c: char| !c.is_alphanumeric())
-                            .next()
-                            .unwrap_or("")
-                            .to_owned()
-                    })
-                    .collect::<Vec<_>>()
-            });
-            eprintln!(
-                "anyplay-trace frame={} at-ms={} causes={:?} events={events:?} focused={:?}",
-                self.frames,
-                self.started.elapsed().as_millis(),
-                ctx.repaint_causes(),
-                ctx.input(|i| i.raw.focused),
-            );
-            if let Some((renders, reads)) = self.surface.take_counts() {
-                eprintln!("anyplay-trace renders-per-s={renders} scope-reads-per-s={reads}");
-            }
-            let frame = ctx.input(|i| crate::drop::DropFrame {
-                at: self.started.elapsed(),
-                hovered: i.raw.hovered_files.len(),
-                dropped: i.raw.dropped_files.len(),
-                focused: i.focused,
-                dialog: self.open_dialog.is_pending() || self.lut_dialog.is_pending(),
-            });
-            for line in self.drop_trace.observe(frame) {
-                eprintln!("{line}");
-            }
-        }
-        if self.started.elapsed() > SETTLE {
-            self.settled_frames += 1;
-        }
+    /// Reads what the player, the probe and the jobs did, and frees what has closed.
+    fn poll_session(&mut self, ctx: &egui::Context) {
         let was_opening = matches!(self.session.state(), State::Opening { .. });
         self.session.poll();
         if was_opening && let State::Ready { path } = self.session.state() {
@@ -1269,7 +1265,7 @@ impl eframe::App for AnyPlay {
             && let Some(tab) = self.cli.tab
         {
             self.shell.view.tab = tab;
-            self.act(&ctx, Action::ShowTab(tab));
+            self.act(ctx, Action::ShowTab(tab));
         }
         if was_opening
             && !self.trace_printed
@@ -1280,7 +1276,125 @@ impl eframe::App for AnyPlay {
                 eprintln!("anyplay-trace first-frame-ms={}", t.as_millis());
             }
         }
+    }
 
+    fn tick(&mut self) {
+        self.meters_moving = self.session.tick(self.started.elapsed().as_secs_f64());
+    }
+
+    fn take_open_with(&mut self, ctx: &egui::Context) {
+        for a in crate::open_with::take(ctx, self.session.state()) {
+            self.act(ctx, a);
+        }
+    }
+
+    fn poll_dialogs(&mut self, ctx: &egui::Context) {
+        if let Some(path) = self.open_dialog.poll(ctx) {
+            self.session.open(&path);
+        }
+        if let Some(path) = self.lut_dialog.poll(ctx) {
+            self.lut.load(&path);
+            self.lut_changed();
+        }
+        if let Some(path) = self.captions_dialog.poll(ctx) {
+            match self.session.add_captions(&path) {
+                Ok(()) => self.caption_picked(),
+                Err(e) => eprintln!("open captions: {e}"),
+            }
+        }
+    }
+
+    /// The part of a frame that goes on with no picture. The input of `ctx` is that of the last
+    /// frame on screen, so nothing here reads keys or drops.
+    fn work_hidden(&mut self, ctx: &egui::Context) {
+        self.take_open_with(ctx);
+        self.tick();
+        // The first time over the limit, the range and the drops are noted when the view is built.
+        view_model_for(
+            &mut self.session,
+            false,
+            &self.persist.settings,
+            &self.audio_devices,
+        );
+        self.poll_dialogs(ctx);
+        self.check_exit(ctx);
+        // The render context is made and freed in a paint callback.
+        if self.surface.has_pending() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+        }
+        if !matches!(self.session.state(), State::Empty) || self.session.release_pending() {
+            ctx.request_repaint_after(HIDDEN_PACE);
+        }
+        // The next trace line counts the allocations of its own frame.
+        if self.trace {
+            self.allocations = crate::alloc_count::count();
+        }
+    }
+}
+
+impl eframe::App for AnyPlay {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        let down = ctx.input(|i| i.keys_down.clone());
+        release_keys_on_fullscreen_change(&mut self.was_fullscreen, raw_input, down);
+        if raw_input.viewport_id == egui::ViewportId::ROOT {
+            raw_input.events.extend(self.shell.view.floats.take_keys());
+        }
+    }
+
+    /// Runs before each `ui`, and alone while the window is hidden.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.hidden = ctx.input(|i| i.viewport().visible()) == Some(false);
+        self.session.set_hidden(self.hidden);
+        self.poll_session(ctx);
+        if self.hidden {
+            self.work_hidden(ctx);
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.frames += 1;
+        if self.trace {
+            let allocations = crate::alloc_count::count().saturating_sub(self.allocations);
+            // `causes` and `events` tell an OS-driven redraw (a VM runner) from an app repaint.
+            let events = ctx.input(|i| {
+                i.raw
+                    .events
+                    .iter()
+                    .map(|e| {
+                        let d = format!("{e:?}");
+                        d.split(|c: char| !c.is_alphanumeric())
+                            .next()
+                            .unwrap_or("")
+                            .to_owned()
+                    })
+                    .collect::<Vec<_>>()
+            });
+            eprintln!(
+                "anyplay-trace frame={} at-ms={} causes={:?} events={events:?} focused={:?} allocations={allocations}",
+                self.frames,
+                self.started.elapsed().as_millis(),
+                ctx.repaint_causes(),
+                ctx.input(|i| i.raw.focused),
+            );
+            if let Some((renders, reads)) = self.surface.take_counts() {
+                eprintln!("anyplay-trace renders-per-s={renders} scope-reads-per-s={reads}");
+            }
+            let frame = ctx.input(|i| crate::drop::DropFrame {
+                at: self.started.elapsed(),
+                hovered: i.raw.hovered_files.len(),
+                dropped: i.raw.dropped_files.len(),
+                focused: i.focused,
+                dialog: self.open_dialog.is_pending() || self.lut_dialog.is_pending(),
+            });
+            for line in self.drop_trace.observe(frame) {
+                eprintln!("{line}");
+            }
+            self.allocations = crate::alloc_count::count();
+        }
+        if self.started.elapsed() > SETTLE {
+            self.settled_frames += 1;
+        }
         self.run_play_check(&ctx);
         self.run_cycles(&ctx);
         for b in keys::poll(&ctx) {
@@ -1302,10 +1416,12 @@ impl eframe::App for AnyPlay {
                 | Binding::ScopeOverlay => {}
             }
         }
-        for a in crate::open_with::take(&ctx, self.session.state()) {
-            self.act(&ctx, a);
+        self.take_open_with(&ctx);
+        // After the keys, so a seek of this frame counts from this frame. A hidden window had its
+        // tick in `logic`.
+        if !self.hidden {
+            self.tick();
         }
-        self.meters_moving = self.session.tick(self.started.elapsed().as_secs_f64());
 
         let panels_open = (
             self.shell.view.settings_open,
@@ -1320,8 +1436,6 @@ impl eframe::App for AnyPlay {
         if panels_open.1 && vm.shortcuts.is_empty() {
             vm.shortcuts = crate::keys::shortcut_rows();
         }
-        // The flag only chose what to build: the panels have always seen it false here.
-        vm.settings_open = false;
         vm.drop = crate::drop::hover(&ctx, || crate::drop::native_pointer(&ctx));
         vm.picture.alpha_view = self.alpha_view;
         vm.settings.lut = self.lut.view();
@@ -1330,7 +1444,8 @@ impl eframe::App for AnyPlay {
         vm.tabs.color.lut = self.lut.name();
         vm.fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         vm.picture.guides = self.guides;
-        let cue_tab = self.shell.view.tab == Tab::Captions && !vm.fullscreen;
+        let captions = Unit::Tab(Tab::Captions);
+        let cue_tab = self.shell.view.shows(captions, vm.fullscreen);
         vm.tabs.captions = self.session.cue_list(cue_tab);
         // mpv shows the first video track.
         let video = self
@@ -1343,6 +1458,9 @@ impl eframe::App for AnyPlay {
             video.and_then(|v| v.color_space.as_deref()),
             video.and_then(|v| v.color_range.as_deref()),
         );
+        let video_layer = ctx.layer_painter(anyplay_ui::panels::picture::video_layer());
+        // The place of the video, under what the shell paints in this layer.
+        let video_slot = video_layer.add(egui::Shape::Noop);
         let out = self.shell.show(ui, &vm);
         // The SETTINGS button opens the panel in the shell and sends no action.
         if self.shell.view.settings_open && !panels_open.0 {
@@ -1383,8 +1501,6 @@ impl eframe::App for AnyPlay {
             );
             self.surface.request_redraw();
         }
-        // Above the shell's fills and below its overlays, which are in the Foreground order.
-        let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::NULL.with("video"));
         let picture = if vm.picture.alpha && vm.picture.error.is_none() {
             let parts = crate::video::alpha_parts(
                 out.picture_rect,
@@ -1397,38 +1513,38 @@ impl eframe::App for AnyPlay {
         } else {
             self.surface.paint_callback(out.video_rect)
         };
-        ctx.layer_painter(layer)
+        video_layer
             .with_clip_rect(out.picture_rect)
-            .add(picture);
+            .set(video_slot, picture);
 
         wake_after_actions(&ctx, out.actions.len());
         for action in out.actions {
             self.act(&ctx, action);
         }
+        // A unit that a drag, a hide or a window brought into view did not send ShowTab.
+        let cues_shown = self.shell.view.shows(captions, vm.fullscreen);
+        if cues_shown && !self.cues_shown {
+            self.session.ask_cues();
+            ctx.request_repaint();
+        }
+        self.cues_shown = cues_shown;
+        self.dock_lost_windows(&ctx);
         if self.persist.take_save_failed() {
             self.session
                 .note_fault(FaultKind::SettingsNotSaved, Instant::now());
             ctx.request_repaint();
         }
-        if let Some(path) = self.open_dialog.poll(&ctx) {
-            self.session.open(&path);
-        }
-        if let Some(path) = self.lut_dialog.poll(&ctx) {
-            self.lut.load(&path);
-            self.lut_changed();
-        }
-        if let Some(path) = self.captions_dialog.poll(&ctx) {
-            match self.session.add_captions(&path) {
-                Ok(()) => self.caption_picked(),
-                Err(e) => eprintln!("open captions: {e}"),
-            }
-        }
+        self.poll_dialogs(&ctx);
         self.check_exit(&ctx);
         self.screenshot(&ctx);
         self.keep_awake(&ctx, &vm);
     }
 
     fn on_exit(&mut self, gl: Option<&glow::Context>) {
+        // A window that moved in the last second is not in the file yet.
+        if self.shell.view.floats.unsaved() {
+            self.save_workspace();
+        }
         // The GL context is current here: the render context frees now, then the core.
         self.session.close();
         if let Some(gl) = gl {
@@ -1489,13 +1605,16 @@ pub fn release_keys_on_fullscreen_change(
 const RESTORED_WINDOW: [f32; 2] = [1440.0, 900.0];
 
 /// Without an icon eframe shows its own egui logo.
-fn native_options(maximized: bool) -> eframe::NativeOptions {
+fn window_icon() -> egui::IconData {
     // A build-time asset: the tests decode it, so this cannot fail in a tested build.
-    let icon = eframe::icon_data::from_png_bytes(WINDOW_ICON_PNG).expect("window icon PNG");
+    eframe::icon_data::from_png_bytes(WINDOW_ICON_PNG).expect("window icon PNG")
+}
+
+fn native_options(maximized: bool) -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("AnyPlay")
-            .with_icon(icon)
+            .with_icon(window_icon())
             .with_inner_size(RESTORED_WINDOW)
             .with_maximized(maximized)
             .with_min_inner_size(MIN_WINDOW),

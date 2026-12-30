@@ -7,18 +7,28 @@
 //! - `Contents/MacOS/{ffprobe,ffmpeg}`, rpath `@executable_path/../Frameworks`. They sit next to
 //!   the program because that is where `anyplay-probe` looks first; a `Helpers` folder would need a
 //!   change there.
-//! - `Contents/Resources`: icon, license texts, `SOURCES.txt`
+//! - `Contents/Resources`: icon, license texts, `SOURCES.txt`, and `docs/` for HELP
 
+use crate::docs;
 use crate::package::{
     dir_size, open_with_extensions, run_checked, run_output, size_verdict, summary, target_dir,
     version, workspace_root, write_notices,
 };
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const PLATFORM: &str = "macos-arm64";
 const FRAMEWORKS_RPATH: &str = "@executable_path/../Frameworks";
 const HELPERS: [&str; 2] = ["ffprobe", "ffmpeg"];
+/// The app starts without the AJA library and only says that there is no driver, so nothing else
+/// finds deps that are older than it. The photo libraries are checked by the build.
+const REQUIRED_DEPS: [&str; 4] = [
+    "bin/ffprobe",
+    "bin/ffmpeg",
+    "lib/libmpv.2.dylib",
+    "lib/libanyplay_aja.dylib",
+];
 
 pub struct Built {
     pub app: PathBuf,
@@ -47,14 +57,7 @@ pub fn run(_args: &[String]) -> Result<(), String> {
 pub fn build() -> Result<Built, String> {
     let version = version()?;
     let deps = target_dir().join("deps").join(PLATFORM);
-    for f in ["bin/ffprobe", "bin/ffmpeg", "lib/libmpv.2.dylib"] {
-        if !deps.join(f).is_file() {
-            return Err(format!(
-                "{} is missing: run `cargo xtask deps` first",
-                deps.join(f).display()
-            ));
-        }
-    }
+    check_deps(&deps)?;
     let exe = build_release(&deps)?;
 
     let out_dir = target_dir().join("package").join("macos");
@@ -90,6 +93,7 @@ pub fn build() -> Result<Built, String> {
         &resources.join("AnyPlay.icns"),
     )?;
     write_notices(&resources, PLATFORM)?;
+    docs::copy(&docs::build()?, &resources.join(docs::FOLDER))?;
 
     // Inside out: libraries, tools, then the program and the bundle.
     let mut inner: Vec<PathBuf> = list(&frameworks)?;
@@ -116,14 +120,31 @@ pub fn build() -> Result<Built, String> {
     Ok(Built { app, zip })
 }
 
+fn check_deps(deps: &Path) -> Result<(), String> {
+    match REQUIRED_DEPS.iter().find(|f| !deps.join(f).is_file()) {
+        None => Ok(()),
+        Some(f) => Err(format!(
+            "{} is missing: run `cargo xtask deps` first",
+            deps.join(f).display()
+        )),
+    }
+}
+
+/// The pinned libmpv, never Homebrew's. A package without libmpv or photos must not build.
+fn build_env(deps: &Path) -> [(&'static str, OsString); 3] {
+    [
+        ("MPV_LIB_DIR", deps.join("lib").into()),
+        ("ANYPLAY_REQUIRE_MPV", "1".into()),
+        ("ANYPLAY_REQUIRE_PHOTO", "1".into()),
+    ]
+}
+
 fn build_release(deps: &Path) -> Result<PathBuf, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    // The pinned libmpv, never Homebrew's.
     run_checked(
         Command::new(cargo)
             .args(["build", "--release", "-p", "anyplay"])
-            .env("MPV_LIB_DIR", deps.join("lib"))
-            .env("ANYPLAY_REQUIRE_MPV", "1")
+            .envs(build_env(deps))
             .current_dir(workspace_root()),
     )?;
     let exe = target_dir().join("release/anyplay");
@@ -440,6 +461,27 @@ mod tests {
     }
 
     #[test]
+    fn old_deps_cannot_make_a_package_without_photos_or_aja() {
+        let env = build_env(Path::new("deps"));
+        for name in ["ANYPLAY_REQUIRE_MPV", "ANYPLAY_REQUIRE_PHOTO"] {
+            assert!(env.contains(&(name, "1".into())), "{env:?}");
+        }
+        let deps = std::env::temp_dir().join(format!("anyplay-old-deps-{}", std::process::id()));
+        for d in ["bin", "lib"] {
+            std::fs::create_dir_all(deps.join(d)).unwrap();
+        }
+        for f in ["bin/ffprobe", "bin/ffmpeg", "lib/libmpv.2.dylib"] {
+            std::fs::write(deps.join(f), "").unwrap();
+        }
+        let old = check_deps(&deps);
+        std::fs::write(deps.join("lib/libanyplay_aja.dylib"), "").unwrap();
+        let new = check_deps(&deps);
+        std::fs::remove_dir_all(&deps).unwrap();
+        assert!(old.unwrap_err().contains("libanyplay_aja.dylib"));
+        assert_eq!(new, Ok(()));
+    }
+
+    #[test]
     fn icns_reader_refuses_other_files() {
         assert!(icns_images(b"\x89PNG....").is_err());
         assert!(icns_images(b"icns\0\0\0\x10ic10\0\0\x01\0").is_err());
@@ -634,13 +676,16 @@ mod tests {
                 "Resources/OFL.txt",
                 "Resources/OFL-Mono.txt",
                 "Resources/OFL-Unifont.txt",
+                "Resources/MIT-AnyPlay.txt",
                 "Resources/GPL-3.0.txt",
                 "Resources/LGPL-2.1.txt",
+                "Resources/LGPL-3.0.txt",
                 "Resources/THIRD-PARTY-NOTICES.txt",
                 "Resources/SOURCES.txt",
             ] {
                 assert!(c.join(f).is_file(), "missing Contents/{f}");
             }
+            assert_eq!(crate::docs::check(&c.join("Resources/docs")), Ok(()));
             // One copy of FFmpeg and no symlinks that a zip could break.
             let mut all = Vec::new();
             walk(&bundle().app, &mut all).unwrap();

@@ -147,3 +147,28 @@ pub fn develop_with(b: Backends, path: &Path) -> Result<Picture, PhotoError> {
 pub(crate) fn bits_for(max: u32) -> Option<u32> {
     (max > 0).then(|| 32 - max.leading_zeros())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bit_depth_of_a_raw_comes_from_its_white_level() {
+        assert_eq!(bits_for(4095), Some(12));
+        assert_eq!(bits_for(16383), Some(14));
+        assert_eq!(bits_for(65535), Some(16));
+        assert_eq!(bits_for(0), None);
+    }
+
+    #[test]
+    fn ppm_is_big_endian_rgb() {
+        let p = Picture {
+            width: 1,
+            height: 1,
+            rgb: vec![0x0102, 0x0304, 0x0506],
+            color: PictureColor::SRGB,
+        };
+        assert_eq!(p.to_ppm(), b"P6\n1 1\n65535\n\x01\x02\x03\x04\x05\x06");
+        assert_eq!(p.pixel(0, 0), [0x0102, 0x0304, 0x0506]);
+    }
+}

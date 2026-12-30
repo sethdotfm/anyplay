@@ -1,0 +1,21 @@
+{
+  "name": "anyplay-site",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "build": "npm run build:web && npm run build:offline",
+    "build:web": "astro build",
+    "build:offline": "astro build --mode offline",
+    "dev": "astro dev",
+    "test": "node --test --test-reporter=spec"
+  },
+  "dependencies": {
+    "astro": "7.5.3"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

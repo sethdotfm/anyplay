@@ -1,5 +1,6 @@
 //! The AnyPlay app: window, session, picture and wiring. The binary is `main.rs`.
 
+pub mod alloc_count;
 pub mod app;
 pub mod audio;
 pub mod audio_track;
@@ -11,6 +12,7 @@ pub mod cue_list;
 pub mod dialog;
 pub mod drop;
 pub mod faults;
+pub mod help;
 pub mod info;
 pub mod ipc;
 pub mod keys;
@@ -30,3 +32,4 @@ pub mod spawn;
 pub mod stream;
 pub mod transport;
 pub mod video;
+pub mod workspace;

@@ -4,7 +4,7 @@ Status: proposed. The protocol below is version 1.0. MeyerPro must confirm the l
 
 ## Context
 
-The operator wants SDI input and output through Blackmagic DeckLink cards. FFmpeg's `decklink` device needs `--enable-nonfree`, and a build with it cannot ship under the GPL. The DeckLink SDK has its own license and is not GPL. AnyPlay is GPL (see `AGENTS.md`).
+The operator wants SDI input and output through Blackmagic DeckLink cards. FFmpeg's `decklink` device needs `--enable-nonfree`, and a build with it cannot ship under the GPL. The DeckLink SDK has its own license and is not GPL. The AnyPlay packages are GPL 3 (see `README.md`).
 
 ## Decision
 

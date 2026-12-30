@@ -1,8 +1,13 @@
 AnyPlay third-party notices
 
-AnyPlay is free software under the GNU General Public License, version 3 or
-later (GPL-3.0.txt). It ships with the components below. Each keeps its own
-license. Versions and source locations are in SOURCES.txt.
+This package as a whole is under the GNU General Public License, version 3
+(GPL-3.0.txt), because it contains libmpv built with -Dgpl=true.
+
+AnyPlay's own source is under the MIT License (MIT-AnyPlay.txt). You can use
+that source under MIT terms without the components below.
+
+The components below each keep their own license. Versions and source locations
+are in SOURCES.txt.
 
 FFmpeg (libavcodec, libavformat, libavutil, libavfilter, libavdevice,
 libswscale, libswresample, and the ffprobe and ffmpeg programs)
@@ -12,7 +17,8 @@ libswscale, libswresample, and the ffprobe and ffmpeg programs)
 
 mpv (libmpv)
   License: GPL 2 or later. This build sets -Dgpl=true. Used under GPL 3
-  with the rest of AnyPlay (GPL-3.0.txt).
+  with the rest of this package (GPL-3.0.txt). The patches that AnyPlay
+  applies to mpv keep the license of mpv.
 
 LibRaw (libraw_r)
   License: LGPL 2.1 (LGPL-2.1.txt) or CDDL 1.0, at the licensee's choice. Used
@@ -63,6 +69,14 @@ Atkinson Hyperlegible Next and Atkinson Hyperlegible Mono
   Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors.
   License: SIL Open Font License 1.1 (OFL.txt for Next, OFL-Mono.txt for
   Mono). The fonts are compiled into the anyplay program.
+
+GNU Unifont
+  Copyright (c) 1998-2025 Roman Czyborra, Paul Hardy, Qianqian Fang, Andrew
+  Miller, Johnnie Weaver, David Corbett, Nils Moskopp, Rebecca Bettencourt,
+  Ho-Seok Ee, et al.
+  License: SIL Open Font License 1.1 (OFL-Unifont.txt), or GPL 2 or later with
+  the font exception, at the licensee's choice. Used under the SIL Open Font
+  License. The font is compiled into the anyplay program.
 
 Rust crates
   The anyplay program statically links Rust crates, among them eframe, egui,

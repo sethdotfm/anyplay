@@ -1,0 +1,526 @@
+/* SPDX-License-Identifier: Unlicense */
+/* ==========================================================================
+   BELAY LAB UI — Design tokens
+   A hard-edged, near-black design system for dense signal-routing and
+   device-control UIs.
+
+   In this repository, re-skin the system here only: bl.css reads every
+   value from these properties. An application never edits this file; it
+   sets a token again in its own CSS, so a new release can replace the kit.
+
+   Scaling: sizes are rem, so the whole UI scales with the root font size.
+   To enlarge it (a control-room monitor read from a distance), set
+   html { font-size: 130%; } in page CSS (a prefs.js step). Do not use `zoom`, and do not
+   combine the two. Hairlines (borders, rims, bars, scrollbars) stay px so
+   they remain crisp; the large scrollbar (bl-scroll--lg) is rem so it
+   grows with the UI. @media breakpoints in rem follow the browser's initial
+   font size, not html's.
+
+   Load order matters:
+     1. bl.tokens.css      (this file)
+     2. bl.css             (component layer, includes the reset)
+     3. your page CSS      (layout only)
+   ========================================================================== */
+
+:root {
+  /* Follows the OS by default. Every colour token below is
+     light-dark(<light>, <dark>), resolved from this property. */
+  color-scheme: light dark;
+
+  /* ----------------------------------------------------------------------
+     SURFACE RAMP
+     A 7-step near-black ramp, dead neutral. Steps are small and hard;
+     panels read depth from 1px edges. Only overlays have a shadow.
+     ---------------------------------------------------------------------- */
+  --bl-surface-sunken:   light-dark(#ffffff, #0f1012);  /* input wells, grid canvas             */
+  --bl-surface-base:     light-dark(#f3f4f5, #0f1012);  /* page background                      */
+  --bl-surface-raised:   light-dark(#ffffff, #17191c);  /* panels, cards, zebra rows            */
+  --bl-surface-overlay:  light-dark(#ffffff, #17191c);  /* modals, popovers                     */
+  --bl-surface-high:     light-dark(#ffffff, #17191c);  /* toolbars, headers (flat, not lifted) */
+  --bl-surface-control:  light-dark(#e9ebee, #24272c);  /* buttons, resting controls            */
+  --bl-surface-hover:    light-dark(#d9dce0, #30343a);  /* control hover                        */
+
+  --bl-edge-hard:        light-dark(#17191c, #000000);
+  --bl-edge:             #6b727c;  /* ≥3:1 on every surface — control outlines */
+  --bl-edge-soft:        light-dark(#d9dce0, #30343a);
+  --bl-edge-light:       light-dark(#c3c8ce, #454b54);
+
+  --bl-overlay-hover:    light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08));
+  --bl-overlay-press:    light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.25));
+  --bl-overlay-scrim:    light-dark(rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.82));
+  --bl-shadow-control:   inset 0 0 0 1px light-dark(#c3c8ce, #3a3f46);  /* hard 1px rim, no blur */
+  /* Behind modals, menus, tooltips and toasts. In dark, overlay and raised
+     surfaces are one colour, so the rim separates them; the blur needs a high
+     alpha to show at all on near-black. */
+  --bl-shadow-rim:       light-dark(#a9b0ba, #5a616b);
+  --bl-shadow-block:     light-dark(rgba(23, 25, 28, 0.14), rgba(0, 0, 0, 0.8));
+  --bl-shadow-overlay:   0 0 0 1px var(--bl-shadow-rim), 0 8px 24px var(--bl-shadow-block);
+
+
+  /* ----------------------------------------------------------------------
+     HUE PRIMITIVES
+     One text-safe colour per hue, as a light/dark pair. The semantic tokens
+     below (accent, commit, status, protect, brand) point at these, so a hue
+     is defined once and a re-skin changes one line. Components never read a
+     --bl-hue-* directly; they read the semantic token.
+     ---------------------------------------------------------------------- */
+  --bl-hue-periwinkle:       light-dark(#075478, #45bdf0);
+  --bl-hue-periwinkle-hover: light-dark(#05405c, #7dd1f5);
+  --bl-hue-yellow:           light-dark(#7e5e01, #facc15);
+  --bl-hue-yellow-hover:     light-dark(#624800, #fcd34d);
+  --bl-hue-yellow-fill:      light-dark(#facc15, #facc15);  /* clear yellow, fills only; text uses -yellow */
+  --bl-hue-yellow-fill-hover: light-dark(#eab308, #fcd34d);
+  --bl-hue-red:              light-dark(#8c1d18, #ff7b7f);
+  --bl-hue-red-hover:        light-dark(#701712, #ff9a9d);
+  --bl-hue-green:            light-dark(#11643b, #5ccf8f);
+  --bl-hue-green-hover:      light-dark(#0c5130, #7ad9a5);
+  --bl-hue-blue:             light-dark(#075478, #45bdf0);
+  --bl-hue-royal:            light-dark(#1d4ed8, #7ea2ff);  /* bluer than periwinkle, so override never reads as selection */
+  --bl-hue-purple:           light-dark(#6d28b8, #c59bff);
+  --bl-hue-teal:             light-dark(#0f766e, #2dd4bf);
+  --bl-hue-orange:           light-dark(#c2410c, #e8673c);
+  --bl-hue-grey:             light-dark(#454b54, #a9b0ba);
+  /* Lamp fills: saturated, for status dots only. Light-theme lamps can be
+     below 3:1 on white, so each dot gets a rim in its text-safe hue. */
+  --bl-hue-yellow-lamp:      light-dark(#facc15, #facc15);
+  --bl-hue-red-lamp:         light-dark(#ef3b3b, #ff5257);
+  --bl-hue-blue-lamp:        light-dark(#0ea5e9, #38bdf8);
+  --bl-hue-royal-lamp:       light-dark(#3b6ff6, #6f95ff);
+  --bl-hue-purple-lamp:      light-dark(#a855f7, #b57bff);
+  --bl-hue-green-lamp:       light-dark(#22c55e, #1e9e50);  /* traditional ok; dark is dim so protanopes can tell it from yellow */
+
+
+  /* ----------------------------------------------------------------------
+     ACCENT
+     One accent: a cool periwinkle that sits apart from every status hue,
+     so "selected" can never be mistaken for "healthy" or "warning".
+     ---------------------------------------------------------------------- */
+  --bl-accent:           var(--bl-hue-periwinkle);  /* 5.83:1 dk · 5.99:1 lt */
+  --bl-accent-hover:     var(--bl-hue-periwinkle-hover);  /* 8.78:1 dk · 9.28:1 lt */
+  --bl-accent-muted:     color-mix(in srgb, var(--bl-accent) 60%, transparent);
+  --bl-accent-wash:      light-dark(rgba(7, 84, 120, 0.10), rgba(69, 189, 240, 0.14));
+
+  /* Dark cockpit: where the operator is (tab, page, menu item) and what a
+     control is set to (pressed, checked, on) are normal states, so they
+     have no hue. The accent stays for focus and for items selected to act on. */
+  --bl-current:          var(--bl-text-strong);   /* location mark: tab bar, sort arrow */
+  --bl-latch:            var(--bl-text-muted);    /* pressed, checked or on */
+  --bl-latch-hover:      var(--bl-text);
+  --bl-latch-muted:      color-mix(in srgb, var(--bl-latch) 60%, transparent);
+  --bl-text-on-latch:    var(--bl-text-on-accent);  /* same ink as the check glyphs */
+
+  --bl-danger-hover:     var(--bl-hue-red-hover);
+  --bl-commit:           var(--bl-hue-yellow);  /* unsaved work, shares warn yellow · 9.78:1 dk · 5.04:1 lt */
+  --bl-commit-hover:     var(--bl-hue-yellow-hover);  /* 10.39:1 dk · 7.19:1 lt */
+  /* Commit as a surface: yellow with dark ink. --bl-commit is the text-safe
+     value (and the button rim); a fill made from it reads as olive in light. */
+  --bl-commit-fill:      var(--bl-hue-yellow-fill);
+  --bl-commit-fill-hover: var(--bl-hue-yellow-fill-hover);
+  --bl-text-on-commit:   #17191c;  /* dark in both themes; the fill is light in both */
+  --bl-protect:          var(--bl-hue-teal);          /* write-protected / locked; off the status hues */
+  /* A positive action or confirmed result: bl-btn--ok, a valid field, the
+     current routing source. Status ok is grey (dark cockpit), so this keeps
+     the green. */
+  --bl-confirm:          var(--bl-hue-green);  /* 7.69:1 dk · 6.04:1 lt */
+  --bl-confirm-hover:    var(--bl-hue-green-hover);
+  --bl-brand:            #45bdf0;       /* top-level navigation chrome only   */
+  /* Routing state on a control surface. view = the destination being looked
+     at or staged for change; the current source takes confirm. The idle
+     tints are those colours mixed into the control surface, so an untouched
+     cell keeps its colour code without competing with a live one. */
+  --bl-view:             var(--bl-hue-orange);
+  --bl-view-idle:        color-mix(in oklab, var(--bl-view) 26%, var(--bl-surface-control));
+  --bl-current-idle:     color-mix(in oklab, var(--bl-confirm) 26%, var(--bl-surface-control));
+
+
+  /* ----------------------------------------------------------------------
+     STATUS — six states, never colour alone. Dark cockpit: a healthy
+     system is grey, so only states that need the operator draw the eye.
+     ---------------------------------------------------------------------- */
+  --bl-status-ok:        var(--bl-hue-grey);  /* good · 6.85:1 dk · 7.36:1 lt */
+  --bl-status-warn:      var(--bl-hue-yellow);  /* 8.39:1 dk (on the warn wash) · 5.04:1 lt */
+  --bl-status-error:     var(--bl-hue-red);  /* fault · 5.99:1 dk · 7.63:1 lt */
+  --bl-status-info:      var(--bl-hue-blue);  /* 6.99:1 dk · 6.90:1 lt */
+  --bl-status-override:  var(--bl-hue-royal);  /* operator override in force · 6.06:1 dk · 5.61:1 lt */
+  --bl-status-idle:      var(--bl-hue-purple);  /* no data · 6.78:1 dk · 6.65:1 lt */
+  /* Warn as a surface (progress bar, alert and banner wash). Clear yellow,
+     far lighter than the text-safe warn in light mode, so a bar needs a rim
+     in --bl-status-warn to reach 3:1 on the track. Dark text sits on the
+     wash. Dark theme keeps its 14% tint. */
+  --bl-status-warn-fill: var(--bl-hue-yellow-fill);
+  --bl-status-warn-wash: light-dark(
+    color-mix(in srgb, var(--bl-status-warn-fill) 32%, var(--bl-surface-raised)),
+    color-mix(in srgb, var(--bl-status-warn) 14%, var(--bl-surface-raised)));
+  /* Error as a surface: the error toast, alert and banner. */
+  --bl-status-error-wash: color-mix(in srgb, var(--bl-status-error) 14%, var(--bl-surface-raised));
+  /* Status lamps: the dot fill. Dark cockpit makes location and values
+     neutral, so the states that need the operator can be bright. Ok stays
+     grey. The rim (the status token) carries the 3:1 non-text contrast. */
+  --bl-lamp-ok:          var(--bl-status-ok);
+  --bl-lamp-warn:        var(--bl-hue-yellow-lamp);
+  --bl-lamp-error:       var(--bl-hue-red-lamp);
+  --bl-lamp-info:        var(--bl-hue-blue-lamp);
+  --bl-lamp-override:    var(--bl-hue-royal-lamp);
+  --bl-lamp-idle:        var(--bl-hue-purple-lamp);
+
+
+  /* ----------------------------------------------------------------------
+     ROUTING ROLES — muted so hundreds can tile and the accent still wins.
+     ---------------------------------------------------------------------- */
+  --bl-source:           light-dark(#c4dbd1, #3f5d52);  /* sage    */
+  --bl-source-hover:     light-dark(#b0cec1, #4a6a5e);
+  --bl-dest:             light-dark(#e2d7c0, #5c5340);  /* khaki   */
+  --bl-dest-hover:       light-dark(#d5c7aa, #685e49);
+  --bl-tieline:          light-dark(#d3d2e8, #4c4a6c);  /* slate   */
+  --bl-tieline-hover:    light-dark(#c1c0de, #58567b);
+
+
+  /* ----------------------------------------------------------------------
+     SIGNAL IDENTITY — per-level colours for shuffles and meters, walked
+     around the hue wheel in a fixed lightness band.
+     ---------------------------------------------------------------------- */
+  --bl-signal-video:     light-dark(#2f9e44, #7ed98a);
+  --bl-signal-01:        light-dark(#d4462e, #e8735e);
+  --bl-signal-02:        light-dark(#d9822b, #e8a35e);
+  --bl-signal-03:        light-dark(#b89a12, #e3d06a);
+  --bl-signal-04:        light-dark(#6f9e1f, #a8d86a);
+  --bl-signal-05:        light-dark(#1f9e6a, #5fd09a);
+  --bl-signal-06:        light-dark(#17948e, #5ccfc9);
+  --bl-signal-07:        light-dark(#1f7fc4, #5fb2e8);
+  --bl-signal-08:        light-dark(#4a5fd6, #7d8ef0);
+  --bl-signal-09:        light-dark(#7a4fd6, #a67ef0);
+  --bl-signal-10:        light-dark(#b03fc4, #d27be6);
+  --bl-signal-11:        light-dark(#c93f86, #e87bb3);
+  --bl-signal-12:        light-dark(#9a6440, #c99a7a);
+  --bl-signal-13:        light-dark(#5f7f61, #9fb3a0);
+  --bl-signal-14:        light-dark(#5c7299, #a3b4d4);
+  --bl-signal-15:        light-dark(#9a8559, #d4c3a3);
+  --bl-signal-16:        light-dark(#8a5f9e, #c4a3d4);
+
+
+  /* ----------------------------------------------------------------------
+     TEXT & ICON — cold white.
+     ---------------------------------------------------------------------- */
+  --bl-text:             light-dark(#17191c, #ffffff);  /* 5.98:1 dk · 9.91:1 lt */
+  --bl-text-strong:      light-dark(#000000, #ffffff);  /* 5.98:1 dk · 11.81:1 lt */
+  --bl-text-muted:       light-dark(#454b54, #a9b0ba);  /* 5.72:1 dk · 6.39:1 lt */
+  --bl-text-disabled:    light-dark(rgba(23, 25, 28, 0.38), rgba(255, 255, 255, 0.36));
+  --bl-text-on-accent:   light-dark(#ffffff, #17191c);
+  --bl-icon:             light-dark(#17191c, #ffffff);
+  --bl-icon-disabled:    light-dark(rgba(0, 0, 0, 0.38), rgba(230, 230, 230, 0.36));
+
+
+  /* Control glyphs. Data-URI SVGs cannot read custom properties, so each
+     theme supplies its own, drawn in its --bl-text-on-accent colour. */
+  --bl-glyph-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%2317191c' stroke-width='2.5' stroke-linecap='square' d='M3.5 8.5 6.4 11.4 12.5 5'/%3E%3C/svg%3E");
+  --bl-glyph-dash:  url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%2317191c' stroke-width='2.5' d='M4 8h8'/%3E%3C/svg%3E");
+  --bl-glyph-radio: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='3.5' fill='%2317191c'/%3E%3C/svg%3E");
+
+  /* Windows High Contrast (forced-colors: active) system colours; the OS
+     picks the values, so they need no contrast audit. */
+  --bl-forced-ink:    CanvasText;
+  --bl-forced-select: Highlight;
+  --bl-forced-on-select: HighlightText;
+  --bl-forced-face:   ButtonFace;
+  --bl-forced-button: ButtonText;
+
+
+  /* ----------------------------------------------------------------------
+     TYPOGRAPHY
+     Belay Lab type: Atkinson Hyperlegible Next for UI, AH Mono for numbers, Inter for headings.
+     ---------------------------------------------------------------------- */
+  --bl-font: AH, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Belay Lab headings: Inter at 800. */
+  --bl-font-heading: IN, system-ui, sans-serif;
+  --bl-weight-heading: 800;
+  --bl-font-mono: AHM, ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Numbers an operator compares. Mono by default; an app that wants proportional
+     digits sets only this: --bl-font-num: var(--bl-font); */
+  --bl-font-num: var(--bl-font-mono);
+
+
+  --bl-weight-normal:   400;
+  --bl-weight-medium:   500;
+  --bl-weight-bold:     700;
+
+  --bl-leading-tight:  1.2;
+  --bl-leading-normal: 1.55;
+  --bl-tracking-button: 0.02em;
+  --bl-tracking-label:  0.08em;  /* small-caps section labels */
+
+
+  /* ----------------------------------------------------------------------
+     SIZING (sizes that change with density are in the DENSITY blocks)
+     ---------------------------------------------------------------------- */
+  /* Belay Lab corners: 8px controls, 10px panels, pill chips. */
+  --bl-radius-control: 8px;
+  --bl-radius-input:   8px;
+  --bl-radius-chip:    99px;
+  --bl-radius-overlay: 10px;
+  --bl-radius-panel:   10px;
+  /* Small marks inside text or a control: code wells and checkboxes. */
+  --bl-radius-mark:    4px;
+  /* Fully round ends: scrollbar thumbs, slider tracks, the switch. */
+  --bl-radius-pill:    99px;
+
+  --bl-border-w:       1px;
+  --bl-accent-bar-w:   2px;
+  --bl-rolebar-w:      5px;   /* source / dest / role bars (bl-rolebar--*) */
+  --bl-state-border-w: 3px;
+
+  --bl-scroll-w:       10px;
+  --bl-scroll-inset:   3px;   /* track showing round the thumb */
+  --bl-scroll-thumb:   #6b727c;
+  --bl-scroll-thumb-hover: var(--bl-text-muted);
+  --bl-scroll-track:   transparent;
+  /* Least thumb length, so a list of thousands still has one to grab.
+     Chrome and Safari only; Firefox draws its own. */
+  --bl-scroll-thumb-min: 3rem;
+  /* bl-scroll--lg: for touch screens and screens read from across a room. */
+  --bl-scroll-w-lg:     1.125rem;
+  --bl-scroll-inset-lg: 0.1875rem;
+  /* Big scroll bars (js/bigscroll.js): drawn bars, so Firefox and macOS
+     show them at this size too. Little is for small secondary lists. */
+  --bl-bigscroll-w:             1.4rem;
+  --bl-bigscroll-w-little:      0.7rem;
+  --bl-bigscroll-inset-little:  0.125rem;
+  --bl-bigscroll-thumb-min-little: 1.5rem;
+  /* The page bar's width while it shows, 0 otherwise. Fixed items at the
+     inline end add it so the bar does not cover them. */
+  --bl-bigscroll-page-w:        0px;
+
+  --bl-split-w:        9px;
+
+  /* Floor below which a grid scrolls sideways inside its pane instead of
+     squeezing its columns. data-bl-layout="phone" on <html> removes it. */
+  --bl-page-min-w:     42.5rem;
+
+  /* Scale "auto" (data-scale="auto" on <html>, the prefs.js default): a
+     window wider than 2400 px is a big screen with no OS scale, so the root
+     grows 1px for each 180 px over 2400, to 150% (24px) at 3840x2160. It
+     reads the smaller of the width and 16/9 of the height, so an ultrawide
+     grows as a 16:9 screen of its height. 100% up to 2400 px: no step. */
+  --bl-scale-auto: clamp(100%, 100% + (min(100vw, 177.78vh) - 2400px) / 180, 150%);
+
+  /* iOS zooms into any field under 16px computed. Deliberately px: a rem
+     value would drop below 16px under a smaller root font size. */
+  --bl-touch-text:     16px;
+  /* WCAG 2.2 target size (2.5.8): no button narrower than 24px, so a
+     one-digit segmented button is still easy to hit. */
+  --bl-target-min:     1.5rem;
+  /* Floor under every field's text: 0 here, --bl-touch-text on touch
+     screens (below). */
+  --bl-field-text-min: 0px;
+
+
+  /* ----------------------------------------------------------------------
+     MOTION
+     ---------------------------------------------------------------------- */
+  --bl-motion-instant: 0ms;
+  --bl-motion-fast:    100ms;
+  --bl-motion-normal:  160ms;
+  --bl-motion-drawer:  220ms;
+  --bl-motion-theme:   400ms;  /* light/dark crossfade */
+  --bl-motion-enter:   400ms;  /* a new row or card arriving */
+  --bl-motion-exit:    200ms;  /* a toast leaving; shorter than enter so a dismiss feels prompt */
+  --bl-ease:           cubic-bezier(0.25, 0.1, 0.25, 1);
+  --bl-motion-spin:    0.9s;   /* one spinner turn */
+  --bl-motion-sweep:   1.4s;   /* one indeterminate bar pass */
+  /* How long a guarded control stays armed. Not zeroed under reduced motion:
+     it is a safety window, not decoration. */
+  --bl-guard-window:   3s;
+  --bl-guard-delay:    400ms;   /* least time between arm and fire */
+  --bl-drawer-w:       16.5625rem;
+  --bl-drawer-w-wide:  26.25rem;
+  --bl-guard-mark:     1rem;    /* shield mark on a guarded control; 14px or more */
+  /* Lucide shield-alert, used as a mask so the mark takes the label colour. */
+  --bl-guard-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z'/%3E%3Cpath d='M12 8v4M12 16h.01'/%3E%3C/svg%3E");
+
+
+  /* ----------------------------------------------------------------------
+     Z-INDEX
+     A menu sits below the modal scrim: an open page menu must not paint over
+     a dialog. A menu inside a modal or drawer stacks within that layer.
+     ---------------------------------------------------------------------- */
+  --bl-z-bar:      2;   /* a big scroll bar over its scroller's content */
+  --bl-z-sticky:   100;
+  --bl-z-summary:  300;
+  --bl-z-drawer:   500;
+  --bl-z-dropdown: 700;
+  --bl-z-scrim:    900;
+  --bl-z-modal:   1000;
+  --bl-z-tooltip: 1200;
+  --bl-z-toast:   1300;
+
+  /* Overlay limits. The margin keeps a capped modal or menu off the
+     viewport edge. */
+  --bl-overlay-margin: 1.25rem;
+  --bl-menu-max-h:     20rem;
+  --bl-menu-max-w:     24rem;
+  --bl-tip-max-w:      20rem;
+
+
+}
+
+/* Traditional status colours: ok is green and idle (no data) is grey.
+   For graphs and history bars, where a large grey area of "good" reads the
+   same as "no data". Warn, error, info and override do not change. The lamp
+   tokens are set again here because --bl-lamp-ok resolves where it is declared. */
+[data-bl-status="traditional"] {
+  --bl-status-ok:        var(--bl-confirm);
+  --bl-status-idle:      var(--bl-hue-grey);
+  --bl-lamp-ok:          var(--bl-hue-green-lamp);
+  --bl-lamp-idle:        var(--bl-hue-grey);
+}
+
+
+/* ==========================================================================
+   DENSITY
+   data-density="1|2|3" on <html> or any region; 2 is the default.
+   1 fits routing grids and logs, 3 is the Belay Lab site's reading scale.
+   Only text, space and sizing change. Nothing outside these blocks may be
+   derived from them on :root, or a nested region would not pick it up.
+   ========================================================================== */
+
+:root,
+[data-density="2"] {
+  --bl-text-2xs:      0.75rem;
+  --bl-text-xs:       0.8125rem;
+  --bl-text-sm:       0.875rem;
+  --bl-text-md:       0.9375rem;
+  --bl-text-lg:       1.1875rem;
+  --bl-text-xl:       1.5rem;
+  --bl-space-1:       0.125rem;
+  --bl-space-2:       0.25rem;
+  --bl-space-3:       0.4375rem;
+  --bl-space-4:       0.5625rem;
+  --bl-space-5:       0.875rem;
+  --bl-space-6:       1rem;
+  --bl-space-7:       1.125rem;
+  --bl-space-8:       1.375rem;
+  --bl-space-9:       1.75rem;
+  --bl-space-10:      2.375rem;
+  --bl-control-h:     2.25rem;
+  --bl-control-h-sm:  1.875rem;
+  --bl-control-h-lg:  2.75rem;
+  --bl-icon-btn-w:    2.25rem;
+  --bl-icon-size:     1.125rem;
+  --bl-icon-size-sm:  0.875rem;
+  --bl-row-h:         2.5rem;
+  --bl-toolbar-h:     3rem;
+  --bl-tab-h:         2.5rem;
+  --bl-grid-row-h:    2rem;
+}
+
+[data-density="1"] {
+  --bl-text-2xs:      0.625rem;
+  --bl-text-xs:       0.6875rem;
+  --bl-text-sm:       0.8125rem;
+  --bl-text-md:       0.875rem;
+  --bl-text-lg:       1.0625rem;
+  --bl-text-xl:       1.375rem;
+  --bl-space-1:       0.125rem;
+  --bl-space-2:       0.25rem;
+  --bl-space-3:       0.375rem;
+  --bl-space-4:       0.5rem;
+  --bl-space-5:       0.75rem;
+  --bl-space-6:       0.875rem;
+  --bl-space-7:       1rem;
+  --bl-space-8:       1.25rem;
+  --bl-space-9:       1.5rem;
+  --bl-space-10:      2rem;
+  --bl-control-h:     1.875rem;
+  --bl-control-h-sm:  1.5rem;
+  --bl-control-h-lg:  2.5rem;
+  --bl-icon-btn-w:    1.875rem;
+  --bl-icon-size:     1.125rem;
+  --bl-icon-size-sm:  0.875rem;
+  --bl-row-h:         2.125rem;
+  --bl-toolbar-h:     2.5rem;
+  --bl-tab-h:         2.25rem;
+  --bl-grid-row-h:    1.75rem;
+}
+
+[data-density="3"] {
+  --bl-text-2xs:      0.8125rem;
+  --bl-text-xs:       0.875rem;
+  --bl-text-sm:       1rem;
+  --bl-text-md:       1.0625rem;
+  --bl-text-lg:       1.3125rem;
+  --bl-text-xl:       1.625rem;
+  --bl-space-1:       0.125rem;
+  --bl-space-2:       0.25rem;
+  --bl-space-3:       0.5rem;
+  --bl-space-4:       0.625rem;
+  --bl-space-5:       1rem;
+  --bl-space-6:       1.125rem;
+  --bl-space-7:       1.25rem;
+  --bl-space-8:       1.5rem;
+  --bl-space-9:       2rem;
+  --bl-space-10:      2.75rem;
+  --bl-control-h:     2.75rem;
+  --bl-control-h-sm:  2.25rem;
+  --bl-control-h-lg:  3rem;
+  --bl-icon-btn-w:    2.75rem;
+  --bl-icon-size:     1.25rem;
+  --bl-icon-size-sm:  1rem;
+  --bl-row-h:         2.75rem;
+  --bl-toolbar-h:     3.5rem;
+  --bl-tab-h:         2.75rem;
+  --bl-grid-row-h:    2.25rem;
+}
+
+/* iOS zooms into a focused field under 16px and does not zoom back out. */
+@media (pointer: coarse) {
+  :root { --bl-field-text-min: var(--bl-touch-text); }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --bl-scroll-thumb:       var(--bl-text-strong);
+    --bl-scroll-thumb-hover: var(--bl-text);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --bl-motion-fast:   0ms;
+    --bl-motion-normal: 0ms;
+    --bl-motion-drawer: 0ms;
+    --bl-motion-theme:  0ms;
+    --bl-motion-enter:  0ms;
+    --bl-motion-exit:   0ms;
+    /* Slowed, not stopped: the motion is the only sign of work. */
+    --bl-motion-spin:   3s;
+    --bl-motion-sweep:  4.2s;
+  }
+}
+
+
+/* ==========================================================================
+   THEME SWITCHING
+   Default: follow the OS. Force a theme per page with
+   <html data-theme="light"> or <html data-theme="dark">.
+
+   Colour tokens switch through color-scheme + light-dark() above. The
+   control glyphs are data-URI images, not colours, so they need their own
+   light-mode overrides here (dark ink → white ink on the darker accent).
+   ========================================================================== */
+
+:root[data-theme="dark"]  { color-scheme: dark; }
+:root[data-theme="light"] { color-scheme: light; }
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bl-glyph-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23fff' stroke-width='2.5' stroke-linecap='square' d='M3.5 8.5 6.4 11.4 12.5 5'/%3E%3C/svg%3E");
+    --bl-glyph-dash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23fff' stroke-width='2.5' d='M4 8h8'/%3E%3C/svg%3E");
+    --bl-glyph-radio: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='3.5' fill='%23fff'/%3E%3C/svg%3E");
+  }
+}
+
+:root[data-theme="light"] {
+  --bl-glyph-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23fff' stroke-width='2.5' stroke-linecap='square' d='M3.5 8.5 6.4 11.4 12.5 5'/%3E%3C/svg%3E");
+  --bl-glyph-dash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23fff' stroke-width='2.5' d='M4 8h8'/%3E%3C/svg%3E");
+  --bl-glyph-radio: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='3.5' fill='%23fff'/%3E%3C/svg%3E");
+}

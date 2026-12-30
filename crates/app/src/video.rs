@@ -974,6 +974,11 @@ impl Surface {
         rx
     }
 
+    /// A render context waits for a paint to make or free it.
+    pub fn has_pending(&self) -> bool {
+        !self.lock().pending.is_empty()
+    }
+
     /// Applies the queue now. For exit, where the GL context is current but no frame follows.
     pub fn flush(&self, gl: &glow::Context) {
         self.lock().apply_pending(gl, &self.loader, &self.ctx);

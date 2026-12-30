@@ -21,11 +21,13 @@ struct Fake {
     files: Mutex<HashMap<String, Vec<u8>>>,
     calls: AtomicUsize,
     urls: Mutex<Vec<String>>,
+    limits: Mutex<Vec<u64>>,
 }
 
 impl Fetch for Fake {
-    fn get(&self, url: &str, _max: u64) -> Result<Vec<u8>, FetchError> {
+    fn get(&self, url: &str, max: u64) -> Result<Vec<u8>, FetchError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        self.limits.lock().unwrap().push(max);
         self.urls.lock().unwrap().push(url.to_owned());
         self.files
             .lock()
@@ -241,4 +243,96 @@ fn ndi_data_folder_follows_the_platform() {
     assert_eq!(platform_asset("macos", "aarch64"), Some("macos-aarch64"));
     assert_eq!(platform_asset("windows", "x86_64"), Some("windows-x64"));
     assert_eq!(platform_asset("linux", "x86_64"), None);
+}
+
+#[test]
+fn ndi_install_that_is_already_there_downloads_nothing() {
+    let dir = Scratch::new("twice");
+    let (fake, release) = release(BODY, &hex(BODY));
+    let p = plugin(&dir, &fake, release);
+    p.set_checked(true);
+    p.set_checked(true);
+    assert_eq!(
+        fake.calls.load(Ordering::SeqCst),
+        2,
+        "one checksum and one helper"
+    );
+}
+
+#[test]
+fn ndi_install_can_be_tried_again_after_a_failure() {
+    let dir = Scratch::new("again");
+    let (fake, release) = release(BODY, &hex(BODY));
+    let body = fake.files.lock().unwrap().remove(&release.asset_url());
+    let p = plugin(&dir, &fake, release.clone());
+    p.set_checked(true);
+    assert!(matches!(p.state(), PluginState::Failed { .. }));
+    p.refresh();
+    assert!(
+        matches!(p.state(), PluginState::Failed { .. }),
+        "the reason stays until the operator acts"
+    );
+    fake.files
+        .lock()
+        .unwrap()
+        .insert(release.asset_url(), body.unwrap());
+    p.set_checked(true);
+    assert!(matches!(p.state(), PluginState::Installed { .. }));
+}
+
+#[test]
+fn ndi_install_replaces_a_damaged_one() {
+    let dir = Scratch::new("replace");
+    let (fake, release) = release(BODY, &hex(BODY));
+    let p = plugin(&dir, &fake, release);
+    p.set_checked(true);
+    std::fs::remove_file(p.helper_path().unwrap()).unwrap();
+    p.refresh();
+    p.set_checked(true);
+    assert_eq!(
+        p.state(),
+        PluginState::Installed {
+            version: "1.2.3".into()
+        }
+    );
+    assert_eq!(std::fs::read(p.helper_path().unwrap()).unwrap(), BODY);
+}
+
+#[test]
+fn ndi_install_that_cannot_write_says_so() {
+    let dir = Scratch::new("nowrite");
+    // A file sits where the plugins folder must go.
+    std::fs::write(&dir.0, "x").unwrap();
+    let (fake, release) = release(BODY, &hex(BODY));
+    let p = plugin(&dir, &fake, release);
+    p.set_checked(true);
+    let state = p.state();
+    let _ = std::fs::remove_file(&dir.0);
+    match state {
+        PluginState::Failed { reason } => assert!(reason.contains("written"), "{reason}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn ndi_downloads_have_a_size_limit() {
+    let dir = Scratch::new("limits");
+    let (fake, release) = release(BODY, &hex(BODY));
+    plugin(&dir, &fake, release).set_checked(true);
+    let limits = fake.limits.lock().unwrap().clone();
+    assert!(
+        matches!(limits[..], [sum, helper] if sum <= 4096 && helper <= 64 << 20),
+        "{limits:?}"
+    );
+}
+
+#[test]
+fn ndi_windows_asset_is_a_program_file() {
+    let release = Release::new("1.2.3", "windows-x64");
+    assert_eq!(release.asset_name(), "anyplay-ndi-windows-x64.exe");
+    assert!(
+        release
+            .asset_url()
+            .ends_with("/anyplay-ndi-windows-x64.exe")
+    );
 }

@@ -53,10 +53,33 @@ fn ajantv2_is_pinned_with_a_commit() {
     assert!(notices.contains("libajantv2"), "the MIT notice ships");
 }
 
-fn files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(read) = std::fs::read_dir(dir) else {
-        return;
+/// Rust refuses a library with another number, so a change on one side alone hides every card.
+#[test]
+fn the_shim_and_the_crate_agree_on_the_abi() {
+    let number = |text: &str, before: &str| -> u32 {
+        let at = text.find(before).unwrap_or_else(|| panic!("no {before:?}"));
+        let rest = &text[at + before.len()..];
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().unwrap()
     };
+    let header = read("crates/aja/shim/anyplay_aja.h");
+    let rust = read("crates/aja/src/ntv2.rs");
+    assert_eq!(
+        number(&header, "#define AP_AJA_ABI "),
+        number(&rust, "const ABI: u32 = ")
+    );
+    // The text fields are fixed arrays on both sides of the boundary.
+    for (field, c, r) in [
+        ("serial", "char serial[", "serial: [c_char; "),
+        ("name", "char name[", "name: [c_char; "),
+        ("id", "char id[", "id: [c_char; "),
+    ] {
+        assert_eq!(number(&header, c), number(&rust, r), "{field}");
+    }
+}
+
+fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let read = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     for entry in read.flatten() {
         let path = entry.path();
         let name = entry.file_name();
@@ -81,15 +104,41 @@ fn main_build_needs_no_ajantv2() {
         let sdk = ["ntv2card.h", "ntv2devicescanner.h", "ajatypes.h"].contains(&name.as_ref())
             || name.starts_with("libajantv2");
         assert!(!sdk, "SDK file in the repository: {}", p.display());
+        let rel = p
+            .strip_prefix(root())
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        // Lossy, so one byte that is not UTF-8 cannot hide the rest of a file.
+        let bytes = std::fs::read(p).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        let body = String::from_utf8_lossy(&bytes);
+        // Only the shim includes the SDK, and no other package links it or the shim library.
+        let ours = rel == "crates/aja/shim/anyplay_aja.cpp" || rel == "crates/aja/tests/build.rs";
+        assert!(
+            ours || rel.ends_with(".md") || !body.contains("ntv2card.h"),
+            "{rel} includes the SDK"
+        );
+        if rel.ends_with("build.rs") && !rel.starts_with("crates/aja/") {
+            assert!(
+                !body.contains("ajantv2") && !body.contains("anyplay_aja"),
+                "{rel} links the AJA library"
+            );
+        }
     }
     // The crate builds the SDK nowhere and never links it: the library loads at run time, so
     // no build and no program start needs it.
-    let manifest = read("crates/aja/Cargo.toml");
+    let manifest: toml::Table = read("crates/aja/Cargo.toml").parse().unwrap();
+    assert!(
+        !manifest.contains_key("build-dependencies") && !manifest.contains_key("target"),
+        "the crate has a build tool in its manifest"
+    );
     for tool in ["cc", "cmake"] {
-        assert!(
-            !manifest.contains(&format!("\n{tool} =")),
-            "{tool} in the manifest"
-        );
+        for table in ["dependencies", "dev-dependencies"] {
+            assert!(
+                manifest[table].get(tool).is_none(),
+                "{tool} in the manifest"
+            );
+        }
     }
     let build = read("crates/aja/build.rs");
     assert!(

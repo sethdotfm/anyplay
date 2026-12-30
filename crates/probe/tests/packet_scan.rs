@@ -358,6 +358,8 @@ fn scan_frame_numbers_come_from_sorted_times_even_with_b_frames() {
     let s = scan_text(&fixture("packets_gop30"));
     let times = &s.track(0).unwrap().video.as_ref().unwrap().frame_times;
     for (i, t) in times.iter().enumerate() {
+        // 25 fps from zero: presentation times, not the decode times that start at -0.08.
+        assert!((t - i as f64 / 25.0).abs() < 1e-6, "frame {i} at {t}");
         assert_eq!(frame_number_at(times, *t), Some(i));
         assert_eq!(frame_number_at(times, *t + 0.01), Some(i));
     }
@@ -572,9 +574,9 @@ fn scan_vfr_fact() {
 fn scan_frame_numbers_match_the_burned_in_numbers() {
     let s = scan_file("h264_709.mp4");
     let times = &video_of(&s).frame_times;
-    // The burn-in starts at 0 and counts frames in display order.
+    // The burn-in starts at 0 and counts frames in display order, 25 each second.
     for n in [0usize, 1, 37, 124] {
-        assert_eq!(frame_number_at(times, times[n] + 0.001), Some(n));
+        assert_eq!(frame_number_at(times, n as f64 / 25.0 + 0.001), Some(n));
     }
 }
 
@@ -620,9 +622,39 @@ fn packet_scan_range_sets_read_intervals() {
     assert!(!args(None).contains(&"-read_intervals".to_owned()));
     let with = args(Some((70.0, 80.5)));
     let at = with.iter().position(|a| a == "-read_intervals").unwrap();
-    assert_eq!(with[at + 1], "70.000000%80.500000");
+    // ffprobe reads 5 s more than the range, and the scanner drops the packets past OUT.
+    assert_eq!(with[at + 1], "70.000000%85.500000");
     // The input comes last, after the options.
     assert_eq!(&with[with.len() - 2..], ["-i", "a.mov"]);
+}
+
+/// A P frame past OUT comes before the B frames that belong to the range.
+#[test]
+#[ignore = "long"]
+fn packet_scan_range_counts_the_b_frames_before_out() {
+    let ffmpeg = std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
+    let dir = std::env::temp_dir().join(format!("anyplay-range-b-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("b.mkv");
+    let made = Command::new(ffmpeg)
+        .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc=size=160x90:rate=25:duration=4")
+        .args(["-c:v", "libx264", "-bf", "3", "-b_strategy", "0"])
+        .args(["-pix_fmt", "yuv420p"])
+        .arg(&file)
+        .status()
+        .expect("ffmpeg runs");
+    assert!(made.success(), "ffmpeg could not make the sample");
+
+    for frames in 17u32..=24 {
+        let range = Some((1.0, 1.0 + f64::from(frames) / 25.0));
+        let cancel = CancelToken::new();
+        let scan =
+            anyplay_probe::scan_packets_range(&ffprobe(), &file, None, range, &cancel, |_| {})
+                .unwrap();
+        assert_eq!(video_of(&scan).frame_count, u64::from(frames));
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -663,6 +695,45 @@ fn scan_finds_a_timestamp_gap_in_a_cfr_track() {
     assert_eq!(v.missing_frames(), 3);
     // Holes do not make the track variable.
     assert_eq!(v.frame_rate_type, Some(FrameRateType::Constant));
+}
+
+#[test]
+fn a_long_pause_that_is_not_whole_frames_makes_the_track_variable() {
+    let with_pause = |frames: f64| -> Vec<f64> {
+        let step = 0.04;
+        (0..100)
+            .map(|i| f64::from(i) * step + if i >= 50 { (frames - 1.0) * step } else { 0.0 })
+            .collect()
+    };
+    for frames in [11.5, 12.25, 12.5, 100.5] {
+        let times = with_pause(frames);
+        assert!(anyplay_probe::frame_gaps(&times).is_empty(), "{frames}");
+        let scan = scan_text(&video_lines(&times));
+        let v = scan.track(0).unwrap().video.as_ref().unwrap();
+        assert_eq!(v.frame_rate_type, Some(FrameRateType::Variable));
+    }
+    let whole = anyplay_probe::frame_gaps(&with_pause(12.0));
+    assert_eq!(whole.iter().map(|g| g.missing).collect::<Vec<_>>(), [11]);
+}
+
+/// Matroska keeps milliseconds, so the error of one gap must not add up over a long hole.
+#[test]
+fn a_long_hole_in_a_matroska_file_is_whole_frames() {
+    for (rate, hole) in [
+        (30_000.0 / 1001.0, 300u32),
+        (60_000.0 / 1001.0, 600),
+        (24_000.0 / 1001.0, 240),
+        (25.0, 1500),
+    ] {
+        let times: Vec<f64> = (0..900)
+            .filter(|i| *i < 200)
+            .chain(200 + hole..900 + hole)
+            .map(|i| (f64::from(i) / rate * 1000.0).round() / 1000.0)
+            .collect();
+        let gaps = anyplay_probe::frame_gaps(&times);
+        let missing: Vec<u64> = gaps.iter().map(|g| g.missing).collect();
+        assert_eq!(missing, [u64::from(hole)], "{rate}");
+    }
 }
 
 #[test]
@@ -720,4 +791,135 @@ fn file_with_cut_frames_reports_missing_frames() {
     assert!((v.gaps[1].time - 2.4).abs() < 0.005, "{:?}", v.gaps[1]);
     assert_eq!(v.missing_frames(), 3);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn one_packet_with_a_wrong_time_does_not_fill_the_memory() {
+    let mut text = String::new();
+    for i in 0..10 {
+        text += &video_line(f64::from(i) / 25.0, 1000, "K__");
+        text.push('\n');
+    }
+    text += &video_line(40_000_000.0, 1000, "K__");
+    let scan = scan_text(&text);
+    // 40 000 000 s is 463 days. The series holds one value for each second.
+    let seconds = scan.tracks[0].bits_per_second.len();
+    assert!(seconds < 1_000_000, "{seconds} values for 11 packets");
+    // The wrong time does not set the mean bit rate either: 11 packets of 1000 bytes in 0.4 s.
+    let mean = scan.tracks[0].bitrate.unwrap().mean_bps;
+    assert!((mean - 220_000.0).abs() < 1.0, "{mean}");
+}
+
+#[test]
+fn packets_that_an_edit_list_discards_are_not_frames() {
+    // ffprobe marks a packet before the edit list with D. The decoder needs it and drops it.
+    let mut text = String::new();
+    for i in 0..15 {
+        text += &video_line(f64::from(i) / 25.0 - 0.6, 1000, "_D_");
+        text.push('\n');
+    }
+    for i in 0..85 {
+        text += &video_line(f64::from(i) / 25.0, 1000, "___");
+        text.push('\n');
+    }
+    let scan = scan_text(&text);
+    let v = video_of(&scan);
+    assert_eq!(v.frame_count, 85);
+    assert_eq!(frame_number_at(&v.frame_times, 0.0), Some(0));
+}
+
+#[cfg(unix)]
+fn failing_tool(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let p = dir.join("failing_ffprobe");
+    std::fs::write(&p, "#!/bin/sh\necho boom >&2\nexit 3\n").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+#[cfg(windows)]
+fn failing_tool(dir: &Path) -> PathBuf {
+    let p = dir.join("failing_ffprobe.cmd");
+    std::fs::write(&p, "@echo off\r\necho boom 1>&2\r\nexit /b 3\r\n").unwrap();
+    p
+}
+
+#[test]
+fn scan_with_a_failing_tool_is_an_error_and_not_an_empty_result() {
+    let dir = std::env::temp_dir().join(format!("anyplay-scan-failing-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("input.bin");
+    std::fs::write(&file, b"x").unwrap();
+    let mut seen = Vec::new();
+    let cancel = CancelToken::new();
+    let result = scan_packets(&failing_tool(&dir), &file, None, &cancel, |p| seen.push(p));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        result.unwrap_err(),
+        ProbeError::Failed {
+            code: Some(3),
+            stderr: Some("boom".into())
+        }
+    );
+    assert!(!seen.contains(&100), "{seen:?}");
+}
+
+#[test]
+fn scan_uses_the_one_time_that_a_packet_has() {
+    // AVI gives decode times only.
+    let avi = scan_text("video,0,N/A,0.000000,0.04,100,0,K__\nvideo,0,N/A,0.040000,0.04,100,0,___");
+    let v = avi.track(0).unwrap().video.as_ref().unwrap();
+    assert_eq!(
+        (v.frame_times.as_slice(), v.untimed_frames),
+        (&[0.0, 0.04][..], 0)
+    );
+    // A packet with no decode time still counts in its own second of the bit rate graph.
+    let text = "video,0,0.000000,N/A,0.04,100,0,K__\nvideo,0,1.000000,N/A,0.04,200,0,___";
+    assert_eq!(
+        scan_text(text).track(0).unwrap().bits_per_second,
+        [800, 1600]
+    );
+}
+
+/// A header with one video track at 25 fps.
+fn header(frames: u32) -> anyplay_probe::MediaInfo {
+    let secs = f64::from(frames) / 25.0;
+    anyplay_probe::parse_ffprobe(&format!(
+        r#"{{"streams":[{{"index":0,"codec_type":"video","codec_name":"h264","nb_frames":"{frames}","duration":"{secs}"}}],
+        "format":{{"format_name":"mov,mp4","start_time":"0.0","duration":"{secs}"}}}}"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn media_that_ends_before_the_header_says_has_missing_frames() {
+    let times: Vec<f64> = (0..100).map(|i| f64::from(i) / 25.0).collect();
+    let mut scan = scan_text(&video_lines(&times));
+    scan.add_cut_ends(&header(250));
+    let gaps = &video_of(&scan).gaps;
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    assert_eq!(gaps[0].missing, 150);
+    assert!((gaps[0].time - 4.0).abs() < 1e-6, "{gaps:?}");
+}
+
+#[test]
+fn a_whole_file_has_no_cut_end() {
+    let times: Vec<f64> = (0..100).map(|i| f64::from(i) / 25.0).collect();
+    let mut scan = scan_text(&video_lines(&times));
+    scan.add_cut_ends(&header(100));
+    assert!(video_of(&scan).gaps.is_empty());
+    // An edit list leaves out frames that the header counts, and shortens the duration.
+    let mut edited = header(250);
+    edited.tracks[0].duration_secs = Some(4.0);
+    scan.add_cut_ends(&edited);
+    assert!(video_of(&scan).gaps.is_empty());
+    // Matroska gives no frame count: the sound can be longer than the picture.
+    let mut no_count = header(250);
+    no_count.tracks[0].nb_frames = None;
+    scan.add_cut_ends(&no_count);
+    assert!(video_of(&scan).gaps.is_empty());
+    // One frame, as cover art has.
+    let mut one = scan_text(&video_lines(&[0.0]));
+    one.add_cut_ends(&header(250));
+    assert!(video_of(&one).gaps.is_empty());
 }

@@ -95,3 +95,13 @@ fn a_press_outside_closes_the_shortcuts_panel() {
     h.run();
     assert!(!h.state().shell.view.shortcuts_open);
 }
+
+#[test]
+fn the_safe_frames_are_under_the_shortcuts_panel() {
+    let mut h = app(true);
+    h.state_mut().vm.picture.guides = true;
+    h.run();
+    let texts: Vec<String> = painted(&h).into_iter().map(|(t, _)| t).collect();
+    let at = |word: &str| texts.iter().position(|t| t == word).expect(word);
+    assert!(at(labels::TITLE_SAFE) < at(labels::SHORTCUTS));
+}

@@ -54,6 +54,7 @@ fn ndi_sources_show_grouped_in_the_device_list() {
     );
     let first = &devices.cameras[1];
     assert!(ndi::is_ndi(first));
+    assert!(!ndi::is_ndi(&devices.cameras[0]));
     assert_eq!(ndi::source_name(first), Some("EDIT-MAC (Program)"));
     assert!(
         first.modes.is_empty(),

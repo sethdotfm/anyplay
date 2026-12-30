@@ -1,0 +1,35 @@
+--- a/audio/aframe.c
++++ b/audio/aframe.c
+@@ -142,6 +142,16 @@
+     if (av_frame_ref(frame->av_frame, av_frame) < 0)
+         abort();
+ 
++    // AnyPlay: the frame must match the map without names, or lavfi refuses it.
++    if (frame->av_frame->ch_layout.order == AV_CHANNEL_ORDER_CUSTOM) {
++        int channels = frame->av_frame->ch_layout.nb_channels;
++        av_channel_layout_uninit(&frame->av_frame->ch_layout);
++        frame->av_frame->ch_layout = (AVChannelLayout){
++            .order = AV_CHANNEL_ORDER_UNSPEC,
++            .nb_channels = channels,
++        };
++    }
++
+     frame->format = format;
+     frame->chmap = converted_map;
+ 
+--- a/audio/chmap_avchannel.c
++++ b/audio/chmap_avchannel.c
+@@ -31,8 +31,12 @@
+     case AV_CHANNEL_ORDER_NATIVE:
+         mp_chmap_from_lavc(dst, src->u.mask);
+         return dst->num == src->nb_channels;
++    case AV_CHANNEL_ORDER_CUSTOM:
++        // AnyPlay: MOV stores 7.1 with the side pair before the back pair. The
++        // channels keep the order of the file and have no names.
++        mp_chmap_set_unknown(dst, src->nb_channels);
++        return dst->num == src->nb_channels;
+     default:
+-        // TODO: handle custom layouts
+         return false;
+     }
+ }

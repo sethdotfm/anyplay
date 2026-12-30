@@ -477,7 +477,7 @@ pub fn now() -> Palette {
 }
 
 /// Theme change: the chrome cross-fades in this many seconds. The picture does not fade.
-pub const THEME_FADE_S: f32 = 0.150;
+const THEME_FADE_S: f32 = 0.150;
 /// A menu or panel fades and slides in over this many seconds.
 pub const MENU_OPEN_S: f32 = 0.120;
 /// It closes over this many seconds. A new press never waits for it.
@@ -745,17 +745,14 @@ pub const BUTTON_PAD_X: f32 = SPACE_6;
 pub const AP_TRANSPORT_H: f32 = 64.0;
 /// The widest short caption (FRAME) and 3 px each side. Nine controls share 800 px.
 pub const BUTTON_TRANSPORT_WIDTH: f32 = 44.0;
-/// BACKWARD and FORWARD: BACKWARD is the widest caption, with 3 px each side.
+/// REVERSE and FORWARD: FORWARD is the widest caption.
 pub const BUTTON_TRANSPORT_WIDE_WIDTH: f32 = 66.0;
 pub const BUTTON_TRANSPORT_PLAY_WIDTH: f32 = 96.0;
 pub const CONTROL_H: f32 = 36.0;
 pub const CONTROL_H_SM: f32 = 30.0;
-pub const CONTROL_H_LG: f32 = 44.0;
 pub const BUTTON_COMPACT_PAD_X: f32 = SPACE_5;
 /// Wide enough for " 1.00×" in the readout style.
 pub const BUTTON_SPEED_WIDTH: f32 = 84.0;
-/// The speed dial: space left and right of the ruler, tick heights, and the Mono 16 px value
-/// over the thumb. Not DESIGN.md tokens: the table describes them under the speed button.
 /// Mono 22 px for the time under the pointer on the timeline: twice the old 11 px tag.
 pub const TIMELINE_HOVER_TEXT: TextToken = TextToken {
     face: Face::Mono,
@@ -764,6 +761,8 @@ pub const TIMELINE_HOVER_TEXT: TextToken = TextToken {
     letter_spacing: 0.0,
     line_height: None,
 };
+/// The speed dial: space left and right of the ruler, tick heights, and the Mono 16 px value
+/// over the thumb. DESIGN.md gives them in the text under "Speed dial" and not as tokens.
 pub const SPEED_DIAL_INSET: f32 = SPACE_6;
 pub const SPEED_DIAL_TICK_LONG: f32 = 16.0;
 pub const SPEED_DIAL_TICK_SHORT: f32 = 8.0;
@@ -788,12 +787,12 @@ pub const TAB_H: f32 = 40.0;
 /// Each side of a tab label, less in a narrow column. The spare strip width is shared on top of it.
 pub const TAB_PAD_X: f32 = 10.0;
 pub const TIMELINE_HEIGHT: f32 = 44.0;
-/// Free strip above the track, for the tags and the IN and OUT caps.
+/// Free strip above the track, for the scrub tag, the IN and OUT caps and their reset buttons.
 pub const TIMELINE_CAP_HEIGHT: f32 = 12.0;
 pub const TIMELINE_MARK_HEIGHT: f32 = 12.0;
 /// A fault of one frame, or a range narrower than this, is drawn this wide.
 pub const TIMELINE_MARK_MIN_WIDTH: f32 = 4.0;
-/// The to-end readout, and under the strip above it the CLEAR IN and CLEAR OUT buttons.
+/// The to-end readout: the runtime over the time left.
 pub const TIMELINE_TO_END_WIDTH: f32 = 136.0;
 /// The line at each range point and the line that joins them.
 pub const TIMELINE_RANGE_WIDTH: f32 = 2.0;
@@ -821,7 +820,6 @@ pub const TIMELINE_TICK_MINOR_HEIGHT: f32 = 3.0;
 pub const READOUT_CELL_PAD: f32 = SPACE_4;
 /// Side padding of a segment. The width is the label's or the fixed width, whichever is more.
 pub const SEGMENT_PAD_X: f32 = SPACE_4;
-/// The top bar slot for ANALYZE. It keeps this width while the jobs run, so SETTINGS and CLOSE stay put.
 /// The error label in the picture area is this many times the LABEL size, so it reads from across the room.
 pub const ERROR_LABEL_SCALE: f32 = 2.0;
 /// The right end of a caret button that holds the caret, and not the label.
@@ -844,10 +842,9 @@ pub const MENU_MAX_WIDTH: f32 = 480.0;
 pub const MENU_PAD: f32 = SPACE_4;
 /// Smallest gap between a menu and the window edge.
 pub const MENU_EDGE_MARGIN: f32 = SPACE_4;
-pub const SCROLL_BAR_WIDTH: f32 = 10.0;
-pub const SCROLL_BAR_INSET: f32 = 3.0;
+const SCROLL_BAR_WIDTH: f32 = 10.0;
 /// Space between scrolled text and the bar, so the text does not touch it.
-pub const SCROLL_BAR_GAP: f32 = SPACE_4;
+const SCROLL_BAR_GAP: f32 = SPACE_4;
 /// Width the bar and its gap take from the rows.
 pub const SCROLL_BAR_ROOM: f32 = SCROLL_BAR_WIDTH + SCROLL_BAR_GAP;
 /// The default; the operator drags it from the minimum to half the window.
@@ -857,20 +854,15 @@ pub const RIGHT_COLUMN_MIN_WIDTH: f32 = 440.0;
 pub const LEFT_COLUMN_MIN_WIDTH: f32 = 800.0;
 /// The hit area of the handle, centered on the column's left divider.
 pub const COLUMN_HANDLE_WIDTH: f32 = 8.0;
-pub const COLUMN_HANDLE_HOVER: Color32 = TEXT_MUTED;
 /// The hit area of the handle between the meters and the tabs, centered on the divider under the meters.
 pub const METER_HANDLE_HEIGHT: f32 = 8.0;
-pub const METER_HANDLE_HOVER: Color32 = TEXT_MUTED;
 /// The tab content never gets less than this when the operator drags the meter split.
 pub const TABS_CONTENT_DRAG_MIN_HEIGHT: f32 = 160.0;
 pub const METER_BAR_MIN_HEIGHT: f32 = 120.0;
 pub const METER_BAR_MAX_WIDTH: f32 = 40.0;
-/// The KEY / FILL / SPLIT switch: three segments of about a third each.
+/// The FILL / KEY / SPLIT switch in the top bar: three equal segments.
 pub const ALPHA_VIEW_WIDTH: f32 = 152.0;
-/// The ALPHA badge at the top left of the picture, in points.
-pub const ALPHA_BADGE_WIDTH: f32 = 88.0;
-pub const ALPHA_BADGE_HEIGHT: f32 = 36.0;
-/// Width of the zoom minimap in the lower right corner of the picture, in points.
+/// Width of the zoom minimap under the alarm list, in points. The column can make it narrower.
 pub const MINIMAP_WIDTH: f32 = 160.0;
 /// One square of the checkerboard, in points.
 pub const ALPHA_TILE_SIZE: f32 = 16.0;
@@ -888,7 +880,7 @@ pub const METER_NUMBERS_GAP: f32 = 4.0;
 pub const METER_BRACKET_GAP: f32 = 4.0;
 pub const METER_BRACKET_HEIGHT: f32 = 16.0;
 pub const METER_BOTTOM_PAD: f32 = 2.0;
-/// The band of the volume fader and RESET: the controls are centered in it.
+/// The band of the volume fader, which is centered in it.
 pub const METER_CONTROL_BAND: f32 = 50.0;
 pub const METER_RESET_WIDTH: f32 = 52.0;
 /// Labels are 12 px high, so "0" and "-6" are 12 px apart at the minimum bar and do not touch.
@@ -1366,7 +1358,6 @@ pub const COMPONENTS: &[(&str, Component)] = &[
             background: Some(SURFACE_BASE),
             rounded: Some(RADIUS_MARK),
             width: Some(SCROLL_BAR_WIDTH),
-            padding: Some((SCROLL_BAR_INSET, SCROLL_BAR_INSET)),
             ..NONE
         },
     ),
@@ -1416,7 +1407,7 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "column-handle-hover",
         Component {
-            background: Some(COLUMN_HANDLE_HOVER),
+            background: Some(TEXT_MUTED),
             ..NONE
         },
     ),
@@ -1430,7 +1421,7 @@ pub const COMPONENTS: &[(&str, Component)] = &[
     (
         "meter-handle-hover",
         Component {
-            background: Some(METER_HANDLE_HOVER),
+            background: Some(TEXT_MUTED),
             ..NONE
         },
     ),

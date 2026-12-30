@@ -1,6 +1,6 @@
 use anyplay_jobs::CancelToken;
 use anyplay_probe::{CaptionFormat, Cue, CueReader, ToolSearch, cue_args, has_cue_text, read_cues};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn read(format: CaptionFormat, dump: &str) -> Vec<Cue> {
     let mut r = CueReader::new(format);
@@ -256,4 +256,65 @@ fn cue_reader_takes_bad_parity_as_the_player_does() {
     data[13] ^= 0x80;
     let cues = read(CaptionFormat::Scc, &packet(1.0, "1.000000", &data));
     assert_eq!(texts(&cues), ["OK█B"]);
+}
+
+#[cfg(unix)]
+fn failing_tool(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let p = dir.join("failing_ffprobe");
+    std::fs::write(&p, "#!/bin/sh\necho boom >&2\nexit 3\n").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+#[cfg(windows)]
+fn failing_tool(dir: &Path) -> PathBuf {
+    let p = dir.join("failing_ffprobe.cmd");
+    std::fs::write(&p, "@echo off\r\necho boom 1>&2\r\nexit /b 3\r\n").unwrap();
+    p
+}
+
+#[test]
+fn cue_list_of_a_failing_tool_is_an_error_and_not_an_empty_list() {
+    let dir = std::env::temp_dir().join(format!("anyplay-cues-failing-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("input.bin");
+    std::fs::write(&file, b"x").unwrap();
+    let tool = failing_tool(&dir);
+    let result = read_cues(&tool, &file, None, CaptionFormat::Srt, &CancelToken::new());
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        result.unwrap_err(),
+        anyplay_probe::ProbeError::Failed {
+            code: Some(3),
+            stderr: Some("boom".into())
+        }
+    );
+}
+
+#[test]
+fn cue_reader_reads_utf16_mov_text() {
+    // A byte order mark, then "\u{416}!" in UTF-16.
+    let sample = [0, 6, 0xfe, 0xff, 0x04, 0x16, 0x00, 0x21];
+    let cues = read(CaptionFormat::MovText, &packet(0.0, "1.000000", &sample));
+    assert_eq!(texts(&cues), ["\u{416}!"]);
+}
+
+#[test]
+fn cue_reader_follows_608_backspace_tab_and_paint_on() {
+    let read = |pairs: &[(u8, u8)]| read(CaptionFormat::Scc, &packet(0.0, "1.000000", &cc(pairs)));
+    // Pop-on: RCL, ENM, PAC row 15, text, EOC.
+    let pop_on = |text: &[(u8, u8)]| {
+        let mut p = vec![(0x14, 0x20), (0x14, 0x2e), (0x14, 0x70)];
+        p.extend_from_slice(text);
+        p.push((0x14, 0x2f));
+        read(&p)
+    };
+    let backspace = pop_on(&[(b'A', b'B'), (0x14, 0x21), (b'C', 0)]);
+    assert_eq!(texts(&backspace), ["AC"]);
+    let tab = pop_on(&[(b'A', 0), (0x17, 0x22), (b'B', 0)]);
+    assert_eq!(texts(&tab), ["A  B"]);
+    // Paint-on (RDC) shows with no EOC.
+    let paint_on = read(&[(0x14, 0x29), (0x14, 0x70), (b'H', b'I')]);
+    assert_eq!(texts(&paint_on), ["HI"]);
 }

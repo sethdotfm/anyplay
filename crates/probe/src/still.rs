@@ -22,7 +22,7 @@ const STILL_CODECS: &[&str] = &["png", "apng", "mjpeg", "tiff", "dpx", "exr"];
 /// not a still.
 fn is_image_demuxer(format_name: &str) -> bool {
     let first = format_name.split(',').next().unwrap_or("");
-    first == "image2" || first == "apng" || first.ends_with("_pipe")
+    first == "image2" || first == "apng" || first == "jpeg_mpf" || first.ends_with("_pipe")
 }
 
 impl MediaInfo {
@@ -34,7 +34,7 @@ impl MediaInfo {
         }
         let mut video = self.video_tracks();
         let track = video.next()?;
-        if video.next().is_some() {
+        if video.next().is_some() && !format.starts_with("jpeg_mpf") {
             return None;
         }
         let codec = track.codec_name.as_deref()?;

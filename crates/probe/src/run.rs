@@ -8,6 +8,8 @@ use crate::{MediaInfo, ParseError, parse_ffprobe};
 
 /// SPEC 4.1: the header probe stops after this long.
 pub const HEADER_TIMEOUT: Duration = Duration::from_secs(5);
+/// Bytes. A tag, such as song words, is one line of the JSON.
+const HEADER_MAX_LINE: usize = 16 * 1024 * 1024;
 /// SPEC 4.1: how much of the file ffprobe may read to find the streams.
 pub const PROBESIZE: &str = "5M";
 pub const ANALYZE_DURATION_US: &str = "1M";
@@ -87,6 +89,7 @@ fn platform_dir() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => Some("macos-arm64"),
         ("windows", "x86_64") => Some("windows-x64"),
+        ("linux", "x86_64") => Some("linux-x64"),
         _ => None,
     }
 }
@@ -187,7 +190,9 @@ pub fn probe_header_with(
     .map(OsString::from)
     .into();
     args.push(file.as_os_str().to_owned());
-    let spec = JobSpec::new(ffprobe, args).timeout(timeout);
+    let spec = JobSpec::new(ffprobe, args)
+        .timeout(timeout)
+        .max_line(HEADER_MAX_LINE);
     let mut json = String::new();
     let result = run_job(&spec, cancel, |line| {
         json.push_str(line);

@@ -333,7 +333,7 @@ impl<'a> Button<'a> {
         self
     }
 
-    /// Cuts the label at a fixed width. Only a file name does; any other label grows the button.
+    /// Cuts the label at a fixed width. Only a file name or an address does; any other label grows the button.
     pub fn elide(mut self, elide: Elide) -> Self {
         self.elide = elide;
         self

@@ -3,7 +3,7 @@
 use anyplay_app::photo;
 use anyplay_photo::{PhotoFacts, PhotoKind, PictureColor, RAW_FORMATS};
 use anyplay_ui::labels;
-use anyplay_ui::model::{FactId, FactValue, Field};
+use anyplay_ui::model::{FactId, FactTag, FactValue, Field};
 
 fn cr2() -> PhotoFacts {
     PhotoFacts {
@@ -79,6 +79,16 @@ fn photo_rows_fill_the_file_tab_and_the_strip() {
     for id in [FactId::FrameRate, FactId::Scan, FactId::BitRate] {
         assert_eq!(strip.cell(id).value, FactValue::NoHeader, "{id:?}");
     }
+}
+
+#[test]
+fn photo_with_an_assumed_color_shows_the_assumed_tag() {
+    let mut f = cr2();
+    assert!(photo::fact_strip(&f).cell(FactId::Color).tags.is_empty());
+    f.color.assumed = true;
+    let cell = photo::fact_strip(&f).cell(FactId::Color);
+    assert_eq!(cell.value, FactValue::Text("SRGB FULL SDR".into()));
+    assert_eq!(cell.tags, [FactTag::new(labels::ASSUMED)]);
 }
 
 #[test]
@@ -159,7 +169,7 @@ mod session {
         poll_until(&mut s, |s| {
             s.photo().is_some() && matches!(s.state(), State::Ready { .. })
         });
-        let v = s.file_view(false);
+        let v = s.file_view();
         assert_eq!(v.tabs.file.photo.len(), 10);
         assert!(
             v.tabs
@@ -200,6 +210,31 @@ mod session {
             }
             other => panic!("{other:?}"),
         }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// SPEC 10.2: a header read on a share that does not answer cannot hold the window.
+    #[test]
+    fn close_does_not_wait_for_a_photo_header() {
+        let path = file("slow.cr2");
+        let (answer, share) = std::sync::mpsc::channel::<()>();
+        let share = std::sync::Mutex::new(share);
+        let mut s = Session::new(Box::new(|| Ok(Box::new(Fake) as Box<dyn Player>)))
+            .with_photo_reader(Arc::new(move |_| {
+                let _ = share.lock().unwrap().recv_timeout(Duration::from_secs(3));
+                Ok(cr2())
+            }));
+        s.open(&path);
+        let t = Instant::now();
+        s.close();
+        let took = t.elapsed();
+        assert!(took < Duration::from_secs(1), "close took {took:?}");
+        // The thread still counts as a part of the release until its read ends.
+        assert!(s.release_pending());
+        answer.send(()).unwrap();
+        s.wait_released(Duration::from_secs(2));
+        assert!(!s.release_pending());
+        assert!(s.photo().is_none());
         std::fs::remove_file(path).unwrap();
     }
 }

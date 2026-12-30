@@ -15,6 +15,7 @@ fn fake_ndi_helper_lists_sources() {
     let _serial = serial();
     let mut h = start_fake(&[], WAIT).unwrap();
     assert!(h.runtime());
+    assert_eq!(h.build(), "fake ndi 1.0");
     let names: Vec<String> = h
         .list_sources(WAIT)
         .unwrap()
@@ -121,4 +122,56 @@ fn ndi_timecode_feeds_the_live_clock() {
         [(10, 0), (10, 1)],
         "the no-timecode value is skipped"
     );
+}
+
+#[test]
+fn ndi_timecode_follows_a_change_of_the_source_rate() {
+    let _serial = serial();
+    let mut h = start_fake(&["--format-change", "--sources-on-open"], WAIT).unwrap();
+    h.open("STUDIO-PC (Camera 1)", Bandwidth::Highest, WAIT)
+        .unwrap();
+    let mut clock = Clock::default();
+    h.pump(&mut clock, WAIT, |c| c.0.len() >= 2);
+    let frames: Vec<u32> = clock.0.iter().map(|t| t.frames).collect();
+    assert_eq!(frames, [12, 25], "the same half second at 25 and at 50 fps");
+    // The fake does not answer this request, so the list can only come from the queue.
+    assert_eq!(h.list_sources(WAIT).unwrap().len(), 3);
+}
+
+#[test]
+fn a_format_change_during_another_wait_reaches_the_pump() {
+    let _serial = serial();
+    let mut h = start_fake(&["--change-before-sources"], WAIT).unwrap();
+    h.open("STUDIO-PC (Camera 1)", Bandwidth::Highest, WAIT)
+        .unwrap();
+    assert_eq!(h.list_sources(WAIT).unwrap().len(), 3);
+    let mut clock = Clock::default();
+    h.pump(&mut clock, WAIT, |c| !c.0.is_empty());
+    assert_eq!(h.format().unwrap().fps(), 50.0);
+    assert_eq!(clock.0[0].frames, 25);
+    // The answer of the next open is newer than what waited before it.
+    let list = h.list_sources(WAIT);
+    assert!(list.is_ok(), "{list:?}");
+    let (_, format) = h
+        .open("STUDIO-PC (Camera 1)", Bandwidth::Highest, WAIT)
+        .unwrap();
+    h.pump(&mut Clock::default(), Duration::from_millis(50), |_| false);
+    assert_eq!(h.format(), Some(format));
+}
+
+#[test]
+fn an_ndi_helper_error_ends_the_wait_with_its_reason() {
+    let _serial = serial();
+    let mut h = start_fake(&["--error"], WAIT).unwrap();
+    match h.open("STUDIO-PC (Camera 1)", Bandwidth::Highest, WAIT) {
+        Err(HelperError::Helper(reason)) => assert_eq!(reason, "The NDI source did not open."),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn damaged_and_unknown_ndi_lines_do_not_end_the_wait() {
+    let _serial = serial();
+    let mut h = start_fake(&["--noise"], WAIT).unwrap();
+    assert_eq!(h.list_sources(WAIT).unwrap().len(), 3);
 }

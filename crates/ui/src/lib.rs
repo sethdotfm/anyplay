@@ -1,7 +1,9 @@
 pub mod action;
 pub mod caution;
 pub mod clock;
+pub mod dock;
 pub mod empty;
+pub mod focus;
 pub mod fonts;
 pub mod fuzzy;
 pub mod labels;
@@ -11,3 +13,4 @@ pub mod shell;
 pub mod testing;
 pub mod theme;
 pub mod widgets;
+pub mod workspace;

@@ -98,3 +98,20 @@ fn a_dead_instance_leaves_the_list() {
     assert!(!stale.exists(), "the stale file is removed");
     assert_eq!(reg.quit_others("a"), 0);
 }
+
+/// macOS removes files from the temporary folder that no one used for some days.
+#[cfg(unix)]
+#[test]
+fn close_returns_when_the_socket_file_is_gone() {
+    let reg = registry("cleaned");
+    let (_, on_quit) = counter();
+    let a = reg.register("a", on_quit).unwrap();
+    std::fs::remove_file(reg.path_of("a")).unwrap();
+    let closed = Arc::new(AtomicUsize::new(0));
+    let done = closed.clone();
+    std::thread::spawn(move || {
+        drop(a);
+        done.fetch_add(1, Ordering::SeqCst);
+    });
+    wait_for("the window closes", || closed.load(Ordering::SeqCst) == 1);
+}

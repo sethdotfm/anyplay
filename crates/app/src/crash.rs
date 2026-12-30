@@ -178,9 +178,9 @@ impl MpvLog {
     }
 }
 
-/// The options with the mpv log added, if the crash log is installed.
+/// The options with the mpv log added, if the crash log is installed and the core may have one.
 pub fn mpv_log(options: &Options) -> (Options, Option<MpvLog>) {
-    match installed_dir() {
+    match installed_dir().filter(|_| options.keep_log) {
         Some(d) => {
             let (o, log) = mpv_log_in(options, &d);
             (o, Some(log))

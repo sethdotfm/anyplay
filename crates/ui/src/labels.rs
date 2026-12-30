@@ -87,7 +87,6 @@ labels! {
         LOW = "LOW";
         HIGH = "HIGH";
         SMOOTH = "SMOOTH";
-        COLOR_CORRECTION = "COLOR CORRECTION";
         CHECKERBOARD = "CHECKERBOARD";
         BLACK = "BLACK";
         WHITE = "WHITE";
@@ -103,6 +102,15 @@ labels! {
     // Alarm sidebar and picture area states (SPEC 9) and the sidebar itself (SPEC 7.4).
     STATES {
         NO_ALARM = "NO ALARM";
+        // Workspace: the units, the drag and the section in SETTINGS.
+        WORKSPACE = "WORKSPACE";
+        UNIT_ALARMS = "ALARMS";
+        UNIT_TIMELINE = "TIMELINE";
+        DOCK = "DOCK";
+        FLOAT = "FLOAT";
+        NO_ROOM = "NO ROOM";
+        MOVE_UNIT = "MOVE {s}";
+        RESTORE_DEFAULTS = "RESTORE DEFAULTS";
         CLIP = "CLIP";
         TIMES_FIRST = "{n} TIMES, FIRST";
         FROM_TIME = "FROM {t}";
@@ -168,8 +176,8 @@ labels! {
         ANALYZED = "ANALYZED";
         NONE = "NONE";
         NO_TAG_FOUND = "NO TAG FOUND";
+        CHARACTERS_COUNT = "{n} CHARACTERS";
         TONE_MAPPED_TO_SDR = "TONE-MAPPED TO SDR";
-        DISPLAY_CORRECTION_ON = "DISPLAY CORRECTION ON";
         SOFTWARE = "SOFTWARE";
         HARDWARE = "HARDWARE";
         SDR = "SDR";
@@ -362,7 +370,6 @@ labels! {
         // The attribution line that the NDI SDK license asks for. Not an STE sentence.
         NDI_TRADEMARK = "NDI\u{ae} is a registered trademark of Vizrt NDI AB.";
         HWDEC_NOTE = "Applies at the next open.";
-        COLOR_NOTE = "Uses the display profile.";
         PORTABLE_FAILED = "AnyPlay cannot make the folder. The settings stay on this computer.";
         PORTABLE_HELP = "MAKE PORTABLE copies your settings and LUT files to a folder beside the app. Keep the app and the folder on one USB drive, and each Mac and PC uses the same settings. Audio output, hardware decode, layout, cameras and recent files stay with each computer. To stop, remove the folder.";
         HELP_CAP_IN = "Drag to set IN. Press to type a timecode.";
@@ -573,6 +580,12 @@ labels! {
         NEXT_AUDIO_TRACK = "NEXT AUDIO TRACK";
         KEY_T = "T";
     }
+    // The bundled documentation: the row of SETTINGS and the key (SPEC 7.12).
+    HELP_LABELS {
+        HELP = "HELP";
+        OPEN_HELP = "OPEN HELP";
+        KEY_F1 = "F1";
+    }
 }
 
 /// The built-in transforms, in the order of `anyplay_probe::Transform::ALL`.
@@ -609,6 +622,7 @@ pub fn all() -> impl Iterator<Item = (&'static str, &'static str)> {
         KEYS,
         CAPTION_LABELS,
         AUDIO_TRACK_LABELS,
+        HELP_LABELS,
     ]
     .into_iter()
     .flatten()
@@ -740,6 +754,10 @@ pub fn to_time(time: &str) -> String {
     TO_TIME.replace("{t}", time)
 }
 
+pub fn characters_count(n: usize) -> String {
+    CHARACTERS_COUNT.replace("{n}", &n.to_string())
+}
+
 pub fn frames_count(frames: u64) -> String {
     match frames {
         1 => FRAME_ONE.to_owned(),
@@ -803,6 +821,11 @@ pub fn runtime_file_missing(file: &str) -> String {
 
 pub fn runtime_load_failed(file: &str) -> String {
     RUNTIME_LOAD_FAILED.replace("{file}", file)
+}
+
+/// "MOVE METERS": the grip of a unit.
+pub fn move_unit(unit: &str) -> String {
+    MOVE_UNIT.replace("{s}", unit)
 }
 
 /// The state of the DeckLink plugin row once the plugin is there, with its version.

@@ -210,6 +210,10 @@ struct Measured {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ManifestEntry {
     set: String,
+    /// The FFmpeg that made this file. Each file has its own, so a run that stops part way after
+    /// an upgrade does not make the older files current.
+    #[serde(default)]
+    ffmpeg_version: String,
     spec: serde_json::Value,
     command: Vec<String>,
     expected: Vec<ExpectedChannel>,
@@ -695,10 +699,17 @@ fn measure(ffmpeg: &Path, file: &Path, stream: usize) -> Result<Measured, String
 }
 
 fn load_manifest(path: &Path) -> Manifest {
-    std::fs::read_to_string(path)
+    let mut m: Manifest = std::fs::read_to_string(path)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // Older manifests have one version for all files.
+    for e in m.files.values_mut() {
+        if e.ffmpeg_version.is_empty() {
+            e.ffmpeg_version.clone_from(&m.ffmpeg_version);
+        }
+    }
+    m
 }
 
 fn save_manifest(path: &Path, manifest: &Manifest) -> Result<(), String> {
@@ -750,8 +761,15 @@ fn make_file(entry: &Entry, ffmpeg: &Path, out: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Makes every file in `sets` that is missing or whose manifest entry or FFmpeg version changed.
-fn generate(sets: &[(&str, &str)], out_dir: &Path, ffmpeg: &Path) -> Result<Report, String> {
+/// Makes every file in `sets`, or in the set `only`, that is missing or whose manifest entry or
+/// FFmpeg version changed. `version` is what `ffmpeg` says about itself.
+fn generate(
+    sets: &[(&str, &str)],
+    only: Option<&str>,
+    out_dir: &Path,
+    ffmpeg: &Path,
+    version: &str,
+) -> Result<Report, String> {
     let mut all = Vec::new();
     for (set, text) in sets {
         for e in parse_set(text).map_err(|e| format!("{set}.toml: {e}"))? {
@@ -761,18 +779,17 @@ fn generate(sets: &[(&str, &str)], out_dir: &Path, ffmpeg: &Path) -> Result<Repo
     // Names must be unique across sets because they share one output directory.
     validate(&all.iter().map(|(_, e)| e.clone()).collect::<Vec<_>>())?;
 
-    let version = ffmpeg_version(ffmpeg)?;
     std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let manifest_path = out_dir.join("manifest.json");
     let mut manifest = load_manifest(&manifest_path);
-    let version_changed = manifest.ffmpeg_version != version;
-    manifest.ffmpeg_version = version;
+    manifest.ffmpeg_version = version.to_string();
+    // The names of all sets: a run of one set keeps the entries of the others.
     let wanted: std::collections::BTreeSet<&str> =
         all.iter().map(|(_, e)| e.name.as_str()).collect();
     manifest.files.retain(|k, _| wanted.contains(k.as_str()));
 
     let mut report = Report::default();
-    for (set, entry) in &all {
+    for (set, entry) in all.iter().filter(|(set, _)| only.is_none_or(|o| o == *set)) {
         let path = out_dir.join(&entry.name);
         let ext = path
             .extension()
@@ -787,16 +804,14 @@ fn generate(sets: &[(&str, &str)], out_dir: &Path, ffmpeg: &Path) -> Result<Repo
         };
         let spec = serde_json::to_value(entry).map_err(|e| e.to_string())?;
         // A caption text made again in this run makes the file that carries it again.
-        let fresh = !version_changed
-            && !entry
-                .subtitle
-                .iter()
-                .any(|s| report.generated.contains(&s.file))
+        let fresh = !entry
+            .subtitle
+            .iter()
+            .any(|s| report.generated.contains(&s.file))
             && path.is_file()
-            && manifest
-                .files
-                .get(&entry.name)
-                .is_some_and(|m| m.spec == spec && m.command == command);
+            && manifest.files.get(&entry.name).is_some_and(|m| {
+                m.ffmpeg_version == version && m.spec == spec && m.command == command
+            });
         if fresh {
             report.up_to_date.push(entry.name.clone());
             continue;
@@ -834,6 +849,7 @@ fn generate(sets: &[(&str, &str)], out_dir: &Path, ffmpeg: &Path) -> Result<Repo
             entry.name.clone(),
             ManifestEntry {
                 set: (*set).to_string(),
+                ffmpeg_version: version.to_string(),
                 spec,
                 command,
                 expected: expected_channels(entry),
@@ -851,10 +867,20 @@ fn generate(sets: &[(&str, &str)], out_dir: &Path, ffmpeg: &Path) -> Result<Repo
 }
 
 /// The photos set. Its files are tiny, so a change of the set or of ffmpeg makes them all again.
-fn generate_photos(out_dir: &Path, ffmpeg: &Path, report: &mut Report) -> Result<(), String> {
+fn generate_photos(
+    out_dir: &Path,
+    ffmpeg: &Path,
+    version: &str,
+    report: &mut Report,
+) -> Result<(), String> {
+    std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let stamp = out_dir.join("photos.stamp");
-    let want = format!("{}\n{}", ffmpeg_version(ffmpeg)?, photos::SET);
+    let want = format!("{version}\n{}", photos::SET);
     let fresh = std::fs::read_to_string(&stamp).is_ok_and(|s| s == want);
+    if !fresh {
+        // A run that stops part way leaves no stamp, so the next one makes them all.
+        let _ = std::fs::remove_file(&stamp);
+    }
     for p in photos::photos()? {
         let path = out_dir.join(&p.name);
         if fresh && path.is_file() {
@@ -877,12 +903,9 @@ fn generate_photos(out_dir: &Path, ffmpeg: &Path, report: &mut Report) -> Result
     std::fs::write(&stamp, want).map_err(|e| format!("{}: {e}", stamp.display()))
 }
 
-fn default_out_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("xtask sits in the workspace root")
-        .join("target")
-        .join("test-media")
+/// The tests of the crates read the media here whatever CARGO_TARGET_DIR says.
+pub fn default_out_dir() -> PathBuf {
+    crate::package::workspace_root().join("target/test-media")
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -901,19 +924,20 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
     }
     // `--set NAME` makes one set only, such as `--set photos`.
-    let sets: Vec<(&str, &str)> = SETS
-        .iter()
-        .filter(|(n, _)| only.as_deref().is_none_or(|o| o == *n))
-        .copied()
-        .collect();
-    let mut report = Report::default();
-    if !sets.is_empty() {
-        report = generate(&sets, &out_dir, &ffmpeg_program())?;
-    }
-    if only.as_deref().is_none_or(|o| o == "photos") {
-        generate_photos(&out_dir, &ffmpeg_program(), &mut report)?;
-    } else if sets.is_empty() {
+    let only = only.as_deref();
+    let photos = only.is_none_or(|o| o == "photos");
+    let others = only.is_none_or(|o| SETS.iter().any(|(n, _)| *n == o));
+    if !photos && !others {
         return Err(format!("unknown set: {}", only.unwrap_or_default()));
+    }
+    let ffmpeg = ffmpeg_program();
+    let version = ffmpeg_version(&ffmpeg)?;
+    let mut report = Report::default();
+    if others {
+        report = generate(SETS, only, &out_dir, &ffmpeg, &version)?;
+    }
+    if photos {
+        generate_photos(&out_dir, &ffmpeg, &version, &mut report)?;
     }
     for n in &report.generated {
         println!("generated   {n}");
@@ -990,8 +1014,9 @@ mod tests {
     fn clipped_sine_peaks_at_full_scale_with_analytic_rms() {
         let (peak, rms) = intended_levels(20.0 * 2f64.log10());
         assert_eq!(peak, 0.0);
-        // sqrt(0.782008) for amplitude 2 clipped at 1, worked out by hand.
-        assert!((rms - -1.0675).abs() < 0.005, "rms {rms}");
+        // sin(t) = 1/2 at t = pi/6, so the mean square is (4(t/2 - sin(2t)/4) + pi/2 - t) / (pi/2)
+        // = 0.7820044 for amplitude 2 clipped at 1.
+        assert!((rms - -1.067_908).abs() < 1e-5, "rms {rms}");
     }
 
     #[test]
@@ -1157,25 +1182,26 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
     fn gen_media_is_idempotent() {
         let dir = scratch("idem");
         let ff = ffmpeg_program();
-        let sets = [("mini", MINI)];
-        let first = generate(&sets, &dir, &ff).unwrap();
+        let version = ffmpeg_version(&ff).unwrap();
+        let make = |text: &str| generate(&[("mini", text)], None, &dir, &ff, &version).unwrap();
+        let first = make(MINI);
         assert_eq!(first.generated, ["mini.mov"]);
         let file = dir.join("mini.mov");
         let stamp = std::fs::metadata(&file).unwrap().modified().unwrap();
         let manifest = std::fs::read(dir.join("manifest.json")).unwrap();
 
-        let second = generate(&sets, &dir, &ff).unwrap();
+        let second = make(MINI);
         assert!(second.generated.is_empty(), "{second:?}");
         assert_eq!(second.up_to_date, ["mini.mov"]);
         assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), stamp);
         assert_eq!(std::fs::read(dir.join("manifest.json")).unwrap(), manifest);
 
         let changed = MINI.replace("-20.0", "-30.0");
-        let third = generate(&[("mini", changed.as_str())], &dir, &ff).unwrap();
+        let third = make(&changed);
         assert_eq!(third.generated, ["mini.mov"], "a changed entry is rebuilt");
 
         std::fs::remove_file(&file).unwrap();
-        let fourth = generate(&[("mini", changed.as_str())], &dir, &ff).unwrap();
+        let fourth = make(&changed);
         assert_eq!(fourth.generated, ["mini.mov"], "a missing file is rebuilt");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1185,7 +1211,8 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
     fn failed_run_leaves_no_partial_file_and_no_entry() {
         let dir = scratch("fail");
         let bad = MINI.replace("pcm_s16le", "no_such_codec");
-        let err = generate(&[("mini", bad.as_str())], &dir, &ffmpeg_program()).unwrap_err();
+        let sets = [("mini", bad.as_str())];
+        let err = generate(&sets, None, &dir, &ffmpeg_program(), "v1").unwrap_err();
         assert!(err.contains("mini.mov"), "{err}");
         let left: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
@@ -1197,6 +1224,90 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Text files need no ffmpeg, so these runs are fast. The program here does not exist.
+    fn generate_text(
+        sets: &[(&str, &str)],
+        only: Option<&str>,
+        dir: &Path,
+        version: &str,
+    ) -> Result<Report, String> {
+        generate(sets, only, dir, Path::new("/nonexistent/ffmpeg"), version)
+    }
+
+    fn text_entry(name: &str) -> String {
+        format!("[[file]]\nname = \"{name}\"\nvideo = false\ncontent = \"x\"\n")
+    }
+
+    #[test]
+    fn a_run_that_stops_after_an_upgrade_does_not_keep_old_files() {
+        let dir = scratch("upgrade");
+        let (a, b) = (text_entry("a.txt"), text_entry("b.txt"));
+        let good = format!("{a}{b}");
+        generate_text(&[("t", &good)], None, &dir, "v1").unwrap();
+        // The new version makes a.txt, then stops at a file that it cannot make.
+        let bad = format!("{a}[[file]]\nname = \"c.mov\"\n{b}");
+        generate_text(&[("t", &bad)], None, &dir, "v2").unwrap_err();
+        let next = generate_text(&[("t", &good)], None, &dir, "v2").unwrap();
+        assert_eq!(next.up_to_date, ["a.txt"]);
+        assert_eq!(next.generated, ["b.txt"], "b.txt is still from v1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_manifest_with_one_version_for_all_files_stays_current() {
+        let dir = scratch("old-manifest");
+        let a = text_entry("a.txt");
+        generate_text(&[("t", &a)], None, &dir, "v1").unwrap();
+        let path = dir.join("manifest.json");
+        let mut old: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let entry = old["files"]["a.txt"].as_object_mut().unwrap();
+        entry.remove("ffmpeg_version").unwrap();
+        std::fs::write(&path, old.to_string()).unwrap();
+        let same = generate_text(&[("t", &a)], None, &dir, "v1").unwrap();
+        assert_eq!(same.up_to_date, ["a.txt"]);
+        std::fs::write(&path, old.to_string()).unwrap();
+        let newer = generate_text(&[("t", &a)], None, &dir, "v2").unwrap();
+        assert_eq!(newer.generated, ["a.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_set_keeps_the_other_sets_in_the_manifest() {
+        let dir = scratch("one-set");
+        let (a, b) = (text_entry("a.txt"), text_entry("b.txt"));
+        let sets = [("one", a.as_str()), ("two", b.as_str())];
+        generate_text(&sets, None, &dir, "v1").unwrap();
+        let names = || -> Vec<String> {
+            let m = load_manifest(&dir.join("manifest.json"));
+            m.files.into_keys().collect()
+        };
+        let one = generate_text(&sets, Some("one"), &dir, "v1").unwrap();
+        assert_eq!(one.up_to_date, ["a.txt"], "only the files of the set");
+        assert_eq!(names(), ["a.txt", "b.txt"]);
+        // A file that no set lists any more still leaves the manifest.
+        generate_text(&sets[..1], None, &dir, "v1").unwrap();
+        assert_eq!(names(), ["a.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn photos_make_the_media_folder_and_a_stopped_run_leaves_no_stamp() {
+        let dir = scratch("photos");
+        let ff = Path::new("/nonexistent/ffmpeg");
+        let mut report = Report::default();
+        // The DNG needs no tool. The next photo stops the run.
+        let err = generate_photos(&dir, ff, "v1", &mut report).unwrap_err();
+        assert_eq!(report.generated, ["photo.dng"], "{err}");
+        assert!(dir.join("photo.dng").is_file());
+
+        let stamp = dir.join("photos.stamp");
+        std::fs::write(&stamp, format!("v1\n{}", photos::SET)).unwrap();
+        generate_photos(&dir, ff, "v2", &mut report).unwrap_err();
+        assert!(!stamp.exists(), "the photos are not all from v1 now");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The real sets are made once per test run and shared by the tests below.
     fn media_set() -> &'static (PathBuf, Manifest) {
         static SET: OnceLock<(PathBuf, Manifest)> = OnceLock::new();
@@ -1204,7 +1315,8 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
         let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
         SET.get_or_init(|| {
             let dir = default_out_dir();
-            generate(SETS, &dir, &ffmpeg_program()).unwrap();
+            let ff = ffmpeg_program();
+            generate(SETS, None, &dir, &ff, &ffmpeg_version(&ff).unwrap()).unwrap();
             let manifest = load_manifest(&dir.join("manifest.json"));
             (dir, manifest)
         })
@@ -1303,17 +1415,17 @@ channels = [{ freq = 1000.0, level_dbfs = -20.0 }]
             }
         }
         let sine = &manifest.files["sine_m20_stereo.mov"].reference[0];
+        // BS.1770: a 1 kHz sine at -20 dBFS in both channels is -20.0 LUFS. SPEC 14 compares the
+        // meters with these values to 0.1, and ebur128 prints one decimal.
         let lufs = sine.integrated_lufs.unwrap();
-        assert!(
-            (lufs - -20.0).abs() < 1.0,
-            "stereo -20 dBFS sine is about -20 LUFS, got {lufs}"
-        );
+        assert!((lufs - -20.0).abs() < 0.11, "loudness {lufs}");
         let tp = sine.true_peak_dbtp.unwrap();
-        assert!((tp - -20.0).abs() < 0.5, "true peak {tp}");
+        assert!((tp - -20.0).abs() < 0.11, "true peak {tp}");
         let clipped = manifest.files["clipped.mov"].reference[0]
             .true_peak_dbtp
             .unwrap();
-        assert!(clipped > -0.5, "clipped true peak {clipped}");
+        // The samples reach full scale, so the true peak is there or a little over.
+        assert!((0.0..1.0).contains(&clipped), "clipped true peak {clipped}");
     }
 
     const VIDEO_FILES: [&str; 17] = [

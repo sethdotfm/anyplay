@@ -54,6 +54,19 @@ fn rp188_that_is_not_bcd_or_absent_gives_no_timecode() {
         hi: 0,
     };
     assert_eq!(bad.timecode(), None);
+    // Every digit is BCD here, but the time does not exist.
+    let parts = |sec_tens: u32, min_tens: u32, hours: (u32, u32)| {
+        Rp188 {
+            dbb: 0,
+            lo: sec_tens << 24,
+            hi: (min_tens << 8) | (hours.1 << 16) | (hours.0 << 24),
+        }
+        .timecode()
+    };
+    assert_eq!(parts(6, 0, (0, 0)), None, "60 seconds");
+    assert_eq!(parts(0, 6, (0, 0)), None, "60 minutes");
+    assert_eq!(parts(0, 0, (2, 4)), None, "24 hours");
+    assert!(parts(5, 5, (2, 3)).is_some());
 }
 
 #[test]

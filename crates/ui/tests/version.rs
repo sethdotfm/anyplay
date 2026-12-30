@@ -97,7 +97,7 @@ fn open_area_shows_no_version_number() {
     h.run();
     painted(&h, labels::HELP_EMPTY);
     assert!(
-        !texts(&h).iter().any(|t| t == "0.1.0"),
+        !texts(&h).iter().any(|t| t.contains("0.1.0")),
         "version in the Empty state: {:?}",
         texts(&h)
     );

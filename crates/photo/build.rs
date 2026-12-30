@@ -29,6 +29,7 @@ fn main() {
         "macos" if arch == "aarch64" => "macos-arm64",
         "macos" => "macos-x86_64",
         "windows" => "windows-x64",
+        "linux" if arch == "x86_64" => "linux-x64",
         _ => "",
     };
     let deps = (!platform.is_empty()).then(|| target_dir.join("deps").join(platform));

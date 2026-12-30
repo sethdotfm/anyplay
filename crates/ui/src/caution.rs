@@ -5,7 +5,7 @@ use crate::labels;
 use crate::theme;
 use egui::Color32;
 
-const WORDS: [&str; 18] = [
+const WORDS: [&str; 17] = [
     labels::NOT_SET,
     labels::NOT_IN_HEADER,
     labels::STATS_NOT_AVAILABLE,
@@ -15,7 +15,6 @@ const WORDS: [&str; 18] = [
     labels::VFR,
     labels::TONE_MAPPED_TO_SDR,
     labels::HDR_TONE_MAPPED,
-    labels::DISPLAY_CORRECTION_ON,
     labels::CONFLICT,
     labels::ASPECT_CONFLICT,
     labels::FIELD_CONFLICT,

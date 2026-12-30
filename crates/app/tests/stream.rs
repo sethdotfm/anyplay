@@ -1,10 +1,12 @@
 //! Streams in the session and the settings file (SPEC 5.8), with a fake player: no network.
 
 use anyplay_app::app::view_model;
-use anyplay_app::audio::{LiveClock, TimeOfDay};
+use anyplay_app::audio::{AudioCmd, LiveClock, TimeOfDay};
+use anyplay_app::faults::{PlayerFault, PlayerFaultKind};
 use anyplay_app::session::{LiveState, PictureInfo, Player, PlayerEvent, Session, State};
 use anyplay_app::settings::{Persist, Store};
 use anyplay_app::stream::StreamStats;
+use anyplay_meters::model::Ballistics;
 use anyplay_player::live::LiveError;
 use anyplay_player::srt::SrtStats;
 use anyplay_stream::StreamSpec;
@@ -74,10 +76,25 @@ type Events = Rc<RefCell<Vec<PlayerEvent>>>;
 
 struct Fake {
     events: Events,
+    audio: Rc<RefCell<Vec<Vec<String>>>>,
+    id: usize,
     stats: Option<StreamStats>,
+    framing: Rc<RefCell<Vec<(usize, f64)>>>,
+}
+
+/// The fourth player has it at its first frame.
+fn decode_fault() -> PlayerFault {
+    PlayerFault {
+        kind: PlayerFaultKind::Decode,
+        time: 0.0,
+        text: "Error while decoding frame!".into(),
+    }
 }
 
 impl Player for Fake {
+    fn faults(&self) -> Vec<PlayerFault> {
+        Vec::from_iter((self.id == 3).then(decode_fault))
+    }
     fn load(&mut self, _: &Path) -> Result<(), String> {
         Ok(())
     }
@@ -90,6 +107,12 @@ impl Player for Fake {
     fn stream_stats(&self) -> Option<StreamStats> {
         self.stats.clone()
     }
+    fn set_framing(&mut self, zoom: f64, _: (f64, f64)) {
+        self.framing.borrow_mut().push((self.id, zoom));
+    }
+    fn audio_command(&mut self, cmd: AudioCmd) {
+        self.audio.borrow_mut()[self.id].push(format!("{cmd:?}"));
+    }
     fn release(self: Box<Self>) -> Option<JoinHandle<()>> {
         None
     }
@@ -99,7 +122,11 @@ struct Rig {
     session: Session,
     day: Day,
     events: Events,
+    /// The audio commands that each player got.
+    audio: Rc<RefCell<Vec<Vec<String>>>>,
     made: Rc<RefCell<Vec<String>>>,
+    /// The number of the player and the zoom that it got.
+    framing: Rc<RefCell<Vec<(usize, f64)>>>,
     /// The factory fails while this is set, as a connect to a stopped sender does.
     refuse: Rc<RefCell<bool>>,
 }
@@ -110,6 +137,10 @@ fn rig(stats: Option<StreamStats>) -> Rig {
     let made: Rc<RefCell<Vec<String>>> = Rc::default();
     let refuse = Rc::new(RefCell::new(false));
     let (e, m, r) = (events.clone(), made.clone(), refuse.clone());
+    let audio: Rc<RefCell<Vec<Vec<String>>>> = Rc::default();
+    let a = audio.clone();
+    let framing: Rc<RefCell<Vec<(usize, f64)>>> = Rc::default();
+    let f = framing.clone();
     let session = Session::new(Box::new(|| Err("no file player".into())))
         .with_live_clock(LiveClock::new(Box::new(day.clone())))
         .with_streams(Box::new(move |spec: &StreamSpec| {
@@ -117,15 +148,21 @@ fn rig(stats: Option<StreamStats>) -> Rig {
             if *r.borrow() {
                 return Err("connection refused".into());
             }
+            a.borrow_mut().push(Vec::new());
             Ok(Box::new(Fake {
                 events: e.clone(),
+                audio: a.clone(),
+                id: a.borrow().len() - 1,
                 stats: stats.clone(),
+                framing: f.clone(),
             }) as Box<dyn Player>)
         }));
     Rig {
         session,
         day,
         events,
+        audio,
+        framing,
         made,
         refuse,
     }
@@ -227,6 +264,20 @@ fn dropout_raises_no_signal_with_its_time_range() {
 }
 
 #[test]
+fn stream_and_its_reconnect_keep_the_fader_and_the_ballistics() {
+    let mut r = rig(None);
+    r.session.set_volume(-60.0);
+    r.session.set_ballistics(Ballistics::Vu);
+    let t0 = Instant::now();
+    r.session.open_stream(srt_with_passphrase());
+    r.send(PlayerEvent::FirstFrame);
+    r.send(PlayerEvent::LiveFailed(LiveError::CameraDisconnected));
+    r.session.poll_stream(t0 + Duration::from_secs(8));
+    let want = ["SetBallistics(Vu)", "SetVolume(-60.0)"];
+    assert_eq!(*r.audio.borrow(), [want, want], "one list for each player");
+}
+
+#[test]
 fn no_signal_uses_the_live_clock() {
     let mut r = rig(None);
     r.at(50_000.0);
@@ -247,12 +298,68 @@ fn no_signal_uses_the_live_clock() {
 }
 
 #[test]
+fn stream_events_stay_in_order_after_midnight() {
+    let mut r = rig(None);
+    let t0 = Instant::now();
+    r.at(86_000.0);
+    r.session.open_stream(srt_with_passphrase());
+    r.send(PlayerEvent::FirstFrame);
+    // One dropout in the evening, one across midnight, one in the morning.
+    for (i, (lost, back)) in [(86_300.0, 86_310.0), (86_398.0, 5.0), (60.0, 70.0)]
+        .into_iter()
+        .enumerate()
+    {
+        r.at(lost);
+        r.send(PlayerEvent::LiveFailed(LiveError::CameraDisconnected));
+        r.at(back);
+        r.session
+            .poll_stream(t0 + Duration::from_secs(10 * (i as u64 + 1)));
+        r.send(PlayerEvent::FirstFrame);
+    }
+    let vm = view_model(&mut r.session, false);
+    let time = |t| anyplay_ui::panels::timeline::timecode_at(&vm.transport, t);
+    let ranges: Vec<_> = vm
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::StreamNoSignal)
+        .map(|e| (time(e.start), time(e.end.unwrap())))
+        .collect();
+    let want = [
+        ("23:58:20", "23:58:30"),
+        ("23:59:58", "00:00:05"),
+        ("00:01:00", "00:01:10"),
+    ];
+    assert_eq!(ranges, want.map(|(a, b)| (a.to_owned(), b.to_owned())));
+    // The sidebar names the first one.
+    let entries = anyplay_ui::panels::alarm_sidebar::entries(&vm);
+    let entry = entries.iter().find(|e| e.kind == labels::NO_SIGNAL);
+    assert_eq!(entry.unwrap().first.map(time).as_deref(), Some("23:58:20"));
+    // The last player has a fault, which comes after them all.
+    let last = vm.events.last().unwrap();
+    assert_eq!(last.kind, EventKind::DecodeError);
+    assert_eq!(time(last.start), "00:01:10");
+}
+
+#[test]
 fn a_listener_waits_for_its_sender() {
     let mut r = rig(None);
     r.session
         .open_stream(StreamSpec::parse("srt://:9000").unwrap());
     let vm = view_model(&mut r.session, false);
     assert_eq!(vm.stream.unwrap().status, StreamStatus::WaitingForSender);
+}
+
+#[test]
+fn a_stream_with_no_events_is_still_polled() {
+    let mut r = rig(None);
+    let now = Instant::now();
+    assert_eq!(r.session.opening_deadline(now), None);
+    r.session.open_stream(srt_with_passphrase());
+    r.send(PlayerEvent::FirstFrame);
+    let wait = r.session.opening_deadline(now).expect("a timer");
+    assert!(wait <= Duration::from_secs(1), "{wait:?}");
+    r.session.close();
+    assert_eq!(r.session.opening_deadline(now), None);
 }
 
 #[test]
@@ -360,4 +467,75 @@ fn stream_reconnects_after_the_sender_stops() {
     assert!(end > start, "{start} .. {end}");
     session.close();
     session.wait_released(Duration::from_secs(5));
+}
+
+/// SPEC 5.8: 5 s with no data is a lost signal, also when the RTSP connection stays open.
+#[cfg(unix)]
+#[test]
+#[ignore = "long"]
+fn an_rtsp_stream_with_no_media_shows_no_signal() {
+    use anyplay_app::mpv_player::MpvPlayer;
+    use stream_support::{RtspServer, send};
+    let server = RtspServer::start();
+    let rtp = format!("rtp://127.0.0.1:{}", server.rtp_port);
+    let tx = send(&["-f", "rtp_mpegts", &rtp], 40);
+    let mut session = Session::new(Box::new(|| Err("no file player".into()))).with_streams(
+        Box::new(|spec: &StreamSpec| {
+            MpvPlayer::headless_stream(spec, &anyplay_player::Options::headless())
+                .map(|p| Box::new(p) as Box<dyn Player>)
+        }),
+    );
+    session.open_stream(StreamSpec::parse(&server.url()).unwrap());
+    let wait = |session: &mut Session, limit: u64, done: &dyn Fn(StreamStatus) -> bool| {
+        let from = Instant::now();
+        while !done(view_model(session, false).stream.unwrap().status) {
+            assert!(from.elapsed() < Duration::from_secs(limit), "{limit} s");
+            session.poll();
+            session.poll_stream(Instant::now());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        from.elapsed()
+    };
+    wait(&mut session, 20, &|s| s == StreamStatus::Playing);
+    tx.pause();
+    let after = wait(&mut session, 9, &|s| {
+        matches!(s, StreamStatus::NoSignal { .. })
+    });
+    assert!(after > Duration::from_secs(4), "{after:?}");
+    session.close();
+    session.wait_released(Duration::from_secs(5));
+}
+
+#[test]
+fn a_reconnect_keeps_the_zoom_and_a_new_open_resets_it() {
+    let mut r = rig(None);
+    r.session.open_stream(srt_with_passphrase());
+    r.send(PlayerEvent::FirstFrame);
+    let vm = view_model(&mut r.session, false);
+    r.session.set_framing(4.0, (0.25, 0.5));
+    r.send(PlayerEvent::LiveFailed(LiveError::CameraDisconnected));
+    r.session
+        .poll_stream(Instant::now() + Duration::from_millis(1100));
+    r.send(PlayerEvent::FirstFrame);
+    // The window keeps its zoom, so the new player must get it too.
+    let again = view_model(&mut r.session, false);
+    assert_eq!(again.open_count, vm.open_count);
+    assert_eq!(again.top_bar.path, vm.top_bar.path);
+    assert_eq!(*r.framing.borrow(), [(0, 4.0), (1, 4.0)]);
+
+    // The same stream opened again starts at fit, in the window and in the player.
+    r.session.open_stream(srt_with_passphrase());
+    let new = view_model(&mut r.session, false);
+    assert_ne!(new.open_count, vm.open_count);
+    assert_eq!(r.framing.borrow().len(), 2);
+}
+
+/// A stream gives no frame rate, and the time since open does not need one.
+#[test]
+fn a_stream_shows_its_time_since_open() {
+    let mut r = rig(None);
+    r.session.open_stream(srt_with_passphrase());
+    r.send(PlayerEvent::FirstFrame);
+    let vm = view_model(&mut r.session, false);
+    assert_eq!(vm.transport.timecode, "00:00:00");
 }

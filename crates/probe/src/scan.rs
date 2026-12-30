@@ -7,13 +7,17 @@ use std::path::Path;
 
 use anyplay_jobs::{CancelToken, JobSpec, run_job};
 
+use crate::model::MediaInfo;
 use crate::run::ProbeError;
 
 /// Order matters: `parse_packet_line` reads the CSV columns in this order.
 const PACKET_FIELDS: &str =
     "codec_type,stream_index,pts_time,dts_time,duration_time,size,pos,flags";
 const FIELD_COUNT: usize = 8;
-/// A subtitle packet of this size or less carries no text.
+/// The codec of each track. ffprobe prints these lines after the packets.
+const STREAM_FIELDS: &str = "index,codec_name";
+/// mov_text marks the gap between cues with an empty sample: a 2-byte length of zero. In other
+/// codecs a packet of this size is a short cue, such as "No".
 const EMPTY_CUE_BYTES: u64 = 2;
 
 /// Two frame gaps count as the same when they differ by less than this plus 1% of the usual gap.
@@ -24,10 +28,20 @@ const CFR_TOLERANCE_FRACTION: f64 = 0.01;
 const LOOKUP_EPSILON_SECS: f64 = 1e-6;
 /// A gap above this multiple of the usual frame gap is a hole, not jitter.
 const GAP_FACTOR: f64 = 1.5;
+/// A hole this far from a whole number of frames, as a fraction of a frame, is not whole.
+const WHOLE_FRAME_FRACTION: f64 = 0.2;
 /// More holes than this fraction of the gaps is a pattern of the track (pulldown, VFR), not a cut.
 const GAP_MAX_FRACTION: f64 = 0.1;
-/// A packet this close before the range start still belongs to it (timestamp rounding).
+/// Tolerance at both ends of a range (timestamp rounding): a packet this close before the start
+/// belongs to it, one this close before the end is the frame at the end and does not.
 const RANGE_EPSILON_SECS: f64 = 1e-6;
+/// The bit rate graph holds one value for each second, so a damaged time must not set its length.
+/// Seven days is longer than any recording.
+const MAX_GRAPH_SECS: usize = 7 * 24 * 60 * 60;
+/// ffprobe stops at the first packet of any track at or after the end of the interval. Frame
+/// reorder and interleaving put packets of the range after that one, so it reads on for this
+/// long. The scanner drops what lies outside.
+const RANGE_READ_ON_SECS: f64 = 5.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScanKind {
@@ -48,10 +62,20 @@ pub struct PacketLine {
     pub pos: Option<u64>,
     pub keyframe: bool,
     pub corrupt: bool,
+    /// Outside the edit list: the decoder needs it, and its frame does not show.
+    pub discard: bool,
 }
 
 fn optional_secs(field: &str) -> Option<f64> {
     field.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// A line with the `STREAM_FIELDS` columns. A packet line never starts with a number. ffprobe
+/// leaves the codec out when it does not know it.
+fn parse_stream_line(line: &str) -> Option<(u32, Option<&str>)> {
+    let line = line.trim();
+    let (index, codec) = line.split_once(',').unwrap_or((line, ""));
+    Some((index.parse().ok()?, Some(codec).filter(|c| !c.is_empty())))
 }
 
 /// One line of `ffprobe -of csv=p=0` with the `PACKET_FIELDS` columns. `None` for any other line.
@@ -77,6 +101,7 @@ pub fn parse_packet_line(line: &str) -> Option<PacketLine> {
         pos: f[6].parse().ok(),
         keyframe: f[7].contains('K'),
         corrupt: f[7].contains('C'),
+        discard: f[7].contains('D'),
     })
 }
 
@@ -124,7 +149,7 @@ pub struct VideoScan {
     pub frame_rate_type: Option<FrameRateType>,
     /// Packets that have no time at all, so they are not in `frame_times`.
     pub untimed_frames: u64,
-    /// Holes in a track that is constant apart from them. Empty for a VFR track.
+    /// Holes in a track that is constant apart from them, and the one of `add_cut_ends`.
     pub gaps: Vec<FrameGap>,
 }
 
@@ -174,6 +199,27 @@ impl PacketScan {
     pub fn video_tracks(&self) -> impl Iterator<Item = &TrackScan> {
         self.tracks.iter().filter(|t| t.kind == ScanKind::Video)
     }
+
+    /// Adds a hole at the end of each video track whose media ends before the header says, as in
+    /// a file that was cut in a copy. Only for a scan of the whole file.
+    pub fn add_cut_ends(&mut self, media: &MediaInfo) {
+        let start = media.container.start_time_secs.unwrap_or(0.0);
+        for t in &mut self.tracks {
+            let header = media.tracks.iter().find(|h| h.index == t.stream_index);
+            // Matroska and MXF have no frame count: their duration can be that of a longer audio track.
+            if let Some(header) = header
+                && let (Some(frames), Some(secs)) = (header.nb_frames, header.duration_secs)
+                && let Some(v) = &mut t.video
+                && let Some(gap) = cut_end(
+                    &v.frame_times,
+                    start + secs,
+                    frames.saturating_sub(t.packets),
+                )
+            {
+                v.gaps.push(gap);
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -192,8 +238,26 @@ struct TrackState {
     keyframes: u64,
     since_keyframe: Option<u64>,
     gaps: BTreeMap<u64, u64>,
-    cue_starts: Option<(f64, f64)>,
-    cues: u64,
+    cues: Cues,
+    /// Subtitle packets of 1 to `EMPTY_CUE_BYTES` bytes. They are cues unless the codec is mov_text.
+    short_cues: Cues,
+    codec: Option<String>,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Cues {
+    count: u64,
+    starts: Option<(f64, f64)>,
+}
+
+impl Cues {
+    fn add(&mut self, count: u64, starts: Option<(f64, f64)>) {
+        self.count += count;
+        self.starts = match (self.starts, starts) {
+            (Some((a, b)), Some((c, d))) => Some((a.min(c), b.max(d))),
+            (a, b) => a.or(b),
+        };
+    }
 }
 
 /// Feeds packet lines in file order. `finish` makes the result.
@@ -234,6 +298,12 @@ impl PacketScanner {
         if line.trim().is_empty() {
             return;
         }
+        if let Some((index, codec)) = parse_stream_line(line) {
+            if let Some(st) = self.tracks.get_mut(&index) {
+                st.codec = codec.map(str::to_owned);
+            }
+            return;
+        }
         match parse_packet_line(line) {
             Some(p) => self.push(&p),
             None => self.bad_lines += 1,
@@ -243,7 +313,7 @@ impl PacketScanner {
     fn push(&mut self, p: &PacketLine) {
         if let Some((start, end)) = self.range
             && let Some(t) = p.pts_secs.or(p.dts_secs)
-            && (t < start - RANGE_EPSILON_SECS || t >= end)
+            && (t < start - RANGE_EPSILON_SECS || t >= end - RANGE_EPSILON_SECS)
         {
             return;
         }
@@ -268,28 +338,25 @@ impl PacketScanner {
                 t
             });
             st.first_secs = st.first_secs.min(t);
-            st.last_end_secs = st.last_end_secs.max(t + p.duration_secs.unwrap_or(0.0));
             let second = (t - origin).max(0.0) as usize;
-            if st.buckets.len() <= second {
-                st.buckets.resize(second + 1, 0);
+            // The bytes of a packet past the limit count, its time does not.
+            if second < MAX_GRAPH_SECS {
+                st.last_end_secs = st.last_end_secs.max(t + p.duration_secs.unwrap_or(0.0));
+                if st.buckets.len() <= second {
+                    st.buckets.resize(second + 1, 0);
+                }
+                st.buckets[second] += p.size * 8;
             }
-            st.buckets[second] += p.size * 8;
         } else if st.buckets.is_empty() {
             st.buckets.push(0);
         }
-        // mov_text marks the gap between cues with an empty sample: a 2-byte length of zero.
-        if p.kind == ScanKind::Subtitle && !p.corrupt && p.size > EMPTY_CUE_BYTES {
-            st.cues += 1;
-        }
-        if p.kind == ScanKind::Subtitle
-            && !p.corrupt
-            && p.size > EMPTY_CUE_BYTES
-            && let Some(t) = p.pts_secs.or(p.dts_secs)
-        {
-            st.cue_starts = Some(match st.cue_starts {
-                Some((first, last)) => (first.min(t), last.max(t)),
-                None => (t, t),
-            });
+        if p.kind == ScanKind::Subtitle && !p.corrupt && p.size > 0 {
+            let cues = if p.size > EMPTY_CUE_BYTES {
+                &mut st.cues
+            } else {
+                &mut st.short_cues
+            };
+            cues.add(1, p.pts_secs.or(p.dts_secs).map(|t| (t, t)));
         }
         if p.kind == ScanKind::Video {
             if p.keyframe {
@@ -302,7 +369,7 @@ impl PacketScanner {
             if let Some(n) = &mut st.since_keyframe {
                 *n += 1;
             }
-            if !p.corrupt {
+            if !p.corrupt && !p.discard {
                 st.frames += 1;
                 // AVI has no presentation times, and its decode times are in display order.
                 match p.pts_secs.or(p.dts_secs) {
@@ -385,10 +452,13 @@ fn finish_track(stream_index: u32, mut st: TrackState) -> TrackScan {
             untimed_frames: st.untimed,
         }
     });
+    if st.codec.as_deref().is_some_and(|c| c != "mov_text") {
+        st.cues.add(st.short_cues.count, st.short_cues.starts);
+    }
     let cues = (kind == ScanKind::Subtitle).then(|| CueScan {
-        count: st.cues,
-        first_secs: st.cue_starts.map(|c| c.0),
-        last_secs: st.cue_starts.map(|c| c.1),
+        count: st.cues.count,
+        first_secs: st.cues.starts.map(|c| c.0),
+        last_secs: st.cues.starts.map(|c| c.1),
     });
     TrackScan {
         stream_index,
@@ -428,11 +498,16 @@ pub fn frame_gaps(sorted_times: &[f64]) -> Vec<FrameGap> {
     }
     let mut sorted: Vec<f64> = sorted_times.windows(2).map(|w| w[1] - w[0]).collect();
     sorted.sort_by(f64::total_cmp);
-    let usual = sorted[sorted.len() / 2];
-    if usual <= 0.0 {
+    let median = sorted[sorted.len() / 2];
+    if median <= 0.0 {
         return Vec::new();
     }
-    let tolerance = CFR_TOLERANCE_SECS + CFR_TOLERANCE_FRACTION * usual;
+    let tolerance = CFR_TOLERANCE_SECS + CFR_TOLERANCE_FRACTION * median;
+    // The median is a rounded gap (33 or 34 ms for 29.97 in Matroska). The mean of the regular
+    // gaps is the real one, and its error does not grow over a long hole as the median's does.
+    let regular = sorted.iter().filter(|g| (*g - median).abs() <= tolerance);
+    let (sum, count) = regular.fold((0.0, 0.0), |(s, n), g| (s + g, n + 1.0));
+    let usual = sum / count;
     let mut gaps = Vec::new();
     for (w, g) in sorted_times
         .windows(2)
@@ -442,7 +517,9 @@ pub fn frame_gaps(sorted_times: &[f64]) -> Vec<FrameGap> {
             continue;
         }
         let n = (g / usual).round();
-        if g <= GAP_FACTOR * usual || (g - n * usual).abs() > tolerance * n {
+        // What is left of the rounding error of the mean adds up over the hole.
+        let whole = (tolerance + n * CFR_TOLERANCE_SECS / count).min(usual * WHOLE_FRAME_FRACTION);
+        if g <= GAP_FACTOR * usual || (g - n * usual).abs() > whole {
             return Vec::new();
         }
         gaps.push(FrameGap {
@@ -455,6 +532,23 @@ pub fn frame_gaps(sorted_times: &[f64]) -> Vec<FrameGap> {
         return Vec::new();
     }
     gaps
+}
+
+/// The hole from the last frame to `end_secs`. `fewer` is the number of frames that the header has
+/// and the file does not. An edit list can leave out frames too, so the time must agree.
+fn cut_end(sorted_times: &[f64], end_secs: f64, fewer: u64) -> Option<FrameGap> {
+    let (first, last) = (*sorted_times.first()?, *sorted_times.last()?);
+    let usual = (last - first) / (sorted_times.len() - 1) as f64;
+    // With one frame `usual` is not a number.
+    if usual.is_nan() || usual <= 0.0 {
+        return None;
+    }
+    let by_time = ((end_secs - last) / usual).round() as u64;
+    let missing = by_time.saturating_sub(1).min(fewer);
+    (missing > 0).then_some(FrameGap {
+        time: last + usual,
+        missing,
+    })
 }
 
 /// Index from 0 of the frame on screen at `secs`: the last frame at or before that time.
@@ -482,15 +576,16 @@ pub fn scan_packets(
     scan_packets_range(ffprobe, file, duration_secs, None, cancel, on_progress)
 }
 
-/// The `-read_intervals` value for a range: `START%END`, in the container's own times.
+/// The `-read_intervals` value for a range: `START%END`, in the container's own times, with the
+/// end moved by `RANGE_READ_ON_SECS`.
 pub fn read_interval(start_secs: f64, end_secs: f64) -> String {
-    format!("{start_secs:.6}%{end_secs:.6}")
+    format!("{start_secs:.6}%{:.6}", end_secs + RANGE_READ_ON_SECS)
 }
 
 /// The ffprobe arguments of a packet scan.
 pub fn packet_args(file: &Path, range: Option<(f64, f64)>) -> Vec<OsString> {
     let mut args: Vec<OsString> = ["-v", "error", "-show_entries"].map(OsString::from).into();
-    args.push(format!("packet={PACKET_FIELDS}").into());
+    args.push(format!("packet={PACKET_FIELDS}:stream={STREAM_FIELDS}").into());
     args.extend(["-of", "csv=p=0"].map(OsString::from));
     if let Some((start, end)) = range {
         args.extend(["-read_intervals".into(), read_interval(start, end).into()]);

@@ -1,0 +1,79 @@
+name: site
+
+# Builds and tests the docs, the offline copy and the demo page. It publishes to GitHub Pages only
+# when a person starts it by hand and sets "deploy".
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Publish to GitHub Pages
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - "site/**"
+      - "docs/design/fonts/**"
+      - ".github/workflows/site.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ASTRO_TELEMETRY_DISABLED: "1"
+
+jobs:
+  build:
+    name: build and test the site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - name: Install the generator
+        working-directory: site
+        run: npm ci
+      - name: Build the demo
+        if: hashFiles('site/demo/build.sh') != ''
+        run: bash site/demo/build.sh
+      - name: Build the website and the offline copy
+        working-directory: site
+        run: npm run build
+      - name: Links, and the pages in a headless browser
+        working-directory: site
+        run: npm test
+      - name: Size of the offline copy
+        run: echo "Offline copy in the app - $(du -sb target/site/offline | cut -f1) bytes" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: target/site/web
+          if-no-files-found: error
+          retention-days: 14
+      - if: github.event_name == 'workflow_dispatch' && inputs.deploy
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: target/site/web
+
+  deploy:
+    name: publish to GitHub Pages
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

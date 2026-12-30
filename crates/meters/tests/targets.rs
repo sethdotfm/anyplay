@@ -94,3 +94,16 @@ fn a_missing_value_is_not_checked() {
     let c = Target::preset(Preset::R128).check(Some(f64::NEG_INFINITY), Some(f64::NEG_INFINITY));
     assert_eq!((c.integrated, c.true_peak), (None, None));
 }
+
+#[test]
+fn the_check_uses_the_one_decimal_that_the_meter_shows() {
+    let t = Target::preset(Preset::R128);
+    // These read -22.0, -24.0 and -1.0 on the meters.
+    for v in [-21.96, -24.04] {
+        assert_eq!(t.check(Some(v), None).integrated, Some(Status::Ok), "{v}");
+    }
+    assert_eq!(t.check(None, Some(-0.96)).true_peak, Some(Status::Ok));
+    // These read -21.9 and -0.9.
+    let c = t.check(Some(-21.94), Some(-0.94));
+    assert_eq!(c.cautions().len(), 2);
+}

@@ -99,6 +99,42 @@ fn protocol_roundtrips_every_message() {
 }
 
 #[test]
+fn a_mode_rate_is_the_exact_fraction() {
+    let fps = mode("Hp59", 1920, 1080, 60000, 1001).fps();
+    assert!((fps - 59.94006).abs() < 1e-5, "{fps}");
+    // A card that reports no divisor must not give an infinite rate.
+    assert_eq!(mode("x", 1, 1, 25, 0).fps(), 25.0);
+}
+
+/// The helper is C++ and writes and matches this text by hand, so a renamed tag or field breaks
+/// it while the Rust side still agrees with itself.
+#[test]
+fn protocol_text_is_what_the_cpp_helper_reads_and_writes() {
+    let text = [
+        r#"{"type":"hello","version":{"major":1,"minor":0},"helper":"anyplay-decklink 1.0","driver":true}"#,
+        r#"{"type":"hello","version":{"major":1,"minor":0},"app":"anyplay 0.1.0"}"#,
+        r#"{"type":"list_devices"}"#,
+        r#"{"type":"devices","devices":[{"id":"card0","name":"DeckLink Duo 2","input":true,"output":true,"key_fill":false,"modes":[{"id":"Hp59","width":1920,"height":1080,"fps_num":60000,"fps_den":1001,"interlaced":false}],"audio_channels":16}]}"#,
+        r#"{"type":"open_input","device":"card0","mode":"Hp59","audio_channels":8}"#,
+        r#"{"type":"open_output","device":"card0","mode":"Hp59","key_fill":true}"#,
+        r#"{"type":"opened","role":"input","shm":{"name":"/anyplay-dl-1","size":4096},"width":1920,"height":1080,"fps_num":60000,"fps_den":1001,"audio_channels":8,"sample_rate":48000}"#,
+        r#"{"type":"set_mode","mode":"Hp50"}"#,
+        r#"{"type":"start"}"#,
+        r#"{"type":"stop"}"#,
+        r#"{"type":"status","state":"no_signal","dropped":3}"#,
+        r#"{"type":"timecode","hours":1,"minutes":2,"seconds":3,"frames":4,"drop_frame":true}"#,
+        r#"{"type":"error","code":"no_driver","reason":"Desktop Video is not installed"}"#,
+        r#"{"type":"close"}"#,
+        r#"{"type":"bye"}"#,
+    ];
+    let messages = every_message();
+    assert_eq!(messages.len(), text.len());
+    for (message, line) in messages.iter().zip(text) {
+        assert_eq!(encode(message).trim_end(), line);
+    }
+}
+
+#[test]
 fn protocol_ignores_fields_and_messages_it_does_not_know() {
     let line = r#"{"type":"status","state":"running","dropped":0,"added_in_1_1":true}"#;
     assert_eq!(
@@ -152,9 +188,18 @@ fn shared_memory_header_roundtrips_and_checks_magic() {
     assert_eq!(bytes.len(), SHM_HEADER_LEN);
     assert_eq!(&bytes[..4], b"APDL");
     assert_eq!(ShmHeader::from_bytes(&bytes).unwrap(), header);
+    // The C++ side has the same offsets.
+    let u32_at = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+    let u64_at = |i: usize| u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
+    assert_eq!([4, 8, 12, 16, 20].map(u32_at), [1, 4, 8_294_400, 51_264, 8]);
+    assert_eq!([24, 32, 40].map(u64_at), [10, 7, 1]);
     let mut bad = bytes;
     bad[0] = b'X';
     assert!(ShmHeader::from_bytes(&bad).is_err());
+    let mut newer = bytes;
+    newer[4] = 2;
+    let err = ShmHeader::from_bytes(&newer).unwrap_err();
+    assert!(err.contains("layout 2"), "{err}");
     assert!(ShmHeader::from_bytes(&bytes[..10]).is_err());
 }
 
@@ -170,9 +215,28 @@ fn shared_memory_reader_skips_to_the_newest_slot_when_behind() {
         dropped: 0,
     };
     assert_eq!(h.next_slot(), Some(1));
+    h.written = 5; // every slot is new, and none is lost yet
+    assert_eq!((h.next_slot(), h.dropped_if_skipped()), (Some(1), 0));
     h.written = 10; // 9 behind with 4 slots
     assert_eq!(h.next_slot(), Some(9));
     assert_eq!(h.dropped_if_skipped(), 8);
     h.read = 10;
     assert_eq!(h.next_slot(), None);
+    (h.slots, h.read) = (0, 1);
+    assert_eq!(h.next_slot(), None, "an area without slots has no picture");
+}
+
+#[test]
+fn shared_memory_slots_follow_the_header_and_wrap() {
+    let h = ShmHeader {
+        slots: 4,
+        picture_bytes: 1000,
+        audio_bytes: 24,
+        audio_channels: 2,
+        written: 0,
+        read: 0,
+        dropped: 0,
+    };
+    let at = [0, 1, 3, 4, 9].map(|n| h.slot_offset(n));
+    assert_eq!(at, [64, 1088, 3136, 64, 1088]);
 }

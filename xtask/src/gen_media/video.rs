@@ -745,6 +745,63 @@ mod tests {
         assert_eq!(compare(&want, &VideoInfo::default()).len(), 3);
     }
 
+    /// The set file can ask for each field, so each one must reach a check.
+    #[test]
+    fn compare_checks_every_field_that_a_set_file_can_ask_for() {
+        let text = |s: &str| Some(s.to_string());
+        let want = VideoExpect {
+            codec: text("hevc"),
+            profile: text("Main 10"),
+            frame_count: Some(10),
+            frame_rate: text("25/1"),
+            keyframe_interval: Some(30),
+            vfr: Some(true),
+            color_range: text("tv"),
+            color_space: text("bt2020nc"),
+            color_transfer: text("smpte2084"),
+            color_primaries: text("bt2020"),
+            timecode: text("01:00:00:00"),
+            reel_name: text("A001"),
+            max_cll: Some(1000),
+            max_fall: Some(400),
+            mastering_display: Some(true),
+            truncated: Some(true),
+            pix_fmt: text("yuv420p10le"),
+            interlaced: Some(true),
+        };
+        let got = VideoInfo {
+            codec: text("hevc"),
+            profile: text("Main 10"),
+            frame_count: Some(10),
+            declared_frame_count: Some(50),
+            frame_rate: text("25/1"),
+            keyframe_interval: Some(30),
+            vfr: true,
+            color_range: text("tv"),
+            color_space: text("bt2020nc"),
+            color_transfer: text("smpte2084"),
+            color_primaries: text("bt2020"),
+            timecode: text("01:00:00:00"),
+            reel_name: text("A001"),
+            pix_fmt: text("yuv420p10le"),
+            field_order: text("tb"),
+            side_data: vec![
+                json!({"side_data_type": "Mastering display metadata"}),
+                json!({"side_data_type": "Content light level metadata", "max_content": 1000, "max_average": 400}),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(compare(&want, &got), Vec::<String>::new());
+
+        let bad = compare(&want, &VideoInfo::default());
+        let mut named: Vec<&str> = bad.iter().filter_map(|b| b.split(':').next()).collect();
+        named.sort_unstable();
+        let fields = serde_json::to_value(&want).unwrap();
+        let mut asked: Vec<&str> = fields.as_object().unwrap().keys().map(|k| &**k).collect();
+        asked.sort_unstable();
+        assert_eq!(named, asked);
+    }
+
     fn scratch(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("anyplay-video-{name}-{}", std::process::id()))
     }

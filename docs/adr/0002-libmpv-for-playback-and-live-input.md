@@ -19,5 +19,5 @@ Decode is software by default. A setting turns on `hwdec=auto-copy`.
 - mpv's colour pipeline decides what the operator sees. The COLOR tab reports mpv's values so that the readout and the picture agree.
 - libmpv needs libass and libplacebo even though AnyPlay shows no subtitles. They count against the size target.
 - The OpenGL render API ties AnyPlay to OpenGL, which macOS has deprecated. It still works on macOS 13 to 15. If Apple removes it, the render path must change (ADR 0003 fallback does not help with that).
-- mpv is GPL, so the AnyPlay build is GPL. That is accepted for an internal tool.
+- libmpv is built with `-Dgpl=true`, so the AnyPlay packages are GPL 3. That is accepted for an internal tool. AnyPlay's own source is MIT (`LICENSE`).
 - Backward play is repeated seeks, not real reverse decode.

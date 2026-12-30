@@ -20,7 +20,6 @@ pub struct LiveColorInput<'a> {
     pub player: &'a PlayerColor,
     pub pixel_format: Option<&'a str>,
     pub height: Option<u32>,
-    pub display_correction: bool,
 }
 
 pub struct LiveColor {
@@ -55,10 +54,7 @@ fn rows(input: &LiveColorInput<'_>) -> Option<[ColorRow; 4]> {
 }
 
 pub fn live_color(input: &LiveColorInput<'_>) -> LiveColor {
-    let mut tab = ColorTab {
-        display_correction: input.display_correction,
-        ..ColorTab::default()
-    };
+    let mut tab = ColorTab::default();
     let Some(rows) = rows(input) else {
         return LiveColor {
             tab,

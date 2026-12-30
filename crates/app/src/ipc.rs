@@ -85,9 +85,12 @@ mod sys {
     impl Drop for Endpoint {
         fn drop(&mut self) {
             self.stop.store(true, Ordering::SeqCst);
-            // Wakes the accept call.
-            let _ = UnixStream::connect(&self.path);
-            if let Some(t) = self.thread.take() {
+            // Wakes the accept call. With the socket file gone (macOS cleans its temporary folder)
+            // nothing can wake it, and a join would hold the close: the thread ends with the process.
+            let woken = UnixStream::connect(&self.path).is_ok();
+            if let Some(t) = self.thread.take()
+                && woken
+            {
                 let _ = t.join();
             }
             let _ = std::fs::remove_file(&self.path);

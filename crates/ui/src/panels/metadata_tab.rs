@@ -2,7 +2,7 @@
 //! (format, each track, each chapter) with groups of rows inside. FIND is a fuzzy match. Only the rows in view are laid out, so a file with thousands of tags stays fast.
 
 use crate::action::Action;
-use crate::fuzzy::fuzzy_match;
+use crate::fuzzy::{MAX_CHARS, fuzzy_match};
 use crate::labels;
 use crate::model::{MetaGroup, MetadataTab};
 use crate::shell::Cx;
@@ -115,8 +115,24 @@ fn lines_for(text: &str, per_line: usize) -> usize {
         .sum()
 }
 
+/// The part of `value` that FIND searches, and whether that cuts it. The layout of a value of
+/// several MB would stop the window for seconds.
+fn shown(value: &str) -> (&str, bool) {
+    // Each row asks in each frame, and a character is a byte at least.
+    if value.len() <= MAX_CHARS {
+        return (value, false);
+    }
+    match value.char_indices().nth(MAX_CHARS) {
+        Some((end, _)) => (&value[..end], true),
+        None => (value, false),
+    }
+}
+
 fn tag_height(value: &str, per_line: usize) -> f32 {
-    lines_for(value, per_line) as f32 * LINE_HEIGHT + 2.0 * ROW_PAD
+    let (text, cut) = shown(value);
+    // A cut value has its length on a line of its own.
+    let lines = lines_for(text, per_line) + usize::from(cut);
+    lines as f32 * LINE_HEIGHT + 2.0 * ROW_PAD
 }
 
 fn paint_section(ui: &Ui, rect: Rect, name: &str) {
@@ -195,7 +211,14 @@ fn paint_tag(ui: &Ui, rect: Rect, row: (&str, &str), find: &str, key_w: f32) -> 
         kg,
         theme::now().text_muted,
     );
-    let mut vjob = marked_job(value, &marks(value), &theme::DATA, theme::now().text);
+    let (text, cut) = shown(value);
+    let mut vjob = marked_job(text, &marks(text), &theme::DATA, theme::now().text);
+    if cut {
+        let length = labels::characters_count(value.chars().count());
+        let format = TextFormat::simple(font(&theme::DATA), theme::now().text_muted);
+        let own_line = String::from('\n') + &length;
+        vjob.append(&own_line, 0.0, format);
+    }
     vjob.wrap.max_width = rect.width() - key_w;
     vjob.wrap.break_anywhere = true;
     let vg = ui.painter().layout_job(vjob);

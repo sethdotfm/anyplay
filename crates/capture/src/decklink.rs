@@ -173,6 +173,27 @@ mod tests {
     }
 
     #[test]
+    fn a_card_without_audio_adds_no_audio_input() {
+        let mut silent = card();
+        silent.audio_channels = 0;
+        let merged = merge(native(), &[silent]);
+        assert_eq!(merged.cameras.len(), 2);
+        assert_eq!(merged.audio_inputs, native().audio_inputs);
+    }
+
+    #[test]
+    fn decklink_30_and_29_97_open_their_own_mode() {
+        let mut card = card();
+        card.modes = vec![
+            mode("HD1080p30", 1920, 1080, 30, 1, false),
+            mode("HD1080p2997", 1920, 1080, 30000, 1001, false),
+        ];
+        let modes = merge(native(), &[card.clone()]).cameras[1].modes.clone();
+        let ids: Vec<_> = modes.iter().map(|m| mode_id(&card, *m)).collect();
+        assert_eq!(ids, [Some("HD1080p30"), Some("HD1080p2997")]);
+    }
+
+    #[test]
     fn no_cards_leave_the_list_as_it_was() {
         assert_eq!(merge(native(), &[]), native());
     }

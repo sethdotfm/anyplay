@@ -17,6 +17,10 @@ fn attach_console() {
 #[cfg(not(windows))]
 fn attach_console() {}
 
+/// The trace prints the allocations of each frame, so that new work per frame shows up.
+#[global_allocator]
+static ALLOCATOR: anyplay_app::alloc_count::Counting = anyplay_app::alloc_count::Counting;
+
 #[cfg(any(windows, test))]
 mod dll_dir;
 

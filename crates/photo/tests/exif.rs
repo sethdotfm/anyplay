@@ -149,3 +149,39 @@ fn exif_reader_refuses_a_truncated_block() {
         Err(ExifError::Truncated)
     );
 }
+
+#[test]
+fn exposure_values_of_zero_are_no_facts() {
+    // A lens without contacts writes 0/1 for the aperture and the focal length.
+    let mut b = Builder { be: false }.block();
+    let mut zero = |from: [u32; 2]| {
+        let find = [from[0].to_le_bytes(), from[1].to_le_bytes()].concat();
+        let at = b.windows(8).position(|w| w == find).unwrap();
+        b[at..at + 8].copy_from_slice(&[0, 0, 0, 0, 1, 0, 0, 0]);
+    };
+    zero([1, 250]);
+    zero([28, 10]);
+    zero([50, 1]);
+    let e = exif::parse(&b).unwrap();
+    assert_eq!((e.exposure_s, e.f_number, e.focal_mm), (None, None, None));
+}
+
+#[test]
+fn exif_without_the_original_time_uses_date_time() {
+    let b = Builder { be: false };
+    let mut block = b"II*\0\x08\0\0\0".to_vec();
+    block.extend(b.ifd(8, &[(0x0132, Val::Ascii("2026:01:02 03:04:05"))]));
+    let e = exif::parse(&block).unwrap();
+    assert_eq!(e.capture_time.as_deref(), Some("2026:01:02 03:04:05"));
+}
+
+#[test]
+fn exif_rational_over_zero_is_no_value() {
+    let b = Builder { be: false };
+    // IFD0 has one entry, the pointer to the Exif IFD at 26.
+    let mut block = b"II*\0\x08\0\0\0".to_vec();
+    block.extend(b.ifd(8, &[(0x8769, Val::Long(26))]));
+    assert_eq!(block.len(), 26);
+    block.extend(b.ifd(26, &[(0x829d, Val::Rational(28, 0))]));
+    assert_eq!(exif::parse(&block).unwrap().f_number, None);
+}

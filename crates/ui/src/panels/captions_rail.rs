@@ -124,13 +124,17 @@ impl Rail {
     }
 }
 
+/// Seconds for a last cue whose length is not known.
+const OPEN_CUE: f64 = 2.0;
 /// Seconds. Cues that start together still take a share of the rail.
 const MIN_SPAN: f64 = 1e-3;
 
 /// The time row `i` covers: from its cue to the next one.
 fn span(cues: &[Cue], i: usize) -> (f64, f64) {
     let from = cues[i].start;
-    let next = cues.get(i + 1).map_or(cues[i].end, |c| c.start);
+    let end = Some(cues[i].end).filter(|e| e.is_finite());
+    let end = end.unwrap_or(from + OPEN_CUE);
+    let next = cues.get(i + 1).map_or(end, |c| c.start);
     (from, next.max(from))
 }
 
@@ -210,7 +214,7 @@ pub(super) fn hover_lines(t: &Transport, cue: &Cue) -> [String; 2] {
         ];
     };
     // A frame shows the cue from its start time on, and not at the end time.
-    let first_at = |s: f64| (s * f.rate - 1e-3).ceil() as i64;
+    let first_at = |s: f64| (f.place(s) - 1e-3).ceil() as i64;
     let first = f.shown_index(f.seconds_of(first_at(cue.start)), t.duration);
     let last = f
         .shown_index(f.seconds_of(first_at(cue.end) - 1), t.duration)

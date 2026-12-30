@@ -439,3 +439,33 @@ fn a_press_on_a_value_copies_it() {
     h.run();
     assert_eq!(h.state().actions, [Action::CopyText("qt".into())]);
 }
+
+/// A layout of several MB of text stops the window for seconds.
+#[test]
+fn a_very_long_value_shows_cut_and_copies_whole() {
+    const LONG: usize = 200_000;
+    let value = "0123456789".repeat(LONG / 10);
+    let mut vm = testing::normal_file();
+    vm.tabs.metadata.groups = vec![group(
+        "FORMAT",
+        vec![tag("blob", &value), tag("after", "next")],
+    )];
+    let mut h = tab(vm);
+    let longest = texts(&h).iter().map(|t| t.chars().count()).max();
+    assert!(longest < Some(20_000), "{longest:?} characters in one text");
+    let (_, shown) = text_rects(&h)
+        .into_iter()
+        .find(|(t, _)| t.starts_with("0123456789"))
+        .expect("the value shows");
+    let click = shown.min + egui::vec2(20.0, 10.0);
+    h.hover_at(click);
+    h.run();
+    h.drag_at(click);
+    h.run();
+    h.drop_at(click);
+    h.run();
+    assert_eq!(h.state().actions, [Action::CopyText(value)]);
+    // The row is as high as what it shows, so its length is at the end of it.
+    let drawn = texts(&h).into_iter().find(|t| t.starts_with("0123456789"));
+    assert!(drawn.is_some_and(|t| t.ends_with(&labels::characters_count(LONG))));
+}

@@ -218,12 +218,12 @@ fn probe_answer_of_the_previous_file_is_never_applied() {
     session.open(&new);
     probed.recv().unwrap();
     assert!(!session.poll(), "the new probe has not answered");
-    assert!(session.file_view(false).faults.is_empty());
+    assert!(session.file_view().faults.is_empty());
     // Closing cancels the new probe, whose answer also goes nowhere.
     session.close();
     probed.recv().unwrap();
     assert!(!session.poll());
-    assert!(session.file_view(false).faults.is_empty());
+    assert!(session.file_view().faults.is_empty());
     hold.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 

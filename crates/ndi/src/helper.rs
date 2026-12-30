@@ -5,9 +5,10 @@ use crate::protocol::{
     Bandwidth, Format, Message, PROTOCOL_VERSION, Shm, SourceInfo, decode, encode,
 };
 use crate::timecode::to_smpte;
+use anyplay_decklink_client::helper::read_lines;
 use anyplay_jobs::ChildGuard;
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::path::Path;
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -43,15 +44,12 @@ impl Helper {
         std::thread::Builder::new()
             .name("ndi-pipe".into())
             .spawn(move || {
-                for line in BufReader::new(stdout).lines() {
-                    let sent = match line {
-                        Ok(line) => tx.send(decode(&line)),
-                        Err(e) => tx.send(Err(e.to_string())),
-                    };
-                    if sent.is_err() {
-                        return;
-                    }
-                }
+                read_lines(stdout, |line| {
+                    let message = std::str::from_utf8(line)
+                        .map_err(|e| e.to_string())
+                        .and_then(decode);
+                    tx.send(message).is_ok()
+                });
             })
             .map_err(HelperError::Spawn)?;
         let mut helper = Self {
@@ -137,6 +135,9 @@ impl Helper {
         match self.wait_for(timeout, |m| matches!(m, Message::Opened { .. }))? {
             Message::Opened { shm, format } => {
                 self.format = Some(format);
+                // What waited belongs to the source before.
+                self.pending
+                    .retain(|m| !matches!(m, Message::Format { .. } | Message::Timecode { .. }));
                 Ok((shm, format))
             }
             _ => unreachable!("wait_for matched opened"),
@@ -169,6 +170,7 @@ impl Helper {
 
     /// Reads messages for up to `timeout` or until `done` is true. A timecode goes to `clock` at
     /// the source's rate; the no-timecode value leaves the clock alone. A format change is kept.
+    /// The messages that came while a call waited go first.
     pub fn pump<C: LiveClock>(
         &mut self,
         clock: &mut C,
@@ -176,9 +178,14 @@ impl Helper {
         done: impl Fn(&C) -> bool,
     ) {
         let deadline = Instant::now() + timeout;
+        let mut waiting = std::mem::take(&mut self.pending);
         while !done(clock) {
             let left = deadline.saturating_duration_since(Instant::now());
-            match self.rx.recv_timeout(left) {
+            let next = match waiting.pop_front() {
+                Some(m) => Ok(Ok(m)),
+                None => self.rx.recv_timeout(left),
+            };
+            match next {
                 Ok(Ok(Message::Timecode { ticks })) => {
                     if let Some(tc) = self
                         .format
@@ -190,9 +197,10 @@ impl Helper {
                 Ok(Ok(Message::Format { format })) => self.format = Some(format),
                 Ok(Ok(m)) => self.pending.push_back(m),
                 Ok(Err(_)) => {}
-                Err(_) => return,
+                Err(_) => break,
             }
         }
+        self.pending.append(&mut waiting);
     }
 }
 

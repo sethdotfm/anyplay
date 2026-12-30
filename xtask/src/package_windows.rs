@@ -1,5 +1,5 @@
 //! The Windows zip of SPEC 13: one folder with `AnyPlay.exe`, `runtime\` (`libmpv-2.dll`, the
-//! FFmpeg DLLs, `ffprobe.exe`, `ffmpeg.exe`) and `licenses\`. The program links the MSVC target,
+//! FFmpeg DLLs, `ffprobe.exe`, `ffmpeg.exe`), `licenses\` and `docs\`. The program links the MSVC target,
 //! and the DLLs come from the mingw cross build in `target/deps/windows-x64`.
 //!
 //! The exe delay-loads libmpv, so Windows does not look for it at start; `main` adds
@@ -14,6 +14,7 @@
 //! `openwith.wxs`, also generated, registers the Open With entries of ADR 0014.
 
 use crate::deps::pe;
+use crate::docs;
 use crate::package::{
     dir_size, open_with_extensions, run_checked, run_output, size_verdict, summary, target_dir,
     version, workspace_root, write_notices,
@@ -176,7 +177,8 @@ fn deps_dir() -> Result<PathBuf, String> {
 }
 
 pub fn stage_and_zip(exe: &Path, deps: &Path) -> Result<(PathBuf, PathBuf), String> {
-    stage_and_zip_into(exe, deps, &target_dir().join("package").join("windows"))
+    let out = target_dir().join("package").join("windows");
+    stage_and_zip_into(exe, deps, &docs::build()?, &out)
 }
 
 /// Stages the folder in `out_dir` and zips it. The host does not matter, so tests can run it
@@ -184,6 +186,7 @@ pub fn stage_and_zip(exe: &Path, deps: &Path) -> Result<(PathBuf, PathBuf), Stri
 pub fn stage_and_zip_into(
     exe: &Path,
     deps: &Path,
+    docs: &Path,
     out_dir: &Path,
 ) -> Result<(PathBuf, PathBuf), String> {
     let version = version()?;
@@ -191,7 +194,7 @@ pub fn stage_and_zip_into(
         std::fs::remove_dir_all(out_dir).map_err(|e| e.to_string())?;
     }
     let folder = out_dir.join(folder_name(&version));
-    stage(exe, deps, &folder)?;
+    stage(exe, deps, docs, &folder)?;
     let problems = layout_problems(&folder)?;
     if !problems.is_empty() {
         return Err(format!(
@@ -466,7 +469,7 @@ pub fn files_from_deps(bin_names: &[String]) -> Result<Vec<String>, String> {
     }
 }
 
-fn stage(exe: &Path, deps: &Path, folder: &Path) -> Result<(), String> {
+fn stage(exe: &Path, deps: &Path, docs: &Path, folder: &Path) -> Result<(), String> {
     let runtime = folder.join(RUNTIME);
     let licenses = folder.join(LICENSES);
     for dir in [&runtime, &licenses] {
@@ -485,6 +488,7 @@ fn stage(exe: &Path, deps: &Path, folder: &Path) -> Result<(), String> {
     }
     std::fs::copy(exe, folder.join(EXE_NAME))
         .map_err(|e| format!("cannot copy {}: {e}", exe.display()))?;
+    docs::copy(docs, &folder.join(docs::FOLDER))?;
     write_notices(&licenses, PLATFORM)
 }
 
@@ -538,7 +542,7 @@ pub fn missing_imports(folder: &Path) -> Result<Vec<String>, String> {
     Ok(missing)
 }
 
-/// Faults of the staged or unzipped folder: anything at the root but the exe and the two
+/// Faults of the staged or unzipped folder: anything at the root but the exe and the three
 /// folders, an exe import that Windows cannot resolve before `runtime\\` is on the DLL search,
 /// and an import of a `runtime\\` file that neither the folder nor Windows holds.
 pub fn layout_problems(folder: &Path) -> Result<Vec<String>, String> {
@@ -549,7 +553,7 @@ pub fn layout_problems(folder: &Path) -> Result<Vec<String>, String> {
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
     root.sort();
-    let want = [EXE_NAME, LICENSES, RUNTIME];
+    let want = [EXE_NAME, docs::FOLDER, LICENSES, RUNTIME];
     for name in root.iter().filter(|n| !want.contains(&n.as_str())) {
         problems.push(format!("not allowed at the folder root: {name}"));
     }
@@ -1312,9 +1316,11 @@ mod tests {
     fn windows_zip_layout() {
         let deps = fake_deps("layout-deps");
         let out = temp("layout-out");
+        let docs = out.join("built-docs");
+        docs::stand_in(&docs);
         let exe = out.join("built.exe");
         std::fs::write(&exe, standin_exe()).unwrap();
-        let (folder, zip) = stage_and_zip_into(&exe, &deps, &out.join("pkg")).unwrap();
+        let (folder, zip) = stage_and_zip_into(&exe, &deps, &docs, &out.join("pkg")).unwrap();
         let root = folder_name(&version().unwrap());
         let entries = list_zip(&zip);
         assert!(
@@ -1323,7 +1329,12 @@ mod tests {
         );
         assert_eq!(
             zip_root(&entries, &root),
-            BTreeSet::from([EXE_NAME.into(), "licenses".into(), "runtime".into()]),
+            BTreeSet::from([
+                EXE_NAME.into(),
+                "docs".into(),
+                "licenses".into(),
+                "runtime".into()
+            ]),
             "{entries:?}"
         );
         let has = |f: &str| entries.iter().any(|e| e == &format!("{root}/{f}"));
@@ -1335,6 +1346,9 @@ mod tests {
             assert!(has(&format!("licenses/{name}")), "missing licenses/{name}");
         }
         assert!(has("licenses/SOURCES.txt"));
+        for f in docs::NEEDED {
+            assert!(has(&format!("docs/{f}")), "missing docs/{f}");
+        }
         assert_eq!(layout_problems(&folder).unwrap(), Vec::<String>::new());
         std::fs::remove_dir_all(&deps).unwrap();
         std::fs::remove_dir_all(&out).unwrap();
@@ -1397,6 +1411,7 @@ mod tests {
             problems,
             [
                 "not allowed at the folder root: ffprobe.exe",
+                "missing at the folder root: docs",
                 "missing at the folder root: licenses",
                 "AnyPlay.exe imports avutil-61.dll at start, before runtime\\ is on the DLL search",
                 "AnyPlay.exe delay-loads libmpv-2.dll, which runtime\\ does not hold",
@@ -1502,7 +1517,9 @@ mod tests {
         let folder = temp("wxs-layout").join("AnyPlay");
         let exe = deps.join("standin.exe");
         std::fs::write(&exe, standin_exe()).unwrap();
-        stage(&exe, &deps, &folder).unwrap();
+        let docs = deps.join("built-docs");
+        docs::stand_in(&docs);
+        stage(&exe, &deps, &docs, &folder).unwrap();
         let layout = package_files(&folder).unwrap();
         assert!(layout.len() > DEPS_BIN.len() + 2, "{layout:?}");
         assert!(!layout.iter().any(|f| f.ends_with(".def")), "{layout:?}");
@@ -1552,11 +1569,13 @@ mod tests {
             "licenses/GPL-3.0.txt",
             "runtime/libmpv-2.dll",
             "runtime/R&D.dll",
+            "docs/assets/site.css",
         ]))
         .unwrap();
         assert!(wxs.contains(r#"<Component Subdirectory="runtime"><File Source="runtime\libmpv-2.dll" /></Component>"#), "{wxs}");
         assert!(wxs.contains(r#"<Component Subdirectory="licenses"><File Source="licenses\GPL-3.0.txt" /></Component>"#), "{wxs}");
         assert!(wxs.contains(r#"Source="runtime\R&amp;D.dll""#), "{wxs}");
+        assert!(wxs.contains(r#"<Component Subdirectory="docs\assets"><File Source="docs\assets\site.css" /></Component>"#), "{wxs}");
         assert!(wxs.contains(r#"<Component><File Id="AnyPlayExe" Source="AnyPlay.exe" KeyPath="yes" /></Component>"#), "{wxs}");
     }
 
@@ -1768,12 +1787,20 @@ mod tests {
             );
             assert_eq!(
                 zip_root(&entries, &root),
-                BTreeSet::from([EXE_NAME.into(), LICENSES.into(), RUNTIME.into()]),
+                BTreeSet::from([
+                    EXE_NAME.into(),
+                    docs::FOLDER.into(),
+                    LICENSES.into(),
+                    RUNTIME.into()
+                ]),
                 "{entries:?}"
             );
             let has = |f: &str| entries.iter().any(|e| e == &format!("{root}/{f}"));
             for f in [
                 "libmpv-2.dll",
+                "libraw_r.dll",
+                "libheif.dll",
+                "libsrt.dll",
                 "avcodec-63.dll",
                 "avformat-63.dll",
                 "avutil-61.dll",
@@ -1790,8 +1817,10 @@ mod tests {
                 );
             }
             for f in [
+                "MIT-AnyPlay.txt",
                 "GPL-3.0.txt",
                 "LGPL-2.1.txt",
+                "LGPL-3.0.txt",
                 "THIRD-PARTY-NOTICES.txt",
                 "OFL.txt",
                 "OFL-Mono.txt",
@@ -1802,6 +1831,9 @@ mod tests {
                     has(&format!("licenses/{f}")),
                     "missing licenses/{f} in {entries:?}"
                 );
+            }
+            for f in docs::NEEDED {
+                assert!(has(&format!("docs/{f}")), "missing docs/{f} in {entries:?}");
             }
             assert_eq!(
                 b.zip.file_name().unwrap().to_string_lossy(),

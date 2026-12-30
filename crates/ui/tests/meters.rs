@@ -810,6 +810,15 @@ fn scale_marks_match_the_mock() {
             format!("{}{}", labels::MINUS, -m)
         };
         assert!(all.contains(&want), "mark {want} not drawn");
+        // Each number is centered on its level, as a share of the 60 dB scale.
+        let l = layout(2);
+        let bar = l.channels[0].bar;
+        let y = bar.top() - m as f32 / 60.0 * bar.height();
+        let near = text_rects(&h)
+            .into_iter()
+            .filter(|(t, r)| *t == want && l.scale.expand(12.0).contains(r.center()))
+            .any(|(_, r)| (r.center().y - y).abs() < 1.0);
+        assert!(near, "mark {want} is not at {y}");
     }
     // SPEC 6.2 lists -18, -24 too: it is out of step with the design and not drawn.
     for m in ["18", "24"] {
@@ -1280,4 +1289,128 @@ fn a_latched_channel_hover_text_names_the_click() {
     h.run();
     h.get_by_label_contains("RESET CH 2");
     h.get_by_label_contains("SHIFT TO RESET ALL");
+}
+
+#[test]
+fn bar_height_is_linear_in_db_and_empty_without_a_level() {
+    let bar = Rect::from_min_size(Pos2::new(10.0, 100.0), vec2(40.0, 300.0));
+    for (db, y) in [(-15.0, 175.0), (-30.0, 250.0), (-45.0, 325.0)] {
+        assert_eq!(meters::db_to_y(bar, db), y, "{db}");
+    }
+    // Above 0 dBFS the bar is full, never taller.
+    assert_eq!(meters::db_to_y(bar, 3.0), bar.top());
+    for none in [f32::NEG_INFINITY, f32::NAN, -90.0] {
+        assert_eq!(meters::db_to_y(bar, none), bar.bottom(), "{none}");
+    }
+}
+
+#[test]
+fn each_bar_shows_its_own_peak_rms_and_hold() {
+    let mut vm = model(2);
+    for (ch, (peak, rms, hold)) in vm
+        .audio
+        .channels
+        .iter_mut()
+        .zip([(-12.0, -24.0, -6.0), (-30.0, -42.0, -15.0)])
+    {
+        ch.peak_dbfs = peak;
+        ch.true_peak_dbtp = peak;
+        ch.rms_dbfs = rms;
+        ch.hold_dbfs = hold;
+    }
+    let mut h = panel(vm, SIZE);
+    h.run();
+    let l = layout(2);
+    for (c, (peak, rms, hold)) in l
+        .channels
+        .iter()
+        .zip([(-12.0, -24.0, -6.0), (-30.0, -42.0, -15.0)])
+    {
+        // Heights as a share of the 60 dB scale, not through `db_to_y`.
+        let y = |db: f32| c.bar.top() - db / 60.0 * c.bar.height();
+        let rects = |color: Color32| -> Vec<Rect> {
+            shapes(&h)
+                .into_iter()
+                .filter_map(|s| match s {
+                    egui::Shape::Rect(r) if r.fill == color && c.bar.contains_rect(r.rect) => {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        for (color, db) in [(theme::AP_METER_PEAK, peak), (theme::AP_METER_RMS, rms)] {
+            let r = rects(color);
+            assert_eq!(r.len(), 1, "{db}: {r:?}");
+            assert!((r[0].top() - y(db)).abs() < 0.1, "{db}: {r:?}");
+            assert_eq!(r[0].bottom(), c.bar.bottom());
+        }
+        // The reference line of the scale.
+        let reference = shapes(&h).into_iter().any(|s| match s {
+            egui::Shape::LineSegment { points, stroke } => {
+                stroke.color == theme::TEXT_DISABLED
+                    && c.bar.expand(0.5).contains(points[0])
+                    && (points[0].y - y(-20.0)).abs() < 0.5
+            }
+            _ => false,
+        });
+        assert!(reference, "no line at -20 dBFS");
+        let r = rects(theme::AP_METER_HOLD);
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert!((r[0].center().y - y(hold)).abs() < 0.1, "{r:?}");
+    }
+}
+
+#[test]
+fn arrow_keys_step_the_focused_fader_by_one_db() {
+    for (from, key, want) in [
+        (-12.0, egui::Key::ArrowRight, -11.0),
+        (-12.0, egui::Key::ArrowLeft, -13.0),
+        (0.0, egui::Key::ArrowRight, 0.0),
+        (-59.0, egui::Key::ArrowLeft, VOLUME_OFF_DB),
+        (VOLUME_OFF_DB, egui::Key::ArrowLeft, VOLUME_OFF_DB),
+    ] {
+        let mut h = panel(volume_model(from), SIZE);
+        h.run();
+        h.key_press(key);
+        h.run();
+        assert!(volumes(&h).is_empty(), "no focus, no change");
+        h.get_by_label(labels::VOLUME).focus();
+        h.run();
+        h.key_press(key);
+        h.run();
+        assert_eq!(volumes(&h), [want], "{from} {key:?}");
+    }
+}
+
+#[test]
+fn volume_handle_sits_at_the_level_that_a_press_there_sets() {
+    let v = layout(4).volume;
+    let r = meters::VOLUME_HANDLE_W / 2.0;
+    for (db, share) in [(0.0, 1.0), (-15.0, 0.75), (-30.0, 0.5), (-45.0, 0.25)] {
+        let x = v.left() + r + share * (v.width() - 2.0 * r);
+        assert_eq!(meters::volume_at(v, x), db);
+        // Whole dB between the marks.
+        assert_eq!(meters::volume_at(v, x - 0.2), db);
+        let mut h = panel(volume_model(db), SIZE);
+        h.run();
+        // The handle is the tallest narrow box on the fader.
+        let handle = shapes(&h)
+            .into_iter()
+            .filter_map(|s| match s {
+                egui::Shape::Rect(b)
+                    if v.expand(8.0).contains_rect(b.rect)
+                        && b.rect.width() <= meters::VOLUME_HANDLE_W + 0.1 =>
+                {
+                    Some(b.rect)
+                }
+                _ => None,
+            })
+            .max_by(|a, b| a.height().total_cmp(&b.height()))
+            .expect("a handle");
+        assert!(
+            (handle.center().x - x).abs() < 0.6,
+            "{db}: {handle:?} at {x}"
+        );
+    }
 }

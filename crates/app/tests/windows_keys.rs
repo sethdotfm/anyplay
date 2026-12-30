@@ -93,6 +93,7 @@ fn shortcuts_panel_lists_every_bound_key() {
         ),
         (anyplay_ui::labels::SETTINGS, format!("{modifier}+,")),
         (anyplay_ui::labels::SHORTCUTS, format!("{modifier}+/")),
+        (anyplay_ui::labels::HELP, "F1".to_owned()),
         (anyplay_ui::labels::PAUSE_OR_PLAY, "Space".to_owned()),
         (anyplay_ui::labels::PAUSE, "K".to_owned()),
         // Keys that a panel reads are listed too.

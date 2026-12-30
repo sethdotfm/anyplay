@@ -23,5 +23,5 @@ Operators run AnyPlay from the zip on more than one machine, and want their sett
 - On macOS a quarantined app runs from a random read-only path (App Translocation), and the folder is not found. Removing the quarantine flag, step 2 of the packaged-app check, fixes it.
 - Version 0.2.0-rc.2 and older rewrite the whole file. A drive must not mix one of them with a newer copy.
 - macOS cannot write to an NTFS drive, so a shared drive must be exFAT. macOS writes `._` files there, and the LUT list skips them.
-- Two copies of AnyPlay beside one `AnyPlay Data` folder share a settings file, and the last one to close wins, as two windows already do.
+- Two copies of AnyPlay beside one `AnyPlay Data` folder share a settings file, and each writes only the values that it changed, as two windows already do (ADR 0007).
 - Proof: the acceptance tests of ticket 170, `portable_folder_beside_the_app_wins` and `lut_folder_lists_cube_files_by_name` (both platforms, in CI), `load_lists_the_lut_folder`, and the manual rows in `docs/VERIFICATION.md`.

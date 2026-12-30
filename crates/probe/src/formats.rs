@@ -350,6 +350,24 @@ mod tests {
     }
 
     #[test]
+    fn dialog_filters_name_each_extension_once() {
+        let filters = dialog_filters();
+        for f in &filters[1..] {
+            let mut seen = f.extensions.clone();
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen.len(), f.extensions.len(), "{}", f.name);
+            // The first filter opens everything that the others do.
+            assert!(
+                f.extensions
+                    .iter()
+                    .all(|e| filters[0].extensions.contains(e))
+            );
+        }
+        assert!(filters[0].extensions.contains(&"mov"));
+    }
+
+    #[test]
     fn format_table_lists_only_built_decoders() {
         let built = build_decoders();
         for d in table_decoders() {

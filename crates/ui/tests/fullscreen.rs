@@ -482,3 +482,110 @@ fn fullscreen_enter_and_leave_animate_with_the_motion_tokens() {
     h.run_steps(frames);
     assert_eq!(shell::fullscreen_motion(&h.ctx).enter, 0.0);
 }
+
+/// The Tab key gives the focus to a button, and the view keys still work. Only a text field
+/// takes them.
+#[test]
+fn view_keys_work_after_the_tab_key() {
+    for fullscreen in [false, true] {
+        let mut vm = testing::normal_file();
+        vm.fullscreen = fullscreen;
+        vm.picture.alpha = true;
+        let mut h = app(vm);
+        h.key_press(Key::Tab);
+        h.run_steps(2);
+        let focused = |h: &Harness<App>| h.ctx.memory(|m| m.focused()).is_some();
+        assert!(focused(&h), "Tab gives the focus to a control");
+        h.state_mut().actions.clear();
+        for key in [Key::S, Key::G, Key::A, Key::F] {
+            h.key_press(key);
+        }
+        h.key_press_modifiers(Modifiers::ALT, Key::Num1);
+        h.run_steps(2);
+        assert!(focused(&h), "the control keeps the focus");
+        let got = &h.state().actions;
+        // The safe frames are for the window layout only.
+        assert_eq!(got.contains(&Action::SetGuides(true)), !fullscreen);
+        for want in [
+            Action::SetScopeOverlay(true),
+            Action::SetAlphaView(AlphaView::Key),
+            Action::SetFullscreen(!fullscreen),
+            Action::ToggleSolo(1),
+        ] {
+            // The meters read Alt+1, and in fullscreen the overlay shows them.
+            assert!(got.contains(&want), "{want:?} in {got:?}");
+        }
+    }
+}
+
+#[test]
+fn meter_and_zoom_keys_work_after_the_tab_key() {
+    let mut h = app(full());
+    h.key_press(Key::Tab);
+    h.run_steps(2);
+    h.state_mut().shell.view.framing.zoom = 4.0;
+    h.key_press(Key::M);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Num0);
+    h.run_steps(2);
+    assert!(h.state().shell.view.overlay_hidden);
+    assert!(h.state().shell.view.framing.is_fit());
+}
+
+#[derive(Debug)]
+struct File(std::path::PathBuf);
+
+impl egui::DroppedFile for File {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Err("not readable in tests".into())
+    }
+}
+
+#[test]
+fn a_file_dropped_on_a_fullscreen_window_opens() {
+    let left = pos2(400.0, 500.0);
+    let mut h = app(full());
+    h.state_mut().vm.drop = Some(DropHover {
+        pointer: Some(left),
+    });
+    h.run_steps(2);
+    assert!(shows(&h, labels::PLAY_IN_THIS_WINDOW) && shows(&h, labels::OPEN_NEW_WINDOW));
+    // Above the transport band and the meters: only the text of the overlay comes after its fill.
+    let shapes = &h.output().shapes;
+    let fill = shapes.iter().rposition(|c| {
+        matches!(&c.shape, egui::Shape::Rect(r) if r.rect == window() && r.fill == theme::SURFACE_BASE)
+    });
+    let fill = fill.expect("the overlay covers the window");
+    let above = shapes[fill..]
+        .iter()
+        .filter(|c| matches!(c.shape, egui::Shape::Text(_)))
+        .count();
+    assert_eq!(above, 4, "two titles and two lines");
+
+    h.input_mut()
+        .dropped_files
+        .push(std::sync::Arc::new(File("/synthetic/b.mov".into())));
+    h.step();
+    assert!(
+        h.state()
+            .actions
+            .contains(&Action::OpenFile("/synthetic/b.mov".into())),
+        "{:?}",
+        h.state().actions
+    );
+}
+
+/// Fullscreen has no place for them, and an open panel that does not show would hold the picture.
+#[test]
+fn fullscreen_closes_the_settings_and_shortcuts_panels() {
+    let mut h = app(testing::normal_file());
+    h.state_mut().shell.view.settings_open = true;
+    h.state_mut().shell.view.shortcuts_open = true;
+    h.run_steps(2);
+    h.state_mut().vm.fullscreen = true;
+    h.run_steps(2);
+    let view = &h.state().shell.view;
+    assert!(!view.settings_open && !view.shortcuts_open);
+}

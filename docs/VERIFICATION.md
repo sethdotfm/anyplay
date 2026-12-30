@@ -19,8 +19,8 @@ Build with `cargo xtask package`, or take `AnyPlay-macos-arm64` from the CI run.
 | 5 | Wait 10 s, then press Allow. | The camera picture shows. The wait did not cause an error. | |
 | 6 | Select a paired audio input. | The microphone prompt shows the text from `Info.plist`. After Allow, the meters move with sound. | |
 | 7 | Press CLOSE, then OPEN CAMERA again. | No prompt. The picture shows in less than 3 s. | |
-| 8 | Drag a file over the window and drop it on "Play in this window". | The file opens in this window. | |
-| 9 | Drop a file on "Open new window". | A second window opens with the file. The first window does not change. | |
+| 8 | Drag a file over the window and drop it on PLAY IN THIS WINDOW. | The file opens in this window. | |
+| 9 | Drop a file on OPEN NEW WINDOW. | A second window opens with the file. The first window does not change. | |
 | 10 | In the second window, press OPEN CAMERA. | No prompt. The camera picture shows. | |
 | 11 | Open the large file on the SMB share. Measure the time from the drop to the first frame with a stopwatch. | Less than 2 s (SPEC section 11). Write the time. | |
 | 12 | Press CLOSE, then eject the share in Finder. | The share ejects. No "in use" message. | |
@@ -33,6 +33,7 @@ Build with `cargo xtask package`, or take `AnyPlay-macos-arm64` from the CI run.
 | 19 | Quit AnyPlay. Beside `AnyPlay.app`, make a folder named `AnyPlay Data` with a folder `LUTs` in it, and copy two `.cube` files into `LUTs`. Start AnyPlay and open SETTINGS. | `AnyPlay Data/settings.json` appears when you change a setting. LOAD lists the two files; a press on one changes the picture. | |
 | 19a | On an exFAT USB drive, put `AnyPlay.app` and the unzipped Windows folder at the top. Start the Mac app, open SETTINGS, press ?, then MAKE PORTABLE. Set THEME to LIGHT and select an audio output. Quit, and start `AnyPlay.exe` from the drive on a PC. | ? shows the help. `AnyPlay Data` appears at the top of the drive and the row shows ON. The PC opens in LIGHT with SYSTEM DEVICE. After a choice on the PC, the Mac still has its own audio output. | |
 | 20 | Open a file, quit, then start AnyPlay and open the OPEN menu. | The file is in the list under OPEN STREAM. | |
+| 21 | Turn the network off. Press F1, then type `loop` in the find field. | The browser opens the documentation from the app, and the find field lists results. | |
 
 Tested by: ______________________  Date: __________  macOS version: __________  Mac model: __________
 
@@ -60,19 +61,20 @@ Take `AnyPlay-windows-x64` from the CI run. Copy the zip to the PC through the f
 
 | Step | Do this | Expected result | Result |
 | --- | --- | --- | --- |
-| 1 | Unzip the file. | The AnyPlay folder holds only `AnyPlay.exe`, `runtime` and `licenses`. `runtime` holds `libmpv-2.dll`, the FFmpeg DLLs, `ffprobe.exe` and `ffmpeg.exe`. | |
+| 1 | Unzip the file. | The AnyPlay folder holds only `AnyPlay.exe`, `runtime`, `licenses` and `docs`. `runtime` holds `libmpv-2.dll`, the FFmpeg DLLs, `ffprobe.exe` and `ffmpeg.exe`. | |
 | 2 | Start `AnyPlay.exe`. If SmartScreen shows "Windows protected your PC", select More info, then Run anyway. | The window opens maximized with the taskbar in view, not in fullscreen, and shows the Empty state. No console window. Restore Down gives a smaller window. | |
 | 3 | Open `h264_709.mp4` from the test media set with OPEN. | The picture shows in the window, not black and not in a separate window. | |
 | 4 | Press each transport key: Space, J, K, L, Left arrow, Right arrow, Home, End. | Each key does the action in SPEC section 4.3. The timecode follows. | |
 | 5 | Open `multichannel_16.mov` and press PLAY with speakers or headphones on. | You hear the tone. The meters move with the sound, with no visible delay. | |
-| 6 | Drop a file on "Play in this window", then another on "Open new window". | Each opens where you dropped it. | |
+| 6 | Drop a file on PLAY IN THIS WINDOW, then another on OPEN NEW WINDOW. | Each opens where you dropped it. | |
 | 7 | Connect a UVC camera. Press OPEN CAMERA, select it, and select a paired audio input. | The picture and the meters show. If Windows camera privacy is off, the bar shows NO CAMERA PERMISSION. | |
 | 8 | Unplug the camera while it plays. | The bar shows CAMERA DISCONNECTED. The window does not stop responding. | |
 | 9 | Open a file, press CLOSE, then delete the file in Explorer. | The file deletes. No "in use" message. | |
-| 10 | Open a file, press MEASURE FILE, then press CLOSE while the jobs run. In Task Manager, Details, look for `ffprobe.exe` and `ffmpeg.exe`. | Neither is in the list. | |
+| 10 | Open a file, press ANALYZE in the FILE tab, then ANALYZE FILE, and press CLOSE while the jobs run. In Task Manager, Details, look for `ffprobe.exe` and `ffmpeg.exe`. | Neither is in the list. | |
 | 11 | Open the large file on the SMB share. Measure the time to the first frame with a stopwatch. | Less than 2 s (SPEC section 11). Write the time. | |
 | 12 | Close AnyPlay. Rename `runtime` to `runtime-old` and start `AnyPlay.exe`. Then rename it back. | A box names `runtime\libmpv-2.dll` and AnyPlay stops. No Windows loader error. | |
 | 13 | Start `AnyPlay.exe`, open a file, press CLOSE and close the window. Open `%LOCALAPPDATA%\AnyPlay\crash`. | No `mpv-<pid>.log` file is left from this run (SPEC section 9.1). The folder is empty or holds only the files of earlier crashes. | |
+| 14 | Turn the network off. Press F1, then type `loop` in the find field. | The browser opens the documentation from the `docs` folder, and the find field lists results. | |
 
 Tested by: ______________________  Date: __________  Windows version: __________  GPU: __________
 
@@ -84,7 +86,7 @@ Take the `.msi` from the same `AnyPlay-windows-x64` artifact. Use a standard use
 | --- | --- | --- | --- |
 | 1 | Double-click the MSI. Accept the license and select Install. | No admin prompt. AnyPlay is in `%LOCALAPPDATA%\Programs\AnyPlay` with the same files as the zip. | |
 | 2 | Open the Start menu and type AnyPlay. | The AnyPlay entry has the cyan icon and starts the Empty state. There is no desktop shortcut. | |
-| 3 | Open Settings > Apps > Installed apps. | One AnyPlay entry with the version from the top bar. | |
+| 3 | Open Settings > Apps > Installed apps. | One AnyPlay entry with the version from the last line of SETTINGS. | |
 | 4 | Start AnyPlay from the Start menu and open `h264_709.mp4`. | The picture shows. Same as step 3 of the Windows table, from the installed copy. | |
 | 5 | Install an MSI with a higher version from a later CI run. | Still one AnyPlay entry, with the new version. | |
 | 6 | Start the MSI again and select Remove. | The remove page names `%APPDATA%\AnyPlay` (settings) and `%LOCALAPPDATA%\AnyPlay\crash` (crash logs) as the folders that stay. | |
@@ -99,7 +101,7 @@ Tested by: ______________________  Date: __________  Windows version: __________
 
 ## STE review of the label words
 
-One person checks each word in `crates/ui/approved_words.txt` against the ASD-STE100 dictionary. For a word that is not in the dictionary, write whether it is a technical name or technical verb that the operator needs, or give the approved word to use. The file has 176 words.
+One person checks each word in `crates/ui/approved_words.txt` against the ASD-STE100 dictionary. For a word that is not in the dictionary, write whether it is a technical name or technical verb that the operator needs, or give the approved word to use. The file has about 460 words.
 
 | Word | In the STE dictionary (yes / no) | If no: technical name, or the word to use | Reviewer note |
 | --- | --- | --- | --- |

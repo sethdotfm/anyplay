@@ -143,6 +143,9 @@ fn scopes_use_limited_range_scale_for_limited_input() {
     assert!((full.ire_at_level(128) - 50.2).abs() < 0.1);
     assert_eq!(SignalRange::from_tag("tv"), SignalRange::Limited);
     assert_eq!(SignalRange::from_tag("pc"), SignalRange::Full);
+    // mpv says "full" and "limited".
+    assert_eq!(SignalRange::from_tag("full"), SignalRange::Full);
+    assert_eq!(SignalRange::from_tag("limited"), SignalRange::Limited);
     assert_eq!(SignalRange::from_tag("unknown"), SignalRange::Limited);
 }
 
@@ -317,4 +320,66 @@ fn no_frame_read_with_no_scope_on_screen() {
     let empty = analyze_all(true, Matrix::Bt709, &[], TraceMode::Color, 2, &mut grab);
     assert!(empty.is_empty());
     assert_eq!(grabs.get(), 0, "no scope on screen reads no frame");
+}
+
+#[test]
+fn bt2020_uses_its_own_weights() {
+    let green = frame_of(1, 1, |_, _| [0, 255, 0]);
+    let f = frame(1, 1, &green);
+    // Kg is 0.6780 for BT.2020 and 0.587 for BT.601.
+    assert_eq!(waveform_luma(&f, Matrix::Bt2020, 1).count(0, 173), 1);
+    assert_eq!(histogram(&f, Matrix::Bt2020).luma[173], 1);
+    assert_eq!(histogram(&f, Matrix::Bt601).luma[150], 1);
+}
+
+#[test]
+fn red_target_has_the_published_chroma() {
+    // Cb = -Kr / (2 (1 - Kb)), Cr = 0.5.
+    for (m, cb) in [
+        (Matrix::Bt601, -0.1687),
+        (Matrix::Bt709, -0.1146),
+        (Matrix::Bt2020, -0.1396),
+    ] {
+        let marks = graticule(m);
+        let red = marks
+            .iter()
+            .find(|k| k.target == Target::Red && k.percent == 100)
+            .unwrap();
+        assert!((red.cb - cb).abs() < 1e-3, "{m:?} {}", red.cb);
+        assert!((red.cr - 0.5).abs() < 1e-3, "{m:?} {}", red.cr);
+    }
+}
+
+#[test]
+fn histogram_keeps_the_channels_apart() {
+    let rgb = frame_of(3, 1, |_, _| [10, 20, 30]);
+    let h = histogram(&frame(3, 1, &rgb), Matrix::Bt709);
+    assert_eq!((h.r[10], h.g[20], h.b[30]), (3, 3, 3));
+}
+
+#[test]
+fn waveform_spreads_a_wide_frame_over_all_columns() {
+    let rgb = frame_of(512, 1, |x, _| [(x / 2) as u8; 3]);
+    let f = frame(512, 1, &rgb);
+    let mono = waveform_luma(&f, Matrix::Bt709, 256);
+    let color = waveform_luma_color(&f, Matrix::Bt709, 256);
+    for x in 0..256 {
+        assert_eq!((mono.count(x, x), color.count(x, x)), (2, 2), "column {x}");
+    }
+}
+
+#[test]
+fn decimate_covers_the_whole_picture() {
+    // Red follows the column and green the row.
+    let rgb = frame_of(1920, 1080, |x, y| {
+        [(x * 255 / 1919) as u8, (y * 255 / 1079) as u8, 0]
+    });
+    let small = frame(1920, 1080, &rgb).decimate(480, 270);
+    for (x, y) in [(0, 0), (240, 135), (479, 0), (0, 269), (479, 269)] {
+        let p = &small.rgb[(y * 480 + x) * 3..][..2];
+        let want = [x as f32 * 255.0 / 480.0, y as f32 * 255.0 / 270.0];
+        for (got, want) in p.iter().zip(want) {
+            assert!((f32::from(*got) - want).abs() <= 1.5, "{x},{y}: {p:?}");
+        }
+    }
 }

@@ -11,12 +11,11 @@ use egui_kittest::{Harness, kittest::Queryable};
 const W1440: [f32; 2] = [1440.0, 900.0];
 const W1280: [f32; 2] = [1280.0, 720.0];
 /// Tall enough that every row shows without a scroll (tests of the scroll are in `settings_scroll`).
-const TALL: [f32; 2] = [1440.0, 2000.0];
+const TALL: [f32; 2] = [1440.0, 2400.0];
 
-const NAMES: [&str; 5] = [
+const NAMES: [&str; 4] = [
     labels::PLAY_ON_OPEN,
     labels::HARDWARE_DECODE,
-    labels::COLOR_CORRECTION,
     labels::AUDIO_OUTPUT,
     labels::ALPHA_BACKGROUND,
 ];
@@ -26,7 +25,6 @@ fn model() -> ViewModel {
     vm.settings = Settings {
         play_on_open: false,
         hardware_decode: true,
-        display_color_correction: false,
         audio_output: Selector {
             options: vec![
                 labels::SYSTEM_DEVICE.into(),
@@ -124,9 +122,7 @@ fn settings_panel_names_each_setting() {
             "{name} missing: {shown:?}"
         );
     }
-    for line in [labels::HWDEC_NOTE, labels::COLOR_NOTE] {
-        assert!(shown.contains(&line.to_string()), "{line} missing");
-    }
+    assert!(shown.contains(&labels::HWDEC_NOTE.to_string()));
     // The name is at the left and the state at the right, one row each, top to bottom.
     let tops: Vec<f32> = NAMES.iter().map(|n| painted(&h, n).top()).collect();
     assert!(tops.windows(2).all(|w| w[0] < w[1]), "{tops:?}");
@@ -172,10 +168,10 @@ fn settings_panel_names_each_setting() {
 #[test]
 fn switch_shows_off_and_on() {
     let h = open(model(), W1440);
-    // Three switches, BOX and OUTLINE, and the two plugin boxes, each with both words.
-    assert_eq!(h.query_all_by_label(labels::OFF).count(), 7);
-    assert_eq!(h.query_all_by_label(labels::ON).count(), 7);
-    for row in 0..3 {
+    // Two switches, BOX and OUTLINE, and the two plugin boxes, each with both words.
+    assert_eq!(h.query_all_by_label(labels::OFF).count(), 6);
+    assert_eq!(h.query_all_by_label(labels::ON).count(), 6);
+    for row in 0..2 {
         let off = nth(&h, labels::OFF, row);
         let on = nth(&h, labels::ON, row);
         assert_eq!(off.width(), theme::SETTINGS_SWITCH_SEGMENT_WIDTH);
@@ -194,14 +190,11 @@ fn switch_shows_off_and_on() {
     press_at(&mut h, off);
     let on = nth(&h, labels::ON, 1).center();
     press_at(&mut h, on);
-    let on = nth(&h, labels::ON, 2).center();
-    press_at(&mut h, on);
     assert_eq!(
         h.state().actions,
         [
             Action::SetSetting(Setting::PlayOnOpen(true)),
             Action::SetSetting(Setting::HardwareDecode(false)),
-            Action::SetSetting(Setting::DisplayColorCorrection(true)),
         ]
     );
     assert!(
@@ -257,11 +250,10 @@ fn ballistics_select_sends_the_choice() {
 #[test]
 fn selected_segment_uses_latch() {
     let h = open(model(), W1440);
-    // PLAY ON OPEN is off, HARDWARE DECODE is on, COLOR CORRECTION is off.
+    // PLAY ON OPEN is off, HARDWARE DECODE is on.
     let selected = [
         (nth(&h, labels::OFF, 0), nth(&h, labels::ON, 0)),
         (nth(&h, labels::ON, 1), nth(&h, labels::OFF, 1)),
-        (nth(&h, labels::OFF, 2), nth(&h, labels::ON, 2)),
     ];
     for (yes, no) in selected {
         let fills: Vec<_> = shapes(&h)
@@ -290,12 +282,11 @@ fn selected_segment_uses_latch() {
             _ => None,
         })
         .collect();
-    assert_eq!(colors.len(), 7);
+    assert_eq!(colors.len(), 6);
     let mut by_row = colors;
     by_row.sort_by(|a, b| a.0.total_cmp(&b.0));
     assert_eq!(by_row[0].1, theme::TEXT);
     assert_eq!(by_row[1].1, theme::TEXT_ON_LATCH);
-    assert_eq!(by_row[2].1, theme::TEXT);
     // The default alpha choice is chosen too.
     assert_eq!(
         text_color(&h, labels::CHECKERBOARD),
@@ -404,7 +395,6 @@ fn settings_panel_is_the_same_at_1280_and_1440() {
                 NAMES.contains(&t.as_str())
                     || [
                         labels::HWDEC_NOTE,
-                        labels::COLOR_NOTE,
                         labels::OFF,
                         labels::ON,
                         labels::CHECKERBOARD,
@@ -695,7 +685,7 @@ fn output_row_shows_only_with_the_plugin_installed() {
 #[test]
 fn output_list_picks_a_card_and_mode() {
     // The plugin rows are the last rows, so the list needs room under them.
-    let mut h = open(with_outputs(), [1440.0, 1400.0]);
+    let mut h = open(with_outputs(), [1440.0, 1900.0]);
     let button = painted(&h, labels::NO_OUTPUT).center();
     press_at(&mut h, button);
     assert!(h.state().view.output_open);
@@ -951,6 +941,14 @@ fn with_portable(state: PortableState) -> ViewModel {
         folder: "/Volumes/USB/AnyPlay Data".into(),
     };
     vm
+}
+
+#[test]
+fn open_help_sends_the_action() {
+    let mut h = open(model(), TALL);
+    let p = painted(&h, labels::OPEN_HELP).center();
+    press_at(&mut h, p);
+    assert_eq!(h.state().actions, [Action::OpenHelp]);
 }
 
 #[test]

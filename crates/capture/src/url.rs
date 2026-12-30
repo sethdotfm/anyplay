@@ -353,6 +353,7 @@ mod tests {
     #[test]
     fn mode_options_pixel_format_names() {
         let name = |p| super::mode_options(&mode(1, 1, 30.0), Some(p))[2].1.clone();
+        assert_eq!(name(PixelFormat::Bgr0), "bgr0");
         assert_eq!(name(PixelFormat::Yuyv422), "yuyv422");
         assert_eq!(name(PixelFormat::Nv12), "nv12");
     }

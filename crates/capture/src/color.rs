@@ -50,7 +50,7 @@ mod tests {
         for height in [720, 1080, 2160] {
             let t = assumed_tags(height, false);
             assert_eq!((t.matrix, t.primaries), ("bt.709", "bt.709"), "{height}");
-            assert_eq!(t.range, "limited");
+            assert_eq!((t.transfer, t.range), ("bt.1886", "limited"));
         }
     }
 
@@ -60,7 +60,7 @@ mod tests {
             let t = assumed_tags(height, false);
             assert_eq!(t.matrix, "bt.601", "{height}");
             assert_eq!(t.primaries, "bt.601-525", "{height}");
-            assert_eq!(t.range, "limited");
+            assert_eq!((t.transfer, t.range), ("bt.1886", "limited"));
         }
     }
 
@@ -129,9 +129,11 @@ mod tests {
         assert_eq!(asked, Some("bgr0"));
         assert_eq!(PixelFormat::Bgr0.family(), Family::Rgb);
         assert_eq!(PixelFormat::Uyvy422.family(), Family::Yuv);
-        // An RGB frame is never run through a YUV matrix.
-        let t = assumed_tags(720, is_rgb_format("bgr0"));
-        assert_eq!((t.matrix, t.range), ("rgb", "full"));
+        // An RGB frame is never run through a YUV matrix, in HD or below.
+        for height in [480, 720] {
+            let t = assumed_tags(height, is_rgb_format("bgr0"));
+            assert_eq!((t.matrix, t.range), ("rgb", "full"), "{height}");
+        }
     }
 
     #[test]

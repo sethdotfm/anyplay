@@ -133,11 +133,15 @@ fn close_and_check(s: &mut Session, file: &Path, base: Option<&Baseline>, what: 
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-    s.wait_released(Duration::from_secs(2));
-    assert!(
-        !s.release_pending(),
-        "{what}: the release thread is still running"
-    );
+    // Not `wait_released`: it gives up its handles at the limit, and nothing is pending after it.
+    let t1 = Instant::now();
+    while s.release_pending() {
+        assert!(
+            t1.elapsed() < Duration::from_secs(2),
+            "{what}: the release thread is still running"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
     if let Some(b) = base {
         let h = proc_stats::handle_count(me());
         assert!(
@@ -157,10 +161,13 @@ fn close_and_check(s: &mut Session, file: &Path, base: Option<&Baseline>, what: 
 }
 
 fn baseline() -> Baseline {
-    Baseline {
+    let b = Baseline {
         handles: proc_stats::handle_count(me()),
         threads: proc_stats::thread_count(me()),
-    }
+    };
+    // A tool that is missing or fails reads as 0, and every limit then holds.
+    assert!(b.handles > 0 && b.threads > 0, "nothing was measured");
+    b
 }
 
 struct LoopStats {
@@ -191,6 +198,7 @@ fn run_loop() -> LoopStats {
         handles_50: 0,
         rss_kb: Vec::new(),
     };
+    let mut measured = 0;
     for i in 1..=CYCLES {
         let file = media(FILES[(i as usize - 1) % FILES.len()]);
         open_and_wait(&mut s, &file);
@@ -202,6 +210,7 @@ fn run_loop() -> LoopStats {
                 std::thread::sleep(Duration::from_millis(5));
             }
             s.measure_file();
+            measured += u32::from(s.measure_job_count() > 0);
         }
         if i % 3 == 0 {
             s.command(Cmd::Play, 0.0);
@@ -217,7 +226,59 @@ fn run_loop() -> LoopStats {
         }
         stats.rss_kb.push((i, proc_stats::rss_kb(me())));
     }
+    assert!(measured > 0, "no cycle closed over a running job");
+    assert!(stats.rss_kb.iter().all(|(_, kb)| *kb > 0), "no RSS reading");
     stats
+}
+
+#[test]
+#[ignore = "long"]
+fn the_release_checks_see_what_a_process_holds() {
+    let _g = lock();
+    // A child that waits on its stdin. `sort` is on every OS.
+    let mut child = std::process::Command::new("sort")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let seen = proc_stats::children(me());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(seen.contains(&child.id()), "{seen:?}");
+    assert!(!proc_stats::children(me()).contains(&child.id()));
+
+    let file = std::env::temp_dir().join(format!("anyplay-held-{}.bin", std::process::id()));
+    std::fs::write(&file, b"x").unwrap();
+    assert!(!proc_stats::file_open(me(), &file));
+    let before = baseline();
+    let held: Vec<_> = (0..20)
+        .map(|_| std::fs::File::open(&file).unwrap())
+        .collect();
+    assert!(proc_stats::file_open(me(), &file));
+    // Half of what was added: the harness may close a handle or end a thread meanwhile.
+    let handles = proc_stats::handle_count(me());
+    assert!(handles >= before.handles + 10, "{handles} handles");
+    drop(held);
+    std::fs::remove_file(&file).unwrap();
+
+    let (stop, wait) = std::sync::mpsc::channel::<()>();
+    let wait = Arc::new(Mutex::new(wait));
+    let parked: Vec<_> = (0..10)
+        .map(|_| {
+            let wait = wait.clone();
+            std::thread::spawn(move || wait.lock().unwrap().recv().is_err())
+        })
+        .collect();
+    let threads = proc_stats::thread_count(me());
+    drop(stop);
+    parked.into_iter().for_each(|t| assert!(t.join().unwrap()));
+    assert!(threads >= before.threads + 5, "{threads} threads");
+
+    let rss = proc_stats::rss_kb(me());
+    let block = std::hint::black_box(vec![1u8; 64 << 20]);
+    let grown = proc_stats::rss_kb(me());
+    drop(block);
+    assert!(grown >= rss + (32 << 10), "{rss} kB, then {grown} kB");
 }
 
 #[test]

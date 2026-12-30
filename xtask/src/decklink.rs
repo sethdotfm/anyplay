@@ -158,8 +158,17 @@ mod tests {
     #[test]
     fn run_without_the_sdk_dir_succeeds_and_writes_nothing() {
         if std::env::var_os("DECKLINK_SDK_DIR").is_some() {
+            crate::package::report_skip(
+                "run_without_the_sdk_dir_succeeds_and_writes_nothing",
+                "DECKLINK_SDK_DIR is set",
+            );
             return;
         }
+        let outputs = || {
+            ["decklink", "decklink-helper"].map(|d| crate::package::target_dir().join(d).exists())
+        };
+        let before = outputs();
         assert!(run(&[]).is_ok());
+        assert_eq!(outputs(), before);
     }
 }

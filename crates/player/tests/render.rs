@@ -3,21 +3,22 @@
 
 mod common;
 
-use anyplay_player::{Core, Event, LIBMPV_LINKED, Options, RenderContext};
+use anyplay_player::{Core, Event, Options, RenderContext};
 use common::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
+
+#[cfg(target_os = "macos")]
+const NO_GL: &str = "no offscreen GL context on this machine";
 
 fn noop() -> Arc<dyn Fn() + Send + Sync> {
     Arc::new(|| {})
 }
 
 #[test]
+#[ignore = "long"]
 fn render_context_free_before_destroy() {
-    if !LIBMPV_LINKED {
-        return;
-    }
     let _g = serial();
     let core = Core::create(&Options::headless()).unwrap();
     let rc = RenderContext::new_sw(&core, noop()).unwrap();
@@ -31,10 +32,8 @@ fn render_context_free_before_destroy() {
 }
 
 #[test]
+#[ignore = "long"]
 fn render_context_may_outlive_the_core_value() {
-    if !LIBMPV_LINKED {
-        return;
-    }
     let _g = serial();
     // Dropping the core first is safe: mpv is destroyed only after the context is freed.
     let core = Core::create(&Options::headless()).unwrap();
@@ -203,7 +202,7 @@ mod gl {
     fn render_gl_offscreen_shows_frame() {
         let _g = serial();
         let Some(ctx) = offscreen() else {
-            eprintln!("SKIP: no offscreen GL context on this machine");
+            skip("render_gl_offscreen_shows_frame", NO_GL);
             return;
         };
         // A context with no window has no complete default framebuffer, so mpv's setup must
@@ -292,7 +291,7 @@ mod gl {
     fn lut_changes_the_rendered_frame() {
         let _g = serial();
         let Some(ctx) = offscreen() else {
-            eprintln!("SKIP: no offscreen GL context on this machine");
+            skip("lut_changes_the_rendered_frame", NO_GL);
             return;
         };
         let (w, h) = (320usize, 180usize);
@@ -539,9 +538,10 @@ mod alpha {
     }
 
     impl Frame {
-        fn open() -> Option<Frame> {
+        /// `None`, with the skip recorded for `test`, on a machine that gives no GL context.
+        fn open(test: &str) -> Option<Frame> {
             let Some(g) = offscreen() else {
-                eprintln!("SKIP: no offscreen GL context on this machine");
+                skip(test, NO_GL);
                 return None;
             };
             let (fbo, tex) = target(&g.gl, W, H);
@@ -596,7 +596,9 @@ mod alpha {
     #[ignore = "long"]
     fn key_view_shows_alpha_as_grey() {
         let _g = serial();
-        let Some(f) = Frame::open() else { return };
+        let Some(f) = Frame::open("key_view_shows_alpha_as_grey") else {
+            return;
+        };
         let gl = f.gl();
         // mpv's own output is premultiplied with the alpha kept: no background was blended in.
         near(
@@ -674,7 +676,9 @@ mod alpha {
     #[ignore = "long"]
     fn alpha_background_shows_behind_transparent_pixels() {
         let _g = serial();
-        let Some(f) = Frame::open() else { return };
+        let Some(f) = Frame::open("alpha_background_shows_behind_transparent_pixels") else {
+            return;
+        };
         let gl = f.gl();
         let pass = AlphaPass::new(gl).expect("alpha pass compiles");
         let (out, out_tex) = target(gl, W, H);
@@ -788,7 +792,7 @@ fn render_example_shows_frame() {
         match status.code() {
             Some(0) => {}
             Some(77) => {
-                eprintln!("SKIP: no GL window available");
+                skip("render_example_shows_frame", "no GL window on this machine");
                 return;
             }
             other => panic!("example exit {other:?} on {file} frame {frame}"),
