@@ -60,7 +60,7 @@ With the plugin and the runtime, the NDI sources on your network show in DEVICE 
 
 **PLAYER DROPPED FRAMES** counts the pictures that came to this computer and that AnyPlay did not show in time. After a stop of the picture, AnyPlay leaves out what is old, picture and sound, and goes on with the newest. Pictures that were lost on the network are not in this count.
 
-If the plugin stops, AnyPlay starts it again. If it stops three times in a row, the picture area shows the reason. Open the source again.
+If the plugin stops, AnyPlay starts it again. If it stops three times in a row, the picture area shows the reason. Open the source again. The source list also stops after three times: close VIDEO IN and open it again.
 
 NDI® is a registered trademark of Vizrt NDI AB.
 

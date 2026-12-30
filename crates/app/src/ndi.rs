@@ -6,7 +6,7 @@ use anyplay_ndi_client::helper::{Helper, HelperError};
 use anyplay_ndi_client::install::PluginState as Installed;
 use anyplay_ndi_client::install::{Fetch, FetchError, Plugin, Release, data_dir};
 use anyplay_ndi_client::protocol::{Format, SourceInfo};
-use anyplay_player::ndi::{Signal, Status};
+use anyplay_player::ndi::{STEADY, STOPS, Signal, Status};
 use anyplay_stream::Dropouts;
 use anyplay_ui::model::{EventData, EventKind, FaultEvent, Ndi, PluginState};
 use std::path::{Path, PathBuf};
@@ -156,7 +156,17 @@ impl Discovery {
         let thread = std::thread::Builder::new()
             .name("anyplay-ndi-list".into())
             .spawn(move || {
-                while !s.load(Ordering::Relaxed) && list(&program, &s, &f, &wake) {
+                let mut stops = 0;
+                while !s.load(Ordering::Relaxed)
+                    && let Some(worked) = list(&program, &s, &f, &wake)
+                {
+                    if worked >= STEADY {
+                        stops = 0;
+                    }
+                    stops += 1;
+                    if stops == STOPS {
+                        break;
+                    }
                     pause(START_AGAIN, &s);
                 }
             })
@@ -166,6 +176,11 @@ impl Discovery {
             found,
             thread,
         }
+    }
+
+    /// True when no more lists come: the helper cannot run here, or it stopped too many times.
+    pub fn ended(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
     }
 
     /// Ends the helper and waits for it, for the exit of AnyPlay: a helper that hangs would
@@ -205,30 +220,38 @@ fn pause(time: Duration, stop: &AtomicBool) {
     }
 }
 
-/// Lists with one helper until `stop`. True when the helper ended first and a new one can do
-/// better.
-fn list(program: &Path, stop: &Arc<AtomicBool>, found: &Mutex<Found>, wake: &dyn Fn()) -> bool {
+/// Lists with one helper until `stop`. When the helper ended first and a new one can do better,
+/// gives the time from its hello to its last answer.
+fn list(
+    program: &Path,
+    stop: &Arc<AtomicBool>,
+    found: &Mutex<Found>,
+    wake: &dyn Fn(),
+) -> Option<Duration> {
     let lock = || found.lock().unwrap_or_else(|e| e.into_inner());
     let stopped = stop.clone();
     let stopped = move || stopped.load(Ordering::Relaxed);
     let mut helper = match Helper::start_until(program, &[], ANSWER_WAIT, stopped) {
         Ok(helper) => helper,
         // The program is wrong, not the moment.
-        Err(HelperError::Spawn(_) | HelperError::Version(_)) => return false,
-        Err(_) => return true,
+        Err(HelperError::Spawn(_) | HelperError::Version(_)) => return None,
+        Err(_) => return Some(Duration::ZERO),
     };
+    let start = Instant::now();
+    let mut worked = Duration::ZERO;
     let missing = !helper.runtime();
     if std::mem::replace(&mut lock().runtime_missing, missing) != missing {
         wake();
     }
     if missing {
-        return false;
+        return None;
     }
     let mut last = None;
     while !stop.load(Ordering::Relaxed) {
         let Ok(sources) = helper.list_sources(ANSWER_WAIT) else {
-            return true;
+            return Some(worked);
         };
+        worked = start.elapsed();
         if last.as_ref() != Some(&sources) {
             lock().sources = Some(sources.clone());
             last = Some(sources);
@@ -236,7 +259,7 @@ fn list(program: &Path, stop: &Arc<AtomicBool>, found: &Mutex<Found>, wake: &dyn
         }
         pause(LIST_EVERY, stop);
     }
-    false
+    None
 }
 
 /// What one open source adds to the session, across a change of its format.
