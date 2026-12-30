@@ -25,9 +25,12 @@ pub const MAX_SET_SPEED: f32 = 4.0;
 /// A backward play above this speed may chase with keyframe seeks, as a shuttle does.
 pub const MAX_EXACT_BACK_SPEED: f32 = 2.0;
 
-/// Seconds. An exact chase seek slower than this cannot keep 10 pictures a second (SPEC 11), so
+/// Seconds. Exact chase seeks slower than this cannot keep 10 pictures a second (SPEC 11), so
 /// a fast backward play changes to keyframe seeks.
 pub const SLOW_CHASE_S: f64 = 0.1;
+
+/// So many slow seeks in a row make the change. One is a hiccup, and the change lasts for the file.
+const SLOW_CHASES: u32 = 3;
 
 /// Seconds. mpv reports the end of each seek; this only frees the drop gate if a report is lost.
 const MPV_SEEK_LIMIT: f64 = 30.0;
@@ -327,8 +330,8 @@ pub struct Transport {
     gop_s: Option<f64>,
     /// When the exact chase seek in flight went out; its restart time tells if the chase keeps up.
     exact_chase_since: Option<f64>,
-    /// An exact chase seek of this file was slower than `SLOW_CHASE_S`.
-    slow_chase: bool,
+    /// Exact chase seeks in a row slower than `SLOW_CHASE_S`. It stays at `SLOW_CHASES`.
+    slow_chases: u32,
     /// The last chase seek was a keyframe seek, so a stop must land on the exact frame.
     chase_keyframes: bool,
     /// This backward play runs on mpv's `play-direction=backward`.
@@ -368,7 +371,7 @@ impl Transport {
             backward_mode: BackwardMode::default(),
             gop_s: None,
             exact_chase_since: None,
-            slow_chase: false,
+            slow_chases: 0,
             chase_keyframes: false,
             mpv_reverse: false,
             mpv_seek: None,
@@ -488,7 +491,7 @@ impl Transport {
             let _ = self.leave_backward(b);
         }
         self.ring.new_file();
-        self.slow_chase = false;
+        self.slow_chases = 0;
         self.chase_keyframes = false;
         self.exact_chase_since = None;
         self.shuttle = Shuttle::Stopped;
@@ -843,7 +846,8 @@ impl Transport {
             let aim = self.aim(self.back_pos);
             if self.last_chase != Some(aim) {
                 self.last_chase = Some(aim);
-                let keyframes = self.slow_chase && self.magnitude() > MAX_EXACT_BACK_SPEED;
+                let keyframes =
+                    self.slow_chases >= SLOW_CHASES && self.magnitude() > MAX_EXACT_BACK_SPEED;
                 self.next_exact = !keyframes;
                 self.chase_keyframes = keyframes;
                 let target = if keyframes { self.back_pos } else { aim };
@@ -937,7 +941,10 @@ impl Transport {
                 }
                 self.seeks.restarted();
                 if let Some(since) = self.exact_chase_since.take() {
-                    self.slow_chase |= now - since > SLOW_CHASE_S;
+                    if self.slow_chases < SLOW_CHASES {
+                        let slow = now - since > SLOW_CHASE_S;
+                        self.slow_chases = if slow { self.slow_chases + 1 } else { 0 };
+                    }
                     let speed = self.magnitude();
                     if self.backward_mode == BackwardMode::Auto
                         && self.last_chase.is_some()
@@ -2057,13 +2064,23 @@ mod tests {
 
     /// A backward play at `speed` whose exact chase seeks each take `seek_s` to restart.
     fn rewind_with_slow_seeks(m: &Mock, t: &mut Transport, speed: u32, seek_s: f64) -> f64 {
+        rewind_with_seeks(m, t, speed, |_| seek_s)
+    }
+
+    /// `seek_s` gives the time of each seek by its number.
+    fn rewind_with_seeks(
+        m: &Mock,
+        t: &mut Transport,
+        speed: u32,
+        seek_s: impl Fn(u64) -> f64,
+    ) -> f64 {
         for _ in 0..speed.ilog2() + 1 {
             t.press_j(m, 0.0).unwrap();
         }
         let mut now = 0.0;
         let mut restart_at = f64::INFINITY;
         let mut sent = t.seeks_sent();
-        while now < 1.0 {
+        while now < 1.5 {
             now += 0.02;
             if now >= restart_at {
                 t.on_event(m, &Event::PlaybackRestart, now).unwrap();
@@ -2072,7 +2089,7 @@ mod tests {
             t.tick(m, now).unwrap();
             if t.seeks_sent() != sent {
                 sent = t.seeks_sent();
-                restart_at = now + seek_s;
+                restart_at = now + seek_s(sent);
             }
         }
         now
@@ -2108,7 +2125,7 @@ mod tests {
             }
             let seeks = m.seeks();
             assert_eq!(seeks.len(), before + 1, "{stop}: one landing seek");
-            // The playhead moved 4 s a second for a second, from 60 s.
+            // The playhead moved 4 s a second, from 60 s.
             let want = t.aim(60.0 - 4.0 * now);
             assert_eq!(
                 seeks.last().unwrap(),
@@ -2132,6 +2149,24 @@ mod tests {
         let n = m.seeks().len();
         t.tick(&m, 2.1).unwrap();
         assert_eq!(m.seeks().len(), n, "an exact chase needs no landing seek");
+    }
+
+    #[test]
+    fn a_slow_seek_now_and_then_keeps_fast_backward_exact() {
+        let m = Mock {
+            time_pos: 60.0,
+            ..mock()
+        };
+        let mut t = Transport::new();
+        t.file_loaded(&m);
+        // Two slow seeks in each four.
+        rewind_with_seeks(&m, &mut t, 4, |n| if n % 4 < 2 { 0.15 } else { 0.03 });
+        let seeks = m.seeks();
+        assert!(seeks.len() > 8, "{seeks:?}");
+        assert!(
+            seeks.iter().all(|s| s.ends_with("absolute+exact")),
+            "{seeks:?}"
+        );
     }
 
     #[test]
@@ -2269,15 +2304,8 @@ mod tests {
             t.tick(&m, f64::from(i) * 0.02).unwrap();
         }
         assert_eq!(m.seeks().len(), 2, "one replacement: {:?}", m.seeks());
-        // The picture took 0.6 s from the first seek, so the chase goes to keyframes.
         t.on_event(&m, &Event::PlaybackRestart, 0.61).unwrap();
-        t.on_event(&m, &Event::PlaybackRestart, 0.62).unwrap();
-        t.tick(&m, 0.64).unwrap();
-        assert!(
-            m.seeks().last().unwrap().ends_with("absolute+keyframes"),
-            "{:?}",
-            m.seeks()
-        );
+        assert_eq!(t.slow_chases, 1, "0.6 s from the first seek is slow");
     }
 
     #[test]

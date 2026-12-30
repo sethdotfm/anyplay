@@ -96,7 +96,7 @@ impl Rig {
         self.core
             .command(&["seek", &t.to_string(), "absolute+exact"])
             .unwrap();
-        self.tap().seek(t);
+        self.tap().seek(t, false);
     }
 }
 
@@ -435,6 +435,80 @@ fn tap_seek_resyncs() {
     // The picture of the meters is of the new position.
     let pts = r.tap().displayed_pts().unwrap();
     assert!((0.9..3.5).contains(&pts), "{pts}");
+}
+
+/// A file that is loud for 2 s and then quiet, played for 1 s and paused.
+fn paused_in_the_loud_part() -> Rig {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("loud_then_quiet.mkv");
+    let made = std::process::Command::new(
+        std::env::var_os("ANYPLAY_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+    )
+    .args(["-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i"])
+    .arg("aevalsrc='if(lt(t,2),1.4,0.01)*sin(1000*2*PI*t)':s=48000:d=8")
+    .args(["-ac", "2", "-c:a", "pcm_f32le"])
+    .arg(&path)
+    .status()
+    .expect("ffmpeg starts");
+    assert!(made.success());
+    let mut r = Rig::open_path(&path, Options::null());
+    r.play();
+    r.run_for(Duration::from_millis(1000));
+    r.core.set_property("pause", "yes").unwrap();
+    r.run_for(Duration::from_millis(100));
+    r
+}
+
+/// Seeks to `target`, tells the tap `said` as the new position, and updates it as the app does
+/// for a stopped file. Gives the bar of channel 1.
+fn bar_after_paused_seek(r: &mut Rig, target: f64, said: Option<f64>) -> f32 {
+    r.tap().seek_begins();
+    r.core
+        .command(&["seek", &target.to_string(), "absolute+exact"])
+        .unwrap();
+    r.core
+        .wait_for(Duration::from_secs(10), |e| {
+            matches!(e, Event::PlaybackRestart).then_some(())
+        })
+        .expect("the seek ends");
+    let to = said.or_else(|| audio_position(&r.core)).unwrap();
+    r.tap().seek(to, true);
+    if said.is_some() {
+        let now = r.now();
+        r.tap().update(now, said);
+    }
+    let end = Instant::now() + Duration::from_millis(700);
+    while Instant::now() < end {
+        let now = r.now();
+        if r.tap().waits_for_place(now) {
+            r.step();
+        }
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    r.tap().model().channel(0).unwrap().bar_db
+}
+
+/// mpv can say that a seek ended before it says where. The app stops the updates of a stopped
+/// file soon after, so a bar of the old place would stay.
+#[test]
+#[ignore = "long"]
+fn a_position_that_comes_late_after_a_seek_takes_the_old_bars_away() {
+    let _g = serial();
+    let mut r = paused_in_the_loud_part();
+    let old = audio_position(&r.core);
+    let quiet = bar_after_paused_seek(&mut r, 5.0, old);
+    assert!((-46.0..-36.0).contains(&quiet), "{quiet} dBFS");
+}
+
+/// mpv takes the delay of the sound output off the position, so it is before the first level.
+#[test]
+#[ignore = "long"]
+fn a_seek_in_a_stopped_file_shows_its_first_level() {
+    let _g = serial();
+    let mut r = paused_in_the_loud_part();
+    let quiet = bar_after_paused_seek(&mut r, 5.0, None);
+    assert!((-46.0..-36.0).contains(&quiet), "at 5 s: {quiet} dBFS");
+    let loud = bar_after_paused_seek(&mut r, 0.5, None);
+    assert!(loud > -6.0, "at 0.5 s: {loud} dBFS");
 }
 
 /// A MOV with a 7.1 PCM track, 4 dB down from each channel to the next. MOV has the side pair

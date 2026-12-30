@@ -316,3 +316,35 @@ fn zoom_and_pan_leave_the_caption_in_place() {
         }
     }
 }
+
+/// mpv reads the file again for a new track. A seek that comes before that read starts must keep
+/// its own first packet, the keyframe: this file has one, so without it the picture is the last one.
+#[test]
+#[ignore = "long"]
+fn a_seek_just_after_a_caption_track_pick_lands_in_its_place() {
+    let mut h = open_at_cue("captions_two.mkv");
+    for round in 0..200 {
+        let sid = (1 + round % 2).to_string();
+        let to = if round % 4 < 2 { 2.0 } else { 1.0 };
+        // Async, so that mpv takes the seek at once after the track.
+        for command in [
+            ["set", "sid", &sid],
+            ["seek", &to.to_string(), "absolute+exact"],
+        ] {
+            h.core.command_async(&command).unwrap();
+        }
+        let end = Instant::now() + PATIENCE;
+        loop {
+            match h.core.next_event(Duration::from_millis(5)) {
+                Some(Event::PlaybackRestart) => break,
+                _ => assert!(Instant::now() < end, "round {round}: no picture"),
+            }
+            h.service();
+        }
+        let at = h.core.property_f64("time-pos");
+        assert!(
+            at.is_some_and(|at| (at - to).abs() < 0.05),
+            "round {round}: at {at:?}, not {to}"
+        );
+    }
+}

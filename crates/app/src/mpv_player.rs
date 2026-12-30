@@ -903,10 +903,8 @@ impl Player for MpvPlayer {
         // After the loop: the new position comes behind the event.
         if settled && let Some(t) = self.tap.as_mut() {
             let pts = watched_audio_position(&self.core).unwrap_or(0.0);
-            let moved = t.seek(pts);
-            if moved && self.live.is_none() && !self.transport.shuttle().is_playing() {
-                t.clear_bars();
-            }
+            let stopped = self.live.is_none() && !self.transport.shuttle().is_playing();
+            t.seek(pts, stopped);
         }
         self.refill_captions();
         // The queue is empty here, so the logs of the events above have been read.
